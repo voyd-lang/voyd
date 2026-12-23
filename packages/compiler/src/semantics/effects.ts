@@ -5,7 +5,7 @@ import { Body } from "./body.js";
 import type { Signature } from "./catalog.js";
 import { implicitParam } from "./calls.js";
 import type { IR } from "./codegen-view/index.js";
-import { checkContinuation } from "./continuations.js";
+import { checkContinuation, checkContinuationForm } from "./continuations.js";
 import { checkConflicts, forwardLoans, type Loan } from "./access.js";
 import { Specializations } from "./specializations.js";
 import { selectHandlers, type Selection } from "./handler-selection.js";
@@ -29,6 +29,7 @@ export type Continuation = {
   argument: Ty;
   answer: Ty;
   resumed: ReadonlySet<Span>;
+  nonReturning: WeakSet<Expr>;
 };
 
 type Plan = Selection & { installed?: () => IR };
@@ -53,6 +54,13 @@ export function handle(
     mode: "scope",
   });
   child.enclosing = b;
+  // A lexical scope runs inside the same clause. The lifted Wasm helper
+  // has its own slots, including the captured continuation handle.
+  if (b.continuation) {
+    const binding = child.locals.get(b.continuation.mode);
+    if (binding)
+      child.continuation = { ...b.continuation, handle: binding.value.ir };
+  }
   const { writes } = b.flow.observe(() =>
     b.flow.prompt({ plans, mask }, () => {
       child.finish(child.expr(e.body, result, discard));
@@ -363,18 +371,7 @@ function clause(
       };
     }),
   ];
-  const never = (e: Expr) =>
-    e.kind === "call" &&
-    e.callee.kind === "name" &&
-    b.scope.module
-      .lookup(e.callee.name)
-      .some(
-        (r) =>
-          r.decl.kind === "fn" &&
-          r.decl.result?.kind === "name" &&
-          r.decl.result.name === "never",
-      );
-  checkContinuation(h, never);
+  checkContinuationForm(h);
   const { child, captures, uses } = lift(b, {
     expr: h.body,
     params,
@@ -390,6 +387,7 @@ function clause(
   });
   child.flow = b.flow.fork();
   for (const span of resumed) child.invalidate(span);
+  const nonReturning = new WeakSet<Expr>();
   child.continuation = {
     mode,
     modeSpan: h.modeSpan,
@@ -397,10 +395,13 @@ function clause(
     argument: sig.result!,
     answer,
     resumed,
+    nonReturning,
   };
-  const { writes } = child.flow.observe(() =>
-    child.finish(child.expr(h.body, result, result.id === "void")),
-  );
+  const { writes } = child.flow.observe(() => {
+    const value = child.expr(h.body, result, result.id === "void");
+    checkContinuation(h, (e) => nonReturning.has(e));
+    child.finish(value);
+  });
   if (observed) for (const written of writes) observed.add(written);
   b.link(child.fn, span);
   return closure(child.fn, b.types.get("$continuation"), captures, span).ir;

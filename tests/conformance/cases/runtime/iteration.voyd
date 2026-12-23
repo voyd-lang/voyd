@@ -79,3 +79,11 @@ pub fn fixed_storage() -> i32
   assert(read(original) == 123)
   assert((shifted.get<Entry>(2)?.n ?? -1) == 2)
   read(shifted)
+
+fn always()
+  while true:
+    while true:
+      break
+    return 42
+
+pub fn loop_return() -> i32 = always()

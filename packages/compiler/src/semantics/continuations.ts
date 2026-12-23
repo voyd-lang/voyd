@@ -1,8 +1,15 @@
 import type { Expr, Expression, Handler, Pattern } from "../parser/ast.js";
 import { fail, type Span } from "../source.js";
 
-/** Check the clause before lowering its continuation to a Wasm parameter.
- * A typed never expression (e.g. a panic) has no normal successor. */
+/** Check lexical restrictions before ordinary value typing can obscure
+ * an illegal escape. There are no paths to count until calls are typed. */
+export function checkContinuationForm(handler: Handler): void {
+  handler.params.forEach(checkBinding);
+  new ContinuationFlow(handler.mode).visit(handler.body, unreachable, true);
+}
+
+/** Check reachable uses after resolving the clause's calls. A typed
+ * never expression (e.g. a panic) has no normal successor. */
 export function checkContinuation(
   handler: Handler,
   isNever?: (expr: Expr) => boolean,

@@ -1,0 +1,11 @@
+trait Clock
+  resume fn read(self) -> i32
+fn pick(flag: bool) -> never = panic("wrong overload")
+fn pick(n: i32) -> i32 = n
+pub fn main() -> i32
+  try
+    Clock::read() * 2
+  Clock::read(resume):
+    let a = resume(21)
+    pick(20)
+    resume(a)

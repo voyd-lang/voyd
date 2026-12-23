@@ -13,6 +13,8 @@ From the repository root, use `npm run test:rewrite` for the frozen harness, `np
 
 ## Control flow
 
+- `runtime.calls.short-exit` exercises panic and early return under short-circuiting. `runtime.iteration.loop-return` distinguishes a break from an inner loop and a return in the enclosing unconditional loop.
+
 - `runtime.calls.never-operand` checks that an expression ending in a non-returning initializer or operand contributes no incompatible result. `typing.result-location` requires the exact producing expression of a nested block.
 - Ordered clauses, short forms, short-circuiting and Boolean conditions use [native 35–41](../../voyd-rewrite/language.voyd#L35-L41) and [harness 80](../../voyd-rewrite/language.test.ts#L80). `typing.branch-results.rejected` requires a fallback for a consumed result. `runtime.calls.discarded-branch` permits different result types when the value is discarded.
 - Loop control, source order and empty, exclusive and inclusive bounds use [native 57–92](../../voyd-rewrite/language.voyd#L57-L92). `runtime.iteration.inferred-bounds`, `runtime.iteration.iterator-limit` and `runtime.iteration.wide-limit` check inferred range types and signed maxima. `effects.suspension.nested-loops` checks ordered host requests through break and continue. `effects.scoped-control.loop-exits` checks jumps across handler scopes.
@@ -92,6 +94,8 @@ From the repository root, use `npm run test:rewrite` for the frozen harness, `np
 - [harness 529–573](../../voyd-rewrite/language.test.ts#L529-L573) exercises package APIs, internal helpers, public methods and explicit entry rows. `modules.forwarding.main` contrasts a pure forwarder with a declared additional requirement. `effects.inferred-export.rejected` checks an unused generic export that adds a concrete requirement.
 
 ## Handlers
+
+- `effects.handlers.lexical-continuations` runs a resumable clause through nested scopes. `effects.overloaded-exit`, `effects.resumed-exit` and `effects.shadowed-exit` ensure a non-returning sibling declaration cannot hide a missing or repeated continuation.
 
 - `effects.generic-operation.specialized` and `effects.missing-specialization` test specialization-specific interception, forwarding to a scoped value and missing coverage.
 - [harness 413–458](../../voyd-rewrite/language.test.ts#L413-L458) covers void operations, coverage, tail position, one-shot continuation use and escape. `effects.tail-branches.rejected` checks a missing normal path. `effects.handlers.path-sensitive` uses one resumption per branch. `effects.handlers.answer-type` distinguishes the operation result from the whole computation. `effects.handlers.object-request` transmits a nominal record in a loop.

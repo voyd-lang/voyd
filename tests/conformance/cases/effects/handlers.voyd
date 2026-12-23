@@ -75,3 +75,25 @@ pub fn object_request() -> i32
     Process::step(tail, item: Item):
       tail(Item { n: item.n * 10 })
   result
+
+type Stop = never
+
+fn stop() = panic("unreachable")
+
+impl Item
+  fn end(self) -> Stop = panic("unreachable")
+
+pub fn lexical_continuations() -> i32
+  try
+    Read::value(19) * 2
+  Read::value(resume, n: i32):
+    with Echo<i32> = Numbers {}
+      try
+        resume(Measure::length(n))
+      Measure::length(tail, x: i32):
+        if x < 0:
+          stop()
+        else:
+          tail(Echo<i32>::send(x))
+      Measure::length(tail, text: String):
+        Item { n: 0 }.end()

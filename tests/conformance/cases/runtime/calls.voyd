@@ -212,3 +212,12 @@ fn never_result(ok: bool)
 
 pub fn never_operand() -> i32
   if true then: never_result(true) else: panic("no value") + 1
+
+fn early(flag: bool) -> i32
+  let take = flag or (return 21)
+  if take then: 21 else: 0
+
+pub fn short_exit() -> i32
+  assert(true or panic("skipped"))
+  assert(not (false and panic("skipped")))
+  early(true) + early(false)

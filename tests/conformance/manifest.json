@@ -329,6 +329,15 @@
             "kind": "equals",
             "value": 60
           }
+        },
+        {
+          "id": "effects.handlers.lexical-continuations",
+          "title": "continuation handles stay lexical across nested scopes and non-returning branches",
+          "entryName": "lexical_continuations",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
         }
       ]
     },
@@ -533,6 +542,23 @@
       ]
     },
     {
+      "id": "effects.overloaded-exit",
+      "entry": "cases/effects/overloaded-exit.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.overloaded-exit.rejected",
+          "title": "a returning overload cannot stand in for a tail continuation",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "tail",
+            "code": "effect",
+            "mentions": ["tail", "every"]
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.precise-loans",
       "entry": "cases/effects/precise-loans.voyd",
       "modes": ["debug", "optimized"],
@@ -652,6 +678,23 @@
       ]
     },
     {
+      "id": "effects.resumed-exit",
+      "entry": "cases/effects/resumed-exit.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.resumed-exit.rejected",
+          "title": "an unrelated non-returning overload cannot make a repeated resume unreachable",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "resume(a)",
+            "code": "effect",
+            "mentions": ["twice"]
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.row-cycle",
       "entry": "cases/effects/row-cycle.voyd",
       "modes": ["debug", "optimized"],
@@ -707,6 +750,23 @@
           "expect": {
             "kind": "equals",
             "value": 18
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.shadowed-exit",
+      "entry": "cases/effects/shadowed-exit.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.shadowed-exit.rejected",
+          "title": "a local callback shadows a non-returning declaration in continuation checks",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "tail",
+            "code": "effect",
+            "mentions": ["tail", "every"]
           }
         }
       ]
@@ -1302,6 +1362,15 @@
             "kind": "equals",
             "value": 42
           }
+        },
+        {
+          "id": "runtime.calls.short-exit",
+          "title": "short-circuited operands may return or panic without producing booleans",
+          "entryName": "short_exit",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
         }
       ]
     },
@@ -1483,6 +1552,15 @@
           "expect": {
             "kind": "equals",
             "value": 123
+          }
+        },
+        {
+          "id": "runtime.iteration.loop-return",
+          "title": "an unconditional loop that cannot break contributes no implicit void return",
+          "entryName": "loop_return",
+          "expect": {
+            "kind": "equals",
+            "value": 42
           }
         }
       ]

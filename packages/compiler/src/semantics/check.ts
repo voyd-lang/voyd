@@ -139,7 +139,8 @@ export class World {
     body.locals = new Map(b.locals);
     body.flow = b.flow.fork();
     body.loops = b.loops;
-    body.continuation = b.continuation;
+    if (b.continuation)
+      body.continuation = { ...b.continuation, nonReturning: new WeakSet() };
     return body;
   }
   private inherited?: World;

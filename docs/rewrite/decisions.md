@@ -19,6 +19,9 @@
 
 ## Call and storage review
 
+- Check lexical restrictions on a continuation before typing its clause. Check the possible paths using the resolved result of each call. An overload returning `never` removes a path only when selected. A nested lexical `with` or `try` body can use the enclosing continuation in its own captured slot. A user closure cannot capture it.
+- Treat an unconditional `while true` with no break targeting that loop as non-returning. An inner loop's break stays local. A non-returning operand is legal in a condition, including under short-circuiting.
+
 - Check an implementation against both its own declared effect bound and the trait requirement. An omitted implementation row infers its own effects. A unique occurrence of a generic capability in a callback can supply missing type arguments after overload selection.
 - A recursive reference may be stored before its function has encountered every operation. Solve recursive reads to a fixed point over operation identities, input paths and returned callback types. Reuse parsed modules and bindings, discard provisional typed bodies and publish only the final analysis. Ask for a declared row if the solution still changes after 32 refinements.
 

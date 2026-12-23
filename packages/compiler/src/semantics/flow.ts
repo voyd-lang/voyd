@@ -128,7 +128,7 @@ export class StorageFlow {
 /** A narrowing established before the loop is usable at its head only if
  * every path back to that head preserves it. Probe once when such a mutable
  * binding exists. A test in the loop condition can then refine it afresh. */
-export function loopBody(b: Body, check: (body: Body) => IR): IR {
+export function loopBody(b: Body, check: (body: Body) => IR) {
   const entry = b.flow.snapshot();
   if (
     !b.flow.preview &&
@@ -150,5 +150,5 @@ export function loopBody(b: Body, check: (body: Body) => IR): IR {
   const { code, breaks, continues } = b.flow.iteration(() => check(b));
   // The condition can itself change storage even if the body never starts.
   b.flow.join(entry, [b.flow.snapshot(), ...breaks, ...continues]);
-  return code;
+  return { body: code, canBreak: breaks.length !== 0 };
 }

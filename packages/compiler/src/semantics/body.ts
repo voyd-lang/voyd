@@ -382,7 +382,7 @@ export class Body {
         return html(this, e, expected);
       case "while": {
         let condition: IR;
-        const body = loopBody(this, (b) => {
+        const { body, canBreak } = loopBody(this, (b) => {
           const test = guard(b, e.condition);
           condition = test.ir;
           return b.scoped(e.body.span, () => {
@@ -395,13 +395,24 @@ export class Body {
             }
           });
         });
-        return this.void({
-          kind: "while",
-          span,
-          type: "void",
-          condition: condition!,
-          body,
-        });
+        // Only a break targeting this loop can make an unconditional
+        // loop produce a normal successor. Inner loops have their own exits.
+        const endless = e.condition.kind === "bool" && e.condition.value;
+        const type = builtin(
+          !canBreak && (endless || condition!.type === "never")
+            ? "never"
+            : "void",
+        );
+        return {
+          type,
+          ir: {
+            kind: "while",
+            span,
+            type: type.id,
+            condition: condition!,
+            body,
+          },
+        };
       }
       case "break":
       case "continue": {
@@ -464,6 +475,8 @@ export class Body {
         return lambda(this, e, expected);
       case "call": {
         const value = call(this, e, expected);
+        if (value.type.id === "never")
+          this.owner.continuation?.nonReturning.add(e);
         // Ending a chain in statement position commits the last operation
         // without reading back the receiver only to discard its value.
         if (discard && value.place)
@@ -475,7 +488,8 @@ export class Body {
 
   condition(e: Expr): IR {
     const v = this.expr(e, this.types.get("bool"));
-    if (v.type.id !== "bool") fail(e.span, "Condition requires bool");
+    if (v.type.id !== "bool" && v.type.id !== "never")
+      fail(e.span, "Condition requires bool");
     return v.ir;
   }
   bindPattern(pattern: Pattern, value: Value, mutable: boolean): IR[] {

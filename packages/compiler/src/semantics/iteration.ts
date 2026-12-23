@@ -29,7 +29,7 @@ export function forLoop(b: Body, e: Expression<"for">): Value {
   const { span } = e;
   const source = b.expr(e.source);
   const plan = integralRange(b, source, span) ?? iteratorLoop(b, source, span);
-  const body = loopBody(b, (b) =>
+  const { body } = loopBody(b, (b) =>
     b.scoped(e.body.span, () => {
       const items = [
         ...plan.fetch,
