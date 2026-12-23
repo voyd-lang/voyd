@@ -36,7 +36,7 @@ export const gcContinuations: ContinuationBackend = {
     return [
       transfer(count),
       frames(program, count),
-      guards(program, count),
+      guards(),
       handlers(program),
       inheritance(program),
       requests(program),

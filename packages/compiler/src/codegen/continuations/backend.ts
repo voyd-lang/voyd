@@ -13,8 +13,9 @@ export type EmitBody = (runtime: Runtime, locations: SourceLocations) => void;
  * The shared outcome protocol receives an opaque eqref via $makeRequest.
  * The backend supplies $resumeState, $cancelState, $pendingClauses and
  * $forkState. Only resume and cancellation consume that state. It also
- * supplies callback dispatch ($apply and $sync) and trap cleanup
- * ($abortActive). No other runtime helper inspects a saved activation. */
+ * supplies callback dispatch ($apply and $sync), synchronous guards
+ * ($guardedUpdate and $guardedInitializer) and trap cleanup ($abortActive).
+ * No other runtime helper inspects a saved activation. */
 export interface ContinuationBackend {
   prepare(input: {
     fn: FunctionView;

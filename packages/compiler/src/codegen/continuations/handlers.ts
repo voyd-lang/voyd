@@ -1,5 +1,6 @@
 import { Kind, type Names } from "../wasm/contract.js";
 import { Frame } from "./frames.js";
+import { Scope } from "./guards.js";
 
 export function handlers(r: Names): string {
   return `
@@ -109,7 +110,7 @@ function clauses(r: Names): string {
       (local.set $frame (struct.get $Token $owner (local.get $token)))
       (if (i32.or (ref.is_null (local.get $frame)) (struct.get $Token $used (local.get $token)))
         (then (call $fail (local.get $s) (i32.const ${r.id("Continuation is no longer active")}))))
-      (if (i32.and (call $scope (local.get $k)) (i32.const 2))
+      (if (i32.and (call $scope (local.get $k)) (i32.const ${Scope.Update}))
         (then (call $fail (local.get $s) (i32.const ${r.id("Cannot suspend within an exclusive shared update")}))))
       (if (i32.gt_u (call $len (local.get $a)) (i32.const 1))
         (then (local.set $answer (call $at (local.get $a) (i32.const 1)))))

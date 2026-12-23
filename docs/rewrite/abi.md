@@ -74,7 +74,7 @@ Instrumentation adds `$metric.*` exports. The live count includes user frames sa
 
 ## Native verification
 
-Run `npm run test:portable` with [the test environment](../testing/README.md). The runner compiles the executable conformance cases and native test files through the SDK, exits Node and instantiates the same bytes in Wasmtime with stack switching and exceptions disabled. These programs must be import-free. A separate fixture links the one optional adapter and exercises both calling conventions and constant initialization. It keeps a request live during an independent cancellation and a panic inside another resumption, then finishes the original call.
+Run `npm run test:portable` with [the test environment](../testing/README.md). The runner compiles the executable conformance cases and native test files through the SDK, exits Node and instantiates the same bytes in Wasmtime with stack switching and exceptions disabled. These programs must be import-free. A separate fixture links the one optional adapter and exercises both calling conventions. A failed constant initializer retries after cleanup and the successful result is cached. It keeps a request live during an independent cancellation and a panic inside another resumption, then finishes the original call.
 
 [The Python driver](../../scripts/portable/run.py) checks the operations used by these fixtures. Its [small Wasm bridge](../../scripts/portable/driver.wat) holds opaque references for Python's scalar binding. [The adapter bridge](../../scripts/portable/external.wat) calls a native scalar function via the guest's own accessors. A full embedding supplies its own scheduler, host grants and data conversion. The test driver implements only the exercised services.
 
@@ -84,7 +84,7 @@ Guest data can contain cycles through explicit `Ref` values. Choose a tracing co
 
 A prompt holds a body closure and the clause closures in operation-ID order. The nearest matching operation runs its clause with the outer handlers visible. A tail clause supplies the operation result directly. A resumable clause receives a one-shot token. Resuming it redirects the body's answer to the clause. A clause that returns without resuming unwinds the suspended body. A final resume can reuse the same prompt.
 
-An installed `with` receiver has a readers-or-writer guard. Moved and suspended calls keep their own guards. A `Ref.update` callback must complete synchronously. A nested wait or a resumable handler that would suspend the update raises a located panic. A local tail handler can finish synchronously.
+An installed `with` receiver has a readers-or-writer guard. Moved and suspended calls keep their own guards. A `Ref.update` callback must complete synchronously. A nested wait or an explicit `resume` during the update raises a located panic. A local tail handler can finish synchronously.
 
 Child tasks inherit fresh prompt destinations. Each child snapshots the current ordinary clause captures, preserving sharing between its own references to a lexical cell. Explicit `Ref` identity and the guarded receiver of an enclosing `with` remain shared. An inherited resume may replace a child's answer. The runtime checks compatible answer types when the child actually requests that operation.
 

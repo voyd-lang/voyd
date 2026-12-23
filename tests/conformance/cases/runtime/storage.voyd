@@ -74,6 +74,29 @@ pub fn shared_replacement() -> i32
   assert(cell.get().y == 9)
   cell.get().x
 
+trait Adjustment
+  fn step(self, from: i32) -> i32
+
+pub fn local_update() -> i32
+  let cell = Ref(38)
+  let outcome = cell.try_update() do(~value):
+    let next =
+      try
+        Adjustment::step(value) + 1
+      Adjustment::step(tail, n):
+        let conflict = cell.try_update() do(~other):
+          other = 0
+        match conflict
+          Err: tail(n + 3)
+          Ok: tail(-1)
+    value = next
+    next
+  match outcome
+    Ok { value }:
+      assert(cell.get() == value)
+      value
+    Err: -1
+
 trait Editable
   fn replace_and_report(~self) -> (i32, i32)
   fn current(self) -> i32

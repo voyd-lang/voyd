@@ -2059,6 +2059,15 @@
           }
         },
         {
+          "id": "runtime.storage.local-update",
+          "title": "a synchronous tail handler retains the enclosing Ref lock until its callback returns",
+          "entryName": "local_update",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
           "id": "runtime.storage.trait-replacement",
           "title": "dynamic replacement returns a tuple and can switch implementations",
           "entryName": "trait_replacement",

@@ -249,12 +249,15 @@ def check_adapter(store, module, driver, artifact):
     if imports != [("voyd", "external")]:
         raise AssertionError(f"Unexpected adapter imports {imports}")
     calls = []
+    available = True
 
     def triple(index, value):
         operation = artifact["sites"][index]["operation"]
         if operation["id"] != "tests:runtime/math@1::triple" or operation["effects"]:
             raise AssertionError(f"Unexpected synchronous call {operation}")
         calls.append(value)
+        if not available:
+            raise Trap("Adapter unavailable")
         return value * 3
 
     adapter = Module.from_file(store.engine, HERE / "external.wat")
@@ -269,6 +272,22 @@ def check_adapter(store, module, driver, artifact):
     if exports["triple"](store, 14) != 42:
         raise AssertionError("Direct adapter call failed")
     with link_entry(store, instance, driver, exports["via_adapter"]) as step:
+        # An imported trap must clear the pending initializer on unwind.
+        # The next entry retries, and only successful initialization sticks.
+        available = False
+        try:
+            step("start")
+        except Trap as error:
+            if "Adapter unavailable" not in str(error):
+                raise
+            if exports["$panicSite"](store) != -1:
+                raise AssertionError("Imported trap reported as a Voyd panic")
+            step("reset")
+            if exports["$metric.liveFrames"](store):
+                raise AssertionError("Failed initializer retained its caller")
+        else:
+            raise AssertionError("Adapter failure did not abort initialization")
+        available = True
         for _ in range(2):
             step("start")
             op = expect_request(step, artifact, "tests:runtime/math@1::remote", 21)
@@ -277,8 +296,8 @@ def check_adapter(store, module, driver, artifact):
             step("resume", 42)
             check_consumed(step)
             expect_done(step, 42)
-    if calls != [14, 7]:
-        raise AssertionError(f"Initializer was replayed, saw calls {calls}")
+    if calls != [14, 7, 7]:
+        raise AssertionError(f"Unexpected initializer attempts, saw calls {calls}")
 
     check_isolation(store, instance, driver, artifact)
 

@@ -53,14 +53,6 @@ export function frames(r: Names, count: number) {
     (func $pushFrame (param $k eqref) (param $code i32) (param $pc i32) (param $env eqref) (result eqref)
       (struct.new $Frame (local.get $k) (local.get $code) (local.get $pc) (local.get $env)
         (call $handlers (local.get $k)) (call $scope (local.get $k))))
-    ;; A synchronous callback has a real Wasm caller waiting for its value.
-    ;; Link it to the active chain for cleanup, with no inherited handlers.
-    (func $guard (param $code i32) (param $pc i32) (param $env eqref) (param $scopeBit i32) (result eqref)
-      (struct.new $Frame (global.get $active) (local.get $code) (local.get $pc)
-        (local.get $env) (ref.null eq) (i32.or (call $scope (global.get $active)) (local.get $scopeBit))))
-    (func $sync (param $id i32) (param $args eqref) (result eqref)
-      (return_call $call (local.get $id) (local.get $args)
-        (call $guard (i32.const ${Frame.Sync}) (i32.const 0) (ref.null eq) (i32.const 1))))
     (func $resumeState (param $k eqref) (param $v eqref) (result eqref)
       (local $code i32) (local $next eqref)
       (loop $pop
@@ -82,12 +74,12 @@ export function frames(r: Names, count: number) {
           (then (call $release (local.get $k))))
         (if (i32.eq (local.get $code) (i32.const ${Frame.Update}))
           (then
-            (local.set $v (call $commit (local.get $k) (local.get $v)))
+            (local.set $v (call $finishUpdate (call $pc (local.get $k)) (call $env (local.get $k)) (local.get $v)))
             (global.set $active (local.get $next))
             (return (local.get $v))))
         (if (i32.eq (local.get $code) (i32.const ${Frame.Constant}))
           (then
-            (call $publish (local.get $k) (local.get $v))
+            (call $publishConstant (call $pc (local.get $k)) (local.get $v))
             (global.set $active (local.get $next))
             (return (local.get $v))))
         (local.set $k (local.get $next))
@@ -105,9 +97,9 @@ export function frames(r: Names, count: number) {
         (if (i32.eq (local.get $code) (i32.const ${Frame.Access}))
           (then (call $release (local.get $k))))
         (if (i32.eq (local.get $code) (i32.const ${Frame.Update}))
-          (then (call $unlock (local.get $k))))
+          (then (call $unlock (call $env (local.get $k)))))
         (if (i32.eq (local.get $code) (i32.const ${Frame.Constant}))
-          (then (call $discardConstant (local.get $k))))
+          (then (call $discardConstant (call $pc (local.get $k)))))
         (local.set $k (call $parent (local.get $k)))
         (br $drop)))
   `;

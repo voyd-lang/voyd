@@ -14,6 +14,7 @@ import { codec, codecOps } from "./codec.js";
 import { collections } from "./collections.js";
 import { floats } from "./float.js";
 import { format } from "./format.js";
+import { guardedValues } from "./guarded-values.js";
 import { messagepack } from "./messagepack.js";
 import { metadata } from "./metadata.js";
 import { MetadataImage } from "./metadata-image.js";
@@ -75,6 +76,7 @@ function runtimeHelpers(program: Program) {
   return [
     calls(program),
     assertions(program),
+    guardedValues(program, program.bodies.length),
     outcomes(program),
     program.backend.helpers(program),
     records(program),
