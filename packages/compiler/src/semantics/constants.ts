@@ -5,13 +5,16 @@ import type { Checked, World } from "./check.js";
 import type { IR } from "./codegen-view/index.js";
 import { runtime, type Value } from "./ir.js";
 import type { SymbolRef } from "./modules.js";
-import { display } from "./types.js";
 
 /** Check every initializer, including unused declarations. Evaluation is a
  * regular Wasm function, memoized by the host once per instance on first use.
  * A cache of compiler artifacts must never contain initialized runtime values. */
 export function checkConstants(world: World): void {
-  for (const ref of declarations(world)) initializer(world, ref);
+  for (const ref of declarations(world)) {
+    const fn = initializer(world, ref);
+    if (ref.decl.kind === "const" && !ref.decl.type)
+      world.definitions.inferred(ref.decl, fn.result!);
+  }
 }
 
 /** Dynamic dispatch targets become available after function checking. */
@@ -62,12 +65,6 @@ function initializer(world: World, ref: SymbolRef): Checked {
   const value = body.expr(decl.value, type);
   if (type?.id === "void") body.coerce(value, type, decl.value.span);
   body.finish(value);
-  if (!decl.type) {
-    const definition = world.analysis.definitions.find(
-      (d) => d.span === (decl.nameSpan ?? decl.span),
-    );
-    if (definition) definition.type = display(fn.result!);
-  }
   if (fn.needs.size) {
     fail(
       decl.span,

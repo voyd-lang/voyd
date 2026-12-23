@@ -90,7 +90,13 @@ export const hasParam = (t: Ty): boolean =>
   t.args.some(hasParam) ||
   (t.kind === "record" && t.fields.some((f) => hasParam(f.type))) ||
   (t.kind === "union" && t.variants.some(hasParam));
-export const display = (t: Ty) => t.id.replace(/(?:[\w-]+::)+/g, "");
+/** Hide compiler-assigned type variable IDs and namespace prefixes in
+ * editor text, preserving quoted labels verbatim. */
+export const display = (t: Ty) =>
+  t.id.replace(
+    /"(?:\\.|[^"\\])*"|\$\d+:|(?:[\p{ID_Continue}-]+::)+/gu,
+    (token) => (token.startsWith('"') ? token : ""),
+  );
 export const byName = (m: BoundModule, name: string, span?: Span) =>
   m
     .lookup(name, span)
@@ -400,9 +406,14 @@ export class Types {
     key: string,
     alias?: { ref: SymbolRef; args: Ty[] },
   ): Ty {
-    const origins = t.kind === "record"
-      ? t.fields.map(({ decl, type }) => [decl?.span.file, decl?.span.start, sourceKey(type)])
-      : (t.kind === "union" ? t.variants : t.args).map(sourceKey);
+    const origins =
+      t.kind === "record"
+        ? t.fields.map(({ decl, type }) => [
+            decl?.span.file,
+            decl?.span.start,
+            sourceKey(type),
+          ])
+        : (t.kind === "union" ? t.variants : t.args).map(sourceKey);
     const site = JSON.stringify([key, origins, alias?.args.map(sourceKey)]);
     const previous = this.sites.get(site);
     if (previous) return previous;
@@ -471,7 +482,11 @@ export class Types {
         .sort()
         .join("|");
     const canonical = this.save({ ...base(id, "union"), variants });
-    if (variants.every((member, i) => sourceKey(canonical.variants[i]!) === sourceKey(member)))
+    if (
+      variants.every(
+        (member, i) => sourceKey(canonical.variants[i]!) === sourceKey(member),
+      )
+    )
       return canonical;
     return variants.every(
       (member, i) => layoutKey(canonical.variants[i]!) === layoutKey(member),

@@ -17,7 +17,10 @@ import {
   Workspace,
 } from "../index.js";
 
-const root = mkdtempSync(path.join(tmpdir(), "voyd-editor-")).replaceAll("\\", "/");
+const root = mkdtempSync(path.join(tmpdir(), "voyd-editor-")).replaceAll(
+  "\\",
+  "/",
+);
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 const entryPath = root + "/src/main.voyd";
 const uri = toFileUri(entryPath);
@@ -47,7 +50,11 @@ function project(source: string) {
     ]),
   });
   const doc = analysis.documents.get(entryPath)!;
-  const at = (offset: number) => ({ analysis, uri, position: doc.positionAt(offset) });
+  const at = (offset: number) => ({
+    analysis,
+    uri,
+    position: doc.positionAt(offset),
+  });
   return { analysis, doc, at };
 }
 
@@ -67,14 +74,20 @@ describe("Voyd editor analysis", () => {
     expect(definitionsAtPosition(owner)).toEqual([
       {
         uri: toFileUri(model),
-        range: { start: { line: 1, character: 10 }, end: { line: 1, character: 15 } },
+        range: {
+          start: { line: 1, character: 10 },
+          end: { line: 1, character: 15 },
+        },
       },
     ]);
     const variant = at(source.lastIndexOf("Sent") + 1);
     expect(definitionsAtPosition(variant)).toEqual([
       {
         uri: toFileUri(model),
-        range: { start: { line: 2, character: 2 }, end: { line: 2, character: 6 } },
+        range: {
+          start: { line: 2, character: 2 },
+          end: { line: 2, character: 6 },
+        },
       },
     ]);
     const alias = at(source.lastIndexOf("advance") + 1);
@@ -85,7 +98,9 @@ describe("Voyd editor analysis", () => {
     expect(hoverAtPosition(alias)?.contents).toMatchObject({
       value: expect.stringContaining("Double the initial count."),
     });
-    expect(referencesAtPosition({ ...alias, includeDeclaration: false })).toHaveLength(3);
+    expect(
+      referencesAtPosition({ ...alias, includeDeclaration: false }),
+    ).toHaveLength(3);
   });
 
   it("renames a declaration across files without rewriting the local import alias", () => {
@@ -97,7 +112,9 @@ describe("Voyd editor analysis", () => {
     expect(TextDocument.applyEdits(doc, changes[uri]!)).toBe(
       source.replace("twice", "double_count"),
     );
-    expect(prepareRenameAtPosition(at(source.lastIndexOf("advance")))).toBeNull();
+    expect(
+      prepareRenameAtPosition(at(source.lastIndexOf("advance"))),
+    ).toBeNull();
   });
 
   it("identifies an inferred local independently from a same-named parameter", () => {
@@ -108,7 +125,9 @@ describe("Voyd editor analysis", () => {
     expect(hoverAtPosition(use)?.contents).toMatchObject({
       value: expect.stringContaining("count: i32"),
     });
-    const changes = renameAtPosition({ ...use, newName: "total" })!.changes![uri]!;
+    const changes = renameAtPosition({ ...use, newName: "total" })!.changes![
+      uri
+    ]!;
     expect(TextDocument.applyEdits(doc, changes)).toBe(
       "fn keep(count: i32) = count\npub fn main() -> i32\n  let total = 7\n  keep(total)",
     );
@@ -116,7 +135,8 @@ describe("Voyd editor analysis", () => {
   });
 
   it("rejects a rename that would change which local an expression reads", () => {
-    const code = "pub fn main() -> i32\n  let count = 7\n  let other = 4\n  count + other";
+    const code =
+      "pub fn main() -> i32\n  let count = 7\n  let other = 4\n  count + other";
     const use = project(code).at(code.lastIndexOf("count"));
     expect(renameAtPosition({ ...use, newName: "other" })).toBeNull();
   });
@@ -124,7 +144,9 @@ describe("Voyd editor analysis", () => {
   it("keeps bundled declarations read-only and exposes a navigable library URI", () => {
     const code = "fn hold(item: Optional<i32>) -> Optional<i32> = item";
     const use = project(code).at(code.indexOf("Optional") + 1);
-    expect(definitionsAtPosition(use)[0]?.uri).toBe("voyd-library:/std/optional.voyd");
+    expect(definitionsAtPosition(use)[0]?.uri).toBe(
+      "voyd-library:/std/optional.voyd",
+    );
     expect(prepareRenameAtPosition(use)).toBeNull();
   });
 
@@ -140,9 +162,13 @@ describe("Voyd editor analysis", () => {
       openDocuments: new Map([[file, source]]),
     });
     expect(analysis.diagnostics).toEqual([]);
-    const position = analysis.documents.get(file)!.positionAt(source.lastIndexOf("length"));
+    const position = analysis.documents
+      .get(file)!
+      .positionAt(source.lastIndexOf("length"));
     const cursor = { analysis, uri: toFileUri(file), position };
-    expect(definitionsAtPosition(cursor)[0]?.uri).toBe(toFileUri(dir + "/pkg.voyd"));
+    expect(definitionsAtPosition(cursor)[0]?.uri).toBe(
+      toFileUri(dir + "/pkg.voyd"),
+    );
     expect(prepareRenameAtPosition(cursor)).toBeNull();
   });
 
@@ -162,20 +188,55 @@ describe("Voyd editor analysis", () => {
     ["Stage::", ["Waiting", "Sent"]],
     ["Clock::", ["now"]],
     ["person?.", ["nickname"]],
-  ] as const)("offers valid members while the expression ends in %s", (tail, expected) => {
-    const code = "use src::model::all\nfn show(person: Optional<Profile>) -> i32\n  " + tail;
-    const { at, analysis } = project(code);
-    const diagnostics = [...analysis.diagnostics];
-    const labels = completionsAtPosition(at(code.length)).map((item) => item.label);
-    expect(labels.sort()).toEqual([...expected].sort());
-    expect(analysis.diagnostics).toEqual(diagnostics);
-  });
+  ] as const)(
+    "offers valid members while the expression ends in %s",
+    (tail, expected) => {
+      const code =
+        "use src::model::all\nfn show(person: Optional<Profile>) -> i32\n  " +
+        tail;
+      const { at, analysis } = project(code);
+      const diagnostics = [...analysis.diagnostics];
+      const labels = completionsAtPosition(at(code.length)).map(
+        (item) => item.label,
+      );
+      expect(labels.sort()).toEqual([...expected].sort());
+      expect(analysis.diagnostics).toEqual(diagnostics);
+    },
+  );
 
   it("offers only in-scope local names on a new line inside a function", () => {
-    const code = "fn other(local: i32) = local\npub fn main() -> i32\n  let count = 1\n  ";
-    const labels = completionsAtPosition(project(code).at(code.length)).map((item) => item.label);
+    const code =
+      "fn other(local: i32) = local\npub fn main() -> i32\n  let count = 1\n  ";
+    const labels = completionsAtPosition(project(code).at(code.length)).map(
+      (item) => item.label,
+    );
     expect(labels).toContain("count");
     expect(labels).not.toContain("local");
+  });
+
+  it("shows the declaring type parameter throughout a generic body checked at several types", () => {
+    const code = [
+      "fn relay<U>(value: U) = keep(value)",
+      "fn keep<T>(input: T)",
+      "  let answer = input",
+      "  answer",
+      "pub fn count() = keep(42)",
+      "pub fn enabled() = keep(false)",
+    ].join("\n");
+    const { analysis, at } = project(code);
+    expect(analysis.diagnostics).toEqual([]);
+    for (const [word, signature] of [
+      ["keep(42)", "fn keep<T>(input: T) -> T"],
+      ["input", "input: T"],
+      ["answer", "answer: T"],
+      ["enabled", "pub fn enabled() -> bool"],
+    ]) {
+      const use = at(code.lastIndexOf(word));
+      expect(hoverAtPosition(use)?.contents).toEqual({
+        kind: "markdown",
+        value: "~~~voyd\n" + signature + "\n~~~",
+      });
+    }
   });
 
   it("keeps declaration locations for equal record layouts passed through a generic call", () => {
@@ -194,7 +255,9 @@ describe("Voyd editor analysis", () => {
     expect(definitionsAtPosition(second)[0]?.range.start).toEqual(
       doc.positionAt(code.lastIndexOf("title:")),
     );
-    expect(referencesAtPosition({ ...second, includeDeclaration: false })).toHaveLength(1);
+    expect(
+      referencesAtPosition({ ...second, includeDeclaration: false }),
+    ).toHaveLength(1);
   });
 
   it("uses the alias's source declaration when two visible types have the same spelling", () => {
@@ -240,10 +303,12 @@ describe("Voyd editor analysis", () => {
     expect(analysis.diagnostics).toEqual([]);
     const operation = definitionsAtPosition(at(code.indexOf("take(1)")));
     expect(operation[0]?.uri).toBe(toFileUri(model));
-    expect(definitionsAtPosition(at(code.indexOf("take(tail")))).toEqual(operation);
-    expect(definitionsAtPosition(at(code.indexOf("tail(None")))[0]?.range.start).toEqual(
-      doc.positionAt(code.indexOf("tail,")),
+    expect(definitionsAtPosition(at(code.indexOf("take(tail")))).toEqual(
+      operation,
     );
+    expect(
+      definitionsAtPosition(at(code.indexOf("tail(None")))[0]?.range.start,
+    ).toEqual(doc.positionAt(code.indexOf("tail,")));
     for (const site of ["take(1)", "take(tail"]) {
       const prefix = code.slice(0, code.indexOf(site));
       const items = completionsAtPosition(project(prefix).at(prefix.length));
@@ -263,13 +328,16 @@ describe("Voyd editor analysis", () => {
     ].join("\n");
     const { at, analysis } = project(code);
     expect(analysis.diagnostics).toEqual([]);
-    expect(hoverAtPosition(at(code.lastIndexOf("resume")))?.contents).toMatchObject({
+    expect(
+      hoverAtPosition(at(code.lastIndexOf("resume")))?.contents,
+    ).toMatchObject({
       value: expect.stringContaining("resume: fn(String) -> i32"),
     });
   });
 
   it("keeps hover and definition available while a member is being typed", () => {
-    const code = "type Request = { query: { page?: i32 } }\nfn show(req: Request) = req.query.";
+    const code =
+      "type Request = { query: { page?: i32 } }\nfn show(req: Request) = req.query.";
     const { at, analysis, doc } = project(code);
     const error = analysis.diagnostics[0];
     expect(error?.phase).toBe("parse");
@@ -280,7 +348,9 @@ describe("Voyd editor analysis", () => {
     expect(definitionsAtPosition(cursor)[0]?.range.start).toEqual(
       doc.positionAt(code.indexOf("query")),
     );
-    expect(completionsAtPosition(at(code.length)).map((item) => item.label)).toContain("page");
+    expect(
+      completionsAtPosition(at(code.length)).map((item) => item.label),
+    ).toContain("page");
     expect(analysis.diagnostics).toEqual([error]);
     expect(prepareRenameAtPosition(cursor)).toBeNull();
   });
@@ -292,13 +362,19 @@ describe("Voyd editor analysis", () => {
       return completionsAtPosition(project(code).at(code.length));
     };
     expect(items("<").map((item) => item.label)).toEqual(["badge"]);
-    expect(items('<badge mood="ready" ').map((item) => item.label)).toEqual(["aria_label"]);
+    expect(items('<badge mood="ready" ').map((item) => item.label)).toEqual([
+      "aria_label",
+    ]);
     const suggested = items('<badge mood="ready" aria-');
-    expect(suggested).toMatchObject([{ label: "aria-label", textEdit: { newText: "aria-label" } }]);
+    expect(suggested).toMatchObject([
+      { label: "aria-label", textEdit: { newText: "aria-label" } },
+    ]);
     const code = start + '<badge mood="ready" />';
     const { analysis, at } = project(code);
     expect(analysis.diagnostics).toEqual([]);
-    expect(definitionsAtPosition(at(code.indexOf("badge")))[0]?.uri).toBe(toFileUri(model));
+    expect(definitionsAtPosition(at(code.indexOf("badge")))[0]?.uri).toBe(
+      toFileUri(model),
+    );
     expect(hoverAtPosition(at(code.indexOf("mood")))?.contents).toMatchObject({
       value: expect.stringContaining("mood: String"),
     });
@@ -317,11 +393,16 @@ describe("Voyd editor analysis", () => {
     ].join("\n");
     const labels = (tail: string) => {
       const code = start + tail;
-      return completionsAtPosition(project(code).at(code.length)).map((item) => item.label);
+      return completionsAtPosition(project(code).at(code.length)).map(
+        (item) => item.label,
+      );
     };
     expect(labels("<but")).toEqual(["button"]);
     expect(labels("<button disabled={false} on_")).toEqual(["on_click"]);
-    expect(labels("<button on_click={Action::").sort()).toEqual(["Close", "Select"]);
+    expect(labels("<button on_click={Action::").sort()).toEqual([
+      "Close",
+      "Select",
+    ]);
     expect(labels("<h1>{book.")).toContain("title");
     expect(labels("<h1>{book.title}</")).toEqual(["h1"]);
     expect(labels("<h1>Reading</")).toEqual(["h1"]);
@@ -337,7 +418,9 @@ describe("Voyd editor analysis", () => {
       "    print(req.b)",
     ].join("\n");
     const { at } = project(code);
-    expect(completionsAtPosition(at(code.length - 1)).map((item) => item.label)).toEqual(["body"]);
+    expect(
+      completionsAtPosition(at(code.length - 1)).map((item) => item.label),
+    ).toEqual(["body"]);
   });
 
   it("completes only the exports of an aliased package", () => {
@@ -347,7 +430,10 @@ describe("Voyd editor analysis", () => {
       openDocuments: new Map([
         [entryPath, code],
         [root + "/src/geo/pkg.voyd", "pub use self::probes::length as measure"],
-        [root + "/src/geo/probes.voyd", "pub fn length() -> i32 = 3\npub fn extra() -> i32 = 9"],
+        [
+          root + "/src/geo/probes.voyd",
+          "pub fn length() -> i32 = 3\npub fn extra() -> i32 = 9",
+        ],
       ]),
     });
     const position = analysis.documents.get(entryPath)!.positionAt(code.length);
@@ -374,12 +460,16 @@ describe("Voyd editor analysis", () => {
   });
 
   it("groups variants, fields and tests by their source declarations", () => {
-    const code = 'union Event\n  Changed { id: i32 }\n  Closed\ntest "event":\n  assert(true)';
+    const code =
+      'union Event\n  Changed { id: i32 }\n  Closed\ntest "event":\n  assert(true)';
     const symbols = documentSymbols(project(code).analysis, uri);
     expect(symbols).toMatchObject([
       {
         name: "Event",
-        children: [{ name: "Changed", children: [{ name: "id" }] }, { name: "Closed" }],
+        children: [
+          { name: "Changed", children: [{ name: "id" }] },
+          { name: "Closed" },
+        ],
       },
       { name: 'test "event"' },
     ]);
@@ -395,7 +485,9 @@ describe("Voyd editor analysis", () => {
     });
     expect(fixes).toHaveLength(1);
     const source = TextDocument.applyEdits(doc, fixes[0]!.edit!.changes![uri]!);
-    expect(source).toBe(code.replace("pub fn", "use super::model::twice\r\npub fn"));
+    expect(source).toBe(
+      code.replace("pub fn", "use super::model::twice\r\npub fn"),
+    );
     expect(project(source).analysis.diagnostics).toEqual([]);
   });
 
@@ -411,12 +503,16 @@ describe("Voyd editor analysis", () => {
     expect(first.diagnostics).toEqual([]);
     expect(workspace.project(main)).toBe(first);
     workspace.update(toFileUri(module), "pub fn value() -> bool = true");
-    expect(workspace.project(main).diagnosticsByUri.get(main)?.[0]?.message).toContain("bool");
+    expect(
+      workspace.project(main).diagnosticsByUri.get(main)?.[0]?.message,
+    ).toContain("bool");
     workspace.close(toFileUri(module));
     expect(workspace.project(main).diagnostics).toEqual([]);
     writeFileSync(module, "pub fn value() -> i32 = false");
     workspace.invalidate();
-    expect(workspace.project(main).diagnosticsByUri.has(toFileUri(module))).toBe(true);
+    expect(
+      workspace.project(main).diagnosticsByUri.has(toFileUri(module)),
+    ).toBe(true);
   });
 
   it("uses the importing application when a package in the same directory omits the module", () => {
@@ -426,7 +522,10 @@ describe("Voyd editor analysis", () => {
     writeFileSync(dir + "/pkg.voyd", "pub fn local() -> i32 = 3");
     const main = toFileUri(dir + "/main.voyd");
     const model = toFileUri(dir + "/model.voyd");
-    workspace.update(main, "use src::model::scale\npub fn main() -> i32 = scale()");
+    workspace.update(
+      main,
+      "use src::model::scale\npub fn main() -> i32 = scale()",
+    );
     workspace.update(model, "pub fn scale() -> i32 = 7");
     const analysis = workspace.project(model);
     expect(analysis).toBe(workspace.project(main));

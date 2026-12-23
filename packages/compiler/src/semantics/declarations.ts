@@ -33,7 +33,8 @@ export function validateDeclarations(world: World): void {
     for (const decl of module.ast.declarations) {
       if (decl.kind === "fn") {
         const sig = signature(world, catalog.free.get(decl)!);
-        checkOverload(signatures, module.name, sig);
+        if ((module.symbols.get(decl.name)?.length ?? 0) > 1)
+          checkOverload(signatures, module.name, sig);
         if (decl.attrs.some((attr) => attr.name === "external"))
           adapters.push(sig);
       } else if (

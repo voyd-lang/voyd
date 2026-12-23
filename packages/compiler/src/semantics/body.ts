@@ -183,7 +183,7 @@ export class Body {
     const type = parameter?.displayType ?? display(valueType);
     const payload = valueType.kind === "union" && optionalPayload(valueType);
     const owner = (payload || valueType).origin?.decl;
-    this.world.analysis.definitions.push({
+    this.world.definitions.local(this.scope, {
       kind: parameter ? "parameter" : "variable",
       name,
       span: binding.span,

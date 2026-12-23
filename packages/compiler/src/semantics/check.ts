@@ -1,4 +1,5 @@
 import { checkConstants, checkConstantDependencies } from "./constants.js";
+import { Definitions } from "./definitions.js";
 import { GenericOperations } from "./generic-operations.js";
 import { Requirements } from "./requirements.js";
 import { selectReachable } from "./reachable.js";
@@ -17,7 +18,6 @@ import { forwardsWitness } from "./witness.js";
 import type { FunctionView, ProgramCodegenView } from "./codegen-view/index.js";
 import type { Program } from "./modules.js";
 import {
-  display,
   hasParam,
   layoutKey,
   Types,
@@ -72,7 +72,11 @@ export class World {
   readonly analysis: Analysis;
   readonly options: CompileOptions;
 
-  constructor({ program, analysis, options }: CheckRequest, context?: Catalog) {
+  constructor(
+    { program, analysis, options }: CheckRequest,
+    context?: Catalog,
+    readonly definitions = new Definitions(analysis),
+  ) {
     this.program = program;
     this.analysis = analysis;
     this.options = options;
@@ -115,7 +119,7 @@ export class World {
 
   build(): ProgramCodegenView {
     validateDeclarations(this);
-    const templates = new World(this, this.catalog);
+    const templates = new World(this, this.catalog, this.definitions);
     validateTemplates(templates);
     templates.verifyRows();
     const { entry } = this.program;
@@ -149,7 +153,7 @@ export class World {
         names.set(decl, [entryName]);
         this.tests.push({ entryName, title: decl.test, span: decl.span });
       }
-      const { view } = this.function(this.catalog.signature(c));
+      const { view } = this.declaration(this.catalog.signature(c));
       view.exportNames = names.get(decl) ?? [];
       if (external.has(decl)) view.exportedExternal = true;
     }
@@ -157,7 +161,7 @@ export class World {
       if (impl.module.trusted || impl.env.size) continue;
       for (const decl of impl.decl.methods) {
         if (decl.generics.length) continue;
-        this.function(
+        this.declaration(
           this.catalog.signature({ ...impl, receiver: impl.target, decl }),
         );
       }
@@ -293,6 +297,13 @@ export class World {
     return fn;
   }
 
+  declaration(sig: Signature): Checked {
+    const fn = this.definitions.declaration(sig, () => this.function(sig));
+    if (!sig.decl.result && sig.decl.test === undefined)
+      this.definitions.inferred(sig.decl, fn.result!);
+    return fn;
+  }
+
   function(sig: Signature, site?: Span): Checked {
     const { decl, module } = sig;
     const key = [
@@ -372,15 +383,6 @@ export class World {
         "access",
       );
     body.finish(value);
-    if (!decl.result && decl.test === undefined) {
-      const def = this.analysis.definitions.find(
-        (d) => d.span === (decl.nameSpan ?? decl.span),
-      );
-      if (def) {
-        def.type = display(fn.result!);
-        def.signature += " -> " + def.type;
-      }
-    }
     this.verifyRow(sig, fn);
     return fn;
   }

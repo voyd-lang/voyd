@@ -82,7 +82,10 @@ tag names and attribute labels, including those from a custom library.
   enter the diagnostic stream or a rename.
 - An editor change, close or file watcher event invalidates project results.
   The next query checks the graph again. Byte-identical source text can reuse
-  its parsed tree and line offsets. Semantic checking is synchronous, and
+  its parsed tree, declaration text, path tokens and line offsets. Each analysis
+  resolves imports and infers types from the current graph. Inferred signatures
+  use the declaration’s own generic parameters across calls at different types.
+  Semantic checking is synchronous, and
   compiler diagnostics stop at the first blocking error per graph. Large edits
   can delay the next query while this check runs.
 
@@ -143,5 +146,11 @@ Timing and peak memory vary with the machine and compiler revision.
 
 | Entry and leaf modules | Functions in leaves | Median clean | Median post-edit | Median hover | Speedup | Peak RSS |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 501 | 42,500 | 366 ms | 237 ms | 3.6 ms | 1.55× | 1,161 MiB |
-| 1,101 | 99,000 | 961 ms | 561 ms | 7.4 ms | 1.71× | 2,541 MiB |
+| 501 | 42,500 | 327 ms | 162 ms | 2.9 ms | 2.02× | 1,025 MiB |
+| 1,101 | 99,000 | 797 ms | 403 ms | 6.7 ms | 1.98× | 2,430 MiB |
+
+Before caching syntax, median post-edit times on these workloads were 233 ms
+and 556 ms. To measure the built language server, first run `npm run build`,
+then use the same environment variables with
+`node tests/performance/scripts/language-server.mjs`. That run measured
+133 ms and 353 ms after edits, with speedups of 1.93× and 1.70×.

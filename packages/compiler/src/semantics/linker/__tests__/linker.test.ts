@@ -297,6 +297,52 @@ pub use NumberSource::read`,
     expect(() => build(files, options)).toThrow(/Ambiguous module/);
   });
 
+  it("reuses syntax while inferring fresh declaration types after a dependency edit", () => {
+    const parseCache = new Map();
+    const source = `#!no_prelude
+use self::leaf::value
+/// Return the current value.
+pub fn relay() = id(value())
+fn id<T>(input: T) = input
+pub fn other() = id(false)
+let original = relay()`;
+    const build = (value: string) => {
+      const result = analyze({
+        entryPath: "pkg.voyd",
+        source,
+        parseCache,
+        readFile: (path) =>
+          path === "leaf.voyd"
+            ? "#!no_prelude\npub fn value() = " + value
+            : undefined,
+      });
+      expect(result.diagnostics).toEqual([]);
+      return result;
+    };
+    const first = build("42");
+    const second = build("false");
+    expect(second.modules["pkg.voyd"]).toBe(first.modules["pkg.voyd"]);
+    for (const [analysis, type] of [
+      [first, "i32"],
+      [second, "bool"],
+    ] as const) {
+      const named = (name: string) =>
+        analysis.definitions.filter((d) => d.name === name);
+      expect(named("relay")).toMatchObject([
+        {
+          signature: "pub fn relay() -> " + type,
+          doc: "Return the current value.",
+          type,
+        },
+      ]);
+      expect(named("original")).toMatchObject([{ type }]);
+      expect(named("id")).toMatchObject([
+        { signature: "fn id<T>(input: T) -> T" },
+      ]);
+      expect(named("input")).toMatchObject([{ type: "T" }]);
+    }
+  });
+
   it("settles pending re-exports before probing same-named files", () => {
     for (const selected of ["Version", "all"]) {
       const { entry, modules } = build(
@@ -351,12 +397,14 @@ fn private_op(n: i32) -> i32`,
     });
     expect(checked.diagnostics).toEqual([]);
     const view = selectReachable(checked.view!);
-    expect(view.functions).toMatchObject([{
-      debugName: "src::convert",
-      exportedExternal: true,
-      exportNames: [],
-      params: ["i32"],
-    }]);
+    expect(view.functions).toMatchObject([
+      {
+        debugName: "src::convert",
+        exportedExternal: true,
+        exportNames: [],
+        params: ["i32"],
+      },
+    ]);
   });
 
   it("retains test helpers only for selected tests while still checking unused code", () => {
