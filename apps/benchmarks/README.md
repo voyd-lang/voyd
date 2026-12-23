@@ -51,3 +51,17 @@ Each language renders the same three spheres over a checkerboard. The scene uses
 Full mode renders ten warmup frames and twelve measured frames at 320×180. Quick mode uses two warmups and four measurements at 96×54. The clock covers the render call through the completed RGB buffer. Compilation, instance startup, copying bytes out of Wasm, file I/O, hashing and PNG generation are outside the interval. Each invocation creates fresh output. The Voyd renderer has no Wasm imports. The driver checks the byte count and SHA-256 of every RGB frame against the two agreed reference images for that resolution, including during warmup.
 
 The table reports the median frame time and its reciprocal in frames per second. Inspect the PNGs in the output directory or read [the Voyd renderer](voyd/ray.voyd) to change the scene. An intentional scene change requires comparing all five renderers again before updating the reference hashes.
+
+## Measured example
+
+Two full runs at `f4dad32b` on an Apple M5 Ultra used Node 26.15.1, Rust 1.99.1, Apple Swift 6.4.2, OpenJDK 21.0.13.1 and Go 1.27.5. The first ran in table order and the second ran in reverse. Both used four client workers. All five programs agreed on both camera positions in every frame.
+
+| Language | HTTP req/s | Reverse req/s | HTTP p95 ms | Reverse p95 ms | ms/frame | Reverse ms/frame |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Voyd | 47,454 | 46,899 | 0.288 | 0.287 | 514.074 | 514.293 |
+| Rust | 121,160 | 132,346 | 0.111 | 0.109 | 5.193 | 5.217 |
+| Swift | 97,801 | 101,120 | 0.142 | 0.122 | 6.816 | 6.816 |
+| Java | 68,000 | 67,170 | 0.142 | 0.145 | 11.980 | 12.060 |
+| Go | 96,854 | 110,427 | 0.160 | 0.149 | 5.267 | 5.359 |
+
+HTTP throughput varied more than frame times. The order of Swift and Go changed between runs. A separate V8 CPU profile over four warm Voyd frames attributed about 41% of samples to the runtime field lookup helper and 14% to vector construction. The optimized module boxes each of the three numeric components. A useful next experiment is to give known record fields fixed offsets and store the numbers directly, then rerun the same pixel checks.

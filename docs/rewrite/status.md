@@ -17,7 +17,7 @@ Use Node 26, npm 11 and the locked dependencies. Run `npm ci --include=optional`
 
 Started from clean `563c8d04`. After `npm ci`, use `npm run install:global` to build and install a self-contained npm distribution with both CLI commands. Verified the installed commands outside the repository, including a POSIX installation pinned to Node 26 with no Node on PATH. The [Binaryen stress probe](../../tests/performance/README.md) validated and resumed ten modules after eight compiler heap resizes.
 
-Run `npm run bench -- --quick` to check [all five implementations](../../apps/benchmarks/README.md), then `npm run bench` for measured samples. The next performance investigation is direct access to numeric record fields in the raytracer.
+Run `npm run bench -- --quick` to check [all five implementations](../../apps/benchmarks/README.md), then `npm run bench` for measured samples. At `f4dad32b` both execution orders passed with identical RGB bytes. See [measurements](../../apps/benchmarks/README.md#measured-example) for the comparison and the case for investigating numeric record access. A fresh archive passed `npm ci`, the global install, execution after moving the checkout, and removal of the temporary install. The main checkout passed `npm run check`, `npm test`, `npm run test:rewrite:measure` and `npm run test:distributions`.
 
 ## Portable runtime follow-up
 
