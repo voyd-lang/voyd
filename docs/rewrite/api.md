@@ -1,5 +1,18 @@
-# Product interface
+# Compiler entry points
 
-See packages/compiler/src/api.ts. The compiler exports compile(options:CompileOptions): CompileResult, analyze(options:CompileOptions): Analysis, parse({file,source}:SourceFile):Module and all api.ts types via @voyd-lang/compiler. @voyd-lang/compiler/analysis.js exports analyze, parse and api.ts types independently of Binaryen. All compiler paths are POSIX slash separated. Entry path may be virtual for source. Supply readFile for imported paths. Compiler resolves modules from the entry directory. std bundled by compiler, pkg::web included. Source lookup returns undefined for missing file. Cache AST by path+exact contents, recheck transitive imports on every call.
+Use [the SDK](../../packages/sdk/README.md) to compile, run, test or serve an application. The SDK manages disk or in-memory module loading, program lifetimes, data conversion and grants. The CLI and browser playground both use the SDK.
 
-SDK createSdk({compilerCache?:"memory"|"none"}) with async sdk.compile({source?,entryPath?,files?,optimize?,optimizationLevel?,emitWasmText?,instrument?,includeTests?,roots?:{src?,std?,pkgDirs?:string[]},pkgDirs?:string[],packages?:Record<string,string>}) accepts in-memory files and Node filesystem paths. Return compiler CompileResult augmented on success with tests:artifact.tests, run(options:RunOptions):Promise<unknown>, runManaged(options), measure(options):Promise<Metrics & {value:unknown}>. Support sdk.run({wasm,...options}), expose types, diagnostics, source tests, doc generation, Node/browser integration. All compiler entry selection uses entryName. Runtime API in abi.md. CLI use these SDK methods, commands via existing bins and src/cli.ts.
+For tooling, [the compiler API](../../packages/compiler/src/api.ts) separates analysis from emission. Import `parse` and `analyze` from `@voyd-lang/compiler/analysis.js` in clients that need no backend. Import `compile` from `@voyd-lang/compiler` to produce the module. The caller supplies an entry path and source text or a file reader. Missing files return `undefined`. Paths use forward slashes. `resolvePackage` maps a package name to its source directory. Trusted library text comes only from the compiler's own bundle.
+
+```js
+import { analyze } from "@voyd-lang/compiler/analysis.js";
+const analysis = analyze({
+  entryPath: "/src/main.voyd",
+  source: "pub fn main() -> i32 = 42",
+});
+console.log(analysis.diagnostics, analysis.definitions);
+```
+
+Diagnostics and navigation refer to half-open UTF-16 source offsets. The parse cache keys each file by path and exact source. Every request relinks dependencies and rechecks signatures, access, effects and bodies. [The backend contract](../architecture/codegen-semantics-boundary.md) describes what crosses from that check to Binaryen.
+
+Use `node --conditions=voyd-source --import tsx` to resolve local TypeScript sources while working on this repository. Published consumers use the ordinary package exports, including when a bundler enables its development condition.

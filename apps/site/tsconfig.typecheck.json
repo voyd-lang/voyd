@@ -1,5 +1,5 @@
 {
-  "extends": ["../../tsconfig.typecheck.base.json", "./tsconfig.json"],
+  "extends": ["../../tsconfig.dev.json", "./tsconfig.json"],
   "compilerOptions": {
     "lib": ["DOM", "DOM.Iterable", "ES2024"],
     "verbatimModuleSyntax": false,

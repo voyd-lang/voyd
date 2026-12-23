@@ -82,3 +82,34 @@ it("prioritizes explicit roots and validates the published source entry", async 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it("rediscovers inherited package roots between builds and diagnoses malformed settings", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "voyd-resolution-"));
+  const app = path.join(root, "consumer");
+  const sourceRoot = path.join(app, "src");
+  const settings = (dir: string, entry: unknown) =>
+    writeFile(
+      path.join(dir, "package.json"),
+      JSON.stringify({ voyd: { packageDirectories: entry } }),
+    );
+  const build = () => createPackageResolver({ sourceRoot })("color");
+  try {
+    for (const directory of [root, app]) {
+      await mkdir(path.join(directory, "deps/color"), { recursive: true });
+      await writeFile(
+        path.join(directory, "deps/color/pkg.voyd"),
+        "pub let red = 1",
+      );
+    }
+    await settings(root, ["./deps"]);
+    expect(build()).toBe(path.join(root, "deps/color").replaceAll("\\", "/"));
+    await settings(app, ["./deps"]);
+    expect(build()).toBe(path.join(app, "deps/color").replaceAll("\\", "/"));
+    await settings(app, [" "]);
+    expect(build).toThrow(/voyd\.packageDirectories.*non-empty/);
+    await writeFile(path.join(app, "package.json"), "{");
+    expect(build).toThrow(/Cannot read .*package.json/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

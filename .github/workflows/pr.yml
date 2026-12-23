@@ -31,6 +31,9 @@ jobs:
         run: npm test
       - name: Inspect standalone npm consumers
         run: npm run test:distributions
+        env:
+          VOYD_BROWSER_TEST: "1"
+          VOYD_BROWSER: /usr/bin/google-chrome
       - name: Exercise the playground, Reading Room and VX in Chrome
         run: npm run test:browser
         env:

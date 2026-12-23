@@ -1,258 +1,93 @@
-# Agent Quick Reference For Idiomatic Voyd
+# Voyd quick reference
 
-This is a fast pre-flight for agents writing or reviewing Voyd source in this
-repo, especially under `packages/std` and `.voyd` compiler/smoke fixtures. It
-does not replace the language reference. When syntax or semantics are in
-question, check `packages/reference/docs` and the existing tests before
-guessing.
+Use the [language overview](../voyd-rewrite/voyd-language-overview.md) for semantics and the [native tests](../voyd-rewrite/language.voyd) for complete runnable examples. The compiler, SDK, editor and playground use the same language. Check the [testing guide](testing/README.md) before changing coverage.
 
-## Read These First
+## Start with a file
 
-- `packages/reference/docs/syntax.md`: indentation, clauses, calls, lambdas.
-- `packages/reference/docs/functions.md`: overloads, labels, defaults, effects.
-- `packages/reference/docs/types/effects.md`: effect declarations, rows, handlers.
-- `packages/reference/docs/types/objects.md`, `traits.md`, `value-types.md`,
-  `unions.md`, and `enums.md`: the main type families.
-- `packages/reference/docs/modules.md` and `visibility.md`: imports, package
-  exports, `pub`, `api`, and `pri`.
-- For std API work, skim nearby files in `packages/std/src` and matching
-  `*.test.voyd` files before adding a new spelling.
-
-## Syntax Shape
-
-- Voyd is indentation-sensitive. Use two-space indentation.
-- Blocks return their last expression.
-- Use `=` only for single-expression declarations or bindings.
-- Multi-line `if`, `match`, `while`, and `for` use clause syntax with `:`.
-- Single-line `if` expressions use `then:`.
-- Prefer parenthesized calls in ordinary code. Unparenthesized calls are for
-  DSL-like paths where readability is clearly better.
+Use two spaces for an indented block. Calls take parentheses. Blocks produce their last expression. Align clauses with their head and put a colon after each condition, pattern, test title or callback head.
 
 ```voyd
-fn clamp_sign(value: i32) -> i32
-  if
-    value < 0: -1
-    value > 0: 1
-    else: 0
+fn distance(a: i32, b: i32) -> i32
+  if a > b then: a - b else: b - a
 
-fn inc(value: i32) = value + 1
+pub fn main() -> i32 = distance(8, 50)
+
+test "distance is symmetric":
+  assert(distance(4, 9) == distance(9, 4))
 ```
 
-## Functions, Labels, And Calls
+Run a standalone file with `node apps/cli/bin/vt.js --run path/to/main.voyd`. Run its tests with `node apps/cli/bin/vt.js test path/to/main.voyd --fail-empty-tests`. Use `--opt` for release and `--check` to inspect a source error without running the program.
 
-- Declare functions with `fn`; exported top-level functions use `pub fn`.
-- Return types may be omitted when local inference is obvious, but public APIs
-  are clearer with explicit returns.
-- Put effect rows between the parameter list and return type:
-  `fn read(path: Path): Fs -> Result<String, IoError>`.
-- Pure functions can omit the row. Use `: () -> T` when you need to spell a
-  closed pure function type or keep consistency with low-level wrappers.
-- Labeled parameters are declared by wrapping a group in `{ ... }`.
-- Use labels for APIs with more than two non-`self` parameters unless there is
-  a strong readability reason not to.
-- Labels can differ from local parameter names: `{ to end: f64, at t: f64 }`.
-- Optional parameters use `?`; default parameters use `=`.
-- Do not combine `?` and `=` on the same parameter.
-- In generic functions, defaulted parameters need explicit types.
+Whole numbers default to `i32`, fractional literals to `f64`. A suffix or expected type can select a width for a literal. Use `to_i64`, `to_i32`, `to_f32` and `to_f64` for explicit conversions. Integer overflow panics in both builds. Use `wrapping_add`, `wrapping_sub` or `wrapping_mul` for deliberate wraparound. Boolean expressions use `and`, `or` and `not`. A half-open range uses `..` and an inclusive range uses `..=`.
+
+## Values and permission
+
+An `object` introduces a nominal type. A `type` is a transparent alias. A structural parameter accepts a wider value whose required fields are visible. Generic constraints can combine records and traits with `&`. A writable parameter must preserve the actual storage type. A `~` immediately before the argument lends that storage exclusively for one call.
 
 ```voyd
-pub fn lerp(start: f64, { to end: f64, at t: f64 }) -> f64
-  start + ((end - start) * t)
+object Point { x: i32, y: i32 }
+type XY = { x: i32, y: i32 }
 
-pub fn split(
-  source: StringSlice,
-  { on separator: i32, max_splits?: i32, keep_empty?: bool }
-) -> Array<StringSlice>
-  source.split(on: separator, max_splits: max_splits, keep_empty: keep_empty)
+fn reset<T: XY>(~point: T) -> void
+  point.x = 0
+  point.y = 0
+
+pub fn main() -> i32
+  var p = Point { x: 12, y: 30 }
+  let saved = () => p.x + p.y
+  reset(~p)
+  saved()
 ```
 
-## Overloads And API Design
+Use `let` for an immutable binding, `var` for writable storage and `Ref(value)` for shared identity. Captures, ordinary arguments, field storage, iteration and returns preserve values. Read a shared cell with `get()` and call `update() do(~value):` for a synchronous edit. A callback inside an update may never suspend. The only implicit writable argument is the receiver in dot syntax. A method taking `~self` may declare `-> ~self` to keep a chain on that receiver.
 
-- Use overloads for the same conceptual operation, not unrelated behavior.
-- Overloads are selected by argument types and labels. They may not differ only
-  by return type.
-- Prefer semantic names and labels over type-encoded suffixes.
-- For public APIs that accept `StringSlice`, provide a `String` overload with
-  identical behavior. Make one overload a thin forwarder.
-- Use labels to distinguish overlapping overload families:
-  `contains(value)`, `contains(where: pred)`, `slice(from: start, to: end)`.
+## Variants, absence and failure
 
 ```voyd
-pub fn write(value: StringSlice): Output -> Result<Unit, IoError>
-  write(value, StdOut {})
+union Event
+  Selected { id: i32 }
+  Cancelled
 
-pub fn write(value: String): Output -> Result<Unit, IoError>
-  write(value.as_slice())
+fn selection(event: Event) -> Optional<i32>
+  match event
+    Selected { id }: Some { value: id }
+    Cancelled: None {}
+
+pub fn main() -> i32
+  let event: Event = Event::Selected { id: 42 }
+  selection(event) ?? 0
 ```
 
-## Effects
+A union is identified by its set of nominal alternatives. Qualified members from two separately declared families are distinct. Match exhaustively, or add `else:`. An `is` test narrows a read. Use `?.` for optional fields or methods, `??` for a lazy fallback, and postfix `?` to return a compatible failure from the enclosing function. A `Result<T, E>` has `Ok { value }` and `Err { error }`. Reserve `panic` for unrecoverable failures.
 
-- Declare public effects with stable dotted ids:
-  `@effect(id: "voyd.std.fs")`.
-- Effect names are UpperCamelCase; operation names are snake_case.
-- Canonical effect operation declarations omit `fn` inside `eff` blocks.
-- Effect operations may overload. Handler clauses for overloaded operations
-  annotate each non-continuation parameter, for example `Log::write(tail,
-  value: i32):`.
-- Use `@operation(id: "...")` for stable host-facing operation identities;
-  operation IDs are unique within an effect.
-- The first operation parameter is continuation behavior:
-  `resume` may resume zero or one time; `tail` must tail-resume exactly once
-  before returning or propagating another effect.
-- Exported effectful APIs must spell their effect row explicitly. Smoke tests
-  enforce this. Exported pure APIs may omit the row.
-- Use `try` to handle effects completely. Use `try open` to handle selected
-  operations and forward the remaining open row.
-- Higher-order callbacks can be effect-polymorphic. Use `fn() -> T` for an
-  omitted callback row, `fn() : Async -> T` for a closed row, and
-  `fn() : (Async, open) -> T` when a required effect should leave the rest open.
+## Calls and capabilities
 
 ```voyd
-@effect(id: "voyd.std.output")
-pub eff Output
-  write_op(tail, request: OutputWriteRequest) -> OutputResult
+trait Clock
+  fn now(self) -> i64
 
-pub fn print(value: StringSlice): Output -> void
-  match(write_line(value))
-    Ok<Unit>:
-      void
-    Err<IoError>:
-      void
+object Fixed { time: i64 }
+impl Clock for Fixed
+  fn now(self) -> i64 = self.time
 
-fn call<T>(cb: fn() : (Async, open) -> T) : (open) -> T
-  try open
-    cb()
-  Async::await(tail, value):
-    tail(value + 1)
+fn read<T>(work: fn() -> T) -> T
+  work()
+
+fn later({ by seconds: i64 = 1i64 }): Clock -> i64
+  read(() => Clock::now()) + seconds
+
+pub fn main(): () -> i64
+  with Clock = Fixed { time: 40i64 }
+    later(by: 2i64)
 ```
 
-## Data Types
+- Parameters in braces take labels. An optional label uses `?`. A default may read earlier arguments. Evaluate supplied arguments in written order and omitted defaults in parameter order.
+- Dot lookup checks inherent methods, trait methods, then visible free functions. The expected result can fill a missing type argument after selection. Function values use `fn(T) -> U`. A trailing `do(x):` supplies a callback.
+- A trait value dispatches through its stored implementation. `Clock::now()` requests the operation from the surrounding context. `with` installs a scoped copy. Ordinary bodies infer effects. A trait requirement without a row promises `: ()`. An exported function names each concrete capability it adds. An omitted callback row forwards the caller's requirements.
+- Under `try`, line up operation clauses with the `try` keyword. Each normal path of a tail clause ends in exactly one `tail(...)`. A `resume fn` clause may resume zero or one time. `try open` forwards uncovered operations outward. Both kinds can suspend.
 
-- Use structural aliases when shape compatibility is the point:
-  `type Point = { x: i32, y: i32 }`.
-- Use `obj` when the type needs nominal identity, hidden fields, recursive
-  structure, shared state, or trait-object use.
-- Use `val` for small fixed-layout value-semantic data such as vectors, colors,
-  intervals, and other math-heavy records.
-- Unions contain nominal object/value variants. `Optional<T>` is
-  `Some<T> | None`; `Result<T, E>` is `Ok<T> | Err<E>`.
-- Enums are the stable surface for named variant families that fit enum syntax.
-- Construct nominal values with object-literal or constructor-call syntax.
+## Modules and tools
 
-```voyd
-pub val Vec3 {
-  x: f64,
-  y: f64,
-  z: f64
-}
+A file is a module. Export declarations and fields with `pub`. Use `pub use self::geometry::{ Point, origin }` in `pkg.voyd` to expose a package API. Import a dependency with `use pkg::name::item`. [The prelude](../packages/std/src/prelude.voyd) supplies the common names. Other modules use explicit imports, for example `use std::msgpack::{ encode, decode }`. An external operation requires its adapter grant. For output use the `output::Output` capability and the CLI's `--allow-output` flag.
 
-pub obj Path {
-  pri raw: String
-}
-
-impl Path
-  api fn init(value: StringSlice) -> Path
-    Path { raw: value.to_string() }
-```
-
-## Traits, Impl Blocks, And Methods
-
-- Traits describe behavior for nominal types.
-- Methods live in `impl` blocks.
-- Use `self` for value/immutable receiver access and `~self` for mutation.
-- Methods can be called with dot syntax. Ordinary functions can also be used in
-  UFCS style when the first argument is the receiver.
-- Operator overloads are named with quoted operators, for example
-  `fn '+'(self, other: Vec3) -> Vec3`.
-
-```voyd
-trait Sequence<T>
-  fn iter(self) -> Iterator<T>
-
-impl Vec3
-  fn '+'(self, other: Vec3) -> Vec3
-    Vec3 { x: self.x + other.x, y: self.y + other.y, z: self.z + other.z }
-```
-
-## Mutability
-
-- `let` bindings are immutable; `var` bindings are reassignable.
-- Field mutation requires mutable access with `~`.
-- Use `let ~value = ...` for a local mutable object binding.
-- Function and method parameters must also request mutable access explicitly:
-  `fn reset(~point: Point) -> void`, `fn push(~self, value: T) -> void`.
-- Module-level `let ~value = ...` is not supported.
-
-## Option, Result, And Early Returns
-
-- Prefer explicit `match` when branching on `Option` or `Result` carries
-  behavior or diagnostics.
-- Use `??` for simple optional fallback and `?.` for simple optional chaining.
-- Construct options/results with `Some<T> { value }`, `None {}`,
-  `Ok<T> { value }`, and `Err<E> { error }`.
-- `return` is valid and commonly used for guard exits, but expression-oriented
-  code is preferred when it remains clear.
-
-```voyd
-fn count_or_zero(value: Option<i32>) -> i32
-  value ?? 0
-
-fn unwrap_count(result: Result<i32, IoError>) -> i32
-  match(result)
-    Ok<i32> { value }:
-      value
-    Err<IoError>:
-      0
-```
-
-## Modules And Visibility
-
-- Import paths start with `self::`, `super::`, `src::`, `std::`, or `pkg::`.
-  Bare paths are not valid in `use` declarations.
-- `pub` in ordinary modules means package-visible.
-- `pkg.voyd` controls the public package API through `pub use` or `pub ...`
-  re-exports.
-- Members visible across package boundaries require `api` when their owning
-  type is exported.
-- Use `pri` for fields or methods that should stay private to the owning object.
-
-```voyd
-use std::result::types::all
-use std::string::type::{ String, StringSlice }
-
-// pkg.voyd
-pub self::fs
-pub std::result::types::{ Result, Ok, Err }
-```
-
-## Std And Compiler Contributor Habits
-
-- Before inventing syntax, find a nearby example in `packages/std/src`,
-  `tests/conformance/cases`, `tests/integration/fixtures`, or
-  `packages/compiler/src/semantics/__tests__/__fixtures__`.
-- Prefer std wrappers over raw `__*` intrinsics. Raw intrinsic declarations are
-  std/compiler surface only.
-- Keep low-level intrinsic wrappers small and typed, with the `@intrinsic`
-  declaration next to the wrapper.
-- Keep public std APIs documented with `///`; use `//!` for module docs.
-- Put behavior tests near the owning layer. For portable language behavior,
-  prefer `tests/conformance`; for cross-package behavior, prefer
-  `tests/integration`; for std module behavior, prefer existing
-  `packages/std/src/*.test.voyd` files when ownership is local.
-- Do not paper over compiler bugs by adding odd annotations to fixtures unless
-  the test is specifically about such an annotation. Fix the root compiler path
-  when the request is a compiler bug.
-
-## Pre-Submit Checklist For Voyd Source
-
-- Did you use two-space indentation and valid clause syntax?
-- Are public effectful APIs annotated with explicit effect rows?
-- Did you use labeled parameters for multi-argument APIs where labels clarify
-  roles?
-- Are `String` and `StringSlice` overloads paired for public string APIs?
-- Are mutable receivers and parameters marked with `~` only where mutation is
-  needed?
-- Did you choose `type`, `obj`, `val`, `trait`, `enum`, or union based on the
-  semantics rather than habit?
-- Are `pub`, `api`, and `pri` used at the correct boundary?
-- Did you match nearby std/compiler test style before adding new test shape?
+The [Reading Room application](../examples/reading-room/src/main.voyd) demonstrates typed routes and HTML. Standard HTML elements come from `use std::vx::all`. [The web guide](rewrite/web.md) covers registration and request effects. [The SDK guide](../packages/sdk/README.md) covers in-memory source, grants, data boundaries and cancellation.

@@ -1,144 +1,57 @@
 # Voyd
 
-Voyd is a programming language that compiles to WebAssembly. The project sits
-between Rust and TypeScript in abstraction level: explicit enough to stay
-predictable, high-level enough to build real applications without fighting the
-runtime.
+Voyd is a statically typed language for WebAssembly. Functions, closures and data use value semantics. You can lend storage for an update, share identity with a `Ref`, and give a program explicit capabilities for its interactions with the host.
+
+## Run a program
+
+Use Node 26 with npm 11. Run these commands at the repository root.
+
+```sh
+npm ci
+node apps/cli/bin/vt.js --run example.voyd
+```
+
+The [example](example.voyd) returns `42`. The source CLI runs the TypeScript compiler directly. After `npm run build`, `node apps/cli/bin/voyd.js` uses the compiled distribution.
 
 ```voyd
-fn fib(n: i32) -> i32
-  if n < 2:
-    n
-  else:
-    fib(n - 1) + fib(n - 2)
+fn distance(a: i32, b: i32) -> i32
+  if a > b then: a - b else: b - a
 
 pub fn main() -> i32
-  fib(10)
+  distance(8, 50)
 ```
 
-## Status
+Start [Reading Room](docs/rewrite/application.md) with `npm run example`. Open [localhost](http://127.0.0.1:3000/) and switch libraries. [The application](examples/reading-room/src/main.voyd) has typed GET and POST routes, checked input, recoverable errors, server rendering and a hydrated view. [Its library module](examples/reading-room/src/library.voyd) substitutes two implementations of a trait and keeps a dictionary snapshot.
 
-Voyd is pre-release and not ready for production use yet. Expect breaking
-changes while the language, runtime, and tooling continue to settle.
-
-## Highlights
-
-- Compiles to WebAssembly
-- Structural and nominal types
-- Traits and generic constraints
-- Algebraic effects
-- Macros used for real surface-language features
-- CLI, SDK, language server, docs site, and VSCode extension in one repo
-
-## Install and try it
-
-Install the CLI:
-
-```bash
-npm i -g @voyd-lang/cli
+```sh
+node apps/cli/bin/vt.js test examples/reading-room --exact "previewing the last copy keeps the original shelf"
+node apps/cli/bin/vt.js test voyd-rewrite/language.voyd --opt
+node apps/cli/bin/vt.js --emit-ir-ast example.voyd
+node apps/cli/bin/vt.js --emit-wasm-text --opt example.voyd
 ```
 
-Run a program:
+## Build something
 
-```bash
-voyd --run ./src/main.voyd
-```
+Run `node apps/cli/bin/vt.js bootstrap my-project --template console` to create a starter in a new directory. The other templates are `web-ssr` and `vx-spa`. From the starter directory run `npm install`, then `npm test`. Use `--help` for the command's options. The [SDK](packages/sdk/README.md) also accepts in-memory source, exposes typed calls and reports diagnostics at the original source spans.
 
-Compile a program:
+- [Language overview](voyd-rewrite/voyd-language-overview.md) and [quick reference](docs/agent-voyd-quick-reference.md)
+- [Install the VS Code extension or start the language server](docs/rewrite/editor.md)
+- [Run the interactive playground](apps/site/README.md)
+- [Standard library](docs/rewrite/stdlib.md), [web](docs/rewrite/web.md), [VX](docs/rewrite/vx.md) and [data formats](docs/rewrite/data.md)
+- [Compiler boundary](docs/architecture/codegen-semantics-boundary.md), [runtime ABI](docs/rewrite/abi.md) and [design decisions](docs/rewrite/decisions.md)
 
-```bash
-voyd --emit-wasm ./src
-```
+## Check the checkout
 
-Inspect compiler output:
-
-```bash
-voyd --emit-ir-ast ./src/main.voyd
-voyd --emit-wasm-text --opt ./src/main.voyd
-```
-
-Generate API documentation:
-
-```bash
-voyd doc --out docs.html
-```
-
-## Use the SDK
-
-For JavaScript or TypeScript integrations, use the SDK:
-
-```bash
-npm i @voyd-lang/sdk
-```
-
-```ts
-import { createSdk } from "@voyd-lang/sdk";
-
-const sdk = createSdk();
-const result = await sdk.compile({
-  source: `pub fn main() -> i32
-  42
-`,
-});
-
-if (result.success) {
-  const value = await result.run<number>({ entryName: "main" });
-  console.log(value);
-}
-```
-
-See [packages/reference/docs/sdk.md](./packages/reference/docs/sdk.md) for more.
-
-## Documentation
-
-- Language reference: [packages/reference/docs](./packages/reference/docs)
-- Local docs site: `http://localhost:5173/docs`
-- Architecture note: [docs/architecture/codegen-semantics-boundary.md](./docs/architecture/codegen-semantics-boundary.md)
-
-## Monorepo layout
-
-- `apps/cli`: `voyd` / `vt` command line entrypoints
-- `apps/site`: `voyd.dev` docs and playground
-- `apps/vscode`: VSCode extension
-- `packages/compiler`: parser, semantics, and Wasm codegen
-- `packages/language-server`: LSP server
-- `packages/sdk`: public compile/run/test APIs
-- `packages/lib`: shared runtime and tooling helpers
-- `packages/js-host`: JS host runtime for executing compiled modules
-- `packages/std`: standard library source bundle
-- `packages/reference`: language reference source and generated nav bundle
-- `tests/conformance`: implementation-independent Voyd language conformance
-- `tests/integration`: cross-package SDK, std, host, web, and VX coverage
-- `tests/performance`: opt-in benchmarks and large regression programs
-
-## Develop locally
-
-Install workspace dependencies:
-
-```bash
-npm install
-```
-
-Useful commands:
-
-```bash
-npm test
-npm run typecheck
+```sh
+npm run check
 npm run build
-npm run dev
+npm test
+npm run test:rewrite:measure
+npm run test:perf
+npm run test:distributions
+npm run test:browser
 ```
 
-Voyd-specific helpers:
+The default suite includes the frozen acceptance harness, native tests, compiler, SDK, command-line and editor contracts. The last command needs Chrome. Set `VOYD_BROWSER` to an alternate executable if necessary. [Testing](docs/testing/README.md) describes isolated lanes and reproducibility.
 
-```bash
-vt --emit-parser-ast ./path/to/file.voyd
-vt --run ./path/to/file.voyd
-vt --emit-wasm-text --opt ./path/to/file.voyd
-```
-
-## Contributing
-
-The codebase is organized around a clear compiler boundary: semantics produce a
-codegen view, and Wasm codegen consumes that view rather than typing internals.
-If you are changing the compiler, start with
-[docs/architecture/codegen-semantics-boundary.md](./docs/architecture/codegen-semantics-boundary.md).
+Programs need explicit host grants. A host adapter is trusted JavaScript and controls the access it grants. The runtime supports cooperative cancellation. Use a separate worker or process for hard time and memory limits. See the [host guide](packages/js-host/README.md).

@@ -9,7 +9,7 @@ const projectRoot = fileURLToPath(new URL(".", import.meta.url));
 export default defineConfig({
   plugins: [
     tsconfigPaths({
-      projects: [resolve(projectRoot, "tsconfig.typecheck.base.json")],
+      projects: [resolve(projectRoot, "tsconfig.dev.json")],
     }),
   ],
   build: {
@@ -19,16 +19,9 @@ export default defineConfig({
       fileName: () => "browser/index.js",
     },
     rollupOptions: {
-      // Keep dependencies as external; consumers' bundlers will resolve them.
-      // This prevents bundling large deps like binaryen by default and avoids
-      // pulling in Node-only deps (glob/minipass) via optional paths.
-      external: [
-        /^(binaryen|@msgpack\/msgpack)$/,
-        /^glob(\/.*)?$/,
-        /^minipass(\/.*)?$/,
-        /^path-scurry(\/.*)?$/,
-        /^node:.*/, // any Node builtins referenced deep inside externals
-      ],
+      // Match the SDK manifest. Leave Binaryen and the wire codec to
+      // the consuming browser bundler.
+      external: ["binaryen", "@msgpack/msgpack"],
     },
     target: "esnext",
     sourcemap: true,

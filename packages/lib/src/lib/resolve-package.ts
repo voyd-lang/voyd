@@ -1,6 +1,5 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { resolveVoydPackageDirectories } from "./package-directories.js";
 
 /** Resolve only requested package names. Cache the search path for one build,
  * so changes to package.json, new packages and removals show up on the next. */
@@ -17,12 +16,7 @@ export const createPackageResolver = ({
   const exactFile = createFileLookup();
   return (name) => {
     if (!/^[\p{L}_][\p{L}\p{N}_-]*$/u.test(name)) return undefined;
-    directories ??= discover
-      ? resolveVoydPackageDirectories({
-          sourceRoot,
-          additionalPackageDirectories: pkgDirs,
-        })
-      : pkgDirs.map((dir) => path.resolve(sourceRoot, dir));
+    directories ??= searchPath(sourceRoot, pkgDirs, discover);
 
     for (const directory of directories) {
       for (const candidate of [name, `@voyd-lang/${name}`]) {
@@ -109,3 +103,44 @@ const findPackageSource = (
     isFile(path.join(directory, "pkg.voyd")),
   );
 };
+
+/** The explicit roots win, followed by the nearest package's settings,
+ * settings inherited from its ancestors, then ordinary npm installations. */
+function searchPath(
+  sourceRoot: string,
+  explicit: readonly string[],
+  discover: boolean,
+): string[] {
+  const root = path.resolve(sourceRoot);
+  const result = new Set(explicit.map((dir) => path.resolve(root, dir)));
+  if (!discover) return [...result];
+  const installations: string[] = [];
+  for (let dir = root; ; dir = path.dirname(dir)) {
+    const manifest = path.join(dir, "package.json");
+    if (statSync(manifest, { throwIfNoEntry: false })?.isFile()) {
+      let configured: unknown;
+      try {
+        configured = JSON.parse(readFileSync(manifest, "utf8"))?.voyd
+          ?.packageDirectories;
+      } catch (error) {
+        throw new Error("Cannot read " + manifest, { cause: error });
+      }
+      if (configured !== undefined) {
+        if (
+          !Array.isArray(configured) ||
+          configured.some((entry) => typeof entry !== "string" || !entry.trim())
+        )
+          throw new Error(
+            "Expected voyd.packageDirectories in " +
+              manifest +
+              " to be an array of non-empty strings",
+          );
+        for (const entry of configured) result.add(path.resolve(dir, entry));
+      }
+    }
+    installations.push(path.join(dir, "node_modules"));
+    if (dir === path.dirname(dir)) break;
+  }
+  for (const installation of installations) result.add(installation);
+  return [...result];
+}

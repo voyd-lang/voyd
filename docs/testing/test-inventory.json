@@ -144,12 +144,6 @@
     "rationale": "Binaryen passes must affect the target module and restore global settings even when optimization fails."
   },
   {
-    "file": "packages/lib/src/lib/__tests__/package-directories.test.ts",
-    "owner": "package-unit",
-    "disposition": "package-local",
-    "rationale": "Package directory configuration combines explicit roots, inherited metadata and installed locations with validation."
-  },
-  {
     "file": "packages/lib/src/lib/__tests__/resolve-package.test.ts",
     "owner": "package-unit",
     "disposition": "package-local",

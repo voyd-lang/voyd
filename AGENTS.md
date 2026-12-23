@@ -1,8 +1,7 @@
 # Voyd Programming Language
 
 This repository contains the implementation of the voyd programming language.
-voyd is a level between rust and typescript in terms of abstraction. It
-compiles to webassembly.
+Voyd compiles to WebAssembly with WasmGC. Use Node 26 and npm workspaces.
 
 # Directory Index
 
@@ -12,14 +11,17 @@ compiles to webassembly.
 - `packages/compiler`: Parser, semantics, and Wasm codegen pipeline.
 - `packages/language-server`: LSP server built on compiler + std.
 - `packages/sdk`: Public Node/browser/deno APIs for compile/run/test flows.
-- `packages/lib`: Shared runtime/tooling utilities (CLI helpers, binaryen helpers).
+- `packages/lib`: Shared Wasm ABI, Binaryen, package discovery and grammars.
 - `packages/vx-dom`: Browser/server VX DOM renderer and hydration APIs.
 - `packages/js-host`: JS host runtime used for executing compiled modules.
 - `packages/std`: Standard library source bundle (Voyd source).
 - `packages/reference`: Language reference source/build scripts.
+- `packages/web`: HTTP and route declarations, backed by the SDK.
+- `packages/package-adapter` and `packages/markdown`: External contracts and a working adapter.
+- `voyd-rewrite`: Original design and frozen acceptance inputs.
 - `tests/conformance`: Portable language behavior for every compiler implementation.
 - `tests/integration`: Cross-package SDK/std/host/product behavior.
-- `tests/performance`: Opt-in benchmarks and large external regressions.
+- `tests/performance`: Opt-in storage, recursion and language server measurements.
 - `docs/architecture`: Design constraints and cross-module contracts.
 
 # Architecture Overview
@@ -51,7 +53,8 @@ compiles to webassembly.
 
 # Debugging
 
-A cli is available after `npm link`
+Use `node apps/cli/bin/vt.js` for the source CLI or `npx vt` after `npm ci`.
+Run `npm run bundle:sources` after editing the bundled standard library or web sources.
 
 Helpful commands:
 
@@ -67,6 +70,7 @@ for ownership, portable conformance, CI lanes, and test-cost expectations.
 
 - `npm test` (runs the complete deterministic correctness suite). Always
   confirm this passes before finishing.
+- `npm run test:rewrite` runs the immutable language suite. Use `npm run test:rewrite:measure` for its three opt-in budgets.
 - `npm run check` (runs typechecking, linting and the test-inventory check).
 - `npx vitest <path-to-test>`
 
