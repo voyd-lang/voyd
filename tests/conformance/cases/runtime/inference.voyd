@@ -92,3 +92,35 @@ pub fn inferred_bounds() -> i32
   let b = again(item)
   let c = contents(item)
   a + b + c
+
+trait Sensor<T>
+  fn now(self) -> i32
+
+object Probe {}
+impl<T> Sensor<T> for Probe
+  fn now(self) -> i32 = 14
+
+fn measure() -> i32 = Sensor<bool>::now()
+
+fn apply<T>(observe: fn(): Sensor<T> -> i32) -> i32 = observe()
+
+fn observer<T>() -> fn(): Sensor<T> -> i32
+  () => Sensor<T>::now()
+
+pub fn row_arguments(): () -> i32
+  with Sensor<bool> = Probe {}
+    let get: fn(): Sensor<bool> -> i32 = observer()
+    let call: fn(fn(): Sensor<bool> -> i32): Sensor<bool> -> i32 = apply
+    apply(measure) + call(measure) + get()
+
+fn recursive<T>(n: i32) -> i32
+  if n > 0:
+    let reader = next<T>()
+    return reader(n - 1)
+  Sensor<Array<T>>::now()
+
+fn next<T>() -> fn(i32) -> i32 = recursive<T>
+
+pub fn recursive_rows(): () -> i32
+  with Sensor<Array<i32>> = Probe {}
+    next<i32>()(2)

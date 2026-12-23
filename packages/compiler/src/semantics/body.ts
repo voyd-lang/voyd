@@ -144,7 +144,10 @@ export class Body {
       return type.fields.some((field) => this.unresolved(field.type));
     if (type.kind === "union")
       return type.variants.some((t) => this.unresolved(t));
-    return type.args.some((t) => this.unresolved(t));
+    return (
+      type.args.some((t) => this.unresolved(t)) ||
+      !!type.fn?.row?.types.some((t) => this.unresolved(t))
+    );
   }
   extent: Span;
   constructor(
@@ -415,7 +418,9 @@ export class Body {
         const returned = result
           ? this.coerce(value, result, e.value?.span ?? span)
           : value;
-        this.owner.returns.push({ type: returned.type, input: returned.input });
+        // Like an implicit final expression, contribute the actual source
+        // of effects before widening it to the declared return contract.
+        this.owner.returns.push({ type: value.type, input: value.input });
         return {
           type: builtin("never"),
           ir: lexicalExit(this, "return", span, returned),

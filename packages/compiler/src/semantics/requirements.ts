@@ -11,7 +11,7 @@ import type { Checked } from "./check.js";
 /** Omitted rows are inferred as a least fixed point. Requirements arriving
  * via an input callback and requirements introduced by the body are distinct
  * facts even when they request the very same operation. */
-type Need = { trait: string; operation?: string; via?: Input };
+export type Need = { trait: string; operation?: string; via?: Input };
 export type Mask = Map<string, Set<string> | "all">;
 export type Forwarding = {
   /** Invoke a supplied callback, attributing its requirements to that input. */
@@ -73,10 +73,18 @@ export class Requirements {
     return this.facts.get(source) ?? this.inherited?.known(source);
   }
 
-  /** Lifted closures can themselves be passed as callback arguments. Only
-   * a settled row has complete information about all its concrete uses. */
+  /** Rechecking a recursive reference must retain operation identity
+   * (for partial handlers) and callback provenance (for public APIs). */
+  *requirements(source: Checked): Iterable<Need> {
+    for (const [trait, ops] of this.known(source) ?? [])
+      for (const [operation, origins] of ops)
+        for (const via of origins) yield { trait, operation, via };
+  }
+
+  /** A lifted closure can itself be passed as a callback. Recursive
+   * origins are checked again if the graph gains an independent use. */
   captured(source: Checked): Source | undefined {
-    if (!source.needs.size || this.pending(source)) return;
+    if (!source.needs.size) return;
     const effects = new Map<string, Set<Input>>();
     effect: for (const [trait, ops] of this.known(source) ?? []) {
       const group = new Set<Input>();

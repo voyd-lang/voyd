@@ -235,6 +235,15 @@
             "kind": "equals",
             "value": 42
           }
+        },
+        {
+          "id": "effects.forwarded-inputs.recursive",
+          "title": "recursive wrappers preserve pure results and the origin of an input effect",
+          "entryName": "recursive",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
         }
       ]
     },
@@ -391,6 +400,23 @@
       ]
     },
     {
+      "id": "effects.method-bound",
+      "entry": "cases/effects/method-bound.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.method-bound.rejected",
+          "title": "a concrete method must also honor its own narrower bound",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "Clock::now()",
+            "code": "effect",
+            "mentions": ["Clock", "row"]
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.method-priority",
       "entry": "cases/effects/method-priority.voyd",
       "modes": ["debug", "optimized"],
@@ -536,6 +562,57 @@
           "expect": {
             "kind": "equals",
             "value": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.recursive-lambda",
+      "entry": "cases/effects/recursive-lambda.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.recursive-lambda.rejected",
+          "title": "a lambda must meet its closed bound after recursive inference",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "(): () -> i32 => read(n)",
+            "code": "effect",
+            "mentions": ["row"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.recursive-sources",
+      "entry": "cases/effects/recursive-sources.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.recursive-sources.rejected",
+          "title": "a recursive helper can introduce the same effect as its input",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "relay",
+            "code": "effect",
+            "mentions": ["Clock", "declare"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.recursive-storage",
+      "entry": "cases/effects/recursive-storage.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.recursive-storage.rejected",
+          "title": "a returned record cannot hide an effect discovered after its recursive callback was checked",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "make().again(1)",
+            "code": "effect",
+            "mentions": ["Clock", "row"]
           }
         }
       ]
@@ -1327,6 +1404,24 @@
           "expect": {
             "kind": "equals",
             "value": 42
+          }
+        },
+        {
+          "id": "runtime.inference.row-arguments",
+          "title": "a selected generic can infer a type from a callback effect or an expected function type",
+          "entryName": "row_arguments",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.inference.recursive-rows",
+          "title": "a generic recursive callback keeps its late capability and type arguments",
+          "entryName": "recursive_rows",
+          "expect": {
+            "kind": "equals",
+            "value": 14
           }
         }
       ]

@@ -7,7 +7,13 @@ import type { IR } from "./codegen-view/index.js";
 import { substituteInput } from "./callback-inputs.js";
 import { checkData, shapeId } from "./data.js";
 import { runtime, type Value } from "./ir.js";
-import { labelKey, layoutKey, parameterType, typeKey, type Ty } from "./types.js";
+import {
+  labelKey,
+  layoutKey,
+  parameterType,
+  typeKey,
+  type Ty,
+} from "./types.js";
 
 export function emitCall(
   b: Body,
@@ -54,14 +60,15 @@ export function emitCall(
     return primitive(b, sig, args, span, intrinsic.args.id!);
   }
   const f = b.world.function(sig, span);
+  const result = b.world.recursion.result(f);
   // Reuse the checked body, while keeping a caller's structural field
   // declarations when its explicit result has the same checked type.
   const type =
     sig.result?.layout &&
-    sig.result.id === f.result?.id &&
-    sig.result.layout.key === layoutKey(f.result)
+    sig.result.id === result.id &&
+    sig.result.layout.key === layoutKey(result)
       ? sig.result
-      : f.result!;
+      : result;
   if (sig.row) b.require(sig.row.types, span, { linked: true });
   const inputs = b.world.callbackArguments(f, sig.params);
   if (!sig.row || sig.row.open) b.forward(f, span, { inputs });

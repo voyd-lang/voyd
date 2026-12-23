@@ -3,15 +3,16 @@ import { fail, type Span } from "../source.js";
 import { checkVisibility, segment, type Access } from "./access.js";
 import { Body, type Binding } from "./body.js";
 import type { Checked } from "./check.js";
-import { infer, substitute } from "./relations.js";
+import { infer, inferRow, inferShape, substitute } from "./relations.js";
 import { qualifier } from "./calls.js";
 import type { IR } from "./codegen-view/index.js";
 import { atPlace, get, runtime, snapshot, type Value } from "./ir.js";
 import {
+  argumentShape,
   distinct,
-  hasParam,
   parameterType,
   same,
+  shapeHasParam,
   type Parameter,
   type Ty,
 } from "./types.js";
@@ -112,23 +113,27 @@ export function functionValue(
         for (const [i, p] of sig.params.entries()) {
           const target = hint.params[i]!;
           if (
-            (!b.selecting && target.decl.mutable !== p.decl.mutable) ||
             target.decl.label !== p.decl.label ||
             target.decl.optional !== p.decl.optional
           )
             return [];
-          infer(p.type, target.type, slots);
-          infer(target.type, p.type, slots);
+          inferShape(p.type, target.type, slots);
+          inferShape(target.type, p.type, slots);
           const source = substitute(b.types, p.type, slots),
             want = substitute(b.types, target.type, slots);
-          if (!hasParam(source) && !hasParam(want) && !same(source, want))
+          if (
+            !shapeHasParam(source) &&
+            !shapeHasParam(want) &&
+            argumentShape(source) !== argumentShape(want)
+          )
             return [];
         }
       }
       const score = hint
         ? sig.params.reduce(
             (sum, p) =>
-              sum + (hasParam(p.type) ? (p.type.kind === "param" ? 0 : 2) : 6),
+              sum +
+              (shapeHasParam(p.type) ? (p.type.kind === "param" ? 0 : 2) : 6),
             0,
           )
         : 0;
@@ -138,8 +143,12 @@ export function functionValue(
   if (!choices.length || choices[0]!.score === choices[1]?.score)
     fail(e.span, "Cannot identify a unique overload for " + e.name, "overload");
   const { sig: choice, slots } = choices[0]!;
-  if (choice.result && expected?.fn)
-    infer(choice.result, expected.fn.result, slots);
+  if (expected?.fn) {
+    const hint = expected.fn;
+    if (choice.result) infer(choice.result, hint.result, slots);
+    choice.params.forEach((p, i) => infer(p.type, hint.params[i]!.type, slots));
+    inferRow(choice.row, hint.row, slots);
+  }
   const env = new Map(
     [...choice.env].map(([name, type]) => [
       name,
@@ -175,7 +184,7 @@ export function functionValue(
     : { types: distinct([...(sig.row?.types ?? []), ...effects]), open: false };
   const type = b.types.function({
     params: sig.params,
-    result: fn.result!,
+    result: b.world.recursion.result(fn),
     row,
   });
   const declaration = sig.params.some((p) => p.decl.default) ? sig : undefined;

@@ -88,8 +88,13 @@ export const parameterType = (p: Parameter, types: Types) =>
 export const hasParam = (t: Ty): boolean =>
   t.kind === "param" ||
   t.args.some(hasParam) ||
+  !!t.fn?.row?.types.some(hasParam) ||
   (t.kind === "record" && t.fields.some((f) => hasParam(f.type))) ||
   (t.kind === "union" && t.variants.some(hasParam));
+/** A generic appearing only in a callback row doesn't change the
+ * specificity of its argument list. */
+export const shapeHasParam = (t: Ty): boolean =>
+  t.fn ? t.args.some(shapeHasParam) : hasParam(t);
 /** Hide compiler-assigned type variable IDs and namespace prefixes in
  * editor text, preserving quoted labels verbatim. */
 export const display = (t: Ty) =>

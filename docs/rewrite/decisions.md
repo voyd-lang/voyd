@@ -19,6 +19,9 @@
 
 ## Call and storage review
 
+- Check an implementation against both its own declared effect bound and the trait requirement. An omitted implementation row infers its own effects. A unique occurrence of a generic capability in a callback can supply missing type arguments after overload selection.
+- A recursive reference may be stored before its function has encountered every operation. Solve recursive reads to a fixed point over operation identities, input paths and returned callback types. Reuse parsed modules and bindings, discard provisional typed bodies and publish only the final analysis. Ask for a declared row if the solution still changes after 32 refinements.
+
 - A declaration or exact operation set belongs to a particular callable value. It cannot be cached on an interned function type. Preserve it on known bindings, captures and calls to open callback parameters. Fall back to the signature after a possible replacement, a merge of alternatives or storage in a shared type. Defaults belong only to a known declaration.
 - Match argument shapes before checking permissions, including for callback parameters. Changing only a directly supplied callback’s row or write permissions cannot introduce a second overload. A selected method with insufficient access produces a diagnostic. Writing the parameter types of a function value can select the more specific of several declarations.
 - Infer missing callback inputs from other arguments in an isolated type check. Stage actual arguments once, in written order. An omitted default from a trait requirement runs with the requirement’s local parameter names. An empty array can match a generic array before its element type is known.

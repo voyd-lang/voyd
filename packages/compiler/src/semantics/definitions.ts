@@ -8,7 +8,7 @@ import { display, type Scope, type Ty } from "./types.js";
  * if checking fails before we reach the declaration. */
 export class Definitions {
   readonly #locals = new WeakMap<Span, Definition>();
-  #declarations?: Map<Span, Definition>;
+  #declarations?: Map<Span, number>;
   #scope?: Scope;
 
   constructor(private readonly analysis: Analysis) {}
@@ -36,18 +36,25 @@ export class Definitions {
   inferred(decl: FnDecl | Declaration<"const">, type: Ty) {
     if (!this.#declarations) {
       this.#declarations = new Map();
-      for (const def of this.analysis.definitions) {
+      for (const [i, def] of this.analysis.definitions.entries()) {
         if (
           def.kind === "function" ||
           def.kind === "method" ||
           def.kind === "constant"
         )
-          this.#declarations.set(def.span, def);
+          this.#declarations.set(def.span, i);
       }
     }
-    const def = this.#declarations.get(decl.nameSpan ?? decl.span);
-    if (!def || def.type !== undefined) return;
-    def.type = display(type);
-    if (decl.kind === "fn") def.signature += " -> " + def.type;
+    const i = this.#declarations.get(decl.nameSpan ?? decl.span);
+    if (i === undefined) return;
+    const def = this.analysis.definitions[i]!;
+    if (def.type !== undefined) return;
+    const name = display(type);
+    this.analysis.definitions[i] = {
+      ...def,
+      type: name,
+      signature:
+        decl.kind === "fn" ? def.signature + " -> " + name : def.signature,
+    };
   }
 }

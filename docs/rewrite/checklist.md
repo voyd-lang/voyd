@@ -81,6 +81,8 @@ From the repository root, use `npm run test:rewrite` for the frozen harness, `np
 
 ## Effects
 
+- `effects.method-bound` checks a stricter implementation promise. `runtime.inference.row-arguments` checks inference through specialized callback types. `runtime.inference.recursive-rows`, `effects.forwarded-inputs.recursive`, `effects.recursive-lambda`, `effects.recursive-storage` and `effects.recursive-sources` exercise recursive calls through function values, closures, aliases and structural fields.
+
 - `effects.forwarded-inputs` checks a returned closure after destructuring, a branch and optional arguments. `effects.independent-request`, `effects.callback-sibling`, `effects.replaced-field`, `effects.optional-fallback` and `effects.open-prefix` distinguish forwarded requirements from those introduced by the function.
 - `effects.independent-slots`, `effects.merged-callback` and `effects.replaced-callback` reject stale operation sets in generic containers, branches and reassigned function variables.
 - `effects.dynamic-callback.rejected` accounts for a callback forwarded through trait dispatch. `effects.fixed-field.rejected`, `effects.fixed-array.rejected` and `effects.stored-callbacks.explicit` test field and generic collection storage with and without an explicit callback effect bound.

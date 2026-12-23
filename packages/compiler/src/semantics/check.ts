@@ -2,6 +2,7 @@ import { checkConstants, checkConstantDependencies } from "./constants.js";
 import { Definitions } from "./definitions.js";
 import { GenericOperations } from "./generic-operations.js";
 import { Requirements } from "./requirements.js";
+import { RecursiveRows } from "./recursive-rows.js";
 import { selectReachable } from "./reachable.js";
 import { Specializations } from "./specializations.js";
 import { validateTemplates } from "./templates.js";
@@ -31,6 +32,7 @@ export type CheckRequest = {
   program: Program;
   analysis: Analysis;
   options: CompileOptions;
+  recursion?: RecursiveRows;
 };
 export type Checked = {
   view: FunctionView;
@@ -41,13 +43,36 @@ export type Checked = {
   complete?: boolean;
 };
 
-export const check = (request: CheckRequest): ProgramCodegenView =>
-  new World(request).build();
+export function check(request: CheckRequest): ProgramCodegenView {
+  const { analysis } = request;
+  const recursion = new RecursiveRows();
+  // Keep source and binding information from the linker. Publish only the
+  // final pass's inferred definitions and references, including on failure.
+  for (;;) {
+    const pass: Analysis = {
+      ...analysis,
+      definitions: analysis.definitions.slice(),
+      references: [],
+    };
+    let retry = false;
+    try {
+      const view = new World({ ...request, analysis: pass, recursion }).build();
+      retry = recursion.changed();
+      if (!retry) return view;
+    } finally {
+      if (!retry) {
+        analysis.definitions = pass.definitions;
+        analysis.references = analysis.references.concat(pass.references);
+      }
+    }
+  }
+}
 
 export class World {
   inferringArguments = false;
   readonly accessChecks: (() => void)[] = [];
   readonly rows = new Requirements();
+  readonly recursion: RecursiveRows;
   readonly operations: GenericOperations;
   private active = new Specializations();
   /** A selected call can specialize an open callback parameter by the
@@ -73,13 +98,14 @@ export class World {
   readonly options: CompileOptions;
 
   constructor(
-    { program, analysis, options }: CheckRequest,
+    { program, analysis, options, recursion }: CheckRequest,
     context?: Catalog,
     readonly definitions = new Definitions(analysis),
   ) {
     this.program = program;
     this.analysis = analysis;
     this.options = options;
+    this.recursion = recursion ?? new RecursiveRows();
     this.types = context?.types ?? new Types(program);
     this.catalog = context ?? new Catalog(this.types, program);
     this.operations = new GenericOperations(this.catalog);
@@ -319,6 +345,8 @@ export class World {
     if (hit) {
       if (!hit.result)
         fail(decl.span, "Recursive function needs an explicit result type");
+      if (!hit.complete && !this.inherited)
+        this.recursion.read(this, hit, { key, sig });
       return hit;
     }
     try {
@@ -397,9 +425,12 @@ export class World {
     this.limits.set(fn, sig);
     const { decl } = sig;
     const req = this.catalog.resolvedRequirement(sig);
-    const limit = req ? (req.row ?? { open: false, types: [] }) : sig.row;
     for (const [id, span] of fn.needs) {
-      if (limit && !limit.open && !limit.types.some((t) => t.id === id))
+      // A concrete method can make a stricter promise than its trait.
+      // Omission infers the former but closes the latter to an empty row.
+      const permits = (row: Signature["row"]) =>
+        row?.open || row?.types.some((t) => t.id === id);
+      if ((sig.row && !permits(sig.row)) || (req && !permits(req.row)))
         fail(span, "Effect " + id + " is outside the declared row", "effect");
       const exported =
         this.program.api.has(decl) ||

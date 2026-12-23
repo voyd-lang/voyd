@@ -5,46 +5,78 @@ import {
   fieldVisible,
   hasParam,
   same,
+  type Effects,
   type Ty,
   type Types,
 } from "./types.js";
 
-/** Unification only fills slots owned by this signature. A substitution never
- * makes a structural projection writable, nor erases a nominal identity. */
-export function infer(pattern: Ty, actual: Ty, slots: Map<string, Ty>): void {
-  if (pattern.kind === "param") {
-    if (!slots.has(pattern.id) && !same(pattern, actual))
-      slots.set(pattern.id, actual);
-    return;
+/** Rows are part of a function type, but cannot determine which overload
+ * wins. Only collect evidence from them once a declaration is known. */
+export const infer = unification(true);
+export const inferShape = unification(false);
+
+export function inferRow(
+  pattern: Effects | undefined,
+  actual: Effects | undefined,
+  slots: Map<string, Ty>,
+) {
+  if (!actual || !pattern) return;
+  const remaining = actual.types.filter(
+    (t) => !pattern.types.some((p) => same(p, t)),
+  );
+  for (const capability of pattern.types) {
+    if (!hasParam(capability)) continue;
+    const candidates = remaining.filter(
+      (t) => t.origin?.id === capability.origin?.id,
+    );
+    if (candidates.length === 1) infer(capability, candidates[0]!, slots);
   }
-  if (pattern.kind === "record" || pattern.kind === "intersection") {
-    for (const f of pattern.fields) {
-      const other = actual.fields.find((a) => a.name === f.name);
-      if (other) infer(f.type, other.type, slots);
+}
+
+function unification(rows: boolean) {
+  return function match(pattern: Ty, actual: Ty, slots: Map<string, Ty>): void {
+    if (pattern.kind === "param") {
+      if (!slots.has(pattern.id) && !same(pattern, actual))
+        slots.set(pattern.id, actual);
+      return;
     }
-    return;
-  }
-  if (pattern.kind === "union") {
-    for (const variant of pattern.variants) {
-      const options = actual.kind === "union" ? actual.variants : [actual];
-      const matches = options.filter(
-        (t) => t.origin?.id === variant.origin?.id,
-      );
-      if (matches.length === 1) infer(variant, matches[0]!, slots);
+    if (pattern.kind === "record" || pattern.kind === "intersection") {
+      for (const f of pattern.fields) {
+        const other = actual.fields.find((a) => a.name === f.name);
+        if (other) match(f.type, other.type, slots);
+      }
+      return;
     }
-    return;
-  }
-  if (pattern.origin?.id !== actual.origin?.id || pattern.kind !== actual.kind)
-    return;
-  pattern.args.forEach((t, i) => {
-    if (actual.args[i]) infer(t, actual.args[i]!, slots);
-  });
+    if (pattern.kind === "union") {
+      for (const variant of pattern.variants) {
+        const options = actual.kind === "union" ? actual.variants : [actual];
+        const matches = options.filter(
+          (t) => t.origin?.id === variant.origin?.id,
+        );
+        if (matches.length === 1) match(variant, matches[0]!, slots);
+      }
+      return;
+    }
+    if (
+      pattern.origin?.id !== actual.origin?.id ||
+      pattern.kind !== actual.kind
+    )
+      return;
+    pattern.args.forEach((t, i) => {
+      if (actual.args[i]) match(t, actual.args[i]!, slots);
+    });
+    if (rows && pattern.fn) inferRow(pattern.fn.row, actual.fn?.row, slots);
+  };
 }
 
 export function substitute(types: Types, t: Ty, slots: Map<string, Ty>): Ty {
   if (!slots.size || !hasParam(t)) return t;
   if (t.kind === "param") return slots.get(t.id) ?? t;
-  const replace = (type: Ty) => substitute(types, type, slots);
+  return rebuild(types, t, (type) => substitute(types, type, slots));
+}
+
+/** Re-intern a type after transforming its immediate constituents. */
+export function rebuild(types: Types, t: Ty, replace: (type: Ty) => Ty): Ty {
   const alias = t.layout?.alias;
   if (alias)
     return types.instantiate(

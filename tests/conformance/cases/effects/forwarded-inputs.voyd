@@ -26,3 +26,30 @@ pub fn nested(): () -> i32
   with Clock = Fixed { value: 21 }
     let work = () => Clock::now()
     pick({ work }, (work, true)) + optional(work: work) + optional()
+
+type Job = fn(): Clock -> i32
+
+fn later(n: i32, work: Job) -> Job
+  if n > 0:
+    return () => later(n - 1, work)()
+  work
+
+type Pending = { work: Job }
+
+fn defer(n: i32, work: Job) -> Pending
+  if n > 0:
+    return defer(n - 1, work)
+  { work }
+
+pub fn relay(n: i32, work: Job) -> i32
+  defer(n, later(n, work)).work()
+
+fn pure(n: i32) -> fn() -> i32
+  if n == 0:
+    return () => 21
+  let read: fn(): () -> i32 = pure(n - 1)
+  read
+
+pub fn recursive(): () -> i32
+  with Clock = Fixed { value: 21 }
+    relay(2, () => Clock::now()) + pure(2)()

@@ -4,7 +4,7 @@ import { CompileError } from "../source.js";
 import { grouped, type Input } from "./arguments.js";
 import type { Body } from "./body.js";
 import type { Signature } from "./catalog.js";
-import { infer, substitute } from "./relations.js";
+import { infer, inferShape, substitute } from "./relations.js";
 import {
   byName,
   distinct,
@@ -20,13 +20,17 @@ type Context = {
   args: Input[];
   binding: number[][];
   hints: Slots;
+  contextual?: boolean;
 };
 type Evidence = { parameter: Parameter; node: Expr; known?: Ty };
 
 /** Context may flow from a later argument into an earlier callback or empty
  * literal. These isolated checks contribute only hints. The selected call
  * checks and stages every real argument, in source order, in its own body. */
-export function inferHints(b: Body, { sig, args, binding, hints }: Context) {
+export function inferHints(
+  b: Body,
+  { sig, args, binding, hints, contextual }: Context,
+) {
   if (!sig.env.size || b.world.inferringArguments) return;
   const inputs: Evidence[] = [];
   for (const [i, a] of args.entries()) {
@@ -64,7 +68,7 @@ export function inferHints(b: Body, { sig, args, binding, hints }: Context) {
       try {
         const type = known ?? probeType(b, node, target);
         if (type.id !== "never" && !b.unresolved(type))
-          inferArgument(parameter, type, hints);
+          inferArgument(parameter, type, { slots: hints, contextual });
         return false;
       } catch (error) {
         if (!(error instanceof CompileError)) throw error;
@@ -87,13 +91,18 @@ function probeType(b: Body, node: Expr, target: Ty) {
   return isolated.expr(node, target.kind === "param" ? undefined : target).type;
 }
 
-export function inferArgument(p: Parameter, source: Ty, slots: Slots) {
+export function inferArgument(
+  p: Parameter,
+  source: Ty,
+  { slots, contextual }: { slots: Slots; contextual?: boolean },
+) {
   if (p.decl.optional && source.id === "None") return;
   const payload = p.decl.optional
     ? (optionalPayload(source) ??
       (source.origin?.id === "Some" ? source.args[0] : undefined))
     : undefined;
-  infer(p.type, payload ?? source, slots);
+  const match = contextual ? infer : inferShape;
+  match(p.type, payload ?? source, slots);
 }
 
 /** A grouped literal is checked field-by-field against the same label types

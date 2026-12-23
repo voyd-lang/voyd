@@ -1,0 +1,12 @@
+pub trait Clock
+  fn now(self) -> i32
+type Job = fn(): Clock -> i32
+
+fn later(n: i32, work: Job) -> Job
+  if n > 0:
+    return later(n - 1, work)
+  if n < 0:
+    return () => Clock::now()
+  work
+
+pub fn relay(n: i32, work: Job) -> i32 = later(n, work)()

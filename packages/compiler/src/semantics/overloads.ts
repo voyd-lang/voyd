@@ -17,7 +17,13 @@ import {
 } from "./inference.js";
 import { runtime, type Value } from "./ir.js";
 import { infer, substitute } from "./relations.js";
-import { argumentShape, hasParam, memberType, type Ty } from "./types.js";
+import {
+  argumentShape,
+  hasParam,
+  memberType,
+  shapeHasParam,
+  type Ty,
+} from "./types.js";
 
 export type Request = {
   name: string;
@@ -146,7 +152,7 @@ function match(
   const context = new Map(slots);
   if (contextual && sig.result && req.expected)
     infer(sig.result, req.expected, context);
-  inferHints(b, { sig, args: req.args, binding, hints: context });
+  inferHints(b, { sig, args: req.args, binding, hints: context, contextual });
   let score = 0;
   const values = req.args.map((a, index) => {
     const p = sig.params[binding[index]![0]!]!;
@@ -192,7 +198,7 @@ function match(
       }
       const source = field ? memberType(field, b.types) : v.type;
       const pattern = param.type;
-      inferArgument(param, source, slots);
+      inferArgument(param, source, { slots, contextual });
       const want = substitute(b.types, pattern, slots);
       const ok =
         (!!source.fn && !!want.fn && sameFunctionShape(b, source, want)) ||
@@ -217,7 +223,7 @@ function match(
           );
         b.relations.check(source, want, b.scope.module, a.span);
       }
-      if (!hasParam(pattern))
+      if (!shapeHasParam(pattern))
         score += argumentShape(source) === argumentShape(want) ? 6 : 3;
       else if (pattern.kind !== "param") score += 2;
       if (
@@ -249,7 +255,7 @@ function match(
   return { sig, values, binding, score, slots };
 }
 
-function sameFunctionShape(b: Body, source: Ty, target: Ty) {
+function sameFunctionShape(b: Body, source: Ty, target: Ty): boolean {
   const a = source.fn!,
     t = target.fn!;
   return (
@@ -260,6 +266,8 @@ function sameFunctionShape(b: Body, source: Ty, target: Ty) {
         p.decl.label === t.params[i]!.decl.label &&
         p.decl.optional === t.params[i]!.decl.optional,
     ) &&
-    b.relations.fits(a.result, t.result, b.scope.module)
+    (a.result.fn && t.result.fn
+      ? sameFunctionShape(b, a.result, t.result)
+      : b.relations.fits(a.result, t.result, b.scope.module))
   );
 }
