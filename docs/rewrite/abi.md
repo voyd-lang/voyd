@@ -1,99 +1,94 @@
-# Wasm runtime boundary
+# Embedding a Voyd module
 
-The shared types in [abi.ts](../../packages/lib/src/lib/abi.ts) describe
-the `voyd.1` JSON custom section. A run gets a fresh instance. Multiple runs
-may reuse a module and its immutable decoded metadata. Every Voyd body,
-including callbacks and initializers, executes in Wasm. The host receives
-function signatures and call sites without compiler syntax or inference state.
+Voyd emits a WebAssembly module that owns its values, code, handlers and suspended computations. The engine needs WasmGC, reference types, tail calls, bulk memory and sign extension. The host supplies services and scheduling. Execution needs no JavaScript engine, stack switching, exception handling, WASI, exported table or public linear memory.
+
+The [metadata contract](../../packages/lib/src/lib/abi.ts) is UTF-8 JSON in a single `voyd.2` custom section. The [export signatures](../../packages/lib/src/lib/wasm-exports.ts) describe parameter types followed by the result. Recompile artifacts from earlier section versions. The external package adapter contract has its own version.
+
+## Try it
+
+Run `node apps/cli/bin/vt.js --emit-wasm example.voyd > /tmp/example.wasm`. Instantiating that file with an empty import object and calling `main()` yields the native `i32` value 42. Use `--emit-abi` to see the corresponding metadata.
+
+For an operation that yields, the following ESM example uses the SDK to compile. It drives the resulting module through ordinary WebAssembly calls. Run it from an installed, built checkout with Node 26.
+
+```js
+import { createSdk } from "@voyd-lang/sdk";
+
+const build = await createSdk().compile({
+  source: `@effect(id: "example.counter")
+trait Counter
+  @operation(id: "example.counter.read")
+  resume fn read(self) -> i32
+
+pub fn main(): Counter -> i32
+  Counter::read() + 1`,
+});
+if (!build.success) throw new Error(JSON.stringify(build.diagnostics));
+const module = new WebAssembly.Module(build.wasm);
+const w = new WebAssembly.Instance(module).exports;
+const request = w.main();
+if (w.$status(request) !== 1) throw new Error("Expected a request");
+const site = build.artifact.sites[w.$site(request)];
+if (site.operation?.id !== "example.counter.read" || site.type !== "i32") {
+  w.$cancel(request);
+  throw new Error("Operation denied");
+}
+const result = w.$resume(request, w["$box.i32"](41));
+if (w.$status(result) !== 0) throw new Error("Expected a final result");
+console.log(w["$unbox.i32"](result)); // 42
+```
+
+A production driver checks each outcome in a loop. A wait can finish immediately or much later. The driver can do other work in between. An outstanding request remains the host's responsibility until it resumes or cancels it.
 
 ## Calling convention
 
-Public exports take native scalars and references. Wasm represents `bool` as
-`i32`, and host code sees a Boolean. The `voyd.root()` import supplies a public
-entry's context. Internal exports have generated names beginning with `$` and
-take an initial `externref` context followed by captures and ordinary parameters.
-The ABI requires no linear memory export.
+1. Read `artifact.exports[entryName]`. Look up `signature.wasmName ?? entryName` in the instantiated module. A quoted name can collide with a runtime helper, in which case the metadata supplies a distinct name. Only public application and selected test entries are exported alongside runtime helpers. The separate `functions` map describes internal targets for callback dispatch and debugging. Its keys are not entry names.
+2. Pass `i32`, `i64`, `f32` and `f64` natively. Pass Booleans as `i32` zero or one. Other inputs use opaque `eqref` values. A direct entry returns its declared Wasm result, with no result for `void`.
+3. A signature marked `suspending` always returns one `eqref`. This is either a completed boxed value, including null for `void`, or a request. A locally handled operation can finish entirely in the module. The source-level effect row alone does not determine this calling convention.
+4. Read `$status(outcome)`. Zero means the outcome **is** the completed value. One means the outcome is a live request. Two means a request has already been consumed. Modules without suspendable functions omit the request exports.
 
-Synchronous standard library intrinsics use `voyd.native.<operation>` with
-the invocation context, an `i32` site index and operands in their Wasm types.
-One operation can be imported at several signatures. The site records the
-types needed to distinguish `bool` from `i32`. The host only links these imports
-to known synchronous implementations. String literals use `voyd.string(ctx, site)`.
+| Operation | Meaning |
+| --- | --- |
+| `$site(request)` | Index into `artifact.sites`. Inspect `op`, the operation contract, input types, result type and source span. |
+| `$args(request)` | Opaque vector. Read its length with `$len` and each boxed operand with `$at`. |
+| `$resume(request, answer)` | Consume the request and continue until the next outcome. Supply a boxed value for the declared result. |
+| `$cancel(request)` | Consume the request and unwind suspended scopes. No further user instructions run on that stack. |
+| `$pending(request)` | Count enclosing local resumable clauses for diagnostics. This walks the saved stack. |
+| `$fork(request)` | For a spawn or detach request, start its child once and return the child's first outcome. The parent request stays live until answered with an opaque task handle or cancelled. |
+| `$taskResult(site, status, payload)` | Construct an await result for a completed value, error message or cancellation. The status values are 0, 1 and 2 respectively. |
 
-The general primitive import in the `voyd` namespace takes a context, an `i32` site
-index and a WasmGC array of boxed arguments in source order. It returns an
-`externref`. Wasm reads the result using its static type and discards void.
-The host reads arguments through `$len(pack)` and `$at(pack, index)`. Paired
-`box_*` and `unbox_*` imports handle `i32`, `i64`, `f32`, `f64` and `bool`.
-A site records its span, argument and result types, and primitive-specific
-literals. The `panic(ctx, siteIndex)` import throws a located `VoydPanic`.
+Keep each handle with its originating instance. A second use or consumption in a different instance traps. An invalid primitive reply traps before consumption, leaving the request available for correction or cancellation. A trap inside resumed user code has already consumed the request. Check the status before cancelling after a failed resume. Never take a request twice. A host that terminates a computation with its own answer must cancel its outstanding request.
 
-Instrumented functions call `enter(ctx)` and `leave(ctx)`. The host tracks
-frames per invocation and sums them across suspended stacks. An unwinding
-invocation releases its own outstanding frames. A reused tail frame remains
-live without an additional increment.
+## Values and imports
 
-## Values and dispatch
+`artifact.strings` maps integer tokens to text. Index zero is the empty string. Tokens are local to a compiled module. `$kind` classifies a value and `$type` gives its type token. Use `$box.i64`, `$unbox.i64` and the other per-scalar accessors for boxed operands. Strings, slices and byte values use packed bytes with explicit bounds. Read a view through `$byteLen` and `$byte`. Construct a fresh buffer with `$bytes` and `$storeByte`, then call `$text(type, buffer, start, length)`. An embedder must validate encoding, bounds, aggregate shapes and scalar ranges before passing data to trusted accessors. The JS host uses the [data plan](data.md) for this check.
 
-- Record fields live on objects with a null prototype. A symbol carries
-  nominal identity. The host refines erased library variants such as `Ok`,
-  `Err` and `Some` using the producing site's specialized result type.
-  Tuples and arrays use JS arrays, and bytes use `Uint8Array`. Value copies
-  preserve snapshot semantics. A storage location exposes `get` and `set`.
-  A field lens reads its parent again on write to preserve sibling updates.
-- A closure pairs the target export ID with its capture array. The `invoke`
-  primitive passes captures before arguments. A `constant` site identifies a
-  closed initializer by export ID. Reads share one successful initialization
-  per instance. Concurrent readers wait for the pending result, a dependency
-  cycle panics, and failure removes the pending entry. The initializer has
-  its own local handlers and can use explicitly granted pure external
-  adapters. It receives no ambient effect capabilities.
-- The `trait` primitive boxes a concrete value and its static type ID as a
-  witness. This distinguishes integral floats from integers and a union's
-  own implementation from an individual variant's implementation. `dispatch`
-  selects the implementation from `site.targets` using the witness. Mutable
-  methods receive a lens onto the payload. Whole-receiver replacement inside
-  the method keeps its witness. Assigning a new trait value replaces both.
+The module keeps closure captures, trait witnesses, writable places and table storage private. First-class targets use a function token and a vector containing captures followed by arguments. `$apply` returns an outcome. `$sync` enforces a synchronous callback boundary. Only functions referenced by closures, runtime dispatch, initializers or type witnesses have dynamic table entries. The linker omits accessor groups that cannot be used by the module.
 
-## Suspension and control flow
+There is one optional import, `voyd.external(site: i32, args: eqref) -> eqref`. It exists for a linked synchronous `@external` declaration. For example, a key witness or data conversion can synchronously call a granted adapter. The embedder checks the interface, exact signature and capability list before servicing a call. An external declaration with effects returns a request. Tasks, web services and other unhandled operations also use requests. Pure language values, text, reflection, MessagePack, JSON, local handlers and closures execute inside Wasm.
 
-Both producer and host use `maySuspend` from the shared ABI. For each such
-import, Wasm checks `sync(ctx)` and selects either `sync_<op>` or `<op>`.
-The latter binds via `WebAssembly.Suspending` on JSPI engines. Callback
-exports run through `WebAssembly.promising` on this path. A synchronous
-critical section propagates to nested callbacks, enters direct exports,
-and rejects any attempt to wait. This lets a synchronous handler run inside
-`Ref.update` while preventing a live shared update across suspension.
+## Failure and cleanup
 
-A `prompt` takes a body closure followed by clause closures in `site.names`
-operation-ID order. The nearest matching `perform` calls its clause in the
-parent handler context. A tail clause returns the operation result directly.
-A resumable clause receives a one-shot continuation preceding the arguments.
-The body waits on the operation's answer. Calling `resume` redirects the
-body's completion to the clause and resolves that answer. The clause's final
-value then goes to the previous completion destination. Returning without
-resuming unwinds the suspended body before delivering the clause result.
+On a trap, inspect `$panicSite()`. A nonnegative index marks a Voyd panic. Read `$panicMessage()` as a string and use the site's span. Preserve an unmarked engine trap or host exception as such. Call `$resetPanic()` before reentering after a trap or throwing import. This releases active guards, pending initializers and current frames, preserving independently suspended tasks.
 
-A `with` site has the same closure order. Its methods capture an installed
-receiver and take ordinary operation arguments. Readers and exclusive writers
-share an access guard across tasks until their method invocation settles.
-Child tasks inherit handlers with fresh prompt destinations. At spawn or
-detach, each inherited clause takes a snapshot of its ordinary captures.
-The child's nested clauses referring to the same lexical cell share one
-private copy. This keeps active or expired loans out of the child. Explicit
-`Ref` identity and the guarded receiver of an enclosing `with` remain shared.
+Instrumentation adds `$metric.*` exports. The live count includes user frames saved in requests. It excludes administrative handler markers. A tail transfer releases the caller after evaluating its operands. The [measurement guide](values.md) describes the storage counters.
 
-A child can use an inherited tail operation regardless of its result type. An inherited
-resumable operation can replace the child's answer, so it requires the
-enclosing prompt and the child to return the same type. If they differ, the
-runtime raises a located panic when the child asks for that operation. A local
-handler in the child gives the continuation its own answer type.
+## Native verification
 
-For lexical exits from a lifted body, `escape` throws a private signal carrying
-`return`, `break` or `continue` and an optional value. A `prompt` or `with`
-marked `delimited` catches that signal after unwinding. Generated code tests
-`is_escape` and extracts `escape_value`, which also accepts normal values.
-Panics, cancellation and abandoned resumptions follow distinct paths.
+Run `npm run test:portable` with [the test environment](../testing/README.md). The runner compiles the executable conformance cases and native test files through the SDK, exits Node and instantiates the same bytes in Wasmtime with stack switching and exceptions disabled. These programs must be import-free. A separate fixture links the one optional adapter and exercises both calling conventions and constant initialization. It keeps a request live during an independent cancellation and a panic inside another resumption, then finishes the original call.
+
+[The Python driver](../../scripts/portable/run.py) checks the operations used by these fixtures. Its [small Wasm bridge](../../scripts/portable/driver.wat) holds opaque references for Python's scalar binding. [The adapter bridge](../../scripts/portable/external.wat) calls a native scalar function via the guest's own accessors. A full embedding supplies its own scheduler, host grants and data conversion. The test driver implements only the exercised services.
+
+Guest data can contain cycles through explicit `Ref` values. Choose a tracing collector or bound the lifetime of stores for workloads that retain such cycles. The tested Wasmtime 51 default collector retained self-referencing guest records in a long-lived store. Compiler-created continuation ownership links are cleared on consumption.
+
+## Local control flow
+
+A prompt holds a body closure and the clause closures in operation-ID order. The nearest matching operation runs its clause with the outer handlers visible. A tail clause supplies the operation result directly. A resumable clause receives a one-shot token. Resuming it redirects the body's answer to the clause. A clause that returns without resuming unwinds the suspended body. A final resume can reuse the same prompt.
+
+An installed `with` receiver has a readers-or-writer guard. Moved and suspended calls keep their own guards. A `Ref.update` callback must complete synchronously. A nested wait or a resumable handler that would suspend the update raises a located panic. A local tail handler can finish synchronously.
+
+Child tasks inherit fresh prompt destinations. Each child snapshots the current ordinary clause captures, preserving sharing between its own references to a lexical cell. Explicit `Ref` identity and the guarded receiver of an enclosing `with` remain shared. An inherited resume may replace a child's answer. The runtime checks compatible answer types when the child actually requests that operation.
+
+A lexical `return`, `break` or `continue` from a lifted body unwinds to the saved delimiter and delivers a private tagged result. Generated code tests and unwraps that result at the lexical destination. The [compiler boundary](../architecture/codegen-semantics-boundary.md) explains the continuation implementation and the replacement contract for a future backend.
 
 ## Operation identity
 

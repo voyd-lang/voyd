@@ -15,9 +15,14 @@ Use Node 26, npm 11 and the locked dependencies. Run `npm ci --include=optional`
 
 ## Portable runtime follow-up
 
-Starting from the completed rewrite at `b80d9d3e`, replaced the JS-dependent execution path with an explicit WasmGC continuation backend. Direct Wasm callers can drive one-shot requests and cancellation. The module owns its collections, text, codecs, dynamic calls and control state. The host supplies granted services and scheduling.
+The portable runtime work began on a clean checkout of the completed rewrite at `b80d9d3e`. The [embedding contract](abi.md) now uses `voyd.2`. Ordinary functions keep native signatures. The module owns data, dispatch, handlers and suspended computations. A host grants services, schedules tasks and consumes requests once.
 
-The initial full check and all 1,232 deterministic tests passed. The three optional budgets passed separately. The independent native run passed 262 checks per build mode with stack switching disabled. Additional native stress probes revealed a retained ownership edge after a non-tail resume. Consuming a token now clears its references immediately. Repeated runs with 32,768 nested clauses plateaued in memory after the fix. Broader verification and packaging are in progress.
+- `9ba4fb8d` fixed the remaining operation set for partial handlers and inherited task callbacks. `e0de5eec` moved execution and storage to WasmGC. `75a116e8` added the independent Wasmtime lane.
+- `7a60bd19` reduced the runtime required by scalar programs and fixed unbounded recursion through trait witnesses and closures. At one million tail calls, direct calls, trait dispatch and closure cycles each peak at one live frame in both modes.
+- `9ad3dc61` shares the native adapter fixture with integration. `a2675018` keeps private functions off the wire while preserving source-mapped caller frames. `c516a343` separates [request ownership from the continuation backend](../architecture/codegen-semantics-boundary.md). Wasmtime passes 262 checks per mode, plus adapters and concurrent request cleanup with stack switching and exceptions disabled.
+- An independent stress probe found an ownership cycle after a non-tail resume. Consuming a token now clears its references immediately. Repeated runs with 32,768 nested clauses plateaued in memory. User-created cycles through `Ref` need a tracing collector or a bounded store lifetime on the native engine tested.
+
+The focused suites, all three budgets and 15 performance cases pass. Clean checkout validation, distributions and editor checks are next.
 
 ## Prior rewrite milestones
 

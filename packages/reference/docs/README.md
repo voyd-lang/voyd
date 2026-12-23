@@ -29,9 +29,9 @@ The copy in `saved` retains its original value.
 
 ## Run it locally
 
-Use a Node installation with WebAssembly GC and JavaScript Promise Integration
-for suspending programs. Node 26 supports both. From the repository root,
-install the locked dependencies, then run the source CLI.
+Use Node 26 and npm 11. From the repository root, install the locked
+dependencies, then run the source CLI. The emitted module uses WebAssembly
+GC and tail calls. The CLI supplies the host services granted to a run.
 
 ```bash
 npm ci

@@ -57,7 +57,9 @@ The adapter contract also records the required capability IDs for each function.
 
 ## Validation and failures
 
-The host prepares the entire graph before decoding. It caches the graph by artifact and requested type. A prepared decoder can receive a fresh execution context from the same artifact. Web routes supply each request's own grants when invoking a custom conversion.
+The compiler and host share the [type graph planner](../../packages/lib/src/lib/data-plan.ts). The compiler generates WasmGC conversion code and links the binary reader and writer for modules using MessagePack. Custom witnesses run synchronously in the module. Voyd JSON syntax and the typed data projections also execute there.
+
+At a JavaScript boundary, the host prepares the entire graph before decoding. It caches the graph by artifact and requested type. A prepared decoder can receive a fresh execution context from the same artifact. Web routes supply each request's own grants when invoking a custom conversion.
 
 Unknown input fields are rejected at every depth by default. `IgnoreUnknownFields` only changes this one check. It preserves duplicate checks, required fields and type validation. A typed structural projection emits only its declared fields. `DataObject` and `DataVariant` store fields as ordered arrays, keeping duplicate names visible to the validator.
 
@@ -67,4 +69,4 @@ Host failures expose `VoydDataError`. Fallible codecs return `Err` with a `Decod
 
 ## Checks
 
-Run `npx vitest run packages/js-host/src/data/__tests__/boundary.test.ts tests/integration/src/data.test.ts` from the repository root. The host units exercise malformed payloads and byte ownership. The SDK integration fixture compiles once per optimization mode and checks real Wasm conversions, graph references, operation calls, named unions, MessagePack and JSON.
+Run `npx vitest run packages/js-host/src/data/__tests__/boundary.test.ts tests/integration/src/data.test.ts` from the repository root. The host units exercise JavaScript property access, prepared graphs and byte ownership. The SDK integration fixture compiles once per optimization mode and checks real Wasm conversions, graph references, operation calls, named unions, MessagePack and JSON.

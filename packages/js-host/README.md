@@ -1,8 +1,11 @@
 # @voyd-lang/js-host
 
-Run Voyd WebAssembly modules in JavaScript. Use a WasmGC engine with JavaScript
-Promise Integration (JSPI) for continuations, asynchronous operations and tasks.
-Node 26 supports the full runtime. Synchronous programs can run without JSPI.
+Run Voyd WebAssembly modules in JavaScript on an engine with WebAssembly GC
+and tail calls, such as Node 26. Voyd keeps objects and suspended frames
+inside the module. The host schedules tasks, supplies explicit grants and
+converts values at the JavaScript boundary. A wait returns a one-shot request.
+A handler may answer immediately or return a promise. The host calls the
+same instance again to resume or cancel the pending work.
 
 ## Run an entry point
 

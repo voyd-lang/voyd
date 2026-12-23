@@ -2,6 +2,8 @@
 
 Voyd is a statically typed language for WebAssembly. Functions, closures and data use value semantics. You can lend storage for an update, share identity with a `Ref`, and give a program explicit capabilities for its interactions with the host.
 
+The compiler uses Binaryen to build WasmGC modules. Ordinary functions use native Wasm calls. A suspended computation returns an opaque request that a host can resume or cancel. A native embedder can use the [Wasm ABI](docs/rewrite/abi.md) without a JavaScript runtime. [Testing](docs/testing/README.md) includes a Wasmtime example.
+
 ## Run a program
 
 Use Node 26 with npm 11. Run these commands at the repository root.
@@ -56,4 +58,4 @@ npm run test:browser
 
 The default suite includes the frozen acceptance harness, native tests, compiler, SDK, command-line and editor contracts. The last command needs Chrome. Set `VOYD_BROWSER` to an alternate executable if necessary. [Testing](docs/testing/README.md) describes isolated lanes and reproducibility.
 
-Programs need explicit host grants. A host adapter is trusted JavaScript and controls the access it grants. The runtime supports cooperative cancellation. Use a separate worker or process for hard time and memory limits. See the [host guide](packages/js-host/README.md).
+Host operations need explicit grants. The bundled JavaScript host treats adapters as trusted code. The runtime supports cooperative cancellation. Use a separate worker or process for hard time and memory limits. See the [host guide](packages/js-host/README.md).

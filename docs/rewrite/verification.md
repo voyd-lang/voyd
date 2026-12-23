@@ -89,9 +89,9 @@ The grammar and indentation script passed separately. The total counts test case
 
 ## Scope and choices to review
 
-The [typed backend](../architecture/codegen-semantics-boundary.md) uses Binaryen and WasmGC for all Voyd bodies. JavaScript supplies runtime storage, scheduling and host interfaces. There is one compiler. The base commit retains the displaced implementation and tests. The workspace, Binaryen helpers, product entry points, rendering, packaging and editor infrastructure serve the redesigned language.
+The [typed backend](../architecture/codegen-semantics-boundary.md) uses Binaryen and WasmGC for all Voyd bodies. WasmGC owns values and suspended frames. The embedding supplies scheduling and host interfaces. There is one compiler. The base commit retains the displaced implementation and tests. The workspace, Binaryen helpers, product entry points, rendering, packaging and editor infrastructure serve the redesigned language.
 
-- Suspended work needs a JSPI-capable engine. Cancellation is cooperative. Grant operations and adapters explicitly. Use process or worker isolation for untrusted programs needing hard resource limits. A host adapter is trusted JavaScript.
+- Suspended work requires an embedder that drives one-shot requests. Cancellation is cooperative. Grant operations and adapters explicitly. Use process or worker isolation for untrusted programs needing hard resource limits. A host adapter is trusted JavaScript.
 - Both zero signs share a dictionary key, as do all NaNs. The compiler exports no linear memory by default. These policies are provisional.
 - Fixed storage for an effectful callback needs a visible row bound. An inherited resumable operation needs a matching child answer type. [External adapter schemas](data.md) in ABI v1 use named records for tuples and exclude recursive signatures. The ordinary typed data interfaces support recursive data.
 - Analysis reports the first blocking diagnostic per graph. Highly ambiguous generic union matches can require combinatorial search. [The decision record](decisions.md) gives the recursion limits and inference rules. All requested acceptance checks passed.

@@ -14,8 +14,28 @@ The compiler has one source pipeline. [Analysis](../../packages/compiler/src/ana
 
 ## Obligations of the backend
 
-[Code generation](../../packages/compiler/src/codegen/index.ts) reads the view, runtime ABI and diagnostic spans. Each scalar expression lowers to native Wasm operations or a specified host primitive. Direct calls pass the current invocation context. A tail call reuses the caller's stack position. The WasmGC argument pack crosses the host boundary, where the host handles storage, typed data, scheduling and granted capabilities. The host never receives source for execution.
+[Code generation](../../packages/compiler/src/codegen/index.ts) consumes the view and source locations. The [program planner](../../packages/compiler/src/codegen/plan.ts) assigns function tokens, names and signatures. The reachability walk and dispatch tables share the [same indirect references](../../packages/compiler/src/semantics/codegen-view/references.ts). A closure, constant, codec, field projection or key witness must never refer to a discarded body.
 
-Binaryen validates both the original module and optimized output. Source ranges survive in primitive call sites and the [source map](../../packages/compiler/src/codegen/source-map.ts). The emitted `voyd.1` section contains the information required to execute an already compiled module in a new process. See the [ABI](../rewrite/abi.md) for calling conventions, one-shot continuation ownership and data representations.
+Binaryen assembles the module. The [linker](../../packages/compiler/src/codegen/wasm/link.ts) parses compiler-owned WasmGC helper definitions and passive data. User text enters data segments as escaped bytes. The emitter adds program bodies using Binaryen's typed expression API. Binaryen validates the linked module, removes unused helpers, validates again and optionally optimizes and revalidates. The [source map writer](../../packages/compiler/src/codegen/source-map.ts) emits the final binary from that module. The `voyd.2` custom section carries the [embedding contract](../rewrite/abi.md).
 
-Use `node apps/cli/bin/vt.js --emit-ir-ast example.voyd` to examine the resolved view, `--emit-abi` for the published contract and `--emit-wasm-text --opt` for optimized instructions. `npm run test:codegen` builds test views directly. [Conformance](../testing/conformance.md) verifies results through the public SDK and real Wasm.
+Only public application and test entries get Wasm exports. Internal symbols appear in debugging information. With source maps enabled, the optimizer preserves source functions so caller frames stay available when formatting a panic. Binaryen can still inline helpers. Tail calls deliberately release the caller.
+
+The [calling convention analysis](../../packages/compiler/src/codegen/continuations/analysis.ts) propagates control transfers through direct calls, dynamic witnesses and possible closure targets. A closed effect row can still use a local handler. An ordinary function keeps its declared Wasm parameter and result types. Unaliased local places can become typed locals. An indirect edge inside a [recursive call group](../../packages/compiler/src/codegen/continuations/call-graph.ts) uses the continuation convention, even for a pure computation. This lets a trait or closure tail call release the boxed dispatch adapter. Constants and exclusive shared updates install synchronous guards so their callers stay direct.
+
+## Replacing continuation storage
+
+The [backend interface](../../packages/compiler/src/codegen/continuations/backend.ts) has three responsibilities.
+
+1. `prepare` receives the structured typed function, the control-transfer predicate and a callback that registers expressions before the linker freezes the module's tokens. It returns the emitter for this function. The program planner never reads a backend's private control-flow graph.
+2. `helpers` supplies transfers, prompts, handler inheritance, synchronous guards, saved state and trap cleanup. No other runtime code reads the fields of an activation.
+3. `finish` completes dynamic target tables after all functions have names and bodies. No table or frame field is exposed to a host.
+
+The [outcome protocol](../../packages/compiler/src/codegen/wasm/outcomes.ts) owns request identity, validation of primitive replies, one-shot consumption, task results and accounting for paused frames. The backend hands `$makeRequest` an opaque `eqref` state. The protocol borrows it for `$pendingClauses` and `$forkState`, or consumes it once for `$resumeState` or `$cancelState`. A trap aborts the current call through `$abortActive`. Outstanding requests in the same instance stay valid.
+
+The current [GC backend](../../packages/compiler/src/codegen/continuations/gc.ts) splits functions at control transfers. Each suspension saves a successor, the live local slots needed there and the current destination. A tail transfer needs no new destination. The return and handler chains are distinct. A resumed body's completion can return to a clause while operations still use the lexical handler chain. A request moves the active root out of the instance's current call. Consumption drops the request's references before continuing. Cancellation and exceptional cleanup use the same release rules for guards and saved callers.
+
+A future typed-stack implementation can prepare the original structured body, hold an engine continuation reference and unwind information in a GC record and replace the associated transfer and cleanup helpers. Select that backend at the construction of `Program` in the emitter. Keep operation identities, argument order, the public outcome protocol, cancellation behavior and observation of live frames stable. A new target would need its own Binaryen feature configuration and engine validation. The current target requires no stack switching.
+
+## Checking the contract
+
+Use `node apps/cli/bin/vt.js --emit-ir-ast example.voyd` for the view, `--emit-abi` for the published contract and `--emit-wasm-text --opt` for optimized instructions. `npm run test:codegen` checks typed inputs, control flow, one-shot ownership and accessor signatures. [Conformance](../testing/conformance.md) verifies results through the SDK. [The native lane](../testing/README.md) drives the same ABI on Wasmtime.

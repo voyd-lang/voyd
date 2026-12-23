@@ -51,8 +51,8 @@ A console program exports `main()`. A VX application exports `init()`,
 to `update` for text and checkbox events. The wiki at `/wiki` shows typed
 messages and editable pages.
 
-Use a browser with WebAssembly GC support. Suspending effects may require
-JavaScript Promise Integration. The compiler and Wasm run inside a
+Use a browser with WebAssembly GC and tail calls. Effects yield ordinary
+requests to the host. The compiler and Wasm run inside a
 dedicated worker. The only host grant is local text output. Each operation
 has a 30-second timeout and a 100,000-character output limit. The Stop
 button terminates the worker. VX renders through the DOM library inside a

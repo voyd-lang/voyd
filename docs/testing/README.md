@@ -11,6 +11,7 @@ Use Node 26 and npm 11. Run commands at the repository root. Start with `npm ci`
 | `npm run test:uncached` | The same checks with forced workspace test execution |
 | `npm run test:affected` | Turbo's affected workspace test graph plus the mandatory root and distribution checks |
 | `npm run test:rewrite` | Only the original Vitest acceptance pair with the production SDK adapter |
+| `npm run test:portable` | Run production modules in Wasmtime with stack switching disabled, including native tests, executable conformance cases and an external adapter |
 | `npm run test:codegen` | Backend unit cases, also included in compiler tests |
 | `npm run build` | Build JavaScript, declarations, site and editor bundles |
 | `npm run test:dist` | Rebuild CLI and editor dependencies and exercise both compiled products |
@@ -18,6 +19,14 @@ Use Node 26 and npm 11. Run commands at the repository root. Start with `npm ci`
 | `npm run test:browser` | Build and exercise the site, Reading Room and VX in desktop Chrome |
 
 The [pull request workflow](../../.github/workflows/pr.yml) runs the deterministic gates. Tests use temporary directories and loopback servers. The browser lane needs Chrome installed, or set `VOYD_BROWSER` to a Chromium executable. Add `VOYD_BROWSER_TEST=1` to the distribution command to also run the packaged browser SDK in Chrome.
+
+The portable lane uses a separate Python environment. Node compiles the programs and exits. Wasmtime runs the resulting files, checks import lists, drives the supported conformance operations and verifies one-shot request ownership. See [the ABI guide](../rewrite/abi.md) for the host protocol.
+
+```sh
+python3 -m venv /tmp/voyd-engine
+/tmp/voyd-engine/bin/python -m pip install wasmtime==51.0.0
+PATH="/tmp/voyd-engine/bin:$PATH" npm run test:portable
+```
 
 The acceptance suite has 277 default checks and three opt-in measurements. Its runner clears cumulative prefix, adapter and measurement overrides. Native discovery is exercised separately by the CLI tests against the original 86 declarations. They also run a deliberate assertion failure in a temporary copy.
 

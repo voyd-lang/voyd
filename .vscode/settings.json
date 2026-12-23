@@ -4,7 +4,6 @@
     "Deno",
     "externref",
     "impls",
-    "JSPI",
     "UFCS",
     "Voyd",
     "WASM",

@@ -19,8 +19,14 @@ Run `voyd generate adapter ./src --out ./generated` against the Voyd package
 entry. The CLI compiles it through the public SDK, collects external calls and
 writes the JSON contract, TypeScript declarations and adapter helper, and WIT
 interfaces. The compiled artifact carries call sites and type metadata in its
-`voyd.1` custom section. The JS host derives the same function contracts from
-that metadata at execution time.
+`voyd.2` custom section. The JS host derives the same function contracts from
+that metadata at execution time. This section version is independent of
+the external adapter contract version.
+
+A declaration with an empty capability row uses the synchronous
+`voyd.external(site, args)` import. A declaration with required capabilities
+produces a one-shot request. Its site supplies the interface and operation
+identity and the complete capability list. See the [embedding contract](../rewrite/abi.md).
 
 A function's contract specifies its name, interface, synchronous or asynchronous
 execution, sorted required capability IDs, parameter schemas in source order

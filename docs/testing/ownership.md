@@ -6,9 +6,9 @@ Choose the owner by what would break. If another compiler must pass a case uncha
 | --- | --- |
 | `voyd-rewrite/language.voyd` and `language.test.ts` | The frozen language examples and acceptance harness. Keep this pair intact. |
 | `tests/conformance` | New source programs, diagnostic locations, return values, panics, ordered host requests and required Wasm behavior. |
-| `packages/compiler` | Parser trees, symbol links, implementation selection, typed control flow, lowering and Wasm emission details. |
+| `packages/compiler` | Parser trees, symbol links, implementation selection, typed control flow, lowering, WasmGC storage and Wasm emission details. |
 | `packages/sdk` | Public options, virtual sources, build results, caching, documentation, test reports and adapter discovery. |
-| `packages/js-host`, `packages/package-adapter` and `packages/lib` | Host scheduling, value storage, wire validation, adapter contracts and shared utilities. |
+| `packages/js-host`, `packages/package-adapter` and `packages/lib` | Host scheduling, value conversion, wire validation, adapter contracts and shared utilities. |
 | `tests/integration` | Compiled calls through public runtime boundaries, typed host data, live web routes, VX hydration and the Reading Room application. |
 | `apps/cli` | Command parsing and wiring, diagnostics, exit status, source execution and installed distributions. |
 | Other products and libraries | Package-specific contracts, for example editor navigation, playground state, DOM reconciliation and native `*.test.voyd` library behavior. |

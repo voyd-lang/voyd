@@ -4,6 +4,8 @@ The pre-rewrite compiler, test inventory and 216 manifest cases are available at
 
 The two canonical inputs are the [native examples](../../voyd-rewrite/language.voyd) and their [frozen harness](../../voyd-rewrite/language.test.ts). The [portable manifest](../../tests/conformance/manifest.json) adds independent programs. Each program compiles once per mode and shares its artifact across entrypoints. Both modes must return the same expected values, panic categories and ordered host calls. Diagnostics must agree between modes and point at the named source fragment. Invalid programs are separate so an earlier error cannot hide a later failure.
 
+The [native engine lane](../../scripts/portable/run.py) reuses the executable manifest cases and the original Voyd test declarations in Wasmtime. Storage internals now belong to the [Wasm backend tests](../../packages/compiler/src/codegen/__tests__/storage.test.ts). Wire bytes and malformed inputs cross the [SDK data boundary](../../tests/integration/src/data.test.ts). The [JS host tests](../../packages/js-host/src/data/__tests__/boundary.test.ts) retain JS-specific transport checks.
+
 ## What replaced the original assertions
 
 | Previous group | Cases | Current observations |

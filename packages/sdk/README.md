@@ -1,9 +1,9 @@
 # Voyd SDK
 
 The SDK compiles Voyd source to WebAssembly and runs public entry points with
-explicit host grants. Use ESM and a runtime with WasmGC. Suspending operations
-also require WebAssembly JavaScript Promise Integration (JSPI). The following
-examples work with Node 26.
+explicit host grants. Use ESM and an engine with WebAssembly GC and tail calls.
+An asynchronous host operation returns a request from Wasm. The SDK resolves
+it through a grant and resumes the same instance. These examples use Node 26.
 
 ## Compile, run and test
 
