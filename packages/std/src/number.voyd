@@ -1,7 +1,73 @@
-//! Numeric conversion APIs.
-//!
-//! Use `std::number::cast` for explicit primitive conversions and checked
-//! narrowing operations, plus primitive numeric string formatting.
+//! Explicit scalar conversions. Unsuffixed literals can also use an expected type.
 
-pub self::cast
-pub use self::cast::all
+/// Widen a signed 32-bit integer.
+@intrinsic(id: "i64")
+pub fn to_i64(value: i32) -> i64
+
+/// Narrow to a signed 32-bit integer.
+@intrinsic(id: "i32")
+pub fn to_i32(value: i64) -> i32
+
+/// Convert to the nearest representable 32-bit float.
+@intrinsic(id: "f32")
+pub fn to_f32(value: i32) -> f32
+
+/// Convert to the nearest representable 32-bit float.
+@intrinsic(id: "f32")
+pub fn to_f32(value: i64) -> f32
+
+/// Round to 32-bit floating point.
+@intrinsic(id: "f32")
+pub fn to_f32(value: f64) -> f32
+
+/// Convert a 32-bit integer to a 64-bit float.
+@intrinsic(id: "f64")
+pub fn to_f64(value: i32) -> f64
+
+/// Convert to the nearest representable 64-bit float.
+@intrinsic(id: "f64")
+pub fn to_f64(value: i64) -> f64
+
+/// Widen a 32-bit float.
+@intrinsic(id: "f64")
+pub fn to_f64(value: f32) -> f64
+
+/// Truncate toward zero.
+@intrinsic(id: "i32")
+pub fn to_i32(value: f32) -> i32
+
+/// Truncate toward zero.
+@intrinsic(id: "i32")
+pub fn to_i32(value: f64) -> i32
+
+/// Truncate toward zero.
+@intrinsic(id: "i64")
+pub fn to_i64(value: f32) -> i64
+
+/// Truncate toward zero.
+@intrinsic(id: "i64")
+pub fn to_i64(value: f64) -> i64
+
+/// Add modulo the width of an i32.
+@intrinsic(id: "wrapping_add")
+pub fn wrapping_add(left: i32, right: i32) -> i32
+
+/// Subtract modulo the width of an i32.
+@intrinsic(id: "wrapping_sub")
+pub fn wrapping_sub(left: i32, right: i32) -> i32
+
+/// Multiply modulo the width of an i32.
+@intrinsic(id: "wrapping_mul")
+pub fn wrapping_mul(left: i32, right: i32) -> i32
+
+/// Add modulo the width of an i64.
+@intrinsic(id: "wrapping_add")
+pub fn wrapping_add(left: i64, right: i64) -> i64
+
+/// Subtract modulo the width of an i64.
+@intrinsic(id: "wrapping_sub")
+pub fn wrapping_sub(left: i64, right: i64) -> i64
+
+/// Multiply modulo the width of an i64.
+@intrinsic(id: "wrapping_mul")
+pub fn wrapping_mul(left: i64, right: i64) -> i64

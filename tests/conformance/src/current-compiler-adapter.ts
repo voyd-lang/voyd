@@ -1,4 +1,4 @@
-import { createSdk, type EffectHandler } from "@voyd-lang/sdk";
+import { createSdk, VoydPanic, type EffectHandler } from "@voyd-lang/sdk";
 import type {
   ConformanceCompileResult,
   ConformanceCompilerAdapter,
@@ -10,6 +10,13 @@ export const createCurrentCompilerAdapter = (): ConformanceCompilerAdapter => {
   const sdk = createSdk();
 
   return {
+    async measure({source,entryName,args,optimize}) {
+      const result=await sdk.compile({source,optimize,instrument:true});
+      if(!result.success) throw new Error(result.diagnostics.map(d=>d.message).join("\n"));
+      const report=await result.measure({entryName,args});
+      if(typeof report.value !== "number") throw new TypeError("Expected numeric measurement result");
+      return {...report,value:report.value};
+    },
     async compile(request): Promise<ConformanceCompileResult> {
       const result = await sdk.compile(request);
       if (!result.success) {
@@ -81,20 +88,12 @@ const createEffectHandler = ({
 
 export const normalizeRuntimeTrap = (
   error: unknown,
-): { name: string; message: string } => {
-  if (!(error instanceof WebAssembly.RuntimeError)) {
-    throw error;
+): { name: string; message: string; span?: { file: string; start: number; end: number } } => {
+  if (error instanceof VoydPanic) {
+    return { name:error.name, message:error.message, span:error.span };
   }
-  const panic = (
-    error as WebAssembly.RuntimeError & {
-      voyd?: {
-        panic?: { status: "available"; message: string } | { status: string };
-      };
-    }
-  ).voyd?.panic;
-  const message =
-    panic?.status === "available" && "message" in panic
-      ? panic.message
-      : error.message;
-  return { name: error.name, message };
+  if (error instanceof WebAssembly.RuntimeError) return { name:error.name, message:error.message };
+  throw error;
 };
+
+export const createConformanceCompilerAdapter = createCurrentCompilerAdapter;

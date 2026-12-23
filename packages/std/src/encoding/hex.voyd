@@ -1,112 +1,41 @@
-//! Lower-case hexadecimal encode/decode helpers.
+//! Lowercase hexadecimal output and case-independent input.
 
-use std::array::Array
-use std::bytes::ByteBuffer
-use std::bytes::Bytes
-use std::encoding::ascii::ascii_string_from
-use std::encoding::errors::{
-  DecodeError,
-  decode_error_invalid_character,
-  decode_error_invalid_length
-}
-use std::math::div_rem
-use std::optional::types::all
-use std::result::types::{ Result, Ok, Err }
-use std::string::{ String, StringSlice, new_string }
+use std::encoding::errors::EncodingError
 
-/// Encodes bytes as lower-case hexadecimal.
-///
-/// Params:
-/// - `bytes`: Raw bytes to encode.
-///
-/// Returns an ASCII hex string that is always lower-case.
-///
-/// Example:
-/// ```voyd
-/// use std::encoding::hex
-/// use std::bytes::ByteBuffer
-///
-/// let source = ByteBuffer::from_utf8("ok")
-/// let encoded = hex::encode(source.as_bytes())
-/// ```
+/// Encode each byte as two hexadecimal digits.
 pub fn encode(bytes: Bytes) -> String
-  let source = bytes.to_array()
-  if source.is_empty():
-    return String::init()
+  let digits = "0123456789abcdef".to_bytes()
+  var output = ByteBuffer()
+  for i in 0..bytes.len():
+    let byte = bytes.at(i)
+    output.push(digits.at(byte / 16))
+    output.push(digits.at(byte % 16))
+  match from_utf8(output.as_bytes())
+    Ok { value }: value
+    Err: panic("Hex alphabet contains invalid UTF-8")
 
-  let ~out = Array<i32>::with_capacity(source.len() * 2)
-  var index = 0
-  while index < source.len():
-    let value = source.at(index)
-    out.push(hex_digit_to_ascii(div_rem(value, 16).0))
-    out.push(hex_digit_to_ascii(div_rem(value, 16).1))
-    index = index + 1
+/// Decode a whole number of bytes, rejecting separators and invalid characters.
+pub fn decode(text: StringSlice) -> Result<Bytes, EncodingError>
+  let bytes = text.to_bytes()
+  var output = ByteBuffer()
+  var i = 0
+  while i < bytes.len():
+    let high = digit(bytes, i)?
+    let low = digit(bytes, i + 1)?
+    output.push(16 * high + low)
+    i += 2
+  Ok { value: output.as_bytes() }
 
-  ascii_string_from(out)
+/// Decode all digits of a string.
+pub fn decode(text: String) -> Result<Bytes, EncodingError>
+  decode(text.as_slice())
 
-/// Decodes a hexadecimal string into bytes.
-pub fn decode(s: String) -> Result<Bytes, DecodeError>
-  decode(s.as_slice())
-
-/// Decodes a hexadecimal string into bytes.
-///
-/// Params:
-/// - `s`: Hex text using two digits per byte.
-///
-/// Returns:
-/// - `Ok<Bytes>` for valid hex input.
-/// - `Err<DecodeError>` when the length is odd or any character is not hex.
-///
-/// Example:
-/// ```voyd
-/// use std::encoding::hex
-///
-/// let decoded = hex::decode("766f7964".as_slice())
-/// ```
-pub fn decode(s: StringSlice) -> Result<Bytes, DecodeError>
-  let source = s.to_string().to_utf8()
-  let source_len = source.len()
-  if source_len == 0:
-    return Ok<Bytes> { value: ByteBuffer::init().as_bytes() }
-  if div_rem(source_len, 2).1 != 0:
-    return decode_error(decode_error_invalid_length("hex input length must be even"))
-
-  let ~buffer = ByteBuffer::with_capacity(source_len / 2)
-  var index = 0
-  while index < source_len:
-    let high = hex_ascii_to_digit(source.at(index))
-    let low = hex_ascii_to_digit(source.at(index + 1))
-
-    match(high)
-      Some<i32> { value: high_value }:
-        match(low)
-          Some<i32> { value: low_value }:
-            buffer.push(high_value * 16 + low_value)
-          None:
-            return decode_error(
-              decode_error_invalid_character("hex input contains invalid characters")
-            )
-      None:
-        return decode_error(
-          decode_error_invalid_character("hex input contains invalid characters")
-        )
-    index = index + 2
-
-  Ok<Bytes> { value: buffer.as_bytes() }
-
-fn decode_error<T>(error: DecodeError) -> Result<T, DecodeError>
-  Err<DecodeError> { error: error }
-
-fn hex_ascii_to_digit(value: i32) -> Option<i32>
-  if value >= 48 and value <= 57:
-    return Some<i32> { value: value - 48 }
-  if value >= 65 and value <= 70:
-    return Some<i32> { value: value - 55 }
-  if value >= 97 and value <= 102:
-    return Some<i32> { value: value - 87 }
-  None {}
-
-fn hex_digit_to_ascii(value: i32) -> i32
-  if value <= 9:
-    return 48 + value
-  97 + (value - 10)
+fn digit(bytes: Bytes, index: i32) -> Result<i32, EncodingError>
+  if index >= bytes.len():
+    return Err { error: EncodingError { index, message: "Missing second digit" } }
+  let byte = bytes.at(index)
+  if
+    byte >= 48 and byte <= 57: Ok { value: byte - 48 }
+    byte >= 65 and byte <= 70: Ok { value: byte - 65 + 10 }
+    byte >= 97 and byte <= 102: Ok { value: byte - 97 + 10 }
+    else: Err { error: EncodingError { index, message: "Invalid hexadecimal digit" } }

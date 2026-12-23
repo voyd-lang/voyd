@@ -1,62 +1,51 @@
-//! Hash-based set collection backed by `std::dict::Dict`.
-//! Values must implement `DictKey` so membership uses hash/equality semantics.
+//! A collection of distinct values using the same key laws as Dict.
 
-use std::dict::{ Dict, DictKey }
+use std::traits::StdCursor
 
-/// A hash-based set of unique values.
-///
-/// Example:
-/// `let tags = Set<String>::init().inserting("alpha")`
-/// `tags.contains("alpha")`
-pub obj Set<T> {
-  storage: Dict<T, bool>
-}
+/// An unordered value collection with stable keys.
+@intrinsic(id: "set")
+pub object Set<T: Eq<T> & Hash<T>> {}
 
-impl<T: DictKey<T>> Set<T>
-  /// Creates an empty set.
-  api fn init() -> Set<T>
-    Set<T> { storage: Dict<T, bool>::init() }
+impl<T: Eq<T> & Hash<T>> Set<T>
+  /// Construct an empty set.
+  @intrinsic(id: "set_new")
+  pub fn init() -> Set<T>
 
-  /// Returns the number of values in the set.
-  api fn len(self) -> i32
-    self.storage.len()
+  /// Count the distinct values.
+  @intrinsic(id: "set_len")
+  pub fn len(self) -> i32
 
-  /// Returns true when the set is empty.
-  api fn is_empty(self) -> bool
-    self.storage.is_empty()
+  /// Check whether a value belongs to the set.
+  @intrinsic(id: "set_contains")
+  pub fn contains(self, value: T) -> bool
 
-  /// Returns true when `value` is in the set.
-  api fn contains(self, value: T) -> bool
-    self.storage.contains(value)
+  /// Insert a value. Return true only when the set grows.
+  @intrinsic(id: "set_insert")
+  pub fn insert(~self, value: T) -> bool
 
-  /// Inserts `value`, returning true only when it was newly inserted.
-  @access(staged: self)
-  api fn insert(~self, value: T) -> bool
-    self.storage.insert(value, true)
+  /// Remove a value. Return true only when the set shrinks.
+  @intrinsic(id: "set_remove")
+  pub fn remove(~self, value: T) -> bool
 
-  /// Removes `value`, returning true only when it existed.
-  @access(staged: self)
-  api fn remove(~self, value: T) -> bool
-    match(self.storage.remove(value))
-      Some<bool>:
-        true
-      None:
-        false
+  /// Keep the values present in both sets.
+  pub fn intersection(self, other: Set<T>) -> Set<T>
+    var result = Set<T>()
+    for item in self:
+      if other.contains(item):
+        result.insert(item)
+    result
 
-  /// Returns a set containing `value`.
-  api fn inserting(self, value: T) -> Set<T>
-    Set<T> { storage: self.storage.setting(value, true) }
+  /// Keep the values absent from the other set.
+  pub fn difference(self, other: Set<T>) -> Set<T>
+    var result = Set<T>()
+    for item in self:
+      if not other.contains(item):
+        result.insert(item)
+    result
 
-  /// Returns a set without `value`.
-  api fn removing(self, value: T) -> Set<T>
-    Set<T> { storage: self.storage.removing(value) }
+@intrinsic(id: "iter")
+fn cursor<T: Eq<T> & Hash<T>>(items: Set<T>) -> StdCursor<T>
 
-  /// Removes all values.
-  api fn clear(~self) -> void
-    self.storage.clear()
-
-  /// Returns all values in unspecified order.
-  ///
-  /// The returned sequence reflects hash-bucket traversal order, not insertion order.
-  api fn values(self) -> Array<T>
-    self.storage.keys()
+impl<T: Eq<T> & Hash<T>> Sequence<T> for Set<T>
+  fn iter(self) -> Iterator<T>
+    cursor(self)

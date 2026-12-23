@@ -1,124 +1,51 @@
-//! Byte-oriented collection types.
-//!
-//! `Bytes` is an immutable view over byte data and `ByteBuffer` is a mutable,
-//! growable builder. These types are useful for protocol work, file formats,
-//! and interop with UTF-8 string APIs.
-//!
-//! Example:
-//! `String::from_utf8(buffer.as_bytes().to_array())`
-//! converts buffered bytes into a validated `String`.
+//! Binary data keeps every byte, including embedded zeroes.
 
-use std::array::Array
-use std::error::panic
-use std::optional::types::all
-use std::range::Range
-
-/// A single byte value in the range `0..255`.
-pub type Byte = i32
-
-/// An immutable byte sequence view.
-@intrinsic_type(type: "voyd.std.bytes")
-pub obj Bytes {
-  storage: Array<Byte>
-}
+/// An immutable byte sequence.
+@intrinsic(id: "bytes")
+pub object Bytes {}
 
 impl Bytes
-  /// Returns an independently owned copy of a scoped byte sequence.
-  @result(detached)
-  api fn copied({ from source: Borrow<Bytes> }): () -> Bytes
-    Bytes { storage: Array::copied(from: source.storage) }
+  /// Count the bytes.
+  @intrinsic(id: "bytes_len")
+  pub fn len(self) -> i32
 
-  /// Returns the number of bytes.
-  api fn len(self) -> i32
-    self.storage.len()
+  /// Read a byte in the range 0 through 255. Invalid indices panic.
+  @intrinsic(id: "bytes_at")
+  pub fn at(self, index: i32) -> i32
 
-  /// Returns true when this sequence is empty.
-  api fn is_empty(self) -> bool
-    self.storage.is_empty()
+  /// Test the bounds before reading a byte.
+  pub fn get(self, index: i32) -> Optional<i32>
+    if index < 0 or index >= self.len():
+      return None {}
+    Some { value: self.at(index) }
 
-  /// Returns the byte at `index`, or `None` when out of bounds.
-  api fn get(self, index: i32) -> Option<Byte>
-    self.storage.get(index)
+  /// Select a contiguous region of bytes.
+  @intrinsic(id: "bytes_slice")
+  pub fn slice(self, { from: i32, len: i32 }) -> Bytes
 
-  /// Returns the byte at `index`, trapping when out of bounds.
-  api fn at(self, index: i32) -> Byte
-    self.storage.at(index)
-
-  /// Returns a byte slice for the provided range.
-  ///
-  /// - `range`: half-open or closed range, following `Range` semantics.
-  api fn slice(self, range: Range<i32>) -> Bytes
-    bytes_from_array(self.storage.slice(range))
-
-  /// Returns a byte slice for the provided range.
-  api fn slice(self, { range: Range<i32> }) -> Bytes
-    self.slice(range)
-
-  /// Returns a copied array of bytes.
-  @result(detached)
-  api fn to_array(self) -> Array<Byte>
-    Array::copied(from: self.storage)
-
-  /// Returns an independently owned copy of these bytes.
-  @result(detached)
-  api fn copied(self) -> Bytes
-    Bytes::copied(from: self)
-
-/// A mutable, growable byte buffer.
-pub obj ByteBuffer {
-  storage: Array<Byte>
-}
+/// A builder for immutable byte sequences.
+@intrinsic(id: "byte_buffer")
+pub object ByteBuffer {}
 
 impl ByteBuffer
-  /// Creates an empty byte buffer.
-  @result(fresh)
-  api fn init() -> ByteBuffer
-    ByteBuffer { storage: Array<Byte>::init() }
+  /// Start an empty buffer.
+  @intrinsic(id: "byte_buffer_new")
+  pub fn init() -> ByteBuffer
 
-  /// Creates an empty byte buffer with at least `bytes` capacity.
-  ///
-  /// Negative values are clamped to `0`.
-  @result(fresh)
-  api fn with_capacity(bytes: i32) -> ByteBuffer
-    let capacity = if bytes > 0 then: bytes else: 0
-    ByteBuffer { storage: Array<Byte>::with_capacity(capacity) }
+  /// Append one byte. Out-of-range inputs panic.
+  @intrinsic(id: "byte_buffer_push")
+  pub fn push(~self, byte: i32) -> void
 
-  /// Returns the number of bytes in the buffer.
-  api fn len(self) -> i32
-    self.storage.len()
+  /// Append a byte sequence without changing the source.
+  pub fn extend(~self, bytes: Bytes) -> void
+    for i in 0..bytes.len():
+      self.push(bytes.at(i))
 
-  /// Returns true when this buffer is empty.
-  api fn is_empty(self) -> bool
-    self.storage.is_empty()
+  /// Return a stable snapshot of all bytes written so far.
+  @intrinsic(id: "byte_buffer_as_bytes")
+  pub fn as_bytes(self) -> Bytes
 
-  /// Returns total byte capacity.
-  api fn capacity(self) -> i32
-    self.storage.capacity()
-
-  /// Returns an immutable bytes snapshot.
-  ///
-  /// The returned `Bytes` is a copy of the current buffer contents.
-  @result(detached)
-  api fn as_bytes(self) -> Bytes
-    Bytes { storage: Array::copied(from: self.storage) }
-
-  /// Appends one byte.
-  api fn push(~self, value: Byte) -> void
-    if value < 0 or value > 255:
-      panic()
-    self.storage.push(value)
-
-  /// Appends all bytes from `bytes`.
-  ///
-  /// This is useful for concatenating previously captured `Bytes` values.
-  @access(staged: self)
-  api fn extend(~self, bytes: Bytes) -> void
-    self.storage.extend(bytes.to_array())
-
-  /// Removes all bytes.
-  api fn clear(~self) -> void
-    self.storage.clear()
-
-@result(fresh)
-fn bytes_from_array(storage: Array<Byte>) -> Bytes
-  Bytes { storage: storage }
+impl ByteBuffer
+  /// Count the bytes written so far.
+  @intrinsic(id: "byte_buffer_len")
+  pub fn len(self) -> i32

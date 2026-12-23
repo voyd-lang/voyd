@@ -29,19 +29,21 @@
     "build": "tsc -p tsconfig.build.json",
     "clean": "rm -rf dist",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node ../../scripts/testing/compiler-test-shards.mjs --suite=unit",
-    "test:codegen": "node ../../scripts/testing/compiler-test-shards.mjs --suite=codegen",
-    "bench:typing": "vitest bench --config ../../vitest.config.ts src/semantics/typing/__tests__/typing.bench.ts",
+    "test": "vitest run --config ../../vitest.config.ts src --exclude 'src/codegen/**'",
+    "test:codegen": "vitest run --config ../../vitest.config.ts src/codegen",
     "test:w": "vitest --config ../../vitest.config.ts src",
     "lint": "echo 'no lint configured'",
     "prepack": "npm run clean && npm run build",
-    "prepublishOnly": "node ../../scripts/release/enforce-workspace-release.mjs"
+    "prepublishOnly": "node ../../scripts/release/enforce-workspace-release.mjs",
+    "prebuild": "node ../../scripts/bundle-sources.mjs",
+    "pretypecheck": "node ../../scripts/bundle-sources.mjs",
+    "pretest": "node ../../scripts/bundle-sources.mjs",
+    "pretest:codegen": "node ../../scripts/bundle-sources.mjs"
   },
   "dependencies": {
-    "@msgpack/msgpack": "^3.1.2",
-    "@voyd-lang/lib": "^0.3.1"
-  },
-  "devDependencies": {
-    "@voyd-lang/js-host": "^0.3.1"
+    "@voyd-lang/lib": "^0.3.1",
+    "@voyd-lang/std": "^0.3.1",
+    "@voyd-lang/web": "^0.3.1",
+    "binaryen": "^125.0.0"
   }
 }

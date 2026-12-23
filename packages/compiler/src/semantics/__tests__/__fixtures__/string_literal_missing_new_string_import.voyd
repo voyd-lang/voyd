@@ -1,3 +1,0 @@
-pub fn main()
-  let version = "1.2.3"
-  version

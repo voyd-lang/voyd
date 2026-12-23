@@ -1,13 +1,9 @@
-//! Subscript traits.
-//!
-//! Provides shared indexing contracts for read and write operations.
+//! Indexed access. A type may implement either operation independently.
 
-/// Read-only subscript contract.
+/// Choose the result of looking up a position or key.
 pub trait SubscriptRead<Index, Output>
-  /// Returns the value addressed by `index`.
-  fn subscript_get(self, index: Index): () -> Output
+  fn subscript_get(self, index: Index) -> Output
 
-/// Mutable subscript contract.
+/// Assign a new value at a position or key.
 pub trait SubscriptWrite<Index, Value>
-  /// Writes `value` at `index`.
-  fn subscript_set(~self, index: Index, value: Value): () -> void
+  fn subscript_set(~self, index: Index, value: Value) -> void

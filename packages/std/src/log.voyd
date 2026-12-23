@@ -1,169 +1,33 @@
-//! Structured logging primitives backed by a host logging sink.
-//!
-//! `std::log` exposes level-specific helpers and typed field values for structured
-//! payloads. Messages and fields are encoded as MessagePack maps/arrays.
+//! Structured application diagnostics through a replaceable logger.
 
-use std::array::Array
-use std::optional::types::all
-use std::string::{ String, StringSlice }
-use std::string::type::new_string
+/// The severity of a log entry.
+pub union Level
+  Debug
+  Info
+  Warning
+  Error
 
-pub obj LogTrace {}
-pub obj LogDebug {}
-pub obj LogInfo {}
-pub obj LogWarn {}
-pub obj LogError {}
+/// A record suitable for capture or output.
+pub object Entry { pub level: Level, pub message: String }
 
-pub type LogLevel = LogTrace | LogDebug | LogInfo | LogWarn | LogError
-
-pub obj LogString {
-  /// String field payload.
-  api value: String
-}
-
-pub obj LogInt {
-  /// Integer field payload.
-  api value: i64
-}
-
-pub obj LogFloat {
-  /// Floating-point field payload.
-  api value: f64
-}
-
-pub obj LogBool {
-  /// Boolean field payload.
-  api value: bool
-}
-
-pub type LogFieldValue = LogString | LogInt | LogFloat | LogBool
-
-pub obj LogField {
-  /// Associated key for this entry.
-  api key: String,
-  /// Log field payload.
-  api value: LogFieldValue
-}
-
-pub type LogFields = Array<LogField>
-
-pub obj LogEvent {
-  api level: String,
-  api message: String,
-  api fields: LogFields
-}
-
-/// Host logging effect used by `std::log`.
-///
-/// `std::log` sends a typed event to the host log sink.
+/// A logger chosen by the surrounding computation.
 @effect(id: "voyd.std.log")
-pub eff Log
-  /// Emits one structured log event.
-  emit(tail, event: LogEvent) -> void
+pub trait Log
+  @operation(id: "voyd.std.log.write")
+  fn write(self, entry: Entry) -> void
 
-/// Emits a trace-level log message.
-pub fn trace(message: StringSlice): Log -> void
-  Log::emit(log_emit_payload(LogTrace {}, message, None {}))
-
-/// Emits a trace-level log message.
-pub fn trace(message: String): Log -> void
-  trace(message.as_slice())
-
-/// Emits a trace-level log message.
-pub fn trace(message: StringSlice, fields: LogFields): Log -> void
-  Log::emit(log_emit_payload(LogTrace {}, message, Some<LogFields> { value: fields }))
-
-/// Emits a trace-level log message.
-pub fn trace(message: String, fields: LogFields): Log -> void
-  trace(message.as_slice(), fields)
-
-/// Emits a debug-level log message.
-pub fn debug(message: StringSlice): Log -> void
-  Log::emit(log_emit_payload(LogDebug {}, message, None {}))
-
-/// Emits a debug-level log message.
+/// Describe an internal state useful for diagnosis.
 pub fn debug(message: String): Log -> void
-  debug(message.as_slice())
+  Log::write(Entry { level: Level::Debug {}, message })
 
-/// Emits a debug-level log message.
-pub fn debug(message: StringSlice, fields: LogFields): Log -> void
-  Log::emit(log_emit_payload(LogDebug {}, message, Some<LogFields> { value: fields }))
-
-/// Emits a debug-level log message.
-pub fn debug(message: String, fields: LogFields): Log -> void
-  debug(message.as_slice(), fields)
-
-/// Emits an info-level log message.
-pub fn info(message: StringSlice): Log -> void
-  Log::emit(log_emit_payload(LogInfo {}, message, None {}))
-
-/// Emits an info-level log message.
+/// Record a normal application event.
 pub fn info(message: String): Log -> void
-  info(message.as_slice())
+  Log::write(Entry { level: Level::Info {}, message })
 
-/// Emits an info-level log message.
-pub fn info(message: StringSlice, fields: LogFields): Log -> void
-  Log::emit(log_emit_payload(LogInfo {}, message, Some<LogFields> { value: fields }))
-
-/// Emits an info-level log message.
-pub fn info(message: String, fields: LogFields): Log -> void
-  info(message.as_slice(), fields)
-
-/// Emits a warning-level log message.
-pub fn warn(message: StringSlice): Log -> void
-  Log::emit(log_emit_payload(LogWarn {}, message, None {}))
-
-/// Emits a warning-level log message.
+/// Report a recoverable issue.
 pub fn warn(message: String): Log -> void
-  warn(message.as_slice())
+  Log::write(Entry { level: Level::Warning {}, message })
 
-/// Emits a warning-level log message.
-pub fn warn(message: StringSlice, fields: LogFields): Log -> void
-  Log::emit(log_emit_payload(LogWarn {}, message, Some<LogFields> { value: fields }))
-
-/// Emits a warning-level log message.
-pub fn warn(message: String, fields: LogFields): Log -> void
-  warn(message.as_slice(), fields)
-
-/// Emits an error-level log message.
-pub fn error(message: StringSlice): Log -> void
-  Log::emit(log_emit_payload(LogError {}, message, None {}))
-
-/// Emits an error-level log message.
+/// Report an unsuccessful operation.
 pub fn error(message: String): Log -> void
-  error(message.as_slice())
-
-/// Emits an error-level log message.
-pub fn error(message: StringSlice, fields: LogFields): Log -> void
-  Log::emit(log_emit_payload(LogError {}, message, Some<LogFields> { value: fields }))
-
-/// Emits an error-level log message.
-pub fn error(message: String, fields: LogFields): Log -> void
-  error(message.as_slice(), fields)
-
-fn log_emit_payload(level: LogLevel, message: StringSlice, fields: Option<LogFields>): () -> LogEvent
-  LogEvent {
-    level: log_level_name(level),
-    message: message.to_string(),
-    fields: log_fields_or_empty(fields)
-  }
-
-fn log_level_name(level: LogLevel): () -> String
-  level.match(active)
-    LogTrace:
-      "trace"
-    LogDebug:
-      "debug"
-    LogInfo:
-      "info"
-    LogWarn:
-      "warn"
-    LogError:
-      "error"
-
-fn log_fields_or_empty(fields: Option<LogFields>): () -> LogFields
-  match(fields)
-    Some<LogFields> { value: field_values }:
-      field_values
-    None:
-      Array<LogField>::init()
+  Log::write(Entry { level: Level::Error {}, message })

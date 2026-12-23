@@ -1,0 +1,198 @@
+import { describe, expect, it } from "vitest";
+import { CompileError } from "../../source.js";
+import { parse, type Expr } from "../index.js";
+
+const file = "module.voyd";
+const read = (source: string) => parse({ file, source });
+
+const bodyOf = (source: string): Expr => {
+  const [fn] = read(source).declarations;
+  if (fn.kind !== "fn" || !fn.body)
+    throw new Error("Expected one function with a body");
+  return fn.body;
+};
+
+describe("parser source contract", () => {
+  it("keeps documentation and UTF-16 offsets through CRLF, nested modules and attributes", () => {
+    const source = [
+      "#!no_prelude",
+      "//! Delivery 🚲",
+      "mod api",
+      "  //! The transport.",
+      "  /// Send a package.",
+      '  @external(id: "owner:delivery/driver@1")',
+      "  pub fn send(",
+      "    /// Tracking number",
+      "    { number id: i32 }",
+      "  ) -> void",
+      "  /// Detached by a blank line",
+      "",
+      "  pub object Parcel {",
+      "    /// A label",
+      "    pub name?: String",
+      "  }",
+    ].join("\r\n");
+    const module = read(source);
+    expect(module).toMatchObject({
+      noPrelude: true,
+      doc: "Delivery 🚲",
+      span: { file, start: 0, end: source.length },
+    });
+    const [sub] = module.declarations;
+    if (sub.kind !== "mod") throw new Error("Expected an inline module");
+    expect(sub.doc).toBe("The transport.");
+    const [send, parcel] = sub.declarations;
+    const start = source.indexOf("send");
+    expect(send).toMatchObject({
+      nameSpan: { file, start, end: start + 4 },
+      doc: "Send a package.",
+      attrs: [{ name: "external", args: { id: "owner:delivery/driver@1" } }],
+      params: [{ label: "number", name: "id", doc: "Tracking number" }],
+    });
+    expect(parcel.doc).toBeUndefined();
+    expect(parcel).toMatchObject({
+      fields: [{ optional: true, pub: true, name: "name", doc: "A label" }],
+    });
+  });
+
+  it("expands use groups while retaining each terminal or alias span", () => {
+    const source = "pub use src::{math::{Point as P, '+'}, jobs::all}";
+    const uses = read(source).declarations;
+    expect(uses).toMatchObject([
+      { path: "src::math::Point", alias: "P", name: "P" },
+      { path: "src::math::+", name: "+" },
+      { path: "src::jobs::all", name: "all" },
+    ]);
+    expect(
+      uses.map((node) =>
+        source.slice(node.nameSpan!.start, node.nameSpan!.end),
+      ),
+    ).toEqual(["P", "'+'", "all"]);
+  });
+
+  it("returns a precise diagnostic for malformed layout and delimited syntax", () => {
+    for (const [source, target] of [
+      ["fn f()\n    1", "1"],
+      ["fn f()\n  if true:\n    1\n    else: 2", "else"],
+      ["fn f() = <panel>Hi</other>", "other"],
+      ['fn f() = "no end', '"'],
+    ]) {
+      let error: unknown;
+      try {
+        read(source);
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error).toBeInstanceOf(CompileError);
+      const { span, phase } = (error as CompileError).diagnostic;
+      expect(phase).toBe("parse");
+      expect(source.slice(span.start, span.end)).toBe(target);
+    }
+  });
+});
+
+describe("expression tree construction", () => {
+  it("disambiguates owner and method arguments, comparisons, ranges and tuple projection", () => {
+    const body = bodyOf(
+      "fn test() = (m::Box<i32>::of<String>(a.1.0), x<y, 0..=9, a.M<String>::get())",
+    );
+    expect(body).toMatchObject({
+      kind: "tuple",
+      items: [
+        {
+          kind: "call",
+          callee: {
+            name: "m::Box::of",
+            ownerArgs: [{ name: "i32" }],
+            args: [{ name: "String" }],
+          },
+          args: [
+            {
+              value: {
+                kind: "member",
+                name: "0",
+                receiver: { kind: "member", name: "1" },
+              },
+            },
+          ],
+        },
+        { kind: "binary", op: "<" },
+        {
+          kind: "range",
+          inclusive: true,
+          start: { raw: "0" },
+          end: { raw: "9" },
+        },
+        {
+          callee: {
+            name: "get",
+            trait: { name: "M", args: [{ name: "String" }] },
+          },
+        },
+      ],
+    });
+  });
+
+  it("switches between raw markup and expressions, including nested string interpolation", () => {
+    const body = bodyOf(
+      [
+        "fn card(name: String) = <user-card",
+        '  class="tip"',
+        "  highlighted={true}>",
+        "  Hi {name}! <input disabled />",
+        '  {"path // ${label("x", { name })}"}',
+        "</user-card>",
+      ].join("\n"),
+    );
+    expect(body).toMatchObject({
+      kind: "html",
+      name: "user-card",
+      attrs: [
+        { name: "class", value: { parts: ["tip"] } },
+        { name: "highlighted", value: { value: true } },
+      ],
+      children: [
+        { parts: ["Hi "] },
+        { name: "name" },
+        { parts: ["! "] },
+        {
+          kind: "html",
+          name: "input",
+          attrs: [{ name: "disabled", value: { value: true } }],
+        },
+        { parts: ["path // ", { kind: "call", callee: { name: "label" } }] },
+      ],
+    });
+  });
+
+  it("bounds an aligned handler and keeps the next qualified call outside the try", () => {
+    const body = bodyOf(
+      [
+        "fn f()",
+        "  try open",
+        "    load()",
+        "  Service<i32>::read(resume, key: i32):",
+        "    resume(key)",
+        "  Service<i32>::read(1)",
+      ].join("\n"),
+    );
+    expect(body).toMatchObject({
+      kind: "block",
+      items: [
+        {
+          kind: "try",
+          open: true,
+          handlers: [
+            {
+              trait: { name: "Service", args: [{ name: "i32" }] },
+              name: "read",
+              mode: "resume",
+              params: [{ name: "key" }],
+            },
+          ],
+        },
+        { kind: "call", callee: { name: "Service::read" } },
+      ],
+    });
+  });
+});

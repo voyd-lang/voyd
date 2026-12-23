@@ -1,0 +1,88 @@
+import type { CompileOptions as CompilerOptions } from "@voyd-lang/compiler";
+import type { CompileOptions } from "./shared.js";
+
+export class SourceError extends Error {
+  constructor(readonly file: string, message: string) {
+    super(message);
+  }
+}
+
+export type SourceLoader = (options: CompileOptions) => CompilerOptions;
+
+export const loadMemorySources: SourceLoader = (options) => {
+  const entry = entryFile(options);
+  const root = normalizePath(options.roots?.src ?? "/src");
+  const entryPath = normalizePath(entry, root);
+  const sourceRoot = !options.roots?.src && !entryPath.startsWith(`${root}/`)
+    ? entryPath.slice(0, entryPath.lastIndexOf("/")) || "/"
+    : root;
+  const inputs = loadSources({ options, entryPath, sourceRoot });
+  if (inputs.source === undefined) {
+    throw new SourceError(entryPath, "Compilation requires source or an in-memory entry file");
+  }
+  return inputs;
+};
+
+export const loadSources = ({
+  options,
+  entryPath,
+  sourceRoot,
+}: {
+  options: CompileOptions;
+  entryPath: string;
+  sourceRoot: string;
+}): CompilerOptions => {
+  if (options.roots?.std !== undefined) {
+    throw new SourceError(entryPath, "The trusted standard library is bundled with the compiler");
+  }
+  const { optimizationLevel, optimize, includeTests, testScope, instrument, emitWasmText } = options;
+  if (optimizationLevel !== undefined && !["none", "release"].includes(optimizationLevel)) {
+    throw new SourceError(entryPath, `Unknown optimization level ${optimizationLevel}`);
+  }
+  const files = new Map<string, string>();
+  for (const [path, source] of Object.entries(options.files ?? {})) {
+    files.set(normalizePath(withExtension(path), sourceRoot), source);
+  }
+  if (options.source !== undefined) files.set(entryPath, options.source);
+  const packages = Object.fromEntries(
+    Object.entries(options.packages ?? {}).map(([name, path]) => [name, normalizePath(path, sourceRoot)]),
+  );
+  return {
+    entryPath,
+    sourceRoot,
+    source: files.get(entryPath),
+    readFile: (path) => files.get(normalizePath(path)),
+    packages,
+    optimize: optimizationLevel === undefined ? optimize : optimizationLevel === "release",
+    includeTests,
+    testScope,
+    instrument,
+    emitWasmText,
+  };
+};
+
+export const entryFile = (options: CompileOptions): string => {
+  if (options.entryPath) return withExtension(options.entryPath);
+  if (options.source !== undefined) return "main.voyd";
+  const files = Object.keys(options.files ?? {});
+  const roots = files.filter((path) => /^(main|pkg)(\.voyd)?$/.test(path));
+  const entries = roots.length ? roots : files;
+  if (entries.length === 1) return withExtension(entries[0]!);
+  throw new SourceError("<sdk>", "Compilation requires an entryPath or source");
+};
+
+const withExtension = (file: string): string =>
+  file.endsWith(".voyd") ? file : `${file}.voyd`;
+
+/** Normalize virtual paths the same way on the playground and on disk. */
+export const normalizePath = (input: string, root = "/"): string => {
+  const path = input.replaceAll("\\", "/");
+  const absolute = path.startsWith("/") || /^[a-z]:\//i.test(path) ? path : `${root}/${path}`;
+  const parts: string[] = [];
+  for (const part of absolute.split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") parts.pop();
+    else parts.push(part);
+  }
+  return (absolute.startsWith("/") ? "/" : "") + parts.join("/");
+};

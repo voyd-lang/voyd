@@ -1,9 +1,0 @@
-use std::data::encode
-
-obj UnsupportedBoundaryValue {
-  callback: fn() -> i32
-}
-
-pub fn main() -> void
-  encode(UnsupportedBoundaryValue { callback: () -> i32 => 1 })
-  void

@@ -10,3 +10,7 @@ Base `c3d72f9d1ad319cb680cb596e6d78c34aaa65b2f` on main, matching the historical
 - Verify original bytes with `shasum -a 256 -c docs/rewrite/inputs.sha256`.
 
 Next is the new parser, semantic contract and executable Wasm path. No redesigned programs run yet.
+
+## First source to Wasm path
+
+The new parser reads 233 declarations and 86 tests in the original file. The linker resolves the source and bundled dependencies. `node apps/cli/bin/vt.js --run example.voyd` returned 42. The SDK compiled and validated a local plus conditional in both modes and returned 42. An invalid i32 argument pointed to false at 3:20 and the CLI exited 1. Compiler typecheck passed. Frozen Wasm export passed; million-call fixture still blocked on Input::depth lookup. Continue in packages/compiler/src/semantics for call resolution, dynamic dispatch, rows and value lowering. External npm location as above. Run `npm run bundle:sources` after std/web edits.

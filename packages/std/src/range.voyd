@@ -1,59 +1,18 @@
-//! Integer range type and iteration behavior.
-//!
-//! `Range` is used by slicing and range-based APIs across std.
+//! Ranges carry typed endpoints. An omitted endpoint is useful for slicing.
 
-use std::optional::all
-use std::optional::types::Optional
-use std::traits::sequence::all
+use std::traits::StdCursor
 
-/// Range value used by slicing and bounded APIs.
-@intrinsic_type(type: "voyd.std.range")
-pub obj Range<T> {
-  /// Optional inclusive starting index.
-  api start: Optional<T>,
+/// Endpoint information created by the range operators.
+@intrinsic(id: "range")
+pub object Range<T> {}
 
-  /// Optional ending index.
-  api end: Optional<T>,
-
-  /// Whether `end` is included in the range.
-  api include_end: bool
-}
-
-/// Iterator state for `Range` sequences.
-obj RangeIterator {
-  current: i32,
-  end: i32,
-  include_end: bool
-}
+@intrinsic(id: "iter")
+fn cursor<T>(bounds: Range<T>) -> StdCursor<T>
 
 impl Sequence<i32> for Range<i32>
-  /// Returns an iterator over integer range values.
-  api fn iter(self) -> Iterator<i32>
-    let start = range_bound_or(self.start, 0)
-    let end = range_bound_or(self.end, start)
-    RangeIterator { current: start, end: end, include_end: self.include_end }
+  fn iter(self) -> Iterator<i32>
+    cursor(self)
 
-impl Iterator<i32> for RangeIterator
-  /// Returns the next value in the range or `None` when exhausted.
-  api fn next(~self) -> Option<i32>
-    if self.include_end:
-      if self.current > self.end:
-        return None {}
-    else:
-      if self.current >= self.end:
-        return None {}
-
-    let value = self.current
-    if self.include_end and self.current == self.end then:
-      // Avoid i32 overflow for inclusive ranges that end at i32::MAX.
-      self.include_end = false
-    else:
-      self.current = self.current + 1
-    Some<i32> { value: value }
-
-fn range_bound_or(value: Optional<i32>, fallback: i32) -> i32
-  match(value)
-    Some<i32> { value: result }:
-      result
-    None:
-      fallback
+impl Sequence<i64> for Range<i64>
+  fn iter(self) -> Iterator<i64>
+    cursor(self)

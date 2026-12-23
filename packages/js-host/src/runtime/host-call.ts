@@ -1,0 +1,111 @@
+import type { Operation } from "@voyd-lang/lib/abi.js";
+import type { Site } from "../contract.js";
+import { fromHost, toHost } from "../data.js";
+import type { Clock } from "./clock.js";
+import { HostExit, UnhandledCapabilityError } from "./errors.js";
+import type { Invocation } from "./machine.js";
+import type { EffectControl, EffectHandler } from "./options.js";
+import { waitFor } from "./suspension.js";
+
+export function hostCall(ctx: Invocation, site: Site, args: unknown[]): unknown {
+  const op = site.operation!;
+  const handler = resolveHandler(ctx, op);
+  if (!handler) {
+    throw new UnhandledCapabilityError(`No handler granted for ${op.label} (${op.id})`, site.span);
+  }
+  ctx.requireAsync(site);
+  const values = op.params.map((type, i) => toHost(ctx, type, args[i]));
+  const control = new Control(op, site.span, ctx.signal);
+  let result: unknown;
+  try {
+    result = handler(control, ...values);
+  } catch (error) {
+    control.close();
+    throw error;
+  }
+  const complete = (response: unknown) => {
+    const value = control.take(response);
+    return fromHost(ctx, op.result, value);
+  };
+  return result instanceof Promise
+    ? waitFor(ctx, result).then(complete).finally(() => control.close())
+    : complete(result);
+}
+
+function resolveHandler(ctx: Invocation, op: Operation): EffectHandler | undefined {
+  const { handlers, handlersByLabelSuffix, clock } = ctx.scope.grants;
+  if (handlers && Object.hasOwn(handlers, op.id)) return handlers[op.id];
+  if (handlersByLabelSuffix) {
+    const suffixes = Object.keys(handlersByLabelSuffix).filter((key) => matches(op, key));
+    for (const suffix of suffixes) {
+      const ambiguous = ctx.artifact.sites.some(({ operation }) =>
+        operation && operation.id !== op.id && matches(operation, suffix));
+      if (ambiguous || suffixes.length > 1) {
+        throw new TypeError(`Ambiguous operation label ${suffix}. Grant individual operation IDs.`);
+      }
+      return handlersByLabelSuffix[suffix];
+    }
+  }
+  return clock && clockOperation(clock, op.id);
+}
+
+const matches = (op: Operation, suffix: string) =>
+  op.label === suffix || op.label.endsWith(`::${suffix}`);
+
+function clockOperation(clock: Clock, id: string): EffectHandler | undefined {
+  if (id === "voyd.std.time.sleep") {
+    return async (control, value) => {
+      const ms = Number(value);
+      if (!Number.isSafeInteger(ms) || ms < 0) throw new RangeError("Invalid sleep duration");
+      await clock.sleepMillis(ms, control.signal);
+      return control.resume();
+    };
+  }
+  if (id === "voyd.std.time.monotonic_now" && clock.monotonicNowMillis) {
+    return (control) => control.resume(clock.monotonicNowMillis!());
+  }
+  if (id === "voyd.std.time.system_now" && clock.systemNowMillis) {
+    return (control) => control.resume(clock.systemNowMillis!());
+  }
+}
+
+type Response = { ending: boolean; value: unknown };
+
+/** A response can only be consumed by the exact operation that created it. */
+class Control implements EffectControl {
+  #response?: Response;
+  #closed = false;
+  constructor(
+    readonly operation: Operation,
+    readonly span: Site["span"],
+    readonly signal: AbortSignal,
+  ) {}
+
+  resume = (value?: unknown) => this.#claim(false, value);
+  end = (value?: unknown) => this.#claim(true, value);
+  tail = (value?: unknown) => {
+    if (this.operation.mode !== "tail") throw new TypeError("Expected a resume continuation");
+    return this.#claim(false, value);
+  };
+
+  #claim(ending: boolean, value: unknown) {
+    if (this.#closed || this.#response || this.signal.aborted) {
+      throw new TypeError("The operation continuation is no longer active");
+    }
+    this.#response = Object.freeze({ ending, value });
+    return this.#response;
+  }
+
+  close() {
+    this.#closed = true;
+    this.#response = undefined;
+  }
+
+  take(response: unknown): unknown {
+    const active = this.#response;
+    this.close();
+    if (!active || active !== response) throw new TypeError("Expected the current operation's continuation result");
+    if (active.ending) throw new HostExit(active.value);
+    return active.value;
+  }
+}

@@ -1,29 +1,220 @@
-//! Public string module surface.
-//!
-//! This module re-exports the core string types and parse/error helpers from
-//! `std::string::type`. Prefer `from_utf8` for external bytes and reserve
-//! `new_string` for advanced code that already owns trusted UTF-8 storage.
+//! Text APIs make the distinction between UTF-8 bytes and Unicode scalars explicit.
 
-use std::array::Array
-use std::result::types::{ Result }
-use self::type::self as string_type
-pub use self::index::StringIndex
-pub use self::type::{ CharSet, ParseFloatError, ParseIntError, String, StringSlice, Utf8Error }
+/// A stable span whose lifetime keeps its backing text alive.
+@intrinsic(id: "string_slice")
+pub object StringSlice {}
 
-@intrinsic(name: "__string_new", uses_signature: true)
-/// Builds a string from owned UTF-8 byte storage without re-validating it.
-///
-/// This is the sharp-edge constructor for code that already controls the
-/// underlying bytes. Invalid sequences are normalized into replacement runes
-/// during decoding, so prefer `from_utf8` when bytes come from external input.
-@result(detached)
-pub fn new_string(from_bytes: FixedArray<i32>): () -> String
-  string_type::new_string(from_bytes)
+/// Invalid UTF-8 input.
+pub object Utf8Error { pub message: String }
 
-/// Validates UTF-8 bytes and builds a string on success.
-///
-/// This is the canonical public entry point for converting byte arrays into
-/// strings from untrusted or host-provided data.
-@result(detached)
-pub fn from_utf8(source: Array<i32>) -> Result<String, Utf8Error>
-  String::from_utf8(source)
+/// Decode bytes strictly without replacing malformed sequences.
+@intrinsic(id: "string_from_utf8")
+pub fn from_utf8(bytes: Bytes) -> Result<String, Utf8Error>
+
+impl String
+  /// Count UTF-8 bytes.
+  @intrinsic(id: "string_byte_len")
+  pub fn byte_len(self) -> i32
+
+  /// Count Unicode scalar values.
+  @intrinsic(id: "string_rune_len")
+  pub fn rune_len(self) -> i32
+
+  /// Read one UTF-8 byte, including the interior bytes of a scalar.
+  @intrinsic(id: "string_byte_at")
+  pub fn byte_at(self, index: i32) -> Optional<i32>
+
+  /// Encode the text as UTF-8.
+  @intrinsic(id: "string_to_bytes")
+  pub fn to_bytes(self) -> Bytes
+
+  /// View the complete string as a stable slice.
+  @intrinsic(id: "string_as_slice")
+  pub fn as_slice(self) -> StringSlice
+
+  /// Select a span in Unicode scalar units.
+  @intrinsic(id: "string_slice")
+  pub fn slice(self, { runes: i32, len: i32 }) -> StringSlice
+
+  /// Select a span in bytes. Both endpoints must be scalar boundaries.
+  @intrinsic(id: "string_slice_bytes")
+  pub fn slice(self, { bytes: i32, len: i32 }) -> StringSlice
+
+  /// Check for an empty string.
+  pub fn is_empty(self) -> bool
+    self.byte_len() == 0
+
+  /// Check the initial bytes of a string.
+  pub fn starts_with(self, prefix: StringSlice) -> bool
+    matches(self.to_bytes(), at: 0, needle: prefix.to_bytes())
+
+  /// Check for a complete string prefix.
+  pub fn starts_with(self, prefix: String) -> bool
+    self.starts_with(prefix.as_slice())
+
+  /// Test the final bytes of a string.
+  pub fn ends_with(self, suffix: StringSlice) -> bool
+    let bytes = self.to_bytes()
+    let tail = suffix.to_bytes()
+    matches(bytes, at: bytes.len() - tail.len(), needle: tail)
+
+  /// Check for a complete string suffix.
+  pub fn ends_with(self, suffix: String) -> bool
+    self.ends_with(suffix.as_slice())
+
+  /// Return the byte offset of the first matching substring.
+  pub fn find(self, substring: StringSlice) -> Optional<i32>
+    let bytes = self.to_bytes()
+    let needle = substring.to_bytes()
+    for i in 0..=bytes.len() - needle.len():
+      if matches(bytes, at: i, needle: needle):
+        return Some { value: i }
+    None {}
+
+  /// Return the byte offset of the first matching substring.
+  pub fn find(self, substring: String) -> Optional<i32>
+    self.find(substring.as_slice())
+
+  /// Test whether any substring matches the supplied text.
+  pub fn contains(self, substring: StringSlice) -> bool
+    self.find(substring) is Some<i32>
+
+  /// Test whether any substring matches the supplied text.
+  pub fn contains(self, substring: String) -> bool
+    self.contains(substring.as_slice())
+
+  /// Split on non-overlapping delimiters, preserving empty fields.
+  /// An empty delimiter leaves the input whole.
+  pub fn split(self, { on separator: StringSlice }) -> Array<StringSlice>
+    let bytes = self.to_bytes()
+    let needle = separator.to_bytes()
+    if needle.len() == 0:
+      return [self.as_slice()]
+    var result = Array<StringSlice>()
+    var start = 0
+    var i = 0
+    while i <= bytes.len() - needle.len():
+      if matches(bytes, at: i, needle: needle):
+        result.push(self.slice(bytes: start, len: i - start))
+        i += needle.len()
+        start = i
+      else:
+        i += 1
+    result.push(self.slice(bytes: start, len: bytes.len() - start))
+    result
+
+  /// Split on non-overlapping delimiters.
+  pub fn split(self, { on separator: String }) -> Array<StringSlice>
+    self.split(on: separator.as_slice())
+
+  /// Trim leading and trailing ASCII whitespace without touching the interior.
+  pub fn trimmed(self) -> StringSlice
+    self.as_slice().trimmed()
+
+  /// Parse a signed 32-bit integer with optional leading + or -.
+  pub fn parse_i32(self, { radix: i32 = 10 }) -> Result<i32, ParseIntError>
+    self.as_slice().parse_i32(radix: radix)
+
+  /// Parse a signed 64-bit integer with optional leading + or -.
+  pub fn parse_i64(self, { radix: i32 = 10 }) -> Result<i64, ParseIntError>
+    self.as_slice().parse_i64(radix: radix)
+
+impl StringSlice
+  /// Materialize the selected text.
+  @intrinsic(id: "string_to_string")
+  pub fn to_string(self) -> String
+
+  /// Count UTF-8 bytes.
+  @intrinsic(id: "string_byte_len")
+  pub fn byte_len(self) -> i32
+
+  /// Count Unicode scalar values.
+  @intrinsic(id: "string_rune_len")
+  pub fn rune_len(self) -> i32
+
+  /// Read a UTF-8 byte relative to this slice.
+  @intrinsic(id: "string_byte_at")
+  pub fn byte_at(self, index: i32) -> Optional<i32>
+
+  /// Encode the slice as UTF-8.
+  @intrinsic(id: "string_to_bytes")
+  pub fn to_bytes(self) -> Bytes
+
+  /// Select a span in Unicode scalar units relative to this slice.
+  @intrinsic(id: "string_slice")
+  pub fn slice(self, { runes: i32, len: i32 }) -> StringSlice
+
+  /// Select a byte span relative to this slice.
+  @intrinsic(id: "string_slice_bytes")
+  pub fn slice(self, { bytes: i32, len: i32 }) -> StringSlice
+
+  /// Return the interior after removing ASCII whitespace at both ends.
+  pub fn trimmed(self) -> StringSlice
+    let bytes = self.to_bytes()
+    var start = 0
+    var end = bytes.len()
+    while start < end and whitespace(bytes.at(start)):
+      start += 1
+    while start < end and whitespace(bytes.at(end - 1)):
+      end -= 1
+    self.slice(bytes: start, len: end - start)
+
+  /// Parse a signed 32-bit integer. Invalid and out-of-range input is recoverable.
+  pub fn parse_i32(self, { radix: i32 = 10 }) -> Result<i32, ParseIntError>
+    let n = parse_signed(self.to_bytes(), radix: radix, max: 2147483647i64)?
+    Ok { value: n.to_i32() }
+
+  /// Parse a signed 64-bit integer. Invalid and out-of-range input is recoverable.
+  pub fn parse_i64(self, { radix: i32 = 10 }) -> Result<i64, ParseIntError>
+    parse_signed(self.to_bytes(), radix: radix, max: 9223372036854775807i64)
+
+/// A parsing failure and the corresponding UTF-8 byte position.
+pub object ParseIntError { pub message: String, pub index: i32 }
+
+fn matches(bytes: Bytes, { at offset: i32, needle: Bytes }) -> bool
+  if offset < 0 or offset > bytes.len() - needle.len():
+    return false
+  for i in 0..needle.len():
+    if bytes.at(offset + i) != needle.at(i):
+      return false
+  true
+
+fn whitespace(byte: i32) -> bool
+  byte == 32 or (byte >= 9 and byte <= 13)
+
+fn digit_value(byte: i32) -> i32
+  if
+    byte >= 48 and byte <= 57: byte - 48
+    byte >= 65 and byte <= 90: byte - 65 + 10
+    byte >= 97 and byte <= 122: byte - 97 + 10
+    else: -1
+
+fn invalid(message: String, index: i32) -> Err<ParseIntError>
+  Err { error: ParseIntError { message, index } }
+
+fn parse_signed(bytes: Bytes, { radix: i32, max: i64 }) -> Result<i64, ParseIntError>
+  if radix < 2 or radix > 36:
+    return invalid("Expected a radix between 2 and 36", 0)
+  let first = bytes.get(0) ?? 0
+  let negative = first == 45
+  let start = if negative or first == 43 then: 1 else: 0
+  if start == bytes.len():
+    return invalid("Expected digits", start)
+
+  // Accumulate negatively so the most negative integer is representable.
+  let limit = if negative then: -max - 1i64 else: -max
+  let base = radix.to_i64()
+  var acc = 0i64
+  for i in start..bytes.len():
+    let digit = digit_value(bytes.at(i))
+    if digit < 0 or digit >= radix:
+      return invalid("Invalid digit", i)
+    if acc < limit / base:
+      return invalid("Integer overflow", i)
+    let scaled = acc * base
+    let n = digit.to_i64()
+    if scaled < limit + n:
+      return invalid("Integer overflow", i)
+    acc = scaled - n
+  let value = if negative then: acc else: -acc
+  Ok { value }

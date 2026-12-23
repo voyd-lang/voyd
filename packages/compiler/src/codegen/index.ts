@@ -1,17 +1,44 @@
-export * from "./codegen.js";
-export {
-  codegenProgramWithContinuationFallback,
-  type ContinuationBackendKind,
-} from "./codegen.js";
-export type {
-  ContinuationBackend,
-  ContinuationBackendOptions,
-} from "./effects/backend.js";
-export {
-  createEffectRuntime,
-  OUTCOME_TAGS,
-  RESUME_KIND,
-  type EffectRuntime,
-} from "./effects/runtime-abi.js";
-export { EFFECT_TABLE_EXPORT } from "./effects/effect-table.js";
-export type { EffectTableSidecar } from "./effects/effect-table-types.js";
+import binaryen from "binaryen";
+import { VOYD_BINARYEN_FEATURES } from "@voyd-lang/lib/binaryen-features.js";
+import { optimizeBinaryenModule } from "@voyd-lang/lib/binaryen-optimize.js";
+import type { Artifact, ProgramCodegenView } from "../semantics/codegen-view/index.js";
+import { emitFunction } from "./function.js";
+import { Runtime } from "./runtime.js";
+import { SourceLocations } from "./source-map.js";
+
+export type EmitOptions = {
+  optimize?: boolean;
+  instrument?: boolean;
+  emitWasmText?: boolean;
+  sources?: ReadonlyMap<string, string>;
+};
+
+export function emit(
+  view: ProgramCodegenView,
+  options: EmitOptions = {},
+): { wasm: Uint8Array; wasmText?: string; artifact: Artifact } {
+  const mod = new binaryen.Module();
+  const debugInfo = binaryen.getDebugInfo();
+  try {
+    binaryen.setDebugInfo(!!options.sources);
+    mod.setFeatures(VOYD_BINARYEN_FEATURES);
+    const runtime = new Runtime(mod, view, !!options.instrument);
+    const locations = new SourceLocations(mod, options.sources);
+    for (const fn of view.functions) emitFunction(runtime, fn, locations);
+    validate(mod);
+    if (options.optimize) {
+      optimizeBinaryenModule({ module: mod, profile: "standard" });
+      validate(mod);
+    }
+    const { artifact } = runtime;
+    const wasmText = options.emitWasmText ? mod.emitText() : undefined;
+    return { wasm: locations.emitBinary(artifact), wasmText, artifact };
+  } finally {
+    binaryen.setDebugInfo(debugInfo);
+    mod.dispose();
+  }
+}
+
+function validate(mod: binaryen.Module): void {
+  if (!mod.validate()) throw new Error("Invalid Wasm generated from the typed program");
+}

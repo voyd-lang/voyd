@@ -1,1590 +1,380 @@
-use std::array::Array
-use std::data::{ CustomDto, CustomDtoError }
-use std::enums::{ enum }
-use std::error::panic
-use std::optional::types::all
-use std::result::types::all
-use std::string::type::{ String, StringSlice, new_string }
-use std::task::{ Task, TaskRuntime }
-use std::task::self as tasks
+//! Typed HTML views. An event stores one value of the application's message type.
+//! The host can render the same value to HTML or reconcile it with a live DOM.
 
-pub self::canvas
-use self::command::{ CommandWire, command_plan, lower_command, retain_typed_message_mapper }
-use self::payload::{ EncodedPayload, decode_payload, encode_payload }
-pub use self::command::{ Cmd, Ref }
-
-pub obj EventOptionsWire {
-  api prevent_default?: bool,
-  api stop_propagation?: bool,
-  api capture?: bool,
-  api passive?: bool,
-  api pointer_capture?: bool
-}
-
-pub enum AttrValueWire
-  AttrString { api value: String }
-  AttrBool { api value: bool }
-  AttrI32 { api value: i32 }
-
-pub enum AttrWireNode
-  NamedAttr { api kind: String, api name: String, api value: AttrValueWire }
-  EventAttr { api event: String, api handler_ref: i32, api options?: EventOptionsWire }
-pub obj AttrWire { api node: AttrWireNode }
-
-pub enum HtmlWireList
-  HtmlWireEnd
-  HtmlWireNext { api value: HtmlWire, api rest: HtmlWireList }
-
-pub enum AttrWireList
-  AttrWireEnd
-  AttrWireNext { api value: AttrWire, api rest: AttrWireList }
-
-pub enum HtmlWireNode
-  HtmlText { api value: String }
-  HtmlFragment { api children: HtmlWireList }
-  HtmlElement { api element_name: String, api attrs: AttrWireList, api children: HtmlWireList }
-  HtmlKeyed { api key: String, api child: HtmlWire }
-  HtmlMapped { api child: HtmlWire, api handler_ref: i32 }
-  HtmlFrame { api version: i32, api root: HtmlWire }
-pub obj HtmlWire { api node: HtmlWireNode }
-
-fn html_wire(node: HtmlWireNode) -> HtmlWire
-  HtmlWire { node }
-
-fn attr_wire(node: AttrWireNode) -> AttrWire
-  AttrWire { node }
-
-pub enum SubscriptionWire
-  SubscriptionNone
-  SubscriptionBatch { children: Array<SubscriptionWire> }
-  SubscriptionRuntime {
-    kind: String,
-    key: String,
-    event?: String,
-    query?: String,
-    name?: String,
-    millis?: i64,
-    payload?: EncodedPayload
-  }
-  SubscriptionMap { child: SubscriptionWire, handler_ref: i32, handler_key?: i32 }
-  SubscriptionOwned { child: SubscriptionWire, handler_ref: i32 }
-
-pub enum ProgramWire
-  ProgramResult {
-    model: EncodedPayload,
-    frame: Optional<HtmlWire>,
-    commands: Optional<CommandWire>,
-    subscriptions: Optional<SubscriptionWire>
-  }
-  ProgramMapModel { child: ProgramWire, handler_ref: i32, hydrate_handler_ref: Optional<i32> }
-  ProgramMapMessage { child: ProgramWire, handler_ref: i32 }
-  ProgramHandlers {
-    init_handler_ref: i32,
-    hydrate_handler_ref: i32,
-    step_handler_ref: i32,
-    view_handler_ref: i32,
-    subscriptions_handler_ref: Optional<i32>
+/// A tree of text, sibling nodes, and elements with typed event messages.
+pub union Html<Msg>
+  Text { pub value: String }
+  Fragment { pub children: Array<Html<Msg>> }
+  Element {
+    pub tag: String,
+    pub attrs: VxAttrs,
+    pub children: Array<Html<Msg>>,
+    pub events: Array<VxEvent<Msg>>,
+    pub key?: String
   }
 
-type ProgramLower = fn() : () -> ProgramWire
-obj ProgramPlan { thunk: Array<ProgramLower> }
-type SubscriptionLower = fn() : () -> SubscriptionWire
-obj SubscriptionPlan { thunk: Array<SubscriptionLower> }
-type PayloadLower = fn() : () -> EncodedPayload
-
-/// Opaque virtual DOM node plan. The message parameter records the event
-/// message type while the renderer wire stays private to VX.
-type HtmlLower = fn() : () -> HtmlWire
-obj HtmlPlan { thunk: Array<HtmlLower> }
-type HtmlThunkPlan = { plan: HtmlPlan }
-pub obj Html<Msg> { plan: HtmlPlan }
-
-/// Opaque virtual DOM attribute or event plan.
-type AttrLower = fn() : () -> AttrWire
-obj AttrPlan { thunk: Array<AttrLower> }
-type AttrThunkPlan = { plan: AttrPlan }
-pub obj Attr<Msg> { plan: AttrPlan }
-pub type HtmlInput<Msg> = Html<void> | Html<Msg>
-pub type AttrInput<Msg> = Attr<void> | Attr<Msg>
-pub type RenderKey = String
-
-pub obj Program<Model, Msg> {
-  plan: ProgramPlan
+/// A DOM event that emits a message chosen by the view.
+pub object VxEvent<Msg> {
+  pub event: String,
+  pub message: Msg
 }
 
-pub obj Sub<Msg> { plan: SubscriptionPlan }
-
-fn lower_program<Model, Msg>(value: Program<Model, Msg>) -> ProgramWire
-  let run = value.plan.thunk.at(0)
-  run()
-
-fn lower_sub<Msg>(value: Sub<Msg>) -> SubscriptionWire
-  let run = value.plan.thunk.at(0)
-  run()
-
-fn lower_html_node<Msg>(value: Html<Msg>) -> HtmlWire
-  lower_html_plan(value.plan)
-
-fn lower_html_plan(plan: HtmlPlan) -> HtmlWire
-  let run: HtmlLower = plan.thunk.at(0)
-  run()
-
-fn lower_html_attr<Msg>(value: Attr<Msg>) -> AttrWire
-  let run = value.plan.thunk.at(0)
-  run()
-
-fn html_plan<Msg>(run: HtmlLower) -> Html<Msg>
-  let ~thunk = Array<HtmlLower>::with_capacity(1)
-  thunk.push(run)
-  Html<Msg> { plan: HtmlPlan { thunk } }
-
-fn attr_plan<Msg>(run: AttrLower) -> Attr<Msg>
-  let ~thunk = Array<AttrLower>::with_capacity(1)
-  thunk.push(run)
-  Attr<Msg> { plan: AttrPlan { thunk } }
-
-fn program_plan<Model, Msg>(run: ProgramLower) -> Program<Model, Msg>
-  let ~thunk = Array<ProgramLower>::with_capacity(1)
-  thunk.push(run)
-  Program<Model, Msg> { plan: ProgramPlan { thunk } }
-
-fn subscription_plan<Msg>(run: SubscriptionLower) -> Sub<Msg>
-  let ~thunk = Array<SubscriptionLower>::with_capacity(1)
-  thunk.push(run)
-  Sub<Msg> { plan: SubscriptionPlan { thunk } }
-
-impl<Model, Msg> CustomDto<Program<Model, Msg>, ProgramWire> for Program<Model, Msg>
-  fn write(value: Program<Model, Msg>) -> ProgramWire
-    lower_program(value)
-
-  fn read(value: ProgramWire) -> Result<Program<Model, Msg>, CustomDtoError>
-    Ok<Program<Model, Msg>> {
-      value: program_plan<Model, Msg>(() -> ProgramWire => value)
-    }
-
-impl<Msg> CustomDto<Sub<Msg>, SubscriptionWire> for Sub<Msg>
-  fn write(value: Sub<Msg>) -> SubscriptionWire
-    lower_sub(value)
-
-  fn read(value: SubscriptionWire) -> Result<Sub<Msg>, CustomDtoError>
-    Ok<Sub<Msg>> {
-      value: subscription_plan<Msg>(() -> SubscriptionWire => value)
-    }
-
-impl<Msg> CustomDto<Cmd<Msg>, CommandWire> for Cmd<Msg>
-  fn write(value: Cmd<Msg>) -> CommandWire
-    lower_command(value)
-
-  fn read(value: CommandWire) -> Result<Cmd<Msg>, CustomDtoError>
-    Ok<Cmd<Msg>> {
-      value: command_plan<Msg>(() -> CommandWire => value)
-    }
-
-impl<Msg> CustomDto<Html<Msg>, HtmlWire> for Html<Msg>
-  fn write(value: Html<Msg>) -> HtmlWire
-    lower_html_node(value)
-
-  fn read(value: HtmlWire) -> Result<Html<Msg>, CustomDtoError>
-    Ok<Html<Msg>> {
-      value: html_plan<Msg>(() -> HtmlWire => value)
-    }
-
-impl<Msg> CustomDto<Attr<Msg>, AttrWire> for Attr<Msg>
-  fn write(value: Attr<Msg>) -> AttrWire
-    lower_html_attr(value)
-
-  fn read(value: AttrWire) -> Result<Attr<Msg>, CustomDtoError>
-    Ok<Attr<Msg>> {
-      value: attr_plan<Msg>(() -> AttrWire => value)
-    }
-
-fn typed_html_node_payloads<Msg>(values: Array<Html<Msg>>) -> HtmlWireList
-  var out: HtmlWireList = HtmlWireList::HtmlWireEnd {}
-  var index = values.len() - 1
-  while index >= 0:
-    out = HtmlWireList::HtmlWireNext {
-      value: lower_html_node(values.at(index)),
-      rest: out
-    }
-    index = index - 1
-  out
-
-fn typed_html_attr_payloads<Msg>(values: Array<Attr<Msg>>) -> AttrWireList
-  var out: AttrWireList = AttrWireList::AttrWireEnd {}
-  var index = values.len() - 1
-  while index >= 0:
-    out = AttrWireList::AttrWireNext {
-      value: lower_html_attr(values.at(index)),
-      rest: out
-    }
-    index = index - 1
-  out
-
-fn lower_html_input(value: HtmlThunkPlan) -> HtmlWire
-  lower_html_plan(value.plan)
-
-fn lower_attr_input(value: AttrThunkPlan) -> AttrWire
-  let run = value.plan.thunk.at(0)
-  run()
-
-fn html_node_payloads<Msg>(values: Array<HtmlInput<Msg>>) -> HtmlWireList
-  var out: HtmlWireList = HtmlWireList::HtmlWireEnd {}
-  var index = values.len() - 1
-  while index >= 0:
-    out = HtmlWireList::HtmlWireNext {
-      value: lower_html_input(values.at(index)),
-      rest: out
-    }
-    index = index - 1
-  out
-
-fn html_attr_payloads<Msg>(values: Array<AttrInput<Msg>>) -> AttrWireList
-  var out: AttrWireList = AttrWireList::AttrWireEnd {}
-  var index = values.len() - 1
-  while index >= 0:
-    out = AttrWireList::AttrWireNext {
-      value: lower_attr_input(values.at(index)),
-      rest: out
-    }
-    index = index - 1
-  out
-
-pub obj EventOptions {
-  api prevent_default?: bool,
-  api stop_propagation?: bool,
-  api capture?: bool,
-  api passive?: bool,
-  /// Captures the active pointer on pointer down and releases it on pointer up or cancel.
-  api pointer_capture?: bool
+/// Input data for applications that opt into the third update argument.
+pub object VxInput {
+  pub event: String,
+  pub value: String,
+  pub checked: bool
 }
 
-pub obj DomElement {}
-
-pub obj StateHandle<T> {
-  api id: i32,
-  api value: T
+/// Attribute values. Omitted fields stay absent at the host boundary.
+pub object VxAttrs {
+  pub id?: String,
+  pub class?: String,
+  pub title?: String,
+  pub aria_label?: String,
+  pub data_id?: String,
+  pub href?: String,
+  pub name?: String,
+  pub type?: String,
+  pub value?: String,
+  pub placeholder?: String,
+  pub disabled?: bool,
+  pub checked?: bool
 }
 
-pub type MouseEvent = {
-  kind: String,
-  pointer_id: i32,
-  x: f64,
-  y: f64,
-  client_x: f64,
-  client_y: f64,
-  button: i32,
-  alt_key: bool,
-  ctrl_key: bool,
-  meta_key: bool,
-  shift_key: bool,
-  delta_x: f64,
-  delta_y: f64
-}
-
-pub type KeyboardEvent = {
-  kind: String,
-  key: String,
-  code: String,
-  alt_key: bool,
-  ctrl_key: bool,
-  meta_key: bool,
-  shift_key: bool
-}
-
-pub type WindowSize = {
-  kind: String,
-  width: f64,
-  height: f64
-}
-
-pub type DocumentVisibility = {
-  kind: String,
-  state: String,
-  hidden: bool
-}
-
-pub type Location = {
-  kind: String,
-  href: String,
-  pathname: String,
-  search: String,
-  hash: String
-}
-
-pub type AnimationFrame = {
-  kind: String,
-  timestamp: f64
-}
-
-pub type MediaQuery = {
-  kind: String,
-  query: String,
-  matches: bool
-}
-
-pub type StorageChange = {
-  kind: String,
-  storage: String,
-  key?: String,
-  old_value?: String,
-  new_value?: String,
-  url: String
-}
-
-pub type InputEvent = {
-  kind: String,
-  value: String,
-  checked: bool,
-  input_type: String
-}
-
-pub type SubmitEvent = {
-  kind: String,
-  form_keys: Array<String>,
-  form_values: Array<String>
-}
-
-pub type GenericEvent = {
-  kind: String,
-  event: String
-}
-
-@effect(id: "voyd.std.vx.component")
-pub eff Component
-  state_scope(tail, key: EncodedPayload) -> void
-
-  state_key(tail, id: i32) -> i32
-
-  state_get(tail, id: i32, initial: EncodedPayload) -> EncodedPayload
-
-  state_set(tail, id: i32, value: EncodedPayload) -> void
-
-  task_started(tail, key: EncodedPayload, task_id: i32) -> void
-
-@intrinsic(name: "__render_retain_callback", uses_signature: true)
-fn retain_typed_event_handler_id<Msg>(handler: fn() -> Msg): () -> i32
-  __render_retain_callback(handler)
-
-@intrinsic(name: "__render_retain_callback", uses_signature: true)
-fn retain_typed_event_handler_with_payload_id<Event, Msg>(handler: fn(Event) -> Msg): () -> i32
-  __render_retain_callback(handler)
-
-@intrinsic(name: "__render_retain_callback", uses_signature: true)
-fn retain_typed_html_message_mapper_id<From, To>(handler: fn(From) -> To): () -> i32
-  __render_retain_callback(handler)
-
-@intrinsic(name: "__render_claim_callback", uses_signature: true)
-fn claim_render_callback_id(handler_id: i32): () -> void
-  void
-
-@intrinsic(name: "__retain_callback", uses_signature: true)
-fn retain_program_callback_id<Handler>(handler: Handler): () -> i32
-  0
-
-@intrinsic(name: "__stable_callsite_id")
-fn stable_callsite_id(): () -> i32
-  0
-
-fn encode_vx_value<T>(value: T) -> EncodedPayload
-  encode_payload(value)
-
-fn decode_vx_value<T>(value: EncodedPayload, fallback: T) -> T
-  decode_payload(value, fallback)
-
-impl<T> StateHandle<T>
-  /// Replaces component-local typed state and schedules the component runtime.
-  api fn set(self, value: T): Component -> void
-    Component::state_set(self.id, encode_vx_value(value))
-
-  /// Replaces component-local typed state and returns the updated handle.
-  api fn update(self, value: T): Component -> StateHandle<T>
-    Component::state_set(self.id, encode_vx_value(value))
-    StateHandle<T> { id: self.id, value: value }
-
-impl<Msg> Sub<Msg>
-  /// Lifts a child subscription through a retained typed message mapper.
-  api fn map<NextMsg>(
-    self,
-    handler: fn(Msg) -> NextMsg,
-    { handler_key: i32 = stable_callsite_id() }
-  ) -> Sub<NextMsg>
-    let handler_id = retain_typed_message_mapper(handler)
-    mark_owned_subscription<NextMsg>(
-      sub_map_with_handler_id<Msg, NextMsg>(self, handler_id: handler_id, handler_key: handler_key),
-      handler_id
-    )
-
-impl<Msg> Sub<Msg>
-  /// Creates an empty subscription set.
-  api fn none() -> Sub<Msg>
-    subscription_plan(() -> SubscriptionWire => SubscriptionWire::SubscriptionNone {})
-
-  /// Creates a subscription batch from existing subscription values.
-  api fn batch(values: Array<Sub<Msg>>) -> Sub<Msg>
-    subscription_plan(() -> SubscriptionWire =>
-      let ~children = Array<SubscriptionWire>::with_capacity(values.len())
-      var index = 0
-      while index < values.len():
-        children.push(lower_sub(values.at(index)))
-        index = index + 1
-      SubscriptionWire::SubscriptionBatch { children }
-    )
-
-  /// Creates a host/runtime subscription envelope for a registered VX subscription runner.
-  fn runtime({ kind: String, key: String, value?: PayloadLower }) -> Sub<Msg>
-    subscription_plan(() -> SubscriptionWire =>
-      match(value)
-        Some<PayloadLower> { value: lower_value }:
-          SubscriptionWire::SubscriptionRuntime {
-            kind,
-            key,
-            payload: lower_value()
-          }
-        None:
-          SubscriptionWire::SubscriptionRuntime { kind, key }
-    )
-
-  fn runtime({ kind: StringSlice, key: StringSlice, value?: PayloadLower }) -> Sub<Msg>
-    Sub<Msg>::runtime(kind: kind.to_string(), key: key.to_string(), value: value)
-
-  /// Creates a host/runtime subscription and maps incoming payloads through a typed handler.
-  fn runtime_payload<Payload>({
-    kind: String,
-    key: String,
-    handler: fn(Payload) -> Msg
-  }) -> Sub<Msg>
-    Sub<Payload>::runtime(kind: kind, key: key).map<Msg>(handler)
-
-  fn runtime_payload<Payload>({
-    kind: StringSlice,
-    key: StringSlice,
-    handler: fn(Payload) -> Msg
-  }) -> Sub<Msg>
-    Sub<Msg>::runtime_payload<Payload>(
-      kind: kind.to_string(),
-      key: key.to_string(),
-      handler: handler
-    )
-
-  /// Creates an interval subscription that dispatches a typed message.
-  api fn every({ key: String, millis: i64, value: Msg }) -> Sub<Msg>
-    subscription_plan(() -> SubscriptionWire =>
-      SubscriptionWire::SubscriptionRuntime {
-        kind: "interval",
-        key,
-        millis,
-        payload: encode_payload(value)
-      }
-    )
-
-  api fn every({ key: StringSlice, millis: i64, value: Msg }) -> Sub<Msg>
-    Sub<Msg>::every(key: key.to_string(), millis: millis, value: value)
-
-/// Subscribes to global keydown events through the browser VX runtime host.
-pub fn keyboard_on_key_down<Msg>({ key: String, value: Msg }) -> Sub<Msg>
-  keyboard_subscription<Msg>(
-    kind: "keydown",
-    key: key,
-    value: () -> EncodedPayload => encode_payload(value)
-  )
-
-pub fn keyboard_on_key_down<Msg>({ key: String, handler: fn(KeyboardEvent) -> Msg }) -> Sub<Msg>
-  keyboard_payload_subscription(kind: "keydown", key: key).map<Msg>(handler)
-
-pub fn keyboard_on_key_down<Msg>({ key: StringSlice, value: Msg }) -> Sub<Msg>
-  keyboard_on_key_down<Msg>(key: key.to_string(), value: value)
-
-pub fn keyboard_on_key_down<Msg>({
-  key: StringSlice,
-  handler: fn(KeyboardEvent) -> Msg
-}) -> Sub<Msg>
-  keyboard_on_key_down<Msg>(key: key.to_string(), handler: handler)
-
-/// Subscribes to global keyup events through the browser VX runtime host.
-pub fn keyboard_on_key_up<Msg>({ key: String, value: Msg }) -> Sub<Msg>
-  keyboard_subscription<Msg>(
-    kind: "keyup",
-    key: key,
-    value: () -> EncodedPayload => encode_payload(value)
-  )
-
-pub fn keyboard_on_key_up<Msg>({ key: String, handler: fn(KeyboardEvent) -> Msg }) -> Sub<Msg>
-  keyboard_payload_subscription(kind: "keyup", key: key).map<Msg>(handler)
-
-pub fn keyboard_on_key_up<Msg>({ key: StringSlice, value: Msg }) -> Sub<Msg>
-  keyboard_on_key_up<Msg>(key: key.to_string(), value: value)
-
-pub fn keyboard_on_key_up<Msg>({
-  key: StringSlice,
-  handler: fn(KeyboardEvent) -> Msg
-}) -> Sub<Msg>
-  keyboard_on_key_up<Msg>(key: key.to_string(), handler: handler)
-
-/// Subscribes to browser online/offline changes through the VX runtime host.
-pub fn online_status<Msg>({ key: String, value: Msg }) -> Sub<Msg>
-  Sub<Msg>::runtime(
-    kind: "online_status",
-    key: key,
-    value: () -> EncodedPayload => encode_payload(value)
-  )
-
-pub fn online_status<Msg>({ key: String, handler: fn(bool) -> Msg }) -> Sub<Msg>
-  Sub<Msg>::runtime_payload<bool>(kind: "online_status", key: key, handler: handler)
-
-pub fn online_status<Msg>({ key: StringSlice, value: Msg }) -> Sub<Msg>
-  online_status<Msg>(key: key.to_string(), value: value)
-
-pub fn online_status<Msg>({ key: StringSlice, handler: fn(bool) -> Msg }) -> Sub<Msg>
-  online_status<Msg>(key: key.to_string(), handler: handler)
-
-/// Subscribes to browser window resize changes through the VX runtime host.
-pub fn window_on_resize<Msg>({ key: String, value: Msg }) -> Sub<Msg>
-  Sub<Msg>::runtime(
-    kind: "window_resize",
-    key: key,
-    value: () -> EncodedPayload => encode_payload(value)
-  )
-
-pub fn window_on_resize<Msg>({
-  key: String,
-  handler: fn(WindowSize) -> Msg
-}) -> Sub<Msg>
-  Sub<Msg>::runtime_payload<WindowSize>(kind: "window_resize", key: key, handler: handler)
-
-pub fn window_on_resize<Msg>({ key: StringSlice, value: Msg }) -> Sub<Msg>
-  window_on_resize<Msg>(key: key.to_string(), value: value)
-
-pub fn window_on_resize<Msg>({
-  key: StringSlice,
-  handler: fn(WindowSize) -> Msg
-}) -> Sub<Msg>
-  window_on_resize<Msg>(key: key.to_string(), handler: handler)
-
-/// Subscribes to document visibility changes through the VX runtime host.
-pub fn document_on_visibility_change<Msg>({ key: String, value: Msg }) -> Sub<Msg>
-  Sub<Msg>::runtime(
-    kind: "visibility_change",
-    key: key,
-    value: () -> EncodedPayload => encode_payload(value)
-  )
-
-pub fn document_on_visibility_change<Msg>({
-  key: String,
-  handler: fn(DocumentVisibility) -> Msg
-}) -> Sub<Msg>
-  Sub<Msg>::runtime_payload<DocumentVisibility>(
-    kind: "visibility_change",
-    key: key,
-    handler: handler
-  )
-
-pub fn document_on_visibility_change<Msg>({ key: StringSlice, value: Msg }) -> Sub<Msg>
-  document_on_visibility_change<Msg>(key: key.to_string(), value: value)
-
-pub fn document_on_visibility_change<Msg>({
-  key: StringSlice,
-  handler: fn(DocumentVisibility) -> Msg
-}) -> Sub<Msg>
-  document_on_visibility_change<Msg>(key: key.to_string(), handler: handler)
-
-/// Subscribes to browser URL changes from history traversal or hash changes.
-pub fn location_on_change<Msg>({ key: String, value: Msg }) -> Sub<Msg>
-  Sub<Msg>::runtime(
-    kind: "location_change",
-    key: key,
-    value: () -> EncodedPayload => encode_payload(value)
-  )
-
-pub fn location_on_change<Msg>({ key: String, handler: fn(Location) -> Msg }) -> Sub<Msg>
-  Sub<Msg>::runtime_payload<Location>(kind: "location_change", key: key, handler: handler)
-
-pub fn location_on_change<Msg>({ key: StringSlice, value: Msg }) -> Sub<Msg>
-  location_on_change<Msg>(key: key.to_string(), value: value)
-
-pub fn location_on_change<Msg>({ key: StringSlice, handler: fn(Location) -> Msg }) -> Sub<Msg>
-  location_on_change<Msg>(key: key.to_string(), handler: handler)
-
-/// Subscribes to browser window focus events.
-pub fn window_on_focus<Msg>({ key: String, value: Msg }) -> Sub<Msg>
-  window_event_subscription<Msg>(
-    kind: "window_focus",
-    event: "focus",
-    key: key,
-    value: () -> EncodedPayload => encode_payload(value)
-  )
-
-pub fn window_on_focus<Msg>({ key: String, handler: fn(GenericEvent) -> Msg }) -> Sub<Msg>
-  window_event_payload_subscription(kind: "window_focus", event: "focus", key: key).map<Msg>(handler)
-
-pub fn window_on_focus<Msg>({ key: StringSlice, value: Msg }) -> Sub<Msg>
-  window_on_focus<Msg>(key: key.to_string(), value: value)
-
-pub fn window_on_focus<Msg>({
-  key: StringSlice,
-  handler: fn(GenericEvent) -> Msg
-}) -> Sub<Msg>
-  window_on_focus<Msg>(key: key.to_string(), handler: handler)
-
-/// Subscribes to browser window blur events.
-pub fn window_on_blur<Msg>({ key: String, value: Msg }) -> Sub<Msg>
-  window_event_subscription<Msg>(
-    kind: "window_blur",
-    event: "blur",
-    key: key,
-    value: () -> EncodedPayload => encode_payload(value)
-  )
-
-pub fn window_on_blur<Msg>({ key: String, handler: fn(GenericEvent) -> Msg }) -> Sub<Msg>
-  window_event_payload_subscription(kind: "window_blur", event: "blur", key: key).map<Msg>(handler)
-
-pub fn window_on_blur<Msg>({ key: StringSlice, value: Msg }) -> Sub<Msg>
-  window_on_blur<Msg>(key: key.to_string(), value: value)
-
-pub fn window_on_blur<Msg>({
-  key: StringSlice,
-  handler: fn(GenericEvent) -> Msg
-}) -> Sub<Msg>
-  window_on_blur<Msg>(key: key.to_string(), handler: handler)
-
-/// Subscribes to browser animation frames.
-pub fn animation_frame<Msg>({ key: String, value: Msg }) -> Sub<Msg>
-  Sub<Msg>::runtime(
-    kind: "animation_frame",
-    key: key,
-    value: () -> EncodedPayload => encode_payload(value)
-  )
-
-pub fn animation_frame<Msg>({
-  key: String,
-  handler: fn(AnimationFrame) -> Msg
-}) -> Sub<Msg>
-  Sub<Msg>::runtime_payload<AnimationFrame>(kind: "animation_frame", key: key, handler: handler)
-
-pub fn animation_frame<Msg>({ key: StringSlice, value: Msg }) -> Sub<Msg>
-  animation_frame<Msg>(key: key.to_string(), value: value)
-
-pub fn animation_frame<Msg>({
-  key: StringSlice,
-  handler: fn(AnimationFrame) -> Msg
-}) -> Sub<Msg>
-  animation_frame<Msg>(key: key.to_string(), handler: handler)
-
-/// Subscribes to a browser media query.
-pub fn media_query<Msg>({ query: String, value: Msg }) -> Sub<Msg>
-  media_query_subscription<Msg>(
-    query: query,
-    value: () -> EncodedPayload => encode_payload(value)
-  )
-
-pub fn media_query<Msg>({ query: String, handler: fn(MediaQuery) -> Msg }) -> Sub<Msg>
-  media_query_payload_subscription(query).map<Msg>(handler)
-
-pub fn media_query<Msg>({ query: StringSlice, value: Msg }) -> Sub<Msg>
-  media_query<Msg>(query: query.to_string(), value: value)
-
-pub fn media_query<Msg>({ query: StringSlice, handler: fn(MediaQuery) -> Msg }) -> Sub<Msg>
-  media_query<Msg>(query: query.to_string(), handler: handler)
-
-/// Subscribes to browser storage events.
-pub fn storage_on_change<Msg>({ key: String, value: Msg }) -> Sub<Msg>
-  Sub<Msg>::runtime(
-    kind: "storage",
-    key: key,
-    value: () -> EncodedPayload => encode_payload(value)
-  )
-
-pub fn storage_on_change<Msg>({ key: String, handler: fn(StorageChange) -> Msg }) -> Sub<Msg>
-  Sub<Msg>::runtime_payload<StorageChange>(kind: "storage", key: key, handler: handler)
-
-pub fn storage_on_change<Msg>({ key: StringSlice, value: Msg }) -> Sub<Msg>
-  storage_on_change<Msg>(key: key.to_string(), value: value)
-
-pub fn storage_on_change<Msg>({
-  key: StringSlice,
-  handler: fn(StorageChange) -> Msg
-}) -> Sub<Msg>
-  storage_on_change<Msg>(key: key.to_string(), handler: handler)
-
-/// Subscribes to messages from a browser BroadcastChannel.
-pub fn broadcast_channel<Msg>({ name: String, value: Msg }) -> Sub<Msg>
-  broadcast_channel_subscription<Msg>(
-    name: name,
-    value: () -> EncodedPayload => encode_payload(value)
-  )
-
-pub fn broadcast_channel<Payload, Msg>({
-  name: String,
-  handler: fn(Payload) -> Msg
-}) -> Sub<Msg>
-  broadcast_channel_payload_subscription<Payload>(name).map<Msg>(handler)
-
-pub fn broadcast_channel<Msg>({ name: StringSlice, value: Msg }) -> Sub<Msg>
-  broadcast_channel<Msg>(name: name.to_string(), value: value)
-
-pub fn broadcast_channel<Payload, Msg>({
-  name: StringSlice,
-  handler: fn(Payload) -> Msg
-}) -> Sub<Msg>
-  broadcast_channel<Payload, Msg>(name: name.to_string(), handler: handler)
-
-/// Reads a component-local typed state handle.
-pub fn state_handle<T>({
-  initial: T,
-  id: i32 = stable_callsite_id()
-}): Component -> StateHandle<T>
-  state_handle_at(id: id, initial: initial)
-
-fn state_handle_at<T>({ id: i32, initial: T }): Component -> StateHandle<T>
-  let slot = Component::state_key(id)
-  StateHandle<T> {
-    id: slot,
-    value: decode_vx_value<T>(
-      Component::state_get(slot, encode_vx_value(initial)),
-      initial
-    )
-  }
-
-pub fn state_handle({
-  initial: StringSlice,
-  id: i32 = stable_callsite_id()
-}): Component -> StateHandle<String>
-  state_handle_at<String>(id: id, initial: initial.to_string())
-
-/// Reads component-local typed state as a `(value, setter)` pair.
-pub fn state<T>({
-  initial: T,
-  id: i32 = stable_callsite_id()
-}): Component -> (T, fn(T) -> void)
-  let handle = state_handle_at(id: id, initial: initial)
-  (handle.value, (value: T) -> void => handle.set(value))
-
-pub fn state({
-  initial: StringSlice,
-  id: i32 = stable_callsite_id()
-}): Component -> (String, fn(String) -> void)
-  let handle = state_handle_at(id: id, initial: initial.to_string())
-  (handle.value, (value: String) -> void => handle.set(value))
-
-/// Registers a task with the current component instance.
-pub fn task<Key, T>({ key: Key, task: Task<T> }): Component -> Unit
-  Component::task_started(encode_vx_value(key), task.id)
-  Unit {}
-
-/// Lowers a view for server rendering, claims its callbacks, and removes
-/// client-only message mapping nodes.
-pub fn lower_server_html_node<Msg>(value: Html<Msg>): () -> HtmlWire
-  lower_server_html_wire(lower_html_node(value))
-
-fn lower_server_html_wire(value: HtmlWire): () -> HtmlWire
-  value.node.match(node)
-    HtmlText:
-      value
-    HtmlFragment:
-      html_wire(HtmlWireNode::HtmlFragment {
-        children: lower_server_html_children(node.children)
-      })
-    HtmlElement:
-      claim_server_render_attr_array(node.attrs)
-      html_wire(HtmlWireNode::HtmlElement {
-        element_name: node.element_name,
-        attrs: node.attrs,
-        children: lower_server_html_children(node.children)
-      })
-    HtmlKeyed:
-      html_wire(HtmlWireNode::HtmlKeyed {
-        key: node.key,
-        child: lower_server_html_wire(node.child)
-      })
-    HtmlMapped:
-      claim_render_callback_id(node.handler_ref)
-      lower_server_html_wire(node.child)
-    HtmlFrame:
-      html_wire(HtmlWireNode::HtmlFrame {
-        version: node.version,
-        root: lower_server_html_wire(node.root)
-      })
-
-fn lower_server_html_children(values: HtmlWireList): () -> HtmlWireList
-  values.match(node)
-    HtmlWireEnd:
-      HtmlWireList::HtmlWireEnd {}
-    HtmlWireNext:
-      HtmlWireList::HtmlWireNext {
-        value: lower_server_html_wire(node.value),
-        rest: lower_server_html_children(node.rest)
-      }
-
-fn claim_server_render_attr_array(values: AttrWireList): () -> void
-  values.match(node)
-    AttrWireEnd:
-      void
-    AttrWireNext:
-      node.value.node.match(entry)
-        EventAttr:
-          claim_render_callback_id(entry.handler_ref)
-        else:
-          void
-      claim_server_render_attr_array(node.rest)
-
-/// Creates a versioned VX render frame.
-pub fn frame<Msg>(root: Html<Msg>): () -> Html<Msg>
-  html_plan<Msg>(() -> HtmlWire =>
-    html_wire(HtmlWireNode::HtmlFrame { version: 1, root: lower_html_node(root) })
-  )
-
-/// Creates a VX text node.
-pub fn text(value: String): () -> Html<void>
-  html_plan<void>(() -> HtmlWire => html_wire(HtmlWireNode::HtmlText { value }))
-
-/// Creates a VX text node from a string slice.
-pub fn text(value: StringSlice): () -> Html<void>
-  text(value.to_string())
-
-/// Converts a nested node into the opaque child plan expected by VSX lowering.
-pub fn html_child(value: Html<void>): () -> Html<void>
-  value
-
-pub fn html_child<Msg>(value: Html<Msg>): () -> Html<Msg>
-  value
-
-pub fn html_child<Msg>(value: HtmlInput<Msg>): () -> Html<Msg>
-  Html<Msg> { plan: html_input_plan(value) }
-
-fn html_input_plan(value: HtmlThunkPlan) -> HtmlPlan
-  value.plan
-
-/// Converts interpolated text into an opaque child plan.
-pub fn html_child(value: String): () -> Html<void>
-  text(value)
-
-pub fn html_child(value: StringSlice): () -> Html<void>
-  text(value)
-
-/// Flattens an interpolated child list into one fragment plan.
-pub fn html_child(value: Array<Html<void>>): () -> Html<void>
-  fragment(value)
-
-pub fn html_child<Msg>(value: Array<HtmlInput<Msg>>): () -> Html<Msg>
-  fragment<Msg>(value)
-
-pub fn html_child<Msg>(value: Array<Html<Msg>>): () -> Html<Msg>
-  html_plan<Msg>(() -> HtmlWire =>
-    html_wire(HtmlWireNode::HtmlFragment { children: typed_html_node_payloads<Msg>(value) })
-  )
-
-/// Creates a VX fragment node.
-pub fn fragment(children: Array<Html<void>>): () -> Html<void>
-  html_plan<void>(() -> HtmlWire =>
-    html_wire(HtmlWireNode::HtmlFragment { children: typed_html_node_payloads<void>(children) })
-  )
-
-pub fn fragment<Msg>(children: Array<HtmlInput<Msg>>): () -> Html<Msg>
-  html_plan<Msg>(() -> HtmlWire =>
-    html_wire(HtmlWireNode::HtmlFragment { children: html_node_payloads<Msg>(children) })
-  )
-
-fn element_plan<Msg>({
-  tag: String,
-  attrs: AttrWireList,
-  children: HtmlWireList
+/// Group a variable number of children without adding an element.
+pub fn fragment<Msg>(children: Array<Html<Msg>>) -> Html<Msg>
+  Html::Fragment { children }
+
+/// Embed a string as text. The renderer escapes it at the output boundary.
+@text()
+pub fn vx_text<Msg>(value: String) -> Html<Msg>
+  Html::Text { value }
+
+fn element<Msg>(tag: String, {
+  attrs: VxAttrs,
+  children: Array<Html<Msg>>,
+  events: Array<VxEvent<Msg>> = [],
+  key?: String
 }) -> Html<Msg>
-  html_plan<Msg>(() -> HtmlWire => html_wire(HtmlWireNode::HtmlElement { element_name: tag, attrs, children }))
+  Html::Element { tag, attrs, children, events, key }
 
-/// Creates a VX element node using the versioned renderer schema.
-pub fn element({
-  tag: String,
-  attrs: Array<Attr<void>> = Array<Attr<void>>::init(),
-  children: Array<Html<void>>
-}) -> Html<void>
-  element_plan<void>(
-    tag: tag,
-    attrs: typed_html_attr_payloads<void>(attrs),
-    children: typed_html_node_payloads<void>(children)
-  )
+fn listen<Msg>(event: String, message: Optional<Msg>) -> Array<VxEvent<Msg>>
+  message.match
+    Some { value }: [VxEvent<Msg> { event, message: value }]
+    None: []
 
-pub fn element<Msg>({
-  tag: String,
-  attrs: Array<Attr<Msg>> = Array<Attr<Msg>>::init(),
-  children: Array<Html<Msg>>
+/// Build the `<section>` element.
+@element(name: "section")
+pub fn vx_section<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
-  element_plan<Msg>(
-    tag: tag,
-    attrs: typed_html_attr_payloads<Msg>(attrs),
-    children: typed_html_node_payloads<Msg>(children)
-  )
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("section", attrs: attrs, children: children, key: key)
 
-pub fn element<Msg>({
-  tag: String,
-  attrs: Array<AttrInput<Msg>>,
-  children: Array<HtmlInput<Msg>>
+/// Build the `<article>` element.
+@element(name: "article")
+pub fn vx_article<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
-  element_plan<Msg>(
-    tag: tag,
-    attrs: html_attr_payloads<Msg>(attrs),
-    children: html_node_payloads<Msg>(children)
-  )
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("article", attrs: attrs, children: children, key: key)
 
-pub fn html_element({
-  tag: String,
-  attrs: Array<Attr<void>> = Array<Attr<void>>::init(),
-  children: Array<Html<void>>
-}) -> Html<void>
-  element_plan<void>(
-    tag: tag,
-    attrs: typed_html_attr_payloads<void>(attrs),
-    children: typed_html_node_payloads<void>(children)
-  )
-
-pub fn html_element<Msg>({
-  tag: String,
-  attrs: Array<Attr<Msg>> = Array<Attr<Msg>>::init(),
-  children: Array<Html<Msg>>
+/// Build the `<header>` element.
+@element(name: "header")
+pub fn vx_header<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
-  element_plan<Msg>(
-    tag: tag,
-    attrs: typed_html_attr_payloads<Msg>(attrs),
-    children: typed_html_node_payloads<Msg>(children)
-  )
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("header", attrs: attrs, children: children, key: key)
 
-pub fn html_element<Msg>({
-  tag: String,
-  attrs: Array<AttrInput<Msg>>,
-  children: Array<HtmlInput<Msg>>
+/// Build the `<footer>` element.
+@element(name: "footer")
+pub fn vx_footer<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
-  element_plan<Msg>(
-    tag: tag,
-    attrs: html_attr_payloads<Msg>(attrs),
-    children: html_node_payloads<Msg>(children)
-  )
-
-/// Creates a string-valued DOM attribute.
-pub fn attr({ name: String, value: String }): () -> Attr<void>
-  attr_plan<void>(() -> AttrWire => named_value("attr", name, AttrValueWire::AttrString { value }))
-
-pub fn attr({ name: String, value: bool }): () -> Attr<void>
-  attr_plan<void>(() -> AttrWire => named_value("attr", name, AttrValueWire::AttrBool { value }))
-
-pub fn attr({ name: String, value: i32 }): () -> Attr<void>
-  attr_plan<void>(() -> AttrWire => named_value("attr", name, AttrValueWire::AttrI32 { value }))
-
-pub fn attr({ name: StringSlice, value: String }): () -> Attr<void>
-  attr(name: name.to_string(), value: value)
-
-pub fn attr({ name: StringSlice, value: bool }): () -> Attr<void>
-  attr(name: name.to_string(), value: value)
-
-pub fn attr({ name: StringSlice, value: i32 }): () -> Attr<void>
-  attr(name: name.to_string(), value: value)
-
-pub fn attr({ name: String, value: StringSlice }): () -> Attr<void>
-  attr(name: name, value: value.to_string())
-
-pub fn attr({ name: StringSlice, value: StringSlice }): () -> Attr<void>
-  attr(name: name.to_string(), value: value.to_string())
-
-pub fn id(value: String): () -> Attr<void>
-  attr(name: "id", value: value)
-
-pub fn id(value: StringSlice): () -> Attr<void>
-  id(value.to_string())
-
-pub fn class(value: String): () -> Attr<void>
-  attr(name: "class", value: value)
-
-pub fn class(value: StringSlice): () -> Attr<void>
-  class(value.to_string())
-
-pub fn classes(values: Array<String>): () -> Attr<void>
-  class(join_classes(values))
-
-pub fn role(value: String): () -> Attr<void>
-  attr(name: "role", value: value)
-
-pub fn role(value: StringSlice): () -> Attr<void>
-  role(value.to_string())
-
-pub fn name(value: String): () -> Attr<void>
-  attr(name: "name", value: value)
-
-pub fn name(value: StringSlice): () -> Attr<void>
-  name(value.to_string())
-
-pub fn placeholder(value: String): () -> Attr<void>
-  attr(name: "placeholder", value: value)
-
-pub fn placeholder(value: StringSlice): () -> Attr<void>
-  placeholder(value.to_string())
-
-pub fn input_type(value: String): () -> Attr<void>
-  attr(name: "type", value: value)
-
-pub fn input_type(value: StringSlice): () -> Attr<void>
-  input_type(value.to_string())
-
-pub fn tab_index(value: i32): () -> Attr<void>
-  attr(name: "tabindex", value: value)
-
-pub fn ref<T>(target: Ref<T>): () -> Attr<void>
-  attr(name: "data-vx-ref", value: target.id)
-
-pub fn value(value: String): () -> Attr<void>
-  prop(name: "value", value: value)
-
-pub fn value(value: StringSlice): () -> Attr<void>
-  prop(name: "value", value: value.to_string())
-
-pub fn disabled(value: bool): () -> Attr<void>
-  prop(name: "disabled", value: value)
-
-pub fn checked(value: bool): () -> Attr<void>
-  prop(name: "checked", value: value)
-
-fn prop_value({ name: String, value: AttrValueWire }): () -> Attr<void>
-  attr_plan<void>(() -> AttrWire => named_value("prop", name, value))
-
-pub fn prop({ name: String, value: String }): () -> Attr<void>
-  prop_value(name: name, value: AttrValueWire::AttrString { value })
-
-pub fn prop({ name: StringSlice, value: StringSlice }): () -> Attr<void>
-  prop(name: name.to_string(), value: value.to_string())
-
-pub fn prop({ name: String, value: bool }): () -> Attr<void>
-  prop_value(name: name, value: AttrValueWire::AttrBool { value })
-
-pub fn prop({ name: StringSlice, value: bool }): () -> Attr<void>
-  prop(name: name.to_string(), value: value)
-
-pub fn prop({ name: String, value: i32 }): () -> Attr<void>
-  prop_value(name: name, value: AttrValueWire::AttrI32 { value })
-
-pub fn prop({ name: StringSlice, value: i32 }): () -> Attr<void>
-  prop(name: name.to_string(), value: value)
-
-pub fn style({ name: String, value: String }): () -> Attr<void>
-  attr_plan<void>(() -> AttrWire => named_value("style", name, AttrValueWire::AttrString { value }))
-
-pub fn style({ name: StringSlice, value: StringSlice }): () -> Attr<void>
-  style(name: name.to_string(), value: value.to_string())
-
-pub fn styles(values: Array<(String, String)>): () -> Array<Attr<void>>
-  let ~out = Array<Attr<void>>::with_capacity(values.len())
-  var index = 0
-  while index < values.len():
-    match(values.get(index))
-      Some<(String, String)> { value }:
-        out.push(style(name: value.0, value: value.1))
-      None:
-        void
-    index = index + 1
-  out
-
-pub fn keyed({ key: String, child: Html<void> }): () -> Html<void>
-  html_plan<void>(() -> HtmlWire => html_wire(HtmlWireNode::HtmlKeyed { key, child: lower_html_node(child) }))
-
-pub fn keyed({ key: StringSlice, child: Html<void> }): () -> Html<void>
-  keyed(key: key.to_string(), child: child)
-
-pub fn keyed<Msg>({ key: String, child: Html<Msg> }): () -> Html<Msg>
-  html_plan<Msg>(() -> HtmlWire => html_wire(HtmlWireNode::HtmlKeyed { key, child: lower_html_node(child) }))
-
-pub fn keyed<Msg>({ key: StringSlice, child: Html<Msg> }): () -> Html<Msg>
-  keyed<Msg>(key: key.to_string(), child: child)
-
-pub fn keyed({ key: String, body: fn() -> Html<void> }): Component -> Html<void>
-  Component::state_scope(encode_vx_value(key))
-  keyed(key: key, child: body())
-
-pub fn keyed({ key: StringSlice, body: fn() -> Html<void> }): Component -> Html<void>
-  keyed(key: key.to_string(), body: body)
-
-/// Lifts child HTML through a message mapper owned by the current render.
-pub fn map_html<ChildMsg, ParentMsg>({ html: Html<ChildMsg>, handler: fn(ChildMsg) -> ParentMsg }) -> Html<ParentMsg>
-  map_html_with_handler_id<ChildMsg, ParentMsg>(
-    html: html,
-    handler_id: retain_typed_html_message_mapper_id(handler)
-  )
-
-pub fn map_html<ChildMsg, ParentMsg>({ html: Html<void>, handler: fn(ChildMsg) -> ParentMsg }) -> Html<ParentMsg>
-  Html<ParentMsg> { plan: html.plan }
-
-fn map_html_with_handler_id<ChildMsg, ParentMsg>({ html: Html<ChildMsg>, handler_id: i32 }) -> Html<ParentMsg>
-  let child_run: HtmlLower = html.plan.thunk.at(0)
-  html_plan<ParentMsg>(() -> HtmlWire =>
-    html_wire(HtmlWireNode::HtmlMapped {
-      child: child_run(),
-      handler_ref: handler_id
-    })
-  )
-
-fn event_with_handler_id<Msg>({ name: String, handler_id: i32, options?: EventOptions }): () -> Attr<Msg>
-  attr_plan<Msg>(() -> AttrWire =>
-    match(options)
-      Some<EventOptions> { value }:
-        attr_wire(AttrWireNode::EventAttr {
-          event: name,
-          handler_ref: handler_id,
-          options: event_options_to_wire(value)
-        })
-      None:
-        attr_wire(AttrWireNode::EventAttr { event: name, handler_ref: handler_id, options: None {} })
-  )
-
-pub fn event_handler<Msg>({ name: String, handler: fn() -> Msg, options?: EventOptions }): () -> Attr<Msg>
-  event_with_handler_id<Msg>(name: name, handler_id: retain_typed_event_handler_id(handler), options: options)
-
-pub fn event_handler<Msg>({ name: StringSlice, handler: fn() -> Msg, options?: EventOptions }): () -> Attr<Msg>
-  event_handler<Msg>(name: name.to_string(), handler: handler, options: options)
-
-pub fn event_payload_handler<Event, Msg>({ name: String, handler: fn(Event) -> Msg, options?: EventOptions }): () -> Attr<Msg>
-  event_with_handler_id<Msg>(name: name, handler_id: retain_typed_event_handler_with_payload_id(handler), options: options)
-
-pub fn event_payload_handler<Event, Msg>({ name: StringSlice, handler: fn(Event) -> Msg, options?: EventOptions }): () -> Attr<Msg>
-  event_payload_handler<Event, Msg>(name: name.to_string(), handler: handler, options: options)
-
-pub fn event_message<Msg>({ name: String, message: fn() -> Msg, options?: EventOptions }): () -> Attr<Msg>
-  event_handler<Msg>(name: name, handler: message, options: options)
-
-pub fn event_message<Msg>({ name: StringSlice, message: fn() -> Msg, options?: EventOptions }): () -> Attr<Msg>
-  event_message<Msg>(name: name.to_string(), message: message, options: options)
-
-pub fn event_message<Event, Msg>({ name: String, message: fn(Event) -> Msg, options?: EventOptions }): () -> Attr<Msg>
-  event_payload_handler<Event, Msg>(name: name, handler: message, options: options)
-
-pub fn event_message<Event, Msg>({ name: StringSlice, message: fn(Event) -> Msg, options?: EventOptions }): () -> Attr<Msg>
-  event_message<Event, Msg>(name: name.to_string(), message: message, options: options)
-
-pub fn event_message<Msg>({ name: String, message: Msg, options?: EventOptions }): () -> Attr<Msg>
-  event_handler<Msg>(name: name, handler: () -> Msg => message, options: options)
-
-pub fn event_message<Msg>({ name: StringSlice, message: Msg, options?: EventOptions }): () -> Attr<Msg>
-  event_message<Msg>(name: name.to_string(), message: message, options: options)
-
-pub fn html_event_message<Msg>({ name: String, message: fn() -> Msg, options?: EventOptions }): () -> Attr<Msg>
-  event_message<Msg>(name: name, message: message, options: options)
-
-pub fn html_event_message<Event, Msg>({
-  name: String,
-  message: fn(Event) -> Msg,
-  options?: EventOptions
-}): () -> Attr<Msg>
-  event_message<Event, Msg>(name: name, message: message, options: options)
-
-pub fn html_event_message<Msg>({ name: String, message: Msg, options?: EventOptions }): () -> Attr<Msg>
-  event_message<Msg>(name: name, message: message, options: options)
-
-pub fn html_event_handler<Msg>({ name: String, handler: fn() -> Msg, options?: EventOptions }): () -> Attr<Msg>
-  event_handler<Msg>(name: name, handler: handler, options: options)
-
-pub fn html_event_payload_handler<Event, Msg>({
-  name: String,
-  handler: fn(Event) -> Msg,
-  options?: EventOptions
-}): () -> Attr<Msg>
-  event_payload_handler<Event, Msg>(name: name, handler: handler, options: options)
-
-pub fn on_click_message<Msg>(message: Msg): () -> Attr<Msg>
-  event_message<Msg>(name: "click", message: message)
-
-pub fn on_click_with<Msg>({ options: EventOptions, message: Msg }): () -> Attr<Msg>
-  event_message<Msg>(name: "click", message: message, options: options)
-
-pub fn on_double_click_message<Msg>(message: Msg): () -> Attr<Msg>
-  event_message<Msg>(name: "dblclick", message: message)
-
-pub fn on_double_click_with<Msg>({ options: EventOptions, message: Msg }): () -> Attr<Msg>
-  event_message<Msg>(name: "dblclick", message: message, options: options)
-
-pub fn on_mouse_down_message<Msg>(message: Msg): () -> Attr<Msg>
-  event_message<Msg>(name: "mousedown", message: message)
-
-pub fn on_mouse_down_with<Msg>({ options: EventOptions, message: Msg }): () -> Attr<Msg>
-  event_message<Msg>(name: "mousedown", message: message, options: options)
-
-pub fn on_mouse_up_message<Msg>(message: Msg): () -> Attr<Msg>
-  event_message<Msg>(name: "mouseup", message: message)
-
-pub fn on_mouse_up_with<Msg>({ options: EventOptions, message: Msg }): () -> Attr<Msg>
-  event_message<Msg>(name: "mouseup", message: message, options: options)
-
-pub fn on_mouse_move_message<Msg>(message: Msg): () -> Attr<Msg>
-  event_message<Msg>(name: "mousemove", message: message)
-
-pub fn on_mouse_move_with<Msg>({ options: EventOptions, message: Msg }): () -> Attr<Msg>
-  event_message<Msg>(name: "mousemove", message: message, options: options)
-
-pub fn on_mouse_enter_message<Msg>(message: Msg): () -> Attr<Msg>
-  event_message<Msg>(name: "mouseenter", message: message)
-
-pub fn on_mouse_enter_with<Msg>({ options: EventOptions, message: Msg }): () -> Attr<Msg>
-  event_message<Msg>(name: "mouseenter", message: message, options: options)
-
-pub fn on_mouse_leave_message<Msg>(message: Msg): () -> Attr<Msg>
-  event_message<Msg>(name: "mouseleave", message: message)
-
-pub fn on_mouse_leave_with<Msg>({ options: EventOptions, message: Msg }): () -> Attr<Msg>
-  event_message<Msg>(name: "mouseleave", message: message, options: options)
-
-pub fn on_pointer_down_message<Msg>(message: Msg): () -> Attr<Msg>
-  event_message<Msg>(name: "pointerdown", message: message)
-
-pub fn on_pointer_down_with<Msg>({ options: EventOptions, message: Msg }): () -> Attr<Msg>
-  event_message<Msg>(name: "pointerdown", message: message, options: options)
-
-pub fn on_pointer_up_message<Msg>(message: Msg): () -> Attr<Msg>
-  event_message<Msg>(name: "pointerup", message: message)
-
-pub fn on_pointer_up_with<Msg>({ options: EventOptions, message: Msg }): () -> Attr<Msg>
-  event_message<Msg>(name: "pointerup", message: message, options: options)
-
-pub fn on_pointer_move_message<Msg>(message: Msg): () -> Attr<Msg>
-  event_message<Msg>(name: "pointermove", message: message)
-
-pub fn on_pointer_move_with<Msg>({ options: EventOptions, message: Msg }): () -> Attr<Msg>
-  event_message<Msg>(name: "pointermove", message: message, options: options)
-
-pub fn on_pointer_cancel_message<Msg>(message: Msg): () -> Attr<Msg>
-  event_message<Msg>(name: "pointercancel", message: message)
-
-pub fn on_pointer_cancel_with<Msg>({ options: EventOptions, message: Msg }): () -> Attr<Msg>
-  event_message<Msg>(name: "pointercancel", message: message, options: options)
-
-pub fn on_key_down_message<Msg>(message: Msg): () -> Attr<Msg>
-  event_message<Msg>(name: "keydown", message: message)
-
-pub fn on_key_down_with<Msg>({ options: EventOptions, message: Msg }): () -> Attr<Msg>
-  event_message<Msg>(name: "keydown", message: message, options: options)
-
-pub fn on_key_up_message<Msg>(message: Msg): () -> Attr<Msg>
-  event_message<Msg>(name: "keyup", message: message)
-
-pub fn on_key_up_with<Msg>({ options: EventOptions, message: Msg }): () -> Attr<Msg>
-  event_message<Msg>(name: "keyup", message: message, options: options)
-
-pub fn on_input_message<Msg>(message: Msg): () -> Attr<Msg>
-  event_message<Msg>(name: "input", message: message)
-
-pub fn on_input_with<Msg>({ options: EventOptions, message: Msg }): () -> Attr<Msg>
-  event_message<Msg>(name: "input", message: message, options: options)
-
-pub fn on_change_message<Msg>(message: Msg): () -> Attr<Msg>
-  event_message<Msg>(name: "change", message: message)
-
-pub fn on_change_with<Msg>({ options: EventOptions, message: Msg }): () -> Attr<Msg>
-  event_message<Msg>(name: "change", message: message, options: options)
-
-pub fn on_submit_message<Msg>(message: Msg): () -> Attr<Msg>
-  event_message<Msg>(name: "submit", message: message)
-
-pub fn on_submit_with<Msg>({ options: EventOptions, message: Msg }): () -> Attr<Msg>
-  event_message<Msg>(name: "submit", message: message, options: options)
-
-pub fn on_focus_message<Msg>(message: Msg): () -> Attr<Msg>
-  event_message<Msg>(name: "focus", message: message)
-
-pub fn on_focus_with<Msg>({ options: EventOptions, message: Msg }): () -> Attr<Msg>
-  event_message<Msg>(name: "focus", message: message, options: options)
-
-pub fn on_blur_message<Msg>(message: Msg): () -> Attr<Msg>
-  event_message<Msg>(name: "blur", message: message)
-
-pub fn on_blur_with<Msg>({ options: EventOptions, message: Msg }): () -> Attr<Msg>
-  event_message<Msg>(name: "blur", message: message, options: options)
-
-pub fn on_scroll_message<Msg>(message: Msg): () -> Attr<Msg>
-  event_message<Msg>(name: "scroll", message: message)
-
-pub fn on_scroll_with<Msg>({ options: EventOptions, message: Msg }): () -> Attr<Msg>
-  event_message<Msg>(name: "scroll", message: message, options: options)
-
-pub fn on_wheel_message<Msg>(message: Msg): () -> Attr<Msg>
-  event_message<Msg>(name: "wheel", message: message)
-
-pub fn on_wheel_with<Msg>({ options: EventOptions, message: Msg }): () -> Attr<Msg>
-  event_message<Msg>(name: "wheel", message: message, options: options)
-
-pub fn on_drag_start_message<Msg>(message: Msg): () -> Attr<Msg>
-  event_message<Msg>(name: "dragstart", message: message)
-
-pub fn on_drag_start_with<Msg>({ options: EventOptions, message: Msg }): () -> Attr<Msg>
-  event_message<Msg>(name: "dragstart", message: message, options: options)
-
-pub fn on_drag_message<Msg>(message: Msg): () -> Attr<Msg>
-  event_message<Msg>(name: "drag", message: message)
-
-pub fn on_drag_with<Msg>({ options: EventOptions, message: Msg }): () -> Attr<Msg>
-  event_message<Msg>(name: "drag", message: message, options: options)
-
-pub fn on_drag_end_message<Msg>(message: Msg): () -> Attr<Msg>
-  event_message<Msg>(name: "dragend", message: message)
-
-pub fn on_drag_end_with<Msg>({ options: EventOptions, message: Msg }): () -> Attr<Msg>
-  event_message<Msg>(name: "dragend", message: message, options: options)
-
-pub fn on_drop_message<Msg>(message: Msg): () -> Attr<Msg>
-  event_message<Msg>(name: "drop", message: message)
-
-pub fn on_drop_with<Msg>({ options: EventOptions, message: Msg }): () -> Attr<Msg>
-  event_message<Msg>(name: "drop", message: message, options: options)
-
-pub fn on_context_menu_message<Msg>(message: Msg): () -> Attr<Msg>
-  event_message<Msg>(name: "contextmenu", message: message)
-
-pub fn on_context_menu_with<Msg>({ options: EventOptions, message: Msg }): () -> Attr<Msg>
-  event_message<Msg>(name: "contextmenu", message: message, options: options)
-
-pub fn program<Model, Msg>({
-  model: Model,
-  frame?: Html<Msg>,
-  commands?: Cmd<Msg>,
-  subscriptions?: Sub<Msg>
-}) -> Program<Model, Msg>
-  program_plan<Model, Msg>(() -> ProgramWire =>
-    let lowered_frame: Optional<HtmlWire> = match(frame)
-      Some<Html<Msg>> { value }:
-        Some<HtmlWire> { value: lower_html_node(value) }
-      None:
-        None {}
-    let lowered_commands: Optional<CommandWire> = match(commands)
-      Some<Cmd<Msg>> { value }:
-        Some<CommandWire> { value: lower_command(value) }
-      None:
-        None {}
-    let lowered_subscriptions: Optional<SubscriptionWire> = match(subscriptions)
-      Some<Sub<Msg>> { value }:
-        Some<SubscriptionWire> { value: lower_sub(value) }
-      None:
-        None {}
-    ProgramWire::ProgramResult {
-      model: encode_payload(model),
-      frame: lowered_frame,
-      commands: lowered_commands,
-      subscriptions: lowered_subscriptions
-    }
-  )
-
-/// Creates the next program transition from an explicit model.
-pub fn next<Model, Msg>(model: Model) -> Program<Model, Msg>
-  program<Model, Msg>(model: model)
-
-/// Creates the next program transition with one command.
-pub fn next<Model, Msg>({ model: Model, cmd: Cmd<Msg> }) -> Program<Model, Msg>
-  program<Model, Msg>(model: model, commands: cmd)
-
-fn map_model_with_handler_ids<Model, Msg, NextModel>({
-  program: Program<Model, Msg>,
-  handler_id: i32,
-  hydrate_handler_id?: i32
-}) -> Program<NextModel, Msg>
-  program_plan<NextModel, Msg>(() -> ProgramWire =>
-    ProgramWire::ProgramMapModel {
-      child: lower_program(program),
-      handler_ref: handler_id,
-      hydrate_handler_ref: hydrate_handler_id
-    }
-  )
-
-/// Lifts a child program result through a typed model mapper.
-pub fn map_model<Model, Msg, NextModel>(
-  program: Program<Model, Msg>,
-  handler: fn(Model) -> NextModel
-) -> Program<NextModel, Msg>
-  map_model_with_handler_ids(
-    program: program,
-    handler_id: retain_program_callback_id(handler)
-  )
-
-/// Lifts a child program through model mappers in both runtime directions.
-/// The hydrate mapper is required when the mapped program adopts an SSR model.
-pub fn map_model<Model, Msg, NextModel>({
-  program: Program<Model, Msg>,
-  map: fn(Model) -> NextModel,
-  hydrate: fn(NextModel) -> Model
-}) -> Program<NextModel, Msg>
-  map_model_with_handler_ids(
-    program: program,
-    handler_id: retain_program_callback_id(map),
-    hydrate_handler_id: retain_program_callback_id(hydrate)
-  )
-
-fn map_message_with_handler_id<Model, ChildMsg, ParentMsg>({
-  program: Program<Model, ChildMsg>,
-  handler_id: i32
-}) -> Program<Model, ParentMsg>
-  program_plan<Model, ParentMsg>(() -> ProgramWire =>
-    ProgramWire::ProgramMapMessage {
-      child: lower_program(program),
-      handler_ref: handler_id
-    }
-  )
-
-/// Lifts a child program result through a typed message mapper.
-pub fn map_message<Model, ChildMsg, ParentMsg>(
-  program: Program<Model, ChildMsg>,
-  handler: fn(ChildMsg) -> ParentMsg
-) -> Program<Model, ParentMsg>
-  map_message_with_handler_id(
-    program: program,
-    handler_id: retain_program_callback_id(handler)
-  )
-
-pub fn program<Model, Msg>({
-  init: fn() : (open) -> Model,
-  hydrate: fn(Model) : (open) -> Program<Model, Msg> = ((model: Model) : (open) -> Program<Model, Msg>) => next(model),
-  step: fn(Model, Msg) : (open) -> Program<Model, Msg>,
-  view: fn(Model) : (open) -> Html<Msg>,
-  subscriptions: fn(Model) : (open) -> Sub<Msg> = ((_model: Model) : (open) -> Sub<Msg>) => Sub<Msg>::none()
-}) -> Program<Model, Msg>
-  program_handlers<Model, Msg>(
-    init_id: retain_program_callback_id(init),
-    hydrate_id: retain_program_callback_id(hydrate),
-    step_id: retain_program_callback_id(step),
-    view_id: retain_program_callback_id(view),
-    subscriptions_id: retain_program_callback_id(subscriptions)
-  )
-
-pub fn program<Model, Msg>({
-  init: fn() : (open) -> Program<Model, Msg>,
-  hydrate: fn(Model) : (open) -> Program<Model, Msg> = ((model: Model) : (open) -> Program<Model, Msg>) => next(model),
-  step: fn(Model, Msg) : (open) -> Program<Model, Msg>,
-  view: fn(Model) : (open) -> Html<Msg>,
-  subscriptions: fn(Model) : (open) -> Sub<Msg> = ((_model: Model) : (open) -> Sub<Msg>) => Sub<Msg>::none()
-}) -> Program<Model, Msg>
-  program_handlers<Model, Msg>(
-    init_id: retain_program_callback_id(init),
-    hydrate_id: retain_program_callback_id(hydrate),
-    step_id: retain_program_callback_id(step),
-    view_id: retain_program_callback_id(view),
-    subscriptions_id: retain_program_callback_id(subscriptions)
-  )
-
-fn program_handlers<Model, Msg>({
-  init_id: i32,
-  hydrate_id: i32,
-  step_id: i32,
-  view_id: i32,
-  subscriptions_id?: i32
-}) -> Program<Model, Msg>
-  program_plan<Model, Msg>(() -> ProgramWire =>
-    ProgramWire::ProgramHandlers {
-      init_handler_ref: init_id,
-      hydrate_handler_ref: hydrate_id,
-      step_handler_ref: step_id,
-      view_handler_ref: view_id,
-      subscriptions_handler_ref: subscriptions_id
-    }
-  )
-
-fn named_value(kind: String, name: String, value: AttrValueWire): () -> AttrWire
-  attr_wire(AttrWireNode::NamedAttr { kind, name, value })
-
-fn join_classes(values: Array<String>): () -> String
-  var out = String::init()
-  var index = 0
-  while index < values.len():
-    match(values.get(index))
-      Some<String> { value }:
-        if out.byte_len() == 0:
-          out = value
-        else:
-          out = out.concat(" ").concat(value)
-      None:
-        void
-    index = index + 1
-  out
-
-fn event_options_to_wire(options: EventOptions): () -> EventOptionsWire
-  EventOptionsWire {
-    prevent_default: options.prevent_default,
-    stop_propagation: options.stop_propagation,
-    capture: options.capture,
-    passive: options.passive,
-    pointer_capture: options.pointer_capture
-  }
-
-fn mark_owned_subscription<Msg>(sub: Sub<Msg>, handler_id: i32) -> Sub<Msg>
-  subscription_plan(() -> SubscriptionWire =>
-    SubscriptionWire::SubscriptionOwned {
-      child: lower_sub(sub),
-      handler_ref: handler_id
-    }
-  )
-
-fn sub_map_with_handler_id<ChildMsg, ParentMsg>(
-  sub: Sub<ChildMsg>,
-  { handler_id: i32, handler_key?: i32 }
-) -> Sub<ParentMsg>
-  subscription_plan(() -> SubscriptionWire =>
-    SubscriptionWire::SubscriptionMap {
-      child: lower_sub(sub),
-      handler_ref: handler_id,
-      handler_key: handler_key
-    }
-  )
-
-fn keyboard_subscription<Msg>({ kind: String, key: String, value: PayloadLower }) -> Sub<Msg>
-  subscription_plan(() -> SubscriptionWire =>
-    SubscriptionWire::SubscriptionRuntime {
-      kind: "keyboard",
-      key,
-      event: kind,
-      payload: value()
-    }
-  )
-
-fn keyboard_payload_subscription({ kind: String, key: String }) -> Sub<KeyboardEvent>
-  subscription_plan(() -> SubscriptionWire =>
-    SubscriptionWire::SubscriptionRuntime { kind: "keyboard", key, event: kind }
-  )
-
-fn window_event_subscription<Msg>({
-  kind: String,
-  event: String,
-  key: String,
-  value: PayloadLower
-}) -> Sub<Msg>
-  subscription_plan(() -> SubscriptionWire =>
-    SubscriptionWire::SubscriptionRuntime { kind, key, event, payload: value() }
-  )
-
-fn window_event_payload_subscription({
-  kind: String,
-  event: String,
-  key: String
-}) -> Sub<GenericEvent>
-  subscription_plan(() -> SubscriptionWire =>
-    SubscriptionWire::SubscriptionRuntime { kind, key, event }
-  )
-
-fn media_query_subscription<Msg>({ query: String, value: PayloadLower }) -> Sub<Msg>
-  subscription_plan(() -> SubscriptionWire =>
-    SubscriptionWire::SubscriptionRuntime {
-      kind: "media_query",
-      key: query,
-      query,
-      payload: value()
-    }
-  )
-
-fn media_query_payload_subscription(query: String) -> Sub<MediaQuery>
-  subscription_plan(() -> SubscriptionWire =>
-    SubscriptionWire::SubscriptionRuntime { kind: "media_query", key: query, query }
-  )
-
-fn broadcast_channel_subscription<Msg>({ name: String, value: PayloadLower }) -> Sub<Msg>
-  subscription_plan(() -> SubscriptionWire =>
-    SubscriptionWire::SubscriptionRuntime {
-      kind: "broadcast_channel",
-      key: name,
-      name,
-      payload: value()
-    }
-  )
-
-fn broadcast_channel_payload_subscription<Payload>(name: String) -> Sub<Payload>
-  subscription_plan(() -> SubscriptionWire =>
-    SubscriptionWire::SubscriptionRuntime {
-      kind: "broadcast_channel",
-      key: name,
-      name
-    }
-  )
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("footer", attrs: attrs, children: children, key: key)
+
+/// Build the `<main>` element.
+@element(name: "main")
+pub fn vx_main<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("main", attrs: attrs, children: children, key: key)
+
+/// Build the `<nav>` element.
+@element(name: "nav")
+pub fn vx_nav<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("nav", attrs: attrs, children: children, key: key)
+
+/// Build the `<aside>` element.
+@element(name: "aside")
+pub fn vx_aside<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("aside", attrs: attrs, children: children, key: key)
+
+/// Build the `<div>` element.
+@element(name: "div")
+pub fn vx_div<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("div", attrs: attrs, children: children, key: key)
+
+/// Build the `<h1>` element.
+@element(name: "h1")
+pub fn vx_h1<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("h1", attrs: attrs, children: children, key: key)
+
+/// Build the `<h2>` element.
+@element(name: "h2")
+pub fn vx_h2<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("h2", attrs: attrs, children: children, key: key)
+
+/// Build the `<h3>` element.
+@element(name: "h3")
+pub fn vx_h3<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("h3", attrs: attrs, children: children, key: key)
+
+/// Build the `<h4>` element.
+@element(name: "h4")
+pub fn vx_h4<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("h4", attrs: attrs, children: children, key: key)
+
+/// Build the `<h5>` element.
+@element(name: "h5")
+pub fn vx_h5<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("h5", attrs: attrs, children: children, key: key)
+
+/// Build the `<h6>` element.
+@element(name: "h6")
+pub fn vx_h6<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("h6", attrs: attrs, children: children, key: key)
+
+/// Build the `<p>` element.
+@element(name: "p")
+pub fn vx_p<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("p", attrs: attrs, children: children, key: key)
+
+/// Build the `<span>` element.
+@element(name: "span")
+pub fn vx_span<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("span", attrs: attrs, children: children, key: key)
+
+/// Build the `<strong>` element.
+@element(name: "strong")
+pub fn vx_strong<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("strong", attrs: attrs, children: children, key: key)
+
+/// Build the `<em>` element.
+@element(name: "em")
+pub fn vx_em<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("em", attrs: attrs, children: children, key: key)
+
+/// Build the `<small>` element.
+@element(name: "small")
+pub fn vx_small<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("small", attrs: attrs, children: children, key: key)
+
+/// Build the `<b>` element.
+@element(name: "b")
+pub fn vx_b<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("b", attrs: attrs, children: children, key: key)
+
+/// Build the `<i>` element.
+@element(name: "i")
+pub fn vx_i<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("i", attrs: attrs, children: children, key: key)
+
+/// Build the `<ul>` element.
+@element(name: "ul")
+pub fn vx_ul<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("ul", attrs: attrs, children: children, key: key)
+
+/// Build the `<ol>` element.
+@element(name: "ol")
+pub fn vx_ol<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("ol", attrs: attrs, children: children, key: key)
+
+/// Build the `<li>` element.
+@element(name: "li")
+pub fn vx_li<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("li", attrs: attrs, children: children, key: key)
+
+/// Build the `<pre>` element.
+@element(name: "pre")
+pub fn vx_pre<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("pre", attrs: attrs, children: children, key: key)
+
+/// Build the `<code>` element.
+@element(name: "code")
+pub fn vx_code<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("code", attrs: attrs, children: children, key: key)
+
+/// Build the `<label>` element.
+@element(name: "label")
+pub fn vx_label<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("label", attrs: attrs, children: children, key: key)
+
+/// Build the `<br>` element.
+@element(name: "br")
+pub fn vx_br<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("br", attrs: attrs, children: children, key: key)
+
+/// Build the `<hr>` element.
+@element(name: "hr")
+pub fn vx_hr<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("hr", attrs: attrs, children: children, key: key)
+
+/// Build the `<button>` element.
+@element(name: "button")
+pub fn vx_button<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  disabled?: bool, type?: String, name?: String, value?: String,
+  on_click?: Msg,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, disabled, type, name, value }
+  element("button", attrs: attrs, children: children, key: key, events: listen("click", on_click))
+
+/// Build the `<form>` element.
+@element(name: "form")
+pub fn vx_form<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  on_submit?: Msg,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("form", attrs: attrs, children: children, key: key, events: listen("submit", on_submit))
+
+/// Build the `<input>` element.
+@element(name: "input")
+pub fn vx_input<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  disabled?: bool, type?: String, name?: String, value?: String, placeholder?: String, checked?: bool,
+  on_input?: Msg,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, disabled, type, name, value, placeholder, checked }
+  element("input", attrs: attrs, children: children, key: key, events: listen("input", on_input))
+
+/// Build the `<textarea>` element.
+@element(name: "textarea")
+pub fn vx_textarea<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  disabled?: bool, name?: String, value?: String, placeholder?: String,
+  on_input?: Msg,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, disabled, name, value, placeholder }
+  element("textarea", attrs: attrs, children: children, key: key, events: listen("input", on_input))
+
+/// Build the `<a>` element.
+@element(name: "a")
+pub fn vx_a<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  href?: String,
+  on_click?: Msg,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, href }
+  element("a", attrs: attrs, children: children, key: key, events: listen("click", on_click))

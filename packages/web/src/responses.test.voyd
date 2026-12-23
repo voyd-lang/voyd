@@ -1,0 +1,12 @@
+use pkg::web::{ json, text, html, no_content }
+
+test "response helpers preserve status, media type and typed payload":
+  let saved = json({ id: 7 }, status: 201)
+  assert(saved.status == 201)
+  assert(saved.value.id == 7)
+  assert(json("ok").status == 200)
+  assert(text("ready").content_type == "text/plain; charset=utf-8")
+  let page = html("<h1>Missing</h1>", status: 404)
+  assert(page.status == 404)
+  assert(page.content_type == "text/html; charset=utf-8")
+  assert(no_content().status == 204)

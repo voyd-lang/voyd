@@ -64,6 +64,9 @@ export type ConformanceCompileResult =
  * A future compiler can run the same manifest by implementing this adapter.
  */
 export interface ConformanceCompilerAdapter {
+  measure?(request: {
+    source: string; entryName: string; args: number[]; optimize: boolean;
+  }): Promise<{ value: number; peakLiveFrames: number; fullTableCopies: number }>;
   compile(
     request: ConformanceCompileRequest,
   ): Promise<ConformanceCompileResult>;

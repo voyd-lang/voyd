@@ -1,192 +1,72 @@
-//! RFC 4648 base64 encode/decode helpers.
+//! Standard padded Base64. Only the canonical encoding is accepted.
 
-use std::array::Array
-use std::bytes::ByteBuffer
-use std::bytes::Bytes
-use std::encoding::ascii::ascii_string_from
-use std::encoding::errors::{
-  DecodeError,
-  decode_error_invalid_character,
-  decode_error_invalid_length,
-  decode_error_invalid_padding
-}
-use std::math::div_rem
-use std::optional::types::all
-use std::result::types::{ Result, Ok, Err }
-use std::string::{ String, StringSlice, new_string }
+use std::encoding::errors::EncodingError
 
-/// Encodes bytes as RFC 4648 base64 (with `=` padding).
-///
-/// Params:
-/// - `bytes`: Raw bytes to encode.
-///
-/// Returns an ASCII base64 string.
-///
-/// Example:
-/// ```voyd
-/// use std::encoding::base64
-/// use std::bytes::ByteBuffer
-///
-/// let source = ByteBuffer::from_utf8("voyd")
-/// let encoded = base64::encode(source.as_bytes())
-/// ```
+/// Encode arbitrary bytes as padded Base64 without line breaks.
 pub fn encode(bytes: Bytes) -> String
-  let source = bytes.to_array()
-  if source.is_empty():
-    return String::init()
+  let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".to_bytes()
+  var output = ByteBuffer()
+  var i = 0
+  while i < bytes.len():
+    let count = bytes.len() - i
+    let a = bytes.at(i)
+    let b = if count >= 2 then: bytes.at(i + 1) else: 0
+    let c = if count >= 3 then: bytes.at(i + 2) else: 0
+    output.push(alphabet.at(a / 4))
+    output.push(alphabet.at(a % 4 * 16 + b / 16))
+    output.push(if count >= 2 then: alphabet.at(b % 16 * 4 + c / 64) else: 61)
+    output.push(if count >= 3 then: alphabet.at(c % 64) else: 61)
+    if count <= 3:
+      break
+    i += 3
+  match from_utf8(output.as_bytes())
+    Ok { value }: value
+    Err: panic("Base64 alphabet contains invalid UTF-8")
 
-  let source_len = source.len()
-  let out_len = ((source_len + 2) / 3) * 4
-  let ~out = Array<i32>::with_capacity(out_len)
-  var index = 0
-  while index < source_len:
-    let b0 = source.at(index)
-    let has_b1 = (index + 1) < source_len
-    let has_b2 = (index + 2) < source_len
-    let b1 = if has_b1 then: source.at(index + 1) else: 0
-    let b2 = if has_b2 then: source.at(index + 2) else: 0
+/// Decode complete groups of four characters. Any padding must be at the end.
+pub fn decode(text: StringSlice) -> Result<Bytes, EncodingError>
+  let bytes = text.to_bytes()
+  var output = ByteBuffer()
+  var i = 0
+  while i < bytes.len():
+    if bytes.len() - i < 4:
+      return invalid(bytes.len(), "Incomplete Base64 group")
+    let a = digit(bytes, i)?
+    let b = digit(bytes, i + 1)?
+    output.push(a * 4 + b / 16)
+    let last = i + 4 == bytes.len()
+    if bytes.at(i + 2) == 61:
+      if not last or bytes.at(i + 3) != 61:
+        return invalid(i + 2, "Invalid Base64 padding")
+      if b % 16 != 0:
+        return invalid(i + 1, "Nonzero padding bits")
+      break
+    let c = digit(bytes, i + 2)?
+    output.push(b % 16 * 16 + c / 4)
+    if bytes.at(i + 3) == 61:
+      if not last:
+        return invalid(i + 3, "Invalid Base64 padding")
+      if c % 4 != 0:
+        return invalid(i + 2, "Nonzero padding bits")
+      break
+    let d = digit(bytes, i + 3)?
+    output.push(c % 4 * 64 + d)
+    i += 4
+  Ok { value: output.as_bytes() }
 
-    let s0 = b0 / 4
-    let s1 = div_rem(b0, 4).1 * 16 + (b1 / 16)
-    let s2 = div_rem(b1, 16).1 * 4 + (b2 / 64)
-    let s3 = div_rem(b2, 64).1
+/// Decode a complete Base64 string.
+pub fn decode(text: String) -> Result<Bytes, EncodingError>
+  decode(text.as_slice())
 
-    out.push(base64_digit_to_ascii(s0))
-    out.push(base64_digit_to_ascii(s1))
-    if has_b1:
-      out.push(base64_digit_to_ascii(s2))
-    else:
-      out.push(61)
-    if has_b2:
-      out.push(base64_digit_to_ascii(s3))
-    else:
-      out.push(61)
+fn invalid(index: i32, message: String) -> Err<EncodingError>
+  Err { error: EncodingError { index, message } }
 
-    index = index + 3
-
-  ascii_string_from(out)
-
-/// Decodes a base64 string into bytes.
-pub fn decode(s: String) -> Result<Bytes, DecodeError>
-  decode(s.as_slice())
-
-/// Decodes a base64 string into bytes.
-///
-/// Params:
-/// - `s`: Base64 text with optional `=` padding.
-///
-/// Returns:
-/// - `Ok<Bytes>` for valid base64 input.
-/// - `Err<DecodeError>` for invalid length, invalid characters, or invalid padding.
-///
-/// Example:
-/// ```voyd
-/// use std::encoding::base64
-///
-/// let decoded = base64::decode("dm95ZA==".as_slice())
-/// ```
-pub fn decode(s: StringSlice) -> Result<Bytes, DecodeError>
-  let source = s.to_string().to_utf8()
-  let source_len = source.len()
-  if source_len == 0:
-    return Ok<Bytes> { value: ByteBuffer::init().as_bytes() }
-  if div_rem(source_len, 4).1 != 0:
-    return decode_error(
-      decode_error_invalid_length("base64 input length must be a multiple of 4")
-    )
-
-  let ~buffer = ByteBuffer::with_capacity(source_len / 4 * 3)
-  var index = 0
-  while index < source_len:
-    let c0 = source.at(index)
-    let c1 = source.at(index + 1)
-    let c2 = source.at(index + 2)
-    let c3 = source.at(index + 3)
-    let d0 = base64_ascii_to_digit(c0)
-    let d1 = base64_ascii_to_digit(c1)
-    let is_pad_2 = c2 == 61
-    let is_pad_3 = c3 == 61
-    let is_last_quartet = (index + 4) == source_len
-
-    match(d0)
-      Some<i32> { value: d0_value }:
-        match(d1)
-          Some<i32> { value: d1_value }:
-            if is_pad_2 and not is_pad_3:
-              return decode_error(
-                decode_error_invalid_padding("invalid base64 padding")
-              )
-            if (is_pad_2 or is_pad_3) and not is_last_quartet:
-              return decode_error(
-                decode_error_invalid_padding("base64 padding is only valid at the end")
-              )
-
-            let byte0 = d0_value * 4 + (d1_value / 16)
-            buffer.push(byte0)
-
-            if not is_pad_2:
-              let d2 = base64_ascii_to_digit(c2)
-              match(d2)
-                Some<i32> { value: d2_value }:
-                  let byte1 = div_rem(d1_value, 16).1 * 16 + (d2_value / 4)
-                  buffer.push(byte1)
-
-                  if not is_pad_3:
-                    let d3 = base64_ascii_to_digit(c3)
-                    match(d3)
-                      Some<i32> { value: d3_value }:
-                        let byte2 = div_rem(d2_value, 4).1 * 64 + d3_value
-                        buffer.push(byte2)
-                      None:
-                        return decode_error(
-                          decode_error_invalid_character(
-                            "base64 input contains invalid characters"
-                          )
-                        )
-                None:
-                  return decode_error(
-                    decode_error_invalid_character(
-                      "base64 input contains invalid characters"
-                    )
-                  )
-          None:
-            return decode_error(
-              decode_error_invalid_character(
-                "base64 input contains invalid characters"
-              )
-            )
-      None:
-        return decode_error(
-          decode_error_invalid_character("base64 input contains invalid characters")
-        )
-
-    index = index + 4
-
-  Ok<Bytes> { value: buffer.as_bytes() }
-
-fn decode_error<T>(error: DecodeError) -> Result<T, DecodeError>
-  Err<DecodeError> { error: error }
-
-fn base64_ascii_to_digit(value: i32) -> Option<i32>
-  if value >= 65 and value <= 90:
-    return Some<i32> { value: value - 65 }
-  if value >= 97 and value <= 122:
-    return Some<i32> { value: value - 71 }
-  if value >= 48 and value <= 57:
-    return Some<i32> { value: value + 4 }
-  if value == 43:
-    return Some<i32> { value: 62 }
-  if value == 47:
-    return Some<i32> { value: 63 }
-  None {}
-
-fn base64_digit_to_ascii(value: i32) -> i32
-  if value < 26:
-    return 65 + value
-  if value < 52:
-    return 97 + (value - 26)
-  if value < 62:
-    return 48 + (value - 52)
-  if value == 62:
-    return 43
-  47
+fn digit(bytes: Bytes, index: i32) -> Result<i32, EncodingError>
+  let byte = bytes.at(index)
+  if
+    byte >= 65 and byte <= 90: Ok { value: byte - 65 }
+    byte >= 97 and byte <= 122: Ok { value: byte - 97 + 26 }
+    byte >= 48 and byte <= 57: Ok { value: byte - 48 + 52 }
+    byte == 43: Ok { value: 62 }
+    byte == 47: Ok { value: 63 }
+    else: invalid(index, "Invalid Base64 digit")

@@ -1,823 +1,146 @@
-import type {
-  DocumentationEffectOperationView,
-  DocumentationFunctionView,
-  DocumentationModuleLetView,
-  DocumentationMethodView,
-  DocumentationParameterView,
-  DocumentationProgramView,
-  DocumentationReExportView,
-} from "@voyd-lang/compiler/docs/documentation-view.js";
-import type {
-  DocumentationItem,
-  DocumentationItemKind,
-  DocumentationMember,
-  DocumentationModel,
-  ModuleDocumentationSection,
-} from "./types.js";
+import type { Analysis, Module, Span } from "@voyd-lang/compiler";
 
-const isPublic = (visibility: { level?: string } | undefined): boolean =>
-  visibility?.level === "public" || visibility?.level === "package";
-
-const isVisibleImpl = (visibility: { level?: string } | undefined): boolean =>
-  visibility?.level === "public" ||
-  visibility?.level === "package" ||
-  visibility?.level === "module";
-
-const documentationObjectKeyword = (objectKind: "obj" | "value"): "obj" | "val" =>
-  objectKind === "value" ? "val" : objectKind;
-
-const sanitizeAnchorSegment = (value: string): string =>
-  value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-
-const createAnchorGenerator = () => {
-  const counts = new Map<string, number>();
-  return (value: string): string => {
-    const base = sanitizeAnchorSegment(value) || "item";
-    const seen = counts.get(base) ?? 0;
-    counts.set(base, seen + 1);
-    return seen === 0 ? base : `${base}-${seen}`;
-  };
+export type DocumentationModel = { entryModule: string; modules: ModuleDocumentationSection[] };
+export type ModuleDocumentationSection = {
+  id: string;
+  documentation?: string;
+  items: DocumentationItem[];
 };
-
-type SExpression = string | readonly SExpression[];
-
-const parseSExpression = (value: string): SExpression | undefined => {
-  let index = 0;
-  const source = value.trim();
-
-  const skipWhitespace = () => {
-    while (index < source.length && /\s/.test(source[index] ?? "")) {
-      index += 1;
-    }
-  };
-
-  const parseNode = (): SExpression | undefined => {
-    skipWhitespace();
-    const current = source[index];
-    if (!current) {
-      return undefined;
-    }
-
-    if (current === "(") {
-      index += 1;
-      const entries: SExpression[] = [];
-      while (index < source.length) {
-        skipWhitespace();
-        if ((source[index] ?? "") === ")") {
-          index += 1;
-          return entries;
-        }
-        const entry = parseNode();
-        if (entry === undefined) {
-          return undefined;
-        }
-        entries.push(entry);
-      }
-      return undefined;
-    }
-
-    let token = "";
-    while (index < source.length) {
-      const char = source[index]!;
-      if (/\s/.test(char) || char === "(" || char === ")") {
-        break;
-      }
-      token += char;
-      index += 1;
-    }
-    return token.length > 0 ? token : undefined;
-  };
-
-  const parsed = parseNode();
-  skipWhitespace();
-  if (index !== source.length) {
-    return undefined;
-  }
-  return parsed;
+export type DocumentationItem = DocumentationMember & {
+  kind: Declaration["kind"];
+  members: DocumentationMember[];
 };
-
-const isSExpressionList = (
-  expr: SExpression,
-): expr is readonly SExpression[] => Array.isArray(expr);
-
-const sExpressionHead = (expr: SExpression): string | undefined =>
-  isSExpressionList(expr) ? (typeof expr[0] === "string" ? expr[0] : undefined) : undefined;
-
-const renderSExpression = (expr: SExpression): string => {
-  if (!isSExpressionList(expr)) {
-    return expr;
-  }
-  if (expr.length === 0) {
-    return "()";
-  }
-
-  const [headValue, ...rest] = expr;
-  const head = typeof headValue === "string" ? headValue : undefined;
-  if (!head) {
-    return `(${expr.map(renderSExpression).join(" ")})`;
-  }
-
-  if (head === "generics") {
-    return `<${rest.map(renderSExpression).join(", ")}>`;
-  }
-  if (head === "tuple") {
-    return `(${rest.map(renderSExpression).join(", ")})`;
-  }
-  if (head === "->") {
-    if (rest.length === 0) {
-      return "()";
-    }
-    const returnType = rest[rest.length - 1];
-    const inputs = rest.slice(0, -1).flatMap((entry) => {
-      if (isSExpressionList(entry) && sExpressionHead(entry) === "tuple") {
-        return entry.slice(1);
-      }
-      return [entry];
-    });
-    return `(${inputs.map(renderSExpression).join(", ")}) -> ${renderSExpression(
-      returnType!,
-    )}`;
-  }
-  if (head === ":" && rest.length >= 2) {
-    return `${renderSExpression(rest[0]!)}: ${renderSExpression(rest[1]!)}`;
-  }
-
-  if (rest.length === 0) {
-    return head;
-  }
-
-  if (rest.length === 1 && isSExpressionList(rest[0]!) && sExpressionHead(rest[0]!) === "generics") {
-    return `${head}${renderSExpression(rest[0]!)}`;
-  }
-
-  return `${head}(${rest.map(renderSExpression).join(", ")})`;
-};
-
-const identifierValue = (expr: unknown): string | undefined => {
-  if (!expr || typeof expr !== "object") {
-    return undefined;
-  }
-  const candidate = expr as {
-    syntaxType?: string;
-    value?: unknown;
-  };
-  if (candidate.syntaxType !== "identifier") {
-    return undefined;
-  }
-  return typeof candidate.value === "string" ? candidate.value : undefined;
-};
-
-const formEntries = (expr: unknown): unknown[] | undefined => {
-  if (!expr || typeof expr !== "object") {
-    return undefined;
-  }
-  const candidate = expr as {
-    syntaxType?: string;
-    toArray?: () => unknown[];
-  };
-  if (
-    (candidate.syntaxType !== "form" && candidate.syntaxType !== "call-form") ||
-    typeof candidate.toArray !== "function"
-  ) {
-    return undefined;
-  }
-  return candidate.toArray();
-};
-
-const formatFunctionType = (parts: readonly unknown[]): string => {
-  if (parts.length === 0) {
-    return "()";
-  }
-  const returnType = parts[parts.length - 1];
-  const inputParts = parts.slice(0, -1);
-  const flattenedInputs = inputParts.flatMap((entry) => {
-    const entries = formEntries(entry);
-    if (!entries || entries.length === 0) {
-      return [entry];
-    }
-    const head = identifierValue(entries[0]);
-    if (head === "tuple") {
-      return entries.slice(1);
-    }
-    return [entry];
-  });
-
-  return `(${flattenedInputs.map((entry) => formatTypeExpr(entry)).join(", ")}) -> ${formatTypeExpr(
-    returnType,
-  )}`;
-};
-
-const formatCallForm = (entries: readonly unknown[]): string => {
-  if (entries.length === 0) {
-    return "()";
-  }
-
-  const [head, ...rest] = entries;
-  const headName = identifierValue(head);
-  if (!headName) {
-    return `(${entries.map((entry) => formatTypeExpr(entry)).join(" ")})`;
-  }
-
-  if (headName === "generics") {
-    return `<${rest.map((entry) => formatTypeExpr(entry)).join(", ")}>`;
-  }
-  if (headName === "tuple") {
-    return `(${rest.map((entry) => formatTypeExpr(entry)).join(", ")})`;
-  }
-  if (headName === "->") {
-    return formatFunctionType(rest);
-  }
-  if (headName === ":" && rest.length >= 2) {
-    return `${formatTypeExpr(rest[0])}: ${formatTypeExpr(rest[1])}`;
-  }
-
-  if (rest.length === 0) {
-    return headName;
-  }
-
-  const maybeGenerics = formEntries(rest[0]);
-  if (
-    rest.length === 1 &&
-    maybeGenerics &&
-    maybeGenerics.length > 0 &&
-    identifierValue(maybeGenerics[0]) === "generics"
-  ) {
-    return `${headName}${formatTypeExpr(rest[0])}`;
-  }
-
-  return `${headName}(${rest.map((entry) => formatTypeExpr(entry)).join(", ")})`;
-};
-
-const formatTypeExpr = (expr: unknown): string => {
-  if (!expr) {
-    return "<inferred>";
-  }
-
-  if (typeof expr === "string") {
-    if (!expr.includes("(")) {
-      return expr;
-    }
-    const parsed = parseSExpression(expr);
-    if (parsed) {
-      return renderSExpression(parsed);
-    }
-    return expr;
-  }
-
-  if (typeof expr === "number" || typeof expr === "boolean") {
-    return String(expr);
-  }
-
-  const identifier = identifierValue(expr);
-  if (identifier) {
-    return identifier;
-  }
-
-  const entries = formEntries(expr);
-  if (entries) {
-    return formatCallForm(entries);
-  }
-
-  return "<expr>";
-};
-
-const formatTypeParameters = (
-  typeParameters: ReadonlyArray<{ name: string }> | undefined,
-): string => {
-  if (!typeParameters || typeParameters.length === 0) {
-    return "";
-  }
-  return `<${typeParameters.map((parameter) => parameter.name).join(", ")}>`;
-};
-
-const formatLabeledParameterEntry = (
-  parameter: DocumentationParameterView,
-): string => {
-  const renderedName = parameter.mutable ? `~${parameter.name}` : parameter.name;
-  const optionalMarker = parameter.optional ? "?" : "";
-  const typeText = formatTypeExpr(parameter.typeExpr);
-  if (parameter.label === parameter.name) {
-    return `${parameter.mutable ? `~${parameter.label}` : parameter.label}${optionalMarker}: ${typeText}`;
-  }
-  return `${parameter.label} ${renderedName}${optionalMarker}: ${typeText}`;
-};
-
-const formatParameterSignature = (
-  parameter: DocumentationParameterView,
-): string => {
-  if (parameter.label) {
-    return `{ ${formatLabeledParameterEntry(parameter)} }`;
-  }
-  const renderedName = parameter.mutable ? `~${parameter.name}` : parameter.name;
-  const optionalMarker = parameter.optional ? "?" : "";
-  const typeText = formatTypeExpr(parameter.typeExpr);
-  return `${renderedName}${optionalMarker}: ${typeText}`;
-};
-
-type ParameterChunk =
-  | { kind: "plain"; text: string }
-  | { kind: "labeled-group"; entries: readonly string[] };
-
-const buildParameterChunks = (
-  params: readonly DocumentationParameterView[],
-): ParameterChunk[] => {
-  const chunks: ParameterChunk[] = [];
-
-  let index = 0;
-  while (index < params.length) {
-    const parameter = params[index]!;
-    if (!parameter.label) {
-      chunks.push({ kind: "plain", text: formatParameterSignature(parameter) });
-      index += 1;
-      continue;
-    }
-
-    const entries: string[] = [];
-    while (index < params.length) {
-      const labeledParam = params[index]!;
-      if (!labeledParam.label) {
-        break;
-      }
-      entries.push(formatLabeledParameterEntry(labeledParam));
-      index += 1;
-    }
-    chunks.push({ kind: "labeled-group", entries });
-  }
-
-  return chunks;
-};
-
-const renderParameterChunkInline = (chunk: ParameterChunk): string =>
-  chunk.kind === "plain"
-    ? chunk.text
-    : `{ ${chunk.entries.join(", ")} }`;
-
-const isComplexParameterChunk = (chunk: ParameterChunk): boolean =>
-  chunk.kind === "labeled-group"
-    ? chunk.entries.length > 1 || chunk.entries.some((entry) => entry.includes("->"))
-    : chunk.text.includes("->");
-
-const shouldMultilineSignature = ({
-  header,
-  chunks,
-  effectPart,
-  returnPart,
-}: {
-  header: string;
-  chunks: readonly ParameterChunk[];
-  effectPart: string;
-  returnPart: string;
-}): boolean => {
-  const inlineParams = chunks.map(renderParameterChunkInline).join(", ");
-  const inlineSignature = `${header}(${inlineParams})${effectPart}${returnPart}`;
-  if (inlineSignature.length > 92) {
-    return true;
-  }
-
-  const hasComplexChunk = chunks.some(isComplexParameterChunk);
-  if (hasComplexChunk && chunks.length >= 2) {
-    return true;
-  }
-
-  return chunks.some(
-    (chunk) => chunk.kind === "labeled-group" && chunk.entries.length > 1,
-  );
-};
-
-const renderParameterChunkMultiline = (chunk: ParameterChunk): string => {
-  if (chunk.kind === "plain") {
-    return `  ${chunk.text}`;
-  }
-  const entries = chunk.entries.map((entry) => `    ${entry}`).join("\n");
-  return `  {\n${entries}\n  }`;
-};
-
-const formatCallableSignature = ({
-  callableKeyword,
-  name,
-  typeParameters,
-  params,
-  effectTypeExpr,
-  returnTypeExpr,
-}: {
-  callableKeyword?: string;
-  name: string;
-  typeParameters?: ReadonlyArray<{ name: string }>;
-  params: ReadonlyArray<DocumentationParameterView>;
-  effectTypeExpr?: unknown;
-  returnTypeExpr?: unknown;
-}): string => {
-  const typeParams = formatTypeParameters(typeParameters);
-  const chunks = buildParameterChunks(params);
-  const effectPart = effectTypeExpr
-    ? `: ${formatTypeExpr(effectTypeExpr)}`
-    : "";
-  const returnPart = returnTypeExpr
-    ? ` -> ${formatTypeExpr(returnTypeExpr)}`
-    : "";
-  const header = callableKeyword
-    ? `${callableKeyword} ${name}${typeParams}`
-    : `${name}${typeParams}`;
-
-  if (
-    !shouldMultilineSignature({
-      header,
-      chunks,
-      effectPart,
-      returnPart,
-    })
-  ) {
-    const inlineParams = chunks.map(renderParameterChunkInline).join(", ");
-    return `${header}(${inlineParams})${effectPart}${returnPart}`;
-  }
-
-  const multilineParams = chunks.map(renderParameterChunkMultiline).join(",\n");
-  return `${header}(\n${multilineParams}\n)${effectPart}${returnPart}`;
-};
-
-const formatFunctionSignature = (fn: {
-  name: string;
-  typeParameters?: ReadonlyArray<{ name: string }>;
-  params: ReadonlyArray<DocumentationParameterView>;
-  effectTypeExpr?: unknown;
-  returnTypeExpr?: unknown;
-}): string =>
-  formatCallableSignature({
-    callableKeyword: "fn",
-    name: fn.name,
-    typeParameters: fn.typeParameters,
-    params: fn.params,
-    effectTypeExpr: fn.effectTypeExpr,
-    returnTypeExpr: fn.returnTypeExpr,
-  });
-
-const formatModuleLetSignature = (
-  moduleLet: DocumentationModuleLetView,
-): string =>
-  `let ${moduleLet.name}${
-    moduleLet.typeExpr ? `: ${formatTypeExpr(moduleLet.typeExpr)}` : ""
-  }`;
-
-const formatMethodSignature = (member: {
-  name: string;
-  typeParameters?: ReadonlyArray<{ name: string }>;
-  params: ReadonlyArray<DocumentationParameterView>;
-  effectTypeExpr?: unknown;
-  returnTypeExpr?: unknown;
-}): string =>
-  formatCallableSignature({
-    name: member.name,
-    typeParameters: member.typeParameters,
-    params: member.params,
-    effectTypeExpr: member.effectTypeExpr,
-    returnTypeExpr: member.returnTypeExpr,
-  });
-
-const collectParameterDocs = (
-  params: readonly DocumentationParameterView[],
-): Array<{ name: string; documentation: string }> =>
-  params.flatMap((param) =>
-    param.documentation === undefined
-      ? []
-      : [{ name: param.name, documentation: param.documentation }],
-  );
-
-const memberFromMethod = ({
-  method,
-}: {
-  method: DocumentationMethodView;
-}): Omit<DocumentationMember, "anchor"> => ({
-  name: method.name,
-  signature: formatMethodSignature(method),
-  documentation: method.documentation,
-});
-
-const memberFromImplMethod = ({
-  fn,
-}: {
-  fn: DocumentationFunctionView;
-}): Omit<DocumentationMember, "anchor"> => ({
-  name: fn.name,
-  signature: formatMethodSignature(fn),
-  documentation: fn.documentation,
-});
-
-const formatEffectOperationSignature = (
-  operation: DocumentationEffectOperationView,
-): string => {
-  const params = operation.params.map(formatParameterSignature);
-  const allParams = [operation.resumable, ...params].join(", ");
-  const returnPart = operation.returnTypeExpr
-    ? ` -> ${formatTypeExpr(operation.returnTypeExpr)}`
-    : "";
-  return `${operation.name}(${allParams})${returnPart}`;
-};
-
-const defaultAliasForReExport = (
-  reexport: DocumentationReExportView,
-): string | undefined => {
-  if (reexport.selectionKind === "all") {
-    return undefined;
-  }
-  if (reexport.selectionKind === "name") {
-    return reexport.targetName;
-  }
-  return reexport.path.at(-1);
-};
-
-const formatReExportPath = (reexport: DocumentationReExportView): string =>
-  reexport.selectionKind === "all"
-    ? `${reexport.path.join("::")}::all`
-    : reexport.path.join("::");
-
-const formatReExportSignature = (
-  reexport: DocumentationReExportView,
-): string => {
-  const defaultAlias = defaultAliasForReExport(reexport);
-  const aliasPart =
-    reexport.alias && reexport.alias !== defaultAlias
-      ? ` as ${reexport.alias}`
-      : "";
-  return `pub ${formatReExportPath(reexport)}${aliasPart}`;
-};
-
-const extractTargetName = (targetTypeExpr: unknown): string | undefined => {
-  const typeText = formatTypeExpr(targetTypeExpr).trim();
-  if (typeText.length === 0 || typeText.startsWith("(")) {
-    return undefined;
-  }
-
-  const candidate = typeText.split("<")[0]?.trim();
-  if (!candidate) {
-    return undefined;
-  }
-
-  const lastSegment = candidate.split("::").at(-1)?.trim();
-  if (!lastSegment || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(lastSegment)) {
-    return undefined;
-  }
-  return lastSegment;
-};
-
-const createItem = ({
-  moduleId,
-  kind,
-  name,
-  signature,
-  targetName,
-  documentation,
-  parameterDocs,
-  members,
-  nextAnchor,
-}: {
-  moduleId: string;
-  kind: DocumentationItemKind;
+export type DocumentationMember = {
   name: string;
   signature: string;
-  targetName?: string;
   documentation?: string;
-  parameterDocs?: Array<{ name: string; documentation: string }>;
-  members?: readonly Omit<DocumentationMember, "anchor">[];
-  nextAnchor: (value: string) => string;
-}): DocumentationItem => {
-  const fqn = `${moduleId}::${name}`;
-  const itemAnchor = nextAnchor(`${kind}-${fqn}`);
-  const memberDocs = (members ?? []).map((member) => ({
-    ...member,
-    anchor: nextAnchor(`${itemAnchor}-member-${member.name}`),
-  }));
+  parameterDocs?: { name: string; documentation: string }[];
+};
 
-  return {
-    kind,
-    name,
-    fqn,
-    targetName,
-    signature,
-    documentation,
-    anchor: itemAnchor,
-    parameterDocs: parameterDocs ?? [],
-    members: memberDocs,
+type Declaration = Module["declarations"][number];
+type FunctionDecl = Extract<Declaration, {kind: "fn"}>;
+type Export = NonNullable<Analysis["exports"]>[string][number];
+
+/** Follow the compiler's resolved export graph, including aliases and cycles.
+ * A public item in a dependency is not automatically part of this API. */
+export const createDocumentationModel = ({
+  analysis,
+  entryPath,
+}: { analysis: Analysis; entryPath: string }): DocumentationModel => {
+  const exports = analysis.exports ?? {};
+  const entryModule = Object.keys(exports)[0] ?? "src";
+  const describe = indexDeclarations(analysis);
+  const modules: ModuleDocumentationSection[] = [];
+  const visited = new Set<string>();
+
+  const visit = (logical: string, id: string, documentation?: string) => {
+    if (visited.has(logical)) return;
+    visited.add(logical);
+    const bindings = exports[logical] ?? [];
+    const items = bindings.flatMap((binding) => describe(binding) ?? []);
+    modules.push({ id, documentation, items });
+    for (const binding of bindings) {
+      if (binding.module) {
+        const doc = describe(binding)?.documentation;
+        visit(binding.module, `${id}::${binding.name}`, doc);
+      }
+    }
+  };
+  visit(entryModule, entryModule, analysis.modules[entryPath]?.doc);
+  return { entryModule, modules };
+};
+
+const spanKey = ({ file, start, end }: Span): string => `${file}:${start}:${end}`;
+
+const indexDeclarations = (analysis: Analysis) => {
+  const declarations = new Map<string, Declaration>();
+  const methods = new Map<Declaration, FunctionDecl[]>();
+  const source = (span: Span) => analysis.sources?.[span.file]?.slice(span.start, span.end) ?? "";
+  const indexScope = (scope: Declaration[]) => {
+    for (const decl of scope) {
+      declarations.set(spanKey(decl.span), decl);
+      if (decl.kind === "mod") indexScope(decl.declarations);
+      if (decl.kind === "trait") {
+        for (const method of decl.methods) declarations.set(spanKey(method.span), method);
+      }
+      if (decl.kind === "union") {
+        for (const variant of decl.variants) {
+          declarations.set(spanKey(variant.span), {
+            ...variant, kind: "object", pub: decl.pub, attrs: [], generics: decl.generics,
+          });
+        }
+      }
+      if (decl.kind !== "impl" || decl.target.kind !== "name" || decl.trait) continue;
+      const name = decl.target.name;
+      const owner = scope.find((item) => item.kind !== "use" && item.name === name);
+      if (!owner) continue;
+      const publicMethods = decl.methods.filter((method) => method.pub);
+      methods.set(owner, [...(methods.get(owner) ?? []), ...publicMethods]);
+    }
+  };
+  for (const ast of Object.values(analysis.modules)) indexScope(ast.declarations);
+
+  const member = (fn: FunctionDecl): DocumentationMember => ({
+    name: fn.name,
+    signature: signature(fn, source),
+    documentation: fn.doc,
+    parameterDocs: fn.params.flatMap(({ name, doc }) => doc ? [{ name, documentation: doc }] : []),
+  });
+  return (binding: Export): DocumentationItem | undefined => {
+    const { name, definition } = binding;
+    const decl = declarations.get(spanKey(definition));
+    if (binding.module) {
+      return {
+        name, kind: "mod", signature: `pub mod ${name}`, members: [],
+        documentation: decl?.doc ?? analysis.modules[definition.file]?.doc,
+      };
+    }
+    if (!decl) return;
+    const members: DocumentationMember[] = [];
+    if (decl.kind === "object") {
+      for (const field of decl.fields.filter((field) => field.pub)) {
+        members.push({ name: field.name, signature: clean(source(field.span)), documentation: field.doc });
+      }
+    }
+    if (decl.kind === "union") {
+      for (const variant of decl.variants) {
+        members.push({ name: variant.name, signature: clean(source(variant.span)), documentation: variant.doc });
+      }
+    }
+    if (decl.kind === "trait") members.push(...decl.methods.map(member));
+    members.push(...(methods.get(decl) ?? []).map(member));
+    return {
+      name,
+      kind: decl.kind,
+      signature: signature(decl, source, name),
+      documentation: decl.doc,
+      parameterDocs: decl.kind === "fn" ? member(decl).parameterDocs : undefined,
+      members,
+    };
   };
 };
 
-const sortModules = (
-  modules: readonly ModuleDocumentationSection[],
-): ModuleDocumentationSection[] =>
-  [...modules].sort((left, right) => left.id.localeCompare(right.id));
+const clean = (source: string) => source
+  .replace(/^\s*(?:@[^\n]*|\/\/\/[^\n]*)$/gm, "")
+  .replace(/\s*\r?\n\s*/g, " ")
+  .trim();
 
-export const createDocumentationModel = ({
-  program,
-}: {
-  program: DocumentationProgramView;
-}): DocumentationModel => {
-  const nextAnchor = createAnchorGenerator();
-
-  const modules = program.modules.map((moduleDoc) => {
-    const moduleAnchor = nextAnchor(`module-${moduleDoc.id}`);
-    const localPrivateTypeNames = new Set([
-      ...moduleDoc.typeAliases
-        .filter((typeAlias) => !isPublic(typeAlias.visibility))
-        .map((typeAlias) => typeAlias.name),
-      ...moduleDoc.objects
-        .filter((objectDecl) => !isPublic(objectDecl.visibility))
-        .map((objectDecl) => objectDecl.name),
-      ...moduleDoc.traits
-        .filter((traitDecl) => !isPublic(traitDecl.visibility))
-        .map((traitDecl) => traitDecl.name),
-      ...moduleDoc.effects
-        .filter((effectDecl) => !isPublic(effectDecl.visibility))
-        .map((effectDecl) => effectDecl.name),
-    ]);
-
-    const functions = moduleDoc.functions
-      .filter(
-        (fn) => isPublic(fn.visibility) && fn.implId === undefined,
-      )
-      .map((fn) =>
-        createItem({
-          moduleId: moduleDoc.id,
-          kind: "function",
-          name: fn.name,
-          signature: formatFunctionSignature(fn),
-          documentation: fn.documentation,
-          parameterDocs: collectParameterDocs(fn.params),
-          nextAnchor,
-        }),
-      );
-
-    const macros = moduleDoc.macros
-      .map((macro) =>
-        createItem({
-          moduleId: moduleDoc.id,
-          kind: "macro",
-          name: macro.name,
-          signature: `macro ${macro.name}`,
-          documentation: macro.documentation,
-          nextAnchor,
-        }),
-      );
-
-    const moduleLets = moduleDoc.moduleLets
-      .filter((moduleLet) => isPublic(moduleLet.visibility))
-      .map((moduleLet) =>
-        createItem({
-          moduleId: moduleDoc.id,
-          kind: "module_let",
-          name: moduleLet.name,
-          signature: formatModuleLetSignature(moduleLet),
-          documentation: moduleLet.documentation,
-          nextAnchor,
-        }),
-      );
-
-    const reexports = moduleDoc.reexports
-      .filter((reexport) => isPublic(reexport.visibility))
-      .map((reexport, index) =>
-        createItem({
-          moduleId: moduleDoc.id,
-          kind: "re_export",
-          name: `reexport#${index}`,
-          signature: formatReExportSignature(reexport),
-          nextAnchor,
-        }),
-      );
-
-    const typeAliases = moduleDoc.typeAliases
-      .filter((typeAlias) => isPublic(typeAlias.visibility))
-      .map((typeAlias) =>
-        createItem({
-          moduleId: moduleDoc.id,
-          kind: "type_alias",
-          name: typeAlias.name,
-          signature: `type ${typeAlias.name}${formatTypeParameters(
-            typeAlias.typeParameters,
-          )} = ${formatTypeExpr(typeAlias.target)}`,
-          documentation: typeAlias.documentation,
-          nextAnchor,
-        }),
-      );
-
-    const objects = moduleDoc.objects
-      .filter((objectDecl) => isPublic(objectDecl.visibility))
-      .map((objectDecl) =>
-        createItem({
-          moduleId: moduleDoc.id,
-          kind: "object",
-          name: objectDecl.name,
-          signature: `${documentationObjectKeyword(objectDecl.objectKind)} ${objectDecl.name}${formatTypeParameters(
-            objectDecl.typeParameters,
-          )}${
-            objectDecl.baseTypeExpr
-              ? `: ${formatTypeExpr(objectDecl.baseTypeExpr)}`
-              : ""
-          }`,
-          documentation: objectDecl.documentation,
-          members: objectDecl.fields.map((field) => ({
-            name: field.name,
-            signature: `${field.name}: ${formatTypeExpr(field.typeExpr)}`,
-            documentation: field.documentation,
-          })),
-          nextAnchor,
-        }),
-      );
-
-    const traits = moduleDoc.traits
-      .filter((traitDecl) => isPublic(traitDecl.visibility))
-      .map((traitDecl) =>
-        createItem({
-          moduleId: moduleDoc.id,
-          kind: "trait",
-          name: traitDecl.name,
-          signature: `trait ${traitDecl.name}${formatTypeParameters(
-            traitDecl.typeParameters,
-          )}`,
-          documentation: traitDecl.documentation,
-          members: traitDecl.methods.map((method) =>
-            memberFromMethod({ method }),
-          ),
-          nextAnchor,
-        }),
-      );
-
-    const effects = moduleDoc.effects
-      .filter((effectDecl) => isPublic(effectDecl.visibility))
-      .map((effectDecl) =>
-        createItem({
-          moduleId: moduleDoc.id,
-          kind: "effect",
-          name: effectDecl.name,
-          signature: `eff ${effectDecl.name}${formatTypeParameters(
-            effectDecl.typeParameters,
-          )}`,
-          documentation: effectDecl.documentation,
-          members: effectDecl.operations.map((operation) => ({
-            name: operation.name,
-            signature: formatEffectOperationSignature(operation),
-            documentation: operation.documentation,
-          })),
-          nextAnchor,
-        }),
-      );
-
-    const impls = moduleDoc.impls
-      .filter((implDecl) => {
-        if (!isVisibleImpl(implDecl.visibility)) {
-          return false;
-        }
-        const targetName = extractTargetName(implDecl.target);
-        if (!targetName) {
-          return true;
-        }
-        if (localPrivateTypeNames.has(targetName)) {
-          return false;
-        }
-        // If the target type is not known to be private in this module,
-        // keep the impl. This preserves extension impls for dependency types.
-        return true;
-      })
-      .map((implDecl) => {
-        const implName = `impl#${implDecl.id}`;
-        return createItem({
-          moduleId: moduleDoc.id,
-          kind: "impl",
-          name: implName,
-          targetName: extractTargetName(implDecl.target),
-          signature: `impl${formatTypeParameters(
-            implDecl.typeParameters,
-          )} ${formatTypeExpr(implDecl.target)}${
-            implDecl.trait ? ` for ${formatTypeExpr(implDecl.trait)}` : ""
-          }`,
-          documentation: implDecl.documentation,
-          members: implDecl.methods.map((method) =>
-            memberFromImplMethod({ fn: method }),
-          ),
-          nextAnchor,
-        });
-      });
-
-    return {
-      id: moduleDoc.id,
-      depth: moduleDoc.depth,
-      anchor: moduleAnchor,
-      documentation: moduleDoc.documentation,
-      macros,
-      reexports,
-      moduleLets,
-      functions,
-      typeAliases,
-      objects,
-      traits,
-      effects,
-      impls,
-    };
-  });
-
-  return {
-    entryModule: program.entryModule,
-    generatedAt: new Date().toISOString(),
-    modules: sortModules(modules),
-  };
+const signature = (
+  decl: Declaration,
+  source: (span: Span) => string,
+  exportedName = decl.name,
+): string => {
+  // Slice signatures only. Initializers and bodies may contain private details.
+  const end = decl.kind === "fn" ? decl.body?.span.start
+    : decl.kind === "const" ? decl.value.span.start
+    : decl.kind === "trait" ? decl.methods[0]?.span.start
+    : decl.kind === "union" ? decl.variants[0]?.span.start
+    : undefined;
+  const span = { ...decl.span, end: end ?? decl.span.end };
+  const name = decl.nameSpan;
+  const text = clean(name && decl.name !== exportedName
+    ? source({ ...span, end: name.start }) + exportedName + source({ ...span, start: name.end })
+    : source(span));
+  if (decl.kind === "object") return text.replace(/\s*\{.*$/s, "");
+  return text.replace(/\s*=\s*$/, "");
 };

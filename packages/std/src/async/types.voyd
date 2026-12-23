@@ -1,13 +1,7 @@
-//! Async completion type definitions.
-//!
-//! Defines the shared completion vocabulary for values that may become ready later.
+//! Public outcomes shared between asynchronous APIs.
 
-use std::result::types::{ Result }
+/// An operation was cancelled before it completed.
+pub object Cancelled {}
 
-/// Completion variant for work cancelled before producing a value or error.
-pub obj Cancelled {}
-
-/// Cancellation-aware completion alias.
-///
-/// Async work completes with either a success value, an error, or cancellation.
-pub type Completion<T, E> = Result<T, E> | Cancelled
+/// Completion separates cancellation from a failure of the operation.
+pub type Completion<T, E> = Ok<T> | Err<E> | Cancelled

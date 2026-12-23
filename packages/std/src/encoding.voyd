@@ -1,8 +1,5 @@
-//! Text/binary encoding helpers and shared decode error types.
+//! Textual encodings of arbitrary binary data. Decoders report a byte offset.
 
-pub self::ascii
-pub self::errors
-pub self::hex
-pub self::base64
-
-pub use self::errors::{ DecodeError }
+pub use std::encoding::base64
+pub use std::encoding::hex
+pub use std::encoding::errors::EncodingError

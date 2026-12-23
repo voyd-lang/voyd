@@ -1,91 +1,33 @@
-//! Standard library package root exports.
-//!
-//! This module re-exports core std modules and common types/functions for convenient
-//! import via `std::pkg`.
-//!
-//! Package-root exports intentionally mirror the safe default surface area.
-//! Advanced/raw constructors stay available from their owning modules so callers
-//! opt in explicitly, for example `std::array::new_array_unchecked` or
-//! `std::string::new_string`.
+//! Voyd standard library. The prelude is imported automatically.
+//! Import specialized modules explicitly from the std namespace.
 
-pub self::array
-pub self::optional
-pub self::result
-pub self::async
-pub self::prelude
-pub self::error
-pub self::version
-pub self::enums
-pub self::string
-pub self::box
-pub self::memory
-pub self::shared_cell
-pub self::msgpack
-pub self::dict
-pub self::range
-pub self::subscript
-pub self::traits
-pub self::bytes
-pub self::encoding
-pub self::json
-pub self::set
-pub self::deque
-pub self::error
-pub self::log
-pub self::time
-pub self::random
-pub self::env
-pub self::http
-pub self::input
-pub self::output
-pub self::path
-pub self::fs
-pub self::test
-pub self::task
-pub self::meta
-pub self::data
-pub std::output::print
-pub std::optional::types::{ Optional, Option, Some, None }
-pub std::optional::fns::all
-pub std::result::types::{ Result, Ok, Err }
-pub std::result::fns::all
-pub std::enums::{ enum }
-pub std::array::{ Array, ArrayPop }
-pub std::dict::{ Dict, DictEntry, DictKey }
-pub std::traits::{ Sequence, Iterator, for }
-pub std::range::{ Range }
-pub std::subscript::{ SubscriptRead, SubscriptWrite }
-pub std::bytes::Byte
-pub std::bytes::Bytes
-pub std::bytes::ByteBuffer
-pub std::encoding::errors::DecodeError
-pub std::string::{
-  String,
-  StringSlice,
-  StringIndex,
-  CharSet,
-  Utf8Error,
-  ParseIntError,
-  ParseFloatError,
-  from_utf8
-}
-pub std::box::{ Box }
-pub std::shared_cell::{ SharedCell, SharedCellBorrowError }
-pub std::json::JsonArray
-pub std::json::JsonBool
-pub std::json::JsonError
-pub std::json::JsonNull
-pub std::json::JsonNumber
-pub std::json::JsonObject
-pub std::json::JsonString
-pub std::json::JsonValue
-pub std::json::parse
-pub std::json::stringify
-pub std::json::stringify_pretty
-pub std::set::Set
-pub std::deque::Deque
-pub std::traits::all
-pub std::test::assertions::{ Test, assert }
-pub self::vx
-pub self::math
-pub self::number
+pub use std::prelude::all
+pub use std::array
+pub use std::async::types
+pub use std::bytes
+pub use std::data
+pub use std::deque
+pub use std::dict
+pub use std::fixed_array
+pub use std::input
+pub use std::meta
+pub use std::msgpack
+pub use std::number
+pub use std::optional
+pub use std::range
+pub use std::ref
+pub use std::result
+pub use std::set
+pub use std::string
+pub use std::subscript
+pub use std::task
+pub use std::test
+pub use std::time
+pub use std::traits
+pub use std::version
+pub use std::vx
+pub use std::env
+pub use std::fs
+pub use std::log
+pub use std::math
+pub use std::encoding

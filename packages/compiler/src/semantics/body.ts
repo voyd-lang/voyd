@@ -1,0 +1,196 @@
+import type { Expr, Pattern } from "../parser/ast.js";
+import { fail, type Span } from "../source.js";
+import type { Checked, World } from "./check.js";
+import type { IR } from "./codegen-view/index.js";
+import { atPlace, block, get, runtime, select, set, snapshot, unit, type Value } from "./ir.js";
+import { display,isNumber,parameterType, type Parameter,type Scope,type Ty } from "./types.js";
+import { call } from "./calls.js";
+import { planPattern } from "./patterns.js";
+
+export type Binding={value:Value;span:Span;loan?:boolean};
+export class Body {
+  readonly types;
+  readonly catalog;
+  readonly relations;
+  locals=new Map<string,Binding>();
+  loops=0;
+  extent:Span;
+  constructor(readonly world:World,readonly fn:Checked,public scope:Scope){
+    this.types=world.types; this.catalog=world.catalog; this.relations=this.catalog.relations;
+    this.extent=fn.view.span;
+  }
+  parameters(params:Parameter[],offset=0){
+    params.forEach((p,i)=>{
+      const {name,mutable,nameSpan,span}=p.decl;
+      const t=parameterType(p,this.types);
+      const slot=get(span,i+offset,mutable?"$place":t.id);
+      const value=mutable?atPlace(t,slot,name):{type:t,ir:slot};
+      this.bind(name,{span:nameSpan??span,value,loan:mutable},"parameter");
+    });
+  }
+  bind(name:string,binding:Binding,kind:"parameter"|"variable"="variable"){
+    if(name==="_") return;
+    this.locals.set(name,binding);
+    const type=display(binding.value.type);
+    this.world.analysis.definitions.push({kind,name,span:binding.span,scope:this.extent,type,signature:name+": "+type});
+  }
+  finish(v:Value) {
+    const {fn}=this;
+    if(fn.result && fn.result.id!=="void") this.relations.check(v.type,fn.result,this.scope.module,v.ir.span);
+    fn.result??=v.type;
+    fn.view.result=fn.result.id;
+    fn.view.body=fn.result.id==="void"?block([v.ir,unit(v.ir.span)],v.ir.span):v.ir;
+    fn.view.effects=[...fn.needs.keys()];
+  }
+
+  expr(e:Expr,expected?:Ty,discard=false):Value {
+    const {span}=e;
+    const builtin=(name:string)=>this.types.get(name);
+    const literal=(type:string,value:bigint|number|boolean|string):Value=>
+      ({type:builtin(type),ir:{kind:"literal",type,span,value}});
+    switch(e.kind){
+      case "number":{
+        const raw=e.raw.replaceAll("_","");
+        const suffix=raw.match(/(?:i32|i64|f32|f64)$/)?.[0];
+        const text=suffix?raw.slice(0,-suffix.length):raw;
+        const whole=/^-?(?:\d+|0[xX][\da-fA-F]+|0[bB][01]+)$/.test(text);
+        const type=suffix??(expected && isNumber(expected) && (whole || expected.id.startsWith("f")) ? expected.id : whole?"i32":"f64");
+        if(type[0]==="i"){
+          if(!whole) fail(span,"Fractional value cannot be used as "+type);
+          const n=text.startsWith("-")?-BigInt(text.slice(1)):BigInt(text);
+          if(BigInt.asIntN(type==="i32"?32:64,n)!==n) fail(span,"Integer literal outside "+type+" range");
+          return literal(type,type==="i64"?n:Number(n));
+        }
+        return literal(type,Number(text));
+      }
+      case "bool":return literal("bool",e.value);
+      case "void":return this.void(unit(span));
+      case "string":{
+        if(e.parts.every(s=>typeof s==="string")) return literal("String",e.parts.join(""));
+        const parts=e.parts.map(p=>typeof p==="string"?literal("String",p).ir:this.expr(p).ir);
+        return {type:builtin("String"),ir:runtime(span,"text","String",parts)};
+      }
+      case "name":{
+        const local=this.locals.get(e.name);
+        if(local){
+          this.world.analysis.references.push({span,definition:local.span});
+          return {...local.value,ir:{...local.value.ir,span}};
+        }
+        fail(span,"Unknown name "+e.name,"resolve");
+      }
+      case "block":return this.scoped(span,()=>{
+        const items:IR[]=[];
+        let last=this.void(unit(span));
+        e.items.forEach((item,i)=>{
+          const final=i===e.items.length-1;
+          last=this.expr(item,final?expected:undefined,!final||discard);
+          items.push(last.ir);
+        });
+        return {type:last.type,ir:block(items,span),fresh:last.fresh};
+      });
+      case "let":{
+        const type=e.type && this.types.resolve(e.type,this.scope);
+        const v=this.expr(e.value,type);
+        if(type) this.relations.check(v.type,type,this.scope.module,e.value.span);
+        return this.void(block(this.bindPattern(e.pattern,{...v,type:type??v.type},e.mutable),span));
+      }
+      case "if":{
+        const cases=e.branches.map(({condition,body})=>({
+          condition:condition && this.condition(condition),body:this.scoped(body.span,()=>this.expr(body,expected,discard))
+        }));
+        if(!discard && cases.at(-1)?.condition) fail(span,"A value-producing if needs an else");
+        const type=discard?builtin("void"):expected??this.relations.join(cases.map(c=>c.body.type),this.scope.module,span);
+        let result=unit(span);
+        for(const {condition,body} of cases.reverse()){
+          if(!discard) this.relations.check(body.type,type,this.scope.module,body.ir.span);
+          result=condition?select(span,type.id,condition,body.ir,result):body.ir;
+        }
+        return {type,ir:result};
+      }
+      case "while":{
+        const condition=this.condition(e.condition);
+        this.loops++;
+        const body=this.expr(e.body,undefined,true);
+        this.loops--;
+        return this.void({kind:"while",span,type:"void",condition,body:body.ir});
+      }
+      case "break":case "continue":{
+        if(!this.loops) fail(span,e.kind+" requires a loop");
+        return {type:builtin("never"),ir:{kind:e.kind,type:"never",span}};
+      }
+      case "return":{
+        const result=this.fn.result;
+        const value=e.value?this.expr(e.value,result):this.void(unit(span));
+        if(result) this.relations.check(value.type,result,this.scope.module,span);
+        else this.fn.result=value.type;
+        return {type:builtin("never"),ir:{kind:"return",type:"never",span,value:value.ir}};
+      }
+      case "binary":{
+        const left=this.expr(e.left,expected && isNumber(expected)?expected:undefined);
+        const right=this.expr(e.right,left.type);
+        return this.binary(e.op,left,right,span);
+      }
+      case "unary":{
+        if(e.op==="-" && e.value.kind==="number") return this.expr({...e.value,raw:"-"+e.value.raw,span},expected);
+        const v=this.expr(e.value,expected);
+        if(e.op==="not"?v.type.id!=="bool":!isNumber(v.type)) fail(span,"Invalid operand for "+e.op);
+        return {type:v.type,ir:{kind:"unary",op:e.op,value:v.ir,type:v.type.id,span}};
+      }
+      case "assign":{
+        const lhs=this.expr(e.left);
+        if(!lhs.place) fail(span,"Cannot assign to immutable storage","access");
+        const rhs=this.expr(e.right,lhs.type);
+        const v=e.op==="="?rhs:this.binary(e.op.slice(0,-1),lhs,rhs,span);
+        this.relations.check(v.type,lhs.type,this.scope.module,span);
+        return this.void(runtime(span,"write","void",[lhs.place,snapshot(v)]));
+      }
+      case "call":return call(this,e,expected);
+      default:fail(span,"Unsupported expression "+e.kind);
+    }
+  }
+
+  binary(op:string,a:Value,b:Value,span:Span):Value {
+    const compare=["==","!=","<","<=",">=",">"].includes(op);
+    this.relations.check(b.type,a.type,this.scope.module,span);
+    const type=compare?this.types.get("bool"):a.type;
+    if((op==="=="||op==="!=") && !isNumber(a.type) && a.type.id!=="bool"){
+      const eq=runtime(span,"equal","bool",[a.ir,b.ir],{types:[a.type.id]});
+      return {type,ir:op==="=="?eq:{kind:"unary",op:"not",value:eq,type:"bool",span}};
+    }
+    if(op==="+" && type.id==="String") return {type,ir:runtime(span,"concat","String",[a.ir,b.ir])};
+    if(op==="and"||op==="or" ? a.type.id!=="bool" : !isNumber(a.type) && !(compare && a.type.id==="bool"))
+      fail(span,"Operator "+op+" cannot be applied to "+a.type.id);
+    return {type,ir:{kind:"binary",span,type:type.id,op,left:a.ir,right:b.ir}};
+  }
+  condition(e:Expr):IR {
+    const v=this.expr(e,this.types.get("bool"));
+    if(v.type.id!=="bool") fail(e.span,"Condition requires bool");
+    return v.ir;
+  }
+  bindPattern(pattern:Pattern,value:Value,mutable:boolean):IR[] {
+    const items:IR[]=[];
+    if(pattern.kind==="bind"){
+      const {span,name}=pattern;
+      const storage=mutable?runtime(span,"cell","$place",[snapshot(value)]):snapshot(value);
+      const local=this.store(storage,items);
+      this.bind(name,{span,value:mutable?atPlace(value.type,local,name):{type:value.type,ir:local}});
+    }else{
+      const stable={type:value.type,ir:this.store(value.ir,items)};
+      const plan=planPattern({types:this.types,scope:this.scope,value:stable,pattern});
+      for(const b of plan.bindings) items.push(...this.bindPattern({kind:"bind",name:b.name,span:b.span},b.value,mutable));
+    }
+    return items;
+  }
+  void(ir:IR):Value { return {type:this.types.get("void"),ir}; }
+  store(ir:IR,items:IR[]):IR {
+    const {params,locals}=this.fn.view;
+    const slot=params.length+locals.push(ir.type)-1;
+    items.push(set(ir.span,slot,ir));
+    return get(ir.span,slot,ir.type);
+  }
+  scoped<T>(span:Span,act:()=>T):T {
+    const {locals,extent}=this;
+    this.locals=new Map(locals); this.extent=span;
+    try{return act();}finally{this.locals=locals;this.extent=extent;}
+  }
+}

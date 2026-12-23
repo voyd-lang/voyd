@@ -1,6 +1,29 @@
-//! Result standard module.
-//!
-//! Re-exports the core `Result` type family and functional helpers.
+//! Fallible operations with a typed explanation of failure.
 
-pub use self::types::all
-pub use self::fns::all
+/// A value-bearing representation of an empty result.
+pub object Unit {}
+
+/// A successful outcome.
+pub object Ok<T> { pub value: T }
+
+/// An unsuccessful outcome with its explanation.
+pub object Err<E> { pub error: E }
+
+/// Either a successful value or a recoverable error.
+pub type Result<T, E> = Ok<T> | Err<E>
+
+/// Transform a successful outcome while preserving the original failure.
+pub fn map<T, E, U>(input: Result<T, E>, transform: fn(T) -> U): (open) -> Result<U, E>
+  let value = input?
+  Ok { value: transform(value) }
+
+/// Translate the error type while keeping successful values.
+pub fn map_error<T, E, F>(input: Result<T, E>, transform: fn(E) -> F): (open) -> Result<T, F>
+  match input
+    Ok { value }: Ok { value }
+    Err { error }: Err { error: transform(error) }
+
+/// Chain operations with the same error type.
+pub fn and_then<T, E, U>(input: Result<T, E>, transform: fn(T) -> Result<U, E>): (open) -> Result<U, E>
+  let value = input?
+  transform(value)

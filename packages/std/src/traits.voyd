@@ -1,12 +1,34 @@
-//! Core standard traits.
-//!
-//! Re-exports shared behavior contracts used throughout the language and std.
+//! Contracts used by operators, collections and iteration.
 
-pub self::sequence::{ Sequence, Iterator, for }
-pub self::eq::{ Eq }
-pub self::ord::{ Ord, Ordering, Less, Equal, Greater }
-pub self::hash::{ Hash, Hasher }
-pub self::default::{ Default }
-pub self::clone::{ Clone, Copy }
-pub self::convert::{ From, Into, TryFrom, TryInto }
-pub self::collect::{ Collect }
+/// Implementations must be deterministic and agree with Hash.
+pub trait Eq<T>
+  fn eq(self, { other: T }) -> bool
+
+/// A sink for bytes of a stable key representation.
+@intrinsic(id: "hasher")
+pub object Hasher {}
+
+impl Hasher
+  /// Append bytes to the current hash.
+  @intrinsic(id: "hasher_write")
+  pub fn write(self, { bytes: Array<i32> }) -> void
+
+/// Equal keys must feed the same byte sequence to a hasher.
+pub trait Hash<T>
+  fn hash(self, { into: Hasher }) -> void
+
+/// A single pass over values. Advancing requires a writable iterator.
+pub trait Iterator<T>
+  fn next(~self) -> Optional<T>
+
+/// Start an independent traversal of the current value.
+pub trait Sequence<T>
+  fn iter(self) -> Iterator<T>
+
+/// An iterator over the snapshot captured by a standard collection.
+@intrinsic(id: "cursor")
+pub object StdCursor<T> {}
+
+impl<T> Iterator<T> for StdCursor<T>
+  @intrinsic(id: "next")
+  fn next(~self) -> Optional<T>

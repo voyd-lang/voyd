@@ -1,0 +1,89 @@
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { bootstrap } from "../bootstrap.js";
+import { createCli, parseShard } from "../commands.js";
+import { locate } from "../diagnostics.js";
+import { discoverTests, entryFile, json } from "../files.js";
+
+describe("CLI command wiring", () => {
+  it("preserves grants and package paths around the subcommand", async () => {
+    const cli = createCli();
+    const action = vi.fn();
+    cli.commands.find((command) => command.name() === "test")!.action(action);
+    await cli.parseAsync([
+      "--pkg-dir", "vendor", "test", "project", "--pkg-dir", "extras",
+      "--allow-adapter", "example:pkg/api@1", "--exact", "one", "--opt",
+    ], { from: "user" });
+    expect(cli.opts()).toMatchObject({
+      pkgDir: ["vendor", "extras"], allowAdapter: ["example:pkg/api@1"], opt: true,
+    });
+    expect(action.mock.calls[0]!.slice(0, 2)).toMatchObject(["project", { exact: "one" }]);
+  });
+
+  it("rejects invalid shard boundaries before discovery", () => {
+    for (const value of ["1", "0/2", "3/2", "1/0", "1/2.5", "1/1000000000000000000"]) {
+      expect(() => parseShard(value)).toThrow(/one-based/);
+    }
+  });
+
+  it("reports one-based UTF-16 columns and limits a multiline highlight to its first line", () => {
+    const source = "first\r\n😃 error\r\nlast";
+    expect(locate({ file: "example.voyd", start: 10, end: source.length }, source))
+      .toMatchObject({ line: 2, column: 4, text: "😃 error", width: 5 });
+  });
+
+  it("emits exact i64s and byte arrays in typed output", () => {
+    const value = { large: 9223372036854775807n, data: Uint8Array.of(0, 255) };
+    expect(JSON.parse(json(value))).toEqual({ large: "9223372036854775807n", data: [0, 255] });
+  });
+});
+
+describe("CLI filesystem contracts", () => {
+  let root: string;
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), "voyd-commands-"));
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+  });
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it("shards candidate files once, skips dependencies and honors companion file paths", async () => {
+    const body = 'test "native":\n  assert(true)\n';
+    const dir = join(root, "src");
+    const dep = join(root, "node_modules", "unrelated");
+    await mkdir(dir);
+    await mkdir(dep, { recursive: true });
+    const primary = join(dir, "main.voyd");
+    const first = join(dir, "main.test.voyd");
+    const second = join(dir, "other.voyd");
+    await writeFile(primary, "// test with no declaration");
+    await writeFile(first, body);
+    await writeFile(second, body);
+    await writeFile(join(dep, "tests.voyd"), body);
+    expect(entryFile(root)).toBe(primary);
+    expect(await discoverTests(primary)).toEqual([first]);
+    expect(await discoverTests(root)).toEqual([first, second]);
+    expect(await discoverTests(root, parseShard("2/2"))).toEqual([second]);
+  });
+
+  it("keeps a dry run clean and refuses to overwrite a starter by default", async () => {
+    const target = join(root, "demo");
+    await bootstrap(target, { template: "console", dryRun: true });
+    await expect(readFile(join(target, "package.json"))).rejects.toMatchObject({ code: "ENOENT" });
+    await bootstrap(target, { template: "console", published: true });
+    expect(JSON.parse(await readFile(join(target, "package.json"), "utf8")).devDependencies["@voyd-lang/cli"]).toMatch(/^\^/);
+    await expect(bootstrap(target, { template: "web-ssr" })).rejects.toThrow(/not empty/);
+  });
+
+  it("never follows a symlink into another project even when replacing starter files", async () => {
+    const target = join(root, "demo");
+    await mkdir(target);
+    await symlink(root, join(target, "src"), "dir");
+    await expect(bootstrap(target, { template: "vx-spa", force: true })).rejects.toThrow(/starter file/);
+    await expect(readFile(join(root, "main.voyd"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+});

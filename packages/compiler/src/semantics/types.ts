@@ -1,0 +1,216 @@
+import type { TypeInfo } from "@voyd-lang/lib/abi.js";
+import type { Field, Generic, Param, Row, TypeNode } from "../parser/ast.js";
+import { fail, type Span } from "../source.js";
+import type { BoundModule, Program, SymbolRef } from "./modules.js";
+
+export type Ty = {
+  id: string;
+  name: string;
+  kind: TypeInfo["kind"] | "param" | "intersection";
+  origin?: SymbolRef;
+  args: Ty[];
+  fields: Member[];
+  variants: Ty[];
+  fn?: FunctionType;
+  bound?: Ty;
+};
+export type Member = { name: string; type: Ty; optional: boolean; decl?: Field; owner?: BoundModule };
+export type Parameter = { decl: Param; type: Ty };
+export type FunctionType = { params: Parameter[]; result: Ty; row?: Effects };
+export type Effects = { types: Ty[]; open: boolean };
+export type Substitution = Map<string, Ty>;
+export type Scope = { module: BoundModule; env: Substitution };
+
+const base = (id: string, kind: Ty["kind"], name = id): Ty =>
+  ({ id, kind, name, args: [], fields: [], variants: [] });
+const primitives = ["void","bool","i32","i64","f32","f64","String","never","~self","$place","$missing","$continuation"];
+export const isNumber = (t: Ty): boolean => ["i32","i64","f32","f64"].includes(t.id);
+export const options = (t: Ty) => t.kind === "union" ? t.variants : [t];
+export const same = (a: Ty, b: Ty) => a.id === b.id;
+export const distinct = (list: Ty[]) => [...new Map(list.map(t=>[t.id,t])).values()];
+export const parameterType = (p: Parameter, types: Types) => p.decl.optional ? types.optional(p.type) : p.type;
+export const hasParam = (t: Ty): boolean => t.kind === "param" || t.args.some(hasParam) ||
+  (t.kind === "record" && t.fields.some(f=>hasParam(f.type))) || (t.kind === "union" && t.variants.some(hasParam));
+export const display = (t: Ty) => t.id.replace(/(?:[\w-]+::)+/g, "");
+export const byName = (m: BoundModule, name:string, span?: Span) =>
+  m.lookup(name,span).find(r=>["alias","object","union","trait"].includes(r.decl.kind));
+export const typeKey = (name: string, args: Ty[]) => args.length ? name+"<"+args.map(a=>a.id).join(",")+">" : name;
+
+export class Types {
+  readonly table = new Map<string, Ty>(primitives.map(id=>[id,base(id,"primitive")]));
+  readonly std = new Map<string, SymbolRef>();
+  private readonly expanding = new Set<string>();
+  private serial = 0;
+
+  constructor(readonly program: Program) {
+    for (const m of program.modules) {
+      if (!m.trusted) continue;
+      for (const [k, refs] of m.symbols) {
+        const symbol = refs.find(r=>r.module===m && ["object","trait","alias","union"].includes(r.decl.kind));
+        if (symbol && !symbol.owner) this.std.set(k,symbol);
+      }
+    }
+  }
+
+  get(id: string) {
+    const t = this.table.get(id);
+    if (!t) throw new Error("Internal missing type "+id);
+    return t;
+  }
+
+  standard(name:string, args:Ty[]=[]):Ty {
+    const ref = this.std.get(name);
+    if (!ref) fail(this.program.entry.ast.span, "Missing standard type "+name, "resolve");
+    return this.instantiate(ref,args,ref.decl.span);
+  }
+  optional(value:Ty):Ty { return this.standard("Optional",[value]); }
+
+  resolve(node: TypeNode, scope: Scope): Ty {
+    const each = (n:TypeNode)=>this.resolve(n,scope);
+    switch (node.kind) {
+      case "name": {
+        const known = scope.env.get(node.name) ?? (primitives.includes(node.name) ? this.get(node.name) : undefined);
+        if (known) {
+          if (node.args.length) fail(node.span,"Unexpected type arguments to "+node.name);
+          return known;
+        }
+        const ref = byName(scope.module,node.name,node.span);
+        if (!ref) fail(node.span,"Unknown type "+node.name,"resolve");
+        return this.instantiate(ref,node.args.map(each),node.span);
+      }
+      case "record": return this.record(this.fields(node.fields,scope));
+      case "union": return this.union(node.items.map(each),node.span);
+      case "tuple": return this.tuple(node.items.map(each));
+      case "intersection": return this.intersection(node.items.map(each),node.span);
+      case "fn": return this.function({
+        params:this.params(node.params,scope), result:each(node.result), row:this.row(node.row,scope)
+      });
+    }
+  }
+
+  params(params:Param[],scope:Scope,receiver?:Ty):Parameter[] {
+    return params.map(decl=>{
+      const type = decl.type ? this.resolve(decl.type,scope) : decl.name==="self" ? receiver : undefined;
+      if (!type) fail(decl.span,"Parameter requires a type or a method receiver");
+      return { decl, type };
+    });
+  }
+  row(row:Row|undefined, scope:Scope):Effects|undefined {
+    if (!row) return;
+    const types=row.types.map(n=>this.resolve(n,scope));
+    if(types.some(t=>t.kind!=="trait")) fail(row.span,"Effect row requires traits","effect");
+    return { open:row.open,types:distinct(types) };
+  }
+
+  variables(generics:Generic[],module:BoundModule,outer?:Substitution):Substitution {
+    const env=new Map(outer);
+    const fresh=new Set<string>();
+    for(const p of generics) {
+      if(fresh.has(p.name)) fail(p.span,"Duplicate generic parameter "+p.name);
+      fresh.add(p.name);
+      env.set(p.name,base("$"+(++this.serial)+":"+p.name,"param",p.name));
+    }
+    for(const p of generics) if(p.constraint)
+      env.get(p.name)!.bound=this.resolve(p.constraint,{module,env});
+    return env;
+  }
+
+  instantiate(ref:SymbolRef,args:Ty[],span:Span):Ty {
+    const { decl,module }=ref;
+    if(decl.kind!=="alias" && decl.kind!=="object" && decl.kind!=="union" && decl.kind!=="trait")
+      fail(span,decl.name+" is not a type");
+    if (args.length!==decl.generics.length)
+      fail(span,decl.name+" requires "+decl.generics.length+" type arguments");
+    const scope={module,env:new Map(decl.generics.map((g,i)=>[g.name,args[i]!]))};
+    const id=typeKey(ref.id,args);
+    const existing=this.table.get(id);
+    if(existing) return existing;
+    if(this.expanding.has(id) || this.expanding.size>100) fail(span,"Recursive type alias "+decl.name);
+    if(decl.kind==="alias") {
+      this.expanding.add(id);
+      try {
+        const t=this.resolve(decl.type,scope);
+        if(t.kind==="union" && !t.origin && decl.type.kind==="union"){
+          t.name=decl.name; t.origin=ref; t.args=args;
+        }
+        return t;
+      } finally { this.expanding.delete(id); }
+    }
+    if(decl.kind==="union") {
+      const members=decl.variants.map(v=>{
+        const member=byName(module,decl.name+"::"+v.name);
+        if(!member) fail(v.span,"Unresolved union member "+v.name,"resolve");
+        return this.instantiate(member,args,v.span);
+      });
+      const result=this.union(members,span);
+      if(result.kind==="union") {
+        result.origin=ref; result.name=decl.name; result.args=args;
+      }
+      return result;
+    }
+    const builtin = module.trusted && decl.attrs.some(a=>a.name==="intrinsic");
+    const result=base(id,builtin?"builtin":decl.kind,decl.name);
+    result.args=args;
+    result.origin=ref;
+    this.table.set(id,result);
+    // Field expansion is lazy. This also ties the knot for recursive aliases.
+    if (decl.kind==="object") {
+      let fields:Member[]|undefined;
+      Object.defineProperty(result,"fields",{enumerable:true,get:()=>fields??=this.fields(decl.fields,scope,module)});
+    }
+    return result;
+  }
+
+  private fields(fields:Field[],scope:Scope,owner?:BoundModule):Member[] {
+    const seen=new Set<string>();
+    return fields.map(decl=>{
+      if(seen.has(decl.name)) fail(decl.span,"Duplicate field "+decl.name);
+      seen.add(decl.name);
+      return { name:decl.name,type:this.resolve(decl.type,scope),optional:decl.optional,decl,owner };
+    });
+  }
+
+  private save(t:Ty):Ty {
+    const prev=this.table.get(t.id);
+    if(prev) return prev;
+    this.table.set(t.id,t);
+    return t;
+  }
+  record(fields: Member[]):Ty {
+    const id="{"+fields.map(f=>f.name+(f.optional?"?":"")+":"+f.type.id).sort().join(",")+"}";
+    return this.save({...base(id,"record"),fields});
+  }
+  tuple(args:Ty[]):Ty {
+    const id="("+args.map(x=>x.id).join(",")+")";
+    return this.save({...base(id,"tuple"),args,fields:args.map((type,i)=>({name:String(i),type,optional:false}))});
+  }
+  intersection(args:Ty[],span:Span):Ty {
+    const fields=new Map<string,Member>();
+    args.forEach(t=>t.fields.forEach(f=>{
+      const prev=fields.get(f.name);
+      if(prev && (!same(prev.type,f.type)||prev.optional!==f.optional)) fail(span,"Conflicting intersection field "+f.name);
+      fields.set(f.name,f);
+    }));
+    if(args.every(t=>t.kind==="record")) return this.record([...fields.values()]);
+    return this.save({...base(args.map(t=>t.id).sort().join("&"),"intersection"),args,fields:[...fields.values()]});
+  }
+  union(items:Ty[],span:Span):Ty {
+    const variants=distinct(items.flatMap(options));
+    if(variants.some(t=>t.kind!=="object" && t.kind!=="param"))
+      fail(span,"Union variants must be nominal objects");
+    if(variants.length===1) return variants[0]!;
+    const id=variants.map(x=>x.id).sort().join("|");
+    return this.save({...base(id,"union"),variants});
+  }
+  function(fn:FunctionType):Ty {
+    const input=fn.params.map(({decl:p,type:t})=>(p.label?p.label+":":"")+(p.mutable?"~":"")+t.id+(p.optional?"?":"")).join(",");
+    const row=fn.row ? ":("+fn.row.types.map(t=>t.id).sort().join(",")+(fn.row.open?",open":"")+")" : "";
+    const id="fn("+input+")"+row+"->"+fn.result.id;
+    return this.save({...base(id,"fn"),fn,args:[...fn.params.map(p=>p.type),fn.result]});
+  }
+}
+
+export function fieldVisible(field:Member, module:BoundModule):boolean {
+  return !field.owner || field.owner===module || !!field.decl?.pub;
+}
+export const memberType = (field:Member, types:Types) => field.optional ? types.optional(field.type) : field.type;

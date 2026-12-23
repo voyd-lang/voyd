@@ -1,3 +1,0 @@
-fn invalid_negate(value: boolean) -> boolean
-  let out = -value
-  out

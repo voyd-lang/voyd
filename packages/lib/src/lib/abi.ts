@@ -1,0 +1,70 @@
+/** Portable metadata shared between the Wasm producer and its JS host.
+ * No AST nodes or typechecker state cross this boundary. */
+export const ABI_SECTION = "voyd.1";
+export type Span = { file: string; start: number; end: number };
+export type TypeId = string;
+export type FieldInfo = {
+  name: string; type: TypeId; optional?: boolean; doc?: string; private?: boolean;
+};
+export type TypeInfo = {
+  kind: "primitive" | "object" | "record" | "tuple" | "union" | "trait" | "fn" | "builtin";
+  name: string;
+  doc?: string;
+  args?: TypeId[];
+  fields?: FieldInfo[];
+  variants?: TypeId[];
+  custom?: { representation: TypeId; read: string; write: string };
+  equality?: string;
+  hash?: string;
+};
+export type Operation = {
+  /** Canonical key for this specialized operation. */
+  id: string;
+  effect: string;
+  label: string;
+  mode: "tail" | "resume";
+  params: TypeId[];
+  result: TypeId;
+  mutable?: boolean;
+  external?: string;
+  effects?: string[];
+};
+export type Signature = {
+  params: TypeId[]; result: TypeId; effects: string[];
+  span: Span; suspend?: boolean;
+};
+export type Site = {
+  span: Span;
+  type: TypeId;
+  inputs: TypeId[];
+  /** Intrinsic-specific literals only. */
+  name?: string;
+  names?: string[];
+  types?: TypeId[];
+  targets?: Record<string, string>;
+  operation?: Operation;
+};
+export type Artifact = {
+  types: Record<TypeId, TypeInfo>;
+  sites: Site[];
+  /** All callable Wasm functions. Internal functions take a leading context. */
+  functions: Record<string, Signature>;
+  exports: Record<string, Signature>;
+  tests: { title: string; entryName: string; span: Span }[];
+  instrument: boolean;
+};
+export type Metrics = {
+  peakLiveFrames: number;
+  fullTableCopies: number;
+  allocatedBytes: number;
+  copiedEntries: number;
+  growthEvents: number;
+  peakLiveBytes: number;
+};
+
+const suspendingImports = new Set([
+  "perform", "prompt", "resume", "invoke", "dispatch", "with", "task_spawn",
+  "task_detach", "task_await", "task_yield", "sleep", "external",
+]);
+export const maySuspend = (op: string): boolean =>
+  suspendingImports.has(op) || op.startsWith("web_");

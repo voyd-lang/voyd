@@ -1,1 +1,13 @@
-pub use self::assertions::all
+//! Runtime checks. Failed checks also panic in optimized builds.
+
+/// Stop the current computation if a condition does not hold.
+@intrinsic(id: "assert")
+pub fn assert(condition: bool) -> void
+
+/// Supply a message to explain a failed check.
+@intrinsic(id: "assert")
+pub fn assert(condition: bool, message: String) -> void
+
+/// Stop the current computation at its task or host boundary.
+@intrinsic(id: "panic_message")
+pub fn panic(message: String) -> never

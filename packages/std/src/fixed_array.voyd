@@ -1,5 +1,24 @@
-//! Fixed-size array helpers and utilities.
-//! Re-exported APIs come from `std::fixed_array::fns`.
+//! Fixed-length storage. Import `std::fixed_array::fns::all` for range copies.
 
-/// Re-exports all fixed-array helper functions.
-pub use self::fns::all
+use std::traits::StdCursor
+use std::subscript::SubscriptRead
+
+/// A value sequence whose length is set on creation.
+@intrinsic(id: "fixed")
+pub object FixedArray<T> {}
+
+impl<T> FixedArray<T>
+  /// Count the elements in storage.
+  @intrinsic(id: "array_len")
+  pub fn len(self) -> i32
+
+impl<T> SubscriptRead<i32, Optional<T>> for FixedArray<T>
+  @intrinsic(id: "fixed_get")
+  fn subscript_get(self, index: i32) -> Optional<T>
+
+@intrinsic(id: "iter")
+fn cursor<T>(items: FixedArray<T>) -> StdCursor<T>
+
+impl<T> Sequence<T> for FixedArray<T>
+  fn iter(self) -> Iterator<T>
+    cursor(self)
