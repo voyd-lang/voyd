@@ -392,6 +392,23 @@
       ]
     },
     {
+      "id": "effects.lambda-break",
+      "entry": "cases/effects/lambda-break.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.lambda-break.rejected",
+          "title": "a callback passed to an overload cannot exit its caller’s loop",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "break",
+            "code": "type",
+            "mentions": ["loop"]
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.merged-callback",
       "entry": "cases/effects/merged-callback.voyd",
       "modes": ["debug", "optimized"],
@@ -750,6 +767,33 @@
           "expect": {
             "kind": "equals",
             "value": 18
+          }
+        },
+        {
+          "id": "effects.scoped-control.overloaded-jumps",
+          "title": "overload resolution preserves loop exits across nested scopes",
+          "entryName": "overloaded_jumps",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.scoped-control.loop-propagation",
+          "title": "checking a loop with narrowed storage preserves the outer propagation target",
+          "entryName": "loop_propagation",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.scoped-control.overloaded-return",
+          "title": "an early continuation return targets its own clause inside an overloaded argument",
+          "entryName": "overloaded_return",
+          "expect": {
+            "kind": "equals",
+            "value": 42
           }
         }
       ]

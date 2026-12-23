@@ -143,18 +143,7 @@ export class World {
     world.rows.inherited = this.rows;
     world.operations.inherited = this.operations;
     world.active = this.active;
-    const body = new Body(
-      world,
-      world.create(b.extent, b.fn.view.params, b.fn.result),
-      b.scope,
-    );
-    body.fn.view.locals = [...b.fn.view.locals];
-    body.locals = new Map(b.locals);
-    body.flow = b.flow.fork();
-    body.loops = b.loops;
-    if (b.continuation)
-      body.continuation = { ...b.continuation, nonReturning: new WeakSet() };
-    return body;
+    return forkScope(world, b);
   }
   private inherited?: World;
 
@@ -487,4 +476,31 @@ export class World {
         );
     }
   }
+}
+
+/** A probe can start inside a lifted try or with. Preserve its lexical
+ * targets, including the return type of the nearest source function. All
+ * scopes in the copy share one private flow and record their own exits. */
+function forkScope(
+  world: World,
+  source: Body,
+  flow = source.flow.fork(),
+): Body {
+  const { fn, extent, scope, enclosing, continuation } = source;
+  const copy = new Body(
+    world,
+    world.create(extent, fn.view.params, fn.result),
+    scope,
+  );
+  copy.fn.view.locals = [...fn.view.locals];
+  copy.locals = new Map(source.locals);
+  copy.flow = flow;
+  copy.loops = source.loops;
+  if (enclosing) copy.enclosing = forkScope(world, enclosing, flow);
+  if (continuation)
+    copy.continuation = {
+      ...continuation,
+      nonReturning: copy.enclosing?.continuation?.nonReturning ?? new WeakSet(),
+    };
+  return copy;
 }

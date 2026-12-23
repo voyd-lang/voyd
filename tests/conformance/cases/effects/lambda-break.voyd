@@ -1,0 +1,8 @@
+fn twice(f: fn() -> i32) -> i32 = f() + f()
+fn twice(f: fn() -> bool) -> i32 = -1
+
+pub fn main() -> i32
+  var count = 0
+  for n in 0..2:
+    count += twice(() => (if n == 1 then: break else: 21))
+  count
