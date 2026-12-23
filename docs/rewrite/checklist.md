@@ -72,6 +72,8 @@ From the repository root, use `npm run test:rewrite` for the frozen harness, `np
 
 ## Traits
 
+- `traits.unordered.conversions` exercises both trait conversion and numeric context during selection. `traits.unordered-overload` checks an unresolved tie. [Declaration validation](../../packages/compiler/src/semantics/declarations/__tests__/validation.test.ts) counts partial assignments for eight alternatives, including a case where only the final parameter is visible.
+
 - `traits.selection` checks bound dispatch, static method values, partial generic witnesses, receiver specificity and inferred default results. `traits.cross-bound`, `traits.default-cycle` and `traits.default-result` check invalid declarations and calls. `traits.unordered` and `traits.ambiguous-witness` distinguish a unique implementation from alternatives with multiple valid substitutions.
 
 - `runtime.keys.projections` checks symmetric equality after projecting structural shapes and trait witnesses. `typing.key-sibling` prevents a custom implementation on one field from enabling invalid derivation for another.

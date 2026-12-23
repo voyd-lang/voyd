@@ -26,3 +26,13 @@ impl<T: Code, U: Code> Select<T> for Slot<T> | Slot<U>
 pub fn keyed() -> i32
   let slot: Slot<B> | Slot<A> = Slot { v: A {} }
   slot.select(A {}) * 10 + slot.select(B {})
+
+trait Convert<T, U, V>
+  fn accept(self, key: (T, U, V)) -> i32
+
+impl<T, U, V> Convert<T, U, V> for Slot<T> | Slot<U> | Slot<V>
+  fn accept(self, key: (T, U, V)) -> i32 = 42
+
+pub fn conversions() -> i32
+  let slot: Slot<B> | Slot<i64> | Slot<Code> = Slot { v: B {} }
+  slot.accept((A {}, 1, B {}))

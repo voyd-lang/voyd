@@ -2226,6 +2226,32 @@
             "kind": "equals",
             "value": 12
           }
+        },
+        {
+          "id": "traits.unordered.conversions",
+          "title": "receiver search preserves trait conversion and contextual numeric typing",
+          "entryName": "conversions",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        }
+      ]
+    },
+    {
+      "id": "traits.unordered-overload",
+      "entry": "cases/traits/unordered-overload.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "traits.unordered-overload.rejected",
+          "title": "one input cannot distinguish two trait specializations with the other arguments swapped",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "slot.pick(A {})",
+            "code": "overload",
+            "mentions": ["Ambiguous", "pick"]
+          }
         }
       ]
     },

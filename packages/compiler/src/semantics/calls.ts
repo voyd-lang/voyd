@@ -16,12 +16,13 @@ import { fail, type Span } from "../source.js";
 import type { Body } from "./body.js";
 import type { Candidate } from "./catalog.js";
 import { block, read, runtime, snapshot, type Value } from "./ir.js";
-import { byName, typeParameters, type Ty } from "./types.js";
+import { byName, typeParameters, type FunctionType, type Ty } from "./types.js";
 import { construct, constructionType } from "./construction.js";
 import { optionalAccess, project } from "./values.js";
 import { infer, substitute } from "./relations.js";
 import { emitCall } from "./targets.js";
 
+import { methodSearch } from "./method-search.js";
 import { argumentHint } from "./inference.js";
 import {
   checkImplementation,
@@ -136,9 +137,11 @@ export function call(b: Body, e: Expression<"call">, expected?: Ty): Value {
               .filter((c) => instance(c) && c.decl.name === method)
               .map((c) => ({ ...c, operation: true })),
           ]
-        : methodCandidates(b, owner, { ...req, method }).groups.map((g) =>
-            g.filter((c) => !instance(c)),
-          );
+        : methodCandidates(b, owner, {
+            ...req,
+            method,
+            inputs: args,
+          }).groups.map((g) => g.filter((c) => !instance(c)));
     return choose(b, req, groups);
   }
   return invokeNamed(b, req);
@@ -168,14 +171,23 @@ const instance = (c: Candidate) => c.decl.params[0]?.name === "self";
 type MethodSite = Pick<Request, "name" | "span" | "nameSpan"> & {
   method?: string;
   trait?: Ty;
+  inputs?: Input[];
+  reference?: FunctionType;
 };
 export function methodCandidates(b: Body, receiver: Ty, site: MethodSite) {
   const bound = b.world.methods.requirement(b, site);
-  const groups = b.catalog.methods(
-    receiver,
-    site.method ?? site.name,
-    site.trait ?? bound?.trait,
-  );
+  const name = site.method ?? site.name;
+  const { inputs } = site;
+  const groups = b.catalog.methods(receiver, name, {
+    selected: site.trait ?? bound?.trait,
+    filter: (trait) =>
+      methodSearch(b, trait, {
+        name,
+        instance: !site.method,
+        args: inputs,
+        hint: site.reference,
+      }),
+  });
   if (!bound) return { groups, bound: false };
   return {
     bound: true,
@@ -200,7 +212,10 @@ export function invokeMethod(
   receiver: Value,
   req: Request & { trait?: Ty },
 ): Value {
-  const methods = methodCandidates(b, receiver.type, req);
+  const methods = methodCandidates(b, receiver.type, {
+    ...req,
+    inputs: req.args,
+  });
   const groups = methods.groups.map((g) => g.filter(instance));
   if (!req.trait && !methods.bound)
     groups.push(

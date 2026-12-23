@@ -287,11 +287,9 @@ export class World {
             !this.catalog.implements(receiver, sig.trait!)
           )
             continue;
-          const candidates = this.catalog.methods(
-            receiver,
-            sig.decl.name,
-            sig.trait,
-          )[1]!;
+          const candidates = this.catalog.methods(receiver, sig.decl.name, {
+            selected: sig.trait,
+          })[1]!;
           const c = candidates
             .map((x) => this.catalog.resolvedImplementation(x, sig))
             .find((candidate) => candidate !== undefined);

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Analysis, CompileOptions } from "../../../api.js";
+import { Body } from "../../body.js";
+import { methodSearch } from "../../method-search.js";
 import { World } from "../../check.js";
 import { validateDeclarations } from "../../declarations.js";
 import { link } from "../../linker/index.js";
@@ -158,6 +160,91 @@ type Family = ${indices
     expect(catalog.match(catalog.impls.at(-1)!, receiver)).toBeUndefined();
   });
 
+  it("uses trait arguments and ordinary tuple members to constrain permutations", () => {
+    const width = 8;
+    const names = Array.from({ length: width }, (_, i) => "Item" + i);
+    const parameters = names.map((_, i) => "T" + i);
+    const family = (terms: string[]) =>
+      terms.map((t) => "Slot<" + t + ">").join(" | ");
+    const args = parameters.join(", ");
+    const methods = `  fn pick(self, key: (${args})) -> i32
+  fn last(self, key: ${parameters.at(-1)}) -> i32`;
+    const world = linkedWorld(`object Slot<T> { item: T }
+${names.map((n) => "object " + n + " {}").join("\n")}
+trait Select<${args}>
+${methods}
+impl<${args}> Select<${args}> for ${family(parameters)}
+${methods.replaceAll("-> i32", "-> i32 = 42")}
+type Family = ${family(names.toReversed())}
+fn view(f: Family, key: (${names.join(", ")})) = f.pick(key)
+fn last(f: Family, key: Item0) = f.last(key)
+fn infer<V, S: Select<${names.slice(0, -1).join(", ")}, V>>(s: S) = 42`);
+    validateDeclarations(world);
+    const { catalog, types } = world;
+    const [view, last, infer] = catalog.free.values();
+    const receiver = catalog.signature(view!).params[0]!.type;
+    const bound = types
+      .variables(infer!.decl.generics, infer!.module)
+      .get("S")!.bound!;
+    const witnesses = [...catalog.witnesses(receiver, bound)];
+    expect(witnesses.map((w) => w.trait.args.at(-1)?.name)).toEqual([
+      names.at(-1),
+    ]);
+
+    for (const candidate of [view!, last!]) {
+      const sig = catalog.signature(candidate);
+      const call = sig.decl.body;
+      if (call?.kind !== "call" || call.callee.kind !== "member")
+        throw new Error("expected a method call");
+      const { name } = call.callee;
+      const body = new Body(
+        world,
+        world.create(
+          sig.decl.span,
+          sig.params.map((p) => p.type.id),
+        ),
+        sig,
+      );
+      body.parameters(sig.params);
+      let checks = 0;
+      const possible = catalog.methods(receiver, name, {
+        filter: (trait) => {
+          const search = methodSearch(body, trait, {
+            name,
+            instance: true,
+            args: call.args,
+          })!;
+          return {
+            ...search,
+            accepts(slots) {
+              checks++;
+              return search.accepts(slots);
+            },
+          };
+        },
+      })[1]!;
+      // Counting the results alone would miss a traversal that still
+      // visits 8! permutations before throwing all but a few away.
+      expect(checks).toBeGreaterThan(0);
+      expect(checks).toBeLessThan(4 * width * width);
+      expect(possible.length).toBeLessThanOrEqual(4);
+      if (name === "pick") {
+        expect(
+          possible.some((p) =>
+            p.trait?.args.every((t, i) => t.name === names[i]),
+          ),
+        ).toBe(true);
+      } else {
+        // A single known key leaves multiple possibilities for all
+        // other type arguments. Keep enough witnesses to report the tie.
+        expect(
+          possible.filter((p) => p.trait?.args.at(-1)?.name === names[0])
+            .length,
+        ).toBeGreaterThanOrEqual(2);
+      }
+    }
+  });
+
   it("opens trait-only parameters for method arguments but requires evidence for a witness", () => {
     const world = linkedWorld(`object Pass {}
 trait Echo<A>
@@ -182,7 +269,7 @@ impl<T> Echo<T> for Pass
       expect(catalog.signature(candidate!).params[1]!.type).toBe(
         impl.env.get("T"),
       );
-      const [fixed] = catalog.methods(impl.target, name, selected)[1]!;
+      const [fixed] = catalog.methods(impl.target, name, { selected })[1]!;
       expect(fixed!.partialImpl).toBeUndefined();
       expect(catalog.signature(fixed!).params[1]!.type.id).toBe("i32");
     }
@@ -226,7 +313,9 @@ impl Pick<String> for Reader
       ...req,
       env: new Map(req.env).set("T", types.get("i32")),
     });
-    const [concrete, generic] = catalog.methods(target, "pick", trait)[1]!;
+    const [concrete, generic] = catalog.methods(target, "pick", {
+      selected: trait,
+    })[1]!;
     expect(
       catalog.resolvedImplementation(concrete!, signature),
     ).toBeUndefined();

@@ -19,6 +19,8 @@
 
 ## Call and storage review
 
+- Match invariant trait arguments before searching permutations of a union. Preserve the first two candidates for diagnostics. Use settled input types to discard incompatible branches and stop exploring indistinguishable ties. Overload ranking, conversions, permissions and effect checks stay in the ordinary resolver. A large family with many distinct callable inputs and little type evidence can still require a combinatorial search.
+
 - Resolve a method on a type parameter using its declared bounds. Keep that requirement when specializing the body, even if a concrete receiver adds a field or overload of the same name. Infer a default method’s result in its declaration environment and substitute it at each use. A cycle with no declared result needs an annotation.
 - A union implementation must determine a unique substitution for a given receiver and trait. Allow bounds and explicit arguments to disambiguate. Reject unresolved ties independent of union order. Where different trait specializations are available, ordinary arguments may select one. A generic caller’s own type parameters stay fixed while inferring the callee’s variables.
 

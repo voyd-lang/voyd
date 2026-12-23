@@ -13,12 +13,12 @@ import {
   type Ty,
   type Types,
 } from "./types.js";
-import { Relations, substitute } from "./relations.js";
+import { Relations } from "./relations.js";
 import {
-  includesParameter,
-  trySpecialization,
-  substitutions,
-} from "./declarations/unification.js";
+  specializations,
+  ambiguous,
+  type Selection,
+} from "./declarations/implementations.js";
 
 export type Candidate = Scope & {
   decl: FnDecl;
@@ -112,7 +112,11 @@ export class Catalog {
 
   /** With no name, enumerate available declarations for editor inspection.
    * One viable specialization per implementation suffices in that case. */
-  methods(receiver: Ty, name?: string, selected?: Ty): Candidate[][] {
+  methods(
+    receiver: Ty,
+    name?: string,
+    { selected, filter }: Selection = {},
+  ): Candidate[][] {
     const wanted = (decl: FnDecl) => name === undefined || decl.name === name;
     const inherent: Candidate[] = [],
       traits: Candidate[] = [];
@@ -124,9 +128,12 @@ export class Catalog {
       if (!hasDefault && !impl.decl.methods.some(wanted)) continue;
       if (selected && selected.origin?.id !== impl.trait?.origin?.id) continue;
       let count = 0;
-      for (const concrete of this.specializations(impl, receiver, {
+      for (const concrete of specializations(this, {
+        impl,
+        receiver,
         selected,
         allowOpen: !selected,
+        filter: selected ? undefined : filter,
       })) {
         const { module, env, trait } = concrete;
         const owner = {
@@ -337,7 +344,7 @@ export class Catalog {
   ): Implementation | undefined {
     let answer: Implementation | undefined;
     for (const concrete of this.matches(impl, receiver, selected)) {
-      if (answer) this.ambiguous(impl);
+      if (answer) ambiguous(impl);
       answer = concrete;
     }
     return answer;
@@ -350,7 +357,7 @@ export class Catalog {
     receiver: Ty,
     selected?: Ty,
   ): Generator<Implementation> {
-    return this.specializations(impl, receiver, { selected });
+    return specializations(this, { impl, receiver, selected });
   }
 
   /** During inference a receiver may determine only some of a trait's
@@ -362,150 +369,16 @@ export class Catalog {
       if (matches(trait)) yield { trait };
     for (const impl of this.impls) {
       if (!matches(impl.trait)) continue;
-      for (const match of this.specializations(impl, receiver, {
+      for (const match of specializations(this, {
+        impl,
+        receiver,
         allowOpen: true,
+        requirement,
       }))
         yield { trait: match.trait!, open: match.open ? impl : undefined };
     }
   }
 
-  private *specializations(
-    impl: Implementation,
-    receiver: Ty,
-    { selected, allowOpen = false }: { selected?: Ty; allowOpen?: boolean },
-  ): Generator<Implementation & { open?: boolean }> {
-    const { target, trait } = impl;
-    if (selected && (!trait || trait.origin?.id !== selected.origin?.id))
-      return;
-    if (!impl.env.size) {
-      if (same(target, receiver) && (!selected || same(trait!, selected)))
-        yield impl;
-      return;
-    }
-    // Union identity belongs to its alternatives. An alias can retain a
-    // different origin for docs and layout without affecting dispatch.
-    if (
-      target.kind !== "param" &&
-      target.kind !== "union" &&
-      target.origin?.id !== receiver.origin?.id
-    )
-      return;
-    const initial = new Map<string, Ty>();
-    const accepts = (slots: Map<string, Ty>) =>
-      !!trySpecialization(() => this.partialBounds(impl, slots));
-    const matches = selected
-      ? substitutions(trait!, selected, { slots: initial, accepts })
-      : [initial];
-    const witnesses = new Map<string, Implementation>();
-    for (const partial of matches) {
-      for (const slots of substitutions(target, receiver, {
-        slots: partial,
-        accepts,
-      })) {
-        const concrete = trySpecialization(() =>
-          this.specialize({ impl, receiver, selected, slots, allowOpen }),
-        );
-        if (!concrete) continue;
-        const key = concrete.trait?.id ?? "";
-        const previous = witnesses.get(key);
-        if (previous) {
-          for (const [name, type] of previous.env)
-            if (!same(concrete.env.get(name)!, type)) this.ambiguous(impl);
-          continue;
-        }
-        witnesses.set(key, concrete);
-        yield concrete;
-      }
-    }
-  }
-
-  private ambiguous(impl: Implementation): never {
-    fail(
-      impl.decl.target.span,
-      "Ambiguous implementation parameters for " +
-        (impl.trait?.name ?? impl.target.name) +
-        ". Multiple substitutions match the same receiver",
-      "trait",
-    );
-  }
-
-  private partialBounds(impl: Implementation, slots: Map<string, Ty>): boolean {
-    for (const param of impl.env.values()) {
-      const actual = slots.get(param.id);
-      if (!actual || !param.bound || hasParam(actual)) continue;
-      if (
-        hasParam(param.bound) &&
-        [...impl.env.values()].some(
-          (p) => !slots.has(p.id) && includesParameter(param.bound!, p),
-        )
-      )
-        continue;
-      const required = substitute(this.types, param.bound, slots);
-      if (
-        !hasParam(required) &&
-        !this.relations.fits(actual, required, impl.module)
-      )
-        return false;
-    }
-    return true;
-  }
-
-  private specialize({
-    impl,
-    receiver,
-    selected,
-    slots,
-    allowOpen,
-  }: {
-    impl: Implementation;
-    receiver: Ty;
-    selected?: Ty;
-    slots: Map<string, Ty>;
-    allowOpen: boolean;
-  }): (Implementation & { open?: boolean }) | undefined {
-    const env = new Map<string, Ty>();
-    let bindings = 0;
-    const pending: Ty[] = [];
-    for (const [name, param] of impl.env) {
-      const actual = slots.get(param.id);
-      if (actual) bindings++;
-      else if (
-        !includesParameter(receiver, param) &&
-        !(selected && includesParameter(selected, param))
-      ) {
-        if (
-          !allowOpen ||
-          !impl.trait ||
-          includesParameter(impl.target, param) ||
-          !includesParameter(impl.trait, param)
-        )
-          return;
-        pending.push(param);
-      }
-      env.set(name, actual ?? param);
-    }
-    // Coherence unifies in both directions; lookup can only bind the
-    // implementation's variables, never those of the caller.
-    if (bindings !== slots.size) return;
-    for (const [name, param] of impl.env) {
-      if (
-        param.bound &&
-        !pending.some(
-          (p) => same(p, param) || includesParameter(param.bound!, p),
-        ) &&
-        !this.relations.fits(
-          env.get(name)!,
-          substitute(this.types, param.bound, slots),
-          impl.module,
-        )
-      )
-        return;
-    }
-    if (!same(substitute(this.types, impl.target, slots), receiver)) return;
-    const trait = impl.trait && substitute(this.types, impl.trait, slots);
-    if (selected && !same(trait!, selected)) return;
-    return { ...impl, env, target: receiver, trait, open: !!pending.length };
-  }
   /** Remember the symbolic match before specialization can make two
    * overloads appear identical. A default method is its own requirement. */
   bindRequirement(method: FnDecl, requirement: FnDecl): void {

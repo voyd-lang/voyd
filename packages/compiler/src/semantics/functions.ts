@@ -86,7 +86,11 @@ export function functionValue(
 ): Value {
   const path = qualifier(b, e);
   const targets = path
-    ? methodCandidates(b, path.owner, { ...e, method: path.method })
+    ? methodCandidates(b, path.owner, {
+        ...e,
+        method: path.method,
+        reference: expected?.fn,
+      })
         .groups.flat()
         .filter((c) => c.decl.params[0]?.name !== "self")
     : b.scope.module

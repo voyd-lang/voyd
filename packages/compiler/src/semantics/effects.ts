@@ -318,7 +318,9 @@ function installOperation(
     span,
   }: { req: Signature; receiver: Ty; place: IR; span: Span },
 ) {
-  const methods = b.catalog.methods(receiver, req.decl.name, req.trait)[1]!;
+  const methods = b.catalog.methods(receiver, req.decl.name, {
+    selected: req.trait,
+  })[1]!;
   const sig = methods
     .map((m) => b.catalog.resolvedImplementation(m, req))
     .find((m) => m !== undefined);

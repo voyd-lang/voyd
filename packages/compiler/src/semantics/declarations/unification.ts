@@ -18,6 +18,8 @@ type Search = {
   /** Lookup may discard a branch as soon as an implementation bound fails.
    * Declaration overlap, in contrast, unifies two symbolic implementations. */
   accepts?: (slots: Substitution) => boolean;
+  /** Prefer terms constrained by the call over invisible parameters. */
+  priority?: (term: Ty) => number;
 };
 
 /** A unifier can connect two parameters before it learns either value. */
@@ -116,6 +118,19 @@ export function* substitutions(
     return;
   }
   yield* unifyList(a.args, b.args, search);
+}
+
+/** Trait arguments are invariant. Bind the known positions before opening
+ * an unordered receiver, leaving the other positions for call inference. */
+export function knownArguments(pattern: Ty, requirement: Ty, search: Search) {
+  const left: Ty[] = [];
+  const right: Ty[] = [];
+  requirement.args.forEach((type, i) => {
+    if (hasParam(type)) return;
+    left.push(pattern.args[i]!);
+    right.push(type);
+  });
+  return unifyList(left, right, search);
 }
 
 function* unifyList(
@@ -217,7 +232,16 @@ function* matchConcrete(
   }));
   if (choices.some((option) => !option.candidates.length)) return;
   if (!canCover(choices, concrete)) return;
-  choices.sort((a, b) => a.candidates.length - b.candidates.length);
+  const priority = search.priority;
+  const ranks =
+    priority && choices.some((c) => c.candidates.length > 1)
+      ? new Map(pattern.map((term) => [term, priority(term)]))
+      : undefined;
+  choices.sort(
+    (a, b) =>
+      a.candidates.length - b.candidates.length ||
+      (ranks ? ranks.get(b.term)! - ranks.get(a.term)! : 0),
+  );
   const needed = new Set(concrete);
   function* cover(i: number, slots: Substitution): Generator<Substitution> {
     if (i === choices.length) {
