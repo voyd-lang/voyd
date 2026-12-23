@@ -250,10 +250,7 @@ export class Types {
       this.checkBounds?.(ref, args, span);
     const id = typeKey(ref.id, args);
     const key = JSON.stringify([ref.id, ...args.map(layoutKey)]);
-    // The implementation catalog resolves aliases before installing the bound
-    // checker. Revisit each alias target so nested constraints are verified at
-    // declaration checking time. The resolved layouts are interned below.
-    const existing = decl.kind==="alias" ? undefined : this.instances.get(key);
+    const existing = this.instances.get(key);
     if (existing) return existing;
     const scope = {
       module,
@@ -261,35 +258,7 @@ export class Types {
     };
     if (this.expanding.has(ref.id))
       fail(span, "Recursive type alias " + decl.name);
-    if (decl.kind === "alias") {
-      this.expanding.add(ref.id);
-      try {
-        const t = this.resolve(decl.type, scope);
-        if (t.kind === "union") {
-          const canonical = this.get(t.id);
-          t.aliases = canonical.aliases ??= new Set();
-          t.aliases.add(ref);
-          if (!canonical.origin && decl.type.kind === "union") {
-            canonical.name = decl.name;
-            canonical.origin = ref;
-            canonical.args = args;
-          }
-        }
-        // A transparent forwarding alias preserves its target's layout.
-        // A declaration that spells out a record or union owns its labels.
-        const named =
-          (t.kind === "record" || t.kind === "union") &&
-          decl.type.kind !== "name";
-        return named
-          ? this.layout({ ...t }, ["alias", ref.id, layoutKey(t)], {
-              ref,
-              args,
-            })
-          : t;
-      } finally {
-        this.expanding.delete(ref.id);
-      }
-    }
+    if (decl.kind === "alias") return this.alias(ref, decl.type, scope);
     if (decl.kind === "union") {
       const members = decl.variants.map((v) => {
         const member = byName(module, decl.name + "::" + v.name);
@@ -314,15 +283,41 @@ export class Types {
     this.instances.set(key, result);
     if (args.some((arg) => arg.layout)) this.layout(result, ["instance", key]);
     this.save(result);
-    // Field expansion is lazy. This also ties the knot for recursive aliases.
-    if (decl.kind === "object") {
-      let fields: Member[] | undefined;
-      Object.defineProperty(result, "fields", {
-        enumerable: true,
-        get: () => (fields ??= this.fields(decl.fields, scope, module)),
-      });
-    }
+    if (decl.kind === "object")
+      lazyFields(result, () => this.fields(decl.fields, scope, module));
     return result;
+  }
+
+  /** The catalog visits aliases before installing the bound checker. Resolve
+   * their targets again when checking declarations, interning only the layout. */
+  private alias(ref: SymbolRef, target: TypeNode, scope: Scope): Ty {
+    this.expanding.add(ref.id);
+    try {
+      const type = this.resolve(target, scope);
+      const args = [...scope.env.values()];
+      if (type.kind === "union") {
+        const canonical = this.get(type.id);
+        type.aliases = canonical.aliases ??= new Set();
+        type.aliases.add(ref);
+        if (!canonical.origin && target.kind === "union") {
+          canonical.name = ref.decl.name;
+          canonical.origin = ref;
+          canonical.args = args;
+        }
+      }
+      // Forwarding aliases preserve the declared layout of their target.
+      if (
+        target.kind === "name" ||
+        (type.kind !== "record" && type.kind !== "union")
+      )
+        return type;
+      return this.layout({ ...type }, ["alias", ref.id, layoutKey(type)], {
+        ref,
+        args,
+      });
+    } finally {
+      this.expanding.delete(ref.id);
+    }
   }
 
   private fields(fields: Field[], scope: Scope, owner?: BoundModule): Member[] {
@@ -393,28 +388,17 @@ export class Types {
       : canonical;
   }
   intersection(args: Ty[], span: Span): Ty {
-    const fields = new Map<string, Member>();
-    args.forEach((t) =>
-      t.fields.forEach((f) => {
-        const prev = fields.get(f.name);
-        if (prev && (!same(prev.type, f.type) || prev.optional !== f.optional))
-          fail(span, "Conflicting intersection field " + f.name);
-        fields.set(f.name, f);
-      }),
-    );
-    if (args.every((t) => t.kind === "record"))
-      return this.record([...fields.values()]);
-    return this.save({
-      ...base(
-        args
-          .map((t) => t.id)
-          .sort()
-          .join("&"),
-        "intersection",
-      ),
-      args,
-      fields: [...fields.values()],
-    });
+    const fields = () => intersectFields(args, span);
+    if (args.every((t) => t.kind === "record")) return this.record(fields());
+    const id = args
+      .map((t) => t.id)
+      .sort()
+      .join("&");
+    const previous = this.table.get(id);
+    if (previous) return previous;
+    const result = { ...base(id, "intersection"), args };
+    lazyFields(result, fields);
+    return this.save(result);
   }
   union(items: Ty[], span: Span, declared = false): Ty {
     const variants = distinct(items.flatMap(options));
@@ -466,6 +450,32 @@ export class Types {
       ? this.layout(type, ["fn", id, ...args.map(layoutKey)])
       : canonical;
   }
+}
+
+/** Do not open a nominal receiver while resolving one of its own fields.
+ * This also covers an indirect reference such as Node & Visit. */
+function lazyFields(type: Ty, resolve: () => Member[]) {
+  let fields: Member[] | undefined;
+  Object.defineProperty(type, "fields", {
+    enumerable: true,
+    get: () => (fields ??= resolve()),
+  });
+}
+
+function intersectFields(args: Ty[], span: Span): Member[] {
+  const fields = new Map<string, Member>();
+  for (const type of args) {
+    for (const field of type.fields) {
+      const prev = fields.get(field.name);
+      if (
+        prev &&
+        (!same(prev.type, field.type) || prev.optional !== field.optional)
+      )
+        fail(span, "Conflicting intersection field " + field.name);
+      fields.set(field.name, field);
+    }
+  }
+  return [...fields.values()];
 }
 
 export function fieldVisible(field: Member, module: BoundModule): boolean {

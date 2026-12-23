@@ -1,0 +1,12 @@
+object A { a: i32 }
+object B { b: i32 }
+type U = A | B
+fn replace(~item: U) -> void
+  item = B { b: 4 }
+
+pub fn main() -> i32
+  var item: U = A { a: 2 }
+  if item is A:
+    replace(~item)
+    return item.a
+  0

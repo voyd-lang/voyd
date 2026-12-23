@@ -2,7 +2,8 @@ import type { Declaration, FnDecl } from "../parser/ast.js";
 import { fail } from "../source.js";
 import type { Program, SymbolRef } from "./modules.js";
 import { byName, distinct, same, type Effects, type Parameter, type Scope, type Ty, type Types } from "./types.js";
-import { infer, Relations, substitute } from "./relations.js";
+import { Relations, substitute } from "./relations.js";
+import { includesParameter, unify } from "./declarations/unification.js";
 
 export type Candidate = Scope & {
   decl: FnDecl;
@@ -26,6 +27,7 @@ export class Catalog {
   readonly free=new Map<FnDecl,Candidate>();
   readonly traits:Ty[]=[];
   private active=new Set<string>();
+  private readonly requirementLinks = new Map<FnDecl, FnDecl>();
 
   constructor(readonly types:Types, readonly program:Program) {
     this.relations=new Relations(types,(a,b)=>this.implements(a,b));
@@ -62,8 +64,8 @@ export class Catalog {
     for(const impl of this.impls){
       if(!impl.decl.methods.some(d=>d.name===name) && !impl.trait) continue;
       if(selected && selected.origin?.id!==impl.trait?.origin?.id) continue;
-      const concrete=this.match(impl,receiver);
-      if(!concrete || (selected && !same(selected,concrete.trait!))) continue;
+      const concrete=this.match(impl,receiver,selected);
+      if(!concrete) continue;
       const {module,env,trait}=concrete;
       for(const decl of impl.decl.methods.filter(d=>d.name===name))
         (trait?traits:inherent).push({decl,module,env,receiver,trait});
@@ -110,7 +112,7 @@ export class Catalog {
     if(this.active.has(key)) return false;
     this.active.add(key);
     try{
-      return this.impls.some(i=>i.trait?.origin?.id===trait.origin?.id && this.match(i,t)?.trait?.id===trait.id);
+      return this.impls.some(i=>i.trait?.origin?.id===trait.origin?.id && !!this.match(i,t,trait));
     } finally { this.active.delete(key); }
   }
 
@@ -124,30 +126,100 @@ export class Catalog {
     return t.fields.every(f=>check(f.type)) && t.variants.every(check);
   }
 
-  match(i:Implementation,receiver:Ty):Implementation|undefined {
-    if(i.target.kind!=="param" && i.target.origin?.id!==receiver.origin?.id) return;
-    if(i.env.size===0) return same(i.target,receiver) ? i : undefined;
-    const slots=new Map<string,Ty>();
-    infer(i.target,receiver,slots);
-    const target=substitute(this.types,i.target,slots);
-    if(!same(target,receiver)) return;
-    const env=new Map<string,Ty>();
-    for(const [name,param] of i.env) {
-      const actual=slots.get(param.id);
-      if(!actual) return;
-      if(param.bound && !this.relations.fits(actual,substitute(this.types,param.bound,slots),i.module)) return;
-      env.set(name,actual);
+  match(impl: Implementation, receiver: Ty, selected?: Ty): Implementation | undefined {
+    const {target, trait} = impl;
+    if (selected && (!trait || trait.origin?.id !== selected.origin?.id)) return;
+    if (!impl.env.size)
+      return same(target, receiver) && (!selected || same(trait!, selected)) ? impl : undefined;
+    // Union identity belongs to its alternatives. An alias can retain a
+    // different origin for docs and layout without affecting dispatch.
+    if (target.kind !== "param" && target.kind !== "union" &&
+        target.origin?.id !== receiver.origin?.id) return;
+    const initial = new Map<string, Ty>();
+    const matches = selected ? unify(trait!, selected, initial) : [initial];
+    for (const partial of matches) {
+      for (const slots of unify(target, receiver, partial)) {
+        const concrete = this.specialize({impl, receiver, selected, slots});
+        if (concrete) return concrete;
+      }
     }
-    return {...i,env,target,trait:i.trait && substitute(this.types,i.trait,slots)};
   }
-  matchesRequirement(c:Candidate,req:Candidate):boolean {
-    const params=this.types.params(c.decl.params,c,c.receiver);
-    const expected=this.types.params(req.decl.params,req,c.receiver);
-    return params.length===expected.length && params.every((p,i)=>{
-      const q=expected[i]!;
-      return same(p.type,q.type) && p.decl.label===q.decl.label && p.decl.mutable===q.decl.mutable &&
-        p.decl.optional===q.decl.optional;
+
+  private specialize({impl, receiver, selected, slots}: {
+    impl: Implementation; receiver: Ty; selected?: Ty; slots: Map<string, Ty>;
+  }): Implementation | undefined {
+    const env = new Map<string, Ty>();
+    let bindings = 0;
+    for (const [name, param] of impl.env) {
+      const actual = slots.get(param.id);
+      if (actual) bindings++;
+      else if (!includesParameter(receiver, param) &&
+               !(selected && includesParameter(selected, param))) return;
+      env.set(name, actual ?? param);
+    }
+    // Coherence unifies in both directions; lookup can only bind the
+    // implementation's variables, never those of the caller.
+    if (bindings !== slots.size) return;
+    for (const [name, param] of impl.env) {
+      if (param.bound && !this.relations.fits(env.get(name)!, substitute(this.types, param.bound, slots), impl.module)) return;
+    }
+    if (!same(substitute(this.types, impl.target, slots), receiver)) return;
+    const trait = impl.trait && substitute(this.types, impl.trait, slots);
+    if (selected && !same(trait!, selected)) return;
+    return {...impl, env, target: receiver, trait};
+  }
+  /** Remember the symbolic match before specialization can make two
+   * overloads appear identical. A default method is its own requirement. */
+  bindRequirement(method: FnDecl, requirement: FnDecl): void {
+    this.requirementLinks.set(method, requirement);
+  }
+
+  resolvedRequirement(sig: Signature): Signature | undefined {
+    if (!sig.trait) return;
+    const req = this.requirements(sig.trait).find(r => this.matchesRequirement(sig, r));
+    if (!req) return;
+    return this.signature(this.withMethodArguments({...req, receiver: sig.receiver}, sig));
+  }
+
+  resolvedImplementation(candidate: Candidate, requirement: Signature): Signature | undefined {
+    if (!this.matchesRequirement(candidate, requirement)) return;
+    return this.signature(this.withMethodArguments(candidate, requirement));
+  }
+
+  matchesRequirement(c: Candidate, req: Candidate): boolean {
+    if (!c.trait || !req.trait || !same(c.trait, req.trait)) return false;
+    if (c.decl === req.decl) return true;
+    const linked = this.requirementLinks.get(c.decl);
+    if (linked) return linked === req.decl;
+    const owner = c.trait.origin?.decl;
+    if (owner?.kind === "trait" && owner.methods.includes(c.decl)) return false;
+    if (c.decl.name !== req.decl.name || c.decl.generics.length !== req.decl.generics.length)
+      return false;
+    // Bundled implementations may not have passed through source validation.
+    // Compare both signatures in a single symbolic method environment.
+    if (c.decl.generics.length) {
+      c = {...c, env: this.types.variables(c.decl.generics, c.module, c.env)};
+      req = this.withMethodArguments(req, c);
+    }
+    const params = this.types.params(c.decl.params, c, c.receiver);
+    const expected = this.types.params(req.decl.params, req, c.receiver);
+    return params.length === expected.length && params.every((p, i) => {
+      const q = expected[i]!;
+      return same(p.type, q.type) && (p.decl.name === "self") === (q.decl.name === "self") &&
+        p.decl.label === q.decl.label && p.decl.mutable === q.decl.mutable &&
+        p.decl.optional === q.decl.optional;
     });
+  }
+
+  private withMethodArguments(candidate: Candidate, source: Candidate): Candidate {
+    if (!candidate.decl.generics.length) return candidate;
+    const env = new Map(candidate.env);
+    candidate.decl.generics.forEach((parameter, i) => {
+      const argument = source.env.get(source.decl.generics[i]!.name);
+      if (!argument) fail(source.decl.span, "Missing method specialization for " + source.decl.name, "trait");
+      env.set(parameter.name, argument);
+    });
+    return {...candidate, env};
   }
   fromRef(ref:SymbolRef):Candidate[] {
     if(ref.decl.kind!=="fn") return [];

@@ -1,0 +1,64 @@
+import type { Span } from "../source.js";
+import type { Checked } from "./check.js";
+
+/** Omitted rows are inferred as a least fixed point. Every fact is either one
+ * operation, or the abstract requirement promised by a closed signature.
+ * Carry the former through partial handlers even when callers are recursive. */
+type Need={trait:string;operation?:string};
+export type Mask=Map<string,Set<string>|"all">;
+type Edge={caller:Checked;span:Span;mask?:Mask};
+type Pending=Need & {target:Checked;span:Span};
+
+export class Requirements {
+  private readonly edges=new Map<Checked,Edge[]>();
+  private readonly facts=new Map<Checked,Map<string,Set<string|undefined>>>();
+
+  add(target:Checked,span:Span,need:Need) {
+    const stack:Pending[]=[{target,span,...need}];
+    while(stack.length){
+      const current=stack.pop()!;
+      const {target,trait,operation}=current;
+      const facts=this.facts.get(target)??new Map<string,Set<string|undefined>>();
+      const ops=facts.get(trait)??new Set<string|undefined>();
+      if(ops.has(operation)) continue;
+      ops.add(operation);
+      facts.set(trait,ops);
+      this.facts.set(target,facts);
+      if(!target.needs.has(trait)){
+        target.needs.set(trait,current.span);
+        target.view.effects.push(trait);
+      }
+      for(const edge of this.edges.get(target)??[]) {
+        if(passes(edge.mask,trait,operation))
+          stack.push({target:edge.caller,span:edge.span,trait,operation});
+      }
+    }
+  }
+
+  requests(source:Checked,trait:string,id:string) {
+    const requested=this.facts.get(source)?.get(trait);
+    return !!requested && (requested.has(id)||requested.has(undefined));
+  }
+
+  describe(source?:Checked):string {
+    if(!source) return "";
+    const facts=this.facts.get(source);
+    if(!facts) return "";
+    return JSON.stringify([...facts].map(([id,ops])=>[id,[...ops].sort()]));
+  }
+
+  forward(source:Checked,edge:Edge) {
+    const edges=this.edges.get(source)??[];
+    edges.push(edge);
+    this.edges.set(source,edges);
+    for(const [trait,ops] of this.facts.get(source)??[]){
+      for(const operation of ops) if(passes(edge.mask,trait,operation))
+        this.add(edge.caller,edge.span,{trait,operation});
+    }
+  }
+}
+
+function passes(mask:Mask|undefined,trait:string,operation?:string) {
+  const handled=mask?.get(trait);
+  return handled!=="all" && (!operation || !handled?.has(operation));
+}

@@ -1,12 +1,13 @@
 import type { Expr, Expression, Pattern } from "../parser/ast.js";
 import { fail, type Span } from "../source.js";
+import {segment,type Access} from "./access.js";
 import { Body, type Binding } from "./body.js";
 import type { Checked } from "./check.js";
 import { infer, substitute } from "./relations.js";
 import { qualifier } from "./calls.js";
 import type { IR } from "./codegen-view/index.js";
 import { atPlace, get, runtime, snapshot, type Value } from "./ir.js";
-import { hasParam, parameterType, same, type Parameter, type Ty } from "./types.js";
+import { distinct, hasParam, parameterType, same, type Parameter, type Ty } from "./types.js";
 
 export function lambda(b:Body,e:Expression<"lambda">,expected?:Ty):Value {
   const hint=expected?.fn;
@@ -27,8 +28,10 @@ export function lambda(b:Body,e:Expression<"lambda">,expected?:Ty):Value {
   const effects=child.fn.view.effects.map(id=>b.types.get(id));
   if(declared && !declared.open && effects.some(t=>!declared.types.some(a=>same(t,a))))
     fail(e.span,"Callback exceeds its declared effect row","effect");
-  const type=b.types.function({params,result:child.fn.result!,row:declared??{types:effects,open:false}});
-  return closure(child.fn,type,captures,e.span);
+  const closed=declared && !declared.open;
+  const row=closed?declared:{types:distinct([...(declared?.types??[]),...effects]),open:false};
+  const type=b.types.function({params,result:child.fn.result!,row});
+  return closure(child.fn,closed?type:b.world.callable(type,child.fn),captures,e.span);
 }
 
 export function functionValue(b:Body,e:Expression<"name">,expected?:Ty):Value {
@@ -39,9 +42,9 @@ export function functionValue(b:Body,e:Expression<"name">,expected?:Ty):Value {
   const choices=targets.flatMap(c=>{
     if(e.args.length && e.args.length!==c.decl.generics.length) return [];
     const env=b.types.variables(c.decl.generics,c.module,c.env);
-    e.args.forEach((t,i)=>env.set(c.decl.generics[i]!.name,b.types.resolve(t,b.scope)));
     const sig=b.catalog.signature({...c,env});
     const slots=new Map<string,Ty>();
+    e.args.forEach((t,i)=>slots.set(env.get(c.decl.generics[i]!.name)!.id,b.types.resolve(t,b.scope)));
     const hint=expected?.fn;
     if(hint) {
       if(sig.params.length!==hint.params.length) return [];
@@ -68,8 +71,11 @@ export function functionValue(b:Body,e:Expression<"name">,expected?:Ty):Value {
   const sig=b.catalog.signature({...choice,env});
   const fn=b.world.function(sig);
   b.world.analysis.references.push({span:e.nameSpan??e.span,definition:sig.decl.nameSpan??sig.decl.span});
-  const type=b.types.function({params:sig.params,result:fn.result!,row:sig.row??{types:fn.view.effects.map(id=>b.types.get(id)),open:false}});
-  return closure(fn,type,[],e.span);
+  const closed=sig.row && !sig.row.open;
+  const effects=fn.view.effects.map(id=>b.types.get(id));
+  const row=closed?sig.row:{types:distinct([...(sig.row?.types??[]),...effects]),open:false};
+  const type=b.types.function({params:sig.params,result:fn.result!,row});
+  return closure(fn,closed?type:b.world.callable(type,fn),[],e.span);
 }
 
 export function closure(fn:Checked,type:Ty,captures:IR[],span:Span):Value {
@@ -80,8 +86,9 @@ type LiftOptions={expr:Expr;span:Span;params:Parameter[];result?:Ty;mode:"value"
 /** Closure conversion captures only lexical bindings referenced from the
  * body. A handler's delimited body stays in its caller's storage scope. */
 export function lift(b:Body,{expr,span,params,result,mode}:LiftOptions) {
-  const free=freeNames(expr,new Set(params.map(p=>p.decl.name)));
-  const refs=[...b.locals].filter(([name])=>free.has(name));
+  const uses:Access[]=[];
+  const free=freeNames(expr,new Set(params.map(p=>p.decl.name)),uses);
+  const refs=[...b.locals.keys()].filter(name=>free.has(name)).map(name=>[name,b.local(name)!] as const);
   const captures:IR[]=refs.map(([name,source])=>{
     if(source.loan && mode==="value") fail(free.get(name)!,"Cannot capture mutable access to "+name,"access");
     if(mode!=="value" && source.value.place) return source.value.place;
@@ -96,7 +103,7 @@ export function lift(b:Body,{expr,span,params,result,mode}:LiftOptions) {
     child.locals.set(name,binding);
   });
   child.parameters(params,captures.length);
-  return {child,captures,free};
+  return {child,captures,free,uses};
 }
 
 function patternNames(p:Pattern,names:Set<string>) {
@@ -108,22 +115,34 @@ function patternNames(p:Pattern,names:Set<string>) {
       p.fields.forEach(f=>patternNames(f.value,names));break;
   }
 }
-export function freeNames(expr:Expr,params:Set<string>) {
+export function freeNames(expr:Expr,params:Set<string>,uses?:Access[]) {
   const names=new Map<string,Span>();
   const visit=(e:Expr,scope:Set<string>)=>{
     const walk=(n:Expr)=>visit(n,scope);
     switch(e.kind){
-      case "name":if(!scope.has(e.name)) names.set(e.name,e.span);break;
+      case "name":if(!scope.has(e.name)){
+        names.set(e.name,e.span);uses?.push({root:e.name,path:e.name,span:e.span});
+      }break;
       case "let":walk(e.value);patternNames(e.pattern,scope);break;
       case "block":{const inner=new Set(scope); e.items.forEach(n=>visit(n,inner));break;}
       case "lambda":visit(e.body,new Set([...scope,...e.params.map(p=>p.name)]));break;
       case "string":e.parts.forEach(p=>{if(typeof p!=="string") walk(p);});break;
       case "array":case "tuple":e.items.forEach(walk);break;
       case "range":if(e.start) walk(e.start);if(e.end) walk(e.end);break;
-      case "member":walk(e.receiver);break;
+      case "member":{
+        const path:string[]=[];
+        let root:Expr=e;
+        while(root.kind==="member") { path.unshift(segment(root.name));root=root.receiver; }
+        if(root.kind!=="name"){walk(root);break;}
+        if(!scope.has(root.name)){
+          names.set(root.name,root.span);
+          uses?.push({root:root.name,path:[root.name,...path].join("."),span:e.span});
+        }
+        break;
+      }
       case "index":walk(e.receiver);walk(e.index);break;
       case "record":e.fields.forEach(f=>walk(f.value));break;
-      case "call":walk(e.callee);e.args.forEach(a=>walk(a.value));break;
+      case "call":walk(e.callee.kind==="member"?e.callee.receiver:e.callee);e.args.forEach(a=>walk(a.value));break;
       case "assign":case "binary":walk(e.left);walk(e.right);break;
       case "propagate":case "unary":case "is":case "return":if(e.value) walk(e.value);break;
       case "if":e.branches.forEach(x=>{if(x.condition) walk(x.condition);walk(x.body);});break;

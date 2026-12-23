@@ -116,6 +116,33 @@ describe("host value storage", () => {
     expect(equal(key("Some", { x: 1 }), key("Some", { x: 2 }))).toBe(false);
   });
 
+  it("hashes and compares deep recursive keys without growing the JS stack", () => {
+    const { ctx } = fixture();
+    ctx.artifact.types.Chain = {
+      name: "Chain",
+      kind: "object",
+      fields: [
+        { name: "index", type: "i32" },
+        { name: "next", type: "Chain", optional: true },
+      ],
+    };
+    const key = () => {
+      let value = record("Chain", { index: 0, next: record("None", {}) });
+      for (let index = 1; index < 8192; index++) {
+        value = record("Chain", {
+          index,
+          next: record("Some<Chain>", { value }),
+        });
+      }
+      return value;
+    };
+    const table = cell(
+      ops.dict_new(ctx, { ...site, types: ["Chain", "i32"] }, []) as Table,
+    );
+    ops.dict_set(ctx, site, [table, key(), 42]);
+    expect(read(ctx, table.get(), key())).toBe(42);
+  });
+
   it("stores byte slices as typed subranges of the same backing text", () => {
     const { ctx } = fixture();
     const full = ops.string_as_slice(ctx, site, ["a😀é!"]);

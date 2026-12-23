@@ -40,7 +40,8 @@ live without an additional increment.
   closed initializer by export ID. Reads share one successful initialization
   per instance. Concurrent readers wait for the pending result, a dependency
   cycle panics, and failure removes the pending entry. The initializer has
-  its own local handlers and no ambient grants.
+  its own local handlers and can use explicitly granted pure external
+  adapters. It receives no ambient effect capabilities.
 - The `trait` primitive boxes a concrete value and its static type ID as a
   witness. This distinguishes integral floats from integers and a union's
   own implementation from an individual variant's implementation. `dispatch`

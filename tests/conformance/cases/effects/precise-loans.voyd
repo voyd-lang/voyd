@@ -1,0 +1,31 @@
+trait Query
+  fn get(self) -> i32
+
+fn borrow(~v: i32): Query -> void
+  v += 1
+  let result = Query::get()
+  v += result
+
+fn increment(~v: i32) -> void
+  v += 4
+
+pub fn independent_fields(): () -> i32
+  var pair = { x: 2, y: 3 }
+  try
+    borrow(~pair.x)
+  Query::get(tail):
+    let previous = () => pair.y
+    pair.y = 9
+    tail(previous())
+  pair.x * 10 + pair.y
+
+pub fn disjoint_in_time(): () -> i32
+  var count = 3
+  var value = 0
+  try
+    increment(~count)
+    value = Query::get()
+    increment(~count)
+  Query::get(tail):
+    tail(count)
+  count * 10 + value

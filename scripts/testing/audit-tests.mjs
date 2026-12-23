@@ -105,11 +105,11 @@ function countCases(source, file) {
     );
   }
   if (file === frozenHarness) {
-    return [
-      ...source.matchAll(
-        /^\s*(?:it|check|reject|accepts|panicCase)\(\s*["'`]/gm,
-      ),
-    ].length;
+    // Count calls to fixture helpers and named tests, excluding their
+    // internal it(title, ...) registrations.
+    const cases = /^\s*(?:check|reject|accepts|panicCase)\s*\(/gm;
+    const named = /^\s*it\(\s*(["'`])(?!\$\{)[^\n]+?\1\s*,/gm;
+    return [...source.matchAll(cases), ...source.matchAll(named)].length;
   }
   const pattern = file.endsWith(".voyd")
     ? /^\s*test\s+["']/gm

@@ -1,0 +1,29 @@
+object Box<T> { value: T }
+fn make<T>(value: T) -> Box<T>
+  Box<T> { value }
+fn empty<T>() -> Array<T>
+  []
+trait Unbox<T>
+  fn get(self) -> T
+impl<T> Unbox<T> for Box<T>
+  fn get(self) -> T
+    self.value
+fn read<T, U: Unbox<T>>(v: U) -> T
+  v.get()
+
+pub fn nested() -> i32
+  let box: Box<Box<Array<String>>> = make(make(empty()))
+  read(make(make(7))).value + box.value.value.len()
+
+object A { a: i32 }
+object B { b: i32 }
+type Choice = A | B
+fn replace(~item: Choice) -> void
+  item = B { b: 4 }
+pub fn mutable_union() -> i32
+  var item: Choice = A { a: 2 }
+  if item is A:
+    replace(~item)
+  match item
+    A: 0
+    B { b }: b

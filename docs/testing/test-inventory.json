@@ -246,6 +246,12 @@
     "rationale": "Release scripts own version edits, dependency ordering, distribution contents, safe workflow inputs and inert dry runs."
   },
   {
+    "file": "scripts/testing/audit-tests.test.mjs",
+    "owner": "ci-tooling",
+    "disposition": "tooling-local",
+    "rationale": "An isolated repository verifies audit discovery, review retention, compiler coverage links and policy violations through the real inventory command."
+  },
+  {
     "file": "tests/conformance/src/adapter.test.ts",
     "owner": "language-conformance",
     "disposition": "portable-conformance",

@@ -1,0 +1,16 @@
+trait Query
+  fn get(self) -> i32
+  fn other(self) -> i32
+
+fn run<T>(f: fn() -> T) -> T
+  f()
+
+fn get() -> i32
+  Query::get()
+
+pub fn specific(): () -> i32
+  try open
+    let read: fn() -> i32 = () => Query::get()
+    run(get) + read()
+  Query::get(tail):
+    tail(21)

@@ -4,6 +4,7 @@ import {
   isVoydPackageAdapter,
   restrictVoydPackageAdapter,
   voydInterfaceFingerprint,
+  type VoydDtoSchema,
 } from "./index.js";
 
 const contract = {
@@ -21,18 +22,19 @@ const contract = {
 };
 
 describe("defineVoydPackageAdapter", () => {
-  it("defines an immutable descriptor for a complete implementation", () => {
+  it("freezes nested schema and implementation data once per provider", () => {
     const adapter = defineVoydPackageAdapter(contract, {
       "example:math/ops@1": { double: (value: number) => value * 2 },
     });
 
-    expect(adapter.kind).toBe("voyd-package-adapter");
-    expect(adapter.contract).toMatchObject(contract);
-    expect(adapter.contract.interfaces).toHaveLength(1);
-    expect(Object.isFrozen(adapter)).toBe(true);
+    expect(isVoydPackageAdapter(adapter)).toBe(true);
+    const { params, interfaceId } = adapter.contract.functions[0]!;
+    expect(Object.isFrozen(params[0])).toBe(true);
+    expect(Object.isFrozen(adapter.implementation[interfaceId])).toBe(true);
+    expect(Object.isFrozen(adapter.contract.interfaces[0])).toBe(true);
   });
 
-  it("rejects missing and unknown functions", () => {
+  it("requires exactly one implementation for each declared function", () => {
     expect(() => defineVoydPackageAdapter(contract, {})).toThrow(
       /missing external functions/,
     );
@@ -44,6 +46,37 @@ describe("defineVoydPackageAdapter", () => {
         },
       }),
     ).toThrow(/unknown external function/);
+    expect(() =>
+      defineVoydPackageAdapter(
+        {
+          ...contract,
+          functions: [...contract.functions, ...contract.functions],
+        },
+        {},
+      ),
+    ).toThrow(/duplicate external functions/);
+  });
+
+  it("rejects unsupported or recursive nested schemas from JavaScript providers", () => {
+    const cyclic: VoydDtoSchema = { kind: "record", fields: [] };
+    cyclic.fields = [{ name: "child", schema: cyclic }];
+    const build = (result: VoydDtoSchema) =>
+      defineVoydPackageAdapter(
+        {
+          ...contract,
+          functions: [{ ...contract.functions[0]!, result }],
+        },
+        { "example:math/ops@1": { double: () => 1 } },
+      );
+    expect(() => build(cyclic)).toThrow(/Recursive adapter schema/);
+    const malformed = JSON.parse(
+      '{"kind":"array","element":{"kind":"function"}}',
+    );
+    expect(() => build(malformed)).toThrow(/Unsupported adapter schema/);
+    const field = { name: "n", schema: { kind: "i32" as const } };
+    expect(() => build({ kind: "record", fields: [field, field] })).toThrow(
+      /unique adapter field/,
+    );
   });
 
   it("checks the complete contract of descriptors imported across module boundaries", () => {

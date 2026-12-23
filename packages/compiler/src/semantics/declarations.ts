@@ -59,6 +59,10 @@ export function validateDeclarations(world: World): void {
     if (impl.module.trusted) continue;
     checkImplementation(world, impl, signatures);
   }
+  // Intersections defer nominal projections to support recursive receivers.
+  // Open them only after proving that the field graph is finite.
+  for (const type of types.table.values())
+    if (type.kind === "intersection") void type.fields;
   checkCoherence(world);
   for (const sig of adapters) checkAdapter(world, sig);
 }
@@ -181,6 +185,7 @@ function checkImplementation(
         "trait",
       );
     }
+    catalog.bindRequirement(actual.decl, req.decl);
     missing.delete(key);
   }
   for (const extra of missing.values())

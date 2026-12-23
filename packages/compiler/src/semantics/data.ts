@@ -23,15 +23,15 @@ export function checkData(
 
   const complete = new Set<string>();
   const active = new Map<string, number>();
-  function visit(t: Ty, recordDepth: number) {
+  function visit(t: Ty, wireDepth: number) {
     if (complete.has(t.id) || scalars.has(t.id)) return;
     const parentDepth = active.get(t.id);
     if (parentDepth !== undefined) {
       if (op === "external")
         fail(span, "External adapter requires a nonrecursive DTO schema");
-      // Recursion through an object is a graph edge. A direct cycle of
+      // Recursion through a wire container is a graph edge. A direct cycle of
       // custom representations would keep converting without consuming data.
-      if (recordDepth === parentDepth) {
+      if (wireDepth === parentDepth) {
         fail(span, "Recursive CustomDto representation for " + display(t));
       }
       return;
@@ -39,19 +39,19 @@ export function checkData(
     if (active.size >= 128) {
       fail(span, "Data shape exceeds 128 nested types near " + t.name);
     }
-    active.set(t.id, recordDepth);
+    active.set(t.id, wireDepth);
     const custom = customFor(world, t);
     if (custom) {
-      visit(custom.representation, recordDepth);
+      visit(custom.representation, wireDepth);
     } else if (t.kind === "tuple" || t.origin?.id === "Array") {
       if (op === "external" && t.kind === "tuple")
         fail(
           span,
           "External adapter requires a named record instead of a tuple",
         );
-      t.args.forEach((arg) => visit(arg, recordDepth));
+      t.args.forEach((arg) => visit(arg, wireDepth + 1));
     } else if (t.kind === "union") {
-      t.variants.forEach((variant) => visit(variant, recordDepth));
+      t.variants.forEach((variant) => visit(variant, wireDepth + 1));
     } else if (t.kind === "object" || t.kind === "record") {
       for (const field of t.fields) {
         if (field.decl && !field.decl.pub) {
@@ -60,7 +60,7 @@ export function checkData(
             `Data shape cannot include private field ${display(t)}.${field.name}`,
           );
         }
-        visit(field.type, recordDepth + 1);
+        visit(field.type, wireDepth + 1);
       }
     } else {
       fail(span, "Unsupported data shape for " + display(t));

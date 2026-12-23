@@ -12,18 +12,8 @@ export function reify(root: Plan): ShapeNode {
   const entries = new Map<Plan, Definition>();
 
   function node(plan: Plan): ShapeNode {
-    switch (plan.kind) {
-      case "custom":
-        return node(plan.representation);
-      case "primitive":
-        return variant(scalarShapes[plan.scalar]);
-      case "array":
-        return variant("ArrayShape", { element: node(plan.element) });
-      case "tuple":
-        return variant("TupleShape", {
-          items: brand(plan.items.map(node), "Array<ShapeNode>"),
-        });
-    }
+    if (plan.kind === "custom") return node(plan.representation);
+    if (plan.kind === "primitive") return variant(scalarShapes[plan.scalar]);
     const seen = entries.get(plan);
     if (seen) {
       seen.used = true;
@@ -31,28 +21,38 @@ export function reify(root: Plan): ShapeNode {
     }
     const entry: Definition = { key: `d${entries.size}`, plan, used: false };
     entries.set(plan, entry);
+    entry.body = describe(plan);
+    return entry.body;
+  }
+
+  function describe(
+    plan: Exclude<Plan, { kind: "primitive" | "custom" }>,
+  ): ShapeNode {
+    if (plan.kind === "array")
+      return variant("ArrayShape", { element: node(plan.element) });
+    if (plan.kind === "tuple")
+      return variant("TupleShape", {
+        items: brand(plan.items.map(node), "Array<ShapeNode>"),
+      });
     const metadata = {
       name: plan.name,
       documentation: documentation(plan.doc),
     };
-    const body =
-      plan.kind === "record"
-        ? variant("RecordShape", { ...metadata, fields: fields(plan) })
-        : variant("UnionShape", {
-            ...metadata,
-            variants: brand(
-              plan.variants.map(({ tag, payload }) =>
-                record("ShapeVariant", {
-                  name: tag,
-                  documentation: documentation(payload.doc),
-                  fields: fields(payload),
-                }),
-              ),
-              "Array<ShapeVariant>",
+    return plan.kind === "record"
+      ? variant("RecordShape", { ...metadata, fields: fields(plan) })
+      : variant("UnionShape", {
+          ...metadata,
+          variants: brand(
+            plan.variants.map(({ tag, payload }) =>
+              record("ShapeVariant", {
+                name: tag,
+                documentation: documentation(payload.doc),
+                fields: fields(payload),
+              }),
             ),
-          });
-    entry.body = body;
-    return body;
+            "Array<ShapeVariant>",
+          ),
+        });
   }
 
   function fields(plan: RecordPlan) {

@@ -1,38 +1,12 @@
+import { canonicalSchema, type VoydDtoSchema } from "./schema.js";
+
+export type {
+  VoydDtoSchema,
+  VoydDtoFieldSchema,
+  VoydDtoVariantSchema,
+} from "./schema.js";
+
 export const VOYD_PACKAGE_ADAPTER_ABI = 1 as const;
-
-/** Stable, transport-neutral schema written to generated adapter contracts. */
-export type VoydDtoSchema =
-  | {
-      kind:
-        | "bool"
-        | "i32"
-        | "i64"
-        | "f32"
-        | "f64"
-        | "void"
-        | "string"
-        | "bytes";
-    }
-  | { kind: "array"; element: VoydDtoSchema }
-  | {
-      kind: "record";
-      fields: readonly VoydDtoFieldSchema[];
-    }
-  | {
-      kind: "union";
-      variants: readonly VoydDtoVariantSchema[];
-    };
-
-export type VoydDtoFieldSchema = {
-  name: string;
-  schema: VoydDtoSchema;
-  optional?: boolean;
-};
-
-export type VoydDtoVariantSchema = {
-  name: string;
-  fields: readonly VoydDtoFieldSchema[];
-};
 
 export type VoydExternalFunctionContract = {
   kind: "sync" | "async";
@@ -87,11 +61,7 @@ export const defineVoydPackageAdapter = (
   input: VoydPackageAdapterContractInput,
   implementation: VoydPackageAdapterImplementation,
 ): VoydPackageAdapter => {
-  const contract: VoydPackageAdapterContract = {
-    ...input,
-    interfaces: input.interfaces ?? interfaceContractsFor(input.functions),
-  };
-  validateContract(contract);
+  const contract = checkedContract(input);
   validateImplementation(contract, implementation);
   const adapter = Object.freeze({
     kind: "voyd-package-adapter" as const,
@@ -106,9 +76,18 @@ const validateImplementation = (
   contract: VoydPackageAdapterContract,
   implementation: VoydPackageAdapterImplementation,
 ) => {
+  if (
+    !implementation ||
+    typeof implementation !== "object" ||
+    Array.isArray(implementation)
+  ) {
+    throw new TypeError(
+      "Expected an adapter implementation keyed by interface ID",
+    );
+  }
   const expected = new Set(
     contract.functions.map(({ interfaceId, functionName }) =>
-      functionKey(interfaceId, functionName),
+      externalFunctionKey(interfaceId, functionName),
     ),
   );
   const actual = new Set<string>();
@@ -124,10 +103,10 @@ const validateImplementation = (
     Object.entries(functions).forEach(([functionName, fn]) => {
       if (typeof fn !== "function") {
         throw new TypeError(
-          `Voyd package adapter ${contract.packageName} ${functionKey(interfaceId, functionName)} must be a function`,
+          `Voyd package adapter ${contract.packageName} ${externalFunctionKey(interfaceId, functionName)} must be a function`,
         );
       }
-      const key = functionKey(interfaceId, functionName);
+      const key = externalFunctionKey(interfaceId, functionName);
       if (!expected.has(key)) {
         throw new Error(
           `Voyd package adapter ${contract.packageName} implements unknown external function ${key}`,
@@ -181,25 +160,10 @@ export const voydInterfaceFingerprint = (
     .map(({ kind, functionName, params, result }) => ({
       kind,
       functionName,
-      params,
-      result,
+      params: params.map(canonicalSchema),
+      result: canonicalSchema(result),
     }));
-  // The schema's property order is fixed. Arrays preserve declaration order,
-  // including fields and variants. Neither depends on JS locale or key order.
-  return stableHash(
-    JSON.stringify(canonical, [
-      "kind",
-      "functionName",
-      "params",
-      "result",
-      "name",
-      "schema",
-      "optional",
-      "element",
-      "variants",
-      "fields",
-    ]),
-  );
+  return stableHash(JSON.stringify(canonical));
 };
 
 const interfaceContractsFor = (
@@ -226,7 +190,8 @@ export const isVoydPackageAdapter = (
   if (kind !== "voyd-package-adapter" || !contract || !implementation)
     return false;
   try {
-    validateContract(contract);
+    if (!Array.isArray(contract.interfaces)) return false;
+    checkedContract(contract);
     validateImplementation(contract, implementation);
     return true;
   } catch {
@@ -234,7 +199,9 @@ export const isVoydPackageAdapter = (
   }
 };
 
-const validateContract = (contract: VoydPackageAdapterContract): void => {
+const checkedContract = (
+  contract: VoydPackageAdapterContractInput,
+): VoydPackageAdapterContract => {
   if (contract.abiVersion !== VOYD_PACKAGE_ADAPTER_ABI) {
     throw new Error(
       `Unsupported Voyd package adapter ABI ${String(contract.abiVersion)}; expected ${VOYD_PACKAGE_ADAPTER_ABI}`,
@@ -243,37 +210,8 @@ const validateContract = (contract: VoydPackageAdapterContract): void => {
   if (!contract.packageName.trim()) {
     throw new Error("Voyd package adapter contract requires a packageName");
   }
-  {
-    const interfaceIds = new Set(
-      contract.functions.map(({ interfaceId }) => interfaceId),
-    );
-    const fingerprintIds = contract.interfaces.map(
-      ({ interfaceId }) => interfaceId,
-    );
-    if (
-      contract.interfaces.length !== interfaceIds.size ||
-      new Set(fingerprintIds).size !== fingerprintIds.length
-    ) {
-      throw new Error(
-        `Voyd package adapter ${contract.packageName} requires one unique fingerprint per interface`,
-      );
-    }
-    contract.interfaces.forEach(({ interfaceId, fingerprint }) => {
-      const functions = contract.functions.filter(
-        (fn) => fn.interfaceId === interfaceId,
-      );
-      if (functions.length === 0 || !interfaceIds.has(interfaceId)) {
-        throw new Error(
-          `Voyd package adapter ${contract.packageName} fingerprints unknown interface ${interfaceId}`,
-        );
-      }
-      if (voydInterfaceFingerprint(functions) !== fingerprint) {
-        throw new Error(
-          `Voyd package adapter ${contract.packageName} has an invalid fingerprint for ${interfaceId}`,
-        );
-      }
-    });
-  }
+  if (!Array.isArray(contract.functions))
+    throw new TypeError("Expected adapter functions");
   const keys = contract.functions.map(({ kind, interfaceId, functionName }) => {
     if (!/^[^\s@]+@(?:0|[1-9]\d*)$/.test(interfaceId) || !functionName.trim()) {
       throw new Error(
@@ -282,16 +220,41 @@ const validateContract = (contract: VoydPackageAdapterContract): void => {
     }
     if (kind !== "sync" && kind !== "async") {
       throw new Error(
-        `Voyd external function ${functionKey(interfaceId, functionName)} requires a sync or async kind`,
+        `Voyd external function ${externalFunctionKey(interfaceId, functionName)} requires a sync or async kind`,
       );
     }
-    return functionKey(interfaceId, functionName);
+    return externalFunctionKey(interfaceId, functionName);
   });
   if (new Set(keys).size !== keys.length) {
     throw new Error(
       `Voyd package adapter ${contract.packageName} contains duplicate external functions`,
     );
   }
+  const interfaces = interfaceContractsFor(contract.functions);
+  if (contract.interfaces !== undefined) {
+    const supplied = new Map(
+      contract.interfaces.map(({ interfaceId, fingerprint }) => [
+        interfaceId,
+        fingerprint,
+      ]),
+    );
+    if (
+      supplied.size !== contract.interfaces.length ||
+      supplied.size !== interfaces.length
+    ) {
+      throw new Error(
+        `Voyd package adapter ${contract.packageName} requires one unique fingerprint per interface`,
+      );
+    }
+    for (const { interfaceId, fingerprint } of interfaces) {
+      if (supplied.get(interfaceId) !== fingerprint) {
+        throw new Error(
+          `Voyd package adapter ${contract.packageName} has an invalid fingerprint for ${interfaceId}`,
+        );
+      }
+    }
+  }
+  return { ...contract, interfaces };
 };
 
 export function externalFunctionKey(
@@ -300,8 +263,6 @@ export function externalFunctionKey(
 ): string {
   return `${interfaceId}::${functionName}`;
 }
-
-const functionKey = externalFunctionKey;
 
 const deepFreeze = <T>(value: T, seen = new WeakSet<object>()): T => {
   if (typeof value !== "object" || value === null || seen.has(value)) {

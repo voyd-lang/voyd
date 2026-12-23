@@ -1,3 +1,6 @@
+import type {Loan} from "./access.js";
+import {retainRows} from "./callbacks.js";
+import type { Mask } from "./requirements.js";
 import { lexicalExit, type ExitKind } from "./exits.js";
 import { handle,type Continuation } from "./effects.js";
 import {lambda,functionValue} from "./functions.js";
@@ -15,13 +18,31 @@ import { display,isNumber,parameterType, type Parameter,type Scope,type Ty } fro
 import { call, input, invokeMethod } from "./calls.js";
 import { planPattern } from "./patterns.js";
 
-export type Binding={declared?:Ty;value:Value;span:Span;loan?:boolean};
+export type Binding={revision?:number;declared?:Ty;value:Value;span:Span;loan?:boolean};
 export class Body {
   readonly types;
   readonly catalog;
   readonly relations;
   locals=new Map<string,Binding>();
-  loans=new Set<string>();
+  loans:Loan[]=[];
+  private revisions=new Map<Span,number>();
+  revision(span:Span){return this.owner.revisions.get(span)??0;}
+  invalidate(span:Span){this.owner.revisions.set(span,this.revision(span)+1);}
+  local(name:string){
+    const binding=this.locals.get(name);
+    if(!binding?.declared || binding.revision===this.revision(binding.span))return binding;
+    return {...binding,value:{...binding.value,type:binding.declared}};
+  }
+  storage(value:Value){
+    const path=value.path;
+    if(!path || path.includes(".")) return value;
+    const declared=this.locals.get(path)?.declared;
+    return declared?{...value,type:declared}:value;
+  }
+  written(value:Value){
+    const local=value.path && this.locals.get(value.path);
+    if(local) this.invalidate(local.span);
+  }
   continuation?:Continuation;
   loops=0;
   /** A lexical handler body is lifted into a backend helper, unlike a user
@@ -61,14 +82,20 @@ export class Body {
     if(!fn.result) fn.result=this.returns.length
       ? this.relations.join([...this.returns,v.type],this.scope.module,v.ir.span)
       : v.type;
-    if(fn.result.id!=="void") v=this.coerce(v,fn.result,v.ir.span);
+    if(fn.result.id!=="void"){
+      v=this.coerce(v,fn.result,v.ir.span);
+      fn.result=retainRows(this.types,fn.result,[...this.returns,v.type]);
+    }
     fn.view.result=fn.result.id;
     fn.view.body=fn.result.id==="void"?block([v.ir,unit(v.ir.span)],v.ir.span):v.ir;
     fn.view.effects=[...fn.needs.keys()];
   }
 
-  require(types:Ty[],span:Span) {
-    for(const t of types) if(!this.fn.needs.has(t.id)) this.fn.needs.set(t.id,span);
+  require(types:Ty[],span:Span,operation?:string) {
+    for(const t of types) this.world.rows.add(this.fn,span,{trait:t.id,operation});
+  }
+  forward(source:Checked,span:Span,mask?:Mask) {
+    this.world.rows.forward(source,{caller:this.fn,span,mask});
   }
   coerce(v:Value,t:Ty,span:Span):Value {
     this.relations.check(v.type,t,this.scope.module,span);
@@ -76,7 +103,7 @@ export class Body {
       this.world.receivers.add(v.type);
       return {type:t,ir:runtime(span,"trait",t.id,[snapshot(v)],{types:[v.type.id]}),fresh:true};
     }
-    return {...v,type:t};
+    return {...v,type:retainRows(this.types,t,[v.type])};
   }
   expr(e:Expr,expected?:Ty,discard=false):Value {
     const {span}=e;
@@ -106,7 +133,7 @@ export class Body {
         return {type:builtin("String"),ir:runtime(span,"text","String",parts.map(p=>p.ir),{types:parts.map(p=>p.type.id)})};
       }
       case "name":{
-        const local=this.locals.get(e.name);
+        const local=this.local(e.name);
         if(local){
           this.world.analysis.references.push({span,definition:local.span});
           return {...local.value,ir:{...local.value.ir,span}};
@@ -182,18 +209,20 @@ export class Body {
           if(rhs.type.kind!=="tuple" || rhs.type.args.length!==e.left.items.length) fail(span,"Incompatible tuple assignment");
           const v={type:rhs.type,ir:this.store(snapshot(rhs),items)};
           e.left.items.forEach((n,i)=>{
-            const lhs=this.expr(n);
+            const lhs=this.storage(this.expr(n));
             if(!lhs.place) fail(n.span,"Tuple assignment requires writable storage","access");
             const part=this.coerce(project(this,v,String(i),n.span),lhs.type,n.span);
+            this.written(lhs);
             items.push(runtime(n.span,"write","void",[lhs.place,snapshot(part)]));
           });
           return this.void(block(items,span));
         }
-        const lhs=this.expr(e.left);
+        const lhs=this.storage(this.expr(e.left));
         if(!lhs.place) fail(span,"Cannot assign to immutable storage","access");
         const rhs=this.expr(e.right,lhs.type);
         const v=e.op==="="?rhs:this.binary(e.op.slice(0,-1),lhs,rhs,span);
         const assigned=this.coerce(v,lhs.type,span);
+        this.written(lhs);
         return this.void(runtime(span,"write","void",[lhs.place,snapshot(assigned)]));
       }
       case "try": case "with":return handle(this,e,expected,discard);

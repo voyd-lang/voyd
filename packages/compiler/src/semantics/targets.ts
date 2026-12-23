@@ -12,8 +12,8 @@ export function emitCall(b:Body,sig:Signature,args:IR[],span:Span):Value {
   const {decl,trait}=sig;
   if(sig.operation){
     const type=sig.result!;
-    b.require([trait!],span);
     const operation=operationInfo(b.world,sig);
+    b.require([trait!],span,operation.id);
     return {type,ir:runtime(span,"perform",type.id,args,{operation})};
   }
   if(sig.dynamic) {
@@ -31,8 +31,8 @@ export function emitCall(b:Body,sig:Signature,args:IR[],span:Span):Value {
   }
   const f=b.world.function(sig);
   const type=f.result!;
-  const effects=sig.row && !sig.row.open ? sig.row.types : [...f.needs.keys()].map(x=>b.types.get(x));
-  b.require(effects,span);
+  if(sig.row) b.require(sig.row.types,span);
+  if(!sig.row || sig.row.open) b.forward(f,span);
   return {type,ir:{kind:"call",type:type.id,span,target:f.view.id,args}};
 }
 

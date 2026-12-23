@@ -4,6 +4,7 @@ import type { Body } from "./body.js";
 import { block, runtime, select, snapshot, type Value } from "./ir.js";
 import { byName, fieldVisible, hasParam, memberType, options, same, type Member, type Ty } from "./types.js";
 import type { IR } from "./codegen-view/index.js";
+import {segment} from "./access.js";
 import { lexicalExit } from "./exits.js";
 import { infer } from "./relations.js";
 
@@ -88,7 +89,7 @@ export function project(b:Body,v:Value,name:string,span:Span):Value {
   }
   const result=memberType(field,b.types);
   const place=v.place && runtime(span,"lens","$place",[v.place],{name});
-  return {type:result,ir:runtime(span,"field",result.id,[v.ir],{name}),place,path:v.path && v.path+"."+name};
+  return {type:result,ir:runtime(span,"field",result.id,[v.ir],{name}),place,path:v.path && v.path+"."+segment(name)};
 }
 
 export function collection(b:Body,e:Expression<"tuple"|"array"|"range">,expected?:Ty):Value {

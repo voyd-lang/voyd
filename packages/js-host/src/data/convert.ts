@@ -100,7 +100,7 @@ function convert(ctx: Context, current: Cursor): unknown {
       plan: type,
       value: input,
       path: at,
-      depth: depth + 1,
+      depth: plan.kind === "custom" ? depth : depth + 1,
     });
   const step = { ...current, next };
   if (plan.kind === "custom") return custom(ctx, plan, step);

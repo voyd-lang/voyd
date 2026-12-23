@@ -1,4 +1,5 @@
 import { checkConstants,checkConstantDependencies } from "./constants.js";
+import { Requirements } from "./requirements.js";
 import { validateTemplates } from "./templates.js";
 import { validateDeclarations } from "./declarations.js";
 import { linkData, linkShapes } from "./data.js";
@@ -20,6 +21,17 @@ export type Checked={view:FunctionView; result?:Ty; needs:Map<string,Span>};
 export const check=(request:CheckRequest):ProgramCodegenView=> new World(request).build();
 
 export class World {
+  readonly accessChecks:(()=>void)[]=[];
+  readonly rows=new Requirements();
+  // Distinguish a known implementation from a type annotation describing
+  // only an upper bound. Both have the same public function type.
+  readonly callbacks=new WeakMap<Ty,Checked>();
+  callable(type:Ty,fn:Checked):Ty {
+    const instance={...type};
+    this.callbacks.set(instance,fn);
+    return instance;
+  }
+  readonly limits=new Map<Checked,Signature>();
   readonly types:Types;
   readonly catalog:Catalog;
   readonly functions:Checked[]=[];
@@ -39,9 +51,26 @@ export class World {
     this.catalog=context??new Catalog(this.types,program);
   }
 
+  /** Type-check a potential overload without committing captures, effect
+   * edges, dynamic targets, locals or partial bodies from rejected signatures. */
+  probe(b:Body) {
+    const analysis={...this.analysis,definitions:[],references:[],diagnostics:[]};
+    const world=new World({program:this.program,analysis,options:this.options},this.catalog);
+    world.inherited=this;
+    const body=new Body(world,world.create(b.extent,b.fn.view.params,b.fn.result),b.scope);
+    body.fn.view.locals=[...b.fn.view.locals];
+    body.locals=new Map(b.locals);
+    body.loops=b.loops;
+    body.continuation=b.continuation;
+    return body;
+  }
+  private inherited?:World;
+
   build():ProgramCodegenView {
     validateDeclarations(this);
-    validateTemplates(new World(this,this.catalog));
+    const templates=new World(this,this.catalog);
+    validateTemplates(templates);
+    templates.verifyRows();
     const {entry}=this.program;
     for(const [name,refs] of entry.exports) {
       if(refs.length===1 && refs[0]!.decl.kind==="fn") this.exports.set(refs[0]!.decl,name);
@@ -56,7 +85,7 @@ export class World {
         this.exports.set(decl,entryName);
         this.tests.push({entryName,title:decl.test,span:decl.span});
       }
-      this.function(this.catalog.signature(c));
+      this.function(this.catalog.signature(c)).view.exportName=this.exports.get(decl);
     }
     for(const impl of this.catalog.impls){
       if(impl.module.trusted || impl.env.size) continue;
@@ -68,6 +97,7 @@ export class World {
     linkData(this);
     this.linkKeys();
     this.resolveDispatch();
+    this.verifyRows();
     checkConstantDependencies(this);
     const types=Object.create(null) as Record<string,TypeInfo>;
     for(const t of this.types.table.values()){
@@ -110,9 +140,9 @@ export class World {
         for(const receiver of this.receivers){
           if(targets[receiver.id] || !this.catalog.implements(receiver,sig.trait!)) continue;
           const candidates=this.catalog.methods(receiver,sig.decl.name,sig.trait)[1]!;
-          const c=candidates.find(x=>this.catalog.matchesRequirement(x,sig));
+          const c=candidates.map(x=>this.catalog.resolvedImplementation(x,sig)).find(candidate=>candidate!==undefined);
           if(!c) fail(sig.decl.span,"Missing implementation of "+sig.decl.name+" for "+receiver.id,"trait");
-          targets[receiver.id]=this.function(this.catalog.signature(c)).view.id;
+          targets[receiver.id]=this.function(c).view.id;
         }
       }
     }
@@ -129,15 +159,15 @@ export class World {
   function(sig:Signature):Checked {
     const {decl,module}=sig;
     const key=[module.name,decl.span.start,sig.receiver?.id,...[...sig.env.values()].map(layoutKey),
-      ...sig.params.map(p=>p.type.id)].join(";");
-    const hit=this.cache.get(key);
+      ...sig.params.map(p=>p.type.id+this.rows.describe(this.callbacks.get(p.type)))].join(";");
+    const hit=this.cache.get(key)??this.inherited?.cache.get(key);
     if(hit){
       if(!hit.result) fail(decl.span,"Recursive function needs an explicit result type");
       return hit;
     }
     const params=sig.params.map(p=>p.decl.mutable?"$place":p.decl.optional?this.types.optional(p.type).id:p.type.id);
-    const fn=this.create(decl.span,params,decl.test?this.types.get("void"):sig.result);
-    fn.view.exportName=decl.generics.length?undefined:this.exports.get(decl);
+    const declared=sig.result??this.catalog.resolvedRequirement(sig)?.result;
+    const fn=this.create(decl.span,params,decl.test?this.types.get("void"):declared);
     fn.view.debugName=module.name+"::"+decl.name;
     this.cache.set(key,fn);
     const body=new Body(this,fn,sig);
@@ -148,6 +178,8 @@ export class World {
       external?foreign(body,sig,external.args.id!,args):
       module.trusted && decl.attrs.some(a=>a.name==="intrinsic")?emitCall(body,sig,args,decl.span):
       fail(decl.span,"Function "+decl.name+" needs a body");
+    if(sig.chain && !["void","never"].includes(value.type.id) && value.path!=="self")
+      fail(value.ir.span,"A chain must finish like a void method and cannot return a different receiver","access");
     body.finish(value);
     if(!decl.result && !decl.test){
       const def=this.analysis.definitions.find(d=>d.span===(decl.nameSpan??decl.span));
@@ -157,10 +189,17 @@ export class World {
     return fn;
   }
 
+  /** A caller can finish before its recursive callee discovers an effect. */
+  private verifyRows() {
+    for(const [fn,sig] of this.limits) this.verifyRow(sig,fn);
+    this.accessChecks.forEach(check=>check());
+  }
+
   verifyRow(sig:Signature,fn:Checked) {
-    const {decl,trait}=sig;
-    const req=trait && this.catalog.requirements(trait).find(c=>c.decl.name===decl.name && this.catalog.matchesRequirement(sig,c));
-    const limit=req?this.catalog.signature(req).row??{open:false,types:[]}:sig.row;
+    this.limits.set(fn,sig);
+    const {decl}=sig;
+    const req=this.catalog.resolvedRequirement(sig);
+    const limit=req?req.row??{open:false,types:[]}:sig.row;
     for(const [id,span] of fn.needs){
       if(limit && !limit.open && !limit.types.some(t=>t.id===id))
         fail(span,"Effect "+id+" is outside the declared row","effect");

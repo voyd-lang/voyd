@@ -59,6 +59,8 @@ export class Relations {
     if(to.kind==="trait") return this.implementsTrait(from,to);
     if(from.kind==="union") return from.variants.every(t=>this.fits(t,to,m));
     if(to.kind==="union") return to.variants.some(t=>this.fits(from,t,m));
+    if(from.kind==="tuple" && to.kind==="tuple")
+      return from.args.length===to.args.length && from.args.every((t,i)=>this.fits(t,to.args[i]!,m));
     if(to.kind==="record"){
       return ["record","object","intersection"].includes(from.kind) && to.fields.every(field=>{
         const f=from.fields.find(x=>x.name===field.name);

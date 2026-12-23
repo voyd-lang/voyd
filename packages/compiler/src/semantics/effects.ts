@@ -5,6 +5,8 @@ import type { Signature } from "./catalog.js";
 import { implicitParam } from "./calls.js";
 import type { IR } from "./codegen-view/index.js";
 import { checkContinuation } from "./continuations.js";
+import {checkConflicts,forwardLoans,type Loan} from "./access.js";
+import type { Mask } from "./requirements.js";
 import { scopedResult } from "./exits.js";
 import { closure, lift } from "./functions.js";
 import { block, get, read, runtime, snapshot, type Value } from "./ir.js";
@@ -52,13 +54,14 @@ export function handle(b:Body,e:Expression<"try"|"with">,expected?:Ty,discard=fa
       register(sig,cb,h.span);
     }
   }
-  const remaining=new Set(child.fn.needs.keys());
+  const mask:Mask=new Map();
   for(const [trait,ids] of handled){
     const missing=operations(b,trait).find(req=>!ids.has(operationInfo(b.world,req).id));
-    if(!missing) remaining.delete(trait.id);
-    else if(e.kind==="try" && !e.open) fail(span,"Incomplete handler, missing operation "+missing.decl.name,"effect");
+    mask.set(trait.id,missing?ids:"all");
+    if(missing && e.kind==="try" && !e.open) fail(span,"Incomplete handler, missing operation "+missing.decl.name,"effect");
   }
-  b.require([...remaining].map(id=>b.types.get(id)),span);
+  forwardLoans(b,child.loans,mask);
+  b.forward(child.fn,span,mask);
   const op=e.kind==="try"?"prompt":"with";
   const exits=child.exits;
   const raw=runtime(span,op,exits.size?"$completion":type.id,[work.ir,...callbacks],
@@ -82,7 +85,7 @@ function installOperation(b:Body,{req,receiver,place,span}:{req:Signature;receiv
   const base=get(span,0,"$place");
   const args=[sig.params[0]!.decl.mutable?base:read(base,receiver),...params.map((t,i)=>get(span,i+1,t))];
   child.finish(emitCall(child,sig,args,span));
-  b.require([...fn.needs.keys()].map(id=>b.types.get(id)),span);
+  b.forward(fn,span);
   return closure(fn,b.types.get("$continuation"),[place],span).ir;
 }
 
@@ -100,7 +103,7 @@ function selectOperation(b:Body,h:Handler):Signature {
   return sig;
 }
 
-function clause(b:Body,{h,sig,answer,loans}:{h:Handler;sig:Signature;answer:Ty;loans:Set<string>}):IR {
+function clause(b:Body,{h,sig,answer,loans}:{h:Handler;sig:Signature;answer:Ty;loans:Loan[]}):IR {
   const {span,mode}=h;
   const result=mode==="tail"?sig.result!:answer;
   const params:Parameter[]=[
@@ -110,11 +113,11 @@ function clause(b:Body,{h,sig,answer,loans}:{h:Handler;sig:Signature;answer:Ty;l
   const never=(e:Expr)=>e.kind==="call" && e.callee.kind==="name" &&
     b.scope.module.lookup(e.callee.name).some(r=>r.decl.kind==="fn" && r.decl.result?.kind==="name" && r.decl.result.name==="never");
   checkContinuation(h,never);
-  const {child,captures,free}=lift(b,{expr:h.body,params,result,span,mode:"handler"});
-  for(const name of loans) if(free.has(name)) fail(free.get(name)!,"Handler conflicts with exclusive access to "+name,"access");
+  const {child,captures,uses}=lift(b,{expr:h.body,params,result,span,mode:"handler"});
+  checkConflicts(b,{loans,uses,trait:sig.trait!.id,operation:operationInfo(b.world,sig).id});
   child.continuation={mode,handle:get(span,captures.length,"$continuation"),argument:sig.result!,answer};
   child.finish(child.expr(h.body,result,result.id==="void"));
-  b.require([...child.fn.needs.keys()].map(id=>b.types.get(id)),span);
+  b.forward(child.fn,span);
   return closure(child.fn,b.types.get("$continuation"),captures,span).ir;
 }
 

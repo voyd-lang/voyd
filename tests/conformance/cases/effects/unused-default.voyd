@@ -1,0 +1,7 @@
+trait Clock
+  fn now(self) -> i32
+
+fn sample(t: i32 = Clock::now()): () -> i32
+  t
+
+pub fn main() -> i32 = sample(7)

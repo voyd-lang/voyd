@@ -1,3 +1,4 @@
+import {lend,overlaps} from "./access.js";
 import {continueCall} from "./effects.js";
 import type { Arg, Expression, FnDecl, Param } from "../parser/ast.js";
 import { CompileError, fail, type Span } from "../source.js";
@@ -20,7 +21,11 @@ export function call(b:Body,e:Expression<"call">,expected?:Ty):Value {
   if(callee.kind==="member"){
     const typeArgs=callee.args.map(t=>b.types.resolve(t,b.scope));
     const trait=callee.trait && b.types.resolve(callee.trait,b.scope);
-    const method=(receiver:Value)=>invokeMethod(b,receiver,{name:callee.name,args,span,expected,typeArgs,trait,nameSpan:callee.nameSpan??callee.span});
+    const method=(receiver:Value)=>{
+      if(!trait && receiver.type.fields.some(f=>f.name===callee.name && f.type.fn))
+        return invokeClosure(b,project(b,receiver,callee.name,callee.span),e);
+      return invokeMethod(b,receiver,{name:callee.name,args,span,expected,typeArgs,trait,nameSpan:callee.nameSpan??callee.span});
+    };
     return callee.optional?optionalAccess(b,callee.receiver,method):method(b.expr(callee.receiver));
   }
   if(callee.kind!=="name" || b.locals.has(callee.name) || b.scope.module.lookup(callee.name,callee.span).some(r=>r.decl.kind==="const")) return invokeClosure(b,b.expr(callee),e);
@@ -85,19 +90,26 @@ function choose(b:Body,req:Request,groups:Candidate[][]):Value {
   const labels=args.flatMap(a=>a.label?[a.label]:[]);
   if(new Set(labels).size!==labels.length) fail(span,"Duplicate argument label","overload");
   let error:CompileError|undefined;
-  for(const group of groups){
+  const viable=groups.map(group=>group.flatMap(c=>{
+    const {generics}=c.decl;
+    if(req.typeArgs?.length && req.typeArgs.length!==generics.length) return [];
+    const env=b.types.variables(generics,c.module,c.env);
+    const sig=b.catalog.signature({...c,env});
+    if(sig.operation) sig.params=sig.params.slice(1);
+    const binding=bindArgs(sig.params,args);
+    return binding?[{sig,binding}]:[];
+  })).filter(group=>group.length);
+  for(const [index,group] of viable.entries()){
+    const unique=group.length===1 && index===viable.length-1;
+    if(unique) {
+      const {sig,binding}=group[0]!;
+      return apply(b,req,match(b,req,{sig,binding,contextual:true}));
+    }
     const applicable:Match[]=[];
-    for(const c of group){
-      const {generics}=c.decl;
-      if(req.typeArgs?.length && req.typeArgs.length!==generics.length) continue;
-      const env=b.types.variables(generics,c.module,c.env);
-      req.typeArgs?.forEach((t,i)=>env.set(generics[i]!.name,t));
-      const sig=b.catalog.signature({...c,env});
-      if(sig.operation) sig.params=sig.params.slice(1);
-      const binding=bindArgs(sig.params,args);
-      if(!binding) continue;
+    for(const candidate of group) {
       try {
-        applicable.push(match(b,req,sig,binding));
+        const isolated=b.world.probe(b);
+        applicable.push(match(isolated,req,candidate));
       } catch(err){
         if(!(err instanceof CompileError)) throw err;
         error??=err;
@@ -107,7 +119,7 @@ function choose(b:Body,req:Request,groups:Candidate[][]):Value {
     applicable.sort((a,c)=>c.score-a.score);
     if(applicable[0]!.score===applicable[1]?.score) fail(span,"Ambiguous overload for "+name,"overload");
     const selected=applicable[0]!;
-    return apply(b,req,selected);
+    return apply(b,req,match(b,req,{...selected,contextual:true}));
   }
   if(error) throw error;
   if(!groups.some(g=>g.length)) fail(span,"Unknown function or method "+name,"resolve");
@@ -132,14 +144,26 @@ function bindArgs(params:Parameter[],args:Input[]):number[][]|undefined {
 }
 
 const grouped=(a:Input,p:Parameter)=>!a.label && !!p.decl.label;
-function match(b:Body,req:Request,sig:Signature,binding:number[][]):Match {
+type CandidateMatch={sig:Signature;binding:number[][];contextual?:boolean};
+function match(b:Body,req:Request,{sig,binding,contextual}:CandidateMatch):Match {
   const slots=new Map<string,Ty>();
+  for(const [i,t] of (req.typeArgs??[]).entries()){
+    const variable=sig.env.get(sig.decl.generics[i]!.name)!;
+    slots.set(variable.id,t);
+  }
+  // A result context can supply a hint to a nested generic call only
+  // after argument labels and types have left a single target.
+  const context=new Map(slots);
+  if(contextual && sig.result && req.expected) infer(sig.result,req.expected,context);
   let score=0;
   const values=req.args.map((a,index)=>{
     const p=sig.params[binding[index]![0]!]!;
     const t=substitute(b.types,p.type,slots);
-    const hint=grouped(a,p) || t.kind==="param" ? undefined : t;
-    const v=a.checked??b.expr(a.value,hint);
+    const contextualType=substitute(b.types,t,context);
+    const hint=grouped(a,p) || contextualType.kind==="param" && b.unresolved(contextualType)
+      ? undefined : contextualType;
+    const evaluated=a.checked??b.expr(a.value,hint);
+    const v=a.mutable?b.storage(evaluated):evaluated;
     const literal=a.value.kind==="unary" && ["-","+"].includes(a.value.op)?a.value.value:a.value;
     if(literal.kind==="number" && !/[if](32|64)$/.test(literal.raw)) {
       const preferred=!/^0x/i.test(literal.raw) && /[.eE]/.test(literal.raw)?"f64":"i32";
@@ -158,7 +182,8 @@ function match(b:Body,req:Request,sig:Signature,binding:number[][]):Match {
       const pattern=param.type;
       infer(pattern,source,slots);
       const want=substitute(b.types,pattern,slots);
-      const ok=b.relations.fits(source,want,b.scope.module) ||
+      const ok=!!source.fn && !!want.fn && sameFunctionShape(b,source,want) ||
+        b.relations.fits(source,want,b.scope.module) ||
         param.decl.optional && b.relations.fits(source,b.types.optional(want),b.scope.module);
       if(!ok && !hasParam(want)){
         if(param.decl.mutable) fail(a.span,"Writable storage must match exactly. Expected "+want.id+" but found "+source.id,"access");
@@ -172,9 +197,49 @@ function match(b:Body,req:Request,sig:Signature,binding:number[][]):Match {
     }
     return v;
   });
+  inferConstraints(b,sig,slots);
+  for(const variable of sig.env.values()){
+    const actual=slots.get(variable.id);
+    if(!actual || !variable.bound) continue;
+    const constraint=substitute(b.types,variable.bound,slots);
+    if(!b.unresolved(constraint)) {
+      if(!b.relations.fits(actual,constraint,b.scope.module))
+        fail(req.span,"Type "+actual.id+" does not satisfy "+constraint.id,"trait");
+      score+=1;
+    }
+  }
   // Prefer a concrete receiver implementation over a generic extension.
   if(sig.receiver) score-=sig.env.size-sig.decl.generics.length;
   return {sig,values,binding,score,slots};
+}
+
+function sameFunctionShape(b:Body,source:Ty,target:Ty) {
+  const a=source.fn!,t=target.fn!;
+  return a.params.length===t.params.length && a.params.every((p,i)=>same(p.type,t.params[i]!.type) &&
+    p.decl.label===t.params[i]!.decl.label && p.decl.optional===t.params[i]!.decl.optional) &&
+    b.relations.fits(a.result,t.result,b.scope.module);
+}
+
+function inferConstraints(b:Body,sig:Signature,slots:Map<string,Ty>) {
+  let changed=true;
+  while(changed) {
+    const initial=slots.size;
+    for(const variable of sig.env.values()) {
+      const actual=slots.get(variable.id);
+      if(!actual || !variable.bound) continue;
+      const unresolved=substitute(b.types,variable.bound,slots);
+      for(const trait of unresolved.kind==="intersection"?unresolved.args:[unresolved]) {
+        if(trait.kind!=="trait" || !hasParam(trait)) continue;
+        const witnesses=b.catalog.impls.flatMap(impl=>{
+          if(impl.trait?.origin?.id!==trait.origin?.id) return [];
+          const witness=b.catalog.match(impl,actual)?.trait;
+          return witness?[witness]:[];
+        });
+        if(witnesses.length===1) infer(trait,witnesses[0]!,slots);
+      }
+    }
+    changed=initial!==slots.size;
+  }
 }
 
 function apply(b:Body,req:Request,m:Match):Value {
@@ -221,6 +286,11 @@ function apply(b:Body,req:Request,m:Match):Value {
   }
   defaults(b,chosen,ordered,prepare);
   const value=emitCall(b,chosen,ordered,span);
+  if(paths.length) {
+    const fn=value.ir.kind==="call"?b.world.function(chosen):undefined;
+    const operation=value.ir.kind==="runtime"?value.ir.data?.operation?.id:undefined;
+    lend(b,paths,{fn,operation,row:chosen.row?.types});
+  }
   if(chosen.chain){
     const type=chosen.receiver!;
     const place=block([...prepare,value.ir,ordered[0]!],span,"$place");
@@ -233,17 +303,20 @@ function argument(b:Body,{p,arg,v,paths,group,span,borrowHazard=true}:{borrowHaz
   const {decl,type}=p;
   if(decl.mutable){
     if(group || !(arg.implicit || arg.mutable)) fail(span,"Mutable argument "+decl.name+" requires an explicit ~ marker","access");
-    if(!same(v.type,type)) fail(span,"Mutable storage must match exactly: "+type.id+" required, found "+v.type.id,"access");
+    const storage=b.storage(v);
+    if(!same(storage.type,type)) fail(span,"Mutable storage must match exactly: "+type.id+" required, found "+storage.type.id,"access");
     if(v.path){
       const path=v.path;
-      if(paths.some(x=>x===path || x.startsWith(path+".") || path.startsWith(x+"."))) fail(span,"Exclusive arguments overlap at "+path,"access");
-      paths.push(path); b.loans.add(path.split(".")[0]!);
+      if(paths.some(x=>overlaps(x,path))) fail(span,"Exclusive arguments overlap at "+path,"access");
+      paths.push(path);
     }
     if(v.place) return v.place;
     if(arg.implicit && v.fresh) return runtime(span,"cell","$place",[v.ir]);
     fail(span,"Mutable argument requires writable storage, found immutable value","access");
   }
   if(arg.mutable) fail(span,"Unexpected mutable argument marker ~","access");
+  if(v.type.fn && type.fn && !b.relations.fits(v.type,type,b.scope.module))
+    fail(arg.span,"Callback parameters, return type or effect row exceed the declared bound","effect");
   const actual=decl.optional?wrapOptional(b,v,type,arg.span):b.coerce(v,type,arg.span);
   // Ordinary parameters are non-writable. A callee that stores a value
   // snapshots it at that boundary. Stage an explicit snapshot on observable
@@ -283,7 +356,10 @@ function invokeClosure(b:Body,closure:Value,e:Expression<"call">):Value {
     ordered[pos]=b.store(argument(b,{p,arg,v,paths,group:false,span}),prepare);
   });
   fn.params.forEach(({decl},i)=>{if(!ordered[i] && decl.optional) ordered[i]=none(b,span).ir;});
-  b.require(fn.row?.types??[],span);
+  const implementation=b.world.callbacks.get(closure.type);
+  lend(b,paths,{fn:implementation,row:fn.row?.types});
+  if(implementation) b.forward(implementation,span);
+  b.require(fn.row?.types.filter(t=>!implementation?.needs.has(t.id))??[],span);
   const result=runtime(span,"invoke",fn.result.id,[target,...ordered]);
   return {type:fn.result,ir:block([...prepare,result],span)};
 }

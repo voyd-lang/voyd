@@ -3,6 +3,7 @@ import type { Analysis, CompileOptions } from "../../../api.js";
 import { World } from "../../check.js";
 import { validateDeclarations } from "../../declarations.js";
 import { link } from "../../linker/index.js";
+import { operationInfo } from "../../targets.js";
 import { byName } from "../../types.js";
 
 // Stop before checking bodies. This exercises the symbolic catalog, the
@@ -86,6 +87,40 @@ impl<T: { key: String }> Read for T
     ]);
   });
 
+  it("binds renamed method parameters without confusing specialized overloads", () => {
+    const world = linkedWorld(`trait Pick<Seed>
+  fn pick<T>(self, seed: Seed, value: T) -> T
+  fn pick(self, seed: Seed, value: i32) -> i32
+object Reader {}
+impl Pick<String> for Reader
+  fn pick(self, seed: String, value: i32) -> i32 = value + 1
+  fn pick<U>(self, seed: String, number: U) -> U = number`);
+    validateDeclarations(world);
+    const { catalog, types } = world;
+    const { trait, target } = catalog.impls[0]!;
+    const req = catalog.requirements(trait!)[0]!;
+    const signature = catalog.signature({
+      ...req,
+      env: new Map(req.env).set("T", types.get("i32")),
+    });
+    const [concrete, generic] = catalog.methods(target, "pick", trait)[1]!;
+    expect(
+      catalog.resolvedImplementation(concrete!, signature),
+    ).toBeUndefined();
+    const selected = catalog.resolvedImplementation(generic!, signature)!;
+    expect(selected.env.get("U")).toBe(types.get("i32"));
+    expect(selected.receiver).toBe(target);
+    const contract = catalog.resolvedRequirement(selected)!;
+    expect(contract.decl).toBe(req.decl);
+    expect(contract.env.get("T")).toBe(types.get("i32"));
+    expect(contract.params.map((p) => p.type.id)).toEqual([
+      target.id,
+      "String",
+      "i32",
+    ]);
+    expect(contract.result).toBe(selected.result);
+  });
+
   it("checks visibility again before returning a cached nominal specialization", () => {
     const world = linkedWorld(`mod hidden
   pub object Box<T: { x: i32 }> { value: T }
@@ -104,6 +139,18 @@ use self::hidden::{ Box, Point }`);
     expect(types.instantiate(box, args, local)).toBe(cached);
   });
 
+  it("revalidates an alias resolved while indexing an implementation", () => {
+    const world = linkedWorld(`trait Marker
+object Limited<T: Marker> { pub x: T }
+type Invalid = Limited<i32>
+impl Invalid
+  fn identity(self) -> i32 = 0`);
+    expect(world.catalog.impls[0]!.target.name).toBe("Limited");
+    expect(() => validateDeclarations(world)).toThrow(
+      /does not satisfy.*Marker/,
+    );
+  });
+
   it("ties recursive nominal fields after a finite permutation", () => {
     const world = linkedWorld("object List<T, U> { next: List<U, T> }");
     validateDeclarations(world);
@@ -115,6 +162,43 @@ use self::hidden::{ Box, Point }`);
       list.decl.span,
     );
     expect(root.fields[0]!.type.fields[0]!.type).toBe(root);
+  });
+
+  it("stabilizes a growing set of alternatives after flattening the union", () => {
+    const world = linkedWorld(`object Leaf {}
+object End {}
+object List<T> { next: List<T | End> }`);
+    validateDeclarations(world);
+    const { types, program } = world;
+    const leaf = byName(program.entry, "Leaf")!;
+    const list = byName(program.entry, "List")!;
+    const item = types.instantiate(leaf, [], leaf.decl.span);
+    const root = types.instantiate(list, [item], list.decl.span);
+    const next = root.fields[0]!.type;
+    expect(next.args[0]!.variants).toHaveLength(2);
+    expect(next.fields[0]!.type).toBe(next);
+  });
+
+  it("checks intersections after closing recursive fields and detecting expansion", () => {
+    const world = linkedWorld(`trait Visit
+object Node { next: Node & Visit, tagged: Node & { tag: i32 } }`);
+    validateDeclarations(world);
+    const node = byName(world.program.entry, "Node")!;
+    const type = world.types.instantiate(node, [], node.decl.span);
+    expect(type.fields[0]!.type.fields[0]!.type).toBe(type.fields[0]!.type);
+    expect(
+      type.fields[1]!.type.fields.some((field) => field.name === "tag"),
+    ).toBe(true);
+    const growing = linkedWorld(`trait Visit
+object Node<T> { next: Node<(T, T)> & Visit }`);
+    expect(() => validateDeclarations(growing)).toThrow(
+      /Unbounded recursive specialization/,
+    );
+    const conflict = linkedWorld(`object Node { tag:i32 }
+type Bad = Node & { tag: String }`);
+    expect(() => validateDeclarations(conflict)).toThrow(
+      /Conflicting intersection field/,
+    );
   });
 
   it("installs F-bounds before proving them and stops expansive constraint cycles symbolically", () => {
@@ -135,6 +219,10 @@ use self::hidden::{ Box, Point }`);
 });
 
 describe("declaration boundaries", () => {
+  it("diagnoses a reserved path root before looking up a trait by name", () => {
+    expect(() => linkedWorld("trait self")).toThrow(/reserved.*module path/);
+  });
+
   it("distinguishes quoted fields and rejects names impersonating type applications", () => {
     const world = linkedWorld(`type Pair = { x: i32, y: i32 }
 type Single = { 'x:i32,y': i32 }`);
@@ -192,6 +280,51 @@ object 'Box<i32>' { other: String }`);
       expect(world.program.modules).toHaveLength(1);
       expect(() => validateDeclarations(world)).toThrow(/reserved/);
     }
+  });
+
+  it("derives matching operation IDs from declarations and selected calls", () => {
+    const world = linkedWorld(`@effect(id: "example.reader")
+trait Reader<T>
+  fn read(self, { offset: i32 }) -> T
+  fn read(self, { limit: i32 }) -> T
+  @operation(id: "example.reader.convert")
+  fn convert<U>(self, value: U) -> T
+trait Plain<T>
+  fn read(self) -> T`);
+    validateDeclarations(world);
+    const { types, program, catalog } = world;
+    const ids = (name: string, type: string) => {
+      const owner = byName(program.entry, name)!;
+      const trait = types.instantiate(
+        owner,
+        [types.get(type)],
+        owner.decl.span,
+      );
+      return catalog.requirements(trait).map((req) => {
+        const env = new Map(req.env);
+        for (const parameter of req.decl.generics)
+          env.set(parameter.name, types.get("bool"));
+        const handler = catalog.signature({ ...req, env });
+        const call = {
+          ...handler,
+          operation: true,
+          params: handler.params.slice(1),
+        };
+        expect(operationInfo(world, call)).toEqual(
+          operationInfo(world, handler),
+        );
+        return operationInfo(world, handler).id;
+      });
+    };
+    expect(ids("Reader", "i32")).toEqual([
+      "example.reader<i32>::read(offset:i32)",
+      "example.reader<i32>::read(limit:i32)",
+      "example.reader.convert<i32,bool>",
+    ]);
+    expect(ids("Reader", "String")[2]).toBe(
+      "example.reader.convert<String,bool>",
+    );
+    expect(ids("Plain", "i32")).toEqual(["src::main::Plain<i32>::read()"]);
   });
 
   it("requires concrete, finite adapter DTOs before emitting foreign calls", () => {

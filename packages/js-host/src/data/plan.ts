@@ -89,13 +89,31 @@ export function planFor(types: Types, root: string): Plan {
         write,
       };
     }
+    // Wire containers consume an input level. Delay their children until
+    // the container is registered, so a CustomDto can itself be represented
+    // by Array<Self>. Direct cycles of only custom conversions still fail.
     if (metadata.id.startsWith("Array<") && info.args?.length === 1) {
-      return { ...metadata, kind: "array", element: resolve(info.args[0]) };
+      const item = info.args[0];
+      let element: Plan;
+      pending.push(() => {
+        element = resolve(item);
+      });
+      return {
+        ...metadata,
+        kind: "array",
+        get element() {
+          return element;
+        },
+      };
     }
     if (info.kind === "tuple") {
       const items = info.args ?? info.fields?.map((field) => field.type);
       if (!items) unsupported(id);
-      return { ...metadata, kind: "tuple", items: items.map(resolve) };
+      const plan: Plan = { ...metadata, kind: "tuple", items: [] };
+      pending.push(() => {
+        plan.items = items.map(resolve);
+      });
+      return plan;
     }
     if (info.kind === "object" || info.kind === "record") {
       const plan: RecordPlan = {
@@ -104,9 +122,6 @@ export function planFor(types: Types, root: string): Plan {
         nominal: info.kind === "object",
         fields: [],
       };
-      // Finish references only after their containing arrays, tuples and
-      // unions have a node. This handles an Array<Node> root with recursive
-      // children as well as a Node root with the exact same graph.
       pending.push(() => {
         for (const field of info.fields ?? []) {
           if (field.private) unsupported(id, "public DTO fields");
@@ -122,30 +137,10 @@ export function planFor(types: Types, root: string): Plan {
     }
     if (info.kind === "union" && info.variants?.length) {
       const plan: Plan = { ...metadata, kind: "union", variants: [] };
-      const members = info.variants.map(resolve);
-      for (const member of members) {
-        const tag = members.some(
-          (other) => other.id !== member.id && other.name === member.name,
-        )
-          ? member.id
-          : member.name;
-        if (member.kind !== "custom" && (member.kind !== "record" || !member.nominal))
-          unsupported(member.id, "a nominal payload");
-        if (member.kind === "custom" ||
-          types[member.id]?.fields?.some(field=>field.name==="$variant")) {
-          const payload: RecordPlan = {
-            id: member.id,
-            name: member.name,
-            doc: member.doc,
-            kind: "record",
-            nominal: true,
-            fields: [{ name: "value", optional: false, type: member }],
-          };
-          plan.variants.push({ tag, payload, wrapped: true });
-          continue;
-        }
-        plan.variants.push({ tag, payload: member });
-      }
+      const variants = info.variants;
+      pending.push(() => {
+        plan.variants = variantPlans(types, variants.map(resolve));
+      });
       return plan;
     }
     return unsupported(id);
@@ -156,6 +151,38 @@ export function planFor(types: Types, root: string): Plan {
   building.forEach((node, id) => ready.set(id, node));
   plans.set(types, ready);
   return plan;
+}
+
+function variantPlans(types: Types, members: Plan[]): Variant[] {
+  return members.map((member) => {
+    const tag = members.some(
+      (other) => other.id !== member.id && other.name === member.name,
+    )
+      ? member.id
+      : member.name;
+    if (
+      member.kind !== "custom" &&
+      (member.kind !== "record" || !member.nominal)
+    )
+      unsupported(member.id, "a nominal payload");
+    if (
+      member.kind !== "custom" &&
+      !types[member.id]?.fields?.some((f) => f.name === "$variant")
+    )
+      return { tag, payload: member };
+    return {
+      tag,
+      wrapped: true,
+      payload: {
+        id: member.id,
+        name: member.name,
+        doc: member.doc,
+        kind: "record",
+        nominal: true,
+        fields: [{ name: "value", optional: false, type: member }],
+      },
+    };
+  });
 }
 
 /** The versioned external package format currently represents trees only. */

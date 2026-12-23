@@ -104,6 +104,40 @@
       ]
     },
     {
+      "id": "effects.erased-callback",
+      "entry": "cases/effects/erased-callback.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.erased-callback.rejected",
+          "title": "annotations and storage retain the actual requirements of a callback",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "source.read()",
+            "code": "effect",
+            "mentions": ["Clock"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.handler-capture",
+      "entry": "cases/effects/handler-capture.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.handler-capture.rejected",
+          "title": "a handler cannot capture the storage exclusively lent by the suspended call",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "let bypass = () => n",
+            "code": "access",
+            "mentions": ["exclusive"]
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.handlers",
       "entry": "cases/effects/handlers.voyd",
       "modes": ["debug", "optimized"],
@@ -188,6 +222,22 @@
       ]
     },
     {
+      "id": "effects.open-subset",
+      "entry": "cases/effects/open-subset.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.open-subset.specific",
+          "title": "partial handlers eliminate only the operations requested by known callbacks",
+          "entryName": "specific",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.overload",
       "entry": "cases/effects/overload.voyd",
       "modes": ["debug", "optimized"],
@@ -216,6 +266,48 @@
             "kind": "diagnostic",
             "code": "effect",
             "at": "Format::show(tail, value):"
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.precise-loans",
+      "entry": "cases/effects/precise-loans.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.precise-loans.independent-fields",
+          "title": "a handler can read, capture and write a sibling of a lent field",
+          "entryName": "independent_fields",
+          "expect": {
+            "kind": "equals",
+            "value": 69
+          }
+        },
+        {
+          "id": "effects.precise-loans.disjoint-in-time",
+          "title": "access before and after the operation does not overlap the handler",
+          "entryName": "disjoint_in_time",
+          "expect": {
+            "kind": "equals",
+            "value": 117
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.row-cycle",
+      "entry": "cases/effects/row-cycle.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.row-cycle.rejected",
+          "title": "a recursive back edge participates in ordinary effect inference",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "b(0)",
+            "code": "effect",
+            "mentions": ["Clock"]
           }
         }
       ]
@@ -398,6 +490,23 @@
             "kind": "diagnostic",
             "code": "effect",
             "at": "Read::value(tail, value: i32):"
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.unused-default",
+      "entry": "cases/effects/unused-default.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.unused-default.rejected",
+          "title": "an unused default must fit the promised bound",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "Clock::now()",
+            "code": "effect",
+            "mentions": ["Clock"]
           }
         }
       ]
@@ -758,6 +867,31 @@
             "code": "access",
             "at": "tail(balance + 1)",
             "mentions": ["balance"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "runtime.inference",
+      "entry": "cases/runtime/inference.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "runtime.inference.nested",
+          "title": "a unique expected result and a unique trait witness solve nested generics",
+          "entryName": "nested",
+          "expect": {
+            "kind": "equals",
+            "value": 7
+          }
+        },
+        {
+          "id": "runtime.inference.mutable-union",
+          "title": "a narrowed read retains the declared writable slot",
+          "entryName": "mutable_union",
+          "expect": {
+            "kind": "equals",
+            "value": 4
           }
         }
       ]
@@ -1175,6 +1309,23 @@
       ]
     },
     {
+      "id": "traits.default-effect",
+      "entry": "cases/traits/default-effect.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "traits.default-effect.rejected",
+          "title": "unused default methods still promise an empty effect row",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "Clock::now()",
+            "code": "effect",
+            "mentions": ["Clock"]
+          }
+        }
+      ]
+    },
+    {
       "id": "traits.witness",
       "entry": "cases/traits/witness.voyd",
       "modes": ["debug", "optimized"],
@@ -1266,6 +1417,23 @@
       ]
     },
     {
+      "id": "typing.default-scope",
+      "entry": "cases/typing/default-scope.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.default-scope.rejected",
+          "title": "a later parameter is not visible even if callers supply all arguments",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "n: i32 = other",
+            "code": "resolve",
+            "mentions": ["other"]
+          }
+        }
+      ]
+    },
+    {
       "id": "typing.dictionary-key",
       "entry": "cases/typing/dictionary-key.voyd",
       "modes": ["debug", "optimized"],
@@ -1278,6 +1446,23 @@
             "code": "type",
             "at": "Dict<Read, i32>",
             "mentions": ["Eq", "Hash"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.explicit-bound",
+      "entry": "cases/typing/explicit-bound.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.explicit-bound.rejected",
+          "title": "explicit type arguments satisfy the same bounds as inferred ones",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "identity<i32>(3)",
+            "code": "trait",
+            "mentions": ["Labeled"]
           }
         }
       ]
@@ -1462,6 +1647,23 @@
             "code": "match",
             "at": "item.match",
             "mentions": ["Waiting"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.narrowed-lend",
+      "entry": "cases/typing/narrowed-lend.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.narrowed-lend.rejected",
+          "title": "lending the declared union invalidates a narrower refinement",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "return item.a",
+            "code": "type",
+            "mentions": ["field"]
           }
         }
       ]

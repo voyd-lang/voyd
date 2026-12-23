@@ -199,8 +199,10 @@ pub fn triple(value: i32) -> i32
 @external(id: "tests:runtime/math@1")
 pub fn remote(value: i32): Database -> i32
 
+let base_amount: i32 = triple(7)
+
 pub fn via_adapter(): Database -> i32
-  remote(triple(7))
+  remote(base_amount)
 `;
 
 // Resuming into a non-tail clause needs a real delimited continuation even

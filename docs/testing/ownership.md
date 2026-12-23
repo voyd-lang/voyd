@@ -1,48 +1,26 @@
-# Test Ownership
+# Test ownership
 
-Voyd separates tests by the contract they protect. Tests are not collected in
-one directory: implementation tests stay beside their implementation, while
-portable language behavior and cross-package behavior have dedicated suites.
+Choose the owner by what would break. If another compiler must pass a case unchanged, put the observable behavior in [language conformance](conformance.md). A test that needs several public packages working together belongs in integration. Keep the rest next to the contract being tested.
 
-## Placement Rule
+| Location | Contract |
+| --- | --- |
+| `voyd-rewrite/language.voyd` and `language.test.ts` | The frozen language examples and acceptance harness. Keep this pair intact. |
+| `tests/conformance` | New source programs, diagnostic locations, return values, panics, ordered host requests and required Wasm behavior. |
+| `packages/compiler` | Parser trees, symbol links, implementation selection, typed control flow, lowering and Wasm emission details. |
+| `packages/sdk` | Public options, virtual sources, build results, caching, documentation, test reports and adapter discovery. |
+| `packages/js-host`, `packages/package-adapter` and `packages/lib` | Host scheduling, value storage, wire validation, adapter contracts and shared utilities. |
+| `tests/integration` | Compiled calls through public runtime boundaries, typed host data, live web routes, VX hydration and the Reading Room application. |
+| `apps/cli` | Command parsing and wiring, diagnostics, exit status, source execution and installed distributions. |
+| Other products and libraries | Package-specific contracts, for example editor navigation, playground state, DOM reconciliation and native `*.test.voyd` library behavior. |
+| `scripts` | Repository tooling, release validation and test orchestration. |
+| `tests/performance` | Opt-in counters, timing comparisons and larger workloads. |
 
-Ask whether a different Voyd compiler implementation should pass the test
-unchanged.
+Keep each semantic assertion in one place. For example, a portable case checks which union arms are missing. A compiler unit may inspect the coverage algorithm's internal witness. An editor test can check that a reference leads to the right declaration. Reuse a compiled fixture across related entrypoints, especially when loading the standard library. Record the boundary and measured cost of a new slow test.
 
-- If yes, put the observable expectation in `tests/conformance`.
-- If no, put the test beside the implementation it describes.
-- If the behavior only exists when several public packages are composed, put
-  it in `tests/integration`.
+## Review the inventory
 
-A feature commonly has focused compiler units plus one representative
-conformance case. This is intentional boundary coverage, not duplication.
+After adding, removing or moving a test file, run `npm run update:test-inventory`. Review the [ledger](test-inventory.json) and replace every `needs-review` with a disposition and a rationale naming the specific contract. Review rewritten files even when their paths stayed the same. The update preserves existing decisions by path and owner.
 
-## Ownership Matrix
+Compiler entries require a `reviewed` date. Use `compiler-local` for implementation-only checks. A `compiler-local-with-portable-signal` entry lists exact manifest case IDs in `portableCaseIds`. Use `compiler-local-portable-gap` for missing coverage or `compiler-local-with-portable-signal-and-gap` for partial coverage. Record the missing observation in `portableGap` and include IDs only for existing coverage.
 
-| Layer                                  | Owns                                                                                                                          | Avoid                                                                             |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `packages/compiler`                    | Parser, binding, typing, lowering, optimization, codegen internals, compiler-only contracts                                   | CLI behavior and portable expectations expressed through internal data structures |
-| `tests/conformance`                    | Source acceptance/rejection, stable diagnostic codes, runtime results and traps, module semantics, required Wasm ABI behavior | Compiler-internal imports, HIR/AST layouts, SDK-specific lifecycle behavior       |
-| `tests/integration`                    | SDK + compiler + std + host composition, filesystem/network adapters, packaging, VX DOM, web                                  | Fine-grained compiler algorithms or CLI argument parsing                          |
-| `packages/sdk`                         | Public SDK result shapes, option translation, caching, lifecycle and adapter contracts                                        | General language semantics and std behavior                                       |
-| `apps/cli`                             | Arguments, command dispatch, formatting, exit status, process and distribution wiring                                         | Re-validating SDK/compiler semantics through subprocesses                         |
-| `packages/std` and other Voyd packages | Library behavior in co-located `*.test.voyd` files                                                                            | Compiler implementation assertions                                                |
-| `tests/performance`                    | Benchmarks, large external regression programs and explicit performance gates                                                 | Required default correctness coverage                                             |
-
-## Overlap Policy
-
-Overlap is allowed only when tests fail at different boundaries. The canonical
-owner should carry semantic depth; non-canonical layers should retain the
-smallest signal that proves their wiring.
-
-Examples:
-
-- Compiler units verify constraint generation; conformance runs one program
-  showing the language feature works.
-- SDK tests verify a `pkgDirs` option is translated; conformance owns module
-  visibility; integration owns a real installed package.
-- CLI tests verify `--pkg-dir` is forwarded; they do not repeat the full
-  package-resolution matrix.
-
-When adding overlapping coverage, name the canonical owner and the distinct
-boundary in the PR description.
+Run `npm run check:test-inventory` to check the ledger and test boundaries. Its case counts are static estimates. Use the test runner for actual pass, skip and failure counts, including parameterized cases and both build modes.

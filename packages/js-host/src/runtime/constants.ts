@@ -49,10 +49,10 @@ export function constant(ctx: Invocation, site: Site): unknown {
   };
   constants.set(target, state);
   try {
-    // Initializers are closed. No dynamic handler, request capability or
-    // cancellation of an individual reader may affect the shared result.
+    // A closed initializer may still call a pure external. Carry the explicit
+    // adapter grant without dynamic handlers or effect capabilities.
     const value = ctx.call({ target, captures: [] }, [], {
-      grants: {},
+      grants: { adapters: ctx.scope.grants.adapters },
       task: context.scope.task,
       sync: ctx.synchronous,
       initializer: state,

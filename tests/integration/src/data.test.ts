@@ -123,6 +123,22 @@ pub fn encoded() -> Result<Bytes, DecodeError>
 
 pub fn decoded(bytes: Bytes) -> Result<Identifier, DecodeError>
   decode<Identifier>(bytes)
+
+pub object Branch { children: Array<Branch> }
+
+impl CustomDto<Branch, Array<Branch>> for Branch
+  fn write(value: Branch) -> Array<Branch>
+    value.children
+
+  fn read(value: Array<Branch>) -> Result<Branch, CustomDtoError>
+    Ok { value: Branch { children: value } }
+
+pub fn branch_shape() -> Shape
+  shape_of<Branch>()
+
+pub fn tree(value: Branch) -> Result<Branch, DecodeError>
+  let bytes = encode<Branch>(value)?
+  decode<Branch>(bytes)
 `;
 
 const packet = {
@@ -163,13 +179,18 @@ describe.each([false, true])("data through Wasm (optimize=%s)", (optimize) => {
     const refs = nodes.map((node) => node.fields[1].shape.key);
     expect(new Set(refs).size).toBe(2);
     for (const [i, key] of refs.entries()) {
-      const outcome = await program.run({ entryName: "resolve_in", args: [graph, key] });
+      const outcome = await program.run({
+        entryName: "resolve_in",
+        args: [graph, key],
+      });
       expect(outcome).toMatchObject({
         $variant: "Some",
         value: { key, shape: nodes[i] },
       });
     }
-    expect(await program.run({ entryName: "resolve_in", args: [graph, "absent"] })).toEqual({ $variant: "None" });
+    expect(
+      await program.run({ entryName: "resolve_in", args: [graph, "absent"] }),
+    ).toEqual({ $variant: "None" });
     nodes.forEach((node, index) => {
       expect(node).toMatchObject({
         documentation: "A chain element.",
@@ -275,6 +296,25 @@ describe.each([false, true])("data through Wasm (optimize=%s)", (optimize) => {
         path: "$",
         kind: { $variant: "CustomDtoFailure", cause: { code: "positive" } },
       },
+    });
+  });
+
+  it("consumes an array level before revisiting a recursive custom representation", async () => {
+    const graph = await program.run<{
+      root: { $variant: string; element: { key: string } };
+      definitions: { key: string; shape: unknown }[];
+    }>({ entryName: "branch_shape" });
+    expect(graph.root).toMatchObject({
+      $variant: "ArrayShape",
+      element: { $variant: "RefShape" },
+    });
+    expect(graph.definitions).toMatchObject([
+      { key: graph.root.element.key, shape: graph.root },
+    ]);
+    const tree = [[], [[]]];
+    expect(await program.run({ entryName: "tree", args: [tree] })).toEqual({
+      $variant: "Ok",
+      value: tree,
     });
   });
 

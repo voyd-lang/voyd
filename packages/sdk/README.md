@@ -138,3 +138,13 @@ traps can also reject a run.
 - `@voyd-lang/sdk/compiler` exposes the compiler's parser, analyzer and emitter.
   `@voyd-lang/sdk/js-host` exposes the Wasm host, clock implementations and
   package adapter constructors.
+
+## Verify a checkout
+
+After `npm ci`, run `npm run test:distributions` at the repository root to
+build and install the Voyd tarballs in a temporary project. The check uses
+the installed CLI, Markdown provider, SDK entry points, TypeScript declarations
+and Vite development and production builds. Run
+`VOYD_BROWSER_TEST=1 npm run test:distributions` to execute the production
+bundle in a fresh Chrome profile as well. Set `VOYD_BROWSER` to the path of a
+Chromium executable if the default Chrome installation is unavailable.

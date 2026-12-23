@@ -7,6 +7,9 @@ export function encodeJson(value: unknown): string {
 }
 
 export function jsonOutput(value: unknown, path: string): unknown {
+  // Missing optional fields have already been omitted from the record.
+  // A present unit payload must survive inside Result<void, E>.
+  if (value === undefined) return null;
   if (typeof value === "bigint") return String(value);
   if (value instanceof Uint8Array) {
     const chunks: string[] = [];

@@ -191,6 +191,12 @@ describe("typed JS data", () => {
     const f32 = prepareJsonDecoder(ctx, "f32");
     expect(() => f32(Number.MAX_VALUE)).toThrowError(/finite JSON number/);
     expect(() => encodeJson(NaN)).toThrowError(/finite JSON number/);
+    expect(
+      JSON.parse(encodeJson({ $variant: "Ok", value: undefined })),
+    ).toEqual({
+      $variant: "Ok",
+      value: null,
+    });
   });
 });
 
@@ -268,13 +274,20 @@ describe("DTO graph and codecs", () => {
 
   it("separates quoted user fields from union discriminators and JS prototypes", () => {
     const ctx = context({
-      Choice: {kind:"union",name:"Choice",variants:["Entry"]},
-      Entry: {kind:"object",name:"Entry",fields:[
-        {name:"$variant",type:"String"},
-        {name:"__proto__",type:"i32"},
-      ]},
+      Choice: { kind: "union", name: "Choice", variants: ["Entry"] },
+      Entry: {
+        kind: "object",
+        name: "Entry",
+        fields: [
+          { name: "$variant", type: "String" },
+          { name: "__proto__", type: "i32" },
+        ],
+      },
     });
-    const input = { $variant: "Entry", value: { $variant: "user", ["__proto__"]: 9 } };
+    const input = {
+      $variant: "Entry",
+      value: { $variant: "user", ["__proto__"]: 9 },
+    };
     const value = fromHost(ctx, "Choice", input);
     const call = codec(ctx, "Choice");
     for (const suffix of ["", "_data", "_json_data"]) {

@@ -39,7 +39,10 @@ export function unpack(
         actual: field.name,
       });
     fields[field.name] =
-      json && plan.kind === "union" && field.name === "$variant" && typeOf(field.value) === "DataString"
+      json &&
+      plan.kind === "union" &&
+      field.name === "$variant" &&
+      typeOf(field.value) === "DataString"
         ? field.value.value
         : field.value;
   }

@@ -1,3 +1,4 @@
+import { retainRows } from "./callbacks.js";
 import type { Expr, Expression } from "../parser/ast.js";
 import { fail } from "../source.js";
 import type { Body } from "./body.js";
@@ -24,7 +25,7 @@ export function branches(
   const prefix: IR[] = [];
   const arms =
     e.kind === "match" ? matchArms(context, e, prefix) : b.scoped(e.span, () => ifArms(context, e));
-  const type = discard
+  const hint = discard
     ? b.types.get("void")
     : (expected ??
       b.relations.join(
@@ -32,6 +33,7 @@ export function branches(
         b.scope.module,
         e.span,
       ));
+  const type = retainRows(b.types,hint,arms.map(arm=>arm.value.type));
   const result = arms.reduceRight((rest, { condition, value }) => {
     const ir = discard ? value.ir : b.coerce(value, type, value.ir.span).ir;
     return condition ? select(e.span, type.id, condition, ir, rest) : ir;
@@ -159,12 +161,13 @@ function declaredType(b: Body, e: Expr) {
 /** A narrower read does not turn a union slot into a writable variant. */
 function refine(b: Body, facts: Facts) {
   for (const [name, type] of facts) {
-    const binding = b.locals.get(name);
+    const binding = b.local(name);
     if (!binding || same(binding.value.type, type)) continue;
     b.locals.set(name, {
       ...binding,
       declared: binding.declared ?? binding.value.type,
-      value: { type, ir: binding.value.ir },
+      revision: b.revision(binding.span),
+      value: { ...binding.value, type },
     });
   }
 }

@@ -27,7 +27,7 @@ Exact storage checks use canonical type IDs. Structural record fields and union 
 
 For explicit inspection and web route metadata, the compiler records the requested spelling in `Artifact.types` and puts its key in `site.types`. A projection's `canonical` field points to the shared runtime type. This allows OpenAPI to display each route's declarations while constructing runtime values of exactly the expected types. Each specialization compiles from the same syntax tree through the ordinary compiler pipeline.
 
-`Shape.root` contains the first occurrence of a record or union inline. A repeated or recursive occurrence uses `RefShape.key`. Resolve that key with `shape.resolve(key)` using the same graph. Keys belong to a single graph. Two instantiations such as `Node<i32>` and `Node<String>` have independent definitions.
+`Shape.root` contains the first occurrence of a record, union, array or tuple inline. A repeated or recursive occurrence uses `RefShape.key`. Resolve that key with `shape.resolve(key)` using the same graph. Keys belong to a single graph. Two instantiations such as `Node<i32>` and `Node<String>` have independent definitions. A custom representation may recurse through a container such as `Array<Branch>`. The compiler rejects cycles consisting solely of custom conversions since they would consume no input.
 
 The compiler checks the full reachable graph for ordinary data requests. Callbacks, trait values, shared handles, dictionaries and private storage require a supported public representation. `try_shape_of<T>()` yields `None` for unsupported types. `shape_of<void>()` gives `UnitShape`. Decoding requires a value-bearing type.
 

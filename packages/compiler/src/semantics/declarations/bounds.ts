@@ -3,6 +3,7 @@ import { fail, type Span } from "../../source.js";
 import type { World } from "../check.js";
 import type { SymbolRef } from "../modules.js";
 import { byName, typeKey, type Substitution, type Ty } from "../types.js";
+import { parts } from "./unification.js";
 
 type GenericSite = { ref: SymbolRef; args: Ty[] };
 type Obligation = GenericSite & { span: Span };
@@ -123,12 +124,6 @@ function checkDependencies({ catalog, types }: World) {
   catalog.traits.forEach(visit);
 }
 
-export function parts(t: Ty): Ty[] {
-  if (t.kind === "union") return t.variants;
-  if (t.kind === "record") return t.fields.map((f) => f.type);
-  if (t.fn?.row) return [...t.args, ...t.fn.row.types];
-  return t.args;
-}
 
 type ExpansionEdge = { to: string; grows: boolean; span: Span };
 
@@ -150,20 +145,23 @@ export class ExpansionGraph {
       source.args.map((arg, i) => [arg.id, source.ref.id + "#" + i]),
     );
     target.args.forEach((arg, i) => {
-      const add = (item: Ty) => {
+      const add = (item: Ty, grows: boolean) => {
         const from = variables.get(item.id);
         if (from) {
           const edges = this.edges.get(from) ?? [];
           edges.push({
             to: target.ref.id + "#" + i,
-            grows: arg !== item,
+            grows,
             span: target.span,
           });
           this.edges.set(from, edges);
         }
-        parts(item).forEach(add);
+        // Repeated unions flatten and deduplicate. X | End stabilizes,
+        // while X | Link<X> grows through Link's type argument.
+        for (const child of parts(item))
+          add(child, grows || item.kind !== "union");
       };
-      add(arg);
+      add(arg, false);
     });
   }
 
