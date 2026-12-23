@@ -1,0 +1,69 @@
+use std::task
+use std::async::types::Cancelled
+
+trait Tick
+  fn next(self) -> i32
+
+fn later(): (task::TaskRuntime, Tick) -> i32
+  task::yield_now()
+  Tick::next()
+
+fn collect(child: task::Task<i32>): task::TaskRuntime -> i32
+  child.await().match
+    Ok { value }: value
+    Err { error }: panic(error.message)
+    Cancelled: panic("unexpected cancellation")
+
+fn hold(~n: i32, child: task::Task<i32>): task::TaskRuntime -> i32
+  n = 21
+  let x = collect(child)
+  x + n
+
+pub fn private_storage(): task::TaskRuntime -> i32
+  var n = 20
+  try
+    let child = task::spawn(() => later())
+    hold(~n, child)
+  Tick::next(tail):
+    n += 1
+    tail(n)
+
+fn fork(~n: i32): task::TaskRuntime -> task::Task<i32>
+  try
+    task::detach(() => later())
+  Tick::next(tail):
+    n += 1
+    tail(n)
+
+pub fn detached_capture(): task::TaskRuntime -> i32
+  var n = 20
+  let child = fork(~n)
+  n = 21
+  collect(child) + n
+
+trait Read
+  resume fn number(self) -> i32
+
+fn increment(): (task::TaskRuntime, Tick, Read) -> i32
+  task::yield_now()
+  Tick::next() + Read::number()
+
+pub fn nested_captures(): task::TaskRuntime -> i32
+  var n = 20
+  var observed = Ref(0)
+  let result =
+    try
+      try
+        let child = task::spawn(() => increment())
+        n = 1
+        collect(child)
+      Tick::next(tail):
+        n += 1
+        observed.update() do(~x):
+          x = n
+        tail(n)
+    Read::number(resume):
+      resume(n)
+  assert(observed.get() == 21)
+  assert(n == 1)
+  result

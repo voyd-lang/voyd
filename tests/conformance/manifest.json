@@ -1874,6 +1874,40 @@
       ]
     },
     {
+      "id": "runtime.task-captures",
+      "entry": "cases/runtime/task-captures.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "runtime.task-captures.private-storage",
+          "title": "a child handler cannot reach its parent’s active exclusive access",
+          "entryName": "private_storage",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.task-captures.detached-capture",
+          "title": "a detached handler snapshots storage before its enclosing loan expires",
+          "entryName": "detached_capture",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.task-captures.nested-captures",
+          "title": "inherited clauses share child-local snapshots while preserving explicit Ref identity",
+          "entryName": "nested_captures",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        }
+      ]
+    },
+    {
       "id": "runtime.unions",
       "entry": "cases/runtime/unions.voyd",
       "modes": ["debug", "optimized"],

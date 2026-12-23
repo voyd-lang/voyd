@@ -208,6 +208,27 @@ pub fn isolated(): task::TaskRuntime -> i32
     let result = resume(id)
     result + 1
 
+trait Count
+  fn next(~self): Database -> i32
+
+object Counter { n: i32 }
+impl Count for Counter
+  fn next(~self): Database -> i32
+    self.n += 1
+    if self.n == 41:
+      Database::query(self.n)
+    self.n
+
+pub fn installed_access(): (task::TaskRuntime, Database) -> i32
+  with Count = Counter { n: 40 }
+    let waiting = task::spawn(() => Count::next())
+    Database::lookup(1)
+    let blocked = task::spawn(() => Count::next())
+    assert(blocked.await() is Err)
+    assert(task::cancel(waiting))
+    assert(waiting.await() is Cancelled)
+    Count::next()
+
 pub fn observed(): task::TaskRuntime -> String
   let child = task::spawn(() => failing_child())
   child.await().match
@@ -626,6 +647,37 @@ describe.each([false, true])(
       expect(run.stats()).toEqual({
         activeTasks: 0,
         spawnedTasks: 1,
+        pendingContinuations: 0,
+      });
+    });
+
+    it("shares the installed receiver guard until the cancelled writer unwinds", async () => {
+      const started = Promise.withResolvers<EffectControl>();
+      const waiting = Promise.withResolvers<unknown>();
+      const calls: unknown[] = [];
+      const run = program.runManaged({
+        entryName: "installed_access",
+        handlers: {
+          "database.query": (control, n) => {
+            calls.push(n);
+            started.resolve(control);
+            return waiting.promise;
+          },
+          "database.lookup": async (control) => {
+            await started.promise;
+            return control.tail(1);
+          },
+        },
+      });
+      await expect(run.outcome).resolves.toBe(42);
+      const child = await started.promise;
+      expect(calls).toEqual([41]);
+      expect(child.signal.aborted).toBe(true);
+      expect(() => child.resume(0)).toThrow(/no longer active/);
+      waiting.resolve(0);
+      expect(run.stats()).toEqual({
+        activeTasks: 0,
+        spawnedTasks: 2,
         pendingContinuations: 0,
       });
     });

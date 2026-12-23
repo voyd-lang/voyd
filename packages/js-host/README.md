@@ -75,6 +75,9 @@ a handle immediately. Await `handle.outcome`, call `handle.cancel(reason)` or
 pass an `AbortSignal` in `options.signal`. The `handle.stats()` snapshot reports
 active tasks, total spawned tasks and pending continuations. The run joins
 attached and detached tasks. An unobserved attached failure fails the owner.
+A task inherits the surrounding handlers. Its clauses see a private copy
+of ordinary variables as of task creation. Use `Ref` to communicate changes
+to the parent. A receiver installed with `with` retains its access guard.
 Detached failures appear in `handle.detachedFailures` and the optional
 `onDetachedFailure` callback.
 

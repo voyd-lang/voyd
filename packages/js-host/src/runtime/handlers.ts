@@ -1,4 +1,5 @@
-import type { Closure, Site } from "../contract.js";
+import type { Closure, Place, Site } from "../contract.js";
+import { cell, copy } from "../values.js";
 import { hostCall } from "./host-call.js";
 import type { Task } from "./task.js";
 import type { Invocation } from "./machine.js";
@@ -64,6 +65,7 @@ export function prompt(
 // shared and keeps the same exclusion guard across all participating stacks.
 export function callTask(ctx: Invocation, fn: Closure, task: Task): unknown {
   type Start = (handler?: Handler) => unknown;
+  const places = new Map<Place, Place>();
   const fork = (handler: Handler | undefined, start: Start): unknown => {
     if (!handler) return start();
     return fork(handler.parent, (parent) => {
@@ -72,7 +74,7 @@ export function callTask(ctx: Invocation, fn: Closure, task: Task): unknown {
         kind: "prompt",
         answer: handler.answer,
         childResult: ctx.artifact.functions[fn.target].result,
-        callbacks: handler.callbacks,
+        callbacks: forkCallbacks(ctx, handler.callbacks, places),
         parent,
       };
       return runPrompt(delimiter, () => start(delimiter));
@@ -81,6 +83,34 @@ export function callTask(ctx: Invocation, fn: Closure, task: Task): unknown {
   return fork(ctx.scope.handlers, (handlers) =>
     ctx.call(fn, [], { ...ctx.scope, task, handlers }),
   );
+}
+
+/** A clause can write lexical storage in its own task. An inherited clause
+ * must never retain a loan or a path into its parent's locals. Snapshot at
+ * spawn, sharing each replacement cell across the child's entire stack. */
+function forkCallbacks(
+  ctx: Invocation,
+  callbacks: Map<string, Closure>,
+  places: Map<Place, Place>,
+) {
+  const result = new Map<string, Closure>();
+  for (const [id, callback] of callbacks) {
+    const { target, captures } = callback;
+    const { params } = ctx.artifact.functions[target];
+    if (!captures.some((_, i) => params[i] === "$place")) {
+      result.set(id, callback);
+      continue;
+    }
+    const values = captures.map((value, i) => {
+      if (params[i] !== "$place") return value;
+      const source = value as Place;
+      const local = places.get(source) ?? cell(copy(source.get()));
+      places.set(source, local);
+      return local;
+    });
+    result.set(id, { target, captures: values });
+  }
+  return result;
 }
 
 function runPrompt(handlers: Prompt, start: () => unknown) {

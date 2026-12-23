@@ -77,8 +77,13 @@ resuming unwinds the suspended body before delivering the clause result.
 A `with` site has the same closure order. Its methods capture an installed
 receiver and take ordinary operation arguments. Readers and exclusive writers
 share an access guard across tasks until their method invocation settles.
-Child tasks inherit handlers with fresh prompt destinations. A child can use
-an inherited tail operation regardless of its result type. An inherited
+Child tasks inherit handlers with fresh prompt destinations. At spawn or
+detach, each inherited clause takes a snapshot of its ordinary captures.
+The child's nested clauses referring to the same lexical cell share one
+private copy. This keeps active or expired loans out of the child. Explicit
+`Ref` identity and the guarded receiver of an enclosing `with` remain shared.
+
+A child can use an inherited tail operation regardless of its result type. An inherited
 resumable operation can replace the child's answer, so it requires the
 enclosing prompt and the child to return the same type. If they differ, the
 runtime raises a located panic when the child asks for that operation. A local
