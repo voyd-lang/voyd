@@ -1,3 +1,4 @@
+import { literalDefault } from "./numbers.js";
 import type { Expr } from "../parser/ast.js";
 import { CompileError } from "../source.js";
 import { grouped, type Input } from "./arguments.js";
@@ -76,7 +77,7 @@ export function inferHints(b: Body, { sig, args, binding, hints }: Context) {
 
 function needsHint(b: Body, e: Expr) {
   if (e.kind === "name") return !b.locals.has(e.name);
-  if (e.kind === "number") return !/[if](?:32|64)$/.test(e.raw);
+  if (e.kind === "number") return !!literalDefault(e);
   return !["string", "bool", "void"].includes(e.kind);
 }
 

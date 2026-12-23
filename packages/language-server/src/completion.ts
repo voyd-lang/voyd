@@ -1,33 +1,33 @@
-import {
-  bundledSources,
-  type Definition,
-  type Module,
-  type Span,
-} from "@voyd-lang/compiler/analysis.js";
+import { bundledSources, type Definition, parse } from "@voyd-lang/compiler/analysis.js";
 import {
   CompletionItemKind as Kind,
   type CompletionItem,
 } from "vscode-languageserver/lib/node/main.js";
+import { completionContext, type CompletionContext as Context } from "./completion-context.js";
+import { declarationAt } from "./declarations.js";
+import { markupCompletions } from "./markup.js";
 import { localModuleNames } from "./imports.js";
-import { covers, spanKey, toFilePath, type Cursor, type ProjectAnalysis } from "./project.js";
+import { covers, spanKey, type Cursor, type ProjectAnalysis } from "./project.js";
 
 type Binding = { name: string; definition: Definition; module?: string };
-type Context = {
-  analysis: ProjectAnalysis;
-  file: string;
-  offset: number;
-  receiver?: string;
-  operator?: string;
-  prefix: string;
-};
 
-export function completionsAtPosition(cursor: Cursor): CompletionItem[] {
+export function completionsAtPosition(
+  cursor: Cursor & { triggerCharacter?: string },
+): CompletionItem[] {
   const context = completionContext(cursor);
   if (!context) return [];
+  if (!context.markup && (cursor.triggerCharacter === "<" || cursor.triggerCharacter === "/"))
+    return [];
   const { receiver, operator, prefix } = context;
   const names = visibleBindings(context);
-  const candidates = receiver
-    ? memberBindings(context, names).map(completion)
+  if (context.markup)
+    return markupCompletions(
+      context.analysis,
+      names.map((item) => item.definition),
+      context.markup,
+    );
+  const candidates = operator
+    ? memberCompletions(context, names)
     : [...names.map(completion), ...keywords.map(keyword)];
   if (operator === ".") candidates.push(keyword("match"));
   if (operator === "::" && (receiver === "src" || receiver === "self" || receiver === "super")) {
@@ -51,38 +51,6 @@ export function completionsAtPosition(cursor: Cursor): CompletionItem[] {
   return [...unique.values()];
 }
 
-function completionContext({ analysis, uri, position }: Cursor): Context | undefined {
-  const file = toFilePath(uri);
-  const doc = analysis.documents.get(file);
-  if (!doc) return;
-  const source = doc.getText();
-  const offset = doc.offsetAt(position);
-  const before = source.slice(0, offset);
-  const line = before.slice(before.lastIndexOf("\n") + 1);
-  if (line.trimStart().startsWith("//")) return;
-  const suffix = /(?<![\p{ID_Continue}_])[\p{ID_Continue}_]+$/u.exec(line)?.[0] ?? "";
-  const head = line.slice(0, line.length - suffix.length);
-  const qualified =
-    /(?<![\p{ID_Continue}_])([\p{ID_Start}_][\p{ID_Continue}_]*)(?:<[^<>]*>)?(?:\([^()]*\))?(\?\.|::|\.)$/u.exec(
-      head,
-    );
-  const receiver = qualified?.[1];
-  const operator = qualified?.[2];
-  const start = offset - suffix.length - (operator?.length ?? 0);
-  // A trailing dot, "::" or empty indented body prevents parsing. Ask the
-  // same compiler about the prefix that precedes the incomplete expression.
-  // No recovered project enters the workspace cache or diagnostic stream.
-  const parseError =
-    !analysis.modules[file] &&
-    analysis.diagnostics.some((item) => item.phase === "parse" && item.span.file === file);
-  if (parseError || /^ +$/.test(line)) {
-    const end = offset + /^[\p{ID_Continue}_]*/u.exec(source.slice(offset))![0].length;
-    const repaired = source.slice(0, start) + (operator ? "" : "void") + source.slice(end);
-    analysis = analysis.withSources(new Map([[file, repaired]]));
-  }
-  return { analysis, file, offset: start, receiver, operator, prefix: suffix };
-}
-
 function visibleBindings({ analysis, file, offset }: Context): Binding[] {
   const local = analysis.definitions
     .filter(
@@ -101,30 +69,91 @@ function visibleBindings({ analysis, file, offset }: Context): Binding[] {
   return [...local, ...imported];
 }
 
-function memberBindings(context: Context, names: Binding[]): Binding[] {
-  const { analysis, file, receiver, operator } = context;
+function memberCompletions(context: Context, names: Binding[]): CompletionItem[] {
+  const { analysis, file, receiver, receiverOffset, operator } = context;
+  if (!receiver) return [];
+  // For a chain such as request.query. the receiver is a field reference.
+  // Looking for a local called query would miss it or select the wrong one.
+  const resolved =
+    receiverOffset !== undefined && receiverOffset < context.offset
+      ? referencedDefinition(analysis, file, receiverOffset)
+      : undefined;
   const binding = names.find((item) => item.name === receiver);
-  if (!binding) return [];
-  const subject = binding.definition;
+  const target = resolved ?? binding?.definition;
+  if (!target) return [];
+  const subject = unwrapAlias(analysis, target);
   const qualified = operator === "::";
-  if (subject.kind === "module") return qualified ? moduleMembers(analysis, binding) : [];
-  const owner = qualified ? subject.name : ownerName(subject.type, operator);
-  if (!owner) return [];
-  // A selected import can rename a type, but its member names and source
-  // identity still refer to the declaration in the original module.
+  if (subject.kind === "module")
+    return qualified && binding ? moduleMembers(analysis, binding).map(completion) : [];
+  const display = qualified ? subject.name : ownerName(subject.type, operator);
+  if (!display) return [];
+  if (display.startsWith("{")) return recordFields(display);
+  const declaration =
+    subject.typeDefinition && analysis.byDeclaration.get(spanKey(subject.typeDefinition));
   const type = qualified
     ? subject
-    : names.find((item) => item.definition.kind === "type" && item.definition.name === owner)
-        ?.definition;
+    : (declaration ??
+      names.find(
+        (item) =>
+          ["type", "trait"].includes(item.definition.kind) && item.definition.name === display,
+      )?.definition);
+  const owner = type?.owner ? type.owner + "::" + type.name : display;
   const members = analysis.definitions.filter((item) => {
     if (!item.owner || item.owner !== owner) return false;
     if (item.span.file !== file && !item.exported) return false;
-    if (type && item.span.file !== type.span.file && item.kind !== "method") return false;
+    if (type && spanKey(item.scope) !== spanKey(type.scope) && !extendsType(analysis, item, type))
+      return false;
     if (!qualified) return item.kind === "field" || (item.kind === "method" && !item.static);
     if (item.kind === "type") return true;
     return item.kind === "method" && (subject.kind === "trait" ? !item.static : item.static);
   });
-  return members.map((definition) => ({ name: definition.name, definition }));
+  return members.map((definition) => completion({ name: definition.name, definition }));
+}
+
+function extendsType(analysis: ProjectAnalysis, item: Definition, type: Definition) {
+  if (item.kind !== "method" || type.kind === "trait") return false;
+  const decl = declarationAt(analysis, item.span);
+  if (decl?.kind !== "impl" || decl.target.kind !== "name") return false;
+  const span = decl.target.nameSpan ?? decl.target.span;
+  const target = referencedDefinition(analysis, span.file, span.start);
+  return target && spanKey(unwrapAlias(analysis, target).span) === spanKey(type.span);
+}
+
+function referencedDefinition(analysis: ProjectAnalysis, file: string, start: number) {
+  const reference = analysis.references.find((r) => r.span.file === file && r.span.start === start);
+  return reference && analysis.byDeclaration.get(spanKey(reference.definition));
+}
+
+function unwrapAlias(analysis: ProjectAnalysis, subject: Definition) {
+  const visited = new Set<Definition>();
+  while (subject.kind === "type" && !visited.has(subject)) {
+    visited.add(subject);
+    const decl = declarationAt(analysis, subject.span);
+    if (decl?.kind !== "alias" || decl.type.kind !== "name") break;
+    const span = decl.type.nameSpan ?? decl.type.span;
+    const target = referencedDefinition(analysis, span.file, span.start);
+    if (!target) break;
+    subject = target;
+  }
+  return subject;
+}
+
+// The checker expands transparent structural aliases in inferred binding
+// types. Reuse the type parser to handle nested records and generic arguments.
+function recordFields(type: string): CompletionItem[] {
+  const source = "type Fields = " + type;
+  try {
+    const decl = parse({ file: "completion.voyd", source }).declarations[0];
+    if (decl?.kind !== "alias" || decl.type.kind !== "record") return [];
+    return decl.type.fields.map(({ name, span }) => ({
+      label: name,
+      kind: Kind.Field,
+      detail: source.slice(span.start, span.end),
+    }));
+  } catch (error) {
+    if (error instanceof Error && "diagnostic" in error) return [];
+    throw error;
+  }
 }
 
 function moduleMembers(analysis: ProjectAnalysis, binding: Binding): Binding[] {
@@ -133,7 +162,8 @@ function moduleMembers(analysis: ProjectAnalysis, binding: Binding): Binding[] {
     // file. The compiler's export list determines the names in scope here.
     return (analysis.exports?.[binding.module] ?? []).flatMap(
       ({ name, definition: span, module }) => {
-        const definition = exportedDeclaration(analysis, span);
+        const token = declarationAt(analysis, span)?.nameSpan ?? span;
+        const definition = analysis.byDeclaration.get(spanKey(token));
         return definition ? [{ name, definition, module }] : [];
       },
     );
@@ -150,33 +180,12 @@ function moduleMembers(analysis: ProjectAnalysis, binding: Binding): Binding[] {
   );
 }
 
-// The documentation export list points at whole declarations. Resolve just
-// the modules being completed, including nested declarations in inline modules.
-const exportNames = new WeakMap<Module, Map<string, Span>>();
-
-function exportedDeclaration(analysis: ProjectAnalysis, span: Span) {
-  const ast = analysis.modules[span.file];
-  if (!ast) return;
-  let index = exportNames.get(ast);
-  if (!index) {
-    index = new Map();
-    const visit = (decl: Module["declarations"][number]) => {
-      if (decl.kind === "use" || decl.kind === "impl") return;
-      index!.set(spanKey(decl.span), decl.nameSpan ?? decl.span);
-      if (decl.kind === "mod") decl.declarations.forEach(visit);
-    };
-    ast.declarations.forEach(visit);
-    exportNames.set(ast, index);
-  }
-  return analysis.byDeclaration.get(spanKey(index.get(spanKey(span)) ?? span));
-}
-
 function ownerName(type?: string, operator?: string): string | undefined {
   if (!type) return;
   // Display types may expand the transparent Optional alias.
   const inner =
     operator === "?." ? /^(?:Optional|(?:None\|)?Some)<(.+)>(?:\|None)?$/.exec(type)?.[1] : type;
-  return inner?.split("<")[0];
+  return inner?.startsWith("{") ? inner : inner?.split("<")[0];
 }
 
 const kinds: Record<Definition["kind"], Kind> = {

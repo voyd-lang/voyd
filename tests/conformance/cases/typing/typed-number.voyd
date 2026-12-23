@@ -1,0 +1,4 @@
+pub fn main() -> bool
+  let x = 1
+  let y = 1i64
+  x == y

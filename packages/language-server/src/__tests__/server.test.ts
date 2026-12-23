@@ -66,6 +66,42 @@ it("publishes versioned diagnostics, clears them on an incremental edit and answ
         position: { line: 3, character: 9 },
       }),
     ).toMatchObject([{ label: "now" }]);
+    const view = ["use std::vx::all", "fn card() -> Html<void>", "  <main><button dis"];
+    await client.sendNotification("textDocument/didChange", {
+      textDocument: { uri, version: 5 },
+      contentChanges: [{ text: view.join("\n") }],
+    });
+    expect(
+      await client.sendRequest("textDocument/completion", {
+        textDocument: { uri },
+        position: { line: 2, character: view[2]!.length },
+      }),
+    ).toMatchObject([{ label: "disabled", textEdit: { newText: "disabled" } }]);
+    const handler = [
+      "trait Feed<T>",
+      "  fn next(self) -> T",
+      "fn read() -> String",
+      "  try",
+      "    Feed<String>::next()",
+      "  Feed<String>::next(tail):",
+      '    tail("ready")',
+    ];
+    await client.sendNotification("textDocument/didChange", {
+      textDocument: { uri, version: 6 },
+      contentChanges: [{ text: handler.join("\n") }],
+    });
+    expect(
+      await client.sendRequest("textDocument/definition", {
+        textDocument: { uri },
+        position: { line: 5, character: handler[5]!.indexOf("next") },
+      }),
+    ).toMatchObject([{ uri, range: { start: { line: 1, character: 5 } } }]);
+    expect(
+      await client.sendRequest("textDocument/hover", {
+        textDocument: { uri },
+        position: { line: 6, character: 5 },
+      }),
+    ).toMatchObject({ contents: { value: expect.stringContaining("tail: fn(String) -> String") } });
     const library = await client.sendRequest("voyd/readLibrary", "voyd-library:/std/optional.voyd");
     expect(library).toContain("type Optional");
     expect(await client.sendRequest("voyd/readLibrary", uri)).toBeNull();

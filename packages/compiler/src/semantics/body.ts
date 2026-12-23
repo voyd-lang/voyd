@@ -1,3 +1,4 @@
+import { literalDefault, numberValue, numericHint } from "./numbers.js";
 import { StorageFlow, loopBody } from "./flow.js";
 import { rootName } from "./access.js";
 import { coerce } from "./coercion.js";
@@ -10,7 +11,13 @@ import { lexicalExit, type ExitKind } from "./exits.js";
 import { handle, type Continuation } from "./effects.js";
 import { lambda, functionValue } from "./functions.js";
 import { construct } from "./construction.js";
-import { collection, optionalAccess, project, unwrap } from "./values.js";
+import {
+  collection,
+  optionalAccess,
+  optionalPayload,
+  project,
+  unwrap,
+} from "./values.js";
 import { constant } from "./constants.js";
 import { branches, isTest, guard, refine } from "./branches.js";
 import { html } from "./html.js";
@@ -172,13 +179,17 @@ export class Body {
   bind(name: string, binding: Binding, parameter?: Parameter) {
     if (name === "_") return;
     this.locals.set(name, binding);
-    const type = parameter?.displayType ?? display(binding.value.type);
+    const valueType = binding.value.type;
+    const type = parameter?.displayType ?? display(valueType);
+    const payload = valueType.kind === "union" && optionalPayload(valueType);
+    const owner = (payload || valueType).origin?.decl;
     this.world.analysis.definitions.push({
       kind: parameter ? "parameter" : "variable",
       name,
       span: binding.span,
       scope: this.extent,
       type,
+      typeDefinition: owner?.nameSpan ?? owner?.span,
       signature: name + ": " + type,
     });
   }
@@ -270,38 +281,8 @@ export class Body {
       ir: { kind: "literal", type, span, value },
     });
     switch (e.kind) {
-      case "number": {
-        const raw = e.raw.replaceAll("_", "");
-        const suffix = (
-          /^-?0x/i.test(raw) ? /i(?:32|64)$/ : /[if](?:32|64)$/
-        ).exec(raw)?.[0];
-        const text = suffix ? raw.slice(0, -suffix.length) : raw;
-        const whole = /^-?(?:\d+|0[xX][\da-fA-F]+|0[bB][01]+)$/.test(text);
-        const type =
-          suffix ??
-          (expected &&
-          isNumber(expected) &&
-          (whole || expected.id.startsWith("f"))
-            ? expected.id
-            : whole
-              ? "i32"
-              : "f64");
-        if (type[0] === "i") {
-          if (!whole) fail(span, "Fractional value cannot be used as " + type);
-          const n = text.startsWith("-")
-            ? -BigInt(text.slice(1))
-            : BigInt(text);
-          if (BigInt.asIntN(type === "i32" ? 32 : 64, n) !== n)
-            fail(span, "Integer literal outside " + type + " range");
-          return literal(type, type === "i64" ? n : Number(n));
-        }
-        const value = text.startsWith("-")
-          ? -Number(text.slice(1))
-          : Number(text);
-        if (!Number.isFinite(type === "f32" ? Math.fround(value) : value))
-          fail(span, "Numeric literal outside " + type + " range");
-        return literal(type, value);
-      }
+      case "number":
+        return numberValue(this.types, e, expected);
       case "bool":
         return literal("bool", e.value);
       case "void":
@@ -444,10 +425,13 @@ export class Body {
         if (e.op === "??") return unwrap(this, { ...e, kind: "binary" });
         if (e.op === "and" || e.op === "or")
           return { type: builtin("bool"), ir: guard(this, e).ir };
-        const left = this.expr(
-          e.left,
-          expected && isNumber(expected) ? expected : undefined,
-        );
+        const hint =
+          expected && isNumber(expected)
+            ? expected
+            : literalDefault(e.left)
+              ? numericHint(this, [e.left, e.right])
+              : undefined;
+        const left = this.expr(e.left, hint);
         return binary(this, left, { op: e.op, right: e.right, span, expected });
       }
       case "unary": {

@@ -1,3 +1,4 @@
+import { numericHint } from "./numbers.js";
 import type { State } from "./flow.js";
 import { mergedInput } from "./callback-inputs.js";
 import { retainRows } from "./callbacks.js";
@@ -23,7 +24,19 @@ export function branches(
   expected?: Ty,
   discard = false,
 ): Value {
-  const context = { b, expected: discard ? undefined : expected, discard };
+  const choices = e.kind === "match" ? e.cases : e.branches;
+  const numeric =
+    !discard && (!expected || b.unresolved(expected))
+      ? numericHint(
+          b,
+          choices.map((arm) => arm.body),
+        )
+      : undefined;
+  const context = {
+    b,
+    expected: discard ? undefined : (numeric ?? expected),
+    discard,
+  };
   const prefix: IR[] = [];
   const arms =
     e.kind === "match"

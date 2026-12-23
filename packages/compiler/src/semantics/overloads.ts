@@ -1,3 +1,4 @@
+import { literalDefault } from "./numbers.js";
 import type { FnDecl } from "../parser/ast.js";
 import { CompileError, fail, type Span } from "../source.js";
 import {
@@ -170,15 +171,7 @@ function match(
         ? { type: hint, ir: runtime(a.span, "array", hint.id) }
         : b.expr(a.value, hint));
     const v = a.mutable ? b.storage(evaluated) : evaluated;
-    const literal =
-      a.value.kind === "unary" && ["-", "+"].includes(a.value.op)
-        ? a.value.value
-        : a.value;
-    if (literal.kind === "number" && !/[if](32|64)$/.test(literal.raw)) {
-      const preferred =
-        !/^0x/i.test(literal.raw) && /[.eE]/.test(literal.raw) ? "f64" : "i32";
-      if (t.id === preferred) score += 1;
-    }
+    if (literalDefault(a.value) === t.id) score += 1;
     if (
       grouped(a, p) &&
       !["record", "object", "intersection"].includes(v.type.kind)

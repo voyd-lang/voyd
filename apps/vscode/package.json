@@ -16,6 +16,12 @@
     "vscode": "^1.74.0"
   },
   "main": "./dist/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Syntax highlighting is available in Restricted Mode. Trust the folder to analyze the project and its dependencies."
+    }
+  },
   "activationEvents": [
     "onLanguage:voyd"
   ],
@@ -25,6 +31,7 @@
     "bundle": "vite build -c vite.extension.config.ts && vite build -c vite.server.config.ts",
     "bundle:syntaxes": "node ./scripts/copy-syntaxes.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test:editor": "npm run package && node ./scripts/check-editor.mjs",
     "test": "npm run bundle:syntaxes && node ./scripts/test-grammar.mjs",
     "clean": "rm -rf dist",
     "publish:patch": "node ../../scripts/release/publish-vscode.mjs --release patch",

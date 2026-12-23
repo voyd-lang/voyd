@@ -26,6 +26,8 @@ export type Definition = {
   owner?: string;
   static?: boolean;
   type?: string;
+  /** Nominal member owner, or the payload owner for optional access. */
+  typeDefinition?: Span;
   name: string;
   kind: "function" | "type" | "trait" | "field" | "parameter" | "variable" | "module" | "method" | "constant";
   span: Span;

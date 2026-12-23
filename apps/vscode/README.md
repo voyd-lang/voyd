@@ -1,8 +1,10 @@
 # Voyd for VS Code
 
-Open a `.voyd` file in a workspace to start the bundled language server. The
+Open a `.voyd` file in a trusted workspace to start the bundled language server. The
 extension includes the compiler's analyzer and the standard library sources.
-Editing a file does not build or run your program.
+Editing a file does not build or run your program. In Restricted Mode you
+get syntax highlighting and indentation. The language server waits for
+workspace trust before reading project dependencies.
 
 ```voyd
 trait Clock

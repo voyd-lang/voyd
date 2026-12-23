@@ -34,3 +34,9 @@
 - Explicit external declarations stay in the public adapter contract when they share their name with a Voyd overload. Preserve the external declaration’s field order, even if a different record layout was checked first. Include the sorted capability IDs in the function contract and interface fingerprint. A handwritten adapter must specify `capabilities: []` for a pure function.
 - Compare compatible values using an operand's declared type to which both can be converted. An unambiguous common view determines the fields used by equality in both operand orders. Do not invent a new common shape. Custom equality and hashing are responsible for the stability and consistency laws in the reference.
 - A structural assignment preserves the optionality of stored fields. When constructing a new value with a declared optional field, a present payload is wrapped automatically. A pre-existing required field has a different storage type.
+
+## Editor and numeric context
+
+- An unsuffixed numeric literal can take a compatible type from another operand, range bound, array element or branch. Prefer an explicit context where present. A typed expression still needs an explicit conversion. Operator selection treats hexadecimal digits such as the end of `0xff32` as digits.
+- Keep declaration spans distinct from reified data layouts. Equal layouts can share one checked specialization and retain field navigation to the caller’s own declarations.
+- Keep Voyd syntax and indentation active in Restricted Mode. Start the language server after the workspace is trusted, since it follows imports to read other files.

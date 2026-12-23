@@ -22,12 +22,14 @@ type Navigation = {
   bySymbol: Map<string, Map<string, Span>>;
 };
 
-export function definitionsAtPosition(cursor: Cursor): Location[] {
+export function definitionsAtPosition(request: Cursor): Location[] {
+  const cursor = readableCursor(request);
   const symbol = symbolAt(cursor);
   return symbol ? [location(cursor.analysis, symbol.definition.span)] : [];
 }
 
-export function hoverAtPosition(cursor: Cursor): Hover | null {
+export function hoverAtPosition(request: Cursor): Hover | null {
+  const cursor = readableCursor(request);
   const symbol = symbolAt(cursor);
   if (!symbol) return null;
   const { definition, span } = symbol;
@@ -122,6 +124,30 @@ function symbolAt({ analysis, position, uri }: Cursor): Occurrence | undefined {
   return navigation(analysis)
     .byFile.get(file)
     ?.find(({ span }) => covers(span, file, offset));
+}
+
+// While a member name is missing the parser cannot return this file's tree.
+// Blank only the dangling operator, preserving every offset and line break.
+// References, renames, and diagnostics always use the original analysis.
+const readable = new WeakMap<ProjectAnalysis, ProjectAnalysis>();
+
+function readableCursor(cursor: Cursor): Cursor {
+  const { analysis } = cursor;
+  const error = analysis.diagnostics.find((item) => item.phase === "parse");
+  if (!error) return cursor;
+  const cached = readable.get(analysis);
+  if (cached) return { ...cursor, analysis: cached };
+  const { file, start, end } = error.span;
+  const source = analysis.documents.get(file)?.getText();
+  if (!source || !analysis.isEditable(file)) return cursor;
+  const stop = /^(?:\?\.|::|\.)$/.test(source.slice(start, end)) ? end : start;
+  const op = /(?<!\.)(\?\.|::|\.)(?=\s*$)/.exec(source.slice(0, stop));
+  if (!op) return cursor;
+  const masked =
+    source.slice(0, op.index) + " ".repeat(op[0].length) + source.slice(op.index + op[0].length);
+  const candidate = analysis.withSources(new Map([[file, masked]]));
+  readable.set(analysis, candidate);
+  return { ...cursor, analysis: candidate };
 }
 
 // Navigation is built only on the first request for each immutable analysis.

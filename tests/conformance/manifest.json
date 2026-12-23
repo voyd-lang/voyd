@@ -1056,6 +1056,15 @@
             "kind": "equals",
             "value": 12
           }
+        },
+        {
+          "id": "runtime.arithmetic.literal-context",
+          "title": "unsuffixed literals use the type of a peer without evaluating a range endpoint twice",
+          "entryName": "literal_context",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
         }
       ]
     },
@@ -2780,6 +2789,23 @@
             "kind": "diagnostic",
             "code": "trait",
             "at": "impl Reader for Item"
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.typed-number",
+      "entry": "cases/typing/typed-number.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.typed-number.rejected",
+          "title": "two previously typed integers still require explicit conversion",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "x == y",
+            "code": "type",
+            "mentions": ["i32", "i64"]
           }
         }
       ]

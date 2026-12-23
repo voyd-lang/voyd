@@ -4,6 +4,15 @@ import { LanguageClient, TransportKind } from "vscode-languageclient/node";
 let client: LanguageClient | undefined;
 
 export async function activate(context: vscode.ExtensionContext) {
+  if (vscode.workspace.isTrusted) return startServer(context);
+  const listener = vscode.workspace.onDidGrantWorkspaceTrust(async () => {
+    listener.dispose();
+    await startServer(context);
+  });
+  context.subscriptions.push(listener);
+}
+
+async function startServer(context: vscode.ExtensionContext) {
   const module = context.asAbsolutePath("dist/server.js");
   const fileEvents = ["**/*.voyd", "**/package.json"].map((pattern) =>
     vscode.workspace.createFileSystemWatcher(pattern),

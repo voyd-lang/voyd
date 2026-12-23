@@ -38,7 +38,7 @@ export function startServer(connection: Connection) {
       referencesProvider: true,
       hoverProvider: true,
       documentSymbolProvider: true,
-      completionProvider: { triggerCharacters: [".", ":"] },
+      completionProvider: { triggerCharacters: [".", ":", "<", "/"] },
       renameProvider: { prepareProvider: true },
       codeActionProvider: { codeActionKinds: [CodeActionKind.QuickFix] },
     },
@@ -47,7 +47,12 @@ export function startServer(connection: Connection) {
 
   connection.onDefinition((params) => definitionsAtPosition(cursor(params)));
   connection.onHover((params) => hoverAtPosition(cursor(params)));
-  connection.onCompletion((params) => completionsAtPosition(cursor(params)));
+  connection.onCompletion((params) =>
+    completionsAtPosition({
+      ...cursor(params),
+      triggerCharacter: params.context?.triggerCharacter,
+    }),
+  );
   connection.onReferences((params) =>
     referencesAtPosition({
       ...cursor(params),

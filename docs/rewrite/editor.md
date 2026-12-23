@@ -27,7 +27,9 @@ The server waits for the client's LSP initialize request.
 
 ## Try it
 
-Open this as a new `.voyd` file.
+Open this as a new `.voyd` file in a trusted workspace. In Restricted Mode
+the extension supplies syntax and indentation. It waits for workspace trust
+before starting the server and reading project dependencies.
 
 ```voyd
 trait Clock
@@ -43,6 +45,13 @@ signature. Delete `now()` and request completions after `Clock::`. Restore
 the call and change the return type of `tick` to `bool` to see a compiler
 diagnostic. Undo the edit to clear it.
 
+Open [Reading Room's entry file](../../examples/reading-room/src/main.voyd)
+and try the same commands on `req.query.paris`. Each field leads to its own
+declaration in `BookRequest`. Inside the view, request completions after
+`book.` or `Selection::`. An unfinished `<but` offers `button` and the prefix
+`<button dis` offers `disabled`. The visible `@element` functions supply the
+tag names and attribute labels, including those from a custom library.
+
 ## Decisions and limits
 
 - The server uses the compiler's `analysis.js` API, the shared package resolver
@@ -57,12 +66,20 @@ diagnostic. Undo the edit to clear it.
   with the compiler and verifies that all occurrences still resolve to the same
   declaration. It preserves import aliases and skips renaming modules, bundled
   definitions and external dependency declarations.
+- A handler clause links to the selected operation, including generic and
+  aliased traits. A call to `tail` or `resume` links to the clause's
+  continuation binding. Hover shows its argument and result types. Structural
+  fields retain their declaration sites through generic wrappers while
+  identical layouts share compiled specializations.
 - The analysis covers modules reachable from an entry file. Unconnected source
   files can be checked on their own. References and rename are scoped to this
   graph. Auto-import quick fixes check sibling modules and verify the proposed
   import against the compiler. Completion uses visible declarations, explicit
-  imports and compiler-exported names. For incomplete expressions, it analyzes
-  a temporary edit without publishing its diagnostics.
+  imports and compiler-exported names. For incomplete expressions it checks
+  a temporary edit, falling back to the enclosing block for unfinished
+  markup and callbacks. With a dangling member operator, hover and definition
+  can use a copy in which spaces replace that operator. These edits never
+  enter the diagnostic stream or a rename.
 - An editor change, close or file watcher event invalidates project results.
   The next query checks the graph again. Byte-identical source text can reuse
   its parsed tree and line offsets. Semantic checking is synchronous, and
@@ -84,10 +101,26 @@ VOYD_LSP_RUNTIME=vscode npx vitest run packages/language-server/src/__tests__/se
 
 The same JSON-RPC client exercises source and distribution entry points.
 It verifies versioned diagnostics, an incremental repair, definition ranges,
-operation hover and completion, bundled library reads and a clean shutdown.
+generic handlers, continuation hover, operation and HTML attribute completions,
+bundled library reads and a clean shutdown.
 The extension tests tokenize Voyd and Markdown with a TextMate engine and
 exercise editor indentation rules. The IPC probe launches the bundled server
-directly. It does not start an interactive VS Code session.
+directly.
+
+To test installation and editor behavior, run the following with the VS Code
+CLI on the path. Set `VOYD_VSCODE` to the executable if it has another name.
+
+```sh
+npm run test:editor --workspace voyd-vscode
+```
+
+This opt-in check opens two short-lived VS Code windows. It installs the VSIX
+in a temporary profile and opens a generated project. The first run checks
+Restricted Mode and the second enables trust only in the disposable profile.
+The test sends actual editor commands for hover, completion, go-to-definition,
+a read-only library document, and error recovery on an incremental edit. It
+requires a report from inside each extension host. Both modes passed locally
+with VS Code 1.151.1 on macOS arm64.
 
 ## Opt-in latency benchmark
 

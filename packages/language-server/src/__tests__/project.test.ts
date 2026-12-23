@@ -32,6 +32,10 @@ const library = [
   "pub object Profile { pub nickname?: String, secret: i32 }",
   "pub trait Clock",
   "  fn now(self) -> i64",
+  "pub trait Supply<T>",
+  "  fn take(self, index: i32) -> T",
+  '@element(name: "badge")',
+  "pub fn mark({ mood: String, aria_label?: String }) -> String = mood",
 ].join("\n");
 
 function project(source: string) {
@@ -172,6 +176,168 @@ describe("Voyd editor analysis", () => {
     const labels = completionsAtPosition(project(code).at(code.length)).map((item) => item.label);
     expect(labels).toContain("count");
     expect(labels).not.toContain("local");
+  });
+
+  it("keeps declaration locations for equal record layouts passed through a generic call", () => {
+    const code = [
+      "fn relay<T>(item: T) -> T = item",
+      "fn first(v: Optional<{ title: String }>) -> Optional<String> = relay(v)?.title",
+      "fn second(v: Optional<{ title: String }>) -> Optional<String> = relay(v)?.title",
+    ].join("\n");
+    const { analysis, at, doc } = project(code);
+    expect(analysis.diagnostics).toEqual([]);
+    const first = at(code.indexOf("?.title") + 2);
+    const second = at(code.lastIndexOf("?.title") + 2);
+    expect(definitionsAtPosition(first)[0]?.range.start).toEqual(
+      doc.positionAt(code.indexOf("title:")),
+    );
+    expect(definitionsAtPosition(second)[0]?.range.start).toEqual(
+      doc.positionAt(code.lastIndexOf("title:")),
+    );
+    expect(referencesAtPosition({ ...second, includeDeclaration: false })).toHaveLength(1);
+  });
+
+  it("uses the alias's source declaration when two visible types have the same spelling", () => {
+    const code = [
+      "use src::north::Profile as North",
+      "use src::south::Profile as South",
+      "fn show(person: South) -> i32 = person.",
+    ].join("\n");
+    const module = (area: string) =>
+      [
+        "pub object Profile { pub " + area + ": i32 }",
+        "impl Profile",
+        "  pub fn " + area + "_code(self) -> i32 = self." + area,
+      ].join("\n");
+    const analysis = analyzeProject({
+      entryPath,
+      openDocuments: new Map([
+        [entryPath, code],
+        [root + "/src/north.voyd", module("north")],
+        [root + "/src/south.voyd", module("south")],
+      ]),
+    });
+    const position = analysis.documents.get(entryPath)!.positionAt(code.length);
+    expect(
+      completionsAtPosition({ analysis, uri, position })
+        .map((item) => item.label)
+        .sort(),
+    ).toEqual(["match", "south", "south_code"]);
+  });
+
+  it("resolves an operation in both a call and an aliased generic handler clause", () => {
+    const code = [
+      "use src::model::Supply as Queue",
+      "type Job = Queue<Optional<String>>",
+      "fn fetch(): Job -> Optional<String> = Job::take(1)",
+      "pub fn main() -> Optional<String>",
+      "  try",
+      "    fetch()",
+      "  Queue<Optional<String>>::take(tail, index: i32):",
+      "    tail(None {})",
+    ].join("\n");
+    const { analysis, at, doc } = project(code);
+    expect(analysis.diagnostics).toEqual([]);
+    const operation = definitionsAtPosition(at(code.indexOf("take(1)")));
+    expect(operation[0]?.uri).toBe(toFileUri(model));
+    expect(definitionsAtPosition(at(code.indexOf("take(tail")))).toEqual(operation);
+    expect(definitionsAtPosition(at(code.indexOf("tail(None")))[0]?.range.start).toEqual(
+      doc.positionAt(code.indexOf("tail,")),
+    );
+    for (const site of ["take(1)", "take(tail"]) {
+      const prefix = code.slice(0, code.indexOf(site));
+      const items = completionsAtPosition(project(prefix).at(prefix.length));
+      expect(items.map((item) => item.label)).toEqual(["take"]);
+    }
+  });
+
+  it("shows a resume continuation's operation result and answer type", () => {
+    const code = [
+      "trait Label",
+      "  resume fn name(self) -> String",
+      "pub fn main() -> i32",
+      "  try",
+      "    Label::name().byte_len()",
+      "  Label::name(resume):",
+      '    resume("card")',
+    ].join("\n");
+    const { at, analysis } = project(code);
+    expect(analysis.diagnostics).toEqual([]);
+    expect(hoverAtPosition(at(code.lastIndexOf("resume")))?.contents).toMatchObject({
+      value: expect.stringContaining("resume: fn(String) -> i32"),
+    });
+  });
+
+  it("keeps hover and definition available while a member is being typed", () => {
+    const code = "type Request = { query: { page?: i32 } }\nfn show(req: Request) = req.query.";
+    const { at, analysis, doc } = project(code);
+    const error = analysis.diagnostics[0];
+    expect(error?.phase).toBe("parse");
+    const cursor = at(code.lastIndexOf("query"));
+    expect(hoverAtPosition(cursor)?.contents).toMatchObject({
+      value: expect.stringContaining("query: { page?: i32 }"),
+    });
+    expect(definitionsAtPosition(cursor)[0]?.range.start).toEqual(
+      doc.positionAt(code.indexOf("query")),
+    );
+    expect(completionsAtPosition(at(code.length)).map((item) => item.label)).toContain("page");
+    expect(analysis.diagnostics).toEqual([error]);
+    expect(prepareRenameAtPosition(cursor)).toBeNull();
+  });
+
+  it("offers only visible element builders and their unsupplied attribute labels", () => {
+    const start = "use src::model::mark as tile\nfn card() -> String = ";
+    const items = (tail: string) => {
+      const code = start + tail;
+      return completionsAtPosition(project(code).at(code.length));
+    };
+    expect(items("<").map((item) => item.label)).toEqual(["badge"]);
+    expect(items('<badge mood="ready" ').map((item) => item.label)).toEqual(["aria_label"]);
+    const suggested = items('<badge mood="ready" aria-');
+    expect(suggested).toMatchObject([{ label: "aria-label", textEdit: { newText: "aria-label" } }]);
+    const code = start + '<badge mood="ready" />';
+    const { analysis, at } = project(code);
+    expect(analysis.diagnostics).toEqual([]);
+    expect(definitionsAtPosition(at(code.indexOf("badge")))[0]?.uri).toBe(toFileUri(model));
+    expect(hoverAtPosition(at(code.indexOf("mood")))?.contents).toMatchObject({
+      value: expect.stringContaining("mood: String"),
+    });
+  });
+
+  it("completes names inside unfinished markup, including nested tags and event expressions", () => {
+    const start = [
+      "use std::vx::all",
+      "union Action",
+      "  Select",
+      "  Close",
+      "object Book { title: String }",
+      "fn page(book: Book) -> Html<Action>",
+      "  <main>",
+      "    ",
+    ].join("\n");
+    const labels = (tail: string) => {
+      const code = start + tail;
+      return completionsAtPosition(project(code).at(code.length)).map((item) => item.label);
+    };
+    expect(labels("<but")).toEqual(["button"]);
+    expect(labels("<button disabled={false} on_")).toEqual(["on_click"]);
+    expect(labels("<button on_click={Action::").sort()).toEqual(["Close", "Select"]);
+    expect(labels("<h1>{book.")).toContain("title");
+    expect(labels("<h1>{book.title}</")).toEqual(["h1"]);
+    expect(labels("<h1>Reading</")).toEqual(["h1"]);
+  });
+
+  it("preserves callback argument completions while an unfinished call fails overload checking", () => {
+    const code = [
+      "fn visit(work: fn({ body: String }) -> void)",
+      '  work({ body: "hello" })',
+      "fn print(text: String) -> void = void",
+      "fn main() -> void",
+      "  visit() do(req: { body: String }):",
+      "    print(req.b)",
+    ].join("\n");
+    const { at } = project(code);
+    expect(completionsAtPosition(at(code.length - 1)).map((item) => item.label)).toEqual(["body"]);
   });
 
   it("completes only the exports of an aliased package", () => {

@@ -1,3 +1,4 @@
+import { numericHint } from "./numbers.js";
 import type { Expr, Expression } from "../parser/ast.js";
 import { fail, type Span } from "../source.js";
 import type { Body } from "./body.js";
@@ -46,7 +47,9 @@ export function collection(
   const { span } = e;
   if (e.kind === "range") {
     const bound =
-      expected?.origin?.id === "Range" ? expected.args[0] : undefined;
+      expected?.origin?.id === "Range" && !b.unresolved(expected.args[0]!)
+        ? expected.args[0]
+        : e.start && e.end && numericHint(b, [e.start, e.end]);
     const start = e.start && b.expr(e.start, bound);
     const end = e.end && b.expr(e.end, bound ?? start?.type);
     const element = start?.type ?? end?.type ?? bound ?? b.types.get("i32");
@@ -78,8 +81,12 @@ export function collection(
     expected?.origin?.id === "Array" || expected?.kind === "tuple"
       ? expected.args
       : [];
+  const numeric =
+    array && (!hints[0] || b.unresolved(hints[0]))
+      ? numericHint(b, e.items)
+      : undefined;
   const values = e.items.map((node, i) => {
-    const hint = hints[array ? 0 : i];
+    const hint = numeric ?? hints[array ? 0 : i];
     const value = b.expr(node, hint);
     return !array && hint && !b.unresolved(hint)
       ? b.coerce(value, hint, node.span)
