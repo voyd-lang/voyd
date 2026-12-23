@@ -3,6 +3,7 @@ import {
   type CompileSuccessResult,
   type EffectHandler,
 } from "@voyd-lang/sdk";
+import { defineVoydPackageAdapter } from "@voyd-lang/sdk/js-host";
 import { beforeAll, describe, expect, it } from "vitest";
 
 // All of these paths cross a compiled function boundary. The host-only units
@@ -88,6 +89,9 @@ pub union Action
   Store { id: Identifier, label?: String }
   Stop
 
+@external(id: "tests:data/order@1")
+pub fn choose(rows: Array<Reverse>, action: Action) -> Reverse
+
 pub object Packet {
   pub sequence: i64,
   pub body: Bytes,
@@ -105,6 +109,12 @@ pub fn via_host(packet: Packet): Exchange -> Packet
 pub fn via_msgpack(packet: Packet) -> Result<Packet, DecodeError>
   let bytes = encode<Packet>(packet)?
   decode<Packet>(bytes)
+
+type Sample = { sequence: i32, readings: Array<f32>, offset: f64 }
+
+pub fn sample(value: Sample) -> Result<Sample, DecodeError>
+  let bytes = encode<Sample>(value)?
+  decode<Sample>(bytes)
 
 pub fn write_json(packet: Packet) -> Result<String, json::JsonFailure>
   json::encode<Packet>(packet)
@@ -160,6 +170,67 @@ describe.each([false, true])("data through Wasm (optimize=%s)", (optimize) => {
     const result = await sdk.compile({ source, optimize });
     if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
     program = result;
+  });
+
+  it("preserves an adapter contract when equivalent aliases appear in another order", async () => {
+    // Forward and ReversedActions are declared earlier than the types in the
+    // external signature. An adapter built from the published API must match.
+    const row = {
+      kind: "record",
+      fields: [
+        { name: "y", schema: { kind: "i32" } },
+        { name: "x", schema: { kind: "i32" } },
+      ],
+    } as const;
+    const action = {
+      kind: "union",
+      variants: [
+        {
+          name: "Store",
+          fields: [
+            { name: "id", schema: { kind: "i32" } },
+            { name: "label", schema: { kind: "string" }, optional: true },
+          ],
+        },
+        { name: "Stop", fields: [] },
+      ],
+    } as const;
+    const interfaceId = "tests:data/order@1";
+    const adapter = defineVoydPackageAdapter(
+      {
+        packageName: "tests-order",
+        abiVersion: 1,
+        functions: [
+          {
+            kind: "sync",
+            interfaceId,
+            functionName: "choose",
+            capabilities: [],
+            params: [{ kind: "array", element: row }, action],
+            result: row,
+          },
+        ],
+      },
+      {
+        [interfaceId]: {
+          choose(rows: { y: number; x: number }[], selected: { id: number }) {
+            return rows[selected.id];
+          },
+        },
+      },
+    );
+    expect(program.external.functions).toEqual(adapter.contract.functions);
+    const rows = [
+      { y: 2, x: 1 },
+      { y: 4, x: 3 },
+    ];
+    expect(
+      await program.run({
+        entryName: "choose",
+        args: [rows, { $variant: "Store", id: 1 }],
+        adapters: [adapter],
+      }),
+    ).toEqual(rows[1]);
   });
 
   it("preserves recursive shape references, specializations and docs in host results", async () => {
@@ -296,6 +367,14 @@ describe.each([false, true])("data through Wasm (optimize=%s)", (optimize) => {
         path: "$",
         kind: { $variant: "CustomDtoFailure", cause: { code: "positive" } },
       },
+    });
+  });
+
+  it("retains the sign of f32 and f64 zero through a nested MessagePack round trip", async () => {
+    const sample = { sequence: 42, readings: [0, -0, 1.5], offset: -0 };
+    expect(await program.run({ entryName: "sample", args: [sample] })).toEqual({
+      $variant: "Ok",
+      value: sample,
     });
   });
 

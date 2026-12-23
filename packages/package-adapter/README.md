@@ -32,6 +32,11 @@ the ABI version, interface fingerprints and the exact set of implementations.
 It returns a deeply frozen descriptor. A descriptor only becomes available to
 a Voyd program when the host passes it to a run.
 
+Each function declares `capabilities`, the list of host capability IDs required
+by its effect row. Use `[]` for a pure function. The fingerprint includes the
+sorted IDs, so changing a requirement changes the contract even when the
+parameter types, result type and asynchronous behavior stay the same.
+
 Use `restrictVoydPackageAdapter(adapter, interfaceIds)` when a single adapter
 module provides more interfaces than a program may call. For effectful calls
 the host must grant each declared capability as well. Adapter modules are

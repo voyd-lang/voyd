@@ -6,7 +6,8 @@ import { fieldVisible, memberType, options, same, type Ty } from "./types.js";
 import type { IR } from "./codegen-view/index.js";
 import { segment } from "./access.js";
 import { lexicalExit } from "./exits.js";
-import { checkStorageRow } from "./callbacks.js";
+import { checkStorageRow, retainRows } from "./callbacks.js";
+import { fieldInputs, mergedInput } from "./callback-inputs.js";
 import { writableProjection } from "./witness.js";
 
 export function project(b: Body, v: Value, name: string, span: Span): Value {
@@ -29,6 +30,7 @@ export function project(b: Body, v: Value, name: string, span: Span): Value {
     ir: runtime(span, "field", result.id, [v.ir], { name }),
     place,
     refinement: v.refinement,
+    input: v.input?.fields?.get(name),
     readonlyProjection:
       v.readonlyProjection ??
       (writableProjection(v.type, field) ? undefined : name),
@@ -103,7 +105,15 @@ export function collection(
     checkStorageRow(value.type, item, v.ir.span);
     return snapshot(value);
   });
-  return { type, ir: runtime(span, e.kind, type.id, items), fresh: true };
+  const input = array
+    ? undefined
+    : fieldInputs(values.map((v, i) => [String(i), v.input]));
+  return {
+    type,
+    ir: runtime(span, e.kind, type.id, items),
+    fresh: true,
+    input,
+  };
 }
 
 export const optionalPayload = (t: Ty): Ty | undefined => {
@@ -179,9 +189,17 @@ export function unwrap(b: Body, e: Expression<"binary" | "propagate">): Value {
   const value = b.store(source.ir, items);
   const found = runtime(span, "field", type.id, [value], { name: "value" });
   let missing: IR;
-  if (fallback)
-    missing = b.coerce(b.expr(e.right, type), type, e.right.span).ir;
-  else {
+  let input = source.input;
+  let result = type;
+  if (fallback) {
+    const alternative = b.expr(e.right, type);
+    const converted = b.coerce(alternative, type, e.right.span);
+    // The fallback may introduce its own effects even when the stored
+    // callback row was open. A pure fallback contributes no requirements.
+    input = mergedInput([{ type, input }, alternative]);
+    result = retainRows(b.types, type, [type, converted.type]);
+    missing = converted.ir;
+  } else {
     const result = b.owner.fn.result;
     if (!result) fail(span, "Propagation requires an explicit return type");
     const failure = options(result).find((t) =>
@@ -215,6 +233,6 @@ export function unwrap(b: Body, e: Expression<"binary" | "propagate">): Value {
   const test = runtime(span, "is", "bool", [value], {
     name: payload ? "None" : error!.id,
   });
-  items.push(select(span, type.id, test, missing, found));
-  return { type, ir: block(items, span) };
+  items.push(select(span, result.id, test, missing, found));
+  return { type: result, ir: block(items, span), input };
 }

@@ -1,4 +1,5 @@
 import {
+  canonicalCapabilityIds,
   externalFunctionKey,
   isVoydPackageAdapter,
   type VoydExternalFunctionContract,
@@ -37,8 +38,7 @@ export function external(
   const { adapters = [], capabilities = [] } = ctx.scope.grants;
   const { interfaceId, functionName } = expected;
   const adapter = resolveAdapter(expected, adapters, site);
-  for (const effect of operation.effects ??
-    (operation.effect ? [operation.effect] : [])) {
+  for (const effect of expected.capabilities) {
     if (!capabilities.includes(effect)) {
       throw new UnhandledCapabilityError(
         `Missing capability ${effect} for ${functionName}`,
@@ -91,7 +91,13 @@ function resolveAdapter(
     (entry) =>
       entry.interfaceId === interfaceId && entry.functionName === functionName,
   );
-  if (!fn || !sameSchema(fn, expected))
+  if (
+    !fn ||
+    !sameSchema(
+      { ...fn, capabilities: canonicalCapabilityIds(fn.capabilities) },
+      expected,
+    )
+  )
     throw new TypeError(`Adapter contract mismatch for ${key}`);
   return adapter;
 }
@@ -101,10 +107,16 @@ function contractFor(
   site: Site,
 ): VoydExternalFunctionContract {
   const op = site.operation!;
+  if (!op.effects)
+    throw new WebAssembly.LinkError(
+      `Missing required capabilities for ${op.label}`,
+    );
+  const capabilities = canonicalCapabilityIds(op.effects);
   return {
-    kind: op.effects?.length || op.effect ? "async" : "sync",
+    kind: capabilities.length ? "async" : "sync",
     interfaceId: op.external!,
     functionName: site.name!,
+    capabilities,
     params: op.params.map((type) => dtoSchema(types, type)),
     result: dtoSchema(types, op.result),
   };

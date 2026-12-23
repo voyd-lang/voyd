@@ -25,7 +25,7 @@ pub fn read_older_format(bytes: Bytes) -> Result<Profile, DecodeError>
 
 Exact storage checks use canonical type IDs. Structural record fields and union members are sorted only for those IDs. A declaration can present its own order, names and documentation, including through generic arguments. For example, two aliases for the same record can name different fields first. A declared single-member union retains a discriminator and a `UnionShape`. Narrowing exposes its nominal member.
 
-For explicit inspection and web route metadata, the compiler records the requested spelling in `Artifact.types` and puts its key in `site.types`. A projection's `canonical` field points to the shared runtime type. This allows OpenAPI to display each route's declarations while constructing runtime values of exactly the expected types. Each specialization compiles from the same syntax tree through the ordinary compiler pipeline.
+For explicit inspection and web route metadata, the compiler records the requested spelling in `Artifact.types` and puts its key in `site.types`. External operations carry these keys in their parameter and result metadata. A projection's `canonical` field points to the shared runtime type. OpenAPI displays each route's declarations, and adapter fingerprints preserve the external signature's field and variant order even if the compiler encountered an equivalent alias first.
 
 `Shape.root` contains the first occurrence of a record, union, array or tuple inline. A repeated or recursive occurrence uses `RefShape.key`. Resolve that key with `shape.resolve(key)` using the same graph. Keys belong to a single graph. Two instantiations such as `Node<i32>` and `Node<String>` have independent definitions. A custom representation may recurse through a container such as `Array<Branch>`. The compiler rejects cycles consisting solely of custom conversions since they would consume no input.
 
@@ -45,9 +45,15 @@ The compiler checks the full reachable graph for ordinary data requests. Callbac
 
 A missing optional field becomes `None`. A present property becomes `Some` after validation. A supplied null counts as a value. A standalone optional follows the union convention, for example `{ $variant: "Some", value: 42 }`. A unique variant uses its short name. Alternatives sharing a name use their full specialized IDs.
 
+`std::json::decode` distinguishes integer tokens from floating-point tokens. For an `i32` field, `1` succeeds while `1.0` and `1e0` are floating-point inputs and fail with `TypeMismatch`. An `i64` field also accepts a quoted signed decimal integer. When JavaScript has already parsed JSON, the original token spelling is unavailable. The host checks that the resulting number is a safe integer in range.
+
+MessagePack retains the sign of floating-point zero. The encoder writes negative zero as an IEEE 754 float and leaves surrounding integer widths and binary data independent of that choice. Signed integer types have a single zero.
+
 An implementation of `CustomDto<T, Representation>` supplies pure `write` and `read` conversions. The compiler connects concrete Wasm functions to the type's metadata. Inspection, codecs, exported functions, effect handlers and routes use the same representation. When a custom type is itself a union alternative, its representation goes in a `value` field alongside the discriminator. This accommodates scalar and array representations. The same wrapping keeps an ordinary payload's quoted `'$variant'` field distinct from the union tag.
 
-External package adapter schemas currently support nonrecursive record and union trees, arrays and scalars. Use a named record for an adapter parameter that would otherwise be a tuple.
+Version 1 of the external package adapter ABI describes a tree of scalars, arrays, records and unions. The compiler checks both sides of each `@external` signature and reports recursive schemas and tuples at the declaration. A named record can represent a pair in this ABI. Regular JavaScript exports, effect handlers and typed codecs support tuples and recursive data directly.
+
+The adapter contract also records the required capability IDs for each function. A pure function declares an empty list. Calling an effectful adapter requires a matching contract and explicit grants for every capability in that list.
 
 ## Validation and failures
 

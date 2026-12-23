@@ -42,6 +42,7 @@ export type Operation = {
   result: TypeId;
   mutable?: boolean;
   external?: string;
+  /** Complete, sorted set of capability IDs for an external declaration. */
   effects?: string[];
 };
 export type Signature = {

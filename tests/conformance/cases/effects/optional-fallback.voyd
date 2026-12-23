@@ -1,0 +1,8 @@
+pub trait Clock
+  fn now(self) -> i32
+
+fn run({ f?: fn() -> i32 }): () -> i32
+  let work = f ?? (() => Clock::now())
+  work()
+
+pub fn main() -> i32 = run()

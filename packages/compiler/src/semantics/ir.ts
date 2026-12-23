@@ -13,6 +13,8 @@ export type Value = {
   /** Only this value denotes the known declaration or operation set. These
    * facts cannot be interned with a public function type. */
   callable?: { implementation?: Checked; declaration?: Signature };
+  /** Source parameter for a forwarded callback or a projection containing one. */
+  input?: import("./callback-inputs.js").Source;
   /** A writable projection of storage. Expressions preparing it execute exactly once. */
   place?: IR;
   path?: string;

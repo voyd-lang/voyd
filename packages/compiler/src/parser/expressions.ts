@@ -465,7 +465,7 @@ const handled = (p: Cursor, start: Token): Expr => {
       if (!trait || !p.follows("(")) return undefined;
       p.advance();
       if (!(p.at("tail") || p.at("resume"))) return undefined;
-      return { name, trait, args: target.args };
+      return { name, trait, args: target.args, nameSpan: target.nameSpan };
     });
     if (!operation) break;
     if (operation.args.length)
@@ -478,6 +478,7 @@ const handled = (p: Cursor, start: Token): Expr => {
     const response = clause(p, header);
     handlers.push({
       name: operation.name,
+      nameSpan: operation.nameSpan,
       trait: operation.trait,
       params,
       mode,

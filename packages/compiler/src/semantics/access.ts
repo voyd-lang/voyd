@@ -30,7 +30,7 @@ export function lend(
     const root = rootName(path);
     const decl = b.locals.get(root)?.span;
     if (!decl) continue;
-    if (!path.includes(".")) b.invalidate(decl);
+    b.writePath(path);
     b.loans.push({
       declaration: decl,
       path,

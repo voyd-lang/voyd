@@ -1,6 +1,7 @@
 import type { Expression, TypeNode } from "../parser/ast.js";
 import { fail, type Span } from "../source.js";
 import type { Body } from "./body.js";
+import { fieldInputs } from "./callback-inputs.js";
 import { checkStorageRow } from "./callbacks.js";
 import type { IR } from "./codegen-view/index.js";
 import { block, runtime, snapshot, type Value } from "./ir.js";
@@ -151,6 +152,16 @@ export function construct(
   return {
     type,
     ir: runtime(span, "record", type.id, args, { names }),
+    input: object
+      ? undefined
+      : fieldInputs(
+          [...last].map(([key, field]) => [
+            key,
+            field.name
+              ? field.value.input
+              : field.value.input?.fields?.get(key),
+          ]),
+        ),
     fresh: true,
   };
 }

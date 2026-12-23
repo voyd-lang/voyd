@@ -1,4 +1,5 @@
 import type { IR } from "./codegen-view/index.js";
+import { substituteInput } from "./callback-inputs.js";
 import { forwardCallback } from "./callbacks.js";
 import { checkVisibility, lend } from "./access.js";
 import {
@@ -325,12 +326,20 @@ function invokeClosure(b: Body, closure: Value, e: Expression<"call">): Value {
   });
   const implementation = closure.callable?.implementation;
   lend(b, paths, { fn: implementation, row: fn.row?.types });
-  forwardCallback(b, closure, span);
+  const inputs = b.world.callbackArguments(implementation, params);
+  forwardCallback(b, { ...closure, inputs }, span);
   // Fetch the callee before any argument, including reordered labels.
   const prefix: IR[] = [];
   const target = b.store(closure.ir, prefix);
   const result = runtime(span, "invoke", fn.result.id, [target, ...ordered]);
-  return { type: fn.result, ir: block([...prefix, ...prepare, result], span) };
+  return {
+    type: fn.result,
+    ir: block([...prefix, ...prepare, result], span),
+    input: substituteInput(
+      implementation?.resultInput ?? closure.input?.fields?.get("()"),
+      inputs,
+    ),
+  };
 }
 
 export const implicitParam = (

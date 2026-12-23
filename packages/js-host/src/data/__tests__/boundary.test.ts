@@ -13,7 +13,7 @@ import {
   VoydDataError,
 } from "../../data.js";
 import { record, typeOf, variant } from "../../values.js";
-import { decodeMessage } from "../messagepack.js";
+import { decodeMessage, encodeMessage } from "../messagepack.js";
 
 const context = (
   types: Artifact["types"],
@@ -369,6 +369,38 @@ describe("DTO graph and codecs", () => {
     const padded = Uint8Array.of(0, ...bytes, 0);
     expect(decodeMessage(padded.subarray(1, -1))).toEqual(value);
     expect(decodeMessage(encode(1.5, { forceFloat32: true }))).toBe(1.5);
+  });
+
+  it("preserves negative zero without changing integer widths or binary contents", () => {
+    const minusZero = encode(-0, { forceIntegerToFloat: true });
+    const integer = 9_223_372_036_854_775_807n;
+    // A signed zero is the only floating point value in this mixed array.
+    // Its bytes also occur as opaque user data in the last element.
+    const input = [0, 7, -0, integer, minusZero];
+    const encoded = encodeMessage(input);
+    expect(encoded).toEqual(
+      Uint8Array.of(
+        0x95,
+        0,
+        7,
+        ...minusZero,
+        ...encode(integer, { useBigInt64: true }),
+        ...encode(minusZero),
+      ),
+    );
+    expect(decodeMessage(encoded)).toEqual(input);
+    expect(encodeMessage(-0)).toEqual(minusZero);
+    expect(codec(context({}), "i32")("encode", -0).value).toEqual(
+      Uint8Array.of(0),
+    );
+  });
+
+  it("matches MessagePack collection headers at the 16-member boundary", () => {
+    for (const count of [15, 16]) {
+      const entries = Array.from({ length: count }, (_, i) => [`key${i}`, i]);
+      const message = { list: entries, fields: Object.fromEntries(entries) };
+      expect(encodeMessage(message)).toEqual(encode(message));
+    }
   });
 
   it("applies unknown-field policy at depth and reports exact failing properties", () => {

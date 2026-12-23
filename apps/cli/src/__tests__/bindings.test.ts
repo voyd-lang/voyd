@@ -10,6 +10,7 @@ const fn: VoydExternalFunctionContract = {
   interfaceId: "demo:posts/api@2",
   functionName: "load_posts",
   kind: "async",
+  capabilities: ["demo.posts.read"],
   params: [{ kind: "i64" }],
   result: {
     kind: "union",
@@ -42,12 +43,14 @@ describe("typed adapter generation", () => {
     expect(bindings["contract.ts"]).toContain(
       adapter.contract.interfaces[0]!.fingerprint,
     );
+    expect(bindings["contract.ts"]).toContain('"demo.posts.read"');
   });
 
   it("describes nested values in WIT, normalizes names and rejects collisions", () => {
     const wit = renderWit([fn])["interface.wit"];
     expect(wit).toContain("package demo:posts@2.0.0;");
     expect(wit).toContain("data: option<list<u8>>");
+    expect(wit).toContain('/// Requires "demo.posts.read".');
     expect(wit).toContain("load-posts: async func(arg0: s64) ->");
     expect(() => renderWit([fn, { ...fn, functionName: "loadPosts" }])).toThrow(
       /collision/i,

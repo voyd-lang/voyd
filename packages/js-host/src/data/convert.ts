@@ -271,11 +271,12 @@ function scalar(type: Scalar, value: unknown, path: string): unknown {
     case "bool":
       return typeof value === "boolean" ? value : mismatch(path, type, value);
     case "i32":
+      // A JS caller can supply -0. Wasm integers have one zero.
       return typeof value === "number" &&
         Number.isInteger(value) &&
         value >= -0x8000_0000 &&
         value <= 0x7fff_ffff
-        ? value
+        ? value | 0
         : mismatch(path, type, value);
     case "i64": {
       const integer =

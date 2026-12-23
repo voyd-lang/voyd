@@ -28,6 +28,8 @@ export type FunctionView = {
   debugName?: string;
   /** Public entry names, including aliases of the same declaration. */
   exportNames: string[];
+  /** An adapter contract remains visible even in an overload family. */
+  exportedExternal?: boolean;
   span: Span;
   effects: string[];
   params: TypeId[];

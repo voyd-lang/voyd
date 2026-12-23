@@ -38,7 +38,7 @@ export type Pattern = Node & (
   | { kind: "else" }
 );
 export type Arg = Node & { label?: string; labelSpan?: Span; mutable: boolean; value: Expr };
-export type Handler = Node & { modeSpan?: Span; trait: TypeNode; name: string; mode: "tail" | "resume"; params: Param[]; body: Expr };
+export type Handler = Named & { modeSpan?: Span; trait: TypeNode; mode: "tail" | "resume"; params: Param[]; body: Expr };
 export type Expr = Node & (
   | { kind: "number"; raw: string }
   | { kind: "string"; parts: (string | Expr)[] }

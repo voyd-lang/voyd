@@ -18,6 +18,7 @@ From the repository root, use `npm run test:rewrite` for the frozen harness, `np
 
 ## Types and values
 
+- `typing.optional-field` requires an accurate diagnostic for mismatched optionality.
 - Tuple projection, simultaneous assignment, spread, shorthand, structural intersections and generic aliases use [native 110–122](../../voyd-rewrite/language.voyd#L110-L122). `runtime.wide-values.generic-round-trip` checks a generic tuple containing a five-field value. `runtime.storage.reordered-fields` checks structural alias storage and field equality despite declaration order. `modules.packages.spread` ensures a hidden field cannot overwrite an explicit one through a narrow type.
 - Array literal context uses [native 861–871](../../voyd-rewrite/language.voyd#L861-L871), [harness 122](../../voyd-rewrite/language.test.ts#L122) and `typing.literal-array.rejected`. `runtime.wide-values.nested-update` retains the original array, projected payloads and a copy made on a branch.
 - Nominal identity and visible fields use [harness 84](../../voyd-rewrite/language.test.ts#L84) and [harness 670](../../voyd-rewrite/language.test.ts#L670). `syntax.inheritance.rejected` and `typing.unknown-object.rejected` exclude inheritance and a universal object type.
@@ -68,6 +69,7 @@ From the repository root, use `npm run test:rewrite` for the frozen harness, `np
 
 ## Traits
 
+- `runtime.keys.projections` checks symmetric equality after projecting structural shapes and trait witnesses. `typing.key-sibling` prevents a custom implementation on one field from enabling invalid derivation for another.
 - `traits.witness.installed` and `typing.installed-chain` check that a contextual operation can mutate its installed receiver without returning a loan. `typing.stale-dispatch` checks a replacement in the handler of a late generic operation.
 - `traits.witness.mixed`, `traits.witness.nested`, `traits.witness.projected`, `traits.witness.rewritten` and `typing.witness-field` check dynamic intersections, trait-on-trait implementations, current field projections and exact writable storage.
 - `runtime.calls.nested-witness` checks nested structural views, optional fields, spread, returned closures and dynamic dispatch after conversion.
@@ -78,6 +80,7 @@ From the repository root, use `npm run test:rewrite` for the frozen harness, `np
 
 ## Effects
 
+- `effects.forwarded-inputs` checks a returned closure after destructuring, a branch and optional arguments. `effects.independent-request`, `effects.callback-sibling`, `effects.replaced-field`, `effects.optional-fallback` and `effects.open-prefix` distinguish forwarded requirements from those introduced by the function.
 - `effects.independent-slots`, `effects.merged-callback` and `effects.replaced-callback` reject stale operation sets in generic containers, branches and reassigned function variables.
 - `effects.dynamic-callback.rejected` accounts for a callback forwarded through trait dispatch. `effects.fixed-field.rejected`, `effects.fixed-array.rejected` and `effects.stored-callbacks.explicit` test field and generic collection storage with and without an explicit callback effect bound.
 - `effects.row-cycle.rejected`, `effects.erased-callback.rejected`, `effects.unused-default.rejected` and `traits.default-effect.rejected` cover recursive inference, annotation boundaries, defaults and obligations on unused declarations. `effects.open-subset.specific` passes inferred operations through higher-order calls.
@@ -107,6 +110,7 @@ From the repository root, use `npm run test:rewrite` for the frozen harness, `np
 
 ## Data and host interop
 
+- [Adapter contracts](../../tests/integration/src/runtime.test.ts) require an exact match of declared capabilities, independent of order. [Data integration](../../tests/integration/src/data.test.ts) checks the stable external field order and preservation of signed zero through MessagePack. The [linker tests](../../packages/compiler/src/semantics/linker/__tests__/linker.test.ts) cover an overloaded public adapter declaration.
 - `data.library-diagnostic.rejected` requires a failed standard decoder specialization to point to the application call.
 - [native 1056–1073](../../voyd-rewrite/language.voyd#L1056-L1073), [harness 127](../../voyd-rewrite/language.test.ts#L127) and [data integration tests](../../tests/integration/src/data.test.ts) cover field order, docs, optionality, recursive specializations, unit and probing. `data.private-fields.rejected`, `data.nested-function.rejected` and `data.trait-value.rejected` check unsupported shapes. `data.void-decode.rejected` requires a value-bearing decode target. `data.recursive-custom.rejected` rejects a representation that immediately converts to itself.
 - [native 1078–1114](../../voyd-rewrite/language.voyd#L1078-L1114) exercises MessagePack, strict and ignored fields and a custom representation. [Data integration tests](../../tests/integration/src/data.test.ts) check typed JS values, custom conversion failures, paths, bytes and signed 64-bit JSON. [Codec tests](../../packages/js-host/src/data/__tests__/boundary.test.ts) exercise duplicate fields, nested unknowns, malformed MessagePack and independent prepared graphs.

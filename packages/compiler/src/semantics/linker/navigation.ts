@@ -5,7 +5,15 @@ import type {
   SourceFile,
   Span,
 } from "../../api.js";
-import type { Decl, Declaration, FnDecl, Named } from "../../parser/ast.js";
+import type {
+  Decl,
+  Declaration,
+  Expr,
+  FnDecl,
+  Named,
+  Pattern,
+  TypeNode,
+} from "../../parser/ast.js";
 import type { BoundModule, SymbolRef } from "../modules.js";
 
 export class Navigation {
@@ -138,6 +146,30 @@ export class Navigation {
     }
   }
 
+  /** Record fields also appear in parameter types and nested structural
+   * declarations. Only type records introduce field definitions. */
+  record(module: BoundModule, node: SourceRecord) {
+    const text = (span: Span) =>
+      module.source.slice(span.start, span.end).replace(/\s+/g, " ").trim();
+    const first = node.fields[0];
+    if (!first || !("type" in first)) return;
+    const owner = text(node.span);
+    for (const field of node.fields) {
+      if (!("type" in field)) continue;
+      this.analysis.definitions.push({
+        name: field.name,
+        kind: "field",
+        span: field.nameSpan ?? field.span,
+        scope: node.span,
+        owner,
+        exported: field.pub,
+        signature: text(field.span),
+        type: text(field.type.span),
+        doc: field.doc,
+      });
+    }
+  }
+
   use(module: BoundModule, use: Declaration<"use">, target?: SymbolRef) {
     this.path(module, {
       name: use.path,
@@ -189,6 +221,7 @@ export class Navigation {
 }
 
 export type SourcePath = { name: string; span: Span; pathSpans?: Span[] };
+export type SourceRecord = Extract<Expr | Pattern | TypeNode, { kind: "record" }>;
 
 const header = (decl: Decl, source: string) =>
   source

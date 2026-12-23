@@ -73,6 +73,7 @@ export function lambda(b: Body, e: Expression<"lambda">, expected?: Ty): Value {
   return {
     ...closure(child.fn, type, captures, e.span),
     callable: closed ? undefined : { implementation: child.fn },
+    input: b.world.rows.captured(child.fn),
   };
 }
 
@@ -246,6 +247,7 @@ export function lift(
           ? atPlace(type, slot, name)
           : { type, ir: slot }),
         callable: source.value.callable,
+        input: source.value.input,
       },
     };
     child.locals.set(name, binding);

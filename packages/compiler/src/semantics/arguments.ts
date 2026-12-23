@@ -102,7 +102,9 @@ export function stageArguments(
     const v = values[i]!;
     const positions = binding[i]!;
     const group = grouped(arg, params[positions[0]!]!);
-    const groupValue = group ? { type: v.type, ir: b.store(v.ir, prepare) } : v;
+    const groupValue = group
+      ? { type: v.type, ir: b.store(v.ir, prepare), input: v.input }
+      : v;
     for (const pos of positions) {
       const p = params[pos]!;
       if (group && !v.type.fields.some((f) => f.name === p.decl.label))
@@ -136,10 +138,16 @@ export function stageArguments(
         const implementation = supplied.callable?.implementation;
         if (open && implementation && !p.decl.optional)
           b.world.callbackTargets.set(p, implementation);
+        if (supplied.input) b.world.callbackInputs.set(p, supplied.input);
         if (indirect)
           forwardOpen(
             b,
-            { formal: p.type, actual, callable: supplied.callable },
+            {
+              formal: p.type,
+              actual,
+              callable: supplied.callable,
+              input: supplied.input,
+            },
             arg.span,
           );
         if (b.relations.fits(actual, p.type, b.scope.module))
@@ -179,20 +187,30 @@ function forwardOpen(
     formal,
     actual,
     callable,
+    input,
   }: {
     formal: Parameter["type"];
     actual: Parameter["type"];
     callable?: Value["callable"];
+    input?: Value["input"];
   },
   span: Span,
 ) {
   if (formal.fn && (!formal.fn.row || formal.fn.row.open) && actual.fn)
-    forwardCallback(b, { type: actual, callable }, span);
+    forwardCallback(b, { type: actual, callable, input }, span);
   if (formal.kind === "record" || formal.kind === "tuple")
     for (const f of formal.fields) {
       const supplied = actual.fields.find((field) => field.name === f.name);
       if (supplied)
-        forwardOpen(b, { formal: f.type, actual: supplied.type }, span);
+        forwardOpen(
+          b,
+          {
+            formal: f.type,
+            actual: supplied.type,
+            input: input?.fields?.get(f.name),
+          },
+          span,
+        );
     }
 }
 
@@ -289,6 +307,7 @@ function defaults(
         if (p.default) {
           const value = b.coerce(b.expr(p.default, type), type, p.default.span);
           params[i]!.type = value.type;
+          if (value.input) b.world.callbackInputs.set(params[i]!, value.input);
           ordered[i] = b.store(snapshot(value), items);
         } else if (p.optional) ordered[i] = none(b, p.span).ir;
         else
@@ -303,6 +322,7 @@ function defaults(
         span: p.nameSpan ?? p.span,
         value: {
           type: p.optional ? b.types.optional(type) : params[i]!.type,
+          input: b.world.callbackInputs.get(params[i]!),
           ir,
         },
       });

@@ -1,0 +1,7 @@
+pub trait Clock
+  fn now(self) -> i32
+
+fn read() -> i32 = Clock::now()
+
+pub fn timestamp(work: fn(): Clock -> i32) -> i32
+  work() + read()

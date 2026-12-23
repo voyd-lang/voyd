@@ -339,6 +339,26 @@ pub use NumberSource::read`,
 });
 
 describe("checked module reachability", () => {
+  it("retains public adapter contracts without picking a Wasm overload", () => {
+    const checked = analyze({
+      entryPath: "pkg.voyd",
+      source: `#!no_prelude
+@external(id: "example:numbers/convert@1")
+pub fn convert(n: i32) -> i32
+pub fn convert(n: i64) -> i64 = n
+@external(id: "example:numbers/convert@1")
+fn private_op(n: i32) -> i32`,
+    });
+    expect(checked.diagnostics).toEqual([]);
+    const view = selectReachable(checked.view!);
+    expect(view.functions).toMatchObject([{
+      debugName: "src::convert",
+      exportedExternal: true,
+      exportNames: [],
+      params: ["i32"],
+    }]);
+  });
+
   it("retains test helpers only for selected tests while still checking unused code", () => {
     const source = `#!no_prelude
 fn test_only() -> i32

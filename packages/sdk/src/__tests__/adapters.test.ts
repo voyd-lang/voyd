@@ -48,6 +48,7 @@ it("discovers metadata without loading package code and imports only on explicit
           interfaceId,
           functionName: "answer",
           kind: "sync",
+          capabilities: [],
           params: [],
           result: { kind: "i32" },
         })),

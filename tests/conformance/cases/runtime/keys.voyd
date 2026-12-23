@@ -97,3 +97,23 @@ pub fn nested_custom() -> i32
   let b = Container { key: Tagged { payload: () => 2, tag: 7 } }
   let map = Dict<Container, i32>().set(a, 42)
   map[b] ?? 0
+
+trait Named
+  fn label(self) -> String
+
+type View = { id: i32 }
+object Person { id: i32, count: i32 }
+object Missing {}
+
+impl Named for Person
+  fn label(self) -> String = "person"
+
+pub fn projections() -> bool
+  let a = Person { id: 42, count: 7 }
+  let x: View = a
+  let named: View & Named = a
+  let wider = { id: 42, count: 9 }
+  let union_value: Person | Missing = a
+  x == a and a == x and x == wider and wider == x and
+    x == named and named == x and x.eq(other: named) and
+    a == union_value and union_value == a

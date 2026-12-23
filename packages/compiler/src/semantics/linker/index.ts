@@ -8,7 +8,7 @@ import {
 import { fail } from "../../source.js";
 import type { BoundModule, Program, SymbolRef } from "../modules.js";
 import { Sources, type ModuleSource } from "./sources.js";
-import { Navigation, type SourcePath } from "./navigation.js";
+import { Navigation, type SourcePath, type SourceRecord } from "./navigation.js";
 import {
   bind,
   declare,
@@ -397,6 +397,7 @@ class Linker {
     }
     this.#scopes.set(module.name, scope);
     this.#navigation.declarations(module);
+    const record = (node: SourceRecord) => this.#navigation.record(module, node);
     for (const decl of ast.declarations) {
       if (decl.kind === "use") {
         scope.uses.push(decl);
@@ -417,7 +418,7 @@ class Linker {
         if (decl.pub) bind(module.exports, child.root);
         continue;
       }
-      discover(decl, scope.paths);
+      discover(decl, scope.paths, record);
       if (decl.kind === "impl") continue;
       const ref = declare(module, decl);
       bind(module.symbols, ref);
@@ -468,13 +469,19 @@ const publicApi = (
 
 /** A qualified use in a type or expression may be the only dependency edge.
  * Discover those before semantics enumerates implementations and exports. */
-const discover = (node: unknown, paths: Scope["paths"]): void => {
+const discover = (
+  node: unknown,
+  paths: Scope["paths"],
+  record: (node: SourceRecord) => void,
+): void => {
   if (!node || typeof node !== "object") return;
+  if ((node as SourceRecord).kind === "record" && Array.isArray((node as SourceRecord).fields))
+    record(node as SourceRecord);
   const path = node as Partial<SourcePath>;
   if (path.name && path.span && path.pathSpans?.length)
     paths.push(path as SourcePath);
   for (const [key, child] of Object.entries(node)) {
     if (["span", "pathSpans", "nameSpan", "ownerSpan"].includes(key)) continue;
-    discover(child, paths);
+    discover(child, paths, record);
   }
 };

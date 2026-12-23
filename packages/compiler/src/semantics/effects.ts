@@ -14,6 +14,7 @@ import { closure, lift, freeNames } from "./functions.js";
 import { block, get, read, runtime, snapshot, type Value } from "./ir.js";
 import { emitCall, operationInfo } from "./targets.js";
 import {
+  display,
   hasParam,
   parameterType,
   same,
@@ -23,6 +24,7 @@ import {
 
 export type Continuation = {
   mode: "resume" | "tail";
+  modeSpan?: Span;
   handle: IR;
   argument: Ty;
   answer: Ty;
@@ -64,7 +66,7 @@ export function handle(
   forwardLoans(b, child.loans, mask);
   // Requests within the scope have already updated the enclosing storage
   // state at the point of the call. Only the outward row remains to link.
-  b.link(child.fn, span, mask);
+  b.link(child.fn, span, { mask });
   const op = e.kind === "try" ? "prompt" : "with";
   const exits = child.exits;
   const raw = runtime(
@@ -267,7 +269,8 @@ function clauseWrites(
     if (
       binding?.value.place &&
       ((binding.declared ?? binding.value.type).kind === "union" ||
-        !!binding.value.callable)
+        !!binding.value.callable ||
+        !!binding.value.input)
     )
       possible.add(binding.span);
   }
@@ -340,10 +343,12 @@ function clause(
 ): IR {
   const { span, mode } = h;
   const result = mode === "tail" ? sig.result! : answer;
+  const argument = sig.result!.id === "void" ? "" : display(sig.result!);
   const params: Parameter[] = [
     {
       decl: implicitParam(mode, h.modeSpan ?? span),
       type: b.types.get("$continuation"),
+      displayType: "fn(" + argument + ") -> " + display(result),
     },
     ...h.params.map((decl, i) => {
       const operation = sig.params[i + 1]!;
@@ -382,6 +387,7 @@ function clause(
   for (const span of resumed) child.invalidate(span);
   child.continuation = {
     mode,
+    modeSpan: h.modeSpan,
     handle: get(span, captures.length, "$continuation"),
     argument: sig.result!,
     answer,
@@ -401,6 +407,11 @@ export function continueCall(
   e: Expression<"call">,
 ): Value {
   const { span, args } = e;
+  if (c.modeSpan && e.callee.kind === "name")
+    b.world.analysis.references.push({
+      span: e.callee.nameSpan ?? e.callee.span,
+      definition: c.modeSpan,
+    });
   if (args.length !== (c.argument.id === "void" ? 0 : 1))
     fail(span, "Wrong argument count for " + c.mode, "effect");
   const v = args.length

@@ -6,7 +6,7 @@ export const contract = {
   "interfaces": [
     {
       "interfaceId": "voyd:markdown/renderer@2",
-      "fingerprint": "893772a49480efd0"
+      "fingerprint": "87878204c3db4b80"
     }
   ],
   "functions": [
@@ -14,6 +14,7 @@ export const contract = {
       "kind": "sync",
       "interfaceId": "voyd:markdown/renderer@2",
       "functionName": "to_static",
+      "capabilities": [],
       "params": [
         {
           "kind": "string"

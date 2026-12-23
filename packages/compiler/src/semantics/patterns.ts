@@ -89,7 +89,14 @@ function lower(plan: Analysis, span: Span, value: Value): Plan {
   const bindings = plan.bindings.map(({ name, span, path, type }) => ({
     name,
     span,
-    value: { type, ir: project(path) },
+    value: {
+      type,
+      ir: project(path),
+      input: path.reduce<Value["input"]>(
+        (source, part) => source?.fields?.get(part.name),
+        value.input,
+      ),
+    },
   }));
   return { condition, bindings, narrowed: plan.narrowed };
 }

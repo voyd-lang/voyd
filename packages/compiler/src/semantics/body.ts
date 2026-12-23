@@ -3,8 +3,9 @@ import { rootName } from "./access.js";
 import { coerce } from "./coercion.js";
 import type { Loan } from "./access.js";
 import { assign, binary } from "./operators.js";
+import { parameterInput, mergedInput } from "./callback-inputs.js";
 import { retainRows } from "./callbacks.js";
-import type { Mask } from "./requirements.js";
+import type { Forwarding, Mask } from "./requirements.js";
 import { lexicalExit, type ExitKind } from "./exits.js";
 import { handle, type Continuation } from "./effects.js";
 import { lambda, functionValue } from "./functions.js";
@@ -75,6 +76,7 @@ export class Body {
         ...value,
         type: binding.declared ?? value.type,
         callable: undefined,
+        input: undefined,
       },
     };
   }
@@ -111,11 +113,12 @@ export class Body {
   }
   written(value: Value) {
     this.checkProjection(value);
-    const local =
-      value.path &&
-      !value.path.includes(".") &&
-      this.locals.get(rootName(value.path));
-    if (local) this.invalidate(local.span);
+    if (value.path) this.writePath(value.path);
+  }
+  writePath(path: string) {
+    const local = this.locals.get(rootName(path));
+    if (local && (!path.includes(".") || local.value.input))
+      this.invalidate(local.span);
   }
   continuation?: Continuation;
   loops = 0;
@@ -123,7 +126,7 @@ export class Body {
    * lambda it keeps its enclosing function and loop targets. */
   enclosing?: Body;
   exits = new Map<ExitKind, Ty>();
-  returns: Ty[] = [];
+  returns: Pick<Value, "type" | "input">[] = [];
   get owner(): Body {
     return this.enclosing?.owner ?? this;
   }
@@ -153,30 +156,25 @@ export class Body {
       const t = parameterType(p, this.types);
       const slot = get(span, i + offset, mutable ? "$place" : t.id);
       const implementation = this.world.callbackTargets.get(p);
+      const input = !mutable ? parameterInput(p) : undefined;
+      if (input) (this.fn.callbackParameters ??= new Map()).set(p.decl, i);
       const value = mutable
         ? atPlace(t, slot, name)
         : {
             type: t,
             ir: slot,
             callable: implementation ? { implementation } : undefined,
+            input,
           };
-      this.bind(
-        name,
-        { span: nameSpan ?? span, value, loan: mutable },
-        "parameter",
-      );
+      this.bind(name, { span: nameSpan ?? span, value, loan: mutable }, p);
     });
   }
-  bind(
-    name: string,
-    binding: Binding,
-    kind: "parameter" | "variable" = "variable",
-  ) {
+  bind(name: string, binding: Binding, parameter?: Parameter) {
     if (name === "_") return;
     this.locals.set(name, binding);
-    const type = display(binding.value.type);
+    const type = parameter?.displayType ?? display(binding.value.type);
     this.world.analysis.definitions.push({
-      kind,
+      kind: parameter ? "parameter" : "variable",
       name,
       span: binding.span,
       scope: this.extent,
@@ -186,17 +184,19 @@ export class Body {
   }
   finish(v: Value) {
     const { fn } = this;
+    const returned = this.returns.map((v) => v.type);
     if (!fn.result)
       fn.result = this.returns.length
         ? this.relations.join(
-            [...this.returns, v.type],
+            [...returned, v.type],
             this.scope.module,
             v.ir.span,
           )
         : v.type;
     if (fn.result.id !== "void") {
+      fn.resultInput = mergedInput([...this.returns, v]);
       v = this.coerce(v, fn.result, v.ir.span);
-      fn.result = retainRows(this.types, fn.result, [...this.returns, v.type]);
+      fn.result = retainRows(this.types, fn.result, [...returned, v.type]);
     }
     fn.view.result = fn.result.id;
     fn.view.body =
@@ -210,13 +210,22 @@ export class Body {
   require(
     types: Ty[],
     span: Span,
-    { operation, linked }: { operation?: string; linked?: boolean } = {},
+    {
+      operation,
+      linked,
+      via,
+    }: { operation?: string; linked?: boolean; via?: Value["input"] } = {},
   ) {
     for (const t of types) {
       this.flow.request(
         (trait, id) => t.id === trait && (!operation || id === operation),
       );
-      this.world.rows.add(this.fn, span, { trait: t.id, operation });
+      for (const input of via?.effects?.get(t.id) ?? [undefined])
+        this.world.rows.add(this.fn, span, {
+          trait: t.id,
+          operation,
+          via: input,
+        });
       // Known call targets carry their concrete method specializations
       // separately, even when the public signature closes the effect row.
       if (!linked)
@@ -230,14 +239,22 @@ export class Body {
     const { rows } = this.world;
     return rows.requests(source, trait, id) || rows.pending(source);
   }
-  forward(source: Checked, span: Span) {
+  forward(source: Checked, span: Span, forwarding?: Forwarding) {
     this.flow.request((trait, id) => this.requests(source, trait, id));
-    this.link(source, span);
+    this.link(source, span, forwarding);
   }
-  link(source: Checked, span: Span, mask?: Mask) {
-    const edge = { caller: this.fn, span, mask };
+  link(
+    source: Checked,
+    span: Span,
+    options: Forwarding & { mask?: Mask } = {},
+  ) {
+    const edge = { caller: this.fn, span, ...options };
     this.world.rows.forward(source, edge);
-    this.world.operations.rows?.forward(source, edge);
+    this.world.operations.rows?.forward(source, {
+      caller: this.fn,
+      span,
+      mask: options.mask,
+    });
   }
   coerce(v: Value, t: Ty, span: Span): Value {
     return coerce(this, v, t, v.resultSpan ?? span);
@@ -343,6 +360,7 @@ export class Body {
             resultSpan: last.resultSpan ?? e.items.at(-1)?.span,
             fresh: last.fresh,
             callable: last.callable,
+            input: last.input,
           };
         });
       case "let": {
@@ -416,7 +434,7 @@ export class Body {
         const returned = result
           ? this.coerce(value, result, e.value?.span ?? span)
           : value;
-        this.owner.returns.push(returned.type);
+        this.owner.returns.push({ type: returned.type, input: returned.input });
         return {
           type: builtin("never"),
           ir: lexicalExit(this, "return", span, returned),
@@ -483,16 +501,24 @@ export class Body {
       const local = this.store(storage, items);
       this.bind(name, {
         span,
-        revision: mutable && value.callable ? this.revision(span) : undefined,
+        revision:
+          mutable && (value.callable || value.input)
+            ? this.revision(span)
+            : undefined,
         value: {
           ...(mutable
             ? atPlace(value.type, local, name)
             : { type: value.type, ir: local }),
           callable: value.callable,
+          input: value.input,
         },
       });
     } else {
-      const stable = { type: value.type, ir: this.store(value.ir, items) };
+      const stable = {
+        type: value.type,
+        ir: this.store(value.ir, items),
+        input: value.input,
+      };
       const plan = planPattern({
         types: this.types,
         scope: this.scope,

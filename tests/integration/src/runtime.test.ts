@@ -300,6 +300,81 @@ pub fn main() -> i32
 
 const sdk = createSdk();
 
+it.each([false, true])(
+  "checks the capability IDs of independently compiled adapter signatures (optimize=%s)",
+  async (optimize) => {
+    const interfaceId = "tests:runtime/service@1";
+    const compile = async (auth: string, row: string) => {
+      const result = await sdk.compile({
+        source: `
+@effect(id: "${auth}")
+pub trait Auth
+
+@effect(id: "tests.audit")
+pub trait Audit
+
+@external(id: "${interfaceId}")
+pub fn send(value: String): (${row}) -> String
+`,
+        optimize,
+      });
+      if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
+      return result;
+    };
+    const published = await compile("tests.restricted", "Auth, Audit");
+    const reordered = await compile("tests.restricted", "Audit, Auth");
+    const changed = await compile("tests.allowed", "Auth, Audit");
+    expect(published.external.functions[0]?.capabilities).toEqual([
+      "tests.audit",
+      "tests.restricted",
+    ]);
+    expect(reordered.external.functions).toEqual(published.external.functions);
+
+    const calls: string[] = [];
+    const adapter = defineVoydPackageAdapter(
+      {
+        abiVersion: 1,
+        packageName: "tests-service",
+        functions: published.external.functions,
+      },
+      {
+        [interfaceId]: {
+          send(value: string) {
+            calls.push(value);
+            return value;
+          },
+        },
+      },
+    );
+    const run = (program: CompileSuccessResult, capabilities: string[]) =>
+      program.run({
+        entryName: "send",
+        args: ["message"],
+        adapters: [adapter],
+        capabilities,
+      });
+
+    await expect(
+      run(changed, ["tests.audit", "tests.allowed"]),
+    ).rejects.toThrow(/Adapter contract mismatch/);
+    await expect(
+      run(changed, ["tests.restricted", "tests.allowed", "tests.audit"]),
+    ).rejects.toThrow(/Adapter contract mismatch/);
+    await expect(run(reordered, ["tests.audit"])).rejects.toMatchObject({
+      name: "UnhandledCapabilityError",
+      missingCapability: "tests.restricted",
+    });
+    expect(calls).toEqual([]);
+    await expect(
+      run(reordered, ["tests.restricted", "tests.audit"]),
+    ).resolves.toBe("message");
+    await expect(
+      run(published, ["tests.audit", "tests.restricted"]),
+    ).resolves.toBe("message");
+    expect(calls).toEqual(["message", "message"]);
+  },
+);
+
 describe.each([false, true])(
   "runtime across Wasm (optimize=%s)",
   (optimize) => {

@@ -4,9 +4,10 @@ import type { Body } from "./body.js";
 import type { Signature } from "./catalog.js";
 import type { World } from "./check.js";
 import type { IR } from "./codegen-view/index.js";
-import { checkData } from "./data.js";
+import { substituteInput } from "./callback-inputs.js";
+import { checkData, shapeId } from "./data.js";
 import { runtime, type Value } from "./ir.js";
-import { labelKey, parameterType, typeKey, type Ty } from "./types.js";
+import { labelKey, layoutKey, parameterType, typeKey, type Ty } from "./types.js";
 
 export function emitCall(
   b: Body,
@@ -53,13 +54,22 @@ export function emitCall(
     return primitive(b, sig, args, span, intrinsic.args.id!);
   }
   const f = b.world.function(sig, span);
-  const type = f.result!;
+  // Reuse the checked body, while keeping a caller's structural field
+  // declarations when its explicit result has the same checked type.
+  const type =
+    sig.result?.layout &&
+    sig.result.id === f.result?.id &&
+    sig.result.layout.key === layoutKey(f.result)
+      ? sig.result
+      : f.result!;
   if (sig.row) b.require(sig.row.types, span, { linked: true });
-  if (!sig.row || sig.row.open) b.forward(f, span);
+  const inputs = b.world.callbackArguments(f, sig.params);
+  if (!sig.row || sig.row.open) b.forward(f, span, { inputs });
   else b.world.operations.rows?.forward(f, { caller: b.fn, span });
   return {
     type,
     ir: { kind: "call", type: type.id, span, target: f.view.id, args },
+    input: substituteInput(f.resultInput, inputs),
   };
 }
 
@@ -122,7 +132,9 @@ function primitive(
     };
   }
   if (op === "task_spawn" || op === "task_detach")
-    b.require(sig.params[0]?.type.fn?.row?.types ?? [], span);
+    b.require(sig.params[0]?.type.fn?.row?.types ?? [], span, {
+      via: b.world.callbackInputs.get(sig.params[0]!),
+    });
   const name = op === "string_slice" ? sig.params[1]?.decl.label : undefined;
   return {
     type,
@@ -187,8 +199,12 @@ export function foreign(
   if (!sig.result)
     fail(sig.decl.span, "External functions require an explicit result");
   const { name, span } = sig.decl;
-  const effects = (sig.row?.types ?? []).map(effectId);
-  const params = sig.params.map((p) => parameterType(p, b.types).id);
+  const effects = [...new Set((sig.row?.types ?? []).map(effectId))].sort();
+  // Adapter fingerprints include field and variant order. Use the external
+  // declaration's projection while keeping the Wasm signature canonical.
+  const params = sig.params.map((p) =>
+    shapeId(b.world, parameterType(p, b.types)),
+  );
   const label = id + "::" + name;
   const operation: Operation = {
     external: id,
@@ -198,7 +214,7 @@ export function foreign(
     effect: effects[0] ?? "",
     effects,
     mode: "tail",
-    result: sig.result.id,
+    result: shapeId(b.world, sig.result),
   };
   b.require(sig.row?.types ?? [], span);
   return {

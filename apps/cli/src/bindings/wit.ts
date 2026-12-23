@@ -100,12 +100,17 @@ const renderInterface = (name: string, functions: FunctionContract[]) => {
     return id;
   };
 
-  const declarations = functions.map(({ params, result, kind }, i) => {
-    const args = params.map((p, j) => `arg${j}: ${wit(p)}`).join(", ");
-    const returns = result.kind === "void" ? "" : ` -> ${wit(result)}`;
-    const call = kind === "async" ? "async func" : "func";
-    return `  ${methods[i]}: ${call}(${args})${returns};`;
-  });
+  const declarations = functions.map(
+    ({ params, result, kind, capabilities }, i) => {
+      const args = params.map((p, j) => `arg${j}: ${wit(p)}`).join(", ");
+      const returns = result.kind === "void" ? "" : ` -> ${wit(result)}`;
+      const call = kind === "async" ? "async func" : "func";
+      const required = capabilities.length
+        ? `  /// Requires ${capabilities.map((id) => JSON.stringify(id)).join(", ")}.\n`
+        : "";
+      return `${required}  ${methods[i]}: ${call}(${args})${returns};`;
+    },
+  );
   return `interface ${name} {\n${[...definitions, ...declarations].join("\n")}\n}`;
 };
 

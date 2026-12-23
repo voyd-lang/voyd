@@ -251,26 +251,38 @@ export class Catalog {
     }
   }
 
-  derives(t: Ty, kind: string, seen = new Set<string>()): boolean {
-    if (seen.has(t.id)) return true;
-    seen.add(t.id);
-    if (t.kind === "fn" || hasWitness(t) || t.kind === "param") return false;
-    if (t.origin?.id === "Ref") return true;
+  derives(t: Ty, kind: string): boolean {
+    const seen = new Set<string>();
+    const added: string[] = [];
     const check = (v: Ty) => {
-      if (this.derives(v, kind, seen)) return true;
+      if (derive(v)) return true;
       const trait = this.types.standard(kind, [v]);
       return (
         this.dependencies(v).some((d) => same(d, trait)) ||
         this.explicit(v, trait)
       );
     };
-    if (t.kind === "builtin")
-      return (
-        ["StringSlice", "Bytes", "Array", "FixedArray", "Range"].includes(
-          t.name,
-        ) && t.args.every(check)
-      );
-    return t.fields.every((f) => check(f.type)) && t.variants.every(check);
+    const derive = (v: Ty): boolean => {
+      if (v.kind === "fn" || hasWitness(v) || v.kind === "param") return false;
+      if (v.origin?.id === "Ref" || seen.has(v.id)) return true;
+      // Reuse shared subgraphs and allow recursive edges to the current
+      // assumption. On failure, discard every result that could rely on it
+      // before trying a custom witness or visiting a sibling field.
+      const start = added.length;
+      seen.add(v.id);
+      added.push(v.id);
+      const supported =
+        v.kind === "builtin"
+          ? ["StringSlice", "Bytes", "Array", "FixedArray", "Range"].includes(
+              v.name,
+            ) && v.args.every(check)
+          : v.fields.every((f) => check(f.type)) && v.variants.every(check);
+      if (!supported) {
+        while (added.length > start) seen.delete(added.pop()!);
+      }
+      return supported;
+    };
+    return derive(t);
   }
 
   match(

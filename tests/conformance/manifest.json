@@ -121,6 +121,23 @@
       ]
     },
     {
+      "id": "effects.callback-sibling",
+      "entry": "cases/effects/callback-sibling.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.callback-sibling.rejected",
+          "title": "the callee requests a different callback from the forwarded input",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "added",
+            "code": "effect",
+            "mentions": ["declare", "Clock"]
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.dependency",
       "entry": "cases/effects/dependency.voyd",
       "modes": ["debug", "optimized"],
@@ -201,6 +218,22 @@
             "at": "get: read",
             "code": "effect",
             "mentions": ["Clock"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.forwarded-inputs",
+      "entry": "cases/effects/forwarded-inputs.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.forwarded-inputs.nested",
+          "title": "a package API can forward a chosen callback through fields, destructuring, generics, returns and optional defaults",
+          "entryName": "nested",
+          "expect": {
+            "kind": "equals",
+            "value": 42
           }
         }
       ]
@@ -291,6 +324,23 @@
       ]
     },
     {
+      "id": "effects.independent-request",
+      "entry": "cases/effects/independent-request.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.independent-request.rejected",
+          "title": "an input requesting the same capability cannot mask an operation added by the API",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "timestamp",
+            "code": "effect",
+            "mentions": ["declare", "Clock"]
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.independent-slots",
       "entry": "cases/effects/independent-slots.voyd",
       "modes": ["debug", "optimized"],
@@ -374,6 +424,23 @@
       ]
     },
     {
+      "id": "effects.open-prefix",
+      "entry": "cases/effects/open-prefix.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.open-prefix.rejected",
+          "title": "explicit capabilities in an open callback row survive a pure argument",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "run(() => 42)",
+            "code": "effect",
+            "mentions": ["Clock", "row"]
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.open-subset",
       "entry": "cases/effects/open-subset.voyd",
       "modes": ["debug", "optimized"],
@@ -385,6 +452,23 @@
           "expect": {
             "kind": "equals",
             "value": 42
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.optional-fallback",
+      "entry": "cases/effects/optional-fallback.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.optional-fallback.rejected",
+          "title": "a lazy fallback can introduce effects when invoked even if the optional parameter was absent",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "work()",
+            "code": "effect",
+            "mentions": ["Clock", "row"]
           }
         }
       ]
@@ -469,6 +553,23 @@
             "at": "try open",
             "code": "effect",
             "mentions": ["Query"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.replaced-field",
+      "entry": "cases/effects/replaced-field.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.replaced-field.rejected",
+          "title": "writing a callback field ends its status as a forwarded input",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "replaced",
+            "code": "effect",
+            "mentions": ["declare", "Clock"]
           }
         }
       ]
@@ -1349,6 +1450,15 @@
             "kind": "equals",
             "value": 42
           }
+        },
+        {
+          "id": "runtime.keys.projections",
+          "title": "the same declared view supplies equality in either direction across shapes, witnesses and unions",
+          "entryName": "projections",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
         }
       ]
     },
@@ -2206,6 +2316,23 @@
       ]
     },
     {
+      "id": "typing.key-sibling",
+      "entry": "cases/typing/key-sibling.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.key-sibling.rejected",
+          "title": "a custom implementation for one field does not make its sibling a stable key",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "Dict<Holder, i32>()",
+            "code": "type",
+            "mentions": ["Holder"]
+          }
+        }
+      ]
+    },
+    {
       "id": "typing.literal-array",
       "entry": "cases/typing/literal-array.voyd",
       "modes": ["debug", "optimized"],
@@ -2301,6 +2428,23 @@
             "kind": "diagnostic",
             "code": "type",
             "at": "value()"
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.optional-field",
+      "entry": "cases/typing/optional-field.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.optional-field.rejected",
+          "title": "a field with different optionality is identified by name",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "Summary = detailed",
+            "code": "type",
+            "mentions": ["Field title", "required", "optional"]
           }
         }
       ]

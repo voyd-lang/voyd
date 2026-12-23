@@ -8,7 +8,7 @@ export function selectReachable(view: ProgramCodegenView): ProgramCodegenView {
   const mark = (id: string) => live.add(id);
   for (const fn of view.functions) {
     // The checker publishes selected native tests as entry points too.
-    if (fn.exportNames.length) mark(fn.id);
+    if (fn.exportNames.length || fn.exportedExternal) mark(fn.id);
   }
 
   // Codecs and key witnesses are callable directly from the host. Keep the

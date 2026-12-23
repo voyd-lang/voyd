@@ -11,7 +11,12 @@ export type Ty = {
   aliases?: Set<SymbolRef>;
   /** Declaration-specific labels and order for reification. Type identity
    * and exact writable storage always use the canonical id above. */
-  layout?: { key: string; alias?: { ref: SymbolRef; args: Ty[] } };
+  layout?: {
+    key: string;
+    /** Internal source identity, independent of the shared reified layout. */
+    site: string;
+    alias?: { ref: SymbolRef; args: Ty[] };
+  };
   args: Ty[];
   fields: Member[];
   variants: Ty[];
@@ -25,7 +30,12 @@ export type Member = {
   decl?: Field;
   owner?: BoundModule;
 };
-export type Parameter = { decl: Param; type: Ty };
+export type Parameter = {
+  decl: Param;
+  type: Ty;
+  /** Source signature of a parameter represented by an internal handle. */
+  displayType?: string;
+};
 export type FunctionType = { params: Parameter[]; result: Ty; row?: Effects };
 export type Effects = { types: Ty[]; open: boolean };
 export type Substitution = Map<string, Ty>;
@@ -69,6 +79,7 @@ export const isNumber = (t: Ty): boolean =>
 export const options = (t: Ty) => (t.kind === "union" ? t.variants : [t]);
 export const same = (a: Ty, b: Ty) => a.id === b.id;
 export const layoutKey = (t: Ty): string => t.layout?.key ?? t.id;
+const sourceKey = (t: Ty): string => t.layout?.site ?? t.id;
 export const distinct = (list: Ty[]) => [
   ...new Map(list.map((t) => [t.id, t])).values(),
 ];
@@ -103,7 +114,8 @@ export class Types {
   readonly std = new Map<string, SymbolRef>();
   private readonly expanding = new Set<string>();
   private readonly instances = new Map<string, Ty>();
-  private readonly layouts = new Map<string, Ty>();
+  private readonly layouts = new Map<string, string>();
+  private readonly sites = new Map<string, Ty>();
   private serial = 0;
 
   constructor(readonly program: Program) {
@@ -276,7 +288,7 @@ export class Types {
     if (decl.generics.some((g) => g.constraint))
       this.checkBounds?.(ref, args, span);
     const id = typeKey(ref.id, args);
-    const key = JSON.stringify([ref.id, ...args.map(layoutKey)]);
+    const key = JSON.stringify([ref.id, ...args.map(sourceKey)]);
     const existing = this.instances.get(key);
     if (existing) return existing;
     const scope = {
@@ -308,7 +320,8 @@ export class Types {
     result.args = args;
     result.origin = ref;
     this.instances.set(key, result);
-    if (args.some((arg) => arg.layout)) this.layout(result, ["instance", key]);
+    if (args.some((arg) => arg.layout))
+      this.layout(result, ["instance", ref.id, ...args.map(layoutKey)]);
     this.save(result);
     if (decl.kind === "object")
       lazyFields(result, () => this.fields(decl.fields, scope, module));
@@ -373,11 +386,28 @@ export class Types {
     parts: unknown[],
     alias?: { ref: SymbolRef; args: Ty[] },
   ): Ty {
-    const key = JSON.stringify(parts);
-    const previous = this.layouts.get(key);
+    const shape = JSON.stringify(parts);
+    const key = this.layouts.get(shape) ?? "#" + this.layouts.size;
+    this.layouts.set(shape, key);
+    return this.atSite(t, key, alias);
+  }
+
+  /** A structural declaration retains its own field locations, even under a
+   * tuple or generic wrapper. Equal layouts still share checked function bodies.
+   * Refer only to immediate children so recursive types stay finite. */
+  private atSite(
+    t: Ty,
+    key: string,
+    alias?: { ref: SymbolRef; args: Ty[] },
+  ): Ty {
+    const origins = t.kind === "record"
+      ? t.fields.map(({ decl, type }) => [decl?.span.file, decl?.span.start, sourceKey(type)])
+      : (t.kind === "union" ? t.variants : t.args).map(sourceKey);
+    const site = JSON.stringify([key, origins, alias?.args.map(sourceKey)]);
+    const previous = this.sites.get(site);
     if (previous) return previous;
-    t.layout = { key: "#" + this.layouts.size, alias };
-    this.layouts.set(key, t);
+    t.layout = { key, site: "@" + this.sites.size, alias };
+    this.sites.set(site, t);
     return t;
   }
   record(fields: Member[]): Ty {
@@ -441,10 +471,12 @@ export class Types {
         .sort()
         .join("|");
     const canonical = this.save({ ...base(id, "union"), variants });
+    if (variants.every((member, i) => sourceKey(canonical.variants[i]!) === sourceKey(member)))
+      return canonical;
     return variants.every(
       (member, i) => layoutKey(canonical.variants[i]!) === layoutKey(member),
     )
-      ? canonical
+      ? this.atSite({ ...canonical, variants }, layoutKey(canonical))
       : this.layout({ ...canonical, variants }, [
           "union",
           ...variants.map(layoutKey),

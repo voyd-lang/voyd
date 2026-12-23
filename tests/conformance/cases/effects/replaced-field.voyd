@@ -1,0 +1,7 @@
+pub trait Clock
+  fn now(self) -> i32
+
+pub fn replaced(work: fn(): Clock -> i32) -> i32
+  var item = { action: work }
+  item.action = () => Clock::now()
+  item.action()

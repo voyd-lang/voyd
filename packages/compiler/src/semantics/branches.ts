@@ -1,4 +1,5 @@
 import type { State } from "./flow.js";
+import { mergedInput } from "./callback-inputs.js";
 import { retainRows } from "./callbacks.js";
 import type { Expr, Expression } from "../parser/ast.js";
 import { fail } from "../source.js";
@@ -50,7 +51,11 @@ export function branches(
     const ir = discard ? value.ir : b.coerce(value, type, value.ir.span).ir;
     return condition ? select(e.span, type.id, condition, ir, rest) : ir;
   }, unit(e.span));
-  return { type, ir: block([...prefix, result], e.span, type.id) };
+  return {
+    type,
+    ir: block([...prefix, result], e.span, type.id),
+    input: mergedInput(arms.map((arm) => arm.value)),
+  };
 }
 
 export function isTest(b: Body, e: Expression<"is">): Value {
@@ -132,7 +137,11 @@ function matchArms(
   prefix: IR[],
 ): Arm[] {
   const source = b.expr(e.value);
-  const value = { type: source.type, ir: b.store(source.ir, prefix) };
+  const value = {
+    type: source.type,
+    ir: b.store(source.ir, prefix),
+    input: source.input,
+  };
   const plans = planMatch({
     types: b.types,
     scope: b.scope,
@@ -161,6 +170,7 @@ function matchArms(
         condition: index === e.cases.length - 1 ? undefined : plan.condition,
         value: {
           type: result.type,
+          input: result.input,
           resultSpan: result.resultSpan ?? body.span,
           ir: block([...bindings, result.ir], span),
         },

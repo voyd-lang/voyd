@@ -27,3 +27,10 @@
 - Specialize generic operation signatures by the receiver’s trait arguments and the operation’s own type arguments. A typed clause handles the matching specialization. A closed scope must cover every requested specialization. Preserve the public effect bound independently of the concrete operation IDs used to lower handlers.
 - Each public alias of a callable entry exports the same Wasm wrapper. An explicit re-export of a concrete library function also receives a wrapper. Native test entries remain separate from source-level exports.
 - A method returning `~self` chains through its receiver place. A contextual call has no receiver place in the caller, so the operation returns `void` and the installed receiver remains scoped.
+
+## Package contracts
+
+- Record the input parameter and field path for every effect forwarded from a callback. Substitute the actual callback at a call site. Preserve these facts through immutable projections, captures and returned functions. If the body can introduce the same requirement independently, the exported row must still name it. A declared capability in an open callback row remains required with a pure argument.
+- Explicit external declarations stay in the public adapter contract when they share their name with a Voyd overload. Preserve the external declaration’s field order, even if a different record layout was checked first. Include the sorted capability IDs in the function contract and interface fingerprint. A handwritten adapter must specify `capabilities: []` for a pure function.
+- Compare compatible values using an operand's declared type to which both can be converted. An unambiguous common view determines the fields used by equality in both operand orders. Do not invent a new common shape. Custom equality and hashing are responsible for the stability and consistency laws in the reference.
+- A structural assignment preserves the optionality of stored fields. When constructing a new value with a declared optional field, a present payload is wrapped automatically. A pre-existing required field has a different storage type.

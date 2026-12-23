@@ -137,6 +137,7 @@ export function loopBody(b: Body, check: (body: Body) => IR): IR {
       return (
         binding.value.place &&
         (binding.value.callable ||
+          binding.value.input ||
           (binding.declared && binding.declared.id !== binding.value.type.id))
       );
     })

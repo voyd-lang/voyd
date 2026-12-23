@@ -1,0 +1,28 @@
+pub trait Clock
+  fn now(self) -> i32
+
+object Fixed { value: i32 }
+
+impl Clock for Fixed
+  fn now(self) -> i32 = self.value
+
+fn keep<T>(x: T) -> T = x
+
+fn wrap(x: fn() -> i32) -> fn() -> i32
+  () => x()
+
+pub fn pick(input: { work: fn() -> i32 }, pair: (fn() -> i32, bool)) -> i32
+  let { work } = input
+  let (other, second) = pair
+  let f = if second then: other else: work
+  let forwarded = wrap(keep(f))
+  forwarded()
+
+pub fn optional({ work?: fn() -> i32 }) -> i32
+  let f = work ?? (() => 0)
+  f()
+
+pub fn nested(): () -> i32
+  with Clock = Fixed { value: 21 }
+    let work = () => Clock::now()
+    pick({ work }, (work, true)) + optional(work: work) + optional()

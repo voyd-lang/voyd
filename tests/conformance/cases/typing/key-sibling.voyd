@@ -1,0 +1,15 @@
+use std::traits::Hasher
+
+object Wrapped { hidden: fn() -> i32 }
+
+impl Eq<Wrapped> for Wrapped
+  fn eq(self, { other: Wrapped }) -> bool = true
+
+impl Hash<Wrapped> for Wrapped
+  fn hash(self, { into: Hasher }) -> void
+    into.write(bytes: [0])
+
+object Holder { safe: Wrapped, unsafe: fn() -> i32 }
+
+pub fn main() -> i32
+  Dict<Holder, i32>().len()

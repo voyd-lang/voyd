@@ -9,13 +9,21 @@ import { linkData, linkShapes } from "./data.js";
 import { foreign, emitCall } from "./targets.js";
 import type { TypeInfo } from "@voyd-lang/lib/abi.js";
 import type { Analysis, CompileOptions, Span } from "../api.js";
-import type { FnDecl } from "../parser/ast.js";
+import type { Source } from "./callback-inputs.js";
+import type { FnDecl, Param } from "../parser/ast.js";
 import { CompileError, fail } from "../source.js";
 import { Catalog, type Signature } from "./catalog.js";
 import { forwardsWitness } from "./witness.js";
 import type { FunctionView, ProgramCodegenView } from "./codegen-view/index.js";
 import type { Program } from "./modules.js";
-import { display, hasParam, layoutKey, Types, type Ty } from "./types.js";
+import {
+  display,
+  hasParam,
+  layoutKey,
+  Types,
+  type Parameter,
+  type Ty,
+} from "./types.js";
 import { Body } from "./body.js";
 import { get, unit } from "./ir.js";
 
@@ -27,6 +35,8 @@ export type CheckRequest = {
 export type Checked = {
   view: FunctionView;
   result?: Ty;
+  resultInput?: Source;
+  callbackParameters?: Map<Param, number>;
   needs: Map<string, Span>;
   complete?: boolean;
 };
@@ -38,14 +48,12 @@ export class World {
   inferringArguments = false;
   readonly accessChecks: (() => void)[] = [];
   readonly rows = new Requirements();
-  readonly operations:GenericOperations;
+  readonly operations: GenericOperations;
   private active = new Specializations();
   /** A selected call can specialize an open callback parameter by the
    * operations its argument requests. Never attach that fact to a shared Ty. */
-  readonly callbackTargets = new WeakMap<
-    import("./types.js").Parameter,
-    Checked
-  >();
+  readonly callbackTargets = new WeakMap<Parameter, Checked>();
+  readonly callbackInputs = new WeakMap<Parameter, Source>();
   readonly limits = new Map<Checked, Signature>();
   readonly types: Types;
   readonly catalog: Catalog;
@@ -112,7 +120,14 @@ export class World {
     templates.verifyRows();
     const { entry } = this.program;
     const names = new Map<FnDecl, string[]>();
+    const external = new Set<FnDecl>();
     for (const [name, refs] of entry.exports) {
+      // An overloaded family has no single Wasm entry signature. Its public
+      // external members still form part of the package adapter interface.
+      for (const { decl } of refs) {
+        if (decl.kind === "fn" && decl.attrs.some((a) => a.name === "external"))
+          external.add(decl);
+      }
       const decl = refs.length === 1 ? refs[0]!.decl : undefined;
       if (decl?.kind !== "fn" || decl.test !== undefined) continue;
       names.set(decl, [...(names.get(decl) ?? []), name]);
@@ -120,7 +135,11 @@ export class World {
     checkConstants(this);
     for (const c of this.catalog.free.values()) {
       const { decl, module } = c;
-      if (decl.generics.length || (module.trusted && !names.has(decl))) continue;
+      if (
+        decl.generics.length ||
+        (module.trusted && !names.has(decl) && !external.has(decl))
+      )
+        continue;
       if (
         decl.test !== undefined &&
         this.options.includeTests &&
@@ -130,8 +149,9 @@ export class World {
         names.set(decl, [entryName]);
         this.tests.push({ entryName, title: decl.test, span: decl.span });
       }
-      this.function(this.catalog.signature(c)).view.exportNames =
-        names.get(decl) ?? [];
+      const { view } = this.function(this.catalog.signature(c));
+      view.exportNames = names.get(decl) ?? [];
+      if (external.has(decl)) view.exportedExternal = true;
     }
     for (const impl of this.catalog.impls) {
       if (impl.module.trusted || impl.env.size) continue;
@@ -244,6 +264,16 @@ export class World {
         }
       }
     }
+  }
+
+  callbackArguments(fn: Checked | undefined, actuals: Parameter[]) {
+    if (!fn?.callbackParameters) return;
+    return new Map(
+      [...fn.callbackParameters].map(([decl, index]) => [
+        decl,
+        this.callbackInputs.get(actuals[index]!),
+      ]),
+    );
   }
 
   create(span: Span, params: string[], result?: Ty): Checked {
@@ -374,10 +404,12 @@ export class World {
         (decl.pub &&
           sig.receiver?.origin &&
           this.program.api.has(sig.receiver.origin.decl));
-      const forwarded = sig.params.some((p) =>
-        p.type.fn?.row?.types.some((t) => t.id === id),
-      );
-      if (exported && !forwarded && !sig.row?.types.some((t) => t.id === id))
+      if (!exported || sig.row?.types.some((t) => t.id === id)) continue;
+      if (
+        this.rows.introduced(fn, id, (param) =>
+          sig.params.some((p) => p.decl === param),
+        )
+      )
         fail(
           decl.nameSpan ?? decl.span,
           "Exported function must declare effect " + id,

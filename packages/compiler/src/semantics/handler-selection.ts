@@ -116,6 +116,11 @@ function selectOperation(b: Body, h: Handler): Selection {
     );
   const match = matches[0]!;
   const { sig } = match;
+  if (h.nameSpan)
+    b.world.analysis.references.push({
+      span: h.nameSpan,
+      definition: sig.decl.nameSpan ?? sig.decl.span,
+    });
   if ((h.mode === "resume") !== sig.decl.resume)
     fail(
       h.span,

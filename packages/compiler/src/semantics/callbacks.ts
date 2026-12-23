@@ -15,8 +15,10 @@ export function retainRows(types: Types, target: Ty, sources: Ty[]): Ty {
     );
     const inferred = !target.fn.row || target.fn.row.open;
     const first = actual[0]!;
+    const required = target.fn.row?.types ?? [];
     if (
       inferred &&
+      required.every((cap) => first.fn!.row?.types.some((t) => same(t, cap))) &&
       same(first.fn!.result, result) &&
       actual.every((t) => t === first)
     )
@@ -24,7 +26,10 @@ export function retainRows(types: Types, target: Ty, sources: Ty[]): Ty {
     if (!inferred && same(result, target.fn.result)) return target;
     const row = inferred
       ? {
-          types: distinct(actual.flatMap((t) => t.fn!.row?.types ?? [])),
+          types: distinct([
+            ...required,
+            ...actual.flatMap((t) => t.fn!.row?.types ?? []),
+          ]),
           open: false,
         }
       : target.fn.row;
@@ -90,13 +95,21 @@ export function checkStorageRow(source: Ty, target: Ty, span: Span) {
  * parameter with an open row may forward the supplied requirements. */
 export function forwardCallback(
   b: Body,
-  { type, callable }: Pick<import("./ir.js").Value, "type" | "callable">,
+  {
+    type,
+    callable,
+    input,
+    inputs,
+  }: Pick<import("./ir.js").Value, "type" | "callable" | "input"> & {
+    inputs?: import("./callback-inputs.js").Arguments;
+  },
   span: Span,
 ) {
   const implementation = callable?.implementation;
-  if (implementation) b.forward(implementation, span);
+  if (implementation) b.forward(implementation, span, { via: input, inputs });
   b.require(
     type.fn?.row?.types.filter((t) => !implementation?.needs.has(t.id)) ?? [],
     span,
+    { via: input },
   );
 }

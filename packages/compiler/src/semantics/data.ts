@@ -74,7 +74,7 @@ export function checkData(
 
 /** Shape keys describe a spelling of a type. Equivalent record and union
  * declarations share the runtime id while retaining distinct docs and order. */
-function shapeId(world: World, type: Ty): string {
+export function shapeId(world: World, type: Ty): string {
   if (scalars.has(type.id)) return type.id;
   const requests = world.types.shapeRequests;
   const previous = requests.get(type);

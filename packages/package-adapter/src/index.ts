@@ -12,6 +12,8 @@ export type VoydExternalFunctionContract = {
   kind: "sync" | "async";
   interfaceId: string;
   functionName: string;
+  /** Required host capability IDs. Pure functions declare an empty list. */
+  capabilities: readonly string[];
   params: readonly VoydDtoSchema[];
   result: VoydDtoSchema;
 };
@@ -146,6 +148,18 @@ export const restrictVoydPackageAdapter = (
   );
 };
 
+/** Effect rows are sets. Canonicalize before comparing independently built
+ * contracts and never infer requirements from the host's supplied grants. */
+export function canonicalCapabilityIds(ids: readonly string[]): string[] {
+  if (!Array.isArray(ids))
+    throw new TypeError("Expected a list of required capabilities");
+  for (const id of ids) {
+    if (typeof id !== "string" || !id.trim())
+      throw new TypeError("Expected a nonempty capability ID");
+  }
+  return [...new Set(ids)].sort();
+}
+
 export const voydInterfaceFingerprint = (
   functions: readonly VoydExternalFunctionContract[],
 ): string => {
@@ -157,9 +171,10 @@ export const voydInterfaceFingerprint = (
           ? 1
           : 0,
     )
-    .map(({ kind, functionName, params, result }) => ({
+    .map(({ kind, functionName, capabilities, params, result }) => ({
       kind,
       functionName,
+      capabilities: canonicalCapabilityIds(capabilities),
       params: params.map(canonicalSchema),
       result: canonicalSchema(result),
     }));
@@ -230,7 +245,11 @@ const checkedContract = (
       `Voyd package adapter ${contract.packageName} contains duplicate external functions`,
     );
   }
-  const interfaces = interfaceContractsFor(contract.functions);
+  const functions = contract.functions.map((fn) => ({
+    ...fn,
+    capabilities: canonicalCapabilityIds(fn.capabilities),
+  }));
+  const interfaces = interfaceContractsFor(functions);
   if (contract.interfaces !== undefined) {
     const supplied = new Map(
       contract.interfaces.map(({ interfaceId, fingerprint }) => [
@@ -254,7 +273,7 @@ const checkedContract = (
       }
     }
   }
-  return { ...contract, interfaces };
+  return { ...contract, functions, interfaces };
 };
 
 export function externalFunctionKey(

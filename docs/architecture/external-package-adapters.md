@@ -23,8 +23,14 @@ interfaces. The compiled artifact carries call sites and type metadata in its
 that metadata at execution time.
 
 A function's contract specifies its name, interface, synchronous or asynchronous
-execution, parameter schemas in source order, and result schema. Each interface
-also has a fingerprint computed over its declared functions. This detects
+execution, sorted required capability IDs, parameter schemas in source order
+and result schema. The `capabilities` field contains an empty list for a pure
+function. Reordering a row or the caller's grants leaves the contract unchanged.
+Changing any capability ID changes the interface fingerprint. The host checks
+the function contract and verifies every required grant before invoking a
+provider, even when the caller grants additional capabilities.
+
+Each interface has a fingerprint computed over its declared functions. This detects
 inconsistent generated metadata. It cannot prove package authenticity or
 compatibility with methods absent from the compiled artifact. The host checks
 each invoked function's complete schema against the provider.

@@ -1,12 +1,12 @@
-import { encode } from "@msgpack/msgpack";
+import { encode, Encoder } from "@msgpack/msgpack";
 import { checkDepth } from "./convert.js";
 import { fieldPath, mismatch, VoydDataError } from "./errors.js";
 
 export function encodeMessage(value: unknown): Uint8Array {
   try {
-    // The encoder counts the root as level one.
-    return encode(value, { useBigInt64: true, maxDepth: 129 });
+    return new Writer().encode(value);
   } catch (error) {
+    if (error instanceof VoydDataError) throw error;
     return invalid("$", error instanceof Error ? error.message : String(error));
   }
 }
@@ -25,6 +25,77 @@ export function decodeMessage(bytes: unknown): unknown {
 }
 
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+// The ordinary encoder treats both zeroes as integer zero. Its float option
+// applies to every number in a message, so select it for this scalar alone.
+const negativeZero = encode(-0, { forceIntegerToFloat: true });
+
+/** Frame collections here and let the library choose the standard encoding
+ * of each scalar. Copy shared encoder output before the next scalar reuses it. */
+class Writer {
+  private readonly scalar = new Encoder({
+    useBigInt64: true,
+    initialBufferSize: 64,
+  });
+  private bytes = new Uint8Array(256);
+  private offset = 0;
+
+  encode(value: unknown) {
+    this.write(value, 0);
+    return this.bytes.slice(0, this.offset);
+  }
+
+  private write(value: unknown, depth: number): void {
+    checkDepth(depth, "$");
+    if (Array.isArray(value)) {
+      this.header("array", value.length);
+      for (const item of value) this.write(item, depth + 1);
+      return;
+    }
+    if (value && typeof value === "object" && !ArrayBuffer.isView(value)) {
+      const fields = value as Record<string, unknown>;
+      const keys = Object.keys(fields);
+      this.header("map", keys.length);
+      for (const key of keys) {
+        this.append(this.scalar.encodeSharedRef(key));
+        this.write(fields[key], depth + 1);
+      }
+      return;
+    }
+    this.append(
+      Object.is(value, -0) ? negativeZero : this.scalar.encodeSharedRef(value),
+    );
+  }
+
+  private header(kind: "array" | "map", count: number) {
+    const size = count < 16 ? 1 : count <= 0xffff ? 3 : 5;
+    const start = this.reserve(size);
+    if (size === 1) {
+      this.bytes[start] = (kind === "array" ? 0x90 : 0x80) + count;
+      return;
+    }
+    const view = new DataView(this.bytes.buffer);
+    this.bytes[start] = (kind === "array" ? 0xdc : 0xde) + (size === 5 ? 1 : 0);
+    if (size === 3) view.setUint16(start + 1, count);
+    else view.setUint32(start + 1, count);
+  }
+
+  private append(bytes: Uint8Array) {
+    const start = this.reserve(bytes.length);
+    this.bytes.set(bytes, start);
+  }
+
+  private reserve(size: number): number {
+    const start = this.offset;
+    this.offset += size;
+    if (this.offset > this.bytes.length) {
+      const next = new Uint8Array(Math.max(this.offset, this.bytes.length * 2));
+      next.set(this.bytes);
+      this.bytes = next;
+    }
+    return start;
+  }
+}
 
 class Reader {
   private readonly view: DataView;

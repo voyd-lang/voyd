@@ -15,6 +15,7 @@ const contract = {
       kind: "sync" as const,
       interfaceId: "example:math/ops@1",
       functionName: "double",
+      capabilities: [],
       params: [{ kind: "i32" as const }],
       result: { kind: "i32" as const },
     },
@@ -126,6 +127,50 @@ describe("defineVoydPackageAdapter", () => {
     expect(voydInterfaceFingerprint([first])).not.toBe(
       voydInterfaceFingerprint([different]),
     );
+  });
+
+  it("binds each function's capability set to the interface fingerprint", () => {
+    const fn = { ...contract.functions[0]!, kind: "async" as const };
+    const restricted = {
+      ...fn,
+      capabilities: ["example.write", "example.read"],
+    };
+    const reordered = {
+      ...fn,
+      capabilities: ["example.read", "example.write"],
+    };
+    const changed = { ...fn, capabilities: ["example.read", "example.delete"] };
+    const implementation = { [fn.interfaceId]: { double: () => 2 } };
+    const adapter = defineVoydPackageAdapter(
+      { ...contract, functions: [restricted] },
+      implementation,
+    );
+    expect(adapter.contract.functions[0]).toEqual(reordered);
+    expect(Object.isFrozen(adapter.contract.functions[0]!.capabilities)).toBe(
+      true,
+    );
+    expect(voydInterfaceFingerprint([restricted])).toBe(
+      voydInterfaceFingerprint([reordered]),
+    );
+    expect(voydInterfaceFingerprint([restricted])).not.toBe(
+      voydInterfaceFingerprint([changed]),
+    );
+    const stale = { ...adapter.contract, functions: [changed] };
+    expect(() => defineVoydPackageAdapter(stale, implementation)).toThrow(
+      /fingerprint/,
+    );
+    expect(isVoydPackageAdapter({ ...adapter, contract: stale })).toBe(false);
+  });
+
+  it("requires explicit capability lists with valid IDs from JavaScript providers", () => {
+    const fn = contract.functions[0]!;
+    const implementation = { [fn.interfaceId]: { double: () => 2 } };
+    for (const capabilities of [undefined, "example.read", [" "], [false]]) {
+      const functions = JSON.parse(JSON.stringify([{ ...fn, capabilities }]));
+      expect(() =>
+        defineVoydPackageAdapter({ ...contract, functions }, implementation),
+      ).toThrow(/capabilit/);
+    }
   });
 });
 

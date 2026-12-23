@@ -1,12 +1,12 @@
 import type { Expr, Expression } from "../parser/ast.js";
-import { fail, type Span } from "../source.js";
+import { CompileError, fail, type Span } from "../source.js";
 import type { Body } from "./body.js";
 import { checkStorageRow } from "./callbacks.js";
 import { invokeMethod } from "./calls.js";
 import type { IR } from "./codegen-view/index.js";
 import { block, read, runtime, snapshot, type Value } from "./ir.js";
 import { subscript } from "./iteration.js";
-import { isNumber, type Ty } from "./types.js";
+import { isNumber, same, type Ty } from "./types.js";
 import { project } from "./values.js";
 
 type Binary = { op: string; right: Expr; span: Span; expected?: Ty };
@@ -16,7 +16,7 @@ export function binary(
   left: Value,
   { op, right, span, expected }: Binary,
 ): Value {
-  const compare = ["==", "!=", "<", "<=", ">=", ">"].includes(op);
+  const compare = ["<", "<=", ">=", ">"].includes(op);
   const equality = op === "==" || op === "!=";
   const { type: operand } = left;
   if (operand.id === "never") {
@@ -39,27 +39,15 @@ export function binary(
       args: [{ span: right.span, value: right, mutable: false }],
     });
   }
-  const other = b.expr(right, operand);
+  const hint = equality ? comparisonHint(b, right, operand) : operand;
+  const other = b.expr(right, hint);
   if (other.type.id === "never")
     return { type: other.type, ir: block([left.ir, other.ir], span) };
+  if (equality) return equal(b, { left, right: other, op, span });
   if (op === "%" && operand.id.startsWith("f"))
     fail(span, "Remainder requires integer operands");
   b.relations.check(other.type, operand, b.scope.module, span);
   const type = compare ? b.types.get("bool") : operand;
-  if (equality && !isNumber(operand) && operand.id !== "bool") {
-    if (!b.catalog.implements(operand, b.types.standard("Eq", [operand])))
-      fail(span, "Type " + operand.id + " has no equality implementation");
-    const eq = runtime(span, "equal", "bool", [snapshot(left), other.ir], {
-      types: [operand.id],
-    });
-    return {
-      type,
-      ir:
-        op === "=="
-          ? eq
-          : { kind: "unary", op: "not", value: eq, type: "bool", span },
-    };
-  }
   if (op === "+" && operand.id === "String")
     return { type, ir: runtime(span, "concat", "String", [left.ir, other.ir]) };
   if (!isNumber(operand) && !(compare && operand.id === "bool"))
@@ -75,6 +63,103 @@ export function binary(
       right: other.ir,
     },
   };
+}
+
+type Equality = { left: Value; right: Value; op: "==" | "!="; span: Span };
+
+/** Context can force a literal or branch into the left operand's type
+ * before comparison. Let it infer a wider view if it provides one. */
+function comparisonHint(b: Body, right: Expr, left: Ty): Ty | undefined {
+  if (
+    left.kind === "primitive" ||
+    b.world.inferringArguments ||
+    !["if", "match", "tuple", "record"].includes(right.kind) ||
+    (right.kind === "record" && right.type)
+  )
+    return left;
+  const probe = b.world.probe(b);
+  probe.world.inferringArguments = true;
+  try {
+    const inferred = probe.expr(right).type;
+    if (
+      !b.relations.fits(inferred, left, b.scope.module) &&
+      b.relations.fits(left, inferred, b.scope.module)
+    )
+      return;
+  } catch (error) {
+    if (!(error instanceof CompileError)) throw error;
+  }
+  return left;
+}
+
+/** Only an operand's own declared type can supply the Eq witness. Inferring
+ * a fresh union or a shared subset of fields would change the comparison. */
+function equal(b: Body, comparison: Equality): Value {
+  const { left, right, op, span } = comparison;
+  const common = comparisonType(b, comparison);
+  const convert = (v: Value) =>
+    same(v.type, common) ? v : b.coerce(v, common, v.ir.span);
+  const lhs = convert(left);
+  const rhs = convert(right);
+  const type = b.types.get("bool");
+  if (isNumber(common) || common.id === "bool")
+    return {
+      type,
+      ir: {
+        kind: "binary",
+        span,
+        type: "bool",
+        op,
+        left: lhs.ir,
+        right: rhs.ir,
+      },
+    };
+  if (!hasEquality(b, common))
+    fail(span, "Type " + common.id + " has no equality implementation");
+  const eq = runtime(span, "equal", "bool", [snapshot(lhs), rhs.ir], {
+    types: [common.id],
+  });
+  return {
+    type,
+    ir:
+      op === "=="
+        ? eq
+        : { kind: "unary", op: "not", value: eq, type: "bool", span },
+  };
+}
+
+function hasEquality(b: Body, type: Ty) {
+  return (
+    isNumber(type) ||
+    type.id === "bool" ||
+    b.catalog.implements(type, b.types.standard("Eq", [type]))
+  );
+}
+
+function comparisonType(b: Body, { left, right, span }: Equality): Ty {
+  const lhs = left.type;
+  const rhs = right.type;
+  if (same(lhs, rhs)) return lhs;
+  const toLeft = b.relations.fits(rhs, lhs, b.scope.module);
+  const toRight = b.relations.fits(lhs, rhs, b.scope.module);
+  if (!toLeft && !toRight)
+    fail(span, "Cannot compare " + lhs.id + " with " + rhs.id);
+  if (!toRight) return lhs;
+  if (!toLeft) return rhs;
+  // A trait object nested in an otherwise identical record or tuple can
+  // make just one of the two declared views comparable.
+  const leftEq = hasEquality(b, lhs);
+  const rightEq = hasEquality(b, rhs);
+  if (leftEq !== rightEq) return leftEq ? lhs : rhs;
+  if (!leftEq)
+    fail(span, "Neither " + lhs.id + " nor " + rhs.id + " supports equality");
+  // A singleton union and its member are mutually assignable. An
+  // intersection can also expose the underlying type plus a trait witness.
+  if (lhs.kind === "union" && rhs.kind === "object") return lhs;
+  if (rhs.kind === "union" && lhs.kind === "object") return rhs;
+  if (lhs.kind === "intersection" && rhs.kind !== "intersection") return rhs;
+  if (rhs.kind === "intersection" && lhs.kind !== "intersection") return lhs;
+  fail(span, "Ambiguous equality. Give both operands the same declared type");
 }
 
 export function assign(
