@@ -1,3 +1,4 @@
+import { visitTargets, visitWitnesses } from "./codegen-view/index.js";
 import type { IR, ProgramCodegenView } from "./codegen-view/index.js";
 
 /** Run after all bodies and dispatch tables have been checked. Stable ids and
@@ -11,16 +12,8 @@ export function selectReachable(view: ProgramCodegenView): ProgramCodegenView {
     if (fn.exportNames.length || fn.exportedExternal) mark(fn.id);
   }
 
-  // Codecs and key witnesses are callable directly from the host. Keep the
-  // complete type graph, including shape-only entries and their documentation.
-  for (const type of Object.values(view.types)) {
-    if (type.equality) mark(type.equality);
-    if (type.hash) mark(type.hash);
-    if (type.custom) {
-      mark(type.custom.read);
-      mark(type.custom.write);
-    }
-  }
+  // Reflection and runtime access can reach these without a source call.
+  visitWitnesses(view.types, mark);
 
   // Set iteration includes ids appended while tracing, once per function.
   for (const id of live) {
@@ -62,10 +55,7 @@ function trace(body: IR, mark: (id: string) => void) {
         pending.push(...node.args);
         break;
       case "runtime": {
-        const { op, data } = node;
-        if ((op === "constant" || op === "closure") && data?.name)
-          mark(data.name);
-        if (data?.targets) Object.values(data.targets).forEach(mark);
+        visitTargets(node.op, node.data, mark);
         pending.push(...node.args);
         break;
       }

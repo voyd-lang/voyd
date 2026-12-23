@@ -2,17 +2,22 @@ import type { Names } from "./contract.js";
 
 /** A panic leaves an explicit marker. An unrelated Wasm trap must never
  * become a language error. The embedder drains the marker before reentry. */
-export function panics(r: Names) {
+export function panics(r: Names, hasRuntime: boolean) {
   r.id("panic");
   r.id("Integer overflow");
   r.id("Integer division by zero");
+  const reset = hasRuntime
+    ? "(call $abortActive)"
+    : r.instrument
+      ? "(global.set $live (i32.const 0))"
+      : "";
   return `
     (global $error.site (mut i32) (i32.const -1))
     (global $error.text (mut eqref) (ref.null eq))
     (func $panicSite (result i32) (global.get $error.site))
     (func $panicMessage (result eqref) (global.get $error.text))
     (func $resetPanic
-      (call $abortActive)
+      ${reset}
       (global.set $error.site (i32.const -1))
       (global.set $error.text (ref.null eq)))
     (func $panic (param $s i32) (param $msg eqref)
@@ -21,6 +26,11 @@ export function panics(r: Names) {
       (unreachable))
     (func $fail (param $s i32) (param $name i32)
       (call $panic (local.get $s) (call $literal (local.get $name))))
+  `;
+}
+
+export function assertions(r: Names) {
+  return `
     (func $op.assert (param $s i32) (param $a eqref) (result eqref)
       (local $msg eqref)
       (if (i32.eqz (call $unbox.bool (call $at (local.get $a) (i32.const 0))))

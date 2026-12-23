@@ -1,5 +1,6 @@
 import type { Artifact, Site, Span, TypeId } from "@voyd-lang/lib/abi.js";
 export type { Artifact, Site, Span, TypeId };
+export { visitTargets, visitWitnesses } from "./references.js";
 /** Backend input. Types are canonical and every call has one resolved target.
  * Variables identify slots within a function. A writable place is an explicit
  * value of type "$place". Branches can terminate with type "never". */

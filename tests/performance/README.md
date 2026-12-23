@@ -1,6 +1,6 @@
 # Performance checks
 
-Run these opt-in workloads from the repository root with Node 26 or newer after installing dependencies. The suspended-frame probe requires WebAssembly JavaScript Promise Integration (JSPI).
+Run these opt-in workloads from the repository root with Node 26 or newer after installing dependencies. The suspended-frame probe counts live Wasm callers across a local resumption.
 
 ## Storage and stack depth
 
@@ -11,7 +11,7 @@ VOYD_STORAGE_REPORT=/tmp/voyd-storage.json npm run test:perf
 
 The first command runs the three frozen implementation budgets. The second runs independent controls through the public SDK. The optional report path receives JSON with Node and V8 versions, raw counter observations, individual timing samples and medians. To show the tables in the terminal, run `npx vitest run tests/performance/src/storage.test.ts --silent=false`.
 
-- Compare tail calls with ordinary recursion. A separate handler probe checks that suspended callers stay in the live-frame count.
+- Compare direct, trait-dispatched and closure tail calls with ordinary recursion at increasing depths. A separate handler probe checks that suspended callers stay in the live-frame count.
 - Replace two keys in a 128-entry dictionary with separate and chained calls, with and without a retained snapshot. Two independently modified copies check that the counters detect both detachments.
 - Compare repeated warm runs of optimized code with instrumentation disabled. The timing comparison has no pass threshold.
 

@@ -15,34 +15,6 @@ const lengthOps = ["string_byte_len", "bytes_len", "byte_buffer_len"];
  * published prefix stable, even when a program appends twice to one string. */
 export function text(r: Names): string {
   return `
-    (type $TextSpan (struct
-      (field $bytes (ref $Bytes))
-      (field $start i32)
-      (field $length (mut i32))
-      (field $tail (mut i32))))
-
-    (func $text (param $type i32) (param $bytes eqref) (param $start i32) (param $n i32) (result eqref)
-      (call $obj (i32.const ${Kind.Text}) (local.get $type)
-        (struct.new $TextSpan
-          (ref.cast (ref $Bytes) (local.get $bytes))
-          (local.get $start) (local.get $n) (i32.const 0))))
-
-    (func $text.span (param $x eqref) (result (ref $TextSpan))
-      (ref.cast (ref $TextSpan) (call $data (local.get $x))))
-
-    (func $byteLen (param $x eqref) (result i32)
-      (struct.get $TextSpan $length (call $text.span (local.get $x))))
-
-    ;; Never expose a neighboring view's bytes. -1 cannot be a byte or a
-    ;; UTF-8 continuation, so it also marks the end of a valid scalar.
-    (func $byte (param $x eqref) (param $i i32) (result i32)
-      (local $v (ref null $TextSpan))
-      (local.set $v (call $text.span (local.get $x)))
-      (if (i32.ge_u (local.get $i) (struct.get $TextSpan $length (local.get $v)))
-        (then (return (i32.const -1))))
-      (array.get_u $Bytes (struct.get $TextSpan $bytes (local.get $v))
-        (i32.add (struct.get $TextSpan $start (local.get $v)) (local.get $i))))
-
     ;; Internal callers have already checked both ranges.
     (func $copyBytes (param $dst eqref) (param $to i32) (param $src eqref) (param $from i32) (param $n i32)
       (local $v (ref null $TextSpan))
@@ -170,3 +142,34 @@ function append(r: Names): string {
       (ref.null eq))
   `;
 }
+
+/** Reading a diagnostic needs only the packed byte view. */
+export const textAccess = `
+    (type $TextSpan (struct
+      (field $bytes (ref $Bytes))
+      (field $start i32)
+      (field $length (mut i32))
+      (field $tail (mut i32))))
+
+    (func $text (param $type i32) (param $bytes eqref) (param $start i32) (param $n i32) (result eqref)
+      (call $obj (i32.const ${Kind.Text}) (local.get $type)
+        (struct.new $TextSpan
+          (ref.cast (ref $Bytes) (local.get $bytes))
+          (local.get $start) (local.get $n) (i32.const 0))))
+
+    (func $text.span (param $x eqref) (result (ref $TextSpan))
+      (ref.cast (ref $TextSpan) (call $data (local.get $x))))
+
+    (func $byteLen (param $x eqref) (result i32)
+      (struct.get $TextSpan $length (call $text.span (local.get $x))))
+
+    ;; Never expose a neighboring view's bytes. -1 cannot be a byte or a
+    ;; UTF-8 continuation, so it also marks the end of a valid scalar.
+    (func $byte (param $x eqref) (param $i i32) (result i32)
+      (local $v (ref null $TextSpan))
+      (local.set $v (call $text.span (local.get $x)))
+      (if (i32.ge_u (local.get $i) (struct.get $TextSpan $length (local.get $v)))
+        (then (return (i32.const -1))))
+      (array.get_u $Bytes (struct.get $TextSpan $bytes (local.get $v))
+        (i32.add (struct.get $TextSpan $start (local.get $v)) (local.get $i))))
+`;

@@ -67,7 +67,7 @@ export class MetadataImage {
     };
   }
 
-  emit(strings: readonly string[], stringType: number): string {
+  emit(strings: readonly string[], stringType: number, lazy = false): string {
     const encoder = new TextEncoder();
     const offsets = [0];
     const chunks = strings.map((value) => {
@@ -93,7 +93,7 @@ export class MetadataImage {
           (array.new_data $Bytes $meta.strings (i32.const 0) (i32.const ${offsets.at(-1)})))
         (data.drop $meta.rows)
         (data.drop $meta.strings))
-      (start $meta.init)
+      ${lazy ? "" : "(start $meta.init)"}
       (func $meta.word (param i32) (result i32)
         (${load} ${array} (global.get $meta.words) (local.get 0)))
       (func $meta.get (param $row i32) (param $index i32) (result i32)
@@ -114,6 +114,7 @@ export class MetadataImage {
           (br $search))
         unreachable)
       (func $literal (param $token i32) (result eqref) (local $offset i32)
+        ${lazy ? "(if (ref.is_null (global.get $meta.words)) (then (call $meta.init)))" : ""}
         (if (i32.ge_u (local.get $token) (i32.const ${strings.length}))
           (then (local.set $token (i32.const 0))))
         (local.set $offset (call $meta.get (i32.const ${offsetsRow}) (local.get $token)))

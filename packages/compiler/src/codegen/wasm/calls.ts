@@ -26,9 +26,11 @@ export function calls(r: Names) {
       (array.copy $Vec $Vec (local.get $result) (local.get $n)
         (ref.cast (ref $Vec) (local.get $b)) (local.get $skip) (local.get $m))
       (local.get $result))
-    (func $syncClosure (param $fn eqref) (param $a eqref) (result eqref)
+    (func $op.invoke (param $s i32) (param $a eqref) (result eqref)
+      (local $fn eqref)
+      (local.set $fn (call $at (local.get $a) (i32.const 0)))
       (return_call $sync (call $target (local.get $fn))
-        (call $join (call $captures (local.get $fn)) (local.get $a) (i32.const 0))))
+        (call $join (call $captures (local.get $fn)) (local.get $a) (i32.const 1))))
 
     ;; For an existential receiver the selected implementation can belong
     ;; to an enclosing trait itself. Project through exactly those wrappers

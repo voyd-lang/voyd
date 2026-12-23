@@ -174,21 +174,7 @@ export function storage(r: Names): string {
  * growth. Retire only storage proven unique at the point of replacement.
  * Count references as eight bytes independent of engine pointer compression. */
 function instrumentation(): string {
-  const metrics = [
-    "allocatedBytes",
-    "peakLiveBytes",
-    "copiedEntries",
-    "growthEvents",
-    "fullTableCopies",
-  ];
   return `
-    ${metrics
-      .map(
-        (name) => `
-    (global $table.${name} (mut i32) (i32.const 0))
-    (func (export "$metric.${name}") (result i32) (global.get $table.${name}))`,
-      )
-      .join("")}
     (global $table.liveBytes (mut i32) (i32.const 0))
 
     (func $table.width (param $slots eqref) (result i32)
@@ -217,5 +203,25 @@ function instrumentation(): string {
       (if (i32.eqz (local.get $shared))
         (then (global.set $table.liveBytes
           (i32.sub (global.get $table.liveBytes) (call $table.bytes (local.get $t)))))))
+  `;
+}
+
+/** The measurement API has the same counters in modules without tables. */
+export function tableCounters() {
+  const metrics = [
+    "allocatedBytes",
+    "peakLiveBytes",
+    "copiedEntries",
+    "growthEvents",
+    "fullTableCopies",
+  ];
+  return `
+    ${metrics
+      .map(
+        (name) => `
+    (global $table.${name} (mut i32) (i32.const 0))
+    (func (export "$metric.${name}") (result i32) (global.get $table.${name}))`,
+      )
+      .join("")}
   `;
 }

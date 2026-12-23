@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
 import { compile } from "../../pipeline.js";
 import { Program } from "../plan.js";
-import { exportRuntime, link } from "../wasm/link.js";
+import { runtimeExports } from "@voyd-lang/lib/wasm-exports.js";
+import binaryen from "binaryen";
+import { link } from "../wasm/link.js";
 
 const source = readFileSync(new URL("./storage.voyd", import.meta.url), "utf8");
 type Functions = Record<string, (...args: unknown[]) => unknown>;
@@ -134,7 +136,18 @@ it("re-reads nested witnesses when a field lens outlives receiver replacement", 
   const witness = program.id("witness");
   const mod = link(program);
   try {
-    exportRuntime(mod);
+    // Check the declared wire signatures against actual linked functions,
+    // including helpers omitted on programs that never use the feature.
+    for (const [name, signature] of Object.entries(runtimeExports)) {
+      const internal = name.slice(1);
+      const fn = binaryen.getFunctionInfo(mod.getFunction(internal));
+      const types = signature.map((type) =>
+        type === "void" ? binaryen.none : binaryen[type],
+      );
+      expect(binaryen.expandType(fn.params), name).toEqual(types.slice(0, -1));
+      expect(fn.results, name).toBe(types.at(-1));
+      if (!mod.getExport(name)) mod.addFunctionExport(internal, name);
+    }
     for (const name of [
       "op.trait",
       "trait.value",

@@ -147,7 +147,7 @@ export class Invocation implements Context {
         bridge.token(fn.target),
         bridge.args(values, signature.params),
       );
-      return this.scope.sync
+      return this.scope.sync || !signature.suspending
         ? bridge.unpack(outcome)
         : drive(this, outcome, (value) => bridge.unpack(value));
     } catch (error) {

@@ -76,7 +76,8 @@ export function emitResumable({
  * whose entries all implement the same four-argument convention. */
 export function emitTargets(runtime: Runtime) {
   const { mod, program } = runtime;
-  const targets = program.bodies.map(({ fn }) => {
+  for (const { fn } of program.bodies) {
+    if (!program.indirect.has(fn.id)) continue;
     const symbol = runtime.symbol(fn.id, fn.span);
     const name = "apply." + symbol;
     const args = fn.params.map((id, i) =>
@@ -97,15 +98,13 @@ export function emitTargets(runtime: Runtime) {
           eqref,
         );
     mod.addFunction(name, binaryen.createType([eqref, eqref]), eqref, [], call);
-    return name;
-  });
-  if (targets.length)
     mod.addActiveElementSegment(
       "targets",
-      "entries",
-      targets,
-      mod.i32.const(1),
+      "target." + symbol,
+      [name],
+      runtime.token(fn.id),
     );
+  }
 }
 
 class Segments extends FunctionEmitter {

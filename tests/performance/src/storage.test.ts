@@ -45,15 +45,20 @@ describe.each([false, true])("Wasm counters (optimize=%s)", (optimize) => {
     return result;
   };
 
-  it("bounds live frames over a thousandfold increase in tail depth", async () => {
-    const small = await measure("count", 1024);
-    const large = await measure("count", 1_000_000);
-    expect(small.value).toBe(1024);
-    expect(large.value).toBe(1_000_000);
-    expect(small.peakLiveFrames).toBeGreaterThan(0);
-    expect(large.peakLiveFrames).toBeGreaterThan(0);
-    expect(large.peakLiveFrames).toBeLessThanOrEqual(small.peakLiveFrames + 1);
-  });
+  it.each(["count", "via_witness", "via_callback"])(
+    "bounds live frames over a thousandfold increase in tail depth via %s",
+    async (entryName) => {
+      const small = await measure(entryName, 1024);
+      const large = await measure(entryName, 1_000_000);
+      expect(small.value).toBe(1024);
+      expect(large.value).toBe(1_000_000);
+      expect(small.peakLiveFrames).toBeGreaterThan(0);
+      expect(large.peakLiveFrames).toBeGreaterThan(0);
+      expect(large.peakLiveFrames).toBeLessThanOrEqual(
+        small.peakLiveFrames + 1,
+      );
+    },
+  );
 
   it("distinguishes non-tail recursion from tail-frame reuse", async () => {
     const shallow = await measure("nested", 8);
@@ -249,6 +254,35 @@ fn walk(n: i32, acc: i32) -> i32
 
 pub fn count(n: i32) -> i32
   walk(n, 0)
+
+// The return path goes through a dynamic witness and an ordinary call.
+trait Step
+  fn advance(self, n: i32) -> i32
+
+object Counter { total: i32 }
+
+impl Step for Counter
+  fn advance(self, n: i32) -> i32
+    if n == 0:
+      self.total
+    else:
+      dispatch(Counter { total: self.total + 1 }, n - 1)
+
+fn dispatch(step: Step, n: i32) -> i32
+  step.advance(n)
+
+pub fn via_witness(n: i32) -> i32
+  dispatch(Counter { total: 0 }, n)
+
+fn apply_next(n: i32, total: i32) -> i32
+  if n == 0:
+    total
+  else:
+    let next = (left: i32) => apply_next(left, total + 1)
+    next(n - 1)
+
+pub fn via_callback(n: i32) -> i32
+  apply_next(n, 0)
 
 pub fn forks(n: i32) -> i32
   ${seed}

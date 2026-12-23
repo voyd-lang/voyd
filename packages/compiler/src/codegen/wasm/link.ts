@@ -1,6 +1,12 @@
-import { runtimeExports } from "@voyd-lang/lib/wasm-exports.js";
 import binaryen from "binaryen";
+import {
+  panicExports,
+  valueExports,
+  outcomeExports,
+  callbackExports,
+} from "@voyd-lang/lib/wasm-exports.js";
 import { VOYD_BINARYEN_FEATURES } from "@voyd-lang/lib/binaryen-features.js";
+import { valueType } from "../runtime.js";
 import type { Program } from "../plan.js";
 import { base } from "./base.js";
 import { calls } from "./calls.js";
@@ -10,23 +16,22 @@ import { floats } from "./float.js";
 import { format } from "./format.js";
 import { messagepack } from "./messagepack.js";
 import { metadata } from "./metadata.js";
-import { panics } from "./panic.js";
+import { MetadataImage } from "./metadata-image.js";
+import { assertions, panics } from "./panic.js";
 import { records } from "./records.js";
 import { shapes } from "./shapes.js";
 import { tables } from "./tables.js";
-import { text } from "./text.js";
+import { tableCounters } from "./tables-storage.js";
+import { text, textAccess } from "./text.js";
 
 /** Build the WasmGC runtime first, then add user functions with Binaryen's
  * expression builder. Only fixed helper instructions and compiler-owned
  * integer tokens enter the text assembler. Module data is hex-escaped. */
 export function link(program: Program): binaryen.Module {
-  const { artifact } = program;
-  const ops = new Set(artifact.sites.map((s) => s.op));
-  const numericText =
-    ops.has("text") ||
-    ops.has("string_parse_f64") ||
-    codecOps.some((op) => ops.has(op));
-  const native = artifact.sites.some(
+  const { sites } = program.artifact;
+  const surface = embedding(program);
+  const runtime = surface.values || sites.length > 0;
+  const native = sites.some(
     (site) => site.op === "external" && !site.operation?.effects?.length,
   );
   const helpers = [
@@ -34,8 +39,40 @@ export function link(program: Program): binaryen.Module {
       ? '(import "voyd" "external" (func $op.external (param i32 eqref) (result eqref)))'
       : "",
     base(program),
+    textAccess,
+    panics(program, runtime),
+    program.instrument ? tableCounters() : "",
+    ...(runtime ? runtimeHelpers(program) : []),
+    // On scalar-only paths the first possible read is an arithmetic
+    // diagnostic. Defer initializing literal data until it is needed.
+    runtime
+      ? metadata(program, program.artifact)
+      : new MetadataImage().emit(program.strings, program.id("String"), true),
+  ];
+  Object.freeze(program.strings);
+  const mod = binaryen.parseText(`(module\n${helpers.join("\n")}\n)`);
+  mod.setFeatures(VOYD_BINARYEN_FEATURES);
+  const expose = (group: object) => {
+    for (const name of Object.keys(group))
+      mod.addFunctionExport(name.slice(1), name);
+  };
+  expose(panicExports);
+  if (surface.values) expose(valueExports);
+  if (surface.callbacks) expose(callbackExports);
+  if (surface.outcomes) expose(outcomeExports);
+  return mod;
+}
+
+function runtimeHelpers(program: Program) {
+  const { artifact } = program;
+  const ops = new Set(artifact.sites.map((s) => s.op));
+  const numericText =
+    ops.has("text") ||
+    ops.has("string_parse_f64") ||
+    codecOps.some((op) => ops.has(op));
+  return [
     calls(program),
-    panics(program),
+    assertions(program),
     program.backend.helpers(program),
     records(program),
     collections(program),
@@ -45,17 +82,22 @@ export function link(program: Program): binaryen.Module {
     shapes(program, artifact),
     codec(program, artifact),
     ops.has("encode") || ops.has("decode") ? messagepack(program) : "",
-    metadata(program, artifact),
   ];
-  Object.freeze(program.strings);
-  const mod = binaryen.parseText(`(module\n${helpers.join("\n")}\n)`);
-  mod.setFeatures(VOYD_BINARYEN_FEATURES);
-  return mod;
 }
 
-/** Accessors hide every concrete GC type. No memory, table, function
- * pointer, or continuation layout is visible to an embedding. */
-export function exportRuntime(mod: binaryen.Module) {
-  for (const name of Object.keys(runtimeExports))
-    mod.addFunctionExport(name.slice(1), name);
+/** Accessors hide every concrete GC type. Export only the groups required
+ * to call this module. Direct numeric callers never see the request API. */
+function embedding(program: Program) {
+  const { functions, sites } = program.artifact;
+  const signatures = Object.values(functions);
+  const outcomes = signatures.some((s) => s.suspending);
+  const callbacks = program.indirect.size > 0;
+  const usesRef = (type: string) =>
+    type !== "void" && type !== "never" && valueType(type) === binaryen.eqref;
+  const values =
+    outcomes ||
+    callbacks ||
+    sites.some((s) => s.op === "external") ||
+    signatures.some((s) => usesRef(s.result) || s.params.some(usesRef));
+  return { values, callbacks, outcomes };
 }

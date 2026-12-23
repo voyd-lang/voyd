@@ -88,6 +88,27 @@ function panic(w: Instance, run: () => unknown, expected: RegExp) {
 
 for (const optimize of [false, true]) {
   describe(optimize ? "optimized" : "unoptimized", () => {
+    it("keeps constants, guarded updates and closed callbacks on the direct ABI", () => {
+      const result = compile({
+        entryPath: "src/main.voyd",
+        optimize,
+        source: `let offset = 1
+fn apply(f: fn(i32) -> i32) -> i32 = f(39)
+pub fn main() -> i32
+  let cell = Ref(apply((n: i32) => n + offset))
+  cell.update() do(~v):
+    v += 2
+  cell.get()`,
+      });
+      if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
+      const { wasm, artifact } = result;
+      const w = instantiate(new WebAssembly.Module(Uint8Array.from(wasm)));
+      expect(artifact.exports.main?.suspending).toBeUndefined();
+      expect(w).not.toHaveProperty("$resume");
+      expect(w.main()).toBe(42);
+      expect(w.main()).toBe(42);
+    });
+
     it("stores native arguments in WasmGC collections without runtime imports", () => {
       const types = ["i32", "bool", "i64", "f32", "f64", "String"];
       const functions = types.map((type) =>
@@ -157,6 +178,9 @@ pub fn count(start: i64, end: i64) -> i32
       );
       // Neither width needs range allocation, boxing, nor iterator imports.
       const exports = instantiate(native);
+      expect(exports).not.toHaveProperty("$resume");
+      expect(exports).not.toHaveProperty("$apply");
+      expect(exports).not.toHaveProperty("$vec");
       expect(exports.sum!(-3, 1)).toBe(-6);
       const max = (1n << 63n) - 1n;
       expect(exports.count!(max - 1n, max)).toBe(2);

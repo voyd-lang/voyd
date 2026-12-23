@@ -1,3 +1,7 @@
+import {
+  visitTargets,
+  visitWitnesses,
+} from "../semantics/codegen-view/index.js";
 import { runtimeExports } from "@voyd-lang/lib/wasm-exports.js";
 import type { Signature } from "@voyd-lang/lib/abi.js";
 import { fail } from "../source.js";
@@ -23,6 +27,7 @@ export class Program implements Names {
   readonly strings = [""];
   readonly artifact: Artifact;
   readonly bodies: PlannedFunction[];
+  readonly indirect = new Set<string>();
   private readonly indices = new Map([["", 0]]);
   private readonly symbols = new Map<string, string>();
   private readonly sites = new WeakMap<IR, number>();
@@ -59,6 +64,7 @@ export class Program implements Names {
       tests: view.tests,
       instrument,
     };
+    visitWitnesses(view.types, (id) => this.indirect.add(id));
     this.bodies = functions.map((fn) => {
       if (resumable.has(fn.id)) {
         const emit = backend.prepare({ fn, suspends, register: this.register });
@@ -104,6 +110,7 @@ export class Program implements Names {
 
   private register = (node: IR): IR => {
     if (node.kind === "runtime" && !this.sites.has(node)) {
+      visitTargets(node.op, node.data, (id) => this.indirect.add(id));
       const index =
         this.artifact.sites.push({
           ...node.data,

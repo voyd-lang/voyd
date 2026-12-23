@@ -1,5 +1,5 @@
 import binaryen from "binaryen";
-import { link, exportRuntime } from "./wasm/link.js";
+import { link } from "./wasm/link.js";
 import { optimizeBinaryenModule } from "@voyd-lang/lib/binaryen-optimize.js";
 import type {
   Artifact,
@@ -28,7 +28,6 @@ export function emit(
     binaryen.setDebugInfo(!!options.sources);
     const runtime = new Runtime(mod, program);
     const locations = new SourceLocations(mod, options.sources);
-    exportRuntime(mod);
     for (const body of program.bodies) body.emit(runtime, locations);
     program.backend.finish(runtime);
     validate(mod);
