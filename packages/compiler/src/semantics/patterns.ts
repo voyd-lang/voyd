@@ -34,12 +34,16 @@ export function planPattern(
   return lower(analyze(input, pattern, value.type), pattern.span, value);
 }
 
-export function planMatch(
+/** Check written arms before reporting a missing alternative. This keeps
+ * their bindings and narrowed members available while a match is unfinished. */
+export function mapMatchArms<T>(
   input: Context & { patterns: Pattern[]; span: Span; value: Value },
-): Plan[] {
-  const plans = checkedPatterns({ ...input, type: input.value.type });
+  visit: (plan: Plan, index: number) => T,
+): T[] {
   const type = input.value.type;
-  return plans.map((plan, i) => {
+  const coverage = { ...input, type };
+  const plans = analyzePatterns(coverage);
+  const arms = plans.map((plan, i) => {
     if (!plan.narrowed && type.kind === "union" && i) {
       // A nested pattern can leave part of a variant for the fallback.
       // Reuse the same coverage proof with that top-level tag fixed.
@@ -58,8 +62,10 @@ export function planMatch(
           if (!binding.path.length) binding.type = plan.narrowed;
       }
     }
-    return lower(plan, input.patterns[i]!.span, input.value);
+    return visit(lower(plan, input.patterns[i]!.span, input.value), i);
   });
+  checkCoverage(coverage, plans);
+  return arms;
 }
 
 function lower(plan: Analysis, span: Span, value: Value): Plan {
@@ -104,12 +110,14 @@ function lower(plan: Analysis, span: Span, value: Value): Plan {
 
 type CoverageRequest = Context & { type: Ty; patterns: Pattern[]; span: Span };
 
-export function checkCoverage(input: CoverageRequest): void {
-  checkedPatterns(input);
+function analyzePatterns(input: CoverageRequest) {
+  return input.patterns.map((p) => analyze(input, p, input.type));
 }
 
-function checkedPatterns(input: CoverageRequest): Analysis[] {
-  const plans = input.patterns.map((p) => analyze(input, p, input.type));
+export function checkCoverage(
+  input: CoverageRequest,
+  plans = analyzePatterns(input),
+): void {
   const gap = missing(plans.map((p) => p.tests));
   if (gap) {
     const example = gap
@@ -125,7 +133,6 @@ function checkedPatterns(input: CoverageRequest): Analysis[] {
       "match",
     );
   }
-  return plans;
 }
 
 /**

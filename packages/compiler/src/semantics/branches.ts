@@ -8,7 +8,7 @@ import { fail } from "../source.js";
 import type { Body } from "./body.js";
 import type { IR } from "./codegen-view/index.js";
 import { block, runtime, select, unit, type Value } from "./ir.js";
-import { planMatch } from "./patterns.js";
+import { mapMatchArms } from "./patterns.js";
 import { resolveTest } from "./patterns/variants.js";
 import { options, same, type Ty } from "./types.js";
 
@@ -122,8 +122,6 @@ export function guard(b: Body, e: Expr): Guard {
 
 function ifArms({ b, expected, discard }: Context, e: Expression<"if">): Arm[] {
   const last = e.branches.length - 1;
-  if (!discard && e.branches[last]?.condition)
-    fail(e.span, "A value-producing if needs an else");
   const entry = b.flow.snapshot(),
     paths: State[] = [];
   const arms = e.branches.map(({ condition, body, span }, index) => {
@@ -140,7 +138,10 @@ function ifArms({ b, expected, discard }: Context, e: Expression<"if">): Arm[] {
     if (test) refine(b, test.no);
     return { condition: test?.ir, value };
   });
-  if (e.branches[last]?.condition) paths.push(b.flow.snapshot());
+  if (e.branches[last]?.condition) {
+    if (!discard) fail(e.span, "A value-producing if needs an else");
+    paths.push(b.flow.snapshot());
+  }
   b.flow.join(entry, paths);
   return arms;
 }
@@ -156,40 +157,42 @@ function matchArms(
     ir: b.store(source.ir, prefix),
     input: source.input,
   };
-  const plans = planMatch({
-    types: b.types,
-    scope: b.scope,
-    declared: declaredType(b, e.value),
-    references: b.world.analysis.references,
-    value,
-    span: e.span,
-    patterns: e.cases.map((c) => c.pattern),
-  });
   const entry = b.flow.snapshot(),
     paths: State[] = [];
-  const arms = e.cases.map(({ span, body }, index) =>
-    b.scoped(span, () => {
-      b.flow.restore(entry);
-      const plan = plans[index]!;
-      if (plan.narrowed && e.value.kind === "name") {
-        refine(b, new Map([[e.value.name, plan.narrowed]]));
-      }
-      const bindings = plan.bindings.flatMap(({ name, span, value }) =>
-        b.bindPattern({ kind: "bind", name, span }, value, false),
-      );
-      const result = b.expr(body, expected, discard);
-      if (result.type.id !== "never") paths.push(b.flow.snapshot());
-      return {
-        // Exhaustiveness proves the final pattern if no earlier guard succeeded.
-        condition: index === e.cases.length - 1 ? undefined : plan.condition,
-        value: {
-          type: result.type,
-          input: result.input,
-          resultSpan: result.resultSpan ?? body.span,
-          ir: block([...bindings, result.ir], span),
-        },
-      };
-    }),
+  const arms = mapMatchArms(
+    {
+      types: b.types,
+      scope: b.scope,
+      declared: declaredType(b, e.value),
+      references: b.world.analysis.references,
+      value,
+      span: e.span,
+      patterns: e.cases.map((c) => c.pattern),
+    },
+    (plan, index) => {
+      const { span, body } = e.cases[index]!;
+      return b.scoped(span, () => {
+        b.flow.restore(entry);
+        if (plan.narrowed && e.value.kind === "name") {
+          refine(b, new Map([[e.value.name, plan.narrowed]]));
+        }
+        const bindings = plan.bindings.flatMap(({ name, span, value }) =>
+          b.bindPattern({ kind: "bind", name, span }, value, false),
+        );
+        const result = b.expr(body, expected, discard);
+        if (result.type.id !== "never") paths.push(b.flow.snapshot());
+        return {
+          // Exhaustiveness proves the final pattern if no earlier guard succeeded.
+          condition: index === e.cases.length - 1 ? undefined : plan.condition,
+          value: {
+            type: result.type,
+            input: result.input,
+            resultSpan: result.resultSpan ?? body.span,
+            ir: block([...bindings, result.ir], span),
+          },
+        };
+      });
+    },
   );
   b.flow.join(entry, paths);
   return arms;

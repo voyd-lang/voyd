@@ -27,11 +27,18 @@ export type ProjectOptions = {
   openDocuments?: ReadonlyMap<string, string>;
   roots?: { src?: string; pkgDirs?: readonly string[] };
   parseCache?: CompileOptions["parseCache"];
+  memberAt?: CompileOptions["memberAt"];
 };
 
 export type ProjectAnalysis = Pick<
   Analysis,
-  "definitions" | "references" | "imports" | "exports" | "modules" | "diagnostics"
+  | "definitions"
+  | "references"
+  | "members"
+  | "imports"
+  | "exports"
+  | "modules"
+  | "diagnostics"
 > & {
   entryPath: string;
   sourceRoot: string;
@@ -41,31 +48,56 @@ export type ProjectAnalysis = Pick<
   openDocuments: ReadonlyMap<string, string>;
   readSource: (file: string) => string | undefined;
   isEditable: (file: string) => boolean;
-  withSources: (updates: ReadonlyMap<string, string>) => ProjectAnalysis;
+  withSources: (
+    updates: ReadonlyMap<string, string>,
+    memberAt?: CompileOptions["memberAt"],
+  ) => ProjectAnalysis;
 };
 
-export type Cursor = { analysis: ProjectAnalysis; uri: string; position: Position };
+export type Cursor = {
+  analysis: ProjectAnalysis;
+  uri: string;
+  position: Position;
+};
 
 /** Capture the files the compiler actually read. Converting every offset against
  * this snapshot keeps locations correct after an unsaved edit in another file. */
 export function analyzeProject(options: ProjectOptions): ProjectAnalysis {
   const entryPath = normalize(options.entryPath);
-  const sourceRoot = normalize(options.roots?.src ?? detectSrcRootForPath(entryPath));
+  const sourceRoot = normalize(
+    options.roots?.src ?? detectSrcRootForPath(entryPath),
+  );
   const openDocuments = new Map(
-    Array.from(options.openDocuments ?? [], ([file, text]) => [normalize(file), text]),
+    Array.from(options.openDocuments ?? [], ([file, text]) => [
+      normalize(file),
+      text,
+    ]),
   );
   const packages: string[] = [];
-  const resolvePackage = createPackageResolver({ sourceRoot, pkgDirs: options.roots?.pkgDirs });
+  const resolvePackage = createPackageResolver({
+    sourceRoot,
+    pkgDirs: options.roots?.pkgDirs,
+  });
   const read = createSourceReader(sourceRoot);
-  const packageRoot = (file: string) => packages.find((dir) => file.startsWith(dir + "/"));
-  const readSource = (file: string) => openDocuments.get(file) ?? read(file, packageRoot(file));
+  const packageRoot = (file: string) =>
+    packages.find((dir) => file.startsWith(dir + "/"));
+  const readSource = (file: string) =>
+    openDocuments.get(file) ?? read(file, packageRoot(file));
   const sources = new Map<string, string>();
   const readFile = (file: string) => {
     const source = readSource(file);
     if (source !== undefined) sources.set(file, source);
     return source;
   };
-  const { definitions, references, imports, exports, modules, diagnostics } = analyze({
+  const {
+    definitions,
+    references,
+    members,
+    imports,
+    exports,
+    modules,
+    diagnostics,
+  } = analyze({
     entryPath,
     sourceRoot,
     readFile,
@@ -75,6 +107,7 @@ export function analyzeProject(options: ProjectOptions): ProjectAnalysis {
       return dir;
     },
     parseCache: options.parseCache,
+    memberAt: options.memberAt,
     includeTests: true,
   });
   const documents = projectDocuments(modules, sources);
@@ -86,22 +119,28 @@ export function analyzeProject(options: ProjectOptions): ProjectAnalysis {
     readSource,
     definitions,
     references,
+    members,
     imports,
     exports,
     modules,
     diagnostics,
     byDeclaration: declarationIndex(definitions, modules),
     diagnosticsByUri: projectDiagnostics(diagnostics, documents),
-    isEditable: (file) => file.startsWith(sourceRoot + "/") && !packageRoot(file),
-    withSources: (updates) =>
+    isEditable: (file) =>
+      file.startsWith(sourceRoot + "/") && !packageRoot(file),
+    withSources: (updates, memberAt) =>
       analyzeProject({
         ...options,
+        memberAt,
         openDocuments: new Map([...openDocuments, ...updates]),
       }),
   };
 }
 
-function projectDocuments(modules: Analysis["modules"], sources: Map<string, string>) {
+function projectDocuments(
+  modules: Analysis["modules"],
+  sources: Map<string, string>,
+) {
   const documents = new Map<string, TextDocument>();
   for (const file of Object.keys(modules)) {
     if (isBundled(file)) sources.set(file, bundledSources[file]);
@@ -112,15 +151,21 @@ function projectDocuments(modules: Analysis["modules"], sources: Map<string, str
   return documents;
 }
 
-function declarationIndex(definitions: Definition[], modules: Analysis["modules"]) {
+function declarationIndex(
+  definitions: Definition[],
+  modules: Analysis["modules"],
+) {
   const byDeclaration = new Map<string, Definition>();
-  for (const definition of definitions) byDeclaration.set(spanKey(definition.span), definition);
+  for (const definition of definitions)
+    byDeclaration.set(spanKey(definition.span), definition);
   for (const [file, mod] of Object.entries(modules)) {
     // File modules are anchored at offset zero, without a declaration token.
     const span = { file, start: 0, end: 0 };
     const leaf = file.split(/::|\//).at(-1)!;
     const name =
-      leaf === "pkg.voyd" ? path.basename(path.dirname(file)) : leaf.replace(/\.voyd$/, "");
+      leaf === "pkg.voyd"
+        ? path.basename(path.dirname(file))
+        : leaf.replace(/\.voyd$/, "");
     byDeclaration.set(spanKey(span), {
       name,
       span,
@@ -148,14 +193,17 @@ function projectDiagnostics(
       message: diagnostic.message,
       range: toRange(doc, diagnostic.span),
       severity:
-        diagnostic.severity === "error" ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning,
+        diagnostic.severity === "error"
+          ? DiagnosticSeverity.Error
+          : DiagnosticSeverity.Warning,
     });
     diagnosticsByUri.set(doc.uri, items);
   }
   return diagnosticsByUri;
 }
 
-export const normalize = (file: string) => path.resolve(file).replaceAll("\\", "/");
+export const normalize = (file: string) =>
+  path.resolve(file).replaceAll("\\", "/");
 
 export const isBundled = (file: string) => Object.hasOwn(bundledSources, file);
 
@@ -183,7 +231,8 @@ export const toRange = (doc: TextDocument, span: Span): Range => ({
   end: doc.positionAt(span.end),
 });
 
-export const spanKey = (span: Span) => [span.file, span.start, span.end].join("\0");
+export const spanKey = (span: Span) =>
+  [span.file, span.start, span.end].join("\0");
 
 export const covers = (span: Span, file: string, offset: number) =>
   span.file === file && span.start <= offset && offset <= span.end;

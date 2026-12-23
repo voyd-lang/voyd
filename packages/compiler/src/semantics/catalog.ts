@@ -110,16 +110,18 @@ export class Catalog {
     };
   }
 
-  methods(receiver: Ty, name: string, selected?: Ty): Candidate[][] {
+  /** With no name, enumerate available declarations for editor inspection.
+   * One viable specialization per implementation suffices in that case. */
+  methods(receiver: Ty, name?: string, selected?: Ty): Candidate[][] {
+    const wanted = (decl: FnDecl) => name === undefined || decl.name === name;
     const inherent: Candidate[] = [],
       traits: Candidate[] = [];
     for (const impl of this.impls) {
       const contract = impl.trait?.origin?.decl;
       const hasDefault =
         contract?.kind === "trait" &&
-        contract.methods.some((d) => d.name === name && d.body);
-      if (!hasDefault && !impl.decl.methods.some((d) => d.name === name))
-        continue;
+        contract.methods.some((d) => wanted(d) && d.body);
+      if (!hasDefault && !impl.decl.methods.some(wanted)) continue;
       if (selected && selected.origin?.id !== impl.trait?.origin?.id) continue;
       let count = 0;
       for (const concrete of this.specializations(impl, receiver, {
@@ -132,7 +134,7 @@ export class Catalog {
           receiverPattern: impl.target,
           partialImpl: concrete.open ? impl : undefined,
         };
-        for (const decl of impl.decl.methods.filter((d) => d.name === name))
+        for (const decl of impl.decl.methods.filter(wanted))
           (trait ? traits : inherent).push({
             decl,
             module,
@@ -142,11 +144,11 @@ export class Catalog {
           });
         if (trait && hasDefault)
           for (const req of this.requirements(trait)) {
-            if (req.decl.name !== name || !req.decl.body) continue;
+            if (!wanted(req.decl) || !req.decl.body) continue;
             if (
               !impl.decl.methods.some(
                 (d) =>
-                  d.name === name &&
+                  d.name === req.decl.name &&
                   this.matchesRequirement(
                     { ...concrete, decl: d, receiver },
                     req,
@@ -155,6 +157,7 @@ export class Catalog {
             )
               traits.push({ ...req, ...owner });
           }
+        if (name === undefined) break;
         // Once two distinct trait specializations have identical call inputs,
         // no further permutation of this implementation can break the tie.
         // Keep both candidates so a different, more specific method can win.
@@ -176,11 +179,12 @@ export class Catalog {
       for (const trait of this.dependencies(receiver)) {
         if (selected && !same(selected, trait)) continue;
         for (const req of this.requirements(trait))
-          if (req.decl.name === name)
+          if (wanted(req.decl))
             traits.push({ ...req, receiver, dynamic: true });
       }
     }
-    const derived = this.derivedMethod({ receiver, name, selected, traits });
+    const derived =
+      name && this.derivedMethod({ receiver, name, selected, traits });
     if (derived) traits.push(derived);
     return [inherent, traits];
   }

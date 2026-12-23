@@ -107,6 +107,33 @@ async function checkExtension() {
   assert.equal(library.uri.scheme, "voyd-library");
   assert.match(library.getText(), /pub type Optional<T>/);
 
+  const [ticket] = await commands.executeCommand(
+    "vscode.executeTypeDefinitionProvider",
+    uri,
+    at("ticket)."),
+  );
+  assert.ok(ticket, "type of the ticket parameter");
+  assert.equal(
+    doc.getText(ticket.targetSelectionRange ?? ticket.range),
+    "Ticket",
+  );
+
+  const access = "keep(ticket).";
+  await replace(access + "title", access);
+  const title = await until(
+    "member of an inferred generic result",
+    async () => {
+      const list = await commands.executeCommand(
+        "vscode.executeCompletionItemProvider",
+        uri,
+        at(access).translate(0, access.length),
+      );
+      return list.items.find(({ label }) => (label.label ?? label) === "title");
+    },
+  );
+  assert.equal(title.kind, vscode.CompletionItemKind.Field);
+  assert.equal(title.detail, "title: String");
+  await replace(access, access + "title");
   await replace("now()", "");
   const completion = await until(
     "members of the imported Clock trait",

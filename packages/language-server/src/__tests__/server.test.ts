@@ -18,7 +18,11 @@ it("publishes versioned diagnostics, clears them on an incremental edit and answ
   const text = "pub fn main() -> i32\n  let total: i32 = false\n  total";
   client.listen();
   try {
-    await client.sendRequest("initialize", { processId: null, rootUri: null, capabilities: {} });
+    await client.sendRequest("initialize", {
+      processId: null,
+      rootUri: null,
+      capabilities: {},
+    });
     await client.sendNotification("initialized", {});
     const opened = diagnostics(client);
     await client.sendNotification("textDocument/didOpen", {
@@ -36,25 +40,41 @@ it("publishes versioned diagnostics, clears them on an incremental edit and answ
       contentChanges: [{ range: first.diagnostics[0]!.range, text: "7" }],
     });
     expect(await updated).toMatchObject({ uri, version: 2, diagnostics: [] });
-    const cursor = { textDocument: { uri }, position: { line: 2, character: 4 } };
-    expect(await client.sendRequest("textDocument/hover", cursor)).toMatchObject({
+    const cursor = {
+      textDocument: { uri },
+      position: { line: 2, character: 4 },
+    };
+    expect(
+      await client.sendRequest("textDocument/hover", cursor),
+    ).toMatchObject({
       contents: { value: expect.stringContaining("total: i32") },
     });
-    expect(await client.sendRequest("textDocument/definition", cursor)).toMatchObject([
-      { uri, range: { start: { line: 1, character: 6 } } },
-    ]);
+    expect(
+      await client.sendRequest("textDocument/definition", cursor),
+    ).toMatchObject([{ uri, range: { start: { line: 1, character: 6 } } }]);
     const operation =
       "trait Clock\n  fn now(self) -> i64\nfn tick(): (Clock) -> i64\n  Clock::now()";
     await client.sendNotification("textDocument/didChange", {
       textDocument: { uri, version: 3 },
       contentChanges: [{ text: operation }],
     });
-    const call = { textDocument: { uri }, position: { line: 3, character: 10 } };
+    const call = {
+      textDocument: { uri },
+      position: { line: 3, character: 10 },
+    };
     expect(await client.sendRequest("textDocument/hover", call)).toMatchObject({
       contents: { value: expect.stringContaining("fn now(self) -> i64") },
     });
-    expect(await client.sendRequest("textDocument/definition", call)).toMatchObject([
-      { uri, range: { start: { line: 1, character: 5 }, end: { line: 1, character: 8 } } },
+    expect(
+      await client.sendRequest("textDocument/definition", call),
+    ).toMatchObject([
+      {
+        uri,
+        range: {
+          start: { line: 1, character: 5 },
+          end: { line: 1, character: 8 },
+        },
+      },
     ]);
     await client.sendNotification("textDocument/didChange", {
       textDocument: { uri, version: 4 },
@@ -66,7 +86,11 @@ it("publishes versioned diagnostics, clears them on an incremental edit and answ
         position: { line: 3, character: 9 },
       }),
     ).toMatchObject([{ label: "now" }]);
-    const view = ["use std::vx::all", "fn card() -> Html<void>", "  <main><button dis"];
+    const view = [
+      "use std::vx::all",
+      "fn card() -> Html<void>",
+      "  <main><button dis",
+    ];
     await client.sendNotification("textDocument/didChange", {
       textDocument: { uri, version: 5 },
       contentChanges: [{ text: view.join("\n") }],
@@ -101,8 +125,40 @@ it("publishes versioned diagnostics, clears them on an incremental edit and answ
         textDocument: { uri },
         position: { line: 6, character: 5 },
       }),
-    ).toMatchObject({ contents: { value: expect.stringContaining("tail: fn(String) -> String") } });
-    const library = await client.sendRequest("voyd/readLibrary", "voyd-library:/std/optional.voyd");
+    ).toMatchObject({
+      contents: {
+        value: expect.stringContaining("tail: fn(String) -> String"),
+      },
+    });
+    const member = [
+      "object Ticket { title: String }",
+      "fn id<T>(value:T) -> T = value",
+      "fn first(item: Ticket) -> String = id(item).",
+    ];
+    await client.sendNotification("textDocument/didChange", {
+      textDocument: { uri, version: 7 },
+      contentChanges: [{ text: member.join("\n") }],
+    });
+    expect(
+      await client.sendRequest("textDocument/completion", {
+        textDocument: { uri },
+        position: { line: 2, character: member[2]!.length },
+      }),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ label: "title", detail: "title: String" }),
+      ]),
+    );
+    expect(
+      await client.sendRequest("textDocument/typeDefinition", {
+        textDocument: { uri },
+        position: { line: 2, character: member[2]!.lastIndexOf("item") },
+      }),
+    ).toMatchObject([{ uri, range: { start: { line: 0, character: 7 } } }]);
+    const library = await client.sendRequest(
+      "voyd/readLibrary",
+      "voyd-library:/std/optional.voyd",
+    );
     expect(library).toContain("type Optional");
     expect(await client.sendRequest("voyd/readLibrary", uri)).toBeNull();
     await client.sendRequest("shutdown");
@@ -127,9 +183,11 @@ function launch() {
     );
     return { child, client };
   }
-  if (runtime !== "source" && runtime !== "dist") throw new Error("Unknown VOYD_LSP_RUNTIME");
+  if (runtime !== "source" && runtime !== "dist")
+    throw new Error("Unknown VOYD_LSP_RUNTIME");
   const file = runtime === "source" ? "../server.ts" : "../../dist/server.js";
-  const args = runtime === "source" ? ["--conditions=voyd-source", "--import", "tsx"] : [];
+  const args =
+    runtime === "source" ? ["--conditions=voyd-source", "--import", "tsx"] : [];
   const target = fileURLToPath(new URL(file, import.meta.url));
   const child = spawn(process.execPath, [...args, target, "--stdio"], {
     stdio: ["pipe", "pipe", "inherit"],

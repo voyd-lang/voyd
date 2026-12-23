@@ -1,7 +1,6 @@
 import {
   bundledSources,
   type Definition,
-  parse,
 } from "@voyd-lang/compiler/analysis.js";
 import {
   CompletionItemKind as Kind,
@@ -35,7 +34,8 @@ export function completionsAtPosition(
   )
     return [];
   const { receiver, operator, prefix } = context;
-  const names = visibleBindings(context);
+  const names =
+    operator === "." || operator === "?." ? [] : visibleBindings(context);
   if (context.markup)
     return markupCompletions(
       context.analysis,
@@ -105,9 +105,27 @@ function memberCompletions(
   names: Binding[],
 ): CompletionItem[] {
   const { analysis, file, receiver, receiverOffset, operator } = context;
+  if (operator !== "::")
+    return (analysis.members ?? []).map((member) => {
+      const { name, declaration, type, optional } = member;
+      const definition =
+        declaration && analysis.byDeclaration.get(spanKey(declaration));
+      if (member.kind === "method" && definition)
+        return completion({ name, definition });
+      const token = /^\d+$/.test(name)
+        ? { label: name, insertText: undefined }
+        : spelling(name);
+      return {
+        ...token,
+        kind: member.kind === "method" ? Kind.Method : Kind.Field,
+        detail:
+          type && (token.insertText ?? name) + (optional ? "?: " : ": ") + type,
+        documentation: definition?.doc
+          ? { kind: "markdown", value: definition.doc }
+          : undefined,
+      };
+    });
   if (!receiver) return [];
-  // For a chain such as request.query. the receiver is a field reference.
-  // Looking for a local called query would miss it or select the wrong one.
   const resolved =
     receiverOffset !== undefined && receiverOffset < context.offset
       ? referencedDefinition(analysis, file, receiverOffset)
@@ -115,42 +133,22 @@ function memberCompletions(
   const binding = names.find((item) => item.name === receiver);
   const target = resolved ?? binding?.definition;
   if (!target) return [];
-  const subject = unwrapAlias(analysis, target);
-  const qualified = operator === "::";
-  if (subject.kind === "module")
-    return qualified && binding
-      ? moduleMembers(analysis, binding).map(completion)
-      : [];
-  const display = qualified ? subject.name : ownerName(subject.type, operator);
-  if (!display) return [];
-  if (display.startsWith("{")) return recordFields(display);
-  const declaration =
-    subject.typeDefinition &&
-    analysis.byDeclaration.get(spanKey(subject.typeDefinition));
-  const type = qualified
-    ? subject
-    : (declaration ??
-      names.find(
-        (item) =>
-          ["type", "trait"].includes(item.definition.kind) &&
-          item.definition.name === display,
-      )?.definition);
-  const owner = type?.owner ? type.owner + "::" + type.name : display;
+  const type = unwrapAlias(analysis, target);
+  if (type.kind === "module")
+    return binding ? moduleMembers(analysis, binding).map(completion) : [];
+  const owner = type.owner ? type.owner + "::" + type.name : type.name;
   const members = analysis.definitions.filter((item) => {
     if (!item.owner || item.owner !== owner) return false;
     if (item.span.file !== file && !item.exported) return false;
     if (
-      type &&
       spanKey(item.scope) !== spanKey(type.scope) &&
       !extendsType(analysis, item, type)
     )
       return false;
-    if (!qualified)
-      return item.kind === "field" || (item.kind === "method" && !item.static);
     if (item.kind === "type") return true;
     return (
       item.kind === "method" &&
-      (subject.kind === "trait" ? !item.static : item.static)
+      (type.kind === "trait" ? !item.static : item.static)
     );
   });
   return members.map((definition) =>
@@ -198,24 +196,6 @@ function unwrapAlias(analysis: ProjectAnalysis, subject: Definition) {
   return subject;
 }
 
-// The checker expands transparent structural aliases in inferred binding
-// types. Reuse the type parser to handle nested records and generic arguments.
-function recordFields(type: string): CompletionItem[] {
-  const source = "type Fields = " + type;
-  try {
-    const decl = parse({ file: "completion.voyd", source }).declarations[0];
-    if (decl?.kind !== "alias" || decl.type.kind !== "record") return [];
-    return decl.type.fields.map(({ name, span }) => ({
-      ...spelling(name),
-      kind: Kind.Field,
-      detail: source.slice(span.start, span.end),
-    }));
-  } catch (error) {
-    if (error instanceof Error && "diagnostic" in error) return [];
-    throw error;
-  }
-}
-
 function moduleMembers(analysis: ProjectAnalysis, binding: Binding): Binding[] {
   if (binding.module) {
     // Re-exported declarations can live in an entirely different source
@@ -240,18 +220,6 @@ function moduleMembers(analysis: ProjectAnalysis, binding: Binding): Binding[] {
       ? [{ name: definition.name, definition }]
       : [],
   );
-}
-
-function ownerName(type?: string, operator?: string): string | undefined {
-  if (!type) return;
-  // Display types may expand the transparent Optional alias.
-  const inner =
-    operator === "?."
-      ? /^(?:Optional|(?:None\s*\|\s*)?Some)<(.+)>(?:\s*\|\s*None)?$/.exec(
-          type,
-        )?.[1]
-      : type;
-  return inner?.startsWith("{") ? inner : inner?.split("<")[0];
 }
 
 const kinds: Record<Definition["kind"], Kind> = {

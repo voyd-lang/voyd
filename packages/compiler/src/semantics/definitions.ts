@@ -1,7 +1,15 @@
 import { display } from "./type-text.js";
-import type { Analysis, Definition, Span } from "../api.js";
+import type {
+  Analysis,
+  CompileOptions,
+  Definition,
+  Span,
+  ReceiverMember,
+} from "../api.js";
 import type { Declaration, FnDecl } from "../parser/ast.js";
-import type { Scope, Ty } from "./types.js";
+import { visibilityError } from "./access.js";
+import type { Catalog } from "./catalog.js";
+import { fieldVisible, type Scope, type Ty } from "./types.js";
 
 /** A generic body may be checked at many argument types. Give every source
  * token a single definition, preferring its own declaration's environment
@@ -12,7 +20,24 @@ export class Definitions {
   #declarations?: Map<Span, number>;
   #scope?: Scope;
 
-  constructor(private readonly analysis: Analysis) {}
+  constructor(
+    private readonly analysis: Analysis,
+    private readonly inspector?: MemberInspector,
+    private readonly speculative = false,
+  ) {}
+
+  probe(analysis: Analysis) {
+    return new Definitions(analysis, this.inspector, true);
+  }
+
+  inspect(scope: Scope, span: Span | undefined, type: Ty) {
+    this.inspector?.inspect({
+      scope,
+      span,
+      type,
+      priority: this.speculative ? 0 : scope === this.#scope ? 2 : 1,
+    });
+  }
 
   declaration<T>(scope: Scope, check: () => T): T {
     const outer = this.#scope;
@@ -57,5 +82,63 @@ export class Definitions {
       signature:
         decl.kind === "fn" ? def.signature + " -> " + name : def.signature,
     };
+  }
+}
+
+type Receiver = { scope: Scope; type: Ty };
+type Observation = Receiver & { span?: Span; priority: number };
+
+/** A request is confined to one member token. The best evidence is the
+ * declaration's own environment. While a call is unfinished none of its
+ * overloads may succeed. In that case show the possible input members,
+ * without committing the attempted bindings to the ordinary analysis. */
+export class MemberInspector {
+  private readonly receivers = new Map<Ty, Scope>();
+  private priority = -1;
+  constructor(private readonly at: NonNullable<CompileOptions["memberAt"]>) {}
+
+  inspect({ scope, span, type, priority }: Observation) {
+    if (
+      span?.start !== this.at.start ||
+      span.file !== this.at.file ||
+      priority < this.priority
+    )
+      return;
+    if (priority > this.priority) this.receivers.clear();
+    this.priority = priority;
+    this.receivers.set(type, scope);
+  }
+
+  /** Listing candidates can instantiate more types. Defer it until the
+   * analysis has finished, including when a partial expression failed. */
+  members(catalog: Catalog): ReceiverMember[] | undefined {
+    if (!this.receivers.size) return;
+    const members: ReceiverMember[] = [];
+    for (const [type, scope] of this.receivers) {
+      for (const f of (type.bound ?? type).fields) {
+        if (!fieldVisible(f, scope.module)) continue;
+        members.push({
+          kind: "field",
+          name: f.name,
+          type: display(f.type),
+          optional: f.optional,
+          declaration: f.decl?.nameSpan ?? f.decl?.span,
+        });
+      }
+      for (const method of catalog.methods(type).flat()) {
+        const { decl } = method;
+        if (
+          decl.params[0]?.name !== "self" ||
+          visibilityError(method, scope.module)
+        )
+          continue;
+        members.push({
+          kind: "method",
+          name: decl.name,
+          declaration: decl.nameSpan ?? decl.span,
+        });
+      }
+    }
+    return members;
   }
 }

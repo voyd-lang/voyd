@@ -8,6 +8,7 @@ import {
   autoImportActions,
   completionsAtPosition,
   definitionsAtPosition,
+  typeDefinitionsAtPosition,
   documentSymbols,
   hoverAtPosition,
   prepareRenameAtPosition,
@@ -203,6 +204,144 @@ describe("Voyd editor analysis", () => {
       expect(analysis.diagnostics).toEqual(diagnostics);
     },
   );
+
+  it("uses the receiver's instantiated type through nested calls, records and subscripts", () => {
+    const start = [
+      "use src::model::Profile",
+      "object Box<T> { item: T }",
+      "impl<T> Box<T>",
+      "  fn get(self) -> T = self.item",
+      "impl Box<i32>",
+      "  fn doubled(self) -> i32 = self.item * 2",
+      "fn id<T>(item: T) -> T = item",
+      "fn show(box: Box<Profile>, items: Array<Profile>, nested: Array<Optional<Profile>>)",
+      "  ",
+    ].join("\n");
+    const items = (tail: string) => {
+      const code = start + tail;
+      const { at, analysis } = project(code);
+      const original = [...analysis.diagnostics];
+      const result = completionsAtPosition(at(code.length));
+      expect(analysis.diagnostics).toEqual(original);
+      expect(analysis.members).toBeUndefined();
+      return result;
+    };
+    const labels = (tail: string) =>
+      items(tail)
+        .map((item) => item.label)
+        .sort();
+    expect(labels("box.")).toEqual(["get", "item", "match"]);
+    expect(items("id(box).it")).toMatchObject([
+      { label: "item", detail: "item: Profile" },
+    ]);
+    for (const expression of [
+      "id(box).item.",
+      "box.get().",
+      "(box.item).",
+      "id(id(box.item).",
+      "(box, 1).0.item.",
+    ]) {
+      expect(labels(expression), expression).toEqual(["match", "nickname"]);
+    }
+    expect(labels("id({ record: { title: 42 } }).record.")).toEqual([
+      "match",
+      "title",
+    ]);
+    expect(labels("items[0]?.")).toEqual(["nickname"]);
+    expect(labels("nested[0]?.")).not.toContain("nickname");
+  });
+
+  it("finds trait dependencies, narrowed cases and member tokens inside unfinished expressions", () => {
+    const start = [
+      "use std::vx::all",
+      "use src::model::{Stage, Clock}",
+      "trait Device: Clock",
+      "  fn reset(~self) -> void",
+      "  fn maker() -> i32",
+      "fn id<T>(x: T) -> T = x",
+      "fn show<T: Device>(device: T, stage: Stage)",
+      "  ",
+    ].join("\n");
+    const labels = (tail: string) => {
+      const code = start + tail;
+      return completionsAtPosition(project(code).at(code.length))
+        .map((item) => item.label)
+        .sort();
+    };
+    expect(labels("id(device).")).toEqual(["match", "now", "reset"]);
+    expect(labels("if stage is Stage::Sent:\n    stage.")).toEqual([
+      "amount",
+      "match",
+    ]);
+    expect(labels("match stage\n    Sent: stage.")).toEqual([
+      "amount",
+      "match",
+    ]);
+    expect(labels("<main>\n    <h1>{id(device).no")).toEqual(["now"]);
+    expect(labels("<input value={id(device).re")).toEqual(["reset"]);
+    expect(labels('"time ${id(device).no')).toEqual(["now"]);
+  });
+
+  it("uses the receiver at the cursor in a valid document without leaking a caller specialization", () => {
+    const source = [
+      "object Leaf { name: String }",
+      "object Bag<T> { item: T }",
+      "fn use_leaf(b: Bag<Leaf>) -> String = get(b).name",
+      "fn get<T>(b: Bag<T>) -> T = b.item",
+    ].join("\n");
+    const { at, analysis } = project(source);
+    expect(analysis.diagnostics).toEqual([]);
+    const member = (key: string) =>
+      completionsAtPosition(at(source.indexOf(key) + 2));
+    expect(member(".name")).toMatchObject([
+      { label: "name", detail: "name: String" },
+    ]);
+    expect(member(".item")).toMatchObject([
+      { label: "item", detail: "item: T" },
+    ]);
+    expect(analysis.diagnostics).toEqual([]);
+  });
+
+  it("offers candidate inputs only while an overload remains unresolved", () => {
+    const start = [
+      "object User { name: String }",
+      "object Team { size: i32 }",
+      "fn print(value: String) -> void = void",
+      "fn print(value: i32) -> void = void",
+      "fn visit(work: fn(User) -> void) -> void = void",
+      "fn visit(work: fn(Team) -> void) -> void = void",
+      "fn main() -> void",
+    ].join("\n");
+    const labels = (parameter: string, value: string) => {
+      const code =
+        start + "\n  visit() do(" + parameter + "):\n    print(person." + value;
+      const position = code.length - value.length;
+      return completionsAtPosition(project(code).at(position))
+        .map((item) => item.label)
+        .sort();
+    };
+    expect(labels("person", "")).toEqual(["match", "name", "size"]);
+    expect(labels("person: User", "")).toEqual(["match", "name"]);
+    expect(labels("person", "size)")).toEqual(["match", "size"]);
+  });
+
+  it("navigates a local optional to its payload's imported type declaration", () => {
+    const code = [
+      "use src::model::Profile as User",
+      "fn display(users: Array<User>) -> Optional<User>",
+      "  let selected = users[0]",
+      "  selected",
+    ].join("\n");
+    const { at, analysis } = project(code);
+    expect(analysis.diagnostics).toEqual([]);
+    const cursor = at(code.lastIndexOf("selected"));
+    const [location] = typeDefinitionsAtPosition(cursor);
+    expect(location?.uri).toBe(toFileUri(model));
+    expect(analysis.documents.get(model)!.getText(location!.range)).toBe(
+      "Profile",
+    );
+    expect(definitionsAtPosition(cursor)[0]!.range.start.line).toBe(2);
+  });
 
   it("offers only in-scope local names on a new line inside a function", () => {
     const code =

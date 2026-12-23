@@ -32,6 +32,8 @@ Use Node 26 with JSPI, npm 11 and the locked dependencies. Run `npm ci --include
 
 - Generic trait dispatch preserves the declared bound through specialization. The 41-program independent trait replay agreed in both modes, including swapped union aliases and partial witnesses. The focused compiler, conformance, editor and frozen run passed 878 checks with only the three opt-in budgets skipped. `npm run check` passed.
 
+- The language server passed 35 checks. In 192 additional completion requests each, source and distribution offered the expected members without mutating the original analysis. Both packaged servers passed IPC checks. The installed VSIX passed Restricted Mode and trusted checks for generic completion and type navigation.
+
 ## Next verification
 
-Audit source authoring and runtime edge cases and run the root, affected, browser, measured and distribution lanes against the final checkout. No release, push or deployment.
+Bound the cost of matching generic implementations on wide unions, audit runtime edge cases and run the root, affected, browser, measured and distribution lanes against the final checkout. No release, push or deployment.

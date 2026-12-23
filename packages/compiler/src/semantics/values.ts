@@ -17,6 +17,7 @@ export function project(
   v: Value,
   { name, span, nameSpan }: { name: string; span: Span; nameSpan?: Span },
 ): Value {
+  b.world.definitions.inspect(b.scope, nameSpan, v.type);
   const type = v.type.bound ?? v.type;
   const field = type.fields.find((f) => f.name === name);
   if (!field) fail(span, "No field " + name + " on " + typeText(type));

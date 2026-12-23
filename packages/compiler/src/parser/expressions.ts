@@ -261,7 +261,7 @@ const postfix = (p: Cursor, value: Expr, layout: Layout): Expr => {
       const open = p.advance();
       if (p.eof) p.error("Unclosed '['. Expected an index and ']'", open);
       const index = expression(p);
-      if (p.eof) p.error("Unclosed '['. Expected ']'", open);
+      if (p.eof) p.error("Unclosed '['. Expected ']'", open, "]");
       p.expect("]");
       left = { kind: "index", receiver: left, index, span: p.from(left) };
       continue;

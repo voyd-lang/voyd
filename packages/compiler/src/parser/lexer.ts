@@ -106,7 +106,11 @@ export class Cursor {
 
   expect(value: string): Token {
     if (!this.at(value))
-      this.error(`Expected '${value}', found ${this.describe()}`);
+      this.error(
+        `Expected '${value}', found ${this.describe()}`,
+        this.token,
+        this.eof && [")", "}", "]", ">"].includes(value) ? value : undefined,
+      );
     return this.advance();
   }
 
@@ -191,7 +195,7 @@ export class Cursor {
       if (!this.eat(",")) break;
     }
     if (this.eof)
-      this.error(`Unclosed '${open}'. Expected '${close}'`, opening);
+      this.error(`Unclosed '${open}'. Expected '${close}'`, opening, close);
     if (close === ">" && this.at(">=")) this.raw(this.token.span.start + 1);
     else this.expect(close);
     return items;
@@ -244,8 +248,15 @@ export class Cursor {
     return this.span(first.span.start, this.offset);
   }
 
-  error(message: string, node: Node = this.token): never {
-    fail(node.span, message, "parse");
+  error(message: string, node: Node = this.token, expectedEnd?: string): never {
+    throw new CompileError({
+      code: "parse",
+      phase: "parse",
+      severity: "error",
+      span: node.span,
+      message,
+      ...(expectedEnd ? { expectedEnd } : {}),
+    });
   }
 
   #line(offset: number): number {

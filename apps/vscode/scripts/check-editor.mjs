@@ -67,6 +67,10 @@ try {
 pub fn main(): Clock -> i32
   let n: Optional<i32> = Some { value: Clock::now() }
   n ?? false
+
+object Ticket { title: String }
+fn keep<T>(item: T) -> T = item
+fn label(ticket: Ticket) -> String = keep(ticket).title
 `,
   );
   run([

@@ -52,6 +52,21 @@ declaration in `BookRequest`. Inside the view, request completions after
 `<button dis` offers `disabled`. The visible `@element` functions supply the
 tag names and attribute labels, including those from a custom library.
 
+Try this second example with the cursor on `first` in the last line.
+**Go to Definition** points to the `let` binding. **Go to Type Definition**
+points to `Ticket`, the payload of the optional. Delete `title` and ask for
+completion after `?.`, then try typing `keep(items)[0]?.` directly.
+
+```voyd
+object Ticket { title: String }
+
+fn keep<T>(value: T) -> T = value
+
+fn first_title(items: Array<Ticket>) -> Optional<String>
+  let first = keep(items)[0]
+  first?.title
+```
+
 ## Decisions and limits
 
 - The server uses the compiler's `analysis.js` API, the shared package resolver
@@ -78,9 +93,14 @@ tag names and attribute labels, including those from a custom library.
   files can be checked on their own. References and rename are scoped to this
   graph. Auto-import quick fixes check sibling modules and verify the proposed
   import against the compiler. Completion uses visible declarations, explicit
-  imports and compiler-exported names. For incomplete expressions it checks
-  a temporary edit, falling back to the enclosing block for unfinished
-  markup and callbacks. With a dangling member operator, hover and definition
+  imports and compiler-exported names.
+- A member request asks for the checked receiver at one token. It sees narrowed
+  types, instantiated fields, visible implementations and trait dependencies.
+  When the call is still incomplete, several overloads can contribute possible
+  inputs. A successful selection takes precedence. The parser supplies missing
+  delimiters for temporary edits, including closing tags in nested HTML. The
+  server tries up to eight parses per edit. It can fall back to the enclosing
+  block when finding names. With a dangling member operator, hover and definition
   can use a copy in which spaces replace that operator. These edits never
   enter the diagnostic stream or a rename.
 - An editor change, close or file watcher event invalidates project results.
@@ -123,8 +143,9 @@ npm run test:editor --workspace voyd-vscode
 This opt-in check opens two short-lived VS Code windows. It installs the VSIX
 in a temporary profile and opens a generated project. The first run checks
 Restricted Mode and the second enables trust only in the disposable profile.
-The test sends actual editor commands for hover, completion, go-to-definition,
-a read-only library document, and error recovery on an incremental edit. It
+The test sends actual editor commands for hover, trait and generic result
+completion, definition and type navigation, a read-only library document,
+and error recovery on an incremental edit. It
 requires a report from inside each extension host. Both modes passed locally
 with VS Code 1.151.1 on macOS arm64.
 

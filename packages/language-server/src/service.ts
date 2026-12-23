@@ -13,6 +13,7 @@ import { completionsAtPosition } from "./completion.js";
 import { autoImportActions } from "./imports.js";
 import {
   definitionsAtPosition,
+  typeDefinitionsAtPosition,
   hoverAtPosition,
   prepareRenameAtPosition,
   referencesAtPosition,
@@ -25,7 +26,10 @@ import { Workspace } from "./workspace.js";
 export function startServer(connection: Connection) {
   const workspace = new Workspace();
   const documents = new TextDocuments(TextDocument);
-  const cursor = ({ textDocument: { uri }, position }: TextDocumentPositionParams): Cursor => ({
+  const cursor = ({
+    textDocument: { uri },
+    position,
+  }: TextDocumentPositionParams): Cursor => ({
     analysis: workspace.project(uri),
     uri,
     position,
@@ -35,6 +39,7 @@ export function startServer(connection: Connection) {
     capabilities: {
       textDocumentSync: TextDocumentSyncKind.Incremental,
       definitionProvider: true,
+      typeDefinitionProvider: true,
       referencesProvider: true,
       hoverProvider: true,
       documentSymbolProvider: true,
@@ -46,6 +51,9 @@ export function startServer(connection: Connection) {
   }));
 
   connection.onDefinition((params) => definitionsAtPosition(cursor(params)));
+  connection.onTypeDefinition((params) =>
+    typeDefinitionsAtPosition(cursor(params)),
+  );
   connection.onHover((params) => hoverAtPosition(cursor(params)));
   connection.onCompletion((params) =>
     completionsAtPosition({
@@ -59,7 +67,9 @@ export function startServer(connection: Connection) {
       includeDeclaration: params.context.includeDeclaration,
     }),
   );
-  connection.onPrepareRename((params) => prepareRenameAtPosition(cursor(params)));
+  connection.onPrepareRename((params) =>
+    prepareRenameAtPosition(cursor(params)),
+  );
   connection.onRenameRequest((params) =>
     renameAtPosition({ ...cursor(params), newName: params.newName }),
   );
@@ -67,7 +77,8 @@ export function startServer(connection: Connection) {
     documentSymbols(workspace.project(uri), uri),
   );
   connection.onCodeAction(({ textDocument: { uri }, context }) => {
-    if (context.only && !context.only.includes(CodeActionKind.QuickFix)) return [];
+    if (context.only && !context.only.includes(CodeActionKind.QuickFix))
+      return [];
     return autoImportActions({
       analysis: workspace.project(uri),
       documentUri: uri,
@@ -118,7 +129,8 @@ function diagnosticPublisher({ connection, documents, workspace }: Session) {
         try {
           return [workspace.project(uri)];
         } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
+          const message =
+            error instanceof Error ? error.message : String(error);
           connection.console.error(message);
           const start = { line: 0, character: 0 };
           pending.set(uri, [
@@ -138,7 +150,8 @@ function diagnosticPublisher({ connection, documents, workspace }: Session) {
       for (const [uri, diagnostics] of project.diagnosticsByUri) {
         const entries = pending.get(uri) ?? [];
         for (const diagnostic of diagnostics) {
-          if (!entries.some((item) => equivalent(item, diagnostic))) entries.push(diagnostic);
+          if (!entries.some((item) => equivalent(item, diagnostic)))
+            entries.push(diagnostic);
         }
         pending.set(uri, entries);
       }

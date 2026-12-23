@@ -38,6 +38,7 @@ export function call(b: Body, e: Expression<"call">, expected?: Ty): Value {
     const typeArgs = callee.args.map((t) => b.types.resolve(t, b.scope));
     const trait = callee.trait && b.types.resolve(callee.trait, b.scope);
     const method = (receiver: Value) => {
+      b.world.definitions.inspect(b.scope, callee.nameSpan, receiver.type);
       if (
         !trait &&
         receiver.type.fields.some((f) => f.name === callee.name && f.type.fn) &&

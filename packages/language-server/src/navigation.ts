@@ -28,6 +28,20 @@ export function definitionsAtPosition(request: Cursor): Location[] {
   return symbol ? [location(cursor.analysis, symbol.definition.span)] : [];
 }
 
+/** Navigate a local to its nominal declaration. For an optional, the
+ * useful declaration is the one providing members through ?. */
+export function typeDefinitionsAtPosition(request: Cursor): Location[] {
+  const cursor = readableCursor(request);
+  const symbol = symbolAt(cursor);
+  const definition = symbol?.definition;
+  const span =
+    definition?.typeDefinition ??
+    (definition?.kind === "type" || definition?.kind === "trait"
+      ? definition.span
+      : undefined);
+  return span ? [location(cursor.analysis, span)] : [];
+}
+
 export function hoverAtPosition(request: Cursor): Hover | null {
   const cursor = readableCursor(request);
   const symbol = symbolAt(cursor);
@@ -37,16 +51,23 @@ export function hoverAtPosition(request: Cursor): Hover | null {
   const doc = cursor.analysis.documents.get(span.file)!;
   return {
     range: toRange(doc, span),
-    contents: { kind: "markdown", value: [code, definition.doc].filter(Boolean).join("\n\n") },
+    contents: {
+      kind: "markdown",
+      value: [code, definition.doc].filter(Boolean).join("\n\n"),
+    },
   };
 }
 
-export function referencesAtPosition(cursor: Cursor & { includeDeclaration: boolean }): Location[] {
+export function referencesAtPosition(
+  cursor: Cursor & { includeDeclaration: boolean },
+): Location[] {
   const symbol = symbolAt(cursor);
   if (!symbol) return [];
   const spans = occurrences(cursor.analysis, symbol.definition);
   return spans
-    .filter((span) => cursor.includeDeclaration || span !== symbol.definition.span)
+    .filter(
+      (span) => cursor.includeDeclaration || span !== symbol.definition.span,
+    )
     .map((span) => location(cursor.analysis, span));
 }
 
@@ -58,10 +79,13 @@ export function prepareRenameAtPosition(cursor: Cursor): Range | null {
 /** Only edit compiler-resolved occurrences with the original spelling.
  * An alias at an import site keeps its own name. Recheck the result before
  * offering the edit, including shorthand record fields and name collisions. */
-export function renameAtPosition(cursor: Cursor & { newName: string }): WorkspaceEdit | null {
+export function renameAtPosition(
+  cursor: Cursor & { newName: string },
+): WorkspaceEdit | null {
   const symbol = renameTarget(cursor);
   const { analysis, newName } = cursor;
-  if (!symbol || !isName(newName) || newName === symbol.definition.name) return null;
+  if (!symbol || !isName(newName) || newName === symbol.definition.name)
+    return null;
   const declaration = symbol.definition.span;
   const spans = occurrences(analysis, symbol.definition);
   const changes: Record<string, TextEdit[]> = {};
@@ -73,16 +97,25 @@ export function renameAtPosition(cursor: Cursor & { newName: string }): Workspac
     const start = span.start + delta;
     const rename = spelling(analysis, span) === symbol.definition.name;
     const length = rename ? newName.length : span.end - span.start;
-    shifted.set(spanKey(span), spanKey({ file: span.file, start, end: start + length }));
+    shifted.set(
+      spanKey(span),
+      spanKey({ file: span.file, start, end: start + length }),
+    );
     if (!rename) continue;
     if (!analysis.isEditable(span.file)) return null;
     const { uri, range } = location(analysis, span);
     (changes[uri] ??= []).push({ range, newText: newName });
-    deltas.set(span.file, delta + newName.length - symbol.definition.name.length);
+    deltas.set(
+      span.file,
+      delta + newName.length - symbol.definition.name.length,
+    );
   }
   for (const [uri, edits] of Object.entries(changes)) {
     const file = toFilePath(uri);
-    updates.set(file, TextDocument.applyEdits(analysis.documents.get(file)!, edits));
+    updates.set(
+      file,
+      TextDocument.applyEdits(analysis.documents.get(file)!, edits),
+    );
   }
   const next = analysis.withSources(updates);
   if (next.diagnostics.some((item) => item.severity === "error")) return null;
@@ -90,16 +123,23 @@ export function renameAtPosition(cursor: Cursor & { newName: string }): Workspac
   if (!target) return null;
   const after = new Set(occurrences(next, target).map(spanKey));
   if (after.size !== spans.length) return null;
-  return [...shifted.values()].every((key) => after.has(key)) ? { changes } : null;
+  return [...shifted.values()].every((key) => after.has(key))
+    ? { changes }
+    : null;
 }
 
-export const isName = (name: string) => /^[\p{ID_Start}_][\p{ID_Continue}_]*$/u.test(name);
+export const isName = (name: string) =>
+  /^[\p{ID_Start}_][\p{ID_Continue}_]*$/u.test(name);
 
 function renameTarget(cursor: Cursor): Occurrence | undefined {
   const symbol = symbolAt(cursor);
   if (!symbol) return;
   const { definition, span } = symbol;
-  if (!isName(definition.name) || definition.name === "self" || definition.kind === "module")
+  if (
+    !isName(definition.name) ||
+    definition.name === "self" ||
+    definition.kind === "module"
+  )
     return;
   if (!cursor.analysis.isEditable(definition.span.file)) return;
   if (spelling(cursor.analysis, span) !== definition.name) return;
@@ -108,7 +148,10 @@ function renameTarget(cursor: Cursor): Occurrence | undefined {
 }
 
 function spelling(analysis: ProjectAnalysis, span: Span) {
-  return analysis.documents.get(span.file)?.getText().slice(span.start, span.end);
+  return analysis.documents
+    .get(span.file)
+    ?.getText()
+    .slice(span.start, span.end);
 }
 
 function location(analysis: ProjectAnalysis, span: Span): Location {
@@ -144,7 +187,9 @@ function readableCursor(cursor: Cursor): Cursor {
   const op = /(?<!\.)(\?\.|::|\.)(?=\s*$)/.exec(source.slice(0, stop));
   if (!op) return cursor;
   const masked =
-    source.slice(0, op.index) + " ".repeat(op[0].length) + source.slice(op.index + op[0].length);
+    source.slice(0, op.index) +
+    " ".repeat(op[0].length) +
+    source.slice(op.index + op[0].length);
   const candidate = analysis.withSources(new Map([[file, masked]]));
   readable.set(analysis, candidate);
   return { ...cursor, analysis: candidate };
@@ -153,8 +198,13 @@ function readableCursor(cursor: Cursor): Cursor {
 // Navigation is built only on the first request for each immutable analysis.
 const indexes = new WeakMap<ProjectAnalysis, Navigation>();
 
-function occurrences(analysis: ProjectAnalysis, definition: Definition): Span[] {
-  const references = navigation(analysis).bySymbol.get(spanKey(definition.span));
+function occurrences(
+  analysis: ProjectAnalysis,
+  definition: Definition,
+): Span[] {
+  const references = navigation(analysis).bySymbol.get(
+    spanKey(definition.span),
+  );
   return [definition.span, ...(references?.values() ?? [])];
 }
 
@@ -167,11 +217,17 @@ function navigation(analysis: ProjectAnalysis): Navigation {
     file.push({ span, definition });
     index.byFile.set(span.file, file);
   };
-  analysis.definitions.forEach((definition) => add(definition.span, definition));
+  analysis.definitions.forEach((definition) =>
+    add(definition.span, definition),
+  );
   for (const { span, definition: target } of analysis.references) {
     const symbol = spanKey(target);
     const definition = analysis.byDeclaration.get(symbol);
-    if (!definition || !analysis.documents.has(span.file) || !analysis.documents.has(target.file))
+    if (
+      !definition ||
+      !analysis.documents.has(span.file) ||
+      !analysis.documents.has(target.file)
+    )
       continue;
     const refs = index.bySymbol.get(symbol) ?? new Map<string, Span>();
     const key = spanKey(span);
@@ -182,7 +238,9 @@ function navigation(analysis: ProjectAnalysis): Navigation {
   }
   // Prefer narrow name tokens over enclosing type and invocation spans.
   index.byFile.forEach((items) =>
-    items.sort((a, b) => a.span.end - a.span.start - (b.span.end - b.span.start)),
+    items.sort(
+      (a, b) => a.span.end - a.span.start - (b.span.end - b.span.start),
+    ),
   );
   indexes.set(analysis, index);
   return index;

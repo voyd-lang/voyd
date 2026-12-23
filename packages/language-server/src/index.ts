@@ -12,6 +12,7 @@ export { autoImportActions } from "./imports.js";
 export { documentSymbols } from "./outline.js";
 export {
   definitionsAtPosition,
+  typeDefinitionsAtPosition,
   hoverAtPosition,
   prepareRenameAtPosition,
   referencesAtPosition,

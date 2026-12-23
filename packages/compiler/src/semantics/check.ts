@@ -1,6 +1,6 @@
 import { typeText } from "./type-text.js";
 import { checkConstants, checkConstantDependencies } from "./constants.js";
-import { Definitions } from "./definitions.js";
+import { Definitions, MemberInspector } from "./definitions.js";
 import { GenericOperations } from "./generic-operations.js";
 import { Requirements } from "./requirements.js";
 import { RecursiveRows } from "./recursive-rows.js";
@@ -56,14 +56,24 @@ export function check(request: CheckRequest): ProgramCodegenView {
       references: [],
     };
     let retry = false;
+    const inspector =
+      request.options.memberAt && new MemberInspector(request.options.memberAt);
+    let world: World | undefined;
     try {
-      const view = new World({ ...request, analysis: pass, recursion }).build();
+      world = new World(
+        { ...request, analysis: pass, recursion },
+        undefined,
+        new Definitions(pass, inspector),
+      );
+      const view = world.build();
       retry = recursion.changed();
       if (!retry) return view;
     } finally {
       if (!retry) {
         analysis.definitions = pass.definitions;
         analysis.references = analysis.references.concat(pass.references);
+        if (inspector && world)
+          analysis.members = inspector.members(world.catalog);
       }
     }
   }
@@ -125,6 +135,7 @@ export class World {
     const world = new World(
       { program: this.program, analysis, options: this.options },
       this.catalog,
+      this.definitions.probe(analysis),
     );
     world.inherited = this;
     world.methods.inherited = this.methods;

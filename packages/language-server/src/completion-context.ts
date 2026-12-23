@@ -1,6 +1,6 @@
-import { parse } from "@voyd-lang/compiler/analysis.js";
+import { parse, type Diagnostic } from "@voyd-lang/compiler/analysis.js";
 import { markupAt } from "./markup.js";
-import { covers, toFilePath, type Cursor, type ProjectAnalysis } from "./project.js";
+import { toFilePath, type Cursor, type ProjectAnalysis } from "./project.js";
 
 export type CompletionContext = {
   analysis: ProjectAnalysis;
@@ -14,7 +14,11 @@ export type CompletionContext = {
 };
 
 type Edit = { source: string; offset: number };
-type Probe = Edit & { end: number; operator?: string; markup?: ReturnType<typeof markupAt> };
+type Probe = Edit & {
+  end: number;
+  operator?: string;
+  markup?: ReturnType<typeof markupAt>;
+};
 
 export function completionContext({
   analysis,
@@ -30,11 +34,13 @@ export function completionContext({
   const line = source.slice(lineStart, offset);
   if (line.trimStart().startsWith("//")) return;
   const markup = markupAt(doc, offset);
-  const prefix = /(?<![\p{ID_Continue}_])[\p{ID_Continue}_]+$/u.exec(line)?.[0] ?? "";
+  const prefix =
+    /(?<![\p{ID_Continue}_])[\p{ID_Continue}_]+$/u.exec(line)?.[0] ?? "";
   const head = line.slice(0, line.length - prefix.length);
   const operator = markup ? undefined : /(\?\.|::|\.)$/.exec(head)?.[0];
   const start = offset - prefix.length - (operator?.length ?? 0);
-  const receiver = operator ? receiverBefore(source, start) : undefined;
+  const receiver =
+    operator === "::" ? receiverBefore(source, start) : undefined;
   const context: CompletionContext = {
     analysis,
     file,
@@ -47,55 +53,78 @@ export function completionContext({
   };
   const parseError =
     !analysis.modules[file] &&
-    analysis.diagnostics.some((item) => item.phase === "parse" && item.span.file === file);
-  const unresolved = needsLocalScope(context);
-  if (!parseError && !unresolved && !/^ +$/.test(line)) return context;
+    analysis.diagnostics.some(
+      (item) => item.phase === "parse" && item.span.file === file,
+    );
+  const memberAt =
+    operator === "." || operator === "?."
+      ? { file, start: start + operator.length }
+      : undefined;
+  if (!parseError && !/^ +$/.test(line))
+    return memberAt
+      ? { ...context, analysis: analysis.withSources(new Map(), memberAt) }
+      : context;
 
   // Pick a parseable edit before doing semantic work. Incomplete HTML and a
   // partially typed handler clause may have several open delimiters at once.
-  const end = offset + /^[\p{ID_Continue}_]*/u.exec(source.slice(offset))![0].length;
-  let previous: CompletionContext | undefined;
+  const end =
+    offset + /^[\p{ID_Continue}_]*/u.exec(source.slice(offset))![0].length;
   for (const edit of probes({ source, offset: start, end, operator, markup })) {
-    try {
-      parse({ file, source: edit.source });
-    } catch (error) {
-      if (error instanceof Error && "diagnostic" in error) continue;
-      throw error;
-    }
-    const recovered = analysis.withSources(new Map([[file, edit.source]]));
-    const candidate = { ...context, analysis: recovered, offset: edit.offset };
-    if (!needsLocalScope(candidate)) return candidate;
-    if (previous) return previous;
-    previous = candidate;
+    const text = parseable(file, edit.source);
+    if (!text) continue;
+    const recovered = analysis.withSources(new Map([[file, text]]), memberAt);
+    if (!memberAt || recovered.members)
+      return { ...context, analysis: recovered, offset: edit.offset };
   }
-  return previous ?? context;
+  return context;
 }
 
-// A rejected overload checks a callback speculatively and discards its
-// parameter bindings. Recheck the callback without the incomplete call.
-function needsLocalScope({
-  analysis,
-  operator,
-  receiver,
-  receiverOffset,
-  file,
+// Follow the real grammar through open lists, embedded expressions and
+// nested markup. Bound reparsing on badly malformed or deeply nested input.
+function parseable(file: string, source: string) {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    try {
+      parse({ file, source });
+      return source;
+    } catch (error) {
+      if (!(error instanceof Error && "diagnostic" in error)) throw error;
+      const { expectedEnd } = error.diagnostic as Diagnostic;
+      if (!expectedEnd) return;
+      source += expectedEnd;
+    }
+  }
+}
+
+function* probes({
+  source,
   offset,
-}: CompletionContext) {
-  if (!receiver || operator === "::" || !analysis.diagnostics.length) return false;
-  if (analysis.references.some((r) => r.span.file === file && r.span.start === receiverOffset))
-    return false;
-  return !analysis.definitions.some((d) => d.name === receiver && covers(d.scope, file, offset));
-}
-
-function* probes({ source, offset, end, operator, markup }: Probe): Generator<Edit> {
+  end,
+  operator,
+  markup,
+}: Probe): Generator<Edit> {
   const before = source.slice(0, offset);
-  yield { source: before + (operator ? "" : "void") + source.slice(end), offset };
+  if (operator === "." || operator === "?.") {
+    // A real member node preserves the receiver even when a projection is
+    // nested in an argument, or ends in a call, subscript or parenthesis.
+    const access = before + operator + "_";
+    yield { source: access + source.slice(end), offset };
+    if (end < source.length) yield { source: access, offset };
+    return;
+  }
+  yield {
+    source: before + (operator ? "" : "void") + source.slice(end),
+    offset,
+  };
   if (operator === "::") {
     // A try expression cannot parse until it has an aligned clause. Selecting
     // its operation is unnecessary when enumerating the trait's method names.
     yield { source: before + "::__operation(tail): void", offset };
   }
-  if (markup) yield { source: source.slice(0, markup.start) + "void", offset: markup.start };
+  if (markup)
+    yield {
+      source: source.slice(0, markup.start) + "void",
+      offset: markup.start,
+    };
   // Keep preceding statements and pattern bindings by replacing just the
   // unfinished expression. Walk out through successively smaller indents.
   let indent = Infinity;
@@ -112,7 +141,10 @@ function* probes({ source, offset, end, operator, markup }: Probe): Generator<Ed
         yield { source: source.slice(0, pos) + "void", offset: pos };
       }
       if (!width) break;
-      yield { source: source.slice(0, start + width) + "void", offset: start + width };
+      yield {
+        source: source.slice(0, start + width) + "void",
+        offset: start + width,
+      };
     }
     at = start - 1;
   }
@@ -120,20 +152,21 @@ function* probes({ source, offset, end, operator, markup }: Probe): Generator<Ed
 
 function receiverBefore(source: string, start: number) {
   let end = start;
-  if (source[end - 1] === ")") end = opening(source, end, "(");
-  if (source[end - 1] === ">") end = opening(source, end, "<");
+  if (source[end - 1] === ">") end = opening(source, end);
   const line = source.slice(source.lastIndexOf("\n", end - 1) + 1, end);
-  const name = /(?<![\p{ID_Continue}_])[\p{ID_Start}_][\p{ID_Continue}_]*$/u.exec(line)?.[0];
+  const name =
+    /(?<![\p{ID_Continue}_])[\p{ID_Start}_][\p{ID_Continue}_]*$/u.exec(
+      line,
+    )?.[0];
   return name ? { name, offset: end - name.length } : undefined;
 }
 
-// Balanced lists allow a receiver such as Store<Optional<Item>>:: or make(f()).
-function opening(source: string, end: number, open: "(" | "<") {
-  const close = open === "(" ? ")" : ">";
+// A namespace can have nested type arguments, as in Store<Optional<Item>>::.
+function opening(source: string, end: number) {
   let depth = 1;
   for (let i = end - 2; i >= 0; i--) {
-    if (source[i] === close && !(close === ">" && source[i - 1] === "-")) depth++;
-    if (source[i] === open && --depth === 0) return i;
+    if (source[i] === ">" && source[i - 1] !== "-") depth++;
+    if (source[i] === "<" && --depth === 0) return i;
   }
   return end;
 }

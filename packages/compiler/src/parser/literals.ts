@@ -35,7 +35,7 @@ export const stringLiteral = (
       if (p.eof || p.at("}"))
         p.error("Expected an expression inside string interpolation", marker);
       parts.push(read());
-      if (p.eof) p.error("Unterminated string interpolation", marker);
+      if (p.eof) p.error("Unterminated string interpolation", marker, '}"');
       p.expect("}");
       i = p.offset;
       continue;
@@ -92,6 +92,7 @@ export const html = (p: Cursor, read: ReadExpr): Expression<"html"> => {
   const attrs: (Named & { value: Expr })[] = [];
   const names = new Set<string>();
   while (!p.at("/") && !p.at(">")) {
+    if (p.eof) p.error(`Unclosed opening tag <${name}>`, opening, "/>");
     const key = markupName(p);
     if (names.has(key.name)) p.error(`Duplicate attribute '${key.name}'`, key);
     names.add(key.name);
@@ -107,7 +108,7 @@ export const html = (p: Cursor, read: ReadExpr): Expression<"html"> => {
   const children: Expr[] = [];
   while (!empty) {
     if (p.offset === p.source.length)
-      p.error(`Expected closing tag </${name}>`, opening);
+      p.error(`Expected closing tag </${name}>`, opening, `</${name}>`);
     if (p.source.startsWith("</", p.offset)) {
       p.raw(p.offset + 2);
       const close = markupName(p);
