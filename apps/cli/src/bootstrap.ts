@@ -4,7 +4,7 @@ import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { json } from "./files.js";
-import { templates } from "./templates.js";
+import { checkoutFiles, templates } from "./templates.js";
 
 type Bootstrap = {
   template: keyof typeof templates;
@@ -17,15 +17,25 @@ export const bootstrap = async (directory: string, options: Bootstrap) => {
   const target = resolve(directory);
   const { template, dryRun, force } = options;
   const starter = templates[template];
+  const root = fileURLToPath(new URL("../../../", import.meta.url));
+  const checkout =
+    !options.published &&
+    existsSync(join(root, "packages", "compiler", "package.json"))
+      ? root
+      : undefined;
+  const setup = checkout
+    ? "This starter links to the local Voyd checkout. Run `npm ci` there first and keep the checkout available.\n\n"
+    : "";
   const files: Record<string, string> = {
-    "package.json": manifest(target, options),
+    "package.json": manifest(target, template, checkout),
     ".gitignore": "node_modules/\ndist/\napp.wasm\n",
     "README.md": `# ${basename(target)}
 
-Install with \`npm install\`, run \`npm test\`, then start with \`npm run dev\`.
+${setup}Install with \`npm install\`, run \`npm test\`, then start with \`npm run dev\`.
 ${starter.instructions}
 `,
     ...starter.files,
+    ...(checkout && checkoutFiles(template)),
   };
 
   if (!dryRun) {
@@ -54,15 +64,13 @@ ${starter.instructions}
 
 const manifest = (
   target: string,
-  { template, published }: Bootstrap,
+  template: Bootstrap["template"],
+  checkout?: string,
 ): string => {
-  const local = fileURLToPath(new URL("../../../", import.meta.url));
-  const checkout =
-    !published &&
-    existsSync(join(local, "packages", "compiler", "package.json"));
   const { version } = createRequire(import.meta.url)("../package.json");
   const spec = (path: string) =>
-    checkout ? pathToFileURL(join(local, path)).href : `^${version}`;
+    checkout ? pathToFileURL(join(checkout, path)).href : `^${version}`;
+  const cli = checkout ? "vt" : "voyd";
   const name = basename(target)
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, "-");
@@ -72,9 +80,9 @@ const manifest = (
       private: true,
       type: "module",
       scripts: {
-        test: "voyd test src --fail-empty-tests",
-        check: "voyd --check src",
-        ...templates[template].scripts,
+        test: `${cli} test src --fail-empty-tests`,
+        check: `${cli} --check src`,
+        ...templates[template].scripts(cli),
       },
       devDependencies: {
         "@voyd-lang/cli": spec("apps/cli"),

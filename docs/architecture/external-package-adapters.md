@@ -85,6 +85,12 @@ For example, its `package.json` can include the following fields.
 }
 ```
 
+When a consumer imports `pkg::text` from this custom npm scope, include
+`"voyd": { "packageDirectories": ["./node_modules/@example"] }` in the
+consumer's `package.json`. For an entry under `src`, a one-off CLI invocation
+can use `--pkg-dir ../node_modules/@example` instead. This selects the source
+directory during compilation. Execution still needs a separate adapter grant.
+
 ## Grants and provider selection
 
 Compilation loads Voyd source only. Execution requires a provider chosen by

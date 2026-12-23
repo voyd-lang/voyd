@@ -6,8 +6,10 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrap } from "../bootstrap.js";
 import { createCli, parseShard } from "../commands.js";
@@ -146,6 +148,70 @@ describe("CLI filesystem contracts", () => {
     await expect(bootstrap(target, { template: "web-ssr" })).rejects.toThrow(
       /not empty/,
     );
+  });
+
+  it("resolves checkout browser imports from source before the first build", async () => {
+    const target = join(root, "counter");
+    await bootstrap(target, { template: "vx-spa" });
+    const pkg = JSON.parse(
+      await readFile(join(target, "package.json"), "utf8"),
+    );
+    expect(pkg.scripts.compile).toMatch(/^vt /);
+    expect(pkg.devDependencies["@voyd-lang/cli"]).toMatch(/^file:/);
+    expect(await readFile(join(target, ".npmrc"), "utf8")).toContain(
+      "install-links=false",
+    );
+
+    const modules = join(target, "node_modules");
+    await mkdir(join(modules, "@voyd-lang"), { recursive: true });
+    const vite = dirname(
+      createRequire(import.meta.url).resolve("vite/package.json"),
+    );
+    await symlink(vite, join(modules, "vite"), "junction");
+    for (const name of ["@voyd-lang/sdk", "@voyd-lang/vx-dom"]) {
+      await symlink(
+        fileURLToPath(pkg.devDependencies[name]),
+        join(modules, name),
+        "junction",
+      );
+    }
+    const { createServer } = await import("vite");
+    const server = await createServer({
+      root: target,
+      server: { middlewareMode: true, ws: false, watch: null },
+      optimizeDeps: { noDiscovery: true },
+    });
+    try {
+      const client = server.environments.client.pluginContainer;
+      const entry = join(target, "client.js");
+      const sdk = await client.resolveId("@voyd-lang/sdk/js-host", entry);
+      const vx = await client.resolveId("@voyd-lang/vx-dom/browser", entry);
+      expect(sdk?.id).toMatch(/\/sdk\/src\/js-host\.ts$/);
+      expect(vx?.id).toMatch(/\/vx-dom\/src\/browser\.ts$/);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("leaves published browser consumers on the default npm and Vite resolution paths", async () => {
+    const target = join(root, "published");
+    await bootstrap(target, { template: "vx-spa", published: true });
+    const pkg = JSON.parse(
+      await readFile(join(target, "package.json"), "utf8"),
+    );
+    expect(pkg.scripts.compile).toMatch(/^voyd /);
+    for (const name of [
+      "@voyd-lang/cli",
+      "@voyd-lang/sdk",
+      "@voyd-lang/vx-dom",
+    ]) {
+      expect(pkg.devDependencies[name]).toMatch(/^\^/);
+    }
+    for (const name of [".npmrc", "vite.config.js"]) {
+      await expect(readFile(join(target, name))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    }
   });
 
   it("never follows a symlink into another project even when replacing starter files", async () => {
