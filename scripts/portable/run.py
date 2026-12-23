@@ -8,10 +8,13 @@ import json
 import subprocess
 import tempfile
 from collections import Counter
+from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
 
-from wasmtime import Config, Engine, Instance, Linker, Module, Store, Trap
+from wasmtime import (
+    Config, Engine, Func, FuncType, Instance, Linker, Module, Store, Trap, ValType,
+)
 
 
 HERE = Path(__file__).resolve().parent
@@ -41,12 +44,19 @@ def run_builds(folder):
     config.wasm_bulk_memory = True
     config.wasm_tail_call = True
     config.wasm_stack_switching = False
+    config.wasm_exceptions = False
     engine = Engine(config)
     driver = Module.from_file(engine, HERE / "driver.wat")
     counts = Counter()
+    adapters = set()
     for build in json.loads((folder / "builds.json").read_text()):
         path = folder / build["file"]
         module = Module.from_file(engine, path)
+        if build["adapter"]:
+            with Store(engine) as store:
+                check_adapter(store, module, driver, read_artifact(path))
+            adapters.add(build["mode"])
+            continue
         if module.imports:
             names = [f"{item.module}.{item.name}" for item in module.imports]
             raise AssertionError(f"{path.name} requires imports {names}")
@@ -62,7 +72,11 @@ def run_builds(folder):
             counts[build["mode"]] += 1
     if not counts["debug"] or counts["debug"] != counts["optimized"]:
         raise AssertionError(f"Incomplete build coverage {counts}")
-    print(f"Wasmtime passed {dict(counts)} with no imports or stack switching")
+    if adapters != {"debug", "optimized"}:
+        raise AssertionError(f"Incomplete adapter coverage {adapters}")
+    print(f"Wasmtime passed {dict(counts)} without guest imports")
+    print("Native adapter, one-shot resumption and cancellation passed in both modes")
+    print("Stack switching and Wasm exceptions disabled")
 
 
 def native_tests(artifact):
@@ -145,6 +159,12 @@ def execute(store, instance, driver, artifact, case, trace):
         raise TypeError(f"Expected scalar entry, got {signature}")
     if not signature.get("suspending"):
         return entry(store)
+    with link_entry(store, instance, driver, entry) as step:
+        return drive(step, signature["result"], artifact, case, trace)
+
+
+@contextmanager
+def link_entry(store, instance, driver, entry):
     with Linker(store.engine) as linker:
         linker.define(store, "entry", "call", entry)
         linker.define_instance(store, "voyd", instance)
@@ -157,7 +177,7 @@ def execute(store, instance, driver, artifact, case, trace):
                 store.gc()
             return bridge[name](store, *args)
 
-        return drive(step, signature["result"], artifact, case, trace)
+        yield step
 
 
 def drive(step, result_type, artifact, case, trace):
@@ -221,6 +241,80 @@ def grant(step, case, operation, trace):
     args = [step("argument", i) for i in range(step("arity"))]
     trace.append({"kind": "effect", "label": label, "args": args})
     return responses[label]
+
+
+def check_adapter(store, module, driver, artifact):
+    """Exercise one declared import beside a returned request in one instance."""
+    imports = [(item.module, item.name) for item in module.imports]
+    if imports != [("voyd", "external")]:
+        raise AssertionError(f"Unexpected adapter imports {imports}")
+    calls = []
+
+    def triple(index, value):
+        operation = artifact["sites"][index]["operation"]
+        if operation["id"] != "tests:runtime/math@1::triple" or operation["effects"]:
+            raise AssertionError(f"Unexpected synchronous call {operation}")
+        calls.append(value)
+        return value * 3
+
+    adapter = Module.from_file(store.engine, HERE / "external.wat")
+    i32 = ValType.i32()
+    callback = Func(store, FuncType([i32, i32], [i32]), triple)
+    bridge = Instance(store, adapter, [callback]).exports(store)
+    instance = Instance(store, module, [bridge["external"]])
+    exports = instance.exports(store)
+    for index, name in enumerate(["$at", "$unbox.i32", "$box.i32"]):
+        bridge["accessors"].set(store, index, exports[name])
+
+    if exports["triple"](store, 14) != 42:
+        raise AssertionError("Direct adapter call failed")
+    with link_entry(store, instance, driver, exports["via_adapter"]) as step:
+        for _ in range(2):
+            step("start")
+            op = expect_request(step, artifact, "tests:runtime/math@1::remote", 21)
+            if op["effects"] != ["voyd.tests.database"]:
+                raise AssertionError(f"Wrong grants for remote call {op}")
+            step("resume", 42)
+            check_consumed(step)
+            expect_done(step, 42)
+    if calls != [14, 7]:
+        raise AssertionError(f"Initializer was replayed, saw calls {calls}")
+
+    # Drop a live local clause, then reenter the same instance to completion.
+    with link_entry(store, instance, driver, exports["resume_waiting"]) as step:
+        step("start")
+        expect_request(step, artifact, "database.query", 3)
+        frames = exports["$metric.liveFrames"]
+        if frames(store) == 0:
+            raise AssertionError("Expected suspended callers")
+        step("cancel")
+        check_consumed(step)
+        if frames(store) != 0:
+            raise AssertionError("Cancellation left live callers")
+        step("start")
+        expect_request(step, artifact, "database.query", 3)
+        step("resume", 18)
+        check_consumed(step)
+        expect_request(step, artifact, "database.lookup", 21)
+        step("resume", 42)
+        check_consumed(step)
+        expect_done(step, 42)
+        if frames(store) != 0:
+            raise AssertionError("Completion left live callers")
+
+
+def expect_request(step, artifact, operation_id, value):
+    if step("status") != 1 or step("arity") != 1 or step("argument", 0) != value:
+        raise AssertionError(f"Expected {operation_id}({value})")
+    operation = artifact["sites"][step("site")]["operation"]
+    if operation["id"] != operation_id:
+        raise AssertionError(f"Expected {operation_id}, got {operation}")
+    return operation
+
+
+def expect_done(step, expected):
+    if step("status") != 0 or step("i32") != expected:
+        raise AssertionError(f"Expected a final answer of {expected}")
 
 
 def check_consumed(step):

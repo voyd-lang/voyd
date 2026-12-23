@@ -35,16 +35,25 @@ for (const entryPath of native) {
     await compile({ id, entryPath, mode });
   }
 }
+for (const mode of ["debug", "optimized"]) {
+  await compile({
+    id: "adapter",
+    mode,
+    entryPath: "tests/integration/fixtures/runtime/src/main.voyd",
+    adapter: true,
+  });
+}
 writeFileSync(join(dir, "builds.json"), JSON.stringify(builds));
 
-async function compile({ id, entryPath, mode, cases }) {
+async function compile({ id, entryPath, mode, cases, adapter = false }) {
   const result = await sdk.compile({
     entryPath,
     optimize: mode === "optimized",
-    includeTests: !cases,
+    includeTests: !cases && !adapter,
+    instrument: adapter,
   });
   if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
   const file = `${id}.${mode}.wasm`;
   writeFileSync(join(dir, file), result.wasm);
-  builds.push({ file, mode, cases });
+  builds.push({ file, mode, cases, adapter });
 }

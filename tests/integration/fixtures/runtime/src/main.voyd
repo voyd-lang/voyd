@@ -1,0 +1,320 @@
+use std::task
+use std::time
+use std::async::types::Cancelled
+use src::left::Meter as Left
+use src::right::Meter as Right
+
+@effect(id: "voyd.tests.database")
+pub trait Database
+  @operation(id: "database.lookup")
+  fn lookup(self, id: i32) -> i32
+  @operation(id: "database.query")
+  resume fn query(self, id: i32) -> i32
+
+@effect(id: "voyd.tests.format")
+pub trait Format
+  @operation(id: "format.int")
+  fn show(self, value: i32) -> i32
+  @operation(id: "format.text")
+  fn show(self, value: String) -> i32
+
+pub fn collect(): (Left, Right, Format) -> i32
+  let a = Left::read(3)
+  let b = Right::read(a)
+  let c = Format::show(b)
+  c + Format::show("ok")
+
+trait Local
+  fn first(self, id: i32) -> i32
+  resume fn second(self, id: i32) -> i32
+
+fn refresh(~n: i32): Local -> i32
+  n += 1
+  let amount = Local::first(n)
+  n += amount
+  let extra = Local::second(n)
+  n += extra
+  n
+
+pub fn forwarded(): Database -> i32
+  var n = 1
+  let result =
+    try
+      refresh(~n)
+    Local::first(tail, id):
+      tail(Database::lookup(id))
+    Local::second(resume, id):
+      let value = resume(Database::query(id))
+      value + 2
+  n + result
+
+pub fn abandon(): Database -> i32
+  var n = 1
+  let result =
+    try
+      refresh(~n)
+    Local::first(tail, id):
+      tail(Database::lookup(id))
+    Local::second(resume, id):
+      Database::query(id)
+      -1
+  n += 3
+  n + result
+
+pub fn terminal(): Database -> i32
+  let value = Database::query(9)
+  Database::lookup(value)
+
+trait Seed
+  resume fn initial(self) -> i32
+
+let counter: Ref<i32> =
+  try
+    Ref(Seed::initial())
+  Seed::initial(resume):
+    resume(40)
+
+fn bump() -> i32
+  counter.update() do(~n):
+    n += 1
+  counter.get()
+
+pub fn constant_shared(): task::TaskRuntime -> i32
+  let first = task::spawn(() => bump())
+  let second = task::spawn(() => bump())
+  first.await()
+  second.await()
+  counter.get()
+
+pub fn descendants(depth: i32): task::TaskRuntime -> i32
+  if depth == 0:
+    return 42
+  let child = task::spawn(() => descendants(depth - 1))
+  child.await().match
+    Ok { value }: value
+    else: -1
+
+fn suspended(~n: i32): (Local, Database) -> i32
+  n += Local::second(1)
+  n += Database::query(n)
+  n
+
+pub fn resume_waiting(): Database -> i32
+  var n = 2
+  try
+    suspended(~n)
+  Local::first(tail, id):
+    tail(id)
+  Local::second(resume, id):
+    let result = resume(id)
+    Database::lookup(result)
+
+pub fn end_waiting(): (task::TaskRuntime, Database) -> i32
+  task::spawn(() => Database::query(7))
+  task::yield_now()
+  Database::query(9)
+
+fn failing_child() -> i32
+  panic("child failed")
+
+fn gated_failure(): Database -> i32
+  Database::query(1)
+  failing_child()
+
+pub fn sibling_observer(cancel: bool): (task::TaskRuntime, Database) -> i32
+  let worker = task::spawn(() => gated_failure())
+  let observer = task::spawn(() => worker.await())
+  task::yield_now()
+  if cancel:
+    task::cancel(observer)
+  Database::lookup(2)
+  42
+
+pub fn blocked_sibling(): (task::TaskRuntime, Database) -> i32
+  task::spawn(() => Database::query(1))
+  task::spawn(() => failing_child())
+  42
+
+pub fn cancelled_response(): (task::TaskRuntime, Database) -> i32
+  let worker = task::spawn(() => Database::query(1))
+  Database::lookup(2)
+  if task::cancel(worker):
+    Database::lookup(3)
+  42
+
+fn text_child(resumable: bool): Local -> String
+  if resumable:
+    Local::second(1)
+  else:
+    Local::first(1)
+  "child"
+
+pub fn inherited(resumable: bool): task::TaskRuntime -> i32
+  try
+    task::spawn(() => text_child(resumable))
+    42
+  Local::first(tail, id):
+    tail(id)
+  Local::second(resume, id):
+    let result = resume(id)
+    result + 1
+
+fn scoped_child(): Local -> i32
+  var n = 0
+  while n < 2:
+    try
+      let step = Database::lookup(n)
+      if step == 1:
+        break
+      n += 1
+    Database::lookup(tail, id): tail(id)
+    Database::query(resume, id): resume(id)
+  try
+    let result = Local::second(n + 39)
+    if result > 0:
+      return result
+    0
+  Database::lookup(tail, id): tail(id)
+  Database::query(resume, id): resume(id)
+
+pub fn isolated(): task::TaskRuntime -> i32
+  try
+    let child = task::spawn(() => scoped_child())
+    child.await().match
+      Ok { value }: value + 1
+      Err: -1
+      Cancelled: -2
+  Local::first(tail, id):
+    tail(id)
+  Local::second(resume, id):
+    let result = resume(id)
+    result + 1
+
+trait Count
+  fn next(~self): Database -> i32
+
+object Counter { n: i32 }
+impl Count for Counter
+  fn next(~self): Database -> i32
+    self.n += 1
+    if self.n == 41:
+      Database::query(self.n)
+    self.n
+
+pub fn installed_access(): (task::TaskRuntime, Database) -> i32
+  with Count = Counter { n: 40 }
+    let waiting = task::spawn(() => Count::next())
+    Database::lookup(1)
+    let blocked = task::spawn(() => Count::next())
+    assert(blocked.await() is Err)
+    assert(task::cancel(waiting))
+    assert(waiting.await() is Cancelled)
+    Count::next()
+
+pub fn observed(): task::TaskRuntime -> String
+  let child = task::spawn(() => failing_child())
+  child.await().match
+    Ok: "ok"
+    Err { error }: error.message
+    Cancelled: "cancelled"
+
+pub fn unobserved(): task::TaskRuntime -> i32
+  task::spawn(() => failing_child())
+  42
+
+pub fn detached(): task::TaskRuntime -> i32
+  task::detach(() => failing_child())
+  42
+
+pub fn pending(): (task::TaskRuntime, Database) -> i32
+  let child = task::spawn(() => Database::query(7))
+  child.await().match
+    Ok { value }: value
+    Err: -1
+    Cancelled: -2
+
+fn sleeper(): (time::Time, Database) -> i32
+  time::sleep(250i64)
+  Database::lookup(1)
+
+pub fn timers(): (task::TaskRuntime, time::Time, Database) -> i32
+  let child = task::spawn(() => sleeper())
+  time::sleep(20i64)
+  let first = Database::lookup(2)
+  child.await().match
+    Ok { value }: first + value
+    Err: -1
+    Cancelled: -2
+
+pub fn cancel_child(): (task::TaskRuntime, time::Time, Database) -> i32
+  let child = task::spawn(() => sleeper())
+  task::yield_now()
+  task::cancel(child)
+  child.await().match
+    Ok: 0
+    Err: -1
+    Cancelled: 1
+
+type TaskSlot = Optional<task::Task<i32>>
+
+fn use_own_handle(slot: Ref<TaskSlot>, cancel: bool): task::TaskRuntime -> i32
+  task::yield_now()
+  slot.get().match
+    Some { value }:
+      if cancel:
+        task::cancel(value)
+        return -1
+      value.await()
+      0
+    None: -2
+
+pub fn self_action(cancel: bool): task::TaskRuntime -> String
+  let slot = Ref<TaskSlot>(None {})
+  let child = task::spawn(() => use_own_handle(slot, cancel))
+  slot.update() do(~handle):
+    handle = Some { value: child }
+  child.await().match
+    Ok: "returned"
+    Err { error }: error.message
+    Cancelled: "cancelled"
+
+fn interrupt(cell: Ref<i32>) -> i32
+  cell.update() do(~n):
+    n += 2
+    assert(false, "interrupted")
+  0
+
+pub fn shared_panic(): task::TaskRuntime -> i32
+  let cell = Ref(40)
+  let child = task::spawn(() => interrupt(cell))
+  child.await().match
+    Ok: -1
+    Err: cell.get()
+    Cancelled: -2
+
+@external(id: "tests:runtime/math@1")
+pub fn triple(value: i32) -> i32
+
+@external(id: "tests:runtime/math@1")
+pub fn remote(value: i32): Database -> i32
+
+let base_amount: i32 = triple(7)
+
+pub fn via_adapter(): Database -> i32
+  remote(base_amount)
+
+fn update_after_wait(cell: Ref<i32>): Database -> i32
+  let next = Database::query(cell.get())
+  cell.update() do(~n):
+    n = next
+    n = triple(n)
+  cell.get()
+
+pub fn adapter_failure(): (task::TaskRuntime, Database) -> i32
+  let cell = Ref(40)
+  let child = task::spawn(() => update_after_wait(cell))
+  child.await().match
+    Err { error }:
+      assert(error.message == "adapter failed")
+      cell.get()
+    else: -1
