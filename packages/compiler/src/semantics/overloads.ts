@@ -254,9 +254,32 @@ function match(
       score += 1;
     }
   }
-  // Prefer a concrete receiver implementation over a generic extension.
-  if (sig.receiver) score -= sig.env.size - sig.decl.generics.length;
+  if (!contextual && sig.partialImpl) {
+    const trait = substitute(b.types, sig.trait!, slots);
+    if (!b.unresolved(trait))
+      checkImplementation(b, { ...sig, trait }, req.span);
+  }
+  // Compare receiver patterns, independent of the number of variables.
+  // Pair<A, B> is more specific than T even though it has two parameters.
+  const pattern = sig.receiverPattern;
+  if (pattern && hasParam(pattern))
+    score -= pattern.kind === "param" ? (pattern.bound ? 2 : 3) : 1;
   return { sig, values, binding, score, slots };
+}
+
+/** Trait-only parameters may be inferred from operation arguments or a
+ * result hint. Recheck constraints that depended on their final values. */
+export function checkImplementation(b: Body, sig: Signature, span: Span) {
+  if (!sig.partialImpl) return;
+  const trait = sig.trait!;
+  if (b.unresolved(trait))
+    fail(
+      span,
+      "Cannot infer the trait arguments of " + typeText(trait),
+      "trait",
+    );
+  if (!b.catalog.match(sig.partialImpl, sig.receiver!, trait))
+    fail(span, "Receiver does not implement " + typeText(trait), "trait");
 }
 
 function sameFunctionShape(b: Body, source: Ty, target: Ty): boolean {

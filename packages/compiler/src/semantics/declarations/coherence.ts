@@ -3,9 +3,12 @@ import { fail } from "../../source.js";
 import type { Implementation } from "../catalog.js";
 import type { World } from "../check.js";
 import type { BoundModule } from "../modules.js";
-import { substitute } from "../relations.js";
 import { hasParam, same, type Substitution, type Ty } from "../types.js";
-import { trySpecialization, unify } from "./unification.js";
+import {
+  resolveSubstitution,
+  trySpecialization,
+  unify,
+} from "./unification.js";
 
 /** One substitution must unify both the receiver and the trait arguments.
  * Treating them independently misses overlaps such as
@@ -51,14 +54,7 @@ function compatibleBounds(
   impls: Implementation[],
   slots: Substitution,
 ): boolean {
-  const resolve = (t: Ty): Ty => {
-    for (let n = 0; n < slots.size; n++) {
-      const next = substitute(world.types, t, slots);
-      if (same(t, next)) break;
-      t = next;
-    }
-    return t;
-  };
+  const resolve = (t: Ty) => resolveSubstitution(world.types, t, slots);
   const constraints = new Map<string, Constraint[]>();
   for (const { env, module } of impls) {
     for (const variable of env.values()) {

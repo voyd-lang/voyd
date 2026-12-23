@@ -23,7 +23,12 @@ import { infer, substitute } from "./relations.js";
 import { emitCall } from "./targets.js";
 
 import { argumentHint } from "./inference.js";
-import { resolveCall, type Request, type Match } from "./overloads.js";
+import {
+  checkImplementation,
+  resolveCall,
+  type Request,
+  type Match,
+} from "./overloads.js";
 
 export function call(b: Body, e: Expression<"call">, expected?: Ty): Value {
   const { span, callee, args } = e;
@@ -35,7 +40,8 @@ export function call(b: Body, e: Expression<"call">, expected?: Ty): Value {
     const method = (receiver: Value) => {
       if (
         !trait &&
-        receiver.type.fields.some((f) => f.name === callee.name && f.type.fn)
+        receiver.type.fields.some((f) => f.name === callee.name && f.type.fn) &&
+        !b.world.methods.requirement(b, callee)
       )
         return invokeClosure(b, project(b, receiver, callee), e);
       return invokeMethod(b, receiver, {
@@ -129,9 +135,9 @@ export function call(b: Body, e: Expression<"call">, expected?: Ty): Value {
               .filter((c) => instance(c) && c.decl.name === method)
               .map((c) => ({ ...c, operation: true })),
           ]
-        : b.catalog
-            .methods(owner, method)
-            .map((g) => g.filter((c) => !instance(c)));
+        : methodCandidates(b, owner, { ...req, method }).groups.map((g) =>
+            g.filter((c) => !instance(c)),
+          );
     return choose(b, req, groups);
   }
   return invokeNamed(b, req);
@@ -158,6 +164,26 @@ export function qualifier(
 }
 
 const instance = (c: Candidate) => c.decl.params[0]?.name === "self";
+type MethodSite = Pick<Request, "name" | "span" | "nameSpan"> & {
+  method?: string;
+  trait?: Ty;
+};
+export function methodCandidates(b: Body, receiver: Ty, site: MethodSite) {
+  const bound = b.world.methods.requirement(b, site);
+  const groups = b.catalog.methods(
+    receiver,
+    site.method ?? site.name,
+    site.trait ?? bound?.trait,
+  );
+  if (!bound) return { groups, bound: false };
+  return {
+    bound: true,
+    groups: groups.map((group) =>
+      group.filter((c) => b.catalog.matchesRequirement(c, bound)),
+    ),
+  };
+}
+
 function receiverInput(v: Value): Input {
   const span = v.ir.span;
   return {
@@ -173,10 +199,9 @@ export function invokeMethod(
   receiver: Value,
   req: Request & { trait?: Ty },
 ): Value {
-  const groups = b.catalog
-    .methods(receiver.type, req.name, req.trait)
-    .map((g) => g.filter(instance));
-  if (!req.trait)
+  const methods = methodCandidates(b, receiver.type, req);
+  const groups = methods.groups.map((g) => g.filter(instance));
+  if (!req.trait && !methods.bound)
     groups.push(
       b.scope.module
         .lookup(req.name)
@@ -242,6 +267,8 @@ function apply(b: Body, req: Request, m: Match): Value {
     receiver: sig.receiver && sub(sig.receiver),
     trait: sig.trait && sub(sig.trait),
   });
+  checkImplementation(b, chosen, span);
+  b.world.methods.record(b.scope, req, chosen);
   if (chosen.operation) {
     // A contextual call has no caller-owned receiver place to lend back.
     chosen.params = chosen.params.slice(1);

@@ -65,6 +65,129 @@ impl Read<String> for ${target}
     },
   );
 
+  it("rejects a second substitution for one witness without poisoning unrelated methods", () => {
+    const world = linkedWorld(`object Slot<T> { value: T }
+trait Pick
+  fn pick(self) -> i32
+impl<T, U> Pick for Slot<T> | Slot<U>
+  fn pick(self) -> i32 = 1
+type Pair = Slot<i32> | Slot<String>`);
+    validateDeclarations(world);
+    const { catalog, types, program } = world;
+    const impl = catalog.impls[0]!;
+    const pair = byName(program.entry, "Pair")!;
+    const receiver = types.instantiate(pair, [], pair.decl.span);
+    expect(catalog.methods(receiver, "other")).toEqual([[], []]);
+    expect(() => catalog.match(impl, receiver, impl.trait)).toThrowError(
+      expect.objectContaining({
+        diagnostic: expect.objectContaining({
+          code: "trait",
+          span: impl.decl.target.span,
+          message: expect.stringMatching(/Ambiguous implementation parameters/),
+        }),
+      }),
+    );
+    expect(() => catalog.methods(receiver, "pick")).toThrow(/Ambiguous/);
+  });
+
+  it("keeps distinct trait arguments available and coalesces equal alternatives", () => {
+    const world = linkedWorld(`object Slot<T> { value: T }
+trait Put<T,U>
+  fn put(self, key:T, value:U) -> void
+impl<A,B,C> Put<A,B> for Slot<A> | Slot<B> | Slot<C>
+  fn put(self, key:A, value:B) -> void = void
+type Family = Slot<i32> | Slot<String> | Slot<bool>`);
+    validateDeclarations(world);
+    const { catalog, types, program } = world;
+    const impl = catalog.impls[0]!;
+    const family = byName(program.entry, "Family")!;
+    const receiver = types.instantiate(family, [], family.decl.span);
+    const methods = catalog.methods(receiver, "put")[1]!;
+    expect(new Set(methods.map((m) => m.trait!.id)).size).toBe(6);
+    const selected = methods.find(
+      (m) =>
+        m.trait!.args[0]!.id === "i32" && m.trait!.args[1]!.id === "String",
+    )!.trait!;
+    const concrete = catalog.match(impl, receiver, selected)!;
+    expect(concrete.env.get("C")!.id).toBe("bool");
+    const slot = receiver.variants.find((v) => v.args[0]!.id === "i32")!;
+    const coalesced = catalog.match(impl, slot)!;
+    expect([...coalesced.env.values()].map((t) => t.id)).toEqual([
+      "i32",
+      "i32",
+      "i32",
+    ]);
+  });
+
+  it("filters a wide unordered family by bounds before combining alternatives", () => {
+    const indices = Array.from({ length: 10 }, (_, i) => i);
+    const target = indices.map((i) => `Slot<T${i}>`).join(" | ");
+    const world = linkedWorld(`object Slot<T> { value:T }
+trait Select
+trait Limited
+trait Reject
+${indices
+  .map(
+    (i) => `object Item${i} {}
+trait Tag${i}
+impl Tag${i} for Item${i}`,
+  )
+  .join("\n")}
+${indices
+  .slice(0, 8)
+  .map((i) => `impl Limited for Item${i}`)
+  .join("\n")}
+impl<${indices.map((i) => `T${i}: Tag${i}`).join(", ")}> Select for ${target}
+impl<${indices
+      .slice(0, 9)
+      .map((i) => `T${i}: Limited`)
+      .join(", ")}, T9> Reject for ${target}
+type Family = ${indices
+      .map((i) => `Slot<Item${i}>`)
+      .reverse()
+      .join(" | ")}`);
+    validateDeclarations(world);
+    const { catalog, types, program } = world;
+    const family = byName(program.entry, "Family")!;
+    const receiver = types.instantiate(family, [], family.decl.span);
+    const match = catalog.match(catalog.impls.at(-2)!, receiver)!;
+    expect([...match.env.values()].map((t) => t.name)).toEqual(
+      indices.map((i) => "Item" + i),
+    );
+    // The last two items would both need the only unrestricted slot.
+    expect(catalog.match(catalog.impls.at(-1)!, receiver)).toBeUndefined();
+  });
+
+  it("opens trait-only parameters for method arguments but requires evidence for a witness", () => {
+    const world = linkedWorld(`object Pass {}
+trait Echo<A>
+  fn echo(self, value:A) -> A
+  fn fallback(self, value:A) -> A = value
+impl<T> Echo<T> for Pass
+  fn echo(self, value:T) -> T = value`);
+    validateDeclarations(world);
+    const { catalog, types } = world;
+    const impl = catalog.impls[0]!;
+    expect(catalog.match(impl, impl.target)).toBeUndefined();
+    expect([...catalog.matches(impl, impl.target)]).toHaveLength(0);
+    const selected = types.instantiate(
+      impl.trait!.origin!,
+      [types.get("i32")],
+      impl.decl.span,
+    );
+    for (const name of ["echo", "fallback"]) {
+      const [candidate] = catalog.methods(impl.target, name)[1]!;
+      expect(candidate!.partialImpl).toBe(impl);
+      expect(candidate!.receiverPattern).toBe(impl.target);
+      expect(catalog.signature(candidate!).params[1]!.type).toBe(
+        impl.env.get("T"),
+      );
+      const [fixed] = catalog.methods(impl.target, name, selected)[1]!;
+      expect(fixed!.partialImpl).toBeUndefined();
+      expect(catalog.signature(fixed!).params[1]!.type.id).toBe("i32");
+    }
+  });
+
   it("keeps disjoint structural bounds on separate blanket candidates", () => {
     const world = linkedWorld(`trait Read
   fn read(self) -> i32

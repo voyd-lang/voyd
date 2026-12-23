@@ -1,0 +1,80 @@
+trait Read<T>
+  fn read(self) -> T
+trait Source: Read<i32>
+object Device { read: fn() -> i32 }
+impl Read<i32> for Device
+  fn read(self) -> i32 = 42
+impl Read<String> for Device
+  fn read(self) -> String = "other"
+impl Source for Device
+
+fn read(device: Device) -> i32 = 2
+fn query<S: Source>(s: S) -> i32
+  let ask = () => s.read()
+  ask()
+
+pub fn dependency() -> i32 = query(Device { read: () => 1 })
+
+trait Make<T>
+  fn first() -> T
+impl Make<i32> for Device
+  fn first() -> i32 = 42
+impl Make<String> for Device
+  fn first() -> String = "other"
+
+fn build<D: Make<i32>>() -> i32
+  let get = D::first
+  get()
+
+pub fn static_value() -> i32 = build<Device>()
+
+trait Convert<K, V>
+  fn get(self, key: K) -> V
+object Store {}
+impl Convert<i32, i32> for Store
+  fn get(self, key: i32) -> i32 = key
+impl Convert<String, String> for Store
+  fn get(self, key: String) -> String = key
+trait Both: Convert<i32, i32> & Convert<String, String>
+impl Both for Store
+
+fn lookup<K, T, C: Convert<K, T>>(store: C, key: K) -> T = store.get(key)
+
+pub fn known_key() -> i32
+  let both: Both = Store {}
+  let a = lookup(Store {}, 40)
+  let b = lookup(both, 2)
+  a + b
+
+object Pass {}
+impl<K> Convert<K, K> for Pass
+  fn get(self, key: K) -> K = key
+
+fn relay<T>(key: T) -> T
+  let answer = lookup(Pass {}, key)
+  Pass {}.get(answer)
+
+pub fn open_key() -> i32 = relay(42)
+
+trait Exact
+  fn score(self) -> i32
+trait General
+  fn score(self) -> i32
+object Pair<A, B> { first: A, second: B }
+impl<A, B> Exact for Pair<A, B>
+  fn score(self) -> i32 = 42
+impl<T: Exact> General for T
+  fn score(self) -> i32 = 1
+
+pub fn receiver() -> i32 = Pair { first: 1, second: true }.score()
+
+trait Wrap<T>
+  fn wrap<U>(self, value: T, tag: U) = (value, tag)
+object Adapter {}
+impl<T> Wrap<T> for Adapter
+
+pub fn inferred_result() -> i32
+  let instance: Wrap<i32> = Adapter {}
+  let pair = instance.wrap(22, false)
+  with Wrap<i32> = instance
+    pair.0 + Wrap<i32>::wrap(20, "number").0

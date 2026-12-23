@@ -4,7 +4,8 @@ import { checkVisibility, segment, type Access } from "./access.js";
 import { Body, type Binding } from "./body.js";
 import type { Checked } from "./check.js";
 import { infer, inferRow, inferShape, substitute } from "./relations.js";
-import { qualifier } from "./calls.js";
+import { methodCandidates, qualifier } from "./calls.js";
+import { checkImplementation } from "./overloads.js";
 import type { IR } from "./codegen-view/index.js";
 import { atPlace, get, runtime, snapshot, type Value } from "./ir.js";
 import {
@@ -85,9 +86,8 @@ export function functionValue(
 ): Value {
   const path = qualifier(b, e);
   const targets = path
-    ? b.catalog
-        .methods(path.owner, path.method)
-        .flat()
+    ? methodCandidates(b, path.owner, { ...e, method: path.method })
+        .groups.flat()
         .filter((c) => c.decl.params[0]?.name !== "self")
     : b.scope.module
         .lookup(e.name, e.span)
@@ -170,7 +170,14 @@ export function functionValue(
         e.span,
       );
   }
-  const sig = b.catalog.signature({ ...choice, env });
+  const sig = b.catalog.signature({
+    ...choice,
+    env,
+    receiver: choice.receiver && substitute(b.types, choice.receiver, slots),
+    trait: choice.trait && substitute(b.types, choice.trait, slots),
+  });
+  checkImplementation(b, sig, e.span);
+  b.world.methods.record(b.scope, e, sig);
   checkVisibility(b, sig, e.span);
   const fn = b.world.function(sig, e.span);
   b.world.analysis.references.push({

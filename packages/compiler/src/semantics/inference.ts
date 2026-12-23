@@ -1,3 +1,8 @@
+import {
+  resolveSubstitution,
+  substitutions,
+  trySpecialization,
+} from "./declarations/unification.js";
 import { literalDefault } from "./numbers.js";
 import type { Expr } from "../parser/ast.js";
 import { CompileError } from "../source.js";
@@ -5,13 +10,7 @@ import { grouped, type Input } from "./arguments.js";
 import type { Body } from "./body.js";
 import type { Signature } from "./catalog.js";
 import { infer, inferShape, substitute } from "./relations.js";
-import {
-  byName,
-  distinct,
-  hasParam,
-  type Parameter,
-  type Ty,
-} from "./types.js";
+import { byName, hasParam, same, type Parameter, type Ty } from "./types.js";
 import { optionalPayload } from "./values.js";
 
 type Slots = Map<string, Ty>;
@@ -165,16 +164,31 @@ export function inferConstraints(b: Body, sig: Signature, slots: Slots) {
           continue;
         }
         if (requirement.kind !== "trait") continue;
-        const matches = (t: Ty) => t.origin?.id === requirement.origin?.id;
-        const provided = b.catalog.dependencies(actual).filter(matches);
-        const implemented = b.catalog.impls.flatMap((impl) => {
-          if (!impl.trait || !matches(impl.trait)) return [];
-          const witness = b.catalog.match(impl, actual)?.trait;
-          return witness ? [witness] : [];
-        });
-        const witnesses = distinct([...provided, ...implemented]);
-        if (witnesses.length === 1) infer(requirement, witnesses[0]!, slots);
+        const witness = inferWitness(b, actual, requirement);
+        if (witness) infer(requirement, witness, slots);
       }
     }
   }
+}
+
+/** A known key in Convert<Key, V> can eliminate witnesses or bind a
+ * parameter of an open impl such as Convert<T, T>. Only unique, fully
+ * determined witnesses can supply evidence for another argument. */
+function inferWitness(b: Body, actual: Ty, requirement: Ty) {
+  let chosen: Ty | undefined;
+  for (const { trait, open } of b.catalog.witnesses(actual, requirement)) {
+    for (const trial of substitutions(trait, requirement, {
+      slots: new Map(),
+      flexible: (t) => b.unresolved(t),
+    })) {
+      const candidate = trySpecialization(() =>
+        resolveSubstitution(b.types, requirement, trial),
+      );
+      if (!candidate || b.unresolved(candidate)) continue;
+      if (open && !b.catalog.match(open, actual, candidate)) continue;
+      if (chosen && !same(chosen, candidate)) return;
+      chosen = candidate;
+    }
+  }
+  return chosen;
 }

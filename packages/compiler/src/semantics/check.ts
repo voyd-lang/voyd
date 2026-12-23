@@ -6,7 +6,7 @@ import { Requirements } from "./requirements.js";
 import { RecursiveRows } from "./recursive-rows.js";
 import { selectReachable } from "./reachable.js";
 import { Specializations } from "./specializations.js";
-import { validateTemplates } from "./templates.js";
+import { TemplateMethods, validateTemplates } from "./templates.js";
 import { validateDeclarations } from "./declarations.js";
 import { linkData, linkShapes } from "./data.js";
 import { foreign, emitCall } from "./targets.js";
@@ -74,6 +74,7 @@ export class World {
   readonly accessChecks: (() => void)[] = [];
   readonly rows = new Requirements();
   readonly recursion: RecursiveRows;
+  readonly methods = new TemplateMethods();
   readonly operations: GenericOperations;
   private active = new Specializations();
   /** A selected call can specialize an open callback parameter by the
@@ -126,6 +127,7 @@ export class World {
       this.catalog,
     );
     world.inherited = this;
+    world.methods.inherited = this.methods;
     world.inferringArguments = this.inferringArguments;
     world.rows.inherited = this.rows;
     world.operations.inherited = this.operations;
@@ -150,6 +152,7 @@ export class World {
     const templates = new World(this, this.catalog, this.definitions);
     validateTemplates(templates);
     templates.verifyRows();
+    this.methods.inherited = templates.methods;
     const { entry } = this.program;
     const names = new Map<FnDecl, string[]>();
     const external = new Set<FnDecl>();
@@ -334,6 +337,7 @@ export class World {
 
   function(sig: Signature, site?: Span): Checked {
     const { decl, module } = sig;
+    this.methods.prepare(decl);
     const key = [
       module.name,
       decl.span.start,
@@ -381,8 +385,22 @@ export class World {
           ? this.types.optional(p.type).id
           : p.type.id,
     );
-    const declared =
-      sig.result ?? this.catalog.resolvedRequirement(sig)?.result;
+    const req = this.catalog.resolvedRequirement(sig);
+    if (
+      req?.result &&
+      !req.decl.result &&
+      sig.result &&
+      sig.result.id !== req.result.id
+    )
+      fail(
+        decl.result?.span ?? decl.span,
+        "Result of " +
+          decl.name +
+          " must match its trait requirement of " +
+          typeText(req.result),
+        "trait",
+      );
+    const declared = sig.result ?? req?.result;
     const fn = this.create(
       decl.span,
       params,
@@ -398,8 +416,9 @@ export class World {
       ? body.expr(decl.body, fn.result, fn.result?.id === "void")
       : external
         ? foreign(body, sig, external.args.id!, args)
-        : module.trusted &&
-            (sig.derived || decl.attrs.some((a) => a.name === "intrinsic"))
+        : (sig.dynamic && sig.receiver?.kind === "param") ||
+            (module.trusted &&
+              (sig.derived || decl.attrs.some((a) => a.name === "intrinsic")))
           ? emitCall(body, sig, args, decl.span)
           : fail(decl.span, "Function " + decl.name + " needs a body");
     if (

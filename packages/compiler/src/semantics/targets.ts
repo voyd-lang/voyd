@@ -35,7 +35,13 @@ export function emitCall(
     return { type, ir: runtime(span, "perform", type.id, args, { operation }) };
   }
   if (sig.dynamic) {
-    const type = sig.result!;
+    const type = sig.result;
+    if (!type)
+      fail(
+        span,
+        "Recursive method " + decl.name + " needs an explicit result type",
+        "trait",
+      );
     b.require(sig.row?.types ?? [], span, { linked: true });
     const targets: Record<string, string> = Object.create(null);
     b.world.dynamic.push({ sig, targets, caller: b.fn, span });

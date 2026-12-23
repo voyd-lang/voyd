@@ -2059,6 +2059,57 @@
       ]
     },
     {
+      "id": "traits.ambiguous-witness",
+      "entry": "cases/traits/ambiguous-witness.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "traits.ambiguous-witness.rejected",
+          "title": "two substitutions for the same trait and unordered union cannot select by declaration order",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "Slot<T> | Slot<U>",
+            "code": "trait",
+            "mentions": ["Ambiguous", "substitutions"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "traits.cross-bound",
+      "entry": "cases/traits/cross-bound.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "traits.cross-bound.rejected",
+          "title": "the final argument must satisfy bounds on every implementation parameter",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "Pass { v: 1 }.echo(42)",
+            "code": "trait",
+            "mentions": ["implement", "Echo"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "traits.default-cycle",
+      "entry": "cases/traits/default-cycle.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "traits.default-cycle.rejected",
+          "title": "an inferred default cycle needs a result annotation",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "self.a()",
+            "code": "trait",
+            "mentions": ["Recursive", "result type"]
+          }
+        }
+      ]
+    },
+    {
       "id": "traits.default-effect",
       "entry": "cases/traits/default-effect.voyd",
       "modes": ["debug", "optimized"],
@@ -2071,6 +2122,109 @@
             "at": "Clock::now()",
             "code": "effect",
             "mentions": ["Clock"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "traits.default-result",
+      "entry": "cases/traits/default-result.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "traits.default-result.rejected",
+          "title": "a generic override must match the inferred result for all parameter values",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "i32",
+            "code": "trait",
+            "mentions": ["item", "requirement", "U"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "traits.selection",
+      "entry": "cases/traits/selection.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "traits.selection.dependency",
+          "title": "a bound selects its dependency even beside a callable field, a second trait and a free function",
+          "entryName": "dependency",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "traits.selection.static-value",
+          "title": "a constrained static method retains its selected trait when captured as a value",
+          "entryName": "static_value",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "traits.selection.known-key",
+          "title": "a known trait argument disambiguates inferred results on concrete and dynamic receivers",
+          "entryName": "known_key",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "traits.selection.open-key",
+          "title": "ordinary arguments and caller type variables determine trait-only implementation parameters",
+          "entryName": "open_key",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "traits.selection.receiver",
+          "title": "a nominal receiver with multiple type variables outranks a constrained blanket receiver",
+          "entryName": "receiver",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "traits.selection.inferred-result",
+          "title": "default result inference substitutes trait and method arguments for dynamic and contextual calls",
+          "entryName": "inferred_result",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        }
+      ]
+    },
+    {
+      "id": "traits.unordered",
+      "entry": "cases/traits/unordered.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "traits.unordered.bounded",
+          "title": "constraints resolve one substitution for both orders of a union",
+          "entryName": "bounded",
+          "expect": {
+            "kind": "equals",
+            "value": 11
+          }
+        },
+        {
+          "id": "traits.unordered.keyed",
+          "title": "argument evidence distinguishes different traits provided by one implementation on a union",
+          "entryName": "keyed",
+          "expect": {
+            "kind": "equals",
+            "value": 12
           }
         }
       ]

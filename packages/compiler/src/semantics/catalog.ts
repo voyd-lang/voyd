@@ -5,6 +5,7 @@ import type { Program, SymbolRef } from "./modules.js";
 import {
   byName,
   distinct,
+  hasParam,
   same,
   type Effects,
   type Parameter,
@@ -16,12 +17,17 @@ import { Relations, substitute } from "./relations.js";
 import {
   includesParameter,
   trySpecialization,
-  unify,
+  substitutions,
 } from "./declarations/unification.js";
 
 export type Candidate = Scope & {
   decl: FnDecl;
   receiver?: Ty;
+  /** Original receiver shape, before matching its implementation variables. */
+  receiverPattern?: Ty;
+  /** An unqualified method call can infer otherwise open trait arguments.
+   * The selected trait must be matched again after checking the call. */
+  partialImpl?: Implementation;
   trait?: Ty;
   /** Calls through an existential receiver dispatch on the dynamic type. */
   dynamic?: boolean;
@@ -43,6 +49,8 @@ export type Implementation = Scope & {
 };
 
 export class Catalog {
+  /** Inferred in the declaration's symbolic environment during checking. */
+  inferredResult?: (candidate: Candidate) => Ty | undefined;
   readonly impls: Implementation[] = [];
   readonly relations: Relations;
   readonly free = new Map<FnDecl, Candidate>();
@@ -80,7 +88,9 @@ export class Catalog {
   signature(c: Candidate): Signature {
     const { decl, receiver } = c;
     const params = this.types.params(decl.params, c, receiver);
-    const result = decl.result ? this.types.resolve(decl.result, c) : undefined;
+    const result = decl.result
+      ? this.types.resolve(decl.result, c)
+      : this.inferredResult?.(c);
     const chain = result?.id === "~self";
     if (
       chain &&
@@ -111,32 +121,52 @@ export class Catalog {
       if (!hasDefault && !impl.decl.methods.some((d) => d.name === name))
         continue;
       if (selected && selected.origin?.id !== impl.trait?.origin?.id) continue;
-      const concrete = this.match(impl, receiver, selected);
-      if (!concrete) continue;
-      const { module, env, trait } = concrete;
-      for (const decl of impl.decl.methods.filter((d) => d.name === name))
-        (trait ? traits : inherent).push({
-          decl,
-          module,
-          env,
+      let count = 0;
+      for (const concrete of this.specializations(impl, receiver, {
+        selected,
+        allowOpen: !selected,
+      })) {
+        const { module, env, trait } = concrete;
+        const owner = {
           receiver,
-          trait,
-        });
-      if (trait && hasDefault)
-        for (const req of this.requirements(trait)) {
-          if (req.decl.name !== name || !req.decl.body) continue;
-          if (
-            !impl.decl.methods.some(
-              (d) =>
-                d.name === name &&
-                this.matchesRequirement(
-                  { ...concrete, decl: d, receiver },
-                  req,
-                ),
+          receiverPattern: impl.target,
+          partialImpl: concrete.open ? impl : undefined,
+        };
+        for (const decl of impl.decl.methods.filter((d) => d.name === name))
+          (trait ? traits : inherent).push({
+            decl,
+            module,
+            env,
+            ...owner,
+            trait,
+          });
+        if (trait && hasDefault)
+          for (const req of this.requirements(trait)) {
+            if (req.decl.name !== name || !req.decl.body) continue;
+            if (
+              !impl.decl.methods.some(
+                (d) =>
+                  d.name === name &&
+                  this.matchesRequirement(
+                    { ...concrete, decl: d, receiver },
+                    req,
+                  ),
+              )
             )
-          )
-            traits.push({ ...req, receiver });
-        }
+              traits.push({ ...req, ...owner });
+          }
+        // Once two distinct trait specializations have identical call inputs,
+        // no further permutation of this implementation can break the tie.
+        // Keep both candidates so a different, more specific method can win.
+        if (
+          ++count === 2 &&
+          !concrete.open &&
+          !selected &&
+          impl.trait &&
+          this.fixedInputs(impl.trait, name)
+        )
+          break;
+      }
     }
     if (
       receiver.kind === "trait" ||
@@ -153,6 +183,17 @@ export class Catalog {
     const derived = this.derivedMethod({ receiver, name, selected, traits });
     if (derived) traits.push(derived);
     return [inherent, traits];
+  }
+
+  private fixedInputs(pattern: Ty, name: string): boolean {
+    return this.requirements(pattern)
+      .filter((req) => req.decl.name === name)
+      .every((req) => {
+        if (req.decl.generics.length) return false;
+        return this.types
+          .params(req.decl.params, req, pattern)
+          .every((p) => p.decl.name === "self" || !hasParam(p.type));
+      });
   }
 
   private derivedMethod({
@@ -290,13 +331,53 @@ export class Catalog {
     receiver: Ty,
     selected?: Ty,
   ): Implementation | undefined {
+    let answer: Implementation | undefined;
+    for (const concrete of this.matches(impl, receiver, selected)) {
+      if (answer) this.ambiguous(impl);
+      answer = concrete;
+    }
+    return answer;
+  }
+
+  /** A caller looking for possible trait arguments can inspect each closed
+   * specialization. A single witness lookup must use match instead. */
+  matches(
+    impl: Implementation,
+    receiver: Ty,
+    selected?: Ty,
+  ): Generator<Implementation> {
+    return this.specializations(impl, receiver, { selected });
+  }
+
+  /** During inference a receiver may determine only some of a trait's
+   * arguments. The remaining variables must have independent evidence. */
+  *witnesses(receiver: Ty, requirement: Ty) {
+    const matches = (trait?: Ty) =>
+      trait?.origin?.id === requirement.origin?.id;
+    for (const trait of this.dependencies(receiver))
+      if (matches(trait)) yield { trait };
+    for (const impl of this.impls) {
+      if (!matches(impl.trait)) continue;
+      for (const match of this.specializations(impl, receiver, {
+        allowOpen: true,
+      }))
+        yield { trait: match.trait!, open: match.open ? impl : undefined };
+    }
+  }
+
+  private *specializations(
+    impl: Implementation,
+    receiver: Ty,
+    { selected, allowOpen = false }: { selected?: Ty; allowOpen?: boolean },
+  ): Generator<Implementation & { open?: boolean }> {
     const { target, trait } = impl;
     if (selected && (!trait || trait.origin?.id !== selected.origin?.id))
       return;
-    if (!impl.env.size)
-      return same(target, receiver) && (!selected || same(trait!, selected))
-        ? impl
-        : undefined;
+    if (!impl.env.size) {
+      if (same(target, receiver) && (!selected || same(trait!, selected)))
+        yield impl;
+      return;
+    }
     // Union identity belongs to its alternatives. An alias can retain a
     // different origin for docs and layout without affecting dispatch.
     if (
@@ -306,15 +387,63 @@ export class Catalog {
     )
       return;
     const initial = new Map<string, Ty>();
-    const matches = selected ? unify(trait!, selected, initial) : [initial];
+    const accepts = (slots: Map<string, Ty>) =>
+      !!trySpecialization(() => this.partialBounds(impl, slots));
+    const matches = selected
+      ? substitutions(trait!, selected, { slots: initial, accepts })
+      : [initial];
+    const witnesses = new Map<string, Implementation>();
     for (const partial of matches) {
-      for (const slots of unify(target, receiver, partial)) {
+      for (const slots of substitutions(target, receiver, {
+        slots: partial,
+        accepts,
+      })) {
         const concrete = trySpecialization(() =>
-          this.specialize({ impl, receiver, selected, slots }),
+          this.specialize({ impl, receiver, selected, slots, allowOpen }),
         );
-        if (concrete) return concrete;
+        if (!concrete) continue;
+        const key = concrete.trait?.id ?? "";
+        const previous = witnesses.get(key);
+        if (previous) {
+          for (const [name, type] of previous.env)
+            if (!same(concrete.env.get(name)!, type)) this.ambiguous(impl);
+          continue;
+        }
+        witnesses.set(key, concrete);
+        yield concrete;
       }
     }
+  }
+
+  private ambiguous(impl: Implementation): never {
+    fail(
+      impl.decl.target.span,
+      "Ambiguous implementation parameters for " +
+        (impl.trait?.name ?? impl.target.name) +
+        ". Multiple substitutions match the same receiver",
+      "trait",
+    );
+  }
+
+  private partialBounds(impl: Implementation, slots: Map<string, Ty>): boolean {
+    for (const param of impl.env.values()) {
+      const actual = slots.get(param.id);
+      if (!actual || !param.bound || hasParam(actual)) continue;
+      if (
+        hasParam(param.bound) &&
+        [...impl.env.values()].some(
+          (p) => !slots.has(p.id) && includesParameter(param.bound!, p),
+        )
+      )
+        continue;
+      const required = substitute(this.types, param.bound, slots);
+      if (
+        !hasParam(required) &&
+        !this.relations.fits(actual, required, impl.module)
+      )
+        return false;
+    }
+    return true;
   }
 
   private specialize({
@@ -322,22 +451,33 @@ export class Catalog {
     receiver,
     selected,
     slots,
+    allowOpen,
   }: {
     impl: Implementation;
     receiver: Ty;
     selected?: Ty;
     slots: Map<string, Ty>;
-  }): Implementation | undefined {
+    allowOpen: boolean;
+  }): (Implementation & { open?: boolean }) | undefined {
     const env = new Map<string, Ty>();
     let bindings = 0;
+    const pending: Ty[] = [];
     for (const [name, param] of impl.env) {
       const actual = slots.get(param.id);
       if (actual) bindings++;
       else if (
         !includesParameter(receiver, param) &&
         !(selected && includesParameter(selected, param))
-      )
-        return;
+      ) {
+        if (
+          !allowOpen ||
+          !impl.trait ||
+          includesParameter(impl.target, param) ||
+          !includesParameter(impl.trait, param)
+        )
+          return;
+        pending.push(param);
+      }
       env.set(name, actual ?? param);
     }
     // Coherence unifies in both directions; lookup can only bind the
@@ -346,6 +486,9 @@ export class Catalog {
     for (const [name, param] of impl.env) {
       if (
         param.bound &&
+        !pending.some(
+          (p) => same(p, param) || includesParameter(param.bound!, p),
+        ) &&
         !this.relations.fits(
           env.get(name)!,
           substitute(this.types, param.bound, slots),
@@ -357,7 +500,7 @@ export class Catalog {
     if (!same(substitute(this.types, impl.target, slots), receiver)) return;
     const trait = impl.trait && substitute(this.types, impl.trait, slots);
     if (selected && !same(trait!, selected)) return;
-    return { ...impl, env, target: receiver, trait };
+    return { ...impl, env, target: receiver, trait, open: !!pending.length };
   }
   /** Remember the symbolic match before specialization can make two
    * overloads appear identical. A default method is its own requirement. */

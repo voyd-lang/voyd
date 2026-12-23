@@ -19,6 +19,9 @@
 
 ## Call and storage review
 
+- Resolve a method on a type parameter using its declared bounds. Keep that requirement when specializing the body, even if a concrete receiver adds a field or overload of the same name. Infer a default method’s result in its declaration environment and substitute it at each use. A cycle with no declared result needs an annotation.
+- A union implementation must determine a unique substitution for a given receiver and trait. Allow bounds and explicit arguments to disambiguate. Reject unresolved ties independent of union order. Where different trait specializations are available, ordinary arguments may select one. A generic caller’s own type parameters stay fixed while inferring the callee’s variables.
+
 - Check lexical restrictions on a continuation before typing its clause. Check the possible paths using the resolved result of each call. An overload returning `never` removes a path only when selected. A nested lexical `with` or `try` body can use the enclosing continuation in its own captured slot. A user closure cannot capture it.
 - Treat an unconditional `while true` with no break targeting that loop as non-returning. An inner loop's break stays local. A non-returning operand is legal in a condition, including under short-circuiting.
 

@@ -72,6 +72,8 @@ From the repository root, use `npm run test:rewrite` for the frozen harness, `np
 
 ## Traits
 
+- `traits.selection` checks bound dispatch, static method values, partial generic witnesses, receiver specificity and inferred default results. `traits.cross-bound`, `traits.default-cycle` and `traits.default-result` check invalid declarations and calls. `traits.unordered` and `traits.ambiguous-witness` distinguish a unique implementation from alternatives with multiple valid substitutions.
+
 - `runtime.keys.projections` checks symmetric equality after projecting structural shapes and trait witnesses. `typing.key-sibling` prevents a custom implementation on one field from enabling invalid derivation for another.
 - `traits.witness.installed` and `typing.installed-chain` check that a contextual operation can mutate its installed receiver without returning a loan. `typing.stale-dispatch` checks a replacement in the handler of a late generic operation.
 - `traits.witness.mixed`, `traits.witness.nested`, `traits.witness.projected`, `traits.witness.rewritten` and `typing.witness-field` check dynamic intersections, trait-on-trait implementations, current field projections and exact writable storage.
