@@ -29,6 +29,12 @@ jobs:
       - run: npm run build
       - name: Run workspace, native, frozen and distribution checks
         run: npm test
+      - name: Run native and conformance programs outside JavaScript
+        run: |
+          python3 -m venv "$RUNNER_TEMP/wasmtime"
+          source "$RUNNER_TEMP/wasmtime/bin/activate"
+          python3 -m pip install wasmtime==51.0.0
+          npm run test:portable
       - name: Inspect standalone npm consumers
         run: npm run test:distributions
         env:
