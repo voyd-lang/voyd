@@ -32,6 +32,23 @@ export const segment = (name: string) =>
 export const rootName = (path: string) =>
   path.split(".")[0]!.replaceAll("%2e", ".").replaceAll("%25", "%");
 
+/** A dot call may read a single callback field or pass the entire receiver.
+ * Keep the resolved reads with the lexical clause, including nested closures.
+ * If any specialization needs the whole receiver, check that wider access. */
+export class CallReads {
+  private readonly fields = new WeakMap<Span, string | null>();
+
+  record(receiver: Span, field?: string) {
+    if (this.fields.get(receiver) !== null)
+      this.fields.set(receiver, field === undefined ? null : segment(field));
+  }
+
+  path(use: Access) {
+    const field = this.fields.get(use.span);
+    return field == null ? use.path : use.path + "." + field;
+  }
+}
+
 export type CallEffects = { fn?: Checked; row?: Ty[]; operation?: string };
 
 /** The access covers every callback invoked by an indirect target. Keep
@@ -89,12 +106,13 @@ function* outward(loans: Loan[], rows: Requirements): Iterable<CallLoan> {
 type ClauseAccess = {
   loans: Loan[];
   uses: Access[];
+  calls: CallReads;
   trait: string;
   operation: string;
 };
 export function checkConflicts(
   b: Body,
-  { loans, uses, trait, operation }: ClauseAccess,
+  { loans, uses, calls, trait, operation }: ClauseAccess,
 ) {
   const captures = uses.flatMap((use) => {
     const binding = b.locals.get(use.root);
@@ -106,7 +124,7 @@ export function checkConflicts(
       for (const { use, declaration } of captures) {
         if (
           loan.declaration === declaration &&
-          overlaps(use.path, loan.path) &&
+          overlaps(calls.path(use), loan.path) &&
           loan.canRequest(trait, operation)
         )
           fail(

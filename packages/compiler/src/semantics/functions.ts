@@ -255,6 +255,7 @@ export function lift(
     result,
   );
   const child = new Body(b.world, fn, b.scope);
+  child.callReads = b.callReads;
   if (mode !== "value") child.flow = b.flow;
   refs.forEach(([name, source], i) => {
     const { type } = source.value,

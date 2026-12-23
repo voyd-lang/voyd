@@ -40,11 +40,16 @@ export function call(b: Body, e: Expression<"call">, expected?: Ty): Value {
     const trait = callee.trait && b.types.resolve(callee.trait, b.scope);
     const method = (receiver: Value) => {
       b.world.definitions.inspect(b.scope, callee.nameSpan, receiver.type);
-      if (
+      const type = receiver.type.bound ?? receiver.type;
+      const callableField =
         !trait &&
-        receiver.type.fields.some((f) => f.name === callee.name && f.type.fn) &&
-        !b.world.methods.requirement(b, callee)
-      )
+        type.fields.some((f) => f.name === callee.name && f.type.fn) &&
+        !b.world.methods.requirement(b, callee);
+      b.callReads?.record(
+        callee.receiver.span,
+        callableField && !callee.optional ? callee.name : undefined,
+      );
+      if (callableField)
         return invokeClosure(b, project(b, receiver, callee), e);
       return invokeMethod(b, receiver, {
         name: callee.name,

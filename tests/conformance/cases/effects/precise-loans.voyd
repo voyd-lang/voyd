@@ -19,6 +19,25 @@ pub fn independent_fields(): () -> i32
     tail(previous())
   pair.x * 10 + pair.y
 
+fn use_callback<T: { x: i32, read: fn() -> i32 }>(~pair: T) -> i32
+  try
+    borrow(~pair.x)
+  Query::get(tail):
+    tail(pair.read())
+  pair.x
+
+pub fn callable_sibling() -> i32
+  var pair = { x: 20, read: () => 21, extra: 9 }
+  let value = use_callback(~pair)
+  assert(value == 42 and pair.extra == 9)
+  var nested = { pair }
+  try
+    borrow(~nested.pair.x)
+  Query::get(tail):
+    let get = () => nested.pair.read()
+    tail(get())
+  nested.pair.x
+
 pub fn disjoint_in_time(): () -> i32
   var count = 3
   var value = 0

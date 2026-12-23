@@ -349,6 +349,23 @@
       ]
     },
     {
+      "id": "effects.handler-method",
+      "entry": "cases/effects/handler-method.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.handler-method.rejected",
+          "title": "a method call needs the whole receiver while a field is on loan",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "tail(pair.read())",
+            "code": "access",
+            "mentions": ["exclusive", "pair.x"]
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.handlers",
       "entry": "cases/effects/handlers.voyd",
       "modes": ["debug", "optimized"],
@@ -723,6 +740,15 @@
           "expect": {
             "kind": "equals",
             "value": 69
+          }
+        },
+        {
+          "id": "effects.precise-loans.callable-sibling",
+          "title": "invoking a sibling callback reads only that field through a bound or a closure",
+          "entryName": "callable_sibling",
+          "expect": {
+            "kind": "equals",
+            "value": 64
           }
         },
         {

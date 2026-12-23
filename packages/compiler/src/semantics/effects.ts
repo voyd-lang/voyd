@@ -6,7 +6,12 @@ import type { Signature } from "./catalog.js";
 import { implicitParam } from "./calls.js";
 import type { IR } from "./codegen-view/index.js";
 import { checkContinuation, checkContinuationForm } from "./continuations.js";
-import { checkConflicts, type HandlerAccess, type Loan } from "./access.js";
+import {
+  CallReads,
+  checkConflicts,
+  type HandlerAccess,
+  type Loan,
+} from "./access.js";
 import type { Checked } from "./check.js";
 import { Specializations } from "./specializations.js";
 import { selectHandlers, type Selection } from "./handler-selection.js";
@@ -129,6 +134,7 @@ function planHandlers(
   if (generic) {
     owner.locals = new Map(b.locals);
     owner.flow = b.flow.fork();
+    owner.callReads = b.callReads;
   }
   const install = (req: Signature) =>
     installOperation(owner, {
@@ -401,6 +407,7 @@ function clause(
     mode: "handler",
   });
   child.flow = b.flow.fork();
+  const calls = (child.callReads ??= new CallReads());
   for (const span of resumed) child.invalidate(span);
   const operation = operationInfo(b.world, sig).id;
   if (expired) child.flow.enterClause(expired, sig.trait!.id, operation);
@@ -430,6 +437,7 @@ function clause(
     const hasResumed = checkContinuation(h, (e) => nonReturning.has(e));
     checkConflicts(b, {
       loans,
+      calls,
       uses: uses.filter((use) => !hasResumed(use.capture ?? use.span)),
       trait: sig.trait!.id,
       operation,

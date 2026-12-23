@@ -3,7 +3,7 @@ import { literalDefault, numberValue, numericHint } from "./numbers.js";
 import { StorageFlow, loopBody } from "./flow.js";
 import { rootName } from "./access.js";
 import { coerce } from "./coercion.js";
-import type { Loan } from "./access.js";
+import type { CallReads, Loan } from "./access.js";
 import { assign, binary } from "./operators.js";
 import { parameterInput, mergedInput } from "./callback-inputs.js";
 import { retainRows } from "./callbacks.js";
@@ -63,6 +63,7 @@ export class Body {
   selecting = false;
   locals = new Map<string, Binding>();
   loans: Loan[] = [];
+  callReads?: CallReads;
   flow = new StorageFlow();
   revision(span: Span) {
     return this.flow.version(span);
