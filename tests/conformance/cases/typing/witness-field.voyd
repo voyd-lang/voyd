@@ -1,0 +1,12 @@
+trait Read
+  fn read(self) -> i32
+object Counter { value: i32 }
+impl Read for Counter
+  fn read(self) -> i32 = self.value
+object Box { item: Counter }
+impl Read for Box
+  fn read(self) -> i32 = self.item.value
+pub fn main() -> i32
+  var box: Read & { item: Read } = Box { item: Counter { value: 1 } }
+  box.item = Box { item: Counter { value: 2 } }
+  box.read()

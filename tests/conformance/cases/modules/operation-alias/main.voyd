@@ -1,0 +1,10 @@
+use src::ports::{ Numbers, Counts, fetch }
+use Counts::read as fetch
+
+pub fn main() -> i32
+  try
+    fetch() + fetch(21)
+  Numbers::read(tail):
+    tail(20)
+  Numbers::read(tail, offset: i32):
+    tail(offset + 1)

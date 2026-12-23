@@ -104,6 +104,23 @@
       ]
     },
     {
+      "id": "effects.callback-overload",
+      "entry": "cases/effects/callback-overload.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.callback-overload.rejected",
+          "title": "callback effect bounds alone cannot distinguish overloads",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "run(work: fn(): Clock",
+            "code": "overload",
+            "mentions": ["Duplicate"]
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.dependency",
       "entry": "cases/effects/dependency.voyd",
       "modes": ["debug", "optimized"],
@@ -189,6 +206,22 @@
       ]
     },
     {
+      "id": "effects.generic-operation",
+      "entry": "cases/effects/generic-operation.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.generic-operation.specialized",
+          "title": "one generic specialization can be handled while another forwards to an installed value",
+          "entryName": "specialized",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.handler-capture",
       "entry": "cases/effects/handler-capture.voyd",
       "modes": ["debug", "optimized"],
@@ -258,6 +291,23 @@
       ]
     },
     {
+      "id": "effects.independent-slots",
+      "entry": "cases/effects/independent-slots.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.independent-slots.rejected",
+          "title": "generic containers with equal callback types do not share implementation facts",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "try open",
+            "code": "effect",
+            "mentions": ["Query"]
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.inferred-export",
       "entry": "cases/effects/inferred-export.voyd",
       "modes": ["debug", "optimized"],
@@ -274,6 +324,23 @@
       ]
     },
     {
+      "id": "effects.merged-callback",
+      "entry": "cases/effects/merged-callback.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.merged-callback.rejected",
+          "title": "a callback join cannot hide an unhandled operation",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "try open",
+            "code": "effect",
+            "mentions": ["Query"]
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.method-priority",
       "entry": "cases/effects/method-priority.voyd",
       "modes": ["debug", "optimized"],
@@ -285,6 +352,23 @@
             "kind": "diagnostic",
             "code": "effect",
             "at": "item.get()"
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.missing-specialization",
+      "entry": "cases/effects/missing-specialization.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.missing-specialization.rejected",
+          "title": "closed handlers must cover all requested specializations",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "try",
+            "code": "effect",
+            "mentions": ["missing"]
           }
         }
       ]
@@ -359,6 +443,32 @@
           "expect": {
             "kind": "equals",
             "value": 117
+          }
+        },
+        {
+          "id": "effects.precise-loans.saved-at-entry",
+          "title": "an ordinary argument keeps its value across reentry from defaults and callbacks",
+          "entryName": "saved_at_entry",
+          "expect": {
+            "kind": "equals",
+            "value": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.replaced-callback",
+      "entry": "cases/effects/replaced-callback.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.replaced-callback.rejected",
+          "title": "reassigning a callback drops the old operation set",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "try open",
+            "code": "effect",
+            "mentions": ["Query"]
           }
         }
       ]
@@ -677,6 +787,22 @@
       ]
     },
     {
+      "id": "modules.operation-alias",
+      "entry": "cases/modules/operation-alias/main.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "modules.operation-alias.reexport",
+          "title": "imports through two equivalent alias paths contribute each operation only once",
+          "entryName": "main",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        }
+      ]
+    },
+    {
       "id": "modules.packages",
       "entry": "cases/modules/packages/main.voyd",
       "modes": ["debug", "optimized"],
@@ -953,6 +1079,58 @@
             "kind": "equals",
             "value": 42
           }
+        },
+        {
+          "id": "runtime.calls.trait-default",
+          "title": "a trait default uses the requirement's parameter names across all dispatch forms",
+          "entryName": "trait_default",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.calls.function-choice",
+          "title": "known callback inputs select a concrete overload and a grouped literal gets its integer context",
+          "entryName": "function_choice",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.calls.empty-arg",
+          "title": "an empty array does not displace an applicable generic method with a free function",
+          "entryName": "empty_arg",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.calls.never-operand",
+          "title": "a non-returning binding or operand provides no competing result type",
+          "entryName": "never_operand",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        }
+      ]
+    },
+    {
+      "id": "runtime.generic-view",
+      "entry": "cases/runtime/generic-view.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "runtime.generic-view.nested",
+          "title": "an enclosing generic view supplies message types to fragments and void elements",
+          "entryName": "nested",
+          "expect": {
+            "kind": "equals",
+            "value": 2
+          }
         }
       ]
     },
@@ -1000,6 +1178,42 @@
           "id": "runtime.inference.optional-payload",
           "title": "symbolic callback parameters and generic optional fields acquire concrete payload types",
           "entryName": "optional_payload",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.inference.callback-first",
+          "title": "later argument types reach callbacks without replaying or reordering arguments",
+          "entryName": "callback_first",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.inference.nested-callback",
+          "title": "an inferred result can preserve the parameter context of a returned lambda",
+          "entryName": "nested_callback",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.inference.forwarded-optional",
+          "title": "generic optional parameters infer the payload of a supplied optional",
+          "entryName": "forwarded_optional",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.inference.inferred-bounds",
+          "title": "structural fields and inherited trait bounds determine a result without an annotation",
+          "entryName": "inferred_bounds",
           "expect": {
             "kind": "equals",
             "value": 42
@@ -1293,6 +1507,33 @@
             "kind": "equals",
             "value": 42
           }
+        },
+        {
+          "id": "runtime.storage.constructed-temporary",
+          "title": "a user initializer returning a constant or parameter produces an independent temporary",
+          "entryName": "constructed_temporary",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.storage.operator-values",
+          "title": "left operands and interpolated values precede mutations in later expressions",
+          "entryName": "operator_values",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.storage.chain-target",
+          "title": "compound assignment evaluates a chain receiver and its arguments once",
+          "entryName": "chain_target",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
         }
       ]
     },
@@ -1564,6 +1805,51 @@
             "kind": "equals",
             "value": 21
           }
+        },
+        {
+          "id": "traits.witness.mixed",
+          "title": "a trait intersection keeps its fields and dynamic methods through mutation and copying",
+          "entryName": "mixed",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "traits.witness.nested",
+          "title": "dispatch can box a trait value as the receiver of a separate implementation",
+          "entryName": "nested",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "traits.witness.projected",
+          "title": "an intersection projects the current field through its narrower concrete type",
+          "entryName": "projected",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "traits.witness.rewritten",
+          "title": "replacing a projected field retains its indirect implementation and its previous snapshot",
+          "entryName": "rewritten",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "traits.witness.installed",
+          "title": "a contextual mutable operation uses the scoped receiver even with no explicit arguments",
+          "entryName": "installed",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
         }
       ]
     },
@@ -1613,6 +1899,23 @@
             "kind": "diagnostic",
             "code": "type",
             "at": "first == second"
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.callback-permission",
+      "entry": "cases/typing/callback-permission.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.callback-permission.rejected",
+          "title": "a callback permission mismatch cannot choose a lower priority free function",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "(x) => x",
+            "code": "access",
+            "mentions": ["permissions"]
           }
         }
       ]
@@ -1853,6 +2156,23 @@
       ]
     },
     {
+      "id": "typing.installed-chain",
+      "entry": "cases/typing/installed-chain.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.installed-chain.rejected",
+          "title": "a contextual chain cannot expose a hidden receiver or its first argument",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "value.n",
+            "code": "type",
+            "mentions": ["void"]
+          }
+        }
+      ]
+    },
+    {
       "id": "typing.intersection-access",
       "entry": "cases/typing/intersection-access.voyd",
       "modes": ["debug", "optimized"],
@@ -1915,6 +2235,23 @@
             "code": "match",
             "at": "item.match",
             "mentions": ["Waiting"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.merged-default",
+      "entry": "cases/typing/merged-default.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.merged-default.rejected",
+          "title": "a join cannot take defaults from the last branch",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "f()",
+            "code": "overload",
+            "mentions": ["argument"]
           }
         }
       ]
@@ -2050,6 +2387,41 @@
       ]
     },
     {
+      "id": "typing.replaced-callback",
+      "entry": "cases/typing/replaced-callback.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.replaced-callback.rejected",
+          "title": "a mutable callback loan loses declaration-specific defaults",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "f()",
+            "code": "overload",
+            "mentions": ["argument"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.result-location",
+      "entry": "cases/typing/result-location.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.result-location.rejected",
+          "title": "the final value of a nested block owns the type error",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "false",
+            "code": "type",
+            "mentions": ["i32", "bool"],
+            "exact": true
+          }
+        }
+      ]
+    },
+    {
       "id": "typing.stale-default",
       "entry": "cases/typing/stale-default.voyd",
       "modes": ["debug", "optimized"],
@@ -2062,6 +2434,23 @@
             "at": "x.item",
             "code": "access",
             "mentions": ["variant"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.stale-dispatch",
+      "entry": "cases/typing/stale-dispatch.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.stale-dispatch.rejected",
+          "title": "a dynamic call through an installed generic operation can replace an outer variant",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "slot.n",
+            "code": "type",
+            "mentions": ["No field n"]
           }
         }
       ]
@@ -2203,6 +2592,23 @@
       ]
     },
     {
+      "id": "typing.static-visibility",
+      "entry": "cases/typing/static-visibility.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.static-visibility.rejected",
+          "title": "a private static method cannot escape via a function value",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "Service::load",
+            "code": "access",
+            "mentions": ["private"]
+          }
+        }
+      ]
+    },
+    {
       "id": "typing.trait-equality",
       "entry": "cases/typing/trait-equality.voyd",
       "modes": ["debug", "optimized"],
@@ -2235,6 +2641,24 @@
       ]
     },
     {
+      "id": "typing.unknown-label",
+      "entry": "cases/typing/unknown-label.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.unknown-label.rejected",
+          "title": "the unknown argument label and available labels appear at the original token",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "heigth",
+            "code": "overload",
+            "mentions": ["height", "heigth"],
+            "exact": true
+          }
+        }
+      ]
+    },
+    {
       "id": "typing.unknown-object",
       "entry": "cases/typing/unknown-object.voyd",
       "modes": ["debug", "optimized"],
@@ -2246,6 +2670,23 @@
             "kind": "diagnostic",
             "code": "resolve",
             "at": "fn accept(item: Object) -> i32"
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.witness-field",
+      "entry": "cases/typing/witness-field.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.witness-field.rejected",
+          "title": "a field exposed through a trait can have narrower underlying storage",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "box.item",
+            "code": "access",
+            "mentions": ["narrower"]
           }
         }
       ]

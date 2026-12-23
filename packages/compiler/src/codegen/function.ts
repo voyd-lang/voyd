@@ -33,7 +33,7 @@ export function emitFunction(
   );
   locations.attach(ref, emitter.spans);
   mod.addFunctionExport(symbol, fn.id);
-  if (fn.exportName === undefined) return;
+  if (!fn.exportNames.length) return;
   const entry = `entry.${symbol}`;
   const args = params.map((type, i) => mod.local.get(i, type));
   const call = mod.return_call(symbol, [runtime.root(), ...args], result);
@@ -45,7 +45,7 @@ export function emitFunction(
     call,
   );
   locations.attach(wrapper, new Map([[call, fn.span]]));
-  mod.addFunctionExport(entry, fn.exportName);
+  for (const name of fn.exportNames) mod.addFunctionExport(entry, name);
 }
 
 class FunctionEmitter {

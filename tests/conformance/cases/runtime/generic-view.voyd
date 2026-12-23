@@ -1,0 +1,14 @@
+use std::vx::all
+
+union Msg
+  Select
+  Cancel
+
+fn view<T>() -> Html<T>
+  <div>{fragment([<hr/>, <hr/>])}<span>x</span></div>
+
+pub fn nested() -> i32
+  match view<Msg>()
+    Fragment: 0
+    Element { children }: children.len()
+    Text: 0

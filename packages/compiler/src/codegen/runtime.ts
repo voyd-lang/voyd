@@ -39,8 +39,7 @@ export class Runtime {
     this.mod = mod;
     const exported = new Set(["$len", "$at"]);
     for (const fn of view.functions) {
-      for (const name of [fn.id, fn.exportName]) {
-        if (name === undefined) continue;
+      for (const name of [fn.id, ...fn.exportNames]) {
         if (!name || name.includes("\0"))
           fail(fn.span, "Invalid Wasm export name", "emit.export");
         if (exported.has(name))
@@ -49,7 +48,7 @@ export class Runtime {
       }
       // Debug names can repeat across specializations. Export stable ids for
       // the host independently of the symbols used in the Wasm name section.
-      const label = (fn.debugName ?? fn.exportName ?? fn.id).replaceAll(
+      const label = (fn.debugName ?? fn.exportNames[0] ?? fn.id).replaceAll(
         "\0",
         "_",
       );
@@ -62,9 +61,9 @@ export class Runtime {
         view.functions.map((fn) => [fn.id, signature(fn)]),
       ),
       exports: Object.fromEntries(
-        view.functions
-          .filter((fn) => fn.exportName !== undefined)
-          .map((fn) => [fn.exportName, signature(fn)]),
+        view.functions.flatMap((fn) =>
+          fn.exportNames.map((name) => [name, signature(fn)]),
+        ),
       ),
       tests: view.tests,
       instrument,
@@ -242,14 +241,8 @@ export class Runtime {
   }
 }
 
-function signature({
-  params,
-  result,
-  effects,
-  span,
-  suspend,
-}: FunctionView): Signature {
-  return { params, result, effects, span, suspend };
+function signature({ params, result, effects, span }: FunctionView): Signature {
+  return { params, result, effects, span };
 }
 
 export function resultType(id: TypeId): Type {

@@ -1,0 +1,15 @@
+trait Echo
+  fn value<T>(self, x: T) -> T
+
+object Identity {}
+
+impl Echo for Identity
+  fn value<U>(self, x: U) -> U = x
+
+fn pick<T>(v: T): Echo -> T = Echo::value(v)
+
+pub fn main() -> i32
+  try
+    Echo::value(1) + Echo::value("ab").byte_len()
+  Echo::value(tail, x: i32):
+    tail(x + 39)

@@ -40,3 +40,55 @@ pub fn optional_payload() -> i32
   let one = Draft { saved: clone(14) }
   let two = Draft { saved: Some { value: 28 } }
   (one.saved ?? 0) + (two.saved ?? 0)
+
+fn select<T, R>({ using transform: fn(T) -> R, value: T }) -> R
+  transform(value)
+
+fn step(~calls: i32) -> i32
+  calls += 1
+  40
+
+fn twice(x: String) -> String = x + x
+fn twice(x: i32) -> i32 = x * 2
+
+pub fn callback_first() -> i32
+  var calls = 0
+  let n = select(using: (x) => x + 1, value: step(~calls))
+  assert(select({ using: twice, value: 21 }) == 42)
+  assert(select(using: clone, value: 21) == 21)
+  n + calls
+
+fn together<T, U>(n: T, combine: fn(T) -> fn(T) -> U) -> U
+  combine(n)(n)
+
+pub fn nested_callback() -> i32
+  let answer = together(21, (x) => (y) => x + y)
+  answer
+
+fn accept<T>(a?: T) -> Optional<T> = a
+
+pub fn forwarded_optional() -> i32
+  let present: Optional<i32> = Some { value: 42 }
+  let copy: Optional<i32> = accept(present)
+  copy ?? 0
+
+trait Access<T>: Unbox<T>
+  fn inspect(self) -> T
+
+impl<T> Access<T> for Box<T>
+  fn inspect(self) -> T = self.value
+
+fn again<T, U: Unbox<T>>(box: U) -> T
+  let value = read(box)
+  value
+
+fn contents<T, U: { value: T }>(box: U) -> T
+  box.value
+
+pub fn inferred_bounds() -> i32
+  let item = make(14)
+  let wrapped: Access<i32> = item
+  let a = read(wrapped)
+  let b = again(item)
+  let c = contents(item)
+  a + b + c

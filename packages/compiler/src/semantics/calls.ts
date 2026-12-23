@@ -1,43 +1,27 @@
 import type { IR } from "./codegen-view/index.js";
 import { forwardCallback } from "./callbacks.js";
-import { lend } from "./access.js";
-import { bindArgs, grouped, stageArguments, type Input } from "./arguments.js";
+import { checkVisibility, lend } from "./access.js";
+import {
+  bindArgs,
+  parameterContract,
+  stageArguments,
+  type Input,
+} from "./arguments.js";
 export type { Input } from "./arguments.js";
 import { continueCall } from "./effects.js";
-import type { Expression, FnDecl, Param } from "../parser/ast.js";
-import { CompileError, fail, type Span } from "../source.js";
+import type { Expression, Param } from "../parser/ast.js";
+import { fail, type Span } from "../source.js";
 import type { Body } from "./body.js";
-import type { Candidate, Signature } from "./catalog.js";
-import { block, read, runtime, type Value } from "./ir.js";
-import {
-  byName,
-  hasParam,
-  memberType,
-  same,
-  typeParameters,
-  type Ty,
-} from "./types.js";
+import type { Candidate } from "./catalog.js";
+import { block, read, runtime, snapshot, type Value } from "./ir.js";
+import { byName, typeParameters, type Ty } from "./types.js";
 import { construct, constructionType } from "./construction.js";
 import { optionalAccess, project } from "./values.js";
 import { infer, substitute } from "./relations.js";
 import { emitCall } from "./targets.js";
 
-type Request = {
-  name: string;
-  args: Input[];
-  span: Span;
-  expected?: Ty;
-  typeArgs?: Ty[];
-  decl?: FnDecl;
-  nameSpan?: Span;
-};
-type Match = {
-  sig: Signature;
-  values: Value[];
-  binding: number[][];
-  score: number;
-  slots: Map<string, Ty>;
-};
+import { argumentHint } from "./inference.js";
+import { resolveCall, type Request, type Match } from "./overloads.js";
 
 export function call(b: Body, e: Expression<"call">, expected?: Ty): Value {
   const { span, callee, args } = e;
@@ -111,8 +95,12 @@ export function call(b: Body, e: Expression<"call">, expected?: Ty): Value {
     const groups = b.catalog
       .methods(type, "init")
       .map((g) => g.filter((c) => !instance(c)));
-    if (groups.some((g) => g.length))
-      return { ...choose(b, { ...req, typeArgs: [] }, groups), fresh: true };
+    if (groups.some((g) => g.length)) {
+      // A user initializer may return an argument or a module constant.
+      // A writable temporary must own a snapshot even in that case.
+      const value = choose(b, { ...req, typeArgs: [] }, groups);
+      return { type: value.type, ir: snapshot(value), fresh: true };
+    }
     if (type.kind !== "object")
       fail(span, "No accessible constructor for " + name, "access");
     if (args.some((a) => !a.label || a.mutable))
@@ -172,11 +160,11 @@ export function qualifier(
 }
 
 const instance = (c: Candidate) => c.decl.params[0]?.name === "self";
-export function input(v: Value, implicit = false): Input {
+function receiverInput(v: Value): Input {
   const span = v.ir.span;
   return {
     checked: v,
-    implicit,
+    implicit: true,
     mutable: false,
     span,
     value: { kind: "void", span },
@@ -199,7 +187,7 @@ export function invokeMethod(
     );
   return choose(
     b,
-    { ...req, args: [input(receiver, true), ...req.args] },
+    { ...req, args: [receiverInput(receiver), ...req.args] },
     groups,
   );
 }
@@ -207,244 +195,28 @@ export function invokeNamed(b: Body, req: Request): Value {
   const refs = b.scope.module.lookup(req.name, req.nameSpan);
   const group = refs
     .filter((r) => !req.decl || req.decl === r.decl)
-    .flatMap((r) => b.catalog.fromRef(r));
+    .flatMap((r) => b.catalog.fromRef(r))
+    .filter(
+      (candidate, index, all) =>
+        !candidate.operation ||
+        all.findIndex(
+          (other) =>
+            other.decl === candidate.decl &&
+            other.trait?.id === candidate.trait?.id,
+        ) === index,
+    );
   return choose(b, req, [group]);
 }
 
 function choose(b: Body, req: Request, groups: Candidate[][]): Value {
-  const { span, name, args } = req;
-  const labels = args.flatMap((a) => (a.label ? [a.label] : []));
-  if (new Set(labels).size !== labels.length)
-    fail(span, "Duplicate argument label", "overload");
-  let error: CompileError | undefined;
-  const viable = groups
-    .map((group) =>
-      group.flatMap((c) => {
-        const { generics } = c.decl;
-        if (req.typeArgs?.length && req.typeArgs.length !== generics.length)
-          return [];
-        const env = b.types.variables(generics, c.module, c.env);
-        const sig = b.catalog.signature({ ...c, env });
-        if (sig.operation) sig.params = sig.params.slice(1);
-        const binding = bindArgs(sig.params, args);
-        return binding ? [{ sig, binding }] : [];
-      }),
-    )
-    .filter((group) => group.length);
-  for (const [index, group] of viable.entries()) {
-    const unique = group.length === 1 && index === viable.length - 1;
-    if (unique) {
-      const { sig, binding } = group[0]!;
-      return apply(b, req, match(b, req, { sig, binding, contextual: true }));
-    }
-    const applicable: Match[] = [];
-    for (const candidate of group) {
-      try {
-        const isolated = b.world.probe(b);
-        applicable.push(match(isolated, req, candidate));
-      } catch (err) {
-        if (!(err instanceof CompileError)) throw err;
-        error ??= err;
-      }
-    }
-    if (!applicable.length) continue;
-    applicable.sort((a, c) => c.score - a.score);
-    if (applicable[0]!.score === applicable[1]?.score)
-      fail(span, "Ambiguous overload for " + name, "overload");
-    const selected = applicable[0]!;
-    return apply(b, req, match(b, req, { ...selected, contextual: true }));
-  }
-  if (error) throw error;
-  if (!groups.some((g) => g.length))
-    fail(span, "Unknown function or method " + name, "resolve");
-  fail(
-    span,
-    "No overload of " +
-      name +
-      " accepts these argument labels, arity or type arguments",
-    "overload",
-  );
-}
-
-type CandidateMatch = {
-  sig: Signature;
-  binding: number[][];
-  contextual?: boolean;
-};
-function match(
-  b: Body,
-  req: Request,
-  { sig, binding, contextual }: CandidateMatch,
-): Match {
-  const slots = new Map<string, Ty>();
-  for (const [i, t] of (req.typeArgs ?? []).entries()) {
-    const variable = sig.env.get(sig.decl.generics[i]!.name)!;
-    slots.set(variable.id, t);
-  }
-  // A result context can supply a hint to a nested generic call only
-  // after argument labels and types have left a single target.
-  const context = new Map(slots);
-  if (contextual && sig.result && req.expected)
-    infer(sig.result, req.expected, context);
-  let score = 0;
-  const values = req.args.map((a, index) => {
-    const p = sig.params[binding[index]![0]!]!;
-    const t = substitute(b.types, p.type, slots);
-    const contextualType = substitute(b.types, t, context);
-    const hint =
-      grouped(a, p) ||
-      (contextualType.kind === "param" && b.unresolved(contextualType))
-        ? undefined
-        : contextualType;
-    const evaluated = a.checked ?? b.expr(a.value, hint);
-    const v = a.mutable ? b.storage(evaluated) : evaluated;
-    const literal =
-      a.value.kind === "unary" && ["-", "+"].includes(a.value.op)
-        ? a.value.value
-        : a.value;
-    if (literal.kind === "number" && !/[if](32|64)$/.test(literal.raw)) {
-      const preferred =
-        !/^0x/i.test(literal.raw) && /[.eE]/.test(literal.raw) ? "f64" : "i32";
-      if (t.id === preferred) score += 1;
-    }
-    if (
-      grouped(a, p) &&
-      !["record", "object", "intersection"].includes(v.type.kind)
-    )
-      fail(
-        a.span,
-        "A group of labeled arguments requires a record or object",
-        "overload",
-      );
-    for (const pos of binding[index]!) {
-      const param = sig.params[pos]!;
-      const field =
-        grouped(a, param) &&
-        v.type.fields.find((f) => f.name === param.decl.label);
-      if (grouped(a, param) && !field) {
-        if (param.decl.default || param.decl.optional) continue;
-        fail(a.span, "Missing argument label " + param.decl.label, "overload");
-      }
-      const source = field ? memberType(field, b.types) : v.type;
-      const pattern = param.type;
-      infer(pattern, source, slots);
-      const want = substitute(b.types, pattern, slots);
-      const ok =
-        (!!source.fn && !!want.fn && sameFunctionShape(b, source, want)) ||
-        b.relations.fits(source, want, b.scope.module) ||
-        (param.decl.optional &&
-          b.relations.fits(source, b.types.optional(want), b.scope.module));
-      if (!ok && !hasParam(want)) {
-        if (param.decl.mutable)
-          fail(
-            a.span,
-            "Writable storage must match exactly. Expected " +
-              want.id +
-              " but found " +
-              source.id,
-            "access",
-          );
-        if (want.fn && source.fn && want.fn.row && !want.fn.row.open)
-          fail(
-            a.span,
-            "Callback type or effect row exceeds the bound of " + req.name,
-            "effect",
-          );
-        b.relations.check(source, want, b.scope.module, a.span);
-      }
-      if (!hasParam(pattern)) score += same(source, want) ? 6 : 3;
-      else if (pattern.kind !== "param") score += 2;
-      if (
-        a.value.kind === "lambda" &&
-        want.fn &&
-        a.value.params.length === want.fn.params.length
-      )
-        score += 1;
-    }
-    return v;
-  });
-  inferConstraints(b, sig, slots);
-  for (const variable of sig.env.values()) {
-    const actual = slots.get(variable.id);
-    if (!actual || !variable.bound) continue;
-    const constraint = substitute(b.types, variable.bound, slots);
-    if (!b.unresolved(constraint)) {
-      if (!b.relations.fits(actual, constraint, b.scope.module))
-        fail(
-          req.span,
-          "Type " + actual.id + " does not satisfy " + constraint.id,
-          "trait",
-        );
-      score += 1;
-    }
-  }
-  // Prefer a concrete receiver implementation over a generic extension.
-  if (sig.receiver) score -= sig.env.size - sig.decl.generics.length;
-  return { sig, values, binding, score, slots };
-}
-
-function sameFunctionShape(b: Body, source: Ty, target: Ty) {
-  const a = source.fn!,
-    t = target.fn!;
-  return (
-    a.params.length === t.params.length &&
-    a.params.every(
-      (p, i) =>
-        same(p.type, t.params[i]!.type) &&
-        p.decl.label === t.params[i]!.decl.label &&
-        p.decl.optional === t.params[i]!.decl.optional,
-    ) &&
-    b.relations.fits(a.result, t.result, b.scope.module)
-  );
-}
-
-function inferConstraints(b: Body, sig: Signature, slots: Map<string, Ty>) {
-  let changed = true;
-  while (changed) {
-    const initial = slots.size;
-    for (const variable of sig.env.values()) {
-      const actual = slots.get(variable.id);
-      if (!actual || !variable.bound) continue;
-      const unresolved = substitute(b.types, variable.bound, slots);
-      for (const trait of unresolved.kind === "intersection"
-        ? unresolved.args
-        : [unresolved]) {
-        if (trait.kind !== "trait" || !hasParam(trait)) continue;
-        const witnesses = b.catalog.impls.flatMap((impl) => {
-          if (impl.trait?.origin?.id !== trait.origin?.id) return [];
-          const witness = b.catalog.match(impl, actual)?.trait;
-          return witness ? [witness] : [];
-        });
-        if (witnesses.length === 1) infer(trait, witnesses[0]!, slots);
-      }
-    }
-    changed = initial !== slots.size;
-  }
+  return apply(b, req, resolveCall(b, req, groups));
 }
 
 function apply(b: Body, req: Request, m: Match): Value {
   const { span, args } = req;
   const { sig, slots, values, binding } = m;
   const { decl } = sig;
-  if (
-    sig.trait?.origin &&
-    sig.trait.origin.module !== b.scope.module &&
-    !sig.trait.origin.decl.pub
-  )
-    fail(
-      span,
-      "Trait " +
-        sig.trait.name +
-        " is private to " +
-        sig.trait.origin.module.name,
-      "access",
-    );
-  if (sig.receiver && !sig.trait && sig.module !== b.scope.module && !decl.pub)
-    fail(
-      span,
-      "Method " + decl.name + " is private to " + sig.module.name,
-      "access",
-    );
+  checkVisibility(b, sig, span);
   if (sig.result && req.expected) infer(sig.result, req.expected, slots);
   const sub = (type: Ty) => substitute(b.types, type, slots);
   const env = new Map([...sig.env].map(([name, type]) => [name, sub(type)]));
@@ -469,7 +241,11 @@ function apply(b: Body, req: Request, m: Match): Value {
     receiver: sig.receiver && sub(sig.receiver),
     trait: sig.trait && sub(sig.trait),
   });
-  if (chosen.operation) chosen.params = chosen.params.slice(1);
+  if (chosen.operation) {
+    // A contextual call has no caller-owned receiver place to lend back.
+    chosen.params = chosen.params.slice(1);
+    chosen.chain = false;
+  }
   const { params } = chosen;
   const reference = req.nameSpan ?? span;
   b.world.analysis.references.push({
@@ -483,6 +259,7 @@ function apply(b: Body, req: Request, m: Match): Value {
     binding,
     params,
     scope: chosen,
+    contract: parameterContract(b, chosen),
     chain: chosen.chain,
     indirect: chosen.dynamic || chosen.operation,
   });
@@ -502,6 +279,7 @@ function apply(b: Body, req: Request, m: Match): Value {
       place,
       path: values[0]?.path,
       refinement: values[0]?.refinement,
+      readonlyProjection: values[0]?.readonlyProjection,
       fresh: values[0]?.fresh,
     };
   }
@@ -519,7 +297,7 @@ function invokeClosure(b: Body, closure: Value, e: Expression<"call">): Value {
     e.callee.args.length
   )
     fail(span, "A function value does not accept type arguments", "overload");
-  const source = b.world.defaults.get(closure.type);
+  const source = closure.callable?.declaration;
   // Parameters are refined for this call only. A default expression belongs
   // to a statically identified declaration, never to a shared function type.
   const params = (source?.params ?? fn.params).map((p) => ({ ...p }));
@@ -527,8 +305,14 @@ function invokeClosure(b: Body, closure: Value, e: Expression<"call">): Value {
   if (!binding)
     fail(span, "Invalid callback argument count or labels", "overload");
   const values = args.map((arg, i) => {
-    const p = params[binding[i]![0]!]!;
-    return b.expr(arg.value, grouped(arg, p) ? undefined : p.type);
+    return b.expr(
+      arg.value,
+      argumentHint(b, arg, {
+        params,
+        positions: binding[i]!,
+        resolve: (t) => t,
+      }),
+    );
   });
   const { prepare, ordered, paths } = stageArguments(b, {
     span,
@@ -539,9 +323,9 @@ function invokeClosure(b: Body, closure: Value, e: Expression<"call">): Value {
     scope: source ?? b.scope,
     indirect: true,
   });
-  const implementation = b.world.callbacks.get(closure.type);
+  const implementation = closure.callable?.implementation;
   lend(b, paths, { fn: implementation, row: fn.row?.types });
-  forwardCallback(b, closure.type, span);
+  forwardCallback(b, closure, span);
   // Fetch the callee before any argument, including reordered labels.
   const prefix: IR[] = [];
   const target = b.store(closure.ir, prefix);

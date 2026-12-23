@@ -1,0 +1,4 @@
+pub trait Read<T>
+  fn read(self) -> T
+  fn read(self, offset: i32) -> T
+  fn build() -> i32

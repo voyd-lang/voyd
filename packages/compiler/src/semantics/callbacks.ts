@@ -88,8 +88,12 @@ export function checkStorageRow(source: Ty, target: Ty, span: Span) {
 
 /** Dynamic calls lack a statically selected body to specialize. A callback
  * parameter with an open row may forward the supplied requirements. */
-export function forwardCallback(b: Body, type: Ty, span: Span) {
-  const implementation = b.world.callbacks.get(type);
+export function forwardCallback(
+  b: Body,
+  { type, callable }: Pick<import("./ir.js").Value, "type" | "callable">,
+  span: Span,
+) {
+  const implementation = callable?.implementation;
   if (implementation) b.forward(implementation, span);
   b.require(
     type.fn?.row?.types.filter((t) => !implementation?.needs.has(t.id)) ?? [],

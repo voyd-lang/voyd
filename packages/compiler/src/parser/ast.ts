@@ -37,7 +37,7 @@ export type Pattern = Node & (
   | (PathLocation & { kind: "variant"; name: string; args: TypeNode[]; as?: string; asSpan?: Span; fields: (Named & { value: Pattern })[] })
   | { kind: "else" }
 );
-export type Arg = Node & { label?: string; mutable: boolean; value: Expr };
+export type Arg = Node & { label?: string; labelSpan?: Span; mutable: boolean; value: Expr };
 export type Handler = Node & { modeSpan?: Span; trait: TypeNode; name: string; mode: "tail" | "resume"; params: Param[]; body: Expr };
 export type Expr = Node & (
   | { kind: "number"; raw: string }

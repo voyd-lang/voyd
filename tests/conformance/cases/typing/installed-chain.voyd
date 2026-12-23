@@ -1,0 +1,13 @@
+trait Shift
+  fn add(~self, n: i32) -> ~self
+
+object Amount { n: i32 }
+
+impl Shift for Amount
+  fn add(~self, n: i32) -> ~self
+    self.n += n
+
+pub fn main() -> i32
+  with Shift = Amount { n: 20 }
+    let value = Shift::add(22)
+    value.n

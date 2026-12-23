@@ -2,7 +2,8 @@ import { StorageFlow, loopBody } from "./flow.js";
 import { rootName } from "./access.js";
 import { coerce } from "./coercion.js";
 import type { Loan } from "./access.js";
-import { checkStorageRow, retainRows } from "./callbacks.js";
+import { assign, binary } from "./operators.js";
+import { retainRows } from "./callbacks.js";
 import type { Mask } from "./requirements.js";
 import { lexicalExit, type ExitKind } from "./exits.js";
 import { handle, type Continuation } from "./effects.js";
@@ -35,7 +36,7 @@ import {
   type Scope,
   type Ty,
 } from "./types.js";
-import { call, input, invokeMethod } from "./calls.js";
+import { call, invokeMethod } from "./calls.js";
 import { planPattern } from "./patterns.js";
 
 export type Binding = {
@@ -49,6 +50,7 @@ export class Body {
   readonly types;
   readonly catalog;
   readonly relations;
+  selecting = false;
   locals = new Map<string, Binding>();
   loans: Loan[] = [];
   flow = new StorageFlow();
@@ -60,11 +62,31 @@ export class Body {
   }
   local(name: string) {
     const binding = this.locals.get(name);
-    if (!binding?.declared || binding.revision === this.revision(binding.span))
+    if (
+      !binding ||
+      binding.revision === undefined ||
+      binding.revision === this.revision(binding.span)
+    )
       return binding;
-    return { ...binding, value: { ...binding.value, type: binding.declared } };
+    const { value } = binding;
+    return {
+      ...binding,
+      value: {
+        ...value,
+        type: binding.declared ?? value.type,
+        callable: undefined,
+      },
+    };
   }
   storage(value: Value) {
+    if (value.readonlyProjection !== undefined)
+      fail(
+        value.ir.span,
+        "Field " +
+          value.readonlyProjection +
+          " may have narrower storage behind the trait object",
+        "access",
+      );
     const path = value.path;
     if (!path) return value;
     if (path.includes(".")) {
@@ -130,7 +152,14 @@ export class Body {
       const { name, mutable, nameSpan, span } = p.decl;
       const t = parameterType(p, this.types);
       const slot = get(span, i + offset, mutable ? "$place" : t.id);
-      const value = mutable ? atPlace(t, slot, name) : { type: t, ir: slot };
+      const implementation = this.world.callbackTargets.get(p);
+      const value = mutable
+        ? atPlace(t, slot, name)
+        : {
+            type: t,
+            ir: slot,
+            callable: implementation ? { implementation } : undefined,
+          };
       this.bind(
         name,
         { span: nameSpan ?? span, value, loan: mutable },
@@ -178,12 +207,23 @@ export class Body {
     fn.complete = true;
   }
 
-  require(types: Ty[], span: Span, operation?: string) {
+  require(
+    types: Ty[],
+    span: Span,
+    { operation, linked }: { operation?: string; linked?: boolean } = {},
+  ) {
     for (const t of types) {
       this.flow.request(
         (trait, id) => t.id === trait && (!operation || id === operation),
       );
       this.world.rows.add(this.fn, span, { trait: t.id, operation });
+      // Known call targets carry their concrete method specializations
+      // separately, even when the public signature closes the effect row.
+      if (!linked)
+        this.world.operations.rows?.add(this.fn, span, {
+          trait: t.id,
+          operation,
+        });
     }
   }
   requests(source: Checked, trait: string, id: string) {
@@ -195,10 +235,12 @@ export class Body {
     this.link(source, span);
   }
   link(source: Checked, span: Span, mask?: Mask) {
-    this.world.rows.forward(source, { caller: this.fn, span, mask });
+    const edge = { caller: this.fn, span, mask };
+    this.world.rows.forward(source, edge);
+    this.world.operations.rows?.forward(source, edge);
   }
   coerce(v: Value, t: Ty, span: Span): Value {
-    return coerce(this, v, t, span);
+    return coerce(this, v, t, v.resultSpan ?? span);
   }
   expr(e: Expr, expected?: Ty, discard = false): Value {
     const { span } = e;
@@ -255,13 +297,9 @@ export class Body {
         );
         return {
           type: builtin("String"),
-          ir: runtime(
-            span,
-            "text",
-            "String",
-            parts.map((p) => p.ir),
-            { types: parts.map((p) => p.type.id) },
-          ),
+          ir: runtime(span, "text", "String", parts.map(snapshot), {
+            types: parts.map((p) => p.type.id),
+          }),
         };
       }
       case "name": {
@@ -299,15 +337,22 @@ export class Body {
             );
             items.push(last.ir);
           });
-          return { type: last.type, ir: block(items, span), fresh: last.fresh };
+          return {
+            type: last.type,
+            ir: block(items, span),
+            resultSpan: last.resultSpan ?? e.items.at(-1)?.span,
+            fresh: last.fresh,
+            callable: last.callable,
+          };
         });
       case "let": {
         const type = e.type && this.types.resolve(e.type, this.scope);
         const v = this.expr(e.value, type);
         const stored = type ? this.coerce(v, type, e.value.span) : v;
-        return this.void(
-          block(this.bindPattern(e.pattern, stored, e.mutable), span),
-        );
+        const items = this.bindPattern(e.pattern, stored, e.mutable);
+        if (v.type.id === "never")
+          return { type: v.type, ir: block(items, span, "never") };
+        return this.void(block(items, span));
       }
       case "if":
       case "match":
@@ -368,7 +413,9 @@ export class Body {
         const value = e.value
           ? this.expr(e.value, result)
           : this.void(unit(span));
-        const returned = result ? this.coerce(value, result, span) : value;
+        const returned = result
+          ? this.coerce(value, result, e.value?.span ?? span)
+          : value;
         this.owner.returns.push(returned.type);
         return {
           type: builtin("never"),
@@ -383,8 +430,7 @@ export class Body {
           e.left,
           expected && isNumber(expected) ? expected : undefined,
         );
-        const right = this.expr(e.right, left.type);
-        return this.binary(e.op, left, right, span);
+        return binary(this, left, { op: e.op, right: e.right, span, expected });
       }
       case "unary": {
         if (e.op === "-" && e.value.kind === "number")
@@ -393,6 +439,7 @@ export class Body {
             expected,
           );
         const v = this.expr(e.value, expected);
+        if (v.type.id === "never") return v;
         if (!isNumber(v.type) && e.op !== "not")
           return invokeMethod(this, v, { span, name: e.op, args: [] });
         if (e.op === "+" && isNumber(v.type)) return v;
@@ -403,52 +450,8 @@ export class Body {
           ir: { kind: "unary", op: e.op, value: v.ir, type: v.type.id, span },
         };
       }
-      case "assign": {
-        if (e.left.kind === "index" && e.op === "=")
-          return subscript(this, e.left, e.right);
-        if (e.left.kind === "tuple" && e.op === "=") {
-          const items: IR[] = [];
-          const rhs = this.expr(e.right);
-          if (
-            rhs.type.kind !== "tuple" ||
-            rhs.type.args.length !== e.left.items.length
-          )
-            fail(span, "Incompatible tuple assignment");
-          const v = { type: rhs.type, ir: this.store(snapshot(rhs), items) };
-          e.left.items.forEach((n, i) => {
-            const lhs = this.storage(this.expr(n));
-            if (!lhs.place)
-              fail(
-                n.span,
-                "Tuple assignment requires writable storage",
-                "access",
-              );
-            const part = this.coerce(
-              project(this, v, String(i), n.span),
-              lhs.type,
-              n.span,
-            );
-            checkStorageRow(part.type, lhs.type, n.span);
-            this.written(lhs);
-            items.push(
-              runtime(n.span, "write", "void", [lhs.place, snapshot(part)]),
-            );
-          });
-          return this.void(block(items, span));
-        }
-        const lhs = this.storage(this.expr(e.left));
-        if (!lhs.place)
-          fail(span, "Cannot assign to immutable storage", "access");
-        const rhs = this.expr(e.right, lhs.type);
-        const v =
-          e.op === "=" ? rhs : this.binary(e.op.slice(0, -1), lhs, rhs, span);
-        const assigned = this.coerce(v, lhs.type, span);
-        checkStorageRow(assigned.type, lhs.type, span);
-        this.written(lhs);
-        return this.void(
-          runtime(span, "write", "void", [lhs.place, snapshot(assigned)]),
-        );
-      }
+      case "assign":
+        return assign(this, e);
       case "try":
       case "with":
         return handle(this, e, expected, discard);
@@ -465,50 +468,6 @@ export class Body {
     }
   }
 
-  binary(op: string, a: Value, b: Value, span: Span): Value {
-    const compare = ["==", "!=", "<", "<=", ">=", ">"].includes(op);
-    if (
-      !isNumber(a.type) &&
-      !["==", "!="].includes(op) &&
-      a.type.id !== "String" &&
-      a.type.id !== "bool"
-    )
-      return invokeMethod(this, a, { name: op, span, args: [input(b)] });
-    if (op === "%" && a.type.id.startsWith("f"))
-      fail(span, "Remainder requires integer operands");
-    this.relations.check(b.type, a.type, this.scope.module, span);
-    const type = compare ? this.types.get("bool") : a.type;
-    if (
-      (op === "==" || op === "!=") &&
-      !isNumber(a.type) &&
-      a.type.id !== "bool"
-    ) {
-      if (!this.catalog.implements(a.type, this.types.standard("Eq", [a.type])))
-        fail(span, "Type " + a.type.id + " has no equality implementation");
-      const eq = runtime(span, "equal", "bool", [a.ir, b.ir], {
-        types: [a.type.id],
-      });
-      return {
-        type,
-        ir:
-          op === "=="
-            ? eq
-            : { kind: "unary", op: "not", value: eq, type: "bool", span },
-      };
-    }
-    if (op === "+" && type.id === "String")
-      return { type, ir: runtime(span, "concat", "String", [a.ir, b.ir]) };
-    if (
-      op === "and" || op === "or"
-        ? a.type.id !== "bool"
-        : !isNumber(a.type) && !(compare && a.type.id === "bool")
-    )
-      fail(span, "Operator " + op + " cannot be applied to " + a.type.id);
-    return {
-      type,
-      ir: { kind: "binary", span, type: type.id, op, left: a.ir, right: b.ir },
-    };
-  }
   condition(e: Expr): IR {
     const v = this.expr(e, this.types.get("bool"));
     if (v.type.id !== "bool") fail(e.span, "Condition requires bool");
@@ -524,9 +483,13 @@ export class Body {
       const local = this.store(storage, items);
       this.bind(name, {
         span,
-        value: mutable
-          ? atPlace(value.type, local, name)
-          : { type: value.type, ir: local },
+        revision: mutable && value.callable ? this.revision(span) : undefined,
+        value: {
+          ...(mutable
+            ? atPlace(value.type, local, name)
+            : { type: value.type, ir: local }),
+          callable: value.callable,
+        },
       });
     } else {
       const stable = { type: value.type, ir: this.store(value.ir, items) };

@@ -1,0 +1,7 @@
+use self::traits::Read
+type Identity<T> = T
+type Source<T> = Identity<Read<T>>
+pub type Numbers = Source<i32>
+pub type Counts = Source<i32>
+pub use Numbers::read as fetch
+pub use Numbers::all

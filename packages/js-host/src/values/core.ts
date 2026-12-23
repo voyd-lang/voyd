@@ -16,6 +16,58 @@ export function tuple(type: string, items: unknown[]): unknown[] {
 
 const tag = Symbol("Voyd type");
 export type ValueRecord = Record<string, unknown> & { [tag]: string };
+export type TraitObject = {
+  witness: string;
+  value: unknown;
+  projections?: Record<string, string>;
+};
+
+export function isTraitObject(value: unknown): value is TraitObject {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    (value as ValueRecord)[tag] === "$trait"
+  );
+}
+
+/** Fields of an intersection refer to the concrete receiver. In particular,
+ * user fields named value or witness must never expose the wrapper itself. */
+function concrete(value: unknown): unknown {
+  while (isTraitObject(value)) value = value.value;
+  return value;
+}
+
+/** Replacing an exact projected payload keeps the original choice of
+ * implementation, including indirect witnesses inside a tuple. */
+function replacePayload(original: unknown, value: unknown): unknown {
+  if (isTraitObject(original))
+    return record("$trait", {
+      ...original,
+      value: replacePayload(original.value, value),
+    });
+  if (Array.isArray(original) && tuples.has(original) && Array.isArray(value))
+    return tuple(
+      typeOf(original),
+      original.map((item, i) => replacePayload(item, value[i])),
+    );
+  return value;
+}
+
+function field(ctx: Context, value: unknown, name: string): unknown {
+  while (isTraitObject(value)) {
+    const target = value.projections?.["read:" + name];
+    if (target) return ctx.invokeSync({ target, captures: [] }, [value.value]);
+    value = value.value;
+  }
+  return (value as Record<string, unknown>)[name];
+}
+
+export function payload(place: Place<TraitObject>): Place {
+  return {
+    get: () => place.get().value,
+    set: (value) => place.set(record("$trait", { ...place.get(), value })),
+  };
+}
 
 /** Fields are untrusted identifiers. Keep them separate from JS prototypes and type tags. */
 export function record<T extends Record<string, unknown>>(
@@ -81,25 +133,31 @@ export function cell<T>(value: T): Place<T> {
   };
 }
 
-function lens(
-  place: Place<Record<string, unknown> | unknown[]>,
-  name: string,
-): Place {
+function lens(ctx: Context, place: Place, name: string): Place {
   return {
-    get: () => {
-      const parent = place.get();
-      return Array.isArray(parent) ? parent[Number(name)] : parent[name];
-    },
+    get: () => field(ctx, place.get(), name),
     set(value) {
       // Re-read the parent after evaluating the RHS to keep sibling writes.
-      const parent = place.get();
+      let target = place;
+      let parent = target.get();
+      while (isTraitObject(parent)) {
+        target = payload(target as Place<TraitObject>);
+        const update = parent.projections?.["write:" + name];
+        if (update) {
+          ctx.invokeSync({ target: update, captures: [] }, [target, value]);
+          return;
+        }
+        parent = parent.value;
+      }
       if (Array.isArray(parent)) {
         const items = parent.slice();
         items[Number(name)] = value;
-        place.set(tuple(typeOf(parent), items));
+        target.set(tuple(typeOf(parent), items));
         return;
       }
-      place.set(record(typeOf(parent), { ...parent, [name]: value }));
+      target.set(
+        record(typeOf(parent), { ...(parent as ValueRecord), [name]: value }),
+      );
     },
   };
 }
@@ -143,7 +201,7 @@ export const corePrimitives: Primitives = {
   cell: (_ctx, _site, [value]) => cell(value),
   read: (_ctx, _site, [place]) => place.get(),
   write: (_ctx, _site, [place, value]) => place.set(value),
-  lens: (_ctx, site, [place]) => lens(place, site.name!),
+  lens: (ctx, site, [place]) => lens(ctx, place, site.name!),
   copy: (_ctx, _site, [value]) => copy(value),
   record: (ctx, site, args) => {
     const fields = Object.create(null);
@@ -161,7 +219,10 @@ export const corePrimitives: Primitives = {
     });
     return record(site.type, fields);
   },
-  field: (_ctx, site, [value]) => value[site.name!],
+  field: (ctx, site, [value]) => field(ctx, value, site.name!),
+  trait_payload: (_ctx, _site, [value]) => concrete(value),
+  trait_rebind: (_ctx, _site, [original, value]) =>
+    replacePayload(original, value),
   is: (_ctx, site, [value]) => matches(value, site.name!),
   tuple: (_ctx, site, args) => tuple(site.type, args),
   array: (_ctx, site, args) => brand(args, site.type),

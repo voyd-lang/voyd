@@ -64,6 +64,31 @@ describe("host value storage", () => {
     expect(typeOf(current.get())).toBe(typeOf(tuple));
   });
 
+  it("re-reads nested witnesses when a field lens outlives a receiver replacement", () => {
+    const { ctx, site } = fixture();
+    const boxed = (witness: string, value: unknown) =>
+      record("$trait", { witness, value });
+    const current = cell(boxed("A", record("A", { value: 1, witness: 2 })));
+    const field = ops.lens(ctx, { ...site, name: "value" }, [
+      current,
+    ]) as Place<number>;
+    const next = boxed(
+      "Base",
+      boxed("B", record("B", { value: 3, witness: 4 })),
+    );
+    current.set(copy(next));
+    field.set(5);
+    expect(field.get()).toBe(5);
+    expect(ops.field(ctx, { ...site, name: "witness" }, [current.get()])).toBe(
+      4,
+    );
+    expect(current.get()).toMatchObject({
+      witness: "Base",
+      value: { witness: "B", value: { value: 5, witness: 4 } },
+    });
+    expect(ops.field(ctx, { ...site, name: "value" }, [next])).toBe(3);
+  });
+
   it("keeps a wrapping probe chain reachable after deleting a colliding entry", () => {
     const { ctx, site, make } = fixture();
     const table = make();

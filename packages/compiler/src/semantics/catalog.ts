@@ -1,5 +1,6 @@
 import type { Declaration, FnDecl } from "../parser/ast.js";
 import { fail } from "../source.js";
+import { hasWitness } from "./witness.js";
 import type { Program, SymbolRef } from "./modules.js";
 import {
   byName,
@@ -253,8 +254,7 @@ export class Catalog {
   derives(t: Ty, kind: string, seen = new Set<string>()): boolean {
     if (seen.has(t.id)) return true;
     seen.add(t.id);
-    if (t.kind === "fn" || t.kind === "trait" || t.kind === "param")
-      return false;
+    if (t.kind === "fn" || hasWitness(t) || t.kind === "param") return false;
     if (t.origin?.id === "Ref") return true;
     const check = (v: Ty) => {
       if (this.derives(v, kind, seen)) return true;

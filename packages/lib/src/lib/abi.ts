@@ -49,7 +49,6 @@ export type Signature = {
   result: TypeId;
   effects: string[];
   span: Span;
-  suspend?: boolean;
 };
 export type Site = {
   span: Span;

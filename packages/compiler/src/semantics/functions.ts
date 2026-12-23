@@ -1,6 +1,6 @@
 import type { Expr, Expression, Pattern } from "../parser/ast.js";
 import { fail, type Span } from "../source.js";
-import { segment, type Access } from "./access.js";
+import { checkVisibility, segment, type Access } from "./access.js";
 import { Body, type Binding } from "./body.js";
 import type { Checked } from "./check.js";
 import { infer, substitute } from "./relations.js";
@@ -27,7 +27,7 @@ export function lambda(b: Body, e: Expression<"lambda">, expected?: Ty): Value {
       fail(decl.span, "Cannot infer callback parameter " + decl.name);
     if (
       target &&
-      (decl.mutable !== target.decl.mutable ||
+      ((!b.selecting && decl.mutable !== target.decl.mutable) ||
         decl.optional !== target.decl.optional)
     )
       fail(
@@ -42,7 +42,7 @@ export function lambda(b: Body, e: Expression<"lambda">, expected?: Ty): Value {
       params.push({ ...p, decl: { ...p.decl, name: "_" } });
   const result = e.result
     ? b.types.resolve(e.result, b.scope)
-    : hint?.result && !hasParam(hint.result)
+    : hint?.result && !b.unresolved(hint.result)
       ? hint.result
       : undefined;
   const { child, captures } = lift(b, {
@@ -52,7 +52,8 @@ export function lambda(b: Body, e: Expression<"lambda">, expected?: Ty): Value {
     result,
     mode: "value",
   });
-  child.finish(child.expr(e.body, result, result?.id === "void"));
+  const bodyHint = result ?? (hint?.result.fn ? hint.result : undefined);
+  child.finish(child.expr(e.body, bodyHint, result?.id === "void"));
   const declared = b.types.row(e.row, b.scope);
   const effects = child.fn.view.effects.map((id) => b.types.get(id));
   if (
@@ -69,12 +70,10 @@ export function lambda(b: Body, e: Expression<"lambda">, expected?: Ty): Value {
         open: false,
       };
   const type = b.types.function({ params, result: child.fn.result!, row });
-  return closure(
-    child.fn,
-    closed ? type : b.world.callable(type, child.fn),
-    captures,
-    e.span,
-  );
+  return {
+    ...closure(child.fn, type, captures, e.span),
+    callable: closed ? undefined : { implementation: child.fn },
+  };
 }
 
 export function functionValue(
@@ -94,39 +93,48 @@ export function functionValue(
         .filter((c) => !c.operation);
   if (!targets.length)
     fail(e.span, "Unknown name " + e.name + " in this scope", "resolve");
-  const choices = targets.flatMap((c) => {
-    if (e.args.length && e.args.length !== c.decl.generics.length) return [];
-    const env = b.types.variables(c.decl.generics, c.module, c.env);
-    const sig = b.catalog.signature({ ...c, env });
-    const slots = new Map<string, Ty>();
-    e.args.forEach((t, i) =>
-      slots.set(
-        env.get(c.decl.generics[i]!.name)!.id,
-        b.types.resolve(t, b.scope),
-      ),
-    );
-    const hint = expected?.fn;
-    if (hint) {
-      if (sig.params.length !== hint.params.length) return [];
-      for (const [i, p] of sig.params.entries()) {
-        const target = hint.params[i]!;
-        if (
-          target.decl.mutable !== p.decl.mutable ||
-          target.decl.label !== p.decl.label ||
-          target.decl.optional !== p.decl.optional
-        )
-          return [];
-        infer(p.type, target.type, slots);
-        infer(target.type, p.type, slots);
-        const source = substitute(b.types, p.type, slots),
-          want = substitute(b.types, target.type, slots);
-        if (!hasParam(source) && !hasParam(want) && !same(source, want))
-          return [];
+  const choices = targets
+    .flatMap((c) => {
+      if (e.args.length && e.args.length !== c.decl.generics.length) return [];
+      const env = b.types.variables(c.decl.generics, c.module, c.env);
+      const sig = b.catalog.signature({ ...c, env });
+      const slots = new Map<string, Ty>();
+      e.args.forEach((t, i) =>
+        slots.set(
+          env.get(c.decl.generics[i]!.name)!.id,
+          b.types.resolve(t, b.scope),
+        ),
+      );
+      const hint = expected?.fn;
+      if (hint) {
+        if (sig.params.length !== hint.params.length) return [];
+        for (const [i, p] of sig.params.entries()) {
+          const target = hint.params[i]!;
+          if (
+            (!b.selecting && target.decl.mutable !== p.decl.mutable) ||
+            target.decl.label !== p.decl.label ||
+            target.decl.optional !== p.decl.optional
+          )
+            return [];
+          infer(p.type, target.type, slots);
+          infer(target.type, p.type, slots);
+          const source = substitute(b.types, p.type, slots),
+            want = substitute(b.types, target.type, slots);
+          if (!hasParam(source) && !hasParam(want) && !same(source, want))
+            return [];
+        }
       }
-    }
-    return [{ sig, slots }];
-  });
-  if (choices.length !== 1)
+      const score = hint
+        ? sig.params.reduce(
+            (sum, p) =>
+              sum + (hasParam(p.type) ? (p.type.kind === "param" ? 0 : 2) : 6),
+            0,
+          )
+        : 0;
+      return [{ sig, slots, score }];
+    })
+    .sort((a, b) => b.score - a.score);
+  if (!choices.length || choices[0]!.score === choices[1]?.score)
     fail(e.span, "Cannot identify a unique overload for " + e.name, "overload");
   const { sig: choice, slots } = choices[0]!;
   if (choice.result && expected?.fn)
@@ -139,7 +147,7 @@ export function functionValue(
   );
   for (const [name, t] of choice.env) {
     const actual = env.get(name)!;
-    if (hasParam(actual) && ![...b.scope.env.values()].includes(actual))
+    if (b.unresolved(actual))
       fail(
         e.span,
         "Cannot infer type argument " + name + " of " + choice.decl.name,
@@ -153,6 +161,7 @@ export function functionValue(
       );
   }
   const sig = b.catalog.signature({ ...choice, env });
+  checkVisibility(b, sig, e.span);
   const fn = b.world.function(sig, e.span);
   b.world.analysis.references.push({
     span: e.nameSpan ?? e.span,
@@ -168,9 +177,11 @@ export function functionValue(
     result: fn.result!,
     row,
   });
-  const value = closed ? { ...type } : b.world.callable(type, fn);
-  if (sig.params.some((p) => p.decl.default)) b.world.defaults.set(value, sig);
-  return closure(fn, value, [], e.span);
+  const declaration = sig.params.some((p) => p.decl.default) ? sig : undefined;
+  return {
+    ...closure(fn, type, [], e.span),
+    callable: { implementation: closed ? undefined : fn, declaration },
+  };
 }
 
 export function closure(
@@ -230,8 +241,12 @@ export function lift(
     const binding: Binding = {
       ...source,
       declared: mode === "value" ? undefined : source.declared,
-      value:
-        slot.type === "$place" ? atPlace(type, slot, name) : { type, ir: slot },
+      value: {
+        ...(slot.type === "$place"
+          ? atPlace(type, slot, name)
+          : { type, ir: slot }),
+        callable: source.value.callable,
+      },
     };
     child.locals.set(name, binding);
   });

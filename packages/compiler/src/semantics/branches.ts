@@ -28,14 +28,19 @@ export function branches(
     e.kind === "match"
       ? matchArms(context, e, prefix)
       : b.scoped(e.span, () => ifArms(context, e));
-  const hint = discard
-    ? b.types.get("void")
-    : (expected ??
-      b.relations.join(
-        arms.map((arm) => arm.value.type),
-        b.scope.module,
-        e.span,
-      ));
+  const terminal =
+    !arms.at(-1)?.condition &&
+    arms.every((arm) => arm.value.type.id === "never");
+  const hint = terminal
+    ? b.types.get("never")
+    : discard
+      ? b.types.get("void")
+      : (expected ??
+        b.relations.join(
+          arms.map((arm) => arm.value.type),
+          b.scope.module,
+          e.span,
+        ));
   const type = retainRows(
     b.types,
     hint,
@@ -154,7 +159,11 @@ function matchArms(
       return {
         // Exhaustiveness proves the final pattern if no earlier guard succeeded.
         condition: index === e.cases.length - 1 ? undefined : plan.condition,
-        value: { type: result.type, ir: block([...bindings, result.ir], span) },
+        value: {
+          type: result.type,
+          resultSpan: result.resultSpan ?? body.span,
+          ir: block([...bindings, result.ir], span),
+        },
       };
     }),
   );

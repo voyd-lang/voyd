@@ -54,7 +54,7 @@ const binary = (op: string, left: IR, right: IR): IR => ({
 });
 const fn = (name: string, params: TypeId[], body: IR): FunctionView => ({
   id: `$${name}`,
-  exportName: name,
+  exportNames: [name],
   span,
   params,
   result: body.type,

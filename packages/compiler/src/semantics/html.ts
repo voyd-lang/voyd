@@ -41,7 +41,7 @@ export function html(b: Body, e: Expression<"html">, expected?: Ty): Value {
       checked: checkedChildren(
         b,
         e,
-        hasParam(childType) ? undefined : childType,
+        childType && !b.unresolved(childType) ? childType : undefined,
       ),
     });
   } else if (e.children.length) {
@@ -60,7 +60,7 @@ export function html(b: Body, e: Expression<"html">, expected?: Ty): Value {
     expected,
     span: e.span,
     nameSpan: tagSpan,
-    typeArgs: types.some(hasParam) ? undefined : types,
+    typeArgs: types.some((t) => b.unresolved(t)) ? undefined : types,
   });
 }
 
@@ -106,7 +106,7 @@ function attributes(
     // Check in source order and reuse this IR in the ordinary call. A
     // generic attribute can determine the child type without a result hint.
     const target = substitute(b.types, param.type, slots);
-    const generic = hasParam(target);
+    const generic = b.unresolved(target);
     const checked = b.expr(attr.value, generic ? undefined : target);
     if (generic) {
       const payload = param.decl.optional

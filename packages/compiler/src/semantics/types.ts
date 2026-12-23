@@ -53,6 +53,17 @@ const internal = ["~self", "$place", "$missing", "$continuation"];
 // Quoted field names and labels can contain the delimiters used in type IDs.
 export const labelKey = (value: string) =>
   /^[\p{L}_][\p{L}\p{N}_]*$/u.test(value) ? value : JSON.stringify(value);
+/** Input matching ignores a callback's permission and capability checks.
+ * They are enforced on the selected declaration, including through UFCS. */
+export function argumentShape(type: Ty): string {
+  if (!type.fn) return type.id;
+  const inputs = type.fn.params.map(({ decl, type }) => [
+    decl.label,
+    decl.optional,
+    argumentShape(type),
+  ]);
+  return JSON.stringify(["callback", inputs, argumentShape(type.fn.result)]);
+}
 export const isNumber = (t: Ty): boolean =>
   ["i32", "i64", "f32", "f64"].includes(t.id);
 export const options = (t: Ty) => (t.kind === "union" ? t.variants : [t]);

@@ -1,0 +1,13 @@
+trait Query
+  fn first(self) -> i32
+  fn second(self) -> i32
+fn one() = Query::first()
+fn two() = Query::second()
+
+pub fn main(): () -> i32
+  var f = one
+  f = two
+  try open
+    f()
+  Query::first(tail):
+    tail(4)

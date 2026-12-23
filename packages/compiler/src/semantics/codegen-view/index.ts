@@ -26,14 +26,14 @@ export type IR = { type: TypeId; span: Span } & (
 export type FunctionView = {
   id: string;
   debugName?: string;
-  exportName?: string;
+  /** Public entry names, including aliases of the same declaration. */
+  exportNames: string[];
   span: Span;
   effects: string[];
   params: TypeId[];
   locals: TypeId[];
   result: TypeId;
   body: IR;
-  suspend?: boolean;
 };
 export type ProgramCodegenView = {
   functions: FunctionView[];

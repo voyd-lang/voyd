@@ -85,3 +85,31 @@ export function checkConflicts(
     }
   }
 }
+
+/** Taking a method as a function value has exactly the visibility of a direct call. */
+export function checkVisibility(
+  b: Body,
+  sig: import("./catalog.js").Signature,
+  span: Span,
+) {
+  const { decl } = sig;
+  if (
+    sig.trait?.origin &&
+    sig.trait.origin.module !== b.scope.module &&
+    !sig.trait.origin.decl.pub
+  )
+    fail(
+      span,
+      "Trait " +
+        sig.trait.name +
+        " is private to " +
+        sig.trait.origin.module.name,
+      "access",
+    );
+  if (sig.receiver && !sig.trait && sig.module !== b.scope.module && !decl.pub)
+    fail(
+      span,
+      "Method " + decl.name + " is private to " + sig.module.name,
+      "access",
+    );
+}

@@ -1,3 +1,5 @@
+import type { Signature } from "./catalog.js";
+import type { Checked } from "./check.js";
 import { segment } from "./access.js";
 import type { Span } from "../source.js";
 import type { IR, Site } from "./codegen-view/index.js";
@@ -6,9 +8,16 @@ import type { Ty } from "./types.js";
 export type Value = {
   type: Ty;
   ir: IR;
+  /** The value-producing expression in a multi-statement source block. */
+  resultSpan?: Span;
+  /** Only this value denotes the known declaration or operation set. These
+   * facts cannot be interned with a public function type. */
+  callable?: { implementation?: Checked; declaration?: Signature };
   /** A writable projection of storage. Expressions preparing it execute exactly once. */
   place?: IR;
   path?: string;
+  /** A wider structural field of an existential can be read but not lent. */
+  readonlyProjection?: string;
   /** Version supporting this projection, checked at the start of write access. */
   refinement?: { declaration: Span; version: number };
   /** The only independent owner of a fresh collection may move it. */

@@ -169,3 +169,46 @@ pub fn nested_witness() -> i32
   let n = out.op?.result(x: 3, y: 4) ?? -1
   make().result(x: 1, y: 2) + converted.operator.result(x: 2, y: 3) +
     tuple.0.result(x: tuple.1, y: 1) + spread.operator.result(x: 5, y: 10) + n
+
+trait Lookup
+  fn get(self, n: i32, { other second: i32 = n * 2 }) -> i32
+
+object Table {}
+impl Lookup for Table
+  fn get(self, first: i32, { other third: i32 }) -> i32
+    first + third
+
+pub fn trait_default() -> i32
+  let table: Lookup = Table {}
+  assert(table.get(14) == 42)
+  assert(Table {}.Lookup::get(14) == 42)
+  with Lookup = Table {}
+    Lookup::get(14)
+
+fn amount({ n: i64, factor: i64 = 3 }) -> i64
+  n * factor
+
+fn describe<T>(x: T) -> i32 = 1
+fn describe(x: i32) -> i32 = x
+
+pub fn function_choice() -> i32
+  let f: fn(i32) -> i32 = describe
+  f(amount({ n: 14 }).to_i32())
+
+impl Table
+  fn select<T>(self, items: Array<T>) -> Array<T> = items
+
+fn select(table: Table, items: Array<i32>) -> Array<i32> = [1]
+
+pub fn empty_arg() -> i32
+  let items: Array<i32> = Table {}.select([])
+  42 + items.len()
+
+fn never_result(ok: bool)
+  if ok:
+    return 42
+  else:
+    let item = panic("no result")
+
+pub fn never_operand() -> i32
+  if true then: never_result(true) else: panic("no value") + 1

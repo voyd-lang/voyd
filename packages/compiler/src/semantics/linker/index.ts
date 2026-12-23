@@ -1,5 +1,10 @@
 import type { Analysis, CompileOptions, Module, Span } from "../../api.js";
-import { parse, type Decl, type Declaration } from "../../parser/index.js";
+import {
+  parse,
+  type Decl,
+  type Declaration,
+  type TypeNode,
+} from "../../parser/index.js";
 import { fail } from "../../source.js";
 import type { BoundModule, Program, SymbolRef } from "../modules.js";
 import { Sources, type ModuleSource } from "./sources.js";
@@ -18,6 +23,9 @@ export const link = (options: CompileOptions, analysis: Analysis): Program =>
   new Linker(options, analysis).link();
 
 type Use = Declaration<"use">;
+type AliasTarget =
+  | { symbol: SymbolRef; qualifier?: SymbolRef }
+  | { parameter: number };
 type Directory = { name: string; package: string };
 type Selection = { refs: SymbolRef[]; directory?: Directory };
 type Scope = {
@@ -63,14 +71,19 @@ class Linker {
         this.#navigation.use(module, use, ref);
       }
       this.#implicit(module)?.exports.forEach((refs, name) => {
-        if (!module.symbols.has(name)) module.symbols.set(name, refs);
+        const visible = wildcardMembers(refs);
+        if (visible?.length && !module.symbols.has(name))
+          module.symbols.set(name, visible);
       });
       this.#navigation.bindings(module);
       for (const path of paths) this.#navigation.path(module, path);
       modules.push(module);
     }
     const roots = modules.filter((m) => m === entry || m.name === m.package);
-    return { modules, entry, api: publicApi(roots, this.#members) };
+    const api = publicApi(roots, this.#members, (ref) =>
+      this.#aliasTarget(ref),
+    );
+    return { modules, entry, api };
   }
 
   #imports() {
@@ -169,12 +182,10 @@ class Linker {
       fail(use.span, "A wildcard import cannot have one alias", "resolve");
     const ref = refs[0];
     if (ref.decl.kind !== "mod") return this.#namespace(ref);
-    // A module wildcard carries module values and nested modules one level.
-    // Explicit operation re-exports remain available by selected name only.
     const result: Namespace = new Map();
     const add = (items: SymbolRef[], name: string) => {
-      const visible = items.filter((item) => item.owner?.decl.kind !== "trait");
-      if (visible.length) result.set(name, visible);
+      const visible = wildcardMembers(items);
+      if (visible?.length) result.set(name, visible);
     };
     if (only)
       add(
@@ -188,31 +199,51 @@ class Linker {
   }
 
   #namespace(ref: SymbolRef): Namespace | undefined {
-    const { decl } = ref;
     const cached = this.#members.get(ref);
-    if (cached || decl.kind !== "alias" || decl.type.kind !== "name")
-      return cached;
+    if (cached || ref.decl.kind !== "alias") return cached;
+    const target = this.#aliasTarget(ref);
+    if (!target || "parameter" in target) return;
+    const members = this.#members.get(target.symbol);
+    const owner = target.qualifier;
+    if (!members || !owner) return members;
+    // Keep the member's declaration and defining module, but specialize
+    // both variant types and trait operations through the visible alias.
+    const projected: Namespace = new Map();
+    for (const [name, group] of members)
+      projected.set(
+        name,
+        group.map((member) => ({ ...member, owner })),
+      );
+    this.#members.set(ref, projected);
+    return projected;
+  }
+
+  /** Find the declaration providing a namespace, without resolving types.
+   * An alias may return one of its parameters. Pass its index to the caller
+   * so the argument is looked up where it was written. */
+  #aliasTarget(ref: SymbolRef): AliasTarget | undefined {
+    const { decl } = ref;
+    if (decl.kind !== "alias" || decl.type.kind !== "name")
+      return { symbol: ref };
     if (this.#resolving.has(ref)) return;
+    const resolve = (node: TypeNode | undefined): AliasTarget | undefined => {
+      if (node?.kind !== "name") return;
+      const parameter = decl.generics.findIndex((g) => g.name === node.name);
+      if (parameter >= 0) return { parameter };
+      const source = this.#walk(ref.module, node.name, node.span).refs[0];
+      const target = source && this.#aliasTarget(source);
+      return target && "parameter" in target
+        ? resolve(node.args[target.parameter])
+        : target;
+    };
     this.#resolving.add(ref);
     try {
-      const target = this.#walk(ref.module, decl.type.name, decl.type.span)
-        .refs[0];
-      const members = target && this.#namespace(target);
-      if (!members || (!decl.generics.length && !decl.type.args.length))
-        return members;
-      // Preserve the defining module and nominal declaration. Only the path
-      // used to specialize the variant changes, including across re-exports.
-      const projected: Namespace = new Map();
-      for (const [name, group] of members) {
-        projected.set(
-          name,
-          group.map((member) =>
-            member.decl.kind === "object" ? { ...member, owner: ref } : member,
-          ),
-        );
-      }
-      this.#members.set(ref, projected);
-      return projected;
+      const target = resolve(decl.type);
+      return target &&
+        "symbol" in target &&
+        (decl.generics.length || decl.type.args.length)
+        ? { symbol: target.symbol, qualifier: ref }
+        : target;
     } finally {
       this.#resolving.delete(ref);
     }
@@ -274,7 +305,7 @@ class Linker {
       refs:
         module.symbols.get(first) ??
         this.#pending(module, first, true) ??
-        this.#implicit(module)?.exports.get(first) ??
+        wildcardMembers(this.#implicit(module)?.exports.get(first)) ??
         [],
     };
   }
@@ -402,11 +433,21 @@ const empty: Selection = { refs: [] };
 const bindingName = (use: Use) =>
   use.alias ?? (use.name === "self" ? use.path.split("::").at(-2)! : use.name);
 
+/** Both explicit module wildcards and the implicit prelude select one level
+ * of exports. Request contextual operations by name or from a trait wildcard. */
+const wildcardMembers = (items?: SymbolRef[]) => {
+  const operation = (ref: SymbolRef) => ref.decl.kind === "fn" && !!ref.owner;
+  return items?.some(operation)
+    ? items.filter((item) => !operation(item))
+    : items;
+};
+
 /** Public methods travel with their receiver, including receivers exposed
  * through transparent aliases and the nominal variants of exported unions. */
 const publicApi = (
   roots: BoundModule[],
   members: Map<SymbolRef, Namespace>,
+  resolveAlias: (ref: SymbolRef) => AliasTarget | undefined,
 ) => {
   const api = new Set<Decl>();
   const visit = (ref: SymbolRef) => {
@@ -416,9 +457,8 @@ const publicApi = (
     if (decl.kind === "mod") module.exports.forEach(visitGroup);
     if (decl.kind === "union") members.get(ref)?.forEach(visitGroup);
     if (decl.kind === "alias" && decl.type.kind === "name") {
-      const name = decl.type.name;
-      if (!decl.generics.some((g) => g.name === name))
-        visitGroup(module.lookup(name));
+      const target = resolveAlias(ref);
+      if (target && "symbol" in target) visit(target.symbol);
     }
   };
   const visitGroup = (refs: SymbolRef[]) => refs.forEach(visit);

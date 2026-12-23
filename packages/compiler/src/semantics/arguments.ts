@@ -1,6 +1,7 @@
 import type { Arg } from "../parser/ast.js";
 import { fail, type Span } from "../source.js";
 import { overlaps } from "./access.js";
+import type { Signature } from "./catalog.js";
 import type { Body } from "./body.js";
 import { checkStorageRow, forwardCallback, retainRows } from "./callbacks.js";
 import type { IR } from "./codegen-view/index.js";
@@ -18,7 +19,28 @@ type Plan = {
   values: Value[];
   chain?: boolean;
   indirect?: boolean;
+  contract?: Signature;
 };
+
+/** Trait defaults run where the requirement was written. Implementations
+ * may use different local names for the same labeled or positional inputs. */
+export function parameterContract(
+  b: Body,
+  sig: Signature,
+): Signature | undefined {
+  const owner = sig.trait?.origin?.decl;
+  if (!owner || owner.kind !== "trait" || sig.dynamic || sig.operation) return;
+  if (
+    !owner.methods.some(
+      (m) => m.name === sig.decl.name && m.params.some((p) => p.default),
+    )
+  )
+    return;
+  const requirement = b.catalog.resolvedRequirement(sig);
+  return requirement?.params.some((p) => p.decl.default)
+    ? requirement
+    : undefined;
+}
 
 /** Map each written argument to the positions it supplies. A grouped argument
  * is evaluated once even when it provides multiple (reordered) labels. */
@@ -55,7 +77,17 @@ export const grouped = (a: Input, p: Parameter) => !a.label && !!p.decl.label;
  * When source and signature order already agree, Wasm stages the operands. */
 export function stageArguments(
   b: Body,
-  { args, binding, values, params, span, scope, chain, indirect }: Plan,
+  {
+    args,
+    binding,
+    values,
+    params,
+    span,
+    scope,
+    chain,
+    indirect,
+    contract,
+  }: Plan,
 ) {
   const prepare: IR[] = [],
     ordered: IR[] = [],
@@ -78,12 +110,18 @@ export function stageArguments(
       const supplied = group
         ? project(b, groupValue, p.decl.label!, arg.span)
         : v;
+      // A local handler can modify the original during a default, the
+      // callee or a transitive callback. Prechecked arguments
+      // can carry effects even if their AST slot is empty.
       const borrowHazard =
+        !!b.enclosing ||
+        !!b.continuation ||
         params.some((other) => other.decl.mutable) ||
         args
           .slice(i + 1)
           .some(
             (other) =>
+              !!other.checked ||
               !["name", "number", "bool", "void"].includes(other.value.kind),
           );
       if (!p.decl.mutable) {
@@ -94,7 +132,16 @@ export function stageArguments(
         // callback parameter instead specializes to the actual argument.
         if (p.decl.type?.kind === "name" && scope.env.has(p.decl.type.name))
           checkStorageRow(actual, p.type, arg.span);
-        if (indirect) forwardOpen(b, p.type, actual, arg.span);
+        const open = p.type.fn && (!p.type.fn.row || p.type.fn.row.open);
+        const implementation = supplied.callable?.implementation;
+        if (open && implementation && !p.decl.optional)
+          b.world.callbackTargets.set(p, implementation);
+        if (indirect)
+          forwardOpen(
+            b,
+            { formal: p.type, actual, callable: supplied.callable },
+            arg.span,
+          );
         if (b.relations.fits(actual, p.type, b.scope.module))
           p.type = retainRows(b.types, p.type, [actual]);
       }
@@ -110,7 +157,14 @@ export function stageArguments(
       ordered[pos] = simple ? ir : b.store(ir, prepare);
     }
   }
-  defaults(b, { params, scope, ordered, items: prepare, span });
+  defaults(b, {
+    params,
+    scope: contract ?? scope,
+    declarations: contract?.params,
+    ordered,
+    items: prepare,
+    span,
+  });
   // Access starts after omitted defaults, which can also perform operations.
   for (const [i, positions] of binding.entries()) {
     if (positions.some((index) => params[index]!.decl.mutable))
@@ -121,16 +175,24 @@ export function stageArguments(
 
 function forwardOpen(
   b: Body,
-  formal: Parameter["type"],
-  actual: Parameter["type"],
+  {
+    formal,
+    actual,
+    callable,
+  }: {
+    formal: Parameter["type"];
+    actual: Parameter["type"];
+    callable?: Value["callable"];
+  },
   span: Span,
 ) {
   if (formal.fn && (!formal.fn.row || formal.fn.row.open) && actual.fn)
-    forwardCallback(b, actual, span);
+    forwardCallback(b, { type: actual, callable }, span);
   if (formal.kind === "record" || formal.kind === "tuple")
     for (const f of formal.fields) {
       const supplied = actual.fields.find((field) => field.name === f.name);
-      if (supplied) forwardOpen(b, f.type, supplied.type, span);
+      if (supplied)
+        forwardOpen(b, { formal: f.type, actual: supplied.type }, span);
     }
 }
 
@@ -203,6 +265,7 @@ function argument(
 }
 
 type DefaultPlan = {
+  declarations?: Parameter[];
   params: Parameter[];
   scope: Scope;
   ordered: IR[];
@@ -211,7 +274,7 @@ type DefaultPlan = {
 };
 function defaults(
   b: Body,
-  { params, scope, ordered, items, span }: DefaultPlan,
+  { params, scope, declarations, ordered, items, span }: DefaultPlan,
 ) {
   if (ordered.length === params.length && params.every((_, i) => ordered[i]))
     return;
@@ -220,7 +283,8 @@ function defaults(
   b.scope = scope;
   b.locals = new Map();
   try {
-    params.forEach(({ decl: p, type }, i) => {
+    params.forEach(({ decl, type }, i) => {
+      const p = declarations?.[i]?.decl ?? decl;
       if (!ordered[i]) {
         if (p.default) {
           const value = b.coerce(b.expr(p.default, type), type, p.default.span);

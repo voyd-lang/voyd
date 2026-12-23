@@ -18,14 +18,20 @@ export function emitCall(
   if (sig.operation) {
     const type = sig.result!;
     const operation = operationInfo(b.world, sig);
-    b.require([trait!], span, operation.id);
+    if (decl.generics.length) {
+      // Restore the receiver and declared parameter rows for the handler.
+      // A staged call has already removed self and refined its callbacks.
+      const request = b.catalog.signature({ ...sig, operation: false });
+      b.world.operations.request(operation.id, request);
+    }
+    b.require([trait!], span, { operation: operation.id });
     return { type, ir: runtime(span, "perform", type.id, args, { operation }) };
   }
   if (sig.dynamic) {
     const type = sig.result!;
-    b.require(sig.row?.types ?? [], span);
+    b.require(sig.row?.types ?? [], span, { linked: true });
     const targets: Record<string, string> = Object.create(null);
-    b.world.dynamic.push({ sig, targets });
+    b.world.dynamic.push({ sig, targets, caller: b.fn, span });
     const name = decl.params[0]?.mutable ? "mutable" : "value";
     return {
       type,
@@ -48,8 +54,9 @@ export function emitCall(
   }
   const f = b.world.function(sig, span);
   const type = f.result!;
-  if (sig.row) b.require(sig.row.types, span);
+  if (sig.row) b.require(sig.row.types, span, { linked: true });
   if (!sig.row || sig.row.open) b.forward(f, span);
+  else b.world.operations.rows?.forward(f, { caller: b.fn, span });
   return {
     type,
     ir: { kind: "call", type: type.id, span, target: f.view.id, args },

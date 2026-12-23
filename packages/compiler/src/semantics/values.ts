@@ -7,6 +7,7 @@ import type { IR } from "./codegen-view/index.js";
 import { segment } from "./access.js";
 import { lexicalExit } from "./exits.js";
 import { checkStorageRow } from "./callbacks.js";
+import { writableProjection } from "./witness.js";
 
 export function project(b: Body, v: Value, name: string, span: Span): Value {
   const type = v.type.bound ?? v.type;
@@ -28,6 +29,9 @@ export function project(b: Body, v: Value, name: string, span: Span): Value {
     ir: runtime(span, "field", result.id, [v.ir], { name }),
     place,
     refinement: v.refinement,
+    readonlyProjection:
+      v.readonlyProjection ??
+      (writableProjection(v.type, field) ? undefined : name),
     path: v.path && v.path + "." + segment(name),
   };
 }

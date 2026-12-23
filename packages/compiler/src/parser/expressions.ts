@@ -257,8 +257,11 @@ const postfix = (p: Cursor, value: Expr, layout: Layout): Expr => {
       left = member(p, left, dot);
       continue;
     }
-    if (p.eat("[")) {
+    if (p.at("[")) {
+      const open = p.advance();
+      if (p.eof) p.error("Unclosed '['. Expected an index and ']'", open);
       const index = expression(p);
+      if (p.eof) p.error("Unclosed '['. Expected ']'", open);
       p.expect("]");
       left = { kind: "index", receiver: left, index, span: p.from(left) };
       continue;
@@ -359,7 +362,13 @@ const argument = (p: Cursor): Arg => {
       : undefined;
   const mutable = p.eat("~");
   const value = expression(p);
-  return { label, mutable, value, span: p.from(start) };
+  return {
+    label,
+    labelSpan: label ? start.span : undefined,
+    mutable,
+    value,
+    span: p.from(start),
+  };
 };
 
 const callback = (p: Cursor, labeled = false): Arg => {
@@ -371,6 +380,7 @@ const callback = (p: Cursor, labeled = false): Arg => {
   const span = p.from(start);
   return {
     label,
+    labelSpan: label ? start.span : undefined,
     mutable: false,
     value: { kind: "lambda", params, body, span },
     span,

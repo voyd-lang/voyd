@@ -48,3 +48,95 @@ pub fn family() -> i32
   let one = Link::Start { id: 2 }
   let all: Link = one
   code(one) * 10 + code(all)
+
+trait Read
+  fn read(self) -> i32
+
+trait Change
+  fn bump(~self) -> void
+
+object Counter { value: i32 }
+
+impl Read for Counter
+  fn read(self) -> i32 = self.value
+
+impl Change for Counter
+  fn bump(~self) -> void
+    self.value += 1
+
+type View = Read & Change & { value: i32 }
+
+fn advance(~counter: View) -> void
+  counter.bump()
+  counter.value += 1
+
+trait Double
+  fn double(self) -> i32
+
+impl Double for Read
+  fn double(self) -> i32
+    self.read() + self.read()
+
+pub fn mixed() -> i32
+  var item: View = Counter { value: 20 }
+  let before = item
+  advance(~item)
+  let fields = { ...item }
+  before.read() + fields.value
+
+pub fn nested() -> i32
+  let item: View = Counter { value: 21 }
+  let base: Read = item
+  let next: Double = base
+  next.double()
+
+object Box { item: Counter }
+
+impl Change for Box
+  fn bump(~self) -> void
+    self.item.bump()
+
+pub fn projected() -> i32
+  var box: Change & { item: Read } = Box { item: Counter { value: 20 } }
+  let first = box.item
+  box.bump()
+  box.bump()
+  first.read() + box.item.read()
+
+trait Tag
+  fn mark(self) -> i32
+
+object Token { value: i32 }
+
+impl Tag for Token
+  fn mark(self) -> i32 = self.value
+
+impl Read for Token & Tag
+  fn read(self) -> i32 = self.mark()
+
+object Envelope { token: Token & Read }
+
+impl Read for Envelope
+  fn read(self) -> i32 = self.token.read()
+
+pub fn rewritten() -> i32
+  let tagged: Token & Tag = Token { value: 20 }
+  let token: Token & Read = tagged
+  var outer: Read & { token: Token } = Envelope { token }
+  let original = outer
+  outer.token = Token { value: 22 }
+  original.read() + outer.read()
+
+trait Advance
+  fn step(~self) -> ~self
+  fn read(self) -> i32
+
+impl Advance for Counter
+  fn step(~self) -> ~self
+    self.value += 1
+  fn read(self) -> i32 = self.value
+
+pub fn installed() -> i32
+  with Advance = Counter { value: 41 }
+    let result = Advance::step()
+    Advance::read()

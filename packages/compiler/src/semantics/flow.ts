@@ -1,6 +1,7 @@
 import type { Span } from "../source.js";
 import type { Body } from "./body.js";
 import type { IR } from "./codegen-view/index.js";
+import type { Mask } from "./requirements.js";
 
 export type HandlerWrites = {
   trait: string;
@@ -9,6 +10,7 @@ export type HandlerWrites = {
 };
 export type State = ReadonlyMap<Span, number>;
 type Loop = { continues: State[]; breaks: State[] };
+type Prompt = { plans: HandlerWrites[]; mask: Mask };
 
 /** Versions are local to a path. Narrowing facts refer to declarations,
  * not names, so a shadowed binding can never invalidate the original. */
@@ -16,7 +18,7 @@ export class StorageFlow {
   private current = new Map<Span, number>();
   private readonly loops: Loop[] = [];
   private readonly observers: Set<Span>[] = [];
-  private handlers: ReadonlyMap<string, HandlerWrites> = new Map();
+  private handlers: readonly Prompt[] = [];
   preview = false;
 
   fork() {
@@ -40,14 +42,12 @@ export class StorageFlow {
   }
 
   /** An operation can rebind a captured slot before returning its answer.
-   * A nested prompt shadows just the operations it implements. */
-  prompt<T>(effects: HandlerWrites[], check: () => T) {
+   * A nested prompt shadows just the operations it implements. Keep the
+   * plan arrays live because a generic call can add a new specialization. */
+  prompt<T>(prompt: Prompt, check: () => T) {
+    if (!prompt.plans.length) return check();
     const saved = this.handlers;
-    if (!saved.size && !effects.some((effect) => effect.writes.size))
-      return check();
-    const active = new Map(saved);
-    for (const effect of effects) active.set(effect.operation, effect);
-    this.handlers = active;
+    this.handlers = [...saved, prompt];
     try {
       return check();
     } finally {
@@ -57,19 +57,25 @@ export class StorageFlow {
 
   affected(requests?: (trait: string, id: string) => boolean) {
     const writes = new Set<Span>();
-    for (const {
-      trait,
-      operation,
-      writes: targets,
-    } of this.handlers.values()) {
-      if (!requests || requests(trait, operation))
-        for (const target of targets) writes.add(target);
+    const shadowed = new Set<string>();
+    const handled = new Set<string>();
+    for (let i = this.handlers.length - 1; i >= 0; i--) {
+      const { plans, mask } = this.handlers[i]!;
+      for (const { trait, operation, writes: targets } of plans) {
+        if (handled.has(trait) || shadowed.has(operation)) continue;
+        shadowed.add(operation);
+        if (targets.size && (!requests || requests(trait, operation)))
+          for (const target of targets) writes.add(target);
+      }
+      // A whole-trait handler also hides concrete specializations which
+      // might only be discovered later through dynamic dispatch.
+      for (const [trait, ids] of mask) if (ids === "all") handled.add(trait);
     }
     return writes;
   }
 
   request(requests: (trait: string, id: string) => boolean) {
-    if (!this.handlers.size) return;
+    if (!this.handlers.length) return;
     for (const target of this.affected(requests)) this.write(target);
   }
 
@@ -130,8 +136,8 @@ export function loopBody(b: Body, check: (body: Body) => IR): IR {
       const binding = b.local(name)!;
       return (
         binding.value.place &&
-        binding.declared &&
-        binding.declared.id !== binding.value.type.id
+        (binding.value.callable ||
+          (binding.declared && binding.declared.id !== binding.value.type.id))
       );
     })
   ) {

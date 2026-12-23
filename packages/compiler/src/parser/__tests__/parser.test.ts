@@ -116,6 +116,7 @@ describe("parser source contract", () => {
     expect(parseError('fn f() = "Hi\\', "\\")).toMatch(/escape/);
     expect(parseError('fn f() = "Hi ${name', "${")).toMatch(/interpolation/);
     expect(parseError("fn f() = view(x,", "(")).toMatch(/Unclosed/);
+    expect(parseError("fn f() = values[2", "[")).toMatch(/Unclosed/);
     expect(parseError("fn f()\n \tname", " \t")).toMatch(/Indentation/);
     expect(parseError("fn f() = x + // todo\r\n", "+")).toMatch(/operand/);
     for (const literal of ["0b102", "0x", "1e+", "3_4_", "7i64f32", "2π"])

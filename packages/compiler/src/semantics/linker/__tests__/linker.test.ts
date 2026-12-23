@@ -187,6 +187,92 @@ pub fn main() -> i32
     ]);
   });
 
+  it("keeps specialized operation owners across explicit imports without leaking them through module wildcards", () => {
+    const program = build({
+      "pkg.voyd": `use self::ports::all
+use self::ports::fetch as read_number
+use self::ports::message as read_text
+use Numbers::all`,
+      "ports/pkg.voyd": `use self::traits::Read
+type Source<T> = Read<T>
+pub type Numbers = Source<i32>
+type Text = Source<String>
+pub use Numbers::read as fetch
+pub use Text::read as message
+pub use Numbers::read as lookup
+pub fn lookup(flag: bool) = flag`,
+      "ports/traits.voyd": `pub trait Read<T>
+  fn read(self) -> T
+  fn read(self, offset: i32) -> T
+  fn build() -> i32`,
+    });
+    const { entry } = program;
+    const types = new Types(program);
+    const numbers = entry.lookup("read_number");
+    const text = entry.lookup("read_text");
+    expect(numbers).toHaveLength(2);
+    expect(entry.lookup("read")).toEqual(numbers);
+    expect(text.map((ref) => ref.decl)).toEqual(numbers.map((ref) => ref.decl));
+    const owner = (name: string) =>
+      types.instantiate(entry.lookup(name)[0].owner!, [], entry.ast.span);
+    expect(owner("read_number").id).toBe("src::ports::traits::Read<i32>");
+    expect(owner("read_text").id).toBe("src::ports::traits::Read<String>");
+    expect(entry.lookup("lookup")).toHaveLength(1);
+    expect(entry.lookup("lookup")[0].owner).toBeUndefined();
+    for (const hidden of [
+      "fetch",
+      "message",
+      "build",
+      "Read",
+      "Text",
+      "src::ports::Text::read",
+      "src::ports::traits::Read::read",
+    ]) {
+      expect(entry.lookup(hidden)).toEqual([]);
+    }
+  });
+
+  it("resolves a forwarded namespace at the argument site and tracks its public receiver", () => {
+    const { entry, api } = build({
+      "pkg.voyd": `use self::aliases::Forward
+use self::model::{ Read, Sensor }
+pub type NumberSource = Forward<Read<i32>>
+pub type Meter = Forward<Sensor>
+use NumberSource::all`,
+      "aliases.voyd": `trait T
+  fn hidden(self) -> i32
+type Second<A, T> = T
+pub type Forward<U> = Second<String, U>`,
+      "model.voyd": `pub trait Read<T>
+  fn read(self) -> T
+pub object Sensor {}`,
+    });
+    expect(entry.lookup("read")[0].owner).toBe(entry.lookup("NumberSource")[0]);
+    expect(entry.lookup("hidden")).toEqual([]);
+    expect(entry.lookup("NumberSource::hidden")).toEqual([]);
+    expect(entry.lookup("Forward::hidden")).toEqual([]);
+    expect(api.has(entry.lookup("Sensor")[0].decl)).toBe(true);
+  });
+
+  it("uses the same operation boundary for prelude and explicit module wildcards", () => {
+    const { entry } = build(
+      { "pkg.voyd": "use NumberSource::read as fetch" },
+      {
+        entryPath: "pkg.voyd",
+        std: {
+          "std::prelude": `pub trait Read<T>
+  fn read(self) -> T
+pub type NumberSource = Read<i32>
+pub use NumberSource::read`,
+        },
+      },
+    );
+    expect(entry.lookup("read")).toEqual([]);
+    expect(entry.lookup("fetch")[0].owner).toBe(
+      entry.lookup("NumberSource")[0],
+    );
+  });
+
   it("never caches import results or grants package source trusted privileges", () => {
     const files: Record<string, string> = {
       "pkg.voyd": "use pkg::math::scale",
@@ -276,7 +362,7 @@ pub fn main() -> i32
       expect(view.tests.map((test) => test.title)).toEqual(
         includeTests ? [""] : [],
       );
-      const entries = view.functions.flatMap((fn) => fn.exportName ?? []);
+      const entries = view.functions.flatMap((fn) => fn.exportNames);
       expect(entries.sort()).toEqual(
         ["main", ...view.tests.map((test) => test.entryName)].sort(),
       );

@@ -33,6 +33,37 @@ it("runs the same emitted module in a fresh host through both SDK entry points",
   await expect(result.measure(request)).rejects.toThrow(/instrument/);
 });
 
+it.each([false, true])(
+  "exposes every entry alias through Wasm and the SDK (optimize %s)",
+  async (optimize) => {
+    const result = success(
+      await createSdk().compile({
+        optimize,
+        source: `mod inner
+  pub fn answer() -> i32 = 42
+pub use self::inner::answer as first
+pub use self::inner::answer as second
+pub use std::path::basename as base_name`,
+      }),
+    );
+    const entries = WebAssembly.Module.exports(
+      new WebAssembly.Module(Uint8Array.from(result.wasm)),
+    );
+    expect(
+      entries
+        .filter((item) => !item.name.startsWith("$"))
+        .map((item) => item.name)
+        .sort(),
+    ).toEqual(["base_name", "first", "second"]);
+    for (const entryName of ["first", "second"]) {
+      await expect(result.run({ entryName })).resolves.toBe(42);
+    }
+    await expect(
+      result.run({ entryName: "base_name", args: ["a/file.voyd"] }),
+    ).resolves.toBe("file.voyd");
+  },
+);
+
 it("resolves effect metadata using complete label segments and grants by stable ID", async () => {
   const program = success(
     await createSdk().compile({

@@ -8,9 +8,15 @@ type Need = { trait: string; operation?: string };
 export type Mask = Map<string, Set<string> | "all">;
 type Edge = { caller: Checked; span: Span; mask?: Mask };
 type Pending = Need & { target: Checked; span: Span };
+type Options = {
+  publish?: boolean;
+  onFact?: (target: Checked, need: Need) => void;
+};
 
 export class Requirements {
   inherited?: Requirements;
+  constructor(private readonly options: Options = {}) {}
+
   private readonly sources = new Map<Checked, Checked[]>();
   private readonly edges = new Map<Checked, Edge[]>();
   private readonly facts = new Map<
@@ -30,10 +36,11 @@ export class Requirements {
       ops.add(operation);
       facts.set(trait, ops);
       this.facts.set(target, facts);
-      if (!target.needs.has(trait)) {
+      if (this.options.publish !== false && !target.needs.has(trait)) {
         target.needs.set(trait, current.span);
         target.view.effects.push(trait);
       }
+      this.options.onFact?.(target, current);
       for (const edge of this.edges.get(target) ?? []) {
         if (passes(edge.mask, trait, operation))
           stack.push({

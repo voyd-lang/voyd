@@ -143,3 +143,45 @@ pub fn pair_fields() -> i32
   assert(ok and (saved[0]?.n ?? 0) == 1)
   assert((items[0]?.n ?? 0) == 2 and (items[1]?.n ?? 0) == 12)
   (items[0]?.n ?? 0) + (items[1]?.n ?? 0)
+
+object Group { xs: Array<i32> }
+let initial = Group { xs: [4] }
+
+impl Group
+  fn init() -> Group = initial
+  fn init(other: Group) -> Group = other
+  fn update(~self) -> ~self
+    self.xs[0] = 7
+  fn '+'(self, other: Group) -> i32
+    (self.xs[0] ?? 0) * 10 + (other.xs[0] ?? 0)
+
+fn alter(~group: Group) -> Group
+  group.update()
+
+pub fn constructed_temporary() -> i32
+  let a = Group().update()
+  var item = Group { xs: [2] }
+  let b = Group(item).update()
+  assert(a.xs == [7] and b.xs == [7])
+  (initial.xs[0] ?? 0) * 10 + (item.xs[0] ?? 0)
+
+pub fn operator_values() -> i32
+  var left = Group { xs: [4] }
+  assert(left + alter(~left) == 47)
+  var right = Group { xs: [4] }
+  assert(right != alter(~right))
+  var text = Group { xs: [4] }
+  assert("${text.xs}|${alter(~text).xs}" == "[4]|[7]")
+  42
+
+impl Counter
+  fn step(~self, ~count: i32) -> ~self
+    count += 1
+    self.n += 1
+
+pub fn chain_target() -> i32
+  var count = 0
+  var value = Counter { n: 39 }
+  value.step(~count).n += 2
+  assert(count == 1)
+  value.n

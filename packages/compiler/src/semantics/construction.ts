@@ -65,7 +65,7 @@ export function construct(
     };
     if (name !== undefined) include(name, value.type);
     else {
-      if (!["record", "object"].includes(value.type.kind))
+      if (!["record", "object", "intersection"].includes(value.type.kind))
         fail(f.span, "Spread requires object fields");
       for (const member of value.type.fields) {
         if (!fieldVisible(member, b.scope.module))

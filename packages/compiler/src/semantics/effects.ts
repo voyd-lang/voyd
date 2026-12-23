@@ -6,13 +6,20 @@ import { implicitParam } from "./calls.js";
 import type { IR } from "./codegen-view/index.js";
 import { checkContinuation } from "./continuations.js";
 import { checkConflicts, forwardLoans, type Loan } from "./access.js";
-import type { Mask } from "./requirements.js";
+import { Specializations } from "./specializations.js";
+import { selectHandlers, type Selection } from "./handler-selection.js";
 import { scopedResult } from "./exits.js";
 import type { HandlerWrites } from "./flow.js";
 import { closure, lift, freeNames } from "./functions.js";
 import { block, get, read, runtime, snapshot, type Value } from "./ir.js";
 import { emitCall, operationInfo } from "./targets.js";
-import { parameterType, same, type Parameter, type Ty } from "./types.js";
+import {
+  hasParam,
+  parameterType,
+  same,
+  type Parameter,
+  type Ty,
+} from "./types.js";
 
 export type Continuation = {
   mode: "resume" | "tail";
@@ -22,11 +29,7 @@ export type Continuation = {
   resumed: ReadonlySet<Span>;
 };
 
-type Plan = HandlerWrites & {
-  sig: Signature;
-  handler?: Handler;
-  callback?: IR;
-};
+type Plan = Selection & { installed?: () => IR };
 
 export function handle(
   b: Body,
@@ -39,7 +42,7 @@ export function handle(
   const result = discard ? undefined : expected;
   // A with receiver is evaluated in the enclosing scope, before both the
   // capture of the body and installation of the new operations.
-  const { plans, mask } = planHandlers(b, e, { items, result });
+  const { plans, mask, bind } = planHandlers(b, e, { items, result });
   const { child, captures } = lift(b, {
     expr: e.body,
     span,
@@ -49,23 +52,15 @@ export function handle(
   });
   child.enclosing = b;
   const { writes } = b.flow.observe(() =>
-    b.flow.prompt(plans, () => {
+    b.flow.prompt({ plans, mask }, () => {
       child.finish(child.expr(e.body, result, discard));
     }),
   );
   const type = child.fn.result!;
   const work = closure(child.fn, b.types.get("$continuation"), captures, span);
-  const callbacks = plans.map(
-    ({ handler, sig, callback }) =>
-      callback ??
-      clause(b, {
-        h: handler!,
-        sig,
-        answer: type,
-        loans: child.loans,
-        resumed: writes,
-      }),
-  );
+  const callbacks = [work.ir];
+  const names: string[] = [];
+  bind({ child, writes, callbacks, names });
   forwardLoans(b, child.loans, mask);
   // Requests within the scope have already updated the enclosing storage
   // state at the point of the call. Only the outward row remains to link.
@@ -76,9 +71,9 @@ export function handle(
     span,
     op,
     exits.size ? "$completion" : type.id,
-    [work.ir, ...callbacks],
+    callbacks,
     {
-      names: plans.map((plan) => plan.operation),
+      names,
       name: exits.size ? "delimited" : undefined,
     },
   );
@@ -86,71 +81,173 @@ export function handle(
   return { type, ir: block(items, span) };
 }
 
+type BindingContext = {
+  child: Body;
+  writes: ReadonlySet<Span>;
+  callbacks: IR[];
+  names: string[];
+};
+
 function planHandlers(
   b: Body,
   e: Expression<"try" | "with">,
   { items, result }: { items: IR[]; result?: Ty },
 ) {
-  const plans: Plan[] = [];
-  const handled = new Map<Ty, Set<string>>();
-  const register = (
-    sig: Signature,
-    at: Span,
-    info: Pick<Plan, "handler" | "callback" | "writes">,
-  ) => {
-    const operation = operationInfo(b.world, sig).id;
-    const trait = sig.trait!;
-    const ids = handled.get(trait) ?? new Set<string>();
-    if (ids.has(operation))
-      fail(at, "Duplicate handler for " + sig.decl.name, "effect");
-    ids.add(operation);
-    handled.set(trait, ids);
-    plans.push({ sig, trait: trait.id, operation, ...info });
-  };
-  if (e.kind === "with") {
-    const trait = b.types.resolve(e.trait, b.scope);
-    if (trait.kind !== "trait")
-      fail(e.trait.span, "with requires a trait capability", "effect");
-    const receiver = b.expr(e.value, trait);
-    b.relations.check(receiver.type, trait, b.scope.module, e.value.span);
-    const place = b.store(
-      runtime(e.value.span, "cell", "$place", [snapshot(receiver)]),
+  const { mask, selections, trait } = selectHandlers(b, e);
+  const receiver = e.kind === "with" ? b.expr(e.value, trait) : undefined;
+  if (e.kind === "with" && receiver)
+    b.relations.check(receiver.type, trait!, b.scope.module, e.value.span);
+  const place =
+    receiver &&
+    b.store(
+      runtime(receiver.ir.span, "cell", "$place", [snapshot(receiver)]),
       items,
     );
-    for (const req of operations(b, trait)) {
-      register(
-        req,
-        e.span,
-        installOperation(b, {
-          req,
-          receiver: receiver.type,
-          place,
-          span: e.span,
-        }),
-      );
+
+  // An indirect call may reveal a specialization after this scope has
+  // returned. Keep the lexical bindings used by its callback.
+  const generic = selections.some((s) => s.family);
+  const owner = generic ? new Body(b.world, b.fn, b.scope) : b;
+  if (generic) {
+    owner.locals = new Map(b.locals);
+    owner.flow = b.flow.fork();
+  }
+  const install = (req: Signature) =>
+    installOperation(owner, {
+      req,
+      receiver: receiver!.type,
+      place: place!,
+      span: e.span,
+    });
+
+  const plans: HandlerWrites[] = [];
+  const selected = new Map<string, Plan>();
+  let append: ((operation?: string) => void) | undefined;
+  for (const choice of selections) {
+    const { sig, handler, family, fixed } = choice;
+    const trait = sig.trait!.id;
+    if (!family) {
+      const operation = operationInfo(b.world, sig).id;
+      const prepared = handler ? undefined : install(sig);
+      const writes =
+        prepared?.writes ?? clauseWrites(owner, { h: handler!, sig, result });
+      plans.push({ trait, operation, writes });
+      selected.set(operation, {
+        ...choice,
+        installed: prepared && (() => prepared.callback),
+      });
+      continue;
     }
-    if (!handled.has(trait)) handled.set(trait, new Set());
-  } else {
-    for (const h of e.handlers) {
-      const sig = selectOperation(b, h);
-      const writes = clauseWrites(b, { h, sig, result });
-      register(sig, h.span, { handler: h, writes });
+    const covered = mask.get(trait);
+    const writesFor = (signature: Signature) =>
+      handler
+        ? clauseWrites(owner, { h: handler, sig: signature, result })
+        : installedWrites(owner, signature);
+    // Dynamic calls can run any compatible specialization. A partially
+    // annotated inner clause shadows only that subset of the outer family.
+    const key = sig.decl.generics.map(({ name }) => fixed?.get(name)?.id);
+    const operation =
+      "$family:" + JSON.stringify([trait, sig.decl.span.start, ...key]);
+    plans.push({ trait, operation, writes: writesFor(sig) });
+    b.world.operations.install(sig, ({ id, signature }) => {
+      for (const [name, type] of fixed ?? [])
+        if (!same(type, signature.env.get(name)!)) return;
+      if (covered && covered !== "all") covered.add(id);
+      selected.set(id, {
+        ...choice,
+        sig: signature,
+        installed: handler ? undefined : () => install(signature).callback,
+      });
+      if (append) append(id);
+      else plans.push({ trait, operation: id, writes: writesFor(signature) });
+    });
+  }
+
+  function bind(context: BindingContext) {
+    if (generic) owner.flow = b.flow.fork();
+    const binding = bindHandlers(owner, context, selected);
+    append = binding.append;
+    if (generic) b.world.operations.observe(context.child.fn, append);
+    append();
+    if (e.kind === "with") return;
+    // An indirect target may be the only caller. Once dispatch has settled,
+    // check unused bodies symbolically and reject incomplete closed scopes.
+    for (const { sig, family, handler, fixed } of selections) {
+      if (!handler || !sig.decl.generics.length) continue;
+      b.world.accessChecks.push(() => {
+        if (family && !binding.expanded.has(handler))
+          clause(b.world.probe(owner), {
+            h: handler,
+            sig,
+            answer: context.child.fn.result!,
+            loans: [],
+            resumed: context.writes,
+          });
+        if (!fixed?.size || e.open) return;
+        const id = b.world.operations.missing(sig, context.child.fn, selected);
+        if (id)
+          fail(
+            e.span,
+            "Incomplete handler, missing specialization " + id,
+            "effect",
+          );
+      });
     }
   }
-  const mask: Mask = new Map();
-  for (const [trait, ids] of handled) {
-    const missing = operations(b, trait).find(
-      (req) => !ids.has(operationInfo(b.world, req).id),
-    );
-    mask.set(trait.id, missing ? ids : "all");
-    if (missing && e.kind === "try" && !e.open)
-      fail(
-        e.span,
-        "Incomplete handler, missing operation " + missing.decl.name,
-        "effect",
-      );
+  return { plans, mask, bind };
+}
+
+function installedWrites(b: Body, sig: Signature) {
+  return b.flow.affected(
+    (trait) =>
+      !!sig.row?.open ||
+      !!sig.row?.types.some(
+        (row) =>
+          row.id === trait ||
+          (hasParam(row) && row.origin === b.types.table.get(trait)?.origin),
+      ),
+  );
+}
+
+function bindHandlers(
+  b: Body,
+  { child, writes, callbacks, names }: BindingContext,
+  selected: Map<string, Plan>,
+) {
+  const emitted = new Set<string>();
+  const expanded = new Set<Handler>();
+  const specialized = new Specializations();
+
+  function emit(plan: Plan, operation: string) {
+    const { sig, family, handler } = plan;
+    if (emitted.has(operation)) return;
+    if (
+      family &&
+      !b.world.operations.rows!.requests(child.fn, sig.trait!.id, operation)
+    )
+      return;
+    emitted.add(operation);
+    if (handler) expanded.add(handler);
+    const make = () =>
+      handler
+        ? clause(b, {
+            h: handler,
+            sig,
+            answer: child.fn.result!,
+            loans: child.loans,
+            resumed: writes,
+          })
+        : plan.installed!();
+    callbacks.push(family ? specialized.check(sig, make) : make());
+    names.push(operation);
   }
-  return { plans, mask };
+
+  function append(id?: string) {
+    if (!id) return selected.forEach(emit);
+    const plan = selected.get(id);
+    if (plan) emit(plan, id);
+  }
+  return { append, expanded };
 }
 
 /** A handler may run repeatedly. Find the captured union slots it can replace
@@ -169,7 +266,8 @@ function clauseWrites(
     const binding = b.locals.get(name);
     if (
       binding?.value.place &&
-      (binding.declared ?? binding.value.type).kind === "union"
+      ((binding.declared ?? binding.value.type).kind === "union" ||
+        !!binding.value.callable)
     )
       possible.add(binding.span);
   }
@@ -195,13 +293,6 @@ function clauseWrites(
   }
 }
 
-function operations(b: Body, trait: Ty): Signature[] {
-  return b.catalog
-    .requirements(trait)
-    .filter((c) => c.decl.params[0]?.name === "self")
-    .map((c) => b.catalog.signature(c));
-}
-
 function installOperation(
   b: Body,
   {
@@ -212,10 +303,10 @@ function installOperation(
   }: { req: Signature; receiver: Ty; place: IR; span: Span },
 ) {
   const methods = b.catalog.methods(receiver, req.decl.name, req.trait)[1]!;
-  const method = methods.find((m) => b.catalog.matchesRequirement(m, req));
-  if (!method)
-    fail(span, "Missing implementation for " + req.decl.name, "trait");
-  const sig = b.catalog.signature(method);
+  const sig = methods
+    .map((m) => b.catalog.resolvedImplementation(m, req))
+    .find((m) => m !== undefined);
+  if (!sig) fail(span, "Missing implementation for " + req.decl.name, "trait");
   const params = req.params
     .slice(1)
     .map((p) => (p.decl.mutable ? "$place" : parameterType(p, b.types).id));
@@ -233,40 +324,6 @@ function installOperation(
     callback: closure(fn, b.types.get("$continuation"), [place], span).ir,
     writes,
   };
-}
-
-function selectOperation(b: Body, h: Handler): Signature {
-  const trait = b.types.resolve(h.trait, b.scope);
-  const options = operations(b, trait).filter((s) => s.decl.name === h.name);
-  if (options.length > 1 && h.params.some((p) => !p.type))
-    fail(
-      h.span,
-      "Overloaded handler arguments need explicit type annotations",
-      "effect",
-    );
-  const matches = options.filter(
-    (s) =>
-      s.params.length === h.params.length + 1 &&
-      h.params.every(
-        (p, i) =>
-          !p.type ||
-          same(b.types.resolve(p.type, b.scope), s.params[i + 1]!.type),
-      ),
-  );
-  if (matches.length !== 1)
-    fail(
-      h.span,
-      "Expected a unique operation signature for " + h.name,
-      "effect",
-    );
-  const sig = matches[0]!;
-  if ((h.mode === "resume") !== sig.decl.resume)
-    fail(
-      h.span,
-      "Handler continuation must be " + (sig.decl.resume ? "resume" : "tail"),
-      "effect",
-    );
-  return sig;
 }
 
 type Clause = {
@@ -288,7 +345,13 @@ function clause(
       decl: implicitParam(mode, h.modeSpan ?? span),
       type: b.types.get("$continuation"),
     },
-    ...h.params.map((decl, i) => ({ decl, type: sig.params[i + 1]!.type })),
+    ...h.params.map((decl, i) => {
+      const operation = sig.params[i + 1]!;
+      return {
+        decl: { ...decl, optional: operation.decl.optional },
+        type: operation.type,
+      };
+    }),
   ];
   const never = (e: Expr) =>
     e.kind === "call" &&

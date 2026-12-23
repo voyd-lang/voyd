@@ -1,4 +1,5 @@
 import { checkConstants, checkConstantDependencies } from "./constants.js";
+import { GenericOperations } from "./generic-operations.js";
 import { Requirements } from "./requirements.js";
 import { selectReachable } from "./reachable.js";
 import { Specializations } from "./specializations.js";
@@ -11,6 +12,7 @@ import type { Analysis, CompileOptions, Span } from "../api.js";
 import type { FnDecl } from "../parser/ast.js";
 import { CompileError, fail } from "../source.js";
 import { Catalog, type Signature } from "./catalog.js";
+import { forwardsWitness } from "./witness.js";
 import type { FunctionView, ProgramCodegenView } from "./codegen-view/index.js";
 import type { Program } from "./modules.js";
 import { display, hasParam, layoutKey, Types, type Ty } from "./types.js";
@@ -33,27 +35,30 @@ export const check = (request: CheckRequest): ProgramCodegenView =>
   new World(request).build();
 
 export class World {
+  inferringArguments = false;
   readonly accessChecks: (() => void)[] = [];
   readonly rows = new Requirements();
+  readonly operations:GenericOperations;
   private active = new Specializations();
-  // Distinguish a known implementation from a type annotation describing
-  // only an upper bound. Both have the same public function type.
-  defaults = new WeakMap<Ty, Signature>();
-  callbacks = new WeakMap<Ty, Checked>();
-  callable(type: Ty, fn: Checked): Ty {
-    const instance = { ...type };
-    this.callbacks.set(instance, fn);
-    return instance;
-  }
+  /** A selected call can specialize an open callback parameter by the
+   * operations its argument requests. Never attach that fact to a shared Ty. */
+  readonly callbackTargets = new WeakMap<
+    import("./types.js").Parameter,
+    Checked
+  >();
   readonly limits = new Map<Checked, Signature>();
   readonly types: Types;
   readonly catalog: Catalog;
   readonly functions: Checked[] = [];
   readonly tests: ProgramCodegenView["tests"] = [];
   readonly cache = new Map<string, Checked>();
-  readonly exports = new Map<FnDecl, string>();
   readonly metadata = new Map<string, Partial<TypeInfo>>();
-  readonly dynamic: { sig: Signature; targets: Record<string, string> }[] = [];
+  readonly dynamic: {
+    sig: Signature;
+    targets: Record<string, string>;
+    caller: Checked;
+    span: Span;
+  }[] = [];
   readonly receivers = new Set<Ty>();
   readonly program: Program;
   readonly analysis: Analysis;
@@ -65,6 +70,7 @@ export class World {
     this.options = options;
     this.types = context?.types ?? new Types(program);
     this.catalog = context ?? new Catalog(this.types, program);
+    this.operations = new GenericOperations(this.catalog);
   }
 
   /** Type-check a potential overload without committing captures, effect
@@ -81,10 +87,10 @@ export class World {
       this.catalog,
     );
     world.inherited = this;
+    world.inferringArguments = this.inferringArguments;
     world.rows.inherited = this.rows;
+    world.operations.inherited = this.operations;
     world.active = this.active;
-    world.callbacks = this.callbacks;
-    world.defaults = this.defaults;
     const body = new Body(
       world,
       world.create(b.extent, b.fn.view.params, b.fn.result),
@@ -105,29 +111,27 @@ export class World {
     validateTemplates(templates);
     templates.verifyRows();
     const { entry } = this.program;
+    const names = new Map<FnDecl, string[]>();
     for (const [name, refs] of entry.exports) {
-      if (
-        refs.length === 1 &&
-        refs[0]!.decl.kind === "fn" &&
-        refs[0]!.decl.test === undefined
-      )
-        this.exports.set(refs[0]!.decl, name);
+      const decl = refs.length === 1 ? refs[0]!.decl : undefined;
+      if (decl?.kind !== "fn" || decl.test !== undefined) continue;
+      names.set(decl, [...(names.get(decl) ?? []), name]);
     }
     checkConstants(this);
     for (const c of this.catalog.free.values()) {
       const { decl, module } = c;
-      if (module.trusted || decl.generics.length) continue;
+      if (decl.generics.length || (module.trusted && !names.has(decl))) continue;
       if (
         decl.test !== undefined &&
         this.options.includeTests &&
         (this.options.testScope === "all" || module === entry)
       ) {
         const entryName = "$test." + this.tests.length;
-        this.exports.set(decl, entryName);
+        names.set(decl, [entryName]);
         this.tests.push({ entryName, title: decl.test, span: decl.span });
       }
-      this.function(this.catalog.signature(c)).view.exportName =
-        this.exports.get(decl);
+      this.function(this.catalog.signature(c)).view.exportNames =
+        names.get(decl) ?? [];
     }
     for (const impl of this.catalog.impls) {
       if (impl.module.trusted || impl.env.size) continue;
@@ -209,10 +213,11 @@ export class World {
     let prior = -1;
     while (prior !== this.receivers.size) {
       prior = this.receivers.size;
-      for (const { sig, targets } of this.dynamic) {
+      for (const { sig, targets, caller, span } of this.dynamic) {
         for (const receiver of this.receivers) {
           if (
             targets[receiver.id] ||
+            forwardsWitness(this.catalog, receiver, sig.trait!) ||
             !this.catalog.implements(receiver, sig.trait!)
           )
             continue;
@@ -233,7 +238,9 @@ export class World {
                 receiver.id,
               "trait",
             );
-          targets[receiver.id] = this.function(c).view.id;
+          const target = this.function(c);
+          targets[receiver.id] = target.view.id;
+          this.operations.rows?.forward(target, { caller, span });
         }
       }
     }
@@ -247,6 +254,7 @@ export class World {
       params,
       locals: [],
       effects: [],
+      exportNames: [],
       result: result?.id ?? "void",
       body: unit(span),
     };
@@ -263,7 +271,7 @@ export class World {
       sig.receiver?.id,
       ...[...sig.env.values()].map(layoutKey),
       ...sig.params.map(
-        (p) => p.type.id + this.rows.describe(this.callbacks.get(p.type)),
+        (p) => p.type.id + this.rows.describe(this.callbackTargets.get(p)),
       ),
     ].join(";");
     const hit = this.lookup(key);

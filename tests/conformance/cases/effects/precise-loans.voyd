@@ -29,3 +29,25 @@ pub fn disjoint_in_time(): () -> i32
   Query::get(tail):
     tail(count)
   count * 10 + value
+
+fn score(xs: Array<i32>, digit: i32 = Query::get()) -> i32
+  (xs[0] ?? 0) * 10 + digit
+
+fn inspect(xs: Array<i32>, read: fn() -> i32) -> i32
+  let digit = read()
+  (xs[0] ?? 0) * 10 + digit
+
+pub fn saved_at_entry() -> i32
+  var state = { xs: [4] }
+  let a = try
+    score(state.xs)
+  Query::get(tail):
+    state.xs[0] = 8
+    tail(2)
+  let b = try
+    inspect(state.xs, () => Query::get())
+  Query::get(tail):
+    state.xs[0] = 1
+    tail(3)
+  assert(a == 42 and b == 83)
+  state.xs[0] ?? 0

@@ -12,6 +12,7 @@ From the repository root, use `npm run test:rewrite` for the frozen harness, `np
 
 ## Control flow
 
+- `runtime.calls.never-operand` checks that an expression ending in a non-returning initializer or operand contributes no incompatible result. `typing.result-location` requires the exact producing expression of a nested block.
 - Ordered clauses, short forms, short-circuiting and Boolean conditions use [native 35–41](../../voyd-rewrite/language.voyd#L35-L41) and [harness 80](../../voyd-rewrite/language.test.ts#L80). `typing.branch-results.rejected` requires a fallback for a consumed result. `runtime.calls.discarded-branch` permits different result types when the value is discarded.
 - Loop control, source order and empty, exclusive and inclusive bounds use [native 57–92](../../voyd-rewrite/language.voyd#L57-L92). `runtime.iteration.inferred-bounds`, `runtime.iteration.iterator-limit` and `runtime.iteration.wide-limit` check inferred range types and signed maxima. `effects.suspension.nested-loops` checks ordered host requests through break and continue. `effects.scoped-control.loop-exits` checks jumps across handler scopes.
 
@@ -24,7 +25,6 @@ From the repository root, use `npm run test:rewrite` for the frozen harness, `np
 ## Unions and patterns
 
 - `runtime.unions.specialized-aliases` and `typing.fixed-alias.rejected` check specialization through qualified member aliases, including variants without fields. `runtime.refinements` exercises independent arms, early returns, rechecked loop conditions and the remaining alternatives at a fallback.
-
 - Existing alternatives, narrowing scope and widening use [native 140–163](../../voyd-rewrite/language.voyd#L140-L163) and [harness 107](../../voyd-rewrite/language.test.ts#L107). `modules.packages.narrowing` tests contextual names from an imported union through `and`, `or` and `not`. `runtime.unions.inferred-returns` combines early and final results in a function and a lambda.
 - `runtime.unions.reordered-members` exchanges `A | B` and `B | A` through exact writable parameters. `runtime.unions.named-family` does the same in both directions for a declaration and an alias of its qualified members. `runtime.unions.generic-members` preserves specialization. `typing.generic-alias-storage.rejected` rejects a changed type argument.
 - `runtime.unions.distinct-families` dispatches identical payloads by origin. `typing.family-identity.rejected` and `typing.generic-family-identity.rejected` reject interchange across families. `runtime.unions.structural-payload` and [harness 90](../../voyd-rewrite/language.test.ts#L90) distinguish a field from a direct alternative.
@@ -38,6 +38,8 @@ From the repository root, use `npm run test:rewrite` for the frozen harness, `np
 
 ## Functions
 
+- `typing.callback-permission` and `effects.callback-overload` ensure that permission and effect checks do not choose an overload. `typing.merged-default` and `typing.replaced-callback` prevent a default from following a reassignment or branch join.
+- `runtime.inference.callback-first`, `runtime.inference.nested-callback`, `runtime.inference.forwarded-optional` and `runtime.inference.inferred-bounds` cover argument order, contextual lambda parameters, optional payloads, structural constraints and trait dependencies. `runtime.calls.function-choice`, `runtime.calls.empty-arg` and `runtime.calls.trait-default` cover overloaded function values, a generic empty literal and default evaluation through multiple dispatch forms. `typing.unknown-label` checks the label range and available alternatives.
 - `runtime.calls.grouped-callback` and `typing.default-identity.rejected` check grouping and default ownership through named function values. `runtime.inference.optional-payload` and `typing.expanding-call.rejected` cover generic optionals, symbolic lambda parameters and a growing cycle across two functions.
 - Argument, bound and nested generic inference use `typing.default-scope.rejected`, `typing.explicit-bound.rejected` and `runtime.inference.nested`.
 - [native 276](../../voyd-rewrite/language.voyd#L276) and [harness 69](../../voyd-rewrite/language.test.ts#L69) cover inferred and explicit results, `=` bodies, early return, `void` and call syntax. `runtime.wide-values.defaults` combines omitted arguments and ordinary recursion. `effects.scoped-control.early-return` and `effects.scoped-control.installed-return` check return to the lexical function.
@@ -48,9 +50,9 @@ From the repository root, use `npm run test:rewrite` for the frozen harness, `np
 
 ## Mutation and sharing
 
+- `runtime.storage.constructed-temporary`, `runtime.storage.operator-values`, `runtime.storage.chain-target` and `effects.precise-loans.saved-at-entry` observe a retained original after constructor calls, operator evaluation, interpolation, compound writes and handler reentry.
 - `typing.stale-guard`, `typing.stale-loop`, `typing.stale-write` and `typing.stale-projection` reject assumptions about a replaced variant. `typing.stale-install`, `typing.stale-request`, `typing.stale-handler` and `typing.stale-default` extend that rule to effectful receiver installation, repeated invocations and default arguments. `runtime.refinements` verifies safe reads and shadowed handlers.
 - `runtime.keys.witnesses` and `runtime.keys.nested-custom` use derived trait dispatch and explicit nested equality and hash implementations.
-
 - `runtime.inference.mutable-union` and `typing.narrowed-lend.rejected` cover exact writable types and invalidating a refinement after replacement. `effects.precise-loans.independent-fields`, `effects.precise-loans.disjoint-in-time` and `effects.handler-capture.rejected` distinguish active loans, siblings and completed accesses.
 - [native 442–498](../../voyd-rewrite/language.voyd#L442-L498) checks value copies, forwarding, labeled writes, generic precision, siblings and argument reads. `runtime.storage.siblings`, `runtime.storage.nested-replacement` and `runtime.storage.constrained-writes` extend this to nested fields, callbacks and intersections. `runtime.wide-values.array-growth` retains an element and owner over growth.
 - [harness 234–288](../../voyd-rewrite/language.test.ts#L234-L288) checks write permission, overlap, capture and exact storage. `typing.read-only-parameter.rejected`, `typing.overlapping-projections.rejected`, `typing.intersection-access.rejected` and `runtime.handler-reentry.rejected` exercise projections and independent access. `runtime.storage.independent-callback` checks an ordinary snapshot captured before lending. `typing.closure-write.rejected` and `syntax.mutable-alias.rejected` forbid implicit write capture and persistent mutable aliases.
@@ -58,12 +60,16 @@ From the repository root, use `npm run test:rewrite` for the frozen harness, `np
 
 ## Modules and visibility
 
+- The [SDK tests](../../packages/sdk/src/__tests__/sdk.test.ts) call two public aliases of one function and a standard library re-export directly through the Wasm entry names.
+- `modules.operation-alias.reexport` combines equivalent alias paths and overloaded operation imports. `typing.static-visibility` checks access when a method is used as a value.
 - Module paths, public members, nested package boundaries, duplicate roots, prelude opt-out, wildcards, aliases and re-exports use [native 1129](../../voyd-rewrite/language.voyd#L1129), [harness 497–521](../../voyd-rewrite/language.test.ts#L497-L521) and [harness 578–670](../../voyd-rewrite/language.test.ts#L578-L670). `modules.packages.construction` and `modules.packages.operator` exercise generic construction and a top-level operator through a nested root. `modules.hidden-method.rejected`, `modules.internal-path.rejected` and `modules.prelude-opt-out.rejected` check access boundaries.
 - [harness 627](../../voyd-rewrite/language.test.ts#L627) permits cycles between declarations. `modules.packages.initialized-once` observes the identity of one module constant. `modules.initialization-cycle.rejected` and `modules.function-cycle.rejected` cover initialization through another module and through a function. `syntax.module-variable.rejected` confines `var` to executable code.
 - [SDK cache tests](../../packages/sdk/src/__tests__/sdk.test.ts) compare warm and cold results after adding, editing or deleting modules and changing rows, fields or private bodies. [Editor project tests](../../packages/language-server/src/__tests__/project.test.ts) check aliases, completion, source spans and invalidation of unsaved dependencies.
 
 ## Traits
 
+- `traits.witness.installed` and `typing.installed-chain` check that a contextual operation can mutate its installed receiver without returning a loan. `typing.stale-dispatch` checks a replacement in the handler of a late generic operation.
+- `traits.witness.mixed`, `traits.witness.nested`, `traits.witness.projected`, `traits.witness.rewritten` and `typing.witness-field` check dynamic intersections, trait-on-trait implementations, current field projections and exact writable storage.
 - `runtime.calls.nested-witness` checks nested structural views, optional fields, spread, returned closures and dynamic dispatch after conversion.
 - [native 552–613](../../voyd-rewrite/language.voyd#L552-L613) and [harness 736](../../voyd-rewrite/language.test.ts#L736) cover trait objects, generic constraints, fields, dependencies, defaults, overrides, generic and blanket implementations and static requirements. [harness 336–366](../../voyd-rewrite/language.test.ts#L336-L366) and `typing.trait-requirement.rejected` check missing dependencies or methods, overlap and ownership. `typing.overlapping-unions.rejected` checks overlap after generic substitution and reordering. `runtime.calls.local-trait-ownership` exercises local implementations on a tuple and a union.
 - [native 629–665](../../voyd-rewrite/language.voyd#L629-L665) covers mutable dispatch, explicit qualification and overloads. `runtime.storage.trait-replacement` changes the stored implementation while retaining a copy. `traits.witness.scalar` and `traits.witness.family` distinguish scalar implementations and a variant from its containing union. `runtime.wide-values.dispatch` combines a generic trait, wide results and a continuation.
@@ -72,6 +78,7 @@ From the repository root, use `npm run test:rewrite` for the frozen harness, `np
 
 ## Effects
 
+- `effects.independent-slots`, `effects.merged-callback` and `effects.replaced-callback` reject stale operation sets in generic containers, branches and reassigned function variables.
 - `effects.dynamic-callback.rejected` accounts for a callback forwarded through trait dispatch. `effects.fixed-field.rejected`, `effects.fixed-array.rejected` and `effects.stored-callbacks.explicit` test field and generic collection storage with and without an explicit callback effect bound.
 - `effects.row-cycle.rejected`, `effects.erased-callback.rejected`, `effects.unused-default.rejected` and `traits.default-effect.rejected` cover recursive inference, annotation boundaries, defaults and obligations on unused declarations. `effects.open-subset.specific` passes inferred operations through higher-order calls.
 - [native 649](../../voyd-rewrite/language.voyd#L649), [native 730–746](../../voyd-rewrite/language.voyd#L730-L746), [harness 400](../../voyd-rewrite/language.test.ts#L400) and [harness 649–665](../../voyd-rewrite/language.test.ts#L649-L665) distinguish qualified receivers, contextual requests, aliased operations, overloads, and trait versus module wildcards. [native 813](../../voyd-rewrite/language.voyd#L813) and [native 852](../../voyd-rewrite/language.voyd#L852) check a single installation and mutable scoped copies. `effects.handlers.specialized-handlers` installs one trait at two type arguments. `effects.dependency.rejected` keeps dependencies receiver-specific and `typing.static-operation.rejected` requires a concrete or constrained type for static calls.
@@ -80,6 +87,7 @@ From the repository root, use `npm run test:rewrite` for the frozen harness, `np
 
 ## Handlers
 
+- `effects.generic-operation.specialized` and `effects.missing-specialization` test specialization-specific interception, forwarding to a scoped value and missing coverage.
 - [harness 413–458](../../voyd-rewrite/language.test.ts#L413-L458) covers void operations, coverage, tail position, one-shot continuation use and escape. `effects.tail-branches.rejected` checks a missing normal path. `effects.handlers.path-sensitive` uses one resumption per branch. `effects.handlers.answer-type` distinguishes the operation result from the whole computation. `effects.handlers.object-request` transmits a nominal record in a loop.
 - [native 746–762](../../voyd-rewrite/language.voyd#L746-L762), [native 785](../../voyd-rewrite/language.voyd#L785) and [harness 697–722](../../voyd-rewrite/language.test.ts#L697-L722) cover repeated requests, overloaded clauses, outer handlers, open forwarding, translation and a reusable handler. `effects.handlers.alias-overloads` and `effects.overloaded-clause.rejected` require unambiguous signatures.
 - [native 829–838](../../voyd-rewrite/language.voyd#L829-L838), [harness 463](../../voyd-rewrite/language.test.ts#L463) and [harness 685](../../voyd-rewrite/language.test.ts#L685) check exclusive writes, resumption, abandonment and ordered host requests. `effects.suspension.termination` observes terminal host control. The [runtime tests](../../tests/integration/src/runtime.test.ts) run `forwarded` and `abandon` across actual asynchronous waits and reject stale response tokens.
@@ -111,5 +119,6 @@ From the repository root, use `npm run test:rewrite` for the frozen harness, `np
 
 ## HTML and VX
 
+- `runtime.generic-view.nested` checks contextual message typing through nested fragments in a generic wrapper.
 - [harness 855–870](../../voyd-rewrite/language.test.ts#L855-L870) checks typed messages and rejects a mismatched control. `syntax.unclosed-element.rejected` checks malformed markup. [VX tests](../../tests/integration/src/vx.test.ts) execute a different element library in source order and hydrate compiled controls in both modes. The Chromium case is separate from the default DOM tests.
 - The [Reading Room test](../../tests/integration/src/application.test.ts) preserves server-rendered button identity, clicks the live selection, checks one callback and verifies updated content. [Playground tests](../../apps/site/app/playground/program.test.ts) exercise a typed counter, preview reset and source-linked errors.

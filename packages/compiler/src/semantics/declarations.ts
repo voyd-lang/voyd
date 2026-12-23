@@ -5,7 +5,13 @@ import type { World } from "./check.js";
 import { checkAdapter, HostIdentities } from "./declarations/attributes.js";
 import { ExpansionGraph, prepareBounds } from "./declarations/bounds.js";
 import { checkCoherence } from "./declarations/coherence.js";
-import { byName, same, type Substitution, type Ty } from "./types.js";
+import {
+  argumentShape,
+  byName,
+  same,
+  type Substitution,
+  type Ty,
+} from "./types.js";
 
 /** Validate the complete, linked declaration set before selecting calls. An
  * invalid impl or an ambiguous overload is invalid even if nobody calls it. */
@@ -248,7 +254,7 @@ function checkOverload(seen: Set<string>, owner: string, sig: Signature): void {
   const positional: string[] = [],
     labeled: string[] = [];
   for (const { type, decl } of sig.params) {
-    const token = (decl.optional ? "?" : "") + type.id;
+    const token = (decl.optional ? "?" : "") + argumentShape(type);
     if (decl.label) labeled.push(decl.label + ":" + token);
     else positional.push(token);
   }

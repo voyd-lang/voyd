@@ -1,0 +1,35 @@
+trait Echo<T>
+  fn say(self, x: T) -> T
+
+trait Relay
+  fn pass<U>(self, x: U): Echo<U> -> U
+
+object Identity {}
+
+impl Relay for Identity
+  fn pass<V>(self, x: V): Echo<V> -> V = Echo<V>::say(x)
+
+trait Work
+  fn run(self): Relay -> i32
+
+object Box<T> { value: T }
+
+impl<T> Work for Box<T>
+  fn run(self) -> i32 = Relay::pass(42)
+
+union Slot
+  Num { n: i32 }
+  Text { s: String }
+
+pub fn main() -> i32
+  let work: Work = Box { value: 10 }
+  var slot: Slot = Slot::Num { n: 42 }
+  if slot is Num:
+    try
+      with Relay = Identity {}
+        work.run()
+        slot.n
+    Echo<i32>::say(tail, x):
+      slot = Slot::Text { s: "changed" }
+      tail(x)
+  else: 0
