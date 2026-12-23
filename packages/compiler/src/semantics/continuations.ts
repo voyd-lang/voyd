@@ -13,7 +13,7 @@ export function checkContinuationForm(handler: Handler): void {
 export function checkContinuation(
   handler: Handler,
   isNever?: (expr: Expr) => boolean,
-): void {
+) {
   handler.params.forEach(checkBinding);
   const flow = new ContinuationFlow(handler.mode, isNever);
   const fallthrough = flow.visit(handler.body, available, true);
@@ -23,6 +23,7 @@ export function checkContinuation(
       "A tail continuation must be called on every normal path through the handler",
     );
   }
+  return (span: Span) => flow.entries.get(span) === consumed;
 }
 
 // The two bits record which paths reach a program point. A branch joins
@@ -35,6 +36,9 @@ type Branch = { yes: Paths; no: Paths };
 type Loop = { breaks: Paths; continues: Paths };
 
 class ContinuationFlow {
+  /** Only a use reached exclusively after resume can see its caller's
+   * storage again. A loop can reach a node in both states. */
+  readonly entries = new WeakMap<Span, Paths>();
   private loop?: Loop;
   private prompt?: { exits: Paths };
 
@@ -45,6 +49,8 @@ class ContinuationFlow {
   ) {}
 
   visit(node: Expr, paths: Paths, final = false): Paths {
+    if (this.mode === "resume")
+      this.entries.set(node.span, (this.entries.get(node.span) ?? 0) | paths);
     if (this.prompt) this.prompt.exits |= paths;
     const result = this.expression(node, paths, final);
     return this.isNever?.(node) ? unreachable : result;

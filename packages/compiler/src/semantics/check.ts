@@ -484,7 +484,7 @@ export class World {
 function forkScope(
   world: World,
   source: Body,
-  flow = source.flow.fork(),
+  flow = source.flow.fork({ speculative: true }),
 ): Body {
   const { fn, extent, scope, enclosing, continuation } = source;
   const copy = new Body(

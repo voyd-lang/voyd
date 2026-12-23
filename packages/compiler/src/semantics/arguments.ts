@@ -1,7 +1,7 @@
 import { typeText } from "./type-text.js";
 import type { Arg } from "../parser/ast.js";
 import { fail, type Span } from "../source.js";
-import { overlaps } from "./access.js";
+import { overlaps, type CallEffects } from "./access.js";
 import type { Signature } from "./catalog.js";
 import type { Body } from "./body.js";
 import { checkStorageRow, forwardCallback, retainRows } from "./callbacks.js";
@@ -93,6 +93,7 @@ export function stageArguments(
   const prepare: IR[] = [],
     ordered: IR[] = [],
     paths: string[] = [];
+  const forwarded: CallEffects[] = [];
   const simple =
     binding.every(
       (p, i) => p.length === 1 && p[0] === i && !grouped(args[i]!, params[i]!),
@@ -144,6 +145,7 @@ export function stageArguments(
           forwardOpen(
             b,
             {
+              forwarded,
               formal: p.type,
               actual,
               callable: supplied.callable,
@@ -170,6 +172,7 @@ export function stageArguments(
     params,
     scope: contract ?? scope,
     declarations: contract?.params,
+    forwarded: indirect ? forwarded : undefined,
     ordered,
     items: prepare,
     span,
@@ -179,17 +182,19 @@ export function stageArguments(
     if (positions.some((index) => params[index]!.decl.mutable))
       b.checkProjection(values[i]!);
   }
-  return { prepare, ordered, paths };
+  return { prepare, ordered, paths, forwarded };
 }
 
 function forwardOpen(
   b: Body,
   {
+    forwarded,
     formal,
     actual,
     callable,
     input,
   }: {
+    forwarded: CallEffects[];
     formal: Parameter["type"];
     actual: Parameter["type"];
     callable?: Value["callable"];
@@ -198,7 +203,7 @@ function forwardOpen(
   span: Span,
 ) {
   if (formal.fn && (!formal.fn.row || formal.fn.row.open) && actual.fn)
-    forwardCallback(b, { type: actual, callable, input }, span);
+    forwarded.push(forwardCallback(b, { type: actual, callable, input }, span));
   if (formal.kind === "record" || formal.kind === "tuple")
     for (const f of formal.fields) {
       const supplied = actual.fields.find((field) => field.name === f.name);
@@ -206,6 +211,7 @@ function forwardOpen(
         forwardOpen(
           b,
           {
+            forwarded,
             formal: f.type,
             actual: supplied.type,
             input: input?.fields?.get(f.name),
@@ -284,6 +290,7 @@ function argument(
 }
 
 type DefaultPlan = {
+  forwarded?: CallEffects[];
   declarations?: Parameter[];
   params: Parameter[];
   scope: Scope;
@@ -293,7 +300,7 @@ type DefaultPlan = {
 };
 function defaults(
   b: Body,
-  { params, scope, declarations, ordered, items, span }: DefaultPlan,
+  { params, scope, declarations, ordered, items, span, forwarded }: DefaultPlan,
 ) {
   if (ordered.length === params.length && params.every((_, i) => ordered[i]))
     return;
@@ -307,6 +314,18 @@ function defaults(
       if (!ordered[i]) {
         if (p.default) {
           const value = b.coerce(b.expr(p.default, type), type, p.default.span);
+          if (forwarded)
+            forwardOpen(
+              b,
+              {
+                forwarded,
+                formal: type,
+                actual: value.type,
+                callable: value.callable,
+                input: value.input,
+              },
+              span,
+            );
           params[i]!.type = value.type;
           if (value.input) b.world.callbackInputs.set(params[i]!, value.input);
           ordered[i] = b.store(snapshot(value), items);

@@ -51,3 +51,52 @@ pub fn saved_at_entry() -> i32
     tail(3)
   assert(a == 42 and b == 83)
   state.xs[0] ?? 0
+
+trait Measure
+  fn count(self) -> i32
+
+pub fn nested_siblings() -> i32
+  var pair = { x: 20, y: 20 }
+  try
+    try
+      Measure::count()
+    Measure::count(tail):
+      borrow(~pair.x)
+      tail(pair.x)
+  Query::get(tail):
+    pair.y += 1
+    tail(pair.y)
+
+trait Mutate
+  resume fn next(self, ~n: i32) -> i32
+
+pub fn completed_loan() -> i32
+  var count = 20
+  try
+    Mutate::next(~count)
+  Mutate::next(resume, ~n: i32):
+    n += 1
+    let result = resume(n)
+    let read = () => count
+    read() + result
+
+pub fn before_resume() -> i32
+  var count = 20
+  try
+    Mutate::next(~count)
+  Mutate::next(resume, ~n: i32):
+    try
+      Query::get() + resume(21)
+    Query::get(tail):
+      tail(n + 1)
+
+pub fn branch_lifetime() -> i32
+  var count = 20
+  try
+    Mutate::next(~count)
+  Mutate::next(resume, ~n: i32):
+    if false:
+      resume(1)
+    if n == 20:
+      return resume(n + 22)
+    n

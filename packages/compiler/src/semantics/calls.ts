@@ -296,7 +296,7 @@ function apply(b: Body, req: Request, m: Match): Value {
     span: reference,
     definition: decl.nameSpan ?? decl.span,
   });
-  const { prepare, ordered, paths } = stageArguments(b, {
+  const { prepare, ordered, paths, forwarded } = stageArguments(b, {
     span,
     args,
     values,
@@ -312,7 +312,7 @@ function apply(b: Body, req: Request, m: Match): Value {
     const fn = value.ir.kind === "call" ? b.world.function(chosen) : undefined;
     const operation =
       value.ir.kind === "runtime" ? value.ir.data?.operation?.id : undefined;
-    lend(b, paths, { fn, operation, row: chosen.row?.types });
+    lend(b, paths, [{ fn, operation, row: chosen.row?.types }, ...forwarded]);
   }
   if (chosen.chain) {
     const type = chosen.receiver!;
@@ -358,7 +358,7 @@ function invokeClosure(b: Body, closure: Value, e: Expression<"call">): Value {
       }),
     );
   });
-  const { prepare, ordered, paths } = stageArguments(b, {
+  const { prepare, ordered, paths, forwarded } = stageArguments(b, {
     span,
     args,
     values,
@@ -368,9 +368,9 @@ function invokeClosure(b: Body, closure: Value, e: Expression<"call">): Value {
     indirect: true,
   });
   const implementation = closure.callable?.implementation;
-  lend(b, paths, { fn: implementation, row: fn.row?.types });
   const inputs = b.world.callbackArguments(implementation, params);
-  forwardCallback(b, { ...closure, inputs }, span);
+  const effects = forwardCallback(b, { ...closure, inputs }, span);
+  lend(b, paths, [effects, ...forwarded]);
   // Fetch the callee before any argument, including reordered labels.
   const prefix: IR[] = [];
   const target = b.store(closure.ir, prefix);

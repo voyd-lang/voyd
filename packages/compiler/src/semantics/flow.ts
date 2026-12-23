@@ -10,7 +10,10 @@ export type HandlerWrites = {
 };
 export type State = ReadonlyMap<Span, number>;
 type Loop = { continues: State[]; breaks: State[] };
-type Prompt = { plans: HandlerWrites[]; mask: Mask };
+type Request = (trait: string, operation: string) => boolean;
+/** Operations reachable after a mutable parameter's loan has ended. */
+export type ExpiredRequests = Map<Span, Request[]>;
+type Prompt = { plans: HandlerWrites[]; mask: Mask; expired?: ExpiredRequests };
 
 /** Versions are local to a path. Narrowing facts refer to declarations,
  * not names, so a shadowed binding can never invalidate the original. */
@@ -21,10 +24,12 @@ export class StorageFlow {
   private handlers: readonly Prompt[] = [];
   preview = false;
 
-  fork() {
+  fork({ speculative = false } = {}) {
     const other = new StorageFlow();
     other.restore(this.snapshot());
-    other.handlers = this.handlers;
+    other.handlers = speculative
+      ? this.handlers.map(({ plans, mask }) => ({ plans, mask }))
+      : this.handlers;
     other.preview = this.preview;
     return other;
   }
@@ -74,9 +79,23 @@ export class StorageFlow {
     return writes;
   }
 
-  request(requests: (trait: string, id: string) => boolean) {
+  request(requests: Request) {
     if (!this.handlers.length) return;
+    for (const { expired } of this.handlers) {
+      if (!expired) continue;
+      for (const [marker, calls] of expired)
+        if (this.version(marker)) calls.push(requests);
+    }
     for (const target of this.affected(requests)) this.write(target);
+  }
+
+  /** A clause runs at a request, not at the end of its lexical body. */
+  enterClause(expired: ExpiredRequests, trait: string, operation: string) {
+    for (const [marker, calls] of expired) {
+      if (calls.some((request) => request(trait, operation)))
+        this.write(marker);
+      else this.current.delete(marker);
+    }
   }
 
   version(declaration: Span) {
@@ -136,7 +155,8 @@ export function loopBody(b: Body, check: (body: Body) => IR) {
       const binding = b.local(name)!;
       return (
         binding.value.place &&
-        (binding.value.callable ||
+        (binding.untilResume ||
+          binding.value.callable ||
           binding.value.input ||
           (binding.declared && binding.declared.id !== binding.value.type.id))
       );

@@ -172,6 +172,23 @@
       ]
     },
     {
+      "id": "effects.dynamic-loan",
+      "entry": "cases/effects/dynamic-loan.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.dynamic-loan.rejected",
+          "title": "a callback invoked through trait dispatch cannot access another argument independently",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "n += 1\n    tail(n)",
+            "code": "access",
+            "mentions": ["exclusive", "access"]
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.erased-callback",
       "entry": "cases/effects/erased-callback.voyd",
       "modes": ["debug", "optimized"],
@@ -184,6 +201,57 @@
             "at": "source.read()",
             "code": "effect",
             "mentions": ["Clock"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.expired-argument",
+      "entry": "cases/effects/expired-argument.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.expired-argument.rejected",
+          "title": "a resumption on one path invalidates a borrowed operation argument at the join",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "count + a",
+            "code": "access",
+            "mentions": ["argument", "after resume"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.expired-capture",
+      "entry": "cases/effects/expired-capture.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.expired-capture.rejected",
+          "title": "a clause cannot access a borrowed argument after the enclosing operation has resumed",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "tail(a)",
+            "code": "access",
+            "mentions": ["argument", "after resume"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.expired-projection",
+      "entry": "cases/effects/expired-projection.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.expired-projection.rejected",
+          "title": "a mutable call starts after evaluating arguments that can resume the caller",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "add(~a, resume(21))",
+            "code": "access",
+            "mentions": ["argument", "after resume"]
           }
         }
       ]
@@ -376,6 +444,23 @@
       ]
     },
     {
+      "id": "effects.indirect-loan",
+      "entry": "cases/effects/indirect-loan.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.indirect-loan.rejected",
+          "title": "a callback in a record passed to a function value remains subject to exclusivity",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "n += 1\n    tail(n)",
+            "code": "access",
+            "mentions": ["exclusive", "access"]
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.inferred-export",
       "entry": "cases/effects/inferred-export.voyd",
       "modes": ["debug", "optimized"],
@@ -387,6 +472,23 @@
             "kind": "diagnostic",
             "code": "effect",
             "at": "pub fn combine<T>(work: fn() -> T) -> (i32, T)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.installed-loan",
+      "entry": "cases/effects/installed-loan.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.installed-loan.rejected",
+          "title": "an installed method cannot expose the suspended caller’s storage through a second operation",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "n += 1\n    tail(n)",
+            "code": "access",
+            "mentions": ["exclusive", "access"]
           }
         }
       ]
@@ -404,6 +506,23 @@
             "at": "break",
             "code": "type",
             "mentions": ["loop"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.late-handler-loan",
+      "entry": "cases/effects/late-handler-loan.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.late-handler-loan.rejected",
+          "title": "an indirect generic operation can lend storage inside its clause",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "n += 1\n    tail(n)",
+            "code": "access",
+            "mentions": ["exclusive", "access"]
           }
         }
       ]
@@ -509,6 +628,23 @@
       ]
     },
     {
+      "id": "effects.operation-loan",
+      "entry": "cases/effects/operation-loan.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.operation-loan.rejected",
+          "title": "a forwarded callback is part of the operation receiving exclusive access",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "n += 1\n    tail(n)",
+            "code": "access",
+            "mentions": ["exclusive", "access"]
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.optional-fallback",
       "entry": "cases/effects/optional-fallback.voyd",
       "modes": ["debug", "optimized"],
@@ -605,6 +741,42 @@
           "expect": {
             "kind": "equals",
             "value": 1
+          }
+        },
+        {
+          "id": "effects.precise-loans.nested-siblings",
+          "title": "an inner handler can lend one field while an outer handler writes its sibling",
+          "entryName": "nested_siblings",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.precise-loans.completed-loan",
+          "title": "a clause may snapshot the original storage after the continuation finishes",
+          "entryName": "completed_loan",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.precise-loans.before-resume",
+          "title": "an inner handler requested before resume sees the still active operation argument",
+          "entryName": "before_resume",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.precise-loans.branch-lifetime",
+          "title": "only paths continuing after a resumption end the operation loan at a join",
+          "entryName": "branch_lifetime",
+          "expect": {
+            "kind": "equals",
+            "value": 42
           }
         }
       ]
@@ -966,6 +1138,23 @@
             "kind": "diagnostic",
             "code": "effect",
             "at": "Read::value(tail, value: i32):"
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.translated-loan",
+      "entry": "cases/effects/translated-loan.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.translated-loan.rejected",
+          "title": "forwarding an operation to another handler keeps the original loan live",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "n += 1\n    tail(n)",
+            "code": "access",
+            "mentions": ["exclusive", "access"]
           }
         }
       ]

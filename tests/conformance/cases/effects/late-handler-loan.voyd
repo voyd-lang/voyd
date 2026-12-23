@@ -1,0 +1,23 @@
+trait Outer
+  fn read(self) -> i32
+
+fn hold(~n: i32): Outer -> i32
+  n += 1
+  let x = Outer::read()
+  x + n
+
+trait Pick
+  fn read<T>(self, input: T) -> i32
+
+fn forward(f: fn() -> i32): (open) -> i32 = f()
+
+pub fn main() -> i32
+  var n = 20
+  try
+    try
+      forward(() => Pick::read("hello"))
+    Pick::read(tail, input):
+      tail(hold(~n))
+  Outer::read(tail):
+    n += 1
+    tail(n)

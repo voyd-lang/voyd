@@ -1,0 +1,20 @@
+trait Mut
+  resume fn change(self, ~n: i32) -> i32
+
+trait Other
+  fn get(self) -> i32
+
+fn changing(~n: i32): Mut -> i32
+  let m = Mut::change(~n)
+  n = 21
+  m
+
+pub fn main() -> i32
+  var n = 20
+  try
+    changing(~n)
+  Mut::change(resume, ~a: i32):
+    try
+      resume(21) + Other::get()
+    Other::get(tail):
+      tail(a)

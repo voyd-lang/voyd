@@ -107,9 +107,8 @@ export function forwardCallback(
 ) {
   const implementation = callable?.implementation;
   if (implementation) b.forward(implementation, span, { via: input, inputs });
-  b.require(
-    type.fn?.row?.types.filter((t) => !implementation?.needs.has(t.id)) ?? [],
-    span,
-    { via: input },
-  );
+  const row =
+    type.fn?.row?.types.filter((t) => !implementation?.needs.has(t.id)) ?? [];
+  b.require(row, span, { via: input });
+  return { fn: implementation, row };
 }

@@ -124,6 +124,8 @@ function ifArms({ b, expected, discard }: Context, e: Expression<"if">): Arm[] {
   const last = e.branches.length - 1;
   const entry = b.flow.snapshot(),
     paths: State[] = [];
+  // Type-check all arms. Only reachable successors change storage at the join.
+  let remaining = true;
   const arms = e.branches.map(({ condition, body, span }, index) => {
     if (!condition && index !== last)
       fail(span, "The else clause must be last");
@@ -133,14 +135,17 @@ function ifArms({ b, expected, discard }: Context, e: Expression<"if">): Arm[] {
       if (test) refine(b, test.yes);
       return b.expr(body, expected, discard);
     });
-    if (value.type.id !== "never") paths.push(b.flow.snapshot());
+    const fixed = condition?.kind === "bool" ? condition.value : undefined;
+    if (remaining && fixed !== false && value.type.id !== "never")
+      paths.push(b.flow.snapshot());
+    if (fixed) remaining = false;
     b.flow.restore(next);
     if (test) refine(b, test.no);
     return { condition: test?.ir, value };
   });
   if (e.branches[last]?.condition) {
     if (!discard) fail(e.span, "A value-producing if needs an else");
-    paths.push(b.flow.snapshot());
+    if (remaining) paths.push(b.flow.snapshot());
   }
   b.flow.join(entry, paths);
   return arms;

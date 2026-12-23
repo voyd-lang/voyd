@@ -1,0 +1,22 @@
+trait Outer
+  fn read(self) -> i32
+
+trait Work
+  fn run(self, ~x: i32, f: fn() -> i32): (open) -> i32
+
+object Worker {}
+
+impl Work for Worker
+  fn run(self, ~x: i32, f: fn() -> i32): (open) -> i32
+    x += 1
+    let value = f()
+    x + value
+
+pub fn main() -> i32
+  var n = 20
+  let worker: Work = Worker {}
+  try
+    worker.run(~n, () => Outer::read())
+  Outer::read(tail):
+    n += 1
+    tail(n)

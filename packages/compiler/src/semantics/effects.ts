@@ -6,11 +6,12 @@ import type { Signature } from "./catalog.js";
 import { implicitParam } from "./calls.js";
 import type { IR } from "./codegen-view/index.js";
 import { checkContinuation, checkContinuationForm } from "./continuations.js";
-import { checkConflicts, forwardLoans, type Loan } from "./access.js";
+import { checkConflicts, type HandlerAccess, type Loan } from "./access.js";
+import type { Checked } from "./check.js";
 import { Specializations } from "./specializations.js";
 import { selectHandlers, type Selection } from "./handler-selection.js";
 import { scopedResult } from "./exits.js";
-import type { HandlerWrites } from "./flow.js";
+import type { ExpiredRequests, HandlerWrites } from "./flow.js";
 import { closure, lift, freeNames } from "./functions.js";
 import { block, get, read, runtime, snapshot, type Value } from "./ir.js";
 import { emitCall, operationInfo } from "./targets.js";
@@ -32,7 +33,8 @@ export type Continuation = {
   nonReturning: WeakSet<Expr>;
 };
 
-type Plan = Selection & { installed?: () => IR };
+type BoundOperation = { callback: IR; fn: Checked; loans: Loan[] };
+type Plan = Selection & { installed?: () => BoundOperation };
 
 export function handle(
   b: Body,
@@ -61,8 +63,11 @@ export function handle(
     if (binding)
       child.continuation = { ...b.continuation, handle: binding.value.ir };
   }
+  const expired: ExpiredRequests = new Map();
+  for (const { untilResume } of b.locals.values())
+    if (untilResume && !b.revision(untilResume)) expired.set(untilResume, []);
   const { writes } = b.flow.observe(() =>
-    b.flow.prompt({ plans, mask }, () => {
+    b.flow.prompt({ plans, mask, expired }, () => {
       child.finish(child.expr(e.body, result, discard));
     }),
   );
@@ -70,8 +75,9 @@ export function handle(
   const work = closure(child.fn, b.types.get("$continuation"), captures, span);
   const callbacks = [work.ir];
   const names: string[] = [];
-  bind({ child, writes, callbacks, names });
-  forwardLoans(b, child.loans, mask);
+  const handlers: HandlerAccess[] = [];
+  bind({ child, writes, callbacks, names, handlers, expired });
+  b.loans.push({ body: child.loans, mask, handlers });
   // Requests within the scope have already updated the enclosing storage
   // state at the point of the call. Only the outward row remains to link.
   b.link(child.fn, span, { mask });
@@ -96,6 +102,8 @@ type BindingContext = {
   writes: ReadonlySet<Span>;
   callbacks: IR[];
   names: string[];
+  handlers: HandlerAccess[];
+  expired: ExpiredRequests;
 };
 
 function planHandlers(
@@ -144,7 +152,7 @@ function planHandlers(
       plans.push({ trait, operation, writes });
       selected.set(operation, {
         ...choice,
-        installed: prepared && (() => prepared.callback),
+        installed: prepared && (() => prepared),
       });
       continue;
     }
@@ -166,7 +174,7 @@ function planHandlers(
       selected.set(id, {
         ...choice,
         sig: signature,
-        installed: handler ? undefined : () => install(signature).callback,
+        installed: handler ? undefined : () => install(signature),
       });
       if (append) append(id);
       else plans.push({ trait, operation: id, writes: writesFor(signature) });
@@ -226,7 +234,7 @@ function installedWrites(b: Body, sig: Signature) {
 
 function bindHandlers(
   b: Body,
-  { child, writes, callbacks, names }: BindingContext,
+  { child, writes, callbacks, names, handlers, expired }: BindingContext,
   selected: Map<string, Plan>,
 ) {
   const emitted = new Set<string>();
@@ -251,9 +259,17 @@ function bindHandlers(
             answer: child.fn.result!,
             loans: child.loans,
             resumed: writes,
+            expired,
           })
         : plan.installed!();
-    callbacks.push(family ? specialized.check(sig, make) : make());
+    const bound = family ? specialized.check(sig, make) : make();
+    handlers.push({
+      trait: sig.trait!.id,
+      operation,
+      fn: bound.fn,
+      loans: bound.loans,
+    });
+    callbacks.push(bound.callback);
     names.push(operation);
   }
 
@@ -340,6 +356,8 @@ function installOperation(
   const writes = b.flow.affected((trait, id) => b.requests(fn, trait, id));
   return {
     callback: closure(fn, b.types.get("$continuation"), [place], span).ir,
+    fn,
+    loans: child.loans,
     writes,
   };
 }
@@ -350,12 +368,13 @@ type Clause = {
   answer: Ty;
   loans: Loan[];
   resumed: ReadonlySet<Span>;
+  expired?: ExpiredRequests;
   observed?: Set<Span>;
 };
 function clause(
   b: Body,
-  { h, sig, answer, loans, resumed, observed }: Clause,
-): IR {
+  { h, sig, answer, loans, resumed, expired, observed }: Clause,
+): BoundOperation {
   const { span, mode } = h;
   const result = mode === "tail" ? sig.result! : answer;
   const argument = sig.result!.id === "void" ? "" : display(sig.result!);
@@ -381,14 +400,21 @@ function clause(
     span,
     mode: "handler",
   });
-  checkConflicts(b, {
-    loans,
-    uses,
-    trait: sig.trait!.id,
-    operation: operationInfo(b.world, sig).id,
-  });
   child.flow = b.flow.fork();
   for (const span of resumed) child.invalidate(span);
+  const operation = operationInfo(b.world, sig).id;
+  if (expired) child.flow.enterClause(expired, sig.trait!.id, operation);
+  // Resuming completes the original operation call, so its arguments
+  // immediately belong to the caller again. A single flow marker covers
+  // all projections and follows the binding through nested lifted scopes.
+  if (mode === "resume" && h.params.some((p) => p.mutable)) {
+    const marker = h.modeSpan ?? h.span;
+    for (const param of h.params) {
+      const binding = child.locals.get(param.name);
+      if (param.mutable && binding) binding.untilResume = marker;
+    }
+    resumed = new Set([...resumed, marker]);
+  }
   const nonReturning = new WeakSet<Expr>();
   child.continuation = {
     mode,
@@ -401,12 +427,23 @@ function clause(
   };
   const { writes } = child.flow.observe(() => {
     const value = child.expr(h.body, result, result.id === "void");
-    checkContinuation(h, (e) => nonReturning.has(e));
+    const hasResumed = checkContinuation(h, (e) => nonReturning.has(e));
+    checkConflicts(b, {
+      loans,
+      uses: uses.filter((use) => !hasResumed(use.capture ?? use.span)),
+      trait: sig.trait!.id,
+      operation,
+    });
     child.finish(value);
   });
   if (observed) for (const written of writes) observed.add(written);
   b.link(child.fn, span);
-  return closure(child.fn, b.types.get("$continuation"), captures, span).ir;
+  return {
+    callback: closure(child.fn, b.types.get("$continuation"), captures, span)
+      .ir,
+    fn: child.fn,
+    loans: child.loans,
+  };
 }
 
 export function continueCall(

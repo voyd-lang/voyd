@@ -293,13 +293,22 @@ function patternNames(p: Pattern, names: Set<string>) {
 }
 export function freeNames(expr: Expr, params: Set<string>, uses?: Access[]) {
   const names = new Map<string, Span>();
+  // A lambda snapshots its captures at creation. An inner handler may run
+  // at any point after installation. Use the outermost such boundary when
+  // checking whether the surrounding continuation has already completed.
+  let capture: Span | undefined;
   const visit = (e: Expr, scope: Set<string>) => {
     const walk = (n: Expr) => visit(n, scope);
     switch (e.kind) {
       case "name":
         if (!scope.has(e.name)) {
           names.set(e.name, e.span);
-          uses?.push({ root: e.name, path: segment(e.name), span: e.span });
+          uses?.push({
+            root: e.name,
+            path: segment(e.name),
+            span: e.span,
+            capture,
+          });
         }
         break;
       case "let":
@@ -311,9 +320,13 @@ export function freeNames(expr: Expr, params: Set<string>, uses?: Access[]) {
         e.items.forEach((n) => visit(n, inner));
         break;
       }
-      case "lambda":
+      case "lambda": {
+        const outer = capture;
+        capture ??= e.span;
         visit(e.body, new Set([...scope, ...e.params.map((p) => p.name)]));
+        capture = outer;
         break;
+      }
       case "string":
         e.parts.forEach((p) => {
           if (typeof p !== "string") walk(p);
@@ -344,6 +357,7 @@ export function freeNames(expr: Expr, params: Set<string>, uses?: Access[]) {
             root: root.name,
             path: [segment(root.name), ...path].join("."),
             span: e.span,
+            capture,
           });
         }
         break;
@@ -399,15 +413,19 @@ export function freeNames(expr: Expr, params: Set<string>, uses?: Access[]) {
         walk(e.value);
         walk(e.body);
         break;
-      case "try":
+      case "try": {
         walk(e.body);
+        const outer = capture;
+        capture ??= e.span;
         e.handlers.forEach((h) =>
           visit(
             h.body,
             new Set([...scope, h.mode, ...h.params.map((p) => p.name)]),
           ),
         );
+        capture = outer;
         break;
+      }
       case "html":
         e.attrs.forEach((a) => walk(a.value));
         e.children.forEach(walk);

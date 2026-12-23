@@ -3,15 +3,24 @@ import type { BoundModule } from "./modules.js";
 import type { Candidate } from "./catalog.js";
 import type { Body } from "./body.js";
 import type { Checked } from "./check.js";
-import type { Mask } from "./requirements.js";
+import type { Mask, Requirements } from "./requirements.js";
 import type { Ty } from "./types.js";
 
-export type Access = { root: string; path: string; span: Span };
-export type Loan = {
+export type Access = { root: string; path: string; span: Span; capture?: Span };
+type CallLoan = {
   declaration: Span;
   path: string;
   canRequest: (trait: string, operation: string) => boolean;
 };
+export type HandlerAccess = {
+  trait: string;
+  operation: string;
+  fn: Checked;
+  loans: Loan[];
+};
+export type Loan =
+  | CallLoan
+  | { body: Loan[]; mask: Mask; handlers: HandlerAccess[] };
 
 /** A field loan excludes its ancestors and descendants. A sibling field
  * remains independently accessible, including while an operation waits. */
@@ -23,11 +32,11 @@ export const segment = (name: string) =>
 export const rootName = (path: string) =>
   path.split(".")[0]!.replaceAll("%2e", ".").replaceAll("%25", "%");
 
-export function lend(
-  b: Body,
-  paths: string[],
-  source: { fn?: Checked; row?: Ty[]; operation?: string },
-) {
+export type CallEffects = { fn?: Checked; row?: Ty[]; operation?: string };
+
+/** The access covers every callback invoked by an indirect target. Keep
+ * their checked bodies as recursive effects can still arrive later. */
+export function lend(b: Body, paths: string[], sources: CallEffects[]) {
   for (const path of paths) {
     const root = rootName(path);
     const decl = b.locals.get(root)?.span;
@@ -37,25 +46,44 @@ export function lend(
       declaration: decl,
       path,
       canRequest: (trait, id) =>
-        source.operation
-          ? source.operation === id
-          : !!source.row?.some((t) => t.id === trait) ||
-            (!!source.fn && b.world.rows.requests(source.fn, trait, id)),
+        sources.some(({ operation, row, fn }) =>
+          operation
+            ? operation === id
+            : row?.some((t) => t.id === trait) ||
+              (fn && b.world.rows.requests(fn, trait, id)),
+        ),
     });
   }
 }
 
-export function forwardLoans(b: Body, loans: Loan[], mask: Mask) {
-  for (const loan of loans)
-    b.loans.push({
-      ...loan,
-      canRequest(trait, id) {
-        const excluded = mask.get(trait);
-        return (
-          excluded !== "all" && !excluded?.has(id) && loan.canRequest(trait, id)
-        );
-      },
-    });
+/** Crossing a handler can hide a request, translate it to another operation,
+ * or start a new loan in the clause itself. Resolve the live scope tree only
+ * after recursive rows and late generic clauses have settled. */
+function* outward(loans: Loan[], rows: Requirements): Iterable<CallLoan> {
+  for (const scope of loans) {
+    if ("canRequest" in scope) {
+      yield scope;
+      continue;
+    }
+    const { body, handlers, mask } = scope;
+    for (const handler of handlers) yield* outward(handler.loans, rows);
+    for (const loan of outward(body, rows)) {
+      const reached = handlers.filter(({ trait, operation }) =>
+        loan.canRequest(trait, operation),
+      );
+      yield {
+        ...loan,
+        canRequest(trait, id) {
+          const excluded = mask.get(trait);
+          const visible = excluded !== "all" && !excluded?.has(id);
+          return (
+            (visible && loan.canRequest(trait, id)) ||
+            reached.some(({ fn }) => rows.requests(fn, trait, id))
+          );
+        },
+      };
+    }
+  }
 }
 
 type ClauseAccess = {
@@ -68,24 +96,27 @@ export function checkConflicts(
   b: Body,
   { loans, uses, trait, operation }: ClauseAccess,
 ) {
-  for (const use of uses) {
-    const declaration = b.locals.get(use.root)?.span;
-    if (!declaration) continue;
-    for (const loan of loans) {
-      if (loan.declaration !== declaration || !overlaps(use.path, loan.path))
-        continue;
-      // A recursive function can discover an effect after this clause was
-      // checked. Validate only once the complete call graph is available.
-      b.world.accessChecks.push(() => {
-        if (loan.canRequest(trait, operation))
+  const captures = uses.flatMap((use) => {
+    const binding = b.locals.get(use.root);
+    return binding?.value.place ? [{ use, declaration: binding.span }] : [];
+  });
+  if (!captures.length) return;
+  b.world.accessChecks.push(() => {
+    for (const loan of outward(loans, b.world.rows)) {
+      for (const { use, declaration } of captures) {
+        if (
+          loan.declaration === declaration &&
+          overlaps(use.path, loan.path) &&
+          loan.canRequest(trait, operation)
+        )
           fail(
             use.span,
             "Handler conflicts with exclusive access to " + loan.path,
             "access",
           );
-      });
+      }
     }
-  }
+  });
 }
 
 /** Taking a method as a function value has exactly the visibility of a direct call. */

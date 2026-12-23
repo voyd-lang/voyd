@@ -1,0 +1,18 @@
+trait Mut
+  resume fn change(self, ~n: i32) -> i32
+
+fn add(~n: i32, x: i32) -> i32
+  n += x
+  n
+
+fn changing(~n: i32): Mut -> i32
+  let m = Mut::change(~n)
+  n = 21
+  m
+
+pub fn main() -> i32
+  var n = 20
+  try
+    changing(~n)
+  Mut::change(resume, ~a: i32):
+    add(~a, resume(21))

@@ -53,6 +53,8 @@ export type Binding = {
   value: Value;
   span: Span;
   loan?: boolean;
+  /** Mutable operation arguments are lent only until the caller resumes. */
+  untilResume?: Span;
 };
 export class Body {
   readonly types;
@@ -106,6 +108,8 @@ export class Body {
     return declared ? { ...value, type: declared } : value;
   }
   checkProjection(value: Value) {
+    if (value.path)
+      this.checkLifetime(this.locals.get(rootName(value.path)), value.ir.span);
     const ref = value.refinement;
     if (
       ref &&
@@ -115,6 +119,14 @@ export class Body {
       fail(
         value.ir.span,
         "Writable projection may no longer belong to the current variant",
+        "access",
+      );
+  }
+  private checkLifetime(binding: Binding | undefined, span: Span) {
+    if (binding?.untilResume && this.revision(binding.untilResume))
+      fail(
+        span,
+        "Mutable operation argument is no longer accessible after resume",
         "access",
       );
   }
@@ -306,6 +318,7 @@ export class Body {
       case "name": {
         const local = this.local(e.name);
         if (local) {
+          this.checkLifetime(local, span);
           this.world.analysis.references.push({ span, definition: local.span });
           const refinement =
             local.value.place &&
