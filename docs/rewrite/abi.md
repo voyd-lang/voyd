@@ -8,6 +8,27 @@ The [metadata contract](../../packages/lib/src/lib/abi.ts) is UTF-8 JSON in a si
 
 Run `node apps/cli/bin/vt.js --emit-wasm example.voyd > /tmp/example.wasm`. Instantiating that file with an empty import object and calling `main()` yields the native `i32` value 42. Use `--emit-abi` to see the corresponding metadata.
 
+Try the file directly on Wasmtime using the [Python environment](../testing/README.md) from the portable test setup. This uses a native store with stack switching disabled.
+
+```sh
+/tmp/voyd-engine/bin/python - <<'PYTHON'
+from wasmtime import Config, Engine, Instance, Module, Store
+
+config = Config()
+config.wasm_function_references = True
+config.wasm_gc = True
+config.wasm_tail_call = True
+config.wasm_stack_switching = False
+config.wasm_exceptions = False
+engine = Engine(config)
+module = Module.from_file(engine, "/tmp/example.wasm")
+assert not module.imports
+with Store(engine) as store:
+    app = Instance(store, module, [])
+    print(app.exports(store)["main"](store))
+PYTHON
+```
+
 For an operation that yields, the following ESM example uses the SDK to compile. It drives the resulting module through ordinary WebAssembly calls. Run it from an installed, built checkout with Node 26.
 
 ```js

@@ -72,9 +72,9 @@ These observations used Node 26.15.1 and V8 14.6.202.34-node.59 on macOS arm64. 
 
 The first two rows held for both 128 and 8,192 replacement rounds with either chained or separate calls. Each round replaced two existing keys. The checksums were 261 and 16,389. The last row writes each copy twice, then reads all three dictionaries, yielding 525.
 
-Tail recursion reached one live frame at depths 1,024 and 1,000,000. The non-tail control reached 9 frames at depth 8 and 65 at depth 64. A handler called a second recursive function while a depth-24 computation was suspended. The two overlapping descents reached 50 live frames and resumed to return 48.
+Direct tail recursion, trait dispatch and a cycle through a closure each reached one live frame at depths 1,024 and 1,000,000. The non-tail control reached 9 frames at depth 8 and 65 at depth 64. A handler called a second recursive function while a depth-24 computation was suspended. The two overlapping descents reached 50 live frames and resumed to return 48.
 
-The separate optimized timing run omitted instrumentation and compilation time. Each sample includes SDK invocation and instance setup. After two warmups per case, seven samples per case alternated order. At 8,192 rounds the median times for separate and chained writes were 0.203 ms and 0.204 ms for a unique owner, and 0.215 ms and 0.203 ms with a snapshot. Machine load affects the timings. Only checksums and counters determine pass or failure.
+The separate optimized timing run omitted instrumentation and compilation time. Each sample includes SDK invocation and instance setup. After two warmups per case, seven samples per case alternated order. At 8,192 rounds the median times for separate and chained writes were 0.215 ms and 0.229 ms for a unique owner, and 0.206 ms and 0.201 ms with a snapshot. Machine load affects the timings. Only checksums and counters determine pass or failure.
 
 ## Cross-revision timings
 
@@ -82,12 +82,14 @@ The baseline used the public Node SDK from an isolated archive of `c3d72f9d`. Th
 
 | Workload | Starting revision | WasmGC backend |
 | --- | ---: | ---: |
-| Tail recursion, 1,024 steps | 0.078 | 0.015 |
-| Tail recursion, 1,000,000 steps | 0.300 | 0.506 |
-| Two mutable counters, 1,000,000 iterations | 0.306 | 0.507 |
-| String dictionary, 128 rounds | 0.108 | 0.037 |
-| String dictionary, 8,192 rounds | 0.736 | 0.360 |
+| Tail recursion, 1,024 steps | 0.078 | 0.009 |
+| Tail recursion, 1,000,000 steps | 0.300 | 0.504 |
+| Two mutable counters, 1,000,000 iterations | 0.306 | 0.505 |
+| String dictionary, 128 rounds | 0.108 | 0.030 |
+| String dictionary, 8,192 rounds | 0.736 | 0.348 |
 
 The recursive function decrements a positive argument and increments an accumulator until zero. The iterative one does the same with `while`. The dictionary test inserts the decimal string keys “0” through “127” with their numeric values, reads “7”, then replaces “7” and “9” with the loop index by separate calls. It returns the saved value plus both final values. String keys let both libraries use their built-in key support. Only construction and optional lookup syntax differed. The earlier library lacks the same built-in integer key contract. The timing comparison uses the common unique-owner case. Only the rewrite supplies the instrumented snapshot observations above.
+
+The optimized comparison program occupied 50,050 bytes on the WasmGC backend and 11,000 bytes at the starting revision. The sizes include the respective metadata and debug sections. The current artifact carries its dictionary and text implementation and runs without imports. A module with only a scalar entry can omit those helpers.
 
 The starting revision was faster on the two million-step counter workloads. The new compiler checks signed integer overflow. Keeping scalar locals, string keys and table updates inside Wasm avoids host transitions on each iteration. The timing comparison is descriptive. Timing never determines whether a test passes.

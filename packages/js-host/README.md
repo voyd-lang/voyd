@@ -63,8 +63,8 @@ to serialize a host result with the same conventions.
   `advanceTo(ms)` or `runUntilIdle()`. Equal deadlines wake in FIFO order.
 - For a package external, pass one matching adapter in `adapters` and list
   every declared capability ID in `capabilities`. Inspect required interfaces
-  with `externalContracts(readArtifact(module))`. Low-level host extensions may
-  supply trusted `primitives` for additional compiler imports.
+  with `externalContracts(readArtifact(module))`. Low-level host extensions can
+  supply trusted `primitives` to handle platform requests such as web routing.
 
 The host grants no ambient I/O. Treat adapters, handlers, extension code and
 compiled Wasm as trusted. Run untrusted workloads in a separate worker or

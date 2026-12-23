@@ -19,10 +19,10 @@ The portable runtime work began on a clean checkout of the completed rewrite at 
 
 - `9ba4fb8d` fixed the remaining operation set for partial handlers and inherited task callbacks. `e0de5eec` moved execution and storage to WasmGC. `75a116e8` added the independent Wasmtime lane.
 - `7a60bd19` reduced the runtime required by scalar programs and fixed unbounded recursion through trait witnesses and closures. At one million tail calls, direct calls, trait dispatch and closure cycles each peak at one live frame in both modes.
-- `9ad3dc61` shares the native adapter fixture with integration. `a2675018` keeps private functions off the wire while preserving source-mapped caller frames. `c516a343` separates [request ownership from the continuation backend](../architecture/codegen-semantics-boundary.md). Wasmtime passes 262 checks per mode, plus adapters and concurrent request cleanup with stack switching and exceptions disabled.
+- `9ad3dc61` shares the native adapter fixture with integration. `a2675018` keeps private functions off the wire while preserving source-mapped caller frames. `c516a343` separates [request ownership from the continuation backend](../architecture/codegen-semantics-boundary.md). `96c0a1f6` separates guarded storage from activation layout. Wasmtime passes 263 checks per mode, plus adapter retries and concurrent request cleanup with stack switching and exceptions disabled.
 - An independent stress probe found an ownership cycle after a non-tail resume. Consuming a token now clears its references immediately. Repeated runs with 32,768 nested clauses plateaued in memory. User-created cycles through `Ref` need a tracing collector or a bounded store lifetime on the native engine tested.
 
-The focused suites, all three budgets and 15 performance cases pass. Clean checkout validation, distributions and editor checks are next.
+A fresh clone at `96c0a1f6` passed `npm ci`, `npm run check`, `npm run build`, `npm test` and `npm run release:check -- --all`. All 1,236 deterministic checks passed. The three opt-in budgets passed separately, as did 15 performance cases and all 86 native tests in each mode. The Chrome, Deno, VS Code and installed-package checks passed. Both affected graphs include all 12 builds and 17 workspace tests. The [verification guide](verification.md) records the clean-clone commands, counted lanes and remaining tradeoffs.
 
 ## Prior rewrite milestones
 
