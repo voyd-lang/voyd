@@ -1,0 +1,245 @@
+import type { Arg } from "../parser/ast.js";
+import { fail, type Span } from "../source.js";
+import { overlaps } from "./access.js";
+import type { Body } from "./body.js";
+import { checkStorageRow, forwardCallback, retainRows } from "./callbacks.js";
+import type { IR } from "./codegen-view/index.js";
+import { read, runtime, snapshot, type Value } from "./ir.js";
+import { same, type Parameter, type Scope } from "./types.js";
+import { none, optionalPayload, project, wrapOptional } from "./values.js";
+
+export type Input = Arg & { checked?: Value; implicit?: boolean };
+type Plan = {
+  params: Parameter[];
+  scope: Scope;
+  span: Span;
+  args: Input[];
+  binding: number[][];
+  values: Value[];
+  chain?: boolean;
+  indirect?: boolean;
+};
+
+/** Map each written argument to the positions it supplies. A grouped argument
+ * is evaluated once even when it provides multiple (reordered) labels. */
+export function bindArgs(
+  params: Parameter[],
+  args: Input[],
+): number[][] | undefined {
+  const used = new Set<number>();
+  const result: number[][] = [];
+  for (const arg of args) {
+    const position = params.findIndex(
+      (p, i) => !used.has(i) && p.decl.label === arg.label,
+    );
+    const positions =
+      position >= 0
+        ? [position]
+        : !arg.label && !arg.implicit
+          ? params.flatMap((p, i) => (p.decl.label && !used.has(i) ? [i] : []))
+          : [];
+    if (!positions.length) return;
+    for (const i of positions) used.add(i);
+    result.push(positions);
+  }
+  if (
+    params.some((p, i) => !used.has(i) && !p.decl.optional && !p.decl.default)
+  )
+    return;
+  return result;
+}
+
+export const grouped = (a: Input, p: Parameter) => !a.label && !!p.decl.label;
+/** Calls through either a declaration or a function value obey the same
+ * order. Stage written arguments once, then defaults in declaration order.
+ * When source and signature order already agree, Wasm stages the operands. */
+export function stageArguments(
+  b: Body,
+  { args, binding, values, params, span, scope, chain, indirect }: Plan,
+) {
+  const prepare: IR[] = [],
+    ordered: IR[] = [],
+    paths: string[] = [];
+  const simple =
+    binding.every(
+      (p, i) => p.length === 1 && p[0] === i && !grouped(args[i]!, params[i]!),
+    ) &&
+    binding.length === params.length &&
+    !chain;
+  for (const [i, arg] of args.entries()) {
+    const v = values[i]!;
+    const positions = binding[i]!;
+    const group = grouped(arg, params[positions[0]!]!);
+    const groupValue = group ? { type: v.type, ir: b.store(v.ir, prepare) } : v;
+    for (const pos of positions) {
+      const p = params[pos]!;
+      if (group && !v.type.fields.some((f) => f.name === p.decl.label))
+        continue;
+      const supplied = group
+        ? project(b, groupValue, p.decl.label!, arg.span)
+        : v;
+      const borrowHazard =
+        params.some((other) => other.decl.mutable) ||
+        args
+          .slice(i + 1)
+          .some(
+            (other) =>
+              !["name", "number", "bool", "void"].includes(other.value.kind),
+          );
+      if (!p.decl.mutable) {
+        const actual = p.decl.optional
+          ? (optionalPayload(supplied.type) ?? supplied.type)
+          : supplied.type;
+        // A substituted type parameter has a fixed storage type. An open
+        // callback parameter instead specializes to the actual argument.
+        if (p.decl.type?.kind === "name" && scope.env.has(p.decl.type.name))
+          checkStorageRow(actual, p.type, arg.span);
+        if (indirect) forwardOpen(b, p.type, actual, arg.span);
+        if (b.relations.fits(actual, p.type, b.scope.module))
+          p.type = retainRows(b.types, p.type, [actual]);
+      }
+      const ir = argument(b, {
+        p,
+        arg,
+        v: supplied,
+        paths,
+        group,
+        span,
+        borrowHazard,
+      });
+      ordered[pos] = simple ? ir : b.store(ir, prepare);
+    }
+  }
+  defaults(b, { params, scope, ordered, items: prepare, span });
+  return { prepare, ordered, paths };
+}
+
+function forwardOpen(
+  b: Body,
+  formal: Parameter["type"],
+  actual: Parameter["type"],
+  span: Span,
+) {
+  if (formal.fn && (!formal.fn.row || formal.fn.row.open) && actual.fn)
+    forwardCallback(b, actual, span);
+  if (formal.kind === "record" || formal.kind === "tuple")
+    for (const f of formal.fields) {
+      const supplied = actual.fields.find((field) => field.name === f.name);
+      if (supplied) forwardOpen(b, f.type, supplied.type, span);
+    }
+}
+
+function argument(
+  b: Body,
+  {
+    p,
+    arg,
+    v,
+    paths,
+    group,
+    span,
+    borrowHazard = true,
+  }: {
+    borrowHazard?: boolean;
+    p: Parameter;
+    arg: Input;
+    v: Value;
+    paths: string[];
+    group: boolean;
+    span: Span;
+  },
+): IR {
+  const { decl, type } = p;
+  if (decl.mutable) {
+    if (group || !(arg.implicit || arg.mutable))
+      fail(
+        span,
+        "Mutable argument " + decl.name + " requires an explicit ~ marker",
+        "access",
+      );
+    const storage = b.storage(v);
+    if (!same(storage.type, type))
+      fail(
+        span,
+        "Mutable storage must match exactly: " +
+          type.id +
+          " required, found " +
+          storage.type.id,
+        "access",
+      );
+    if (v.path) {
+      const path = v.path;
+      if (paths.some((x) => overlaps(x, path)))
+        fail(span, "Exclusive arguments overlap at " + path, "access");
+      paths.push(path);
+    }
+    if (v.place) return v.place;
+    if (arg.implicit && v.fresh) return runtime(span, "cell", "$place", [v.ir]);
+    fail(
+      span,
+      "Mutable argument requires writable storage, found immutable value",
+      "access",
+    );
+  }
+  if (arg.mutable) fail(span, "Unexpected mutable argument marker ~", "access");
+  if (v.type.fn && type.fn && !b.relations.fits(v.type, type, b.scope.module))
+    fail(
+      arg.span,
+      "Callback parameters, return type or effect row exceed the declared bound",
+      "effect",
+    );
+  const actual = decl.optional
+    ? wrapOptional(b, v, type, arg.span)
+    : b.coerce(v, type, arg.span);
+  // Ordinary parameters are non-writable. A callee that stores a value
+  // snapshots it at that boundary. Stage an explicit snapshot on observable
+  // aliasing during argument evaluation.
+  return borrowHazard ? snapshot(actual) : actual.ir;
+}
+
+type DefaultPlan = {
+  params: Parameter[];
+  scope: Scope;
+  ordered: IR[];
+  items: IR[];
+  span: Span;
+};
+function defaults(
+  b: Body,
+  { params, scope, ordered, items, span }: DefaultPlan,
+) {
+  if (ordered.length === params.length && params.every((_, i) => ordered[i]))
+    return;
+  const original = b.scope,
+    locals = b.locals;
+  b.scope = scope;
+  b.locals = new Map();
+  try {
+    params.forEach(({ decl: p, type }, i) => {
+      if (!ordered[i]) {
+        if (p.default) {
+          const value = b.coerce(b.expr(p.default, type), type, p.default.span);
+          params[i]!.type = value.type;
+          ordered[i] = b.store(snapshot(value), items);
+        } else if (p.optional) ordered[i] = none(b, p.span).ir;
+        else
+          fail(
+            span,
+            "Missing required argument " + (p.label ?? p.name),
+            "overload",
+          );
+      }
+      const ir = p.mutable ? read(ordered[i]!, type) : ordered[i]!;
+      b.locals.set(p.name, {
+        span: p.nameSpan ?? p.span,
+        value: {
+          type: p.optional ? b.types.optional(type) : params[i]!.type,
+          ir,
+        },
+      });
+    });
+  } finally {
+    b.scope = original;
+    b.locals = locals;
+  }
+}

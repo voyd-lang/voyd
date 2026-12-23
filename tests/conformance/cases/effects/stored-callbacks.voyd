@@ -1,0 +1,19 @@
+trait Clock
+  fn now(self) -> i32
+
+fn read(): Clock -> i32
+  Clock::now()
+
+object Fixed { time: i32 }
+
+impl Clock for Fixed
+  fn now(self) -> i32 = self.time
+
+object Holder { get: fn(): Clock -> i32 }
+
+pub fn explicit(): () -> i32
+  let h = Holder { get: read }
+  let readers: Array<fn(): Clock -> i32> = [h.get]
+  let first = readers[0] ?? read
+  with Clock = Fixed { time: 21 }
+    first() + h.get()

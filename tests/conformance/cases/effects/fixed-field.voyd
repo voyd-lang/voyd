@@ -1,0 +1,11 @@
+trait Clock
+  fn now(self) -> i32
+
+fn read(): Clock -> i32
+  Clock::now()
+
+object Holder { get: fn() -> i32 }
+
+pub fn main(): () -> i32
+  let item = Holder { get: read }
+  item.get()

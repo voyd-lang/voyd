@@ -1,9 +1,20 @@
-import { options, same, type Substitution, type Ty } from "../types.js";
+import { CompileError } from "../../source.js";
+import {
+  hasParam,
+  options,
+  same,
+  type Substitution,
+  type Ty,
+} from "../types.js";
 
 /** Each match produces a substitution. A set of alternatives may have
  * several matches; a constraint on a later component can rule out the
  * first one. Never commit a speculative binding to an enclosing search. */
-export function* unify(a: Ty, b: Ty, slots: Substitution): Generator<Substitution> {
+export function* unify(
+  a: Ty,
+  b: Ty,
+  slots: Substitution,
+): Generator<Substitution> {
   const resolve = (t: Ty): Ty =>
     t.kind === "param" && slots.has(t.id) ? resolve(slots.get(t.id)!) : t;
   a = resolve(a);
@@ -89,6 +100,16 @@ function* unifySet(
   right: Ty[],
   slots: Substitution,
 ): Generator<Substitution> {
+  // Cover the concrete side first. Each distinct concrete alternative
+  // immediately rules out reusing a variable bound to a different type.
+  if (left.some(hasParam) && !right.some(hasParam))
+    [left, right] = [right, left];
+  if (
+    left.length > right.length &&
+    !left.some(hasParam) &&
+    !right.some((t) => t.kind === "param")
+  )
+    return;
   // Union identity is extensional. Check coverage both ways so equal
   // alternatives can collapse at a concrete specialization.
   const terms = [...left, ...right];
@@ -115,7 +136,23 @@ export function parts(t: Ty): Ty[] {
   return t.args;
 }
 
-
 export function includesParameter(type: Ty, parameter: Ty): boolean {
-  return same(type, parameter) || parts(type).some(child => includesParameter(child, parameter));
+  return (
+    same(type, parameter) ||
+    parts(type).some((child) => includesParameter(child, parameter))
+  );
+}
+
+/** Testing a possible witness can instantiate its own constrained type,
+ * e.g. Dep<Book> when trying a blanket bound of Marker & Dep<T>. A failed
+ * type obligation rules out this substitution. The declaration and explicit
+ * source type arguments are checked independently, outside this probe. */
+export function trySpecialization<T>(solve: () => T): T | undefined {
+  try {
+    return solve();
+  } catch (error) {
+    if (error instanceof CompileError && error.diagnostic.code === "type")
+      return;
+    throw error;
+  }
 }

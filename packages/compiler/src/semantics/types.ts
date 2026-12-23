@@ -444,7 +444,12 @@ export class Types {
       : "";
     const id = "fn(" + input + ")" + row + "->" + fn.result.id;
     const args = [...fn.params.map((p) => p.type), fn.result];
-    const type = { ...base(id, "fn"), fn, args };
+    // Defaults belong to a named declaration. All values of this type share
+    // an arity, even when one of their declarations can supply a default.
+    const params = fn.params.map((p) =>
+      p.decl.default ? { ...p, decl: { ...p.decl, default: undefined } } : p,
+    );
+    const type = { ...base(id, "fn"), fn: { ...fn, params }, args };
     const canonical = this.save(type);
     return args.some((a) => a.layout)
       ? this.layout(type, ["fn", id, ...args.map(layoutKey)])

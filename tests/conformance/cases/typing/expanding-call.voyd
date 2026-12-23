@@ -1,0 +1,8 @@
+fn expand<T>(item: T) -> i32
+  reduce([item])
+
+fn reduce<U>(items: U) -> i32
+  expand(items)
+
+pub fn main() -> i32
+  expand(1)

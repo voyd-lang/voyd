@@ -3,13 +3,8 @@ import type { Implementation } from "../catalog.js";
 import type { World } from "../check.js";
 import type { BoundModule } from "../modules.js";
 import { substitute } from "../relations.js";
-import {
-  hasParam,
-  same,
-  type Substitution,
-  type Ty,
-} from "../types.js";
-import { unify } from "./unification.js";
+import { hasParam, same, type Substitution, type Ty } from "../types.js";
+import { trySpecialization, unify } from "./unification.js";
 
 /** One substitution must unify both the receiver and the trait arguments.
  * Treating them independently misses overlaps such as
@@ -38,7 +33,8 @@ export function checkCoherence(world: World) {
 function overlap(world: World, a: Implementation, b: Implementation): boolean {
   for (const match of unify(a.trait!, b.trait!, new Map())) {
     for (const slots of unify(a.target, b.target, match)) {
-      if (compatibleBounds(world, [a, b], slots)) return true;
+      if (trySpecialization(() => compatibleBounds(world, [a, b], slots)))
+        return true;
     }
   }
   return false;
@@ -116,4 +112,3 @@ function compatible(world: World, a: Constraint, b: Constraint): boolean {
   if (x.fn && y.fn) return true;
   return !unify(x, y, new Map()).next().done;
 }
-

@@ -16,10 +16,11 @@ const basedInteger =
 const number =
   /\d(?:_?\d)*(?:\.\d(?:_?\d)*)?(?:[eE][+-]?\d(?:_?\d)*)?(?:[if](?:32|64))?/y;
 const index = /[0-9]+/y;
+const numberTail = /[eE][+-][\p{ID_Continue}_]*|[\p{ID_Continue}_]+/uy;
 const punctuation = /\.\.\.|\.\.[<=]?|::|->|=>|\?\?|\?\.|[+\-*/%=!<>]=|./uy;
 const quoted = /'([^'\r\n]+)'/uy;
 const spaces = /[ \t\n\r]+/y;
-const indentation = / */y;
+const indentation = /[ \t]*/y;
 const comment = /\/\/[^\r\n]*/y;
 const nestingLimit = 256;
 const read = (pattern: RegExp, source: string, offset: number) => {
@@ -109,6 +110,32 @@ export class Cursor {
     return this.advance();
   }
 
+  /** A declaration or clause head cannot absorb the next line by accident. */
+  sameLine() {
+    if (this.newline && !this.eof)
+      this.error(`Unexpected line break before ${this.describe()}`);
+  }
+
+  /** A keyword that needs more of its head before the line may end. */
+  head(keyword: string): boolean {
+    if (!this.eat(keyword)) return false;
+    this.sameLine();
+    return true;
+  }
+
+  expectInline(value: string) {
+    if (this.at(value)) this.sameLine();
+    return this.expect(value);
+  }
+
+  /** The operand after a trailing operator can start on the next line. */
+  continuation(operator: Token, indent = operator.indent) {
+    if (this.eof)
+      this.error(`Expected an operand after '${operator.value}'`, operator);
+    if (this.newline && this.token.indent !== indent + 2)
+      this.error("Indent a continued expression by two spaces");
+  }
+
   name(): Named {
     if (this.token.kind !== "word" && this.token.kind !== "quoted") {
       this.error(`Expected a name, found ${this.describe()}`);
@@ -155,14 +182,16 @@ export class Cursor {
 
   /** A comma-separated list, including an optional trailing comma. */
   list<T>(open: string, close: string, item: () => T): T[] {
-    this.expect(open);
+    const opening = this.expect(open);
     const items: T[] = [];
-    while (!this.at(close)) {
+    while (!this.eof && !this.at(close)) {
       // In a type annotation, the close can touch a following '='.
       if (close === ">" && this.at(">=")) break;
       items.push(item());
       if (!this.eat(",")) break;
     }
+    if (this.eof)
+      this.error(`Unclosed '${open}'. Expected '${close}'`, opening);
     if (close === ">" && this.at(">=")) this.raw(this.token.span.start + 1);
     else this.expect(close);
     return items;
@@ -254,10 +283,11 @@ export class Cursor {
     const moduleDoc = moduleDocs.length ? moduleDocs.join("\n") : undefined;
     const eof = start >= this.source.length;
     const lineStart = this.#starts[line];
-    const indent = read(indentation, this.source, lineStart)!.length;
-    if (!eof && (indent % 2 || this.source[lineStart + indent] === "\t")) {
+    const margin = read(indentation, this.source, lineStart)!;
+    const indent = margin.length;
+    if (!eof && (indent % 2 || margin.includes("\t"))) {
       this.error("Indentation must use two spaces per block", {
-        span: this.span(lineStart, start + 1),
+        span: this.span(lineStart, lineStart + indent),
       });
     }
     const token = (kind: Token["kind"], text: string, value = text): Token => ({
@@ -277,9 +307,31 @@ export class Cursor {
       ? read(index, this.source, start)
       : (read(basedInteger, this.source, start) ??
         read(number, this.source, start));
-    if (numeric) return token("number", numeric);
+    if (numeric) {
+      // Never backtrack into a smaller number and consume the rest as a
+      // keyword, e.g. turning "1else" into a valid conditional branch.
+      const tail = read(numberTail, this.source, start + numeric.length);
+      if (tail) {
+        this.error(
+          projection
+            ? "Invalid tuple position"
+            : "Invalid numeric literal or missing separator",
+          { span: this.span(start, start + numeric.length + tail.length) },
+        );
+      }
+      return token("number", numeric);
+    }
     const name = read(quoted, this.source, start);
     if (name) return token("quoted", name, name.slice(1, -1));
+    if (this.source[start] === "'") {
+      const empty = this.source[start + 1] === "'";
+      this.error(
+        empty ? "A quoted name cannot be empty" : "Unterminated quoted name",
+        {
+          span: this.span(start, start + (empty ? 2 : 1)),
+        },
+      );
+    }
     return token(
       "syntax",
       read(punctuation, this.source, start) ?? this.source[start],

@@ -1,0 +1,18 @@
+trait Clock
+  fn now(self) -> i32
+
+fn read(): Clock -> i32
+  Clock::now()
+
+trait Action
+  fn apply(self, x: i32, work: fn(i32) -> i32) -> i32
+
+object Worker {}
+
+impl Action for Worker
+  fn apply(self, x: i32, work: fn(i32) -> i32) -> i32
+    work(x)
+
+pub fn main(): () -> i32
+  let task: Action = Worker {}
+  task.apply(1, (n) => n + read())

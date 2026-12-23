@@ -6,6 +6,7 @@ import { constantString } from "./literals.js";
 import {
   generics,
   parameters,
+  annotation,
   parseFields,
   parseResult,
   parseRow,
@@ -48,6 +49,7 @@ const modifiers = (p: Cursor) => {
   const attrs: Attribute[] = [];
   while (p.at("@")) {
     const mark = p.advance();
+    p.sameLine();
     const name = p.name();
     const argumentNames = new Set<string>();
     const entries = p.follows("(")
@@ -57,15 +59,11 @@ const modifiers = (p: Cursor) => {
             p.error(`Duplicate attribute argument '${key.name}'`, key);
           argumentNames.add(key.name);
           p.expect(":");
-          if (
-            !p.at('"') &&
-            p.token.kind !== "number" &&
-            p.token.kind !== "word"
-          ) {
-            p.error("Expected a constant attribute argument");
-          }
-          const value = p.at('"') ? constantString(p) : p.advance().value;
-          return [key.name, value];
+          if (!p.at('"'))
+            p.error(
+              `Expected a quoted string for @${name.name} argument '${key.name}'`,
+            );
+          return [key.name, constantString(p)];
         })
       : [];
     attrs.push({
@@ -88,14 +86,14 @@ const declaration = (p: Cursor): Decl[] => {
   const info = modifiers(p);
   const { start, ...base } = info;
   if (p.at("fn") || p.at("resume")) return [fn(p, info, false)];
-  if (p.eat("use")) {
+  if (p.head("use")) {
     const imports = usePaths(p);
     const span = p.from(start);
     return imports.map((item) => ({ kind: "use", ...base, ...item, span }));
   }
-  if (p.eat("test")) return [testDeclaration(p, info)];
-  if (p.eat("impl")) return [implementation(p, info)];
-  if (p.eat("mod")) {
+  if (p.head("test")) return [testDeclaration(p, info)];
+  if (p.head("impl")) return [implementation(p, info)];
+  if (p.head("mod")) {
     const name = p.name();
     const doc = p.token.moduleDoc ?? base.doc;
     const declarations = p
@@ -105,10 +103,10 @@ const declaration = (p: Cursor): Decl[] => {
       { ...name, ...base, doc, kind: "mod", declarations, span: p.from(start) },
     ];
   }
-  if (p.eat("let")) {
+  if (p.head("let")) {
     const name = p.name();
-    const type = p.eat(":") ? parseType(p) : undefined;
-    p.expect("=");
+    const type = annotation(p);
+    p.expectInline("=");
     const value = lineOrBlock(p, start);
     return [
       { ...name, ...base, kind: "const", type, value, span: p.from(start) },
@@ -125,7 +123,7 @@ const testDeclaration = (p: Cursor, { start, ...base }: Modifiers): FnDecl => {
   const first = p.token;
   const test = constantString(p);
   const nameSpan = p.from(first);
-  p.expect(":");
+  p.expectInline(":");
   const body = block(p, start);
   return {
     ...base,
@@ -143,8 +141,9 @@ const testDeclaration = (p: Cursor, { start, ...base }: Modifiers): FnDecl => {
 
 const implementation = (p: Cursor, { start, ...base }: Modifiers): Decl => {
   const params = generics(p);
+  if (params.length) p.sameLine();
   const first = parseType(p);
-  const trait = p.follows("for") && p.eat("for") ? first : undefined;
+  const trait = p.follows("for") && p.head("for") ? first : undefined;
   const target = trait ? parseType(p) : first;
   const methods = parseMethods(p, start, false);
   return {
@@ -164,9 +163,10 @@ const typeDeclaration = (p: Cursor, { start, ...base }: Modifiers): Decl => {
     p.error(`Unexpected ${p.describe()}. Expected a declaration`);
   }
   const declarationKind = p.advance().value;
+  p.sameLine();
   const common = { ...p.name(), ...base, generics: generics(p) };
   if (declarationKind === "type") {
-    p.expect("=");
+    p.continuation(p.expectInline("="));
     const type = parseType(p);
     return { ...common, kind: "alias", type, span: p.from(start) };
   }
@@ -175,7 +175,7 @@ const typeDeclaration = (p: Cursor, { start, ...base }: Modifiers): Decl => {
     return { ...common, kind: "object", fields, span: p.from(start) };
   }
   if (declarationKind === "trait") {
-    const dependency = p.follows(":") && p.eat(":") ? parseType(p) : undefined;
+    const dependency = annotation(p);
     const methods = parseMethods(p, start, true);
     return {
       ...common,
@@ -200,12 +200,14 @@ const parseMethods = (p: Cursor, start: Token, trait: boolean): FnDecl[] =>
 
 const fn = (p: Cursor, info: Modifiers, trait: boolean): FnDecl => {
   const { start, ...base } = info;
-  const resume = p.eat("resume");
+  const resume = p.head("resume");
   if (resume && !trait)
     p.error("Only a trait operation can be declared 'resume fn'", start);
   p.expect("fn");
+  p.sameLine();
   const name = p.name();
   const typeParams = generics(p);
+  p.sameLine();
   const params = parameters(p, {
     kind: "function",
     expression: () => expression(p),
@@ -252,7 +254,12 @@ type Import = Pick<Named, "name" | "nameSpan"> & {
 
 const usePaths = (p: Cursor, prefix: Named[] = []): Import[] => {
   if (p.at("{")) {
-    return p.list("{", "}", () => p.nested(() => usePaths(p, prefix))).flat();
+    const start = p.token;
+    const items = p
+      .list("{", "}", () => p.nested(() => usePaths(p, prefix)))
+      .flat();
+    if (!items.length) p.error("Expected an imported name", start);
+    return items;
   }
   const token = p.token;
   const name = p.name();
@@ -260,10 +267,10 @@ const usePaths = (p: Cursor, prefix: Named[] = []): Import[] => {
   if (p.follows("::")) {
     if (token.kind === "quoted")
       p.error("Only the final imported name may be quoted", token);
-    p.advance();
+    p.continuation(p.advance());
     return p.nested(() => usePaths(p, path));
   }
-  const alias = p.follows("as") && p.eat("as") ? p.name() : undefined;
+  const alias = p.follows("as") && p.head("as") ? p.name() : undefined;
   return [
     {
       path: path.map((part) => part.name).join("::"),

@@ -1,8 +1,12 @@
 import binaryen from "binaryen";
 import { VOYD_BINARYEN_FEATURES } from "@voyd-lang/lib/binaryen-features.js";
 import { optimizeBinaryenModule } from "@voyd-lang/lib/binaryen-optimize.js";
-import type { Artifact, ProgramCodegenView } from "../semantics/codegen-view/index.js";
+import type {
+  Artifact,
+  ProgramCodegenView,
+} from "../semantics/codegen-view/index.js";
 import { emitFunction } from "./function.js";
+import { promoteCells } from "./promote-cells.js";
 import { Runtime } from "./runtime.js";
 import { SourceLocations } from "./source-map.js";
 
@@ -24,7 +28,8 @@ export function emit(
     mod.setFeatures(VOYD_BINARYEN_FEATURES);
     const runtime = new Runtime(mod, view, !!options.instrument);
     const locations = new SourceLocations(mod, options.sources);
-    for (const fn of view.functions) emitFunction(runtime, fn, locations);
+    for (const fn of view.functions)
+      emitFunction(runtime, promoteCells(fn), locations);
     validate(mod);
     if (options.optimize) {
       optimizeBinaryenModule(mod);
@@ -40,5 +45,6 @@ export function emit(
 }
 
 function validate(mod: binaryen.Module): void {
-  if (!mod.validate()) throw new Error("Invalid Wasm generated from the typed program");
+  if (!mod.validate())
+    throw new Error("Invalid Wasm generated from the typed program");
 }

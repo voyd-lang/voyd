@@ -12,9 +12,10 @@ const combine = (
   kind: "union" | "intersection",
   read: () => TypeNode,
 ): TypeNode => {
+  const indent = p.token.indent;
   const items = [read()];
   while (p.follows(kind === "union" ? "|" : "&")) {
-    p.advance();
+    p.continuation(p.advance(), indent);
     items.push(read());
   }
   return items.length === 1
@@ -27,7 +28,7 @@ const primaryType = (p: Cursor): TypeNode => {
   if (p.eat("fn")) {
     const params = parameters(p, { kind: "type" });
     const row = parseRow(p);
-    p.expect("->");
+    p.continuation(p.expectInline("->"));
     const result = parseType(p);
     return { kind: "fn", params, result, row, span: p.from(start) };
   }
@@ -47,12 +48,18 @@ const primaryType = (p: Cursor): TypeNode => {
   return namedType(p, path(p, "type"));
 };
 
+export const annotation = (p: Cursor): TypeNode | undefined => {
+  if (!p.follows(":")) return undefined;
+  p.continuation(p.advance());
+  return parseType(p);
+};
+
 export const parseResult = (p: Cursor): TypeNode | undefined => {
   if (!p.follows("->")) return undefined;
-  p.advance();
+  p.continuation(p.advance());
   if (!p.at("~")) return parseType(p);
   const start = p.advance();
-  p.expect("self");
+  p.expectInline("self");
   const span = p.from(start);
   return {
     kind: "name",
@@ -67,6 +74,7 @@ export const parseResult = (p: Cursor): TypeNode | undefined => {
 export const parseRow = (p: Cursor): Row | undefined => {
   if (!p.follows(":")) return undefined;
   const start = p.advance();
+  p.continuation(start);
   let open = false;
   const types = p.at("(")
     ? p
@@ -117,7 +125,9 @@ const typeArgs = (p: Cursor): TypeNode[] => {
   return args;
 };
 
-/** Resolve '<' vs comparison using only the grammar of a type argument list. */
+/** Prefer specialization only when the token after '>' can follow a name.
+ * In f(a<b,c>1), both b and c parse as types. In f(a<b,c>=d), a type
+ * annotation could split '>=' into two tokens, but a value cannot. */
 const maybeArgs = (p: Cursor, context: "type" | "value"): TypeNode[] => {
   if (!p.follows("<")) return [];
   if (context === "type") return typeArgs(p);
@@ -125,12 +135,22 @@ const maybeArgs = (p: Cursor, context: "type" | "value"): TypeNode[] => {
   return (
     p.attempt(() => {
       const args = typeArgs(p);
-      if (
-        !p.newline &&
-        p.token.kind === "word" &&
-        !["and", "or", "is", "then", "else"].some((word) => p.at(word))
-      )
-        return undefined;
+      if (!p.newline) {
+        if (
+          p.token.kind === "word" &&
+          !["and", "or", "is", "then", "else"].some((word) => p.at(word))
+        )
+          return undefined;
+        if (
+          p.token.kind === "number" ||
+          p.token.kind === "quoted" ||
+          p.at('"') ||
+          p.at("=") ||
+          p.at("-") ||
+          p.at("+")
+        )
+          return undefined;
+      }
       return args;
     }) ?? []
   );
@@ -150,7 +170,7 @@ export const path = (p: Cursor, context: "type" | "value") => {
       ownerArgs = args;
     }
     ownerSpan = p.from(start);
-    p.advance();
+    p.continuation(p.advance());
     const part = p.name();
     parts.push(part.name);
     pathSpans.push(part.span);
@@ -171,10 +191,10 @@ export const path = (p: Cursor, context: "type" | "value") => {
 export const namedType = (
   p: Cursor,
   qualified: ReturnType<typeof path>,
-): TypeNode => {
+): Extract<TypeNode, { kind: "name" }> => {
   const { ownerArgs, args, ...info } = qualified;
   if (ownerArgs && args.length)
-    p.error("Unexpected second type argument list", qualified);
+    p.error("Unexpected second type argument list", args[0]);
   return { kind: "name", ...info, args: ownerArgs ?? args };
 };
 
@@ -191,6 +211,7 @@ export const parameters = (p: Cursor, context: ParameterContext): Param[] =>
       ) {
         const group = p.token;
         const params = p.list("{", "}", () => parameter(p, context, true));
+        if (!params.length) p.error("Expected a labeled parameter", group);
         if (params.length === 1 && group.doc) params[0].doc ??= group.doc;
         return params;
       }

@@ -1,97 +1,136 @@
-import { checkConstants,checkConstantDependencies } from "./constants.js";
+import { checkConstants, checkConstantDependencies } from "./constants.js";
 import { Requirements } from "./requirements.js";
+import { selectReachable } from "./reachable.js";
+import { Specializations } from "./specializations.js";
 import { validateTemplates } from "./templates.js";
 import { validateDeclarations } from "./declarations.js";
 import { linkData, linkShapes } from "./data.js";
-import { foreign,emitCall } from "./targets.js";
+import { foreign, emitCall } from "./targets.js";
 import type { TypeInfo } from "@voyd-lang/lib/abi.js";
 import type { Analysis, CompileOptions, Span } from "../api.js";
 import type { FnDecl } from "../parser/ast.js";
-import { fail } from "../source.js";
+import { CompileError, fail } from "../source.js";
 import { Catalog, type Signature } from "./catalog.js";
 import type { FunctionView, ProgramCodegenView } from "./codegen-view/index.js";
 import type { Program } from "./modules.js";
-import { display,hasParam,layoutKey,Types, type Ty } from "./types.js";
+import { display, hasParam, layoutKey, Types, type Ty } from "./types.js";
 import { Body } from "./body.js";
-import { get,unit } from "./ir.js";
+import { get, unit } from "./ir.js";
 
-export type CheckRequest={program:Program;analysis:Analysis;options:CompileOptions};
-export type Checked={view:FunctionView; result?:Ty; needs:Map<string,Span>};
+export type CheckRequest = {
+  program: Program;
+  analysis: Analysis;
+  options: CompileOptions;
+};
+export type Checked = {
+  view: FunctionView;
+  result?: Ty;
+  needs: Map<string, Span>;
+};
 
-export const check=(request:CheckRequest):ProgramCodegenView=> new World(request).build();
+export const check = (request: CheckRequest): ProgramCodegenView =>
+  new World(request).build();
 
 export class World {
-  readonly accessChecks:(()=>void)[]=[];
-  readonly rows=new Requirements();
+  readonly accessChecks: (() => void)[] = [];
+  readonly rows = new Requirements();
+  private active = new Specializations();
   // Distinguish a known implementation from a type annotation describing
   // only an upper bound. Both have the same public function type.
-  readonly callbacks=new WeakMap<Ty,Checked>();
-  callable(type:Ty,fn:Checked):Ty {
-    const instance={...type};
-    this.callbacks.set(instance,fn);
+  readonly defaults = new WeakMap<Ty, Signature>();
+  readonly callbacks = new WeakMap<Ty, Checked>();
+  callable(type: Ty, fn: Checked): Ty {
+    const instance = { ...type };
+    this.callbacks.set(instance, fn);
     return instance;
   }
-  readonly limits=new Map<Checked,Signature>();
-  readonly types:Types;
-  readonly catalog:Catalog;
-  readonly functions:Checked[]=[];
-  readonly tests:ProgramCodegenView["tests"]=[];
-  readonly cache=new Map<string,Checked>();
-  readonly exports=new Map<FnDecl,string>();
-  readonly metadata=new Map<string,Partial<TypeInfo>>();
-  readonly dynamic:{sig:Signature;targets:Record<string,string>}[]=[];
-  readonly receivers=new Set<Ty>();
-  readonly program:Program;
-  readonly analysis:Analysis;
-  readonly options:CompileOptions;
+  readonly limits = new Map<Checked, Signature>();
+  readonly types: Types;
+  readonly catalog: Catalog;
+  readonly functions: Checked[] = [];
+  readonly tests: ProgramCodegenView["tests"] = [];
+  readonly cache = new Map<string, Checked>();
+  readonly exports = new Map<FnDecl, string>();
+  readonly metadata = new Map<string, Partial<TypeInfo>>();
+  readonly dynamic: { sig: Signature; targets: Record<string, string> }[] = [];
+  readonly receivers = new Set<Ty>();
+  readonly program: Program;
+  readonly analysis: Analysis;
+  readonly options: CompileOptions;
 
-  constructor({program,analysis,options}:CheckRequest,context?:Catalog){
-    this.program=program; this.analysis=analysis; this.options=options;
-    this.types=context?.types??new Types(program);
-    this.catalog=context??new Catalog(this.types,program);
+  constructor({ program, analysis, options }: CheckRequest, context?: Catalog) {
+    this.program = program;
+    this.analysis = analysis;
+    this.options = options;
+    this.types = context?.types ?? new Types(program);
+    this.catalog = context ?? new Catalog(this.types, program);
   }
 
   /** Type-check a potential overload without committing captures, effect
    * edges, dynamic targets, locals or partial bodies from rejected signatures. */
-  probe(b:Body) {
-    const analysis={...this.analysis,definitions:[],references:[],diagnostics:[]};
-    const world=new World({program:this.program,analysis,options:this.options},this.catalog);
-    world.inherited=this;
-    const body=new Body(world,world.create(b.extent,b.fn.view.params,b.fn.result),b.scope);
-    body.fn.view.locals=[...b.fn.view.locals];
-    body.locals=new Map(b.locals);
-    body.loops=b.loops;
-    body.continuation=b.continuation;
+  probe(b: Body) {
+    const analysis = {
+      ...this.analysis,
+      definitions: [],
+      references: [],
+      diagnostics: [],
+    };
+    const world = new World(
+      { program: this.program, analysis, options: this.options },
+      this.catalog,
+    );
+    world.inherited = this;
+    world.active = this.active;
+    const body = new Body(
+      world,
+      world.create(b.extent, b.fn.view.params, b.fn.result),
+      b.scope,
+    );
+    body.fn.view.locals = [...b.fn.view.locals];
+    body.locals = new Map(b.locals);
+    body.loops = b.loops;
+    body.continuation = b.continuation;
     return body;
   }
-  private inherited?:World;
+  private inherited?: World;
 
-  build():ProgramCodegenView {
+  build(): ProgramCodegenView {
     validateDeclarations(this);
-    const templates=new World(this,this.catalog);
+    const templates = new World(this, this.catalog);
     validateTemplates(templates);
     templates.verifyRows();
-    const {entry}=this.program;
-    for(const [name,refs] of entry.exports) {
-      if(refs.length===1 && refs[0]!.decl.kind==="fn") this.exports.set(refs[0]!.decl,name);
+    const { entry } = this.program;
+    for (const [name, refs] of entry.exports) {
+      if (
+        refs.length === 1 &&
+        refs[0]!.decl.kind === "fn" &&
+        refs[0]!.decl.test === undefined
+      )
+        this.exports.set(refs[0]!.decl, name);
     }
     checkConstants(this);
-    for(const c of this.catalog.free.values()){
-      const {decl,module}=c;
-      if(module.trusted || decl.generics.length) continue;
-      if(decl.test && this.options.includeTests &&
-        (this.options.testScope==="all" || module===entry)) {
-        const entryName="$test."+this.tests.length;
-        this.exports.set(decl,entryName);
-        this.tests.push({entryName,title:decl.test,span:decl.span});
+    for (const c of this.catalog.free.values()) {
+      const { decl, module } = c;
+      if (module.trusted || decl.generics.length) continue;
+      if (
+        decl.test !== undefined &&
+        this.options.includeTests &&
+        (this.options.testScope === "all" || module === entry)
+      ) {
+        const entryName = "$test." + this.tests.length;
+        this.exports.set(decl, entryName);
+        this.tests.push({ entryName, title: decl.test, span: decl.span });
       }
-      this.function(this.catalog.signature(c)).view.exportName=this.exports.get(decl);
+      this.function(this.catalog.signature(c)).view.exportName =
+        this.exports.get(decl);
     }
-    for(const impl of this.catalog.impls){
-      if(impl.module.trusted || impl.env.size) continue;
-      for(const decl of impl.decl.methods){
-        if(decl.generics.length) continue;
-        this.function(this.catalog.signature({...impl,receiver:impl.target,decl}));
+    for (const impl of this.catalog.impls) {
+      if (impl.module.trusted || impl.env.size) continue;
+      for (const decl of impl.decl.methods) {
+        if (decl.generics.length) continue;
+        this.function(
+          this.catalog.signature({ ...impl, receiver: impl.target, decl }),
+        );
       }
     }
     linkData(this);
@@ -99,114 +138,237 @@ export class World {
     this.resolveDispatch();
     this.verifyRows();
     checkConstantDependencies(this);
-    const types=Object.create(null) as Record<string,TypeInfo>;
-    for(const t of this.types.table.values()){
-      if(t.kind==="param" || t.kind==="intersection" || t.id.startsWith("$") || hasParam(t)) continue;
-      const info:TypeInfo={kind:t.kind,name:t.name,doc:t.origin?.decl.doc,...this.metadata.get(t.id)};
-      if(t.args.length) info.args=t.args.map(x=>x.id);
-      if(t.kind==="union") info.variants=t.variants.map(x=>x.id);
-      if(t.fields.length || t.kind==="object" || t.kind==="record") info.fields=t.fields.map(f=>({
-        name:f.name,type:f.type.id,optional:f.optional,doc:f.decl?.doc,private:f.decl?!f.decl.pub:false,
-      }));
-      types[t.id]=info;
+    const types = Object.create(null) as Record<string, TypeInfo>;
+    for (const t of this.types.table.values()) {
+      if (
+        t.kind === "param" ||
+        t.kind === "intersection" ||
+        t.id.startsWith("$") ||
+        hasParam(t)
+      )
+        continue;
+      const info: TypeInfo = {
+        kind: t.kind,
+        name: t.name,
+        doc: t.origin?.decl.doc,
+        ...this.metadata.get(t.id),
+      };
+      if (t.args.length) info.args = t.args.map((x) => x.id);
+      if (t.kind === "union") info.variants = t.variants.map((x) => x.id);
+      if (t.fields.length || t.kind === "object" || t.kind === "record")
+        info.fields = t.fields.map((f) => ({
+          name: f.name,
+          type: f.type.id,
+          optional: f.optional,
+          doc: f.decl?.doc,
+          private: f.decl ? !f.decl.pub : false,
+        }));
+      types[t.id] = info;
     }
     linkShapes(this, types);
-    return {types,functions:this.functions.map(f=>f.view),tests:this.tests};
+    return selectReachable({
+      types,
+      functions: this.functions.map((f) => f.view),
+      tests: this.tests,
+    });
   }
 
   /** Custom key witnesses are selected per concrete specialization, even
    * when the implementation itself is generic. */
-  private linkKeys(){
-    const candidates=this.catalog.impls.filter(i=>i.trait?.origin?.id==="Eq" || i.trait?.origin?.id==="Hash");
-    if(!candidates.length) return;
-    for(const t of this.types.table.values()) {
-      if(hasParam(t) || t.id.startsWith("$")) continue;
+  private linkKeys() {
+    const candidates = this.catalog.impls.filter(
+      (i) => i.trait?.origin?.id === "Eq" || i.trait?.origin?.id === "Hash",
+    );
+    if (!candidates.length) return;
+    for (const t of this.types.table.values()) {
+      if (hasParam(t) || t.id.startsWith("$")) continue;
       for (const impl of candidates) {
-        const concrete=this.catalog.match(impl,t);
-        if(!concrete || concrete.trait?.args[0]?.id!==t.id) continue;
-        const key=concrete.trait.name==="Eq"?"equality":"hash";
-        const decl=impl.decl.methods.find(m=>m.name===(key==="hash"?"hash":"eq"))!;
-        const f=this.function(this.catalog.signature({...concrete,receiver:t,decl}));
-        this.metadata.set(t.id,{...this.metadata.get(t.id),[key]:f.view.id});
+        const concrete = this.catalog.match(impl, t);
+        if (!concrete || concrete.trait?.args[0]?.id !== t.id) continue;
+        const key = concrete.trait.name === "Eq" ? "equality" : "hash";
+        const decl = impl.decl.methods.find(
+          (m) => m.name === (key === "hash" ? "hash" : "eq"),
+        )!;
+        const f = this.function(
+          this.catalog.signature({ ...concrete, receiver: t, decl }),
+        );
+        this.metadata.set(t.id, {
+          ...this.metadata.get(t.id),
+          [key]: f.view.id,
+        });
       }
     }
   }
 
   resolveDispatch() {
-    let prior=-1;
-    while(prior!==this.receivers.size){
-      prior=this.receivers.size;
-      for(const {sig,targets} of this.dynamic){
-        for(const receiver of this.receivers){
-          if(targets[receiver.id] || !this.catalog.implements(receiver,sig.trait!)) continue;
-          const candidates=this.catalog.methods(receiver,sig.decl.name,sig.trait)[1]!;
-          const c=candidates.map(x=>this.catalog.resolvedImplementation(x,sig)).find(candidate=>candidate!==undefined);
-          if(!c) fail(sig.decl.span,"Missing implementation of "+sig.decl.name+" for "+receiver.id,"trait");
-          targets[receiver.id]=this.function(c).view.id;
+    let prior = -1;
+    while (prior !== this.receivers.size) {
+      prior = this.receivers.size;
+      for (const { sig, targets } of this.dynamic) {
+        for (const receiver of this.receivers) {
+          if (
+            targets[receiver.id] ||
+            !this.catalog.implements(receiver, sig.trait!)
+          )
+            continue;
+          const candidates = this.catalog.methods(
+            receiver,
+            sig.decl.name,
+            sig.trait,
+          )[1]!;
+          const c = candidates
+            .map((x) => this.catalog.resolvedImplementation(x, sig))
+            .find((candidate) => candidate !== undefined);
+          if (!c)
+            fail(
+              sig.decl.span,
+              "Missing implementation of " +
+                sig.decl.name +
+                " for " +
+                receiver.id,
+              "trait",
+            );
+          targets[receiver.id] = this.function(c).view.id;
         }
       }
     }
   }
 
-  create(span:Span,params:string[],result?:Ty):Checked {
-    const id="$f"+this.functions.length;
-    const view:FunctionView={span,id,params,locals:[],effects:[],result:result?.id??"void",body:unit(span)};
-    const fn={view,result,needs:new Map<string,Span>()};
+  create(span: Span, params: string[], result?: Ty): Checked {
+    const id = "$f" + this.functions.length;
+    const view: FunctionView = {
+      span,
+      id,
+      params,
+      locals: [],
+      effects: [],
+      result: result?.id ?? "void",
+      body: unit(span),
+    };
+    const fn = { view, result, needs: new Map<string, Span>() };
     this.functions.push(fn);
     return fn;
   }
 
-  function(sig:Signature):Checked {
-    const {decl,module}=sig;
-    const key=[module.name,decl.span.start,sig.receiver?.id,...[...sig.env.values()].map(layoutKey),
-      ...sig.params.map(p=>p.type.id+this.rows.describe(this.callbacks.get(p.type)))].join(";");
-    const hit=this.cache.get(key)??this.inherited?.cache.get(key);
-    if(hit){
-      if(!hit.result) fail(decl.span,"Recursive function needs an explicit result type");
+  function(sig: Signature, site?: Span): Checked {
+    const { decl, module } = sig;
+    const key = [
+      module.name,
+      decl.span.start,
+      sig.receiver?.id,
+      ...[...sig.env.values()].map(layoutKey),
+      ...sig.params.map(
+        (p) => p.type.id + this.rows.describe(this.callbacks.get(p.type)),
+      ),
+    ].join(";");
+    const hit = this.lookup(key);
+    if (hit) {
+      if (!hit.result)
+        fail(decl.span, "Recursive function needs an explicit result type");
       return hit;
     }
-    const params=sig.params.map(p=>p.decl.mutable?"$place":p.decl.optional?this.types.optional(p.type).id:p.type.id);
-    const declared=sig.result??this.catalog.resolvedRequirement(sig)?.result;
-    const fn=this.create(decl.span,params,decl.test?this.types.get("void"):declared);
-    fn.view.debugName=module.name+"::"+decl.name;
-    this.cache.set(key,fn);
-    const body=new Body(this,fn,sig);
-    body.parameters(sig.params);
-    const external=decl.attrs.find(a=>a.name==="external");
-    const args=params.map((t,i)=>get(decl.span,i,t));
-    const value=decl.body?body.expr(decl.body,fn.result,fn.result?.id==="void"):
-      external?foreign(body,sig,external.args.id!,args):
-      module.trusted && decl.attrs.some(a=>a.name==="intrinsic")?emitCall(body,sig,args,decl.span):
-      fail(decl.span,"Function "+decl.name+" needs a body");
-    if(sig.chain && !["void","never"].includes(value.type.id) && value.path!=="self")
-      fail(value.ir.span,"A chain must finish like a void method and cannot return a different receiver","access");
-    body.finish(value);
-    if(!decl.result && !decl.test){
-      const def=this.analysis.definitions.find(d=>d.span===(decl.nameSpan??decl.span));
-      if(def) {def.type=display(fn.result!);def.signature+=" -> "+def.type;}
+    try {
+      return this.active.check(sig, () => this.checkBody(sig, key));
+    } catch (error) {
+      // A specialization failure in bundled library source belongs at the
+      // call that supplied the type argument, not a compiler-owned file.
+      if (
+        site &&
+        module.trusted &&
+        error instanceof CompileError &&
+        error.diagnostic.span.file === decl.span.file
+      ) {
+        throw new CompileError({ ...error.diagnostic, span: site });
+      }
+      throw error;
     }
-    this.verifyRow(sig,fn);
+  }
+
+  private lookup(key: string): Checked | undefined {
+    return this.cache.get(key) ?? this.inherited?.lookup(key);
+  }
+
+  private checkBody(sig: Signature, key: string): Checked {
+    const { decl, module } = sig;
+    const params = sig.params.map((p) =>
+      p.decl.mutable
+        ? "$place"
+        : p.decl.optional
+          ? this.types.optional(p.type).id
+          : p.type.id,
+    );
+    const declared =
+      sig.result ?? this.catalog.resolvedRequirement(sig)?.result;
+    const fn = this.create(
+      decl.span,
+      params,
+      decl.test !== undefined ? this.types.get("void") : declared,
+    );
+    fn.view.debugName = module.name + "::" + decl.name;
+    this.cache.set(key, fn);
+    const body = new Body(this, fn, sig);
+    body.parameters(sig.params);
+    const external = decl.attrs.find((a) => a.name === "external");
+    const args = params.map((t, i) => get(decl.span, i, t));
+    const value = decl.body
+      ? body.expr(decl.body, fn.result, fn.result?.id === "void")
+      : external
+        ? foreign(body, sig, external.args.id!, args)
+        : module.trusted && decl.attrs.some((a) => a.name === "intrinsic")
+          ? emitCall(body, sig, args, decl.span)
+          : fail(decl.span, "Function " + decl.name + " needs a body");
+    if (
+      sig.chain &&
+      !["void", "never"].includes(value.type.id) &&
+      value.path !== "self"
+    )
+      fail(
+        value.ir.span,
+        "A chain must finish like a void method and cannot return a different receiver",
+        "access",
+      );
+    body.finish(value);
+    if (!decl.result && decl.test === undefined) {
+      const def = this.analysis.definitions.find(
+        (d) => d.span === (decl.nameSpan ?? decl.span),
+      );
+      if (def) {
+        def.type = display(fn.result!);
+        def.signature += " -> " + def.type;
+      }
+    }
+    this.verifyRow(sig, fn);
     return fn;
   }
 
   /** A caller can finish before its recursive callee discovers an effect. */
   private verifyRows() {
-    for(const [fn,sig] of this.limits) this.verifyRow(sig,fn);
-    this.accessChecks.forEach(check=>check());
+    for (const [fn, sig] of this.limits) this.verifyRow(sig, fn);
+    this.accessChecks.forEach((check) => check());
   }
 
-  verifyRow(sig:Signature,fn:Checked) {
-    this.limits.set(fn,sig);
-    const {decl}=sig;
-    const req=this.catalog.resolvedRequirement(sig);
-    const limit=req?req.row??{open:false,types:[]}:sig.row;
-    for(const [id,span] of fn.needs){
-      if(limit && !limit.open && !limit.types.some(t=>t.id===id))
-        fail(span,"Effect "+id+" is outside the declared row","effect");
-      const exported=this.program.api.has(decl) || decl.pub && sig.receiver?.origin && this.program.api.has(sig.receiver.origin.decl);
-      const forwarded=sig.params.some(p=>p.type.fn?.row?.types.some(t=>t.id===id));
-      if(exported && !forwarded && !sig.row?.types.some(t=>t.id===id))
-        fail(decl.nameSpan??decl.span,"Exported function must declare effect "+id,"effect");
+  verifyRow(sig: Signature, fn: Checked) {
+    this.limits.set(fn, sig);
+    const { decl } = sig;
+    const req = this.catalog.resolvedRequirement(sig);
+    const limit = req ? (req.row ?? { open: false, types: [] }) : sig.row;
+    for (const [id, span] of fn.needs) {
+      if (limit && !limit.open && !limit.types.some((t) => t.id === id))
+        fail(span, "Effect " + id + " is outside the declared row", "effect");
+      const exported =
+        this.program.api.has(decl) ||
+        (decl.pub &&
+          sig.receiver?.origin &&
+          this.program.api.has(sig.receiver.origin.decl));
+      const forwarded = sig.params.some((p) =>
+        p.type.fn?.row?.types.some((t) => t.id === id),
+      );
+      if (exported && !forwarded && !sig.row?.types.some((t) => t.id === id))
+        fail(
+          decl.nameSpan ?? decl.span,
+          "Exported function must declare effect " + id,
+          "effect",
+        );
     }
   }
 }

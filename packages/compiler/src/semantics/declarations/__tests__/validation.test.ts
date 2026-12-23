@@ -121,6 +121,70 @@ impl Pick<String> for Reader
     expect(contract.result).toBe(selected.result);
   });
 
+  it("uses the receiver alternatives when a generic alias retains its own layout", () => {
+    const world = linkedWorld(`type Other<U> = Shape::B<U> | Shape::A<U>
+union Shape<T>
+  A { value: T }
+  B
+trait Named<T>
+  fn name(self, value: T) -> T
+trait Echo<T>: Named<T>
+  fn echo(self, value: T) -> T
+impl<U> Named<U> for Other<U>
+  fn name(self, value: U) -> U = value
+impl<V> Echo<V> for Shape<V>
+  fn echo(self, value: V) -> V = self.name(value)`);
+    validateDeclarations(world);
+    const { types, program, catalog } = world;
+    const shape = byName(program.entry, "Shape")!;
+    const arg = types.get("i32");
+    const receiver = types.instantiate(shape, [arg], shape.decl.span);
+    const echo = catalog.match(catalog.impls[1]!, receiver)!;
+    const [, named] = catalog.dependencies(echo.trait!);
+    const inherited = catalog.match(catalog.impls[0]!, receiver, named)!;
+    expect(inherited.target).toBe(receiver);
+    expect(inherited.env.get("U")).toBe(arg);
+    expect(inherited.trait?.id).toBe(named?.id);
+    expect(catalog.methods(receiver, "name")[1]).toHaveLength(1);
+  });
+
+  it("infers an implementation parameter supplied solely by the dependency", () => {
+    const world = linkedWorld(`object Item {}
+trait Produce<T>
+  fn produce(self, item:T) -> T
+trait Derived: Produce<String>
+impl<U> Produce<U> for Item
+  fn produce(self, item:U) -> U = item
+impl Derived for Item`);
+    validateDeclarations(world);
+    const { catalog, types } = world;
+    const impl = catalog.impls[1]!;
+    const [, required] = catalog.dependencies(impl.trait!);
+    const selected = catalog.match(catalog.impls[0]!, impl.target, required);
+    expect(selected?.env.get("U")).toBe(types.get("String"));
+  });
+
+  it("retires an inapplicable nested obligation without poisoning the next candidate", () => {
+    const world = linkedWorld(`trait Marker
+trait Dep<T: Marker>
+trait Label
+  fn label(self) -> i32
+impl<T: Marker & Dep<T>> Label for T
+  fn label(self) -> i32 = 1
+object Book {}
+impl Label for Book
+  fn label(self) -> i32 = 2`);
+    validateDeclarations(world);
+    const { catalog } = world;
+    const concrete = catalog.impls[1]!;
+    const methods = catalog.methods(concrete.target, "label")[1]!;
+    expect(methods.map((c) => c.decl)).toEqual(concrete.decl.methods);
+    const dep = byName(world.program.entry, "Dep")!;
+    expect(() =>
+      world.types.instantiate(dep, [concrete.target], dep.decl.span),
+    ).toThrow(/does not satisfy/);
+  });
+
   it("checks visibility again before returning a cached nominal specialization", () => {
     const world = linkedWorld(`mod hidden
   pub object Box<T: { x: i32 }> { value: T }

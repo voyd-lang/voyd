@@ -27,3 +27,16 @@ pub fn mutable_union() -> i32
   match item
     A: 0
     B { b }: b
+
+object Draft<T> { saved?: T }
+
+fn map<T, U>(value: T, transform: fn(T) -> U) -> U
+  transform(value)
+
+fn clone<T>(value: T) -> T
+  map(value, (x) => x)
+
+pub fn optional_payload() -> i32
+  let one = Draft { saved: clone(14) }
+  let two = Draft { saved: Some { value: 28 } }
+  (one.saved ?? 0) + (two.saved ?? 0)

@@ -124,7 +124,6 @@ function checkDependencies({ catalog, types }: World) {
   catalog.traits.forEach(visit);
 }
 
-
 type ExpansionEdge = { to: string; grows: boolean; span: Span };
 
 /** Recursion through nominal values is legal. Recursively *growing* a type
@@ -165,7 +164,7 @@ export class ExpansionGraph {
     });
   }
 
-  check(): void {
+  check(kind = "type"): void {
     for (const [from, edges] of this.edges) {
       for (const edge of edges) {
         if (!edge.grows) continue;
@@ -179,7 +178,7 @@ export class ExpansionGraph {
         if (returns(edge.to))
           fail(
             edge.span,
-            "Unbounded recursive specialization of a generic type",
+            "Unbounded recursive specialization of a generic " + kind,
           );
       }
     }

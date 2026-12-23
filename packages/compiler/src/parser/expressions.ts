@@ -3,6 +3,7 @@ import type { Cursor, Token } from "./lexer.js";
 import { html, stringLiteral } from "./literals.js";
 import { pattern } from "./patterns.js";
 import {
+  annotation,
   handlerParameter,
   namedType,
   parameters,
@@ -27,29 +28,37 @@ const precedence = new Map(
   levels.flatMap((ops, level) => ops.map((op) => [op, level] as const)),
 );
 const rangeOps = new Set(["..", "..<", "..="]);
+type Layout = { indent: number; labels: boolean };
 
 /**
  * Parse one expression. Physical lines delimit expressions unless the left
  * side ends with an operator or a grammar production asks for a child block.
+ * Keep the original indentation across precedence levels. In "a + b * c",
+ * wrapping after both operators must let b and c align.
  */
-export const expression = (p: Cursor, minimum = 0, labels = true): Expr =>
-  p.nested(() => infix(p, minimum, labels));
+export const expression = (
+  p: Cursor,
+  minimum = 0,
+  layout: Layout = { indent: p.token.indent, labels: true },
+): Expr => p.nested(() => infix(p, minimum, layout));
 
-const infix = (p: Cursor, minimum: number, labels: boolean): Expr => {
+// A following block belongs to match or with, not to a trailing callback.
+const beforeBlock = (p: Cursor) =>
+  expression(p, 0, { indent: p.token.indent, labels: false });
+
+const infix = (p: Cursor, minimum: number, layout: Layout): Expr => {
   const start = p.token;
-  let left = postfix(p, primary(p, labels), labels);
+  let left = postfix(p, primary(p, layout), layout);
   while (!p.newline && !p.eof && p.token.kind !== "quoted") {
     const op = p.token.value;
     const level = precedence.get(op);
     if (level === undefined || level < minimum) break;
     const operator = p.advance();
     if (rangeOps.has(op)) {
-      left = range(p, operator, left);
+      left = range(p, operator, { layout, start: left });
       continue;
     }
-    if (p.newline && p.token.indent !== start.indent + 2) {
-      p.error("Indent a continued expression by two spaces");
-    }
+    p.continuation(operator, layout.indent);
     if (op === "is") {
       const type = parseType(p);
       left = { kind: "is", value: left, type, span: p.from(start) };
@@ -58,7 +67,7 @@ const infix = (p: Cursor, minimum: number, labels: boolean): Expr => {
     const right =
       level === 0 && p.newline
         ? block(p, start)
-        : expression(p, level + (level <= 1 ? 0 : 1), labels);
+        : expression(p, level + (level <= 1 ? 0 : 1), layout);
     left = {
       kind: level === 0 ? "assign" : "binary",
       op,
@@ -79,7 +88,7 @@ export const block = (p: Cursor, header: Token): Expression<"block"> => {
 export const lineOrBlock = (p: Cursor, header: Token): Expr =>
   p.newline ? block(p, header) : expression(p);
 
-const primary = (p: Cursor, labels: boolean): Expr => {
+const primary = (p: Cursor, layout: Layout): Expr => {
   const start = p.token;
   if (start.kind === "number")
     return { kind: "number", raw: p.advance().value, span: start.span };
@@ -97,10 +106,10 @@ const primary = (p: Cursor, labels: boolean): Expr => {
         : expression(p);
     return { kind: "return", value, span: p.from(start) };
   }
-  if (p.eat("let") || p.eat("var")) {
+  if (p.head("let") || p.head("var")) {
     const binding = pattern(p, "bind");
-    const type = p.eat(":") ? parseType(p) : undefined;
-    p.expect("=");
+    const type = annotation(p);
+    p.expectInline("=");
     const value = lineOrBlock(p, start);
     return {
       kind: "let",
@@ -114,29 +123,30 @@ const primary = (p: Cursor, labels: boolean): Expr => {
   if (p.eat("if")) return conditional(p, start);
   if (p.at("else"))
     p.error("Align 'else' with the corresponding 'if' or other clauses");
-  if (p.eat("match")) {
+  if (p.head("match")) {
     if (p.at("(") && p.offset === p.token.span.start)
       p.error("Write 'match value' without call parentheses");
-    const value = expression(p, 0, false);
+    const value = beforeBlock(p);
     return matchCases(p, start, value);
   }
-  if (p.eat("for")) {
+  if (p.head("for")) {
     const binding = pattern(p, "bind");
-    p.expect("in");
+    p.expectInline("in");
+    p.sameLine();
     const source = expression(p);
     const body = clause(p, start);
     return { kind: "for", pattern: binding, source, body, span: p.from(start) };
   }
-  if (p.eat("while")) {
+  if (p.head("while")) {
     const condition = expression(p);
     const body = clause(p, start);
     return { kind: "while", condition, body, span: p.from(start) };
   }
   if (p.eat("try")) return handled(p, start);
-  if (p.eat("with")) {
+  if (p.head("with")) {
     const trait = parseType(p);
-    p.expect("=");
-    const value = expression(p, 0, false);
+    p.continuation(p.expectInline("="));
+    const value = beforeBlock(p);
     const body = block(p, start);
     return { kind: "with", trait, value, body, span: p.from(start) };
   }
@@ -147,11 +157,12 @@ const primary = (p: Cursor, labels: boolean): Expr => {
   }
   if (p.at("{")) return record(p);
   if (p.eat("-") || p.eat("+") || p.eat("not")) {
-    const value = expression(p, levels.length, labels);
+    p.continuation(start, layout.indent);
+    const value = expression(p, levels.length, layout);
     return { kind: "unary", op: start.value, value, span: p.from(start) };
   }
   if (start.kind !== "quoted" && rangeOps.has(start.value))
-    return range(p, p.advance());
+    return range(p, p.advance(), { layout });
   if (start.kind !== "word" && start.kind !== "quoted")
     p.error(`Expected an expression, found ${p.describe()}`);
   const name = path(p, "value");
@@ -159,11 +170,22 @@ const primary = (p: Cursor, labels: boolean): Expr => {
   return { kind: "name", ...name };
 };
 
-const range = (p: Cursor, operator: Token, start?: Expr): Expr => {
-  const end =
-    p.at("]") || p.at(")") || p.at(",") || p.at(":") || p.eof || p.newline
-      ? undefined
-      : expression(p, precedence.get("..")! + 1);
+const range = (
+  p: Cursor,
+  operator: Token,
+  { layout, start }: { layout: Layout; start?: Expr },
+): Expr => {
+  const omitted =
+    p.at("]") ||
+    p.at(")") ||
+    p.at(",") ||
+    p.at(":") ||
+    p.eof ||
+    (p.newline && p.token.indent <= layout.indent);
+  if (!omitted) p.continuation(operator, layout.indent);
+  const end = omitted
+    ? undefined
+    : expression(p, precedence.get("..")! + 1, layout);
   return {
     kind: "range",
     start,
@@ -218,15 +240,16 @@ const grouped = (p: Cursor): Expr => {
     : { kind: "tuple", items, span: p.from(start) };
 };
 
-const postfix = (p: Cursor, value: Expr, labels: boolean): Expr => {
+const postfix = (p: Cursor, value: Expr, layout: Layout): Expr => {
   let left = value;
   while (!p.newline && !p.eof) {
     if (p.at("(")) {
-      left = call(p, left, labels);
+      left = call(p, left, layout.labels);
       continue;
     }
     if (p.at(".") || p.at("?.")) {
       const dot = p.advance();
+      p.continuation(dot, layout.indent);
       if (dot.value === "." && p.eat("match")) {
         left = matchCases(p, dot, left, true);
         continue;
@@ -355,7 +378,7 @@ const callback = (p: Cursor, labeled = false): Arg => {
 };
 
 const clause = (p: Cursor, header: Token): Expr => {
-  p.expect(":");
+  p.expectInline(":");
   return lineOrBlock(p, header);
 };
 
@@ -369,6 +392,8 @@ const conditional = (p: Cursor, start: Token): Expr => {
       })
     : simpleConditional(p, start);
   const fallback = branches.findIndex((branch) => !branch.condition);
+  if (fallback === 0)
+    p.error("An if needs a condition before else", branches[0]);
   if (fallback >= 0 && fallback !== branches.length - 1) {
     p.error("The else clause must be last", branches[fallback + 1]);
   }
@@ -380,7 +405,7 @@ const simpleConditional = (
   start: Token,
 ): Expression<"if">["branches"] => {
   const condition = expression(p);
-  p.eat("then");
+  if (p.follows("then")) p.advance();
   const body = clause(p, start);
   const branches: Expression<"if">["branches"] = [
     { condition, body, span: p.from(start) },
@@ -425,12 +450,16 @@ const handled = (p: Cursor, start: Token): Expr => {
   ) {
     const header = p.token;
     const operation = p.attempt(() => {
-      const { name, trait } = qualifier(path(p, "value"));
-      if (!trait || !p.eat("(") || !(p.at("tail") || p.at("resume")))
-        return undefined;
-      return { name, trait };
+      const target = path(p, "value");
+      const { name, trait } = qualifier(target);
+      if (!trait || !p.follows("(")) return undefined;
+      p.advance();
+      if (!(p.at("tail") || p.at("resume"))) return undefined;
+      return { name, trait, args: target.args };
     });
     if (!operation) break;
+    if (operation.args.length)
+      p.error("Specialize the trait in a handler clause", operation.args[0]);
     const modeSpan = p.token.span;
     const mode = p.advance().value === "tail" ? "tail" : "resume";
     const params: Param[] = [];
@@ -438,7 +467,8 @@ const handled = (p: Cursor, start: Token): Expr => {
     p.expect(")");
     const response = clause(p, header);
     handlers.push({
-      ...operation,
+      name: operation.name,
+      trait: operation.trait,
       params,
       mode,
       modeSpan,

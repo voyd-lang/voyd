@@ -30,8 +30,12 @@ export const stringLiteral = (
         p.error("Expected a constant string with no interpolation", opening);
       if (text) parts.push(text);
       text = "";
+      const marker = { span: p.span(i, i + 2) };
       p.raw(i + 2);
+      if (p.eof || p.at("}"))
+        p.error("Expected an expression inside string interpolation", marker);
       parts.push(read());
+      if (p.eof) p.error("Unterminated string interpolation", marker);
       p.expect("}");
       i = p.offset;
       continue;
@@ -64,6 +68,8 @@ const readEscape = (p: Cursor, i: number) => {
   const raw = p.source[i + 1];
   const value = escapes.get(raw);
   if (value !== undefined) return { value, width: 2 };
+  if (raw === undefined || raw === "\n" || raw === "\r")
+    p.error("Incomplete escape sequence", { span: p.span(i, i + 1) });
   const location = { span: p.span(i, Math.min(i + 2, p.source.length)) };
   if (raw !== "u" && raw !== "x")
     p.error(`Unknown escape sequence '\\${raw}'`, location);

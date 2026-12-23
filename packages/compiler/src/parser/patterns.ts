@@ -1,6 +1,6 @@
 import type { Pattern } from "./ast.js";
 import type { Cursor } from "./lexer.js";
-import { path } from "./types.js";
+import { namedType, path } from "./types.js";
 
 export const pattern = (p: Cursor, context: "match" | "bind"): Pattern => {
   const start = p.token;
@@ -21,9 +21,9 @@ export const pattern = (p: Cursor, context: "match" | "bind"): Pattern => {
     return { kind: "bind", name, span };
   }
   if (p.eat("else")) return { kind: "else", span: start.span };
-  const { name, args, ownerArgs, nameSpan, ownerSpan, pathSpans } = path(
+  const { name, args, nameSpan, ownerSpan, pathSpans } = namedType(
     p,
-    "type",
+    path(p, "type"),
   );
   if (
     !name.includes("::") &&
@@ -35,14 +35,14 @@ export const pattern = (p: Cursor, context: "match" | "bind"): Pattern => {
     return { kind: "bind", name, span: start.span };
   }
   const fields = p.at("{") ? fieldPatterns(p, "match") : [];
-  const alias = p.eat("as") ? p.name() : undefined;
+  const alias = p.follows("as") && p.head("as") ? p.name() : undefined;
   return {
     kind: "variant",
     name,
     nameSpan,
     ownerSpan,
     pathSpans,
-    args: ownerArgs ?? args,
+    args,
     as: alias?.name,
     asSpan: alias?.span,
     fields,

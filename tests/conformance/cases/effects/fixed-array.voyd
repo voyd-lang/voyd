@@ -1,0 +1,10 @@
+trait Clock
+  fn now(self) -> i32
+
+fn read(): Clock -> i32
+  Clock::now()
+
+pub fn main(): () -> i32
+  var work = Array<fn() -> i32>()
+  work.push(read)
+  0

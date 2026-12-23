@@ -1,7 +1,12 @@
 import { SourceMap } from "node:module";
 import { describe, expect, it } from "vitest";
 import { ABI_SECTION } from "@voyd-lang/lib/abi.js";
-import type { FunctionView, IR, TypeId } from "../../semantics/codegen-view/index.js";
+import { compile } from "../../pipeline.js";
+import type {
+  FunctionView,
+  IR,
+  TypeId,
+} from "../../semantics/codegen-view/index.js";
 import { emit } from "../index.js";
 
 const span = { file: "result.voyd", start: 26, end: 31 };
@@ -9,7 +14,36 @@ const literal = (
   value: number | bigint | string | boolean,
   type = "i32",
 ): Extract<IR, { kind: "literal" }> => ({ kind: "literal", value, type, span });
-const get = (slot: number, type = "i32"): IR => ({ kind: "get", slot, type, span });
+const get = (slot: number, type = "i32"): IR => ({
+  kind: "get",
+  slot,
+  type,
+  span,
+});
+const runtime = (op: string, type: TypeId, args: IR[]): IR => ({
+  kind: "runtime",
+  op,
+  type,
+  args,
+  span,
+});
+const declare = (slot: number, value: IR): IR => ({
+  kind: "set",
+  slot,
+  type: "void",
+  span,
+  value: runtime("cell", "$place", [value]),
+});
+const read = (slot: number): IR =>
+  runtime("read", "i32", [get(slot, "$place")]);
+const write = (slot: number, value: IR): IR =>
+  runtime("write", "void", [get(slot, "$place"), value]);
+const block = (...items: IR[]): IR => ({
+  kind: "block",
+  items,
+  span,
+  type: items.at(-1)!.type,
+});
 const binary = (op: string, left: IR, right: IR): IR => ({
   kind: "binary",
   op,
@@ -33,6 +67,166 @@ type Callable = (...args: unknown[]) => unknown;
 
 for (const optimize of [false, true]) {
   describe(optimize ? "optimized" : "unoptimized", () => {
+    it("keeps bounded integer ranges in Wasm while respecting a selected iter override", () => {
+      const build = (source: string) => {
+        const result = compile({
+          entryPath: "src/main.voyd",
+          source,
+          optimize,
+        });
+        if (!result.success)
+          throw new Error(JSON.stringify(result.diagnostics));
+        return new WebAssembly.Module(Uint8Array.from(result.wasm));
+      };
+      const sum = `pub fn sum(start: i32, end: i32) -> i32
+  var total = 0
+  for i in start..<end:
+    total += i
+  total`;
+      const native = build(
+        sum +
+          `
+
+pub fn count(start: i64, end: i64) -> i32
+  var n = 0
+  for i in start..=end:
+    n += 1
+    if n > 3:
+      break
+    if i == end:
+      continue
+  n`,
+      );
+      // Neither width needs range allocation, boxing, nor iterator imports.
+      const exports = new WebAssembly.Instance(native, {
+        voyd: {
+          root: () => null,
+          panic: () => {
+            throw new Error("unexpected overflow");
+          },
+        },
+      }).exports as Record<string, Callable>;
+      expect(exports.sum!(-3, 1)).toBe(-6);
+      const max = (1n << 63n) - 1n;
+      expect(exports.count!(max - 1n, max)).toBe(2);
+      expect(exports.count!(max, max - 1n)).toBe(0);
+
+      const custom = build(
+        sum +
+          `
+
+impl Range<i32>
+  fn iter(self) -> Iterator<i32>
+    [42].iter()`,
+      );
+      expect(
+        WebAssembly.Module.imports(custom).map((item) => item.name),
+      ).toContain("array");
+    });
+
+    it("promotes a local cell while preserving effects inside a nested assignment", () => {
+      const body = block(
+        declare(1, runtime("seed", "i32", [get(0)])),
+        write(
+          1,
+          block(
+            write(1, runtime("step", "i32", [read(1)])),
+            binary("+", read(1), literal(1)),
+          ),
+        ),
+        read(1),
+      );
+      const local = { ...fn("local", ["i32"], body), locals: ["$place"] };
+      const before = structuredClone(local);
+      const { wasm, artifact } = emit(
+        { functions: [local], types: {}, tests: [] },
+        { optimize },
+      );
+      expect(local).toEqual(before);
+      const module = new WebAssembly.Module(Uint8Array.from(wasm));
+      const trace: unknown[] = [];
+      const observe =
+        (name: string) => (_ctx: unknown, index: number, pack: unknown) => {
+          const value = Number(exports.$at!(pack, 0));
+          trace.push([name, value, artifact.sites[index]]);
+          return value + 1;
+        };
+      // Instantiation would fail if any cell, read or write import remained.
+      const exports = new WebAssembly.Instance(module, {
+        voyd: {
+          root: () => null,
+          box_i32: Number,
+          unbox_i32: Number,
+          seed: observe("seed"),
+          step: observe("step"),
+          panic: () => {
+            throw new Error("unexpected overflow");
+          },
+        },
+      }).exports as Record<string, Callable>;
+      expect(exports.local!(39)).toBe(42);
+      const site = { span, type: "i32", inputs: ["i32"] };
+      expect(trace).toEqual([
+        ["seed", 39, site],
+        ["step", 40, site],
+      ]);
+    });
+
+    it("keeps the address of a loaned cell even inside a promoted local's assignment", () => {
+      const bump = fn(
+        "bump",
+        ["$place"],
+        write(0, binary("+", read(0), literal(1))),
+      );
+      const loan: IR = {
+        kind: "call",
+        target: bump.id,
+        type: "void",
+        args: [get(0, "$place")],
+        span,
+      };
+      const body = block(
+        declare(0, literal(1)),
+        declare(1, literal(10)),
+        write(1, block(loan, binary("+", read(0), read(1)))),
+        binary("+", read(1), read(0)),
+      );
+      const caller = {
+        ...fn("caller", [], body),
+        locals: ["$place", "$place"],
+      };
+      const { wasm } = emit(
+        { functions: [caller, bump], types: {}, tests: [] },
+        { optimize },
+      );
+      const module = new WebAssembly.Module(Uint8Array.from(wasm));
+      const cells: { value: unknown }[] = [];
+      const at = (pack: unknown, index: number) => exports.$at!(pack, index);
+      const cell = (pack: unknown) => at(pack, 0) as (typeof cells)[number];
+      const exports = new WebAssembly.Instance(module, {
+        voyd: {
+          root: () => null,
+          box_i32: Number,
+          unbox_i32: Number,
+          cell: (_ctx: unknown, _site: number, pack: unknown) => {
+            const storage = { value: at(pack, 0) };
+            cells.push(storage);
+            return storage;
+          },
+          read: (_ctx: unknown, _site: number, pack: unknown) =>
+            cell(pack).value,
+          write: (_ctx: unknown, _site: number, pack: unknown) => {
+            cell(pack).value = at(pack, 1);
+          },
+          panic: () => {
+            throw new Error("unexpected overflow");
+          },
+        },
+      }).exports as Record<string, Callable>;
+      expect(exports.caller!()).toBe(14);
+      expect(cells).toEqual([{ value: 2 }]);
+    });
+
     it("emits floating-point math operations without crossing the host boundary", () => {
       const operations = [
         ["abs", -2.5, 2.5],
@@ -45,18 +239,35 @@ for (const optimize of [false, true]) {
       const widths = ["f32", "f64"];
       const functions = widths.flatMap((type) => [
         ...operations.map(([op]) =>
-          fn(`${type}_${op}`, [type], { kind: "unary", op, type, span, value: get(0, type) }),
+          fn(`${type}_${op}`, [type], {
+            kind: "unary",
+            op,
+            type,
+            span,
+            value: get(0, type),
+          }),
         ),
         ...["min", "max"].map((op) =>
-          fn(`${type}_${op}`, [type, type], binary(op, get(0, type), get(1, type))),
+          fn(
+            `${type}_${op}`,
+            [type, type],
+            binary(op, get(0, type), get(1, type)),
+          ),
         ),
       ]);
-      const { wasm, artifact } = emit({ functions, types: {}, tests: [] }, { optimize });
+      const { wasm, artifact } = emit(
+        { functions, types: {}, tests: [] },
+        { optimize },
+      );
       const module = new WebAssembly.Module(Uint8Array.from(wasm));
       expect(artifact.sites).toEqual([]);
-      const { exports } = new WebAssembly.Instance(module, { voyd: { root: () => null } });
+      const { exports } = new WebAssembly.Instance(module, {
+        voyd: { root: () => null },
+      });
       for (const [op, input, result] of operations) {
-        expect((exports[`f32_${op}`] as Callable)(input)).toBe(Math.fround(result));
+        expect((exports[`f32_${op}`] as Callable)(input)).toBe(
+          Math.fround(result),
+        );
         expect((exports[`f64_${op}`] as Callable)(input)).toBe(result);
       }
       for (const type of widths) {
@@ -78,14 +289,23 @@ for (const optimize of [false, true]) {
       const module = new WebAssembly.Module(Uint8Array.from(wasm));
       const [names] = WebAssembly.Module.customSections(module, "name");
       expect(new TextDecoder().decode(names)).toContain(debugName);
-      expect(WebAssembly.Module.exports(module).map((x) => x.name)).toContain(result.id);
-      const [section] = WebAssembly.Module.customSections(module, "sourceMappingURL");
+      expect(WebAssembly.Module.exports(module).map((x) => x.name)).toContain(
+        result.id,
+      );
+      const [section] = WebAssembly.Module.customSections(
+        module,
+        "sourceMappingURL",
+      );
       const bytes = new Uint8Array(section!);
       const offset = bytes.findIndex((byte) => byte < 128) + 1;
       const url = new TextDecoder().decode(bytes.subarray(offset));
-      const map = JSON.parse(decodeURIComponent(url.slice(url.indexOf(",") + 1)));
+      const map = JSON.parse(
+        decodeURIComponent(url.slice(url.indexOf(",") + 1)),
+      );
       expect(map.sourcesContent).toBeUndefined();
-      const constant = wasm.findIndex((byte, i) => byte === 0x41 && wasm[i + 1] === 42);
+      const constant = wasm.findIndex(
+        (byte, i) => byte === 0x41 && wasm[i + 1] === 42,
+      );
       expect(new SourceMap(map).findEntry(0, constant)).toMatchObject({
         originalSource: file,
         originalLine: 1,
@@ -100,7 +320,13 @@ for (const optimize of [false, true]) {
         literal(2n ** 60n + 3n, "i64"),
         literal(true, "bool"),
       ];
-      const body: IR = { kind: "runtime", op: "perform", args, type: "i32", span };
+      const body: IR = {
+        kind: "runtime",
+        op: "perform",
+        args,
+        type: "i32",
+        span,
+      };
       const { wasm, artifact } = emit(
         { functions: [fn("performOp", [], body)], tests: [], types: {} },
         { optimize },
@@ -113,8 +339,9 @@ for (const optimize of [false, true]) {
       // opaque GC array, in order, with no replay when a JSPI wait resolves.
       const trace: unknown[] = [];
       const perform = (ctx: unknown, index: number, pack: unknown) => {
-        const values = Array.from({ length: Number(exports.$len!(pack)) }, (_, i) =>
-          exports.$at!(pack, i),
+        const values = Array.from(
+          { length: Number(exports.$len!(pack)) },
+          (_, i) => exports.$at!(pack, i),
         );
         trace.push([ctx, artifact.sites[index], values]);
         return 42;
@@ -143,7 +370,9 @@ for (const optimize of [false, true]) {
       expect(await jspi.promising(exports.performOp!)()).toBe(42);
       expect(exports.$performOp!(1)).toBe(42);
       const site = { span, inputs: args.map((arg) => arg.type), type: "i32" };
-      expect(trace).toEqual([0, 1].map((ctx) => [ctx, site, args.map((arg) => arg.value)]));
+      expect(trace).toEqual(
+        [0, 1].map((ctx) => [ctx, site, args.map((arg) => arg.value)]),
+      );
     });
 
     it("counts ordinary recursive frames and reuses a tail frame after staging parameters", () => {
@@ -179,7 +408,13 @@ for (const optimize of [false, true]) {
             condition: done,
             type: "void",
             yes: unit,
-            no: { kind: "call", target: "$run", args: [dec], type: "void", span },
+            no: {
+              kind: "call",
+              target: "$run",
+              args: [dec],
+              type: "void",
+              span,
+            },
             span,
           },
           unit,
@@ -197,7 +432,10 @@ for (const optimize of [false, true]) {
         }),
       );
       const functions = [recursive(true), recursive(false), run, check];
-      const { wasm } = emit({ functions, types: {}, tests: [] }, { instrument: true, optimize });
+      const { wasm } = emit(
+        { functions, types: {}, tests: [] },
+        { instrument: true, optimize },
+      );
       const module = new WebAssembly.Module(Uint8Array.from(wasm));
       let depth = 0;
       let peak = 0;
@@ -241,7 +479,10 @@ for (const optimize of [false, true]) {
         yes: literal(42),
         no: { kind: "call", target: stop.id, type: "never", args: [], span },
       });
-      const { wasm } = emit({ functions: [stop, check], tests: [], types: {} }, { optimize });
+      const { wasm } = emit(
+        { functions: [stop, check], tests: [], types: {} },
+        { optimize },
+      );
       const module = new WebAssembly.Module(Uint8Array.from(wasm));
       const { guard } = new WebAssembly.Instance(module, {
         voyd: {
@@ -259,7 +500,10 @@ for (const optimize of [false, true]) {
       const functions = ["+", "-", "*", "/", "%"].map((op, i) =>
         fn(`op${i}`, ["i64", "i64"], binary(op, get(0, "i64"), get(1, "i64"))),
       );
-      const { wasm, artifact } = emit({ functions, types: {}, tests: [] }, { optimize });
+      const { wasm, artifact } = emit(
+        { functions, types: {}, tests: [] },
+        { optimize },
+      );
       const module = new WebAssembly.Module(Uint8Array.from(wasm));
       const instance = new WebAssembly.Instance(module, {
         voyd: {

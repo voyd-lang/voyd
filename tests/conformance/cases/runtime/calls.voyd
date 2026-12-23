@@ -142,3 +142,30 @@ pub fn result_context() -> i32
   var words: Array<String> = Array()
   words.push("answer")
   words[0]?.byte_len() ?? 0
+
+fn combine({ a: i32, b: i32 = a * 2 }) -> i32
+  a + b
+
+fn point(~calls: i32) -> { a: i32, b: i32, extra: bool }
+  calls += 1
+  { a: 7, b: 4, extra: true }
+
+pub fn grouped_callback() -> i32
+  var calls = 0
+  let f = combine
+  let partial = { a: 10 }
+  f(point(~calls)) + f(partial) + calls
+
+fn unit() -> Sum = Sum {}
+
+pub fn nested_witness() -> i32
+  let make: fn() -> Project = unit
+  let group = { operator: Sum {} }
+  let converted: { operator: Project } = group
+  let tuple: (Project, i32) = (group.operator, 11)
+  let spread = Operation { ...group }
+  let src: { op?: Sum } = { op: unit() }
+  let out: { op?: Project } = src
+  let n = out.op?.result(x: 3, y: 4) ?? -1
+  make().result(x: 1, y: 2) + converted.operator.result(x: 2, y: 3) +
+    tuple.0.result(x: tuple.1, y: 1) + spread.operator.result(x: 5, y: 10) + n

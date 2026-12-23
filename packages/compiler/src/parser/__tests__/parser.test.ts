@@ -12,6 +12,19 @@ const bodyOf = (source: string): Expr => {
   return fn.body;
 };
 
+const parseError = (source: string, target: string) => {
+  try {
+    read(source);
+  } catch (error) {
+    if (!(error instanceof CompileError)) throw error;
+    const { span, phase, message } = error.diagnostic;
+    expect(phase).toBe("parse");
+    expect(source.slice(span.start, span.end)).toBe(target);
+    return message;
+  }
+  throw new Error(`Unexpectedly parsed ${source}`);
+};
+
 describe("parser source contract", () => {
   it("keeps documentation and UTF-16 offsets through CRLF, nested modules and attributes", () => {
     const source = [
@@ -88,17 +101,42 @@ describe("parser source contract", () => {
       ["fn f() = <panel>Hi</other>", "other"],
       ['fn f() = "no end', '"'],
       ['@effect(id: "x", id: "y")\ntrait Effect', "id"],
+      ["@effect(id: missing_quotes)\ntrait Effect", "missing_quotes"],
+      ["use src::{}", "{"],
+      ["fn f({}) = 0", "{"],
+      ["fn f()\n  match x\n    List<i32>::Cons<String>: 0", "String"],
+      ["fn f()\n  try\n    load()\n  Store::load<i32>(tail): tail(1)", "i32"],
     ]) {
-      let error: unknown;
-      try {
-        read(source);
-      } catch (caught) {
-        error = caught;
-      }
-      expect(error).toBeInstanceOf(CompileError);
-      const { span, phase } = (error as CompileError).diagnostic;
-      expect(phase).toBe("parse");
-      expect(source.slice(span.start, span.end)).toBe(target);
+      parseError(source, target);
+    }
+  });
+
+  it("points at the unfinished token while editing", () => {
+    expect(parseError("fn f() = 'is", "'")).toMatch(/quoted name/);
+    expect(parseError('fn f() = "Hi\\', "\\")).toMatch(/escape/);
+    expect(parseError('fn f() = "Hi ${name', "${")).toMatch(/interpolation/);
+    expect(parseError("fn f() = view(x,", "(")).toMatch(/Unclosed/);
+    expect(parseError("fn f()\n \tname", " \t")).toMatch(/Indentation/);
+    expect(parseError("fn f() = x + // todo\r\n", "+")).toMatch(/operand/);
+    for (const literal of ["0b102", "0x", "1e+", "3_4_", "7i64f32", "2π"])
+      expect(parseError("fn f() = " + literal, literal)).toMatch(/numeric/);
+    expect(parseError("fn f() = if a then: 1else: 2", "1else")).toMatch(
+      /separator/,
+    );
+  });
+
+  it("keeps declarations and operands from consuming a dedented line", () => {
+    for (const [source, target] of [
+      ["fn\nf() = 1", "f"],
+      ["fn f()\n  let x\n= 1", "="],
+      ["fn f()\n  let x:\ni32 = 1", "i32"],
+      ["fn f()\n  while\nready: break", "ready"],
+      ["fn f()\n  if true\n: 1", ":"],
+      ["fn f()\n  -\n42", "42"],
+      ["fn f()\n  x.\ny", "y"],
+      ["fn f()\n  src::\nvalue", "value"],
+    ]) {
+      expect(parseError(source, target)).toMatch(/line break|indent/i);
     }
   });
 
@@ -110,6 +148,69 @@ describe("parser source contract", () => {
 });
 
 describe("expression tree construction", () => {
+  it("keeps wrapped operands aligned across precedence levels and member calls", () => {
+    const body = bodyOf(
+      [
+        "fn f()",
+        "  base +",
+        "    scale *",
+        "    price.",
+        "    round().",
+        "    amount",
+      ].join("\n"),
+    );
+    expect(body).toMatchObject({
+      items: [
+        {
+          op: "+",
+          right: { op: "*", right: { kind: "member", name: "amount" } },
+        },
+      ],
+    });
+  });
+
+  it("distinguishes adjacent comparisons from generic calls across commas", () => {
+    const body = bodyOf(
+      "fn f()\n  let x: Box<i32>=build<Box<i32>,String>(s)\n  check(a<b,c>=d,e<f,g>2)",
+    );
+    expect(body).toMatchObject({
+      items: [
+        {
+          type: { name: "Box" },
+          value: {
+            callee: {
+              name: "build",
+              args: [{ name: "Box" }, { name: "String" }],
+            },
+          },
+        },
+        {
+          args: ["<", ">=", "<", ">"].map((op) => ({
+            value: { kind: "binary", op },
+          })),
+        },
+      ],
+    });
+  });
+
+  it("continues a range after its operator and keeps a slice endpoint optional", () => {
+    const body = bodyOf(
+      "fn f()\n  let bounds = 0x1_0i64..=\n    2_000i64\n  xs[3..]",
+    );
+    expect(body).toMatchObject({
+      items: [
+        {
+          value: {
+            kind: "range",
+            start: { raw: "0x1_0i64" },
+            end: { raw: "2_000i64" },
+          },
+        },
+        { index: { kind: "range", start: { raw: "3" }, end: undefined } },
+      ],
+    });
+  });
+
   it("disambiguates owner and method arguments, comparisons, ranges and tuple projection", () => {
     const source =
       "fn test() = (m::Box<i32>::of<String>(a.1.0), x<y, 0..=9, a.M<String>::get())";

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { analyze } from "../../../analysis.js";
 import type { Analysis, CompileOptions } from "../../../api.js";
+import { selectReachable } from "../../reachable.js";
 import { link } from "../index.js";
 
 describe("module graph", () => {
@@ -129,9 +130,12 @@ pub fn main() -> i32
       });
     const direct = check("Direct", "work()");
     expect(direct.diagnostics).toEqual([]);
-    expect(
-      direct.view?.functions.some(({ body }) => body.kind === "call"),
-    ).toBe(true);
+    const live = selectReachable(direct.view!).functions;
+    // The dynamic call selects either implementation. BackEdge reads seed,
+    // whose initializer reaches a closure and the Direct implementation.
+    expect(live.filter((fn) => fn.debugName === "src::read")).toHaveLength(2);
+    expect(live.some((fn) => fn.debugName === "src::apply")).toBe(true);
+    expect(live.some((fn) => fn.body.kind === "call")).toBe(true);
     expect(check("BackEdge", "1").diagnostics).toEqual([]);
     expect(check("BackEdge", "work()").diagnostics).toEqual([
       expect.objectContaining({
@@ -203,6 +207,91 @@ pub fn main() -> i32
       ),
     ).toThrow(/Cannot resolve/);
     expect(reads).toEqual([]);
+  });
+});
+
+describe("checked module reachability", () => {
+  it("retains test helpers only for selected tests while still checking unused code", () => {
+    const source = `#!no_prelude
+fn test_only() -> i32
+  1
+pub test "":
+  test_only()
+fn recurse(n: i32) -> i32
+  if n == 0 then: 42 else: recurse(n - 1)
+pub fn main() -> i32
+  recurse(1)`;
+    for (const includeTests of [false, true]) {
+      const checked = analyze({ entryPath: "pkg.voyd", source, includeTests });
+      expect(checked.diagnostics).toEqual([]);
+      const view = checked.view!;
+      expect(view.functions.some((fn) => fn.debugName === "src::recurse")).toBe(
+        true,
+      );
+      expect(
+        view.functions.some((fn) => fn.debugName === "src::test_only"),
+      ).toBe(includeTests);
+      expect(view.tests.map((test) => test.title)).toEqual(
+        includeTests ? [""] : [],
+      );
+      const entries = view.functions.flatMap((fn) => fn.exportName ?? []);
+      expect(entries.sort()).toEqual(
+        ["main", ...view.tests.map((test) => test.entryName)].sort(),
+      );
+    }
+    const invalid = analyze({
+      entryPath: "pkg.voyd",
+      source: source + "\nfn unused() -> i32 = false",
+    });
+    expect(invalid.diagnostics[0]?.phase).toBe("type");
+  });
+
+  it("retains host type witnesses and their callees without changing the checked graph", () => {
+    const checked = analyze({
+      entryPath: "pkg.voyd",
+      source: `use std::traits::Hasher
+use std::data::{ CustomDto, CustomDtoError }
+/// A key exported without its private representation.
+pub object Key { id: i32 }
+fn raw(key: Key) -> i32
+  key.id
+impl Eq<Key> for Key
+  fn eq(self, { other: Key }) -> bool
+    raw(self) == raw(other)
+impl Hash<Key> for Key
+  fn hash(self, { into: Hasher }) -> void
+    into.write(bytes: [raw(self)])
+impl CustomDto<Key, i32> for Key
+  fn write(value: Key) -> i32
+    raw(value)
+  fn read(value: i32) -> Result<Key, CustomDtoError>
+    Ok { value: Key { id: value } }`,
+    });
+    expect(checked.diagnostics).toEqual([]);
+    const { functions, types, tests } = checked.view!;
+    const input = {
+      types,
+      tests,
+      functions: [...functions, { ...functions[0], id: "unreferenced" }],
+    };
+    Object.freeze(input.functions);
+    const selected = selectReachable(input);
+    expect(selected.types).toBe(types);
+    const key = selected.types["src::Key"];
+    expect(key.doc).toContain("private representation");
+    const ids = selected.functions.map((fn) => fn.id);
+    expect(ids).toEqual(
+      expect.arrayContaining([
+        key.equality,
+        key.hash,
+        key.custom?.read,
+        key.custom?.write,
+      ]),
+    );
+    expect(selected.functions.some((fn) => fn.debugName === "src::raw")).toBe(
+      true,
+    );
+    expect(ids).not.toContain("unreferenced");
   });
 });
 

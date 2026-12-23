@@ -2,6 +2,23 @@
   "version": 2,
   "suites": [
     {
+      "id": "data.library-diagnostic",
+      "entry": "cases/data/library-diagnostic.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "data.library-diagnostic.rejected",
+          "title": "a standard decoder reports invalid fields at the source call",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "json::decode<Slot>",
+            "code": "type",
+            "mentions": ["private field", "Slot.title"]
+          }
+        }
+      ]
+    },
+    {
       "id": "data.nested-function",
       "entry": "cases/data/nested-function.voyd",
       "modes": ["debug", "optimized"],
@@ -104,6 +121,23 @@
       ]
     },
     {
+      "id": "effects.dynamic-callback",
+      "entry": "cases/effects/dynamic-callback.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.dynamic-callback.rejected",
+          "title": "a dynamically selected receiver can forward callback effects",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "task.apply(1, (n) => n + read())",
+            "code": "effect",
+            "mentions": ["Clock"]
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.erased-callback",
       "entry": "cases/effects/erased-callback.voyd",
       "modes": ["debug", "optimized"],
@@ -114,6 +148,40 @@
           "expect": {
             "kind": "diagnostic",
             "at": "source.read()",
+            "code": "effect",
+            "mentions": ["Clock"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.fixed-array",
+      "entry": "cases/effects/fixed-array.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.fixed-array.rejected",
+          "title": "a generic container requires an explicit row for an effectful callback",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "push(read)",
+            "code": "effect",
+            "mentions": ["Clock"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.fixed-field",
+      "entry": "cases/effects/fixed-field.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.fixed-field.rejected",
+          "title": "storing a callback in a fixed field cannot erase its requirements",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "get: read",
             "code": "effect",
             "mentions": ["Clock"]
           }
@@ -351,6 +419,22 @@
           "expect": {
             "kind": "equals",
             "value": 18
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.stored-callbacks",
+      "entry": "cases/effects/stored-callbacks.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.stored-callbacks.explicit",
+          "title": "explicitly bounded callback fields and arrays retain their handler requirements",
+          "entryName": "explicit",
+          "expect": {
+            "kind": "equals",
+            "value": 42
           }
         }
       ]
@@ -851,6 +935,24 @@
             "kind": "equals",
             "value": 1
           }
+        },
+        {
+          "id": "runtime.calls.grouped-callback",
+          "title": "function values stage a grouped argument once and compute missing defaults afterward",
+          "entryName": "grouped_callback",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.calls.nested-witness",
+          "title": "structural coercions, spreads and returned functions preserve the dynamic witness",
+          "entryName": "nested_witness",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
         }
       ]
     },
@@ -892,6 +994,15 @@
           "expect": {
             "kind": "equals",
             "value": 4
+          }
+        },
+        {
+          "id": "runtime.inference.optional-payload",
+          "title": "symbolic callback parameters and generic optional fields acquire concrete payload types",
+          "entryName": "optional_payload",
+          "expect": {
+            "kind": "equals",
+            "value": 42
           }
         }
       ]
@@ -1417,6 +1528,23 @@
       ]
     },
     {
+      "id": "typing.default-identity",
+      "entry": "cases/typing/default-identity.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.default-identity.rejected",
+          "title": "a default cannot leak to another function with an identical type",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "b()",
+            "code": "overload",
+            "mentions": []
+          }
+        }
+      ]
+    },
+    {
       "id": "typing.default-scope",
       "entry": "cases/typing/default-scope.voyd",
       "modes": ["debug", "optimized"],
@@ -1446,6 +1574,23 @@
             "code": "type",
             "at": "Dict<Read, i32>",
             "mentions": ["Eq", "Hash"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.expanding-call",
+      "entry": "cases/typing/expanding-call.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.expanding-call.rejected",
+          "title": "an unbounded specialization cycle has no finite program",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "expand<T>",
+            "code": "type",
+            "mentions": ["recursive specialization"]
           }
         }
       ]
