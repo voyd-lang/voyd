@@ -41,7 +41,7 @@ export const runtime = (
   op: string,
   type: string,
   args: IR[] = [],
-  data?: Omit<Site, "span" | "type" | "inputs">,
+  data?: Omit<Site, "op" | "span" | "type" | "inputs">,
 ): IR => ({ kind: "runtime", span, op, type, args, data });
 export const get = (span: Span, slot: number, type: string): IR => ({
   kind: "get",

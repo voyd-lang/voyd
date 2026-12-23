@@ -1,0 +1,122 @@
+import { Kind } from "./contract.js";
+
+/**
+ * Arrays have head zero. Deques move that head around the same storage.
+ * A literal can adopt its argument vector even when its size isn't a power
+ * of two. Indexed reads take logical positions in either representation.
+ *
+ * Slots can only be read by value. A shallow detach is sufficient because
+ * each operation that hands a slot to Voyd snapshots it on the way out.
+ */
+export const storage = `
+  (type $Ring (struct
+    (field $items (ref $Vec))
+    (field $head (mut i32))
+    (field $length (mut i32))))
+
+  (func $ring.new (param $kind i32) (param $type i32) (param $items eqref) (param $length i32)
+      (result eqref)
+    (call $obj (local.get $kind) (local.get $type)
+      (struct.new $Ring (ref.cast (ref $Vec) (local.get $items)) (i32.const 0) (local.get $length))))
+
+  (func $array (param $type i32) (param $items eqref) (result eqref)
+    (call $ring.new (i32.const ${Kind.Array}) (local.get $type)
+      (local.get $items) (call $len (local.get $items))))
+
+  (func $ring.ref (param $value eqref) (result (ref $Ring))
+    (ref.cast (ref $Ring) (call $data (local.get $value))))
+
+  (func $size (param $value eqref) (result i32)
+    (struct.get $Ring $length (call $ring.ref (local.get $value))))
+
+  (func $ring.index (param $ring (ref $Ring)) (param $offset i32) (result i32)
+    (local $slot i32) (local $capacity i32)
+    (local.set $slot (i32.add (struct.get $Ring $head (local.get $ring)) (local.get $offset)))
+    (local.set $capacity (array.len (struct.get $Ring $items (local.get $ring))))
+    (if (result i32) (i32.ge_u (local.get $slot) (local.get $capacity))
+      (then (i32.sub (local.get $slot) (local.get $capacity)))
+      (else (local.get $slot))))
+
+  (func $item (param $value eqref) (param $index i32) (result eqref)
+    (local $ring (ref $Ring))
+    (local.set $ring (call $ring.ref (local.get $value)))
+    (array.get $Vec (struct.get $Ring $items (local.get $ring))
+      (call $ring.index (local.get $ring) (local.get $index))))
+
+  ;; Copy in logical order. A wrapped full deque consists of two contiguous spans.
+  (func $ring.repack (param $old (ref $Ring)) (param $capacity i32) (result (ref $Vec))
+    (local $items (ref $Vec)) (local $out (ref $Vec))
+    (local $head i32) (local $length i32) (local $first i32)
+    (local.set $items (struct.get $Ring $items (local.get $old)))
+    (local.set $head (struct.get $Ring $head (local.get $old)))
+    (local.set $length (struct.get $Ring $length (local.get $old)))
+    (local.set $out (array.new_default $Vec (local.get $capacity)))
+    (local.set $first (i32.sub (array.len (local.get $items)) (local.get $head)))
+    (if (i32.gt_u (local.get $first) (local.get $length))
+      (then (local.set $first (local.get $length))))
+    (array.copy $Vec $Vec (local.get $out) (i32.const 0)
+      (local.get $items) (local.get $head) (local.get $first))
+    (if (i32.lt_u (local.get $first) (local.get $length))
+      (then
+        (array.copy $Vec $Vec (local.get $out) (local.get $first)
+          (local.get $items) (i32.const 0) (i32.sub (local.get $length) (local.get $first)))))
+    (local.get $out))
+
+  ;; Detach once, including when a shared sequence also needs to grow.
+  (func $ring.writable (param $place eqref) (param $value eqref) (param $append i32) (result (ref $Ring))
+    (local $old (ref $Ring)) (local $length i32) (local $capacity i32)
+    (local.set $old (call $ring.ref (local.get $value)))
+    (local.set $length (struct.get $Ring $length (local.get $old)))
+    (local.set $capacity (array.len (struct.get $Ring $items (local.get $old))))
+    (if (i32.and (local.get $append) (i32.eq (local.get $length) (local.get $capacity)))
+      (then
+        (local.set $capacity
+          (select (i32.const 8) (i32.shl (local.get $capacity) (i32.const 1))
+            (i32.lt_u (local.get $capacity) (i32.const 4)))))
+      (else
+        (if (i32.eqz (call $shared (local.get $value)))
+          (then (return (local.get $old))))))
+    (local.set $value
+      (call $ring.new (call $kind (local.get $value)) (call $type (local.get $value))
+        (call $ring.repack (local.get $old) (local.get $capacity)) (local.get $length)))
+    (call $write (local.get $place) (local.get $value))
+    (call $ring.ref (local.get $value)))
+
+  (func $ring.push (param $place eqref) (param $value eqref) (param $front i32)
+    (local $ring (ref $Ring)) (local $items (ref $Vec)) (local $slot i32) (local $length i32)
+    (local.set $value (call $copy (local.get $value)))
+    (local.set $ring (call $ring.writable (local.get $place) (call $read (local.get $place)) (i32.const 1)))
+    (local.set $items (struct.get $Ring $items (local.get $ring)))
+    (local.set $length (struct.get $Ring $length (local.get $ring)))
+    (if (local.get $front)
+      (then
+        (local.set $slot (struct.get $Ring $head (local.get $ring)))
+        (if (i32.eqz (local.get $slot)) (then (local.set $slot (array.len (local.get $items)))))
+        (local.set $slot (i32.sub (local.get $slot) (i32.const 1)))
+        (struct.set $Ring $head (local.get $ring) (local.get $slot)))
+      (else
+        (local.set $slot (call $ring.index (local.get $ring) (local.get $length)))))
+    (array.set $Vec (local.get $items) (local.get $slot) (local.get $value))
+    (struct.set $Ring $length (local.get $ring) (i32.add (local.get $length) (i32.const 1))))
+
+  (func $push (param $place eqref) (param $value eqref)
+    (call $ring.push (local.get $place) (local.get $value) (i32.const 0)))
+
+  (func $ring.pop (param $s i32) (param $place eqref) (param $front i32) (result eqref)
+    (local $ring (ref $Ring)) (local $items (ref $Vec)) (local $slot i32)
+    (local $length i32) (local $source eqref) (local $value eqref)
+    (local.set $source (call $read (local.get $place)))
+    (local.set $length (call $size (local.get $source)))
+    (if (i32.eqz (local.get $length)) (then (return (call $none))))
+    (local.set $length (i32.sub (local.get $length) (i32.const 1)))
+    (local.set $ring (call $ring.writable (local.get $place) (local.get $source) (i32.const 0)))
+    (local.set $items (struct.get $Ring $items (local.get $ring)))
+    (local.set $slot
+      (call $ring.index (local.get $ring) (select (i32.const 0) (local.get $length) (local.get $front))))
+    (local.set $value (array.get $Vec (local.get $items) (local.get $slot)))
+    (array.set $Vec (local.get $items) (local.get $slot) (ref.null eq))
+    (struct.set $Ring $length (local.get $ring) (local.get $length))
+    (if (local.get $front)
+      (then (struct.set $Ring $head (local.get $ring) (call $ring.index (local.get $ring) (i32.const 1)))))
+    (call $some (local.get $s) (call $copy (local.get $value))))
+`;

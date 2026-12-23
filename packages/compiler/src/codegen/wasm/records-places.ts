@@ -1,0 +1,84 @@
+import { Kind, type Names } from "./contract.js";
+
+/** A place has one mutable root cell. A projection stores its parent place
+ * and a field token (zero for a trait payload), never a stale parent value.
+ * All readers and writers, including resumed calls, follow the same path. */
+export function places(r: Names): string {
+  return `
+    (type $Location (struct (field $parent (mut eqref)) (field $key i32)))
+
+    (func $location (param $parent eqref) (param $key i32) (result eqref)
+      (call $obj (i32.const ${Kind.Place}) (i32.const ${r.id("$place")})
+        (struct.new $Location (local.get $parent) (local.get $key))))
+
+    (func $cell (param $v eqref) (result eqref)
+      (call $location (local.get $v) (i32.const -1)))
+
+    (func $fieldLens (param $p eqref) (param $name i32) (result eqref)
+      (call $location (local.get $p) (local.get $name)))
+
+    (func $payload (param $p eqref) (result eqref)
+      (call $location (local.get $p) (i32.const 0)))
+
+    (func $read (param $p eqref) (result eqref)
+      (local $loc (ref null $Location)) (local $key i32) (local $parent eqref)
+      (local.set $loc (ref.cast (ref $Location) (call $data (local.get $p))))
+      (local.set $key (struct.get $Location $key (local.get $loc)))
+      (local.set $parent (struct.get $Location $parent (local.get $loc)))
+      (if (i32.eq (local.get $key) (i32.const -1)) (then (return (local.get $parent))))
+      (if (i32.eqz (local.get $key))
+        (then (return (call $trait.value (call $read (local.get $parent))))))
+      (call $field (call $read (local.get $parent)) (local.get $key)))
+
+    (func $write (param $p eqref) (param $v eqref)
+      (local $loc (ref null $Location)) (local $key i32) (local $parent eqref)
+      (local $old eqref) (local $update i32)
+      (local.set $loc (ref.cast (ref $Location) (call $data (local.get $p))))
+      (local.set $key (struct.get $Location $key (local.get $loc)))
+      (if (i32.eq (local.get $key) (i32.const -1))
+        (then (struct.set $Location $parent (local.get $loc) (local.get $v)) (return)))
+
+      (local.set $parent (struct.get $Location $parent (local.get $loc)))
+      (local.set $old (call $read (local.get $parent)))
+      (if (i32.eqz (local.get $key))
+        (then (return_call $write (local.get $parent) (call $trait.replace (local.get $old) (local.get $v)))))
+
+      (block $concrete (loop $witness
+        (br_if $concrete (i32.ne (call $kind (local.get $old)) (i32.const ${Kind.Trait})))
+        (local.set $parent (call $payload (local.get $parent)))
+        (local.set $update (call $projection (call $trait.site (local.get $old)) (local.get $key) (i32.const 1)))
+        (if (local.get $update)
+          (then
+            (drop (call $sync (local.get $update) (array.new_fixed $Vec 2 (local.get $parent) (local.get $v))))
+            (return)))
+        (local.set $old (call $trait.value (local.get $old)))
+        (br $witness)))
+      (return_call $write (local.get $parent)
+        (call $record.updated (local.get $old) (local.get $key) (local.get $v))))
+
+    (func $record.updated (param $old eqref) (param $key i32) (param $v eqref) (result eqref)
+      (local $src eqref) (local $dst eqref)
+      (local.set $src (call $values (local.get $old)))
+      (local.set $dst (call $vec (call $len (local.get $src))))
+      (array.copy $Vec $Vec
+        (ref.cast (ref $Vec) (local.get $dst)) (i32.const 0)
+        (ref.cast (ref $Vec) (local.get $src)) (i32.const 0) (call $len (local.get $src)))
+      (call $put (local.get $dst) (call $record.index (local.get $old) (local.get $key)) (local.get $v))
+      (if (i32.eq (call $kind (local.get $old)) (i32.const ${Kind.Tuple}))
+        (then (return (call $tuple (call $type (local.get $old)) (local.get $dst)))))
+      (call $record (call $type (local.get $old)) (call $keys (local.get $old)) (local.get $dst)))
+
+    (func $op.cell (param $s i32) (param $a eqref) (result eqref)
+      (call $cell (call $at (local.get $a) (i32.const 0))))
+
+    (func $op.lens (param $s i32) (param $a eqref) (result eqref)
+      (call $fieldLens (call $at (local.get $a) (i32.const 0)) (call $siteName (local.get $s))))
+
+    (func $op.read (param $s i32) (param $a eqref) (result eqref)
+      (call $read (call $at (local.get $a) (i32.const 0))))
+
+    (func $op.write (param $s i32) (param $a eqref) (result eqref)
+      (call $write (call $at (local.get $a) (i32.const 0)) (call $at (local.get $a) (i32.const 1)))
+      (ref.null eq))
+  `;
+}

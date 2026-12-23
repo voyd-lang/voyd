@@ -1,3 +1,4 @@
+import { ABI_SECTION } from "@voyd-lang/lib/abi.js";
 import { describe, expect, it } from "vitest";
 import {
   CancelledRunError,
@@ -62,6 +63,16 @@ describe("runtime scheduling", () => {
 });
 
 describe("host isolation", () => {
+  const artifact: Artifact = {
+    strings: [""],
+    sites: [],
+    exports: {},
+    functions: {},
+    types: {},
+    tests: [],
+    instrument: false,
+  };
+
   it("rejects raw modules missing Voyd metadata", () => {
     const module = new WebAssembly.Module(
       Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0),
@@ -69,16 +80,30 @@ describe("host isolation", () => {
     expect(() => readArtifact(module)).toThrow(/metadata/);
   });
 
-  it("prevents a host extension from passing task handles between independent runs", async () => {
-    const artifact: Artifact = {
-      sites: [],
-      exports: {},
-      functions: {},
-      types: {},
-      tests: [],
-      instrument: false,
+  it("rejects malformed metadata before creating a host instance", () => {
+    const encoder = new TextEncoder();
+    const name = encoder.encode(ABI_SECTION);
+    const module = (text: string) => {
+      const body = [name.length, ...name, ...encoder.encode(text)];
+      // Each fixture's custom section fits in a one-byte unsigned LEB.
+      return new WebAssembly.Module(
+        Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0, 0, body.length, ...body),
+      );
     };
+    for (const text of [
+      "{",
+      JSON.stringify({ ...artifact, strings: [] }),
+      JSON.stringify({ ...artifact, sites: [{}] }),
+    ]) {
+      const malformed = module(text);
+      expect(() => readArtifact(malformed)).toThrow(WebAssembly.LinkError);
+    }
+    expect(readArtifact(module(JSON.stringify(artifact)))).toEqual(artifact);
+  });
+
+  it("prevents a host extension from passing task handles between independent runs", async () => {
     const site = {
+      op: "task_await",
       span: { file: "task.voyd", start: 1, end: 2 },
       inputs: [],
       type: "bool",

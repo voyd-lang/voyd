@@ -1,0 +1,162 @@
+import { runtimeExports } from "@voyd-lang/lib/wasm-exports.js";
+import type { Signature } from "@voyd-lang/lib/abi.js";
+import { fail } from "../source.js";
+import type {
+  Artifact,
+  FunctionView,
+  IR,
+  ProgramCodegenView,
+  Span,
+} from "../semantics/codegen-view/index.js";
+import { analyzeSuspension } from "./continuations/analysis.js";
+import type { ContinuationBackend, EmitBody } from "./continuations/backend.js";
+import { emitFunction } from "./function.js";
+import { mapChildren } from "./ir-children.js";
+import { promoteCells } from "./promote-cells.js";
+import type { Names } from "./wasm/contract.js";
+
+type PlannedFunction = { fn: FunctionView; emit: EmitBody };
+
+/** Give code and the module's immutable metadata one index space. Interned
+ * function ids occupy the first N nonzero tokens, in dispatch-table order. */
+export class Program implements Names {
+  readonly strings = [""];
+  readonly artifact: Artifact;
+  readonly bodies: PlannedFunction[];
+  private readonly indices = new Map([["", 0]]);
+  private readonly symbols = new Map<string, string>();
+  private readonly sites = new WeakMap<IR, number>();
+
+  constructor(
+    view: ProgramCodegenView,
+    readonly instrument: boolean,
+    readonly backend: ContinuationBackend,
+  ) {
+    const functions = view.functions.map(promoteCells);
+    const { resumable, suspends } = analyzeSuspension(functions);
+    for (const fn of functions) {
+      const label = (fn.debugName ?? fn.exportNames[0] ?? fn.id).replaceAll(
+        "\0",
+        "_",
+      );
+      this.symbols.set(fn.id, `fn.${this.id(fn.id) - 1}.${label}`);
+    }
+    const signature = (fn: FunctionView): Signature => ({
+      params: fn.params,
+      result: fn.result,
+      effects: fn.effects,
+      span: fn.span,
+      ...(resumable.has(fn.id) && { suspending: true }),
+    });
+    this.artifact = {
+      types: view.types,
+      sites: [],
+      strings: this.strings,
+      functions: Object.fromEntries(
+        functions.map((fn) => [fn.id, signature(fn)]),
+      ),
+      exports: planExports(functions, signature),
+      tests: view.tests,
+      instrument,
+    };
+    this.bodies = functions.map((fn) => {
+      if (resumable.has(fn.id)) {
+        const emit = backend.prepare({ fn, suspends, register: this.register });
+        return { fn, emit };
+      }
+      this.register(fn.body);
+      return {
+        fn,
+        emit: (runtime, locations) => emitFunction(runtime, fn, locations),
+      };
+    });
+  }
+
+  exportNames(fn: FunctionView): string[] {
+    return [
+      fn.id,
+      ...fn.exportNames.map(
+        (name) => this.artifact.exports[name]!.wasmName ?? name,
+      ),
+    ];
+  }
+
+  id(value: string): number {
+    const existing = this.indices.get(value);
+    if (existing !== undefined) return existing;
+    const index = this.strings.push(value) - 1;
+    this.indices.set(value, index);
+    return index;
+  }
+
+  site(node: IR): number {
+    const index = this.sites.get(node);
+    if (index === undefined)
+      throw new Error("Operation missing from Wasm site table");
+    return index;
+  }
+
+  symbol(id: string, span: Span) {
+    const symbol = this.symbols.get(id);
+    if (!symbol) fail(span, `Missing resolved function ${id}`, "emit.target");
+    return symbol;
+  }
+
+  private register = (node: IR): IR => {
+    if (node.kind === "runtime" && !this.sites.has(node)) {
+      const index =
+        this.artifact.sites.push({
+          ...node.data,
+          op: node.op,
+          span: node.span,
+          type: node.type,
+          inputs: node.args.map((a) => a.type),
+        }) - 1;
+      this.sites.set(node, index);
+    }
+    if (node.kind === "literal" && typeof node.value === "string")
+      this.id(node.value);
+    return mapChildren(node, this.register);
+  };
+}
+
+// Quoted identifiers can have the same spelling as helpers or private ids.
+// Preserve the source-level name in metadata and give just that entry a
+// distinct wire name. Keep it stable when instrumenting or optimizing.
+function planExports(
+  functions: FunctionView[],
+  signature: (fn: FunctionView) => Signature,
+) {
+  const used = new Set(Object.keys(runtimeExports));
+  const result = new Map<string, Signature>();
+  const reserved = (name: string) =>
+    used.has(name) || name.startsWith("$metric.");
+  const check = (name: string, span: Span, duplicate: boolean) => {
+    if (!name || name.includes("\0"))
+      fail(span, "Invalid Wasm export name", "emit.export");
+    if (duplicate)
+      fail(span, `Duplicate Wasm export name ${name}`, "emit.export");
+  };
+  for (const { id, span } of functions) {
+    check(id, span, reserved(id));
+    used.add(id);
+  }
+  const names = new Set(functions.flatMap((fn) => fn.exportNames));
+  let serial = 0;
+  for (const fn of functions) {
+    for (const name of fn.exportNames) {
+      check(name, fn.span, result.has(name));
+      const entry = signature(fn);
+      if (reserved(name)) {
+        let fresh: string;
+        do {
+          fresh = `$entry.${serial++}`;
+        } while (used.has(fresh) || names.has(fresh));
+        entry.wasmName = fresh;
+        used.add(fresh);
+      }
+      result.set(name, entry);
+    }
+  }
+  return Object.fromEntries(result);
+}

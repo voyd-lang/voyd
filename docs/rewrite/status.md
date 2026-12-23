@@ -4,16 +4,22 @@ Base `c3d72f9d1ad319cb680cb596e6d78c34aaa65b2f` on main, matching the historical
 
 ## Baseline
 
-- `npm ci --no-audit --no-fund` installed 974 locked packages. This host had only a bundled app Node which could not load native Rollup due to macOS library validation. Used standalone Node 24.11.1, npm 11.5.2. For JSPI use Node 26.15.1 here with `export PATH="$HOME/.local/share/voyd/node-v26.15.1/bin:$PATH"`.
+- `npm ci --no-audit --no-fund` installed 974 locked packages. This host had only a bundled app Node which could not load native Rollup due to macOS library validation. Used standalone Node 24.11.1, npm 11.5.2. Use Node 26.15.1 here with `export PATH="$HOME/.local/share/voyd/node-v26.15.1/bin:$PATH"`.
 - `npx turbo run build --filter=@voyd-lang/cli...` passed all seven tasks. Both the built SDK and `node apps/cli/bin/vt.js --run example.voyd` returned 1.
 - `npm run test:tooling` passed 36. `npx vitest run tests/conformance/src/syntax.test.ts tests/conformance/src/wasm.test.ts` passed 5. `npx vitest run voyd-rewrite/language.test.ts -t 'Fixture integrity'` passed 4, filtered 276.
 - Verify original bytes with `shasum -a 256 -c docs/rewrite/inputs.sha256`.
 
 ## Runnable checkout
 
-Use Node 26 with JSPI, npm 11 and the locked dependencies. Run `npm ci --include=optional`, `npm run build`, then `node apps/cli/bin/vt.js --run example.voyd` for 42 or `npm run example` for [Reading Room](application.md). Use `npm run bundle:sources` after changing the bundled libraries. See [decisions](decisions.md), [coverage](checklist.md), [test migration](test-migration.md) and [measurements](values.md).
+Use Node 26, npm 11 and the locked dependencies. Run `npm ci --include=optional`, `npm run build`, then `node apps/cli/bin/vt.js --run example.voyd` for 42 or `npm run example` for [Reading Room](application.md). Use `npm run bundle:sources` after changing the bundled libraries. See [decisions](decisions.md), [coverage](checklist.md), [test migration](test-migration.md) and [measurements](values.md).
 
-## Verified milestones
+## Portable runtime follow-up
+
+Starting from the completed rewrite at `b80d9d3e`, replaced the JS-dependent execution path with an explicit WasmGC continuation backend. Direct Wasm callers can drive one-shot requests and cancellation. The module owns its collections, text, codecs, dynamic calls and control state. The host supplies granted services and scheduling.
+
+The initial full check and all 1,232 deterministic tests passed. The three optional budgets passed separately. The independent native run passed 262 checks per build mode with stack switching disabled. Additional native stress probes revealed a retained ownership edge after a non-tail resume. Consuming a token now clears its references immediately. Repeated runs with 32,768 nested clauses plateaued in memory after the fix. Broader verification and packaging are in progress.
+
+## Prior rewrite milestones
 
 - The first Wasm path returned 42 through the SDK and CLI. An invalid sibling gave a located error at 3:20 and status 1. The new compiler now serves every product. The pre-rewrite code and tests live in Git.
 - With no adapter override or filters, `npx vitest run voyd-rewrite/language.test.ts` passed 277 and skipped 3 opt-in budgets. `VOYD_MEASURE=1 npx vitest run voyd-rewrite/language.test.ts -t 'Implementation budgets'` passed all 3. `node apps/cli/bin/vt.js test voyd-rewrite/language.voyd` passed 86 in each build. A deliberate failure in a temporary copy pointed to 13:3 and exited 1.
@@ -28,4 +34,4 @@ Use Node 26 with JSPI, npm 11 and the locked dependencies. Run `npm ci --include
 
 ## Handoff
 
-See [verification and reproduction](verification.md) for counts, commands, measurements and remaining limitations. All requested lanes passed. Only the immutable input files have original trailing blank lines in a diff against main. The next step for the author is to try a new application or extend Reading Room. No release, push or deployment.
+See [verification and reproduction](verification.md) for counts, commands, measurements and remaining limitations. No release, push or deployment.

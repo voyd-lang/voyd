@@ -21,7 +21,7 @@ export function literal(
 ): Expr {
   const { value, type, span } = node;
   if (type === "void") return mod.nop();
-  if (value === null) return mod.ref.null(binaryen.externref);
+  if (value === null) return mod.ref.null(binaryen.eqref);
   switch (type) {
     case "bool":
     case "i32":

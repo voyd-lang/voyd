@@ -1,3 +1,4 @@
+import { runInNewContext } from "node:vm";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   createSdk,
@@ -111,6 +112,14 @@ pub fn constant_shared(): task::TaskRuntime -> i32
   first.await()
   second.await()
   counter.get()
+
+pub fn descendants(depth: i32): task::TaskRuntime -> i32
+  if depth == 0:
+    return 42
+  let child = task::spawn(() => descendants(depth - 1))
+  child.await().match
+    Ok { value }: value
+    else: -1
 
 fn suspended(~n: i32): (Local, Database) -> i32
   n += Local::second(1)
@@ -273,6 +282,29 @@ pub fn cancel_child(): (task::TaskRuntime, time::Time, Database) -> i32
     Err: -1
     Cancelled: 1
 
+type TaskSlot = Optional<task::Task<i32>>
+
+fn use_own_handle(slot: Ref<TaskSlot>, cancel: bool): task::TaskRuntime -> i32
+  task::yield_now()
+  slot.get().match
+    Some { value }:
+      if cancel:
+        task::cancel(value)
+        return -1
+      value.await()
+      0
+    None: -2
+
+pub fn self_action(cancel: bool): task::TaskRuntime -> String
+  let slot = Ref<TaskSlot>(None {})
+  let child = task::spawn(() => use_own_handle(slot, cancel))
+  slot.update() do(~handle):
+    handle = Some { value: child }
+  child.await().match
+    Ok: "returned"
+    Err { error }: error.message
+    Cancelled: "cancelled"
+
 fn interrupt(cell: Ref<i32>) -> i32
   cell.update() do(~n):
     n += 2
@@ -297,6 +329,22 @@ let base_amount: i32 = triple(7)
 
 pub fn via_adapter(): Database -> i32
   remote(base_amount)
+
+fn update_after_wait(cell: Ref<i32>): Database -> i32
+  let next = Database::query(cell.get())
+  cell.update() do(~n):
+    n = next
+    n = triple(n)
+  cell.get()
+
+pub fn adapter_failure(): (task::TaskRuntime, Database) -> i32
+  let cell = Ref(40)
+  let child = task::spawn(() => update_after_wait(cell))
+  child.await().match
+    Err { error }:
+      assert(error.message == "adapter failed")
+      cell.get()
+    else: -1
 `;
 
 // Resuming into a non-tail clause needs a real delimited continuation even
@@ -487,6 +535,32 @@ describe.each([false, true])(
           handlers: { "database.query": (control) => control.resume("bad") },
         }),
       ).rejects.toBeInstanceOf(VoydDataError);
+    });
+
+    it("awaits another realm's handler without treating tagged objects as promises", async () => {
+      const run = (lookup: EffectHandler) =>
+        program.run({
+          entryName: "terminal",
+          handlers: {
+            "database.query": (control) => control.resume(41),
+            "database.lookup": lookup,
+          },
+        });
+      const handler: EffectHandler = runInNewContext(
+        "(async (control, n) => { await 0; return control.tail(n + 1) })",
+      );
+      await expect(run(handler)).resolves.toBe(42);
+      let called = false;
+      await expect(
+        run((control) => ({
+          [Symbol.toStringTag]: "Promise",
+          then(resolve: (answer: unknown) => void) {
+            called = true;
+            resolve(control.tail(42));
+          },
+        })),
+      ).rejects.toThrow(/continuation/);
+      expect(called).toBe(false);
     });
 
     it("ends a computation once and rejects stale response tokens in another run", async () => {
@@ -729,6 +803,20 @@ describe.each([false, true])(
       await expect(Promise.all([run(), run()])).resolves.toEqual([42, 42]);
     });
 
+    it("schedules nested children without growing the JS call stack", async () => {
+      const depth = 1024;
+      const run = program.runManaged({
+        entryName: "descendants",
+        args: [depth],
+      });
+      await expect(run.outcome).resolves.toBe(42);
+      expect(run.stats()).toEqual({
+        activeTasks: 0,
+        spawnedTasks: depth,
+        pendingContinuations: 0,
+      });
+    });
+
     it("unwinds a resumed exclusive call cancelled during the continuation body", async () => {
       const started = Promise.withResolvers<EffectControl>();
       const requests: number[] = [];
@@ -803,10 +891,60 @@ describe.each([false, true])(
       expect(clock.pendingTimerCount()).toBe(0);
     });
 
+    it("allows a child to cancel itself and rejects a self-await", async () => {
+      const run = async (cancel: boolean) => {
+        const clock = createDeterministicRuntime();
+        const child = program.runManaged({
+          entryName: "self_action",
+          args: [cancel],
+          clock,
+        });
+        await clock.runUntilIdle();
+        return child.outcome;
+      };
+      await expect(run(true)).resolves.toBe("cancelled");
+      await expect(run(false)).resolves.toBe("Task cannot wait on itself");
+    });
+
     it("releases a shared update when the child panics, preserving prior writes", async () => {
       await expect(program.run({ entryName: "shared_panic" })).resolves.toBe(
         42,
       );
+    });
+
+    it("restores the child adapter context after a wait and unwinds a failed update", async () => {
+      let childSignal: AbortSignal | undefined;
+      let adapterSignal: AbortSignal | undefined;
+      const adapter = defineVoydPackageAdapter(
+        {
+          packageName: "tests-math",
+          abiVersion: 1,
+          functions: program.external.functions,
+        },
+        {
+          "tests:runtime/math@1": {
+            triple() {
+              adapterSignal = this.signal;
+              throw new Error("adapter failed");
+            },
+            remote: async (n: number) => n,
+          },
+        },
+      );
+      const result = await program.run({
+        entryName: "adapter_failure",
+        adapters: [adapter],
+        handlers: {
+          "database.query": async (control, n) => {
+            childSignal = control.signal;
+            await Promise.resolve();
+            return control.resume(n + 2);
+          },
+        },
+      });
+      expect(result).toBe(42);
+      expect(childSignal).toBeDefined();
+      expect(adapterSignal).toBe(childSignal);
     });
 
     it("rejects a locally handled suspension in a shared update", async () => {
@@ -857,6 +995,44 @@ describe.each([false, true])(
         }),
       ).resolves.toBe(42);
       expect(calls).toEqual(["triple", "remote"]);
+    });
+
+    it("checks sync and async adapter responses across realms", async () => {
+      const run = (
+        triple: (n: number) => unknown,
+        remote: (n: number) => unknown,
+      ) =>
+        program.run({
+          entryName: "via_adapter",
+          capabilities: ["voyd.tests.database"],
+          adapters: [
+            defineVoydPackageAdapter(
+              {
+                packageName: "tests-math",
+                abiVersion: 1,
+                functions: program.external.functions,
+              },
+              { "tests:runtime/math@1": { triple, remote } },
+            ),
+          ],
+        });
+      const local = (n: number) => n * 3;
+      const foreign = runInNewContext("(async (n) => n * 2)");
+      await expect(run(local, foreign)).resolves.toBe(42);
+      await expect(run(foreign, local)).rejects.toThrow(
+        /Synchronous external triple returned a promise/,
+      );
+      let called = false;
+      await expect(
+        run(local, () => ({
+          [Symbol.toStringTag]: "Promise",
+          then(resolve: (value: number) => void) {
+            called = true;
+            resolve(42);
+          },
+        })),
+      ).rejects.toBeInstanceOf(VoydDataError);
+      expect(called).toBe(false);
     });
 
     it("rejects split providers for a single interface before invoking either one", async () => {

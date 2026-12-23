@@ -6,7 +6,7 @@ export function encodeJson(value: unknown): string {
   return JSON.stringify(value ?? null, (_key, item) => jsonOutput(item, "$"));
 }
 
-export function jsonOutput(value: unknown, path: string): unknown {
+function jsonOutput(value: unknown, path: string): unknown {
   // Missing optional fields have already been omitted from the record.
   // A present unit payload must survive inside Result<void, E>.
   if (value === undefined) return null;

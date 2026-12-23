@@ -1,0 +1,129 @@
+use std::traits::Hasher
+
+// Seven entries force exactly one growth from the initial eight slots.
+pub fn copies() -> i32
+  var source = Dict<i32, i32>()
+  for i in 0..<7:
+    source.set(i, i)
+  var a = source
+  var b = source
+  a.set(3, 12).set(4, 14)
+  b.set(3, 13)
+  assert(source[3] == Some { value: 3 })
+  assert((a[3] ?? 0) == 12 and (b[3] ?? 0) == 13)
+  a[4] ?? 0
+
+pub fn projections() -> i32
+  let source = Dict<i32, i32>().set(0, 1)
+  var pair = (source, 10)
+  pair.1 = 20
+  pair.0.set(0, 2)
+  assert((source[0] ?? 0) == 1 and (pair.0[0] ?? 0) == 2)
+  pair.1
+
+// The first four keys hash to the final slot. The fifth probes from slot one.
+pub fn cluster() -> i32
+  var m = Dict<i32, i32>()
+  for i in [16, 15, 32, 33, 0]:
+    m.set(i, i)
+  assert((m.remove(15) ?? 0) == 15 and not m.contains(15))
+  for i in [16, 32, 33, 0]:
+    assert((m[i] ?? -1) == i)
+  m.len()
+
+object Key { n: i32 }
+impl Hash<Key> for Key
+  fn hash(self, { into: Hasher }) -> void = void
+
+pub fn empty_hash() -> i32
+  let m = Dict<Key, i32>().set(Key { n: 2 }, 1).set(Key { n: 3 }, 2)
+  assert((m[Key { n: 2 }] ?? 0) == 1)
+  m[Key { n: 3 }] ?? 0
+
+object OptionalKey { point?: { x: i32 } }
+
+pub fn optional_payload() -> i32
+  let wide = OptionalKey { point: { x: 1, y: 2 } }
+  let thin = OptionalKey { point: { x: 1 } }
+  let other = OptionalKey { point: { x: 2 } }
+  let m = Dict<OptionalKey, i32>().set(wide, 7).set(OptionalKey {}, 8)
+  assert(wide == thin and wide != other)
+  assert(not m.contains(other) and (m[OptionalKey {}] ?? 0) == 8)
+  m[thin] ?? 0
+
+object Chain { index: i32, next?: Chain }
+
+fn chain(n: i32) -> Chain
+  var node = Chain { index: 0 }
+  for i in 1..<n:
+    node = Chain { index: i, next: node }
+  node
+
+pub fn recursive_key(n: i32) -> i32
+  let m = Dict<Chain, i32>().set(chain(n), 42)
+  m[chain(n)] ?? -1
+
+pub fn wrapped() -> i32
+  var q = Deque<i32>()
+  for i in 1..<8:
+    q.push_back(i)
+  q.push_front(0)
+  var cursor = q.iter()
+  var saved = cursor
+  q.push_front(-1)
+  assert((q.pop_back() ?? -2) == 7)
+  assert((q.pop_front() ?? -2) == -1)
+  for i in 0..<8:
+    assert((cursor.next() ?? -1) == i)
+    assert((saved.next() ?? -1) == i)
+  assert(cursor.next() is None and saved.next() is None)
+  q.len()
+
+pub fn part(input: String) -> StringSlice
+  let prefix = input.as_slice().slice(runes: 1, len: 2)
+  assert(prefix.rune_len() == 2)
+  prefix.slice(bytes: 4, len: 2)
+
+pub fn split() -> StringSlice = "é".slice(bytes: 1, len: 0)
+
+object Builder { bytes: ByteBuffer }
+
+pub fn fork() -> String
+  let prefix = "x" + "y"
+  let a = prefix + "a"
+  let b = prefix + "b"
+  var left = Builder { bytes: ByteBuffer() }
+  left.bytes.push(1)
+  let old = left.bytes.as_bytes()
+  var right = left
+  left.bytes.push(2)
+  right.bytes.push(3)
+  assert(old.len() == 1 and old.at(0) == 1)
+  assert(left.bytes.as_bytes().at(1) == 2 and right.bytes.as_bytes().at(1) == 3)
+  "${prefix} ${a} ${b}"
+
+object User { pub id: i32, key: String, pub name: String }
+
+fn compact(row: { id: i32 }) -> String = "${row}"
+
+pub fn display() -> String
+  let user = User { id: 7, key: "secret", name: "Lin" }
+  let action = () => user
+  let cell = Ref("secret")
+  "${user} / ${compact(user)} / ${action} / ${cell}"
+
+pub fn bounded(text: String) -> String
+  let deep = [[[[[[[1]]]]]]]
+  var wide = Array<i32>()
+  for i in 0..<33:
+    wide.push(i)
+  let names = [text]
+  "${deep}|${wide}|${names}|${text}"
+
+pub fn basic() -> String
+  let x = -9223372036854775808i64
+  let y = -2147483648
+  let f = 0.1f32
+  let g = 0.1
+  let values = ("a\n\t\b\u{1}\r\\\"", true, false)
+  "${x} ${y} ${f} ${g} ${values}"

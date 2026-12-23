@@ -1,6 +1,6 @@
 /** Portable metadata shared between the Wasm producer and its JS host.
  * No AST nodes or typechecker state cross this boundary. */
-export const ABI_SECTION = "voyd.1";
+export const ABI_SECTION = "voyd.2";
 export type Span = { file: string; start: number; end: number };
 export type TypeId = string;
 export type FieldInfo = {
@@ -46,12 +46,18 @@ export type Operation = {
   effects?: string[];
 };
 export type Signature = {
+  /** A quoted public name can collide with an ABI export. */
+  wasmName?: string;
+  /** Suspending calls return a boxed answer or a one-shot request. */
+  suspending?: boolean;
   params: TypeId[];
   result: TypeId;
   effects: string[];
   span: Span;
 };
 export type Site = {
+  /** For a request, identifies the capability or platform service. */
+  op: string;
   span: Span;
   type: TypeId;
   inputs: TypeId[];
@@ -63,9 +69,11 @@ export type Site = {
   operation?: Operation;
 };
 export type Artifact = {
+  /** Strings addressed by instance-local numeric tokens. Slot zero is empty. */
+  strings: readonly string[];
   types: Record<TypeId, TypeInfo>;
   sites: Site[];
-  /** All callable Wasm functions. Internal functions take a leading context. */
+  /** Signatures indexed by the module-local function ids in the token table. */
   functions: Record<string, Signature>;
   exports: Record<string, Signature>;
   tests: { title: string; entryName: string; span: Span }[];
@@ -80,23 +88,28 @@ export type Metrics = {
   peakLiveBytes: number;
 };
 
-/** Statically resolved, synchronous library imports receive native operands
- * after context and site. Different Wasm signatures can share one JS import. */
-export const NATIVE_PREFIX = "native.";
-const suspendingImports = new Set([
-  "perform",
-  "prompt",
-  "resume",
-  "invoke",
-  "dispatch",
-  "with",
-  "task_spawn",
-  "task_detach",
-  "task_await",
-  "task_yield",
-  "sleep",
-  "external",
-  "constant",
-]);
-export const maySuspend = (op: string): boolean =>
-  suspendingImports.has(op) || op.startsWith("web_");
+/** All references inside the runtime use eqref. A null reference is void.
+ * Type-specific payloads are private to their owning module. */
+export const Kind = {
+  Void: 0,
+  Scalar: 1,
+  Record: 2,
+  Tuple: 3,
+  Array: 4,
+  Deque: 5,
+  Table: 6,
+  Text: 7,
+  Closure: 8,
+  Trait: 9,
+  Place: 10,
+  Ref: 11,
+  Opaque: 12,
+  Cursor: 13,
+  Hasher: 14,
+  Continuation: 15,
+  Escape: 16,
+} as const;
+
+/** Stable discriminants used by any embedder driving the outcome ABI. */
+export const OutcomeStatus = { Done: 0, Request: 1, Consumed: 2 } as const;
+export const TaskStatus = { Ok: 0, Error: 1, Cancelled: 2 } as const;

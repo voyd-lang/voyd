@@ -15,15 +15,27 @@ export class TaskGroup {
   #done = false;
   readonly signal: AbortSignal;
   readonly #detached = new Set<Task>();
+  readonly #pending = new Set<() => number>();
   readonly failures: unknown[] = [];
-  readonly stats: RunStats = {
-    activeTasks: 0,
-    spawnedTasks: 0,
-    pendingContinuations: 0,
-  };
+  activeTasks = 0;
+  spawnedTasks = 0;
 
   constructor(readonly grants: RequestGrants) {
     this.signal = combinedSignal(this.#controller.signal, grants.signal);
+  }
+
+  /** Counting suspended local clauses may require traversing the whole
+   * continuation. Do that only when a caller asks for a snapshot. */
+  stats(): RunStats {
+    let pendingContinuations = 0;
+    for (const count of this.#pending) pendingContinuations += count();
+    const { activeTasks, spawnedTasks } = this;
+    return { activeTasks, spawnedTasks, pendingContinuations };
+  }
+
+  trackPending(count: () => number) {
+    this.#pending.add(count);
+    return () => this.#pending.delete(count);
   }
 
   cancel(reason?: unknown) {
@@ -57,7 +69,7 @@ export class TaskGroup {
 
   detach(work: (task: Task) => unknown) {
     const child = new Task(this, this.signal);
-    this.stats.spawnedTasks++;
+    this.spawnedTasks++;
     this.#detached.add(child);
     void child.result.then((result) => {
       this.#detached.delete(child);
@@ -94,10 +106,10 @@ export class Task {
   }
 
   start(work: (task: Task) => unknown) {
-    this.group.stats.activeTasks++;
+    this.group.activeTasks++;
     void this.#run(work).then((outcome) => {
       this.#done = true;
-      this.group.stats.activeTasks--;
+      this.group.activeTasks--;
       for (const child of this.#children) child.#owner = undefined;
       this.#children.clear();
       if (outcome.kind !== "error") this.#release();
@@ -108,7 +120,7 @@ export class Task {
 
   child(work: (task: Task) => unknown) {
     const child = new Task(this.group, this.signal);
-    this.group.stats.spawnedTasks++;
+    this.group.spawnedTasks++;
     child.#owner = this;
     this.#children.add(child);
     return child.start(work);

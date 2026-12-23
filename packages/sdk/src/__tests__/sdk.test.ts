@@ -44,11 +44,15 @@ it.each([false, true])(
     const result = success(
       await createSdk().compile({
         optimize,
+        instrument: true,
         source: `mod inner
   pub fn answer() -> i32 = 42
 pub use self::inner::answer as first
 pub use self::inner::answer as second
-pub use std::path::basename as base_name`,
+pub use std::path::basename as base_name
+pub fn '$status'() -> i32 = 42
+pub fn '$entry.0'() -> i32 = 7
+pub fn '$metric.liveFrames'() -> i32 = 42`,
       }),
     );
     const entries = WebAssembly.Module.exports(
@@ -60,7 +64,13 @@ pub use std::path::basename as base_name`,
         .map((item) => item.name)
         .sort(),
     ).toEqual(["base_name", "first", "second"]);
-    for (const entryName of ["first", "second"]) {
+    await expect(result.run({ entryName: "$entry.0" })).resolves.toBe(7);
+    for (const entryName of [
+      "first",
+      "second",
+      "$status",
+      "$metric.liveFrames",
+    ]) {
       await expect(result.run({ entryName })).resolves.toBe(42);
     }
     await expect(

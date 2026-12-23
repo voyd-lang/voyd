@@ -22,7 +22,6 @@ export function hostCall(
       { operation: op },
     );
   }
-  if (ctx.scope.sync) ctx.requireAsync(site);
   const values = op.params.map((type, i) => toHost(ctx, type, args[i]));
   const control = new Control(op, site.span, ctx.signal);
   let result: unknown;
@@ -46,15 +45,9 @@ export function hostCall(
     }
     return fromHost(ctx, op.result, value);
   };
-  if (result instanceof Promise && ctx.synchronous) {
-    control.close();
-    void result.catch(() => undefined);
-    ctx.requireAsync(site);
-  }
-  return result instanceof Promise
-    ? waitFor(ctx, result)
-        .then(complete)
-        .finally(() => control.close())
+  const pending = waitFor(ctx, result);
+  return pending
+    ? pending.then(complete).finally(() => control.close())
     : complete(result);
 }
 
@@ -85,20 +78,15 @@ function resolveHandler(
       return handlersByLabelSuffix[suffix];
     }
   }
-  return clock && clockOperation(clock, ctx, site);
+  return clock && clockOperation(clock, site);
 }
 
 const matches = (op: Operation, suffix: string) =>
   op.label === suffix || op.label.endsWith(`::${suffix}`);
 
-function clockOperation(
-  clock: Clock,
-  ctx: Invocation,
-  site: Site,
-): EffectHandler | undefined {
+function clockOperation(clock: Clock, site: Site): EffectHandler | undefined {
   const { id } = site.operation!;
   if (id === "voyd.std.time.sleep") {
-    ctx.requireAsync(site);
     return async (control, value) => {
       const ms = Number(value);
       if (!Number.isSafeInteger(ms) || ms < 0)

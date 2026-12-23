@@ -1,18 +1,23 @@
 import { CancelledRunError } from "./errors.js";
 import type { Invocation } from "./machine.js";
 
-/** Detach both settlement paths on cancellation. The foreign promise may never
- * settle, so neither of its callbacks may retain the suspended Wasm stack. */
-export function waitFor<T>(ctx: Invocation, result: Promise<T>): Promise<T> {
+/** Synchronous values pass straight through the caller. When a host returns
+ * a promise, detach both settlement paths on cancellation so even a promise
+ * that never settles cannot retain its request or the Wasm instance. */
+export function waitFor<T>(ctx: Invocation, result: Promise<T>): Promise<T>;
+export function waitFor(
+  ctx: Invocation,
+  result: unknown,
+): Promise<unknown> | undefined;
+export function waitFor<T>(ctx: Invocation, result: unknown) {
+  if (!candidate(result)) return;
   const { signal } = ctx;
-  const { stats } = ctx.scope.task.group;
   const pending = Promise.withResolvers<T>();
   const link = connect(result, pending);
-  stats.pendingContinuations++;
+  if (!link) return;
   const release = () => {
     link.detach();
     signal.removeEventListener("abort", cancel);
-    stats.pendingContinuations--;
   };
   const cancel = () => {
     link.detach();
@@ -35,15 +40,29 @@ export function waitFor<T>(ctx: Invocation, result: Promise<T>): Promise<T> {
   );
 }
 
+/** A sync adapter cannot return a promise. Observe a potential rejection
+ * without keeping a task alive, even if the adapter never settles. */
+export function discardPromise(value: unknown) {
+  return candidate(value) && connect(value) !== undefined;
+}
+
+const candidate = (value: unknown) =>
+  typeof value === "object" && value !== null && "then" in value;
+
 // These callbacks capture only a mutable link, never a task, context or scope.
-function connect<T>(
-  result: Promise<T>,
-  target: PromiseWithResolvers<T> | undefined,
-) {
-  void result.then(
-    (value) => target?.resolve(value),
-    (error) => target?.reject(error),
-  );
+function connect<T>(result: unknown, target?: PromiseWithResolvers<T>) {
+  // The intrinsic checks the Promise internal slot across realms. Never
+  // invoke a DTO's own "then" or trust its Symbol.toStringTag.
+  try {
+    void Promise.prototype.then.call(
+      result,
+      (value: T) => target?.resolve(value),
+      (error: unknown) => target?.reject(error),
+    );
+  } catch (error) {
+    if (error instanceof TypeError) return;
+    throw error;
+  }
   return {
     detach() {
       target = undefined;

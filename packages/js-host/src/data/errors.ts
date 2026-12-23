@@ -1,42 +1,9 @@
-export type DataErrorCategory =
-  | "MissingField"
-  | "UnknownField"
-  | "TypeMismatch"
-  | "DuplicateField"
-  | "InvalidVariant"
-  | "InvalidShapeReference"
-  | "CustomDtoFailure"
-  | "InvalidEncoding"
-  | "LimitExceeded";
+import { VoydDataError } from "@voyd-lang/lib/data-plan.js";
 
-type Failure = {
-  category: DataErrorCategory;
-  path: string;
-  expected: string;
-  actual: string;
-  custom?: { code: string; message: string };
-};
-
-/** A recoverable data conversion error. A panic in a custom codec still propagates. */
-export class VoydDataError extends TypeError {
-  readonly category: DataErrorCategory;
-  readonly path: string;
-  readonly expected: string;
-  readonly actual: string;
-  readonly custom?: Failure["custom"];
-
-  constructor(failure: Failure) {
-    const { category, path, expected, actual, custom } = failure;
-    const detail = custom?.message ?? `expected ${expected}, got ${actual}`;
-    super(`${category} at ${path}: ${detail}`);
-    this.name = "VoydDataError";
-    this.path = path;
-    this.category = category;
-    this.expected = expected;
-    this.actual = actual;
-    this.custom = custom;
-  }
-}
+export {
+  VoydDataError,
+  type DataErrorCategory,
+} from "@voyd-lang/lib/data-plan.js";
 
 export const fieldPath = (path: string, key: string): string =>
   /^[\p{L}_][\p{L}\p{N}_]*$/u.test(key)

@@ -1,0 +1,192 @@
+import { gcContinuations } from "../continuations/gc.js";
+import { readFileSync } from "node:fs";
+import { beforeAll, describe, expect, it } from "vitest";
+import { compile } from "../../pipeline.js";
+import { Program } from "../plan.js";
+import { exportRuntime, link } from "../wasm/link.js";
+
+const source = readFileSync(new URL("./storage.voyd", import.meta.url), "utf8");
+type Functions = Record<string, (...args: unknown[]) => unknown>;
+
+describe.each([false, true])("WasmGC storage (optimize %s)", (optimize) => {
+  let module: WebAssembly.Module;
+  let tokens: readonly string[];
+
+  beforeAll(() => {
+    const result = compile({
+      source,
+      entryPath: "src/storage.voyd",
+      instrument: true,
+      optimize,
+    });
+    if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
+    module = new WebAssembly.Module(Uint8Array.from(result.wasm));
+    expect(WebAssembly.Module.imports(module)).toEqual([]);
+    tokens = result.artifact.strings;
+  });
+
+  // Fresh instances isolate measurement and panic state. The tests use the
+  // module's own accessors, without the JavaScript adapter or a scheduler.
+  const instance = () => new WebAssembly.Instance(module).exports as Functions;
+
+  it("accounts for packed i32 columns, growth and two snapshot detachments", () => {
+    const w = instance();
+    expect(w.copies()).toBe(14);
+    const initial = 8 * 3 * Int32Array.BYTES_PER_ELEMENT;
+    const grown = 2 * initial;
+    expect(w["$metric.growthEvents"]()).toBe(1);
+    expect(w["$metric.fullTableCopies"]()).toBe(2);
+    expect(w["$metric.copiedEntries"]()).toBe(6 + 7 + 7);
+    expect(w["$metric.allocatedBytes"]()).toBe(initial + 3 * grown);
+    expect(w["$metric.peakLiveBytes"]()).toBe(3 * grown);
+  });
+
+  it("detaches a table behind a tuple lens without overwriting sibling writes", () => {
+    const w = instance();
+    expect(w.projections()).toBe(20);
+    expect(w["$metric.fullTableCopies"]()).toBe(1);
+  });
+
+  it("preserves probes across the last slot and an empty custom hash stream", () => {
+    const w = instance();
+    expect(w.cluster()).toBe(4);
+    expect(w.empty_hash()).toBe(2);
+  });
+
+  it("traverses optional payloads at their declared width with bounded stack use", () => {
+    const w = instance();
+    expect(w.optional_payload()).toBe(7);
+    expect(w.recursive_key(8192)).toBe(42);
+  });
+
+  it("keeps both cursors on the prior deque slots during wrapped growth", () => {
+    expect(instance().wrapped()).toBe(7);
+  });
+
+  it("shares the original backing storage through nested rune and byte slices", () => {
+    const w = instance();
+    const { bytes, text } = packText(w, tokens, "a😀é!");
+    const part = w.part(text);
+    expect(w.$type(part)).toBe(tokens.indexOf("StringSlice"));
+    expect(decode(w, part)).toBe("é");
+    // Changing the second byte of é in the raw input distinguishes a view
+    // from a copied buffer, without exporting a backing array from Voyd.
+    w.$storeByte(bytes, 6, 0xa8);
+    expect(decode(w, part)).toBe("è");
+  });
+
+  it("rejects an empty slice that starts on a UTF-8 continuation byte", () => {
+    const w = instance();
+    expect(() => w.split()).toThrow(WebAssembly.RuntimeError);
+    expect(decode(w, w.$panicMessage())).toMatch(/UTF-8/);
+  });
+
+  it("transfers spare capacity without changing earlier forks or byte views", () => {
+    const w = instance();
+    expect(decode(w, w.fork())).toBe("xy xya xyb");
+  });
+
+  it("limits displays to visible fields and hides executable and shared state", () => {
+    const w = instance();
+    expect(decode(w, w.display())).toBe(
+      'User { id: 7, name: "Lin" } / { id: 7 } / <function> / <Ref>',
+    );
+  });
+
+  it("applies depth, width and UTF-16 limits to each compound value independently", () => {
+    const w = instance();
+    const input = "x" + "🎵".repeat(5000);
+    const { text } = packText(w, tokens, input);
+    const [deep, wide, bounded, full] = decode(w, w.bounded(text)).split("|");
+    expect(deep).toBe("[[[[[[…]]]]]]");
+    expect(wide).toMatch(/, 31, …\]$/);
+    expect(bounded).toBe('["x' + "🎵".repeat(2046) + "…");
+    expect(full).toBe(input);
+  });
+
+  it("formats signed minima, float widths and quoted control bytes", () => {
+    const w = instance();
+    const quoted = JSON.stringify('a\n\t\b\u0001\r\\"');
+    expect(decode(w, w.basic())).toBe(
+      `-9223372036854775808 -2147483648 ${Math.fround(0.1)} 0.1 (${quoted}, true, false)`,
+    );
+  });
+});
+
+it("re-reads nested witnesses when a field lens outlives receiver replacement", () => {
+  // A stale lens cannot be built by an overlapping source-level loan. Exercise
+  // the storage implementation directly, exposing only this test's helpers.
+  const program = new Program(
+    { functions: [], types: {}, tests: [] },
+    false,
+    gcContinuations,
+  );
+  const span = { file: "witness.voyd", start: 0, end: 1 };
+  for (const type of ["A", "B", "Base"]) {
+    program.artifact.sites.push({
+      op: "trait",
+      span,
+      type: "View",
+      inputs: [type],
+    });
+  }
+  const value = program.id("value");
+  const witness = program.id("witness");
+  const mod = link(program);
+  try {
+    exportRuntime(mod);
+    for (const name of [
+      "op.trait",
+      "trait.value",
+      "data",
+      "fieldLens",
+      "field",
+    ])
+      mod.addFunctionExport(name, name);
+    const m = new WebAssembly.Module(Uint8Array.from(mod.emitBinary()));
+    const w = new WebAssembly.Instance(m).exports as Functions;
+    const pack = (...items: unknown[]) => {
+      const vec = w.$vec(items.length);
+      items.forEach((item, i) => w.$put(vec, i, item));
+      return vec;
+    };
+    const box = w["$box.i32"];
+    const read = w["$unbox.i32"];
+    const keys = pack(box(value), box(witness));
+    const wrap = (site: number, item: unknown) =>
+      w["op.trait"](site, pack(item));
+    const first = w.$record(program.id("A"), keys, pack(box(1), box(2)));
+    const other = w.$record(program.id("B"), keys, pack(box(3), box(4)));
+    const root = w.$cell(wrap(0, first));
+    const held = w.fieldLens(root, value);
+    const replacement = wrap(2, wrap(1, other));
+    w.$write(root, w.$copy(replacement));
+    w.$write(held, box(5));
+    const witnessId = (trait: unknown) => read(w.$at(w.data(trait), 0));
+    const updated = w.$read(root);
+    expect(witnessId(updated)).toBe(program.id("Base"));
+    expect(witnessId(w["trait.value"](updated))).toBe(program.id("B"));
+    expect(read(w.$read(held))).toBe(5);
+    expect(read(w.field(updated, witness))).toBe(4);
+    expect(read(w.field(replacement, value))).toBe(3);
+  } finally {
+    mod.dispose();
+  }
+});
+
+function packText(w: Functions, tokens: readonly string[], input: string) {
+  const data = new TextEncoder().encode(input);
+  const bytes = w.$bytes(data.length);
+  data.forEach((b, i) => w.$storeByte(bytes, i, b));
+  return {
+    bytes,
+    text: w.$text(tokens.indexOf("String"), bytes, 0, data.length),
+  };
+}
+
+function decode(w: Functions, value: unknown) {
+  const bytes = Uint8Array.from({ length: Number(w.$byteLen(value)) }, (_, i) =>
+    Number(w.$byte(value, i)),
+  );
+  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+}

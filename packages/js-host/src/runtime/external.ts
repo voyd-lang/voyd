@@ -9,7 +9,7 @@ import type { Artifact, Site } from "../contract.js";
 import { dtoSchema, fromHost, toHost } from "../data.js";
 import { UnhandledCapabilityError } from "./errors.js";
 import type { Invocation } from "./machine.js";
-import { waitFor } from "./suspension.js";
+import { discardPromise, waitFor } from "./suspension.js";
 
 /** The same contract is used for generating an adapter and validating it. */
 export function externalContracts(
@@ -54,10 +54,11 @@ export function external(
   const fn = adapter.implementation[interfaceId][functionName];
   const result = fn.apply({ signal: ctx.signal }, values as never[]);
   const convert = (value: unknown) => fromHost(ctx, operation.result, value);
-  if (expected.kind === "async")
-    return waitFor(ctx, Promise.resolve(result)).then(convert);
-  if (result instanceof Promise) {
-    void result.catch(() => undefined);
+  if (expected.kind === "async") {
+    const pending = waitFor(ctx, result);
+    return pending ? pending.then(convert) : convert(result);
+  }
+  if (discardPromise(result)) {
     throw new TypeError(
       `Synchronous external ${functionName} returned a promise`,
     );

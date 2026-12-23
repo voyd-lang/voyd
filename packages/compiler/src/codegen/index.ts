@@ -1,12 +1,12 @@
 import binaryen from "binaryen";
-import { VOYD_BINARYEN_FEATURES } from "@voyd-lang/lib/binaryen-features.js";
+import { link, exportRuntime } from "./wasm/link.js";
 import { optimizeBinaryenModule } from "@voyd-lang/lib/binaryen-optimize.js";
 import type {
   Artifact,
   ProgramCodegenView,
 } from "../semantics/codegen-view/index.js";
-import { emitFunction } from "./function.js";
-import { promoteCells } from "./promote-cells.js";
+import { gcContinuations } from "./continuations/gc.js";
+import { Program } from "./plan.js";
 import { Runtime } from "./runtime.js";
 import { SourceLocations } from "./source-map.js";
 
@@ -21,15 +21,18 @@ export function emit(
   view: ProgramCodegenView,
   options: EmitOptions = {},
 ): { wasm: Uint8Array; wasmText?: string; artifact: Artifact } {
-  const mod = new binaryen.Module();
+  const program = new Program(view, !!options.instrument, gcContinuations);
+  const mod = link(program);
   const debugInfo = binaryen.getDebugInfo();
   try {
     binaryen.setDebugInfo(!!options.sources);
-    mod.setFeatures(VOYD_BINARYEN_FEATURES);
-    const runtime = new Runtime(mod, view, !!options.instrument);
+    const runtime = new Runtime(mod, program);
     const locations = new SourceLocations(mod, options.sources);
-    for (const fn of view.functions)
-      emitFunction(runtime, promoteCells(fn), locations);
+    exportRuntime(mod);
+    for (const body of program.bodies) body.emit(runtime, locations);
+    program.backend.finish(runtime);
+    validate(mod);
+    mod.runPasses(["remove-unused-module-elements"]);
     validate(mod);
     if (options.optimize) {
       optimizeBinaryenModule(mod);

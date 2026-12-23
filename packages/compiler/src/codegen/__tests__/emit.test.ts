@@ -64,15 +64,35 @@ const fn = (name: string, params: TypeId[], body: IR): FunctionView => ({
 });
 
 type Callable = (...args: unknown[]) => unknown;
+type Instance = Record<string, Callable>;
+const instantiate = (module: WebAssembly.Module) => {
+  expect(WebAssembly.Module.imports(module)).toEqual([]);
+  return new WebAssembly.Instance(module).exports as Instance;
+};
+function decode(w: Instance, text: unknown) {
+  const bytes = Uint8Array.from({ length: Number(w.$byteLen(text)) }, (_, i) =>
+    Number(w.$byte(text, i)),
+  );
+  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+}
+
+function panic(w: Instance, run: () => unknown, expected: RegExp) {
+  expect(run).toThrow(WebAssembly.RuntimeError);
+  const site = Number(w.$panicSite());
+  expect(site).toBeGreaterThanOrEqual(0);
+  expect(decode(w, w.$panicMessage())).toMatch(expected);
+  w.$resetPanic();
+  expect(w.$panicSite()).toBe(-1);
+  return site;
+}
 
 for (const optimize of [false, true]) {
   describe(optimize ? "optimized" : "unoptimized", () => {
-    it("shares one synchronous library import across native Wasm signatures", () => {
+    it("stores native arguments in WasmGC collections without runtime imports", () => {
       const types = ["i32", "bool", "i64", "f32", "f64", "String"];
       const functions = types.map((type) =>
         fn("push_" + type, ["$place", type], {
           kind: "runtime",
-          intrinsic: true,
           type: "void",
           op: "array_push",
           args: [get(0, "$place"), get(1, type)],
@@ -84,25 +104,25 @@ for (const optimize of [false, true]) {
         { optimize },
       );
       const module = new WebAssembly.Module(Uint8Array.from(wasm));
-      const writes: unknown[] = [];
-      const exports = new WebAssembly.Instance(module, {
-        voyd: {
-          root: () => null,
-          "native.array_push": (
-            _ctx: unknown,
-            index: number,
-            place: unknown,
-            value: unknown,
-          ) => {
-            expect(place).toBe(writes);
-            writes.push([artifact.sites[index]!.inputs[1], value]);
-          },
-        },
-      }).exports as Record<string, Callable>;
-      const values = [-7, 1, (1n << 60n) + 1n, 0.5, 1.125, "Voyd"];
+      const w = instantiate(module);
+      const place = w.$cell(w.$array(0, w.$vec(0)));
+      const bytes = w.$bytes(4);
+      new TextEncoder()
+        .encode("Voyd")
+        .forEach((b, i) => w.$storeByte(bytes, i, b));
+      const text = w.$text(artifact.strings.indexOf("String"), bytes, 0, 4);
+      const values = [-7, 1, (1n << 60n) + 1n, 0.5, 1.125, text];
       for (const [i, type] of types.entries())
-        exports["push_" + type]!(writes, values[i]);
-      expect(writes).toEqual(types.map((t, i) => [t, values[i]]));
+        w["push_" + type](place, values[i]);
+      const result = w.$read(place);
+      expect(w.$size(result)).toBe(types.length);
+      for (const [i, type] of types.entries()) {
+        const item = w.$item(result, i);
+        expect(artifact.strings[Number(w.$type(item))]).toBe(type);
+        expect(type === "String" ? item : w["$unbox." + type](item)).toBe(
+          values[i],
+        );
+      }
     });
 
     it("keeps bounded integer ranges in Wasm while respecting a selected iter override", () => {
@@ -136,14 +156,7 @@ pub fn count(start: i64, end: i64) -> i32
   n`,
       );
       // Neither width needs range allocation, boxing, nor iterator imports.
-      const exports = new WebAssembly.Instance(native, {
-        voyd: {
-          root: () => null,
-          panic: () => {
-            throw new Error("unexpected overflow");
-          },
-        },
-      }).exports as Record<string, Callable>;
+      const exports = instantiate(native);
       expect(exports.sum!(-3, 1)).toBe(-6);
       const max = (1n << 63n) - 1n;
       expect(exports.count!(max - 1n, max)).toBe(2);
@@ -157,18 +170,24 @@ impl Range<i32>
   fn iter(self) -> Iterator<i32>
     [42].iter()`,
       );
-      expect(
-        WebAssembly.Module.imports(custom).map((item) => item.name),
-      ).toContain("array");
+      expect(instantiate(custom).sum!(3, 7)).toBe(42);
     });
 
     it("promotes a local cell while preserving effects inside a nested assignment", () => {
+      const request = (name: string, arg: IR): IR => ({
+        kind: "runtime",
+        op: "perform",
+        type: "i32",
+        args: [arg],
+        data: { name },
+        span,
+      });
       const body = block(
-        declare(1, runtime("seed", "i32", [get(0)])),
+        declare(1, request("seed", get(0))),
         write(
           1,
           block(
-            write(1, runtime("step", "i32", [read(1)])),
+            write(1, request("step", read(1))),
             binary("+", read(1), literal(1)),
           ),
         ),
@@ -182,32 +201,29 @@ impl Range<i32>
       );
       expect(local).toEqual(before);
       const module = new WebAssembly.Module(Uint8Array.from(wasm));
-      const trace: unknown[] = [];
-      const observe =
-        (name: string) => (_ctx: unknown, index: number, pack: unknown) => {
-          const value = Number(exports.$at!(pack, 0));
-          trace.push([name, value, artifact.sites[index]]);
-          return value + 1;
-        };
-      // Instantiation would fail if any cell, read or write import remained.
-      const exports = new WebAssembly.Instance(module, {
-        voyd: {
-          root: () => null,
-          box_i32: Number,
-          unbox_i32: Number,
-          seed: observe("seed"),
-          step: observe("step"),
-          panic: () => {
-            throw new Error("unexpected overflow");
-          },
-        },
-      }).exports as Record<string, Callable>;
-      expect(exports.local!(39)).toBe(42);
-      const site = { span, type: "i32", inputs: ["i32"] };
-      expect(trace).toEqual([
-        ["seed", 39, site],
-        ["step", 40, site],
-      ]);
+      const w = instantiate(module);
+      expect(
+        artifact.sites.filter((s) => ["read", "write", "cell"].includes(s.op)),
+      ).toHaveLength(0);
+      let outcome = w.local(39);
+      for (const [name, input] of [
+        ["seed", 39],
+        ["step", 40],
+      ] as const) {
+        expect(w.$status(outcome)).toBe(1);
+        expect(artifact.sites[Number(w.$site(outcome))]).toMatchObject({
+          op: "perform",
+          name,
+          span,
+          type: "i32",
+          inputs: ["i32"],
+        });
+        const value = w["$unbox.i32"](w.$at(w.$args(outcome), 0));
+        expect(value).toBe(input);
+        outcome = w.$resume(outcome, w["$box.i32"](input + 1));
+      }
+      expect(w.$status(outcome)).toBe(0);
+      expect(w["$unbox.i32"](outcome)).toBe(42);
     });
 
     it("keeps the address of a loaned cell even inside a promoted local's assignment", () => {
@@ -233,36 +249,18 @@ impl Range<i32>
         ...fn("caller", [], body),
         locals: ["$place", "$place"],
       };
-      const { wasm } = emit(
+      const { wasm, artifact } = emit(
         { functions: [caller, bump], types: {}, tests: [] },
         { optimize },
       );
       const module = new WebAssembly.Module(Uint8Array.from(wasm));
-      const cells: { value: unknown }[] = [];
-      const at = (pack: unknown, index: number) => exports.$at!(pack, index);
-      const cell = (pack: unknown) => at(pack, 0) as (typeof cells)[number];
-      const exports = new WebAssembly.Instance(module, {
-        voyd: {
-          root: () => null,
-          box_i32: Number,
-          unbox_i32: Number,
-          cell: (_ctx: unknown, _site: number, pack: unknown) => {
-            const storage = { value: at(pack, 0) };
-            cells.push(storage);
-            return storage;
-          },
-          read: (_ctx: unknown, _site: number, pack: unknown) =>
-            cell(pack).value,
-          write: (_ctx: unknown, _site: number, pack: unknown) => {
-            cell(pack).value = at(pack, 1);
-          },
-          panic: () => {
-            throw new Error("unexpected overflow");
-          },
-        },
-      }).exports as Record<string, Callable>;
-      expect(exports.caller!()).toBe(14);
-      expect(cells).toEqual([{ value: 2 }]);
+      const w = instantiate(module);
+      expect(w.caller!()).toBe(14);
+      // Only the loaned slot has addressable storage.
+      expect(artifact.sites.filter((s) => s.op === "cell")).toHaveLength(1);
+      const place = w.$cell(w["$box.i32"](1));
+      w.bump(place);
+      expect(w["$unbox.i32"](w.$read(place))).toBe(2);
     });
 
     it("emits floating-point math operations without crossing the host boundary", () => {
@@ -299,9 +297,7 @@ impl Range<i32>
       );
       const module = new WebAssembly.Module(Uint8Array.from(wasm));
       expect(artifact.sites).toEqual([]);
-      const { exports } = new WebAssembly.Instance(module, {
-        voyd: { root: () => null },
-      });
+      const exports = instantiate(module);
       for (const [op, input, result] of operations) {
         expect((exports[`f32_${op}`] as Callable)(input)).toBe(
           Math.fround(result),
@@ -341,17 +337,26 @@ impl Range<i32>
         decodeURIComponent(url.slice(url.indexOf(",") + 1)),
       );
       expect(map.sourcesContent).toBeUndefined();
-      const constant = wasm.findIndex(
-        (byte, i) => byte === 0x41 && wasm[i + 1] === 42,
-      );
-      expect(new SourceMap(map).findEntry(0, constant)).toMatchObject({
+      const locations = new SourceMap(map);
+      // Helpers can contain identical i32.const bytes. Locate the mapped
+      // occurrence and require a source mapping exactly at the opcode.
+      const instructions = wasm.reduce<number[]>((offsets, byte, i) => {
+        if (byte === 0x41 && wasm[i + 1] === 42) {
+          const entry = locations.findEntry(0, i);
+          if ("generatedColumn" in entry && entry.generatedColumn === i)
+            offsets.push(i);
+        }
+        return offsets;
+      }, []);
+      expect(instructions.length).toBeGreaterThan(0);
+      expect(locations.findEntry(0, instructions[0]!)).toMatchObject({
         originalSource: file,
         originalLine: 1,
         originalColumn: 2,
       });
     });
 
-    it("preserves the GC pack and source site on synchronous and suspending calls", async () => {
+    it("hands each request to its own instance exactly once and preserves packed arguments", () => {
       const args = [
         literal(-7),
         literal("字", "String"),
@@ -366,51 +371,59 @@ impl Range<i32>
         span,
       };
       const { wasm, artifact } = emit(
-        { functions: [fn("performOp", [], body)], tests: [], types: {} },
-        { optimize },
+        {
+          functions: [fn("performOp", [], binary("+", body, literal(1)))],
+          tests: [],
+          types: {},
+        },
+        { optimize, instrument: true },
       );
       const module = new WebAssembly.Module(Uint8Array.from(wasm));
       const [metadata] = WebAssembly.Module.customSections(module, ABI_SECTION);
       expect(JSON.parse(new TextDecoder().decode(metadata))).toEqual(artifact);
 
-      // Use the raw ABI rather than the SDK. Both paths must read the same
-      // opaque GC array, in order, with no replay when a JSPI wait resolves.
-      const trace: unknown[] = [];
-      const perform = (ctx: unknown, index: number, pack: unknown) => {
-        const values = Array.from(
-          { length: Number(exports.$len!(pack)) },
-          (_, i) => exports.$at!(pack, i),
-        );
-        trace.push([ctx, artifact.sites[index], values]);
-        return 42;
-      };
-      const jspi = WebAssembly as typeof WebAssembly & {
-        Suspending: new (fn: Callable) => WebAssembly.ImportValue;
-        promising(fn: Callable): (...args: unknown[]) => Promise<unknown>;
-      };
-      const instance = new WebAssembly.Instance(module, {
-        voyd: {
-          root: () => 0,
-          sync: Number,
-          box_i32: Number,
-          box_bool: Boolean,
-          box_i64: BigInt,
-          unbox_i32: Number,
-          string: (_ctx: unknown, i: number) => artifact.sites[i]?.name,
-          perform: new jspi.Suspending(async (ctx, i, pack) => {
-            await Promise.resolve();
-            return perform(ctx, Number(i), pack);
-          }),
-          sync_perform: perform,
-        },
+      const w = instantiate(module);
+      const first = w.performOp();
+      const second = w.performOp();
+      expect(w["$metric.liveFrames"]()).toBe(2);
+      expect(w.$status(first)).toBe(1);
+      const pack = w.$args(first);
+      expect(w.$len(pack)).toBe(4);
+      expect(w["$unbox.i32"](w.$at(pack, 0))).toBe(-7);
+      expect(decode(w, w.$at(pack, 1))).toBe("字");
+      expect(w["$unbox.i64"](w.$at(pack, 2))).toBe(2n ** 60n + 3n);
+      expect(w["$unbox.bool"](w.$at(pack, 3))).toBe(1);
+      expect(artifact.sites[Number(w.$site(first))]).toEqual({
+        op: "perform",
+        span,
+        inputs: args.map((arg) => arg.type),
+        type: "i32",
       });
-      const exports = instance.exports as Record<string, Callable>;
-      expect(await jspi.promising(exports.performOp!)()).toBe(42);
-      expect(exports.$performOp!(1)).toBe(42);
-      const site = { span, inputs: args.map((arg) => arg.type), type: "i32" };
-      expect(trace).toEqual(
-        [0, 1].map((ctx) => [ctx, site, args.map((arg) => arg.value)]),
+      const other = instantiate(module);
+      const answer = w["$box.i32"](41);
+      expect(() => other.$resume(first, answer)).toThrow(
+        WebAssembly.RuntimeError,
       );
+      for (const invalid of [null, w["$box.f64"](41), w["$box.bool"](1)]) {
+        expect(() => w.$resume(second, invalid)).toThrow(
+          WebAssembly.RuntimeError,
+        );
+        expect(w.$status(second)).toBe(1);
+        expect(w["$metric.liveFrames"]()).toBe(2);
+        expect(w.$panicSite()).toBe(-1);
+      }
+      const result = w.$resume(second, answer);
+      expect(w.$status(result)).toBe(0);
+      expect(w["$unbox.i32"](result)).toBe(42);
+      expect(w["$metric.liveFrames"]()).toBe(1);
+      w.$cancel(first);
+      expect(w["$metric.liveFrames"]()).toBe(0);
+      for (const used of [first, second]) {
+        expect(w.$status(used)).toBe(2);
+        expect(() => w.$args(used)).toThrow(WebAssembly.RuntimeError);
+        expect(() => w.$resume(used, answer)).toThrow(WebAssembly.RuntimeError);
+        expect(() => w.$cancel(used)).toThrow(WebAssembly.RuntimeError);
+      }
     });
 
     it("counts ordinary recursive frames and reuses a tail frame after staging parameters", () => {
@@ -475,29 +488,17 @@ impl Range<i32>
         { instrument: true, optimize },
       );
       const module = new WebAssembly.Module(Uint8Array.from(wasm));
-      let depth = 0;
-      let peak = 0;
-      const instance = new WebAssembly.Instance(module, {
-        voyd: {
-          root: () => null,
-          enter: () => {
-            peak = Math.max(peak, ++depth);
-          },
-          leave: () => {
-            depth--;
-          },
-          panic: () => {
-            throw new Error("unexpected overflow");
-          },
-        },
-      });
-      const exports = instance.exports as Record<string, Callable>;
+      const exports = instantiate(module);
+      const depths = () => [
+        exports["$metric.liveFrames"](),
+        exports["$metric.peakLiveFrames"](),
+      ];
       expect(exports.tail!(1000, 42, 3)).toBe(42);
       expect(exports.run!(50)).toBeUndefined();
       expect(exports.check!(50)).toBe(1);
-      expect([depth, peak]).toEqual([0, 1]);
+      expect(depths()).toEqual([0, 1]);
       expect(exports.ordinary!(17, 42, 3)).toBe(20);
-      expect([depth, peak]).toEqual([0, 18]);
+      expect(depths()).toEqual([0, 18]);
     });
 
     it("lowers a never-returning call inside a value-producing branch", () => {
@@ -522,16 +523,10 @@ impl Range<i32>
         { optimize },
       );
       const module = new WebAssembly.Module(Uint8Array.from(wasm));
-      const { guard } = new WebAssembly.Instance(module, {
-        voyd: {
-          root: () => null,
-          panic: () => {
-            throw new Error("stop");
-          },
-        },
-      }).exports as Record<string, Callable>;
-      expect(guard!(1)).toBe(42);
-      expect(() => guard!(0)).toThrow("stop");
+      const w = instantiate(module);
+      expect(w.guard(1)).toBe(42);
+      panic(w, () => w.guard(0), /stop/);
+      expect(w.guard(1)).toBe(42);
     });
 
     it("classifies signed i64 guard failures at the operation's source span", () => {
@@ -543,16 +538,11 @@ impl Range<i32>
         { optimize },
       );
       const module = new WebAssembly.Module(Uint8Array.from(wasm));
-      const instance = new WebAssembly.Instance(module, {
-        voyd: {
-          root: () => null,
-          panic: (_ctx: unknown, i: number) => {
-            expect(artifact.sites[i]?.span).toEqual(span);
-            throw new Error(artifact.sites[i]?.name);
-          },
-        },
-      });
-      const exports = instance.exports as Record<string, Callable>;
+      const exports = instantiate(module);
+      const guard = (run: () => unknown, message: RegExp) => {
+        const site = panic(exports, run, message);
+        expect(artifact.sites[site]!.span).toEqual(span);
+      };
       const min = -(2n ** 63n);
       const max = -min - 1n;
       expect(exports.op0!(max, min)).toBe(-1n);
@@ -560,13 +550,13 @@ impl Range<i32>
       expect(exports.op2!(min, 1n)).toBe(min);
       expect(exports.op3!(max, -1n)).toBe(-max);
       expect(exports.op4!(min, -1n)).toBe(0n);
-      expect(() => exports.op0!(max, 1n)).toThrow(/overflow/);
-      expect(() => exports.op1!(min, 1n)).toThrow(/overflow/);
-      expect(() => exports.op2!(-1n, min)).toThrow(/overflow/);
-      expect(() => exports.op2!(min, -1n)).toThrow(/overflow/);
-      expect(() => exports.op2!(min, 3n)).toThrow(/overflow/);
-      expect(() => exports.op3!(min, -1n)).toThrow(/overflow/);
-      expect(() => exports.op4!(7n, 0n)).toThrow(/zero/);
+      guard(() => exports.op0!(max, 1n), /overflow/);
+      guard(() => exports.op1!(min, 1n), /overflow/);
+      guard(() => exports.op2!(-1n, min), /overflow/);
+      guard(() => exports.op2!(min, -1n), /overflow/);
+      guard(() => exports.op2!(min, 3n), /overflow/);
+      guard(() => exports.op3!(min, -1n), /overflow/);
+      guard(() => exports.op4!(7n, 0n), /zero/);
     });
   });
 }

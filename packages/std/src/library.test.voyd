@@ -301,6 +301,34 @@ test "Typed JSON reports a nested duplicate before dropping either field":
       assert(category == "DuplicateField" and path == "$.items[0].id")
     else: assert(false)
 
+test "JSON rounds decimal ties to even and retains the shortest round-trip digits":
+  // Even a nonzero digit far past the rounding boundary must break a tie.
+  let midpoint = "1.00000000000000011102230246251565404236316680908203125"
+  var zeros = "0"
+  for _ in 0..10:
+    zeros += zeros
+  for (source, expected, spelling) in [
+    ("9007199254740993.0", 9007199254740992.0, "9007199254740992.0"),
+    ("9007199254740995.0", 9007199254740996.0, "9007199254740996.0"),
+    (midpoint, 1.0, "1.0"),
+    (midpoint + zeros + "1", 1.0000000000000002, "1.0000000000000002"),
+    ("2.4703282292062327e-324", 0.0, "0.0"),
+    ("2.4703282292062328e-324", 5e-324, "5e-324"),
+    ("0.000001", 1e-6, "0.000001"),
+    ("0.0000001", 1e-7, "1e-7"),
+    ("1.7976931348623157e308", 1.7976931348623157e308, "1.7976931348623157e+308")
+  ]:
+    match json::decode<f64>(source)
+      Err: assert(false)
+      Ok { value }:
+        assert(value == expected)
+        match json::encode<f64>(value)
+          Err: assert(false)
+          Ok { value: text }: assert(text == spelling)
+  match json::decode<f64>("1.7976931348623159e308")
+    Err: assert(true)
+    Ok: assert(false)
+
 test "Typed JSON retains floating point tokens beyond the integer range":
   for n in [100000000000000000000.0, 1.25, -0.0]:
     match json::encode<f64>(n)

@@ -1,9 +1,14 @@
+import {
+  MAX_DATA_DEPTH,
+  planFor,
+  type Plan,
+  type RecordPlan,
+  type Scalar,
+} from "@voyd-lang/lib/data-plan.js";
 import type { Context } from "../contract.js";
 import { brand, record, tuple, typeOf, variant } from "../values.js";
 import { fieldPath, mismatch, VoydDataError } from "./errors.js";
-import { jsonInput, jsonOutput } from "./json.js";
-import { pack, unpack } from "./dynamic.js";
-import { planFor, type Plan, type RecordPlan, type Scalar } from "./plan.js";
+import { jsonInput } from "./json.js";
 
 /** Resolve and check the complete schema once at registration. */
 export const prepareJsonDecoder = (ctx: Context, type: string) =>
@@ -46,42 +51,12 @@ export const toHost = (ctx: Context, type: string, value: unknown): unknown =>
     direction: "out",
   });
 
-export const encodeValue = (
-  ctx: Context,
-  plan: Plan,
-  input: { value: unknown; dynamic: boolean; json: boolean },
-) => convert(ctx, { plan, ...input, path: "$", depth: 0, direction: "out" });
-
-export function decodeValue(
-  ctx: Context,
-  plan: Plan,
-  input: {
-    value: unknown;
-    ignoreUnknown: boolean;
-    dynamic: boolean;
-    json: boolean;
-  },
-) {
-  if (plan.kind === "primitive" && plan.scalar === "void") {
-    mismatch("$", "a value-bearing type", undefined);
-  }
-  return convert(ctx, {
-    plan,
-    ...input,
-    path: "$",
-    depth: 0,
-    direction: "in",
-  });
-}
-
 type Cursor = {
   plan: Plan;
   value: unknown;
   path: string;
   depth: number;
   direction: "in" | "out";
-  ignoreUnknown?: boolean;
-  dynamic?: boolean;
   json?: boolean;
 };
 
@@ -89,10 +64,10 @@ type Step = Omit<Cursor, "plan" | "depth"> & {
   next: (plan: Plan, value: unknown, path?: string) => unknown;
 };
 
-/** One traversal serves typed host calls, dynamic values and codecs. Each
- * dynamic node is inspected before its children and constructed after them. */
+/** Host DTOs are validated and copied before any value reaches WasmGC.
+ * The compiled module owns the Voyd data codecs and their failure policy. */
 function convert(ctx: Context, current: Cursor): unknown {
-  const { plan, path, direction, depth, dynamic, json = false } = current;
+  const { plan, path, depth } = current;
   checkDepth(depth, path);
   const next = (type: Plan, input: unknown, at = path) =>
     convert(ctx, {
@@ -103,26 +78,14 @@ function convert(ctx: Context, current: Cursor): unknown {
       depth: plan.kind === "custom" ? depth : depth + 1,
     });
   const step = { ...current, next };
-  if (plan.kind === "custom") return custom(ctx, plan, step);
-  if (dynamic && direction === "in") {
-    step.value = unpack(plan, current.value, { path, json });
-  }
-  const converted = visit(plan, step);
-  return dynamic && direction === "out"
-    ? pack(plan, converted, json)
-    : converted;
-}
-
-function visit(plan: Exclude<Plan, { kind: "custom" }>, step: Step) {
   switch (plan.kind) {
+    case "custom":
+      return custom(ctx, plan, step);
     case "primitive": {
-      const { json, direction, path, value } = step;
-      const raw =
-        json && direction === "in"
-          ? jsonInput(plan.scalar, value, path)
-          : value;
-      const checked = scalar(plan.scalar, raw, path);
-      return json && direction === "out" ? jsonOutput(checked, path) : checked;
+      const raw = current.json
+        ? jsonInput(plan.scalar, current.value, path)
+        : current.value;
+      return scalar(plan.scalar, raw, path);
     }
     case "array":
     case "tuple":
@@ -213,14 +176,14 @@ function custom(
 }
 
 function fields(plan: RecordPlan, step: Step, tag?: string) {
-  const { value, path, direction, ignoreUnknown, next } = step;
+  const { value, path, direction, next } = step;
   const source = asObject(value, path);
   const result: Record<string, unknown> = Object.create(null);
   if (direction === "out") {
     if (plan.nominal && !sameNominal(typeOf(value), plan.id))
       mismatch(path, plan.name, value);
     if (tag !== undefined) result.$variant = tag;
-  } else if (!ignoreUnknown) {
+  } else {
     for (const name of Object.keys(source)) {
       if (tag !== undefined && name === "$variant") continue;
       if (!plan.fields.some((field) => field.name === name))
@@ -297,9 +260,18 @@ function scalar(type: Scalar, value: unknown, path: string): unknown {
         ? value
         : mismatch(path, type, value);
     case "Bytes":
-      return value instanceof Uint8Array
-        ? Uint8Array.from(value)
-        : mismatch(path, type, value);
+      if (!ArrayBuffer.isView(value) || !(value instanceof Uint8Array))
+        mismatch(path, type, value);
+      // The typed-array constructor copies the view itself. Uint8Array.from
+      // would instead call a caller-provided iterator on this boundary.
+      try {
+        return new Uint8Array(value);
+      } catch (error) {
+        // Transferring or resizing the backing buffer may invalidate a view.
+        if (error instanceof TypeError)
+          mismatch(path, "a readable Bytes view", value);
+        throw error;
+      }
   }
 }
 
@@ -311,10 +283,7 @@ function sameNominal(tag: unknown, expected: string): boolean {
   );
 }
 
-export function asObject(
-  value: unknown,
-  path: string,
-): Record<string, unknown> {
+function asObject(value: unknown, path: string): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     mismatch(path, "record", value);
   }
@@ -332,12 +301,12 @@ function property(value: object, key: string, path: string): unknown {
   return descriptor?.value;
 }
 
-export function checkDepth(depth: number, path: string): void {
-  if (depth > 128)
+function checkDepth(depth: number, path: string): void {
+  if (depth > MAX_DATA_DEPTH)
     throw new VoydDataError({
       category: "LimitExceeded",
       path,
-      expected: "at most 128 levels of nested data",
+      expected: `at most ${MAX_DATA_DEPTH} levels of nested data`,
       actual: String(depth),
     });
 }

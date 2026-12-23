@@ -197,7 +197,7 @@ impl Reader
 fn digit(n: i32) -> bool = n >= 48 and n <= 57
 
 // Only a token that has already passed the JSON number grammar reaches this
-// operation. Decimal rounding follows the host's correctly rounded f64 parser.
+// operation. Conversion rounds to the nearest f64, breaking ties to even.
 @intrinsic(id: "string_parse_f64")
 fn parse_f64(text: StringSlice) -> Optional<f64>
 

@@ -2,8 +2,8 @@ import { ABI_SECTION } from "@voyd-lang/lib/abi.js";
 import type { Artifact, Metrics } from "./contract.js";
 import { fromHost, prepareJsonDecoder, toHost } from "./data.js";
 import { located } from "./runtime/errors.js";
-import { createImports } from "./runtime/imports.js";
-import { createMetrics, Invocation, Machine } from "./runtime/machine.js";
+import { Invocation, Machine } from "./runtime/machine.js";
+import { NativeAdapters } from "./runtime/native.js";
 import type { ManagedRun, WasmRunOptions } from "./runtime/options.js";
 import { checkCancelled, type Task, TaskGroup } from "./runtime/task.js";
 
@@ -48,9 +48,11 @@ export function runWasm(options: WasmRunOptions): Promise<unknown> {
 export function runManaged(options: WasmRunOptions): ManagedRun {
   const group = new TaskGroup(options);
   return {
-    outcome: group.run((task) => execute(options, task)),
+    outcome: group.run(async (task) =>
+      execute(options, task, await instantiate(options.wasm, task.signal)),
+    ),
     cancel: (reason) => group.cancel(reason),
-    stats: () => ({ ...group.stats }),
+    stats: () => group.stats(),
     detachedFailures: group.failures,
   };
 }
@@ -59,8 +61,13 @@ export async function measureWasm(
   options: WasmRunOptions,
 ): Promise<Metrics & { value: unknown }> {
   const group = new TaskGroup(options);
-  const metrics = createMetrics();
-  const value = await group.run((task) => execute(options, task, metrics));
+  const machine = await instantiate(options.wasm, group.signal);
+  if (!machine.artifact.instrument)
+    throw new Error("Expected instrumented Voyd module");
+  const value = await group.run((task) => execute(options, task, machine));
+  if (machine.metric("liveFrames") !== 0)
+    throw new Error("Unbalanced Voyd frame counters on return");
+  const { metrics } = machine;
   if (!metrics.peakLiveFrames)
     throw new Error("Missing live frame observations");
   return { ...metrics, value };
@@ -77,32 +84,73 @@ export function readArtifact(module: WebAssembly.Module): Artifact {
     throw new WebAssembly.LinkError(
       `Expected one ${ABI_SECTION} metadata section`,
     );
-  const artifact = JSON.parse(
-    new TextDecoder().decode(sections[0]),
-    (_key, value) =>
-      typeof value === "object" && value !== null
-        ? Object.freeze(value)
-        : value,
-  ) as Artifact;
+  const artifact = decodeArtifact(sections[0]);
   artifacts.set(module, artifact);
   return artifact;
 }
 
-async function execute(options: WasmRunOptions, task: Task, metrics?: Metrics) {
-  const { wasm, entryName, args = [] } = options;
+function decodeArtifact(section: ArrayBuffer): Artifact {
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(section);
+    const data: unknown = JSON.parse(text, (_key, value) =>
+      typeof value === "object" && value !== null
+        ? Object.freeze(value)
+        : value,
+    );
+    if (!hasHeader(data)) throw new TypeError("Invalid Voyd artifact header");
+    return data;
+  } catch (cause) {
+    const error = new WebAssembly.LinkError(
+      `Malformed ${ABI_SECTION} metadata`,
+    );
+    error.cause = cause;
+    throw error;
+  }
+}
+
+const record = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+function hasHeader(data: unknown): data is Artifact {
+  if (!record(data)) return false;
+  const { strings, sites, types, functions, exports, tests, instrument } = data;
+  return (
+    Array.isArray(strings) &&
+    strings[0] === "" &&
+    strings.every((token) => typeof token === "string") &&
+    Array.isArray(sites) &&
+    sites.every(
+      (site) =>
+        record(site) && typeof site.op === "string" && site.op.length > 0,
+    ) &&
+    record(types) &&
+    record(functions) &&
+    record(exports) &&
+    Array.isArray(tests) &&
+    typeof instrument === "boolean"
+  );
+}
+
+async function instantiate(wasm: WasmRunOptions["wasm"], signal: AbortSignal) {
   const module =
     wasm instanceof WebAssembly.Module
       ? wasm
       : await WebAssembly.compile(Uint8Array.from(wasm));
-  checkCancelled(task.signal);
+  checkCancelled(signal);
   const artifact = readArtifact(module);
+  const bindings = NativeAdapters.link(module);
+  const { exports } = new WebAssembly.Instance(module, bindings?.imports);
+  return new Machine(artifact, exports, bindings);
+}
+
+async function execute(options: WasmRunOptions, task: Task, machine: Machine) {
+  const { entryName, args = [] } = options;
+  checkCancelled(task.signal);
+  const { artifact } = machine;
   if (!Object.hasOwn(artifact.exports, entryName)) {
     throw new TypeError(`No public Voyd entry named ${entryName}`);
   }
-  if (metrics && !artifact.instrument)
-    throw new Error("Expected instrumented Voyd module");
   const signature = artifact.exports[entryName];
-  const machine = new Machine(artifact, metrics);
   const ctx = new Invocation(machine, {
     task,
     grants: options,
@@ -112,11 +160,6 @@ async function execute(options: WasmRunOptions, task: Task, metrics?: Metrics) {
       return task.group.end(toHost(ctx, signature.result, raw));
     },
   });
-  machine.context = ctx;
-  machine.exports = new WebAssembly.Instance(
-    module,
-    createImports(module, machine),
-  ).exports;
   try {
     if (args.length !== signature.params.length) {
       throw new TypeError(

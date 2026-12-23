@@ -1,0 +1,265 @@
+import { Kind, type Artifact, type TypeInfo } from "@voyd-lang/lib/abi.js";
+import type { Closure, Place } from "../contract.js";
+import { brand, record, tuple, typeOf } from "../values.js";
+import type { ValueExports } from "@voyd-lang/lib/wasm-exports.js";
+
+/** Translate the checked DTOs and callbacks used by host adapters. Only the
+ * creating instance can turn an opaque capture or task result back into a
+ * value. The host never needs the layout of an object or continuation. */
+export class Bridge {
+  readonly #wasm: ValueExports;
+  readonly #handles = new WeakMap<object, unknown>();
+
+  constructor(
+    readonly artifact: Artifact,
+    exports: WebAssembly.Exports,
+  ) {
+    this.#wasm = exports as unknown as ValueExports;
+  }
+
+  token(name: string): number {
+    const token = tokensFor(this.artifact).get(name);
+    if (token === undefined)
+      throw new WebAssembly.LinkError(`Unknown Voyd token ${name}`);
+    return token;
+  }
+
+  /** Native entry points pass scalars directly. Resumptions, vectors and
+   * callback invocations use boxed values for every operand. */
+  native(value: unknown, type: string): unknown {
+    if (type === "bool") return Number(value);
+    return numeric.has(type) ? value : this.pack(value, type);
+  }
+
+  fromNative(value: unknown, type: string): unknown {
+    if (type === "bool") return Boolean(value);
+    if (type === "void") return undefined;
+    return numeric.has(type) ? value : this.unpack(value);
+  }
+
+  args(values: readonly unknown[], types: readonly string[]): unknown {
+    return this.#vector(values.length, (i) => this.pack(values[i], types[i]));
+  }
+
+  readArgs(vec: unknown): unknown[] {
+    return this.#readVector(vec, (ref) => this.unpack(ref));
+  }
+
+  /** Keep captures and results in Wasm across an asynchronous host call. */
+  raw(ref: unknown): unknown {
+    if (ref == null) return undefined;
+    return this.#remember(Object.freeze(Object.create(null)), ref);
+  }
+
+  opaque(value: unknown, type: string): unknown {
+    return this.raw(this.#wasm.$opaque(this.token(type), value));
+  }
+
+  pack(value: unknown, type?: string): unknown {
+    const w = this.#wasm;
+    if (value == null) return null;
+    switch (typeof value) {
+      case "boolean":
+        return w["$box.bool"](Number(value));
+      case "number":
+        if (type === "f32") return w["$box.f32"](value);
+        if (type === "f64") return w["$box.f64"](value);
+        return w["$box.i32"](value);
+      case "bigint":
+        return w["$box.i64"](value);
+      case "string":
+        return this.#text("String", encoder.encode(value));
+    }
+    if (typeof value !== "object")
+      throw new TypeError("Unsupported Voyd argument");
+    const ref = this.#handles.get(value);
+    if (ref !== undefined) return ref;
+    if (value instanceof Uint8Array) return this.#text("Bytes", value);
+    const tag = typeOf(value);
+    if (!tag) throw new TypeError("Expected a Voyd value from this instance");
+    const id = tag === "Array" && type ? type : tag;
+    if (Array.isArray(value)) {
+      const info = this.#info(id);
+      if (info?.kind === "tuple")
+        return w.$tuple(this.token(id), this.args(value, info.args ?? []));
+      const items = this.#vector(value.length, (i) =>
+        this.pack(value[i], info?.args?.[0]),
+      );
+      return w.$array(this.token(id), items);
+    }
+    return this.#record(value as Record<string, unknown>, id, type);
+  }
+
+  /** Don't recurse through a Wasm graph on the JavaScript call stack. The
+   * DTO layer checks the depth at the original field path. Shared subtrees
+   * are visited once, including when a private field is a large snapshot. */
+  unpack(ref: unknown): unknown {
+    const w = this.#wasm;
+    const seen = new Map<unknown, unknown>();
+    const pending: (() => void)[] = [];
+    const visit = (value: unknown): unknown => {
+      if (value == null) return undefined;
+      const previous = seen.get(value);
+      if (previous !== undefined) return previous;
+      const kind = w.$kind(value);
+      if (kind === Kind.Opaque) return w.$host(value);
+      if (kind === Kind.Closure) return this.#closure(value);
+      if (kind === Kind.Place) return this.#place(value);
+      const type = this.#name(w.$type(value));
+      if (kind === Kind.Scalar) return this.#scalar(value, type);
+      if (kind === Kind.Text) {
+        const text = this.#readText(value, type);
+        seen.set(value, text);
+        return text;
+      }
+      if (kind === Kind.Record) {
+        const object = record(type, {});
+        seen.set(value, object);
+        // CustomDto.write takes the original, possibly recursive, private
+        // payload. Public projections may still read its visible fields.
+        if (this.#info(type)?.custom) this.#remember(object, value);
+        pending.push(() => {
+          const keys = w.$keys(value);
+          const values = w.$values(value);
+          const length = w.$len(keys);
+          for (let i = 0; i < length; i++) {
+            const name = this.#name(w["$unbox.i32"](w.$at(keys, i)));
+            object[name] = visit(w.$at(values, i));
+          }
+        });
+        return object;
+      }
+      if (kind === Kind.Array || kind === Kind.Tuple) {
+        const positional = kind === Kind.Tuple;
+        const items: unknown[] = positional ? tuple(type, []) : brand([], type);
+        seen.set(value, items);
+        pending.push(() => {
+          const seq = positional ? w.$values(value) : value;
+          const length = positional ? w.$len(seq) : w.$size(seq);
+          const get = positional ? w.$at : w.$item;
+          for (let i = 0; i < length; i++) items.push(visit(get(seq, i)));
+        });
+        return items;
+      }
+      // A custom DTO can hide Ref, trait, collection or other private state.
+      // Its conversion function receives that exact value back.
+      return this.raw(value);
+    };
+    const result = visit(ref);
+    while (pending.length) pending.pop()!();
+    return result;
+  }
+
+  #name(token: number): string {
+    const name = this.artifact.strings[token];
+    if (name === undefined)
+      throw new WebAssembly.LinkError(`Invalid Voyd token ${token}`);
+    return name;
+  }
+
+  #info(id: string): TypeInfo | undefined {
+    const { types } = this.artifact;
+    return Object.hasOwn(types, id) ? types[id] : undefined;
+  }
+
+  #remember<T extends object>(handle: T, ref: unknown): T {
+    this.#handles.set(handle, ref);
+    return handle;
+  }
+
+  #vector(length: number, item: (index: number) => unknown): unknown {
+    const result = this.#wasm.$vec(length);
+    for (let i = 0; i < length; i++) this.#wasm.$put(result, i, item(i));
+    return result;
+  }
+
+  #readVector(vec: unknown, read: (ref: unknown) => unknown): unknown[] {
+    return Array.from({ length: this.#wasm.$len(vec) }, (_, i) =>
+      read(this.#wasm.$at(vec, i)),
+    );
+  }
+
+  #record(value: Record<string, unknown>, id: string, expected?: string) {
+    const w = this.#wasm;
+    const fields = Object.keys(value);
+    const info = this.#info(id);
+    const types = info && fieldTypes(info);
+    const keys = this.#vector(fields.length, (i) =>
+      w["$box.i32"](this.token(fields[i])),
+    );
+    const values = this.#vector(fields.length, (i) => {
+      const name = fields[i];
+      // For optional fields the containing record describes the payload.
+      // Some<T> need not have its own metadata row.
+      const hint =
+        types?.get(name) ??
+        (name === "value" && id.startsWith("Some<") ? expected : undefined);
+      return this.pack(value[name], hint);
+    });
+    return w.$record(this.token(id), keys, values);
+  }
+
+  #scalar(value: unknown, type: string) {
+    if (type === "bool") return Boolean(this.#wasm["$unbox.bool"](value));
+    if (type === "i32" || type === "i64" || type === "f32" || type === "f64")
+      return this.#wasm[`$unbox.${type}`](value);
+    throw new WebAssembly.LinkError(`Unknown scalar type ${type}`);
+  }
+
+  #text(type: string, bytes: Uint8Array) {
+    const buffer = this.#wasm.$bytes(bytes.length);
+    for (let i = 0; i < bytes.length; i++)
+      this.#wasm.$storeByte(buffer, i, bytes[i]);
+    return this.#wasm.$text(this.token(type), buffer, 0, bytes.length);
+  }
+
+  #readText(value: unknown, type: string) {
+    if (type !== "String" && type !== "Bytes") return this.raw(value);
+    const bytes = new Uint8Array(this.#wasm.$byteLen(value));
+    for (let i = 0; i < bytes.length; i++)
+      bytes[i] = this.#wasm.$byte(value, i);
+    return type === "String" ? decoder.decode(bytes) : bytes;
+  }
+
+  #closure(value: unknown): Closure {
+    const target = this.#name(this.#wasm.$target(value));
+    const captures = this.#readVector(this.#wasm.$captures(value), (item) =>
+      this.raw(item),
+    );
+    return this.#remember({ target, captures }, value);
+  }
+
+  #place(ref: unknown): Place {
+    const w = this.#wasm;
+    const place: Place = {
+      get: () => this.unpack(w.$read(ref)),
+      set: (value) => {
+        const type = this.#name(w.$type(w.$read(ref)));
+        w.$write(ref, this.pack(value, type));
+      },
+    };
+    return this.#remember(place, ref);
+  }
+}
+
+const numeric = new Set(["i32", "i64", "f32", "f64"]);
+const encoder = new TextEncoder();
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+const fields = new WeakMap<TypeInfo, ReadonlyMap<string, string>>();
+function fieldTypes(info: TypeInfo) {
+  const cached = fields.get(info);
+  if (cached) return cached;
+  const table = new Map(info.fields?.map(({ name, type }) => [name, type]));
+  fields.set(info, table);
+  return table;
+}
+
+const tokens = new WeakMap<Artifact, ReadonlyMap<string, number>>();
+function tokensFor(artifact: Artifact) {
+  const cached = tokens.get(artifact);
+  if (cached) return cached;
+  const table = new Map(artifact.strings.map((text, i) => [text, i] as const));
+  tokens.set(artifact, table);
+  return table;
+}

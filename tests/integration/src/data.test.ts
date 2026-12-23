@@ -6,12 +6,14 @@ import {
 import { defineVoydPackageAdapter } from "@voyd-lang/sdk/js-host";
 import { beforeAll, describe, expect, it } from "vitest";
 
-// All of these paths cross a compiled function boundary. The host-only units
-// separately exercise wire validation, malformed maps and graph preparation.
+// One compilation per mode covers all three in-module codecs. Hand-written
+// MessagePack bytes keep the reader and writer independent of each other.
 const source = `
-use std::meta::{ Shape, ShapeDefinition, shape_of }
+use std::meta::{ Shape, ShapeDefinition, shape_of, try_shape_of }
 use std::data::{ CustomDto, CustomDtoError, DecodeError, DataValue }
+use std::data::{ DecodeOptions, IgnoreUnknownFields }
 use std::data::decode as decode_data
+use std::data::encode as encode_data
 use std::msgpack::{ encode, decode }
 use std::json
 
@@ -80,6 +82,8 @@ impl CustomDto<Identifier, i32> for Identifier
     value.raw + 1
 
   fn read(value: i32) -> Result<Identifier, CustomDtoError>
+    if value == -2:
+      panic("callback panic")
     if value <= 0:
       Err { error: CustomDtoError { code: "positive", message: "must be positive" } }
     else:
@@ -91,6 +95,22 @@ pub union Action
 
 @external(id: "tests:data/order@1")
 pub fn choose(rows: Array<Reverse>, action: Action) -> Reverse
+
+@external(id: "tests:data/counter@1")
+pub fn increment(value: i32) -> i32
+
+object Counter { n: i32 }
+
+impl CustomDto<Counter, i32> for Counter
+  fn write(value: Counter) -> i32
+    increment(value.n)
+
+  fn read(value: i32) -> Result<Counter, CustomDtoError>
+    Ok { value: Counter { n: increment(value) } }
+
+pub fn convert_counter(value: Counter) -> Result<Counter, json::JsonFailure>
+  let text = json::encode<Counter>(value)?
+  json::decode<Counter>(text)
 
 pub object Packet {
   pub sequence: i64,
@@ -109,6 +129,10 @@ pub fn via_host(packet: Packet): Exchange -> Packet
 pub fn via_msgpack(packet: Packet) -> Result<Packet, DecodeError>
   let bytes = encode<Packet>(packet)?
   decode<Packet>(bytes)
+
+pub fn via_data(packet: Packet) -> Result<Packet, DecodeError>
+  let data = encode_data<Packet>(packet)?
+  decode_data<Packet>(data)
 
 type Sample = { sequence: i32, readings: Array<f32>, offset: f64 }
 
@@ -133,6 +157,62 @@ pub fn encoded() -> Result<Bytes, DecodeError>
 
 pub fn decoded(bytes: Bytes) -> Result<Identifier, DecodeError>
   decode<Identifier>(bytes)
+
+pub fn stored_shape() -> Shape
+  shape_of<Identifier>()
+
+pub fn stored_data() -> Result<DataValue, DecodeError>
+  encode_data<Identifier>(stored())
+
+object Private { secret: i32 }
+type Hidden = Private | Action::Stop
+
+pub fn hidden() -> Optional<Shape>
+  try_shape_of<Array<Hidden>>()
+
+pub union Escaped
+  Entry { '$variant': String, __proto__: i32 }
+  'object'
+  'undefined'
+
+pub fn read_escaped(input: String) -> Result<Escaped, json::JsonFailure>
+  json::decode<Escaped>(input)
+
+pub fn quoted(value: Escaped) -> Result<Escaped, json::JsonFailure>
+  let data = encode_data<Escaped>(value)?
+  let first = decode_data<Escaped>(data)?
+  let bytes = encode<Escaped>(first)?
+  let second = decode<Escaped>(bytes)?
+  let text = json::encode<Escaped>(second)?
+  json::decode<Escaped>(text)
+
+type Scalars = (Array<String>, Array<i32>, i64, i64, bool, bool, f64, f64, Bytes, void)
+
+pub fn write_scalars(values: Scalars) -> Result<Bytes, DecodeError>
+  encode<Scalars>(values)
+
+pub fn read_scalars(bytes: Bytes) -> Result<Scalars, DecodeError>
+  decode<Scalars>(bytes)
+
+type Headers = ({
+  a: i32, b: i32, c: i32, d: i32, e: i32, f: i32, g: i32, h: i32,
+  i: i32, j: i32, k: i32, l: i32, m: i32, n: i32, o: i32, p?: i32
+}, Array<i32>)
+
+pub fn write_headers(values: Headers) -> Result<Bytes, DecodeError>
+  encode<Headers>(values)
+
+pub fn read_headers(bytes: Bytes) -> Result<Headers, DecodeError>
+  decode<Headers>(bytes)
+
+type Payload = { items: Array<{ id: i32 }> }
+
+pub fn read_payload(bytes: Bytes, ignore: bool) -> Result<Payload, DecodeError>
+  if ignore:
+    let options = DecodeOptions { unknown_fields: IgnoreUnknownFields {} }
+    decode<Payload>(bytes, options: options)
+  else:
+    decode<Payload>(bytes)
 
 pub object Branch { children: Array<Branch> }
 
@@ -163,6 +243,9 @@ type ShapeNode = {
   key: string;
 };
 
+const hex = (bytes: string) =>
+  Uint8Array.from(Buffer.from(bytes.replaceAll(" ", ""), "hex"));
+const utf8 = (text: string) => new TextEncoder().encode(text);
 const sdk = createSdk();
 describe.each([false, true])("data through Wasm (optimize=%s)", (optimize) => {
   let program: CompileSuccessResult;
@@ -219,7 +302,9 @@ describe.each([false, true])("data through Wasm (optimize=%s)", (optimize) => {
         },
       },
     );
-    expect(program.external.functions).toEqual(adapter.contract.functions);
+    expect(
+      program.external.functions.filter((fn) => fn.interfaceId === interfaceId),
+    ).toEqual(adapter.contract.functions);
     const rows = [
       { y: 2, x: 1 },
       { y: 4, x: 3 },
@@ -231,6 +316,43 @@ describe.each([false, true])("data through Wasm (optimize=%s)", (optimize) => {
         adapters: [adapter],
       }),
     ).toEqual(rows[1]);
+  });
+
+  it("allows synchronous adapters in host and in-module CustomDto callbacks", async () => {
+    const interfaceId = "tests:data/counter@1";
+    const calls: number[] = [];
+    const adapter = defineVoydPackageAdapter(
+      {
+        packageName: "tests-counter",
+        abiVersion: 1,
+        functions: [
+          {
+            kind: "sync",
+            interfaceId,
+            functionName: "increment",
+            capabilities: [],
+            params: [{ kind: "i32" }],
+            result: { kind: "i32" },
+          },
+        ],
+      },
+      {
+        [interfaceId]: {
+          increment(value: number) {
+            calls.push(value);
+            return value + 1;
+          },
+        },
+      },
+    );
+    const result = await program.run({
+      entryName: "convert_counter",
+      args: [2],
+      adapters: [adapter],
+    });
+    // Host read, JSON write, JSON read, host write.
+    expect(calls).toEqual([2, 3, 4, 5]);
+    expect(result).toEqual({ $variant: "Ok", value: 6 });
   });
 
   it("preserves recursive shape references, specializations and docs in host results", async () => {
@@ -370,6 +492,229 @@ describe.each([false, true])("data through Wasm (optimize=%s)", (optimize) => {
     });
   });
 
+  it("rejects an unsupported shape even behind an unselected alternative", async () => {
+    expect(await program.run({ entryName: "hidden" })).toEqual({
+      $variant: "None",
+    });
+  });
+
+  it("uses the same custom representation for shapes and DataValue, and lets callback panics unwind", async () => {
+    expect(await program.run({ entryName: "stored_shape" })).toMatchObject({
+      root: { $variant: "I32Shape" },
+    });
+    expect(await program.run({ entryName: "stored_data" })).toEqual({
+      $variant: "Ok",
+      value: { $variant: "DataI32", value: 7 },
+    });
+    await expect(
+      program.run({ entryName: "decoded", args: [Uint8Array.of(0xfe)] }),
+    ).rejects.toMatchObject({ name: "VoydPanic", message: "callback panic" });
+  });
+
+  it("keeps user field names separate from tags and prototypes through all three transports", async () => {
+    const value = {
+      $variant: "Entry",
+      value: { $variant: "user", ["__proto__"]: 9 },
+    };
+    expect(await program.run({ entryName: "quoted", args: [value] })).toEqual({
+      $variant: "Ok",
+      value,
+    });
+  });
+
+  it("distinguishes a missing or non-string discriminator from a quoted variant name", async () => {
+    const read = (value: object) =>
+      program.run({ entryName: "read_escaped", args: [JSON.stringify(value)] });
+    for (const [input, actual] of [
+      [{}, "undefined"],
+      [{ $variant: false }, "boolean"],
+      [{ $variant: 1 }, "number"],
+    ] as const) {
+      expect(await read(input)).toMatchObject({
+        $variant: "Err",
+        error: { category: "InvalidVariant", path: "$", actual },
+      });
+    }
+    for (const name of ["undefined", "object"]) {
+      const value = { $variant: name };
+      expect(await read(value)).toEqual({ $variant: "Ok", value });
+    }
+  });
+
+  it("round-trips nested variants with optional fields, i64 and Bytes via DataValue", async () => {
+    const value = {
+      ...packet,
+      sequence: -(1n << 63n),
+      items: [...packet.items, { $variant: "Store", id: 4 }],
+    };
+    expect(await program.run({ entryName: "via_data", args: [value] })).toEqual(
+      {
+        $variant: "Ok",
+        value,
+      },
+    );
+  });
+
+  it("checks MessagePack widths and keeps signed zero distinct from embedded bytes", async () => {
+    const names = ["\ufeff", "ñ".repeat(20), "字".repeat(100)];
+    const ints = [-32769, -129, -33, -32, 127, 128, 256, 65536];
+    const signedZero = hex("cb 8000000000000000");
+    const bytes = new Uint8Array(256);
+    bytes.set(signedZero);
+    const minI64 = -(1n << 63n);
+    const maxI64 = (1n << 63n) - 1n;
+    const prefix = Uint8Array.of(
+      0x9a,
+      0x93,
+      ...hex("a3 efbbbf"),
+      0xd9,
+      40,
+      ...utf8(names[1]),
+      0xda,
+      1,
+      44,
+      ...utf8(names[2]),
+      0x99,
+      ...hex("d2 ffff7fff d1 ff7f d0 df e0 7f cc 80 cd 0100 ce 00010000 00"),
+    );
+    const wire = (float: string, tag = 0xd3) =>
+      Uint8Array.of(
+        ...prefix,
+        tag,
+        ...hex("8000000000000000 cf 7fffffffffffffff c3 c2"),
+        ...hex(float),
+        ...signedZero,
+        0xc5,
+        1,
+        0,
+        ...bytes,
+        0xc0,
+      );
+    const values = (float: number, integerZero = 0) => [
+      names,
+      [...ints, integerZero],
+      minI64,
+      maxI64,
+      true,
+      false,
+      float,
+      -0,
+      bytes,
+      undefined,
+    ];
+    const read = (message: Uint8Array) =>
+      program.run({ entryName: "read_scalars", args: [message] });
+    const full = wire("cb 400921fb54442d18");
+    const padded = Uint8Array.of(0, ...full, 0);
+    expect(await read(padded.subarray(1, -1))).toEqual({
+      $variant: "Ok",
+      value: values(Math.PI),
+    });
+    expect(await read(wire("ca 3fc00000"))).toEqual({
+      $variant: "Ok",
+      value: values(1.5),
+    });
+    // Same high bit as i64.min, but an unsigned tag. It cannot fit in i64.
+    expect(await read(wire("ca 3fc00000", 0xcf))).toMatchObject({
+      $variant: "Err",
+      error: { category: "TypeMismatch", path: "$[2]" },
+    });
+    // i32 normalizes -0 while the f64 beside it keeps its sign bit.
+    expect(
+      await program.run({
+        entryName: "write_scalars",
+        args: [values(Math.PI, -0)],
+      }),
+    ).toEqual({
+      $variant: "Ok",
+      value: full,
+    });
+  });
+
+  it("switches both MessagePack collection headers at 16 elements", async () => {
+    for (const n of [15, 16]) {
+      const indices = Array.from({ length: n }, (_, i) => i);
+      const fields = Object.fromEntries(
+        indices.map((i) => [String.fromCharCode(97 + i), i]),
+      );
+      const value = [fields, indices];
+      const bytes = Uint8Array.of(
+        0x92,
+        ...(n === 15 ? [0x8f] : [0xde, 0, 16]),
+        ...indices.flatMap((i) => [0xa1, 97 + i, i]),
+        ...(n === 15 ? [0x9f] : [0xdc, 0, 16]),
+        ...indices,
+      );
+      expect(
+        await program.run({ entryName: "write_headers", args: [value] }),
+      ).toEqual({
+        $variant: "Ok",
+        value: bytes,
+      });
+      expect(
+        await program.run({ entryName: "read_headers", args: [bytes] }),
+      ).toEqual({
+        $variant: "Ok",
+        value,
+      });
+    }
+  });
+
+  const payload = (bytes: Uint8Array, ignore = false) =>
+    program.run({ entryName: "read_payload", args: [bytes, ignore] });
+
+  it("reports the original nested path and applies the unknown-field policy selectively", async () => {
+    // {items: [{id: 2, note: 1}]} with alternate types and duplicate keys.
+    const message = (fields: string) =>
+      Uint8Array.of(
+        0x81,
+        0xa5,
+        ...utf8("items"),
+        0x91,
+        0x82,
+        0xa2,
+        ...utf8("id"),
+        ...hex(fields),
+      );
+    const extra = message("02 a4 6e6f7465 01");
+    expect(await payload(extra)).toMatchObject({
+      $variant: "Err",
+      error: { category: "UnknownField", path: "$.items[0].note" },
+    });
+    expect(await payload(extra, true)).toEqual({
+      $variant: "Ok",
+      value: { items: [{ id: 2 }] },
+    });
+    expect(await payload(message("c2 a4 6e6f7465 01"), true)).toMatchObject({
+      $variant: "Err",
+      error: { category: "TypeMismatch", path: "$.items[0].id" },
+    });
+    expect(await payload(message("00 a2 6964 01"), true)).toMatchObject({
+      $variant: "Err",
+      error: { category: "DuplicateField", path: "$.items[0].id" },
+    });
+  });
+
+  it("rejects invalid MessagePack lengths, UTF-8, map keys, extensions and extra data", async () => {
+    for (const [bytes, path] of [
+      ["81 a1 6b a1 ff", "$.k"],
+      ["dd ffffffff", "$[0]"],
+      ["c6 ffffffff", "$"],
+      ["81 01 02", "$"],
+      ["d4 00 01", "$"],
+      ["01 02", "$"],
+    ] as const) {
+      expect(await payload(hex(bytes)), bytes).toMatchObject({
+        $variant: "Err",
+        error: { category: "InvalidEncoding", path },
+      });
+    }
+    expect(await payload(new Uint8Array(130).fill(0x91))).toMatchObject({
+      $variant: "Err",
+      error: { category: "LimitExceeded" },
+    });
+  });
+
   it("retains the sign of f32 and f64 zero through a nested MessagePack round trip", async () => {
     const sample = { sequence: 42, readings: [0, -0, 1.5], offset: -0 };
     expect(await program.run({ entryName: "sample", args: [sample] })).toEqual({
@@ -426,6 +771,24 @@ describe.each([false, true])("data through Wasm (optimize=%s)", (optimize) => {
     });
   });
 
+  it("reports the same Unicode and quoted field paths on both sides of the host boundary", async () => {
+    for (const [key, path] of [
+      ["名𝟙", "$.名𝟙"],
+      ["𝟙st", '$["𝟙st"]'],
+      ['a."\n', '$["a.\\"\\n"]'],
+    ]) {
+      const input = { ...packet, [key]: true };
+      const error = { category: "UnknownField", path };
+      await expect(
+        program.run({ entryName: "via_data", args: [input] }),
+      ).rejects.toMatchObject(error);
+      const text = JSON.stringify({ ...input, sequence: "0", body: "" });
+      expect(
+        await program.run({ entryName: "read_json", args: [text] }),
+      ).toMatchObject({ $variant: "Err", error });
+    }
+  });
+
   it("uses the JSON wire policy for nested custom values, bytes and signed 64-bit integers", async () => {
     const encoded = await program.run<{ value: string }>({
       entryName: "write_json",
@@ -443,6 +806,31 @@ describe.each([false, true])("data through Wasm (optimize=%s)", (optimize) => {
       $variant: "Ok",
       value: packet,
     });
+    expect(
+      await read(
+        JSON.stringify({
+          ...parsed,
+          body: "AP8=",
+          sequence: "-9223372036854775808",
+        }),
+      ),
+    ).toEqual({
+      $variant: "Ok",
+      value: { ...packet, sequence: -(1n << 63n), body: Uint8Array.of(0, 255) },
+    });
+    for (const [key, value] of [
+      ["body", "AP9="], // Nonzero padding bits would silently decode as AP8=.
+      ["body", "AP8"],
+      ["sequence", "9223372036854775808"],
+      ["sequence", "-9223372036854775809"],
+    ] as const) {
+      expect(
+        await read(JSON.stringify({ ...parsed, [key]: value })),
+      ).toMatchObject({
+        $variant: "Err",
+        error: { category: "TypeMismatch", path: `$.${key}` },
+      });
+    }
     parsed.items[1].id = 0;
     expect(await read(JSON.stringify(parsed))).toMatchObject({
       $variant: "Err",

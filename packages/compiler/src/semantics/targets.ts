@@ -167,7 +167,6 @@ function primitive(
       type: type.id,
       args,
       data: { types, name },
-      intrinsic: true,
     },
     fresh: op.endsWith("_new"),
   };

@@ -26,29 +26,17 @@ export function emitFunction(
   const symbol = runtime.symbol(fn.id, fn.span);
   const ref = mod.addFunction(
     symbol,
-    binaryen.createType([binaryen.externref, ...params]),
+    binaryen.createType(params),
     result,
     emitter.locals,
     body,
   );
   locations.attach(ref, emitter.spans);
-  mod.addFunctionExport(symbol, fn.id);
-  if (!fn.exportNames.length) return;
-  const entry = `entry.${symbol}`;
-  const args = params.map((type, i) => mod.local.get(i, type));
-  const call = mod.return_call(symbol, [runtime.root(), ...args], result);
-  const wrapper = mod.addFunction(
-    entry,
-    binaryen.createType(params),
-    result,
-    [],
-    call,
-  );
-  locations.attach(wrapper, new Map([[call, fn.span]]));
-  for (const name of fn.exportNames) mod.addFunctionExport(entry, name);
+  for (const name of runtime.program.exportNames(fn))
+    mod.addFunctionExport(symbol, name);
 }
 
-class FunctionEmitter {
+export class FunctionEmitter {
   readonly spans = new Map<Expr, Span>();
   readonly locals: Type[];
   readonly mod: binaryen.Module;
@@ -58,7 +46,11 @@ class FunctionEmitter {
   private recursive = false;
   private nextLabel = 0;
 
-  constructor(runtime: Runtime, fn: FunctionView) {
+  constructor(
+    runtime: Runtime,
+    fn: FunctionView,
+    private readonly prefix = 0,
+  ) {
     this.runtime = runtime;
     this.mod = runtime.mod;
     this.fn = fn;
@@ -73,7 +65,7 @@ class FunctionEmitter {
   }
 
   temporary(type: Type): number {
-    return this.fn.params.length + this.locals.push(type);
+    return this.prefix + this.fn.params.length + this.locals.push(type) - 1;
   }
 
   sequence(items: Expr[]): Expr {
@@ -86,7 +78,7 @@ class FunctionEmitter {
     );
   }
 
-  private expression(node: IR, tail = false): Expr {
+  expression(node: IR, tail = false): Expr {
     const value = this.lower(node, tail);
     // A Wasm call returning no values still has a normal successor. A Voyd
     // never-typed call must be usable even in a value-producing branch.
@@ -106,17 +98,21 @@ class FunctionEmitter {
     switch (node.kind) {
       case "literal": {
         if (typeof node.value === "string") {
-          return runtime.string(node.span, node.value);
+          return runtime.literal(node.value);
         }
         return literal(mod, node);
       }
       case "get":
-        return mod.local.get(node.slot + 1, this.slotType(node.slot));
+        return mod.local.get(node.slot + this.prefix, this.slotType(node.slot));
       case "set": {
         const value = this.operand(node.value);
         return node.type === "void"
-          ? mod.local.set(node.slot + 1, value)
-          : mod.local.tee(node.slot + 1, value, this.slotType(node.slot));
+          ? mod.local.set(node.slot + this.prefix, value)
+          : mod.local.tee(
+              node.slot + this.prefix,
+              value,
+              this.slotType(node.slot),
+            );
       }
       case "block":
         return this.block(node.items, tail);
@@ -170,20 +166,15 @@ class FunctionEmitter {
     return this.runtime.panic(span, message, this.spans);
   }
 
+  arguments(node: Extract<IR, { kind: "runtime" }>): Expr {
+    return this.runtime.pack(
+      node.args.map((arg) => this.runtime.box(arg.type, this.expression(arg))),
+      (type) => this.temporary(type),
+    );
+  }
+
   private primitive(node: Extract<IR, { kind: "runtime" }>): Expr {
-    return this.runtime.invoke({
-      op: node.op,
-      spans: this.spans,
-      intrinsic: node.intrinsic,
-      site: {
-        ...node.data,
-        span: node.span,
-        type: node.type,
-        inputs: node.args.map((item) => item.type),
-      },
-      values: node.args.map((item) => this.expression(item)),
-      reserveLocal: (type) => this.temporary(type),
-    });
+    return this.runtime.invoke(node, this.arguments(node), this.spans);
   }
 
   private block(items: IR[], tail: boolean): Expr {
@@ -201,14 +192,14 @@ class FunctionEmitter {
     );
   }
 
-  private operand(node: IR): Expr {
+  operand(node: IR): Expr {
     const result = this.expression(node);
     return node.type === "void"
-      ? this.sequence([result, this.mod.ref.null(binaryen.externref)])
+      ? this.sequence([result, this.mod.ref.null(binaryen.eqref)])
       : result;
   }
 
-  private discard(value: Expr): Expr {
+  discard(value: Expr): Expr {
     const type = binaryen.getExpressionType(value);
     return type === binaryen.none || type === binaryen.unreachable
       ? value
@@ -253,10 +244,10 @@ class FunctionEmitter {
     const args = node.args.map((arg) => this.operand(arg));
     const result = resultType(target.result);
     if (!tail || result !== resultType(this.fn.result)) {
-      return mod.call(symbol, [runtime.context(), ...args], result);
+      return mod.call(symbol, args, result);
     }
     if (!runtime.artifact.instrument && node.target !== this.fn.id) {
-      return mod.return_call(symbol, [runtime.context(), ...args], result);
+      return mod.return_call(symbol, args, result);
     }
     // Evaluate operands before overwriting parameters or popping the caller.
     // Calls inside the operands can themselves wait, return early, or panic.
@@ -269,14 +260,14 @@ class FunctionEmitter {
       this.recursive = true;
       return this.sequence([
         ...save,
-        ...load.map((value, i) => mod.local.set(i + 1, value)),
+        ...load.map((value, i) => mod.local.set(i + this.prefix, value)),
         mod.br("recur"),
       ]);
     }
     return this.sequence([
       ...save,
       runtime.frame("leave"),
-      mod.return_call(symbol, [runtime.context(), ...load], result),
+      mod.return_call(symbol, load, result),
     ]);
   }
 

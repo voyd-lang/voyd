@@ -56,7 +56,6 @@ export default defineConfig({
       "@shikijs/monaco",
       "monaco-editor-core",
       "@voyd-lang/sdk > binaryen",
-      "@voyd-lang/sdk > @msgpack/msgpack",
       "react-markdown",
       "rehype-slug",
       "remark-gfm",

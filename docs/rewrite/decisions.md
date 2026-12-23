@@ -1,7 +1,7 @@
 # Engineering decisions
 
 - Keep the six design inputs together under `voyd-rewrite/`. They are the original specification and acceptance assets. Use the base revision for the old implementation and all historical tests.
-- Use a single typed lowering boundary and Binaryen WasmGC. Use WebAssembly Promise Integration (JSPI) to suspend real Wasm activations without replay. Require a JSPI-capable engine for suspended work. Keep ordinary numeric calls and control flow in Wasm.
+- Use a single typed lowering boundary and Binaryen WasmGC. Keep ordinary calls on the native Wasm stack. Lower suspendable calls through a separate continuation backend.
 - Resolve the two provisional policies conservatively. No public linear memory by default. Treat both zero signs as one dictionary key and all NaNs as one key, using the same policy in hashes and key comparison.
 - Only real callable exports receive Wasm entry points. A generic function is checked abstractly and instantiated at each concrete call site. A rejected overload is probed in isolation. Expected results can inform nested calls after selection.
 - A missing callback row remains polymorphic across annotations, tuples and visible structural fields. Inference propagates operation identities through a work list so recursive functions and partial handlers see all reachable operations. A declared closed row supplies an upper bound even if a particular implementation does less.
@@ -56,3 +56,14 @@
 - Keep declaration spans distinct from reified data layouts. Equal layouts can share one checked specialization and retain field navigation to the caller’s own declarations.
 - Keep Voyd syntax and indentation active in Restricted Mode. Start the language server after the workspace is trusted, since it follows imports to read other files.
 - Check written branches before reporting missing alternatives. This keeps pattern bindings available during editing. Exhaustiveness remains mandatory. Query member types for one source token on demand and prefer the declaration's own environment over callers' specializations. In an unfinished overload, tentative receiver types can inform completion without committing tentative diagnostics or bindings.
+
+## Portable runtime
+
+- Use Binaryen to assemble compiler-owned WasmGC helpers, add typed functions with its expression API, validate, optionally optimize and serialize the module. Escape passive data as bytes. Never interpolate source text as instructions.
+- Analyze control transfers across direct calls and witnesses. A closed effect row can still contain a prompt. Preserve direct signatures on ordinary paths. Split suspendable bodies at control transfers and keep only live slots in GC frames. Tail transfers reuse the caller’s destination. Clear consumed request and prompt ownership to avoid retaining stacks on reference-counting engines.
+- Keep the backend behind a compiler interface so a future implementation using typed Wasm continuations can replace activation capture, transfer, resumption and cleanup together. Keep the language, host operations and public outcome protocol independent of the activation representation.
+- Version the custom section as `voyd.2`. Use integer tokens for interned names and opaque GC handles for values. Make a host wait an ordinary return, with a one-shot resume or cancellation. A synchronous external adapter can run inside an equality, hash or codec callback and uses the sole optional `voyd.external` import. All other platform operations use requests. No caller needs access to linear memory.
+- Put values, text, shape reflection, equality, collections, MessagePack and typed data conversion in Wasm. Keep JS conversion at the actual embedding boundary. Remove the host MessagePack dependency. Check decimal conversion against round-trip and rounding cases.
+- Verify the same modules on a standalone engine with stack switching disabled. The test runner compiles through the public SDK, then exits Node before executing guest code. A small Wasm driver holds opaque references on behalf of the native test harness.
+- Keep public names available to SDK callers even when quoted identifiers collide with runtime exports. The metadata records a distinct wire name only for collisions. Check primitive answer tags before taking a request so a low-level caller can correct a type mismatch or cancel it.
+- Propagate the remaining operations of a declared effect row through nested open handlers. A fixed specialization cannot cover every possible member of a generic family. Preserve callback provenance across task creation to keep the child's inherited handler requirements precise.

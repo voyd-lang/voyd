@@ -18,7 +18,7 @@ export type DeterministicRuntime = Required<Clock> & {
 
 type Timer = { due: number; wake(): void };
 
-/** An explicitly advanced, FIFO clock. Drain JSPI reactions before moving to
+/** An explicitly advanced, FIFO clock. Drain promise reactions before moving to
  * the next deadline, so a resumed task may schedule its next sleep in time. */
 export function createDeterministicRuntime({
   startMonotonicMs = 0,

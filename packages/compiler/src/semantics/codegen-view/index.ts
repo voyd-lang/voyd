@@ -18,9 +18,8 @@ export type IR = { type: TypeId; span: Span } & (
   | {
       kind: "runtime";
       op: string;
-      intrinsic?: boolean;
       args: IR[];
-      data?: Omit<Site, "span" | "type" | "inputs">;
+      data?: Omit<Site, "op" | "span" | "type" | "inputs">;
     }
 );
 export type FunctionView = {

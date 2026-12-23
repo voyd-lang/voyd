@@ -19,9 +19,8 @@ export default defineConfig({
       fileName: () => "browser/index.js",
     },
     rollupOptions: {
-      // Match the SDK manifest. Leave Binaryen and the wire codec to
-      // the consuming browser bundler.
-      external: ["binaryen", "@msgpack/msgpack"],
+      // The consuming browser bundler resolves Binaryen.
+      external: ["binaryen"],
     },
     target: "esnext",
     sourcemap: true,
