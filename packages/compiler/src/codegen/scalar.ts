@@ -1,12 +1,12 @@
 import binaryen from "binaryen";
 import type { IR, Span } from "../semantics/codegen-view/index.js";
 import { fail } from "../source.js";
-import { Runtime, valueType } from "./runtime.js";
+import { valueType } from "./runtime.js";
 
 type Expr = binaryen.ExpressionRef;
 type ScalarContext = {
   mod: binaryen.Module;
-  runtime: Runtime;
+  panic(span: Span, message: string): Expr;
   temporary(type: binaryen.Type): number;
   sequence(items: Expr[]): Expr;
 };
@@ -15,7 +15,10 @@ type Float = "f32" | "f64";
 type Binary = Extract<IR, { kind: "binary" }>;
 type Unary = Extract<IR, { kind: "unary" }>;
 
-export function literal(mod: binaryen.Module, node: Extract<IR, { kind: "literal" }>): Expr {
+export function literal(
+  mod: binaryen.Module,
+  node: Extract<IR, { kind: "literal" }>,
+): Expr {
   const { value, type, span } = node;
   if (type === "void") return mod.nop();
   if (value === null) return mod.ref.null(binaryen.externref);
@@ -33,7 +36,11 @@ export function literal(mod: binaryen.Module, node: Extract<IR, { kind: "literal
   fail(span, `Unknown literal type ${type}`, "emit.literal");
 }
 
-export function binary(ctx: ScalarContext, node: Binary, args: [Expr, Expr]): Expr {
+export function binary(
+  ctx: ScalarContext,
+  node: Binary,
+  args: [Expr, Expr],
+): Expr {
   const { mod } = ctx;
   const [a, b] = args;
   const type = node.left.type;
@@ -70,7 +77,11 @@ export function binary(ctx: ScalarContext, node: Binary, args: [Expr, Expr]): Ex
         return checkedInteger({ ctx, node, width, args });
     }
   }
-  fail(node.span, `Unknown ${type} binary operator ${node.op}`, "emit.operator");
+  fail(
+    node.span,
+    `Unknown ${type} binary operator ${node.op}`,
+    "emit.operator",
+  );
 }
 
 export function unary(ctx: ScalarContext, node: Unary, value: Expr): Expr {
@@ -100,7 +111,12 @@ export function unary(ctx: ScalarContext, node: Unary, value: Expr): Expr {
       ]);
     }
   }
-  if (node.op === "i32" || node.op === "i64" || node.op === "f32" || node.op === "f64") {
+  if (
+    node.op === "i32" ||
+    node.op === "i64" ||
+    node.op === "f32" ||
+    node.op === "f64"
+  ) {
     if (node.op === from) return value;
     if (from === "f32" || from === "f64") {
       if (node.op === "i32" || node.op === "i64") {
@@ -117,7 +133,11 @@ export function unary(ctx: ScalarContext, node: Unary, value: Expr): Expr {
   fail(node.span, `Unknown ${from} unary operator ${node.op}`, "emit.operator");
 }
 
-function floating(float: binaryen.Module[Float], node: Binary, [a, b]: [Expr, Expr]): Expr {
+function floating(
+  float: binaryen.Module[Float],
+  node: Binary,
+  [a, b]: [Expr, Expr],
+): Expr {
   switch (node.op) {
     case "+":
       return float.add(a, b);
@@ -163,7 +183,11 @@ function checkedInteger({
   const math = op === "+" ? "add" : op === "-" ? "sub" : "mul";
   if (width === "i32" && op !== "/" && op !== "%") {
     // The exact product of any two signed i32s fits i64.
-    return narrow(ctx, span, mod.i64[math](mod.i64.extend_s(a), mod.i64.extend_s(b)));
+    return narrow(
+      ctx,
+      span,
+      mod.i64[math](mod.i64.extend_s(a), mod.i64.extend_s(b)),
+    );
   }
   const left = temporary(ctx, width);
   const right = temporary(ctx, width);
@@ -176,7 +200,7 @@ function checkedInteger({
   if (op === "/" || op === "%") {
     const nonzero = mod.if(
       int.eqz(right.get()),
-      ctx.runtime.panic(span, "Integer division by zero"),
+      ctx.panic(span, "Integer division by zero"),
     );
     const calculate = op === "/" ? int.div_s : int.rem_s;
     return ctx.sequence([
@@ -220,7 +244,11 @@ function narrow(ctx: ScalarContext, span: Span, wide: Expr): Expr {
   const n = temporary(ctx, "i64");
   return ctx.sequence([
     n.set(wide),
-    guard(ctx, span, mod.i64.ne(n.get(), mod.i64.extend_s(mod.i32.wrap(n.get())))),
+    guard(
+      ctx,
+      span,
+      mod.i64.ne(n.get(), mod.i64.extend_s(mod.i32.wrap(n.get()))),
+    ),
     mod.i32.wrap(n.get()),
   ]);
 }
@@ -253,7 +281,7 @@ function truncate({
 }
 
 function guard(ctx: ScalarContext, span: Span, overflow: Expr): Expr {
-  return ctx.mod.if(overflow, ctx.runtime.panic(span, "Integer overflow"));
+  return ctx.mod.if(overflow, ctx.panic(span, "Integer overflow"));
 }
 
 function temporary(ctx: ScalarContext, width: Integer | Float) {
@@ -266,7 +294,10 @@ function temporary(ctx: ScalarContext, width: Integer | Float) {
 }
 
 function long(mod: binaryen.Module, n: bigint): Expr {
-  return mod.i64.const(Number(BigInt.asIntN(32, n)), Number(BigInt.asIntN(32, n >> 32n)));
+  return mod.i64.const(
+    Number(BigInt.asIntN(32, n)),
+    Number(BigInt.asIntN(32, n >> 32n)),
+  );
 }
 
 function minimum(mod: binaryen.Module, width: Integer): Expr {

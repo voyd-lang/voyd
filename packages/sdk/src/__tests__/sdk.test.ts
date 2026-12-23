@@ -2,7 +2,12 @@ import { expect, it } from "vitest";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { createSdk, type CompileResult, type TestEvent } from "@voyd-lang/sdk";
+import {
+  createSdk,
+  formatVoydStack,
+  type CompileResult,
+  type TestEvent,
+} from "@voyd-lang/sdk";
 import { createSdk as createBrowserSdk } from "@voyd-lang/sdk/browser";
 
 const success = (result: CompileResult) => {
@@ -61,6 +66,38 @@ pub use std::path::basename as base_name`,
     await expect(
       result.run({ entryName: "base_name", args: ["a/file.voyd"] }),
     ).resolves.toBe("file.voyd");
+  },
+);
+
+it.each([false, true])(
+  "maps a panic and its callers to the compiled source graph (optimize %s)",
+  async (optimize) => {
+    const result = success(
+      await createSdk().compile({
+        optimize,
+        files: {
+          "main.voyd":
+            "use src::inner::load\npub fn main() -> i32\n  let amount = load(43)\n  amount + 1",
+          "inner.voyd":
+            "fn invert(v: i32) -> i32\r\n  128 / v\r\npub fn load(n: i32) -> i32\r\n  invert(n - 43) + 1",
+        },
+      }),
+    );
+    const error = await result
+      .run({ entryName: "main" })
+      .catch((cause: Error) => cause);
+    expect(error).toBeInstanceOf(Error);
+    const failure = error as Error;
+    const raw = failure.stack;
+    const stack = formatVoydStack(failure, result.wasm);
+    expect(stack).toContain("Integer division by zero");
+    expect(stack).toMatch(/at src::inner::invert \(.*inner\.voyd:2:3\)/);
+    expect(stack).toMatch(/at src::inner::load \(.*inner\.voyd:4:3\)/);
+    expect(stack).toMatch(/at src::main::main \(.*main\.voyd:3:16\)/);
+    const module = new WebAssembly.Module(Uint8Array.from(result.wasm));
+    expect(formatVoydStack(failure, module)).toBe(stack);
+    expect(formatVoydStack(failure, new Uint8Array())).toBe(raw);
+    expect(failure.stack).toBe(raw);
   },
 );
 

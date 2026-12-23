@@ -81,7 +81,10 @@ export const createCli = (): Command => {
       append,
       [],
     )
-    .option("--debug", "include JavaScript stacks for tool and host failures")
+    .option(
+      "--debug",
+      "include Voyd call sites and JavaScript stacks for failures",
+    )
     .showHelpAfterError()
     .action(async (path: string, options: Options) => {
       const { execute } = await import("./execute.js");

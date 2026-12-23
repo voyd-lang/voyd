@@ -39,5 +39,6 @@ export type {
   ServeWebAppResult,
   ServeWebAppSuccessResult,
 } from "./web.js";
+export { formatVoydStack } from "./debug.js";
 export type * from "./shared.js";
 export { VoydPanic, restrictVoydPackageAdapter } from "./shared.js";

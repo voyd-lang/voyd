@@ -81,6 +81,7 @@ export const withGrants = async <T>(
           debug: permissions.debug,
           showSource: !permissions.runWasm,
           sources: permissions.sources,
+          wasm: permissions.wasm,
           request: permissions.request,
         });
       },

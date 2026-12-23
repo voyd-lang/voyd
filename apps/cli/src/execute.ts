@@ -84,7 +84,7 @@ export const execute = async (
         printValue(value);
       },
     ).catch((cause: unknown) => {
-      throw new InvocationFailure(cause, result.analysis.sources);
+      throw new InvocationFailure(cause, result.analysis.sources, result.wasm);
     });
   }
   console.log(`Checked ${entryPath}`);

@@ -47,12 +47,18 @@ export const serve = async (
         request,
         onRequestError(error, { method, path }) {
           console.error(`${method} ${path} failed`);
-          reportError(error, { debug: options.debug, request: true });
+          reportError(error, {
+            debug: options.debug,
+            request: true,
+            wasm: compiled.wasm,
+            sources: compiled.analysis.sources,
+          });
         },
       });
       if (!app.success)
         throw new CompilationFailure(app.diagnostics, app.analysis.sources);
-      checkCompilation(app.result);
+      const compiled = app.result;
+      checkCompilation(compiled);
       const stop = () => {
         // app.closed below propagates the same rejection.
         void app.close().catch(() => undefined);

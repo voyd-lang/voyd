@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { UnhandledCapabilityError } from "@voyd-lang/sdk/js-host";
+import { formatVoydStack } from "@voyd-lang/sdk";
 import type {
   Analysis,
   CompileResult,
@@ -15,6 +16,7 @@ export class InvocationFailure extends Error {
   constructor(
     cause: unknown,
     readonly sources: Sources,
+    readonly wasm: Uint8Array,
   ) {
     super("Voyd execution failed", { cause });
   }
@@ -59,12 +61,14 @@ export const reportError = (
     sources = failure instanceof InvocationFailure
       ? failure.sources
       : undefined,
+    wasm = failure instanceof InvocationFailure ? failure.wasm : undefined,
     request = false,
   }: {
     debug?: boolean;
     showSource?: boolean;
     fallback?: Span;
     sources?: Sources;
+    wasm?: Uint8Array;
     request?: boolean;
   } = {},
 ): void => {
@@ -79,8 +83,10 @@ export const reportError = (
   }
   const span = runtimeSpan(error) ?? fallback;
   const message =
-    debug && error instanceof Error && error.stack
-      ? error.stack
+    debug && error instanceof Error
+      ? showSource && wasm
+        ? formatVoydStack(error, wasm)
+        : (error.stack ?? String(error))
       : String(error);
   console.error(
     span ? annotate(span, message, { sources, showSource }) : message,

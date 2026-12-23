@@ -118,12 +118,14 @@ export class Runtime {
     site,
     values,
     reserveLocal,
+    spans,
   }: {
     op: string;
     intrinsic?: boolean;
     site: Site;
     values: Expr[];
     reserveLocal: (type: Type) => number;
+    spans: Map<Expr, Span>;
   }): Expr {
     if (intrinsic && !maySuspend(op)) {
       const args: [Type, Expr][] = [
@@ -141,6 +143,9 @@ export class Runtime {
       reserveLocal,
     );
     const result = this.primitive(op, this.site(site), packed);
+    // A trap or host failure points at the call, even when its result is
+    // discarded or unboxed by another expression.
+    spans.set(result, site.span);
     if (site.type === "void") return this.mod.drop(result);
     if (site.type === "never") {
       return this.mod.block(null, [
@@ -154,7 +159,7 @@ export class Runtime {
       : this.call(`unbox_${site.type}`, [[externref, result]], type);
   }
 
-  panic(span: Span, name: string): Expr {
+  panic(span: Span, name: string, spans: Map<Expr, Span>): Expr {
     const index = this.site({ type: "never", span, name, inputs: [] });
     const panic = this.call(
       "panic",
@@ -164,6 +169,7 @@ export class Runtime {
       ],
       none,
     );
+    spans.set(panic, span);
     return this.mod.block(null, [panic, this.mod.unreachable()]);
   }
 

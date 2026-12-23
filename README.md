@@ -26,6 +26,7 @@ Start [Reading Room](docs/rewrite/application.md) with `npm run example`. Open [
 ```sh
 node apps/cli/bin/vt.js test examples/reading-room --exact "previewing the last copy keeps the original shelf"
 node apps/cli/bin/vt.js test voyd-rewrite/language.voyd --opt
+node apps/cli/bin/vt.js --run --debug example.voyd
 node apps/cli/bin/vt.js --emit-ir-ast example.voyd
 node apps/cli/bin/vt.js --emit-wasm-text --opt example.voyd
 ```

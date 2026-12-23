@@ -39,6 +39,28 @@ to select by title. A failed assertion appears in `summary.results` with the
 original error, including its source span. A reporter's `onEvent` can observe
 discovery, individual starts and results, and the final summary.
 
+## Debug a run
+
+The Node entry exports `formatVoydStack`. Pass the bytes or compiled module
+used for that run. The helper maps V8 Wasm frames to Voyd call sites without
+reading source files or changing the original error.
+
+```js
+import { formatVoydStack } from "@voyd-lang/sdk";
+
+try {
+  await result.run({ entryName: "next", args: [2147483647] });
+} catch (error) {
+  console.error(formatVoydStack(error, result.wasm));
+}
+```
+
+Use `vt --run --debug path/to/main.voyd` or `vt test --debug path/to/src`
+for these locations and the JavaScript stack. The compiler supplies source
+maps in both modes. V8 can omit tail calls, inlined calls and frames across
+suspension. Frames without a mapping retain their original text. The CLI
+never opens files named by a separately supplied Wasm module.
+
 ## Sources and packages
 
 Pass `entryPath` to read a Voyd file from disk. The default source root is its

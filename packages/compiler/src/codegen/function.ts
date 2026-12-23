@@ -160,15 +160,20 @@ class FunctionEmitter {
         return this.call(node, tail);
       case "runtime": {
         if (node.op === "panic")
-          return runtime.panic(node.span, node.data?.name ?? "panic");
+          return this.panic(node.span, node.data?.name ?? "panic");
         return this.primitive(node);
       }
     }
   }
 
+  panic(span: Span, message: string): Expr {
+    return this.runtime.panic(span, message, this.spans);
+  }
+
   private primitive(node: Extract<IR, { kind: "runtime" }>): Expr {
     return this.runtime.invoke({
       op: node.op,
+      spans: this.spans,
       intrinsic: node.intrinsic,
       site: {
         ...node.data,

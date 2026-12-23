@@ -76,10 +76,11 @@ describe(`${dist ? "built" : "source"} CLI`, () => {
       .split("\n").length;
     const file = join(cwd, "broken.voyd");
     writeFileSync(file, broken);
-    const result = cli(["test", file, "--exact", title, "--opt"], 1);
+    const result = cli(["test", file, "--exact", title, "--opt", "--debug"], 1);
     expect(result.stderr).toContain("FAIL " + title);
     expect(result.stderr).toContain(`${file}:${line}:3`);
     expect(result.stderr).toContain("assert(false)");
+    expect(result.stderr).toContain("(" + file + ":" + line + ":3)");
     expect(result.stdout).toContain("passed 0, failed 1 (1 total)");
   });
 

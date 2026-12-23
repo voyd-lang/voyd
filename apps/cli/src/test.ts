@@ -94,6 +94,7 @@ export const test = async (
         reportError(error, {
           fallback: item.span,
           debug: options.debug,
+          wasm: result.wasm,
           sources: result.analysis.sources,
         });
       }
