@@ -8,11 +8,19 @@ import type { Param } from "../parser/ast.js";
 import type { Span } from "../source.js";
 import type { Checked } from "./check.js";
 
+/** Within a trait a concrete operation has a string ID. A generic family is
+ * identified by its declaration offset, regardless of which specializations
+ * have been discovered so far. */
+export type OperationKey = string | number;
+
 /** Omitted rows are inferred as a least fixed point. Requirements arriving
  * via an input callback and requirements introduced by the body are distinct
  * facts even when they request the very same operation. */
-export type Need = { trait: string; operation?: string; via?: Input };
-export type Mask = Map<string, Set<string> | "all">;
+export type Need = { trait: string; operation?: OperationKey; via?: Input };
+export type Mask = Map<
+  string,
+  "all" | { ids: Set<OperationKey>; remaining: readonly OperationKey[] }
+>;
 export type Forwarding = {
   /** Invoke a supplied callback, attributing its requirements to that input. */
   via?: Source;
@@ -21,9 +29,10 @@ export type Forwarding = {
 };
 type Edge = Forwarding & { caller: Checked; span: Span; mask?: Mask };
 type Pending = Need & { target: Checked; span: Span };
-type Facts = Map<string, Map<string | undefined, Set<Input | undefined>>>;
+type Facts = Map<string, Map<OperationKey | undefined, Set<Input | undefined>>>;
 type Options = {
   publish?: boolean;
+  familyOf?: (id: string) => number | undefined;
   onFact?: (target: Checked, need: Need) => void;
 };
 
@@ -43,7 +52,7 @@ export class Requirements {
       const facts: Facts = this.facts.get(target) ?? new Map();
       const ops =
         facts.get(trait) ??
-        new Map<string | undefined, Set<Input | undefined>>();
+        new Map<OperationKey | undefined, Set<Input | undefined>>();
       const origins = ops.get(operation) ?? new Set<Input | undefined>();
       if (origins.has(via)) continue;
       origins.add(via);
@@ -56,15 +65,8 @@ export class Requirements {
       }
       if (origins.size === 1) this.options.onFact?.(target, current);
       for (const edge of this.edges.get(target) ?? []) {
-        if (!passes(edge.mask, trait, operation)) continue;
-        for (const input of originsFor(edge, trait, via))
-          stack.push({
-            target: edge.caller,
-            span: edge.span,
-            trait,
-            operation,
-            via: input,
-          });
+        for (const need of forwarded(edge, current))
+          stack.push({ target: edge.caller, span: edge.span, ...need });
       }
     }
   }
@@ -122,7 +124,10 @@ export class Requirements {
 
   requests(source: Checked, trait: string, id: string) {
     const requested = this.known(source)?.get(trait);
-    return !!requested && (requested.has(id) || requested.has(undefined));
+    if (!requested) return false;
+    if (requested.has(id) || requested.has(undefined)) return true;
+    const family = this.options.familyOf?.(id);
+    return family !== undefined && requested.has(family);
   }
 
   describe(source?: Checked): string {
@@ -141,14 +146,9 @@ export class Requirements {
     const edges = this.edges.get(source) ?? [];
     edges.push(edge);
     this.edges.set(source, edges);
-    for (const [trait, ops] of this.known(source) ?? []) {
-      for (const [operation, origins] of ops) {
-        if (!passes(edge.mask, trait, operation)) continue;
-        for (const via of origins)
-          for (const input of originsFor(edge, trait, via))
-            this.add(edge.caller, edge.span, { trait, operation, via: input });
-      }
-    }
+    for (const need of this.requirements(source))
+      for (const next of forwarded(edge, need))
+        this.add(edge.caller, edge.span, next);
   }
 }
 
@@ -159,7 +159,18 @@ function originsFor(edge: Edge, trait: string, via: Input | undefined) {
     : [undefined];
 }
 
-function passes(mask: Mask | undefined, trait: string, operation?: string) {
-  const handled = mask?.get(trait);
-  return handled !== "all" && (!operation || !handled?.has(operation));
+/** A declared capability permits every instance operation. Split this bound
+ * at the first partial handler so enclosing handlers see just the remainder.
+ * Apply the same rule to existing facts and later recursive discoveries. */
+function* forwarded(
+  edge: Edge,
+  { trait, operation, via }: Need,
+): Iterable<Need> {
+  const handled = edge.mask?.get(trait);
+  if (handled === "all") return;
+  if (operation !== undefined && handled?.ids.has(operation)) return;
+  const remaining =
+    operation === undefined && handled ? handled.remaining : [operation];
+  for (const input of originsFor(edge, trait, via))
+    for (const id of remaining) yield { trait, operation: id, via: input };
 }

@@ -5,6 +5,7 @@ import type { Signature } from "./catalog.js";
 import type { World } from "./check.js";
 import type { IR } from "./codegen-view/index.js";
 import { substituteInput } from "./callback-inputs.js";
+import { forwardCallback } from "./callbacks.js";
 import { checkData, shapeId } from "./data.js";
 import { runtime, type Value } from "./ir.js";
 import {
@@ -144,10 +145,18 @@ function primitive(
       },
     };
   }
-  if (op === "task_spawn" || op === "task_detach")
-    b.require(sig.params[0]?.type.fn?.row?.types ?? [], span, {
-      via: b.world.callbackInputs.get(sig.params[0]!),
-    });
+  if (op === "task_spawn" || op === "task_detach") {
+    const work = sig.params[0]!;
+    forwardCallback(
+      b,
+      {
+        type: work.type,
+        callable: { implementation: b.world.callbackTargets.get(work) },
+        input: b.world.callbackInputs.get(work),
+      },
+      span,
+    );
+  }
   const name = op === "string_slice" ? sig.params[1]?.decl.label : undefined;
   return {
     type,

@@ -16,6 +16,7 @@ export class GenericOperations {
   private readonly uses = new Map<FnDecl, Map<string, Specialization>>();
   private readonly sites = new Map<FnDecl, Install[]>();
   private readonly listeners = new Map<Checked, (operation?: string) => void>();
+  private readonly families = new Map<string, number>();
 
   constructor(catalog: Catalog) {
     // Closed signatures expose a capability bound. Its actual generic
@@ -34,8 +35,11 @@ export class GenericOperations {
     )
       this.rows = new Requirements({
         publish: false,
+        familyOf: (id) => this.familyOf(id),
         onFact: (target, { operation }) =>
-          this.listeners.get(target)?.(operation),
+          this.listeners.get(target)?.(
+            typeof operation === "string" ? operation : undefined,
+          ),
       });
   }
 
@@ -49,8 +53,19 @@ export class GenericOperations {
     this.listeners.set(caller, update);
   }
 
+  /** A clause can be checked before any concrete request. Keep its symbolic
+   * flow key and all later specializations in the same declaration family. */
+  identify(id: string, decl: FnDecl) {
+    this.families.set(id, decl.span.start);
+  }
+
+  familyOf(id: string): number | undefined {
+    return this.families.get(id) ?? this.parent?.familyOf(id);
+  }
+
   request(id: string, signature: Signature) {
     const { decl } = signature;
+    this.identify(id, decl);
     const instances = this.uses.get(decl) ?? new Map<string, Specialization>();
     if (instances.has(id)) return;
     const use = { id, signature };

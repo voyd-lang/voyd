@@ -115,7 +115,7 @@ function translate(
   let reached: HandlerAccess[] | undefined;
   return (trait, id) => {
     const excluded = mask.get(trait);
-    const visible = excluded !== "all" && !excluded?.has(id);
+    const visible = excluded !== "all" && !excluded?.ids.has(id);
     if (visible && request(trait, id)) return true;
     reached ??= handlers.filter((h) => request(h.trait, h.operation));
     return reached.some((handler) => through(handler, trait, id));

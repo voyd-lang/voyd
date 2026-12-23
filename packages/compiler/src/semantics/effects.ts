@@ -157,6 +157,8 @@ function planHandlers(
     const trait = sig.trait!.id;
     if (!family) {
       const operation = operationInfo(b.world, sig).id;
+      if (sig.decl.generics.length)
+        b.world.operations.identify(operation, sig.decl);
       const prepared = handler ? undefined : install(sig);
       const writes =
         prepared?.writes ?? clauseWrites(owner, { h: handler!, sig, result });
@@ -177,11 +179,12 @@ function planHandlers(
     const key = sig.decl.generics.map(({ name }) => fixed?.get(name)?.id);
     const operation =
       "$family:" + JSON.stringify([trait, sig.decl.span.start, ...key]);
+    b.world.operations.identify(operation, sig.decl);
     plans.push({ trait, operation, writes: writesFor(sig) });
     b.world.operations.install(sig, ({ id, signature }) => {
       for (const [name, type] of fixed ?? [])
         if (!same(type, signature.env.get(name)!)) return;
-      if (covered && covered !== "all") covered.add(id);
+      if (covered && covered !== "all") covered.ids.add(id);
       selected.set(id, {
         ...choice,
         sig: signature,

@@ -1,6 +1,10 @@
+use std::task
+use std::async::types::Cancelled
+
 trait Query
   fn get(self) -> i32
   fn other(self) -> i32
+  fn echo<T>(self, value: T) -> T
 
 fn run<T>(f: fn() -> T) -> T
   f()
@@ -8,9 +12,45 @@ fn run<T>(f: fn() -> T) -> T
 fn get() -> i32
   Query::get()
 
+fn both(): Query -> i32
+  Query::echo(Query::get() + Query::other())
+
+fn add(~n: i32) -> i32
+  try open
+    n += both()
+    n
+  Query::get(tail):
+    tail(3)
+
 pub fn specific(): () -> i32
+  var n = 0
+  let total =
+    try open
+      try open
+        add(~n)
+      Query::other(tail):
+        tail(4)
+      Query::echo(tail, value):
+        tail(value)
+    Query::get(tail):
+      tail(n)
+  assert(total == 7)
   try open
     let read: fn() -> i32 = () => Query::get()
     run(get) + read()
+  Query::get(tail):
+    tail(21)
+
+fn collect(child: task::Task<i32>): task::TaskRuntime -> i32
+  child.await().match
+    Ok { value }: value
+    Err { error }: panic(error.message)
+    Cancelled: panic("unexpected cancellation")
+
+pub fn inherited(): task::TaskRuntime -> i32
+  try open
+    let child = task::spawn(get)
+    let detached = task::detach(() => Query::get())
+    collect(child) + collect(detached)
   Query::get(tail):
     tail(21)

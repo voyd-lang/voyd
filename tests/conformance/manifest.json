@@ -658,6 +658,15 @@
             "kind": "equals",
             "value": 42
           }
+        },
+        {
+          "id": "effects.open-subset.inherited",
+          "title": "attached and detached tasks inherit partial handlers for their known operations",
+          "entryName": "inherited",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
         }
       ]
     },

@@ -82,7 +82,9 @@ export function check(request: CheckRequest): ProgramCodegenView {
 export class World {
   inferringArguments = false;
   readonly accessChecks: (() => void)[] = [];
-  readonly rows = new Requirements();
+  readonly rows = new Requirements({
+    familyOf: (id) => this.operations.familyOf(id),
+  });
   readonly recursion: RecursiveRows;
   readonly methods = new TemplateMethods();
   readonly operations: GenericOperations;

@@ -3,7 +3,7 @@ import { fail } from "../source.js";
 import type { Body } from "./body.js";
 import type { Signature } from "./catalog.js";
 import { infer, substitute } from "./relations.js";
-import type { Mask } from "./requirements.js";
+import type { Mask, OperationKey } from "./requirements.js";
 import { operationInfo } from "./targets.js";
 import { same, type Ty } from "./types.js";
 
@@ -17,7 +17,7 @@ export type Selection = {
 
 type Coverage = {
   trait: Ty;
-  ids: Set<string>;
+  ids: Set<OperationKey>;
   declarations: Map<FnDecl, Selection[]>;
 };
 
@@ -40,32 +40,38 @@ export function selectHandlers(b: Body, e: Expression<"try" | "with">) {
     const trait = sig.trait!;
     const group = covered.get(trait.id) ?? {
       trait,
-      ids: new Set<string>(),
+      ids: new Set<OperationKey>(),
       declarations: new Map<FnDecl, Selection[]>(),
     };
     const previous = group.declarations.get(sig.decl) ?? [];
     if (previous.some((other) => overlaps(other, selection)))
       fail(h.span, "Duplicate handler for " + sig.decl.name, "effect");
     if (!family) group.ids.add(operationInfo(b.world, sig).id);
+    else if (!selection.fixed?.size) group.ids.add(sig.decl.span.start);
     previous.push(selection);
     group.declarations.set(sig.decl, previous);
     covered.set(trait.id, group);
     return selection;
   });
   for (const { trait, ids, declarations } of covered.values()) {
-    const missing = operations(b, trait).find(
-      ({ sig }) => !declarations.has(sig.decl),
-    );
-    if (missing && !e.open)
-      fail(
-        e.span,
-        "Incomplete handler, missing operation " + missing.sig.decl.name,
-        "effect",
-      );
-    const partial = [...declarations.values()].some((group) =>
-      group.some((s) => s.fixed?.size),
-    );
-    mask.set(trait.id, missing || (e.open && partial) ? ids : "all");
+    const methods = operations(b, trait);
+    if (!e.open) {
+      const missing = methods.find(({ sig }) => !declarations.has(sig.decl));
+      if (missing)
+        fail(
+          e.span,
+          "Incomplete handler, missing operation " + missing.sig.decl.name,
+          "effect",
+        );
+      mask.set(trait.id, "all");
+      continue;
+    }
+    const remaining = methods
+      .map(({ sig, family }) =>
+        family ? sig.decl.span.start : operationInfo(b.world, sig).id,
+      )
+      .filter((key) => !ids.has(key));
+    mask.set(trait.id, remaining.length ? { ids, remaining } : "all");
   }
   return { mask, selections, trait: undefined };
 }
