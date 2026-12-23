@@ -1,0 +1,4 @@
+pub fn main() -> i32
+  let first = (n: i32) => n + 1
+  let second = first
+  if first == second then: 1 else: 0

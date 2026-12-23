@@ -28,7 +28,8 @@ export class Sources {
     const file = this.#options.entryPath;
     const source = this.#read(file);
     const span = { file, start: 0, end: 0 };
-    if (source === undefined) fail(span, `Cannot resolve entry module '${file}'`, "resolve");
+    if (source === undefined)
+      fail(span, `Cannot resolve entry module '${file}'`, "resolve");
 
     const relative = file.startsWith(this.#root)
       ? file.slice(this.#root.length)
@@ -43,7 +44,10 @@ export class Sources {
     let owner = "src";
     for (let depth = 1; depth < segments.length; depth++) {
       const part = segments.slice(0, depth);
-      if (this.#read(this.#root + part.join("/") + "/pkg.voyd") !== undefined) {
+      if (
+        this.#checkPair(this.#root + part.join("/"), span).manifest !==
+        undefined
+      ) {
         owner = ["src", ...part].join("::");
       }
     }
@@ -60,43 +64,72 @@ export class Sources {
         name,
         file: name,
         source: this.#options.std![name],
-        package: name.startsWith("std::") ? "std" : name.split("::").slice(0, 2).join("::"),
+        package: name.startsWith("std::")
+          ? "std"
+          : name.split("::").slice(0, 2).join("::"),
         trusted: true,
       };
     }
     const [root, ...parts] = name.split("::");
     // Quoted names can denote operators. They never become path components.
     if (parts.some((part) => !identifier.test(part))) return;
-    const dir = root === "src" ? this.#root : root === "pkg" ? this.#package(parts.shift()) : undefined;
+    const dir =
+      root === "src"
+        ? this.#root
+        : root === "pkg"
+          ? this.#package(parts.shift())
+          : undefined;
     if (dir === undefined) return;
     // A manifest denotes its containing directory, never a child named pkg.
     if (parts.at(-1) === "pkg") return;
     if (!parts.length) {
       const file = dir + "pkg.voyd";
       const source = this.#read(file);
-      return source === undefined ? undefined : { file, source, name, package: name, trusted: false };
+      return source === undefined
+        ? undefined
+        : { file, source, name, package: name, trusted: false };
     }
     const base = dir + parts.join("/");
     const { module, manifest } = this.#checkPair(base, span);
     if (module !== undefined) {
-      return { file: base + ".voyd", source: module, name, package: owner, trusted: false };
+      return {
+        file: base + ".voyd",
+        source: module,
+        name,
+        package: owner,
+        trusted: false,
+      };
     }
     if (manifest !== undefined) {
-      return { file: base + "/pkg.voyd", source: manifest, name, package: name, trusted: false };
+      return {
+        file: base + "/pkg.voyd",
+        source: manifest,
+        name,
+        package: name,
+        trusted: false,
+      };
     }
   }
 
   hasBuiltin(name: string): boolean {
     const builtins = this.#options.std;
-    return !!builtins && (name.startsWith("std::") || name.startsWith("pkg::")) &&
-      Object.hasOwn(builtins, name);
+    return (
+      !!builtins &&
+      (name === "std" ||
+        name.startsWith("std::") ||
+        name.startsWith("pkg::")) &&
+      Object.hasOwn(builtins, name)
+    );
   }
 
   #package(name?: string): string | undefined {
     if (!name || this.hasBuiltin("pkg::" + name)) return;
     if (!this.#packages.has(name)) {
       const { packages, resolvePackage } = this.#options;
-      const path = packages && Object.hasOwn(packages, name) ? packages[name] : resolvePackage?.(name);
+      const path =
+        packages && Object.hasOwn(packages, name)
+          ? packages[name]
+          : resolvePackage?.(name);
       this.#packages.set(name, path === undefined ? undefined : prefix(path));
     }
     return this.#packages.get(name);
@@ -106,16 +139,22 @@ export class Sources {
     const module = this.#read(base + ".voyd");
     const manifest = this.#read(base + "/pkg.voyd");
     if (module !== undefined && manifest !== undefined) {
-      fail(span, `Ambiguous module: '${base}.voyd' and '${base}/pkg.voyd' define the same path`, "resolve");
+      fail(
+        span,
+        `Ambiguous module: '${base}.voyd' and '${base}/pkg.voyd' define the same path`,
+        "resolve",
+      );
     }
     return { module, manifest };
   }
 
   #read(file: string) {
-    if (!this.#files.has(file)) this.#files.set(file, this.#options.readFile?.(file));
+    if (!this.#files.has(file))
+      this.#files.set(file, this.#options.readFile?.(file));
     return this.#files.get(file);
   }
 }
 
 const identifier = /^[\p{ID_Start}_][\p{ID_Continue}_]*$/u;
-const prefix = (path: string): string => path && !path.endsWith("/") ? path + "/" : path;
+const prefix = (path: string): string =>
+  path && !path.endsWith("/") ? path + "/" : path;

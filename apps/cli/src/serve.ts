@@ -1,7 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { createSdk } from "@voyd-lang/sdk";
 import type { Options } from "./commands.js";
-import { CompilationFailure } from "./diagnostics.js";
+import {
+  checkCompilation,
+  CompilationFailure,
+  reportError,
+} from "./diagnostics.js";
 import { entryFile } from "./files.js";
 import { withGrants } from "./grants.js";
 
@@ -12,14 +16,22 @@ type ListenerOptions = {
   requestOutput?: boolean;
   requestTime?: boolean;
   requestAdapter: string[];
+  requestCapability: string[];
 };
 
-export const serve = async (path: string, options: Options, listener: ListenerOptions) => {
+export const serve = async (
+  path: string,
+  options: Options,
+  listener: ListenerOptions,
+) => {
   const entryPath = entryFile(path);
   const permissions = {
+    request: true,
+    debug: options.debug,
     allowOutput: listener.requestOutput,
     allowTime: listener.requestTime,
     allowAdapter: listener.requestAdapter,
+    allowCapability: listener.requestCapability,
   };
   await withGrants(entryPath, options, (run) =>
     withGrants(entryPath, permissions, async (request) => {
@@ -33,9 +45,18 @@ export const serve = async (path: string, options: Options, listener: ListenerOp
         client: listener.client ? await readFile(listener.client) : undefined,
         run,
         request,
+        onRequestError(error, { method, path }) {
+          console.error(`${method} ${path} failed`);
+          reportError(error, { debug: options.debug, request: true });
+        },
       });
-      if (!app.success) throw new CompilationFailure(app.diagnostics);
-      const stop = () => { void app.close(); };
+      if (!app.success)
+        throw new CompilationFailure(app.diagnostics, app.analysis.sources);
+      checkCompilation(app.result);
+      const stop = () => {
+        // app.closed below propagates the same rejection.
+        void app.close().catch(() => undefined);
+      };
       process.once("SIGINT", stop);
       process.once("SIGTERM", stop);
       try {

@@ -1,0 +1,26 @@
+//! Strict seven-bit text. All code points from 0 to 127 are representable.
+
+use std::encoding::errors::EncodingError
+
+/// Reject a non-ASCII scalar at the first byte of its UTF-8 representation.
+pub fn encode(text: StringSlice) -> Result<Bytes, EncodingError>
+  validate(text.to_bytes())
+
+/// Encode a complete string, including embedded zero bytes.
+pub fn encode(text: String) -> Result<Bytes, EncodingError>
+  encode(text.as_slice())
+
+/// Decode bytes without masking high bits or replacing errors.
+pub fn decode(bytes: Bytes) -> Result<String, EncodingError>
+  let checked = validate(bytes)?
+  match from_utf8(checked)
+    Ok { value }: Ok { value }
+    Err: panic("ASCII validation allowed invalid UTF-8")
+
+fn validate(bytes: Bytes) -> Result<Bytes, EncodingError>
+  var index = 0
+  for byte in bytes:
+    if byte >= 128:
+      return Err { error: EncodingError { index, message: "Non-ASCII byte" } }
+    index += 1
+  Ok { value: bytes }

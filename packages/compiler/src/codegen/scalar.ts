@@ -15,20 +15,20 @@ type Float = "f32" | "f64";
 type Binary = Extract<IR, { kind: "binary" }>;
 type Unary = Extract<IR, { kind: "unary" }>;
 
-export function literal(runtime: Runtime, node: Extract<IR, { kind: "literal" }>): Expr {
+export function literal(mod: binaryen.Module, node: Extract<IR, { kind: "literal" }>): Expr {
   const { value, type, span } = node;
-  const { mod } = runtime;
   if (type === "void") return mod.nop();
   if (value === null) return mod.ref.null(binaryen.externref);
   switch (type) {
     case "bool":
-    case "i32": return mod.i32.const(Number(value));
-    case "i64": return long(mod, BigInt(value));
-    case "f32": return mod.f32.const(Number(value));
-    case "f64": return mod.f64.const(Number(value));
-  }
-  if (typeof value === "string") {
-    return runtime.invoke("string", { span, type, inputs: [], name: value }, []);
+    case "i32":
+      return mod.i32.const(Number(value));
+    case "i64":
+      return long(mod, BigInt(value));
+    case "f32":
+      return mod.f32.const(Number(value));
+    case "f64":
+      return mod.f64.const(Number(value));
   }
   fail(span, `Unknown literal type ${type}`, "emit.literal");
 }
@@ -44,20 +44,30 @@ export function binary(ctx: ScalarContext, node: Binary, args: [Expr, Expr]): Ex
     const width = type === "bool" ? "i32" : type;
     const int = mod[width];
     switch (node.op) {
-      case "==": return int.eq(a, b);
-      case "!=": return int.ne(a, b);
-      case "<": return int.lt_s(a, b);
-      case "<=": return int.le_s(a, b);
-      case ">": return int.gt_s(a, b);
-      case ">=": return int.ge_s(a, b);
-      case "+%": return int.add(a, b);
-      case "-%": return int.sub(a, b);
-      case "*%": return int.mul(a, b);
+      case "==":
+        return int.eq(a, b);
+      case "!=":
+        return int.ne(a, b);
+      case "<":
+        return int.lt_s(a, b);
+      case "<=":
+        return int.le_s(a, b);
+      case ">":
+        return int.gt_s(a, b);
+      case ">=":
+        return int.ge_s(a, b);
+      case "+%":
+        return int.add(a, b);
+      case "-%":
+        return int.sub(a, b);
+      case "*%":
+        return int.mul(a, b);
       case "+":
       case "-":
       case "*":
       case "/":
-      case "%": return checkedInteger({ ctx, node, width, args });
+      case "%":
+        return checkedInteger({ ctx, node, width, args });
     }
   }
   fail(node.span, `Unknown ${type} binary operator ${node.op}`, "emit.operator");
@@ -67,6 +77,17 @@ export function unary(ctx: ScalarContext, node: Unary, value: Expr): Expr {
   const { mod } = ctx;
   const from = node.value.type;
   if (node.op === "not") return mod.i32.eqz(value);
+  if (from === "f32" || from === "f64") {
+    switch (node.op) {
+      case "abs":
+      case "ceil":
+      case "floor":
+      case "nearest":
+      case "sqrt":
+      case "trunc":
+        return mod[from][node.op](value);
+    }
+  }
   if (node.op === "-") {
     if (from === "f32" || from === "f64") return mod[from].neg(value);
     if (from === "i32" || from === "i64") {
@@ -98,21 +119,36 @@ export function unary(ctx: ScalarContext, node: Unary, value: Expr): Expr {
 
 function floating(float: binaryen.Module[Float], node: Binary, [a, b]: [Expr, Expr]): Expr {
   switch (node.op) {
-    case "+": return float.add(a, b);
-    case "-": return float.sub(a, b);
-    case "*": return float.mul(a, b);
-    case "/": return float.div(a, b);
-    case "==": return float.eq(a, b);
-    case "!=": return float.ne(a, b);
-    case "<": return float.lt(a, b);
-    case "<=": return float.le(a, b);
-    case ">": return float.gt(a, b);
-    case ">=": return float.ge(a, b);
+    case "+":
+      return float.add(a, b);
+    case "-":
+      return float.sub(a, b);
+    case "*":
+      return float.mul(a, b);
+    case "/":
+      return float.div(a, b);
+    case "==":
+      return float.eq(a, b);
+    case "!=":
+      return float.ne(a, b);
+    case "<":
+      return float.lt(a, b);
+    case "<=":
+      return float.le(a, b);
+    case ">":
+      return float.gt(a, b);
+    case ">=":
+      return float.ge(a, b);
   }
   fail(node.span, `Unknown floating operator ${node.op}`, "emit.operator");
 }
 
-function checkedInteger({ ctx, node, width, args: [a, b] }: {
+function checkedInteger({
+  ctx,
+  node,
+  width,
+  args: [a, b],
+}: {
   ctx: ScalarContext;
   node: Binary;
   width: Integer;
@@ -129,22 +165,37 @@ function checkedInteger({ ctx, node, width, args: [a, b] }: {
   const left = temporary(ctx, width);
   const right = temporary(ctx, width);
   const evaluate = [left.set(a), right.set(b)];
-  const signedOverflow = () => mod.i32.and(int.eq(left.get(), minimum(mod, width)),
-    int.eq(right.get(), width === "i64" ? long(mod, -1n) : mod.i32.const(-1)));
+  const signedOverflow = () =>
+    mod.i32.and(
+      int.eq(left.get(), minimum(mod, width)),
+      int.eq(right.get(), width === "i64" ? long(mod, -1n) : mod.i32.const(-1)),
+    );
   if (op === "/" || op === "%") {
-    const nonzero = mod.if(int.eqz(right.get()), ctx.runtime.panic(span, "Integer division by zero"));
+    const nonzero = mod.if(
+      int.eqz(right.get()),
+      ctx.runtime.panic(span, "Integer division by zero"),
+    );
     const calculate = op === "/" ? int.div_s : int.rem_s;
-    return ctx.sequence([...evaluate, nonzero,
+    return ctx.sequence([
+      ...evaluate,
+      nonzero,
       ...(op === "/" ? [guard(ctx, span, signedOverflow())] : []),
-      calculate(left.get(), right.get())]);
+      calculate(left.get(), right.get()),
+    ]);
   }
   const result = temporary(ctx, "i64");
   const overflow = () => {
     if (op === "*") {
       // Check the inverse operation only when the division is well-defined.
-      return mod.if(int.eqz(right.get()), mod.i32.const(0),
-        mod.if(signedOverflow(), mod.i32.const(1),
-          int.ne(int.div_s(result.get(), right.get()), left.get())));
+      return mod.if(
+        int.eqz(right.get()),
+        mod.i32.const(0),
+        mod.if(
+          signedOverflow(),
+          mod.i32.const(1),
+          int.ne(int.div_s(result.get(), right.get()), left.get()),
+        ),
+      );
     }
     // Addition overflows on equal operand signs and a changed result sign.
     // Subtraction overflows on opposite operand signs and a changed sign.
@@ -153,8 +204,12 @@ function checkedInteger({ ctx, node, width, args: [a, b] }: {
     const unsafe = op === "+" ? int.xor(signs, long(mod, -1n)) : signs;
     return int.lt_s(int.and(unsafe, changed), long(mod, 0n));
   };
-  return ctx.sequence([...evaluate, result.set(int[math](left.get(), right.get())),
-    guard(ctx, span, overflow()), result.get()]);
+  return ctx.sequence([
+    ...evaluate,
+    result.set(int[math](left.get(), right.get())),
+    guard(ctx, span, overflow()),
+    result.get(),
+  ]);
 }
 
 function narrow(ctx: ScalarContext, span: Span, wide: Expr): Expr {
@@ -167,7 +222,13 @@ function narrow(ctx: ScalarContext, span: Span, wide: Expr): Expr {
   ]);
 }
 
-function truncate({ ctx, from, to, value, span }: {
+function truncate({
+  ctx,
+  from,
+  to,
+  value,
+  span,
+}: {
   ctx: ScalarContext;
   from: Float;
   to: Integer;
@@ -177,8 +238,10 @@ function truncate({ ctx, from, to, value, span }: {
   const float = ctx.mod[from];
   const n = temporary(ctx, from);
   const limit = to === "i32" ? 2 ** 31 : 2 ** 63;
-  const valid = ctx.mod.i32.and(float.ge(n.get(), float.const(-limit)),
-    float.lt(n.get(), float.const(limit)));
+  const valid = ctx.mod.i32.and(
+    float.ge(n.get(), float.const(-limit)),
+    float.lt(n.get(), float.const(limit)),
+  );
   return ctx.sequence([
     n.set(float.trunc(value)),
     guard(ctx, span, ctx.mod.i32.eqz(valid)),

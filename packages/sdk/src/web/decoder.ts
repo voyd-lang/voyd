@@ -2,7 +2,7 @@ import type { IncomingMessage } from "node:http";
 import type { Context } from "@voyd-lang/js-host";
 import {
   planFor,
-  prepareDecoder,
+  prepareJsonDecoder,
   VoydDataError,
   type Field,
   type Plan,
@@ -25,7 +25,7 @@ type InputReader = (input: RequestInput) => unknown;
 type Decoder = {
   parameters: Parameter[];
   requestBody?: RequestBody;
-  decode: (input: RequestInput) => Promise<unknown[]>;
+  decode: (execution: Context, input: RequestInput) => Promise<unknown[]>;
 };
 
 /** Type resolution, field matching and scalar reader selection happen once. */
@@ -35,12 +35,14 @@ export function prepareRequest({
   pathNames,
   api,
   method,
+  stats,
 }: {
   ctx: Context;
   type?: string;
   pathNames: Set<string>;
   api: OpenApi;
   method: string;
+  stats: { decoderPreparations: number };
 }): Decoder {
   if (!type) {
     checkPath(pathNames, []);
@@ -68,18 +70,19 @@ export function prepareRequest({
     return { field, read: (input: RequestInput) => readBody(field, input) };
   });
 
-  const decoder = prepareDecoder(ctx, type);
+  const decoder = prepareJsonDecoder(ctx, type);
+  stats.decoderPreparations++;
   return {
     parameters,
     requestBody,
-    async decode(input) {
+    async decode(execution, input) {
       const record: Record<string, unknown> = Object.create(null);
       for (const { field, read } of readers) {
         const value = await read(input);
         if (value !== undefined) record[field.name] = value;
       }
       try {
-        return [decoder(record)];
+        return [decoder(record, execution)];
       } catch (error) {
         if (!(error instanceof VoydDataError)) throw error;
         throw new Rejection(400, error.category + " at " + error.path);
@@ -256,63 +259,36 @@ async function readBody(field: Field, { request, maxBodyBytes }: RequestInput) {
   if (media !== "application/json" && !media?.endsWith("+json")) {
     throw new Rejection(415, "Expected a JSON request body");
   }
-  let data: unknown;
   try {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(
       Buffer.concat(chunks),
     );
-    data = JSON.parse(text);
-  } catch {
+    return parseBody(text);
+  } catch (error) {
+    if (error instanceof Rejection) throw error;
     throw new Rejection(400, "Invalid JSON at $.body");
   }
-  return wireInput(field.type, data);
 }
 
-/** Only adapt values that JSON cannot express. Validation belongs to the shared codec. */
-function wireInput(plan: Plan, value: unknown, depth = 0): unknown {
-  if (depth > 128) throw new Rejection(400, "JSON nesting limit exceeded");
-  const next = (child: Plan, input: unknown) =>
-    wireInput(child, input, depth + 1);
-  switch (plan.kind) {
-    case "primitive":
-      if (
-        (plan.scalar === "i64" || plan.scalar === "Bytes") &&
-        typeof value === "string"
-      ) {
-        return scalarReader(plan, "$.body")(value);
-      }
-      if (typeof value === "number" && !Number.isFinite(value)) {
-        throw new Rejection(400, "Non-finite number at $.body");
-      }
-      return value;
-    case "custom":
-      return next(plan.representation, value);
-    case "array":
-      return Array.isArray(value)
-        ? value.map((item) => next(plan.element, item))
-        : value;
-    case "tuple":
-      return Array.isArray(value)
-        ? value.map((item, i) =>
-            plan.items[i] ? next(plan.items[i], item) : item,
-          )
-        : value;
-    case "record":
-    case "union": {
-      if (typeof value !== "object" || value === null || Array.isArray(value))
-        return value;
-      const input = value as Record<string, unknown>;
-      if (plan.kind === "union") {
-        const choice = plan.variants.find(
-          (variant) => variant.tag === input.$variant,
-        );
-        return choice ? next(choice.payload, input) : input;
-      }
-      for (const child of plan.fields) {
-        if (Object.hasOwn(input, child.name))
-          input[child.name] = next(child.type, input[child.name]);
-      }
-      return input;
+function parseBody(text: string): unknown {
+  const body: unknown = JSON.parse(text);
+  // JSON.parse silently replaces repeated keys. Scan only valid JSON, honoring
+  // quoted strings and escapes so "id" and "\u0069d" collide in the same object.
+  const objects: Set<string>[] = [];
+  for (const [token] of text.matchAll(/[{}]|"(?:\\.|[^"\\])*"(?:\s*:)?/g)) {
+    if (token === "{") {
+      if (objects.length >= 128)
+        throw new Rejection(400, "JSON nesting limit exceeded at $.body");
+      objects.push(new Set());
+    } else if (token === "}") {
+      objects.pop();
+    } else if (token.endsWith(":")) {
+      const fields = objects.at(-1)!;
+      const key: string = JSON.parse(token.slice(0, -1));
+      if (fields.has(key))
+        throw new Rejection(400, "Duplicate field in $.body");
+      fields.add(key);
     }
   }
+  return body;
 }

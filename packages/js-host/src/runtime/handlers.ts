@@ -17,9 +17,15 @@ type Installed = Clauses & {
 };
 export type Handler = Prompt | Installed;
 
-export function install(ctx: Invocation, site: Site, [body, ...callbacks]: Closure[]) {
+export function install(
+  ctx: Invocation,
+  site: Site,
+  [body, ...callbacks]: Closure[],
+) {
   const handlers: Installed = {
-    ...clauses(ctx, site, callbacks), kind: "with", access: { writing: false, readers: 0 },
+    ...clauses(ctx, site, callbacks),
+    kind: "with",
+    access: { writing: false, readers: 0 },
   };
   return ctx.call(body, [], { ...ctx.scope, handlers });
 }
@@ -29,14 +35,19 @@ export function install(ctx: Invocation, site: Site, [body, ...callbacks]: Closu
  * body's result. A resume operation switches that destination to its clause.
  * Once the clause returns, its result flows to the previous destination.
  */
-export function prompt(ctx: Invocation, site: Site, [body, ...callbacks]: Closure[]) {
+export function prompt(
+  ctx: Invocation,
+  site: Site,
+  [body, ...callbacks]: Closure[],
+) {
   const handlers: Prompt = { ...clauses(ctx, site, callbacks), kind: "prompt" };
   const start = () => ctx.call(body, [], { ...ctx.scope, handlers });
-  if (ctx.scope.sync) {
+  if (ctx.synchronous) {
     try {
       return start();
     } catch (error) {
-      if (error instanceof Abandon && error.prompt === handlers) return error.value;
+      if (error instanceof Abandon && error.prompt === handlers)
+        return error.value;
       throw error;
     }
   }
@@ -51,11 +62,17 @@ export function callTask(ctx: Invocation, fn: Closure, task: Task): unknown {
     if (!handler) return start();
     return fork(handler.parent, (parent) => {
       if (handler.kind === "with") return start({ ...handler, parent });
-      const delimiter: Prompt = { kind: "prompt", callbacks: handler.callbacks, parent };
+      const delimiter: Prompt = {
+        kind: "prompt",
+        callbacks: handler.callbacks,
+        parent,
+      };
       return runPrompt(delimiter, () => start(delimiter));
     });
   };
-  return fork(ctx.scope.handlers, (handlers) => ctx.call(fn, [], { ...ctx.scope, task, handlers }));
+  return fork(ctx.scope.handlers, (handlers) =>
+    ctx.call(fn, [], { ...ctx.scope, task, handlers }),
+  );
 }
 
 function runPrompt(handlers: Prompt, start: () => unknown) {
@@ -80,18 +97,33 @@ export function perform(ctx: Invocation, site: Site, args: unknown[]): unknown {
     const callback = handler.callbacks.get(operation.id);
     if (!callback) continue;
     if (handler.kind === "with") {
-      return callInstalled(handler, !!operation.mutable, () => ctx.invoke(callback, args), ctx, site);
+      return callInstalled(
+        handler,
+        !!operation.mutable,
+        () => ctx.invoke(callback, args),
+        ctx,
+        site,
+      );
     }
     const parent = { ...ctx.scope, handlers: handler.parent };
-    const call = (continuation: Continuation | null) => ctx.call(callback, [continuation, ...args], parent);
+    const call = (continuation: Continuation | null) =>
+      ctx.call(callback, [continuation, ...args], parent);
     if (operation.mode === "tail") return call(null);
     return callResumable(ctx, handler, call);
   }
   return hostCall(ctx, site, args);
 }
 
-export function resume(ctx: Invocation, site: Site, [continuation, value]: unknown[]) {
-  if (!(continuation instanceof Continuation) || !continuation.active || continuation.used) {
+export function resume(
+  ctx: Invocation,
+  site: Site,
+  [continuation, value]: unknown[],
+) {
+  if (
+    !(continuation instanceof Continuation) ||
+    !continuation.active ||
+    continuation.used
+  ) {
     return ctx.panic(site.span, "Continuation is no longer active");
   }
   ctx.requireAsync(site);
@@ -103,12 +135,17 @@ export function resume(ctx: Invocation, site: Site, [continuation, value]: unkno
 }
 
 function clauses(ctx: Invocation, site: Site, callbacks: Closure[]): Clauses {
-  const entries = (site.names ?? []).map((name, i) => [name, callbacks[i]] as const);
+  const entries = (site.names ?? []).map(
+    (name, i) => [name, callbacks[i]] as const,
+  );
   return { callbacks: new Map(entries), parent: ctx.scope.handlers };
 }
 
 class Abandon {
-  constructor(readonly prompt: Prompt, readonly value: unknown) {}
+  constructor(
+    readonly prompt: Prompt,
+    readonly value: unknown,
+  ) {}
 }
 
 class Continuation {
@@ -118,9 +155,13 @@ class Continuation {
   constructor(readonly prompt: Prompt) {}
 }
 
-function callResumable(ctx: Invocation, delimiter: Prompt, call: (c: Continuation) => unknown) {
+function callResumable(
+  ctx: Invocation,
+  delimiter: Prompt,
+  call: (c: Continuation) => unknown,
+) {
   const continuation = new Continuation(delimiter);
-  if (ctx.scope.sync) {
+  if (ctx.synchronous) {
     try {
       const value = call(continuation);
       throw new Abandon(delimiter, value);
@@ -156,7 +197,11 @@ function callResumable(ctx: Invocation, delimiter: Prompt, call: (c: Continuatio
 }
 
 function callInstalled(
-  handler: Installed, mutable: boolean, call: () => unknown, ctx: Invocation, site: Site,
+  handler: Installed,
+  mutable: boolean,
+  call: () => unknown,
+  ctx: Invocation,
+  site: Site,
 ): unknown {
   if (handler.access.writing || (mutable && handler.access.readers)) {
     ctx.panic(site.span, "Conflicting access to an installed receiver");

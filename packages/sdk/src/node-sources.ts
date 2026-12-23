@@ -11,17 +11,14 @@ export const loadNodeSources: SourceLoader = (options) => {
   const sourceRoot = absolute(options.roots?.src ??
     (virtual && !path.isAbsolute(entry) ? ".voyd/src" : detectSrcRootForPath(entry)));
   const entryPath = absolute(virtual ? path.resolve(sourceRoot, entry) : entry);
-  const packages = Object.fromEntries(
-    Object.entries(options.packages ?? {}).map(([name, root]) => [name, absolute(root)]),
-  );
-  const inputs = loadSources({ options: { ...options, packages }, entryPath, sourceRoot });
-  const packageRoots = new Set(Object.values(packages));
+  const inputs = loadSources({ options, entryPath, sourceRoot });
+  const packageRoots = new Set(Object.values(inputs.packages ?? {}));
   const pkgDirs = [
     ...(options.pkgDirs ?? []),
     ...(options.roots?.pkgDirs ?? []),
     ...(options.roots?.pkg ? [options.roots.pkg] : []),
   ].map((dir) => absolute(path.resolve(sourceRoot, dir)));
-  const filesystem = inputs.source === undefined || options.roots?.src !== undefined;
+  const filesystem = !virtual || options.roots?.src !== undefined;
   const resolvePackage = createPackageResolver({ sourceRoot, pkgDirs, discover: filesystem });
   const read = (file: string) => {
     const source = inputs.readFile?.(file);
@@ -42,6 +39,8 @@ export const loadNodeSources: SourceLoader = (options) => {
     source,
     readFile: read,
     resolvePackage(name) {
+      const memory = inputs.resolvePackage?.(name);
+      if (memory) return memory;
       try {
         const root = resolvePackage(name);
         if (root) packageRoots.add(root);

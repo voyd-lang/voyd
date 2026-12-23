@@ -1,5 +1,5 @@
 import type { Context } from "@voyd-lang/js-host";
-import { planFor, toHost } from "@voyd-lang/js-host/data.js";
+import { encodeJson, planFor, toHost } from "@voyd-lang/js-host/data.js";
 import { typeOf } from "@voyd-lang/js-host/values.js";
 import { renderVxToString } from "@voyd-lang/vx-dom/server";
 import type { Content, OpenApi, Operation, Schema } from "./schema.js";
@@ -46,6 +46,7 @@ export function prepareResponse({
     info?.kind === "union" &&
     info.variants?.every((id) => id.startsWith("Html::"));
   const resultTypes = isView ? [type] : (info?.variants ?? [type]);
+  let explicitStatus = false;
   for (const id of resultTypes) {
     if (id === "void") continue;
     const result = planFor(types, id);
@@ -54,9 +55,11 @@ export function prepareResponse({
     else if (id === "Bytes")
       add("application/octet-stream", { type: "string", format: "binary" });
     else if (id === "pkg::web::Response") {
+      explicitStatus = true;
       add("text/plain", { type: "string" });
       add("text/html", { type: "string" });
     } else if (id.startsWith("pkg::web::Json<") && result.kind === "record") {
+      explicitStatus = true;
       const payload = result.fields.find((field) => field.name === "value");
       if (!payload) throw new Error("Missing JSON payload type");
       add("application/json", api.schema(payload.type));
@@ -67,13 +70,16 @@ export function prepareResponse({
   }
   if (type === "void") responses["204"] = { description: "No content" };
   else responses["200"] = { description: "Successful response", content };
+  if (explicitStatus) {
+    responses.default = { description: "Status set by the handler", content };
+  }
 
-  async function encode(value: unknown): Promise<Reply> {
+  async function encode(execution: Context, value: unknown): Promise<Reply> {
     if (type === "void") return textReply("", 204);
     const id = resultTypes.length === 1 ? type : typeOf(value);
     if (!resultTypes.includes(id))
       throw new Error("Unexpected route response type " + id);
-    const data = toHost(ctx, id, value);
+    const data = toHost(execution, id, value);
     if (isView) return renderView(data, client);
     if (id === "String") return textReply(data as string);
     if (id === "Bytes")
@@ -103,22 +109,15 @@ export function prepareResponse({
 }
 
 export function jsonReply(data: unknown, status = 200): Reply {
-  const body = JSON.stringify(data, (_key, value) => {
-    if (typeof value === "bigint") return String(value);
-    if (value instanceof Uint8Array)
-      return Buffer.from(value).toString("base64");
-    if (typeof value === "number" && !Number.isFinite(value)) {
-      throw new Error("Cannot encode non-finite number as JSON");
-    }
-    return value;
-  });
-  return { status, contentType: json, body };
+  return { status, contentType: json, body: encodeJson(data) };
 }
 
 async function renderView(tree: unknown, client: boolean): Promise<Reply> {
   const { html: markup, hydrationData } = await renderVxToString({ tree });
   const page = [
-    '<!doctype html><html><head><meta charset="utf-8"></head><body>',
+    '<!doctype html><html><head><meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    "</head><body>",
     '<div id="voyd-app">',
     markup,
     "</div>",

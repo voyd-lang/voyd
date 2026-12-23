@@ -37,7 +37,7 @@ export type Definition = {
 export type Reference = { span: Span; definition: Span };
 export type Analysis = {
   sources?: Record<string,string>;
-  imports?: {name:string;definition:Span;scope:Span}[];
+  imports?: {name:string;definition:Span;scope:Span;module?:string}[];
   exports?: Record<string,{name:string;definition:Span;module?:string}[]>;
   modules: Record<string, Module>;
   definitions: Definition[];

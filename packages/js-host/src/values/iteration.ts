@@ -6,6 +6,7 @@ import type {
   Site,
 } from "../contract.js";
 import { copy, none, record, some, typeOf, type ValueRecord } from "./core.js";
+import { Deque } from "./deque.js";
 import { Table } from "./table.js";
 
 export const iterationPrimitives: Primitives = {
@@ -16,7 +17,7 @@ export const iterationPrimitives: Primitives = {
 type Integer = number | bigint;
 type Range = { start: Integer; end: Integer; inclusive: boolean };
 type Cursor = ValueRecord & {
-  source: unknown[] | Table | Range;
+  source: unknown[] | Deque | Table | Range;
   index: Integer;
   itemType: string;
   done: boolean;
@@ -28,7 +29,10 @@ function makeCursor(
   [source]: Parameters<Primitive>[2],
 ) {
   const itemType = ctx.artifact.types[site.type]?.args?.[0];
-  const range = !Array.isArray(source) && !(source instanceof Table);
+  const range =
+    !Array.isArray(source) &&
+    !(source instanceof Table) &&
+    !(source instanceof Deque);
   if (range && (source.start == null || source.end == null)) {
     return ctx.panic(site.span, "Iteration requires both range bounds");
   }
@@ -59,10 +63,10 @@ function next(place: Place<Cursor>) {
           }),
     );
   }
-  if (Array.isArray(source)) {
+  if (Array.isArray(source) || source instanceof Deque) {
     if (index >= source.length) return none;
     advance(place, Number(index) + 1);
-    return some(copy(source[Number(index)]));
+    return some(copy(source.at(Number(index))));
   }
   if (index > source.end || (!source.inclusive && index === source.end))
     return none;
@@ -75,5 +79,5 @@ function next(place: Place<Cursor>) {
 
 function advance(place: Place<Cursor>, index: Integer, done = false) {
   const cursor = place.get();
-  place.set(record(typeOf(cursor), { ...cursor, index, done }) as Cursor);
+  place.set(record(typeOf(cursor), { ...cursor, index, done }));
 }

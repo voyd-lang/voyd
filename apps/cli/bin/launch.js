@@ -6,14 +6,19 @@ import { fileURLToPath } from "node:url";
 export async function launch({ preferSource = false } = {}) {
   const source = new URL("../src/cli.ts", import.meta.url);
   const distribution = new URL("../dist/cli.js", import.meta.url);
-  const development = process.env.VOYD_USE_SRC === "1" || process.env.VOYD_DEV === "1";
+  const development =
+    process.env.VOYD_USE_SRC === "1" || process.env.VOYD_DEV === "1";
   const useDist = !development && process.env.VOYD_USE_DIST === "1";
-  const useSource = !useDist && existsSync(source) &&
+  const useSource =
+    !useDist &&
+    existsSync(source) &&
     (development || preferSource || !existsSync(distribution));
 
   if (!useSource) {
     if (!existsSync(distribution)) {
-      console.error("Voyd CLI build missing. Run npx turbo run build --filter=@voyd-lang/cli...");
+      console.error(
+        "Voyd CLI build missing. Run npx turbo run build --filter=@voyd-lang/cli...",
+      );
       process.exitCode = 1;
       return;
     }
@@ -22,12 +27,17 @@ export async function launch({ preferSource = false } = {}) {
   }
 
   // Resolve from this package even for entry files outside the checkout.
-  const child = spawn(process.execPath, [
-    "--conditions=development",
-    "--import", import.meta.resolve("tsx"),
-    fileURLToPath(source),
-    ...process.argv.slice(2),
-  ], { stdio: "inherit" });
+  const child = spawn(
+    process.execPath,
+    [
+      "--conditions=development",
+      "--import",
+      import.meta.resolve("tsx"),
+      fileURLToPath(source),
+      ...process.argv.slice(2),
+    ],
+    { stdio: "inherit" },
+  );
   const handlers = ["SIGINT", "SIGTERM", "SIGHUP"].map((signal) => {
     const forward = () => child.kill(signal);
     process.on(signal, forward);

@@ -30,7 +30,9 @@ ${starter.instructions}
 
   if (!dryRun) {
     if (!force && existsSync(target) && (await readdir(target)).length) {
-      throw new Error(`Directory ${target} is not empty. Use --force to replace starter files.`);
+      throw new Error(
+        `Directory ${target} is not empty. Use --force to replace starter files.`,
+      );
     }
     const paths = Object.keys(files);
     for (const file of paths) verifyDestination(target, file);
@@ -40,35 +42,50 @@ ${starter.instructions}
       await writeFile(path, files[file]!, { flag: force ? "w" : "wx" });
     }
   }
-  console.log(`${dryRun ? "Would create" : "Created"} ${template} project in ${target}`);
+  console.log(
+    `${dryRun ? "Would create" : "Created"} ${template} project in ${target}`,
+  );
   for (const file of Object.keys(files)) console.log(`  ${file}`);
-  if (!dryRun) console.log("Run npm install, npm test and npm run dev in the project directory.");
+  if (!dryRun)
+    console.log(
+      "Run npm install, npm test and npm run dev in the project directory.",
+    );
 };
 
-const manifest = (target: string, { template, published }: Bootstrap): string => {
+const manifest = (
+  target: string,
+  { template, published }: Bootstrap,
+): string => {
   const local = fileURLToPath(new URL("../../../", import.meta.url));
-  const checkout = !published && existsSync(join(local, "packages", "compiler", "package.json"));
+  const checkout =
+    !published &&
+    existsSync(join(local, "packages", "compiler", "package.json"));
   const { version } = createRequire(import.meta.url)("../package.json");
-  const spec = (path: string) => checkout ? pathToFileURL(join(local, path)).href : `^${version}`;
-  const name = basename(target).toLowerCase().replace(/[^a-z0-9-]+/g, "-");
-  return json({
-    name: name || "voyd-app",
-    private: true,
-    type: "module",
-    scripts: {
-      test: "voyd test src --fail-empty-tests",
-      check: "voyd --check src",
-      ...templates[template].scripts,
-    },
-    devDependencies: {
-      "@voyd-lang/cli": spec("apps/cli"),
-      ...(template === "vx-spa" && {
-        "@voyd-lang/sdk": spec("packages/sdk"),
-        "@voyd-lang/vx-dom": spec("packages/vx-dom"),
-        vite: "^7.3.5",
-      }),
-    },
-  }) + "\n";
+  const spec = (path: string) =>
+    checkout ? pathToFileURL(join(local, path)).href : `^${version}`;
+  const name = basename(target)
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-");
+  return (
+    json({
+      name: name || "voyd-app",
+      private: true,
+      type: "module",
+      scripts: {
+        test: "voyd test src --fail-empty-tests",
+        check: "voyd --check src",
+        ...templates[template].scripts,
+      },
+      devDependencies: {
+        "@voyd-lang/cli": spec("apps/cli"),
+        ...(template === "vx-spa" && {
+          "@voyd-lang/sdk": spec("packages/sdk"),
+          "@voyd-lang/vx-dom": spec("packages/vx-dom"),
+          vite: "^7.3.5",
+        }),
+      },
+    }) + "\n"
+  );
 };
 
 const verifyDestination = (root: string, file: string): void => {
@@ -77,7 +94,10 @@ const verifyDestination = (root: string, file: string): void => {
     path = join(path, segment);
     const info = lstatSync(path, { throwIfNoEntry: false });
     if (!info) return;
-    if (info.isSymbolicLink() || (segment === basename(file) ? !info.isFile() : !info.isDirectory())) {
+    if (
+      info.isSymbolicLink() ||
+      (segment === basename(file) ? !info.isFile() : !info.isDirectory())
+    ) {
       throw new Error(`Cannot create a starter file at ${path}`);
     }
   }

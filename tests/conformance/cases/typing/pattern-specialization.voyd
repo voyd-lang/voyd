@@ -1,0 +1,9 @@
+object Packet<T> { value: T }
+
+fn inspect(p: Packet<i32> | Packet<String>) -> i32
+  match p
+    Packet { value }: 1
+    else: 0
+
+pub fn main() -> i32
+  inspect(Packet<i32> { value: 5 })

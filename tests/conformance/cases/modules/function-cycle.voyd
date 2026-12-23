@@ -1,0 +1,7 @@
+let start: i32 = load()
+
+fn load() -> i32
+  start
+
+pub fn main() -> i32
+  0

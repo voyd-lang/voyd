@@ -20,7 +20,7 @@ export type { Analysis, Artifact, Diagnostic, Span } from "@voyd-lang/compiler";
 export type { EffectHandler, RunOptions } from "@voyd-lang/js-host";
 export { VoydPanic } from "@voyd-lang/js-host";
 export type { Operation, Metrics } from "@voyd-lang/lib/abi.js";
-export type * from "./tests.js";
+export type { TestCase, TestEvent, TestReporter, TestResult, TestRunOptions, TestRunSummary } from "./tests.js";
 
 export type OptimizationLevel = "none" | "release";
 export type ModuleRoots = {
@@ -59,8 +59,11 @@ export type VoydSdk = {
 };
 
 export const createCore = (load: SourceLoader, options: CreateSdkOptions): VoydSdk => {
-  // Only parsed modules are reusable. Every invocation resolves its current
-  // dependency graph and checks the requested mode before generating Wasm.
+  if (options.compilerCache !== undefined && !["memory", "none"].includes(options.compilerCache)) {
+    throw new TypeError(`Invalid compiler cache policy ${options.compilerCache}`);
+  }
+  // Keep the parsed modules of the last reachable graph. Rebuild all resolved
+  // types and code on every invocation, including after a private body edit.
   const parseCache: CompilerOptions["parseCache"] =
     options.compilerCache === "none" ? undefined : new Map();
   return {
@@ -68,6 +71,12 @@ export const createCore = (load: SourceLoader, options: CreateSdkOptions): VoydS
       try {
         const inputs = load(request);
         const result = compile({ ...inputs, parseCache });
+        if (parseCache) {
+          for (const [file, { module }] of parseCache) {
+            if (Object.hasOwn(result.analysis.modules, file)) freezeSyntax(module);
+            else parseCache.delete(file);
+          }
+        }
         return result.success ? executable(result) : result;
       } catch (error) {
         if (error instanceof SourceError) return failure(error);
@@ -76,6 +85,14 @@ export const createCore = (load: SourceLoader, options: CreateSdkOptions): VoydS
     },
     run: <T>(request: Parameters<typeof runWasm>[0]) => runWasm(request) as Promise<T>,
   };
+};
+
+// The public analysis and the parser cache share syntax. Client code should
+// never be able to mutate the following build through an earlier result.
+const freezeSyntax = (value: unknown): void => {
+  if (!value || typeof value !== "object" || Object.isFrozen(value)) return;
+  Object.freeze(value);
+  Object.values(value).forEach(freezeSyntax);
 };
 
 const failure = (error: SourceError): CompileFailureResult => {
@@ -93,14 +110,13 @@ const failure = (error: SourceError): CompileFailureResult => {
   };
 };
 
-const executable = (result: Extract<CompilerResult, { success: true }>): CompileSuccessResult => {
+const executable = async (result: Extract<CompilerResult, { success: true }>): Promise<CompileSuccessResult> => {
   const { artifact, wasm } = result;
   // Share compiled instructions across invocations. Each host gets a fresh
   // instance, including each native test in the same compilation.
-  let module: WebAssembly.Module | undefined;
-  const code = () => module ??= new WebAssembly.Module(wasm as Uint8Array<ArrayBuffer>);
-  const run = async <T>(options: RunOptions): Promise<T> =>
-    await runWasm({ ...options, wasm: code() }) as T;
+  const module = await WebAssembly.compile(wasm as Uint8Array<ArrayBuffer>);
+  const run = <T>(options: RunOptions): Promise<T> =>
+    runWasm({ ...options, wasm: module }) as Promise<T>;
   return {
     ...result,
     tests: artifact.tests,
@@ -109,8 +125,8 @@ const executable = (result: Extract<CompilerResult, { success: true }>): Compile
       return { functions: externalContracts(artifact) };
     },
     run,
-    runManaged: (options) => runManaged({ ...options, wasm: code() }),
-    measure: (options) => measureWasm({ ...options, wasm: code() }),
+    runManaged: (options) => runManaged({ ...options, wasm: module }),
+    measure: (options) => measureWasm({ ...options, wasm: module }),
     runTests: (options) => runTests(artifact.tests, run, options),
   };
 };

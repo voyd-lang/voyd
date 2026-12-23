@@ -1,8 +1,10 @@
 import type { Span } from "../source.js";
 export type Node = { span: Span };
 export type Named = Node & { name: string; nameSpan?: Span; doc?: string };
+/** Token spans exclude type arguments. The owner covers the path before the final ::, including any specialization. */
+type PathLocation = { nameSpan?: Span; ownerSpan?: Span; pathSpans?: Span[] };
 export type TypeNode = Node & (
-  | { kind: "name"; name: string; args: TypeNode[] }
+  | (PathLocation & { kind: "name"; name: string; args: TypeNode[] })
   | { kind: "union" | "intersection" | "tuple"; items: TypeNode[] }
   | { kind: "record"; fields: Field[] }
   | { kind: "fn"; params: Param[]; row?: Row; result: TypeNode }
@@ -24,7 +26,7 @@ export type Decl = FnDecl | (DeclBase & (
   | { kind: "trait"; generics: Generic[]; dependency?: TypeNode; methods: FnDecl[] }
   | { kind: "impl"; generics: Generic[]; trait?: TypeNode; target: TypeNode; methods: FnDecl[] }
   | { kind: "mod"; declarations: Decl[] }
-  | { kind: "use"; path: string; alias?: string }
+  | { kind: "use"; path: string; pathSpans?: Span[]; alias?: string }
   | { kind: "const"; type?: TypeNode; value: Expr }
 ));
 export type Module = Node & { declarations: Decl[]; noPrelude: boolean; doc?: string };
@@ -32,7 +34,7 @@ export type Pattern = Node & (
   | { kind: "bind"; name: string }
   | { kind: "tuple"; items: Pattern[] }
   | { kind: "record"; fields: (Named & { value: Pattern })[] }
-  | { kind: "variant"; name: string; nameSpan?: Span; args: TypeNode[]; as?: string; asSpan?: Span; fields: (Named & { value: Pattern })[] }
+  | (PathLocation & { kind: "variant"; name: string; args: TypeNode[]; as?: string; asSpan?: Span; fields: (Named & { value: Pattern })[] })
   | { kind: "else" }
 );
 export type Arg = Node & { label?: string; mutable: boolean; value: Expr };
@@ -42,7 +44,7 @@ export type Expr = Node & (
   | { kind: "string"; parts: (string | Expr)[] }
   | { kind: "bool"; value: boolean }
   | { kind: "void" | "break" | "continue" }
-  | { kind: "name"; name: string; args: TypeNode[]; ownerArgs?: TypeNode[] }
+  | (PathLocation & { kind: "name"; name: string; args: TypeNode[]; ownerArgs?: TypeNode[] })
   | { kind: "block" | "array" | "tuple"; items: Expr[] }
   | { kind: "let"; pattern: Pattern; mutable: boolean; type?: TypeNode; value: Expr }
   | { kind: "assign" | "binary"; op: string; left: Expr; right: Expr }
@@ -56,7 +58,7 @@ export type Expr = Node & (
   | { kind: "while"; condition: Expr; body: Expr }
   | { kind: "for"; pattern: Pattern; source: Expr; body: Expr }
   | { kind: "call"; callee: Expr; args: Arg[] }
-  | { kind: "member"; receiver: Expr; name: string; args: TypeNode[]; optional: boolean; trait?: TypeNode }
+  | (PathLocation & { kind: "member"; receiver: Expr; name: string; args: TypeNode[]; optional: boolean; trait?: TypeNode })
   | { kind: "index"; receiver: Expr; index: Expr }
   | { kind: "record"; type?: TypeNode; fields: (Node & { name?: string; value: Expr })[] }
   | { kind: "lambda"; params: Param[]; row?: Row; result?: TypeNode; body: Expr }

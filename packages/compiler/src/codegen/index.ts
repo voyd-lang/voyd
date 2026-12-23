@@ -27,7 +27,7 @@ export function emit(
     for (const fn of view.functions) emitFunction(runtime, fn, locations);
     validate(mod);
     if (options.optimize) {
-      optimizeBinaryenModule({ module: mod, profile: "standard" });
+      optimizeBinaryenModule(mod);
       validate(mod);
     }
     const { artifact } = runtime;

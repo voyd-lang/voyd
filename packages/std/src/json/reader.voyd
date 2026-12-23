@@ -1,0 +1,219 @@
+//! A bounded recursive-descent reader over a UTF-8 byte sequence.
+
+use std::data::all
+use std::json::errors::JsonError
+
+/// Parse exactly one JSON value, preserving object field order and duplicate
+/// fields for typed validation. Integer tokens must fit a signed i64.
+pub fn parse(source: StringSlice) -> Result<DataValue, JsonError>
+  var reader = Reader { source, bytes: source.to_bytes(), index: 0 }
+  let value = reader.read_value(0)?
+  reader.skip_space()
+  if reader.peek() != -1:
+    return reader.failure("Trailing input after JSON value")
+  Ok { value }
+
+/// Parse one complete string.
+pub fn parse(source: String) -> Result<DataValue, JsonError>
+  parse(source.as_slice())
+
+object Reader { source: StringSlice, bytes: Bytes, index: i32 }
+
+impl Reader
+  fn read_value(~self, depth: i32) -> Result<DataValue, JsonError>
+    self.skip_space()
+    if depth > 128:
+      return self.failure("JSON nesting limit exceeded")
+    let next = self.peek()
+    if
+      next == 123: self.read_object(depth)
+      next == 91: self.read_array(depth)
+      next == 34:
+        let text = self.read_string()?
+        Ok { value: DataString { value: text } }
+      next == 45 or digit(next): self.read_number()
+      next == 116 and self.word("true"): Ok { value: DataBool { value: true } }
+      next == 102 and self.word("false"): Ok { value: DataBool { value: false } }
+      next == 110 and self.word("null"): Ok { value: DataNull {} }
+      else: self.failure("Expected JSON value")
+
+  fn read_object(~self, depth: i32) -> Result<DataValue, JsonError>
+    self.index += 1
+    self.skip_space()
+    var fields = Array<DataField>()
+    if not self.take(125):
+      while true:
+        self.skip_space()
+        let name = self.read_string()?
+        self.skip_space()
+        if not self.take(58):
+          return self.failure("Expected colon after object key")
+        let value = self.read_value(depth + 1)?
+        fields.push(DataField { name, value })
+        self.skip_space()
+        if self.take(125):
+          break
+        if not self.take(44):
+          return self.failure("Expected comma or end of object")
+    Ok { value: DataObject { fields } }
+
+  fn read_array(~self, depth: i32) -> Result<DataValue, JsonError>
+    self.index += 1
+    self.skip_space()
+    var values = Array<DataValue>()
+    if not self.take(93):
+      while true:
+        values.push(self.read_value(depth + 1)?)
+        self.skip_space()
+        if self.take(93):
+          break
+        if not self.take(44):
+          return self.failure("Expected comma or end of array")
+    Ok { value: DataArray { values } }
+
+  fn read_string(~self) -> Result<String, JsonError>
+    if not self.take(34):
+      return self.failure("Expected a quoted string")
+    var output = ByteBuffer()
+    while self.peek() != 34:
+      if self.peek() < 32:
+        return self.failure("Unterminated string or unescaped control character")
+      if self.take(92):
+        let scalar = self.escape()?
+        write_scalar(~output, scalar)
+      else:
+        output.push(self.peek())
+        self.index += 1
+    self.index += 1
+    match from_utf8(output.as_bytes())
+      Ok { value }: Ok { value }
+      Err: self.failure("Invalid UTF-8 in JSON string")
+
+  fn escape(~self) -> Result<i32, JsonError>
+    let code = self.peek()
+    if code == -1:
+      return self.failure("Unterminated escape")
+    self.index += 1
+    if
+      code == 34 or code == 47 or code == 92: Ok { value: code }
+      code == 98: Ok { value: 8 }
+      code == 102: Ok { value: 12 }
+      code == 110: Ok { value: 10 }
+      code == 114: Ok { value: 13 }
+      code == 116: Ok { value: 9 }
+      code == 117: self.unicode_escape()
+      else: self.failure("Unknown JSON escape")
+
+  fn unicode_escape(~self) -> Result<i32, JsonError>
+    let first = self.hex4()?
+    if first < 55296 or first > 57343:
+      return Ok { value: first }
+    if first >= 56320 or not self.take(92) or not self.take(117):
+      return self.failure("Expected a Unicode surrogate pair")
+    let second = self.hex4()?
+    if second < 56320 or second > 57343:
+      return self.failure("Expected a Unicode low surrogate")
+    Ok { value: 65536 + (first - 55296) * 1024 + second - 56320 }
+
+  fn hex4(~self) -> Result<i32, JsonError>
+    var value = 0
+    for i in 0..4:
+      let byte = self.peek()
+      let n =
+        if
+          digit(byte): byte - 48
+          byte >= 65 and byte <= 70: byte - 65 + 10
+          byte >= 97 and byte <= 102: byte - 97 + 10
+          else: -1
+      if n < 0:
+        return self.failure("Expected four hexadecimal digits")
+      value = value * 16 + n
+      self.index += 1
+    Ok { value }
+
+  fn read_number(~self) -> Result<DataValue, JsonError>
+    let start = self.index
+    self.take(45)
+    if self.take(48):
+      if digit(self.peek()):
+        return self.failure("Leading zero in JSON number")
+    else:
+      if not self.digits():
+        return self.failure("Expected integer digits")
+    var decimal = self.take(46)
+    if decimal and not self.digits():
+      return self.failure("Expected fractional digits")
+    if self.take(101) or self.take(69):
+      decimal = true
+      if not self.take(43):
+        self.take(45)
+      if not self.digits():
+        return self.failure("Expected exponent digits")
+
+    let token = self.source.slice(bytes: start, len: self.index - start)
+    if decimal:
+      match parse_f64(token)
+        Some { value }: return Ok { value: DataF64 { value } }
+        None: return self.failure("Non-finite JSON number")
+    match token.parse_i64()
+      Err: self.failure("JSON integer exceeds signed 64-bit range")
+      Ok { value }:
+        if value >= -2147483648i64 and value <= 2147483647i64:
+          Ok { value: DataI32 { value: value.to_i32() } }
+        else:
+          Ok { value: DataI64 { value } }
+
+  fn digits(~self) -> bool
+    let start = self.index
+    while digit(self.peek()):
+      self.index += 1
+    self.index > start
+
+  fn peek(self) -> i32
+    self.bytes.get(self.index) ?? -1
+
+  fn take(~self, byte: i32) -> bool
+    if self.peek() != byte:
+      return false
+    self.index += 1
+    true
+
+  fn word(~self, text: String) -> bool
+    for byte in text.to_bytes():
+      if not self.take(byte):
+        return false
+    true
+
+  fn skip_space(~self) -> void
+    while true:
+      let n = self.peek()
+      if n != 32 and n != 9 and n != 13 and n != 10:
+        break
+      self.index += 1
+
+  fn failure(self, message: String) -> Err<JsonError>
+    Err { error: JsonError { index: self.index, message } }
+
+fn digit(n: i32) -> bool = n >= 48 and n <= 57
+
+// Only a token that has already passed the JSON number grammar reaches this
+// operation. Decimal rounding follows the host's correctly rounded f64 parser.
+@intrinsic(id: "string_parse_f64")
+fn parse_f64(text: StringSlice) -> Optional<f64>
+
+fn write_scalar(~output: ByteBuffer, n: i32) -> void
+  if
+    n < 128:
+      output.push(n)
+    n < 2048:
+      output.push(192 + n / 64)
+      output.push(128 + n % 64)
+    n < 65536:
+      output.push(224 + n / 4096)
+      output.push(128 + n / 64 % 64)
+      output.push(128 + n % 64)
+    else:
+      output.push(240 + n / 262144)
+      output.push(128 + n / 4096 % 64)
+      output.push(128 + n / 64 % 64)
+      output.push(128 + n % 64)

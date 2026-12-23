@@ -3,7 +3,9 @@ import type { Cursor } from "./lexer.js";
 
 /** Intersections bind more tightly than unions. */
 export const parseType = (p: Cursor): TypeNode =>
-  combine(p, "union", () => combine(p, "intersection", () => primaryType(p)));
+  p.nested(() =>
+    combine(p, "union", () => combine(p, "intersection", () => primaryType(p))),
+  );
 
 const combine = (
   p: Cursor,
@@ -42,10 +44,7 @@ const primaryType = (p: Cursor): TypeNode => {
   }
   if (p.at("~"))
     p.error("Mutable access is a parameter permission, not a type");
-  const { name, args, ownerArgs } = path(p, "type");
-  if (ownerArgs && args.length)
-    p.error("Unexpected second type argument list", start);
-  return { kind: "name", name, args: ownerArgs ?? args, span: p.from(start) };
+  return namedType(p, path(p, "type"));
 };
 
 export const parseResult = (p: Cursor): TypeNode | undefined => {
@@ -54,7 +53,15 @@ export const parseResult = (p: Cursor): TypeNode | undefined => {
   if (!p.at("~")) return parseType(p);
   const start = p.advance();
   p.expect("self");
-  return { kind: "name", name: "~self", args: [], span: p.from(start) };
+  const span = p.from(start);
+  return {
+    kind: "name",
+    name: "~self",
+    args: [],
+    nameSpan: span,
+    pathSpans: [span],
+    span,
+  };
 };
 
 export const parseRow = (p: Cursor): Row | undefined => {
@@ -132,6 +139,7 @@ const maybeArgs = (p: Cursor, context: "type" | "value"): TypeNode[] => {
 export const path = (p: Cursor, context: "type" | "value") => {
   const start = p.name();
   const parts = [start.name];
+  const pathSpans = [start.span];
   let nameSpan = start.span;
   let ownerSpan: typeof nameSpan | undefined;
   let args = maybeArgs(p, context);
@@ -145,10 +153,29 @@ export const path = (p: Cursor, context: "type" | "value") => {
     p.advance();
     const part = p.name();
     parts.push(part.name);
+    pathSpans.push(part.span);
     nameSpan = part.span;
     args = maybeArgs(p, context);
   }
-  return { name: parts.join("::"), args, ownerArgs, span: p.from(start), nameSpan, ownerSpan };
+  return {
+    name: parts.join("::"),
+    args,
+    ownerArgs,
+    span: p.from(start),
+    nameSpan,
+    ownerSpan,
+    pathSpans,
+  };
+};
+
+export const namedType = (
+  p: Cursor,
+  qualified: ReturnType<typeof path>,
+): TypeNode => {
+  const { ownerArgs, args, ...info } = qualified;
+  if (ownerArgs && args.length)
+    p.error("Unexpected second type argument list", qualified);
+  return { kind: "name", ...info, args: ownerArgs ?? args };
 };
 
 type ParameterContext =
@@ -188,6 +215,8 @@ const parameter = (
       if (!p.eat(":")) return undefined;
       return { ...name, optional };
     });
+    if (mutable && named?.optional)
+      p.error("A mutable parameter cannot be optional", start);
     const type = parseType(p);
     return {
       name: named?.name ?? "_",

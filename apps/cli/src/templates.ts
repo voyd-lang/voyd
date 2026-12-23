@@ -99,22 +99,35 @@ const index = `<!doctype html>
 export const templates = {
   console: {
     files: { "src/main.voyd": consoleSource },
-    scripts: { dev: "voyd --run --allow-output src", build: "voyd --opt --emit-wasm src > app.wasm" },
-    instructions: "The dev command grants stdout. The build command writes app.wasm.",
+    scripts: {
+      dev: "voyd --run --allow-output src",
+      build: "voyd --opt --emit-wasm src > app.wasm",
+    },
+    instructions:
+      "The dev command grants stdout. The build command writes app.wasm.",
   },
   "web-ssr": {
     files: { "src/main.voyd": webSource },
-    scripts: { dev: "voyd serve src", build: "voyd --opt --emit-wasm src > app.wasm" },
-    instructions: "Open http://127.0.0.1:3000/ or request /api/users/7. Change ports with npm run dev -- --port 3001.",
+    scripts: {
+      dev: "voyd serve src",
+      build: "voyd --opt --emit-wasm src > app.wasm",
+    },
+    instructions:
+      "Open http://127.0.0.1:3000/ or request /api/users/7. Change ports with npm run dev -- --port 3001.",
   },
   "vx-spa": {
-    files: { "src/main.voyd": vxSource, "client.js": browser, "index.html": index },
+    files: {
+      "src/main.voyd": vxSource,
+      "client.js": browser,
+      "index.html": index,
+    },
     scripts: {
       compile: "voyd --emit-wasm --opt src > app.wasm",
       dev: "npm run compile && vite",
       build: "npm run compile && vite build",
       preview: "vite preview",
     },
-    instructions: "Recompile after editing src/main.voyd with npm run compile. Build a static site with npm run build.",
+    instructions:
+      "Recompile after editing src/main.voyd with npm run compile. Build a static site with npm run build.",
   },
 };

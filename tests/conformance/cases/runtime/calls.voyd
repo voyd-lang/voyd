@@ -1,0 +1,106 @@
+object Factory<A, B> {}
+
+impl<A, B> Factory<A, B>
+  fn rank(value: A) -> i32
+    11
+  fn rank<T>(value: T) -> i32
+    3
+  fn convert<T>({ value: T, transform: fn(T) -> A }) -> A
+    transform(value)
+
+type IntegerFactory<B> = Factory<i32, B>
+type Reader = IntegerFactory<bool>
+
+pub fn receiver_specialization() -> i32
+  assert(Factory<i32, bool>::rank(1) == 11)
+  assert(IntegerFactory<bool>::rank(true) == 3)
+  assert(Reader::convert(value: true, transform: (ok) => if ok then: 17 else: 0) == 17)
+  Reader::rank(1) + Reader::rank(true)
+
+fn each({ visit: fn(i32) -> void }) -> void
+  visit(1)
+  visit(2)
+  visit(3)
+
+pub fn labeled_capture() -> i32
+  let sum = Ref(0)
+  each()
+    visit(n):
+      sum.update() do(~total):
+        total += n
+  sum.get()
+
+fn make(~count: i32) -> Optional<{ n: i32 }>
+  count += 1
+  Some { value: { n: count } }
+
+pub fn evaluation_count() -> i32
+  var count = 0
+  let first = make(~count)?.n ?? 0
+  assert(first == 1 and count == 1)
+  let next = make(~count)?.n ?? 0
+  first * 100 + next * 10 + count
+
+trait Project
+  fn result(self, { x: i32, y: i32 }) -> i32
+
+object Sum {}
+
+impl Project for Sum
+  fn result(self, { x: i32, y: i32 }) -> i32
+    x + y
+
+object Operation { operator: Project }
+
+pub fn dynamic_labels() -> i32
+  let op = Operation { operator: Sum {} }
+  let coordinates = { x: 5, y: 7, z: 10 }
+  op.operator.result(coordinates)
+
+trait Score
+  fn score(self) -> i32
+
+type Pair = (i32, i32)
+impl Score for Pair
+  fn score(self) -> i32
+    self.0 * 10 + self.1
+
+union Signal
+  Ready { value: i32 }
+  Waiting
+
+impl Score for Signal
+  fn score(self) -> i32
+    match self
+      Ready { value }: value
+      Waiting: 0
+
+fn read<T: Score>(item: T) -> i32
+  item.score()
+
+pub fn local_trait_ownership() -> i32
+  let message: Signal = Signal::Ready { value: 5 }
+  read((3, 7)) + read(message)
+
+fn update(~value: i32) -> i32
+  value += 9
+  value
+
+fn sum(first: i32, other: { n: i32 }) -> i32
+  first + other.n
+
+pub fn ordered_arguments() -> i32
+  var n = 1
+  sum(update(~n), { n })
+
+fn fresh() -> Ref<i32>
+  Ref(0)
+
+pub fn fresh_values() -> i32
+  let first = fresh()
+  let same = first
+  let second = fresh()
+  assert(first == same and first != second)
+  first.update() do(~n):
+    n += 1
+  same.get() * 10 + second.get()

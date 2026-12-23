@@ -1,9 +1,10 @@
-import type { Arg, Expr, Expression, Handler, TypeNode } from "./ast.js";
+import type { Arg, Expr, Expression, Handler, Param, TypeNode } from "./ast.js";
 import type { Cursor, Token } from "./lexer.js";
 import { html, stringLiteral } from "./literals.js";
 import { pattern } from "./patterns.js";
 import {
   handlerParameter,
+  namedType,
   parameters,
   parseResult,
   parseRow,
@@ -31,7 +32,10 @@ const rangeOps = new Set(["..", "..<", "..="]);
  * Parse one expression. Physical lines delimit expressions unless the left
  * side ends with an operator or a grammar production asks for a child block.
  */
-export const expression = (p: Cursor, minimum = 0, labels = true): Expr => {
+export const expression = (p: Cursor, minimum = 0, labels = true): Expr =>
+  p.nested(() => infix(p, minimum, labels));
+
+const infix = (p: Cursor, minimum: number, labels: boolean): Expr => {
   const start = p.token;
   let left = postfix(p, primary(p, labels), labels);
   while (!p.newline && !p.eof && p.token.kind !== "quoted") {
@@ -151,15 +155,8 @@ const primary = (p: Cursor, labels: boolean): Expr => {
   if (start.kind !== "word" && start.kind !== "quoted")
     p.error(`Expected an expression, found ${p.describe()}`);
   const name = path(p, "value");
-  if (p.follows("{")) {
-    return record(p, {
-      kind: "name",
-      name: name.name,
-      args: name.ownerArgs ?? name.args,
-      span: name.span,
-    });
-  }
-  return { kind: "name", name: name.name, args: name.args, ownerArgs: name.ownerArgs, span: name.span };
+  if (p.follows("{")) return record(p, namedType(p, name));
+  return { kind: "name", ...name };
 };
 
 const range = (p: Cursor, operator: Token, start?: Expr): Expr => {
@@ -187,7 +184,14 @@ const record = (p: Cursor, type?: TypeNode): Expr => {
     const { name, span } = p.name();
     const value: Expr = p.eat(":")
       ? expression(p)
-      : { kind: "name", name, args: [], span };
+      : {
+          kind: "name",
+          name,
+          args: [],
+          span,
+          nameSpan: span,
+          pathSpans: [span],
+        };
     return { name, value, span: p.from(key) };
   });
   return { kind: "record", type, fields, span: p.from(start) };
@@ -255,11 +259,13 @@ const member = (p: Cursor, receiver: Expr, dot: Token): Expr => {
     return { kind: "call", callee, args: [arg], span: p.from(receiver) };
   }
   if (p.token.kind === "number") {
-    const name = p.advance().value;
+    const { value: name, span: nameSpan } = p.advance();
     return {
       kind: "member",
       receiver,
       name,
+      nameSpan,
+      pathSpans: [nameSpan],
       args: [],
       optional,
       span: p.from(receiver),
@@ -271,6 +277,9 @@ const member = (p: Cursor, receiver: Expr, dot: Token): Expr => {
     kind: "member",
     receiver,
     name,
+    nameSpan: qualified.nameSpan,
+    ownerSpan: qualified.ownerSpan,
+    pathSpans: qualified.pathSpans,
     args: qualified.args,
     optional,
     trait,
@@ -282,6 +291,7 @@ const qualifier = ({
   name,
   ownerArgs,
   ownerSpan,
+  pathSpans,
   span,
 }: ReturnType<typeof path>): { name: string; trait?: TypeNode } => {
   const i = name.lastIndexOf("::");
@@ -291,6 +301,8 @@ const qualifier = ({
     trait: {
       kind: "name",
       name: name.slice(0, i),
+      nameSpan: pathSpans.at(-2),
+      pathSpans: pathSpans.slice(0, -1),
       args: ownerArgs ?? [],
       span: ownerSpan ?? span,
     },
@@ -421,7 +433,7 @@ const handled = (p: Cursor, start: Token): Expr => {
     if (!operation) break;
     const modeSpan = p.token.span;
     const mode = p.advance().value === "tail" ? "tail" : "resume";
-    const params = [];
+    const params: Param[] = [];
     while (p.eat(",")) params.push(handlerParameter(p));
     p.expect(")");
     const response = clause(p, header);

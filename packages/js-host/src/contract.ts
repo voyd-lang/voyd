@@ -1,11 +1,14 @@
-import type {RequestGrants} from "./runtime/options.js";
+import type { RequestGrants } from "./runtime/options.js";
 import type { Artifact, Metrics, Site, Span } from "@voyd-lang/lib/abi.js";
 export type { Artifact, Metrics, Site, Span };
 export type Closure = { target: string; captures: unknown[] };
-export type Place<T=unknown> = { get(): T; set(value: T): void };
+export type Place<T = unknown> = { get(): T; set(value: T): void };
 export type Context = {
   signal?: AbortSignal;
-  invokeRequest?(fn:Closure,args:unknown[],grants:RequestGrants):Promise<unknown>;
+  withRequest?<T>(
+    grants: RequestGrants,
+    work: (ctx: Context) => Promise<T>,
+  ): Promise<T>;
   artifact: Artifact;
   metrics: Metrics;
   invoke(fn: Closure, args: unknown[]): unknown;

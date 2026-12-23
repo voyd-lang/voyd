@@ -1,0 +1,41 @@
+//! Deterministic, copyable state for simulations and repeatable tests.
+//! This generator is unsuitable for secrets.
+
+/// A Park–Miller generator using the multiplier 48271.
+pub object Generator { state: i64 }
+
+impl Generator
+  /// Map any signed i32 into the nonzero states of the generator.
+  pub fn init(seed: i32) -> Generator
+    let period = 2147483646i64
+    let offset = (seed.to_i64() - 1i64) % period
+    let normalized = if offset < 0i64 then: offset + period else: offset
+    Generator { state: normalized + 1i64 }
+
+  /// Return the next integer from 1 through 2147483646 inclusive.
+  pub fn next(~self) -> i32
+    self.state = self.state * 48271i64 % 2147483647i64
+    self.state.to_i32()
+
+  /// Sample from zero up to the exclusive limit without modulo bias.
+  /// The limit must be positive and no larger than 2147483646.
+  pub fn below(~self, limit: i32) -> i32
+    assert(limit > 0 and limit <= 2147483646, "Invalid random limit")
+    let cutoff = 2147483646 - 2147483646 % limit
+    var value = self.next() - 1
+    while value >= cutoff:
+      value = self.next() - 1
+    value % limit
+
+  /// Sample from the half-open interval [0, 1).
+  pub fn unit(~self) -> f64
+    (self.next() - 1).to_f64() / 2147483646.0
+
+  /// Permute a writable array in place using Fisher–Yates swaps.
+  pub fn shuffle<T>(~self, ~items: Array<T>) -> void
+    var count = items.len()
+    while count > 1:
+      let other = self.below(count)
+      count -= 1
+      items.with_pair(count, other) do(~left, ~right):
+        (left, right) = (right, left)

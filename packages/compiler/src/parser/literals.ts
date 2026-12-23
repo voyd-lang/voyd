@@ -120,7 +120,7 @@ export const html = (p: Cursor, read: ReadExpr): Expression<"html"> => {
       continue;
     }
     const char = p.source[p.offset];
-    if (char === "<") children.push(html(p, read));
+    if (char === "<") children.push(p.nested(() => html(p, read)));
     else if (char === "{") children.push(embedded(p, read));
     else {
       const text = markupText(p);

@@ -41,7 +41,8 @@ export class OpenApi {
   /** Intern a component before descending so recursive edges can refer to it. */
   schema(plan: Plan): Schema {
     if (plan.kind === "primitive") return primitiveSchema(plan.scalar);
-    if (plan.kind === "custom") return this.schema(plan.representation);
+    if (plan.kind === "custom" && plan.representation.kind === "primitive")
+      return this.schema(plan.representation);
     if (plan.kind === "array")
       return { type: "array", items: this.schema(plan.element) };
     if (plan.kind === "tuple") {
@@ -60,15 +61,18 @@ export class OpenApi {
     this.#components.set(plan.id, name);
     const schemas = this.document.components.schemas;
     schemas[name] = {};
+    // A custom representation can itself contain the represented type.
     const payload =
-      plan.kind === "record"
-        ? this.#record(plan)
-        : {
-            oneOf: plan.variants.map(({ tag, payload }) =>
-              this.#record(payload, tag),
-            ),
-            discriminator: { propertyName: "$variant" },
-          };
+      plan.kind === "custom"
+        ? this.schema(plan.representation)
+        : plan.kind === "record"
+          ? this.#record(plan)
+          : {
+              oneOf: plan.variants.map(({ tag, payload }) =>
+                this.#record(payload, tag),
+              ),
+              discriminator: { propertyName: "$variant" },
+            };
     schemas[name] = { ...payload, ...description(plan.doc) };
     return ref(name);
   }

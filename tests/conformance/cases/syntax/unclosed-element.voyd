@@ -1,0 +1,10 @@
+use std::vx::all
+
+union Msg
+  Save
+
+fn heading() -> Html<Msg>
+  <section><h2>Title</section>
+
+pub fn main() -> i32
+  0

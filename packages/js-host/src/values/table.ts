@@ -37,14 +37,14 @@ export class Table {
   constructor(
     readonly layout: Layout,
     capacity: number,
-    metrics: Metrics,
+    metrics?: Metrics,
   ) {
     this.hashes = new Int32Array(capacity);
     this.keys = allocateSlots(layout.key, capacity);
     this.values = layout.set ? [] : allocateSlots(layout.value, capacity);
     this.bytes =
       this.hashes.byteLength + slotBytes(this.keys) + slotBytes(this.values);
-    trackAllocation(metrics, this.bytes);
+    if (metrics) trackAllocation(metrics, this.bytes);
   }
 
   get mask(): number {
@@ -108,7 +108,8 @@ function createTable(ctx: Context, site: Site, set: boolean): Table {
   const args = ctx.artifact.types[site.type]?.args;
   const key = site.types?.[0] ?? args?.[0];
   const value = site.types?.[1] ?? args?.[1];
-  return brand(new Table({ key, value, set }, 8, ctx.metrics), site.type);
+  const metrics = ctx.artifact.instrument ? ctx.metrics : undefined;
+  return brand(new Table({ key, value, set }, 8, metrics), site.type);
 }
 
 function insert({
@@ -127,27 +128,28 @@ function insert({
   const index = source.index(ctx, key, hash);
   if (index >= 0) {
     if (!source.layout.set)
-      writable(ctx.metrics, place, false).values[index] = copy(value);
+      writable(ctx, place, false).values[index] = copy(value);
     return false;
   }
   const grow = source.size >= source.hashes.length * 0.75;
-  writable(ctx.metrics, place, grow).append(hash, copy(key), copy(value));
+  writable(ctx, place, grow).append(hash, copy(key), copy(value));
   return true;
 }
 
 function remove(ctx: Context, place: TablePlace, key: unknown) {
   const index = place.get().index(ctx, key);
   if (index < 0) return none;
-  const table = writable(ctx.metrics, place, false);
+  const table = writable(ctx, place, false);
   const value = table.values[index];
   table.deleteAt(index);
   return some(value);
 }
 
-function writable(metrics: Metrics, place: TablePlace, grow: boolean): Table {
+function writable(ctx: Context, place: TablePlace, grow: boolean): Table {
   const source = place.get();
   const shared = isShared(source);
   if (!grow && !shared) return source;
+  const metrics = ctx.artifact.instrument ? ctx.metrics : undefined;
   const capacity = source.hashes.length * (grow ? 2 : 1);
   const target = brand(
     new Table(source.layout, capacity, metrics),
@@ -157,7 +159,7 @@ function writable(metrics: Metrics, place: TablePlace, grow: boolean): Table {
     source.hashes.forEach((hash, i) => {
       if (hash) target.append(hash, source.keys[i], source.values[i]);
     });
-    metrics.growthEvents++;
+    if (metrics) metrics.growthEvents++;
   } else {
     // A detach preserves indices. The updating operation may already have
     // found its slot, including in a cluster of colliding custom hashes.
@@ -166,11 +168,10 @@ function writable(metrics: Metrics, place: TablePlace, grow: boolean): Table {
     copySlots(target.values, source.values);
     target.size = source.size;
   }
-  metrics.copiedEntries += source.size;
-  if (shared) {
-    metrics.fullTableCopies++;
-  } else {
-    liveBytes.set(metrics, liveBytes.get(metrics)! - source.bytes);
+  if (metrics) {
+    metrics.copiedEntries += source.size;
+    if (shared) metrics.fullTableCopies++;
+    else liveBytes.set(metrics, liveBytes.get(metrics)! - source.bytes);
   }
   place.set(target);
   return target;

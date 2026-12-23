@@ -1,0 +1,6 @@
+object Item {}
+fn accept(item: Object) -> i32
+  3
+
+pub fn main() -> i32
+  accept(Item {})

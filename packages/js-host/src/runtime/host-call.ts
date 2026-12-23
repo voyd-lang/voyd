@@ -2,18 +2,26 @@ import type { Operation } from "@voyd-lang/lib/abi.js";
 import type { Site } from "../contract.js";
 import { fromHost, toHost } from "../data.js";
 import type { Clock } from "./clock.js";
-import { HostExit, UnhandledCapabilityError } from "./errors.js";
+import { UnhandledCapabilityError } from "./errors.js";
 import type { Invocation } from "./machine.js";
 import type { EffectControl, EffectHandler } from "./options.js";
 import { waitFor } from "./suspension.js";
 
-export function hostCall(ctx: Invocation, site: Site, args: unknown[]): unknown {
+export function hostCall(
+  ctx: Invocation,
+  site: Site,
+  args: unknown[],
+): unknown {
   const op = site.operation!;
   const handler = resolveHandler(ctx, op);
   if (!handler) {
-    throw new UnhandledCapabilityError(`No handler granted for ${op.label} (${op.id})`, site.span);
+    throw new UnhandledCapabilityError(
+      `No handler granted for ${op.label} (${op.id})`,
+      site.span,
+      { operation: op },
+    );
   }
-  ctx.requireAsync(site);
+  if (ctx.scope.sync || op.id === "voyd.std.time.sleep") ctx.requireAsync(site);
   const values = op.params.map((type, i) => toHost(ctx, type, args[i]));
   const control = new Control(op, site.span, ctx.signal);
   let result: unknown;
@@ -24,24 +32,44 @@ export function hostCall(ctx: Invocation, site: Site, args: unknown[]): unknown 
     throw error;
   }
   const complete = (response: unknown) => {
-    const value = control.take(response);
+    const { ending, value } = control.take(response);
+    if (ending) {
+      if (!ctx.scope.end) throw new TypeError("Only a public entry can supply a host termination result");
+      return ctx.scope.end(value);
+    }
     return fromHost(ctx, op.result, value);
   };
+  if (result instanceof Promise && ctx.synchronous) {
+    control.close();
+    void result.catch(() => undefined);
+    ctx.requireAsync(site);
+  }
   return result instanceof Promise
-    ? waitFor(ctx, result).then(complete).finally(() => control.close())
+    ? waitFor(ctx, result)
+        .then(complete)
+        .finally(() => control.close())
     : complete(result);
 }
 
-function resolveHandler(ctx: Invocation, op: Operation): EffectHandler | undefined {
+function resolveHandler(
+  ctx: Invocation,
+  op: Operation,
+): EffectHandler | undefined {
   const { handlers, handlersByLabelSuffix, clock } = ctx.scope.grants;
   if (handlers && Object.hasOwn(handlers, op.id)) return handlers[op.id];
   if (handlersByLabelSuffix) {
-    const suffixes = Object.keys(handlersByLabelSuffix).filter((key) => matches(op, key));
+    const suffixes = Object.keys(handlersByLabelSuffix).filter((key) =>
+      matches(op, key),
+    );
     for (const suffix of suffixes) {
-      const ambiguous = ctx.artifact.sites.some(({ operation }) =>
-        operation && operation.id !== op.id && matches(operation, suffix));
+      const ambiguous = ctx.artifact.sites.some(
+        ({ operation }) =>
+          operation && operation.id !== op.id && matches(operation, suffix),
+      );
       if (ambiguous || suffixes.length > 1) {
-        throw new TypeError(`Ambiguous operation label ${suffix}. Grant individual operation IDs.`);
+        throw new TypeError(
+          `Ambiguous operation label ${suffix}. Grant individual operation IDs.`,
+        );
       }
       return handlersByLabelSuffix[suffix];
     }
@@ -56,7 +84,8 @@ function clockOperation(clock: Clock, id: string): EffectHandler | undefined {
   if (id === "voyd.std.time.sleep") {
     return async (control, value) => {
       const ms = Number(value);
-      if (!Number.isSafeInteger(ms) || ms < 0) throw new RangeError("Invalid sleep duration");
+      if (!Number.isSafeInteger(ms) || ms < 0)
+        throw new RangeError("Invalid sleep duration");
       await clock.sleepMillis(ms, control.signal);
       return control.resume();
     };
@@ -84,7 +113,8 @@ class Control implements EffectControl {
   resume = (value?: unknown) => this.#claim(false, value);
   end = (value?: unknown) => this.#claim(true, value);
   tail = (value?: unknown) => {
-    if (this.operation.mode !== "tail") throw new TypeError("Expected a resume continuation");
+    if (this.operation.mode !== "tail")
+      throw new TypeError("Expected a resume continuation");
     return this.#claim(false, value);
   };
 
@@ -101,11 +131,13 @@ class Control implements EffectControl {
     this.#response = undefined;
   }
 
-  take(response: unknown): unknown {
+  take(response: unknown): Response {
     const active = this.#response;
     this.close();
-    if (!active || active !== response) throw new TypeError("Expected the current operation's continuation result");
-    if (active.ending) throw new HostExit(active.value);
-    return active.value;
+    if (!active || active !== response)
+      throw new TypeError(
+        "Expected the current operation's continuation result",
+      );
+    return active;
   }
 }

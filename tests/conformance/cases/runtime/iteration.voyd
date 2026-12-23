@@ -1,0 +1,60 @@
+use std::fixed_array::fns::all
+
+fn accept_fractions(bounds: Range<f64>) -> i32
+  9
+
+pub fn inferred_bounds() -> i32
+  let bound = 1.5
+  let fractions = (bound - 0.5)..(-0.5)
+  let integers = 3i64..<5i64
+  var sum = 0i64
+  for n in integers:
+    sum += n
+  assert(sum == 7i64)
+  accept_fractions(fractions)
+
+pub fn iterator_limit() -> i32
+  var iter = (2147483646..=2147483647).iter()
+  let first = iter.next()
+  let second = iter.next()
+  assert((iter.next() ?? -1) == -1)
+  assert((first ?? -1) == 2147483646)
+  second ?? -1
+
+pub fn wide_limit() -> i32
+  var steps = 0
+  for n in 9223372036854775806i64..=9223372036854775807i64:
+    assert(n >= 9223372036854775806i64)
+    steps += 1
+    if steps > 2:
+      return -1
+  steps
+
+pub fn shared_elements() -> i32
+  let cell = Ref(1)
+  var values = [cell, cell]
+  var trace = 0
+  for element in values:
+    trace = trace * 10 + element.get()
+    element.update() do(~n):
+      n += 1
+    values.push(Ref(7))
+    if values.len() > 4:
+      break
+  assert(values.len() == 4 and cell.get() == 3)
+  trace
+
+object Entry { n: i32 }
+
+fn read(items: FixedArray<Entry>) -> i32
+  var sum = 0
+  for item in items:
+    sum = sum * 10 + item.n
+  sum
+
+pub fn fixed_storage() -> i32
+  let original = [Entry { n: 1 }, Entry { n: 2 }, Entry { n: 3 }].to_fixed_array()
+  let shifted = original.copy<Entry>({ from: original, from_index: 0, to_index: 1, count: 2 })
+  assert(read(original) == 123)
+  assert((shifted.get<Entry>(2)?.n ?? -1) == 2)
+  read(shifted)

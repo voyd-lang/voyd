@@ -1,0 +1,6 @@
+use std::msgpack::decode
+
+pub fn main() -> i32
+  let bytes = ByteBuffer().as_bytes()
+  let decoded = decode<void>(bytes)
+  0

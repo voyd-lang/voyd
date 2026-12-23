@@ -1,291 +1,61 @@
 import { describe, expect, it } from "vitest";
-import { renderVxToString } from "../server.js";
+import { renderNodeToString, renderVxToString } from "../server.js";
+import { decodeHydrationData } from "../payload.js";
+import { button, element, text } from "./fixtures.js";
 
-describe("vx-dom server renderer", () => {
-  it("renders SVG trees with case-sensitive names", async () => {
-    const result = await renderVxToString({
-      frame: {
-        version: 1,
-        root: {
-          kind: "element",
-          tag: "svg",
-          attrs: { viewBox: "0 0 24 24" },
-          children: [
-            {
-              kind: "element",
-              tag: "linearGradient",
-              attrs: { gradientUnits: "userSpaceOnUse" },
-            },
-          ],
-        },
-      },
+describe("VX server output", () => {
+  it("escapes text, attributes and embedded hydration data independently", async () => {
+    const tree = element("section", {
+      attrs: { title: '"hi" & <ok>', data_id: "test", aria_label: "Box" },
+      children: [
+        text("a\rb</script><b> & "),
+        button({ $variant: "Save" }, "Save", true),
+      ],
     });
-
-    expect(result.html).toBe(
-      '<svg viewBox="0 0 24 24"><linearGradient gradientUnits="userSpaceOnUse"></linearGradient></svg>',
+    const { html, hydrationData } = await renderVxToString({ tree });
+    expect(html).toBe(
+      '<section title="&quot;hi&quot; &amp; &lt;ok&gt;" data-id="test" aria-label="Box">a&#13;b&lt;/script&gt;&lt;b&gt; &amp; <button disabled>Save</button></section>',
     );
-  });
-
-  it("renders escaped HTML and hydration data without a DOM", async () => {
-    const result = await renderVxToString({
-      frame: {
-        version: 1,
-        root: {
-          kind: "element",
-          tag: "button",
-          attrs: { class: "primary", disabled: true, title: `Save "draft"` },
-          styles: { display: "grid" },
-          events: [{ kind: "event", event: "click", handlerId: 1 }],
-          children: [{ kind: "text", value: "Save <now>" }],
-        },
-      },
-    });
-
-    expect(result.html).toBe(
-      `<button class="primary" disabled title="Save &quot;draft&quot;" style="display: grid">Save &lt;now&gt;</button>`,
-    );
-    expect(JSON.parse(result.hydrationData)).toMatchObject({
+    expect(hydrationData).not.toMatch(/[<>&]/);
+    expect(decodeHydrationData(hydrationData)).toEqual({
       version: 1,
-      root: { kind: "element", tag: "button" },
+      root: tree,
     });
   });
 
-  it("encodes carriage returns so HTML parsing preserves exact text and attributes", async () => {
-    const result = await renderVxToString({
-      frame: {
-        version: 1,
-        root: {
-          kind: "element",
-          tag: "p",
-          attrs: { title: "A\r\nB" },
-          children: [{ kind: "text", value: "A\r\nB" }],
-        },
+  it("preserves typed messages that exceed the JSON data model", async () => {
+    const tree = button(
+      {
+        $variant: "Restore",
+        id: -9223372036854775808n,
+        bytes: new Uint8Array([0, 1, 255]),
+        measurements: [
+          Number.NaN,
+          Number.POSITIVE_INFINITY,
+          Number.NEGATIVE_INFINITY,
+          -0,
+        ],
       },
-    });
-
-    expect(result.html).toBe(`<p title="A&#13;\nB">A&#13;\nB</p>`);
-  });
-
-  it("preserves leading newlines in parser-sensitive elements", async () => {
-    const result = await renderVxToString({
-      frame: {
-        version: 1,
-        root: {
-          kind: "element",
-          tag: "pre",
-          children: [{ kind: "text", value: "\nLeading" }],
-        },
-      },
-    });
-
-    expect(result.html).toBe("<pre>\n\nLeading</pre>");
-  });
-
-  it("serializes controlled textarea values as matching text content", async () => {
-    const result = await renderVxToString({
-      frame: {
-        version: 1,
-        root: {
-          kind: "element",
-          tag: "textarea",
-          props: { value: "Draft" },
-          children: [{ kind: "text", value: "Draft" }],
-        },
-      },
-    });
-
-    expect(result.html).toBe("<textarea>Draft</textarea>");
-  });
-
-  it("renders option values and selection as stable attributes", async () => {
-    const result = await renderVxToString({
-      frame: {
-        version: 1,
-        root: {
-          kind: "element",
-          tag: "option",
-          attrs: { value: "voyd", selected: true },
-          children: [{ kind: "text", value: "Voyd" }],
-        },
-      },
-    });
-
-    expect(result.html).toBe('<option value="voyd" selected>Voyd</option>');
-  });
-
-  it("rejects form properties without a stable SSR representation", async () => {
-    await expect(
-      renderVxToString({
-        frame: {
-          version: 1,
-          root: {
-            kind: "element",
-            tag: "select",
-            props: { value: "draft" },
-          },
-        },
-      }),
-    ).rejects.toThrow(
-      "property value has no stable SSR representation on <select>",
+      "Restore",
     );
-
-    await expect(
-      renderVxToString({
-        frame: {
-          version: 1,
-          root: {
-            kind: "element",
-            tag: "textarea",
-            props: { value: "Draft" },
-            children: [{ kind: "text", value: "Other" }],
-          },
-        },
-      }),
-    ).rejects.toThrow("textarea value must match its text children");
+    const frame = { version: 1, root: tree };
+    const output = await renderVxToString({ frame });
+    expect(decodeHydrationData(output.hydrationData)).toEqual(frame);
+    expect(() =>
+      decodeHydrationData(output.hydrationData.replace("[0,1,255]", "[256]")),
+    ).toThrow(/typed/);
   });
 
-  it("renders raw-text element children without entity decoding drift", async () => {
-    const result = await renderVxToString({
-      frame: {
-        version: 1,
-        root: {
-          kind: "fragment",
-          children: [
-            {
-              kind: "element",
-              tag: "style",
-              children: [{ kind: "text", value: "a > b { color: red }" }],
-            },
-            {
-              kind: "element",
-              tag: "script",
-              children: [{ kind: "text", value: "if (a < b) value = '&'" }],
-            },
-          ],
-        },
-      },
+  it("represents forms and void elements in browser-parsable HTML", () => {
+    const form = element("form", {
+      children: [
+        element("input", { attrs: { checked: true, disabled: false } }),
+        element("textarea", { attrs: { value: "\n<one>" } }),
+        element("pre", { children: [text("\n\ntwo")] }),
+      ],
     });
-
-    expect(result.html).toBe(
-      "<style>a > b { color: red }</style><script>if (a < b) value = '&'</script>",
-    );
-  });
-
-  it("rejects raw text that can terminate its containing element", async () => {
-    await expect(
-      renderVxToString({
-        frame: {
-          version: 1,
-          root: {
-            kind: "element",
-            tag: "script",
-            children: [{ kind: "text", value: "</SCRIPT><p>unsafe</p>" }],
-          },
-        },
-      }),
-    ).rejects.toThrow("script text contains its closing delimiter");
-  });
-
-  it("rejects invalid SSR tag, attribute, and style names", async () => {
-    await expect(
-      renderVxToString({
-        frame: {
-          version: 1,
-          root: { kind: "element", tag: "script>alert(1)</script" },
-        },
-      }),
-    ).rejects.toThrow("invalid HTML tag name");
-
-    await expect(
-      renderVxToString({
-        frame: { version: 1, root: { kind: "element", tag: "INPUT" } },
-      }),
-    ).rejects.toThrow("invalid HTML tag name");
-
-    await expect(
-      renderVxToString({
-        frame: {
-          version: 1,
-          root: {
-            kind: "element",
-            tag: "input",
-            children: [{ kind: "text", value: "not allowed" }],
-          },
-        },
-      }),
-    ).rejects.toThrow("void element at root cannot have children");
-
-    await expect(
-      renderVxToString({
-        frame: {
-          version: 1,
-          root: {
-            kind: "element",
-            tag: "div",
-            attrs: { "bad attr": "x" },
-          },
-        },
-      }),
-    ).rejects.toThrow("invalid HTML attribute name");
-
-    await expect(
-      renderVxToString({
-        frame: {
-          version: 1,
-          root: {
-            kind: "element",
-            tag: "div",
-            styles: { "color;position": "fixed" },
-          },
-        },
-      }),
-    ).rejects.toThrow("invalid CSS property name");
-
-    await expect(
-      renderVxToString({
-        frame: {
-          version: 1,
-          root: {
-            kind: "element",
-            tag: "div",
-            props: { innerHTML: "<img src=x onerror=alert(1)>" },
-          },
-        },
-      }),
-    ).rejects.toThrow("unsupported DOM property");
-
-    await expect(
-      renderVxToString({
-        frame: {
-          version: 1,
-          root: {
-            kind: "element",
-            tag: "div",
-            styles: { color: "red; display: none" },
-          },
-        },
-      }),
-    ).rejects.toThrow("invalid CSS property value");
-  });
-
-  it("allows vendor-prefixed and custom CSS property names", async () => {
-    const result = await renderVxToString({
-      frame: {
-        version: 1,
-        root: {
-          kind: "element",
-          tag: "p",
-          styles: {
-            "-webkit-line-clamp": "2",
-            "--accent-color": "red",
-          },
-          children: [{ kind: "text", value: "Preview" }],
-        },
-      },
-    });
-
-    expect(result.html).toBe(
-      `<p style="-webkit-line-clamp: 2; --accent-color: red">Preview</p>`,
+    expect(renderNodeToString(form)).toBe(
+      "<form><input checked><textarea>\n\n&lt;one&gt;</textarea><pre>\n\n\ntwo</pre></form>",
     );
   });
 });

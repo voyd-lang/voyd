@@ -5,7 +5,7 @@ import { path } from "./types.js";
 export const pattern = (p: Cursor, context: "match" | "bind"): Pattern => {
   const start = p.token;
   if (p.at("(")) {
-    const items = p.list("(", ")", () => pattern(p, context));
+    const items = p.list("(", ")", () => p.nested(() => pattern(p, context)));
     return { kind: "tuple", items, span: p.from(start) };
   }
   if (p.at("{")) {
@@ -21,7 +21,10 @@ export const pattern = (p: Cursor, context: "match" | "bind"): Pattern => {
     return { kind: "bind", name, span };
   }
   if (p.eat("else")) return { kind: "else", span: start.span };
-  const { name, args, ownerArgs, nameSpan } = path(p, "type");
+  const { name, args, ownerArgs, nameSpan, ownerSpan, pathSpans } = path(
+    p,
+    "type",
+  );
   if (
     !name.includes("::") &&
     !args.length &&
@@ -37,6 +40,8 @@ export const pattern = (p: Cursor, context: "match" | "bind"): Pattern => {
     kind: "variant",
     name,
     nameSpan,
+    ownerSpan,
+    pathSpans,
     args: ownerArgs ?? args,
     as: alias?.name,
     asSpan: alias?.span,
@@ -49,7 +54,7 @@ const fieldPatterns = (p: Cursor, context: "match" | "bind") =>
   p.list("{", "}", () => {
     const key = p.name();
     const value: Pattern = p.eat(":")
-      ? pattern(p, context)
+      ? p.nested(() => pattern(p, context))
       : { kind: "bind", name: key.name, span: key.span };
     return { ...key, value, span: p.from(key) };
   });

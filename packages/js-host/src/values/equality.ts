@@ -1,4 +1,4 @@
-import type { TypeInfo } from "@voyd-lang/lib/abi.js";
+import type { FieldInfo, TypeInfo } from "@voyd-lang/lib/abi.js";
 import type { Context, Metrics, Primitives } from "../contract.js";
 import { typeOf } from "./core.js";
 import { SharedCell } from "./ref.js";
@@ -71,8 +71,8 @@ export function equals({
       equals({
         ctx,
         type: field.type,
-        left: left[field.name],
-        right: right[field.name],
+        left: payload(left, field),
+        right: payload(right, field),
         key,
       }),
   );
@@ -103,7 +103,7 @@ export function hashKey(
     return hash;
   }
   for (const field of dataFields(info, value)) {
-    hash = mix(hash, hashKey(ctx, field.type, value[field.name]));
+    hash = mix(hash, hashKey(ctx, field.type, payload(value, field)));
   }
   return hash;
 }
@@ -129,14 +129,26 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 const elementType = (info: TypeInfo | undefined, i: number) =>
   info?.args?.[info.kind === "tuple" ? i : 0];
 
+type Field = Pick<FieldInfo, "name" | "optional"> & { type?: string };
+
 const dataFields = (
   info: TypeInfo | undefined,
   value: Record<string, unknown>,
-) =>
-  info?.fields ??
+): Field[] =>
+  (info?.kind === "builtin" ? undefined : info?.fields) ??
   Object.keys(value)
     .sort()
-    .map((name) => ({ name, type: undefined }));
+    .map((name) => ({ name }));
+
+// An optional field's metadata describes its payload. Both hashing and
+// comparison must unwrap it before applying the declared field shape.
+function payload(value: Record<string, unknown>, field: Field) {
+  const item = value[field.name];
+  if (!field.optional) return item;
+  return typeOf(item) === "None"
+    ? undefined
+    : (item as { value: unknown }).value;
+}
 
 const offset = 0x811c9dc5;
 const mix = (state: number, value: number) =>

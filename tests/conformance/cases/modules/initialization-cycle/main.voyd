@@ -1,0 +1,3 @@
+use src::left::answer
+pub fn main() -> i32
+  answer

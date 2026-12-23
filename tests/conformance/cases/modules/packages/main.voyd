@@ -1,0 +1,45 @@
+use src::geometry::{ Coordinate, make, Distance, '+' }
+use src::config::limit
+use src::options::{ Selection, source }
+
+fn distance<T: Distance>(item: T) -> i32
+  item.distance()
+
+pub fn construction() -> i32
+  let first = Coordinate<i32>(value: 4)
+  let next = make(5)
+  assert(first.value == 5 and next.value == 5)
+  distance(first) + distance(next)
+
+pub fn operator() -> i32
+  let a = make(17)
+  let b = make(25)
+  a + b
+
+pub fn initialized_once() -> i32
+  limit.update() do(~count):
+    count += 1
+  let alias = limit
+  alias.get()
+
+fn score(item: Selection) -> i32
+  if item is A and item.x > 0:
+    return item.x
+  if item is A or item is B:
+    match item
+      A: -1
+      B { y }: y * 2
+  else:
+    item.z * 3
+
+fn last(item: Selection) -> i32
+  if not (item is C):
+    0
+  else:
+    item.z
+
+pub fn narrowing() -> i32
+  assert(score(source(0)) == -1 and score(source(1)) == 1)
+  assert(score(source(2)) == 4 and score(source(3)) == 9)
+  assert(last(source(1)) == 0)
+  last(source(42))

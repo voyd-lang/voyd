@@ -1,0 +1,4 @@
+pub fn main() -> i32
+  let greeting = "🌙"
+  let n: i32 = 5.0
+  n

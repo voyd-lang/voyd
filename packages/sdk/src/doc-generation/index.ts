@@ -10,10 +10,11 @@ export type DocumentationOutputFormat = "html" | "json";
 export type DocumentationOptions = Omit<CompileOptions,"entryPath"> & {
   entryPath: string;
   format?: DocumentationOutputFormat;
+  namespace?: string;
 };
 
 export const generateDocumentation = async ({
-  entryPath, format = "html", ...options
+  entryPath, format = "html", namespace, ...options
 }: DocumentationOptions): Promise<{
   content: string;
   diagnostics: Diagnostic[];
@@ -25,7 +26,7 @@ export const generateDocumentation = async ({
     : documentationEntry(entryPath);
   const inputs = loadNodeSources({ ...options, entryPath: entry });
   const analysis = analyze(inputs);
-  const model = createDocumentationModel({ analysis, entryPath: inputs.entryPath });
+  const model = createDocumentationModel({ analysis, entryPath: inputs.entryPath, namespace });
   return {
     content: format === "json" ? renderDocumentationJson({ model }) : renderDocumentationHtml({ model }),
     diagnostics: analysis.diagnostics,

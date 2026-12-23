@@ -1,11 +1,34 @@
 import { dirname } from "node:path";
 import { createInterface, type Interface } from "node:readline";
-import { loadVoydPackageAdapters, type RunOptions, type EffectHandler } from "@voyd-lang/sdk";
+import {
+  loadVoydPackageAdapters,
+  type Analysis,
+  type RunOptions,
+  type EffectHandler,
+} from "@voyd-lang/sdk";
 import { systemClock } from "@voyd-lang/sdk/js-host";
 import type { Options } from "./commands.js";
+import { reportError } from "./diagnostics.js";
 
-type Permissions = Pick<Options, "allowAdapter" | "allowInput" | "allowOutput" | "allowTime">;
-type Grants = Pick<RunOptions, "handlers" | "adapters" | "clock">;
+type Permissions = Pick<
+  Options,
+  | "allowAdapter"
+  | "allowInput"
+  | "allowOutput"
+  | "allowTime"
+  | "allowCapability"
+  | "debug"
+  | "runWasm"
+> & {
+  wasm?: Uint8Array;
+  machineOutput?: boolean;
+  sources?: Analysis["sources"];
+  request?: boolean;
+};
+type Grants = Pick<
+  RunOptions,
+  "handlers" | "adapters" | "clock" | "capabilities" | "onDetachedFailure"
+>;
 
 /** Build only the capabilities explicitly selected for this execution. */
 export const withGrants = async <T>(
@@ -18,12 +41,17 @@ export const withGrants = async <T>(
     ? await loadVoydPackageAdapters({
         startDir: dirname(path),
         interfaceIds: permissions.allowAdapter,
+        wasm: permissions.wasm,
       })
     : [];
   if (permissions.allowOutput) {
     handlers["voyd.std.output.write"] = (control, text) => {
-      if (typeof text !== "string") throw new TypeError("Output.write expects text");
-      process.stdout.write(text);
+      if (typeof text !== "string")
+        throw new TypeError("Output.write expects text");
+      const stream = permissions.machineOutput
+        ? process.stderr
+        : process.stdout;
+      stream.write(text);
       return control.resume();
     };
   }
@@ -34,11 +62,29 @@ export const withGrants = async <T>(
       lines ??= createInterface({ input: process.stdin, crlfDelay: Infinity });
       input ??= lines[Symbol.asyncIterator]();
       const line = await input.next();
-      return control.resume(line.done ? { $variant: "None" } : { $variant: "Some", value: line.value });
+      return control.resume(
+        line.done
+          ? { $variant: "None" }
+          : { $variant: "Some", value: line.value },
+      );
     };
   }
   try {
-    return await execute({ handlers, adapters, clock: permissions.allowTime ? systemClock : undefined });
+    return await execute({
+      handlers,
+      adapters,
+      capabilities: permissions.allowCapability,
+      clock: permissions.allowTime ? systemClock : undefined,
+      onDetachedFailure: (error) => {
+        console.error("Detached task failed");
+        reportError(error, {
+          debug: permissions.debug,
+          showSource: !permissions.runWasm,
+          sources: permissions.sources,
+          request: permissions.request,
+        });
+      },
+    });
   } finally {
     lines?.close();
   }

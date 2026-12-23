@@ -9,6 +9,10 @@ impl Bytes
   @intrinsic(id: "bytes_len")
   pub fn len(self) -> i32
 
+  /// Check whether there are no bytes.
+  pub fn is_empty(self) -> bool
+    self.len() == 0
+
   /// Read a byte in the range 0 through 255. Invalid indices panic.
   @intrinsic(id: "bytes_at")
   pub fn at(self, index: i32) -> i32
@@ -23,6 +27,18 @@ impl Bytes
   @intrinsic(id: "bytes_slice")
   pub fn slice(self, { from: i32, len: i32 }) -> Bytes
 
+impl Sequence<i32> for Bytes
+  fn iter(self) -> Iterator<i32>
+    ByteCursor { bytes: self, index: 0 }
+
+object ByteCursor { bytes: Bytes, index: i32 }
+
+impl Iterator<i32> for ByteCursor
+  fn next(~self) -> Optional<i32>
+    let byte = self.bytes.get(self.index)?
+    self.index += 1
+    Some { value: byte }
+
 /// A builder for immutable byte sequences.
 @intrinsic(id: "byte_buffer")
 pub object ByteBuffer {}
@@ -32,20 +48,19 @@ impl ByteBuffer
   @intrinsic(id: "byte_buffer_new")
   pub fn init() -> ByteBuffer
 
+  /// Count the bytes written so far.
+  @intrinsic(id: "byte_buffer_len")
+  pub fn len(self) -> i32
+
   /// Append one byte. Out-of-range inputs panic.
   @intrinsic(id: "byte_buffer_push")
   pub fn push(~self, byte: i32) -> void
 
   /// Append a byte sequence without changing the source.
   pub fn extend(~self, bytes: Bytes) -> void
-    for i in 0..bytes.len():
-      self.push(bytes.at(i))
+    for byte in bytes:
+      self.push(byte)
 
   /// Return a stable snapshot of all bytes written so far.
   @intrinsic(id: "byte_buffer_as_bytes")
   pub fn as_bytes(self) -> Bytes
-
-impl ByteBuffer
-  /// Count the bytes written so far.
-  @intrinsic(id: "byte_buffer_len")
-  pub fn len(self) -> i32

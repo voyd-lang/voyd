@@ -6,6 +6,8 @@ import type { Clock } from "./clock.js";
 export type RunOptions = RequestGrants & {
   entryName: string;
   args?: readonly unknown[];
+  /** JSON uses decimal strings for i64 and canonical base64 for Bytes. */
+  argsFormat?: "host" | "json";
 };
 
 export type WasmRunOptions = RunOptions & {

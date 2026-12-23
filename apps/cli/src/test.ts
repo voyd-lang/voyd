@@ -2,7 +2,12 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createSdk, type Span } from "@voyd-lang/sdk";
 import type { Options, Shard } from "./commands.js";
-import { checkDiagnostics, CompilationFailure, locate, reportError, runtimeSpan } from "./diagnostics.js";
+import {
+  checkCompilation,
+  locate,
+  reportError,
+  runtimeSpan,
+} from "./diagnostics.js";
 import { json, discoverTests } from "./files.js";
 import { withGrants } from "./grants.js";
 
@@ -33,51 +38,83 @@ export const test = async (
   const { exact, filter, list, reporter } = selection;
   const human = reporter === "default" || reporter === "minimal";
   const matches = ({ title }: { title: string }) =>
-    (exact === undefined || title === exact) && (!filter || title.includes(filter));
+    (exact === undefined || title === exact) &&
+    (!filter || title.includes(filter));
 
   for (const entryPath of files) {
     const result = await sdk.compile({
-      entryPath, pkgDirs: options.pkgDir, includeTests: true, testScope: "entry",
+      entryPath,
+      pkgDirs: options.pkgDir,
+      includeTests: true,
+      testScope: "entry",
       optimizationLevel: options.opt ? "release" : options.optLevel,
     });
-    if (!result.success) throw new CompilationFailure(result.diagnostics);
-    checkDiagnostics(result.diagnostics);
+    checkCompilation(result);
+    const selected = result.tests.filter(matches);
+    if (!selected.length) continue;
     const location = (span: Span) => {
-      const { file, line, column } = locate(span, result.analysis.sources?.[span.file] ?? readFileSync(span.file, "utf8"));
+      const { file, line, column } = locate(
+        span,
+        result.analysis.sources?.[span.file] ?? readFileSync(span.file, "utf8"),
+      );
       return { file, line, column };
     };
     if (list) {
-      for (const item of result.tests.filter(matches)) {
-        reports.push({ title: item.title, status: "listed", location: location(item.span) });
+      for (const item of selected) {
+        reports.push({
+          title: item.title,
+          status: "listed",
+          location: location(item.span),
+        });
         if (human) console.log(item.title);
       }
       continue;
     }
-    const run = await withGrants(entryPath, options, (grants) =>
-      result.runTests({ ...grants, filter: matches }),
+    const run = await withGrants(
+      entryPath,
+      {
+        ...options,
+        wasm: result.wasm,
+        machineOutput: reporter === "json",
+        sources: result.analysis.sources,
+      },
+      (grants) => result.runTests({ ...grants, filter: matches }),
     );
     for (const { test: item, status, error } of run.results) {
       const title = item.title;
       const span = runtimeSpan(error) ?? item.span;
-      reports.push({ title, status, location: location(span), error: error ? String(error) : undefined });
+      reports.push({
+        title,
+        status,
+        location: location(span),
+        error: error ? String(error) : undefined,
+      });
       if (status === "failed" && human) {
         console.error(`FAIL ${title}`);
-        reportError(error, { fallback: item.span, debug: options.debug });
+        reportError(error, {
+          fallback: item.span,
+          debug: options.debug,
+          sources: result.analysis.sources,
+        });
       }
-      if (status === "passed" && reporter === "default") console.log(`PASS ${title}`);
+      if (status === "passed" && reporter === "default")
+        console.log(`PASS ${title}`);
     }
   }
 
   const total = reports.length;
   const passed = reports.filter(({ status }) => status === "passed").length;
   const failed = reports.filter(({ status }) => status === "failed").length;
-  if (reporter === "json") console.log(json({ total, passed, failed, results: reports }));
+  if (reporter === "json")
+    console.log(json({ total, passed, failed, results: reports }));
   if (total === 0) {
-    if (human) console.log(`[discovery] No tests found for target: ${resolve(path)}`);
-    if (selection.failEmptyTests || exact !== undefined || filter !== undefined) process.exitCode = 1;
+    if (human)
+      console.log(`[discovery] No tests found for target: ${resolve(path)}`);
+    if (selection.failEmptyTests || exact !== undefined || filter !== undefined)
+      process.exitCode = 1;
     return;
   }
-  if (human && !list) console.log(`passed ${passed}, failed ${failed} (${total} total)`);
+  if (human && !list)
+    console.log(`passed ${passed}, failed ${failed} (${total} total)`);
   if (failed) process.exitCode = 1;
 };
-

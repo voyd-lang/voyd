@@ -2,18 +2,27 @@
 //! Import specialized modules explicitly from the std namespace.
 
 pub use std::prelude::all
+pub use std::prelude
 pub use std::array
-pub use std::async::types
+pub use std::async
 pub use std::bytes
 pub use std::data
 pub use std::deque
 pub use std::dict
+pub use std::encoding
+pub use std::env
 pub use std::fixed_array
+pub use std::fs
 pub use std::input
+pub use std::json
+pub use std::log
+pub use std::math
 pub use std::meta
 pub use std::msgpack
 pub use std::number
 pub use std::optional
+pub use std::path
+pub use std::random
 pub use std::range
 pub use std::ref
 pub use std::result
@@ -26,8 +35,3 @@ pub use std::time
 pub use std::traits
 pub use std::version
 pub use std::vx
-pub use std::env
-pub use std::fs
-pub use std::log
-pub use std::math
-pub use std::encoding

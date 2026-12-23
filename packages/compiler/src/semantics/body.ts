@@ -1,18 +1,27 @@
+import { handle,type Continuation } from "./effects.js";
+import {lambda,functionValue} from "./functions.js";
+import { collection, construct, optionalAccess, project, unwrap } from "./values.js";
+import { constant } from "./constants.js";
+import { branches, isTest, guard } from "./branches.js";
+import { html } from "./html.js";
+import { forLoop, subscript } from "./iteration.js";
 import type { Expr, Pattern } from "../parser/ast.js";
 import { fail, type Span } from "../source.js";
 import type { Checked, World } from "./check.js";
 import type { IR } from "./codegen-view/index.js";
-import { atPlace, block, get, runtime, select, set, snapshot, unit, type Value } from "./ir.js";
+import { atPlace, block, get, runtime, set, snapshot, unit, type Value } from "./ir.js";
 import { display,isNumber,parameterType, type Parameter,type Scope,type Ty } from "./types.js";
-import { call } from "./calls.js";
+import { call, input, invokeMethod } from "./calls.js";
 import { planPattern } from "./patterns.js";
 
-export type Binding={value:Value;span:Span;loan?:boolean};
+export type Binding={declared?:Ty;value:Value;span:Span;loan?:boolean};
 export class Body {
   readonly types;
   readonly catalog;
   readonly relations;
   locals=new Map<string,Binding>();
+  loans=new Set<string>();
+  continuation?:Continuation;
   loops=0;
   extent:Span;
   constructor(readonly world:World,readonly fn:Checked,public scope:Scope){
@@ -36,13 +45,24 @@ export class Body {
   }
   finish(v:Value) {
     const {fn}=this;
-    if(fn.result && fn.result.id!=="void") this.relations.check(v.type,fn.result,this.scope.module,v.ir.span);
+    if(fn.result && fn.result.id!=="void") v=this.coerce(v,fn.result,v.ir.span);
     fn.result??=v.type;
     fn.view.result=fn.result.id;
     fn.view.body=fn.result.id==="void"?block([v.ir,unit(v.ir.span)],v.ir.span):v.ir;
     fn.view.effects=[...fn.needs.keys()];
   }
 
+  require(types:Ty[],span:Span) {
+    for(const t of types) if(!this.fn.needs.has(t.id)) this.fn.needs.set(t.id,span);
+  }
+  coerce(v:Value,t:Ty,span:Span):Value {
+    this.relations.check(v.type,t,this.scope.module,span);
+    if(t.kind==="trait" && v.type.kind!=="trait" && v.type.id!=="never") {
+      this.world.receivers.add(v.type);
+      return {type:t,ir:runtime(span,"trait",t.id,[snapshot(v)],{types:[v.type.id]}),fresh:true};
+    }
+    return {...v,type:t};
+  }
   expr(e:Expr,expected?:Ty,discard=false):Value {
     const {span}=e;
     const builtin=(name:string)=>this.types.get(name);
@@ -51,7 +71,7 @@ export class Body {
     switch(e.kind){
       case "number":{
         const raw=e.raw.replaceAll("_","");
-        const suffix=raw.match(/(?:i32|i64|f32|f64)$/)?.[0];
+        const suffix=(/^-?0x/i.test(raw)?/i(?:32|64)$/:/[if](?:32|64)$/).exec(raw)?.[0];
         const text=suffix?raw.slice(0,-suffix.length):raw;
         const whole=/^-?(?:\d+|0[xX][\da-fA-F]+|0[bB][01]+)$/.test(text);
         const type=suffix??(expected && isNumber(expected) && (whole || expected.id.startsWith("f")) ? expected.id : whole?"i32":"f64");
@@ -76,7 +96,9 @@ export class Body {
           this.world.analysis.references.push({span,definition:local.span});
           return {...local.value,ir:{...local.value.ir,span}};
         }
-        fail(span,"Unknown name "+e.name,"resolve");
+        const ref=this.scope.module.lookup(e.name,span).find(r=>r.decl.kind==="const");
+        if(ref) return constant(this,ref,span);
+        return functionValue(this,e,expected);
       }
       case "block":return this.scoped(span,()=>{
         const items:IR[]=[];
@@ -91,22 +113,20 @@ export class Body {
       case "let":{
         const type=e.type && this.types.resolve(e.type,this.scope);
         const v=this.expr(e.value,type);
-        if(type) this.relations.check(v.type,type,this.scope.module,e.value.span);
-        return this.void(block(this.bindPattern(e.pattern,{...v,type:type??v.type},e.mutable),span));
+        const stored=type?this.coerce(v,type,e.value.span):v;
+        return this.void(block(this.bindPattern(e.pattern,stored,e.mutable),span));
       }
-      case "if":{
-        const cases=e.branches.map(({condition,body})=>({
-          condition:condition && this.condition(condition),body:this.scoped(body.span,()=>this.expr(body,expected,discard))
-        }));
-        if(!discard && cases.at(-1)?.condition) fail(span,"A value-producing if needs an else");
-        const type=discard?builtin("void"):expected??this.relations.join(cases.map(c=>c.body.type),this.scope.module,span);
-        let result=unit(span);
-        for(const {condition,body} of cases.reverse()){
-          if(!discard) this.relations.check(body.type,type,this.scope.module,body.ir.span);
-          result=condition?select(span,type.id,condition,body.ir,result):body.ir;
-        }
-        return {type,ir:result};
-      }
+      case "if":case "match":return branches(this,e,expected,discard);
+      case "is":return isTest(this,e);
+      case "array":case "tuple":return collection(this,{...e,kind:e.kind},expected);
+      case "range":return collection(this,e,expected);
+      case "member":return e.optional?optionalAccess(this,e.receiver,v=>project(this,v,e.name,span)):
+        project(this,this.expr(e.receiver),e.name,span);
+      case "record":return construct(this,e,expected);
+      case "index":return subscript(this,e);
+      case "propagate":return unwrap(this,e);
+      case "for":return forLoop(this,e);
+      case "html":return html(this,e,expected);
       case "while":{
         const condition=this.condition(e.condition);
         this.loops++;
@@ -121,11 +141,13 @@ export class Body {
       case "return":{
         const result=this.fn.result;
         const value=e.value?this.expr(e.value,result):this.void(unit(span));
-        if(result) this.relations.check(value.type,result,this.scope.module,span);
-        else this.fn.result=value.type;
-        return {type:builtin("never"),ir:{kind:"return",type:"never",span,value:value.ir}};
+        const returned=result?this.coerce(value,result,span):value;
+        this.fn.result??=value.type;
+        return {type:builtin("never"),ir:{kind:"return",type:"never",span,value:returned.ir}};
       }
       case "binary":{
+        if(e.op==="??") return unwrap(this,{...e,kind:"binary"});
+        if(e.op==="and"||e.op==="or") return {type:builtin("bool"),ir:guard(this,e).ir};
         const left=this.expr(e.left,expected && isNumber(expected)?expected:undefined);
         const right=this.expr(e.right,left.type);
         return this.binary(e.op,left,right,span);
@@ -133,24 +155,45 @@ export class Body {
       case "unary":{
         if(e.op==="-" && e.value.kind==="number") return this.expr({...e.value,raw:"-"+e.value.raw,span},expected);
         const v=this.expr(e.value,expected);
+        if(!isNumber(v.type) && e.op!=="not") return invokeMethod(this,v,{span,name:e.op,args:[]});
+        if(e.op==="+" && isNumber(v.type)) return v;
         if(e.op==="not"?v.type.id!=="bool":!isNumber(v.type)) fail(span,"Invalid operand for "+e.op);
         return {type:v.type,ir:{kind:"unary",op:e.op,value:v.ir,type:v.type.id,span}};
       }
       case "assign":{
+        if(e.left.kind==="index" && e.op==="=") return subscript(this,e.left,e.right);
+        if(e.left.kind==="tuple" && e.op==="=") {
+          const items:IR[]=[];
+          const rhs=this.expr(e.right);
+          if(rhs.type.kind!=="tuple" || rhs.type.args.length!==e.left.items.length) fail(span,"Incompatible tuple assignment");
+          const v={type:rhs.type,ir:this.store(snapshot(rhs),items)};
+          e.left.items.forEach((n,i)=>{
+            const lhs=this.expr(n);
+            if(!lhs.place) fail(n.span,"Tuple assignment requires writable storage","access");
+            const part=this.coerce(project(this,v,String(i),n.span),lhs.type,n.span);
+            items.push(runtime(n.span,"write","void",[lhs.place,snapshot(part)]));
+          });
+          return this.void(block(items,span));
+        }
         const lhs=this.expr(e.left);
         if(!lhs.place) fail(span,"Cannot assign to immutable storage","access");
         const rhs=this.expr(e.right,lhs.type);
         const v=e.op==="="?rhs:this.binary(e.op.slice(0,-1),lhs,rhs,span);
-        this.relations.check(v.type,lhs.type,this.scope.module,span);
-        return this.void(runtime(span,"write","void",[lhs.place,snapshot(v)]));
+        const assigned=this.coerce(v,lhs.type,span);
+        return this.void(runtime(span,"write","void",[lhs.place,snapshot(assigned)]));
       }
+      case "try": case "with":return handle(this,e,expected,discard);
+      case "lambda":return lambda(this,e,expected);
       case "call":return call(this,e,expected);
-      default:fail(span,"Unsupported expression "+e.kind);
+
     }
   }
 
   binary(op:string,a:Value,b:Value,span:Span):Value {
     const compare=["==","!=","<","<=",">=",">"].includes(op);
+    if(!isNumber(a.type) && !["==","!="].includes(op) && a.type.id!=="String" && a.type.id!=="bool")
+      return invokeMethod(this,a,{name:op,span,args:[input(b)]});
+    if(op==="%" && a.type.id.startsWith("f")) fail(span,"Remainder requires integer operands");
     this.relations.check(b.type,a.type,this.scope.module,span);
     const type=compare?this.types.get("bool"):a.type;
     if((op==="=="||op==="!=") && !isNumber(a.type) && a.type.id!=="bool"){

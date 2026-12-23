@@ -1,4 +1,4 @@
-import type { Place, Primitives } from "../contract.js";
+import type { Context, Place, Primitives, Site } from "../contract.js";
 
 const brands = new WeakMap<object, string>();
 
@@ -18,10 +18,10 @@ const tag = Symbol("Voyd type");
 export type ValueRecord = Record<string, unknown> & { [tag]: string };
 
 /** Fields are untrusted identifiers. Keep them separate from JS prototypes and type tags. */
-export function record(
+export function record<T extends Record<string, unknown>>(
   type: string,
-  fields: Record<string, unknown>,
-): ValueRecord {
+  fields: T,
+): ValueRecord & T {
   const value = Object.assign(Object.create(null), fields);
   Object.defineProperty(value, tag, { value: type });
   return value;
@@ -45,6 +45,28 @@ export function variant(
   fields: Record<string, unknown> = {},
 ): ValueRecord {
   return record(name, fields);
+}
+
+/** Specialize erased library outcomes at the producing instruction, while
+ * its narrower result type is still known. A later union can contain both
+ * Some<i32> and Some<String>, which must remain distinguishable. */
+export function specialize(ctx: Context, site: Site, value: unknown): unknown {
+  if (typeof value !== "object" || value === null) return value;
+  const name = (value as ValueRecord)[tag];
+  if (name !== "Some" && name !== "Ok" && name !== "Err") return value;
+  const prefix = name + "<";
+  const variants = ctx.artifact.types[site.type]?.variants;
+  let id: string | undefined;
+  if (variants) {
+    for (const member of variants) {
+      if (!member.startsWith(prefix)) continue;
+      if (id) return value;
+      id = member;
+    }
+  } else if (site.type.startsWith(prefix)) {
+    id = site.type;
+  }
+  return id ? record(id, value as ValueRecord) : value;
 }
 
 export const none = variant("None");

@@ -8,4 +8,5 @@ export const compile = (source: string, options: Omit<CompileOptions, "source"> 
   createSdk().compile({ ...options, source });
 
 export { parse } from "@voyd-lang/compiler";
-export * from "./shared.js";
+export type * from "./shared.js";
+export { VoydPanic, restrictVoydPackageAdapter } from "./shared.js";

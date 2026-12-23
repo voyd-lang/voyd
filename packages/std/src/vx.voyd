@@ -38,6 +38,8 @@ pub object VxAttrs {
   pub type?: String,
   pub value?: String,
   pub placeholder?: String,
+  pub start?: i32,
+  pub align?: String,
   pub disabled?: bool,
   pub checked?: bool
 }
@@ -266,9 +268,10 @@ pub fn vx_ul<Msg>({
 @element(name: "ol")
 pub fn vx_ol<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  start?: i32,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
-  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, start }
   element("ol", attrs: attrs, children: children, key: key)
 
 /// Build the `<li>` element.
@@ -279,6 +282,80 @@ pub fn vx_li<Msg>({
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id }
   element("li", attrs: attrs, children: children, key: key)
+
+/// Build the `<blockquote>` element.
+@element(name: "blockquote")
+pub fn vx_blockquote<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("blockquote", attrs: attrs, children: children, key: key)
+
+/// Build the `<del>` element.
+@element(name: "del")
+pub fn vx_del<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("del", attrs: attrs, children: children, key: key)
+
+/// Build the `<table>` element.
+@element(name: "table")
+pub fn vx_table<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("table", attrs: attrs, children: children, key: key)
+
+/// Build the `<thead>` element.
+@element(name: "thead")
+pub fn vx_thead<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("thead", attrs: attrs, children: children, key: key)
+
+/// Build the `<tbody>` element.
+@element(name: "tbody")
+pub fn vx_tbody<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("tbody", attrs: attrs, children: children, key: key)
+
+/// Build the `<tr>` element.
+@element(name: "tr")
+pub fn vx_tr<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id }
+  element("tr", attrs: attrs, children: children, key: key)
+
+/// Build the `<th>` element.
+@element(name: "th")
+pub fn vx_th<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  align?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, align }
+  element("th", attrs: attrs, children: children, key: key)
+
+/// Build the `<td>` element.
+@element(name: "td")
+pub fn vx_td<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
+  align?: String,
+  key?: String, children: Array<Html<Msg>>
+}) -> Html<Msg>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, align }
+  element("td", attrs: attrs, children: children, key: key)
 
 /// Build the `<pre>` element.
 @element(name: "pre")
@@ -311,19 +388,19 @@ pub fn vx_label<Msg>({
 @element(name: "br")
 pub fn vx_br<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
-  key?: String, children: Array<Html<Msg>>
+  key?: String
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id }
-  element("br", attrs: attrs, children: children, key: key)
+  element<Msg>("br", attrs: attrs, children: [], key: key)
 
 /// Build the `<hr>` element.
 @element(name: "hr")
 pub fn vx_hr<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
-  key?: String, children: Array<Html<Msg>>
+  key?: String
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id }
-  element("hr", attrs: attrs, children: children, key: key)
+  element<Msg>("hr", attrs: attrs, children: [], key: key)
 
 /// Build the `<button>` element.
 @element(name: "button")
@@ -352,10 +429,10 @@ pub fn vx_input<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   disabled?: bool, type?: String, name?: String, value?: String, placeholder?: String, checked?: bool,
   on_input?: Msg,
-  key?: String, children: Array<Html<Msg>>
+  key?: String
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, disabled, type, name, value, placeholder, checked }
-  element("input", attrs: attrs, children: children, key: key, events: listen("input", on_input))
+  element<Msg>("input", attrs: attrs, children: [], key: key, events: listen("input", on_input))
 
 /// Build the `<textarea>` element.
 @element(name: "textarea")

@@ -1,5 +1,4 @@
 import { readdir, readFile, realpath } from "node:fs/promises";
-import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { moduleResolve } from "import-meta-resolve";
@@ -88,11 +87,7 @@ const findProviders = async (ids: readonly string[], startDir: string): Promise<
 const loadAdapter = async (provider: Provider, startDir: string): Promise<VoydPackageAdapter> => {
   const entry = specifier(provider, "node");
   const parent = pathToFileURL(path.resolve(startDir, "__voyd__.mjs"));
-  let url = moduleResolve(entry, parent);
-  // A workspace may expose source under its development condition before build.
-  if (url.protocol === "file:" && !existsSync(fileURLToPath(url))) {
-    url = moduleResolve(entry, parent, new Set(["node", "development"]));
-  }
+  const url = resolveEntry(entry, parent);
   if (url.protocol !== "file:" || !(await realpath(fileURLToPath(url))).startsWith(await realpath(provider.root) + path.sep)) {
     throw new Error(`Adapter entry ${entry} must resolve inside its provider package`);
   }
@@ -104,6 +99,16 @@ const loadAdapter = async (provider: Provider, startDir: string): Promise<VoydPa
     if (!Object.hasOwn(loaded.implementation, id)) throw new Error(`Missing interface ${id} in ${entry}`);
   }
   return restrictVoydPackageAdapter(loaded, provider.grants);
+};
+
+const resolveEntry = (entry: string, parent: URL): URL => {
+  try {
+    return moduleResolve(entry, parent);
+  } catch (error) {
+    // A workspace may expose source under its development condition before build.
+    if ((error as NodeJS.ErrnoException).code !== "ERR_MODULE_NOT_FOUND") throw error;
+    return moduleResolve(entry, parent, new Set(["node", "development"]));
+  }
 };
 
 const specifier = ({ name, metadata }: Provider, runtime: "node" | "browser"): string => {

@@ -48,6 +48,7 @@ function taskFor(ctx: Invocation, site: Site, handle: unknown): Task {
   if (!(handle instanceof Task) || handle.group !== ctx.scope.task.group) {
     return ctx.panic(site.span, "Task handle belongs to another run");
   }
-  if (handle === ctx.scope.task) return ctx.panic(site.span, "Task cannot wait on itself");
+  if (handle === ctx.scope.task)
+    return ctx.panic(site.span, "Task cannot wait on itself");
   return handle;
 }

@@ -1,0 +1,4 @@
+use super::model::Point
+
+pub fn '+'(left: Point<i32>, right: Point<i32>) -> i32
+  left.value + right.value

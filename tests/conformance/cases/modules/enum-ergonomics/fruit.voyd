@@ -1,8 +1,0 @@
-pub enum Fruit
-  Apple
-  Banana { age: i32 }
-  Orange { age: i32 }
-
-impl Fruit::Banana
-  pub fn init({ age: i32 }) -> Fruit::Banana
-    Fruit::Banana { age: age + 1 }

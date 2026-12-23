@@ -1,0 +1,67 @@
+//! Lexical, slash-separated paths. These operations never consult a filesystem.
+//! A host granting file access must enforce its own root and symlink policies.
+
+/// A leading slash denotes an absolute path.
+pub fn is_absolute(path: String) -> bool
+  path.starts_with("/")
+
+/// Collapse repeated separators and dot segments. Leading parent segments
+/// are retained on a relative path and stopped at the root on an absolute one.
+pub fn normalize(path: String) -> String
+  let absolute = is_absolute(path)
+  var parts = Array<String>()
+  for slice in path.split(on: "/"):
+    let part = slice.to_string()
+    if part == "" or part == ".":
+      continue
+    if part == "..":
+      match parts.last()
+        Some { value }:
+          if value != "..":
+            parts.pop()
+            continue
+        None: void
+      if absolute:
+        continue
+    parts.push(part)
+  if parts.is_empty():
+    return if absolute then: "/" else: "."
+  var bytes = ByteBuffer()
+  for part in parts:
+    if absolute or bytes.len() > 0:
+      bytes.push(47)
+    bytes.extend(part.to_bytes())
+  match from_utf8(bytes.as_bytes())
+    Ok { value }: value
+    Err: panic("Invalid UTF-8 after joining path components")
+
+/// Resolve the child against a base directory. An absolute child replaces
+/// the base. The result has the same normalization as normalize().
+pub fn join(base: String, child: String) -> String
+  if base.is_empty() or is_absolute(child):
+    return normalize(child)
+  normalize("${base}/${child}")
+
+/// Read the last normalized component. The root has no name.
+pub fn basename(path: String) -> String
+  let clean = normalize(path)
+  let start = last_separator(clean) + 1
+  clean.slice(bytes: start, len: clean.byte_len() - start).to_string()
+
+/// Return the normalized containing directory. A bare name belongs to ".".
+pub fn dirname(path: String) -> String
+  let clean = normalize(path)
+  let stop = last_separator(clean)
+  if
+    stop < 0: "."
+    stop == 0: "/"
+    else: clean.slice(bytes: 0, len: stop).to_string()
+
+fn last_separator(path: String) -> i32
+  let bytes = path.to_bytes()
+  var index = bytes.len()
+  while index > 0:
+    index -= 1
+    if bytes.at(index) == 47:
+      return index
+  -1

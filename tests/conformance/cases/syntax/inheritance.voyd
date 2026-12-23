@@ -1,0 +1,5 @@
+object Parent { n: i32 }
+object Child: Parent { n: i32 }
+
+pub fn main() -> i32
+  0

@@ -1,0 +1,10 @@
+pub object A { pub x: i32 }
+pub object B { pub y: i32 }
+pub object C { pub z: i32 }
+pub type Selection = A | B | C
+
+pub fn source(id: i32) -> Selection
+  if
+    id < 2: A { x: id }
+    id == 2: B { y: id }
+    else: C { z: id }

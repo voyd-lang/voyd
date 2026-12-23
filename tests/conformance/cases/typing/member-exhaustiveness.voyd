@@ -1,0 +1,13 @@
+union Status
+  Ready { value: i32 }
+  Waiting
+
+type Alias = Status::Waiting | Status::Ready
+
+fn read(item: Alias) -> i32
+  item.match
+    Status::Ready { value }: value
+
+pub fn main() -> i32
+  let value: Status = Status::Waiting {}
+  read(value)

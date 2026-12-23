@@ -16,13 +16,20 @@ export type RecordPlan = Metadata & {
   fields: Field[];
   nominal: boolean;
 };
+type Variant = {
+  tag: string;
+  payload: RecordPlan;
+  /** A custom representation can be a scalar or array. Place it in the
+   * value field to keep the discriminator independent of its wire shape. */
+  wrapped?: boolean;
+};
 export type Plan = Metadata &
   (
     | { kind: "primitive"; scalar: Scalar }
     | { kind: "array"; element: Plan }
     | { kind: "tuple"; items: Plan[] }
     | RecordPlan
-    | { kind: "union"; variants: { tag: string; payload: RecordPlan }[] }
+    | { kind: "union"; variants: Variant[] }
     | { kind: "custom"; representation: Plan; read: string; write: string }
   );
 
@@ -45,6 +52,8 @@ const plans = new WeakMap<Types, Map<string, Plan>>();
  */
 export function planFor(types: Types, root: string): Plan {
   const ready = plans.get(types) ?? new Map<string, Plan>();
+  const cached = ready.get(root);
+  if (cached) return cached;
   const building = new Map<string, Plan>();
   const active = new Set<string>();
   const pending: (() => void)[] = [];
@@ -111,13 +120,25 @@ export function planFor(types: Types, root: string): Plan {
       const plan: Plan = { ...metadata, kind: "union", variants: [] };
       const members = info.variants.map(resolve);
       for (const member of members) {
-        if (member.kind !== "record" || !member.nominal)
-          unsupported(member.id, "a nominal payload");
         const tag = members.some(
           (other) => other.id !== member.id && other.name === member.name,
         )
           ? member.id
           : member.name;
+        if (member.kind === "custom") {
+          const payload: RecordPlan = {
+            id: member.id,
+            name: member.name,
+            doc: member.doc,
+            kind: "record",
+            nominal: true,
+            fields: [{ name: "value", optional: false, type: member }],
+          };
+          plan.variants.push({ tag, payload, wrapped: true });
+          continue;
+        }
+        if (member.kind !== "record" || !member.nominal)
+          unsupported(member.id, "a nominal payload");
         plan.variants.push({ tag, payload: member });
       }
       return plan;

@@ -1,0 +1,32 @@
+//! Strict JSON text and typed data conversion.
+//! Typed output uses decimal strings for i64 and standard Base64 strings for Bytes.
+
+pub use std::json::reader::parse
+pub use std::json::writer::stringify
+pub use std::json::errors::JsonError
+use std::data::{ DataValue, DecodeError, DecodeOptions, default_decode_options }
+
+/// A syntax failure has a byte offset. A data failure has a rooted field path.
+pub type JsonFailure = JsonError | DecodeError
+
+/// Convert a typed value through its declared data representation.
+pub fn encode<T>(value: T) -> Result<String, JsonFailure>
+  let data = encode_json_data<T>(value)?
+  let text = stringify(data)?
+  Ok { value: text }
+
+/// Parse exactly one JSON value and validate it against T.
+pub fn decode<T>(source: StringSlice, { options: DecodeOptions = default_decode_options() }) -> Result<T, JsonFailure>
+  let data = parse(source)?
+  let value = decode_json_data<T>(data, options: options)?
+  Ok { value }
+
+/// Parse and validate a complete string.
+pub fn decode<T>(source: String, { options: DecodeOptions = default_decode_options() }) -> Result<T, JsonFailure>
+  decode<T>(source.as_slice(), options: options)
+
+@intrinsic(id: "encode_json_data")
+fn encode_json_data<T>(value: T) -> Result<DataValue, DecodeError>
+
+@intrinsic(id: "decode_json_data")
+fn decode_json_data<T>(value: DataValue, { options: DecodeOptions }) -> Result<T, DecodeError>

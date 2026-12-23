@@ -1,0 +1,311 @@
+//! Native library behavior. The public conformance suite owns the language rules.
+
+use std::data::{ DataArray, DataString, DecodeError }
+use std::encoding::{ ascii, base64, hex }
+use std::fs
+use std::json
+use std::math
+use std::optional
+use std::path
+use std::random::Generator
+use std::result
+use std::time
+
+test "Array transforms preserve order and stop finding after the first match":
+  let values = [3, 2, 4, 1]
+  let transformed = values.filter((n) => n % 2 == 0).map((n) => n * n)
+  assert(transformed == [4, 16])
+  assert(transformed.reduce(0, (sum, n) => sum + n) == 20)
+  let found = values.find() do(n):
+    assert(n != 4)
+    n == 2
+  assert((found ?? -1) == 2)
+  assert(values.contains(1) and not values.contains(9))
+
+test "Array grouping keeps the partial tail and independent snapshots":
+  var values = [1, 2, 3, 4, 5]
+  let chunks = values.chunk(of: 2)
+  let (even, odd) = values.partition((n) => n % 2 == 0)
+  let indexed = values.enumerate()
+  let paired = values.zip(["a", "b"])
+  values.extend(values)
+  assert(chunks == [[1, 2], [3, 4], [5]])
+  assert(even == [2, 4] and odd == [1, 3, 5])
+  assert(indexed[2] == Some { value: (2, 3) })
+  assert(paired == [(1, "a"), (2, "b")])
+  assert(values.len() == 10)
+  assert(chunks.flat_map((chunk) => chunk) == values[..5])
+
+test "Array sorting is stable when keys compare equally":
+  let items = [(2, "a"), (1, "b"), (2, "c"), (1, "d")]
+  let sorted = items.sorted(by: (a, b) => a.0 < b.0)
+  assert(sorted == [(1, "b"), (1, "d"), (2, "a"), (2, "c")])
+  assert(items[0] == Some { value: (2, "a") })
+
+test "Set difference and intersection retain inputs":
+  var left = Set<i32>()
+  var right = Set<i32>()
+  for n in 1..4:
+    left.insert(n)
+    right.insert(n + 1)
+  let both = left.intersection(right)
+  let only_left = left.difference(right)
+  assert(both.len() == 2 and both.contains(3) and both.contains(2))
+  assert(only_left.len() == 1 and only_left.contains(1))
+  assert(left.remove(1) and not left.remove(1) and only_left.contains(1))
+
+test "Dictionary projections traverse key and value snapshots in lockstep":
+  var scores = Dict<String, i32>().set("a", 3).set("b", 4).set("c", 5)
+  let keys = scores.keys()
+  let values = scores.values()
+  for (key, value) in keys.zip(values):
+    assert((scores[key] ?? -1) == value)
+  for entry in scores:
+    scores.remove(entry.key)
+  assert(scores.is_empty())
+  assert(values.reduce(0, (sum, n) => sum + n) == 12)
+
+test "Optional and Result combinators skip absent and failed values":
+  let n: Optional<i32> = Some { value: 4 }
+  let absent = optional::filter(n, (x) => x < 0)
+  assert(optional::map(n, (x) => x * 2) == Some { value: 8 })
+  assert(optional::map(absent, (x) => 1 / x) == None {})
+  let bad: Result<i32, String> = Err { error: "invalid" }
+  let failure = result::map_error(bad, (message) => message.byte_len())
+  match failure
+    Err { error }: assert(error == 7)
+    Ok: assert(false)
+  let good: Result<i32, String> = Ok { value: 21 }
+  match result::map(good, (x) => x * 2)
+    Ok { value }: assert(value == 42)
+    Err: assert(false)
+
+test "Text operations distinguish scalar positions and UTF-8 bytes":
+  let line = " é✨,,ok,\t"
+  assert(line.starts_with(" é") and line.ends_with(",\t"))
+  assert((line.find("✨") ?? -1) == 3)
+  assert(line.contains("✨,".as_slice()))
+  assert(line.slice(bytes: 1, len: 2).to_string() == "é")
+  let words = line.trimmed().to_string().split(on: ",")
+  assert(words.map((part) => part.to_string()) == ["é✨", "", "ok", ""])
+
+test "Integer parsing accepts signed limits and rejects overflow before arithmetic":
+  match "-2147483648".parse_i32()
+    Ok { value }: assert(value == -2147483647 - 1)
+    Err: assert(false)
+  match "2147483648".parse_i32()
+    Err { error }: assert(error.index == 9)
+    Ok: assert(false)
+  match "-8000000000000000".parse_i64(radix: 16)
+    Ok { value }: assert(value == -9223372036854775807i64 - 1i64)
+    Err: assert(false)
+  match "9223372036854775808".parse_i64()
+    Err { error }: assert(error.index == 18)
+    Ok: assert(false)
+  match "1x".parse_i32(radix: 16)
+    Err { error }: assert(error.index == 1)
+    Ok: assert(false)
+
+test "Byte buffers preserve snapshots and reject malformed UTF-8":
+  var buffer = ByteBuffer()
+  buffer.extend("Hi".to_bytes())
+  let snapshot = buffer.as_bytes()
+  buffer.push(255)
+  assert(snapshot.len() == 2 and buffer.len() == 3)
+  match from_utf8(buffer.as_bytes())
+    Err: assert(true)
+    Ok: assert(false)
+  match from_utf8(snapshot.slice(from: 1, len: 1))
+    Ok { value }: assert(value == "i")
+    Err: assert(false)
+
+test "ASCII accepts seven bits and locates the first invalid byte":
+  var buffer = ByteBuffer()
+  buffer.push(0)
+  buffer.push(127)
+  match ascii::decode(buffer.as_bytes())
+    Ok { value: text }:
+      match ascii::encode(text)
+        Ok { value }: assert(value == buffer.as_bytes())
+        Err: assert(false)
+    Err: assert(false)
+  buffer.push(128)
+  match ascii::decode(buffer.as_bytes())
+    Err { error }: assert(error.index == 2)
+    Ok: assert(false)
+  match ascii::encode("hié")
+    Err { error }: assert(error.index == 2)
+    Ok: assert(false)
+
+test "Hexadecimal text keeps leading zeroes and reports bad digit positions":
+  match hex::decode("000Fff")
+    Ok { value }: assert(hex::encode(value) == "000fff")
+    Err: assert(false)
+  match hex::decode("123")
+    Err { error }: assert(error.index == 3)
+    Ok: assert(false)
+  match hex::decode("1g")
+    Err { error }: assert(error.index == 1)
+    Ok: assert(false)
+
+test "Base64 round trips all tail lengths and checks canonical padding":
+  for (source, encoded) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foobar", "Zm9vYmFy")]:
+    let bytes = source.to_bytes()
+    assert(base64::encode(bytes) == encoded)
+    match base64::decode(encoded)
+      Ok { value }: assert(value == bytes)
+      Err: assert(false)
+  for malformed in ["Zg", "Zh==", "Zm9=", "Zg==Zg==", "Z~=="]:
+    match base64::decode(malformed)
+      Err: assert(true)
+      Ok: assert(false)
+
+test "Numeric conversions and explicit wrapping have distinct widths":
+  assert(42.to_i64() == 42i64)
+  assert(3.5.to_i32() == 3)
+  assert(1.25f32.to_f64() == 1.25)
+  assert(2147483647.wrapping_add(1) == -2147483647 - 1)
+  assert(9223372036854775807i64.wrapping_mul(2i64) == -2i64)
+  assert((-2147483647 - 1).wrapping_sub(1) == 2147483647)
+
+test "Math helpers keep signed bounds and Euclidean remainders":
+  assert(math::gcd(84, -30) == 6)
+  assert(math::gcd(0, 0) == 0)
+  assert(math::clamp(12, min: 1, max: 10) == 10)
+  assert(math::lerp(2.0, to: 8.0, at: 0.5) == 5.0)
+
+test "Floating point operations preserve widths, signs, and ties":
+  assert(math::sqrt(81.0) == 9.0)
+  assert(math::sqrt(4.0f32) == 2.0f32)
+  assert(math::is_nan(math::sqrt(-1.0)))
+  assert(not math::is_finite(1.0f32 / 0.0f32))
+  assert(1.0 / math::abs(-0.0) > 0.0)
+  assert(math::abs(-0.25f32) == 0.25f32)
+  assert(math::ceil(-1.25) == -1.0 and math::floor(-1.25) == -2.0)
+  assert(math::trunc(-1.75f32) == -1.0f32)
+  assert(math::round_ties_even(2.5) == 2.0)
+  assert(math::round_ties_even(3.5f32) == 4.0f32)
+
+test "Seeded generation and shuffling reproduce a copied stream":
+  var generator = Generator(1)
+  assert(generator.next() == 48271)
+  assert(generator.next() == 182605794)
+  var snapshot = generator
+  var first = [0, 1, 2, 3, 4, 5]
+  var second = first
+  generator.shuffle(~first)
+  snapshot.shuffle(~second)
+  assert(first == second and first != [0, 1, 2, 3, 4, 5])
+  assert(first.sorted(by: (a, b) => a < b) == [0, 1, 2, 3, 4, 5])
+  var negative = Generator(-1)
+  let n = negative.unit()
+  assert(n >= 0.0 and n < 1.0 and negative.below(1) == 0)
+
+test "Lexical paths distinguish absolute and relative parent segments":
+  assert(path::normalize("a/./b/../..") == ".")
+  assert(path::normalize("../a/../../b") == "../../b")
+  assert(path::normalize("/../a//b/..") == "/a")
+  assert(path::join("notes", "/etc") == "/etc")
+  assert(path::join("notes", "../é") == "é")
+  assert(path::dirname("/a/é") == "/a")
+  assert(path::basename("/a/é/") == "é")
+  assert(path::dirname("/") == "/" and path::basename("/") == "")
+
+object VirtualClock { ticks: Ref<i64> }
+
+impl time::Time for VirtualClock
+  fn sleep(self, milliseconds: i64) -> void
+    self.ticks.update() do(~ticks):
+      ticks += milliseconds
+
+  fn monotonic_now(self) -> i64
+    self.ticks.get()
+
+  fn system_now(self) -> i64
+    1000000i64 + self.ticks.get()
+
+test "An installed clock controls both local sleep and elapsed time":
+  with time::Time = VirtualClock { ticks: Ref(0i64) }
+    let start = time::Instant::now()
+    time::sleep(time::Duration::from_secs(2i64))
+    assert(start.elapsed().as_millis() == 2000i64)
+    assert(time::SystemTime::now().unix_millis() == 1002000i64)
+
+object MemoryFile { contents: Ref<Bytes> }
+
+impl fs::Fs for MemoryFile
+  fn read(self, path: String) -> Result<Bytes, fs::IoError>
+    if path != "notes":
+      return Err { error: fs::IoError { code: "missing", message: path } }
+    Ok { value: self.contents.get() }
+
+  fn write(self, path: String, bytes: Bytes) -> Result<Unit, fs::IoError>
+    self.contents.update() do(~contents):
+      contents = bytes
+    Ok { value: Unit {} }
+
+test "A local file capability preserves errors and decodes strict UTF-8":
+  with fs::Fs = MemoryFile { contents: Ref("".to_bytes()) }
+    fs::write("notes", "é✨")
+    match fs::read_string("notes")
+      Ok { value }: assert(value == "é✨")
+      Err: assert(false)
+    match fs::read_string("absent")
+      Err { error }: assert(error.code == "missing")
+      Ok: assert(false)
+
+pub union WireAction
+  Save { title: String }
+  Cancel
+
+type WireRecord = { key: i64, action: WireAction, payload: Bytes, name?: String }
+
+test "JSON shares typed union, integer and bytes representations with the host":
+  let record: WireRecord = {
+    key: 9223372036854775807i64,
+    action: WireAction::Save { title: "A\"B\n" },
+    payload: "é".to_bytes()
+  }
+  match json::encode<WireRecord>(record)
+    Err: assert(false)
+    Ok { value: text }:
+      assert(text.contains("\"9223372036854775807\""))
+      assert(text.contains("\"$variant\":\"Save\""))
+      assert(text.contains("\"payload\":\"w6k=\""))
+      match json::decode<WireRecord>(text)
+        Ok { value }: assert(value == record)
+        Err: assert(false)
+
+test "JSON validates surrogate pairs and number grammar":
+  match json::parse("[\"\\ud83d\\ude80\",0.25e+2]")
+    Ok { value: DataArray { values } }:
+      assert(values.len() == 2)
+      match values[0]
+        Some { value: DataString { value } }: assert(value == "🚀")
+        else: assert(false)
+    else: assert(false)
+  match json::decode<f64>("0.25e+2")
+    Ok { value }: assert(value == 25.0)
+    Err: assert(false)
+  for malformed in ["01", "1e", "1.", "[0,]", "{}[]", "\"\\ud800\"", "\"\\ude80\"", "1e9999"]:
+    match json::parse(malformed)
+      Err: assert(true)
+      Ok: assert(false)
+
+test "Typed JSON reports a nested duplicate before dropping either field":
+  match json::decode<{ items: Array<{ id: i32 }> }>("{\"items\":[{\"id\":1,\"id\":2}]}")
+    Err { error: DecodeError { category, path } }:
+      assert(category == "DuplicateField" and path == "$.items[0].id")
+    else: assert(false)
+
+test "Typed JSON retains floating point tokens beyond the integer range":
+  for n in [100000000000000000000.0, 1.25, -0.0]:
+    match json::encode<f64>(n)
+      Err: assert(false)
+      Ok { value: text }:
+        match json::decode<f64>(text)
+          Err: assert(false)
+          Ok { value }:
+            assert(value == n)
+            if n == 0.0:
+              assert(1.0 / value < 0.0)

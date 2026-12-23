@@ -15,7 +15,7 @@ export function routePattern(path: string) {
     names.add(name);
     return { name };
   });
-  const pattern = "/" + parts.map((part) => part.literal ?? ":").join("/");
+  const key = "/" + parts.map((part) => part.literal ?? ":").join("/");
   const openapi =
     "/" + parts.map((part) => part.literal ?? "{" + part.name + "}").join("/");
   const match = (segments: string[]) => {
@@ -28,7 +28,7 @@ export function routePattern(path: string) {
     }
     return values;
   };
-  return { pattern, openapi, names, match };
+  return { key, openapi, names, match };
 }
 
 export function joinRoute(prefix: string, path: string): string {

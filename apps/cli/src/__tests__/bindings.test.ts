@@ -1,16 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { defineVoydPackageAdapter, type VoydExternalFunctionContract } from "@voyd-lang/package-adapter";
+import {
+  defineVoydPackageAdapter,
+  type VoydExternalFunctionContract,
+} from "@voyd-lang/package-adapter";
 import { renderBindings, renderRegistry } from "../bindings/typescript.js";
 import { renderWit } from "../bindings/wit.js";
 
 const fn: VoydExternalFunctionContract = {
-  interfaceId: "demo:posts/api@2", functionName: "load_posts", kind: "async",
+  interfaceId: "demo:posts/api@2",
+  functionName: "load_posts",
+  kind: "async",
   params: [{ kind: "i64" }],
   result: {
     kind: "union",
     variants: [
       { name: "Missing", fields: [] },
-      { name: "Found", fields: [{ name: "data", schema: { kind: "bytes" }, optional: true }] },
+      {
+        name: "Found",
+        fields: [{ name: "data", schema: { kind: "bytes" }, optional: true }],
+      },
     ],
   },
 };
@@ -19,21 +27,31 @@ describe("typed adapter generation", () => {
   it("retains the host discriminator, exact integer width and async result type", () => {
     const adapter = defineVoydPackageAdapter(
       { abiVersion: 1, packageName: "demo", functions: [fn] },
-      { [fn.interfaceId]: { [fn.functionName]: () => ({ $variant: "Missing" }) } },
+      {
+        [fn.interfaceId]: {
+          [fn.functionName]: () => ({ $variant: "Missing" }),
+        },
+      },
     );
     const bindings = renderBindings(adapter.contract);
     expect(bindings["voyd-adapter.ts"]).toContain("arg0: bigint");
-    expect(bindings["voyd-adapter.ts"]).toContain('$variant: "Found"; "data"?: Uint8Array');
+    expect(bindings["voyd-adapter.ts"]).toContain(
+      '$variant: "Found"; "data"?: Uint8Array',
+    );
     expect(bindings["voyd-adapter.ts"]).toContain("Promise<");
-    expect(bindings["contract.ts"]).toContain(adapter.contract.interfaces[0]!.fingerprint);
+    expect(bindings["contract.ts"]).toContain(
+      adapter.contract.interfaces[0]!.fingerprint,
+    );
   });
 
   it("describes nested values in WIT, normalizes names and rejects collisions", () => {
     const wit = renderWit([fn])["interface.wit"];
     expect(wit).toContain("package demo:posts@2.0.0;");
     expect(wit).toContain("data: option<list<u8>>");
-    expect(wit).toContain("load-posts: func(arg0: s64) ->");
-    expect(() => renderWit([fn, { ...fn, functionName: "loadPosts" }])).toThrow(/collision/i);
+    expect(wit).toContain("load-posts: async func(arg0: s64) ->");
+    expect(() => renderWit([fn, { ...fn, functionName: "loadPosts" }])).toThrow(
+      /collision/i,
+    );
   });
 
   it("emits a registry that grants only the selected interfaces", () => {

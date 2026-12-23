@@ -1,0 +1,14 @@
+pub use self::helpers::{ Counter, run, marked }
+
+trait Read
+  fn next(self) -> i32
+
+pub fn main(): () -> i32
+  try
+    let a = run(() => Read::next())
+    let b = marked(() => Read::next() + a)
+    b.0 * 100 + b.1
+  Counter::step(tail):
+    tail(4)
+  Read::next(tail):
+    tail(9)

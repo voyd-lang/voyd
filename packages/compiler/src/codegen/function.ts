@@ -15,14 +15,20 @@ export function emitFunction(runtime: Runtime, fn: FunctionView, locations: Sour
   const result = resultType(fn.result);
   const emitter = new FunctionEmitter(runtime, fn);
   const body = emitter.body();
-  const ref = mod.addFunction(fn.id, binaryen.createType([binaryen.externref, ...params]), result,
-    emitter.locals, body);
+  const symbol = runtime.symbol(fn.id, fn.span);
+  const ref = mod.addFunction(
+    symbol,
+    binaryen.createType([binaryen.externref, ...params]),
+    result,
+    emitter.locals,
+    body,
+  );
   locations.attach(ref, emitter.spans);
-  mod.addFunctionExport(fn.id, fn.id);
+  mod.addFunctionExport(symbol, fn.id);
   if (fn.exportName === undefined) return;
-  const entry = `entry.${fn.id}`;
+  const entry = `entry.${symbol}`;
   const args = params.map((type, i) => mod.local.get(i, type));
-  const call = mod.return_call(fn.id, [runtime.root(), ...args], result);
+  const call = mod.return_call(symbol, [runtime.root(), ...args], result);
   const wrapper = mod.addFunction(entry, binaryen.createType(params), result, [], call);
   locations.attach(wrapper, new Map([[call, fn.span]]));
   mod.addFunctionExport(entry, fn.exportName);
@@ -66,9 +72,10 @@ class FunctionEmitter {
     const value = this.lower(node, tail);
     // A Wasm call returning no values still has a normal successor. A Voyd
     // never-typed call must be usable even in a value-producing branch.
-    const result = node.type === "never" && binaryen.getExpressionType(value) !== binaryen.unreachable
-      ? this.sequence([this.discard(value), this.mod.unreachable()])
-      : value;
+    const result =
+      node.type === "never" && binaryen.getExpressionType(value) !== binaryen.unreachable
+        ? this.sequence([this.discard(value), this.mod.unreachable()])
+        : value;
     // Keep the most precise location when a one-item block or no-op
     // conversion shares an expression with its child.
     if (!this.spans.has(result)) this.spans.set(result, node.span);
@@ -78,18 +85,29 @@ class FunctionEmitter {
   private lower(node: IR, tail: boolean): Expr {
     const { mod, runtime } = this;
     switch (node.kind) {
-      case "literal": return literal(runtime, node);
-      case "get": return mod.local.get(node.slot + 1, this.slotType(node.slot));
+      case "literal": {
+        if (typeof node.value === "string") {
+          return this.primitive({
+            kind: "runtime",
+            op: "string",
+            args: [],
+            span: node.span,
+            type: node.type,
+            data: { name: node.value },
+          });
+        }
+        return literal(mod, node);
+      }
+      case "get":
+        return mod.local.get(node.slot + 1, this.slotType(node.slot));
       case "set": {
         const value = this.operand(node.value);
         return node.type === "void"
           ? mod.local.set(node.slot + 1, value)
           : mod.local.tee(node.slot + 1, value, this.slotType(node.slot));
       }
-      case "block": {
-        return this.sequence(node.items.map((item, i) =>
-          i === node.items.length - 1 ? this.expression(item, tail) : this.discard(this.expression(item))));
-      }
+      case "block":
+        return this.block(node.items, tail);
       case "if": {
         const branch = (part: IR) => {
           const result = this.expression(part, tail);
@@ -97,7 +115,8 @@ class FunctionEmitter {
         };
         return mod.if(this.expression(node.condition), branch(node.yes), branch(node.no));
       }
-      case "while": return this.loop(node);
+      case "while":
+        return this.loop(node);
       case "break":
       case "continue": {
         const loop = this.loops.at(-1);
@@ -111,26 +130,57 @@ class FunctionEmitter {
           ? this.sequence([this.discard(result), mod.return()])
           : mod.return(result);
       }
-      case "binary": return binary(this, node, [this.expression(node.left), this.expression(node.right)]);
-      case "unary": return unary(this, node, this.expression(node.value));
-      case "call": return this.call(node, tail);
+      case "binary": {
+        const shortCircuit = node.op === "and" || node.op === "or";
+        return binary(this, node, [
+          this.expression(node.left),
+          this.expression(node.right, tail && shortCircuit),
+        ]);
+      }
+      case "unary":
+        return unary(this, node, this.expression(node.value));
+      case "call":
+        return this.call(node, tail);
       case "runtime": {
         if (node.op === "panic") return runtime.panic(node.span, node.data?.name ?? "panic");
-        const args = node.args.map(item => this.expression(item));
-        return runtime.invoke(node.op, {
-          ...node.data,
-          span: node.span,
-          type: node.type,
-          inputs: node.args.map(item => item.type),
-        }, args);
+        return this.primitive(node);
       }
     }
+  }
+
+  private primitive(node: Extract<IR, { kind: "runtime" }>): Expr {
+    return this.runtime.invoke({
+      op: node.op,
+      site: {
+        ...node.data,
+        span: node.span,
+        type: node.type,
+        inputs: node.args.map((item) => item.type),
+      },
+      values: node.args.map((item) => this.expression(item)),
+      reserveLocal: (type) => this.temporary(type),
+    });
+  }
+
+  private block(items: IR[], tail: boolean): Expr {
+    let last = items.length - 1;
+    // Unit literals at the end of a void body require no work after a call.
+    if (tail && this.fn.result === "void") {
+      while (items[last]?.kind === "literal" && items[last]?.type === "void") last--;
+    }
+    return this.sequence(
+      items.map((item, i) => {
+        const result = this.expression(item, tail && i === last);
+        return i === items.length - 1 ? result : this.discard(result);
+      }),
+    );
   }
 
   private operand(node: IR): Expr {
     const result = this.expression(node);
     return node.type === "void"
-      ? this.sequence([result, this.mod.ref.null(binaryen.externref)]) : result;
+      ? this.sequence([result, this.mod.ref.null(binaryen.externref)])
+      : result;
   }
 
   private discard(value: Expr): Expr {
@@ -152,35 +202,49 @@ class FunctionEmitter {
     const condition = this.expression(node.condition);
     const body = this.discard(this.expression(node.body));
     this.loops.pop();
-    return mod.block(labels.done, [mod.loop(labels.next, this.sequence([
-      mod.br_if(labels.done, mod.i32.eqz(condition)), body, mod.br(labels.next),
-    ]))]);
+    return mod.block(labels.done, [
+      mod.loop(
+        labels.next,
+        this.sequence([mod.br_if(labels.done, mod.i32.eqz(condition)), body, mod.br(labels.next)]),
+      ),
+    ]);
   }
 
   private call(node: Extract<IR, { kind: "call" }>, tail: boolean): Expr {
     const { mod, runtime } = this;
+    const symbol = runtime.symbol(node.target, node.span);
     const target = runtime.artifact.functions[node.target];
-    if (!target) fail(node.span, `Missing resolved function ${node.target}`, "emit.target");
-    const args = node.args.map(arg => this.operand(arg));
+    if (node.args.length !== target.params.length) {
+      fail(node.span, `Invalid call arity for ${symbol}`, "emit.target");
+    }
+    const args = node.args.map((arg) => this.operand(arg));
     const result = resultType(target.result);
     if (!tail || result !== resultType(this.fn.result)) {
-      return mod.call(node.target, [runtime.context(), ...args], result);
+      return mod.call(symbol, [runtime.context(), ...args], result);
     }
     if (!runtime.artifact.instrument && node.target !== this.fn.id) {
-      return mod.return_call(node.target, [runtime.context(), ...args], result);
+      return mod.return_call(symbol, [runtime.context(), ...args], result);
     }
     // Evaluate operands before overwriting parameters or popping the caller.
     // Calls inside the operands can themselves wait, return early, or panic.
-    const staged = target.params.map(valueType).map(type => ({ type, slot: this.temporary(type) }));
+    const staged = target.params
+      .map(valueType)
+      .map((type) => ({ type, slot: this.temporary(type) }));
     const save = args.map((arg, i) => mod.local.set(staged[i]!.slot, arg));
     const load = staged.map(({ type, slot }) => mod.local.get(slot, type));
     if (node.target === this.fn.id) {
       this.recursive = true;
-      return this.sequence([...save,
-        ...load.map((value, i) => mod.local.set(i + 1, value)), mod.br("recur")]);
+      return this.sequence([
+        ...save,
+        ...load.map((value, i) => mod.local.set(i + 1, value)),
+        mod.br("recur"),
+      ]);
     }
-    return this.sequence([...save, runtime.frame("leave"),
-      mod.return_call(node.target, [runtime.context(), ...load], result)]);
+    return this.sequence([
+      ...save,
+      runtime.frame("leave"),
+      mod.return_call(symbol, [runtime.context(), ...load], result),
+    ]);
   }
 
   private leave(value: Expr): Expr {

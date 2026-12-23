@@ -47,12 +47,27 @@ export const loadSources = ({
   const packages = Object.fromEntries(
     Object.entries(options.packages ?? {}).map(([name, path]) => [name, normalizePath(path, sourceRoot)]),
   );
+  const pkgDirs = [
+    ...(options.pkgDirs ?? []),
+    ...(options.roots?.pkgDirs ?? []),
+    ...(options.roots?.pkg ? [options.roots.pkg] : []),
+  ].map((path) => normalizePath(path, sourceRoot));
   return {
     entryPath,
     sourceRoot,
     source: files.get(entryPath),
     readFile: (path) => files.get(normalizePath(path)),
     packages,
+    resolvePackage(name) {
+      for (const root of pkgDirs) {
+        for (const entry of [name, `@voyd-lang/${name}`]) {
+          const dir = normalizePath(entry, root);
+          for (const candidate of [`${dir}/src`, dir]) {
+            if (files.has(`${candidate}/pkg.voyd`)) return candidate;
+          }
+        }
+      }
+    },
     optimize: optimizationLevel === undefined ? optimize : optimizationLevel === "release",
     includeTests,
     testScope,

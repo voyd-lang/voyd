@@ -1,0 +1,6 @@
+#!no_prelude
+pub fn successor(n: i32) -> i32
+  n + 1
+
+pub fn main() -> i32
+  successor(8)

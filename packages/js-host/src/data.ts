@@ -6,7 +6,13 @@ import { decodeMessage, encodeMessage } from "./data/messagepack.js";
 import { planFor } from "./data/plan.js";
 import { reify } from "./data/shape.js";
 
-export { fromHost, toHost, prepareDecoder } from "./data/convert.js";
+export { encodeJson } from "./data/json.js";
+export {
+  fromHost,
+  toHost,
+  prepareDecoder,
+  prepareJsonDecoder,
+} from "./data/convert.js";
 export { VoydDataError } from "./data/errors.js";
 export {
   dtoSchema,
@@ -32,10 +38,12 @@ export const dataPrimitives: Primitives = {
       throw error;
     }
   },
-  encode: encoder(false),
-  decode: decoder(false),
-  encode_data: encoder(true),
-  decode_data: decoder(true),
+  encode: encoder("msgpack"),
+  decode: decoder("msgpack"),
+  encode_data: encoder("data"),
+  decode_data: decoder("data"),
+  encode_json_data: encoder("json"),
+  decode_json_data: decoder("json"),
 };
 
 function requested(ctx: Context, site: Site) {
@@ -47,25 +55,28 @@ function requested(ctx: Context, site: Site) {
   return planFor(ctx.artifact.types, type);
 }
 
-function encoder(dynamic: boolean): Primitive {
+type Format = "data" | "json" | "msgpack";
+function encoder(format: Format): Primitive {
   return (ctx, site, [value]) =>
     result(() => {
       const encoded = encodeValue(ctx, requested(ctx, site), {
         value,
-        dynamic,
+        dynamic: format !== "msgpack",
+        json: format === "json",
       });
-      return dynamic ? encoded : encodeMessage(encoded);
+      return format === "msgpack" ? encodeMessage(encoded) : encoded;
     });
 }
 
-function decoder(dynamic: boolean): Primitive {
+function decoder(format: Format): Primitive {
   return (ctx, site, [value, options]) =>
     result(() => {
       const policy = typeOf(options?.unknown_fields);
       return decodeValue(ctx, requested(ctx, site), {
-        value: dynamic ? value : decodeMessage(value),
+        value: format === "msgpack" ? decodeMessage(value) : value,
         ignoreUnknown: policy === "IgnoreUnknownFields",
-        dynamic,
+        dynamic: format !== "msgpack",
+        json: format === "json",
       });
     });
 }

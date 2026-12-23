@@ -2,26 +2,44 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { createSdk } from "@voyd-lang/sdk";
 import type { Options } from "./commands.js";
-import { checkDiagnostics, CompilationFailure } from "./diagnostics.js";
+import {
+  checkCompilation,
+  checkDiagnostics,
+  InvocationFailure,
+} from "./diagnostics.js";
 import { entryFile, json, printValue } from "./files.js";
 import { withGrants } from "./grants.js";
 
-export const execute = async (path: string, options: Options): Promise<void> => {
+export const execute = async (
+  path: string,
+  options: Options,
+): Promise<void> => {
   const modes = [
-    options.run || options.measure, options.check, options.runWasm, options.emitParserAst,
-    options.emitIrAst, options.emitAbi, options.emitWasm, options.emitWasmText,
+    options.run || options.measure,
+    options.check,
+    options.runWasm,
+    options.emitParserAst,
+    options.emitIrAst,
+    options.emitAbi,
+    options.emitWasm,
+    options.emitWasmText,
   ];
   if (modes.filter(Boolean).length > 1) {
-    throw new Error("Select one operation (run, check, run-wasm or one output format)");
+    throw new Error(
+      "Select one operation (run, check, run-wasm or one output format)",
+    );
   }
   const sdk = createSdk();
-  const entryName = options.entry;
-  const args = options.args;
+  const call = {
+    entryName: options.entry,
+    args: options.args,
+    argsFormat: "json" as const,
+  };
   if (options.runWasm) {
     const file = resolve(path);
     const wasm = await readFile(file);
-    return withGrants(file, options, async (grants) => {
-      printValue(await sdk.run({ wasm, entryName, args, ...grants }));
+    return withGrants(file, { ...options, wasm }, async (grants) => {
+      printValue(await sdk.run({ wasm, ...call, ...grants }));
     });
   }
 
@@ -29,7 +47,7 @@ export const execute = async (path: string, options: Options): Promise<void> => 
   if (options.emitParserAst) {
     const { parse } = await import("@voyd-lang/sdk/compiler");
     const source = await readFile(entryPath, "utf8");
-    printValue(parse({ file: entryPath, source }));
+    console.log(json(parse({ file: entryPath, source })));
     return;
   }
 
@@ -40,21 +58,33 @@ export const execute = async (path: string, options: Options): Promise<void> => 
     emitWasmText: options.emitWasmText,
     instrument: options.measure,
   });
-  if (!result.success) throw new CompilationFailure(result.diagnostics);
-  checkDiagnostics(result.diagnostics);
+  checkCompilation(result);
 
-  if (options.emitIrAst) return printValue(result.analysis.view);
-  if (options.emitAbi) return printValue(result.artifact);
+  if (options.emitIrAst) return console.log(json(result.analysis.view));
+  if (options.emitAbi) return console.log(json(result.artifact));
   if (options.emitWasmText) return printValue(result.wasmText);
   if (options.emitWasm) {
     process.stdout.write(result.wasm);
     return;
   }
   if (options.run || options.measure) {
-    return withGrants(entryPath, options, async (grants) => {
-      const invoke = { entryName, args, ...grants };
-      if (options.measure) console.log(json(await result.measure(invoke)));
-      else printValue(await result.run(invoke));
+    return withGrants(
+      entryPath,
+      {
+        ...options,
+        wasm: result.wasm,
+        machineOutput: options.measure,
+        sources: result.analysis.sources,
+      },
+      async (grants) => {
+        const invoke = { ...call, ...grants };
+        const value = options.measure
+          ? await result.measure(invoke)
+          : await result.run(invoke);
+        printValue(value);
+      },
+    ).catch((cause: unknown) => {
+      throw new InvocationFailure(cause, result.analysis.sources);
     });
   }
   console.log(`Checked ${entryPath}`);
@@ -63,13 +93,19 @@ export const execute = async (path: string, options: Options): Promise<void> => 
 export const document = async (
   path: string,
   { pkgDir }: Options,
-  { format, out }: { format: "json" | "html"; out?: string },
+  {
+    format,
+    out,
+    namespace,
+  }: { format: "json" | "html"; out?: string; namespace?: string },
 ): Promise<void> => {
-  const { generateDocumentation } = await import("@voyd-lang/sdk/doc-generation");
+  const { generateDocumentation } =
+    await import("@voyd-lang/sdk/doc-generation");
   const { content, diagnostics } = await generateDocumentation({
     entryPath: resolve(path),
     pkgDirs: pkgDir,
     format,
+    namespace,
   });
   checkDiagnostics(diagnostics);
   const target = resolve(out ?? `docs.${format}`);

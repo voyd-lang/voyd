@@ -5,7 +5,7 @@ import type {
   Primitives,
   Site,
 } from "../contract.js";
-import { brand, cell, copy, isShared, none, some, typeOf } from "./core.js";
+import { brand, copy, isShared, none, some, typeOf } from "./core.js";
 
 export const arrayPrimitives: Primitives = {
   array_new: (_ctx, site) => brand([], site.type),
@@ -15,23 +15,9 @@ export const arrayPrimitives: Primitives = {
   array_slice: slice,
   array_push: pushBack,
   array_pop: popBack,
-  array_with_pair: withPair,
   fixed_new: (_ctx, site, [array]) => brand(array.map(copy), site.type),
   fixed_copy: fixedCopy,
   fixed_get: get,
-  fixed_len: length,
-  fixed_set: set,
-  deque_new: (_ctx, site) => brand([], site.type),
-  deque_len: length,
-  deque_push_back: pushBack,
-  deque_pop_back: popBack,
-  deque_push_front: (_ctx, _site, [place, value]) => {
-    writable(place).unshift(copy(value));
-  },
-  deque_pop_front: (_ctx, _site, [place]) => {
-    if (place.get().length === 0) return none;
-    return some(writable(place).shift());
-  },
 };
 
 type Args = Parameters<Primitive>[2];
@@ -58,23 +44,6 @@ function pushBack(_ctx: Context, _site: Site, [place, value]: Args) {
 function popBack(_ctx: Context, _site: Site, [place]: Args) {
   if (place.get().length === 0) return none;
   return some(writable(place).pop());
-}
-
-function withPair(ctx: Context, site: Site, [place, a, b, fn]: Args) {
-  const source = place.get();
-  if (a === b || !validIndex(source, a) || !validIndex(source, b)) return false;
-  const left = cell(copy(source[a]));
-  const right = cell(copy(source[b]));
-  const applied = ctx.invoke(fn, [left, right]);
-  const commit = () => {
-    if (source !== place.get())
-      return ctx.panic(site.span, "Conflicting access during with_pair");
-    const result = writable(place);
-    result[a] = left.get();
-    result[b] = right.get();
-    return true;
-  };
-  return applied instanceof Promise ? applied.then(commit) : commit();
 }
 
 function fixedCopy(ctx: Context, site: Site, args: Args) {

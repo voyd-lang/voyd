@@ -1,218 +1,64 @@
 import {
-  childNamespace,
-  elementNamespace,
+  domAttributes,
   normalizeRenderFrame,
-  ssrDomPropertyRepresentation,
-  type MarkupNamespace,
-  validateCssPropertyName,
-  validateCssPropertyValue,
-  validateDomPropertyName,
-  validateDomPropertyValue,
-  validateHtmlAttributeName,
-  validateHtmlTagName,
-  validateSvgAttributeName,
-  validateSvgTagName,
+  normalizeVNode,
+  voidTags,
 } from "./normalize.js";
-import type { VNode, VxRenderFrame } from "./types.js";
+import { encodeHydrationData } from "./payload.js";
+import type { VNode } from "./types.js";
 
-export type ServerRenderResult = {
-  html: string;
-  hydrationData: string;
-  head?: {
-    title?: string;
-    meta?: Array<{ name: string; content: string }>;
-  };
-};
+export type ServerRenderResult = { html: string; hydrationData: string };
+export type RenderVxToStringOptions =
+  | { tree: unknown; frame?: never }
+  | { frame: unknown; tree?: never };
 
-export type RenderVxToStringOptions = {
-  frame?: unknown;
-  tree?: unknown;
-  head?: ServerRenderResult["head"];
-};
-
-const voidTags = new Set([
-  "area",
-  "base",
-  "br",
-  "col",
-  "embed",
-  "hr",
-  "img",
-  "input",
-  "link",
-  "meta",
-  "param",
-  "source",
-  "track",
-  "wbr",
-]);
-const newlineStrippingTags = new Set(["listing", "pre", "textarea"]);
-const rawTextTags = new Set(["script", "style"]);
-
+/** The JSON belongs in the text of a script with type application/json. */
 export async function renderVxToString(
   options: RenderVxToStringOptions,
 ): Promise<ServerRenderResult> {
-  const source = options.frame ?? options.tree;
-  if (source === undefined) {
-    throw new Error("vx-dom/server: renderVxToString requires frame or tree");
-  }
-
-  const frame = normalizeRenderFrame(source);
+  const frame = normalizeRenderFrame(options.frame ?? options.tree);
   return {
-    html: renderNodeToString(frame.root),
-    hydrationData: JSON.stringify(frame),
-    head: options.head,
+    html: renderNode(frame.root),
+    hydrationData: encodeHydrationData(frame),
   };
 }
 
-export function renderNodeToString(vnode: VNode): string {
-  return renderNode(vnode);
+export function renderNodeToString(tree: unknown): string {
+  return renderNode(normalizeVNode(tree));
 }
 
-function renderNode(
-  vnode: VNode,
-  rawTextTag?: string,
-  parentNamespace: MarkupNamespace = "html",
-): string {
-  if (vnode.kind === "text") {
-    return rawTextTag
-      ? renderRawText(vnode.value, rawTextTag)
-      : escapeText(vnode.value);
-  }
-  if (vnode.kind === "fragment") {
-    return vnode.children
-      .map((child) => renderNode(child, rawTextTag, parentNamespace))
-      .join("");
-  }
-  if (rawTextTag) {
-    throw new Error(
-      `vx-dom/server: ${rawTextTag} elements may only contain text`,
-    );
-  }
+function renderNode(node: VNode): string {
+  if (node.$variant === "Text") return escapeText(node.value);
+  if (node.$variant === "Fragment")
+    return node.children.map(renderNode).join("");
 
-  const namespace = elementNamespace(vnode.tag, parentNamespace);
-  if (namespace === "svg") {
-    validateSvgTagName(vnode.tag, "server.tag");
-  } else {
-    validateHtmlTagName(vnode.tag, "server.tag");
-    validateTextareaValue(vnode);
-  }
-  const attrs = renderAttrs(vnode, namespace);
-  if (namespace === "html" && voidTags.has(vnode.tag))
-    return `<${vnode.tag}${attrs}>`;
-  const childRawTextTag =
-    namespace === "html" && rawTextTags.has(vnode.tag) ? vnode.tag : undefined;
-  const childrenNamespace = childNamespace(vnode.tag, namespace);
-  const children = (vnode.children ?? [])
-    .map((child) => renderNode(child, childRawTextTag, childrenNamespace))
+  const attrs = Object.entries(domAttributes(node))
+    .map(([name, value]) =>
+      name === "checked" || name === "disabled"
+        ? " " + name
+        : " " + name + '="' + escapeAttribute(value) + '"',
+    )
     .join("");
-  const leadingNewline =
-    namespace === "html" &&
-    newlineStrippingTags.has(vnode.tag) &&
-    children.startsWith("\n")
+  const open = "<" + node.tag + attrs + ">";
+  if (voidTags.has(node.tag)) return open;
+
+  const children = node.children.map(renderNode).join("");
+  // The HTML parser consumes one leading LF in pre and textarea.
+  const before =
+    (node.tag === "pre" || node.tag === "textarea") && children.startsWith("\n")
       ? "\n"
       : "";
-  return `<${vnode.tag}${attrs}>${leadingNewline}${children}</${vnode.tag}>`;
+  return open + before + children + "</" + node.tag + ">";
 }
 
-function renderRawText(value: string, tag: string): string {
-  if (value.includes("\0") || value.includes("\r")) {
-    throw new Error(
-      `vx-dom/server: ${tag} text contains a character HTML cannot preserve`,
-    );
-  }
-  if (value.toLowerCase().includes(`</${tag}`)) {
-    throw new Error(
-      `vx-dom/server: ${tag} text contains its closing delimiter`,
-    );
-  }
-  return value;
-}
+const escapeText = (input: string): string =>
+  input
+    .replaceAll("&", "&amp;")
+    .replaceAll("\r", "&#13;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
 
-function renderAttrs(
-  vnode: Extract<VNode, { kind: "element" }>,
-  namespace: MarkupNamespace,
-): string {
-  const attrs = { ...(vnode.attrs ?? {}) };
-  Object.entries(vnode.props ?? {}).forEach(([key, value]) => {
-    validateDomPropertyName(key, `server.props.${key}`);
-    validateDomPropertyValue(key, value, `server.props.${key}`);
-    validateSsrProperty(vnode.tag, key, value);
-    if (vnode.tag === "textarea" && key === "value") return;
-    attrs[key] = value;
-  });
-  const style = Object.entries(vnode.styles ?? {})
-    .map(([key, value]) => {
-      validateCssPropertyName(key, `server.styles.${key}`);
-      validateCssPropertyValue(value, `server.styles.${key}`);
-      return `${key}: ${value}`;
-    })
-    .join("; ");
-  if (style) attrs.style = style;
+const escapeAttribute = (input: string): string =>
+  escapeText(input).replaceAll('"', "&quot;");
 
-  return Object.entries(attrs)
-    .flatMap(([key, value]) => {
-      if (key === "key" || value == null || value === false) return [];
-      if (namespace === "svg") {
-        validateSvgAttributeName(key, `server.attrs.${key}`);
-      } else {
-        validateHtmlAttributeName(key, `server.attrs.${key}`);
-      }
-      if (value === true) return [` ${key}`];
-      return [` ${key}="${escapeAttribute(String(value))}"`];
-    })
-    .join("");
-}
-
-function validateSsrProperty(
-  tag: string,
-  property: string,
-  value: unknown,
-): void {
-  const representation = ssrDomPropertyRepresentation(tag, property);
-  if (representation === "attribute") return;
-  if (representation === "text" && typeof value === "string") return;
-  throw new Error(
-    `vx-dom/server: property ${property} has no stable SSR representation on <${tag}>`,
-  );
-}
-
-function validateTextareaValue(
-  vnode: Extract<VNode, { kind: "element" }>,
-): void {
-  if (vnode.tag !== "textarea" || !Object.hasOwn(vnode.props ?? {}, "value"))
-    return;
-  const value = vnode.props?.value;
-  if (
-    typeof value !== "string" ||
-    textareaText(vnode.children ?? []) !== value
-  ) {
-    throw new Error(
-      "vx-dom/server: textarea value must match its text children for hydration",
-    );
-  }
-}
-
-function textareaText(children: VNode[]): string {
-  return children
-    .map((child) => {
-      if (child.kind === "text") return child.value;
-      if (child.kind === "fragment") return textareaText(child.children);
-      throw new Error("vx-dom/server: textarea elements may only contain text");
-    })
-    .join("");
-}
-
-function escapeText(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/\r/g, "&#13;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
-}
-
-function escapeAttribute(value: string): string {
-  return escapeText(value).replace(/"/g, "&quot;");
-}
-
-export type { VxRenderFrame };
+export type { VxRenderFrame } from "./types.js";

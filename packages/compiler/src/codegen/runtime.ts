@@ -1,6 +1,7 @@
 import binaryen from "binaryen";
-import { arrayGet, arrayLen, defineArrayType, initFixedArray } from "@voyd-lang/lib/binaryen-gc/index.js";
+import { defineFixedArray, type FixedArray } from "@voyd-lang/lib/binaryen-gc/index.js";
 import { maySuspend, type Signature } from "@voyd-lang/lib/abi.js";
+import { fail } from "../source.js";
 import type {
   Artifact,
   FunctionView,
@@ -19,31 +20,59 @@ const { externref, i32, none } = binaryen;
 export class Runtime {
   readonly artifact: Artifact;
   readonly mod: binaryen.Module;
-  private readonly pack: Type;
+  private readonly pack: FixedArray;
   private readonly imports = new Set<string>();
+  private readonly symbols = new Map<string, string>();
 
   constructor(mod: binaryen.Module, view: ProgramCodegenView, instrument: boolean) {
     this.mod = mod;
+    const exported = new Set(["$len", "$at"]);
+    for (const fn of view.functions) {
+      for (const name of [fn.id, fn.exportName]) {
+        if (name === undefined) continue;
+        if (!name || name.includes("\0")) fail(fn.span, "Invalid Wasm export name", "emit.export");
+        if (exported.has(name)) fail(fn.span, `Duplicate Wasm export ${name}`, "emit.export");
+        exported.add(name);
+      }
+      // Debug names can repeat across specializations. Export stable ids for
+      // the host independently of the symbols used in the Wasm name section.
+      const label = (fn.debugName ?? fn.exportName ?? fn.id).replaceAll("\0", "_");
+      this.symbols.set(fn.id, `fn.${this.symbols.size}.${label}`);
+    }
     this.artifact = {
       types: view.types,
       sites: [],
-      functions: Object.fromEntries(view.functions.map(fn => [fn.id, signature(fn)])),
-      exports: Object.fromEntries(view.functions.filter(fn => fn.exportName !== undefined)
-        .map(fn => [fn.exportName, signature(fn)])),
+      functions: Object.fromEntries(view.functions.map((fn) => [fn.id, signature(fn)])),
+      exports: Object.fromEntries(
+        view.functions
+          .filter((fn) => fn.exportName !== undefined)
+          .map((fn) => [fn.exportName, signature(fn)]),
+      ),
       tests: view.tests,
       instrument,
     };
-    this.pack = defineArrayType(mod, externref, false, "Arguments");
-    const pack = () => mod.local.get(0, this.pack);
-    mod.addFunction("$len", this.pack, i32, [], arrayLen(mod, pack()));
-    mod.addFunction("$at", binaryen.createType([this.pack, i32]), externref, [],
-      arrayGet(mod, pack(), mod.local.get(1, i32), externref, false));
+    this.pack = defineFixedArray(mod, externref, "Arguments");
+    const pack = () => mod.local.get(0, this.pack.type);
+    mod.addFunction("$len", this.pack.type, i32, [], this.pack.length(pack()));
+    mod.addFunction(
+      "$at",
+      binaryen.createType([this.pack.type, i32]),
+      externref,
+      [],
+      this.pack.get(pack(), mod.local.get(1, i32)),
+    );
     mod.addFunctionExport("$len", "$len");
     mod.addFunctionExport("$at", "$at");
   }
 
   context(): Expr {
     return this.mod.local.get(0, externref);
+  }
+
+  symbol(id: string, span: Span): string {
+    const name = this.symbols.get(id);
+    if (!name) fail(span, `Missing resolved function ${id}`, "emit.target");
+    return name;
   }
 
   root(): Expr {
@@ -54,9 +83,21 @@ export class Runtime {
     return this.call(op, [[externref, this.context()]], none);
   }
 
-  invoke(op: string, site: Site, values: Expr[]): Expr {
-    const packed = initFixedArray(this.mod, this.pack,
-      values.map((value, i) => this.box(site.inputs[i]!, value)));
+  invoke({
+    op,
+    site,
+    values,
+    reserveLocal,
+  }: {
+    op: string;
+    site: Site;
+    values: Expr[];
+    reserveLocal: (type: Type) => number;
+  }): Expr {
+    const packed = this.pack.create(
+      values.map((value, i) => this.box(site.inputs[i]!, value)),
+      reserveLocal,
+    );
     const result = this.primitive(op, this.site(site), packed);
     if (site.type === "void") return this.mod.drop(result);
     if (site.type === "never") {
@@ -70,15 +111,28 @@ export class Runtime {
 
   panic(span: Span, name: string): Expr {
     const index = this.site({ type: "never", span, name, inputs: [] });
-    const panic = this.call("panic", [[externref, this.context()], [i32, index]], none);
+    const panic = this.call(
+      "panic",
+      [
+        [externref, this.context()],
+        [i32, index],
+      ],
+      none,
+    );
     return this.mod.block(null, [panic, this.mod.unreachable()]);
   }
 
   private primitive(op: string, index: Expr, packed: Expr): Expr {
     if (!maySuspend(op)) {
-      return this.call(op, [
-        [externref, this.context()], [i32, index], [this.pack, packed],
-      ], externref);
+      return this.call(
+        op,
+        [
+          [externref, this.context()],
+          [i32, index],
+          [this.pack.type, packed],
+        ],
+        externref,
+      );
     }
     // Entering a JSPI import from a synchronous callback can itself suspend.
     // Decide inside Wasm after evaluating arguments once, before crossing
@@ -86,12 +140,21 @@ export class Runtime {
     const id = `dispatch.${op}`;
     const { mod } = this;
     if (!mod.getFunction(id)) {
-      const params = [externref, i32, this.pack];
-      const invoke = (name: string) => this.call(name,
-        params.map((type, i) => [type, mod.local.get(i, type)]), externref);
+      const params = [externref, i32, this.pack.type];
+      const invoke = (name: string) =>
+        this.call(
+          name,
+          params.map((type, i) => [type, mod.local.get(i, type)]),
+          externref,
+        );
       const sync = this.call("sync", [[externref, this.context()]], i32);
-      mod.addFunction(id, binaryen.createType(params), externref, [],
-        mod.if(sync, invoke(`sync_${op}`), invoke(op)));
+      mod.addFunction(
+        id,
+        binaryen.createType(params),
+        externref,
+        [],
+        mod.if(sync, invoke(`sync_${op}`), invoke(op)),
+      );
     }
     return mod.call(id, [this.context(), index, packed], externref);
   }
@@ -101,8 +164,8 @@ export class Runtime {
   }
 
   private box(id: TypeId, value: Expr): Expr {
-    if (id === "void") return this.mod.block(null,
-      [value, this.mod.ref.null(externref)], externref);
+    if (id === "void")
+      return this.mod.block(null, [value, this.mod.ref.null(externref)], externref);
     const type = valueType(id);
     return type === externref ? value : this.call(`box_${id}`, [[type, value]], externref);
   }
@@ -114,7 +177,11 @@ export class Runtime {
       this.mod.addFunctionImport(id, "voyd", name, params, result);
       this.imports.add(name);
     }
-    return this.mod.call(id, args.map(([, value]) => value), result);
+    return this.mod.call(
+      id,
+      args.map(([, value]) => value),
+      result,
+    );
   }
 }
 
@@ -129,10 +196,15 @@ export function resultType(id: TypeId): Type {
 export function valueType(id: TypeId): Type {
   switch (id) {
     case "bool":
-    case "i32": return i32;
-    case "i64": return binaryen.i64;
-    case "f32": return binaryen.f32;
-    case "f64": return binaryen.f64;
-    default: return externref;
+    case "i32":
+      return i32;
+    case "i64":
+      return binaryen.i64;
+    case "f32":
+      return binaryen.f32;
+    case "f64":
+      return binaryen.f64;
+    default:
+      return externref;
   }
 }

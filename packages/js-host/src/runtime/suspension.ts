@@ -24,10 +24,17 @@ export function waitFor<T>(ctx: Invocation, result: Promise<T>): Promise<T> {
 }
 
 // These callbacks capture only a mutable link, never a task, context or scope.
-function connect<T>(result: Promise<T>, target: PromiseWithResolvers<T> | undefined) {
+function connect<T>(
+  result: Promise<T>,
+  target: PromiseWithResolvers<T> | undefined,
+) {
   void result.then(
     (value) => target?.resolve(value),
     (error) => target?.reject(error),
   );
-  return { detach() { target = undefined; } };
+  return {
+    detach() {
+      target = undefined;
+    },
+  };
 }

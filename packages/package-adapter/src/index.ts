@@ -6,7 +6,6 @@ export type VoydDtoSchema =
   | { kind: "array"; element: VoydDtoSchema }
   | {
       kind: "record";
-      tag?: string;
       fields: readonly VoydDtoFieldSchema[];
     }
   | {
@@ -51,15 +50,9 @@ export type VoydExternalInterfaceContract = {
   fingerprint: string;
 };
 
-/** Host-owned capabilities available to adapter calls without coupling adapters to VX. */
+/** Cancellation belongs to the current invocation. */
 export type VoydPackageAdapterInvocationContext = Readonly<{
   signal?: AbortSignal;
-  resources?: VoydPackageAdapterResourceStore;
-}>;
-
-/** Opaque resource table reserved for resource handles in future component-model adapters. */
-export type VoydPackageAdapterResourceStore = Readonly<{
-  get(handle: number): unknown;
 }>;
 
 export type VoydExternalFunction = (
@@ -77,6 +70,9 @@ export type VoydPackageAdapter = Readonly<{
   implementation: VoydPackageAdapterImplementation;
 }>;
 
+// Only descriptors created and deeply frozen here may skip revalidation.
+const verified = new WeakSet<VoydPackageAdapter>();
+
 export const defineVoydPackageAdapter = (
   input: VoydPackageAdapterContractInput,
   implementation: VoydPackageAdapterImplementation,
@@ -86,13 +82,31 @@ export const defineVoydPackageAdapter = (
     interfaces: input.interfaces ?? interfaceContractsFor(input.functions),
   };
   validateContract(contract);
+  validateImplementation(contract, implementation);
+  const adapter = Object.freeze({
+    kind: "voyd-package-adapter" as const,
+    contract: deepFreeze(contract),
+    implementation: deepFreeze(implementation),
+  });
+  verified.add(adapter);
+  return adapter;
+};
+
+const validateImplementation = (
+  contract: VoydPackageAdapterContract,
+  implementation: VoydPackageAdapterImplementation,
+) => {
   const expected = new Set(
     contract.functions.map(({ interfaceId, functionName }) =>
       functionKey(interfaceId, functionName),
     ),
   );
   const actual = new Set<string>();
+  const interfaces = new Set(contract.interfaces.map((item) => item.interfaceId));
   Object.entries(implementation).forEach(([interfaceId, functions]) => {
+    if (!interfaces.has(interfaceId)) {
+      throw new Error(`Voyd package adapter ${contract.packageName} implements unknown interface ${interfaceId}`);
+    }
     Object.entries(functions).forEach(([functionName, fn]) => {
       if (typeof fn !== "function") {
         throw new TypeError(
@@ -114,20 +128,37 @@ export const defineVoydPackageAdapter = (
       `Voyd package adapter ${contract.packageName} is missing external functions: ${missing.join(", ")}`,
     );
   }
-  return Object.freeze({
-    kind: "voyd-package-adapter" as const,
-    contract: deepFreeze(contract),
-    implementation: deepFreeze(implementation),
-  });
+};
+
+/** Limit both the visible contract and executable code to the granted interfaces.
+ * Keep each original fingerprint so a bad declaration fails during validation. */
+export const restrictVoydPackageAdapter = (
+  adapter: VoydPackageAdapter,
+  interfaceIds: readonly string[],
+): VoydPackageAdapter => {
+  const allowed = new Set(interfaceIds);
+  const { contract, implementation } = adapter;
+  const granted = ({ interfaceId }: { interfaceId: string }) => allowed.has(interfaceId);
+  return defineVoydPackageAdapter({
+    packageName: contract.packageName,
+    abiVersion: contract.abiVersion,
+    functions: contract.functions.filter(granted),
+    interfaces: contract.interfaces.filter(granted),
+  }, Object.fromEntries(Object.entries(implementation).filter(([id]) => allowed.has(id))));
 };
 
 export const voydInterfaceFingerprint = (
   functions: readonly VoydExternalFunctionContract[],
 ): string => {
   const canonical = [...functions]
-    .sort((left, right) => left.functionName.localeCompare(right.functionName))
+    .sort((left, right) => left.functionName < right.functionName ? -1 : left.functionName > right.functionName ? 1 : 0)
     .map(({ kind, functionName, params, result }) => ({ kind, functionName, params, result }));
-  return stableHash(JSON.stringify(canonical));
+  // The schema's property order is fixed. Arrays preserve declaration order,
+  // including fields and variants. Neither depends on JS locale or key order.
+  return stableHash(JSON.stringify(canonical, [
+    "kind", "functionName", "params", "result", "name", "schema",
+    "optional", "element", "variants", "fields",
+  ]));
 };
 
 const interfaceContractsFor = (
@@ -144,12 +175,19 @@ const interfaceContractsFor = (
 
 export const isVoydPackageAdapter = (
   value: unknown,
-): value is VoydPackageAdapter =>
-  typeof value === "object" &&
-  value !== null &&
-  (value as { kind?: unknown }).kind === "voyd-package-adapter" &&
-  (value as { contract?: { abiVersion?: unknown } }).contract?.abiVersion ===
-    VOYD_PACKAGE_ADAPTER_ABI;
+): value is VoydPackageAdapter => {
+  if (typeof value !== "object" || value === null) return false;
+  if (verified.has(value as VoydPackageAdapter)) return true;
+  const { kind, contract, implementation } = value as Partial<VoydPackageAdapter>;
+  if (kind !== "voyd-package-adapter" || !contract || !implementation) return false;
+  try {
+    validateContract(contract);
+    validateImplementation(contract, implementation);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 const validateContract = (contract: VoydPackageAdapterContract): void => {
   if (contract.abiVersion !== VOYD_PACKAGE_ADAPTER_ABI) {
@@ -180,8 +218,8 @@ const validateContract = (contract: VoydPackageAdapterContract): void => {
     });
   }
   const keys = contract.functions.map(({ kind, interfaceId, functionName }) => {
-    if (!interfaceId.trim() || !functionName.trim()) {
-      throw new Error("Voyd external functions require interfaceId and functionName");
+    if (!/^[^\s@]+@(?:0|[1-9]\d*)$/.test(interfaceId) || !functionName.trim()) {
+      throw new Error("Voyd external functions require a versioned interfaceId and functionName");
     }
     if (kind !== "sync" && kind !== "async") {
       throw new Error(`Voyd external function ${functionKey(interfaceId, functionName)} requires a sync or async kind`);

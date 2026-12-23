@@ -1,0 +1,14 @@
+trait Source
+  fn read(self) -> i32
+
+object Item {}
+impl Item
+  fn get(self): Source -> i32
+    Source::read()
+
+fn get(item: Item) -> i32
+  0
+
+pub fn main(): () -> i32
+  let item = Item {}
+  item.get()

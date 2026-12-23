@@ -8,6 +8,7 @@ export type Ty = {
   name: string;
   kind: TypeInfo["kind"] | "param" | "intersection";
   origin?: SymbolRef;
+  aliases?: Set<SymbolRef>;
   args: Ty[];
   fields: Member[];
   variants: Ty[];
@@ -37,6 +38,8 @@ export const byName = (m: BoundModule, name:string, span?: Span) =>
 export const typeKey = (name: string, args: Ty[]) => args.length ? name+"<"+args.map(a=>a.id).join(",")+">" : name;
 
 export class Types {
+  /** Installed once the complete implementation catalog is available. */
+  checkBounds?: (ref: SymbolRef, args: Ty[], span: Span) => void;
   readonly table = new Map<string, Ty>(primitives.map(id=>[id,base(id,"primitive")]));
   readonly std = new Map<string, SymbolRef>();
   private readonly expanding = new Set<string>();
@@ -110,8 +113,29 @@ export class Types {
       fresh.add(p.name);
       env.set(p.name,base("$"+(++this.serial)+":"+p.name,"param",p.name));
     }
-    for(const p of generics) if(p.constraint)
-      env.get(p.name)!.bound=this.resolve(p.constraint,{module,env});
+    if(!generics.some(p=>p.constraint)) return env;
+    // An F-bound such as T: Ordered<T> must see the complete environment
+    // before checking the arguments of Ordered, including later parameters.
+    const check=this.checkBounds;
+    const pending: {ref:SymbolRef;args:Ty[];span:Span}[]=[];
+    if(check) this.checkBounds=(ref,args,span)=>{pending.push({ref,args,span});};
+    try {
+      for(const p of generics) if(p.constraint)
+        env.get(p.name)!.bound=this.resolve(p.constraint,{module,env});
+    } finally { this.checkBounds=check; }
+    const done=new Set<Ty>(), active=new Set<Ty>();
+    const visit=(type:Ty,span:Span):void=>{
+      if(done.has(type)) return;
+      if(active.has(type)) fail(span,"Cyclic generic constraint involving "+type.name);
+      active.add(type);
+      if(type.kind==="param" && type.bound) visit(type.bound,span);
+      if(type.kind==="intersection") type.args.forEach(t=>visit(t,span));
+      if(type.kind==="union") type.variants.forEach(t=>visit(t,span));
+      active.delete(type);
+      done.add(type);
+    };
+    for(const p of generics) if(p.constraint) visit(env.get(p.name)!,p.constraint.span);
+    for(const {ref,args,span} of pending) check!(ref,args,span);
     return env;
   }
 
@@ -121,20 +145,22 @@ export class Types {
       fail(span,decl.name+" is not a type");
     if (args.length!==decl.generics.length)
       fail(span,decl.name+" requires "+decl.generics.length+" type arguments");
+    if (decl.generics.some(g => g.constraint)) this.checkBounds?.(ref,args,span);
     const scope={module,env:new Map(decl.generics.map((g,i)=>[g.name,args[i]!]))};
     const id=typeKey(ref.id,args);
     const existing=this.table.get(id);
     if(existing) return existing;
-    if(this.expanding.has(id) || this.expanding.size>100) fail(span,"Recursive type alias "+decl.name);
+    if(this.expanding.has(ref.id)) fail(span,"Recursive type alias "+decl.name);
     if(decl.kind==="alias") {
-      this.expanding.add(id);
+      this.expanding.add(ref.id);
       try {
         const t=this.resolve(decl.type,scope);
+        if(t.kind==="union") (t.aliases??=new Set()).add(ref);
         if(t.kind==="union" && !t.origin && decl.type.kind==="union"){
           t.name=decl.name; t.origin=ref; t.args=args;
         }
         return t;
-      } finally { this.expanding.delete(id); }
+      } finally { this.expanding.delete(ref.id); }
     }
     if(decl.kind==="union") {
       const members=decl.variants.map(v=>{
@@ -142,7 +168,7 @@ export class Types {
         if(!member) fail(v.span,"Unresolved union member "+v.name,"resolve");
         return this.instantiate(member,args,v.span);
       });
-      const result=this.union(members,span);
+      const result=this.union(members,span,true);
       if(result.kind==="union") {
         result.origin=ref; result.name=decl.name; result.args=args;
       }
@@ -194,12 +220,14 @@ export class Types {
     if(args.every(t=>t.kind==="record")) return this.record([...fields.values()]);
     return this.save({...base(args.map(t=>t.id).sort().join("&"),"intersection"),args,fields:[...fields.values()]});
   }
-  union(items:Ty[],span:Span):Ty {
+  union(items:Ty[],span:Span,declared=false):Ty {
     const variants=distinct(items.flatMap(options));
     if(variants.some(t=>t.kind!=="object" && t.kind!=="param"))
       fail(span,"Union variants must be nominal objects");
-    if(variants.length===1) return variants[0]!;
-    const id=variants.map(x=>x.id).sort().join("|");
+    // Narrowing to one alternative returns that nominal object. A declared
+    // singleton still carries a union discriminator at a data boundary.
+    if(variants.length===1 && !declared) return variants[0]!;
+    const id=(variants.length===1?"|":"")+variants.map(x=>x.id).sort().join("|");
     return this.save({...base(id,"union"),variants});
   }
   function(fn:FunctionType):Ty {

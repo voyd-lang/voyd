@@ -9,11 +9,14 @@ import {
 import { createSdk, findVoydPackageAdapterSpecifiers } from "@voyd-lang/sdk";
 import { renderBindings, renderRegistry } from "./bindings/typescript.js";
 import { renderWit } from "./bindings/wit.js";
-import { checkDiagnostics, CompilationFailure } from "./diagnostics.js";
+import { checkCompilation } from "./diagnostics.js";
 import { entryFile, json } from "./files.js";
 
 export const generate = async ({
-  kind, path, out, pkgDirs,
+  kind,
+  path,
+  out,
+  pkgDirs,
 }: {
   kind: "adapter" | "registry";
   path: string;
@@ -22,13 +25,17 @@ export const generate = async ({
 }) => {
   const entryPath = entryFile(path, kind === "adapter");
   const result = await createSdk().compile({ entryPath, pkgDirs });
-  if (!result.success) throw new CompilationFailure(result.diagnostics);
-  checkDiagnostics(result.diagnostics);
+  checkCompilation(result);
 
   const functions = result.external.functions;
-  const interfaceIds = [...new Set(functions.map((fn) => fn.interfaceId))].sort();
+  const interfaceIds = [
+    ...new Set(functions.map((fn) => fn.interfaceId)),
+  ].sort();
   if (kind === "registry") {
-    const specifiers = await findVoydPackageAdapterSpecifiers({ interfaceIds, startDir: dirname(entryPath) });
+    const specifiers = await findVoydPackageAdapterSpecifiers({
+      interfaceIds,
+      startDir: dirname(entryPath),
+    });
     const target = resolve(out ?? "generated/voyd-adapters.ts");
     await mkdir(dirname(target), { recursive: true });
     await writeFile(target, renderRegistry(specifiers, interfaceIds));
@@ -37,14 +44,18 @@ export const generate = async ({
   }
 
   if (functions.length === 0) {
-    throw new Error(`No @external declarations found in the public API of ${entryPath}`);
+    throw new Error(
+      `No @external declarations found in the public API of ${entryPath}`,
+    );
   }
   const contract: VoydPackageAdapterContract = {
     abiVersion: VOYD_PACKAGE_ADAPTER_ABI,
     packageName: await packageName(entryPath),
     interfaces: interfaceIds.map((interfaceId) => ({
       interfaceId,
-      fingerprint: voydInterfaceFingerprint(functions.filter((fn) => fn.interfaceId === interfaceId)),
+      fingerprint: voydInterfaceFingerprint(
+        functions.filter((fn) => fn.interfaceId === interfaceId),
+      ),
     })),
     functions,
   };
@@ -56,7 +67,11 @@ export const generate = async ({
   };
   const target = resolve(out ?? "generated/voyd-adapter");
   await mkdir(target, { recursive: true });
-  await Promise.all(Object.entries(files).map(([name, content]) => writeFile(join(target, name), content)));
+  await Promise.all(
+    Object.entries(files).map(([name, content]) =>
+      writeFile(join(target, name), content),
+    ),
+  );
   console.log(target);
 };
 

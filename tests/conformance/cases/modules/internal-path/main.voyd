@@ -1,0 +1,3 @@
+use src::math::calc::internal
+pub fn main() -> i32
+  internal()

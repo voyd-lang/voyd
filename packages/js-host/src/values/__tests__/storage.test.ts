@@ -7,6 +7,7 @@ import {
   typeOf,
   valuePrimitives as ops,
 } from "../../values.js";
+import type { Deque } from "../deque.js";
 import type { Table } from "../table.js";
 
 describe("host value storage", () => {
@@ -88,6 +89,70 @@ describe("host value storage", () => {
     ops.dict_set(ctx, site, [table, key(3), 2]);
     expect(read(ctx, table.get(), key(2))).toBe(1);
     expect(read(ctx, table.get(), key(3))).toBe(2);
+  });
+
+  it("uses the declared payload shape when comparing optional fields", () => {
+    const { ctx } = fixture();
+    ctx.artifact.types.Key = {
+      name: "Key",
+      kind: "object",
+      fields: [{ name: "point", type: "XY", optional: true }],
+    };
+    ctx.artifact.types.XY = {
+      name: "XY",
+      kind: "record",
+      fields: [{ name: "x", type: "i32" }],
+    };
+    const key = (name: string, value?: unknown) =>
+      record("Key", {
+        point: record(name, value === undefined ? {} : { value }),
+      });
+    const equal = (left: unknown, right: unknown) =>
+      ops.equal(ctx, { ...site, types: ["Key"] }, [left, right]);
+    expect(equal(key("None"), key("None"))).toBe(true);
+    expect(equal(key("Some<XY>", { x: 1, y: 2 }), key("Some", { x: 1 }))).toBe(
+      true,
+    );
+    expect(equal(key("Some", { x: 1 }), key("Some", { x: 2 }))).toBe(false);
+  });
+
+  it("stores byte slices as typed subranges of the same backing text", () => {
+    const { ctx } = fixture();
+    const full = ops.string_as_slice(ctx, site, ["a😀é!"]);
+    const first = ops.string_slice(ctx, site, [full, 1, 2]);
+    const part = ops.string_slice_bytes(ctx, site, [first, 4, 2]);
+    expect(typeOf(part)).toBe("StringSlice");
+    expect(ops.string_to_string(ctx, site, [part])).toBe("é");
+    expect(ops.string_rune_len(ctx, site, [first])).toBe(2);
+    const bytes = (input: unknown) =>
+      ops.string_to_bytes(ctx, site, [input]) as Uint8Array;
+    expect(bytes(part).buffer).toBe(bytes(full).buffer);
+    expect(bytes(part).byteOffset).toBe(bytes(full).byteOffset + 5);
+  });
+
+  it("linearizes a wrapped deque during growth while a cursor retains its original slots", () => {
+    const { ctx } = fixture();
+    const queue = cell(
+      ops.deque_new(ctx, { ...site, type: "Deque<i32>" }, []) as Deque,
+    );
+    const n = queue.get().capacity;
+    for (let i = 1; i < n; i++) ops.deque_push_back(ctx, site, [queue, i]);
+    ops.deque_push_front(ctx, site, [queue, 0]);
+    const cursor = cell(
+      ops.iter(ctx, { ...site, type: "StdCursor<i32>" }, [queue.get()]),
+    );
+    ops.deque_push_front(ctx, site, [queue, -1]);
+    expect(typeOf(queue.get())).toBe("Deque<i32>");
+    expect(queue.get().capacity).toBeGreaterThan(n);
+    expect(ops.deque_pop_back(ctx, site, [queue])).toMatchObject({
+      value: n - 1,
+    });
+    expect(ops.deque_pop_front(ctx, site, [queue])).toMatchObject({
+      value: -1,
+    });
+    for (let i = 0; i < n; i++)
+      expect(ops.next(ctx, site, [cursor])).toMatchObject({ value: i });
+    expect(typeOf(ops.next(ctx, site, [cursor]))).toBe("None");
   });
 
   it("does not split multibyte scalars even for an empty slice", () => {

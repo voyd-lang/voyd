@@ -1,0 +1,10 @@
+union Client
+  Ready { value: i32 }
+  Empty
+union Server
+  Ready { value: i32 }
+  Empty
+
+pub fn main() -> i32
+  let state: Client = Server::Ready { value: 7 }
+  0

@@ -18,7 +18,7 @@ export type IR = { type: TypeId; span: Span } & (
   | { kind: "runtime"; op: string; args: IR[]; data?: Omit<Site,"span"|"type"|"inputs"> }
 );
 export type FunctionView = {
-  id: string; exportName?: string; span: Span; effects: string[];
+  id: string; debugName?: string; exportName?: string; span: Span; effects: string[];
   params: TypeId[]; locals: TypeId[]; result: TypeId; body: IR; suspend?: boolean;
 };
 export type ProgramCodegenView = {

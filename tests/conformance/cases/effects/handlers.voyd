@@ -1,0 +1,77 @@
+trait Read
+  resume fn value(self, n: i32) -> i32
+
+fn wrap(): Read -> i32
+  Read::value(3) + 7
+
+pub fn answer_type() -> i32
+  let answer =
+    try
+      let n = wrap()
+      (n, n + 1)
+    Read::value(resume, n: i32):
+      let (a, b) = resume(n * 2)
+      (b, a)
+  answer.0 * 100 + answer.1
+
+pub fn path_sensitive() -> i32
+  try
+    Read::value(2) + Read::value(3)
+  Read::value(resume, n: i32):
+    if n == 2:
+      resume(5)
+    else:
+      resume(7)
+
+type Count = i32
+
+trait Measure
+  fn length(self, n: i32) -> i32
+  fn length(self, text: String) -> i32
+
+pub fn alias_overloads() -> i32
+  try
+    Measure::length(4) + Measure::length("à")
+  Measure::length(tail, n: Count):
+    tail(n * 2)
+  Measure::length(tail, text: String):
+    tail(text.byte_len())
+
+trait Echo<T>
+  fn send(self, value: T) -> T
+
+object Numbers {}
+object Text {}
+
+impl Echo<i32> for Numbers
+  fn send(self, value: i32) -> i32
+    value + 2
+impl Echo<String> for Text
+  fn send(self, value: String) -> String
+    "${value}!"
+
+fn exchange(): (Echo<i32>, Echo<String>) -> i32
+  let n = Echo<i32>::send(7)
+  let text = Echo<String>::send("ok")
+  n * 10 + text.byte_len()
+
+pub fn specialized_handlers() -> i32
+  with Echo<i32> = Numbers {}
+    with Echo<String> = Text {}
+      exchange()
+
+object Item { n: i32 }
+trait Process
+  fn step(self, item: Item) -> Item
+
+pub fn object_request() -> i32
+  let result =
+    try
+      var total = 0
+      for n in 1..=3:
+        let item = Process::step(Item { n })
+        total += item.n
+      total
+    Process::step(tail, item: Item):
+      tail(Item { n: item.n * 10 })
+  result

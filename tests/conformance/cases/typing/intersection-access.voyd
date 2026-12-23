@@ -1,0 +1,16 @@
+trait Read
+  fn read(self) -> i32
+
+object Point { x: i32, tag: i32 }
+impl Read for Point
+  fn read(self) -> i32
+    self.x
+
+type Visible = Read & { x: i32 }
+fn reset(~entry: Visible, replacement: Visible) -> void
+  entry = replacement
+
+pub fn main() -> i32
+  var point = Point { x: 3, tag: 5 }
+  reset(~point, point)
+  point.tag

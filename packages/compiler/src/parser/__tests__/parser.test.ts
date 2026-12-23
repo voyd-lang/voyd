@@ -68,6 +68,17 @@ describe("parser source contract", () => {
         source.slice(node.nameSpan!.start, node.nameSpan!.end),
       ),
     ).toEqual(["P", "'+'", "all"]);
+    expect(
+      uses.map(
+        (node) =>
+          node.kind === "use" &&
+          node.pathSpans?.map(({ start, end }) => source.slice(start, end)),
+      ),
+    ).toEqual([
+      ["src", "math", "Point"],
+      ["src", "math", "'+'"],
+      ["src", "jobs", "all"],
+    ]);
   });
 
   it("returns a precise diagnostic for malformed layout and delimited syntax", () => {
@@ -76,6 +87,7 @@ describe("parser source contract", () => {
       ["fn f()\n  if true:\n    1\n    else: 2", "else"],
       ["fn f() = <panel>Hi</other>", "other"],
       ['fn f() = "no end', '"'],
+      ['@effect(id: "x", id: "y")\ntrait Effect', "id"],
     ]) {
       let error: unknown;
       try {
@@ -89,13 +101,19 @@ describe("parser source contract", () => {
       expect(source.slice(span.start, span.end)).toBe(target);
     }
   });
+
+  it("reports deeply nested input as a source error before exhausting the host stack", () => {
+    const source = `fn f() = ${"(".repeat(2048)}0${")".repeat(2048)}`;
+    expect(() => read(source)).toThrowError(CompileError);
+    expect(() => read(source)).toThrowError(/nesting/);
+  });
 });
 
 describe("expression tree construction", () => {
   it("disambiguates owner and method arguments, comparisons, ranges and tuple projection", () => {
-    const body = bodyOf(
-      "fn test() = (m::Box<i32>::of<String>(a.1.0), x<y, 0..=9, a.M<String>::get())",
-    );
+    const source =
+      "fn test() = (m::Box<i32>::of<String>(a.1.0), x<y, 0..=9, a.M<String>::get())";
+    const body = bodyOf(source);
     expect(body).toMatchObject({
       kind: "tuple",
       items: [
@@ -131,6 +149,23 @@ describe("expression tree construction", () => {
         },
       ],
     });
+    if (body.kind !== "tuple") throw new Error("Expected a tuple");
+    const locations = [body.items[0], body.items[3]].map((call) => {
+      if (
+        call.kind !== "call" ||
+        (call.callee.kind !== "name" && call.callee.kind !== "member")
+      )
+        throw new Error("Expected a qualified call");
+      const { nameSpan, ownerSpan } = call.callee;
+      return [
+        source.slice(ownerSpan!.start, ownerSpan!.end),
+        source.slice(nameSpan!.start, nameSpan!.end),
+      ];
+    });
+    expect(locations).toEqual([
+      ["m::Box<i32>", "of"],
+      ["M<String>", "get"],
+    ]);
   });
 
   it("switches between raw markup and expressions, including nested string interpolation", () => {
@@ -194,5 +229,26 @@ describe("expression tree construction", () => {
         { kind: "call", callee: { name: "Service::read" } },
       ],
     });
+  });
+
+  it("preserves the specializations and distinct reference spans of qualified patterns", () => {
+    const source =
+      "fn f(list: List<i32>)\n  match list\n    List<i32>::Cons as 'node': node.head";
+    const body = bodyOf(source);
+    if (body.kind !== "block" || body.items[0].kind !== "match")
+      throw new Error("Expected a match");
+    const value = body.items[0].cases[0].pattern;
+    if (value.kind !== "variant") throw new Error("Expected a variant pattern");
+    expect(value).toMatchObject({
+      name: "List::Cons",
+      as: "node",
+      args: [{ name: "i32" }],
+    });
+    expect(source.slice(value.nameSpan!.start, value.nameSpan!.end)).toEqual(
+      "Cons",
+    );
+    expect(source.slice(value.asSpan!.start, value.asSpan!.end)).toEqual(
+      "'node'",
+    );
   });
 });

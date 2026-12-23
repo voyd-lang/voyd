@@ -1,5 +1,6 @@
 //! Fixed-length storage. Import `std::fixed_array::fns::all` for range copies.
 
+pub use std::fixed_array::fns
 use std::traits::StdCursor
 use std::subscript::SubscriptRead
 

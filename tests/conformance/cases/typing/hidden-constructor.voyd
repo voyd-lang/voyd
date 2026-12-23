@@ -1,0 +1,7 @@
+object Count { n: i32 }
+impl Count
+  fn init(value: i32) -> Count
+    Count { n: value }
+
+pub fn main() -> i32
+  Count(n: 4).n

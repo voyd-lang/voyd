@@ -24,6 +24,66 @@ pub fn abs(n: i32) -> i32 = if n < 0 then: -n else: n
 /// The absolute magnitude. The most negative i64 overflows.
 pub fn abs(n: i64) -> i64 = if n < 0i64 then: -n else: n
 
+/// Clear the sign bit, including on negative zero.
+@intrinsic(id: "abs")
+pub fn abs(n: f32) -> f32
+
+/// Clear the sign bit, including on negative zero.
+@intrinsic(id: "abs")
+pub fn abs(n: f64) -> f64
+
+/// Return the square root, or NaN for negative inputs.
+@intrinsic(id: "sqrt")
+pub fn sqrt(n: f32) -> f32
+
+/// Return the square root, or NaN for negative inputs.
+@intrinsic(id: "sqrt")
+pub fn sqrt(n: f64) -> f64
+
+/// Round up toward positive infinity.
+@intrinsic(id: "ceil")
+pub fn ceil(n: f32) -> f32
+
+/// Round up toward positive infinity.
+@intrinsic(id: "ceil")
+pub fn ceil(n: f64) -> f64
+
+/// Round down toward negative infinity.
+@intrinsic(id: "floor")
+pub fn floor(n: f32) -> f32
+
+/// Round down toward negative infinity.
+@intrinsic(id: "floor")
+pub fn floor(n: f64) -> f64
+
+/// Discard the fractional part, rounding toward zero.
+@intrinsic(id: "trunc")
+pub fn trunc(n: f32) -> f32
+
+/// Discard the fractional part, rounding toward zero.
+@intrinsic(id: "trunc")
+pub fn trunc(n: f64) -> f64
+
+/// Round to the nearest integer, choosing the even result for exact ties.
+@intrinsic(id: "nearest")
+pub fn round_ties_even(n: f32) -> f32
+
+/// Round to the nearest integer, choosing the even result for exact ties.
+@intrinsic(id: "nearest")
+pub fn round_ties_even(n: f64) -> f64
+
+/// Test for a NaN result.
+pub fn is_nan(n: f32) -> bool = n != n
+
+/// Test for a NaN result.
+pub fn is_nan(n: f64) -> bool = n != n
+
+/// Exclude positive and negative infinity and NaN.
+pub fn is_finite(n: f32) -> bool = n - n == 0.0f32
+
+/// Exclude positive and negative infinity and NaN.
+pub fn is_finite(n: f64) -> bool = n - n == 0.0
+
 /// Restrict a value to the closed interval from min to max.
 pub fn clamp(n: i32, { min low: i32, max high: i32 }) -> i32
   assert(low <= high, "Inverted clamp bounds")

@@ -1,2 +1,0 @@
-pub fn internal_only() -> i32
-  99

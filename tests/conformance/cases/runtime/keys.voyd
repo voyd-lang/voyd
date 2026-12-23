@@ -1,0 +1,58 @@
+use std::traits::Hasher
+
+pub fn doubles() -> i32
+  let nan = 0.0 / 0.0
+  assert(nan != nan and 0.0 == -0.0)
+  var entries = Dict<f64, i32>()
+  entries.set(0.0, 1).set(nan, 2)
+  let before = entries
+  entries.set(-0.0, 3).set(-nan, 4)
+  assert(before.len() == 2 and entries.len() == 2)
+  assert((before[-0.0] ?? 0) == 1 and (before[-nan] ?? 0) == 2)
+  (entries[0.0] ?? 0) * 10 + (entries[nan] ?? 0)
+
+pub fn singles() -> i32
+  let nan = 0.0f32 / 0.0f32
+  assert(nan != nan)
+  var keys = Set<f32>()
+  keys.insert(0.0f32)
+  keys.insert(-0.0f32)
+  keys.insert(nan)
+  keys.insert(-nan)
+  keys.insert(1.0f32)
+  assert(keys.contains(nan) and keys.contains(0.0f32))
+  keys.len()
+
+object Key { point: (f32, f64), id: i32 }
+
+pub fn composite() -> i32
+  let nan = 0.0f32 / 0.0f32
+  let a = Key { point: (nan, -0.0), id: 1 }
+  let b = Key { point: (-nan, 0.0), id: 1 }
+  let c = Key { point: (nan, 0.0), id: 2 }
+  assert(a != b)
+  let map = Dict<Key, i32>().set(a, 5).set(b, 7).set(c, 11)
+  assert(map.len() == 2 and (map[c] ?? 0) == 11)
+  map[a] ?? -1
+
+object User { id: i32, label: String }
+
+impl Eq<User> for User
+  fn eq(self, { other: User }) -> bool
+    self.id == other.id
+
+impl Hash<User> for User
+  fn hash(self, { into: Hasher }) -> void
+    into.write(bytes: [0])
+
+pub fn custom() -> i32
+  let first = User { id: 1, label: "before" }
+  let renamed = User { id: 1, label: "after" }
+  let other = User { id: 2, label: "before" }
+  assert(first == renamed and first != other)
+  var records = Dict<User, i32>()
+  records.set(first, 5).set(other, 6).set(renamed, 7)
+  assert(records.len() == 2)
+  assert((records.remove(first) ?? 0) == 7)
+  assert(not records.contains(renamed))
+  records[other] ?? -1

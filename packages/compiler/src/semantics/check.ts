@@ -1,3 +1,7 @@
+import { checkConstants,checkConstantDependencies } from "./constants.js";
+import { validateDeclarations } from "./declarations.js";
+import { linkData } from "./data.js";
+import { foreign,emitCall } from "./targets.js";
 import type { TypeInfo } from "@voyd-lang/lib/abi.js";
 import type { Analysis, CompileOptions, Span } from "../api.js";
 import type { FnDecl } from "../parser/ast.js";
@@ -5,9 +9,9 @@ import { fail } from "../source.js";
 import { Catalog, type Signature } from "./catalog.js";
 import type { FunctionView, ProgramCodegenView } from "./codegen-view/index.js";
 import type { Program } from "./modules.js";
-import { Types, type Ty } from "./types.js";
+import { display,hasParam,Types, type Ty } from "./types.js";
 import { Body } from "./body.js";
-import { unit } from "./ir.js";
+import { get,unit } from "./ir.js";
 
 export type CheckRequest={program:Program;analysis:Analysis;options:CompileOptions};
 export type Checked={view:FunctionView; result?:Ty; needs:Map<string,Span>};
@@ -22,6 +26,8 @@ export class World {
   readonly cache=new Map<string,Checked>();
   readonly exports=new Map<FnDecl,string>();
   readonly metadata=new Map<string,Partial<TypeInfo>>();
+  readonly dynamic:{sig:Signature;targets:Record<string,string>}[]=[];
+  readonly receivers=new Set<Ty>();
   readonly program:Program;
   readonly analysis:Analysis;
   readonly options:CompileOptions;
@@ -33,10 +39,12 @@ export class World {
   }
 
   build():ProgramCodegenView {
+    validateDeclarations(this);
     const {entry}=this.program;
     for(const [name,refs] of entry.exports) {
       if(refs.length===1 && refs[0]!.decl.kind==="fn") this.exports.set(refs[0]!.decl,name);
     }
+    checkConstants(this);
     for(const c of this.catalog.free.values()){
       const {decl,module}=c;
       if(module.trusted || decl.generics.length) continue;
@@ -48,9 +56,23 @@ export class World {
       }
       this.function(this.catalog.signature(c));
     }
+    for(const impl of this.catalog.impls){
+      if(impl.module.trusted || impl.env.size) continue;
+      for(const decl of impl.decl.methods){
+        if(decl.generics.length) continue;
+        const f=this.function(this.catalog.signature({...impl,receiver:impl.target,decl}));
+        if(["Eq","Hash"].includes(impl.trait?.id.split("<")[0]??"")){
+          const key=impl.trait!.name==="Eq"?"equality":"hash";
+          this.metadata.set(impl.target.id,{...this.metadata.get(impl.target.id),[key]:f.view.id});
+        }
+      }
+    }
+    linkData(this);
+    this.resolveDispatch();
+    checkConstantDependencies(this);
     const types=Object.create(null) as Record<string,TypeInfo>;
     for(const t of this.types.table.values()){
-      if(t.kind==="param" || t.kind==="intersection" || t.id.startsWith("$")) continue;
+      if(t.kind==="param" || t.kind==="intersection" || t.id.startsWith("$") || hasParam(t)) continue;
       const info:TypeInfo={kind:t.kind,name:t.name,doc:t.origin?.decl.doc,...this.metadata.get(t.id)};
       if(t.args.length) info.args=t.args.map(x=>x.id);
       if(t.kind==="union") info.variants=t.variants.map(x=>x.id);
@@ -60,6 +82,22 @@ export class World {
       types[t.id]=info;
     }
     return {types,functions:this.functions.map(f=>f.view),tests:this.tests};
+  }
+
+  resolveDispatch() {
+    let prior=-1;
+    while(prior!==this.receivers.size){
+      prior=this.receivers.size;
+      for(const {sig,targets} of this.dynamic){
+        for(const receiver of this.receivers){
+          if(targets[receiver.id] || !this.catalog.implements(receiver,sig.trait!)) continue;
+          const candidates=this.catalog.methods(receiver,sig.decl.name,sig.trait)[1]!;
+          const c=candidates.find(x=>this.catalog.matchesRequirement(x,sig));
+          if(!c) fail(sig.decl.span,"Missing implementation of "+sig.decl.name+" for "+receiver.id,"trait");
+          targets[receiver.id]=this.function(this.catalog.signature(c)).view.id;
+        }
+      }
+    }
   }
 
   create(span:Span,params:string[],result?:Ty):Checked {
@@ -81,13 +119,37 @@ export class World {
     }
     const params=sig.params.map(p=>p.decl.mutable?"$place":p.decl.optional?this.types.optional(p.type).id:p.type.id);
     const fn=this.create(decl.span,params,decl.test?this.types.get("void"):sig.result);
-    fn.view.exportName=this.exports.get(decl);
+    fn.view.exportName=decl.generics.length?undefined:this.exports.get(decl);
+    fn.view.debugName=module.name+"::"+decl.name;
     this.cache.set(key,fn);
     const body=new Body(this,fn,sig);
     body.parameters(sig.params);
-    if(!decl.body) fail(decl.span,"Function "+decl.name+" needs a body");
-    const value=body.expr(decl.body,fn.result,fn.result?.id==="void");
+    const external=decl.attrs.find(a=>a.name==="external");
+    const args=params.map((t,i)=>get(decl.span,i,t));
+    const value=decl.body?body.expr(decl.body,fn.result,fn.result?.id==="void"):
+      external?foreign(body,sig,external.args.id!,args):
+      module.trusted && decl.attrs.some(a=>a.name==="intrinsic")?emitCall(body,sig,args,decl.span):
+      fail(decl.span,"Function "+decl.name+" needs a body");
     body.finish(value);
+    if(!decl.result && !decl.test){
+      const def=this.analysis.definitions.find(d=>d.span===(decl.nameSpan??decl.span));
+      if(def) {def.type=display(fn.result!);def.signature+=" -> "+def.type;}
+    }
+    this.verifyRow(sig,fn);
     return fn;
+  }
+
+  private verifyRow(sig:Signature,fn:Checked) {
+    const {decl,trait}=sig;
+    const req=trait && this.catalog.requirements(trait).find(c=>c.decl.name===decl.name && this.catalog.matchesRequirement(sig,c));
+    const limit=req?this.catalog.signature(req).row??{open:false,types:[]}:sig.row;
+    for(const [id,span] of fn.needs){
+      if(limit && !limit.open && !limit.types.some(t=>t.id===id))
+        fail(span,"Effect "+id+" is outside the declared row","effect");
+      const exported=this.program.api.has(decl) || decl.pub && sig.receiver?.origin && this.program.api.has(sig.receiver.origin.decl);
+      const forwarded=sig.params.some(p=>p.type.fn?.row?.types.some(t=>t.id===id));
+      if(exported && !forwarded && !sig.row?.types.some(t=>t.id===id))
+        fail(decl.nameSpan??decl.span,"Exported function must declare effect "+id,"effect");
+    }
   }
 }

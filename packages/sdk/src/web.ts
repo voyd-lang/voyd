@@ -70,6 +70,7 @@ export async function serveWebApp(
   });
   const ready = Promise.withResolvers<number>();
   const shutdown = new AbortController();
+  let listener: Promise<void> | undefined;
   let serving = false;
   const primitives: Primitives = {
     ...run?.primitives,
@@ -81,7 +82,7 @@ export async function serveWebApp(
         ? AbortSignal.any([ctx.signal, shutdown.signal])
         : shutdown.signal;
       await router.register(ctx, register);
-      await listen({
+      listener = listen({
         host,
         port: options.port ?? requestedPort,
         router,
@@ -89,11 +90,18 @@ export async function serveWebApp(
         listening: ready.resolve,
         onRequestError: options.onRequestError,
       });
+      await listener;
     },
   };
 
   const started = result.runManaged({ ...run, entryName, primitives });
-  const closed = started.outcome.finally(() => shutdown.abort());
+  const closed = started.outcome.finally(async () => {
+    shutdown.abort();
+    // Runtime cancellation detaches a suspended primitive immediately. The
+    // listener still owns the port until its shutdown and active work finish.
+    await listener?.catch(() => undefined);
+    router.dispose();
+  });
   const timeout = setTimeout(() => {
     ready.reject(new Error("Timed out waiting for Voyd to serve HTTP"));
   }, readinessTimeoutMs);

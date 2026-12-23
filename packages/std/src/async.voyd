@@ -1,0 +1,4 @@
+//! Common outcomes of asynchronous operations.
+
+pub use std::async::types
+pub use std::async::types::{ Cancelled, Completion }

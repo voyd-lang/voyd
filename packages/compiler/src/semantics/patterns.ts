@@ -1,21 +1,12 @@
+import type { Reference } from "../api.js";
 import type { Pattern } from "../parser/ast.js";
 import { fail, type Span } from "../source.js";
 import type { IR } from "./codegen-view/index.js";
 import { runtime, type Value } from "./ir.js";
-import type { SymbolRef } from "./modules.js";
-import { infer, substitute } from "./relations.js";
-import {
-  byName,
-  fieldVisible,
-  memberType,
-  options,
-  same,
-  type Scope,
-  type Ty,
-  type Types,
-} from "./types.js";
+import { resolveVariant, type Lookup } from "./patterns/variants.js";
+import { fieldVisible, memberType, type Ty } from "./types.js";
 
-type Context = { types: Types; scope: Scope };
+type Context = Lookup & { references?: Reference[] };
 type Binding = { name: string; span: Span; value: Value };
 type Plan = { condition: IR; bindings: Binding[]; narrowed?: Ty };
 type Projection = { name: string; type: Ty; span: Span };
@@ -31,7 +22,17 @@ type Analysis = {
  * its bindings. Parent tag checks guard all nested field projections. */
 export function planPattern(input: Context & { pattern: Pattern; value: Value }): Plan {
   const { pattern, value } = input;
-  const plan = analyze(input, pattern, value.type);
+  return lower(analyze(input, pattern, value.type), pattern.span, value);
+}
+
+export function planMatch(
+  input: Context & { patterns: Pattern[]; span: Span; value: Value },
+): Plan[] {
+  const plans = checkedPatterns({ ...input, type: input.value.type });
+  return plans.map((plan, i) => lower(plan, input.patterns[i]!.span, input.value));
+}
+
+function lower(plan: Analysis, span: Span, value: Value): Plan {
   const project = (path: Path) =>
     path.reduce(
       (parent, { name, type, span }) => runtime(span, "field", type.id, [parent], { name }),
@@ -51,10 +52,10 @@ export function planPattern(input: Context & { pattern: Pattern; value: Value })
           op: "and",
           left,
           right,
-          span: pattern.span,
+          span,
         }),
       )
-    : ({ kind: "literal", type: "bool", value: true, span: pattern.span } as const);
+    : ({ kind: "literal", type: "bool", value: true, span } as const);
   const bindings = plan.bindings.map(({ name, span, path, type }) => ({
     name,
     span,
@@ -63,11 +64,15 @@ export function planPattern(input: Context & { pattern: Pattern; value: Value })
   return { condition, bindings, narrowed: plan.narrowed };
 }
 
-export function checkCoverage(
-  input: Context & { type: Ty; patterns: Pattern[]; span: Span },
-): void {
-  const rows = input.patterns.map((p) => analyze(input, p, input.type).tests);
-  const gap = missing(rows);
+type CoverageRequest = Context & { type: Ty; patterns: Pattern[]; span: Span };
+
+export function checkCoverage(input: CoverageRequest): void {
+  checkedPatterns(input);
+}
+
+function checkedPatterns(input: CoverageRequest): Analysis[] {
+  const plans = input.patterns.map((p) => analyze(input, p, input.type));
+  const gap = missing(plans.map((p) => p.tests));
   if (gap) {
     const example = gap
       .map(
@@ -77,6 +82,7 @@ export function checkCoverage(
       .join(" and ");
     fail(input.span, "Non-exhaustive match. Missing " + (example || input.type.id), "match");
   }
+  return plans;
 }
 
 /**
@@ -89,13 +95,27 @@ function missing(rows: Test[][]): Test[] | undefined {
   if (!rows.length) return [];
   if (rows.some((row) => row.length === 0)) return;
   const pivot = rows[0]![0]!;
+  const defaults: Test[][] = [];
+  const groups = new Map<string, Test[][]>();
+  for (const row of rows) {
+    const test = row.find((t) => t.column === pivot.column);
+    if (!test) {
+      defaults.push(row);
+      continue;
+    }
+    const group = groups.get(test.chosen.id) ?? [];
+    group.push(row.filter((t) => t !== test));
+    groups.set(test.chosen.id, group);
+  }
+  // For an unmentioned constructor only the defaults apply. If they are
+  // exhaustive, they also cover every constructor that was mentioned.
+  const absent = pivot.alternatives.find((t) => !groups.has(t.id));
+  if (absent) {
+    const gap = missing(defaults);
+    return gap && [{ ...pivot, chosen: absent }, ...gap];
+  }
   for (const chosen of pivot.alternatives) {
-    const specialized = rows.flatMap((row) => {
-      const test = row.find((t) => t.column === pivot.column);
-      if (!test) return [row];
-      return same(test.chosen, chosen) ? [row.filter((t) => t !== test)] : [];
-    });
-    const gap = missing(specialized);
+    const gap = missing([...groups.get(chosen.id)!, ...defaults]);
     if (gap) return [{ ...pivot, chosen }, ...gap];
   }
 }
@@ -141,7 +161,7 @@ function analyze(context: Context, root: Pattern, type: Ty): Analysis {
       }
       if (pattern.as) {
         const name = pattern.as;
-        bind({ name, type: target, path, span: { ...span, start: span.end - name.length } });
+        bind({ name, type: target, path, span: pattern.asSpan ?? span });
       }
     } else if (!["record", "object", "intersection"].includes(shape.kind)) {
       fail(span, "Expected a record or object for this pattern, got " + type.id, "match");
@@ -156,73 +176,16 @@ function analyze(context: Context, root: Pattern, type: Ty): Analysis {
       if (!fieldVisible(member, scope.module)) {
         fail(field.span, "Private field " + field.name + " is not visible here", "access");
       }
+      if (member.decl) {
+        context.references?.push({
+          span: field.nameSpan ?? field.span,
+          definition: member.decl.nameSpan ?? member.decl.span,
+        });
+      }
       const part = memberType(member, types);
       visit(field.value, part, [...path, { name: field.name, type: part, span: field.span }]);
     }
   }
   visit(root, type, []);
   return plan;
-}
-
-/** Resolve an explicitly visible object first. An unrelated short name
- * (including a prelude import) does not hide a member of the matched type. */
-function resolveVariant(
-  context: Context,
-  pattern: Extract<Pattern, { kind: "variant" }>,
-  input: Ty,
-): Ty {
-  const { types, scope } = context;
-  const { name, span } = pattern;
-  const ref = byName(scope.module, name);
-  const args = pattern.args.map((arg) => types.resolve(arg, scope));
-  const objects = options(input).filter((t) => t.kind === "object");
-  const direct = ref && objects.filter((t) => t.origin?.id === ref.id);
-  const matchesArguments = (candidate: Ty) =>
-    !args.length || (args.length === candidate.args.length &&
-      args.every((arg, i) => same(arg, candidate.args[i]!)));
-  const candidates = ref?.decl.kind === "alias"
-    ? objects.filter(matchesAlias({ types, ref, args, span }))
-    : direct?.length
-      ? direct.filter(matchesArguments)
-      : objects.filter(t => t.name === name && matchesArguments(t) && contextual(scope, input, t));
-  if (!candidates.length)
-    fail(span, "No visible variant " + name + " matches " + input.id, "match");
-  if (candidates.length > 1) {
-    fail(span, "Ambiguous variant " + name + ". Specify the family or type arguments", "match");
-  }
-  const chosen = candidates[0]!;
-  const token = { ...span, end: span.start + name.length };
-  if (direct?.length || ref?.decl.kind === "alias") {
-    scope.module.lookup(name, token);
-  } else if (chosen.origin) {
-    const family = chosen.origin.owner;
-    chosen.origin.module.lookup(family ? family.decl.name + "::" + name : name, token);
-  }
-  return chosen;
-}
-
-function contextual(scope: Scope, input: Ty, candidate: Ty): boolean {
-  const origin = candidate.origin;
-  if (!origin) return false;
-  if (origin.module === scope.module) return true;
-  if (!origin.decl.pub) return false;
-  const visible = (ref: SymbolRef | undefined) => ref &&
-    [...scope.module.symbols.values()].some(group => group.some(symbol => symbol.id === ref.id));
-  return !!visible(origin.owner) || (input.kind === "union" && !!visible(input.origin));
-}
-
-function matchesAlias({ types, ref, args, span }: {
-  types: Types; ref: SymbolRef; args: Ty[]; span: Span;
-}): (candidate: Ty) => boolean {
-  if (ref.decl.kind !== "alias" || args.length || !ref.decl.generics.length) {
-    const alias = types.instantiate(ref, args, span);
-    return candidate => same(candidate, alias);
-  }
-  const params = types.variables(ref.decl.generics, ref.module);
-  const alias = types.instantiate(ref, [...params.values()], span);
-  return candidate => {
-    const slots = new Map<string, Ty>();
-    infer(alias, candidate, slots);
-    return same(candidate, substitute(types, alias, slots));
-  };
 }

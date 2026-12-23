@@ -17,6 +17,7 @@ export type Options = {
   args?: unknown[];
   pkgDir: string[];
   allowAdapter: string[];
+  allowCapability: string[];
   allowOutput?: boolean;
   allowInput?: boolean;
   allowTime?: boolean;
@@ -36,20 +37,50 @@ export const createCli = (): Command => {
     .option("--run-wasm", "run an emitted Voyd Wasm module")
     .option("--check", "check the program without running it (default)")
     .option("--entry <name>", "public function to invoke", "main")
-    .option("--args <json>", "entry arguments as a JSON array", parseArguments)
+    .option(
+      "--args <json>",
+      "entry arguments as a JSON array (decimal strings for i64, base64 for Bytes)",
+      parseArguments,
+    )
     .option("--emit-parser-ast", "print the parsed source tree as JSON")
     .option("--emit-ir-ast", "print the typed program as JSON")
-    .option("--emit-abi", "print the Wasm host interface and source map as JSON")
+    .option(
+      "--emit-abi",
+      "print the Wasm host interface and source spans as JSON",
+    )
     .option("--emit-wasm", "write the Wasm module to stdout")
     .option("--emit-wasm-text", "print the Wasm text representation")
     .option("--measure", "instrument and run, printing the result and counters")
-    .addOption(new Option("--opt", "enable release optimization").conflicts("optLevel"))
-    .addOption(new Option("--opt-level <level>", "optimization level").choices(["none", "release"]))
-    .option("--pkg-dir <path>", "add a package search directory (repeatable)", append, [])
+    .addOption(
+      new Option("--opt", "enable release optimization").conflicts("optLevel"),
+    )
+    .addOption(
+      new Option("--opt-level <level>", "optimization level").choices([
+        "none",
+        "release",
+      ]),
+    )
+    .option(
+      "--pkg-dir <path>",
+      "add a package directory relative to the source root (repeatable)",
+      append,
+      [],
+    )
     .option("--allow-output", "grant line output to stdout")
     .option("--allow-input", "grant line input from stdin")
     .option("--allow-time", "grant access to the system clock")
-    .option("--allow-adapter <id>", "grant a package interface ID (repeatable)", append, [])
+    .option(
+      "--allow-adapter <id>",
+      "grant a package interface ID (repeatable)",
+      append,
+      [],
+    )
+    .option(
+      "--allow-capability <id>",
+      "grant an external adapter's declared capability (repeatable)",
+      append,
+      [],
+    )
     .option("--debug", "include JavaScript stacks for tool and host failures")
     .showHelpAfterError()
     .action(async (path: string, options: Options) => {
@@ -57,67 +88,135 @@ export const createCli = (): Command => {
       await execute(path, options);
     });
 
-  cli.command("test")
+  addTestCommand(cli);
+  addServeCommand(cli);
+  addDocCommand(cli);
+  addGenerateCommand(cli);
+  addBootstrapCommand(cli);
+  return cli;
+};
+
+const addTestCommand = (cli: Command) => {
+  cli
+    .command("test")
     .description("Discover and run native test declarations.")
     .argument("[path]", "file or directory", ".")
     .option("-t, --filter <text>", "run tests whose titles contain this text")
-    .option("--exact <title>", "run tests with this exact title")
+    .addOption(
+      new Option(
+        "--exact <title>",
+        "run tests with this exact title",
+      ).conflicts("filter"),
+    )
     .option("--list", "list matching tests without running them")
     .option("--fail-empty-tests", "fail if no tests match")
-    .option("--shard <index/count>", "select a one-based file shard, e.g. 1/4", parseShard)
-    .addOption(new Option("--reporter <name>", "test output").choices(["default", "minimal", "silent", "json"]).default("default"))
+    .option(
+      "--shard <index/count>",
+      "select a one-based file shard, e.g. 1/4",
+      parseShard,
+    )
+    .addOption(
+      new Option("--reporter <name>", "test output")
+        .choices(["default", "minimal", "silent", "json"])
+        .default("default"),
+    )
     .action(async (path: string, options) => {
       const { test } = await import("./test.js");
       await test(path, cli.opts<Options>(), options);
     });
+};
 
-  cli.command("serve")
+const addServeCommand = (cli: Command) => {
+  cli
+    .command("serve")
     .description("Register web routes and grant the program an HTTP listener.")
     .argument("[path]", "source file or directory", "./src")
     .option("--host <address>", "listen address", "127.0.0.1")
     .option("--client <path>", "serve a browser module for VX hydration")
-    .option("--port <number>", "override the program's port (0 selects a free port)", parsePort)
+    .option(
+      "--port <number>",
+      "override the program's port (0 selects a free port)",
+      parsePort,
+    )
     .option("--request-output", "grant stdout to request handlers")
     .option("--request-time", "grant the system clock to request handlers")
-    .option("--request-adapter <id>", "grant an adapter to request handlers (repeatable)", append, [])
+    .option(
+      "--request-adapter <id>",
+      "grant an adapter to request handlers (repeatable)",
+      append,
+      [],
+    )
+    .option(
+      "--request-capability <id>",
+      "grant an adapter capability to request handlers (repeatable)",
+      append,
+      [],
+    )
     .action(async (path: string, options) => {
       const { serve } = await import("./serve.js");
       await serve(path, cli.opts<Options>(), options);
     });
+};
 
-  cli.command("doc")
+const addDocCommand = (cli: Command) => {
+  cli
+    .command("doc")
     .alias("docs")
     .description("Generate API documentation.")
     .argument("[path]", "source file or directory", "./src")
-    .addOption(new Option("--format <format>", "output format").choices(["json", "html"]).default("html"))
+    .addOption(
+      new Option("--format <format>", "output format")
+        .choices(["json", "html"])
+        .default("html"),
+    )
     .option("--out <path>", "output file (default docs.html or docs.json)")
+    .option("--namespace <name>", "display this namespace instead of src")
     .action(async (path: string, options) => {
       const { document } = await import("./execute.js");
       await document(path, cli.opts<Options>(), options);
     });
+};
 
-  cli.command("generate")
-    .description("Generate typed package bindings or a static adapter registry.")
+const addGenerateCommand = (cli: Command) => {
+  cli
+    .command("generate")
+    .description(
+      "Generate typed package bindings or a static adapter registry.",
+    )
     .addArgument(new Argument("<kind>").choices(["adapter", "registry"]))
     .argument("[path]", "package file or directory", "./src")
     .option("--out <path>", "adapter directory or registry file")
     .action(async (kind, path, options) => {
       const { generate } = await import("./generate.js");
-      await generate({ kind, path, out: options.out, pkgDirs: cli.opts<Options>().pkgDir });
+      await generate({
+        kind,
+        path,
+        out: options.out,
+        pkgDirs: cli.opts<Options>().pkgDir,
+      });
     });
+};
 
-  cli.command("bootstrap")
+const addBootstrapCommand = (cli: Command) => {
+  cli
+    .command("bootstrap")
     .description("Create a project with a runnable example and tests.")
     .argument("[directory]", "project directory", ".")
-    .addOption(new Option("--template <name>", "starter template").choices(["console", "web-ssr", "vx-spa"]).default("console"))
+    .addOption(
+      new Option("--template <name>", "starter template")
+        .choices(["console", "web-ssr", "vx-spa"])
+        .default("console"),
+    )
     .option("--dry-run", "list files without writing")
     .option("--published", "use published packages instead of this checkout")
-    .option("-f, --force", "allow replacing starter files in a non-empty directory")
+    .option(
+      "-f, --force",
+      "allow replacing starter files in a non-empty directory",
+    )
     .action(async (directory: string, options) => {
       const { bootstrap } = await import("./bootstrap.js");
       await bootstrap(directory, options);
     });
-  return cli;
 };
 
 const append = (value: string, previous: string[]) => [...previous, value];
@@ -126,7 +225,12 @@ export const parseShard = (value: string): Shard => {
   const match = /^(\d+)\/(\d+)$/.exec(value);
   const index = Number(match?.[1]);
   const count = Number(match?.[2]);
-  if (!Number.isSafeInteger(index) || !Number.isSafeInteger(count) || index < 1 || index > count) {
+  if (
+    !Number.isSafeInteger(index) ||
+    !Number.isSafeInteger(count) ||
+    index < 1 ||
+    index > count
+  ) {
     throw new InvalidArgumentError("expected a one-based shard such as 1/4");
   }
   return { index: index - 1, count };
@@ -146,6 +250,7 @@ const parseArguments = (json: string): unknown[] => {
   } catch {
     throw new InvalidArgumentError("expected valid JSON");
   }
-  if (!Array.isArray(args)) throw new InvalidArgumentError("expected a JSON array");
+  if (!Array.isArray(args))
+    throw new InvalidArgumentError("expected a JSON array");
   return args;
 };

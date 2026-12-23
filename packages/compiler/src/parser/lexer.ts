@@ -11,13 +11,17 @@ export type Token = Node & {
 };
 
 const identifier = /[\p{ID_Start}_][\p{ID_Continue}_]*/uy;
+const basedInteger =
+  /0(?:[xX][\da-fA-F](?:_?[\da-fA-F])*|[bB][01](?:_?[01])*)(?:i(?:32|64))?/y;
 const number =
   /\d(?:_?\d)*(?:\.\d(?:_?\d)*)?(?:[eE][+-]?\d(?:_?\d)*)?(?:[if](?:32|64))?/y;
 const index = /[0-9]+/y;
 const punctuation = /\.\.\.|\.\.[<=]?|::|->|=>|\?\?|\?\.|[+\-*/%=!<>]=|./uy;
 const quoted = /'([^'\r\n]+)'/uy;
 const spaces = /[ \t\n\r]+/y;
+const indentation = / */y;
 const comment = /\/\/[^\r\n]*/y;
+const nestingLimit = 256;
 const read = (pattern: RegExp, source: string, offset: number) => {
   pattern.lastIndex = offset;
   return pattern.exec(source)?.[0];
@@ -35,17 +39,19 @@ export class Cursor {
   readonly #starts: number[] = [0];
   #last?: Token;
   #next?: Token;
+  #nesting = 0;
 
   constructor({ file, source }: SourceFile) {
     this.file = file;
     this.source = source;
+    if (source.startsWith("\ufeff")) this.#starts[0] = 1;
     for (const match of source.matchAll(/\r\n?|\n/g)) {
       this.#starts.push(match.index + match[0].length);
     }
   }
 
   get offset() {
-    return this.#last?.span.end ?? 0;
+    return this.#last?.span.end ?? this.#starts[0];
   }
 
   get token(): Token {
@@ -107,8 +113,28 @@ export class Cursor {
     if (this.token.kind !== "word" && this.token.kind !== "quoted") {
       this.error(`Expected a name, found ${this.describe()}`);
     }
+    if (this.token.kind === "quoted" && this.token.value.includes("::")) {
+      this.error("An individual name cannot contain a path separator");
+    }
     const { span, value: name, doc } = this.advance();
     return { span, name, nameSpan: span, doc };
+  }
+
+  /** Bound recursive descent before it can exhaust the host call stack. */
+  nested<T>(parse: () => T): T {
+    if (this.#nesting === nestingLimit) {
+      fail(
+        this.token.span,
+        `Syntax nesting exceeds ${nestingLimit} levels`,
+        "parse.depth",
+      );
+    }
+    this.#nesting++;
+    try {
+      return parse();
+    } finally {
+      this.#nesting--;
+    }
   }
 
   /** Speculate only on a short grammar prefix, never on a whole body. */
@@ -119,7 +145,8 @@ export class Cursor {
       const result = readPrefix();
       if (result !== undefined) return result;
     } catch (error) {
-      if (!(error instanceof CompileError)) throw error;
+      if (!(error instanceof CompileError) || error.diagnostic.code !== "parse")
+        throw error;
     }
     this.#last = last;
     this.#next = next;
@@ -227,7 +254,7 @@ export class Cursor {
     const moduleDoc = moduleDocs.length ? moduleDocs.join("\n") : undefined;
     const eof = start >= this.source.length;
     const lineStart = this.#starts[line];
-    const indent = read(/ */y, this.source, lineStart)!.length;
+    const indent = read(indentation, this.source, lineStart)!.length;
     if (!eof && (indent % 2 || this.source[lineStart + indent] === "\t")) {
       this.error("Indentation must use two spaces per block", {
         span: this.span(lineStart, start + 1),
@@ -245,11 +272,11 @@ export class Cursor {
     if (eof) return token("eof", "");
     const word = read(identifier, this.source, start);
     if (word) return token("word", word);
-    const numeric = read(
-      this.#last?.value === "." || this.#last?.value === "?." ? index : number,
-      this.source,
-      start,
-    );
+    const projection = this.#last?.value === "." || this.#last?.value === "?.";
+    const numeric = projection
+      ? read(index, this.source, start)
+      : (read(basedInteger, this.source, start) ??
+        read(number, this.source, start));
     if (numeric) return token("number", numeric);
     const name = read(quoted, this.source, start);
     if (name) return token("quoted", name, name.slice(1, -1));

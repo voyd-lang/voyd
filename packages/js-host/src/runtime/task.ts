@@ -9,17 +9,33 @@ export type TaskResult =
 /** A run owns detached work even after the task that spawned it finishes. */
 export class TaskGroup {
   readonly #controller = new AbortController();
+  #ended?: { value: unknown };
+  #done = false;
   readonly signal: AbortSignal;
   readonly #detached = new Set<Task>();
   readonly failures: unknown[] = [];
-  readonly stats: RunStats = { activeTasks: 0, spawnedTasks: 0, pendingContinuations: 0 };
+  readonly stats: RunStats = {
+    activeTasks: 0,
+    spawnedTasks: 0,
+    pendingContinuations: 0,
+  };
 
   constructor(readonly grants: RequestGrants) {
     this.signal = combinedSignal(this.#controller.signal, grants.signal);
   }
 
   cancel(reason?: unknown) {
+    if (this.#done || this.signal.aborted) return;
     this.#controller.abort(reason);
+  }
+
+  /** A host termination has a result, but abandons every pending stack in
+   * this run. Waiting for the child results first could deadlock the owner. */
+  end(value: unknown): never {
+    checkCancelled(this.signal);
+    this.#ended = { value };
+    this.cancel("Host ended the computation");
+    throw new CancelledRunError(this.signal.reason);
   }
 
   async run(work: (root: Task) => unknown) {
@@ -29,6 +45,8 @@ export class TaskGroup {
     while (this.#detached.size) {
       await Promise.all([...this.#detached].map((task) => task.result));
     }
+    this.#done = true;
+    if (this.#ended) return this.#ended.value;
     checkCancelled(this.signal);
     if (result.kind === "error") throw result.error;
     if (result.kind === "cancel") throw new CancelledRunError(result.reason);
@@ -64,7 +82,10 @@ export class Task {
   #observed = false;
   #done = false;
 
-  constructor(readonly group: TaskGroup, signal: AbortSignal) {
+  constructor(
+    readonly group: TaskGroup,
+    signal: AbortSignal,
+  ) {
     this.signal = combinedSignal(this.#controller.signal, signal);
   }
 
@@ -84,7 +105,8 @@ export class Task {
     this.group.stats.spawnedTasks++;
     this.#children.add(child);
     void child.result.then((result) => {
-      if (result.kind !== "error" || child.#observed) this.#children.delete(child);
+      if (result.kind !== "error" || child.#observed)
+        this.#children.delete(child);
     });
     return child.start(work);
   }
@@ -107,8 +129,10 @@ export class Task {
       const children = [...this.#children];
       const outcomes = await Promise.all(children.map((child) => child.result));
       checkCancelled(this.signal);
-      const failure = outcomes.find((result, index) =>
-        result.kind === "error" && !children[index].#observed);
+      const failure = outcomes.find(
+        (result, index) =>
+          result.kind === "error" && !children[index].#observed,
+      );
       return failure ?? { kind: "ok", value };
     } catch (error) {
       this.#children.forEach((child) => child.cancel(error));

@@ -1,13 +1,9 @@
 export const createConformanceCompilerAdapter = () => ({
-  async compile({ entryPath }) {
+  async compile({ entryPath, optimize }) {
+    const mode = optimize ? "optimized" : "debug";
     return {
       success: false,
-      diagnostics: [
-        {
-          code: "MOCK0001",
-          message: `external adapter received ${entryPath}`,
-        },
-      ],
+      diagnostics: [{ code: "fixture", message: `${mode} ${entryPath}` }],
     };
   },
 });

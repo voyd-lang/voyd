@@ -1,5 +1,6 @@
 //! Textual encodings of arbitrary binary data. Decoders report a byte offset.
 
+pub use std::encoding::ascii
 pub use std::encoding::base64
 pub use std::encoding::hex
 pub use std::encoding::errors::EncodingError

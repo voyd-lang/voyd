@@ -1,0 +1,6 @@
+fn size(enabled: bool) -> i32
+  if enabled:
+    5
+
+pub fn main() -> i32
+  size(false)

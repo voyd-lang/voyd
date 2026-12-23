@@ -1,0 +1,127 @@
+object A { n: i32 }
+object B { n: i32 }
+type U = A | B
+type V = B | A
+
+fn exchange<T>(~slot: T, next: T) -> T
+  let old = slot
+  slot = next
+  old
+
+fn read(item: V) -> i32
+  match item
+    A { n }: n
+    B { n }: n + 10
+
+pub fn reordered_members() -> i32
+  var slot: U = A { n: 3 }
+  let previous = exchange<V>(~slot, B { n: 4 })
+  assert(read(previous) == 3)
+  let changed = exchange<U>(~slot, previous)
+  assert(read(changed) == 14)
+  read(slot) + read(changed)
+
+union Shape
+  Circle { radius: i32 }
+  Square { side: i32 }
+  Empty
+
+type Members = Shape::Empty | Shape::Square | Shape::Circle
+
+fn clear(~slot: Shape) -> void
+  slot = Shape::Empty {}
+
+fn size(item: Members) -> i32
+  item.match
+    Shape::Square { side }: side
+    Shape::Circle { radius }: radius * 2
+    Shape::Empty: 0
+
+pub fn named_family() -> i32
+  var slot: Members = Shape::Square { side: 5 }
+  let first = exchange<Shape>(~slot, Shape::Circle { radius: 6 })
+  let copy: Shape = slot
+  clear(~slot)
+  assert(size(slot) == 0)
+  var named: Shape = copy
+  let old = exchange<Members>(~named, Shape::Empty {})
+  assert(size(old) == 12 and size(named) == 0)
+  size(first) * 10 + size(copy)
+
+object Entry<T> { value: T }
+object Missing {}
+type Slot<T> = Entry<T> | Missing
+type Maybe<T> = Missing | Entry<T>
+
+fn write<T>(~slot: Maybe<T>, value: T) -> Slot<T>
+  exchange<Slot<T>>(~slot, Entry<T> { value })
+
+fn score(slot: Entry<String> | Missing | Entry<i32>) -> i32
+  slot.match
+    Entry<i32> { value }: value
+    Entry<String> { value }: value.byte_len()
+    Missing: -1
+
+pub fn generic_members() -> i32
+  var label: Slot<String> = Entry<String> { value: "first" }
+  var count: Slot<i32> = Missing {}
+  let old_label = write<String>(~label, "ab")
+  let old_count = write<i32>(~count, 17)
+  assert(score(old_label) == 5 and score(old_count) == -1)
+  score(label) * 100 + score(count)
+
+union Client<T>
+  Ready { value: T }
+  Empty
+
+union Server<T>
+  Ready { value: T }
+  Empty
+
+type State = Client<i32> | Server<i32>
+
+fn origin(state: State) -> i32
+  match state
+    Client::Ready { value }: value
+    Server::Ready { value }: value * 10
+    Client::Empty: -1
+    Server::Empty: -2
+
+pub fn distinct_families() -> i32
+  let first: Client<i32> = Client::Ready { value: 4 }
+  let second: Server<i32> = Server::Ready { value: 4 }
+  let a: State = first
+  let b: State = second
+  assert(a != b)
+  origin(first) + origin(second)
+
+union Location
+  Known { data: { x: i32, y: i32 } }
+  Unknown
+
+object Route { stop: Location }
+
+pub fn structural_payload() -> i32
+  let route = Route { stop: Location::Known { data: { x: 5, y: 41 } } }
+  route.stop.match
+    Known { data }: data.y
+    Unknown: 0
+
+union List<T>
+  Link { value: T, rest: List<T> }
+  End
+
+fn classify(left: List<i32>, right: List<i32>) -> i32
+  match (left, right)
+    (End, End): 0
+    (End, Link { value }): value
+    (Link { value }, End): value * 10
+    (Link { value: a }, Link { value: b }): a + b
+
+pub fn nested_patterns() -> i32
+  let empty: List<i32> = List::End {}
+  let one: List<i32> = List::Link { value: 7, rest: empty }
+  let two: List<i32> = List::Link { value: 5, rest: one }
+  assert(classify(empty, empty) == 0 and classify(one, empty) == 70)
+  assert(classify(empty, two) == 5)
+  classify(one, two)

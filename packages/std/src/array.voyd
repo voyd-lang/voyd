@@ -113,7 +113,7 @@ impl<T> Sequence<T> for Array<T>
   fn iter(self) -> Iterator<T>
     cursor(self)
 
-impl<T> Array<T>
+impl<T: Eq<T>> Array<T>
   /// Test membership using the equality contract of the element type.
   pub fn contains(self, value: T) -> bool
     for item in self:
@@ -121,6 +121,7 @@ impl<T> Array<T>
         return true
     false
 
+impl<T> Array<T>
   /// Collect every produced sequence in order.
   pub fn flat_map<U>(self, transform: fn(T) -> Array<U>): (open) -> Array<U>
     var values = Array<U>()

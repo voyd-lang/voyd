@@ -26,73 +26,115 @@ type Export = NonNullable<Analysis["exports"]>[string][number];
 export const createDocumentationModel = ({
   analysis,
   entryPath,
-}: { analysis: Analysis; entryPath: string }): DocumentationModel => {
+  namespace,
+}: { analysis: Analysis; entryPath: string; namespace?: string }): DocumentationModel => {
   const exports = analysis.exports ?? {};
-  const entryModule = Object.keys(exports)[0] ?? "src";
-  const describe = indexDeclarations(analysis);
+  const entryName = Object.keys(exports)[0] ?? "src";
+  const entryModule = namespace ?? entryName;
+  const { describe, extensions, moduleDoc } = indexDeclarations(analysis);
   const modules: ModuleDocumentationSection[] = [];
   const visited = new Set<string>();
 
-  const visit = (logical: string, id: string, documentation?: string) => {
+  const visit = (logical: string, id: string, scope: Span) => {
     if (visited.has(logical)) return;
     visited.add(logical);
     const bindings = exports[logical] ?? [];
     const items = bindings.flatMap((binding) => describe(binding) ?? []);
-    modules.push({ id, documentation, items });
+    items.push(...extensions(scope));
+    modules.push({ id, documentation: moduleDoc(scope), items });
     for (const binding of bindings) {
       if (binding.module) {
-        const doc = describe(binding)?.documentation;
-        visit(binding.module, `${id}::${binding.name}`, doc);
+        visit(binding.module, `${id}::${binding.name}`, binding.definition);
       }
     }
   };
-  visit(entryModule, entryModule, analysis.modules[entryPath]?.doc);
+  visit(entryName, entryModule, { file: entryPath, start: 0, end: 0 });
   return { entryModule, modules };
 };
 
 const spanKey = ({ file, start, end }: Span): string => `${file}:${start}:${end}`;
 
-const indexDeclarations = (analysis: Analysis) => {
+const collectScopes = (analysis: Analysis) => {
   const declarations = new Map<string, Declaration>();
-  const methods = new Map<Declaration, FunctionDecl[]>();
-  const source = (span: Span) => analysis.sources?.[span.file]?.slice(span.start, span.end) ?? "";
-  const indexScope = (scope: Declaration[]) => {
+  const scopes = new Map<string, Declaration[]>();
+  const owners = new Map<string, Declaration>();
+  const indexScope = (scope: Declaration[], span: Span) => {
+    scopes.set(spanKey(span), scope);
     for (const decl of scope) {
       declarations.set(spanKey(decl.span), decl);
-      if (decl.kind === "mod") indexScope(decl.declarations);
+      if (decl.nameSpan) owners.set(spanKey(decl.nameSpan), decl);
+      if (decl.kind === "mod") indexScope(decl.declarations, decl.span);
       if (decl.kind === "trait") {
         for (const method of decl.methods) declarations.set(spanKey(method.span), method);
       }
       if (decl.kind === "union") {
         for (const variant of decl.variants) {
-          declarations.set(spanKey(variant.span), {
+          const variantDecl: Declaration = {
             ...variant, kind: "object", pub: decl.pub, attrs: [], generics: decl.generics,
-          });
+          };
+          declarations.set(spanKey(variant.span), variantDecl);
+          if (variant.nameSpan) owners.set(spanKey(variant.nameSpan), variantDecl);
         }
       }
-      if (decl.kind !== "impl" || decl.target.kind !== "name" || decl.trait) continue;
-      const name = decl.target.name;
-      const owner = scope.find((item) => item.kind !== "use" && item.name === name);
-      if (!owner) continue;
-      const publicMethods = decl.methods.filter((method) => method.pub);
-      methods.set(owner, [...(methods.get(owner) ?? []), ...publicMethods]);
     }
   };
-  for (const ast of Object.values(analysis.modules)) indexScope(ast.declarations);
+  for (const [file, ast] of Object.entries(analysis.modules)) {
+    indexScope(ast.declarations, { file, start: 0, end: 0 });
+  }
+  return { declarations, scopes, owners };
+};
 
+const collectMethods = (
+  analysis: Analysis,
+  source: (span: Span) => string,
+  member: (fn: FunctionDecl) => DocumentationMember,
+) => {
+  const { declarations, scopes, owners } = collectScopes(analysis);
+  const references = new Map(analysis.references.map((ref) => [spanKey(ref.span), spanKey(ref.definition)]));
+  const methods = new Map<Declaration, FunctionDecl[]>();
+  const standalone = new Map<string, DocumentationItem[]>();
+  for (const [key, scope] of scopes) {
+    for (const decl of scope) {
+      if (decl.kind !== "impl" || decl.target.kind !== "name" || decl.trait) continue;
+      const publicMethods = decl.methods.filter((method) => method.pub);
+      if (!publicMethods.length) continue;
+      const { name, nameSpan } = decl.target;
+      const definition = nameSpan && references.get(spanKey(nameSpan));
+      const owner = definition ? owners.get(definition) : scope.find((item) => item.kind !== "use" && item.name === name);
+      if (owner) {
+        methods.set(owner, [...(methods.get(owner) ?? []), ...publicMethods]);
+        continue;
+      }
+      // A primitive such as String has no declaration to attach methods to.
+      const item: DocumentationItem = {
+        name, kind: "impl", signature: `impl ${clean(source(decl.target.span))}`,
+        documentation: decl.doc, members: publicMethods.map(member),
+      };
+      standalone.set(key, [...(standalone.get(key) ?? []), item]);
+    }
+  }
+  return { declarations, methods, standalone };
+};
+
+const indexDeclarations = (analysis: Analysis) => {
+  const source = (span: Span) => analysis.sources?.[span.file]?.slice(span.start, span.end) ?? "";
   const member = (fn: FunctionDecl): DocumentationMember => ({
     name: fn.name,
     signature: signature(fn, source),
     documentation: fn.doc,
     parameterDocs: fn.params.flatMap(({ name, doc }) => doc ? [{ name, documentation: doc }] : []),
   });
-  return (binding: Export): DocumentationItem | undefined => {
+  const { declarations, methods, standalone } = collectMethods(analysis, source, member);
+  const moduleDoc = (scope: Span) => scope.start === scope.end
+    ? analysis.modules[scope.file]?.doc
+    : declarations.get(spanKey(scope))?.doc;
+  const describe = (binding: Export): DocumentationItem | undefined => {
     const { name, definition } = binding;
     const decl = declarations.get(spanKey(definition));
     if (binding.module) {
       return {
         name, kind: "mod", signature: `pub mod ${name}`, members: [],
-        documentation: decl?.doc ?? analysis.modules[definition.file]?.doc,
+        documentation: moduleDoc(definition),
       };
     }
     if (!decl) return;
@@ -118,10 +160,11 @@ const indexDeclarations = (analysis: Analysis) => {
       members,
     };
   };
+  return { describe, moduleDoc, extensions: (scope: Span) => standalone.get(spanKey(scope)) ?? [] };
 };
 
 const clean = (source: string) => source
-  .replace(/^\s*(?:@[^\n]*|\/\/\/[^\n]*)$/gm, "")
+  .replace(/^\s*(?:@intrinsic[^\n]*|\/\/\/[^\n]*)$/gm, "")
   .replace(/\s*\r?\n\s*/g, " ")
   .trim();
 
@@ -141,6 +184,9 @@ const signature = (
   const text = clean(name && decl.name !== exportedName
     ? source({ ...span, end: name.start }) + exportedName + source({ ...span, start: name.end })
     : source(span));
-  if (decl.kind === "object") return text.replace(/\s*\{.*$/s, "");
+  if (decl.kind === "object") {
+    const params = decl.generics.map((generic) => source(generic.span));
+    return `pub object ${exportedName}${params.length ? `<${params.join(", ")}>` : ""}`;
+  }
   return text.replace(/\s*=\s*$/, "");
 };

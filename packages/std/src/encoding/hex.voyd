@@ -6,8 +6,7 @@ use std::encoding::errors::EncodingError
 pub fn encode(bytes: Bytes) -> String
   let digits = "0123456789abcdef".to_bytes()
   var output = ByteBuffer()
-  for i in 0..bytes.len():
-    let byte = bytes.at(i)
+  for byte in bytes:
     output.push(digits.at(byte / 16))
     output.push(digits.at(byte % 16))
   match from_utf8(output.as_bytes())

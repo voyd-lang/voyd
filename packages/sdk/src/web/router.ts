@@ -33,10 +33,14 @@ export type WebStats = {
   callbacks: number;
   rejections: number;
 };
-type Endpoint = {
-  info: WebRoute;
+type Handler = (
+  input: RequestInput,
+  grants: RequestGrants,
+) => Reply | Promise<Reply>;
+type Resource = {
+  path: string;
   pattern: ReturnType<typeof routePattern>;
-  handle(input: RequestInput, grants: RequestGrants): Promise<Reply>;
+  handlers: Map<string, Handler>;
 };
 type Options = {
   maxBodyBytes: number;
@@ -56,14 +60,18 @@ export class Router {
     rejections: 0,
   };
   readonly api = new OpenApi();
-  readonly #endpoints: Endpoint[] = [];
+  readonly routes: WebRoute[] = [];
+  readonly #resources = new Map<string, Resource>();
+  readonly #dynamic: Resource[] = [];
   #prefix = "/";
   #registering = false;
-  #docs?: Reply;
   constructor(readonly options: Options) {}
 
-  get routes(): WebRoute[] {
-    return this.#endpoints.map(({ info }) => info);
+  dispose() {
+    // Release the closures and their Wasm instance. Route metadata remains
+    // available to callers after the server closes.
+    this.#resources.clear();
+    this.#dynamic.length = 0;
   }
 
   primitives(): Primitives {
@@ -81,7 +89,7 @@ export class Router {
   }
 
   async register(ctx: Context, register: Closure) {
-    if (!ctx.invokeRequest)
+    if (!ctx.withRequest)
       throw new Error("This host does not support serving requests");
     this.#registering = true;
     try {
@@ -89,10 +97,17 @@ export class Router {
     } finally {
       this.#registering = false;
     }
-    // Prefer literal routes over placeholder routes regardless of registration order.
-    this.#endpoints.sort((a, b) => a.pattern.names.size - b.pattern.names.size);
-    if (this.options.exposeOpenApi !== false)
-      this.#docs = jsonReply(this.api.document);
+    this.#dynamic.sort((a, b) => a.pattern.names.size - b.pattern.names.size);
+    if (this.options.exposeOpenApi !== false) {
+      this.#asset(docsPath, jsonReply(this.api.document));
+    }
+    if (this.options.client !== undefined) {
+      this.#asset(clientPath, {
+        status: 200,
+        body: this.options.client,
+        contentType: "text/javascript; charset=utf-8",
+      });
+    }
   }
 
   async respond(request: IncomingMessage, signal: AbortSignal): Promise<Reply> {
@@ -112,41 +127,40 @@ export class Router {
     const { segments, query } = requestTarget(request);
     const path = "/" + segments.join("/");
     const method = request.method === "HEAD" ? "GET" : request.method;
-    if (method === "GET") {
-      if (path === docsPath && this.#docs) return this.#docs;
-      if (path === clientPath && this.options.client !== undefined) {
-        return {
-          status: 200,
-          body: this.options.client,
-          contentType: "text/javascript; charset=utf-8",
-        };
-      }
+    const matched = this.#match(path, segments);
+    if (!matched) return textReply("Not found", 404);
+    const { handlers, params } = matched;
+    const handle = handlers.get(method ?? "");
+    if (!handle) {
+      const allowed = [...handlers.keys()];
+      if (handlers.has("GET")) allowed.push("HEAD");
+      return {
+        ...textReply("Method not allowed", 405),
+        allow: allowed.join(", "),
+      };
     }
-    const allowed: string[] = [];
-    for (const endpoint of this.#endpoints) {
-      const params = endpoint.pattern.match(segments);
-      if (!params) continue;
-      if (endpoint.info.method !== method) {
-        allowed.push(endpoint.info.method);
-        continue;
-      }
-      const { request: grants, maxBodyBytes } = this.options;
-      return endpoint.handle(
-        { request, query, params, maxBodyBytes },
-        {
-          ...grants,
-          signal: grants?.signal
-            ? AbortSignal.any([grants.signal, signal])
-            : signal,
-        },
-      );
+    const { request: grants, maxBodyBytes } = this.options;
+    return handle(
+      { request, query, params, maxBodyBytes },
+      {
+        ...grants,
+        signal: grants?.signal
+          ? AbortSignal.any([grants.signal, signal])
+          : signal,
+      },
+    );
+  }
+
+  #match(path: string, segments: string[]) {
+    // A literal resource wins over a placeholder, even if its method differs.
+    const fixed = this.#resources.get(path);
+    if (fixed && !fixed.pattern.names.size) {
+      return { handlers: fixed.handlers, params: new Map<string, string>() };
     }
-    if (!allowed.length) return textReply("Not found", 404);
-    if (allowed.includes("GET")) allowed.push("HEAD");
-    return {
-      ...textReply("Method not allowed", 405),
-      allow: allowed.join(", "),
-    };
+    for (const { pattern, handlers } of this.#dynamic) {
+      const params = pattern.match(segments);
+      if (params) return { handlers, params };
+    }
   }
 
   async #group(ctx: Context, prefix: string, register: Closure) {
@@ -177,21 +191,7 @@ export class Router {
   }): void {
     this.#checkActive();
     const path = joinRoute(this.#prefix, suffix);
-    const pattern = routePattern(path);
-    const docsCollision =
-      this.options.exposeOpenApi !== false && path === docsPath;
-    const clientCollision =
-      this.options.client !== undefined && path === clientPath;
-    if (method === "GET" && (docsCollision || clientCollision)) {
-      throw new Error("Reserved GET route " + path);
-    }
-    for (const other of this.#endpoints) {
-      if (other.pattern.pattern !== pattern.pattern) continue;
-      if (other.info.method === method)
-        throw new Error("Duplicate " + method + " route " + path);
-      if (other.info.path !== path)
-        throw new Error("Conflicting parameter names for " + path);
-    }
+    const { pattern, handlers } = this.#resource(path, method);
 
     const signature = ctx.artifact.functions[handler.target];
     const args = signature.params.slice(handler.captures.length);
@@ -200,14 +200,14 @@ export class Router {
     const requestType = args[0];
     const responseType = signature.result;
     const effects = [...signature.effects];
-    const info = {
+    this.routes.push({
       method,
       path,
       requestType,
       responseType,
       effects,
       span: site.span,
-    };
+    });
     const api = this.api;
     const request = prepareRequest({
       ctx,
@@ -215,8 +215,8 @@ export class Router {
       pathNames: pattern.names,
       api,
       method,
+      stats: this.stats,
     });
-    if (requestType) this.stats.decoderPreparations++;
     const response = prepareResponse({
       ctx,
       type: responseType,
@@ -226,21 +226,41 @@ export class Router {
     const entry = (api.document.paths[pattern.openapi] ??= {});
     entry[method.toLowerCase()] = {
       parameters: request.parameters,
-      requestBody: request.requestBody,
+      ...(request.requestBody && { requestBody: request.requestBody }),
       responses: response.responses,
       "x-voyd-effects": effects,
     };
-    this.#endpoints.push({
-      info,
-      pattern,
-      handle: async (input, grants) => {
-        const values = await request.decode(input);
-        grants.signal?.throwIfAborted();
+    // The request task owns custom DTO conversions as well as the body.
+    // Startup adapters and locally installed handlers stay out of all three.
+    handlers.set(method, (input, grants) =>
+      ctx.withRequest!(grants, async (execution) => {
+        const values = await request.decode(execution, input);
+        execution.signal?.throwIfAborted();
         this.stats.callbacks++;
-        const value = await ctx.invokeRequest!(handler, values, grants);
-        return response.encode(value);
-      },
-    });
+        const value = await execution.invoke(handler, values);
+        return response.encode(execution, value);
+      }),
+    );
+  }
+
+  #asset(path: string, reply: Reply) {
+    this.#resource(path, "GET").handlers.set("GET", () => reply);
+  }
+
+  #resource(path: string, method: string): Resource {
+    const pattern = routePattern(path);
+    const other = this.#resources.get(pattern.key);
+    if (other) {
+      if (other.handlers.has(method))
+        throw new Error("Duplicate " + method + " route " + path);
+      if (other.path !== path)
+        throw new Error("Conflicting parameter names for " + path);
+      return other;
+    }
+    const resource = { path, pattern, handlers: new Map<string, Handler>() };
+    this.#resources.set(pattern.key, resource);
+    if (pattern.names.size) this.#dynamic.push(resource);
+    return resource;
   }
 
   #checkActive(): void {

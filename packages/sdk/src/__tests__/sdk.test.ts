@@ -1,0 +1,125 @@
+import { expect, it } from "vitest";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { createSdk, type CompileResult, type TestEvent } from "@voyd-lang/sdk";
+import { createSdk as createBrowserSdk } from "@voyd-lang/sdk/browser";
+
+const success = (result: CompileResult) => {
+  if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
+  return result;
+};
+
+it("runs the same emitted module in a fresh host through both SDK entry points", async () => {
+  const sdk = createSdk();
+  const browser = createBrowserSdk();
+  const result = success(await browser.compile({
+    files: {
+      "main.voyd": "use pkg::math::twice\npub fn next(n: i32) -> i32 = twice(n) + 1",
+      "vendor/math/src/pkg.voyd": "pub fn twice(n: i32) -> i32 = n * 2",
+    },
+    pkgDirs: ["vendor"],
+    emitWasmText: true,
+    optimize: true,
+  }));
+  expect(result.wasmText).toMatch(/export "next"/);
+  const request = { entryName: "next", args: [20] };
+  await expect(result.run<number>(request)).resolves.toBe(41);
+  await expect(sdk.run({ ...request, wasm: result.wasm })).resolves.toBe(41);
+  await expect(result.runManaged(request).outcome).resolves.toBe(41);
+  await expect(result.measure(request)).rejects.toThrow(/instrument/);
+});
+
+it("retains failing assertion spans and reports filtered tests in order", async () => {
+  const source = `test "selected failure":
+  assert(false)
+
+test "excluded":
+  assert(false)
+
+test "selected success":
+  assert(true)`;
+  const result = success(await createSdk().compile({ source, includeTests: true, optimize: true }));
+  const events: TestEvent[] = [];
+  const summary = await result.runTests({
+    filter: (test) => test.title.startsWith("selected"),
+    reporter: { onEvent(event) { events.push(event); } },
+  });
+  expect(summary).toMatchObject({ total: 2, failed: 1, passed: 1 });
+  expect(summary.results[0]).toMatchObject({
+    test: { title: "selected failure" },
+    error: { name: "VoydPanic", span: { start: source.indexOf("assert(false)") } },
+  });
+  expect(events.map(({ type }) => type)).toEqual([
+    "discovery:complete", "test:start", "test:result", "test:start", "test:result", "run:complete",
+  ]);
+});
+
+it("invalidates a warm module when a file appears, changes, or disappears", async () => {
+  const sdk = createSdk();
+  const source = "use src::util::read\npub fn main() -> i32 = read()";
+  const compile = (value?: number) => sdk.compile({
+    source,
+    files: value === undefined ? {} : { util: `pub fn read() -> i32 = ${value}` },
+  });
+  expect((await compile()).success).toBe(false);
+  const first = success(await compile(1));
+  // A consumer inspecting the parse tree cannot corrupt the cached program.
+  const entry = Object.keys(first.analysis.modules).find((file) => file.endsWith("/main.voyd"))!;
+  expect(() => first.analysis.modules[entry]!.declarations.pop()).toThrow();
+  const second = success(await compile(2));
+  await expect(first.run({ entryName: "main" })).resolves.toBe(1);
+  await expect(second.run({ entryName: "main" })).resolves.toBe(2);
+  first.wasm.fill(0);
+  await expect(first.run({ entryName: "main" })).resolves.toBe(1);
+  const fresh = success(await compile(1));
+  await expect(fresh.run({ entryName: "main" })).resolves.toBe(1);
+  expect((await compile()).success).toBe(false);
+});
+
+it("keeps cold and warm builds aligned after private body, public row and field edits", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "voyd-sdk-cache-"));
+  const entryPath = path.join(dir, "src", "main.voyd");
+  const dep = path.join(dir, "vendor", "prices", "src");
+  const sdk = createSdk();
+  const compile = async (compiler: ReturnType<typeof createSdk>) => {
+    const result = await compiler.compile({ entryPath, pkgDirs: ["../vendor"] });
+    if (!result.success) return { diagnostics: result.diagnostics };
+    return {
+      diagnostics: result.diagnostics,
+      value: await result.run({ entryName: "main" }),
+      exports: result.artifact.exports,
+    };
+  };
+  const check = async (source: string) => {
+    await writeFile(path.join(dep, "catalog.voyd"), source);
+    const warm = await compile(sdk);
+    expect(warm).toEqual(await compile(createSdk({ compilerCache: "none" })));
+    return warm;
+  };
+  try {
+    await mkdir(path.dirname(entryPath));
+    await mkdir(dep, { recursive: true });
+    await writeFile(entryPath, "use pkg::prices::read\npub fn main(): () -> i32 = read().price");
+    await writeFile(path.join(dep, "pkg.voyd"), "pub use self::catalog::{ Entry, Rates, read }");
+    const catalog = `pub object Entry { pub price: i32 }
+pub trait Rates
+  fn current(self) -> i32
+fn amount() = 12
+pub fn read() -> Entry = Entry { price: amount() }`;
+    await expect(check(catalog)).resolves.toMatchObject({ value: 12 });
+    await expect(check(catalog.replace("12", "17"))).resolves.toMatchObject({ value: 17 });
+    const row = catalog.replace("read()", "read(): Rates").replace("price: amount()", "price: Rates::current()");
+    const changedRow = await check(row);
+    expect(changedRow.diagnostics).toMatchObject([{
+      code: "effect", span: { file: entryPath.replaceAll("\\", "/") },
+    }]);
+    const changedField = await check(catalog.replaceAll("price", "total"));
+    expect(changedField.diagnostics).toMatchObject([{
+      code: "type", span: { file: entryPath.replaceAll("\\", "/") },
+    }]);
+    await expect(check(catalog)).resolves.toMatchObject({ value: 12 });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

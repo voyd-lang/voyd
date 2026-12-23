@@ -23,4 +23,5 @@ export const serveWebApp = (options: ServeWebAppOptions): Promise<ServeWebAppRes
 export { detectSrcRootForPath, createPackageResolver } from "@voyd-lang/lib/resolve-package.js";
 export { collectNodeModulesDirs, findVoydPackageAdapterSpecifiers, loadVoydPackageAdapters } from "./package-adapters.js";
 export type { ServeWebAppOptions, ServeWebAppResult, ServeWebAppSuccessResult } from "./web.js";
-export * from "./shared.js";
+export type * from "./shared.js";
+export { VoydPanic, restrictVoydPackageAdapter } from "./shared.js";

@@ -4,13 +4,16 @@ import type { Artifact, Context, Site } from "../../contract.js";
 import {
   dataPrimitives,
   dtoSchema,
+  encodeJson,
   fromHost,
   planFor,
   prepareDecoder,
+  prepareJsonDecoder,
   toHost,
   VoydDataError,
 } from "../../data.js";
 import { record, typeOf, variant } from "../../values.js";
+import { decodeMessage } from "../messagepack.js";
 
 const context = (
   types: Artifact["types"],
@@ -152,6 +155,43 @@ describe("typed JS data", () => {
       VoydDataError,
     );
   });
+
+  it("decodes JSON scalars consistently in host and DataValue operations", () => {
+    const ctx = context(envelope());
+    const decode = prepareJsonDecoder(ctx, "Envelope");
+    const payload = JSON.parse(encodeJson(specimen()));
+    expect(payload).toEqual({
+      ...specimen(),
+      offset: "-9223372036854775808",
+      contents: "AP8=",
+    });
+    const value = decode(payload);
+    expect(toHost(ctx, "Envelope", value)).toEqual(specimen());
+    const call = codec(ctx, "Envelope");
+    const encoded = call("encode_json_data", value);
+    expect(encoded.value).toMatchObject({
+      fields: [
+        { name: "offset", value: { value: payload.offset } },
+        { name: "contents", value: { value: payload.contents } },
+        {
+          name: "items",
+          value: {
+            values: expect.arrayContaining([
+              { fields: [{ name: "$variant", value: { value: "Closed" } }] },
+            ]),
+          },
+        },
+      ],
+    });
+    const decoded = call("decode_json_data", encoded.value);
+    expect(toHost(ctx, "Envelope", decoded.value)).toEqual(specimen());
+    expect(() => decode({ ...payload, contents: "AP8" })).toThrowError(
+      /TypeMismatch at \$\.contents/,
+    );
+    const f32 = prepareJsonDecoder(ctx, "f32");
+    expect(() => f32(Number.MAX_VALUE)).toThrowError(/finite JSON number/);
+    expect(() => encodeJson(NaN)).toThrowError(/finite JSON number/);
+  });
 });
 
 describe("DTO graph and codecs", () => {
@@ -266,6 +306,40 @@ describe("DTO graph and codecs", () => {
     );
   });
 
+  it("checks MessagePack lengths, UTF-8 and depth before constructing typed values", () => {
+    const decode = (bytes: number[]) =>
+      codec(context(envelope()), "Envelope")("decode", Uint8Array.from(bytes));
+    // {"k": <malformed UTF-8>}, followed by impossible array and binary sizes.
+    expect(decode([0x81, 0xa1, 0x6b, 0xa1, 0xff]).error).toMatchObject({
+      category: "InvalidEncoding",
+      path: "$.k",
+    });
+    expect(decode([0xdd, 0xff, 0xff, 0xff, 0xff]).error).toMatchObject({
+      category: "InvalidEncoding",
+      path: "$[0]",
+    });
+    expect(decode([0xc6, 0xff, 0xff, 0xff, 0xff]).error.category).toBe(
+      "InvalidEncoding",
+    );
+    expect(decode(Array(130).fill(0x91)).error.category).toBe("LimitExceeded");
+    expect(decode([0x81, 1, 2]).error.category).toBe("InvalidEncoding");
+    expect(decode([0xd4, 0, 1]).error.category).toBe("InvalidEncoding");
+  });
+
+  it("reads canonical MessagePack scalar widths and preserves unusual field names", () => {
+    const value = {
+      names: ["\ufeff", "ñ".repeat(20), "字".repeat(100)],
+      ints: [-32769, -129, -33, -32, 127, 128, 256, 65536],
+      wide: [-(2n ** 63n), 2n ** 63n - 1n],
+      extra: [null, true, false, Math.PI, new Uint8Array(256)],
+      ["__proto__"]: "own field",
+    };
+    const bytes = encode(value, { useBigInt64: true });
+    const padded = Uint8Array.of(0, ...bytes, 0);
+    expect(decodeMessage(padded.subarray(1, -1))).toEqual(value);
+    expect(decodeMessage(encode(1.5, { forceFloat32: true }))).toBe(1.5);
+  });
+
   it("applies unknown-field policy at depth and reports exact failing properties", () => {
     const call = codec(context(envelope()), "Envelope");
     const message = (extra: object) => {
@@ -297,6 +371,8 @@ describe("DTO graph and codecs", () => {
         fields: [{ name: "raw", type: "i32", private: true }],
         custom: { representation: "i32", read: "$read", write: "$write" },
       },
+      Empty: { kind: "object", name: "Empty", fields: [] },
+      Choice: { kind: "union", name: "Choice", variants: ["Id", "Empty"] },
     };
     const ctx = context(types, ({ target }, [value]) => {
       if (target === "$write") return (value as { raw: number }).raw;
@@ -313,6 +389,15 @@ describe("DTO graph and codecs", () => {
     const call = codec(ctx, "Id");
     const id = fromHost(ctx, "Id", 42);
     expect(toHost(ctx, "Id", id)).toBe(42);
+    const input = { $variant: "Id", value: 42 };
+    const startup = { ...ctx, invokeSync: vi.fn() };
+    const decodeChoice = prepareDecoder(startup, "Choice");
+    const choice = decodeChoice(input, ctx);
+    expect(startup.invokeSync).not.toHaveBeenCalled();
+    expect(toHost(ctx, "Choice", choice)).toEqual(input);
+    expect(() => decodeChoice(input, context(types))).toThrowError(
+      /another Wasm artifact/,
+    );
     expect(dtoSchema(types, "Id")).toEqual({ kind: "i32" });
     expect(
       typeOf((call("shape_of") as unknown as { root: unknown }).root),

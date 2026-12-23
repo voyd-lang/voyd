@@ -82,6 +82,7 @@ function send(response: ServerResponse<IncomingMessage>, reply: Reply): void {
   const { status, body, contentType, allow } = reply;
   response.statusCode = status;
   response.setHeader("X-Content-Type-Options", "nosniff");
+  if (status === 413) response.setHeader("Connection", "close");
   if (allow) response.setHeader("Allow", allow);
   if (status === 204 || status === 205 || status === 304) {
     response.end();

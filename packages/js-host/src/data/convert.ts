@@ -1,24 +1,41 @@
 import type { Context } from "../contract.js";
 import { brand, record, tuple, typeOf, variant } from "../values.js";
 import { fieldPath, mismatch, VoydDataError } from "./errors.js";
+import { jsonInput, jsonOutput } from "./json.js";
 import { pack, unpack } from "./dynamic.js";
 import { planFor, type Plan, type RecordPlan, type Scalar } from "./plan.js";
 
 /** Resolve and check the complete schema once at registration. */
-export function prepareDecoder(ctx: Context, type: string) {
+export const prepareJsonDecoder = (ctx: Context, type: string) =>
+  prepareDecoder(ctx, type, true);
+
+export function prepareDecoder(ctx: Context, type: string, json = false) {
   const plan = planFor(ctx.artifact.types, type);
-  return (value: unknown): unknown =>
-    convert(ctx, {
+  return (value: unknown, execution: Context = ctx): unknown => {
+    if (execution.artifact !== ctx.artifact) {
+      throw new TypeError(
+        "Cannot use a data decoder from another Wasm artifact",
+      );
+    }
+    return convert(execution, {
       plan,
       value,
       path: "$",
       depth: 0,
       direction: "in",
+      json,
     });
+  };
 }
 
 export const fromHost = (ctx: Context, type: string, value: unknown): unknown =>
-  prepareDecoder(ctx, type)(value);
+  convert(ctx, {
+    plan: planFor(ctx.artifact.types, type),
+    value,
+    path: "$",
+    depth: 0,
+    direction: "in",
+  });
 
 export const toHost = (ctx: Context, type: string, value: unknown): unknown =>
   convert(ctx, {
@@ -32,7 +49,7 @@ export const toHost = (ctx: Context, type: string, value: unknown): unknown =>
 export const encodeValue = (
   ctx: Context,
   plan: Plan,
-  input: { value: unknown; dynamic: boolean },
+  input: { value: unknown; dynamic: boolean; json: boolean },
 ) => convert(ctx, { plan, ...input, path: "$", depth: 0, direction: "out" });
 
 export function decodeValue(
@@ -42,6 +59,7 @@ export function decodeValue(
     value: unknown;
     ignoreUnknown: boolean;
     dynamic: boolean;
+    json: boolean;
   },
 ) {
   if (plan.kind === "primitive" && plan.scalar === "void") {
@@ -64,19 +82,18 @@ type Cursor = {
   direction: "in" | "out";
   ignoreUnknown?: boolean;
   dynamic?: boolean;
+  json?: boolean;
 };
 
+type Step = Omit<Cursor, "plan" | "depth"> & {
+  next: (plan: Plan, value: unknown, path?: string) => unknown;
+};
+
+/** One traversal serves typed host calls, dynamic values and codecs. Each
+ * dynamic node is inspected before its children and constructed after them. */
 function convert(ctx: Context, current: Cursor): unknown {
-  const { plan, path, direction, depth, dynamic } = current;
+  const { plan, path, direction, depth, dynamic, json = false } = current;
   checkDepth(depth, path);
-  const value =
-    dynamic && direction === "in" && plan.kind !== "custom"
-      ? unpack(plan, current.value, path)
-      : current.value;
-  const finish = (result: unknown) =>
-    dynamic && direction === "out" && plan.kind !== "custom"
-      ? pack(plan, result)
-      : result;
   const next = (type: Plan, input: unknown, at = path) =>
     convert(ctx, {
       ...current,
@@ -85,100 +102,118 @@ function convert(ctx: Context, current: Cursor): unknown {
       path: at,
       depth: depth + 1,
     });
+  const step = { ...current, next };
+  if (plan.kind === "custom") return custom(ctx, plan, step);
+  if (dynamic && direction === "in") {
+    step.value = unpack(plan, current.value, { path, json });
+  }
+  const converted = visit(plan, step);
+  return dynamic && direction === "out"
+    ? pack(plan, converted, json)
+    : converted;
+}
+
+function visit(plan: Exclude<Plan, { kind: "custom" }>, step: Step) {
   switch (plan.kind) {
-    case "primitive":
-      return finish(scalar(plan.scalar, value, path));
+    case "primitive": {
+      const { json, direction, path, value } = step;
+      const raw =
+        json && direction === "in"
+          ? jsonInput(plan.scalar, value, path)
+          : value;
+      const checked = scalar(plan.scalar, raw, path);
+      return json && direction === "out" ? jsonOutput(checked, path) : checked;
+    }
     case "array":
-    case "tuple": {
-      if (!Array.isArray(value)) mismatch(path, plan.name, value);
-      if (plan.kind === "tuple" && value.length !== plan.items.length) {
-        mismatch(path, `tuple of length ${plan.items.length}`, value);
-      }
-      const items: unknown[] = [];
-      for (let index = 0; index < value.length; index++) {
-        const at = `${path}[${index}]`;
-        items.push(
-          next(
-            plan.kind === "tuple" ? plan.items[index] : plan.element,
-            property(value, String(index), at),
-            at,
-          ),
-        );
-      }
-      if (direction === "out") return finish(items);
-      return plan.kind === "tuple"
-        ? tuple(plan.id, items)
-        : brand(items, plan.id);
-    }
+    case "tuple":
+      return sequence(plan, step);
     case "record":
-      return finish(fields({ current: { ...current, value }, plan, next }));
-    case "union": {
-      const tag =
-        direction === "in"
-          ? property(asObject(value, path), "$variant", path)
-          : typeOf(value);
-      const member = plan.variants.find(({ tag: name, payload }) =>
-        direction === "in" ? tag === name : sameNominal(tag, payload.id),
-      );
-      if (!member)
-        throw new VoydDataError({
-          category: "InvalidVariant",
-          path,
-          expected: plan.variants.map(({ tag }) => tag).join(" | "),
-          actual: typeof tag === "string" ? tag : typeof tag,
-        });
-      return finish(
-        fields({
-          current: { ...current, value },
-          plan: member.payload,
-          next,
-          tag: member.tag,
-        }),
-      );
-    }
-    case "custom": {
-      const invoke = (target: string, argument: unknown) =>
-        ctx.invokeSync({ target, captures: [] }, [argument]);
-      if (direction === "out") {
-        if (!sameNominal(typeOf(value), plan.id))
-          mismatch(path, plan.id, value);
-        return next(plan.representation, invoke(plan.write, value));
-      }
-      const outcome = invoke(plan.read, next(plan.representation, value));
-      const result = asObject(outcome, path);
-      const status = typeOf(outcome).split("<", 1)[0];
-      if (status === "Ok" && sameNominal(typeOf(result.value), plan.id)) {
-        return result.value;
-      }
-      if (status !== "Err")
-        mismatch(path, `Result<${plan.name}, CustomDtoError>`, outcome);
-      const cause = asObject(result.error, path);
-      if (typeof cause.code !== "string" || typeof cause.message !== "string") {
-        mismatch(path, "CustomDtoError", cause);
-      }
-      throw new VoydDataError({
-        category: "CustomDtoFailure",
-        path,
-        expected: plan.name,
-        actual: plan.representation.name,
-        custom: { code: cause.code, message: cause.message },
-      });
-    }
+      return fields(plan, step);
+    case "union":
+      return union(plan, step);
   }
 }
 
-function fields({
-  current,
-  plan,
-  next,
-  tag,
-}: {
-  current: Cursor;
-  plan: RecordPlan;
-  next: (plan: Plan, value: unknown, path: string) => unknown;
-  tag?: string;
-}) {
-  const { value, path, direction, ignoreUnknown } = current;
+function sequence(
+  plan: Extract<Plan, { kind: "array" | "tuple" }>,
+  step: Step,
+) {
+  const { value, path, next, direction } = step;
+  if (!Array.isArray(value)) mismatch(path, plan.name, value);
+  if (plan.kind === "tuple" && value.length !== plan.items.length) {
+    mismatch(path, `tuple of length ${plan.items.length}`, value);
+  }
+  const items: unknown[] = [];
+  for (let index = 0; index < value.length; index++) {
+    const at = `${path}[${index}]`;
+    const item = property(value, String(index), at);
+    items.push(
+      next(plan.kind === "tuple" ? plan.items[index] : plan.element, item, at),
+    );
+  }
+  if (direction === "out") return items;
+  return plan.kind === "tuple" ? tuple(plan.id, items) : brand(items, plan.id);
+}
+
+function union(plan: Extract<Plan, { kind: "union" }>, step: Step) {
+  const { direction, value, path } = step;
+  const tag =
+    direction === "in"
+      ? property(asObject(value, path), "$variant", path)
+      : typeOf(value);
+  const member = plan.variants.find(({ tag: name, payload }) =>
+    direction === "in" ? tag === name : sameNominal(tag, payload.id),
+  );
+  if (!member)
+    throw new VoydDataError({
+      category: "InvalidVariant",
+      path,
+      expected: plan.variants.map(({ tag }) => tag).join(" | "),
+      actual: typeof tag === "string" ? tag : typeof tag,
+    });
+  const input =
+    member.wrapped && direction === "out"
+      ? record(member.payload.id, { value })
+      : value;
+  const result = fields(member.payload, { ...step, value: input }, member.tag);
+  return member.wrapped && direction === "in" ? result.value : result;
+}
+
+function custom(
+  ctx: Context,
+  plan: Extract<Plan, { kind: "custom" }>,
+  step: Step,
+) {
+  const { direction, path, next, value } = step;
+  const invoke = (target: string, argument: unknown) =>
+    ctx.invokeSync({ target, captures: [] }, [argument]);
+  if (direction === "out") {
+    if (!sameNominal(typeOf(value), plan.id)) mismatch(path, plan.id, value);
+    return next(plan.representation, invoke(plan.write, value));
+  }
+  const outcome = invoke(plan.read, next(plan.representation, value));
+  const result = asObject(outcome, path);
+  const status = typeOf(outcome).split("<", 1)[0];
+  if (status === "Ok" && sameNominal(typeOf(result.value), plan.id)) {
+    return result.value;
+  }
+  if (status !== "Err")
+    mismatch(path, `Result<${plan.name}, CustomDtoError>`, outcome);
+  const cause = asObject(result.error, path);
+  if (typeof cause.code !== "string" || typeof cause.message !== "string") {
+    mismatch(path, "CustomDtoError", cause);
+  }
+  throw new VoydDataError({
+    category: "CustomDtoFailure",
+    path,
+    expected: plan.name,
+    actual: plan.representation.name,
+    custom: { code: cause.code, message: cause.message },
+  });
+}
+
+function fields(plan: RecordPlan, step: Step, tag?: string) {
+  const { value, path, direction, ignoreUnknown, next } = step;
   const source = asObject(value, path);
   const result: Record<string, unknown> = Object.create(null);
   if (direction === "out") {
@@ -222,7 +257,7 @@ function fields({
       continue;
     }
     const converted = next(type, item, at);
-    result[name] = optional ? variant("Some", { value: converted }) : converted;
+    result[name] = optional ? record(`Some<${type.id}>`, { value: converted }) : converted;
   }
   return direction === "in" ? record(plan.id, result) : { ...result };
 }

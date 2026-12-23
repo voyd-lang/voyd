@@ -1,5 +1,6 @@
 import type { Primitives } from "./contract.js";
 import { arrayPrimitives } from "./values/array.js";
+import { dequePrimitives } from "./values/deque.js";
 import { corePrimitives } from "./values/core.js";
 import { refPrimitives } from "./values/ref.js";
 import { textPrimitives } from "./values/text.js";
@@ -9,6 +10,7 @@ import { iterationPrimitives } from "./values/iteration.js";
 
 export {
   record,
+  specialize,
   typeOf,
   variant,
   cell,
@@ -20,6 +22,7 @@ export {
 export const valuePrimitives: Primitives = {
   ...corePrimitives,
   ...arrayPrimitives,
+  ...dequePrimitives,
   ...refPrimitives,
   ...textPrimitives,
   ...equalityPrimitives,

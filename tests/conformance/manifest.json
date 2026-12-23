@@ -1,1744 +1,1386 @@
 {
-  "version": 1,
+  "version": 2,
   "suites": [
     {
-      "id": "syntax.string-interpolation",
-      "title": "String interpolation",
-      "entry": "cases/syntax/string-interpolation.voyd",
-      "tags": ["syntax", "runtime", "fast"],
+      "id": "data.nested-function",
+      "entry": "cases/data/nested-function.voyd",
+      "modes": ["debug", "optimized"],
       "cases": [
         {
-          "id": "syntax.string-interpolation.basic",
-          "title": "evaluates placeholders",
-          "entryName": "interpolation_basic",
-          "expect": { "kind": "equals", "value": 1 }
-        },
-        {
-          "id": "syntax.string-interpolation.escape",
-          "title": "preserves escaped markers",
-          "entryName": "interpolation_escape",
-          "expect": { "kind": "equals", "value": 1 }
-        },
-        {
-          "id": "syntax.string-interpolation.chain",
-          "title": "supports multiple placeholders",
-          "entryName": "interpolation_chain",
-          "expect": { "kind": "equals", "value": 1 }
-        }
-      ]
-    },
-    {
-      "id": "syntax.html",
-      "title": "HTML surface syntax",
-      "entry": "cases/syntax/html.voyd",
-      "tags": ["syntax", "html", "compile"],
-      "cases": [
-        {
-          "id": "syntax.html.attributes-and-events",
-          "title": "accepts built-in elements, attributes, and event values",
-          "expect": { "kind": "compile-success" }
-        }
-      ]
-    },
-    {
-      "id": "typing.range-inference",
-      "title": "Generic range inference",
-      "entry": "cases/typing/range-generic-inference.voyd",
-      "tags": ["typing", "generics", "runtime"],
-      "cases": [
-        {
-          "id": "typing.range-inference.f64",
-          "title": "infers f64 from mixed bounds",
-          "entryName": "infer_range_f64_from_bounds",
-          "expect": { "kind": "equals", "value": 1 }
-        },
-        {
-          "id": "typing.range-inference.i64",
-          "title": "infers i64 from suffixed bounds",
-          "entryName": "infer_range_i64_from_suffix_literals",
-          "expect": { "kind": "equals", "value": 1 }
-        }
-      ]
-    },
-    {
-      "id": "typing.call-non-function",
-      "title": "Non-callable diagnostics",
-      "entry": "cases/typing/call-non-function.voyd",
-      "tags": ["typing", "calls", "diagnostics"],
-      "cases": [
-        {
-          "id": "typing.diagnostics.non-callable",
-          "title": "rejects calls to non-function values",
-          "expect": { "kind": "diagnostics", "codes": ["TY0005"] }
-        }
-      ]
-    },
-    {
-      "id": "typing.label-mismatch",
-      "title": "Call label diagnostics",
-      "entry": "cases/typing/label-mismatch.voyd",
-      "tags": ["typing", "labels", "diagnostics"],
-      "cases": [
-        {
-          "id": "typing.diagnostics.label-mismatch",
-          "title": "reports unexpected argument labels",
+          "id": "data.nested-function.rejected",
+          "title": "array element records are checked recursively for unsupported function fields",
           "expect": {
-            "kind": "diagnostics",
-            "codes": ["TY0021"],
-            "messageIncludes": ["expected x", "got z"]
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "shape_of<Envelope>()",
+            "mentions": ["fn("]
           }
         }
       ]
     },
     {
-      "id": "typing.initializer-span",
-      "title": "Diagnostic span precision",
-      "entry": "cases/typing/initializer-span.voyd",
-      "tags": ["typing", "diagnostics", "spans"],
+      "id": "data.private-fields",
+      "entry": "cases/data/private-fields.voyd",
+      "modes": ["debug", "optimized"],
       "cases": [
         {
-          "id": "typing.diagnostics.initializer-span",
-          "title": "highlights the mismatched initializer",
+          "id": "data.private-fields.rejected",
+          "title": "ordinary data excludes a hidden field even in its declaring module",
           "expect": {
-            "kind": "diagnostics",
-            "codes": ["TY0027"],
-            "spans": [{ "code": "TY0027", "text": "5.0" }]
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "shape_of<Secret>()",
+            "mentions": ["private", "hidden"]
           }
         }
       ]
     },
     {
-      "id": "typing.value-layout",
-      "title": "Value layout diagnostics",
-      "entry": "cases/typing/value-layout.voyd",
-      "tags": ["typing", "values", "unions", "diagnostics"],
+      "id": "data.recursive-custom",
+      "entry": "cases/data/recursive-custom.voyd",
+      "modes": ["debug", "optimized"],
       "cases": [
         {
-          "id": "typing.diagnostics.mixed-value-reference-union",
-          "title": "rejects mixed value and reference union layouts",
-          "expect": { "kind": "diagnostics", "codes": ["TY0046"] }
-        }
-      ]
-    },
-    {
-      "id": "typing.immutability",
-      "title": "Immutable binding diagnostics",
-      "entry": "cases/typing/immutability.voyd",
-      "tags": ["typing", "mutability", "diagnostics"],
-      "cases": [
-        {
-          "id": "typing.diagnostics.immutable-reassignment",
-          "title": "rejects reassignment of let bindings",
-          "expect": { "kind": "diagnostics", "codes": ["TY0001"] }
-        }
-      ]
-    },
-    {
-      "id": "typing.borrow-conflicts",
-      "title": "Mutable access overlap diagnostics",
-      "entry": "cases/typing/borrow-conflicts.voyd",
-      "tags": ["typing", "borrowing", "diagnostics"],
-      "cases": [
-        {
-          "id": "typing.borrowing.conflicting-active-accesses",
-          "title": "rejects overlapping mutable call arguments",
+          "id": "data.recursive-custom.rejected",
+          "title": "a custom representation cannot immediately recurse into itself",
           "expect": {
-            "kind": "diagnostics",
-            "codes": ["TY0048"]
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "shape_of<Token>()",
+            "mentions": ["CustomDto", "Token"]
           }
         }
       ]
     },
     {
-      "id": "typing.scoped-borrow-boundary",
-      "title": "Scoped Borrow boundary diagnostics",
-      "entry": "cases/typing/scoped-borrow-boundary.voyd",
-      "tags": ["typing", "borrowing", "diagnostics"],
+      "id": "data.void-decode",
+      "entry": "cases/data/void-decode.voyd",
+      "modes": ["debug", "optimized"],
       "cases": [
         {
-          "id": "typing.borrowing.plain-parameter-laundering",
-          "title": "rejects passing Borrow<T> through a plain parameter",
+          "id": "data.void-decode.rejected",
+          "title": "a unit result has no value that MessagePack can decode",
           "expect": {
-            "kind": "diagnostics",
-            "codes": ["TY0051"]
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "decode<void>(bytes)",
+            "mentions": ["void"]
           }
         }
       ]
     },
     {
-      "id": "typing.ordinary-mutation-callback",
-      "title": "Ordinary mutation callback diagnostics",
-      "entry": "cases/typing/ordinary-mutation-callback.voyd",
-      "tags": ["typing", "borrowing", "callbacks", "diagnostics"],
+      "id": "effects.handlers",
+      "entry": "cases/effects/handlers.voyd",
+      "modes": ["debug", "optimized"],
       "cases": [
         {
-          "id": "typing.borrowing.unknown-callback",
-          "title": "rejects an unknown callback during exclusive access",
+          "id": "effects.handlers.answer-type",
+          "title": "resume receives an operation result and returns the complete try answer",
+          "entryName": "answer_type",
           "expect": {
-            "kind": "diagnostics",
-            "codes": ["TY0055"]
+            "kind": "equals",
+            "value": 1413
+          }
+        },
+        {
+          "id": "effects.handlers.path-sensitive",
+          "title": "branches may each use a distinct path to the one-shot continuation",
+          "entryName": "path_sensitive",
+          "expect": {
+            "kind": "equals",
+            "value": 12
+          }
+        },
+        {
+          "id": "effects.handlers.alias-overloads",
+          "title": "transparent aliases select overload signatures in handler clauses",
+          "entryName": "alias_overloads",
+          "expect": {
+            "kind": "equals",
+            "value": 10
+          }
+        },
+        {
+          "id": "effects.handlers.specialized-handlers",
+          "title": "installing the same trait at two specializations keeps both handlers",
+          "entryName": "specialized_handlers",
+          "expect": {
+            "kind": "equals",
+            "value": 93
+          }
+        },
+        {
+          "id": "effects.handlers.object-request",
+          "title": "a tail handler returns nominal records inside a loop",
+          "entryName": "object_request",
+          "expect": {
+            "kind": "equals",
+            "value": 60
           }
         }
       ]
     },
     {
-      "id": "typing.result-identity-contracts",
-      "title": "Result identity and bounded mutation contracts",
-      "entry": "cases/typing/result-identity-contracts.voyd",
-      "tags": ["typing", "borrowing", "compile"],
+      "id": "effects.inferred-export",
+      "entry": "cases/effects/inferred-export.voyd",
+      "modes": ["debug", "optimized"],
       "cases": [
         {
-          "id": "typing.borrowing.result-identity-contracts",
-          "title": "accepts checked result, same-place, staged, and builder contracts",
-          "expect": { "kind": "compile-success" }
-        }
-      ]
-    },
-    {
-      "id": "typing.result-identity-contract-diagnostics",
-      "title": "Result identity and bounded mutation contract diagnostics",
-      "entry": "cases/typing/result-identity-contract-diagnostics.voyd",
-      "tags": ["typing", "borrowing", "diagnostics"],
-      "cases": [
-        {
-          "id": "typing.borrowing.result-identity-contract-diagnostics",
-          "title": "rejects invalid result, staged, and builder declarations",
+          "id": "effects.inferred-export.rejected",
+          "title": "an exported callback forwarder cannot omit an additional concrete capability",
           "expect": {
-            "kind": "diagnostics",
-            "codes": ["TY0056", "TY0057", "TY0058"]
+            "kind": "diagnostic",
+            "code": "effect",
+            "at": "pub fn combine<T>(work: fn() -> T) -> (i32, T)"
           }
         }
       ]
     },
     {
-      "id": "runtime.borrowing",
-      "title": "Exclusive mutable borrow runtime semantics",
-      "entry": "cases/runtime/borrowing.voyd",
-      "tags": ["runtime", "borrowing", "evaluation-order"],
+      "id": "effects.method-priority",
+      "entry": "cases/effects/method-priority.voyd",
+      "modes": ["debug", "optimized"],
       "cases": [
         {
-          "id": "runtime.borrowing.completed-reborrow",
-          "title": "mutates after a completed reborrow",
-          "entryName": "mutation_after_completed_reborrow",
-          "expect": { "kind": "equals", "value": 5 }
-        },
-        {
-          "id": "runtime.borrowing.read-after-mutable-call",
-          "title": "reads after a mutable call completes",
-          "entryName": "readonly_use_after_mutable_call",
-          "expect": { "kind": "equals", "value": 5 }
-        },
-        {
-          "id": "runtime.borrowing.plain-values",
-          "title": "passes, returns, stores, and captures ordinary aliases without borrowing source slots",
-          "entryName": "plain_values_do_not_borrow_source_slots",
-          "expect": { "kind": "equals", "value": 8 }
-        },
-        {
-          "id": "runtime.borrowing.scoped-borrow-inputs",
-          "title": "forms scoped borrows from places and supports nested reborrows",
-          "entryName": "scoped_borrow_inputs",
-          "expect": { "kind": "equals", "value": 32 }
-        },
-        {
-          "id": "runtime.borrowing.scoped-borrow-temporary",
-          "title": "keeps a temporary alive for a scoped borrow invocation",
-          "entryName": "scoped_borrow_temporary",
-          "expect": { "kind": "equals", "value": 17 }
-        },
-        {
-          "id": "runtime.borrowing.slot-allocation-distinction",
-          "title": "keeps object-handle slots distinct from referenced allocations",
-          "entryName": "handle_slots_are_distinct_from_allocations",
-          "expect": { "kind": "equals", "value": 6 }
-        },
-        {
-          "id": "runtime.borrowing.nested-reborrow",
-          "title": "supports nested reborrows",
-          "entryName": "legal_nested_reborrow",
-          "expect": { "kind": "equals", "value": 10 }
-        },
-        {
-          "id": "runtime.borrowing.default-evaluation-order",
-          "title": "evaluates defaults before activating mutable call borrows",
-          "entryName": "default_argument_precedes_mutable_call_borrow",
-          "expect": { "kind": "equals", "value": 12 }
-        },
-        {
-          "id": "runtime.borrowing.identity-guard-success",
-          "title": "allows dynamically disjoint stable projected places with a call-scoped identity guard",
-          "entryName": "runtime_identity_guard_success",
-          "expect": { "kind": "equals", "value": 14 }
-        },
-        {
-          "id": "runtime.borrowing.identity-guard-conflict",
-          "title": "reports both projected places on a runtime identity conflict",
-          "entryName": "runtime_identity_guard_conflict",
+          "id": "effects.method-priority.rejected",
+          "title": "an effect requirement on the selected method cannot fall through to a pure free function",
           "expect": {
-            "kind": "trap",
-            "messageIncludes": [
-              "Runtime exclusivity conflict",
-              "argument 1 place values",
-              "argument 2 place values"
-            ]
-          }
-        },
-        {
-          "id": "runtime.borrowing.identity-guard-after-default-conflict",
-          "title": "reports both projected places after default evaluation",
-          "entryName": "runtime_identity_guard_after_default_conflict",
-          "expect": {
-            "kind": "trap",
-            "messageIncludes": [
-              "Runtime exclusivity conflict",
-              "argument 1 place values",
-              "argument 2 place values"
-            ]
-          }
-        },
-        {
-          "id": "runtime.borrowing.shared-cell-mutation",
-          "title": "mutates intentionally shared state through SharedCell",
-          "entryName": "shared_cell_mutation",
-          "expect": { "kind": "equals", "value": 13 }
-        },
-        {
-          "id": "runtime.borrowing.shared-cell-replacement",
-          "title": "replaces SharedCell reference payloads",
-          "entryName": "shared_cell_replacement",
-          "expect": { "kind": "equals", "value": 8 }
-        },
-        {
-          "id": "runtime.borrowing.mutable-capture-replacement",
-          "title": "replaces state captured through SharedCell",
-          "entryName": "mutable_capture_replacement",
-          "expect": { "kind": "equals", "value": 7 }
-        },
-        {
-          "id": "runtime.borrowing.mutable-alias-replacement",
-          "title": "replaces values through mutable aliases",
-          "entryName": "mutable_alias_replacement",
-          "expect": { "kind": "equals", "value": 9 }
-        },
-        {
-          "id": "runtime.borrowing.mutable-alias-promotes-var",
-          "title": "promotes mutable variables when creating mutable aliases",
-          "entryName": "mutable_alias_promotes_var_storage",
-          "expect": { "kind": "equals", "value": 9 }
-        },
-        {
-          "id": "runtime.borrowing.mutable-value-alias-storage",
-          "title": "uses planned storage for mutable value aliases",
-          "entryName": "mutable_value_alias_uses_planned_storage",
-          "expect": { "kind": "equals", "value": 9 }
-        },
-        {
-          "id": "runtime.borrowing.mutable-destructure-alias-storage",
-          "title": "uses planned storage for mutable destructured aliases",
-          "entryName": "mutable_destructure_alias_uses_planned_storage",
-          "expect": { "kind": "equals", "value": 9 }
-        },
-        {
-          "id": "runtime.borrowing.mutable-field-alias-replacement",
-          "title": "writes field alias replacement through to the source",
-          "entryName": "mutable_field_alias_replacement_writes_through",
-          "expect": { "kind": "equals", "value": 9 }
-        },
-        {
-          "id": "runtime.borrowing.mutable-value-field-alias-mutation",
-          "title": "writes value field alias mutations through to the source",
-          "entryName": "mutable_value_field_alias_mutation_writes_through",
-          "expect": { "kind": "equals", "value": 9 }
-        },
-        {
-          "id": "runtime.borrowing.mutable-field-alias-call",
-          "title": "writes mutable calls through field aliases",
-          "entryName": "mutable_field_alias_call_writes_through",
-          "expect": { "kind": "equals", "value": 11 }
-        },
-        {
-          "id": "runtime.borrowing.mutable-value-field-alias-call",
-          "title": "writes mutable calls through value field aliases",
-          "entryName": "mutable_value_field_alias_call_writes_through",
-          "expect": { "kind": "equals", "value": 9 }
-        },
-        {
-          "id": "runtime.borrowing.mutable-field-alias-tuple-assignment",
-          "title": "writes tuple assignments through field aliases",
-          "entryName": "mutable_field_alias_tuple_assignment_writes_through",
-          "expect": { "kind": "equals", "value": 13 }
-        },
-        {
-          "id": "runtime.borrowing.mutable-projected-reborrow",
-          "title": "writes direct projected reborrows through to the source",
-          "entryName": "mutable_projected_reborrow_writes_through",
-          "expect": { "kind": "equals", "value": 9 }
-        },
-        {
-          "id": "runtime.borrowing.mutable-temporary-field",
-          "title": "initializes mutable bindings from temporary fields as owned values",
-          "entryName": "mutable_temporary_field_initializes_owned_value",
-          "expect": { "kind": "equals", "value": 9 }
-        },
-        {
-          "id": "runtime.borrowing.mutable-optional-field-alias",
-          "title": "coerces tuple assignments through projected aliases once",
-          "entryName": "mutable_optional_field_alias_coerces_once",
-          "expect": { "kind": "equals", "value": 9 }
-        },
-        {
-          "id": "runtime.borrowing.projected-store-rhs-sequencing",
-          "title": "evaluates projected store values before snapshotting owners",
-          "entryName": "projected_store_evaluates_rhs_before_owner_snapshot",
-          "expect": { "kind": "equals", "value": 97 }
-        },
-        {
-          "id": "runtime.borrowing.direct-field-store-rhs-sequencing",
-          "title": "evaluates direct field store values before snapshotting owners",
-          "entryName": "direct_field_store_evaluates_rhs_before_owner_snapshot",
-          "expect": { "kind": "equals", "value": 97 }
-        },
-        {
-          "id": "runtime.borrowing.mutable-alias-taken-branch",
-          "title": "preserves mutable alias writes from taken branches",
-          "entryName": "mutable_alias_in_taken_branch",
-          "expect": { "kind": "equals", "value": 9 }
-        },
-        {
-          "id": "runtime.borrowing.mutable-alias-skipped-branch",
-          "title": "preserves mutable alias sources across skipped branches",
-          "entryName": "mutable_alias_in_skipped_branch",
-          "expect": { "kind": "equals", "value": 3 }
-        },
-        {
-          "id": "runtime.borrowing.mutable-alias-zero-loop",
-          "title": "preserves mutable alias sources across zero-iteration loops",
-          "entryName": "mutable_alias_in_zero_iteration_loop",
-          "expect": { "kind": "equals", "value": 3 }
-        },
-        {
-          "id": "runtime.borrowing.mutable-var-copy",
-          "title": "copies values when initializing mutable variables",
-          "entryName": "mutable_var_initialization_copies",
-          "expect": { "kind": "equals", "value": 12 }
-        },
-        {
-          "id": "runtime.borrowing.mutable-field-receiver",
-          "title": "mutates a reference-valued field through a mutable receiver",
-          "entryName": "mutable_field_receiver",
-          "expect": { "kind": "equals", "value": 7 }
-        },
-        {
-          "id": "runtime.borrowing.mutable-field-replacement",
-          "title": "writes mutable field replacements back to their owner",
-          "entryName": "mutable_field_replacement",
-          "expect": { "kind": "equals", "value": 32 }
-        },
-        {
-          "id": "runtime.borrowing.mutable-field-closure-replacement",
-          "title": "writes mutable field replacements back after closure calls",
-          "entryName": "mutable_field_closure_replacement",
-          "expect": { "kind": "equals", "value": 17 }
-        },
-        {
-          "id": "runtime.borrowing.mutable-trait-receiver-replacement",
-          "title": "writes dynamic mutable trait receiver replacements back",
-          "entryName": "mutable_trait_receiver_replacement",
-          "expect": { "kind": "equals", "value": 23 }
-        },
-        {
-          "id": "runtime.borrowing.mutable-trait-receiver-multivalue",
-          "title": "preserves multivalue results while writing dynamic mutable trait receivers back",
-          "entryName": "mutable_trait_receiver_multivalue",
-          "expect": { "kind": "equals", "value": 39 }
-        },
-        {
-          "id": "runtime.borrowing.shared-cell-conflict",
-          "title": "recovers from a SharedCell borrow conflict",
-          "entryName": "shared_cell_conflict_is_recoverable",
-          "expect": { "kind": "equals", "value": 1 }
-        }
-      ]
-    },
-    {
-      "id": "runtime.borrowing-optimized",
-      "title": "Optimized exclusive mutable borrow semantics",
-      "entry": "cases/runtime/borrowing.voyd",
-      "optimize": true,
-      "tags": ["runtime", "borrowing", "optimization", "evaluation-order"],
-      "cases": [
-        {
-          "id": "runtime.borrowing.optimized-completed-reborrow",
-          "title": "preserves completed reborrows",
-          "entryName": "mutation_after_completed_reborrow",
-          "expect": { "kind": "equals", "value": 5 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-read-after-mutable-call",
-          "title": "preserves reads after mutable calls",
-          "entryName": "readonly_use_after_mutable_call",
-          "expect": { "kind": "equals", "value": 5 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-plain-values",
-          "title": "preserves ordinary alias value semantics",
-          "entryName": "plain_values_do_not_borrow_source_slots",
-          "expect": { "kind": "equals", "value": 8 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-scoped-borrow-inputs",
-          "title": "preserves scoped borrow formation and nested reborrows",
-          "entryName": "scoped_borrow_inputs",
-          "expect": { "kind": "equals", "value": 32 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-scoped-borrow-temporary",
-          "title": "preserves temporary lifetime for a scoped borrow invocation",
-          "entryName": "scoped_borrow_temporary",
-          "expect": { "kind": "equals", "value": 17 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-slot-allocation-distinction",
-          "title": "preserves the distinction between handle slots and allocations",
-          "entryName": "handle_slots_are_distinct_from_allocations",
-          "expect": { "kind": "equals", "value": 6 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-nested-reborrow",
-          "title": "preserves nested reborrows",
-          "entryName": "legal_nested_reborrow",
-          "expect": { "kind": "equals", "value": 10 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-default-evaluation-order",
-          "title": "preserves default and mutable-borrow evaluation order",
-          "entryName": "default_argument_precedes_mutable_call_borrow",
-          "expect": { "kind": "equals", "value": 12 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-identity-guard-success",
-          "title": "preserves call-scoped identity guard success",
-          "entryName": "runtime_identity_guard_success",
-          "expect": { "kind": "equals", "value": 14 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-identity-guard-conflict",
-          "title": "preserves projected-place runtime identity conflict diagnostics",
-          "entryName": "runtime_identity_guard_conflict",
-          "expect": {
-            "kind": "trap",
-            "messageIncludes": [
-              "Runtime exclusivity conflict",
-              "argument 1 place values",
-              "argument 2 place values"
-            ]
-          }
-        },
-        {
-          "id": "runtime.borrowing.optimized-identity-guard-after-default-conflict",
-          "title": "preserves projected-place diagnostics after default evaluation",
-          "entryName": "runtime_identity_guard_after_default_conflict",
-          "expect": {
-            "kind": "trap",
-            "messageIncludes": [
-              "Runtime exclusivity conflict",
-              "argument 1 place values",
-              "argument 2 place values"
-            ]
-          }
-        },
-        {
-          "id": "runtime.borrowing.optimized-shared-cell-mutation",
-          "title": "preserves SharedCell mutation",
-          "entryName": "shared_cell_mutation",
-          "expect": { "kind": "equals", "value": 13 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-shared-cell-replacement",
-          "title": "preserves SharedCell reference replacement",
-          "entryName": "shared_cell_replacement",
-          "expect": { "kind": "equals", "value": 8 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-mutable-capture-replacement",
-          "title": "preserves captured SharedCell replacement",
-          "entryName": "mutable_capture_replacement",
-          "expect": { "kind": "equals", "value": 7 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-mutable-alias-replacement",
-          "title": "preserves mutable alias replacement",
-          "entryName": "mutable_alias_replacement",
-          "expect": { "kind": "equals", "value": 9 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-mutable-alias-promotes-var",
-          "title": "promotes mutable variables for optimized mutable aliases",
-          "entryName": "mutable_alias_promotes_var_storage",
-          "expect": { "kind": "equals", "value": 9 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-mutable-value-alias-storage",
-          "title": "uses planned storage for optimized mutable value aliases",
-          "entryName": "mutable_value_alias_uses_planned_storage",
-          "expect": { "kind": "equals", "value": 9 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-mutable-destructure-alias-storage",
-          "title": "uses planned storage for optimized mutable destructured aliases",
-          "entryName": "mutable_destructure_alias_uses_planned_storage",
-          "expect": { "kind": "equals", "value": 9 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-mutable-field-alias-replacement",
-          "title": "writes optimized field alias replacement through to the source",
-          "entryName": "mutable_field_alias_replacement_writes_through",
-          "expect": { "kind": "equals", "value": 9 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-mutable-value-field-alias-mutation",
-          "title": "writes optimized value field alias mutations through to the source",
-          "entryName": "mutable_value_field_alias_mutation_writes_through",
-          "expect": { "kind": "equals", "value": 9 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-mutable-field-alias-call",
-          "title": "writes optimized mutable calls through field aliases",
-          "entryName": "mutable_field_alias_call_writes_through",
-          "expect": { "kind": "equals", "value": 11 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-mutable-value-field-alias-call",
-          "title": "writes optimized mutable calls through value field aliases",
-          "entryName": "mutable_value_field_alias_call_writes_through",
-          "expect": { "kind": "equals", "value": 9 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-mutable-field-alias-tuple-assignment",
-          "title": "writes optimized tuple assignments through field aliases",
-          "entryName": "mutable_field_alias_tuple_assignment_writes_through",
-          "expect": { "kind": "equals", "value": 13 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-mutable-projected-reborrow",
-          "title": "writes optimized projected reborrows through to the source",
-          "entryName": "mutable_projected_reborrow_writes_through",
-          "expect": { "kind": "equals", "value": 9 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-mutable-temporary-field",
-          "title": "initializes optimized mutable bindings from temporary fields as owned values",
-          "entryName": "mutable_temporary_field_initializes_owned_value",
-          "expect": { "kind": "equals", "value": 9 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-mutable-optional-field-alias",
-          "title": "coerces optimized tuple assignments through projected aliases once",
-          "entryName": "mutable_optional_field_alias_coerces_once",
-          "expect": { "kind": "equals", "value": 9 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-projected-store-rhs-sequencing",
-          "title": "evaluates optimized projected store values before snapshotting owners",
-          "entryName": "projected_store_evaluates_rhs_before_owner_snapshot",
-          "expect": { "kind": "equals", "value": 97 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-direct-field-store-rhs-sequencing",
-          "title": "evaluates optimized direct field store values before snapshotting owners",
-          "entryName": "direct_field_store_evaluates_rhs_before_owner_snapshot",
-          "expect": { "kind": "equals", "value": 97 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-mutable-alias-taken-branch",
-          "title": "preserves optimized mutable alias writes from taken branches",
-          "entryName": "mutable_alias_in_taken_branch",
-          "expect": { "kind": "equals", "value": 9 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-mutable-alias-skipped-branch",
-          "title": "preserves optimized mutable alias sources across skipped branches",
-          "entryName": "mutable_alias_in_skipped_branch",
-          "expect": { "kind": "equals", "value": 3 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-mutable-alias-zero-loop",
-          "title": "preserves optimized mutable alias sources across zero-iteration loops",
-          "entryName": "mutable_alias_in_zero_iteration_loop",
-          "expect": { "kind": "equals", "value": 3 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-mutable-var-copy",
-          "title": "preserves mutable variable copy initialization",
-          "entryName": "mutable_var_initialization_copies",
-          "expect": { "kind": "equals", "value": 12 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-mutable-field-receiver",
-          "title": "preserves mutation through a reference-valued field receiver",
-          "entryName": "mutable_field_receiver",
-          "expect": { "kind": "equals", "value": 7 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-mutable-field-replacement",
-          "title": "preserves mutable field replacement writeback",
-          "entryName": "mutable_field_replacement",
-          "expect": { "kind": "equals", "value": 32 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-mutable-field-closure-replacement",
-          "title": "preserves mutable field replacement after closure calls",
-          "entryName": "mutable_field_closure_replacement",
-          "expect": { "kind": "equals", "value": 17 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-mutable-trait-receiver-replacement",
-          "title": "preserves dynamic mutable trait receiver replacement",
-          "entryName": "mutable_trait_receiver_replacement",
-          "expect": { "kind": "equals", "value": 23 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-mutable-trait-receiver-multivalue",
-          "title": "preserves multivalue results and dynamic mutable receiver writeback",
-          "entryName": "mutable_trait_receiver_multivalue",
-          "expect": { "kind": "equals", "value": 39 }
-        },
-        {
-          "id": "runtime.borrowing.optimized-shared-cell-conflict",
-          "title": "preserves recoverable SharedCell conflicts",
-          "entryName": "shared_cell_conflict_is_recoverable",
-          "expect": { "kind": "equals", "value": 1 }
-        }
-      ]
-    },
-    {
-      "id": "runtime.prefix-minus",
-      "title": "Prefix minus",
-      "entry": "cases/runtime/prefix-minus.voyd",
-      "tags": ["operators", "runtime", "fast"],
-      "cases": [
-        {
-          "id": "runtime.prefix-minus.intrinsic",
-          "title": "supports intrinsic calls",
-          "entryName": "prefix_minus_intrinsic",
-          "expect": { "kind": "equals", "value": -5 }
-        },
-        {
-          "id": "runtime.prefix-minus.overload",
-          "title": "supports operator overloads",
-          "entryName": "prefix_minus_overload",
-          "expect": { "kind": "equals", "value": 4 }
-        }
-      ]
-    },
-    {
-      "id": "runtime.range-for",
-      "title": "Range for loops",
-      "entry": "cases/runtime/range-for.voyd",
-      "tags": ["control-flow", "effects", "runtime"],
-      "cases": [
-        {
-          "id": "runtime.range-for.half-open",
-          "title": "iterates half-open ranges",
-          "entryName": "range_for_half_open",
-          "expect": { "kind": "equals", "value": 10 }
-        },
-        {
-          "id": "runtime.range-for.inclusive",
-          "title": "iterates inclusive ranges",
-          "entryName": "range_for_inclusive",
-          "expect": { "kind": "equals", "value": 15 }
-        },
-        {
-          "id": "runtime.range-for.nested",
-          "title": "supports nested iteration",
-          "entryName": "range_for_nested",
-          "expect": { "kind": "equals", "value": 18 }
-        },
-        {
-          "id": "runtime.range-for.nonzero-negative-empty",
-          "title": "handles nonzero, negative, descending, and empty bounds",
-          "entryName": "range_for_nonzero_negative_and_empty",
-          "expect": { "kind": "equals", "value": -2099 }
-        },
-        {
-          "id": "runtime.range-for.break-continue",
-          "title": "advances correctly across break and continue",
-          "entryName": "range_for_break_and_continue",
-          "expect": { "kind": "equals", "value": 8 }
-        },
-        {
-          "id": "runtime.range-for.fast-i32-max",
-          "title": "stops direct inclusive iteration at i32 max",
-          "entryName": "range_for_inclusive_i32_max_stops",
-          "expect": { "kind": "equals", "value": 1 }
-        },
-        {
-          "id": "runtime.range-for.bound-evaluation",
-          "title": "evaluates bounds once in source order",
-          "entryName": "range_for_evaluates_bounds_once_in_order",
-          "expect": { "kind": "equals", "value": 1218 }
-        },
-        {
-          "id": "runtime.range-for.i32-max",
-          "title": "stops inclusive iteration at i32 max",
-          "entryName": "range_iterator_inclusive_i32_max_stops",
-          "expect": { "kind": "equals", "value": 1 }
-        },
-        {
-          "id": "runtime.range-for.retained-prior-values",
-          "title": "advances while prior values remain live",
-          "entryName": "range_iterator_retains_prior_values",
-          "expect": { "kind": "equals", "value": 34 }
-        },
-        {
-          "id": "runtime.range-for.tail-effects",
-          "title": "preserves handled tail effects",
-          "entryName": "range_for_handles_tail_effects_after_host_seed",
-          "expect": {
-            "kind": "number-range",
-            "minInclusive": 0,
-            "maxExclusive": 32
+            "kind": "diagnostic",
+            "code": "effect",
+            "at": "item.get()"
           }
         }
       ]
     },
     {
-      "id": "runtime.trait-dispatch.labeled-container",
-      "title": "Trait dispatch with labeled argument containers",
-      "entry": "cases/runtime/trait-dispatch-labeled-container.voyd",
-      "tags": ["traits", "labels", "runtime"],
+      "id": "effects.overloaded-clause",
+      "entry": "cases/effects/overloaded-clause.voyd",
+      "modes": ["debug", "optimized"],
       "cases": [
         {
-          "id": "runtime.trait-dispatch.labeled-container.call",
-          "title": "unpacks labeled argument containers",
-          "entryName": "trait_dispatch_labeled_container",
-          "expect": { "kind": "equals", "value": 1 }
+          "id": "effects.overloaded-clause.rejected",
+          "title": "an overloaded handler needs argument types to select a signature",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "effect",
+            "at": "Format::show(tail, value):"
+          }
         }
       ]
     },
     {
-      "id": "runtime.optimized-wide-values",
-      "title": "Optimized wide value returns",
-      "entry": "cases/runtime/optimized-wide-value-return.voyd",
-      "optimize": true,
-      "tags": ["values", "effects", "optimization", "runtime"],
+      "id": "effects.suspension",
+      "entry": "cases/effects/suspension.voyd",
+      "modes": ["debug", "optimized"],
       "cases": [
         {
-          "id": "runtime.optimized-wide-values.direct",
-          "title": "preserves direct effectful returns",
-          "entryName": "direct_effectful_wide_value_return",
-          "expect": { "kind": "equals", "value": 11 }
-        },
-        {
-          "id": "runtime.optimized-wide-values.trait",
-          "title": "preserves trait-dispatched returns",
-          "entryName": "trait_dispatch_wide_value_return",
-          "expect": { "kind": "equals", "value": 11 }
-        },
-        {
-          "id": "runtime.optimized-wide-values.effectful-trait",
-          "title": "preserves effectful trait-dispatched returns",
-          "entryName": "trait_dispatch_effectful_wide_value_return",
-          "expect": { "kind": "equals", "value": 11 }
-        }
-      ]
-    },
-    {
-      "id": "runtime.value-types",
-      "title": "Value type runtime semantics",
-      "entry": "cases/runtime/value-types.voyd",
-      "tags": ["values", "abi", "arrays", "closures", "runtime"],
-      "cases": [
-        {
-          "id": "runtime.value-types.copy",
-          "title": "copies values on assignment",
-          "entryName": "value_copy_semantics",
-          "expect": { "kind": "equals", "value": 1 }
-        },
-        {
-          "id": "runtime.value-types.narrow-mut-param",
-          "title": "passes narrow mutable parameters",
-          "entryName": "value_narrow_mutable_param",
-          "expect": { "kind": "equals", "value": 99 }
-        },
-        {
-          "id": "runtime.value-types.static-trait",
-          "title": "supports static trait dispatch",
-          "entryName": "value_static_trait_dispatch",
-          "expect": { "kind": "equals", "value": 7 }
-        },
-        {
-          "id": "runtime.value-types.union-match",
-          "title": "matches unions",
-          "entryName": "value_match",
-          "expect": { "kind": "equals", "value": 7 }
-        },
-        {
-          "id": "runtime.value-types.union-alias",
-          "title": "matches aliased unions",
-          "entryName": "value_union_alias_match",
-          "expect": { "kind": "equals", "value": 7 }
-        },
-        {
-          "id": "runtime.value-types.union-field",
-          "title": "stores direct unions in fields",
-          "entryName": "value_union_field_round_trip",
-          "expect": { "kind": "equals", "value": 9 }
-        },
-        {
-          "id": "runtime.value-types.object-field",
-          "title": "stores values in objects",
-          "entryName": "value_inside_object",
-          "expect": { "kind": "equals", "value": 8 }
-        },
-        {
-          "id": "runtime.value-types.optional-once",
-          "title": "evaluates optional bindings once",
-          "entryName": "optional_binding_evaluates_once",
-          "expect": { "kind": "equals", "value": 1 }
-        },
-        {
-          "id": "runtime.value-types.pure-fresh-identity-once",
-          "title": "evaluates nominally pure fresh expressions once",
-          "entryName": "pure_fresh_identity_evaluates_once",
-          "expect": { "kind": "equals", "value": 11 }
-        },
-        {
-          "id": "runtime.value-types.explicit-fresh-identity-occurrences",
-          "title": "evaluates explicit fresh expression occurrences separately",
-          "entryName": "explicit_fresh_identity_occurrences_evaluate_separately",
-          "expect": { "kind": "equals", "value": 122 }
-        },
-        {
-          "id": "runtime.value-types.array",
-          "title": "stores values in arrays",
-          "entryName": "value_array_storage",
-          "expect": { "kind": "equals", "value": 9 }
-        },
-        {
-          "id": "runtime.value-types.array-resize",
-          "title": "copies array values when growing",
-          "entryName": "value_array_resize_copy",
-          "expect": { "kind": "equals", "value": 7 }
-        },
-        {
-          "id": "runtime.value-types.single-lane-array",
-          "title": "stores single-lane values inline",
-          "entryName": "value_single_lane_array_storage",
-          "expect": { "kind": "equals", "value": 7 }
-        },
-        {
-          "id": "runtime.value-types.single-lane-mut-param",
-          "title": "passes single-lane mutable parameters",
-          "entryName": "value_single_lane_mutable_param",
-          "expect": { "kind": "equals", "value": 4 }
-        },
-        {
-          "id": "runtime.value-types.single-lane-mut-receiver",
-          "title": "passes single-lane mutable receivers",
-          "entryName": "value_single_lane_mutable_receiver",
-          "expect": { "kind": "equals", "value": 4 }
-        },
-        {
-          "id": "runtime.value-types.single-lane-labeled-mut",
-          "title": "passes labeled mutable parameters",
-          "entryName": "value_single_lane_labeled_mutable_param",
-          "expect": { "kind": "equals", "value": 10 }
-        },
-        {
-          "id": "runtime.value-types.optional-field",
-          "title": "supports optional fields",
-          "entryName": "value_optional_field",
-          "expect": { "kind": "equals", "value": 5 }
-        },
-        {
-          "id": "runtime.value-types.optional-some",
-          "title": "reads Some fields",
-          "entryName": "value_optional_field_some_match",
-          "expect": { "kind": "equals", "value": 5 }
-        },
-        {
-          "id": "runtime.value-types.optional-none",
-          "title": "reads None fields",
-          "entryName": "value_optional_field_none_match",
-          "expect": { "kind": "equals", "value": 0 }
-        },
-        {
-          "id": "runtime.value-types.heap-reference",
-          "title": "contains heap references",
-          "entryName": "value_contains_heap_reference",
-          "expect": { "kind": "equals", "value": 9 }
-        },
-        {
-          "id": "runtime.value-types.wide-round-trip",
-          "title": "round-trips five-lane values",
-          "entryName": "value_five_lane_round_trip",
-          "expect": { "kind": "equals", "value": 15 }
-        },
-        {
-          "id": "runtime.value-types.wide-mut-param",
-          "title": "passes wide mutable parameters",
-          "entryName": "value_five_lane_mutable_param",
-          "expect": { "kind": "equals", "value": 11 }
-        },
-        {
-          "id": "runtime.value-types.wide-copy-alias",
-          "title": "preserves immutable aliases",
-          "entryName": "value_five_lane_alias_then_mutate_copy",
-          "expect": { "kind": "equals", "value": 10 }
-        },
-        {
-          "id": "runtime.value-types.wide-array-field",
-          "title": "reads wide array fields",
-          "entryName": "value_wide_array_field_access",
-          "expect": { "kind": "equals", "value": 12 }
-        },
-        {
-          "id": "runtime.value-types.wide-array-local-view",
-          "title": "borrows wide array locals",
-          "entryName": "value_wide_array_local_view_access",
-          "expect": { "kind": "equals", "value": 17 }
-        },
-        {
-          "id": "runtime.value-types.wide-array-readonly-alias",
-          "title": "preserves readonly aliases",
-          "entryName": "value_wide_array_local_view_survives_readonly_alias_access",
-          "expect": { "kind": "equals", "value": 12 }
-        },
-        {
-          "id": "runtime.value-types.wide-array-assignment-alias",
-          "title": "preserves assignment aliases",
-          "entryName": "value_wide_array_local_view_survives_readonly_assignment_alias",
-          "expect": { "kind": "equals", "value": 12 }
-        },
-        {
-          "id": "runtime.value-types.wide-array-nested-alias",
-          "title": "preserves nested aliases",
-          "entryName": "value_wide_array_local_view_survives_nested_assignment_alias",
-          "expect": { "kind": "equals", "value": 12 }
-        },
-        {
-          "id": "runtime.value-types.wide-array-mut-param",
-          "title": "materializes before mutable calls",
-          "entryName": "value_wide_array_local_materializes_for_mut_param",
-          "expect": { "kind": "equals", "value": 12 }
-        },
-        {
-          "id": "runtime.value-types.wide-array-root-mutation",
-          "title": "materializes before root mutation",
-          "entryName": "value_wide_array_local_materializes_before_root_mutation",
-          "expect": { "kind": "equals", "value": 10 }
-        },
-        {
-          "id": "runtime.value-types.wide-array-alias-mutation",
-          "title": "materializes before alias mutation",
-          "entryName": "value_wide_array_local_materializes_before_alias_mutation",
-          "expect": { "kind": "equals", "value": 10 }
-        },
-        {
-          "id": "runtime.value-types.wide-array-nested-mutation",
-          "title": "materializes before nested mutation",
-          "entryName": "value_wide_array_local_materializes_before_nested_alias_mutation",
-          "expect": { "kind": "equals", "value": 10 }
-        },
-        {
-          "id": "runtime.value-types.wide-array-return",
-          "title": "materializes before return",
-          "entryName": "value_wide_array_local_materializes_for_return",
-          "expect": { "kind": "equals", "value": 12 }
-        },
-        {
-          "id": "runtime.value-types.wide-array-readonly-call",
-          "title": "passes projected elements to readonly parameters",
-          "entryName": "value_wide_array_non_mut_call",
-          "expect": { "kind": "equals", "value": 17 }
-        },
-        {
-          "id": "runtime.value-types.wide-array-readonly-method",
-          "title": "passes projected elements to readonly methods",
-          "entryName": "value_wide_array_non_mut_method_call",
-          "expect": { "kind": "equals", "value": 17 }
-        },
-        {
-          "id": "runtime.value-types.wide-array-direct-method",
-          "title": "passes direct projected receivers",
-          "entryName": "value_wide_array_direct_non_mut_method_call",
-          "expect": { "kind": "equals", "value": 17 }
-        },
-        {
-          "id": "runtime.value-types.wide-array-get",
-          "title": "projects immediate Array.get payloads",
-          "entryName": "value_wide_array_get_immediate_payload",
-          "expect": { "kind": "equals", "value": 17 }
-        },
-        {
-          "id": "runtime.value-types.wide-array-get-alias",
-          "title": "preserves Array.get aliases",
-          "entryName": "value_wide_array_get_immediate_payload_survives_readonly_alias_access",
-          "expect": { "kind": "equals", "value": 12 }
-        },
-        {
-          "id": "runtime.value-types.wide-array-get-mutation",
-          "title": "materializes Array.get payloads",
-          "entryName": "value_wide_array_get_immediate_payload_materializes_before_alias_mutation",
-          "expect": { "kind": "equals", "value": 10 }
-        },
-        {
-          "id": "runtime.value-types.wide-closure",
-          "title": "marshals wide closure values",
-          "entryName": "value_five_lane_closure_round_trip",
-          "expect": { "kind": "equals", "value": 15 }
-        },
-        {
-          "id": "runtime.value-types.wide-named-closure",
-          "title": "marshals named function closures",
-          "entryName": "value_five_lane_named_function_closure",
-          "expect": { "kind": "equals", "value": 7 }
-        },
-        {
-          "id": "runtime.value-types.wide-capture",
-          "title": "stores wide captures",
-          "entryName": "value_five_lane_closure_capture",
-          "expect": { "kind": "equals", "value": 15 }
-        }
-      ]
-    },
-    {
-      "id": "runtime.intersections",
-      "title": "Intersection types",
-      "entry": "cases/runtime/intersections.voyd",
-      "tags": ["types", "traits", "objects", "runtime"],
-      "cases": [
-        {
-          "id": "runtime.intersections.nominal",
-          "title": "combines nominal and structural requirements",
-          "entryName": "nominal_intersections",
-          "expect": { "kind": "equals", "value": 25 }
-        },
-        {
-          "id": "runtime.intersections.structural",
-          "title": "combines structural object requirements",
-          "entryName": "structural_intersections",
-          "expect": { "kind": "equals", "value": 6 }
-        },
-        {
-          "id": "runtime.intersections.traits",
-          "title": "dispatches through intersected traits",
-          "entryName": "trait_intersections",
-          "expect": { "kind": "equals", "value": 475 }
-        },
-        {
-          "id": "runtime.intersections.structural-trait",
-          "title": "combines structural fields and trait requirements",
-          "entryName": "structural_trait_intersection",
-          "expect": { "kind": "equals", "value": 608 }
-        },
-        {
-          "id": "runtime.intersections.nominal-structural-trait",
-          "title": "combines nominal, structural, and trait requirements",
-          "entryName": "nominal_structural_trait_intersection",
-          "expect": { "kind": "equals", "value": 20 }
-        }
-      ]
-    },
-    {
-      "id": "runtime.static-access-and-closures",
-      "title": "Static access and closure calls",
-      "entry": "cases/runtime/static-access-and-closures.voyd",
-      "tags": ["generics", "overloads", "closures", "effects", "runtime"],
-      "cases": [
-        {
-          "id": "runtime.static-access.generic-target",
-          "title": "uses target type arguments for static methods",
-          "entryName": "static_generic_target",
-          "expect": { "kind": "equals", "value": 11 }
-        },
-        {
-          "id": "runtime.static-access.method-inference",
-          "title": "infers method type arguments separately from target arguments",
-          "entryName": "static_generic_method_inference",
-          "expect": { "kind": "equals", "value": 17 }
-        },
-        {
-          "id": "runtime.static-access.overload-ranking",
-          "title": "uses target arguments to rank static overloads",
-          "entryName": "static_target_overload_ranking",
-          "expect": { "kind": "equals", "value": 14 }
-        },
-        {
-          "id": "runtime.static-access.alias-overload-ranking",
-          "title": "resolves static methods through fixed generic aliases",
-          "entryName": "static_alias_target_overload_ranking",
-          "expect": { "kind": "equals", "value": 14 }
-        },
-        {
-          "id": "runtime.static-access.transitive-alias-overload-ranking",
-          "title": "composes target arguments through transitive aliases",
-          "entryName": "static_transitive_alias_target_overload_ranking",
-          "expect": { "kind": "equals", "value": 14 }
-        },
-        {
-          "id": "runtime.closures.curried-optional",
-          "title": "runs curried closure calls with optional arguments",
-          "entryName": "curried_optional_call",
-          "expect": { "kind": "equals", "value": 15 }
-        },
-        {
-          "id": "runtime.closures.mutable-capture-labeled-calls",
-          "title": "captures mutable state across labeled callback calls",
-          "entryName": "closure_capture_labeled_calls",
-          "expect": { "kind": "equals", "value": 6 }
-        },
-        {
-          "id": "runtime.closures.curried-effect-resume",
-          "title": "resumes curried calls after effectful arguments",
-          "entryName": "curried_effect_resume",
-          "expect": { "kind": "equals", "value": 20 }
-        }
-      ]
-    },
-    {
-      "id": "runtime.core-language",
-      "title": "Core portable language behavior",
-      "entry": "cases/runtime/core-language.voyd",
-      "tags": ["traits", "generics", "unions", "tuples", "runtime"],
-      "cases": [
-        {
-          "id": "runtime.traits.qualified-dispatch",
-          "title": "disambiguates qualified trait methods",
-          "entryName": "qualified_trait_dispatch",
-          "expect": { "kind": "equals", "value": 50 }
-        },
-        {
-          "id": "runtime.types.recursive-generic-union",
-          "title": "constructs and matches recursive generic unions",
-          "entryName": "recursive_generic_union",
-          "expect": { "kind": "equals", "value": 2 }
-        },
-        {
-          "id": "runtime.unions.exact-coercion",
-          "title": "prefers an exact union member over a structural supertype",
-          "entryName": "exact_union_coercion",
-          "expect": { "kind": "equals", "value": 41 }
-        },
-        {
-          "id": "runtime.tuples.generic-return-projection",
-          "title": "projects tuples returned through generics",
-          "entryName": "generic_tuple_projection",
-          "expect": { "kind": "equals", "value": 1 }
-        },
-        {
-          "id": "runtime.control-flow.clause-style-if",
-          "title": "evaluates clause-style if variants",
-          "entryName": "clause_style_if",
-          "expect": { "kind": "equals", "value": 4 }
-        },
-        {
-          "id": "runtime.generics.object-literal",
-          "title": "specializes generic object literal fields",
-          "entryName": "generic_object_literal",
-          "expect": { "kind": "equals", "value": true }
-        },
-        {
-          "id": "runtime.unions.widening",
-          "title": "passes narrower unions to wider parameters",
-          "entryName": "union_widening",
-          "expect": { "kind": "equals", "value": 1 }
-        },
-        {
-          "id": "runtime.operators.quoted-range-identifier",
-          "title": "keeps quoted range operators as ordinary functions",
-          "entryName": "quoted_range_identifier",
-          "expect": { "kind": "equals", "value": 1 }
-        },
-        {
-          "id": "runtime.operators.quoted-is-identifier",
-          "title": "keeps quoted is operators as ordinary functions",
-          "entryName": "quoted_is_identifier",
-          "expect": { "kind": "equals", "value": false }
-        },
-        {
-          "id": "runtime.lambdas.contextual-typing",
-          "title": "infers lambda parameters from function contexts",
-          "entryName": "contextual_lambda_typing",
-          "expect": { "kind": "equals", "value": 17 }
-        },
-        {
-          "id": "runtime.lambdas.omitted-trailing-parameters",
-          "title": "allows contextually typed lambdas to omit trailing parameters",
-          "entryName": "contextual_lambda_omitted_trailing",
-          "expect": { "kind": "equals", "value": 12 }
-        },
-        {
-          "id": "runtime.operators.integer-modulo",
-          "title": "evaluates integer modulo",
-          "entryName": "integer_modulo",
-          "expect": { "kind": "equals", "value": 1 }
-        }
-      ]
-    },
-    {
-      "id": "runtime.collections",
-      "title": "Collection and subscript behavior",
-      "entry": "cases/runtime/collections.voyd",
-      "tags": ["arrays", "fixed-arrays", "subscripts", "dict", "runtime"],
-      "cases": [
-        {
-          "id": "runtime.collections.array-read",
-          "title": "reads array subscripts",
-          "entryName": "read_index",
-          "expect": { "kind": "equals", "value": 20 }
-        },
-        {
-          "id": "runtime.collections.array-write",
-          "title": "writes array subscripts",
-          "entryName": "write_index",
-          "expect": { "kind": "equals", "value": 99 }
-        },
-        {
-          "id": "runtime.collections.array-iteration-growth",
-          "title": "observes Array growth while iterating",
-          "entryName": "array_iteration_observes_growth",
-          "expect": { "kind": "equals", "value": 6 }
-        },
-        {
-          "id": "runtime.collections.slice-exclusive",
-          "title": "creates exclusive slices",
-          "entryName": "slice_exclusive",
-          "expect": { "kind": "equals", "value": 5 }
-        },
-        {
-          "id": "runtime.collections.slice-inclusive",
-          "title": "creates inclusive slices",
-          "entryName": "slice_inclusive",
-          "expect": { "kind": "equals", "value": 5 }
-        },
-        {
-          "id": "runtime.collections.slice-unbounded",
-          "title": "creates left- and right-unbounded slices",
-          "entryName": "slice_unbounded",
-          "expect": { "kind": "equals", "value": 22 }
-        },
-        {
-          "id": "runtime.collections.dict-subscript",
-          "title": "round-trips dictionary subscripts",
-          "entryName": "map_roundtrip",
-          "expect": { "kind": "equals", "value": 7 }
-        },
-        {
-          "id": "runtime.collections.array-write-oob",
-          "title": "traps on out-of-bounds array writes",
-          "entryName": "write_oob",
-          "expect": { "kind": "trap" }
-        }
-      ]
-    },
-    {
-      "id": "runtime.fixed-arrays",
-      "title": "Fixed-array intrinsics",
-      "entry": "cases/runtime/fixed-arrays.voyd",
-      "tags": ["fixed-arrays", "generics", "runtime", "no-prelude"],
-      "cases": [
-        {
-          "id": "runtime.fixed-arrays.length-and-get",
-          "title": "allocates and reads fixed arrays",
-          "entryName": "len_and_head",
-          "expect": { "kind": "equals", "value": 4 }
-        },
-        {
-          "id": "runtime.fixed-arrays.copy",
-          "title": "copies fixed-array ranges",
-          "entryName": "copy_tail",
-          "expect": { "kind": "equals", "value": 2 }
-        },
-        {
-          "id": "runtime.fixed-arrays.iteration",
-          "title": "iterates fixed-array elements",
-          "entryName": "iterate_sum",
-          "expect": { "kind": "equals", "value": 6 }
-        }
-      ]
-    },
-    {
-      "id": "runtime.optimization-parity",
-      "title": "Optimized observable semantics",
-      "entry": "cases/runtime/optimization-parity.voyd",
-      "optimize": true,
-      "tags": [
-        "optimization",
-        "defaults",
-        "aliasing",
-        "evaluation-order",
-        "traps"
-      ],
-      "cases": [
-        {
-          "id": "runtime.optimization.default-arguments",
-          "title": "preserves recursive, labeled, wide, and effectful defaults",
-          "entryName": "default_argument_call_shapes",
-          "expect": { "kind": "equals", "value": 209 }
-        },
-        {
-          "id": "runtime.optimization.heap-alias-mutation",
-          "title": "preserves heap aliases across optimized calls",
-          "entryName": "heap_alias_mutation",
-          "expect": { "kind": "equals", "value": 2 }
-        },
-        {
-          "id": "runtime.optimization.argument-order",
-          "title": "preserves left-to-right argument effects",
-          "entryName": "argument_evaluation_order",
-          "expect": { "kind": "equals", "value": 20 }
-        },
-        {
-          "id": "runtime.optimization.signed-overflow-trap",
-          "title": "preserves signed division overflow traps",
-          "entryName": "signed_division_overflow",
-          "expect": { "kind": "trap" }
-        }
-      ]
-    },
-    {
-      "id": "runtime.traps",
-      "title": "Runtime traps",
-      "entry": "cases/runtime/traps.voyd",
-      "tags": ["runtime", "traps", "no-prelude"],
-      "cases": [
-        {
-          "id": "runtime.traps.integer-division-by-zero",
-          "title": "normalizes runtime traps",
-          "entryName": "deliberate_trap",
-          "expect": { "kind": "trap" }
-        }
-      ]
-    },
-    {
-      "id": "effects.open-callback-row",
-      "title": "Open callback effect rows",
-      "entry": "cases/effects/open-callback-effect-rows.voyd",
-      "tags": ["effects", "typing", "runtime"],
-      "cases": [
-        {
-          "id": "effects.open-callback-row.forward-tail",
-          "title": "handles a required effect and forwards the tail",
-          "entryName": "main",
-          "expect": { "kind": "equals", "value": 11 }
-        }
-      ]
-    },
-    {
-      "id": "effects.host-interactions",
-      "title": "Host effect interactions",
-      "entry": "cases/effects/host-interactions.voyd",
-      "tags": ["effects", "host", "runtime"],
-      "cases": [
-        {
-          "id": "effects.host-interactions.resume",
-          "title": "records and resumes a host effect",
-          "entryName": "main",
+          "id": "effects.suspension.nested-loops",
+          "title": "break and continue resume at the requested position without replay",
+          "entryName": "nested_loops",
           "host": {
             "effects": {
-              "HostProbe::read": { "action": "resume", "value": 41 }
+              "Fetch::read": {
+                "action": "resume",
+                "value": 3
+              }
             }
           },
           "interactions": [
             {
               "kind": "effect",
-              "label": "HostProbe::read",
-              "args": [1]
+              "label": "Fetch::read",
+              "args": [11]
+            },
+            {
+              "kind": "effect",
+              "label": "Fetch::read",
+              "args": [13]
+            },
+            {
+              "kind": "effect",
+              "label": "Fetch::read",
+              "args": [21]
+            },
+            {
+              "kind": "effect",
+              "label": "Fetch::read",
+              "args": [23]
             }
           ],
-          "expect": { "kind": "equals", "value": 42 }
-        }
-      ]
-    },
-    {
-      "id": "effects.advanced",
-      "title": "Continuation and overload behavior",
-      "entry": "cases/effects/advanced.voyd",
-      "tags": ["effects", "continuations", "overloads", "runtime"],
-      "cases": [
+          "expect": {
+            "kind": "equals",
+            "value": 80
+          }
+        },
         {
-          "id": "effects.continuations.while-no-replay",
-          "title": "resumes loop continuations without replaying prior iterations",
-          "entryName": "continuation_while",
+          "id": "effects.suspension.forwarding",
+          "title": "an escaping generic closure and a fresh callback preserve captured data across waits",
+          "entryName": "forwarding",
           "host": {
             "effects": {
-              "LoopProbe::await": { "action": "resume", "value": 1 }
+              "Fetch::read": {
+                "action": "resume",
+                "value": 4
+              }
             }
           },
           "interactions": [
-            { "kind": "effect", "label": "LoopProbe::await", "args": [1] },
-            { "kind": "effect", "label": "LoopProbe::await", "args": [2] },
-            { "kind": "effect", "label": "LoopProbe::await", "args": [3] },
-            { "kind": "effect", "label": "LoopProbe::await", "args": [4] },
-            { "kind": "effect", "label": "LoopProbe::await", "args": [5] }
+            {
+              "kind": "effect",
+              "label": "Fetch::read",
+              "args": [15]
+            },
+            {
+              "kind": "effect",
+              "label": "Fetch::read",
+              "args": [18]
+            }
           ],
-          "expect": { "kind": "equals", "value": 5 }
-        },
-        {
-          "id": "effects.internal.perform-in-try",
-          "title": "performs directly inside a try body",
-          "entryName": "perform_in_try",
-          "expect": { "kind": "equals", "value": 15 }
-        },
-        {
-          "id": "effects.internal.lambda-perform",
-          "title": "resumes effects inside lambdas",
-          "entryName": "lambda_perform",
-          "expect": { "kind": "equals", "value": 25 }
-        },
-        {
-          "id": "effects.overloads.semantic-alias",
-          "title": "selects overloaded handler clauses through aliases",
-          "entryName": "overloaded_handler_alias",
-          "expect": { "kind": "equals", "value": 12 }
-        }
-      ]
-    },
-    {
-      "id": "effects.invalid-resume",
-      "title": "Escaped resume diagnostics",
-      "entry": "cases/effects/invalid-resume.voyd",
-      "tags": ["effects", "diagnostics"],
-      "cases": [
-        {
-          "id": "effects.diagnostics.escaped-resume",
-          "title": "rejects escaped resume callbacks",
-          "expect": { "kind": "diagnostics", "codes": ["TY0035"] }
-        }
-      ]
-    },
-    {
-      "id": "effects.invalid-tail",
-      "title": "Missing tail diagnostics",
-      "entry": "cases/effects/invalid-tail.voyd",
-      "tags": ["effects", "diagnostics"],
-      "cases": [
-        {
-          "id": "effects.diagnostics.missing-tail",
-          "title": "rejects conditionally missing tail calls",
-          "expect": { "kind": "diagnostics", "codes": ["TY0015"] }
-        }
-      ]
-    },
-    {
-      "id": "effects.exports.pure",
-      "title": "Pure exported effect annotations",
-      "entry": "cases/effects/effects-exports-pure/pkg.voyd",
-      "tags": ["effects", "modules", "runtime"],
-      "cases": [
-        {
-          "id": "effects.exports.pure.omitted-row",
-          "title": "allows omitted annotations for pure APIs",
-          "entryName": "main",
-          "expect": { "kind": "equals", "value": 7 }
-        }
-      ]
-    },
-    {
-      "id": "effects.exports.annotated",
-      "title": "Annotated effectful exports",
-      "entry": "cases/effects/effects-exports-annotated/pkg.voyd",
-      "tags": ["effects", "modules", "typing"],
-      "cases": [
-        {
-          "id": "effects.exports.annotated.accepted",
-          "title": "accepts explicit effect rows",
-          "expect": { "kind": "compile-success" }
-        }
-      ]
-    },
-    {
-      "id": "effects.exports.missing-annotation",
-      "title": "Missing effectful export annotations",
-      "entry": "cases/effects/effects-exports-missing-annotation/pkg.voyd",
-      "tags": ["effects", "diagnostics", "modules"],
-      "cases": [
-        {
-          "id": "effects.exports.missing-annotation.diagnostic",
-          "title": "reports the exported operation",
           "expect": {
-            "kind": "diagnostics",
-            "codes": ["TY0016"],
-            "messageIncludes": ["Async", "await"]
+            "kind": "equals",
+            "value": 22
+          }
+        },
+        {
+          "id": "effects.suspension.termination",
+          "title": "ending the computation discards the remaining work and its requests",
+          "entryName": "termination",
+          "host": {
+            "effects": {
+              "Fetch::read": {
+                "action": "end",
+                "value": 73
+              }
+            }
+          },
+          "interactions": [
+            {
+              "kind": "effect",
+              "label": "Fetch::read",
+              "args": [1]
+            }
+          ],
+          "expect": {
+            "kind": "equals",
+            "value": 73
+          }
+        },
+        {
+          "id": "effects.suspension.defaults",
+          "title": "only an omitted default crosses the host boundary",
+          "entryName": "defaults",
+          "host": {
+            "effects": {
+              "Fetch::read": {
+                "action": "resume",
+                "value": 7
+              }
+            }
+          },
+          "interactions": [
+            {
+              "kind": "effect",
+              "label": "Fetch::read",
+              "args": [4]
+            }
+          ],
+          "expect": {
+            "kind": "equals",
+            "value": 97
           }
         }
       ]
     },
     {
-      "id": "wasm.basic-abi",
-      "title": "Basic WebAssembly ABI",
-      "entry": "cases/wasm/basic-abi.voyd",
-      "tags": ["wasm", "abi", "no-prelude"],
+      "id": "effects.tail-branches",
+      "entry": "cases/effects/tail-branches.voyd",
+      "modes": ["debug", "optimized"],
       "cases": [
         {
-          "id": "wasm.basic-abi.exports",
-          "title": "exports memory and public functions without host imports",
+          "id": "effects.tail-branches.rejected",
+          "title": "all normal branches of a tail clause must continue",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "effect",
+            "at": "Read::value(tail, value: i32):"
+          }
+        }
+      ]
+    },
+    {
+      "id": "modules.forwarding",
+      "entry": "cases/modules/forwarding/pkg.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "modules.forwarding.main",
+          "title": "a callback-only export and an explicitly augmented export preserve independent requirements",
+          "entryName": "main",
+          "expect": {
+            "kind": "equals",
+            "value": 418
+          }
+        }
+      ]
+    },
+    {
+      "id": "modules.function-cycle",
+      "entry": "cases/modules/function-cycle.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "modules.function-cycle.rejected",
+          "title": "module initialization detects a dependency cycle through a function body",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "let start: i32 = load()"
+          }
+        }
+      ]
+    },
+    {
+      "id": "modules.hidden-method",
+      "entry": "cases/modules/hidden-method/main.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "modules.hidden-method.rejected",
+          "title": "importing a public type does not expose its private method",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "access",
+            "at": "item.secret()"
+          }
+        }
+      ]
+    },
+    {
+      "id": "modules.initialization-cycle",
+      "entry": "cases/modules/initialization-cycle/main.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "modules.initialization-cycle.rejected",
+          "title": "mutually recursive module constants cannot be initialized",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "pub let answer = offset + 1",
+            "file": "cases/modules/initialization-cycle/left.voyd"
+          }
+        }
+      ]
+    },
+    {
+      "id": "modules.internal-path",
+      "entry": "cases/modules/internal-path/main.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "modules.internal-path.rejected",
+          "title": "a deep source path cannot bypass a nested package export list",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "use src::math::calc::internal"
+          }
+        }
+      ]
+    },
+    {
+      "id": "modules.packages",
+      "entry": "cases/modules/packages/main.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "modules.packages.construction",
+          "title": "a re-exported generic receiver retains its public constructor and trait",
+          "entryName": "construction",
+          "expect": {
+            "kind": "equals",
+            "value": 10
+          }
+        },
+        {
+          "id": "modules.packages.operator",
+          "title": "a nested package exposes a top-level operator over its generic model",
+          "entryName": "operator",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "modules.packages.initialized-once",
+          "title": "module references share one initialization after dependencies",
+          "entryName": "initialized_once",
+          "expect": {
+            "kind": "equals",
+            "value": 10
+          }
+        },
+        {
+          "id": "modules.packages.narrowing",
+          "title": "an imported union supplies contextual variants through short-circuit tests and negation",
+          "entryName": "narrowing",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        }
+      ]
+    },
+    {
+      "id": "modules.prelude-opt-out",
+      "entry": "cases/modules/prelude-opt-out.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "modules.prelude-opt-out.rejected",
+          "title": "opting out of the prelude hides optional aliases without an explicit import",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "fn unwrap(value: Optional<i32>) -> i32"
+          }
+        }
+      ]
+    },
+    {
+      "id": "runtime.arithmetic",
+      "entry": "cases/runtime/arithmetic.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "runtime.arithmetic.sub-overflow",
+          "title": "subtracting past the smallest i32 panics",
+          "entryName": "sub_overflow",
+          "expect": {
+            "kind": "panic",
+            "reason": "overflow"
+          }
+        },
+        {
+          "id": "runtime.arithmetic.product-overflow",
+          "title": "an i32 product that would wrap to zero panics",
+          "entryName": "product_overflow",
+          "expect": {
+            "kind": "panic",
+            "reason": "overflow"
+          }
+        },
+        {
+          "id": "runtime.arithmetic.negation-overflow",
+          "title": "negating the smallest i32 panics",
+          "entryName": "negation_overflow",
+          "expect": {
+            "kind": "panic",
+            "reason": "overflow"
+          }
+        },
+        {
+          "id": "runtime.arithmetic.wide-add-overflow",
+          "title": "adding beyond the largest i64 panics",
+          "entryName": "wide_add_overflow",
+          "expect": {
+            "kind": "panic",
+            "reason": "overflow"
+          }
+        },
+        {
+          "id": "runtime.arithmetic.wide-sub-overflow",
+          "title": "subtracting past the smallest i64 panics",
+          "entryName": "wide_sub_overflow",
+          "expect": {
+            "kind": "panic",
+            "reason": "overflow"
+          }
+        },
+        {
+          "id": "runtime.arithmetic.wide-product-overflow",
+          "title": "an i64 product that would wrap to zero panics",
+          "entryName": "wide_product_overflow",
+          "expect": {
+            "kind": "panic",
+            "reason": "overflow"
+          }
+        },
+        {
+          "id": "runtime.arithmetic.wide-division-overflow",
+          "title": "dividing the smallest i64 by negative one panics",
+          "entryName": "wide_division_overflow",
+          "expect": {
+            "kind": "panic",
+            "reason": "overflow"
+          }
+        },
+        {
+          "id": "runtime.arithmetic.neighbors",
+          "title": "nearby representable results retain their full precision",
+          "entryName": "neighbors",
+          "expect": {
+            "kind": "equals",
+            "value": -5
+          }
+        },
+        {
+          "id": "runtime.arithmetic.explicit-wrapping",
+          "title": "explicit wrapping and width conversions remain available alongside checked operators",
+          "entryName": "explicit_wrapping",
+          "expect": {
+            "kind": "equals",
+            "value": 12
+          }
+        }
+      ]
+    },
+    {
+      "id": "runtime.calls",
+      "entry": "cases/runtime/calls.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "runtime.calls.receiver-specialization",
+          "title": "static overloads through transitive generic aliases rank the owner first",
+          "entryName": "receiver_specialization",
+          "expect": {
+            "kind": "equals",
+            "value": 14
+          }
+        },
+        {
+          "id": "runtime.calls.labeled-capture",
+          "title": "a labeled callback captures a shared accumulator",
+          "entryName": "labeled_capture",
+          "expect": {
+            "kind": "equals",
+            "value": 6
+          }
+        },
+        {
+          "id": "runtime.calls.evaluation-count",
+          "title": "optional chain receivers run once per occurrence",
+          "entryName": "evaluation_count",
+          "expect": {
+            "kind": "equals",
+            "value": 122
+          }
+        },
+        {
+          "id": "runtime.calls.dynamic-labels",
+          "title": "a stored trait object accepts a larger labeled argument group",
+          "entryName": "dynamic_labels",
+          "expect": {
+            "kind": "equals",
+            "value": 12
+          }
+        },
+        {
+          "id": "runtime.calls.local-trait-ownership",
+          "title": "locally owned traits can target tuple aliases and named unions",
+          "entryName": "local_trait_ownership",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.calls.ordered-arguments",
+          "title": "a later structural argument observes the earlier completed write",
+          "entryName": "ordered_arguments",
+          "expect": {
+            "kind": "equals",
+            "value": 20
+          }
+        },
+        {
+          "id": "runtime.calls.fresh-values",
+          "title": "independent Ref construction calls keep distinct identities",
+          "entryName": "fresh_values",
+          "expect": {
+            "kind": "equals",
+            "value": 10
+          }
+        }
+      ]
+    },
+    {
+      "id": "runtime.iteration",
+      "entry": "cases/runtime/iteration.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "runtime.iteration.inferred-bounds",
+          "title": "computed fractional bounds and suffixed integer bounds infer their range types",
+          "entryName": "inferred_bounds",
+          "expect": {
+            "kind": "equals",
+            "value": 9
+          }
+        },
+        {
+          "id": "runtime.iteration.iterator-limit",
+          "title": "an iterator preserves prior values and stops at the largest i32",
+          "entryName": "iterator_limit",
+          "expect": {
+            "kind": "equals",
+            "value": 2147483647
+          }
+        },
+        {
+          "id": "runtime.iteration.wide-limit",
+          "title": "an inclusive range stops before incrementing the largest i64",
+          "entryName": "wide_limit",
+          "expect": {
+            "kind": "equals",
+            "value": 2
+          }
+        },
+        {
+          "id": "runtime.iteration.shared-elements",
+          "title": "ordinary traversal preserves a snapshot but shares contained Ref values",
+          "entryName": "shared_elements",
+          "expect": {
+            "kind": "equals",
+            "value": 12
+          }
+        },
+        {
+          "id": "runtime.iteration.fixed-storage",
+          "title": "fixed array copies read the original range when source and destination overlap",
+          "entryName": "fixed_storage",
+          "expect": {
+            "kind": "equals",
+            "value": 112
+          }
+        }
+      ]
+    },
+    {
+      "id": "runtime.keys",
+      "entry": "cases/runtime/keys.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "runtime.keys.doubles",
+          "title": "dictionary equality canonicalizes f64 zero signs and NaNs without changing scalar equality",
+          "entryName": "doubles",
+          "expect": {
+            "kind": "equals",
+            "value": 34
+          }
+        },
+        {
+          "id": "runtime.keys.singles",
+          "title": "sets use the same key rules for f32 values",
+          "entryName": "singles",
+          "expect": {
+            "kind": "equals",
+            "value": 3
+          }
+        },
+        {
+          "id": "runtime.keys.composite",
+          "title": "derived keys apply floating key rules recursively inside tuples",
+          "entryName": "composite",
+          "expect": {
+            "kind": "equals",
+            "value": 7
+          }
+        },
+        {
+          "id": "runtime.keys.custom",
+          "title": "Eq can ignore a field while Hash deliberately collides with a distinct key",
+          "entryName": "custom",
+          "expect": {
+            "kind": "equals",
+            "value": 6
+          }
+        }
+      ]
+    },
+    {
+      "id": "runtime.storage",
+      "entry": "cases/runtime/storage.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "runtime.storage.siblings",
+          "title": "forwarded sibling field writes survive evaluation of the right operand",
+          "entryName": "siblings",
+          "expect": {
+            "kind": "equals",
+            "value": 97
+          }
+        },
+        {
+          "id": "runtime.storage.independent-callback",
+          "title": "a previously captured snapshot remains readable during exclusive access",
+          "entryName": "independent_callback",
+          "expect": {
+            "kind": "equals",
+            "value": 10
+          }
+        },
+        {
+          "id": "runtime.storage.nested-replacement",
+          "title": "labeled calls and closures replace fields without changing old values",
+          "entryName": "nested_replacement",
+          "expect": {
+            "kind": "equals",
+            "value": 17
+          }
+        },
+        {
+          "id": "runtime.storage.shared-replacement",
+          "title": "a closure can replace an entire Ref payload while a snapshot stays live",
+          "entryName": "shared_replacement",
+          "expect": {
+            "kind": "equals",
+            "value": 8
+          }
+        },
+        {
+          "id": "runtime.storage.trait-replacement",
+          "title": "dynamic replacement returns a tuple and can switch implementations",
+          "entryName": "trait_replacement",
+          "expect": {
+            "kind": "equals",
+            "value": 39
+          }
+        },
+        {
+          "id": "runtime.storage.constrained-writes",
+          "title": "a generic intersection preserves the concrete writable storage",
+          "entryName": "constrained_writes",
+          "expect": {
+            "kind": "equals",
+            "value": 27
+          }
+        },
+        {
+          "id": "runtime.storage.pair-fields",
+          "title": "with_pair writes back object fields independently of a retained array",
+          "entryName": "pair_fields",
+          "expect": {
+            "kind": "equals",
+            "value": 14
+          }
+        }
+      ]
+    },
+    {
+      "id": "runtime.unions",
+      "entry": "cases/runtime/unions.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "runtime.unions.reordered-members",
+          "title": "reordered aliases lend exactly the same generic storage",
+          "entryName": "reordered_members",
+          "expect": {
+            "kind": "equals",
+            "value": 17
+          }
+        },
+        {
+          "id": "runtime.unions.named-family",
+          "title": "an explicit set of qualified variants and its union share storage",
+          "entryName": "named_family",
+          "expect": {
+            "kind": "equals",
+            "value": 62
+          }
+        },
+        {
+          "id": "runtime.unions.generic-members",
+          "title": "two specializations of a reordered generic alias keep separate payloads",
+          "entryName": "generic_members",
+          "expect": {
+            "kind": "equals",
+            "value": 217
+          }
+        },
+        {
+          "id": "runtime.unions.distinct-families",
+          "title": "qualified patterns distinguish identically named generic variants",
+          "entryName": "distinct_families",
+          "expect": {
+            "kind": "equals",
+            "value": 44
+          }
+        },
+        {
+          "id": "runtime.unions.structural-payload",
+          "title": "a nominal variant can store a structural record in a field",
+          "entryName": "structural_payload",
+          "expect": {
+            "kind": "equals",
+            "value": 41
+          }
+        },
+        {
+          "id": "runtime.unions.nested-patterns",
+          "title": "an exhaustive match distinguishes all combinations of a pair of recursive lists",
+          "entryName": "nested_patterns",
+          "expect": {
+            "kind": "equals",
+            "value": 12
+          }
+        }
+      ]
+    },
+    {
+      "id": "runtime.wide-values",
+      "entry": "cases/runtime/wide-values.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "runtime.wide-values.generic-round-trip",
+          "title": "generic tuple projections and nested records retain all fields",
+          "entryName": "generic_round_trip",
+          "expect": {
+            "kind": "equals",
+            "value": 10
+          }
+        },
+        {
+          "id": "runtime.wide-values.array-growth",
+          "title": "growing a collection preserves prior optional reads and stored objects",
+          "entryName": "array_growth",
+          "expect": {
+            "kind": "equals",
+            "value": 46
+          }
+        },
+        {
+          "id": "runtime.wide-values.nested-update",
+          "title": "projected fields and match payloads survive replacement and nested copies",
+          "entryName": "nested_update",
+          "expect": {
+            "kind": "equals",
+            "value": 2
+          }
+        },
+        {
+          "id": "runtime.wide-values.closures",
+          "title": "named callbacks and captures preserve wide values after a write",
+          "entryName": "closures",
+          "expect": {
+            "kind": "equals",
+            "value": 7
+          }
+        },
+        {
+          "id": "runtime.wide-values.dispatch",
+          "title": "a generic dynamic method returns a record through a resumed branch",
+          "entryName": "dispatch",
+          "expect": {
+            "kind": "equals",
+            "value": 6
+          }
+        },
+        {
+          "id": "runtime.wide-values.defaults",
+          "title": "recursive defaults and optional wide defaults evaluate only when omitted",
+          "entryName": "defaults",
+          "expect": {
+            "kind": "equals",
+            "value": 24
+          }
+        }
+      ]
+    },
+    {
+      "id": "syntax.individual-labels",
+      "entry": "cases/syntax/individual-labels.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "syntax.individual-labels.rejected",
+          "title": "label groups still require commas between arguments",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "parse",
+            "at": "size(width: 3 height: 4)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "syntax.inheritance",
+      "entry": "cases/syntax/inheritance.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "syntax.inheritance.rejected",
+          "title": "an object embeds data and has no nominal base class syntax",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "parse",
+            "at": "object Child: Parent { n: i32 }"
+          }
+        }
+      ]
+    },
+    {
+      "id": "syntax.module-variable",
+      "entry": "cases/syntax/module-variable.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "syntax.module-variable.rejected",
+          "title": "module-level declarations cannot create writable local storage",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "parse",
+            "at": "var shared = 1"
+          }
+        }
+      ]
+    },
+    {
+      "id": "syntax.mutable-alias",
+      "entry": "cases/syntax/mutable-alias.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "syntax.mutable-alias.rejected",
+          "title": "a binding cannot introduce a persistent mutable alias",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "parse",
+            "at": "let ~other = n"
+          }
+        }
+      ]
+    },
+    {
+      "id": "syntax.unclosed-element",
+      "entry": "cases/syntax/unclosed-element.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "syntax.unclosed-element.rejected",
+          "title": "an HTML closing tag must name the corresponding element",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "parse",
+            "at": "<section><h2>Title</section>"
+          }
+        }
+      ]
+    },
+    {
+      "id": "traits.witness",
+      "entry": "cases/traits/witness.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "traits.witness.scalar",
+          "title": "mutable replacement in a trait slot preserves the scalar implementation",
+          "entryName": "scalar",
+          "expect": {
+            "kind": "equals",
+            "value": 61
+          }
+        },
+        {
+          "id": "traits.witness.family",
+          "title": "dynamic dispatch preserves the implementation selected for a union or a concrete variant",
+          "entryName": "family",
+          "expect": {
+            "kind": "equals",
+            "value": 21
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.alias-exhaustiveness",
+      "entry": "cases/typing/alias-exhaustiveness.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.alias-exhaustiveness.rejected",
+          "title": "matching a reordered alias requires every specialized object",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "match",
+            "at": "match item",
+            "mentions": ["String"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.branch-results",
+      "entry": "cases/typing/branch-results.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.branch-results.rejected",
+          "title": "a used conditional requires an else branch",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "if enabled:",
+            "mentions": ["else"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.callback-equality",
+      "entry": "cases/typing/callback-equality.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.callback-equality.rejected",
+          "title": "functions do not derive equality",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "first == second"
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.closure-write",
+      "entry": "cases/typing/closure-write.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.closure-write.rejected",
+          "title": "capturing a var retains a value and grants no implicit writes",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "access",
+            "at": "n += 1"
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.family-exhaustiveness",
+      "entry": "cases/typing/family-exhaustiveness.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.family-exhaustiveness.rejected",
+          "title": "matching one family does not cover a different family with the same names",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "match",
+            "at": "match value",
+            "mentions": ["Server::Empty"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.family-identity",
+      "entry": "cases/typing/family-identity.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.family-identity.rejected",
+          "title": "identical payloads in separate families have distinct nominal types",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "let state: Client = Server::Ready { value: 7 }",
+            "mentions": ["Client", "Server"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.generic-alias-storage",
+      "entry": "cases/typing/generic-alias-storage.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.generic-alias-storage.rejected",
+          "title": "writable union aliases must agree on the specialization of every member",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "access",
+            "at": "clear(~slot)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.generic-family-identity",
+      "entry": "cases/typing/generic-family-identity.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.generic-family-identity.rejected",
+          "title": "matching type arguments do not merge distinct generic families",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "let second: Server<i32> = first",
+            "mentions": ["Server", "Client"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.hidden-constructor",
+      "entry": "cases/typing/hidden-constructor.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.hidden-constructor.rejected",
+          "title": "a declared init disables fieldwise calls",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "overload",
+            "at": "Count(n: 4)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.immutable-binding",
+      "entry": "cases/typing/immutable-binding.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.immutable-binding.rejected",
+          "title": "let bindings cannot be reassigned",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "access",
+            "at": "value = 2"
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.initializer",
+      "entry": "cases/typing/initializer.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.initializer.rejected",
+          "title": "a type mismatch highlights the initializer at its UTF-16 offsets",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "5.0",
+            "mentions": ["i32"],
+            "exact": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.intersection-access",
+      "entry": "cases/typing/intersection-access.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.intersection-access.rejected",
+          "title": "a writable intersection cannot replace concrete storage",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "access",
+            "at": "reset(~point, point)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.literal-array",
+      "entry": "cases/typing/literal-array.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.literal-array.rejected",
+          "title": "an explicit element type rejects incompatible values",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "let items: Array<i32> = [3, false]",
+            "mentions": ["i32", "bool"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.member-exhaustiveness",
+      "entry": "cases/typing/member-exhaustiveness.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.member-exhaustiveness.rejected",
+          "title": "a manually assembled set of qualified variants retains its missing alternative",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "match",
+            "at": "item.match",
+            "mentions": ["Waiting"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.non-callable",
+      "entry": "cases/typing/non-callable.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.non-callable.rejected",
+          "title": "an ordinary integer cannot be called",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "value()"
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.overlapping-projections",
+      "entry": "cases/typing/overlapping-projections.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.overlapping-projections.rejected",
+          "title": "a writable root and its nested field overlap",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "access",
+            "at": "replace(~point, ~point.x)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.pattern-specialization",
+      "entry": "cases/typing/pattern-specialization.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.pattern-specialization.rejected",
+          "title": "context cannot choose an unspecified type argument among repeated variants",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "match",
+            "at": "Packet { value }: 1"
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.permission-overload",
+      "entry": "cases/typing/permission-overload.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.permission-overload.rejected",
+          "title": "mutability does not distinguish overload signatures",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "overload",
+            "at": "fn apply(~value: i32) -> i32"
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.read-only-parameter",
+      "entry": "cases/typing/read-only-parameter.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.read-only-parameter.rejected",
+          "title": "ordinary parameters cannot grant field writes",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "access",
+            "at": "point.x = 2"
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.trait-requirement",
+      "entry": "cases/typing/trait-requirement.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.trait-requirement.rejected",
+          "title": "an impl cannot omit a requirement with no default",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "trait",
+            "at": "impl Reader for Item"
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.unknown-object",
+      "entry": "cases/typing/unknown-object.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.unknown-object.rejected",
+          "title": "there is no universal Object fallback",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "fn accept(item: Object) -> i32"
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.writable-subscript",
+      "entry": "cases/typing/writable-subscript.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.writable-subscript.rejected",
+          "title": "a user subscript cannot be lent using an implicit read and write",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "access",
+            "at": "bump(~cell[0])"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wasm.entry",
+      "entry": "cases/wasm/entry.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "wasm.entry.exports",
+          "title": "named procedures are callable and default builds expose no memory or ambient WASI imports",
           "expect": {
             "kind": "wasm",
-            "exports": ["memory", "main"],
-            "absentImports": ["voyd_math::sin", "voyd_math::cos"]
+            "functions": ["main", "successor"],
+            "forbiddenExports": ["memory"],
+            "forbiddenImports": ["wasi_snapshot_preview1", "wasi_unstable"]
           }
-        }
-      ]
-    },
-    {
-      "id": "modules.enum-ergonomics",
-      "title": "Enum construction and matching ergonomics",
-      "entry": "cases/modules/enum-ergonomics/main.voyd",
-      "tags": ["modules", "enums", "unions", "runtime"],
-      "cases": [
-        {
-          "id": "modules.enum-ergonomics.fieldwise-construction",
-          "title": "constructs nominal values from labeled fields",
-          "entryName": "fieldwise_construction",
-          "expect": { "kind": "equals", "value": 27 }
         },
         {
-          "id": "modules.enum-ergonomics.contextual-match",
-          "title": "resolves imported variants from the match discriminant",
-          "entryName": "contextual_enum_match",
-          "expect": { "kind": "equals", "value": 6 }
-        },
-        {
-          "id": "modules.enum-ergonomics.local-namespace-use",
-          "title": "accepts local enum namespace imports",
-          "entryName": "local_namespace_use",
-          "expect": { "kind": "equals", "value": 1 }
-        },
-        {
-          "id": "modules.enum-ergonomics.reused-variant-names",
-          "title": "keeps repeated variant names distinct across enums",
-          "entryName": "reused_variant_names",
-          "expect": { "kind": "equals", "value": 1 }
-        }
-      ]
-    },
-    {
-      "id": "modules.source-pkg.inline",
-      "title": "Inline modules named pkg",
-      "entry": "cases/modules/source-level-pkg/src/inline_pkg_module.voyd",
-      "tags": ["modules", "runtime"],
-      "cases": [
-        {
-          "id": "modules.source-pkg.inline.scope",
-          "title": "keeps inline module scope",
+          "id": "wasm.entry.main",
+          "title": "the public program runs without ambient grants",
           "entryName": "main",
-          "expect": { "kind": "equals", "value": 42 }
-        }
-      ]
-    },
-    {
-      "id": "modules.macros.sibling",
-      "title": "Cross-module functional macros",
-      "entry": "cases/modules/macro/main.voyd",
-      "tags": ["modules", "macros", "runtime"],
-      "cases": [
-        {
-          "id": "modules.macros.sibling-expansion",
-          "title": "expands public macros imported from sibling modules",
-          "entryName": "main",
-          "expect": { "kind": "equals", "value": 3 }
-        },
-        {
-          "id": "modules.macros.declaration-attribute",
-          "title": "expands imported declaration attribute macros with companions",
-          "entryName": "attribute_main",
-          "expect": { "kind": "equals", "value": 42 }
-        }
-      ]
-    },
-    {
-      "id": "modules.cyclic-declarations",
-      "title": "Cyclic declaration surfaces",
-      "entry": "cases/modules/cycle/main.voyd",
-      "tags": ["modules", "cycles", "runtime"],
-      "cases": [
-        {
-          "id": "modules.cycles.declaration-surfaces",
-          "title": "links mutually imported declaration surfaces",
-          "entryName": "main",
-          "expect": { "kind": "equals", "value": 3 }
-        }
-      ]
-    },
-    {
-      "id": "modules.imported-defaults",
-      "title": "Imported default arguments",
-      "entry": "cases/modules/default-import/main.voyd",
-      "tags": ["modules", "defaults", "runtime"],
-      "cases": [
-        {
-          "id": "modules.defaults.imported-call",
-          "title": "applies defaults declared in imported modules",
-          "entryName": "main",
-          "expect": { "kind": "equals", "value": 8 }
-        }
-      ]
-    },
-    {
-      "id": "modules.source-pkg.exports",
-      "title": "Source subpackage exports",
-      "entry": "cases/modules/source-level-pkg/src/main.voyd",
-      "tags": ["modules", "visibility", "runtime"],
-      "cases": [
-        {
-          "id": "modules.source-pkg.exports.nested",
-          "title": "consumes nested pkg exports",
-          "entryName": "main",
-          "expect": { "kind": "equals", "value": 41 }
-        }
-      ]
-    },
-    {
-      "id": "modules.source-pkg.internal-import",
-      "title": "Source subpackage internal imports",
-      "entry": "cases/modules/source-level-pkg/src/fails_non_export.voyd",
-      "tags": ["modules", "visibility", "diagnostics"],
-      "cases": [
-        {
-          "id": "modules.source-pkg.internal-import.rejected",
-          "title": "rejects direct internal imports",
           "expect": {
-            "kind": "diagnostics",
-            "codes": ["BD0001"],
-            "messageIncludes": ["visibility: package", "internal_only"]
-          }
-        }
-      ]
-    },
-    {
-      "id": "modules.source-pkg.non-api-member",
-      "title": "Source subpackage member visibility",
-      "entry": "cases/modules/source-level-pkg/src/fails_non_api_member.voyd",
-      "tags": ["modules", "visibility", "diagnostics"],
-      "cases": [
-        {
-          "id": "modules.source-pkg.non-api-member.rejected",
-          "title": "rejects non-api member access",
-          "expect": {
-            "kind": "diagnostics",
-            "codes": ["TY0009"],
-            "messageIncludes": ["hidden"]
-          }
-        }
-      ]
-    },
-    {
-      "id": "modules.source-pkg.ambiguous-file-pair",
-      "title": "Source subpackage file-pair ambiguity",
-      "entry": "cases/modules/source-level-pkg/src/fails_ambiguous_package.voyd",
-      "tags": ["modules", "packages", "diagnostics"],
-      "cases": [
-        {
-          "id": "modules.source-pkg.ambiguous-file-pair.rejected",
-          "title": "rejects an ordinary module and package root with the same logical path",
-          "expect": {
-            "kind": "diagnostics",
-            "codes": ["MD0006"],
-            "messageIncludes": ["conflict.voyd", "conflict/pkg.voyd"]
+            "kind": "equals",
+            "value": 9
           }
         }
       ]

@@ -1,0 +1,50 @@
+trait Scale
+  fn bump(~self) -> void
+  fn mark(self) -> i32
+
+impl Scale for i32
+  fn bump(~self) -> void
+    self += 1
+  fn mark(self) -> i32
+    self
+
+impl Scale for f64
+  fn bump(~self) -> void
+    self += 2.0
+  fn mark(self) -> i32
+    self.to_i32() * 10
+
+fn replace(~item: Scale) -> void
+  item = 3.0
+
+pub fn scalar() -> i32
+  var item: Scale = 5
+  let first = item
+  item.bump()
+  let second = item
+  replace(~item)
+  item.bump()
+  item.mark() + second.mark() + first.mark()
+
+trait Kind
+  fn code(self) -> i32
+
+union Link
+  Start { id: i32 }
+  End
+
+impl Kind for Link
+  fn code(self) -> i32
+    1
+
+impl Kind for Link::Start
+  fn code(self) -> i32
+    2
+
+fn code(value: Kind) -> i32
+  value.code()
+
+pub fn family() -> i32
+  let one = Link::Start { id: 2 }
+  let all: Link = one
+  code(one) * 10 + code(all)
