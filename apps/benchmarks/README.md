@@ -1,6 +1,6 @@
 # Application benchmarks
 
-Compare Voyd, Rust, Swift, Java and Go on the same HTTP shopping service and a small reflective raytracer. Each program implements both workloads. A Node driver builds the selected targets first, runs one at a time, and checks all responses and rendered frames.
+Compare Voyd, JavaScript, Rust, Swift, Java and Go on the same HTTP shopping service and a small reflective raytracer. Each program implements both workloads. A Node driver builds the selected targets first, runs one at a time, and checks all responses and rendered frames.
 
 ## Run
 
@@ -15,10 +15,10 @@ npm run bench
 Select a subset to run without the other toolchains. List languages in the desired execution order. Missing tools or incorrect outputs fail the run.
 
 ```sh
-npm run bench -- --languages voyd --quick
+npm run bench -- --languages voyd,javascript --quick
 npm run bench -- --workload ray --languages voyd,rust --out /tmp/voyd-ray
 npm run bench -- --workload server --clients 2
-npm run bench -- --languages go,java,swift,rust,voyd --out apps/benchmarks/out/reverse
+npm run bench -- --languages go,java,swift,rust,javascript,voyd --out apps/benchmarks/out/reverse
 ```
 
 The default output is `apps/benchmarks/out/full` or `apps/benchmarks/out/quick`. Each run replaces `results.json` and a PNG per measured renderer in the selected directory. Use a new `--out` directory to keep previous results. The report includes the checkout revision, machine and runtime versions, warmup results, measured samples and RGB hashes. Run on an idle machine. Quick mode verifies setup and correctness with small inputs. Use full runs for comparisons.
@@ -26,6 +26,7 @@ The default output is `apps/benchmarks/out/full` or `apps/benchmarks/out/quick`.
 | Target | Build and execution | HTTP stack |
 | --- | --- | --- |
 | Voyd | Local SDK, optimized WasmGC on Node 26 | Voyd `pkg::web` and Node SDK |
+| JavaScript | ES modules on the same Node and V8 as Voyd | Node `http`, `URLSearchParams` and `JSON.stringify` |
 | Rust | Cargo release build with `Cargo.lock` | Axum and Serde on current-thread Tokio |
 | Swift | SwiftPM release build with `Package.resolved` | SwiftNIO with one event loop and Foundation JSON |
 | Java | JDK 21, standard JVM with TCP_NODELAY | JDK HttpServer with one request worker and fixed numeric JSON fields |
@@ -50,7 +51,9 @@ Each language renders the same three spheres over a checkerboard. The scene uses
 
 Full mode renders ten warmup frames and twelve measured frames at 320×180. Quick mode uses two warmups and four measurements at 96×54. The clock covers the render call through the completed RGB buffer. Compilation, instance startup, copying bytes out of Wasm, file I/O, hashing and PNG generation are outside the interval. Each invocation creates fresh output. The Voyd renderer has no Wasm imports. The driver checks the byte count and SHA-256 of every RGB frame against the two agreed reference images for that resolution, including during warmup.
 
-The table reports the median frame time and its reciprocal in frames per second. Inspect the PNGs in the output directory or read [the Voyd renderer](voyd/ray.voyd) to change the scene. An intentional scene change requires comparing all five renderers again before updating the reference hashes.
+The [JavaScript renderer](javascript/ray.mjs) uses ordinary JavaScript vectors and writes RGB bytes to a fresh `Uint8Array`. All ray calculations run in JavaScript. Both Node targets use the driver's Node executable in separate processes and share [one timing loop](runner/node-ray.mjs). Their report entries record the exact Node and V8 versions.
+
+The table reports the median frame time and its reciprocal in frames per second. Inspect the PNGs in the output directory or read [the Voyd renderer](voyd/ray.voyd) to change the scene. An intentional scene change requires comparing all six renderers again before updating the reference hashes.
 
 ## Measured example
 

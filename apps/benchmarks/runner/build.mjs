@@ -6,7 +6,7 @@ export const root = resolve(import.meta.dirname, "..");
 const bin = join(root, "build");
 const repo = resolve(root, "../..");
 
-export const builders = { voyd, rust, swift, java, go };
+export const builders = { voyd, javascript, rust, swift, java, go };
 
 export function build(name) {
   mkdirSync(bin, { recursive: true });
@@ -38,10 +38,18 @@ function voyd() {
     ["run", "build", "--filter=@voyd-lang/sdk...", "--output-logs=errors-only"],
     repo,
   );
+  return nodeTarget("voyd/main.mjs");
+}
+
+function javascript() {
+  return nodeTarget("javascript/main.mjs");
+}
+
+function nodeTarget(entry) {
   return [
     `Node ${process.version}, V8 ${process.versions.v8}`,
     process.execPath,
-    "voyd/main.mjs",
+    entry,
   ];
 }
 

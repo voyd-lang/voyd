@@ -20,7 +20,7 @@ const { values } = parseArgs({
 
 if (values.help) {
   console.log(
-    "npm run bench -- [--quick] [--workload all|server|ray] [--languages voyd,rust,swift,java,go] [--clients 1|2|4] [--out DIR]",
+    `npm run bench -- [--quick] [--workload all|server|ray] [--languages ${Object.keys(builders).join(",")}] [--clients 1|2|4] [--out DIR]`,
   );
   process.exit(0);
 }

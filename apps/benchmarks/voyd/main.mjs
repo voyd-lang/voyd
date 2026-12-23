@@ -1,8 +1,8 @@
 import { createSdk } from "@voyd-lang/sdk";
-import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { measureFrames } from "../runner/node-ray.mjs";
 
-const [mode, width, height, frames, directory] = process.argv.slice(2);
+const mode = process.argv[2];
 const sdk = createSdk();
 const options = {
   entryPath: join(import.meta.dirname, mode + ".voyd"),
@@ -25,14 +25,9 @@ if (mode === "server") {
   if (WebAssembly.Module.imports(module).length)
     throw new Error("Expected a self-contained renderer");
   const { render, $byteLen, $byte } = new WebAssembly.Instance(module).exports;
-  for (let i = 0; i < Number(frames); i++) {
-    const start = performance.now();
-    const pixels = render(Number(width), Number(height), i % 2);
-    const elapsed = performance.now() - start;
-    // Export and disk I/O happen after timing, as in the native runners.
+  measureFrames(render, (pixels) => {
     const rgb = Buffer.alloc($byteLen(pixels));
     for (let j = 0; j < rgb.length; j++) rgb[j] = $byte(pixels, j);
-    writeFileSync(join(directory, i + ".rgb"), rgb);
-    console.log(elapsed);
-  }
+    return rgb;
+  });
 }

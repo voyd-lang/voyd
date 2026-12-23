@@ -7,7 +7,7 @@ import { crc32, deflateSync } from "node:zlib";
 import { runtime } from "./build.mjs";
 import { median } from "./stats.mjs";
 
-// Both camera positions were independently rendered by all five programs.
+// All implementations must agree on both camera positions.
 // Hash the raw RGB bytes, so a single-target run has the same checks.
 const expected = {
   "320x180": [
