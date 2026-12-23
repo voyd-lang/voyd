@@ -65,8 +65,15 @@ export type ConformanceCompileResult =
  */
 export interface ConformanceCompilerAdapter {
   measure?(request: {
-    source: string; entryName: string; args: number[]; optimize: boolean;
-  }): Promise<{ value: number; peakLiveFrames: number; fullTableCopies: number }>;
+    source: string;
+    entryName: string;
+    args: number[];
+    optimize: boolean;
+  }): Promise<{
+    value: number;
+    peakLiveFrames: number;
+    fullTableCopies: number;
+  }>;
   compile(
     request: ConformanceCompileRequest,
   ): Promise<ConformanceCompileResult>;

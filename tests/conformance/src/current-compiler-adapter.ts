@@ -10,12 +10,14 @@ export const createCurrentCompilerAdapter = (): ConformanceCompilerAdapter => {
   const sdk = createSdk();
 
   return {
-    async measure({source,entryName,args,optimize}) {
-      const result=await sdk.compile({source,optimize,instrument:true});
-      if(!result.success) throw new Error(result.diagnostics.map(d=>d.message).join("\n"));
-      const report=await result.measure({entryName,args});
-      if(typeof report.value !== "number") throw new TypeError("Expected numeric measurement result");
-      return {...report,value:report.value};
+    async measure({ source, entryName, args, optimize }) {
+      const result = await sdk.compile({ source, optimize, instrument: true });
+      if (!result.success)
+        throw new Error(result.diagnostics.map((d) => d.message).join("\n"));
+      const report = await result.measure({ entryName, args });
+      if (typeof report.value !== "number")
+        throw new TypeError("Expected numeric measurement result");
+      return { ...report, value: report.value };
     },
     async compile(request): Promise<ConformanceCompileResult> {
       const result = await sdk.compile(request);
@@ -88,11 +90,16 @@ const createEffectHandler = ({
 
 export const normalizeRuntimeTrap = (
   error: unknown,
-): { name: string; message: string; span?: { file: string; start: number; end: number } } => {
+): {
+  name: string;
+  message: string;
+  span?: { file: string; start: number; end: number };
+} => {
   if (error instanceof VoydPanic) {
-    return { name:error.name, message:error.message, span:error.span };
+    return { name: error.name, message: error.message, span: error.span };
   }
-  if (error instanceof WebAssembly.RuntimeError) return { name:error.name, message:error.message };
+  if (error instanceof WebAssembly.RuntimeError)
+    return { name: error.name, message: error.message };
   throw error;
 };
 

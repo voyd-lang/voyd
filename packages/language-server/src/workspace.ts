@@ -2,7 +2,12 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import type { CompileOptions } from "@voyd-lang/compiler/analysis.js";
 import { detectSrcRootForPath } from "@voyd-lang/lib/resolve-package.js";
-import { analyzeProject, normalize, toFilePath, type ProjectAnalysis } from "./project.js";
+import {
+  analyzeProject,
+  normalize,
+  toFilePath,
+  type ProjectAnalysis,
+} from "./project.js";
 
 /** One editor session. A query reuses analysis only until an editor or disk
  * event. The compiler independently verifies contents on AST cache hits. */
@@ -51,13 +56,19 @@ export class Workspace {
 
 // Prefer open roots. A package and an application can share one directory
 // while importing different modules. Only use a root that reaches this file.
-function* candidateEntries(file: string, openDocuments: ReadonlyMap<string, string>) {
+function* candidateEntries(
+  file: string,
+  openDocuments: ReadonlyMap<string, string>,
+) {
   if (["main.voyd", "pkg.voyd"].includes(path.basename(file))) return;
   const root = detectSrcRootForPath(file);
   for (let dir = path.dirname(path.resolve(file)); ; dir = path.dirname(dir)) {
-    const entries = ["main.voyd", "pkg.voyd"].map((name) => normalize(path.join(dir, name)));
+    const entries = ["main.voyd", "pkg.voyd"].map((name) =>
+      normalize(path.join(dir, name)),
+    );
     for (const entry of entries) if (openDocuments.has(entry)) yield entry;
-    for (const entry of entries) if (!openDocuments.has(entry) && existsSync(entry)) yield entry;
+    for (const entry of entries)
+      if (!openDocuments.has(entry) && existsSync(entry)) yield entry;
     if (dir === root || dir === path.dirname(dir)) return;
   }
 }

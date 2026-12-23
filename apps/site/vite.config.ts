@@ -41,7 +41,12 @@ export default defineConfig({
   // Watch the generated reference bundle as a local module in dev.
   resolve: {
     alias: { "@voyd-lang/reference": reference },
-    conditions: ["module", "browser", "development|production", ...(process.env.NODE_ENV==="production"?[]:["voyd-source"])],
+    conditions: [
+      "module",
+      "browser",
+      "development|production",
+      ...(process.env.NODE_ENV === "production" ? [] : ["voyd-source"]),
+    ],
   },
   optimizeDeps: {
     exclude: ["@voyd-lang/reference", "@voyd-lang/sdk", "@voyd-lang/vx-dom"],

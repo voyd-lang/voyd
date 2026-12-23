@@ -16,10 +16,10 @@ export type BoundModule = {
   trusted: boolean;
   ast: Module;
   source: string;
-  symbols: Map<string,SymbolRef[]>;
-  exports: Map<string,SymbolRef[]>;
+  symbols: Map<string, SymbolRef[]>;
+  exports: Map<string, SymbolRef[]>;
   /** Lookup a possibly qualified name. Return [] for unresolved names. */
-  lookup(name:string, span?:Span): SymbolRef[];
+  lookup(name: string, span?: Span): SymbolRef[];
 };
 export type Program = {
   modules: BoundModule[];

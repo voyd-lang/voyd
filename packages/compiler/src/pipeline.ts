@@ -8,7 +8,7 @@ export * from "./analysis.js";
 export function compile(options: CompileOptions): CompileResult {
   const analysis = analyze(options);
   const { view, diagnostics } = analysis;
-  if (!view || diagnostics.some(d => d.severity === "error"))
+  if (!view || diagnostics.some((d) => d.severity === "error"))
     return { success: false, diagnostics, analysis };
   try {
     const sources = new Map(Object.entries(analysis.sources ?? {}));

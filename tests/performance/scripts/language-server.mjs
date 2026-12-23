@@ -3,12 +3,20 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
-import { Workspace, analyzeProject, hoverAtPosition, toFileUri } from "@voyd-lang/language-server";
+import {
+  Workspace,
+  analyzeProject,
+  hoverAtPosition,
+  toFileUri,
+} from "@voyd-lang/language-server";
 
 const count = positiveInteger("VOYD_LS_PERF_LEAF_COUNT", 500);
 const runs = positiveInteger("VOYD_LS_PERF_EDIT_RUNS", 5);
 const functionsPerLeaf = positiveInteger("VOYD_LS_PERF_FUNCTIONS", 1);
-const root = mkdtempSync(join(tmpdir(), "voyd-editor-bench-")).replaceAll("\\", "/");
+const root = mkdtempSync(join(tmpdir(), "voyd-editor-bench-")).replaceAll(
+  "\\",
+  "/",
+);
 try {
   const modules = Array.from({ length: count }, (_, i) => "leaf_" + i);
   const source = [
@@ -22,7 +30,9 @@ try {
   const openDocuments = new Map([[entryPath, source]]);
   modules.forEach((name) => openDocuments.set(file(name), leaf(name, 0)));
   const workspace = new Workspace();
-  openDocuments.forEach((text, modulePath) => workspace.update(toFileUri(modulePath), text));
+  openDocuments.forEach((text, modulePath) =>
+    workspace.update(toFileUri(modulePath), text),
+  );
   const initial = timed(() => workspace.project(uri));
   assert.deepEqual(initial.value.diagnostics, []);
   const cached = [];
@@ -39,9 +49,17 @@ try {
     assert.deepEqual(edit.value.diagnostics, clean.value.diagnostics);
     const offset = source.lastIndexOf(name + "()");
     const position = edit.value.documents.get(entryPath).positionAt(offset);
-    const hover = timed(() => hoverAtPosition({ analysis: workspace.project(uri), uri, position }));
-    assert.deepEqual(hover.value, hoverAtPosition({ analysis: clean.value, uri, position }));
-    assert.ok(hover.value.contents.value.includes("revision " + (i + 1)), "stale hover after edit");
+    const hover = timed(() =>
+      hoverAtPosition({ analysis: workspace.project(uri), uri, position }),
+    );
+    assert.deepEqual(
+      hover.value,
+      hoverAtPosition({ analysis: clean.value, uri, position }),
+    );
+    assert.ok(
+      hover.value.contents.value.includes("revision " + (i + 1)),
+      "stale hover after edit",
+    );
     cached.push(edit.ms);
     fresh.push(clean.ms);
     lookup.push(hover.ms);
@@ -65,7 +83,10 @@ try {
     ),
   );
   const threshold = Number(process.env.VOYD_LS_PERF_MIN_SPEEDUP ?? "0");
-  assert.ok(speedup >= threshold, "Post-edit speedup " + speedup + " is below " + threshold);
+  assert.ok(
+    speedup >= threshold,
+    "Post-edit speedup " + speedup + " is below " + threshold,
+  );
 } finally {
   rmSync(root, { recursive: true, force: true });
 }
@@ -75,14 +96,19 @@ function leaf(name, revision) {
     { length: functionsPerLeaf - 1 },
     (_, i) => "pub fn " + name + "_extra_" + i + "() -> i32\n  " + i + "\n",
   );
-  return ["/// revision " + revision, "pub fn " + name + "() -> i32 = " + revision, ...others].join(
-    "\n",
-  );
+  return [
+    "/// revision " + revision,
+    "pub fn " + name + "() -> i32 = " + revision,
+    ...others,
+  ].join("\n");
 }
 
 function positiveInteger(key, fallback) {
   const value = Number(process.env[key] ?? fallback);
-  assert.ok(Number.isSafeInteger(value) && value > 0, key + " must be a positive integer");
+  assert.ok(
+    Number.isSafeInteger(value) && value > 0,
+    key + " must be a positive integer",
+  );
   return value;
 }
 

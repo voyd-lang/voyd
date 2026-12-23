@@ -34,7 +34,8 @@ Use Node 26 with JSPI, npm 11 and the locked dependencies. Run `npm ci --include
 - Matching wide union implementations now uses known trait arguments and ordinary input types. A temporary comparison with exhaustive lookup agreed on all 280 outcomes, messages and source ranges. Direct tuples, bound tuples, partial trait constraints, ambiguous overloads and static method values were checked in both modes through 16 alternatives. The 514 inference checks and 41-program trait review still pass.
 - All 38 scope probes agreed with the expected outcomes in both modes after isolating the enclosing loop and function targets. The focused compiler, conformance and frozen run passed 861 checks, with three opt-in budgets skipped. `npm run check` passed.
 - Task-local handler captures passed 15 independent storage cases and a replay of 14 scheduling, shared access and failure cases per mode. The 498 conformance checks and 51 focused host and runtime checks passed, including real cancellation of a suspended writer.
+- Normalized formatting in 30 source files and compared parsed syntax before and after. Hashes and check passed. `npm run test:uncached` passed 17 workspace tasks, 820 Vitest and 29 native workspace cases, the grammar script, 11 tooling, 277 frozen, 6 source CLI and 9 distribution checks. Three budgets were skipped as intended.
 
 ## Next verification
 
-Audit runtime edge cases and run the root, affected, browser, measured and distribution lanes against the final checkout. No release, push or deployment.
+Review remaining application and implementation risks, then run root, affected, browser, measured and distribution lanes against the final checkout. No release, push or deployment.

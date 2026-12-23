@@ -6,20 +6,32 @@ import { ABI_SECTION, type Artifact, type Span } from "@voyd-lang/lib/abi.js";
 export class SourceLocations {
   private readonly mod: binaryen.Module;
   private readonly sources?: ReadonlyMap<string, string>;
-  private readonly files = new Map<string, { index: number; starts: number[] }>();
+  private readonly files = new Map<
+    string,
+    { index: number; starts: number[] }
+  >();
 
   constructor(mod: binaryen.Module, sources?: ReadonlyMap<string, string>) {
     this.mod = mod;
     this.sources = sources;
   }
 
-  attach(fn: binaryen.FunctionRef, spans: Map<binaryen.ExpressionRef, Span>): void {
+  attach(
+    fn: binaryen.FunctionRef,
+    spans: Map<binaryen.ExpressionRef, Span>,
+  ): void {
     if (!this.sources) return;
     for (const [expr, span] of spans) {
       const file = this.file(span.file);
       if (!file) continue;
       const line = findLine(file.starts, span.start);
-      this.mod.setDebugLocation(fn, expr, file.index, line + 1, span.start - file.starts[line]!);
+      this.mod.setDebugLocation(
+        fn,
+        expr,
+        file.index,
+        line + 1,
+        span.start - file.starts[line]!,
+      );
     }
   }
 
@@ -30,7 +42,9 @@ export class SourceLocations {
       // sections leaves those offsets unchanged. Never embed source contents.
       const { sourceMap } = this.mod.emitBinary("voyd.map");
       if (!sourceMap) throw new Error("Missing Binaryen source map");
-      const url = utf8(`data:application/json;charset=utf-8,${encodeURIComponent(sourceMap)}`);
+      const url = utf8(
+        `data:application/json;charset=utf-8,${encodeURIComponent(sourceMap)}`,
+      );
       sections.push(section("sourceMappingURL", lengthPrefixed(url)));
     }
     return concat([this.mod.emitBinary(), ...sections]);
@@ -46,7 +60,9 @@ export class SourceLocations {
       if (source.charCodeAt(i) === 10) starts.push(i + 1);
     }
     // Binaryen 125 writes source names directly into a quoted JSON string.
-    const index = this.mod.addDebugInfoFileName(JSON.stringify(path).slice(1, -1));
+    const index = this.mod.addDebugInfoFileName(
+      JSON.stringify(path).slice(1, -1),
+    );
     const file = { index, starts };
     this.files.set(path, file);
     return file;
@@ -68,7 +84,12 @@ function findLine(starts: number[], offset: number): number {
 // its fixed-size native stack. Append directly to support large debug data.
 function section(name: string, payload: Uint8Array): Uint8Array {
   const label = lengthPrefixed(utf8(name));
-  return concat([new Uint8Array([0]), leb128(label.length + payload.length), label, payload]);
+  return concat([
+    new Uint8Array([0]),
+    leb128(label.length + payload.length),
+    label,
+    payload,
+  ]);
 }
 
 function lengthPrefixed(data: Uint8Array): Uint8Array {
@@ -89,7 +110,9 @@ function utf8(text: string): Uint8Array {
 }
 
 function concat(parts: Uint8Array[]): Uint8Array {
-  const bytes = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
+  const bytes = new Uint8Array(
+    parts.reduce((total, part) => total + part.length, 0),
+  );
   let offset = 0;
   for (const part of parts) {
     bytes.set(part, offset);

@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs";
 import { createHighlighter } from "shiki";
 
 const syntaxFile = (name) =>
-  JSON.parse(readFileSync(new URL(`../syntaxes/${name}.json`, import.meta.url), "utf8"));
+  JSON.parse(
+    readFileSync(new URL(`../syntaxes/${name}.json`, import.meta.url), "utf8"),
+  );
 
 const highlighter = await createHighlighter({
   langs: [
@@ -30,7 +32,9 @@ function tokenize(code, language = "voyd") {
 
 function hasScope(tokens, text, scope) {
   assert.ok(
-    tokens.some((token) => token.text === text && token.scope === scope + ".voyd"),
+    tokens.some(
+      (token) => token.text === text && token.scope === scope + ".voyd",
+    ),
     `Expected ${JSON.stringify(text)} in ${scope}. Got ${JSON.stringify(tokens.filter((t) => t.text === text))}`,
   );
 }
@@ -71,10 +75,12 @@ hasScope(tokens, "/// Button state.", "comment.line.documentation");
 hasScope(tokens, "@effect", "entity.other.attribute-name");
 for (const keyword of ["object", "trait", "union", "test"])
   hasScope(tokens, keyword, "storage.type");
-for (const keyword of ["match", "with", "resume"]) hasScope(tokens, keyword, "keyword.control");
+for (const keyword of ["match", "with", "resume"])
+  hasScope(tokens, keyword, "keyword.control");
 for (const operator of ["?.", "??", "~", "..=", "::"])
   hasScope(tokens, operator, "keyword.operator.access");
-for (const tag of ["section", "strong", "button", "hr"]) hasScope(tokens, tag, "entity.name.tag");
+for (const tag of ["section", "strong", "button", "hr"])
+  hasScope(tokens, tag, "entity.name.tag");
 hasScope(tokens, "on_click", "entity.other.attribute-name");
 hasScope(tokens, "Msg", "entity.name.type");
 hasScope(tokens, "open", "keyword.other.effect-row");
@@ -86,15 +92,23 @@ hasScope(tokens, "0xCA_FEi64", "constant.numeric");
 hasScope(tokens, "0b1010_1001", "constant.numeric");
 hasScope(tokens, "\\$", "constant.character.escape");
 assert.equal(
-  tokens.filter((token) => token.scope === "meta.interpolation.voyd" && token.text === "${").length,
+  tokens.filter(
+    (token) => token.scope === "meta.interpolation.voyd" && token.text === "${",
+  ).length,
   1,
 );
-const fences = tokenize(["```voyd", "object Entry {}", "```"].join("\n"), "fences");
+const fences = tokenize(
+  ["```voyd", "object Entry {}", "```"].join("\n"),
+  "fences",
+);
 hasScope(fences, "Entry", "entity.name.type");
 highlighter.dispose();
 
 const config = JSON.parse(
-  readFileSync(new URL("../language-configuration.json", import.meta.url), "utf8"),
+  readFileSync(
+    new URL("../language-configuration.json", import.meta.url),
+    "utf8",
+  ),
 );
 const indents = new RegExp(config.indentationRules.increaseIndentPattern);
 for (const header of [

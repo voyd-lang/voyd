@@ -33,7 +33,9 @@ export function autoImportActions({
       !/unknown|not found|no matching|unresolved/i.test(diagnostic.message)
     )
       return [];
-    const name = /^[\p{ID_Start}_][\p{ID_Continue}_]*/u.exec(doc.getText(diagnostic.range))?.[0];
+    const name = /^[\p{ID_Start}_][\p{ID_Continue}_]*/u.exec(
+      doc.getText(diagnostic.range),
+    )?.[0];
     return name ? [{ name, diagnostic }] : [];
   });
   if (!missing.length) return [];
@@ -46,7 +48,12 @@ export function autoImportActions({
       const edit = insertImport(doc, statement);
       const source = TextDocument.applyEdits(doc, [edit]);
       const candidate = analysis.withSources(new Map([[file, source]]));
-      if (!candidate.imports?.some((i) => i.scope.file === file && i.name === name)) continue;
+      if (
+        !candidate.imports?.some(
+          (i) => i.scope.file === file && i.name === name,
+        )
+      )
+        continue;
       if (candidate.diagnostics.some((d) => d.severity === "error")) continue;
       actions.push({
         title: "Import " + sibling.path + "::" + name,
@@ -87,9 +94,14 @@ export function localModuleNames(
 }
 
 function packageRoot(analysis: ProjectAnalysis, directory: string) {
-  for (let dir = directory; dir !== analysis.sourceRoot; dir = path.dirname(dir)) {
+  for (
+    let dir = directory;
+    dir !== analysis.sourceRoot;
+    dir = path.dirname(dir)
+  ) {
     const manifest = normalize(path.join(dir, "pkg.voyd"));
-    if (analysis.openDocuments.has(manifest) || existsSync(manifest)) return dir;
+    if (analysis.openDocuments.has(manifest) || existsSync(manifest))
+      return dir;
     if (dir === path.dirname(dir)) break;
   }
   return analysis.sourceRoot;
@@ -106,7 +118,10 @@ function modulesInDirectory(analysis: ProjectAnalysis, dir: string) {
   const files = new Set<string>();
   for (const file of analysis.openDocuments.keys()) {
     const parent = path.dirname(file);
-    if (parent === dir || (path.basename(file) === "pkg.voyd" && path.dirname(parent) === dir)) {
+    if (
+      parent === dir ||
+      (path.basename(file) === "pkg.voyd" && path.dirname(parent) === dir)
+    ) {
       files.add(file);
     }
   }
@@ -114,7 +129,8 @@ function modulesInDirectory(analysis: ProjectAnalysis, dir: string) {
     for (const item of readdirSync(dir, { withFileTypes: true })) {
       const target = normalize(path.join(dir, item.name));
       if (item.isFile()) files.add(target);
-      if (item.isDirectory() && existsSync(target + "/pkg.voyd")) files.add(target + "/pkg.voyd");
+      if (item.isDirectory() && existsSync(target + "/pkg.voyd"))
+        files.add(target + "/pkg.voyd");
     }
   } catch {
     // Unsaved files can precede their directory on disk.
@@ -125,9 +141,16 @@ function modulesInDirectory(analysis: ProjectAnalysis, dir: string) {
     if (!item.endsWith(".voyd")) return [];
     const manifest = path.basename(item) === "pkg.voyd";
     if (manifest && path.dirname(item) === dir) return [];
-    const name = manifest ? path.basename(path.dirname(item)) : path.basename(item, ".voyd");
+    const name = manifest
+      ? path.basename(path.dirname(item))
+      : path.basename(item, ".voyd");
     if (!isName(name) || name === "pkg") return [];
-    if (files.has(normalize(path.join(dir, name)) + (manifest ? ".voyd" : "/pkg.voyd"))) return [];
+    if (
+      files.has(
+        normalize(path.join(dir, name)) + (manifest ? ".voyd" : "/pkg.voyd"),
+      )
+    )
+      return [];
     return [{ name, file: item }];
   });
 }

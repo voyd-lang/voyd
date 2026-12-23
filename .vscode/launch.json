@@ -7,7 +7,7 @@
       "name": "Run current Voyd file",
       "skipFiles": ["<node_internals>/**"],
       "program": "${workspaceFolder}/apps/cli/bin/vt.js",
-      "args": ["--run", "${file}"],
+      "args": ["--run", "--debug", "${file}"],
       "autoAttachChildProcesses": true
     },
     {

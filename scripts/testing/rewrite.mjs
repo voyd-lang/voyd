@@ -8,11 +8,19 @@ const env = { ...process.env };
 delete env.VOYD_THROUGH;
 delete env.VOYD_MEASURE;
 delete env.VOYD_CONFORMANCE_ADAPTER;
-const args = [join(root, "node_modules/vitest/vitest.mjs"), "run", "voyd-rewrite/language.test.ts"];
+const args = [
+  join(root, "node_modules/vitest/vitest.mjs"),
+  "run",
+  "voyd-rewrite/language.test.ts",
+];
 if (process.argv.includes("--measure")) {
   env.VOYD_MEASURE = "1";
   args.push("-t", "Implementation budgets");
 }
-const result = spawnSync(process.execPath, args, { cwd: root, env, stdio: "inherit" });
+const result = spawnSync(process.execPath, args, {
+  cwd: root,
+  env,
+  stdio: "inherit",
+});
 if (result.error) throw result.error;
 process.exitCode = result.status ?? 1;

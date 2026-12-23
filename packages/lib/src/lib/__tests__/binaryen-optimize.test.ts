@@ -29,7 +29,11 @@ it("isolates optimization settings even if the pass throws", () => {
     binaryen.setTrapsNeverHappen(true);
     const inherited = settings();
     vi.spyOn(mod, "optimize").mockImplementation(() => {
-      expect(settings()).toMatchObject({ closedWorld: false, fastMath: false, traps: false });
+      expect(settings()).toMatchObject({
+        closedWorld: false,
+        fastMath: false,
+        traps: false,
+      });
       throw new Error("pass failed");
     });
     expect(() => optimizeBinaryenModule(mod)).toThrow("pass failed");

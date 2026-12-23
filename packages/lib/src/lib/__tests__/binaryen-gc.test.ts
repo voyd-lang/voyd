@@ -10,11 +10,18 @@ it("uses one GC layout for construction, function parameters and typed reads", (
     const values = defineFixedArray(mod, binaryen.i64, "Values");
     const ref = () => mod.local.get(0, values.type);
     const last = mod.i32.sub(values.length(ref()), mod.i32.const(1));
-    mod.addFunction("last", values.type, binaryen.i64, [], values.get(ref(), last));
+    mod.addFunction(
+      "last",
+      values.type,
+      binaryen.i64,
+      [],
+      values.get(ref(), last),
+    );
     const locals: binaryen.Type[] = [];
     const prefix = Array.from({ length: 10_000 }, () => mod.i64.const(0, 0));
-    const array = values.create([...prefix, mod.local.get(0, binaryen.i64)], (type) =>
-      locals.push(type),
+    const array = values.create(
+      [...prefix, mod.local.get(0, binaryen.i64)],
+      (type) => locals.push(type),
     );
     mod.addFunction(
       "run",

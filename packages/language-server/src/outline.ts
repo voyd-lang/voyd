@@ -1,16 +1,26 @@
 import type { Module, Span } from "@voyd-lang/compiler/analysis.js";
-import { SymbolKind, type DocumentSymbol } from "vscode-languageserver/lib/node/main.js";
+import {
+  SymbolKind,
+  type DocumentSymbol,
+} from "vscode-languageserver/lib/node/main.js";
 import { type ProjectAnalysis, toFilePath, toRange } from "./project.js";
 
 type Declaration = Module["declarations"][number];
 type Name = { name: string; span: Span; nameSpan?: Span };
 
-export function documentSymbols(analysis: ProjectAnalysis, uri: string): DocumentSymbol[] {
+export function documentSymbols(
+  analysis: ProjectAnalysis,
+  uri: string,
+): DocumentSymbol[] {
   const file = toFilePath(uri);
   const doc = analysis.documents.get(file);
   const module = analysis.modules[file];
   if (!doc || !module) return [];
-  const symbol = (item: Name, kind: SymbolKind, children?: DocumentSymbol[]): DocumentSymbol => ({
+  const symbol = (
+    item: Name,
+    kind: SymbolKind,
+    children?: DocumentSymbol[],
+  ): DocumentSymbol => ({
     name: item.name,
     kind,
     range: toRange(doc, item.span),
@@ -24,11 +34,16 @@ export function documentSymbols(analysis: ProjectAnalysis, uri: string): Documen
       case "use":
         return [];
       case "mod":
-        return [symbol(decl, SymbolKind.Module, decl.declarations.flatMap(outline))];
+        return [
+          symbol(decl, SymbolKind.Module, decl.declarations.flatMap(outline)),
+        ];
       case "fn":
         return [
           symbol(
-            { ...decl, name: decl.test ? 'test "' + decl.test + '"' : decl.name },
+            {
+              ...decl,
+              name: decl.test ? 'test "' + decl.test + '"' : decl.name,
+            },
             SymbolKind.Function,
           ),
         ];

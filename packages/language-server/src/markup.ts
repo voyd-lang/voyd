@@ -1,4 +1,8 @@
-import { parse, type Definition, type Span } from "@voyd-lang/compiler/analysis.js";
+import {
+  parse,
+  type Definition,
+  type Span,
+} from "@voyd-lang/compiler/analysis.js";
 import {
   CompletionItemKind as Kind,
   type CompletionItem,
@@ -8,7 +12,10 @@ import type { TextDocument } from "vscode-languageserver-textdocument";
 import { declarationAt, sourceText, type Declaration } from "./declarations.js";
 import type { ProjectAnalysis } from "./project.js";
 
-type Element = { fn: Extract<Declaration, { kind: "fn" }>; definition: Definition };
+type Element = {
+  fn: Extract<Declaration, { kind: "fn" }>;
+  definition: Definition;
+};
 type Markup = {
   start: number;
   prefix: string;
@@ -20,14 +27,23 @@ type Markup = {
 
 /** Let the language parser distinguish a partial attribute from an embedded
  * Voyd expression. The tag can span lines, with quotes and nested braces. */
-export function markupAt(doc: TextDocument, offset: number): Markup | undefined {
+export function markupAt(
+  doc: TextDocument,
+  offset: number,
+): Markup | undefined {
   const source = doc.getText();
   const start = source.lastIndexOf("<", offset - 1);
   if (start < 0 || start >= offset) return;
   const fragment = source.slice(start + 1, offset);
-  if (!fragment.startsWith("/") && /[\p{ID_Continue}_)\]]$/u.test(source.slice(0, start))) return;
+  if (
+    !fragment.startsWith("/") &&
+    /[\p{ID_Continue}_)\]]$/u.test(source.slice(0, start))
+  )
+    return;
   if (fragment.includes(">") && !fragment.includes("{")) return;
-  const prefix = /(?<![\p{ID_Continue}_:-])[\p{ID_Continue}_:-]+$/u.exec(fragment)?.[0] ?? "";
+  const prefix =
+    /(?<![\p{ID_Continue}_:-])[\p{ID_Continue}_:-]+$/u.exec(fragment)?.[0] ??
+    "";
   const remaining = /^[\p{ID_Continue}_:-]*/u.exec(source.slice(offset))![0];
   const range = {
     start: doc.positionAt(offset - prefix.length),
@@ -39,12 +55,18 @@ export function markupAt(doc: TextDocument, offset: number): Markup | undefined 
     return parent ? { start, prefix, range, parent } : undefined;
   }
   const head = fragment.slice(0, fragment.length - prefix.length);
-  if (!/^[\p{ID_Start}_][\p{ID_Continue}_:-]*\s/u.test(head) || !/\s$/.test(head)) return;
+  if (
+    !/^[\p{ID_Start}_][\p{ID_Continue}_:-]*\s/u.test(head) ||
+    !/\s$/.test(head)
+  )
+    return;
   const probe = "fn probe() = <" + head + "/>";
   try {
     const decl = parse({ file: doc.uri, source: probe }).declarations[0];
     if (decl?.kind !== "fn" || decl.body?.kind !== "html") return;
-    const supplied = new Set(decl.body.attrs.map((attr) => attr.name.replaceAll("-", "_")));
+    const supplied = new Set(
+      decl.body.attrs.map((attr) => attr.name.replaceAll("-", "_")),
+    );
     return { start, prefix, range, tag: decl.body.name, supplied };
   } catch (error) {
     if (!(error instanceof Error && "diagnostic" in error)) throw error;
@@ -86,8 +108,11 @@ export function markupCompletions(
     if (markup.tag !== tag) continue;
     for (const param of fn.params) {
       const label = param.label;
-      if (!label || label === "children" || markup.supplied?.has(label)) continue;
-      const name = markup.prefix.includes("-") ? label.replaceAll("_", "-") : label;
+      if (!label || label === "children" || markup.supplied?.has(label))
+        continue;
+      const name = markup.prefix.includes("-")
+        ? label.replaceAll("_", "-")
+        : label;
       if (!name.startsWith(markup.prefix)) continue;
       result.push({
         label: name,
@@ -128,6 +153,8 @@ function closingTag(doc: TextDocument, start: number) {
     if (!(error instanceof Error && "diagnostic" in error)) throw error;
     const { span } = error.diagnostic as { span: Span };
     // A missing closing tag is reported at its unmatched opening delimiter.
-    return /^<([\p{ID_Start}_][\p{ID_Continue}_:-]*)/u.exec(source.slice(span.start))?.[1];
+    return /^<([\p{ID_Start}_][\p{ID_Continue}_:-]*)/u.exec(
+      source.slice(span.start),
+    )?.[1];
   }
 }

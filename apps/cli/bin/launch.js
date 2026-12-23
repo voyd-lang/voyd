@@ -41,7 +41,9 @@ export async function launch({ preferSource = false } = {}) {
       // retain their normal installed exports even when loaded by vt.
       env: {
         ...process.env,
-        TSX_TSCONFIG_PATH: fileURLToPath(new URL("../../../tsconfig.dev.json",import.meta.url)),
+        TSX_TSCONFIG_PATH: fileURLToPath(
+          new URL("../../../tsconfig.dev.json", import.meta.url),
+        ),
       },
     },
   );
