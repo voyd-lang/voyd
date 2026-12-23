@@ -1,3 +1,4 @@
+import type { State } from "./flow.js";
 import { retainRows } from "./callbacks.js";
 import type { Expr, Expression } from "../parser/ast.js";
 import { fail } from "../source.js";
@@ -24,7 +25,9 @@ export function branches(
   const context = { b, expected: discard ? undefined : expected, discard };
   const prefix: IR[] = [];
   const arms =
-    e.kind === "match" ? matchArms(context, e, prefix) : b.scoped(e.span, () => ifArms(context, e));
+    e.kind === "match"
+      ? matchArms(context, e, prefix)
+      : b.scoped(e.span, () => ifArms(context, e));
   const hint = discard
     ? b.types.get("void")
     : (expected ??
@@ -33,7 +36,11 @@ export function branches(
         b.scope.module,
         e.span,
       ));
-  const type = retainRows(b.types,hint,arms.map(arm=>arm.value.type));
+  const type = retainRows(
+    b.types,
+    hint,
+    arms.map((arm) => arm.value.type),
+  );
   const result = arms.reduceRight((rest, { condition, value }) => {
     const ir = discard ? value.ir : b.coerce(value, type, value.ir.span).ir;
     return condition ? select(e.span, type.id, condition, ir, rest) : ir;
@@ -61,14 +68,27 @@ export function guard(b: Body, e: Expr): Guard {
     const left = guard(b, e.left);
     const and = e.op === "and";
     const reach = and ? left.yes : left.no;
+    const before = b.flow.snapshot();
     const right = b.scoped(e.right.span, () => {
       refine(b, reach);
       return guard(b, e.right);
     });
-    const yes = new Map([...reach, ...right.yes]);
-    const no = new Map([...reach, ...right.no]);
+    // The RHS may have replaced storage narrowed by the left operand.
+    const valid = [...reach].filter(([name]) => {
+      const span = b.locals.get(name)!.span;
+      return (before.get(span) ?? 0) === b.revision(span);
+    });
+    const yes = new Map([...valid, ...right.yes]);
+    const no = new Map([...valid, ...right.no]);
     return {
-      ir: { kind: "binary", type: "bool", op: e.op, left: left.ir, right: right.ir, span: e.span },
+      ir: {
+        kind: "binary",
+        type: "bool",
+        op: e.op,
+        left: left.ir,
+        right: right.ir,
+        span: e.span,
+      },
       yes: and ? yes : common(b, left.yes, yes),
       no: and ? common(b, left.no, no) : no,
     };
@@ -78,20 +98,34 @@ export function guard(b: Body, e: Expr): Guard {
 
 function ifArms({ b, expected, discard }: Context, e: Expression<"if">): Arm[] {
   const last = e.branches.length - 1;
-  if (!discard && e.branches[last]?.condition) fail(e.span, "A value-producing if needs an else");
-  return e.branches.map(({ condition, body, span }, index) => {
-    if (!condition && index !== last) fail(span, "The else clause must be last");
+  if (!discard && e.branches[last]?.condition)
+    fail(e.span, "A value-producing if needs an else");
+  const entry = b.flow.snapshot(),
+    paths: State[] = [];
+  const arms = e.branches.map(({ condition, body, span }, index) => {
+    if (!condition && index !== last)
+      fail(span, "The else clause must be last");
     const test = condition && guard(b, condition);
+    const next = b.flow.snapshot();
     const value = b.scoped(body.span, () => {
       if (test) refine(b, test.yes);
       return b.expr(body, expected, discard);
     });
+    if (value.type.id !== "never") paths.push(b.flow.snapshot());
+    b.flow.restore(next);
     if (test) refine(b, test.no);
     return { condition: test?.ir, value };
   });
+  if (e.branches[last]?.condition) paths.push(b.flow.snapshot());
+  b.flow.join(entry, paths);
+  return arms;
 }
 
-function matchArms({ b, expected, discard }: Context, e: Expression<"match">, prefix: IR[]): Arm[] {
+function matchArms(
+  { b, expected, discard }: Context,
+  e: Expression<"match">,
+  prefix: IR[],
+): Arm[] {
   const source = b.expr(e.value);
   const value = { type: source.type, ir: b.store(source.ir, prefix) };
   const plans = planMatch({
@@ -103,8 +137,11 @@ function matchArms({ b, expected, discard }: Context, e: Expression<"match">, pr
     span: e.span,
     patterns: e.cases.map((c) => c.pattern),
   });
-  return e.cases.map(({ span, body }, index) =>
+  const entry = b.flow.snapshot(),
+    paths: State[] = [];
+  const arms = e.cases.map(({ span, body }, index) =>
     b.scoped(span, () => {
+      b.flow.restore(entry);
       const plan = plans[index]!;
       if (plan.narrowed && e.value.kind === "name") {
         refine(b, new Map([[e.value.name, plan.narrowed]]));
@@ -113,6 +150,7 @@ function matchArms({ b, expected, discard }: Context, e: Expression<"match">, pr
         b.bindPattern({ kind: "bind", name, span }, value, false),
       );
       const result = b.expr(body, expected, discard);
+      if (result.type.id !== "never") paths.push(b.flow.snapshot());
       return {
         // Exhaustiveness proves the final pattern if no earlier guard succeeded.
         condition: index === e.cases.length - 1 ? undefined : plan.condition,
@@ -120,18 +158,37 @@ function matchArms({ b, expected, discard }: Context, e: Expression<"match">, pr
       };
     }),
   );
+  b.flow.join(entry, paths);
+  return arms;
 }
 
 function typeGuard(b: Body, e: Expression<"is">): Guard {
   const { types, scope } = b;
   const value = b.expr(e.value);
-  const input = value.type.kind === "param" && value.type.bound ? value.type.bound : value.type;
+  const input =
+    value.type.kind === "param" && value.type.bound
+      ? value.type.bound
+      : value.type;
   const target = e.type;
-  const chosen = resolveTest({ types, scope, declared: declaredType(b, e.value) }, target, input);
+  const chosen = resolveTest(
+    { types, scope, declared: declaredType(b, e.value) },
+    target,
+    input,
+  );
   const all = options(input);
   const selected = options(chosen);
-  if (selected.some((t) => t.kind !== "object" || !all.some((a) => same(a, t)))) {
-    fail(target.span, "Type " + chosen.id + " is not an alternative of " + input.id, "match");
+  if (
+    selected.some(
+      (t) =>
+        (t.kind !== "object" && t.kind !== "param") ||
+        !all.some((a) => same(a, t)),
+    )
+  ) {
+    fail(
+      target.span,
+      "Type " + chosen.id + " is not an alternative of " + input.id,
+      "match",
+    );
   }
   const prefix: IR[] = [];
   const stable = selected.length === 1 ? value.ir : b.store(value.ir, prefix);
@@ -142,7 +199,14 @@ function typeGuard(b: Body, e: Expression<"is">): Guard {
     }),
   );
   const test = tests.reduce(
-    (left, right): IR => ({ kind: "binary", type: "bool", op: "or", span: e.span, left, right }),
+    (left, right): IR => ({
+      kind: "binary",
+      type: "bool",
+      op: "or",
+      span: e.span,
+      left,
+      right,
+    }),
   );
   const yes: Facts = new Map();
   const no: Facts = new Map();
@@ -151,7 +215,11 @@ function typeGuard(b: Body, e: Expression<"is">): Guard {
     const rest = all.filter((a) => !selected.some((t) => same(a, t)));
     if (rest.length) no.set(e.value.name, types.union(rest, e.span));
   }
-  return { ir: prefix.length ? block([...prefix, test], e.span) : test, yes, no };
+  return {
+    ir: prefix.length ? block([...prefix, test], e.span) : test,
+    yes,
+    no,
+  };
 }
 
 function declaredType(b: Body, e: Expr) {
@@ -159,7 +227,7 @@ function declaredType(b: Body, e: Expr) {
 }
 
 /** A narrower read does not turn a union slot into a writable variant. */
-function refine(b: Body, facts: Facts) {
+export function refine(b: Body, facts: Facts) {
   for (const [name, type] of facts) {
     const binding = b.local(name);
     if (!binding || same(binding.value.type, type)) continue;

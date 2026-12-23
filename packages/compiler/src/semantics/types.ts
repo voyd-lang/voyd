@@ -73,6 +73,12 @@ export const byName = (m: BoundModule, name: string, span?: Span) =>
   m
     .lookup(name, span)
     .find((r) => ["alias", "object", "union", "trait"].includes(r.decl.kind));
+/** An alias can fix, reorder, or wrap a family's parameters. Qualified
+ * members take the parameters visible at the alias, in its lexical scope. */
+export const typeParameters = (ref: SymbolRef) => {
+  const { decl, module } = ref.owner?.decl.kind === "alias" ? ref.owner : ref;
+  return { module, generics: "generics" in decl ? decl.generics : [] };
+};
 export const typeKey = (name: string, args: Ty[]) =>
   args.length ? name + "<" + args.map((a) => a.id).join(",") + ">" : name;
 
@@ -234,6 +240,16 @@ export class Types {
 
   instantiate(ref: SymbolRef, args: Ty[], span: Span): Ty {
     const { decl, module } = ref;
+    if (ref.owner?.decl.kind === "alias") {
+      // Resolve the family before looking in the nominal instance cache.
+      // The alias's arguments can differ from the member's canonical ones.
+      const family = this.instantiate(ref.owner, args, span);
+      const member = family.variants.find(
+        (variant) => variant.origin?.id === ref.id,
+      );
+      if (!member) fail(span, "Unknown variant " + decl.name, "resolve");
+      return member;
+    }
     if (
       decl.kind !== "alias" &&
       decl.kind !== "object" &&

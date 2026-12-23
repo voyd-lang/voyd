@@ -4,11 +4,13 @@ import type { Body } from "./body.js";
 import { checkStorageRow } from "./callbacks.js";
 import type { IR } from "./codegen-view/index.js";
 import { block, runtime, snapshot, type Value } from "./ir.js";
+import { matchingAliases } from "./patterns/variants.js";
 import { infer, substitute } from "./relations.js";
 import {
   byName,
   fieldVisible,
   options,
+  typeParameters,
   type Member,
   type Ty,
 } from "./types.js";
@@ -25,7 +27,8 @@ export function construct(
   expected?: Ty,
 ): Value {
   const { span } = e;
-  const object = e.type ? constructionType(b, e.type, expected) : undefined;
+  const plan = e.type ? constructionPlan(b, e.type, expected) : undefined;
+  const object = plan?.type;
   if (object && object.kind !== "object")
     fail(
       span,
@@ -76,7 +79,9 @@ export function construct(
     }
     return entry;
   });
-  const target = context && substitute(b.types, context, slots);
+  const target =
+    plan?.specialize?.(slots) ??
+    (context && substitute(b.types, context, slots));
   if (object && target && b.unresolved(target))
     fail(span, "Cannot infer type arguments for " + object.name);
   const fields = new Map<string, Member>();
@@ -151,17 +156,53 @@ export function construct(
 }
 
 export function constructionType(b: Body, node: TypeNode, expected?: Ty): Ty {
+  return constructionPlan(b, node, expected).type;
+}
+
+type ConstructionPlan = {
+  type: Ty;
+  specialize?: (slots: Map<string, Ty>) => Ty;
+};
+
+function constructionPlan(
+  b: Body,
+  node: TypeNode,
+  expected?: Ty,
+): ConstructionPlan {
   if (node.kind !== "name") fail(node.span, "Expected nominal type");
   const ref = byName(b.scope.module, node.name, node.span);
   if (!ref || !("generics" in ref.decl))
     fail(node.span, "Unknown object " + node.name, "resolve");
-  if (!node.args.length && ref.decl.generics.length) {
-    const hinted =
-      expected && options(expected).filter((t) => t.origin?.id === ref.id);
-    if (hinted?.length === 1) return hinted[0]!;
-    const env = b.types.variables(ref.decl.generics, ref.module);
-    return b.types.instantiate(ref, [...env.values()], node.span);
+  const { generics, module } = typeParameters(ref);
+  if (node.args.length || !generics.length)
+    return { type: b.types.resolve(node, b.scope) };
+  const aliased = ref.decl.kind === "alias" || ref.owner?.decl.kind === "alias";
+  const hints = expected ? options(expected) : [];
+  if (!aliased) {
+    const candidates = hints.filter((t) => t.origin?.id === ref.id);
+    if (candidates.length === 1) return { type: candidates[0]! };
   }
-  const t = b.types.resolve(node, b.scope);
-  return t;
+  const params = [...b.types.variables(generics, module).values()];
+  const template = b.types.instantiate(ref, params, node.span);
+  if (!aliased) return { type: template };
+  // A transparent alias can reorder or constrain parameters. Infer against
+  // its target but check the original alias again after field inference.
+  const candidates = matchingAliases({
+    types: b.types,
+    ref,
+    span: node.span,
+    objects: hints,
+    params,
+    alias: template,
+  });
+  if (candidates.length === 1) return { type: candidates[0]! };
+  return {
+    type: template,
+    specialize: (fields) =>
+      b.types.instantiate(
+        ref,
+        params.map((t) => substitute(b.types, t, fields)),
+        node.span,
+      ),
+  };
 }

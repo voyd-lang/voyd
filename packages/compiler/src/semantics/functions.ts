@@ -223,11 +223,13 @@ export function lift(
     result,
   );
   const child = new Body(b.world, fn, b.scope);
+  if (mode !== "value") child.flow = b.flow;
   refs.forEach(([name, source], i) => {
     const { type } = source.value,
       slot = get(span, i, captures[i]!.type);
     const binding: Binding = {
       ...source,
+      declared: mode === "value" ? undefined : source.declared,
       value:
         slot.type === "$place" ? atPlace(type, slot, name) : { type, ir: slot },
     };
@@ -260,7 +262,7 @@ export function freeNames(expr: Expr, params: Set<string>, uses?: Access[]) {
       case "name":
         if (!scope.has(e.name)) {
           names.set(e.name, e.span);
-          uses?.push({ root: e.name, path: e.name, span: e.span });
+          uses?.push({ root: e.name, path: segment(e.name), span: e.span });
         }
         break;
       case "let":
@@ -303,7 +305,7 @@ export function freeNames(expr: Expr, params: Set<string>, uses?: Access[]) {
           names.set(root.name, root.span);
           uses?.push({
             root: root.name,
-            path: [root.name, ...path].join("."),
+            path: [segment(root.name), ...path].join("."),
             span: e.span,
           });
         }

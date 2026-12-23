@@ -1,0 +1,91 @@
+object Number { item: i32 }
+object Text { item: String }
+type Entry = Number | Text
+
+fn replace(~x: Entry) -> i32
+  x = Text { item: "new" }
+  1
+
+pub fn sibling_arm() -> i32
+  var x: Entry = Number { item: 42 }
+  let other: Entry = Text { item: "data" }
+  if x is Number:
+    match other
+      Number:
+        replace(~x)
+        0
+      Text: x.item
+  else: 0
+
+pub fn early_exit() -> i32
+  var x: Entry = Number { item: 42 }
+  if x is Number:
+    if x.item < 0:
+      replace(~x)
+      return 0
+    x.item
+  else: 0
+
+pub fn while_guard() -> i32
+  var x: Entry = Number { item: 42 }
+  var value = 0
+  while x is Number:
+    value = x.item
+    replace(~x)
+  value
+
+pub fn fallback() -> i32
+  let x: Entry = Number { item: 42 }
+  match x
+    Text: 0
+    else: x.item
+
+trait Ticker
+  fn next(self) -> i32
+
+fn tick() = Ticker::next()
+
+pub fn saved_before_call() -> i32
+  var x: Entry = Number { item: 42 }
+  if x is Number:
+    try
+      let saved = x.item
+      tick()
+      saved
+    Ticker::next(tail):
+      replace(~x)
+      tail(1)
+  else: 0
+
+pub fn read_only_clause() -> i32
+  var x: Entry = Number { item: 42 }
+  if x is Number:
+    try
+      tick() + x.item / 2
+    Ticker::next(tail):
+      tail(x.item / 2)
+  else: 0
+
+pub fn recheck() -> i32
+  var x: Entry = Number { item: 1 }
+  try
+    if x is Number:
+      tick()
+      if x is Text then: x.item.byte_len() + 39 else: 0
+    else: 0
+  Ticker::next(tail):
+    replace(~x)
+    tail(1)
+
+pub fn shadowed_clause() -> i32
+  var x: Entry = Number { item: 42 }
+  if x is Number:
+    try
+      try
+        tick()
+        x.item
+      Ticker::next(tail): tail(0)
+    Ticker::next(tail):
+      replace(~x)
+      tail(0)
+  else: 0

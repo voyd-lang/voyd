@@ -1,0 +1,19 @@
+object Number { item: i32 }
+object Text { item: String }
+type Entry = Number | Text
+
+trait Ticker
+  fn next(self) -> i32
+
+fn tick() = Ticker::next()
+
+pub fn main() -> i32
+  var x: Entry = Number { item: 42 }
+  if x is Number:
+    try
+      tick() + tick()
+    Ticker::next(tail):
+      let previous = x.item
+      x = Text { item: "new" }
+      tail(previous)
+  else: 0

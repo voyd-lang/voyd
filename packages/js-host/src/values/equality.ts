@@ -6,6 +6,12 @@ import { SharedCell } from "./ref.js";
 export const equalityPrimitives: Primitives = {
   equal: (ctx, site, [left, right]) =>
     equals({ ctx, type: site.types?.[0] ?? site.inputs[0], left, right }),
+  hash_value: (ctx, site, [value, sink]) => {
+    sink.hash = mix(
+      sink.hash,
+      hashKey(ctx, site.types?.[0] ?? site.inputs[0], value),
+    );
+  },
   hasher_write: (ctx, site, [sink, bytes]) => {
     for (const byte of bytes) {
       if (byte < 0 || byte > 255)

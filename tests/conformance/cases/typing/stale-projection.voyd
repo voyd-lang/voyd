@@ -1,0 +1,15 @@
+object Number { item: i32 }
+object Text { item: String }
+type Entry = Number | Text
+
+fn replace(~x: Entry) -> i32
+  x = Text { item: "new" }
+  1
+
+fn put(~dest: i32, value: i32) -> void
+  dest = value
+
+pub fn main() -> void
+  var x: Entry = Number { item: 42 }
+  if x is Number:
+    put(~x.item, replace(~x))

@@ -154,3 +154,20 @@ pub fn nested_patterns() -> i32
   assert(classify(empty, empty) == 0 and classify(one, empty) == 70)
   assert(classify(empty, two) == 5)
   classify(one, two)
+
+type Count = Client<i32>
+type Name = Client<String>
+
+fn specialized_score(s: Count | Name) -> i32
+  match s
+    Count::Ready { value }: value
+    Name::Ready { value }: value.byte_len()
+    Count::Empty: -1
+    Name::Empty: -2
+
+pub fn specialized_aliases() -> i32
+  let a = Count::Ready(value: 40)
+  let b: Name::Ready = Name::Ready { value: "hi" }
+  assert(specialized_score(Count::Empty {}) == -1)
+  assert(specialized_score(Name::Empty {}) == -2)
+  specialized_score(a) + specialized_score(b)

@@ -11,6 +11,7 @@ Use the calling convention in [abi.md](abi.md). Each name below is the literal W
 | `tuple`, `array` | items | JS array |
 | `range` | start, end (null for omitted bounds) | Range. `site.name` is inclusive or exclusive |
 | `equal` | left, right | bool. Use `site.types[0]` for declared shape or custom Eq. The type table's equality and hash entries are internal Wasm function ids |
+| `hash_value` | value, hasher | void. Hash the selected shape with the same key policy as `equal`, including nested custom witnesses |
 | `hasher_write` | hasher, bytes | void |
 | `string`, `text`, `concat` | none / fragments / left, right | Literal from `site.name` / interpolation using the declared `site.types` / concatenation |
 | `string_byte_len`, `string_rune_len`, `string_to_string`, `string_as_slice` | string or slice | i32 / i32 / String / StringSlice |

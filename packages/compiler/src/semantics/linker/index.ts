@@ -189,14 +189,30 @@ class Linker {
 
   #namespace(ref: SymbolRef): Namespace | undefined {
     const { decl } = ref;
-    if (decl.kind !== "alias" || decl.type.kind !== "name")
-      return this.#members.get(ref);
+    const cached = this.#members.get(ref);
+    if (cached || decl.kind !== "alias" || decl.type.kind !== "name")
+      return cached;
     if (this.#resolving.has(ref)) return;
     this.#resolving.add(ref);
     try {
       const target = this.#walk(ref.module, decl.type.name, decl.type.span)
         .refs[0];
-      return target && this.#namespace(target);
+      const members = target && this.#namespace(target);
+      if (!members || (!decl.generics.length && !decl.type.args.length))
+        return members;
+      // Preserve the defining module and nominal declaration. Only the path
+      // used to specialize the variant changes, including across re-exports.
+      const projected: Namespace = new Map();
+      for (const [name, group] of members) {
+        projected.set(
+          name,
+          group.map((member) =>
+            member.decl.kind === "object" ? { ...member, owner: ref } : member,
+          ),
+        );
+      }
+      this.#members.set(ref, projected);
+      return projected;
     } finally {
       this.#resolving.delete(ref);
     }

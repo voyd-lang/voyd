@@ -24,6 +24,9 @@ export type Candidate = Scope & {
   trait?: Ty;
   /** Calls through an existential receiver dispatch on the dynamic type. */
   dynamic?: boolean;
+  /** The standard data traits have compiler-provided witnesses when no
+   * user implementation applies. Their contracts still come from Voyd. */
+  derived?: "equal" | "hash_value";
   operation?: boolean;
 };
 export type Signature = Candidate & {
@@ -146,7 +149,45 @@ export class Catalog {
             traits.push({ ...req, receiver, dynamic: true });
       }
     }
+    const derived = this.derivedMethod({ receiver, name, selected, traits });
+    if (derived) traits.push(derived);
     return [inherent, traits];
+  }
+
+  private derivedMethod({
+    receiver,
+    name,
+    selected,
+    traits,
+  }: {
+    receiver: Ty;
+    name: string;
+    selected?: Ty;
+    traits: Candidate[];
+  }): Candidate | undefined {
+    const kind = name === "eq" ? "Eq" : name === "hash" ? "Hash" : undefined;
+    if (
+      !kind ||
+      !this.types.std.has(kind) ||
+      (selected && selected.origin?.id !== kind)
+    )
+      return;
+    const trait = this.types.standard(kind, [receiver]);
+    if (selected && !same(selected, trait)) return;
+    if (
+      traits.some((c) => c.trait && same(c.trait, trait)) ||
+      !this.derives(receiver, kind)
+    )
+      return;
+    const requirement = this.requirements(trait).find(
+      (c) => c.decl.name === name,
+    );
+    if (!requirement) return;
+    return {
+      ...requirement,
+      receiver,
+      derived: kind === "Eq" ? "equal" : "hash_value",
+    };
   }
 
   requirements(trait: Ty): Candidate[] {
@@ -192,6 +233,10 @@ export class Catalog {
       this.derives(t, trait.name)
     )
       return true;
+    return this.explicit(t, trait);
+  }
+
+  private explicit(t: Ty, trait: Ty) {
     const key = t.id + " as " + trait.id;
     if (this.active.has(key)) return false;
     this.active.add(key);
@@ -211,7 +256,14 @@ export class Catalog {
     if (t.kind === "fn" || t.kind === "trait" || t.kind === "param")
       return false;
     if (t.origin?.id === "Ref") return true;
-    const check = (v: Ty) => this.derives(v, kind, seen);
+    const check = (v: Ty) => {
+      if (this.derives(v, kind, seen)) return true;
+      const trait = this.types.standard(kind, [v]);
+      return (
+        this.dependencies(v).some((d) => same(d, trait)) ||
+        this.explicit(v, trait)
+      );
+    };
     if (t.kind === "builtin")
       return (
         ["StringSlice", "Bytes", "Array", "FixedArray", "Range"].includes(

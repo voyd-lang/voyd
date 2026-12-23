@@ -23,6 +23,8 @@ From the repository root, use `npm run test:rewrite` for the frozen harness, `np
 
 ## Unions and patterns
 
+- `runtime.unions.specialized-aliases` and `typing.fixed-alias.rejected` check specialization through qualified member aliases, including variants without fields. `runtime.refinements` exercises independent arms, early returns, rechecked loop conditions and the remaining alternatives at a fallback.
+
 - Existing alternatives, narrowing scope and widening use [native 140–163](../../voyd-rewrite/language.voyd#L140-L163) and [harness 107](../../voyd-rewrite/language.test.ts#L107). `modules.packages.narrowing` tests contextual names from an imported union through `and`, `or` and `not`. `runtime.unions.inferred-returns` combines early and final results in a function and a lambda.
 - `runtime.unions.reordered-members` exchanges `A | B` and `B | A` through exact writable parameters. `runtime.unions.named-family` does the same in both directions for a declaration and an alias of its qualified members. `runtime.unions.generic-members` preserves specialization. `typing.generic-alias-storage.rejected` rejects a changed type argument.
 - `runtime.unions.distinct-families` dispatches identical payloads by origin. `typing.family-identity.rejected` and `typing.generic-family-identity.rejected` reject interchange across families. `runtime.unions.structural-payload` and [harness 90](../../voyd-rewrite/language.test.ts#L90) distinguish a field from a direct alternative.
@@ -45,6 +47,9 @@ From the repository root, use `npm run test:rewrite` for the frozen harness, `np
 - [harness 183–200](../../voyd-rewrite/language.test.ts#L183-L200) and [harness 302](../../voyd-rewrite/language.test.ts#L302) cover overload ambiguity, result-only differences, method priority and permission failure. `runtime.calls.method-fallback` exercises UFCS when arguments exclude the method. `typing.permission-overload.rejected`, `effects.overload.rejected` and `effects.method-priority.rejected` check that permission and effects cannot select another overload.
 
 ## Mutation and sharing
+
+- `typing.stale-guard`, `typing.stale-loop`, `typing.stale-write` and `typing.stale-projection` reject assumptions about a replaced variant. `typing.stale-install`, `typing.stale-request`, `typing.stale-handler` and `typing.stale-default` extend that rule to effectful receiver installation, repeated invocations and default arguments. `runtime.refinements` verifies safe reads and shadowed handlers.
+- `runtime.keys.witnesses` and `runtime.keys.nested-custom` use derived trait dispatch and explicit nested equality and hash implementations.
 
 - `runtime.inference.mutable-union` and `typing.narrowed-lend.rejected` cover exact writable types and invalidating a refinement after replacement. `effects.precise-loans.independent-fields`, `effects.precise-loans.disjoint-in-time` and `effects.handler-capture.rejected` distinguish active loans, siblings and completed accesses.
 - [native 442–498](../../voyd-rewrite/language.voyd#L442-L498) checks value copies, forwarding, labeled writes, generic precision, siblings and argument reads. `runtime.storage.siblings`, `runtime.storage.nested-replacement` and `runtime.storage.constrained-writes` extend this to nested fields, callbacks and intersections. `runtime.wide-values.array-growth` retains an element and owner over growth.

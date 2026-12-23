@@ -111,6 +111,11 @@ export function stageArguments(
     }
   }
   defaults(b, { params, scope, ordered, items: prepare, span });
+  // Access starts after omitted defaults, which can also perform operations.
+  for (const [i, positions] of binding.entries()) {
+    if (positions.some((index) => params[index]!.decl.mutable))
+      b.checkProjection(values[i]!);
+  }
   return { prepare, ordered, paths };
 }
 

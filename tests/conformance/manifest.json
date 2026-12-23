@@ -1117,6 +1117,103 @@
             "kind": "equals",
             "value": 42
           }
+        },
+        {
+          "id": "runtime.keys.witnesses",
+          "title": "derived witnesses support explicit trait values, bounds and custom hash delegation",
+          "entryName": "witnesses",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.keys.nested-custom",
+          "title": "a nested custom key can hide a callback from derived comparison and hashing",
+          "entryName": "nested_custom",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        }
+      ]
+    },
+    {
+      "id": "runtime.refinements",
+      "entry": "cases/runtime/refinements.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "runtime.refinements.sibling-arm",
+          "title": "a write in an exclusive match arm does not affect another arm",
+          "entryName": "sibling_arm",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.refinements.early-exit",
+          "title": "a returning path cannot invalidate the continuing path",
+          "entryName": "early_exit",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.refinements.while-guard",
+          "title": "each while test refines storage for that iteration",
+          "entryName": "while_guard",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.refinements.fallback",
+          "title": "a wildcard narrows the scrutinee to the remaining alternative",
+          "entryName": "fallback",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.refinements.saved-before-call",
+          "title": "a read before a request sees the original alternative",
+          "entryName": "saved_before_call",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.refinements.read-only-clause",
+          "title": "a read-only handler preserves the caller's refinement",
+          "entryName": "read_only_clause",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.refinements.recheck",
+          "title": "a new guard can narrow storage replaced during a request",
+          "entryName": "recheck",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.refinements.shadowed-clause",
+          "title": "the nearest handler controls the effect on captured storage",
+          "entryName": "shadowed_clause",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
         }
       ]
     },
@@ -1274,6 +1371,15 @@
           "expect": {
             "kind": "equals",
             "value": 122
+          }
+        },
+        {
+          "id": "runtime.unions.specialized-aliases",
+          "title": "qualified aliases retain fixed parameters for constructors and exhaustive patterns",
+          "entryName": "specialized_aliases",
+          "expect": {
+            "kind": "equals",
+            "value": 42
           }
         }
       ]
@@ -1647,6 +1753,23 @@
       ]
     },
     {
+      "id": "typing.fixed-alias",
+      "entry": "cases/typing/fixed-alias.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.fixed-alias.rejected",
+          "title": "a unit member still carries the declaring union's type argument",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "Labels::Empty {}",
+            "code": "type",
+            "mentions": ["Empty"]
+          }
+        }
+      ]
+    },
+    {
       "id": "typing.generic-alias-storage",
       "entry": "cases/typing/generic-alias-storage.voyd",
       "modes": ["debug", "optimized"],
@@ -1922,6 +2045,142 @@
             "kind": "diagnostic",
             "code": "access",
             "at": "point.x = 2"
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.stale-default",
+      "entry": "cases/typing/stale-default.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.stale-default.rejected",
+          "title": "an effectful default can replace the owner of a pending writable projection",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "x.item",
+            "code": "access",
+            "mentions": ["variant"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.stale-guard",
+      "entry": "cases/typing/stale-guard.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.stale-guard.rejected",
+          "title": "replacement in a short-circuit operand invalidates the guard",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "x.item",
+            "code": "type",
+            "mentions": ["item"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.stale-handler",
+      "entry": "cases/typing/stale-handler.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.stale-handler.rejected",
+          "title": "a handler can run again after replacing an outer variant",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "x.item",
+            "code": "type",
+            "mentions": ["item"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.stale-install",
+      "entry": "cases/typing/stale-install.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.stale-install.rejected",
+          "title": "installation evaluates the receiver before checking the body",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "x.item",
+            "code": "type",
+            "mentions": ["item"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.stale-loop",
+      "entry": "cases/typing/stale-loop.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.stale-loop.rejected",
+          "title": "loop entry cannot assume an alternative replaced before continue",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "x.item",
+            "code": "type",
+            "mentions": ["item"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.stale-projection",
+      "entry": "cases/typing/stale-projection.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.stale-projection.rejected",
+          "title": "a later argument cannot invalidate the variant of a pending field loan",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "x.item",
+            "code": "access",
+            "mentions": ["variant"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.stale-request",
+      "entry": "cases/typing/stale-request.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.stale-request.rejected",
+          "title": "a transitive request can invalidate a narrowed slot",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "x.item",
+            "code": "type",
+            "mentions": ["item"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.stale-write",
+      "entry": "cases/typing/stale-write.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.stale-write.rejected",
+          "title": "a variant projection must still be valid when the right operand finishes",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "x.item",
+            "code": "access",
+            "mentions": ["variant"]
           }
         }
       ]

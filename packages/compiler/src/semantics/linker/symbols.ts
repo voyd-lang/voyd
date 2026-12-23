@@ -25,7 +25,12 @@ export function bind(
     return true;
   }
   if (
-    current.some((item) => item.decl === ref.decl && item.module === ref.module)
+    current.some(
+      (item) =>
+        item.decl === ref.decl &&
+        item.module === ref.module &&
+        item.owner === ref.owner,
+    )
   )
     return false;
   if (

@@ -1,3 +1,4 @@
+import { loopBody } from "./flow.js";
 import type { Expr, Expression } from "../parser/ast.js";
 import { fail, type Span } from "../source.js";
 import type { Body } from "./body.js";
@@ -28,22 +29,24 @@ export function forLoop(b: Body, e: Expression<"for">): Value {
   const { span } = e;
   const source = b.expr(e.source);
   const plan = integralRange(b, source, span) ?? iteratorLoop(b, source, span);
-  const body = b.scoped(e.body.span, () => {
-    const items = [
-      ...plan.fetch,
-      ...b.bindPattern(e.pattern, plan.item, false),
-    ];
-    // Bind a snapshot before advancing, then enter the body. Even a continue
-    // from inside a handler must see the next item when it reaches the test.
-    if (plan.advance) items.push(plan.advance);
-    b.loops++;
-    try {
-      items.push(b.expr(e.body, undefined, true).ir);
-    } finally {
-      b.loops--;
-    }
-    return block(items, span);
-  });
+  const body = loopBody(b, (b) =>
+    b.scoped(e.body.span, () => {
+      const items = [
+        ...plan.fetch,
+        ...b.bindPattern(e.pattern, plan.item, false),
+      ];
+      // Bind a snapshot before advancing, then enter the body. Even a continue
+      // from inside a handler must see the next item when it reaches the test.
+      if (plan.advance) items.push(plan.advance);
+      b.loops++;
+      try {
+        items.push(b.expr(e.body, undefined, true).ir);
+      } finally {
+        b.loops--;
+      }
+      return block(items, span);
+    }),
+  );
   const loop: IR = {
     kind: "while",
     type: "void",

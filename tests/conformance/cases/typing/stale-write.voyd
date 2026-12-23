@@ -1,0 +1,12 @@
+object Number { item: i32 }
+object Text { item: String }
+type Entry = Number | Text
+
+fn replace(~x: Entry) -> i32
+  x = Text { item: "new" }
+  1
+
+pub fn main() -> void
+  var x: Entry = Number { item: 42 }
+  if x is Number:
+    x.item = replace(~x)

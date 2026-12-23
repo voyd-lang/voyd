@@ -72,3 +72,28 @@ pub fn generic() -> i32
   let other = Tagged<i32> { payload: 2, tag: 1 }
   let records = Dict<Tagged<i32>, i32>().set(first, 42)
   records[other] ?? 0
+
+object Container { key: Tagged<fn() -> i32> }
+
+fn equal_to<T: Eq<T>>(first: T, second: T) -> bool
+  first.eq(other: second)
+
+object Label { number: i32 }
+
+impl Hash<Label> for Label
+  fn hash(self, { into: Hasher }) -> void
+    self.number.hash(into: into)
+
+pub fn witnesses() -> i32
+  let a = Label { number: 7 }
+  let comparable: Eq<Label> = a
+  assert(comparable.eq(other: a))
+  assert(equal_to(a, Label { number: 7 }))
+  let map = Dict<Label, i32>().set(a, 42)
+  map[Label { number: 7 }] ?? 0
+
+pub fn nested_custom() -> i32
+  let a = Container { key: Tagged { payload: () => 1, tag: 7 } }
+  let b = Container { key: Tagged { payload: () => 2, tag: 7 } }
+  let map = Dict<Container, i32>().set(a, 42)
+  map[b] ?? 0

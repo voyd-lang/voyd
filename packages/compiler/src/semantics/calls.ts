@@ -9,7 +9,14 @@ import { CompileError, fail, type Span } from "../source.js";
 import type { Body } from "./body.js";
 import type { Candidate, Signature } from "./catalog.js";
 import { block, read, runtime, type Value } from "./ir.js";
-import { byName, hasParam, memberType, same, type Ty } from "./types.js";
+import {
+  byName,
+  hasParam,
+  memberType,
+  same,
+  typeParameters,
+  type Ty,
+} from "./types.js";
 import { construct, constructionType } from "./construction.js";
 import { optionalAccess, project } from "./values.js";
 import { infer, substitute } from "./relations.js";
@@ -90,9 +97,15 @@ export function call(b: Body, e: Expression<"call">, expected?: Ty): Value {
   const module = b.scope.module;
   const ref = byName(module, name);
   if (ref) {
+    if (callee.ownerArgs?.length && callee.args.length)
+      fail(
+        callee.span,
+        "Choose either owner or member type arguments for a constructor",
+      );
+    const parameters = callee.ownerArgs ?? callee.args;
     const type = constructionType(
       b,
-      { kind: "name", name, args: callee.args, span: callee.span },
+      { kind: "name", name, args: parameters, span: callee.span },
       expected,
     );
     const groups = b.catalog
@@ -108,7 +121,7 @@ export function call(b: Body, e: Expression<"call">, expected?: Ty): Value {
       b,
       {
         kind: "record",
-        type: { kind: "name", name, args: callee.args, span: callee.span },
+        type: { kind: "name", name, args: parameters, span: callee.span },
         fields: args.map((a) => ({
           name: a.label,
           value: a.value,
@@ -149,8 +162,9 @@ export function qualifier(
   const ref = byName(b.scope.module, name);
   let owner = b.scope.env.get(name);
   if (!owner && ref && "generics" in ref.decl) {
+    const declared = typeParameters(ref);
     const generic = node.ownerArgs?.map((t) => b.types.resolve(t, b.scope)) ?? [
-      ...b.types.variables(ref.decl.generics, ref.module).values(),
+      ...b.types.variables(declared.generics, declared.module).values(),
     ];
     owner = b.types.instantiate(ref, generic, node.span);
   }
@@ -487,6 +501,7 @@ function apply(b: Body, req: Request, m: Match): Value {
       ir: read(place, type),
       place,
       path: values[0]?.path,
+      refinement: values[0]?.refinement,
       fresh: values[0]?.fresh,
     };
   }

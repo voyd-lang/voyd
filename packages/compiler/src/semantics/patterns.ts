@@ -11,7 +11,13 @@ type Binding = { name: string; span: Span; value: Value };
 type Plan = { condition: IR; bindings: Binding[]; narrowed?: Ty };
 type Projection = { name: string; type: Ty; span: Span };
 type Path = Projection[];
-type Test = { path: Path; column: string; span: Span; alternatives: Ty[]; chosen: Ty };
+type Test = {
+  path: Path;
+  column: string;
+  span: Span;
+  alternatives: Ty[];
+  chosen: Ty;
+};
 type Analysis = {
   tests: Test[];
   bindings: { name: string; span: Span; type: Ty; path: Path }[];
@@ -20,7 +26,9 @@ type Analysis = {
 
 /** The caller stores the scrutinee once. Only the winning branch evaluates
  * its bindings. Parent tag checks guard all nested field projections. */
-export function planPattern(input: Context & { pattern: Pattern; value: Value }): Plan {
+export function planPattern(
+  input: Context & { pattern: Pattern; value: Value },
+): Plan {
   const { pattern, value } = input;
   return lower(analyze(input, pattern, value.type), pattern.span, value);
 }
@@ -29,13 +37,35 @@ export function planMatch(
   input: Context & { patterns: Pattern[]; span: Span; value: Value },
 ): Plan[] {
   const plans = checkedPatterns({ ...input, type: input.value.type });
-  return plans.map((plan, i) => lower(plan, input.patterns[i]!.span, input.value));
+  const type = input.value.type;
+  return plans.map((plan, i) => {
+    if (!plan.narrowed && type.kind === "union" && i) {
+      // A nested pattern can leave part of a variant for the fallback.
+      // Reuse the same coverage proof with that top-level tag fixed.
+      const previous = plans.slice(0, i);
+      const remaining = type.variants.filter((variant) => {
+        const rows = previous.flatMap(({ tests }) => {
+          const head = tests[0];
+          if (!head || head.path.length) return [tests];
+          return head.chosen.id === variant.id ? [tests.slice(1)] : [];
+        });
+        return missing(rows) !== undefined;
+      });
+      if (remaining.length && remaining.length < type.variants.length) {
+        plan.narrowed = input.types.union(remaining, input.span);
+        for (const binding of plan.bindings)
+          if (!binding.path.length) binding.type = plan.narrowed;
+      }
+    }
+    return lower(plan, input.patterns[i]!.span, input.value);
+  });
 }
 
 function lower(plan: Analysis, span: Span, value: Value): Plan {
   const project = (path: Path) =>
     path.reduce(
-      (parent, { name, type, span }) => runtime(span, "field", type.id, [parent], { name }),
+      (parent, { name, type, span }) =>
+        runtime(span, "field", type.id, [parent], { name }),
       value.ir,
     );
   const tests = plan.tests.map(({ path, span, chosen, alternatives }) =>
@@ -77,10 +107,15 @@ function checkedPatterns(input: CoverageRequest): Analysis[] {
     const example = gap
       .map(
         ({ path, chosen }) =>
-          (path.length ? path.map((p) => p.name).join(".") + " is " : "") + chosen.id,
+          (path.length ? path.map((p) => p.name).join(".") + " is " : "") +
+          chosen.id,
       )
       .join(" and ");
-    fail(input.span, "Non-exhaustive match. Missing " + (example || input.type.id), "match");
+    fail(
+      input.span,
+      "Non-exhaustive match. Missing " + (example || input.type.id),
+      "match",
+    );
   }
   return plans;
 }
@@ -135,19 +170,29 @@ function analyze(context: Context, root: Pattern, type: Ty): Analysis {
   function visit(pattern: Pattern, type: Ty, path: Path) {
     const { span } = pattern;
     if (pattern.kind === "else") return;
-    if (pattern.kind === "bind") return bind({ name: pattern.name, span, type, path });
+    if (pattern.kind === "bind")
+      return bind({ name: pattern.name, span, type, path });
     const shape = type.kind === "param" && type.bound ? type.bound : type;
     if (pattern.kind === "tuple") {
-      if (shape.kind !== "tuple" || pattern.items.length !== shape.args.length) {
+      if (
+        shape.kind !== "tuple" ||
+        pattern.items.length !== shape.args.length
+      ) {
         fail(span, "Tuple pattern does not match " + type.id, "match");
       }
       pattern.items.forEach((item, index) => {
         const part = shape.args[index]!;
-        visit(item, part, [...path, { name: String(index), type: part, span: item.span }]);
+        visit(item, part, [
+          ...path,
+          { name: String(index), type: part, span: item.span },
+        ]);
       });
       return;
     }
-    const target = pattern.kind === "variant" ? resolveVariant(context, pattern, shape) : shape;
+    const target =
+      pattern.kind === "variant"
+        ? resolveVariant(context, pattern, shape)
+        : shape;
     if (pattern.kind === "variant") {
       if (!path.length) plan.narrowed = target;
       if (shape.kind === "union") {
@@ -164,7 +209,11 @@ function analyze(context: Context, root: Pattern, type: Ty): Analysis {
         bind({ name, type: target, path, span: pattern.asSpan ?? span });
       }
     } else if (!["record", "object", "intersection"].includes(shape.kind)) {
-      fail(span, "Expected a record or object for this pattern, got " + type.id, "match");
+      fail(
+        span,
+        "Expected a record or object for this pattern, got " + type.id,
+        "match",
+      );
     }
     const fields = new Set<string>();
     for (const field of pattern.fields) {
@@ -172,9 +221,18 @@ function analyze(context: Context, root: Pattern, type: Ty): Analysis {
         fail(field.span, "Duplicate pattern field " + field.name, "match");
       fields.add(field.name);
       const member = target.fields.find((f) => f.name === field.name);
-      if (!member) fail(field.span, "Unknown field " + field.name + " on " + target.id, "match");
+      if (!member)
+        fail(
+          field.span,
+          "Unknown field " + field.name + " on " + target.id,
+          "match",
+        );
       if (!fieldVisible(member, scope.module)) {
-        fail(field.span, "Private field " + field.name + " is not visible here", "access");
+        fail(
+          field.span,
+          "Private field " + field.name + " is not visible here",
+          "access",
+        );
       }
       if (member.decl) {
         context.references?.push({
@@ -183,7 +241,10 @@ function analyze(context: Context, root: Pattern, type: Ty): Analysis {
         });
       }
       const part = memberType(member, types);
-      visit(field.value, part, [...path, { name: field.name, type: part, span: field.span }]);
+      visit(field.value, part, [
+        ...path,
+        { name: field.name, type: part, span: field.span },
+      ]);
     }
   }
   visit(root, type, []);

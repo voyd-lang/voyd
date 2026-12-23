@@ -27,6 +27,7 @@ export function project(b: Body, v: Value, name: string, span: Span): Value {
     type: result,
     ir: runtime(span, "field", result.id, [v.ir], { name }),
     place,
+    refinement: v.refinement,
     path: v.path && v.path + "." + segment(name),
   };
 }

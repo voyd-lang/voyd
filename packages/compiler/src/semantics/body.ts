@@ -1,3 +1,5 @@
+import { StorageFlow, loopBody } from "./flow.js";
+import { rootName } from "./access.js";
 import { coerce } from "./coercion.js";
 import type { Loan } from "./access.js";
 import { checkStorageRow, retainRows } from "./callbacks.js";
@@ -8,7 +10,7 @@ import { lambda, functionValue } from "./functions.js";
 import { construct } from "./construction.js";
 import { collection, optionalAccess, project, unwrap } from "./values.js";
 import { constant } from "./constants.js";
-import { branches, isTest, guard } from "./branches.js";
+import { branches, isTest, guard, refine } from "./branches.js";
 import { html } from "./html.js";
 import { forLoop, subscript } from "./iteration.js";
 import type { Expr, Pattern } from "../parser/ast.js";
@@ -49,12 +51,12 @@ export class Body {
   readonly relations;
   locals = new Map<string, Binding>();
   loans: Loan[] = [];
-  private revisions = new Map<Span, number>();
+  flow = new StorageFlow();
   revision(span: Span) {
-    return this.owner.revisions.get(span) ?? 0;
+    return this.flow.version(span);
   }
   invalidate(span: Span) {
-    this.owner.revisions.set(span, this.revision(span) + 1);
+    this.flow.write(span);
   }
   local(name: string) {
     const binding = this.locals.get(name);
@@ -64,12 +66,33 @@ export class Body {
   }
   storage(value: Value) {
     const path = value.path;
-    if (!path || path.includes(".")) return value;
-    const declared = this.locals.get(path)?.declared;
+    if (!path) return value;
+    if (path.includes(".")) {
+      this.checkProjection(value);
+      return value;
+    }
+    const declared = this.locals.get(rootName(path))?.declared;
     return declared ? { ...value, type: declared } : value;
   }
+  checkProjection(value: Value) {
+    const ref = value.refinement;
+    if (
+      ref &&
+      value.path?.includes(".") &&
+      ref.version !== this.revision(ref.declaration)
+    )
+      fail(
+        value.ir.span,
+        "Writable projection may no longer belong to the current variant",
+        "access",
+      );
+  }
   written(value: Value) {
-    const local = value.path && this.locals.get(value.path);
+    this.checkProjection(value);
+    const local =
+      value.path &&
+      !value.path.includes(".") &&
+      this.locals.get(rootName(value.path));
     if (local) this.invalidate(local.span);
   }
   continuation?: Continuation;
@@ -152,13 +175,26 @@ export class Body {
         ? block([v.ir, unit(v.ir.span)], v.ir.span)
         : v.ir;
     fn.view.effects = [...fn.needs.keys()];
+    fn.complete = true;
   }
 
   require(types: Ty[], span: Span, operation?: string) {
-    for (const t of types)
+    for (const t of types) {
+      this.flow.request(
+        (trait, id) => t.id === trait && (!operation || id === operation),
+      );
       this.world.rows.add(this.fn, span, { trait: t.id, operation });
+    }
   }
-  forward(source: Checked, span: Span, mask?: Mask) {
+  requests(source: Checked, trait: string, id: string) {
+    const { rows } = this.world;
+    return rows.requests(source, trait, id) || rows.pending(source);
+  }
+  forward(source: Checked, span: Span) {
+    this.flow.request((trait, id) => this.requests(source, trait, id));
+    this.link(source, span);
+  }
+  link(source: Checked, span: Span, mask?: Mask) {
     this.world.rows.forward(source, { caller: this.fn, span, mask });
   }
   coerce(v: Value, t: Ty, span: Span): Value {
@@ -232,7 +268,17 @@ export class Body {
         const local = this.local(e.name);
         if (local) {
           this.world.analysis.references.push({ span, definition: local.span });
-          return { ...local.value, ir: { ...local.value.ir, span } };
+          const refinement =
+            local.value.place &&
+            local.declared &&
+            local.value.type.id !== local.declared.id
+              ? { declaration: local.span, version: this.revision(local.span) }
+              : undefined;
+          return {
+            ...local.value,
+            refinement,
+            ir: { ...local.value.ir, span },
+          };
         }
         const ref = this.scope.module
           .lookup(e.name, span)
@@ -290,20 +336,31 @@ export class Body {
       case "html":
         return html(this, e, expected);
       case "while": {
-        const condition = this.condition(e.condition);
-        this.loops++;
-        const body = this.expr(e.body, undefined, true);
-        this.loops--;
+        let condition: IR;
+        const body = loopBody(this, (b) => {
+          const test = guard(b, e.condition);
+          condition = test.ir;
+          return b.scoped(e.body.span, () => {
+            refine(b, test.yes);
+            b.loops++;
+            try {
+              return b.expr(e.body, undefined, true).ir;
+            } finally {
+              b.loops--;
+            }
+          });
+        });
         return this.void({
           kind: "while",
           span,
           type: "void",
-          condition,
-          body: body.ir,
+          condition: condition!,
+          body,
         });
       }
       case "break":
       case "continue": {
+        this.flow.exit(e.kind);
         return { type: builtin("never"), ir: lexicalExit(this, e.kind, span) };
       }
       case "return": {

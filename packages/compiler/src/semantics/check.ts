@@ -26,6 +26,7 @@ export type Checked = {
   view: FunctionView;
   result?: Ty;
   needs: Map<string, Span>;
+  complete?: boolean;
 };
 
 export const check = (request: CheckRequest): ProgramCodegenView =>
@@ -37,8 +38,8 @@ export class World {
   private active = new Specializations();
   // Distinguish a known implementation from a type annotation describing
   // only an upper bound. Both have the same public function type.
-  readonly defaults = new WeakMap<Ty, Signature>();
-  readonly callbacks = new WeakMap<Ty, Checked>();
+  defaults = new WeakMap<Ty, Signature>();
+  callbacks = new WeakMap<Ty, Checked>();
   callable(type: Ty, fn: Checked): Ty {
     const instance = { ...type };
     this.callbacks.set(instance, fn);
@@ -80,7 +81,10 @@ export class World {
       this.catalog,
     );
     world.inherited = this;
+    world.rows.inherited = this.rows;
     world.active = this.active;
+    world.callbacks = this.callbacks;
+    world.defaults = this.defaults;
     const body = new Body(
       world,
       world.create(b.extent, b.fn.view.params, b.fn.result),
@@ -88,6 +92,7 @@ export class World {
     );
     body.fn.view.locals = [...b.fn.view.locals];
     body.locals = new Map(b.locals);
+    body.flow = b.flow.fork();
     body.loops = b.loops;
     body.continuation = b.continuation;
     return body;
@@ -314,7 +319,8 @@ export class World {
       ? body.expr(decl.body, fn.result, fn.result?.id === "void")
       : external
         ? foreign(body, sig, external.args.id!, args)
-        : module.trusted && decl.attrs.some((a) => a.name === "intrinsic")
+        : module.trusted &&
+            (sig.derived || decl.attrs.some((a) => a.name === "intrinsic"))
           ? emitCall(body, sig, args, decl.span)
           : fail(decl.span, "Function " + decl.name + " needs a body");
     if (

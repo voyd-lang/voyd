@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { analyze } from "../../../analysis.js";
 import type { Analysis, CompileOptions } from "../../../api.js";
 import { selectReachable } from "../../reachable.js";
+import { typeParameters, Types } from "../../types.js";
 import { link } from "../index.js";
 
 describe("module graph", () => {
@@ -103,6 +104,47 @@ fn display(input: Stage::Sent<i32>) -> i32
       expect(ref?.span.start).toBe(source.lastIndexOf(name));
       expect(ref?.span.end).toBe(source.lastIndexOf(name) + name.length);
     }
+  });
+
+  it("keeps the defining variant and resolves forwarded parameters in the alias module", () => {
+    const program = build({
+      "pkg.voyd": `pub use self::api::{ Readings, Payload, Sample, Wrapped }
+object Box<T> { other: T }
+type Local<U> = Wrapped<U>
+use Readings::Empty as Missing`,
+      "api.voyd": `use src::model::View
+object Box<T> { value: T }
+pub type Wrapped<T> = View<Box<T>>
+pub type Readings = View<i32>
+pub use Wrapped::Data as Payload
+pub use Readings::Data as Sample`,
+      "model.voyd": `pub union View<T>
+  Data { n: T }
+  Empty`,
+    });
+    const { entry } = program;
+    const types = new Types(program);
+    const ref = (name: string) => entry.lookup(name)[0]!;
+    const data = ref("src::model::View::Data");
+    const sample = ref("Sample");
+    expect(sample.decl).toBe(data.decl);
+    expect(sample.module).toBe(data.module);
+    expect(typeParameters(sample).generics).toHaveLength(0);
+    expect(typeParameters(ref("Payload")).module.name).toBe("src::api");
+    const at = entry.ast.span;
+    const i32 = types.get("i32");
+    expect(types.instantiate(sample, [], at)).toBe(
+      types.instantiate(data, [i32], at),
+    );
+    expect(types.instantiate(ref("Missing"), [], at).id).toBe(
+      "src::model::View::Empty<i32>",
+    );
+    const payload = types.instantiate(ref("Payload"), [i32], at);
+    expect(payload.id).toBe("src::model::View::Data<src::api::Box<i32>>");
+    expect(types.instantiate(ref("Local::Data"), [i32], at)).toBe(payload);
+    expect(() => types.instantiate(sample, [types.get("String")], at)).toThrow(
+      /Readings requires 0 type arguments/,
+    );
   });
 
   it("links initializer reads through callback slots to the selected dispatch target", () => {

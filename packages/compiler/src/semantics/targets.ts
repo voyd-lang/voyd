@@ -32,6 +32,15 @@ export function emitCall(
       ir: runtime(span, "dispatch", type.id, args, { name, targets }),
     };
   }
+  if (sig.derived) {
+    const type = sig.result!;
+    return {
+      type,
+      ir: runtime(span, sig.derived, type.id, args, {
+        types: [sig.receiver!.id],
+      }),
+    };
+  }
   const intrinsic = decl.attrs.find((a) => a.name === "intrinsic");
   if (intrinsic && sig.module.trusted) {
     b.require(sig.row?.types ?? [], span);
