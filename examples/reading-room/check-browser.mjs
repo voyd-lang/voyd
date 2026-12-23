@@ -31,6 +31,9 @@ async function checkPage(server, viewport) {
   const messages = [];
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
   page.on("request", (request) => {
     if (
       request.method() === "POST" &&

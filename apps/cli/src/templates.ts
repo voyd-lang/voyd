@@ -26,6 +26,8 @@ pub fn main(): HttpServer -> void
   serve(port: 3000) do:
     get("/") do:
       home()
+    get("/favicon.ico") do:
+      no_content()
     get("/api/users/:id") do(req: UserRequest):
       json({ id: req.params.id })
 
@@ -82,6 +84,7 @@ const index = `<!doctype html>
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
+    <link rel="icon" href="data:,">
     <title>Voyd counter</title>
     <style>
       body { font: 1.1rem system-ui; max-width: 32rem; margin: 12vh auto; padding: 1rem; }

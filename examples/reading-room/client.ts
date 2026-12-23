@@ -3,6 +3,10 @@ import styles from "./style.css?inline";
 
 export async function hydrateReadingRoom(page: Document) {
   page.title = "Reading Room";
+  const icon = page.createElement("link");
+  icon.rel = "icon";
+  icon.href = "data:,";
+  page.head.append(icon);
   const style = page.createElement("style");
   style.textContent = styles;
   page.head.append(style);
