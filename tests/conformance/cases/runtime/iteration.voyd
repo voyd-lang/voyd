@@ -44,6 +44,27 @@ pub fn shared_elements() -> i32
   assert(values.len() == 4 and cell.get() == 3)
   trace
 
+object Trace { calls: Ref<i32> }
+
+impl Sequence<i32> for Trace
+  fn iter(self): () -> Iterator<i32>
+    self.calls.update() do(~n):
+      n += 1
+    [1, 2, 3].iter()
+
+fn trace(calls: Ref<i32>) -> Trace
+  calls.update() do(~n):
+    n += 10
+  Trace { calls }
+
+pub fn sequence_order() -> i32
+  let calls = Ref(0)
+  var digits = 0
+  for item in trace(calls):
+    digits = digits * 10 + item
+  assert(calls.get() == 11)
+  digits
+
 object Entry { n: i32 }
 
 fn read(items: FixedArray<Entry>) -> i32

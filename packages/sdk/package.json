@@ -14,37 +14,37 @@
   "exports": {
     ".": {
       "types": "./dist/node.d.ts",
-      "development": "./src/node.ts",
+      "voyd-source": "./src/node.ts",
       "import": "./dist/node.js",
       "default": "./dist/node.js"
     },
     "./browser": {
       "types": "./dist/browser.d.ts",
-      "development": "./src/browser.ts",
+      "voyd-source": "./src/browser.ts",
       "import": "./dist/browser/index.js",
       "default": "./dist/browser/index.js"
     },
     "./deno": {
       "types": "./dist/deno.d.ts",
-      "development": "./src/deno.ts",
+      "voyd-source": "./src/deno.ts",
       "import": "./dist/deno.js",
       "default": "./dist/deno.js"
     },
     "./compiler": {
       "types": "./dist/compiler.d.ts",
-      "development": "./src/compiler.ts",
+      "voyd-source": "./src/compiler.ts",
       "import": "./dist/compiler.js",
       "default": "./dist/compiler.js"
     },
     "./doc-generation": {
       "types": "./dist/doc-generation/index.d.ts",
-      "development": "./src/doc-generation/index.ts",
+      "voyd-source": "./src/doc-generation/index.ts",
       "import": "./dist/doc-generation/index.js",
       "default": "./dist/doc-generation/index.js"
     },
     "./js-host": {
       "types": "./dist/js-host.d.ts",
-      "development": "./src/js-host.ts",
+      "voyd-source": "./src/js-host.ts",
       "import": "./dist/js-host.js",
       "default": "./dist/js-host.js"
     },
@@ -56,7 +56,6 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run --config ../../vitest.config.ts src",
     "test:w": "vitest --config ../../vitest.config.ts src",
-    "lint": "echo 'no lint configured'",
     "prepack": "npm run clean && npm run build",
     "prepublishOnly": "node ../../scripts/release/enforce-workspace-release.mjs"
   },
@@ -65,9 +64,10 @@
     "@voyd-lang/js-host": "^0.3.1",
     "@voyd-lang/lib": "^0.3.1",
     "@voyd-lang/package-adapter": "^0.3.1",
-    "@voyd-lang/std": "^0.3.1",
     "binaryen": "^125.0.0",
     "import-meta-resolve": "^4.2.0",
-    "@voyd-lang/vx-dom": "^0.3.1"
+    "@voyd-lang/vx-dom": "^0.3.1",
+    "micromark": "^4.0.2",
+    "@msgpack/msgpack": "^3.1.2"
   }
 }

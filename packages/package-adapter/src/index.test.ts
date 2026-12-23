@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { defineVoydPackageAdapter, isVoydPackageAdapter, restrictVoydPackageAdapter, voydInterfaceFingerprint } from "./index.js";
+import {
+  defineVoydPackageAdapter,
+  isVoydPackageAdapter,
+  restrictVoydPackageAdapter,
+  voydInterfaceFingerprint,
+} from "./index.js";
 
 const contract = {
   abiVersion: 1 as const,
@@ -28,7 +33,9 @@ describe("defineVoydPackageAdapter", () => {
   });
 
   it("rejects missing and unknown functions", () => {
-    expect(() => defineVoydPackageAdapter(contract, {})).toThrow(/missing external functions/);
+    expect(() => defineVoydPackageAdapter(contract, {})).toThrow(
+      /missing external functions/,
+    );
     expect(() =>
       defineVoydPackageAdapter(contract, {
         "example:math/ops@1": {
@@ -49,35 +56,68 @@ describe("defineVoydPackageAdapter", () => {
     expect(isVoydPackageAdapter({ ...copied, implementation: {} })).toBe(false);
     copied.contract.interfaces[0]!.fingerprint = "wrong";
     expect(isVoydPackageAdapter(copied)).toBe(false);
-    expect(() => restrictVoydPackageAdapter(copied, [interfaceId])).toThrow(/fingerprint/);
-    const unversioned = { ...contract.functions[0]!, interfaceId: "example:math/ops" };
-    expect(() => defineVoydPackageAdapter({ ...contract, functions: [unversioned] }, {})).toThrow(/versioned/);
+    expect(() => restrictVoydPackageAdapter(copied, [interfaceId])).toThrow(
+      /fingerprint/,
+    );
+    const unversioned = {
+      ...contract.functions[0]!,
+      interfaceId: "example:math/ops",
+    };
+    expect(() =>
+      defineVoydPackageAdapter({ ...contract, functions: [unversioned] }, {}),
+    ).toThrow(/versioned/);
   });
 
   it("preserves field order independently of JavaScript property order", () => {
     const original = contract.functions[0]!;
     const a = { name: "a", schema: { kind: "bool" as const } };
     const b = { name: "b", schema: { kind: "i32" as const } };
-    const first = { ...original, result: { kind: "record" as const, fields: [a, b] } };
-    const same = { ...original, result: { fields: [{ schema: a.schema, name: a.name }, b], kind: "record" as const } };
-    const different = { ...original, result: { kind: "record" as const, fields: [b, a] } };
-    expect(voydInterfaceFingerprint([first])).toBe(voydInterfaceFingerprint([same]));
-    expect(voydInterfaceFingerprint([first])).not.toBe(voydInterfaceFingerprint([different]));
+    const first = {
+      ...original,
+      result: { kind: "record" as const, fields: [a, b] },
+    };
+    const same = {
+      ...original,
+      result: {
+        fields: [{ schema: a.schema, name: a.name }, b],
+        kind: "record" as const,
+      },
+    };
+    const different = {
+      ...original,
+      result: { kind: "record" as const, fields: [b, a] },
+    };
+    expect(voydInterfaceFingerprint([first])).toBe(
+      voydInterfaceFingerprint([same]),
+    );
+    expect(voydInterfaceFingerprint([first])).not.toBe(
+      voydInterfaceFingerprint([different]),
+    );
   });
 });
 
 it("restricts both metadata and implementations to the supplied grants", () => {
   const allowed = contract.functions[0]!.interfaceId;
   const denied = "example:other/ops@1";
-  const functions = [...contract.functions, { ...contract.functions[0]!, interfaceId: denied }];
-  const adapter = defineVoydPackageAdapter({ ...contract, functions }, {
-    [allowed]: { double: (value: number) => value * 2 },
-    [denied]: { double: () => 0 },
-  });
+  const functions = [
+    ...contract.functions,
+    { ...contract.functions[0]!, interfaceId: denied },
+  ];
+  const adapter = defineVoydPackageAdapter(
+    { ...contract, functions },
+    {
+      [allowed]: { double: (value: number) => value * 2 },
+      [denied]: { double: () => 0 },
+    },
+  );
   const restricted = restrictVoydPackageAdapter(adapter, [allowed]);
   expect(restricted.contract.functions).toEqual(contract.functions);
-  expect(restricted.contract.interfaces.map((item) => item.interfaceId)).toEqual([allowed]);
+  expect(
+    restricted.contract.interfaces.map((item) => item.interfaceId),
+  ).toEqual([allowed]);
   expect(Object.keys(restricted.implementation)).toEqual([allowed]);
   expect(Object.keys(adapter.implementation)).toEqual([allowed, denied]);
-  expect(restrictVoydPackageAdapter(adapter, []).contract.functions).toEqual([]);
+  expect(restrictVoydPackageAdapter(adapter, []).contract.functions).toEqual(
+    [],
+  );
 });

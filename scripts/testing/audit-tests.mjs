@@ -5,10 +5,13 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { relative, resolve } from "node:path";
+import { relative, resolve, sep } from "node:path";
 
 const root = resolve(import.meta.dirname, "../..");
 const dispositionLedgerPath = resolve(root, "docs/testing/test-inventory.json");
+const frozenHarness = "voyd-rewrite/language.test.ts";
+const frozenExamples = "voyd-rewrite/language.voyd";
+const manifestRunner = "tests/conformance/src/conformance.test.ts";
 const ignoredDirectories = new Set([
   ".git",
   ".turbo",
@@ -17,12 +20,17 @@ const ignoredDirectories = new Set([
   "node_modules",
 ]);
 const isTestFile = (file) =>
-  /\.(test|spec)\.[cm]?[jt]sx?$/.test(file) || file.endsWith(".test.voyd");
+  /\.(test|spec)\.[cm]?[jt]sx?$/.test(file) ||
+  file.endsWith(".test.voyd") ||
+  file === frozenExamples;
 
-const files = walk(root)
-  .map((file) => relative(root, file))
-  .filter(isTestFile)
-  .sort();
+const conformanceManifest = JSON.parse(
+  readFileSync(resolve(root, "tests/conformance/manifest.json"), "utf8"),
+);
+const paths = walk(root).map((file) =>
+  relative(root, file).split(sep).join("/"),
+);
+const files = paths.filter(isTestFile).sort();
 const inventory = files.map((file) => {
   const source = readFileSync(resolve(root, file), "utf8");
   return {
@@ -30,16 +38,12 @@ const inventory = files.map((file) => {
     owner: ownerFor(file),
     cases: countCases(source, file),
     lines: source.split("\n").length,
-    compileHeavy: /\b(?:sdk\.)?compile\s*\(|compileProgram\s*\(/.test(source),
+    compileHeavy:
+      file === manifestRunner ||
+      file.endsWith(".voyd") ||
+      /\b(?:sdk\.)?compile\s*\(|compileProgram\s*\(/.test(source),
   };
 });
-const conformanceManifest = JSON.parse(
-  readFileSync(resolve(root, "tests/conformance/manifest.json"), "utf8"),
-);
-const conformanceCaseCount = conformanceManifest.suites.reduce(
-  (total, suite) => total + suite.cases.length,
-  0,
-);
 
 if (process.argv.includes("--write-inventory")) {
   const dispositionLedger = updateDispositionLedger(inventory);
@@ -76,18 +80,37 @@ function walk(directory) {
 }
 
 function ownerFor(file) {
-  if (file.startsWith("tests/conformance/")) return "language-conformance";
+  if (
+    file.startsWith("tests/conformance/") ||
+    file.startsWith("voyd-rewrite/")
+  ) {
+    return "language-conformance";
+  }
   if (file.startsWith("tests/integration/")) return "cross-package-integration";
   if (file.startsWith("tests/performance/")) return "performance";
   if (file.startsWith("packages/compiler/")) return "compiler-implementation";
   if (file.startsWith("packages/sdk/")) return "sdk-contract";
   if (file.startsWith("apps/cli/")) return "cli-contract";
   if (file.endsWith(".test.voyd")) return "voyd-library";
-  if (file.startsWith("scripts/ci/")) return "ci-tooling";
+  if (file.startsWith("scripts/")) return "ci-tooling";
   return "package-unit";
 }
 
 function countCases(source, file) {
+  // Static declarations only. Runtime totals include mode and parameter expansions.
+  if (file === manifestRunner) {
+    return conformanceManifest.suites.reduce(
+      (total, suite) => total + suite.cases.length,
+      0,
+    );
+  }
+  if (file === frozenHarness) {
+    return [
+      ...source.matchAll(
+        /^\s*(?:it|check|reject|accepts|panicCase)\(\s*["'`]/gm,
+      ),
+    ].length;
+  }
   const pattern = file.endsWith(".voyd")
     ? /^\s*test\s+["']/gm
     : /^\s*(?:it|test)(?:\.each)?\s*\(/gm;
@@ -96,13 +119,23 @@ function countCases(source, file) {
 
 function checkInventory(entries) {
   const violations = [];
-  entries.forEach(({ file }) => {
+  for (const file of [frozenExamples, frozenHarness, manifestRunner]) {
+    if (!entries.some((entry) => entry.file === file)) {
+      violations.push(`${file}: missing conformance input or runner`);
+    }
+  }
+  const sources = paths.filter(
+    (file) =>
+      isTestFile(file) ||
+      (file.startsWith("tests/conformance/") && /\.[cm]?[jt]sx?$/.test(file)),
+  );
+  sources.forEach((file) => {
     const source = readFileSync(resolve(root, file), "utf8");
-    if (/\b(?:it|test|describe)\.only\s*\(/.test(source)) {
+    if (/\b(?:it|test|describe)(?:\.\w+)*\.only\b/.test(source)) {
       violations.push(`${file}: focused test committed with .only`);
     }
     if (
-      file.startsWith("tests/conformance/") &&
+      ownerFor(file) === "language-conformance" &&
       /@voyd-lang\/compiler|packages\/compiler|\.\.\/.*compiler/.test(source)
     ) {
       violations.push(
@@ -300,14 +333,12 @@ function printSummary(entries) {
     aggregate.files += 1;
     aggregate.cases += entry.cases;
     aggregate.lines += entry.lines;
-    aggregate.compileHeavy += Number(entry.compileHeavy);
+    aggregate.compileHeavy +=
+      entry.file === manifestRunner
+        ? conformanceManifest.suites.length
+        : Number(entry.compileHeavy);
     byOwner.set(entry.owner, aggregate);
   });
-  const conformance = byOwner.get("language-conformance");
-  if (conformance) {
-    conformance.cases = conformanceCaseCount;
-    conformance.compileHeavy = conformanceManifest.suites.length;
-  }
 
   process.stdout.write(
     "| Owner | Files | Cases | Lines | Compile-heavy groups/files |\n",

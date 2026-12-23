@@ -5,11 +5,11 @@ export default defineConfig({
   ssr: {
     noExternal: true,
     resolve: {
-      conditions: ["development"],
+      conditions: ["voyd-source"],
     },
   },
   build: {
-    ssr: path.resolve(__dirname, "../../packages/language-server/src/server.ts"),
+    ssr: path.resolve(__dirname, "src/server.ts"),
     outDir: "dist",
     emptyOutDir: false,
     sourcemap: true,

@@ -1,58 +1,60 @@
-import type { FC } from "react";
+import { useState } from "react";
 import voydGrammar from "@voyd-lang/lib/voyd.tmLanguage.json";
-import { createHighlighter, type LanguageInput } from "shiki";
+import { createHighlighterCore } from "shiki/core";
+import { createOnigurumaEngine } from "shiki/engine/oniguruma";
+import bash from "shiki/langs/bash.mjs";
+import typescript from "shiki/langs/typescript.mjs";
+import githubDark from "shiki/themes/github-dark.mjs";
 
-export const highlighter = await createHighlighter({
-  themes: ["github-dark"],
-  langs: [
-    "bash",
-    "javascript",
-    "typescript",
-    "tsx",
-    {
-      ...(voydGrammar as unknown as LanguageInput),
-      name: "voyd",
-      aliases: ["Voyd"],
-    } as LanguageInput,
-  ],
+export const highlighter = await createHighlighterCore({
+  engine: createOnigurumaEngine(import("shiki/wasm")),
+  themes: [githubDark],
+  langs: [bash, typescript, voydGrammar],
 });
 
-interface Props {
+export default function CodeBlock({
+  code,
+  lang = "voyd",
+}: {
   code: string;
   lang?: string;
-}
-
-const CodeBlock: FC<Props> = ({ code, lang = "voyd" }) => {
-  const html = highlighter.codeToHtml(code.trim(), {
-    lang,
+}) {
+  const [copyLabel, setCopyLabel] = useState("Copy");
+  const html = highlighter.codeToHtml(code, {
+    lang: highlighter.getLoadedLanguages().includes(lang) ? lang : "text",
     theme: "github-dark",
     transformers: [
       {
         pre(node) {
           this.addClassToHast(
             node,
-            "not-prose size-full max-w-full rounded p-4 overflow-x-auto"
+            "not-prose size-full max-w-full rounded p-4 overflow-x-auto",
           );
         },
       },
     ],
   });
 
-  function copy() {
-    navigator.clipboard.writeText(code);
-  }
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopyLabel("Copied");
+    } catch {
+      setCopyLabel("Select text to copy");
+    }
+    window.setTimeout(() => setCopyLabel("Copy"), 2000);
+  };
 
   return (
     <div className="relative w-full">
       <div dangerouslySetInnerHTML={{ __html: html }} />
       <button
+        type="button"
         onClick={copy}
         className="absolute top-2 right-2 text-xs px-2 py-1 rounded bg-[#21262d] text-[#c9d1d9] hover:bg-[#30363d]"
       >
-        Copy
+        {copyLabel}
       </button>
     </div>
   );
-};
-
-export default CodeBlock;
+}

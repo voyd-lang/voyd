@@ -3,17 +3,17 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "prebuild": "npm -w @voyd-lang/reference run build",
+    "build:std": "node ../cli/bin/vt.js doc ../../packages/std/src --namespace std --format html --out public/std/index.html",
+    "prebuild": "npm -w @voyd-lang/reference run build && npm run build:std",
     "build": "react-router build",
-    "dev": "node ./scripts/dev.mjs",
+    "dev": "npm run build:std && node ./scripts/dev.mjs",
     "start": "react-router-serve ./build/server/index.js",
     "preview": "npm run build && react-router-serve ./build/server/index.js",
     "typecheck": "react-router typegen && tsc -p tsconfig.typecheck.json",
-    "test": "echo 'no tests for site'",
-    "lint": "echo 'no lint configured'"
+    "test": "vitest run --config ../../vitest.config.ts app",
+    "test:browser": "node scripts/check-browser.mjs"
   },
   "dependencies": {
-    "@monaco-editor/react": "^4.7.0",
     "@react-router/node": "^7.7.1",
     "@react-router/serve": "^7.7.1",
     "@shikijs/monaco": "^3.12.2",
@@ -21,9 +21,7 @@
     "@voyd-lang/reference": "^0.3.1",
     "@voyd-lang/sdk": "^0.3.1",
     "@voyd-lang/vx-dom": "^0.3.1",
-    "binaryen": "^125.0.0",
     "isbot": "^5.1.27",
-    "modern-monaco": "^0.1.8",
     "monaco-editor-core": "^0.52.2",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
@@ -43,8 +41,7 @@
     "tailwindcss": "^4.1.4",
     "typescript": "^5.8.3",
     "vite": "^7.3.5",
-    "vite-plugin-compression": "^0.5.1",
-    "vite-tsconfig-paths": "^5.1.4"
+    "vite-plugin-compression": "^0.5.1"
   },
   "optionalDependencies": {
     "lightningcss-darwin-arm64": "1.32.0",

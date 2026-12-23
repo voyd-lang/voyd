@@ -56,3 +56,19 @@ pub fn custom() -> i32
   assert((records.remove(first) ?? 0) == 7)
   assert(not records.contains(renamed))
   records[other] ?? -1
+
+object Tagged<T> { payload: T, tag: i32 }
+
+impl<T> Eq<Tagged<T>> for Tagged<T>
+  fn eq(self, { other: Tagged<T> }) -> bool
+    self.tag == other.tag
+
+impl<T> Hash<Tagged<T>> for Tagged<T>
+  fn hash(self, { into: Hasher }) -> void
+    into.write(bytes: [self.tag])
+
+pub fn generic() -> i32
+  let first = Tagged<i32> { payload: 1, tag: 1 }
+  let other = Tagged<i32> { payload: 2, tag: 1 }
+  let records = Dict<Tagged<i32>, i32>().set(first, 42)
+  records[other] ?? 0

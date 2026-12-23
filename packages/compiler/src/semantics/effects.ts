@@ -5,6 +5,7 @@ import type { Signature } from "./catalog.js";
 import { implicitParam } from "./calls.js";
 import type { IR } from "./codegen-view/index.js";
 import { checkContinuation } from "./continuations.js";
+import { scopedResult } from "./exits.js";
 import { closure, lift } from "./functions.js";
 import { block, get, read, runtime, snapshot, type Value } from "./ir.js";
 import { emitCall, operationInfo } from "./targets.js";
@@ -18,6 +19,7 @@ export function handle(b:Body,e:Expression<"try"|"with">,expected?:Ty,discard=fa
   const installed=e.kind==="with"?b.types.resolve(e.trait,b.scope):undefined;
   const result=discard?undefined:expected;
   const {child,captures}=lift(b,{expr:e.body,span,params:[],result,mode:"scope"});
+  child.enclosing=b;
   const value=child.expr(e.body,result,discard);
   child.finish(value);
   const type=child.fn.result!;
@@ -57,7 +59,11 @@ export function handle(b:Body,e:Expression<"try"|"with">,expected?:Ty,discard=fa
     else if(e.kind==="try" && !e.open) fail(span,"Incomplete handler, missing operation "+missing.decl.name,"effect");
   }
   b.require([...remaining].map(id=>b.types.get(id)),span);
-  items.push(runtime(span,e.kind==="try"?"prompt":"with",type.id,[work.ir,...callbacks],{names}));
+  const op=e.kind==="try"?"prompt":"with";
+  const exits=child.exits;
+  const raw=runtime(span,op,exits.size?"$completion":type.id,[work.ir,...callbacks],
+    {names,name:exits.size?"delimited":undefined});
+  items.push(scopedResult(b,{raw,type,exits}));
   return {type,ir:block(items,span)};
 }
 

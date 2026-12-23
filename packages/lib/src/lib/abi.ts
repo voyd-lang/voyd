@@ -7,6 +7,9 @@ export type FieldInfo = {
   name: string; type: TypeId; optional?: boolean; doc?: string; private?: boolean;
 };
 export type TypeInfo = {
+  /** Shape-only metadata can retain the source order of one declaration
+   * while sharing a canonical runtime type with equivalent declarations. */
+  canonical?: TypeId;
   kind: "primitive" | "object" | "record" | "tuple" | "union" | "trait" | "fn" | "builtin";
   name: string;
   doc?: string;
@@ -64,7 +67,7 @@ export type Metrics = {
 
 const suspendingImports = new Set([
   "perform", "prompt", "resume", "invoke", "dispatch", "with", "task_spawn",
-  "task_detach", "task_await", "task_yield", "sleep", "external",
+  "task_detach", "task_await", "task_yield", "sleep", "external", "constant",
 ]);
 export const maySuspend = (op: string): boolean =>
   suspendingImports.has(op) || op.startsWith("web_");

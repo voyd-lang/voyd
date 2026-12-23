@@ -5,14 +5,12 @@
   "description": "Opt-in performance and large external regression tests for Voyd",
   "type": "module",
   "scripts": {
-    "build": "echo 'no build for performance tests'",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --test scripts/*.test.mjs",
-    "test:perf": "VOYD_RUN_PERF_SMOKE=1 vitest run --config ../../vitest.config.ts --testTimeout 300000 --hookTimeout 120000 src",
-    "bench:web-openapi": "node scripts/web-openapi-package-scale.mjs",
-    "lint": "echo 'no lint configured'"
+    "test:perf": "vitest run --config ../../vitest.config.ts --testTimeout 300000 src",
+    "bench:editor": "node --conditions=voyd-source --import tsx scripts/language-server.mjs"
   },
   "dependencies": {
-    "@voyd-lang/sdk": "^0.3.1"
+    "@voyd-lang/sdk": "^0.3.1",
+    "@voyd-lang/language-server": "^0.3.1"
   }
 }

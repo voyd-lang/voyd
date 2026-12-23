@@ -1,9 +1,25 @@
-import type { CompileOptions as CompilerOptions } from "@voyd-lang/compiler";
+import type {
+  CompileOptions as CompilerOptions,
+  Diagnostic,
+} from "@voyd-lang/compiler";
 import type { CompileOptions } from "./shared.js";
 
 export class SourceError extends Error {
-  constructor(readonly file: string, message: string) {
+  constructor(
+    readonly file: string,
+    message: string,
+  ) {
     super(message);
+  }
+
+  get diagnostic(): Diagnostic {
+    return {
+      code: "resolve",
+      phase: "resolve",
+      severity: "error",
+      message: this.message,
+      span: { file: this.file, start: 0, end: 0 },
+    };
   }
 }
 
@@ -13,14 +29,23 @@ export const loadMemorySources: SourceLoader = (options) => {
   const entry = entryFile(options);
   const root = normalizePath(options.roots?.src ?? "/src");
   const entryPath = normalizePath(entry, root);
-  const sourceRoot = !options.roots?.src && !entryPath.startsWith(`${root}/`)
-    ? entryPath.slice(0, entryPath.lastIndexOf("/")) || "/"
-    : root;
+  const sourceRoot =
+    !options.roots?.src && !entryPath.startsWith(`${root}/`)
+      ? virtualRoot(entryPath)
+      : root;
   const inputs = loadSources({ options, entryPath, sourceRoot });
   if (inputs.source === undefined) {
-    throw new SourceError(entryPath, "Compilation requires source or an in-memory entry file");
+    throw new SourceError(
+      entryPath,
+      "Compilation requires source or an in-memory entry file",
+    );
   }
   return inputs;
+};
+
+const virtualRoot = (entry: string) => {
+  const at = entry.lastIndexOf("/src/");
+  return entry.slice(0, at >= 0 ? at + 4 : entry.lastIndexOf("/")) || "/";
 };
 
 export const loadSources = ({
@@ -33,11 +58,27 @@ export const loadSources = ({
   sourceRoot: string;
 }): CompilerOptions => {
   if (options.roots?.std !== undefined) {
-    throw new SourceError(entryPath, "The trusted standard library is bundled with the compiler");
+    throw new SourceError(
+      entryPath,
+      "The trusted standard library is bundled with the compiler",
+    );
   }
-  const { optimizationLevel, optimize, includeTests, testScope, instrument, emitWasmText } = options;
-  if (optimizationLevel !== undefined && !["none", "release"].includes(optimizationLevel)) {
-    throw new SourceError(entryPath, `Unknown optimization level ${optimizationLevel}`);
+  const {
+    optimizationLevel,
+    optimize,
+    includeTests,
+    testScope,
+    instrument,
+    emitWasmText,
+  } = options;
+  if (
+    optimizationLevel !== undefined &&
+    !["none", "release"].includes(optimizationLevel)
+  ) {
+    throw new SourceError(
+      entryPath,
+      `Unknown optimization level ${optimizationLevel}`,
+    );
   }
   const files = new Map<string, string>();
   for (const [path, source] of Object.entries(options.files ?? {})) {
@@ -45,13 +86,12 @@ export const loadSources = ({
   }
   if (options.source !== undefined) files.set(entryPath, options.source);
   const packages = Object.fromEntries(
-    Object.entries(options.packages ?? {}).map(([name, path]) => [name, normalizePath(path, sourceRoot)]),
+    Object.entries(options.packages ?? {}).map(([name, path]) => [
+      name,
+      normalizePath(path, sourceRoot),
+    ]),
   );
-  const pkgDirs = [
-    ...(options.pkgDirs ?? []),
-    ...(options.roots?.pkgDirs ?? []),
-    ...(options.roots?.pkg ? [options.roots.pkg] : []),
-  ].map((path) => normalizePath(path, sourceRoot));
+  const pkgDirs = packageDirectories(options, sourceRoot);
   return {
     entryPath,
     sourceRoot,
@@ -68,13 +108,24 @@ export const loadSources = ({
         }
       }
     },
-    optimize: optimizationLevel === undefined ? optimize : optimizationLevel === "release",
+    optimize:
+      optimizationLevel === undefined
+        ? optimize
+        : optimizationLevel === "release",
     includeTests,
     testScope,
     instrument,
     emitWasmText,
   };
 };
+
+export const packageDirectories = (
+  options: CompileOptions,
+  sourceRoot: string,
+) =>
+  [...(options.pkgDirs ?? []), ...(options.roots?.pkgDirs ?? [])].map((path) =>
+    normalizePath(path, sourceRoot),
+  );
 
 export const entryFile = (options: CompileOptions): string => {
   if (options.entryPath) return withExtension(options.entryPath);
@@ -92,7 +143,8 @@ const withExtension = (file: string): string =>
 /** Normalize virtual paths the same way on the playground and on disk. */
 export const normalizePath = (input: string, root = "/"): string => {
   const path = input.replaceAll("\\", "/");
-  const absolute = path.startsWith("/") || /^[a-z]:\//i.test(path) ? path : `${root}/${path}`;
+  const absolute =
+    path.startsWith("/") || /^[a-z]:\//i.test(path) ? path : `${root}/${path}`;
   const parts: string[] = [];
   for (const part of absolute.split("/")) {
     if (!part || part === ".") continue;

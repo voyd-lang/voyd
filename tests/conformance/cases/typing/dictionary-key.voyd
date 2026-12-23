@@ -1,0 +1,6 @@
+trait Read
+  fn value(self) -> i32
+
+pub fn main() -> i32
+  let entries = Dict<Read, i32>()
+  entries.len()

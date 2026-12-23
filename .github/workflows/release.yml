@@ -27,24 +27,29 @@ on:
         default: false
         type: boolean
       github_tag:
-        description: "Git tag for the GitHub release; defaults to v<selected package version>"
+        description: "GitHub tag, defaulting to v<selected package version>"
         required: false
         type: string
       github_release_title:
-        description: "GitHub release title; defaults to Voyd <selected package version>"
+        description: "GitHub release title, defaulting to Voyd <selected package version>"
         required: false
         type: string
       github_release_notes:
-        description: "Inline GitHub release notes; generated notes are used when empty"
+        description: "Inline GitHub release notes, generated when empty"
         required: false
         type: string
       github_release_notes_file:
-        description: "Repository-relative release notes file; takes precedence over inline notes"
+        description: "Repository-relative release notes file overriding inline notes"
         required: false
         type: string
 
+concurrency:
+  group: voyd-release
+  cancel-in-progress: false
+
 jobs:
   release:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -55,82 +60,24 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Use Node.js
-        uses: actions/setup-node@v6
+      - uses: actions/setup-node@v6
         with:
-          node-version: "24.x"
+          node-version: "26.x"
           cache: npm
           cache-dependency-path: package-lock.json
           registry-url: "https://registry.npmjs.org"
 
+      - run: npm install -g npm@11.5.2
       - run: npm ci --include=optional
 
-      - name: Use npm trusted-publishing CLI
-        run: |
-          npm install -g npm@^11.5.1
-          node --version
-          npm --version
+      - name: Build and check the release
+        env:
+          VOYD_RELEASE_INPUTS: ${{ toJSON(inputs) }}
+        run: node scripts/release/workflow.mjs check
 
       - name: Publish selected targets
         env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
-          GH_TOKEN: ${{ github.token }}
-          VOYD_GITHUB_TAG: ${{ inputs.github_tag }}
-          VOYD_GITHUB_RELEASE_TITLE: ${{ inputs.github_release_title }}
-          VOYD_GITHUB_RELEASE_NOTES: ${{ inputs.github_release_notes }}
-          VOYD_GITHUB_RELEASE_NOTES_FILE: ${{ inputs.github_release_notes_file }}
-        run: |
-          args=(--tag "${{ inputs.npm_tag }}")
-          target_args=()
-
-          if [ "${{ inputs.targets }}" = "--all" ]; then
-            args+=(--all)
-            target_args+=(--all)
-          else
-            args+=(--targets "${{ inputs.targets }}")
-            target_args+=(--targets "${{ inputs.targets }}")
-          fi
-
-          if [ "${{ inputs.dry_run }}" = "true" ]; then
-            args+=(--dry-run)
-          fi
-
-          if [ -n "${{ inputs.vscode_release }}" ]; then
-            args+=(--vscode-release "${{ inputs.vscode_release }}")
-          else
-            args+=(--use-existing-vscode-version)
-          fi
-
-          if [ -n "$VOYD_GITHUB_RELEASE_NOTES_FILE" ] && [ ! -f "$VOYD_GITHUB_RELEASE_NOTES_FILE" ]; then
-            echo "GitHub release notes file does not exist: $VOYD_GITHUB_RELEASE_NOTES_FILE" >&2
-            exit 1
-          fi
-
-          if [ "${{ inputs.dry_run }}" = "false" ] &&
-             { [ "${{ inputs.targets }}" = "--all" ] || [[ ",${{ inputs.targets }}," == *",voyd-vscode,"* ]]; } &&
-             [ -z "$VSCE_PAT" ]; then
-            echo "VSCE_PAT is required to publish voyd-vscode. Set the GitHub Actions secret or exclude voyd-vscode." >&2
-            exit 1
-          fi
-
-          node ./scripts/release/publish-targets.mjs "${args[@]}"
-
-          if [ "${{ inputs.dry_run }}" = "false" ] && [ "${{ inputs.github_release }}" = "true" ]; then
-            github_args=("${target_args[@]}" --create-tag)
-
-            if [ -n "$VOYD_GITHUB_TAG" ]; then
-              github_args+=(--github-tag "$VOYD_GITHUB_TAG")
-            fi
-
-            if [ -n "$VOYD_GITHUB_RELEASE_TITLE" ]; then
-              github_args+=(--title "$VOYD_GITHUB_RELEASE_TITLE")
-            fi
-
-            if [ -n "$VOYD_GITHUB_RELEASE_NOTES_FILE" ]; then
-              github_args+=(--notes-file "$VOYD_GITHUB_RELEASE_NOTES_FILE")
-            elif [ -n "$VOYD_GITHUB_RELEASE_NOTES" ]; then
-              github_args+=(--notes "$VOYD_GITHUB_RELEASE_NOTES")
-            fi
-
-            node ./scripts/release/github-release.mjs "${github_args[@]}"
-          fi
+          VOYD_RELEASE_INPUTS: ${{ toJSON(inputs) }}
+          VSCE_PAT: ${{ !inputs.dry_run && secrets.VSCE_PAT || '' }}
+          GH_TOKEN: ${{ !inputs.dry_run && inputs.github_release && github.token || '' }}
+        run: node scripts/release/workflow.mjs publish

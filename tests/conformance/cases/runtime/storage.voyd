@@ -18,6 +18,19 @@ pub fn siblings() -> i32
   assert(saved.point.x == 1 and saved.point.y == 2)
   item.point.x * 10 + item.point.y
 
+type Forward = { x: i32, y: i32 }
+type Reverse = { y: i32, x: i32 }
+
+fn swap(~point: Reverse) -> void
+  point = { y: point.x, x: point.y }
+
+pub fn reordered_fields() -> i32
+  var point: Forward = { x: 2, y: 4 }
+  let before: Reverse = point
+  swap(~point)
+  assert(before == { y: 4, x: 2 })
+  point.x * 10 + point.y
+
 fn increment(~n: i32) -> void
   n += 1
 

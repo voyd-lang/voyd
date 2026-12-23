@@ -1,4 +1,5 @@
 import type { Handler } from "./handlers.js";
+import type { Constant, Initialization } from "./constants.js";
 import type { Signature } from "@voyd-lang/lib/abi.js";
 import type {
   Artifact,
@@ -30,6 +31,7 @@ export type Scope = {
   sync: boolean;
   end?: (result: unknown) => never;
   handlers?: Handler;
+  initializer?: Initialization;
 };
 
 export const createMetrics = (): Metrics => ({
@@ -44,11 +46,14 @@ export const createMetrics = (): Metrics => ({
 export class Machine {
   exports!: WebAssembly.Exports;
   context!: Invocation;
-  readonly constants = new Map<string, unknown>();
+  readonly constants = new Map<string, Constant>();
   liveFrames = 0;
   suspending = false;
   readonly #promising = new Map<string, CallableFunction>();
-  constructor(readonly artifact: Artifact, readonly metrics = createMetrics()) {}
+  constructor(
+    readonly artifact: Artifact,
+    readonly metrics = createMetrics(),
+  ) {}
 
   callable(name: string, sync: boolean): CallableFunction {
     const fn = this.exports[name];
@@ -145,7 +150,8 @@ export class Invocation implements Context {
       signature.params[i] === "bool" ? Number(value) : value,
     );
     const result = (value: unknown) => {
-      if (this.#frames !== 0) throw new Error("Unbalanced Voyd frame counters on return");
+      if (this.#frames !== 0)
+        throw new Error("Unbalanced Voyd frame counters on return");
       return signature.result === "bool" ? Boolean(value) : value;
     };
     const fn = this.machine.callable(name, this.synchronous);
@@ -153,9 +159,11 @@ export class Invocation implements Context {
       const value =
         this === this.machine.context ? fn(...values) : fn(this, ...values);
       if (value instanceof Promise) {
-        return value.then(result, (error) => {
-          throw located(error, signature.span);
-        }).finally(() => this.unwind());
+        return value
+          .then(result, (error) => {
+            throw located(error, signature.span);
+          })
+          .finally(() => this.unwind());
       }
       return result(value);
     } catch (error) {

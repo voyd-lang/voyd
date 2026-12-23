@@ -1,0 +1,4 @@
+pub object Hidden { pub id: i32, secret: i32 }
+
+pub fn hidden() -> Hidden
+  Hidden { id: 7, secret: 1 }

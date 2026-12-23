@@ -32,27 +32,42 @@ export const loadVoydPackageAdapters = async ({
   interfaceIds,
   startDir = process.cwd(),
   wasm,
-}: Lookup & { wasm?: Uint8Array | WebAssembly.Module }): Promise<VoydPackageAdapter[]> => {
-  const required = wasm && await requiredInterfaces(wasm);
+}: Lookup & { wasm?: Uint8Array | WebAssembly.Module }): Promise<
+  VoydPackageAdapter[]
+> => {
+  const required = wasm && (await requiredInterfaces(wasm));
   const grants = interfaceIds.filter((id) => !required || required.has(id));
   const providers = await findProviders(grants, startDir);
-  return Promise.all(providers.map((provider) => loadAdapter(provider, startDir)));
+  return Promise.all(
+    providers.map((provider) => loadAdapter(provider, startDir)),
+  );
 };
 
 /** Metadata-only lookup for generating a static browser import registry. */
 export const findVoydPackageAdapterSpecifiers = async ({
-  interfaceIds, startDir = process.cwd(),
+  interfaceIds,
+  startDir = process.cwd(),
 }: Lookup): Promise<string[]> =>
-  (await findProviders(interfaceIds, startDir)).map((provider) => specifier(provider, "browser")).sort();
+  (await findProviders(interfaceIds, startDir))
+    .map((provider) => specifier(provider, "browser"))
+    .sort();
 
 const requiredInterfaces = async (input: Uint8Array | WebAssembly.Module) => {
-  const module = input instanceof WebAssembly.Module
-    ? input
-    : await WebAssembly.compile(Uint8Array.from(input));
-  return new Set(externalContracts(readArtifact(module)).map(({ interfaceId }) => interfaceId));
+  const module =
+    input instanceof WebAssembly.Module
+      ? input
+      : await WebAssembly.compile(Uint8Array.from(input));
+  return new Set(
+    externalContracts(readArtifact(module)).map(
+      ({ interfaceId }) => interfaceId,
+    ),
+  );
 };
 
-const findProviders = async (ids: readonly string[], startDir: string): Promise<Provider[]> => {
+const findProviders = async (
+  ids: readonly string[],
+  startDir: string,
+): Promise<Provider[]> => {
   if (ids.length === 0) return [];
   const requested = new Set(ids);
   const byInterface = new Map<string, Provider>();
@@ -67,36 +82,56 @@ const findProviders = async (ids: readonly string[], startDir: string): Promise<
       const grants = metadata.interfaces.filter((id) => requested.has(id));
       if (!grants.length) continue;
       if (metadata.abi !== VOYD_PACKAGE_ADAPTER_ABI) {
-        throw new Error(`Voyd package adapter ${name} declares unsupported ABI ${metadata.abi}`);
+        throw new Error(
+          `Voyd package adapter ${name} declares unsupported ABI ${metadata.abi}`,
+        );
       }
       const provider = { name, root, metadata, grants };
       for (const id of grants) {
         const existing = byInterface.get(id);
         if (existing) {
-          throw new Error(`Multiple installed Voyd package adapters provide ${id}: ${existing.name}, ${name}`);
+          throw new Error(
+            `Multiple installed Voyd package adapters provide ${id}: ${existing.name}, ${name}`,
+          );
         }
         byInterface.set(id, provider);
       }
     }
   }
   const missing = ids.filter((id) => !byInterface.has(id));
-  if (missing.length) throw new Error(`Missing installed Voyd package adapters for interfaces: ${missing.join(", ")}`);
+  if (missing.length)
+    throw new Error(
+      `Missing installed Voyd package adapters for interfaces: ${missing.join(", ")}`,
+    );
   return [...new Set(byInterface.values())];
 };
 
-const loadAdapter = async (provider: Provider, startDir: string): Promise<VoydPackageAdapter> => {
+const loadAdapter = async (
+  provider: Provider,
+  startDir: string,
+): Promise<VoydPackageAdapter> => {
   const entry = specifier(provider, "node");
   const parent = pathToFileURL(path.resolve(startDir, "__voyd__.mjs"));
   const url = resolveEntry(entry, parent);
-  if (url.protocol !== "file:" || !(await realpath(fileURLToPath(url))).startsWith(await realpath(provider.root) + path.sep)) {
-    throw new Error(`Adapter entry ${entry} must resolve inside its provider package`);
+  if (
+    url.protocol !== "file:" ||
+    !(await realpath(fileURLToPath(url))).startsWith(
+      (await realpath(provider.root)) + path.sep,
+    )
+  ) {
+    throw new Error(
+      `Adapter entry ${entry} must resolve inside its provider package`,
+    );
   }
   const loaded = (await import(url.href)).default;
   if (!isVoydPackageAdapter(loaded)) {
-    throw new Error(`Expected ${entry} to default-export a Voyd package adapter`);
+    throw new Error(
+      `Expected ${entry} to default-export a Voyd package adapter`,
+    );
   }
   for (const id of provider.grants) {
-    if (!Object.hasOwn(loaded.implementation, id)) throw new Error(`Missing interface ${id} in ${entry}`);
+    if (!Object.hasOwn(loaded.implementation, id))
+      throw new Error(`Missing interface ${id} in ${entry}`);
   }
   return restrictVoydPackageAdapter(loaded, provider.grants);
 };
@@ -105,18 +140,30 @@ const resolveEntry = (entry: string, parent: URL): URL => {
   try {
     return moduleResolve(entry, parent);
   } catch (error) {
-    // A workspace may expose source under its development condition before build.
-    if ((error as NodeJS.ErrnoException).code !== "ERR_MODULE_NOT_FOUND") throw error;
-    return moduleResolve(entry, parent, new Set(["node", "development"]));
+    // The checkout exposes its TypeScript entry before the first build.
+    if ((error as NodeJS.ErrnoException).code !== "ERR_MODULE_NOT_FOUND")
+      throw error;
+    return moduleResolve(entry, parent, new Set(["node", "voyd-source"]));
   }
 };
 
-const specifier = ({ name, metadata }: Provider, runtime: "node" | "browser"): string => {
+const specifier = (
+  { name, metadata }: Provider,
+  runtime: "node" | "browser",
+): string => {
   const entry = metadata[runtime] ?? metadata.default;
-  if (!entry || typeof entry !== "string") throw new Error(`Missing ${runtime} adapter entry for ${name}`);
+  if (!entry || typeof entry !== "string")
+    throw new Error(`Missing ${runtime} adapter entry for ${name}`);
   const resolved = entry.startsWith("./") ? `${name}/${entry.slice(2)}` : entry;
-  if ((resolved !== name && !resolved.startsWith(`${name}/`)) ||
-    resolved.split("/").some((part) => !part || part === "." || part === ".." || !/^[\w@.-]+$/.test(part))) {
+  if (
+    (resolved !== name && !resolved.startsWith(`${name}/`)) ||
+    resolved
+      .split("/")
+      .some(
+        (part) =>
+          !part || part === "." || part === ".." || !/^[\w@.-]+$/.test(part),
+      )
+  ) {
     throw new Error(`Invalid adapter specifier for ${name}`);
   }
   return resolved;
@@ -134,7 +181,8 @@ const packageNames = async (directory: string): Promise<string[]> => {
   const names: string[] = [];
   for (const entry of await directories(directory)) {
     if (entry.startsWith("@")) {
-      for (const child of await directories(path.join(directory, entry))) names.push(`${entry}/${child}`);
+      for (const child of await directories(path.join(directory, entry)))
+        names.push(`${entry}/${child}`);
     } else if (!entry.startsWith(".")) {
       names.push(entry);
     }
@@ -145,18 +193,28 @@ const packageNames = async (directory: string): Promise<string[]> => {
 const directories = async (directory: string) => {
   try {
     const entries = await readdir(directory, { withFileTypes: true });
-    return entries.filter((entry) => entry.isDirectory() || entry.isSymbolicLink()).map(({ name }) => name);
+    return entries
+      .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
+      .map(({ name }) => name);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw error;
   }
 };
 
-const adapterMetadata = async (root: string): Promise<AdapterMetadata | undefined> => {
+const adapterMetadata = async (
+  root: string,
+): Promise<AdapterMetadata | undefined> => {
   try {
-    return JSON.parse(await readFile(path.join(root, "package.json"), "utf8"))?.voyd?.adapter;
+    return JSON.parse(await readFile(path.join(root, "package.json"), "utf8"))
+      ?.voyd?.adapter;
   } catch (error) {
-    if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return;
+    if (
+      ["ENOENT", "ENOTDIR"].includes(
+        (error as NodeJS.ErrnoException).code ?? "",
+      )
+    )
+      return;
     throw error;
   }
 };

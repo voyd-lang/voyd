@@ -25,13 +25,24 @@ export function createDeterministicRuntime({
   startSystemMs = 0,
   maxDrainTurns = 10_000,
 }: DeterministicRuntimeOptions = {}): DeterministicRuntime {
+  if (
+    !Number.isSafeInteger(startMonotonicMs) ||
+    !Number.isSafeInteger(startSystemMs)
+  )
+    throw new RangeError("Clock deadlines require whole milliseconds");
+  if (!Number.isSafeInteger(maxDrainTurns) || maxDrainTurns < 1)
+    throw new RangeError("Expected a positive drain limit");
   let now = startMonotonicMs;
   const queue = new Set<Timer>();
-  const ready: (() => void)[] = [];
+  const ready = new Set<() => void>();
 
   const sleepMillis = (ms: number, signal?: AbortSignal) =>
     new Promise<void>((resolve, reject) => {
-      if (!Number.isSafeInteger(ms) || ms < 0)
+      if (
+        !Number.isSafeInteger(ms) ||
+        !Number.isSafeInteger(now + ms) ||
+        ms < 0
+      )
         throw new RangeError("Invalid sleep duration");
       const timer: Timer = {
         due: now + ms,
@@ -44,7 +55,7 @@ export function createDeterministicRuntime({
         queue.delete(timer);
         reject(new CancelledRunError(signal?.reason));
       };
-      if (signal?.aborted) return cancel();
+      if (signal?.aborted) throw new CancelledRunError(signal.reason);
       queue.add(timer);
       signal?.addEventListener("abort", cancel, { once: true });
     });
@@ -58,9 +69,13 @@ export function createDeterministicRuntime({
     for (let turn = 0; turn < maxDrainTurns; turn++) {
       // Allow the entire queue of promise reactions, including nested Wasm
       // callbacks, to finish. The host event loop cannot advance this clock.
-      await new Promise<void>((resolve) => setTimeout(resolve, 0));
-      if (ready.length) {
-        for (const callback of ready.splice(0)) callback();
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
+      if (ready.size) {
+        for (const callback of [...ready]) {
+          if (ready.delete(callback)) callback();
+        }
         continue;
       }
       let due = Infinity;
@@ -81,8 +96,15 @@ export function createDeterministicRuntime({
 
   return {
     sleepMillis,
-    scheduleTask: (task) => {
-      ready.push(task);
+    scheduleTask: (task, signal) => {
+      if (signal?.aborted) return;
+      const callback = () => {
+        signal?.removeEventListener("abort", cancel);
+        task();
+      };
+      const cancel = () => ready.delete(callback);
+      ready.add(callback);
+      signal?.addEventListener("abort", cancel, { once: true });
     },
     monotonicNowMillis: () => BigInt(now),
     systemNowMillis: () =>
@@ -92,6 +114,6 @@ export function createDeterministicRuntime({
     runUntilIdle: () => advanceTo(now),
     nowMonotonicMs: () => now,
     pendingTimerCount: () => queue.size,
-    pendingTaskCount: () => ready.length,
+    pendingTaskCount: () => ready.size,
   };
 }

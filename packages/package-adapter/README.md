@@ -1,10 +1,15 @@
 # `@voyd-lang/package-adapter`
 
-Defines the host-language descriptor used to implement Voyd external package
-interfaces. It is deliberately independent of VX, the compiler, and the host
-runtime.
+This package defines the JavaScript side of a versioned Voyd interface.
+For example, `src/pkg.voyd` can declare a formatting function.
 
-Package authors normally generate a typed `defineAdapter` helper:
+```voyd
+@external(id: "example:text/format@1")
+pub fn format(text: String) -> String
+```
+
+Generate the typed `defineAdapter` helper and its contract from the package
+entry.
 
 ```bash
 voyd generate adapter ./src --out ./generated
@@ -23,6 +28,14 @@ export default defineAdapter({
 ```
 
 The lower-level `defineVoydPackageAdapter(contract, implementation)` API checks
-the ABI version and requires an exact implementation for every declared sync or
-async function. It returns a deeply frozen descriptor and performs no global
-registration or Wasm instantiation.
+the ABI version, interface fingerprints and the exact set of implementations.
+It returns a deeply frozen descriptor. A descriptor only becomes available to
+a Voyd program when the host passes it to a run.
+
+Use `restrictVoydPackageAdapter(adapter, interfaceIds)` when a single adapter
+module provides more interfaces than a program may call. For effectful calls
+the host must grant each declared capability as well. Adapter modules are
+trusted JavaScript with the permissions of the host process.
+
+The [adapter boundary](https://github.com/voyd-lang/voyd/blob/main/docs/architecture/external-package-adapters.md)
+describes provider metadata, schema conversion and Node and browser setup.

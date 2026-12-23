@@ -1,0 +1,14 @@
+object Score { points: i32 }
+
+fn award(~score: Score, points: i32) -> void
+  score.points += points
+
+pub fn main() -> i32
+  var score = Score { points: 35 }
+  let saved = score
+  award(~score, 7)
+  assert(saved.points == 35)
+  score.points
+
+test "adding points":
+  assert(main() == 42)

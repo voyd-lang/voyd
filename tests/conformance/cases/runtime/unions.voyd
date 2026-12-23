@@ -21,6 +21,35 @@ pub fn reordered_members() -> i32
   assert(read(changed) == 14)
   read(slot) + read(changed)
 
+fn fetch(~calls: i32) -> U
+  calls += 1
+  A { n: calls }
+
+pub fn single_evaluation() -> i32
+  var calls = 0
+  let first =
+    match fetch(~calls)
+      B: 0
+      A as item: item.n
+  let next =
+    fetch(~calls).match
+      B: 0
+      A { n }: n
+  first * 100 + next * 10 + calls
+
+fn choose(n: i32)
+  if n == 0:
+    return A { n }
+  B { n }
+
+pub fn inferred_returns() -> i32
+  let pick = (n: i32) =>
+    if n == 0:
+      return B { n }
+    A { n }
+  assert(read(choose(0)) == 0 and read(pick(0)) == 10)
+  read(choose(17)) + read(pick(5))
+
 union Shape
   Circle { radius: i32 }
   Square { side: i32 }

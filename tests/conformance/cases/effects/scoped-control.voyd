@@ -1,0 +1,53 @@
+trait Source
+  fn read(self) -> i32
+
+object Seven {}
+impl Source for Seven
+  fn read(self) -> i32
+    7
+
+pub fn early_return() -> i32
+  let result =
+    try
+      let n = Source::read()
+      if n == 7:
+        return 42
+      n
+    Source::read(tail): tail(7)
+  result + 1
+
+pub fn installed_return() -> i32
+  let result =
+    with Source = Seven {}
+      let n = Source::read()
+      if n == 7:
+        return 42
+      n
+  result + 1
+
+fn add(input: Optional<i32>) -> Optional<i32>
+  let result =
+    with Source = Seven {}
+      try
+        Source::read() + input?
+      Source::read(tail): tail(Source::read())
+  Some { value: result + 1 }
+
+pub fn propagation() -> i32
+  assert((add(None {}) ?? -1) == -1)
+  add(Some { value: 34 }) ?? 0
+
+pub fn loop_exits() -> i32
+  var sum = 0
+  for n in 1..6:
+    with Source = Seven {}
+      if n == 2:
+        continue
+      let extra = Source::read()
+      try
+        let value = Source::read()
+        if n == 4:
+          break
+        sum += value
+      Source::read(tail): tail(extra + n)
+  sum

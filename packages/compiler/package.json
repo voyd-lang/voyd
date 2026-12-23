@@ -14,13 +14,13 @@
   "exports": {
     ".": {
       "types": "./dist/pipeline.d.ts",
-      "development": "./src/pipeline.ts",
+      "voyd-source": "./src/pipeline.ts",
       "import": "./dist/pipeline.js",
       "default": "./dist/pipeline.js"
     },
     "./*.js": {
       "types": "./dist/*.d.ts",
-      "development": "./src/*.ts",
+      "voyd-source": "./src/*.ts",
       "import": "./dist/*.js",
       "default": "./dist/*.js"
     }
@@ -29,10 +29,9 @@
     "build": "tsc -p tsconfig.build.json",
     "clean": "rm -rf dist",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run --config ../../vitest.config.ts src --exclude 'src/codegen/**'",
+    "test": "vitest run --config ../../vitest.config.ts src",
     "test:codegen": "vitest run --config ../../vitest.config.ts src/codegen",
     "test:w": "vitest --config ../../vitest.config.ts src",
-    "lint": "echo 'no lint configured'",
     "prepack": "npm run clean && npm run build",
     "prepublishOnly": "node ../../scripts/release/enforce-workspace-release.mjs",
     "prebuild": "node ../../scripts/bundle-sources.mjs",

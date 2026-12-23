@@ -35,6 +35,12 @@ describe("VX data at the renderer boundary", () => {
     expect(() => normalizeVNode({ $variant: "Text", value: null })).toThrow(
       /value/,
     );
+    expect(() =>
+      normalizeVNode(element("p", { children: new Array(1) })),
+    ).toThrow(/root.children\[0\]/);
+    expect(() =>
+      normalizeVNode(element("button", { events: new Array(1) })),
+    ).toThrow(/root.events\[0\]/);
   });
 
   it("rejects duplicate keys even across fragment boundaries", () => {
@@ -71,6 +77,9 @@ describe("VX data at the renderer boundary", () => {
     element("div", { attrs: { style: "background:url(/track)" } }),
     element("input", { attrs: { type: "image" } }),
     element("button", { attrs: { type: "checkbox" } }),
+    element("ol", { attrs: { start: 2147483648 } }),
+    element("ol", { attrs: { start: "1" } }),
+    element("th", { attrs: { align: "bottom" } }),
     element("form", {
       children: [
         element("label", {

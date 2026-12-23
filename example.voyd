@@ -1,14 +1,5 @@
+fn distance(a: i32, b: i32) -> i32
+  if a > b then: a - b else: b - a
 
-pub obj Version {
-  api major: i32,
-  api minor: i32,
-  api patch: i32
-}
-
-impl Version
-  fn init({ major: i32, minor: i32, patch: i32 })
-    Version { major, minor, patch }
-
-pub fn main()
-  let v = Version(major: 1, minor: 2, patch: 3)
-  v.major
+pub fn main() -> i32
+  distance(8, 50)

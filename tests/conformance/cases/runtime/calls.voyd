@@ -104,3 +104,41 @@ pub fn fresh_values() -> i32
   first.update() do(~n):
     n += 1
   same.get() * 10 + second.get()
+
+object Counter { value: i32 }
+
+impl Counter
+  fn pick(self, n: i32) -> i32
+    self.value + n
+
+fn pick(counter: Counter, enabled: bool) -> i32
+  if enabled then: counter.value else: 0
+
+pub fn method_fallback() -> i32
+  let c = Counter { value: 20 }
+  c.pick(2) + c.pick(true)
+
+fn mark(~n: i32) -> i32
+  n += 1
+  n
+
+fn counter(~n: i32) -> Counter
+  Counter { value: mark(~n) }
+
+pub fn receiver_order() -> i32
+  var n = 0
+  let value = counter(~n).pick(mark(~n) * 10)
+  value * 10 + n
+
+pub fn discarded_branch() -> i32
+  var n = 0
+  if n == 0:
+    mark(~n)
+  else:
+    "ignored"
+  n
+
+pub fn result_context() -> i32
+  var words: Array<String> = Array()
+  words.push("answer")
+  words[0]?.byte_len() ?? 0

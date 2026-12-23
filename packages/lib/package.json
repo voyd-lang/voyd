@@ -14,7 +14,7 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "development": "./src/lib/index.ts",
+      "voyd-source": "./src/lib/index.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
@@ -23,13 +23,13 @@
     "./package.json": "./package.json",
     "./*.js": {
       "types": "./dist/*.d.ts",
-      "development": "./src/lib/*.ts",
+      "voyd-source": "./src/lib/*.ts",
       "import": "./dist/*.js",
       "default": "./dist/*.js"
     },
     "./*": {
       "types": "./dist/*.d.ts",
-      "development": "./src/lib/*.ts",
+      "voyd-source": "./src/lib/*.ts",
       "import": "./dist/*.js",
       "default": "./dist/*.js"
     }
@@ -39,13 +39,10 @@
     "clean": "rm -rf dist",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run --config ../../vitest.config.ts src/lib/__tests__",
-    "lint": "echo 'no lint configured'",
     "prepack": "npm run clean && npm run build",
     "prepublishOnly": "node ../../scripts/release/enforce-workspace-release.mjs"
   },
   "dependencies": {
-    "@msgpack/msgpack": "^3.1.2",
-    "@voyd-lang/std": "^0.3.1",
     "binaryen": "^125.0.0"
   }
 }

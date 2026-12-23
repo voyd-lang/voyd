@@ -91,6 +91,47 @@ pub fn terminal(): Database -> i32
   let value = Database::query(9)
   Database::lookup(value)
 
+trait Seed
+  resume fn initial(self) -> i32
+
+let counter: Ref<i32> =
+  try
+    Ref(Seed::initial())
+  Seed::initial(resume):
+    resume(40)
+
+fn bump() -> i32
+  counter.update() do(~n):
+    n += 1
+  counter.get()
+
+pub fn constant_shared(): task::TaskRuntime -> i32
+  let first = task::spawn(() => bump())
+  let second = task::spawn(() => bump())
+  first.await()
+  second.await()
+  counter.get()
+
+fn suspended(~n: i32): (Local, Database) -> i32
+  n += Local::second(1)
+  n += Database::query(n)
+  n
+
+pub fn resume_waiting(): Database -> i32
+  var n = 2
+  try
+    suspended(~n)
+  Local::first(tail, id):
+    tail(id)
+  Local::second(resume, id):
+    let result = resume(id)
+    Database::lookup(result)
+
+pub fn end_waiting(): (task::TaskRuntime, Database) -> i32
+  task::spawn(() => Database::query(7))
+  task::yield_now()
+  Database::query(9)
+
 fn failing_child() -> i32
   panic("child failed")
 
@@ -294,6 +335,30 @@ describe.each([false, true])(
       await expect(run(() => saved)).rejects.toThrow(/continuation/);
     });
 
+    it("abandons attached work on host termination before joining pending children", async () => {
+      const started = Promise.withResolvers<AbortSignal>();
+      const run = program.runManaged({
+        entryName: "end_waiting",
+        handlers: {
+          "database.query": async (control, id) => {
+            if (id === 7) {
+              started.resolve(control.signal);
+              return new Promise(() => {});
+            }
+            await started.promise;
+            return control.end(42);
+          },
+        },
+      });
+      await expect(run.outcome).resolves.toBe(42);
+      expect((await started.promise).aborted).toBe(true);
+      expect(run.stats()).toEqual({
+        activeTasks: 0,
+        spawnedTasks: 1,
+        pendingContinuations: 0,
+      });
+    });
+
     it("fails the owner only for an unobserved attached child failure", async () => {
       await expect(program.run({ entryName: "observed" })).resolves.toBe(
         "child failed",
@@ -348,10 +413,53 @@ describe.each([false, true])(
         pendingContinuations: 0,
       });
       response.resolve(7);
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
       expect(requests).toBe(1);
       await expect(run.outcome).rejects.toMatchObject({
         reason: "owner stopped",
+      });
+    });
+
+    it("shares a pending constant initializer across tasks and isolates independent instances", async () => {
+      const run = () => program.run({ entryName: "constant_shared" });
+      await expect(Promise.all([run(), run()])).resolves.toEqual([42, 42]);
+    });
+
+    it("unwinds a resumed exclusive call cancelled during the continuation body", async () => {
+      const started = Promise.withResolvers<EffectControl>();
+      const requests: number[] = [];
+      const run = program.runManaged({
+        entryName: "resume_waiting",
+        handlers: {
+          "database.query": (control, value) => {
+            requests.push(value);
+            started.resolve(control);
+            return new Promise(() => {});
+          },
+          "database.lookup": (control, value) => {
+            requests.push(value);
+            return control.resume(value);
+          },
+        },
+      });
+      const control = await Promise.race([
+        started.promise,
+        run.outcome.then(() => {
+          throw new Error("Expected a suspended continuation");
+        }),
+      ]);
+      expect(run.stats().pendingContinuations).toBe(2);
+      run.cancel("scope left");
+      await expect(run.outcome).rejects.toBeInstanceOf(CancelledRunError);
+      expect(control.signal.aborted).toBe(true);
+      expect(() => control.resume(5)).toThrow(/continuation/);
+      expect(requests).toEqual([3]);
+      expect(run.stats()).toEqual({
+        activeTasks: 0,
+        spawnedTasks: 0,
+        pendingContinuations: 0,
       });
     });
 
@@ -447,6 +555,31 @@ describe.each([false, true])(
         }),
       ).resolves.toBe(42);
       expect(calls).toEqual(["triple", "remote"]);
+    });
+
+    it("rejects split providers for a single interface before invoking either one", async () => {
+      let called = false;
+      const adapters = program.external.functions.map((fn) =>
+        defineVoydPackageAdapter(
+          { packageName: fn.functionName, abiVersion: 1, functions: [fn] },
+          {
+            [fn.interfaceId]: {
+              [fn.functionName]: () => {
+                called = true;
+                return 1;
+              },
+            },
+          },
+        ),
+      );
+      await expect(
+        program.run({
+          entryName: "via_adapter",
+          adapters,
+          capabilities: ["voyd.tests.database"],
+        }),
+      ).rejects.toThrow(/exactly one granted adapter/);
+      expect(called).toBe(false);
     });
   },
 );

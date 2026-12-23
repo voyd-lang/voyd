@@ -1,258 +1,181 @@
-import { marked } from "marked";
 import { decodeHTML } from "entities";
-import { defineAdapter } from "../generated/voyd-adapter.js";
+import { Lexer, type MarkedToken, type Token, type Tokens } from "marked";
+import {
+  defineAdapter,
+  type AdapterImplementation,
+} from "../generated/voyd-adapter.js";
 
-export type StaticHtmlAttr = { name: string; value: string };
-export type StaticHtmlNode = {
-  kind: "text" | "element" | "fragment";
-  tag: string;
-  value: string;
-  attrs: StaticHtmlAttr[];
-  children: number[];
-};
-export type StaticHtml = { root: number; nodes: StaticHtmlNode[] };
+type Renderer = AdapterImplementation["voyd:markdown/renderer@2"]["to_static"];
+export type StaticHtml = ReturnType<Renderer>;
+type Node = StaticHtml[number];
+type Attrs = Extract<Node, { $variant: "Element" }>["attrs"];
 
-type MarkdownToken = {
-  type: string;
-  raw?: string;
-  text?: string;
-  depth?: number;
-  href?: string;
-  title?: string | null;
-  ordered?: boolean;
-  start?: number | "";
-  tokens?: MarkdownToken[];
-  items?: MarkdownToken[];
-  header?: MarkdownToken[];
-  rows?: MarkdownToken[][];
-  task?: boolean;
-  checked?: boolean;
-  lang?: string;
-  align?: Array<"left" | "center" | "right" | null>;
-  loose?: boolean;
-};
-
-type TreeNode = {
-  kind: StaticHtmlNode["kind"];
-  tag?: string;
-  value?: string;
-  attrs?: StaticHtmlAttr[];
-  children?: TreeNode[];
-};
-
-const MAX_SOURCE_LENGTH = 2_000_000;
-const MAX_TOKEN_DEPTH = 64;
-const MAX_TOKEN_COUNT = 50_000;
-
-export const renderMarkdown = (source: string): StaticHtml => {
-  if (source.length > MAX_SOURCE_LENGTH) {
-    throw new Error(`Markdown source exceeds ${MAX_SOURCE_LENGTH} characters`);
-  }
-  const tokens = marked.lexer(source, { gfm: true }) as unknown as MarkdownToken[];
-  assertTokenBudget(tokens);
-  return flattenTree({ kind: "fragment", children: renderBlocks(tokens) });
-};
+/** Parse without invoking a renderer or using global Marked extensions. */
+export function parseMarkdown(source: string): StaticHtml {
+  if (source.length > 1_000_000)
+    throw new RangeError("Markdown input too long");
+  const tokens = lex(source.replaceAll("\0", "\uFFFD"));
+  const writer = new Writer();
+  writer.append(tokens);
+  return writer.nodes;
+}
 
 export default defineAdapter({
-  "voyd:markdown/renderer@1": {
-    render_static: renderMarkdown,
-  },
+  "voyd:markdown/renderer@2": { to_static: parseMarkdown },
 });
 
-const renderBlocks = (tokens: readonly MarkdownToken[]): TreeNode[] =>
-  tokens.flatMap((token) => renderBlock(token));
-
-const assertTokenBudget = (tokens: readonly MarkdownToken[]): void => {
-  const pending = tokens.map((token) => ({ token, depth: 1 }));
-  let count = 0;
-  while (pending.length > 0) {
-    const { token, depth } = pending.pop()!;
-    count += 1;
-    if (depth > MAX_TOKEN_DEPTH) {
-      throw new Error(`Markdown nesting exceeds ${MAX_TOKEN_DEPTH} levels`);
-    }
-    if (count > MAX_TOKEN_COUNT) {
-      throw new Error(`Markdown document exceeds ${MAX_TOKEN_COUNT} tokens`);
-    }
-    const nested = [
-      ...(Array.isArray(token.tokens) ? token.tokens : []),
-      ...(Array.isArray(token.items) ? token.items : []),
-      ...(Array.isArray(token.header) ? token.header : []),
-      ...(Array.isArray(token.rows) ? token.rows.flat() : []),
-    ];
-    nested.forEach((child) => pending.push({ token: child, depth: depth + 1 }));
-  }
-};
-
-const renderBlock = (token: MarkdownToken): TreeNode[] => {
-  switch (token.type) {
-    case "space":
-      return [];
-    case "heading":
-      return [element(`h${clampHeading(token.depth)}`, renderInline(token))];
-    case "paragraph":
-      return [element("p", renderInline(token))];
-    case "text":
-      return token.tokens ? renderInline(token) : [text(decodeHtmlEntities(token.text ?? ""))];
-    case "code":
-      return [element("pre", [element(
-        "code",
-        [text(token.text ?? "")],
-        token.lang ? [{ name: "class", value: `language-${token.lang.split(/\s+/)[0]}` }] : [],
-      )])];
-    case "blockquote":
-      return [element("blockquote", renderBlocks(token.tokens ?? []))];
-    case "list": {
-      const tag = token.ordered ? "ol" : "ul";
-      const attrs = token.ordered && typeof token.start === "number" && token.start !== 1
-        ? [{ name: "start", value: String(token.start) }]
-        : [];
-      const items = token.items ?? [];
-      const listAttrs = items.some((item) => item.task)
-        ? [...attrs, { name: "class", value: "contains-task-list" }]
-        : attrs;
-      return [element(tag, items.map(renderListItem), listAttrs)];
-    }
-    case "hr":
-      return [element("hr")];
-    case "table":
-      return [renderTable(token)];
-    case "html":
-      return [text(token.raw ?? token.text ?? "")];
-    default:
-      return token.tokens ? renderBlocks(token.tokens) : [text(token.text ?? "")];
-  }
-};
-
-const renderListItem = (token: MarkdownToken): TreeNode =>
-  element(
-    "li",
-    [
-      ...(token.task
-        ? [element("input", [], [
-            { name: "type", value: "checkbox" },
-            { name: "disabled", value: "" },
-            ...(token.checked ? [{ name: "checked", value: "" }] : []),
-          ])]
-        : []),
-      ...(token.tokens ?? []).flatMap((child) =>
-        token.loose && child.type === "text"
-          ? [element("p", renderInline(child))]
-          : renderBlock(child),
-      ),
-    ],
-    token.task ? [{ name: "class", value: "task-list-item" }] : [],
-  );
-
-const renderInline = (token: MarkdownToken): TreeNode[] =>
-  (token.tokens ?? [{ type: "text", text: token.text ?? "" }]).flatMap(renderInlineToken);
-
-const renderInlineToken = (token: MarkdownToken): TreeNode[] => {
-  switch (token.type) {
-    case "text":
-    case "escape":
-      return [text(decodeHtmlEntities(token.text ?? ""))];
-    case "strong":
-      return [element("strong", renderInline(token))];
-    case "em":
-      return [element("em", renderInline(token))];
-    case "del":
-      return [element("del", renderInline(token))];
-    case "codespan":
-      return [element("code", [text(token.text ?? "")])];
-    case "br":
-      return [element("br")];
-    case "link":
-      return [element("a", renderInline(token), linkAttrs(token, "href"))];
-    case "image":
-      return [element("img", [], [
-        { name: "src", value: safeUrl(decodeHtmlEntities(token.href ?? "")) },
-        { name: "alt", value: decodeHtmlEntities(token.text ?? "") },
-        ...titleAttr(token.title),
-      ])];
-    case "html":
-      return [text(token.raw ?? token.text ?? "")];
-    default:
-      return token.tokens ? renderInline(token) : [text(token.text ?? "")];
-  }
-};
-
-const renderTable = (token: MarkdownToken): TreeNode => {
-  const cellAttrs = (index: number): StaticHtmlAttr[] => {
-    const alignment = token.align?.[index];
-    return alignment ? [{ name: "align", value: alignment }] : [];
-  };
-  const header = element(
-    "thead",
-    [element("tr", (token.header ?? []).map((cell, index) =>
-      element("th", renderInline(cell), cellAttrs(index)),
-    ))],
-  );
-  const body = element(
-    "tbody",
-    (token.rows ?? []).map((row) =>
-      element("tr", row.map((cell, index) =>
-        element("td", renderInline(cell), cellAttrs(index)),
-      )),
-    ),
-  );
-  return element("table", [header, body]);
-};
-
-const element = (
-  tag: string,
-  children: TreeNode[] = [],
-  attrs: StaticHtmlAttr[] = [],
-): TreeNode => ({ kind: "element", tag, attrs, children });
-
-const text = (value: string): TreeNode => ({ kind: "text", value });
-
-const linkAttrs = (token: MarkdownToken, name: string): StaticHtmlAttr[] => [
-  { name, value: safeUrl(decodeHtmlEntities(token.href ?? "")) },
-  ...titleAttr(token.title),
-];
-
-const titleAttr = (title: string | null | undefined): StaticHtmlAttr[] =>
-  title ? [{ name: "title", value: decodeHtmlEntities(title) }] : [];
-
-const clampHeading = (value: number | undefined): number =>
-  Math.max(1, Math.min(6, value ?? 1));
-
-const flattenTree = (root: TreeNode): StaticHtml => {
-  const nodes: StaticHtmlNode[] = [];
-  const visit = (node: TreeNode): number => {
-    const index = nodes.length;
-    nodes.push({ kind: "text", tag: "", value: "", attrs: [], children: [] });
-    const children = (node.children ?? []).map(visit);
-    nodes[index] = {
-      kind: node.kind,
-      tag: node.tag ?? "",
-      value: node.value ?? "",
-      attrs: node.attrs ?? [],
-      children,
-    };
-    return index;
-  };
-  return { root: visit(root), nodes };
-};
-
-const safeUrl = (value: string): string => {
-  const normalized = decodeUrlForSchemeCheck(value)
-    .replace(/[\u0000-\u0020\u007f]/g, "")
-    .toLowerCase();
-  return normalized.startsWith("javascript:") ||
-    normalized.startsWith("vbscript:") ||
-    normalized.startsWith("data:")
-    ? "#"
-    : value;
-};
-
-const decodeUrlForSchemeCheck = (value: string): string => {
+function lex(source: string) {
   try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
+    return Lexer.lex(source, { gfm: true });
+  } catch (error) {
+    if (error instanceof RangeError)
+      throw new RangeError("Markdown nesting limit reached", { cause: error });
+    throw error;
   }
-};
+}
 
-const decodeHtmlEntities = (value: string): string => decodeHTML(value);
+/**
+ * Emit children before their parent. The counter counts complete sibling subtrees,
+ * allowing parents to collect their children without pointers or back-references.
+ */
+class Writer {
+  readonly nodes: Node[] = [];
+  private siblings = 0;
+  private depth = 0;
+  private inLink = false;
+
+  append(tokens: readonly Token[], loose = false): void {
+    for (const token of tokens as readonly MarkedToken[]) {
+      // Without extensions the lexer emits only the built-in token variants.
+      if (loose && token.type === "text") {
+        this.element("p", () => this.token(token));
+      } else this.token(token);
+    }
+  }
+
+  private push(node: Node) {
+    if (this.nodes.length >= 50_000)
+      throw new RangeError("Markdown output too large");
+    this.nodes.push(node);
+    this.siblings++;
+  }
+
+  private text(value: string) {
+    if (value.length) this.push({ $variant: "Text", value });
+  }
+
+  private element(tag: string, write?: () => void, attrs: Attrs = {}) {
+    if (this.depth >= 48)
+      throw new RangeError("Markdown nesting limit reached");
+    const previous = this.siblings;
+    this.siblings = 0;
+    this.depth++;
+    write?.();
+    this.depth--;
+    const child_count = this.siblings;
+    this.siblings = previous;
+    this.push({ $variant: "Element", tag, attrs, child_count });
+  }
+
+  private token(token: MarkedToken): void {
+    switch (token.type) {
+      case "space":
+      case "def":
+        return;
+      case "html":
+        return this.text(token.raw);
+      case "text":
+        if ("tokens" in token && token.tokens) return this.append(token.tokens);
+        return this.text(decodeHTML(token.text));
+      case "escape":
+        return this.text(decodeHTML(token.text));
+      case "codespan":
+        return this.element("code", () => this.text(decodeHTML(token.text)));
+      case "code": {
+        const language = token.lang?.split(/\s+/, 1)[0];
+        const attrs =
+          language && /^[\w+.-]+$/.test(language)
+            ? { class: "language-" + language }
+            : {};
+        return this.element("pre", () =>
+          this.element("code", () => this.text(token.text), attrs),
+        );
+      }
+      case "br":
+      case "hr":
+        return this.element(token.type);
+      case "strong":
+      case "em":
+      case "del":
+      case "blockquote":
+        return this.element(token.type, () => this.append(token.tokens));
+      case "heading":
+        return this.element("h" + token.depth, () => this.append(token.tokens));
+      case "paragraph":
+        return this.element("p", () => this.append(token.tokens));
+      case "link":
+      case "image":
+        return this.link(token);
+      case "table":
+        return this.table(token);
+      case "list":
+        return this.element(
+          token.ordered ? "ol" : "ul",
+          () => this.append(token.items),
+          typeof token.start === "number" && token.start !== 1
+            ? { start: token.start }
+            : {},
+        );
+      case "list_item":
+        return this.element("li", () => {
+          if (token.task)
+            this.element("input", undefined, {
+              checked: token.checked === true,
+            });
+          this.append(token.tokens, token.loose);
+        });
+    }
+  }
+
+  private table(table: Tokens.Table) {
+    const row = (cells: Tokens.TableCell[]) =>
+      this.element("tr", () => {
+        for (const cell of cells) {
+          this.element(
+            cell.header ? "th" : "td",
+            () => this.append(cell.tokens),
+            cell.align ? { align: cell.align } : {},
+          );
+        }
+      });
+    this.element("table", () => {
+      this.element("thead", () => row(table.header));
+      this.element("tbody", () => table.rows.forEach(row));
+    });
+  }
+
+  private link(token: Tokens.Link | Tokens.Image) {
+    // An image is a link with its alt text. The view performs no fetches.
+    const body = () =>
+      token.type === "image"
+        ? this.text(decodeHTML(token.text || "image"))
+        : this.append(token.tokens);
+    const href = decodeHTML(token.href);
+    if (this.inLink || !allowed(href)) return body();
+    const attrs: Attrs = { href };
+    if (token.title) attrs.title = decodeHTML(token.title);
+    this.inLink = true;
+    this.element("a", body, attrs);
+    this.inLink = false;
+  }
+}
+
+const protocols = new Set(["https:", "http:", "mailto:", "tel:"]);
+
+function allowed(href: string) {
+  try {
+    return protocols.has(new URL(href, "https://voyd.invalid/").protocol);
+  } catch {
+    return false;
+  }
+}

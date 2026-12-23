@@ -1,8 +1,8 @@
 {
-  "extends": "./tsconfig.json",
+  "extends": ["../../tsconfig.typecheck.base.json", "./tsconfig.json"],
   "compilerOptions": {
-    "lib": ["DOM", "DOM.Iterable", "ES2023"],
+    "lib": ["DOM", "DOM.Iterable", "ES2024"],
     "verbatimModuleSyntax": false,
-    "customConditions": ["development"]
+    "customConditions": ["voyd-source"]
   }
 }

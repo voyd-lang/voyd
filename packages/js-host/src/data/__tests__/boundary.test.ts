@@ -266,6 +266,24 @@ describe("DTO graph and codecs", () => {
     }
   });
 
+  it("separates quoted user fields from union discriminators and JS prototypes", () => {
+    const ctx = context({
+      Choice: {kind:"union",name:"Choice",variants:["Entry"]},
+      Entry: {kind:"object",name:"Entry",fields:[
+        {name:"$variant",type:"String"},
+        {name:"__proto__",type:"i32"},
+      ]},
+    });
+    const input = { $variant: "Entry", value: { $variant: "user", ["__proto__"]: 9 } };
+    const value = fromHost(ctx, "Choice", input);
+    const call = codec(ctx, "Choice");
+    for (const suffix of ["", "_data", "_json_data"]) {
+      const encoded = call("encode" + suffix, value);
+      const decoded = call("decode" + suffix, encoded.value);
+      expect(toHost(ctx, "Choice", decoded.value)).toEqual(input);
+    }
+  });
+
   it("preserves duplicate keys in DataValue and nested MessagePack maps", () => {
     const call = codec(context(envelope()), "Envelope");
     const field = record("DataField", {

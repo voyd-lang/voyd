@@ -33,6 +33,7 @@ class Linker {
   readonly #scopes = new Map<string, Scope>();
   readonly #members = new Map<SymbolRef, Namespace>();
   readonly #resolving = new Set<SymbolRef>();
+  readonly #selecting = new Set<Use>();
   readonly #parseCache: CompileOptions["parseCache"];
   #prelude?: BoundModule;
   #complete = false;
@@ -114,7 +115,47 @@ class Linker {
       : this.#prelude;
   }
 
-  #select(module: BoundModule, use: Use): Namespace | undefined {
+  /** Resolve an import on demand when it could shadow a same-named file.
+   * A recursive re-export contributes the names already bound on this pass.
+   * The outer fixed point supplies any remaining overloads. */
+  #pending(
+    module: BoundModule,
+    name: string,
+    local: boolean,
+  ): SymbolRef[] | undefined {
+    if (this.#complete) return;
+    const scope = this.#scopes.get(module.name)!;
+    // A wildcard's own source path can use ordinary imports. Probing all
+    // sibling wildcards from there would visit every permutation of them.
+    const insideWildcard = scope.uses.some(
+      (use) => this.#selecting.has(use) && use.path.endsWith("::all"),
+    );
+    for (const use of scope.uses) {
+      if (!local && !use.pub) continue;
+      if (
+        use.path.endsWith("::all") ? insideWildcard : bindingName(use) !== name
+      )
+        continue;
+      const refs = this.#select(module, use, name)?.get(name);
+      if (refs?.length) return refs;
+    }
+  }
+
+  #select(module: BoundModule, use: Use, only?: string): Namespace | undefined {
+    if (this.#selecting.has(use)) return;
+    this.#selecting.add(use);
+    try {
+      return this.#readSelection(module, use, only);
+    } finally {
+      this.#selecting.delete(use);
+    }
+  }
+
+  #readSelection(
+    module: BoundModule,
+    use: Use,
+    only?: string,
+  ): Namespace | undefined {
     if (!use.path.includes("::")) return;
     const suffix = use.path.split("::").at(-1)!;
     const grouped = suffix === "all" || suffix === "self";
@@ -122,8 +163,7 @@ class Linker {
     const { refs } = this.#walk(module, path, use.span);
     if (!refs.length) return;
     if (suffix !== "all") {
-      const name = use.alias ?? path.split("::").at(-1)!;
-      return new Map([[name, refs]]);
+      return new Map([[bindingName(use), refs]]);
     }
     if (use.alias)
       fail(use.span, "A wildcard import cannot have one alias", "resolve");
@@ -132,10 +172,18 @@ class Linker {
     // A module wildcard carries module values and nested modules one level.
     // Explicit operation re-exports remain available by selected name only.
     const result: Namespace = new Map();
-    ref.module.exports.forEach((items, name) => {
+    const add = (items: SymbolRef[], name: string) => {
       const visible = items.filter((item) => item.owner?.decl.kind !== "trait");
       if (visible.length) result.set(name, visible);
-    });
+    };
+    if (only)
+      add(
+        ref.module.exports.get(only) ??
+          this.#pending(ref.module, only, false) ??
+          [],
+        only,
+      );
+    else ref.module.exports.forEach(add);
     return result;
   }
 
@@ -209,6 +257,7 @@ class Linker {
     return {
       refs:
         module.symbols.get(first) ??
+        this.#pending(module, first, true) ??
         this.#implicit(module)?.exports.get(first) ??
         [],
     };
@@ -232,16 +281,28 @@ class Linker {
     part: string;
     span: Span;
   }): Selection {
-    const scope = this.#scopes.get(directory.name)?.module;
-    const visible = scope === caller ? scope.symbols : scope?.exports;
-    const refs = visible?.get(part);
+    const scope = this.#scopes.get(directory.name);
+    const visible =
+      scope?.module === caller ? caller.symbols : scope?.module.exports;
+    const refs =
+      visible?.get(part) ??
+      (scope && this.#pending(scope.module, part, scope.module === caller));
     if (refs) return { refs };
     // Unexported inline children are private to their declaring file. Nested
     // package roots are opaque even to files in the enclosing package.
-    if (scope?.symbols.has(part)) return empty;
-    if (caller.package !== directory.package && directory.package !== "std")
+    if (caller.package !== directory.package && directory.name !== "std")
       return empty;
     const name = `${directory.name}::${part}`;
+    const hidden = scope?.module.symbols.get(part);
+    if (hidden) {
+      const physical = hidden.find(
+        (ref) =>
+          ref.decl.kind === "mod" &&
+          ref.module.name === name &&
+          !scope!.module.ast.declarations.includes(ref.decl),
+      );
+      return physical ? { refs: [physical] } : empty;
+    }
     this.#load(name, directory.package, span);
     return this.#root(name, directory.package);
   }
@@ -322,6 +383,8 @@ class Linker {
 }
 
 const empty: Selection = { refs: [] };
+const bindingName = (use: Use) =>
+  use.alias ?? (use.name === "self" ? use.path.split("::").at(-2)! : use.name);
 
 /** Public methods travel with their receiver, including receivers exposed
  * through transparent aliases and the nominal variants of exported unions. */

@@ -25,12 +25,12 @@ export const textReply = (body: string, status = 200): Reply => ({
 /** Determine the permitted response types at registration. Json<T> retains T. */
 export function prepareResponse({
   ctx,
-  type,
+  shape,
   api,
   client,
 }: {
   ctx: Context;
-  type: string;
+  shape: string;
   api: OpenApi;
   client: boolean;
 }) {
@@ -41,15 +41,18 @@ export function prepareResponse({
     const old = content[media]?.schema;
     content[media] = { schema: old ? { anyOf: [old, schema] } : schema };
   };
-  const info = types[type];
+  const canonical = (key: string) => types[key]?.canonical ?? key;
+  const type = canonical(shape);
+  const info = types[shape];
   const isView =
     info?.kind === "union" &&
-    info.variants?.every((id) => id.startsWith("Html::"));
-  const resultTypes = isView ? [type] : (info?.variants ?? [type]);
+    info.variants?.every((key) => canonical(key).startsWith("Html::"));
+  const alternatives = isView ? [shape] : (info?.variants ?? [shape]);
+  const shapes = new Map(alternatives.map((key) => [canonical(key), key]));
   let explicitStatus = false;
-  for (const id of resultTypes) {
+  for (const [id, key] of shapes) {
     if (id === "void") continue;
-    const result = planFor(types, id);
+    const result = planFor(types, key);
     if (isView) add("text/html", { type: "string" });
     else if (id === "String") add("text/plain", { type: "string" });
     else if (id === "Bytes")
@@ -76,10 +79,10 @@ export function prepareResponse({
 
   async function encode(execution: Context, value: unknown): Promise<Reply> {
     if (type === "void") return textReply("", 204);
-    const id = resultTypes.length === 1 ? type : typeOf(value);
-    if (!resultTypes.includes(id))
-      throw new Error("Unexpected route response type " + id);
-    const data = toHost(execution, id, value);
+    const id = shapes.size === 1 ? type : typeOf(value);
+    const key = shapes.get(id);
+    if (!key) throw new Error("Unexpected route response type " + id);
+    const data = toHost(execution, key, value);
     if (isView) return renderView(data, client);
     if (id === "String") return textReply(data as string);
     if (id === "Bytes")

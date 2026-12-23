@@ -257,7 +257,9 @@ function fields(plan: RecordPlan, step: Step, tag?: string) {
       continue;
     }
     const converted = next(type, item, at);
-    result[name] = optional ? record(`Some<${type.id}>`, { value: converted }) : converted;
+    result[name] = optional
+      ? record(`Some<${type.id}>`, { value: converted })
+      : converted;
   }
   return direction === "in" ? record(plan.id, result) : { ...result };
 }

@@ -3,10 +3,14 @@ import type { DocumentationMember, DocumentationModel } from "./model.js";
 
 /** Render a portable, offline reference. Only the compiler's public names
  * enter the index. Markdown uses CommonMark's safe HTML and protocol policy. */
-export const renderDocumentationHtml = ({ model }: { model: DocumentationModel }): string => {
-  const navigation = model.modules.map((mod, index) =>
-    `<a href="#module-${index}">${escape(mod.id)}</a>`,
-  ).join("\n");
+export const renderDocumentationHtml = ({
+  model,
+}: {
+  model: DocumentationModel;
+}): string => {
+  const navigation = model.modules
+    .map((mod, index) => `<a href="#module-${index}">${escape(mod.id)}</a>`)
+    .join("\n");
   const sections = model.modules.map((mod, index) => {
     const items = mod.items.map((item, position) => {
       const anchor = `item-${index}-${position}`;
@@ -46,8 +50,9 @@ export const renderDocumentationHtml = ({ model }: { model: DocumentationModel }
 };
 
 const member = (item: DocumentationMember) => {
-  const parameters = item.parameterDocs?.map(({ name, documentation }) =>
-    `<dt><code>${escape(name)}</code></dt><dd>${description(documentation)}</dd>`,
+  const parameters = item.parameterDocs?.map(
+    ({ name, documentation }) =>
+      `<dt><code>${escape(name)}</code></dt><dd>${description(documentation)}</dd>`,
   );
   return `<pre><code>${escape(item.signature)}</code></pre>
     ${description(item.documentation)}
@@ -57,12 +62,13 @@ const member = (item: DocumentationMember) => {
 const description = (text: string | undefined): string =>
   text ? `<div class="description">${micromark(text)}</div>` : "";
 
-const escape = (text: string): string => text
-  .replaceAll("&", "&amp;")
-  .replaceAll("<", "&lt;")
-  .replaceAll(">", "&gt;")
-  .replaceAll('"', "&quot;")
-  .replaceAll("'", "&#39;");
+const escape = (text: string): string =>
+  text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 
 const styles = `
 :root { color-scheme: light dark; --ink: #182c32; --rule: #d6e0e1; --accent: #006c61; --paper: #fff; --code: #f1f6f6 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Analysis } from "../../../api.js";
+import type { Analysis, CompileOptions } from "../../../api.js";
 import { World } from "../../check.js";
 import { validateDeclarations } from "../../declarations.js";
 import { link } from "../../linker/index.js";
@@ -7,14 +7,14 @@ import { byName } from "../../types.js";
 
 // Stop before checking bodies. This exercises the symbolic catalog, the
 // obligations it leaves on Types, and its original declaration spans.
-function linkedWorld(source: string) {
+function linkedWorld(source: string, extra: Partial<CompileOptions> = {}) {
   const analysis: Analysis = {
     modules: {},
     definitions: [],
     references: [],
     diagnostics: [],
   };
-  const options = { entryPath: "src/main.voyd", source };
+  const options = { ...extra, entryPath: "src/main.voyd", source };
   return new World({ program: link(options, analysis), analysis, options });
 }
 
@@ -131,5 +131,86 @@ use self::hidden::{ Box, Point }`);
     expect(() => linkedWorld("trait Cycle<T: U, U: T>")).toThrow(
       /Cyclic generic constraint/,
     );
+  });
+});
+
+describe("declaration boundaries", () => {
+  it("distinguishes quoted fields and rejects names impersonating type applications", () => {
+    const world = linkedWorld(`type Pair = { x: i32, y: i32 }
+type Single = { 'x:i32,y': i32 }`);
+    validateDeclarations(world);
+    const { types, program } = world;
+    const resolve = (name: string) =>
+      types.instantiate(
+        byName(program.entry, name)!,
+        [],
+        program.entry.ast.span,
+      );
+    expect(resolve("Pair").id).not.toEqual(resolve("Single").id);
+    expect(resolve("Single").fields.map((f) => f.name)).toEqual(["x:i32,y"]);
+    const clash = linkedWorld(`object Box<T> { value: T }
+object 'Box<i32>' { other: String }`);
+    expect(() => validateDeclarations(clash)).toThrow(/identifier/);
+  });
+
+  it.each(["$place", "$missing", "$continuation", "~self"])(
+    "keeps internal type %s available only to compiler-generated code",
+    (name) => {
+      const world = linkedWorld(`fn expose(value: '${name}') -> i32 = 0`);
+      expect(world.types.get(name).id).toBe(name);
+      expect(() => validateDeclarations(world)).toThrow(/Unknown type/);
+    },
+  );
+
+  it("checks the linked origin of an intrinsic before checking any calls", () => {
+    const source = '@intrinsic(id: "i32")\npub fn convert(n: i64) -> i32';
+    const trusted = linkedWorld("use std::casts::all", {
+      std: { "std::casts": source },
+    });
+    validateDeclarations(trusted);
+    const dependency = linkedWorld("use pkg::casts::all", {
+      packages: { casts: "vendor" },
+      readFile: (path) => (path === "vendor/pkg.voyd" ? source : undefined),
+    });
+    expect(() => validateDeclarations(dependency)).toThrowError(
+      expect.objectContaining({
+        diagnostic: expect.objectContaining({
+          code: "access",
+          span: expect.objectContaining({ file: "vendor/pkg.voyd", start: 0 }),
+        }),
+      }),
+    );
+    expect(dependency.functions).toEqual([]);
+  });
+
+  it("reserves host capability names even when the owning library is absent", () => {
+    const effect = linkedWorld('@effect(id: "voyd.web.server")\ntrait Server');
+    const operation = linkedWorld(`trait Clock
+  @operation(id: "voyd.std.time.sleep")
+  fn sleep(self) -> void`);
+    for (const world of [effect, operation]) {
+      expect(world.program.modules).toHaveLength(1);
+      expect(() => validateDeclarations(world)).toThrow(/reserved/);
+    }
+  });
+
+  it("requires concrete, finite adapter DTOs before emitting foreign calls", () => {
+    const prelude = `object Entry { pub n: i32 }
+object Recursive { pub next: Recursive }
+@external(id: "example:adapter/entry@1")
+`;
+    const ok = linkedWorld(prelude + "fn write(entry: Entry) -> void");
+    validateDeclarations(ok);
+    expect(ok.functions).toEqual([]);
+    for (const signature of [
+      "fn identity<T>(entry: T) -> T",
+      "fn write(pair: (Entry, Entry)) -> void",
+      "fn read() -> Recursive",
+      "fn send(callback: fn() -> i32) -> i32",
+      "fn update(~entry: Entry) -> void",
+    ]) {
+      const world = linkedWorld(prelude + signature);
+      expect(() => validateDeclarations(world)).toThrow(/adapter|shape/i);
+    }
   });
 });

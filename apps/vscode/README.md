@@ -1,13 +1,34 @@
-# Voyd Language VSCode Support
+# Voyd for VS Code
 
-Features:
+Open a `.voyd` file in a workspace to start the bundled language server. The
+extension includes the compiler's analyzer and the standard library sources.
+Editing a file does not build or run your program.
 
-- Type hints
-- Symbol renames
-- Error highlighting
-- Auto imports
-- Syntax highlighting
+```voyd
+trait Clock
+  fn now(self) -> i64
 
-Acknowledgments:
+fn tick(): (Clock) -> i64
+  Clock::now()
+```
 
-- JSX syntax highlighting adapted from [VSCode](https://github.com/microsoft/vscode/blob/3c0c7b6a86aac7db73d7a97d2971ea10b48e4b68/extensions/javascript/syntaxes/JavaScriptReact.tmLanguage.json) Copyright (c) 2015 - present Microsoft Corporation (MIT License)
+- Hover over `now` to read the operation signature. Use **Go to Definition**
+  on `Clock` and `now` to navigate to the trait and operation separately.
+- Delete `now()` and request a completion after `Clock::`. Type a period after
+  a local variable to see visible fields and methods.
+- Open **Problems** for compiler diagnostics. A missing name can offer a
+  quick fix when a sibling module exports it.
+- Use **Find All References** or **Rename Symbol** on a source identifier.
+  Rename checks the edited project and preserves imported aliases.
+  Bundled library sources open read-only.
+- Use **Go to Symbol in Editor** to browse declarations, variants, fields,
+  methods and native tests.
+
+Syntax highlighting also works in Markdown fences marked `voyd`. The editor
+uses two spaces per indentation level.
+
+## Build from source
+
+From the repository root, run `npm ci` and
+`npm run package --workspace voyd-vscode`. In VS Code choose **Extensions:
+Install from VSIX** and select `apps/vscode/dist/voyd-vscode.vsix`.

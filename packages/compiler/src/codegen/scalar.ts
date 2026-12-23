@@ -127,6 +127,9 @@ function floating(float: binaryen.Module[Float], node: Binary, [a, b]: [Expr, Ex
       return float.mul(a, b);
     case "/":
       return float.div(a, b);
+    case "min":
+    case "max":
+      return float[node.op](a, b);
     case "==":
       return float.eq(a, b);
     case "!=":

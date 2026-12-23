@@ -1,0 +1,14 @@
+trait Clock
+  fn now(self) -> i64
+
+fn tomorrow(): Clock -> i64
+  Clock::now() + 86400i64
+
+pub fn main() -> i64
+  try
+    tomorrow()
+  Clock::now(tail):
+    tail(0i64)
+
+test "one day after the epoch":
+  assert(main() == 86400i64)

@@ -71,6 +71,7 @@ it.each([false, true])(
           "voyd.test.user-reader.read": async (control, id: number) => {
             reads.push(id);
             if (pause) {
+              pause = false;
               suspended.resolve(control.signal);
               await release.promise;
             }
@@ -168,8 +169,11 @@ it.each([false, true])(
           throw new Error("Expected a suspended request");
         }),
       ]);
-      // A suspended callback neither blocks another dispatch nor outlives shutdown.
-      expect(await (await get("/health")).text()).toBe("alive");
+      // Another request can finish the same operation while this one is suspended.
+      expect(await (await get("/api/users/21?verbose=true")).json()).toEqual({
+        id: 21,
+        verbose: true,
+      });
       await app.close();
       expect(signal.aborted).toBe(true);
       expect(await interrupted).toBe(true);
@@ -192,13 +196,36 @@ it("applies the DTO wire contract and body limit before running the handler", as
   const stop = new AbortController();
   const app = await start({
     run: { signal: stop.signal },
-    maxBodyBytes: 64,
+    maxBodyBytes: 96,
     exposeOpenApi: false,
     source: `
 use pkg::web::all
+use std::data::{ CustomDto, CustomDtoError }
 
-type Payload = { sequence: i64, data: Bytes }
+object Payload { sequence: i64, data: Bytes, previous?: Payload }
+type Wire = { sequence: i64, data: Bytes, previous?: Payload }
+
+impl CustomDto<Payload, Wire> for Payload
+  fn write(value: Payload) -> Wire
+    { sequence: value.sequence, data: value.data, previous: value.previous }
+
+  fn read(value: Wire) -> Result<Payload, CustomDtoError>
+    let payload = Payload { sequence: value.sequence, data: value.data, previous: value.previous }
+    Ok { value: payload }
+
 type Entry = { body: Payload }
+
+type ByTag = {
+  /// Match any tag.
+  tag: Array<String>,
+  limit?: i32
+}
+
+type Recent = {
+  limit?: i32,
+  /// Filter recent activity.
+  tag: Array<String>
+}
 
 fn store(request: Entry) -> Json<Payload>
   json(request.body, status: 201)
@@ -206,8 +233,10 @@ fn store(request: Entry) -> Json<Payload>
 pub fn main(): HttpServer -> void
   serve(port: 0) do:
     post("/entries", store)
-    get("/tags") do(req: { headers: { x_user: String }, query: { tag: Array<String> } }):
+    get("/tags") do(req: { headers: { x_user: String }, query: ByTag }):
       json({ user: req.headers.x_user, tags: req.query.tag })
+    get("/recent") do(req: { headers: { x_user: String }, query: Recent }):
+      json(req.query.tag)
 `,
   });
   const post = (body: string, contentType = "application/json") =>
@@ -217,13 +246,24 @@ pub fn main(): HttpServer -> void
       body,
     });
   try {
-    const payload = { sequence: "9223372036854775807", data: "AAH/" };
+    const payload = {
+      sequence: "9223372036854775807",
+      data: "AAH/",
+      previous: { sequence: "1", data: "" },
+    };
     const saved = await post(JSON.stringify(payload));
     expect(saved.status).toBe(201);
     expect(await saved.json()).toEqual(payload);
-    expect(
-      app.openapi.paths["/entries"].post.responses.default.content,
-    ).toEqual(app.openapi.paths["/entries"].post.requestBody!.content);
+    const operation = app.openapi.paths["/entries"].post;
+    expect(operation.responses.default.content).toEqual(
+      operation.requestBody!.content,
+    );
+    // A reference into the same custom representation must terminate.
+    const schema = operation.requestBody!.content["application/json"].schema;
+    expect(schema).toEqual({ $ref: "#/components/schemas/Payload" });
+    expect(app.openapi.components.schemas.Payload.properties).toMatchObject({
+      previous: schema,
+    });
     expect((await post('{"sequence":"1","data":"!"}')).status).toBe(400);
     const duplicate = await post(
       '{"sequence":1,"data":"","\\u0064ata":"AAH/"}',
@@ -233,7 +273,7 @@ pub fn main(): HttpServer -> void
       error: expect.stringContaining("Duplicate"),
     });
     expect((await post('{"sequence":1,"data":"","extra":3}')).status).toBe(400);
-    expect((await post("x".repeat(65))).status).toBe(413);
+    expect((await post("x".repeat(97))).status).toBe(413);
     expect((await post("{}", "text/plain")).status).toBe(415);
     const wrongMethod = await fetch(app.url + "/entries");
     expect(wrongMethod.status).toBe(405);
@@ -245,9 +285,20 @@ pub fn main(): HttpServer -> void
       user: "Ada",
       tags: ["C++", "Voyd web"],
     });
+    // Equal structural types still have their own source order and field docs.
+    expect(app.openapi.paths["/tags"].get.parameters).toMatchObject([
+      { name: "x-user", in: "header" },
+      { name: "tag", description: "Match any tag." },
+      { name: "limit", required: false },
+    ]);
+    expect(app.openapi.paths["/recent"].get.parameters).toMatchObject([
+      { name: "x-user", in: "header" },
+      { name: "limit", required: false },
+      { name: "tag", description: "Filter recent activity." },
+    ]);
     expect((await fetch(app.url + "/openapi.json")).status).toBe(404);
     expect(app.stats).toEqual({
-      decoderPreparations: 2,
+      decoderPreparations: 3,
       callbacks: 2,
       rejections: 5,
     });

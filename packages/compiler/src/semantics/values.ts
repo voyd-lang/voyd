@@ -4,6 +4,7 @@ import type { Body } from "./body.js";
 import { block, runtime, select, snapshot, type Value } from "./ir.js";
 import { byName, fieldVisible, hasParam, memberType, options, same, type Member, type Ty } from "./types.js";
 import type { IR } from "./codegen-view/index.js";
+import { lexicalExit } from "./exits.js";
 import { infer } from "./relations.js";
 
 export function construct(b:Body,e:Expression<"record">,expected?:Ty):Value {
@@ -30,9 +31,9 @@ export function construct(b:Body,e:Expression<"record">,expected?:Ty):Value {
     const field=context?.fields.find(x=>x.name===name);
     if(target && !field) fail(f.span,"Unknown field "+name+" on "+target.id);
     if(field && !fieldVisible(field,b.scope.module)) fail(f.span,"Private field "+name+" is not visible","access");
-    let v=b.expr(f.value,field && !hasParam(field.type)?field.type:undefined);
+    let v=b.expr(f.value,field?.type);
     if(field){
-      if(hasParam(field.type)) infer(field.type,field.optional?optionalPayload(v.type)??v.type:v.type,slots);
+      if(b.unresolved(field.type)) infer(field.type,field.optional?optionalPayload(v.type)??v.type:v.type,slots);
       else v=field.optional?wrapOptional(b,v,field.type,f.span):b.coerce(v,field.type,f.span);
     }
     args.push(snapshot(v));
@@ -54,7 +55,7 @@ export function construct(b:Body,e:Expression<"record">,expected?:Ty):Value {
         fields.set(f.name,{name:f.name,type:f.type,optional:true});
       } else {
         if(!fieldVisible(f,b.scope.module)) fail(span,"Cannot initialize private field "+f.name,"access");
-        if(!hasParam(f.type)) b.relations.check(found.type,f.type,b.scope.module,span);
+        if(!b.unresolved(f.type)) b.relations.check(found.type,f.type,b.scope.module,span);
       }
     }
   }
@@ -108,9 +109,9 @@ export function collection(b:Body,e:Expression<"tuple"|"array"|"range">,expected
   const values=e.items.map((node,i)=>{
     const hint=hints[array?0:i];
     const value=b.expr(node,hint);
-    return hint && !hasParam(hint)?b.coerce(value,hint,node.span):value;
+    return hint && !b.unresolved(hint)?b.coerce(value,hint,node.span):value;
   });
-  const element=hints[0] && !hasParam(hints[0]) ? hints[0] : undefined;
+  const element=hints[0] && !b.unresolved(hints[0]) ? hints[0] : undefined;
   if(array && !element && !values.length) fail(span,"Cannot infer the element type of an empty array");
   const type=array?
     b.types.standard("Array",[element??b.relations.join(values.map(v=>v.type),b.scope.module,span)]):
@@ -161,7 +162,7 @@ export function unwrap(b:Body,e:Expression<"binary"|"propagate">):Value {
   let missing:IR;
   if(fallback) missing=b.coerce(b.expr(e.right,type),type,e.right.span).ir;
   else{
-    const result=b.fn.result;
+    const result=b.owner.fn.result;
     if(!result) fail(span,"Propagation requires an explicit return type");
     const failure=options(result).find(t=>payload?t.id==="None":t.origin?.id==="Err");
     if(!failure || (payload?!optionalPayload(result):!options(result).some(t=>t.origin?.id==="Ok")))
@@ -172,7 +173,7 @@ export function unwrap(b:Body,e:Expression<"binary"|"propagate">):Value {
       const data=runtime(span,"field",error.args[0]!.id,[value],{name:"error"});
       ret=runtime(span,"record",failure.id,[data],{names:["error"]});
     }
-    missing={kind:"return",type:"never",value:ret,span};
+    missing=lexicalExit(b,"return",span,{type:result,ir:ret});
   }
   const test=runtime(span,"is","bool",[value],{name:payload?"None":error!.id});
   items.push(select(span,type.id,test,missing,found));

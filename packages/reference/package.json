@@ -26,8 +26,7 @@
     "clean": "rm -rf dist index.d.ts",
     "dev": "node ./scripts/build.mjs --watch",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "echo 'no tests for reference docs'",
-    "lint": "echo 'no lint configured'",
+    "test": "node scripts/build.mjs --validate",
     "prepack": "npm run clean && npm run build",
     "prepublishOnly": "node ../../scripts/release/enforce-workspace-release.mjs"
   }

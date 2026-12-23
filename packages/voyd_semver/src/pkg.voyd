@@ -1,10 +1,4 @@
-pub self::version::{
-  Version,
-  new_version,
-  parse,
-  eq,
-  lt,
-  lte,
-  gt,
-  gte
-}
+//! Numeric release versions, ordered by major, minor and patch.
+
+pub use self::version::{ Version, compare }
+pub use self::parser::parse

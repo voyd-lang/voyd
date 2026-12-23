@@ -36,7 +36,7 @@ export class OpenApi {
     paths: Object.create(null),
     components: { schemas: Object.create(null) },
   };
-  readonly #components = new Map<string, string>();
+  readonly #components = new WeakMap<Plan, string>();
 
   /** Intern a component before descending so recursive edges can refer to it. */
   schema(plan: Plan): Schema {
@@ -55,10 +55,10 @@ export class OpenApi {
     }
     if (plan.kind === "record" && !plan.nominal) return this.#record(plan);
 
-    const key = this.#components.get(plan.id);
+    const key = this.#components.get(plan);
     if (key) return ref(key);
     const name = this.#componentName(plan.name);
-    this.#components.set(plan.id, name);
+    this.#components.set(plan, name);
     const schemas = this.document.components.schemas;
     schemas[name] = {};
     // A custom representation can itself contain the represented type.

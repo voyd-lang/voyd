@@ -1,72 +1,50 @@
-use std::optional::all
-use std::string::type::String
-use super::parse::{ parse as parse_components }
+//! Numeric ordering and release increments.
 
-pub obj Version {
-  api major: i32,
-  api minor: i32,
-  api patch: i32
+/// A release with three nonnegative decimal components.
+pub object Version {
+  pub major: i32,
+  pub minor: i32,
+  pub patch: i32
 }
 
+/// Return -1, 0 or 1 according to the first component that differs.
+pub fn compare(left: Version, right: Version) -> i32
+  if left == right:
+    return 0
+  if left < right then: -1 else: 1
+
 impl Version
-  api fn init(major: i32, minor: i32, patch: i32)
-    Version { major, minor, patch }
-
-  api fn bump_major(self) -> Version
-    Version(self.major + 1, 0, 0)
-
-  api fn bump_minor(self) -> Version
-    Version(self.major, self.minor + 1, 0)
-
-  api fn bump_patch(self) -> Version
-    Version(self.major, self.minor, self.patch + 1)
-
-  api fn compare(self: Version, right: Version) -> i32
+  /// Compare numerically, so 1.9.0 comes before 1.10.0.
+  pub fn '<'(self, other: Version) -> bool
     if
-      self.major < right.major: -1
-      self.major > right.major: 1
-      self.minor < right.minor: -1
-      self.minor > right.minor: 1
-      self.patch < right.patch: -1
-      self.patch > right.patch: 1
-      else: 0
+      self.major != other.major: self.major < other.major
+      self.minor != other.minor: self.minor < other.minor
+      else: self.patch < other.patch
 
-  api fn '=='(self, right: Version) -> bool
-    self.compare(right) == 0
+  /// Include equal releases when testing an upper bound.
+  pub fn '<='(self, other: Version) -> bool
+    not (other < self)
 
-  api fn '<'(self, right: Version) -> bool
-    self.compare(right) < 0
+  /// Test whether this release is newer.
+  pub fn '>'(self, other: Version) -> bool
+    other < self
 
-  api fn '<='(self, right: Version) -> bool
-    self.compare(right) <= 0
+  /// Include equal releases when testing a lower bound.
+  pub fn '>='(self, other: Version) -> bool
+    not (self < other)
 
-  api fn '>'(self, right: Version) -> bool
-    self.compare(right) > 0
+  /// Increment the major component and restart minor and patch at zero.
+  pub fn bump_major(self) -> Version
+    Version(major: self.major + 1, minor: 0, patch: 0)
 
-  api fn '>='(self, right: Version) -> bool
-    self.compare(right) >= 0
+  /// Increment the minor component and restart patch at zero.
+  pub fn bump_minor(self) -> Version
+    Version(major: self.major, minor: self.minor + 1, patch: 0)
 
-pub fn new_version(major: i32, minor: i32, patch: i32) -> Version
-  Version(major, minor, patch)
+  /// Increment only the patch component.
+  pub fn bump_patch(self) -> Version
+    Version(major: self.major, minor: self.minor, patch: self.patch + 1)
 
-pub fn parse(input: String): () -> Optional<Version>
-  match(parse_components(input))
-    Some { value: parsed }:
-      some(Version(parsed.major, parsed.minor, parsed.patch))
-    None:
-      none<Version>()
-
-pub fn eq(left: Version, right: Version) -> bool
-  left == right
-
-pub fn lt(left: Version, right: Version) -> bool
-  left < right
-
-pub fn lte(left: Version, right: Version) -> bool
-  left <= right
-
-pub fn gt(left: Version, right: Version) -> bool
-  left > right
-
-pub fn gte(left: Version, right: Version) -> bool
-  left >= right
+  /// Write the canonical dotted decimal form.
+  pub fn to_string(self) -> String
+    "${self.major}.${self.minor}.${self.patch}"

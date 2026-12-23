@@ -1,6 +1,0 @@
-node_modules
-public/assets
-src/generated
-dist
-.turbo
-.DS_Store

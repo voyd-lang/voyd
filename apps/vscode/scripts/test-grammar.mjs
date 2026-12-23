@@ -1,313 +1,120 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
+import { createHighlighter } from "shiki";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const grammarPath = path.resolve(__dirname, "../syntaxes/voyd.tmLanguage.json");
-const grammar = JSON.parse(fs.readFileSync(grammarPath, "utf8"));
-const functionDefinitionPattern = grammar.repository["function-definition"];
-const functionCallPatterns = grammar.repository["function-call"]?.patterns ?? [];
-const clausePattern = functionCallPatterns.find(
-  (pattern) => pattern.name === "meta.function-call.operator-word.voyd"
-);
-const interpolationPattern = grammar.repository["string-interpolation"];
-const stringPattern = grammar.repository.constants?.patterns?.find(
-  (pattern) => pattern.name === "string.quoted.double.voyd"
-);
-const constantPattern = grammar.repository.constants?.patterns?.find(
-  (pattern) => pattern.name === "constant.language.voyd"
-);
-const openEffectRowPattern = grammar.repository.keywords?.patterns?.find(
-  (pattern) => pattern.name === "keyword.other.effect-row.voyd"
-);
-const controlKeywordPattern = grammar.repository.keywords?.patterns?.find(
-  (pattern) => pattern.name === "keyword.control.voyd"
-);
-const declarationKeywordPatterns = grammar.repository.keywords?.patterns?.filter(
-  (pattern) =>
-    pattern.name === "keyword.other.voyd" || pattern.name === "storage.type.voyd",
-);
-const builtinTypePattern = grammar.repository.keywords?.patterns?.find(
-  (pattern) => pattern.name === "entity.name.type.voyd",
-);
-const operatorPatterns = grammar.repository.keywords?.patterns?.filter((pattern) =>
-  pattern.name?.startsWith("keyword.operator"),
-);
-const attributePattern = grammar.repository.attributes;
-const namespacePattern = grammar.repository.identifiers?.patterns?.find(
-  (pattern) => pattern.name === "variable.language.voyd",
-);
-const numericPattern = grammar.repository.constants?.patterns?.find(
-  (pattern) => pattern.name === "constant.numeric.voyd",
-);
+const syntaxFile = (name) =>
+  JSON.parse(readFileSync(new URL(`../syntaxes/${name}.json`, import.meta.url), "utf8"));
 
-const matchesEntirePattern = (pattern, value) =>
-  new RegExp(`^(?:${pattern.match})$`).test(value);
-
-const assertMatchesAny = (patterns, values, message) =>
-  values.forEach((value) =>
-    assert(
-      patterns.some((pattern) => matchesEntirePattern(pattern, value)),
-      `${message}: ${value}`,
-    ),
-  );
-
-assert(functionDefinitionPattern, "Expected function definition grammar pattern");
-assert.equal(
-  functionDefinitionPattern.captures?.["2"]?.name,
-  "entity.name.function.voyd",
-  "Function declaration names should use the function entity scope",
-);
-["fn add(a: i32)", "fn id<T>(value: T)", "fn '+'(a: i32, b: i32)"].forEach(
-  (declaration) =>
-    assert(
-      new RegExp(functionDefinitionPattern.match).test(declaration),
-      `Expected function declaration to be highlighted: ${declaration}`,
-    ),
-);
-assert(
-  !new RegExp(functionDefinitionPattern.match).test("fn(i32) -> i32"),
-  "Function types should not be mistaken for function declarations",
-);
-
-assert(clausePattern, "Expected clause-call grammar pattern to exist");
-assert.equal(
-  clausePattern.beginCaptures?.["1"]?.name,
-  "entity.name.function.voyd",
-  "Clause-style calls should be highlighted as function names"
-);
-assert(
-  clausePattern.patterns?.some((pattern) => pattern.include === "#keywords"),
-  "Clause-style calls should parse keywords between argument lists and the final colon",
-);
-const clauseIncludes = clausePattern.patterns?.map((pattern) => pattern.include) ?? [];
-assert(
-  clauseIncludes.indexOf("#type-arguments") < clauseIncludes.indexOf("#keywords"),
-  "Clause-style calls should parse type arguments before keyword operators",
-);
-
-const clauseRegex = new RegExp(clausePattern.begin, "g");
-const regexMatches = (line) => [...line.matchAll(clauseRegex)].map((match) => match[0]);
-
-assert(
-  regexMatches("  for (i, x) in arr.enumerate():").includes("enumerate"),
-  "Expected clause-style method call names to match the clause-call grammar"
-);
-assert(
-  !regexMatches("    if required <= __array_len(self.storage):").includes("required"),
-  "Comparison expressions should not be mistaken for clause-style function calls"
-);
-
-assert(interpolationPattern, "Expected string interpolation grammar pattern to exist");
-assert.equal(
-  interpolationPattern.begin,
-  "\\$\\{",
-  "String interpolation should begin with ${"
-);
-
-assert(stringPattern, "Expected double-quoted string grammar pattern to exist");
-assert(
-  stringPattern.patterns?.some((pattern) => pattern.include === "#string-interpolation"),
-  "Double-quoted strings should include interpolation parsing"
-);
-
-assert(constantPattern, "Expected named constant grammar pattern to exist");
-const constantRegex = new RegExp(constantPattern.match, "g");
-assert(
-  constantRegex.test("NEG_INFINITY"),
-  "Expected NEG_INFINITY to be highlighted as a named constant"
-);
-assert(
-  !constantRegex.test("MyType"),
-  "PascalCase type names should not be highlighted as named constants"
-);
-
-assert(openEffectRowPattern, "Expected explicit open effect-row grammar pattern to exist");
-const openEffectRowRegex = new RegExp(openEffectRowPattern.match, "g");
-assert(
-  openEffectRowRegex.test("fn call(cb: fn() : (Async, open) -> i32) -> i32"),
-  "Expected open callback effect-row markers to be highlighted"
-);
-assert(
-  !openEffectRowRegex.test("let open = 1"),
-  "Expected ordinary identifiers named open to avoid effect-row highlighting"
-);
-
-assert(controlKeywordPattern, "Expected control keyword grammar pattern to exist");
-assertMatchesAny(
-  [controlKeywordPattern],
-  [
-    "if",
-    "then",
-    "else",
-    "elif",
-    "while",
-    "for",
-    "match",
-    "return",
-    "break",
-    "continue",
-    "do",
-    "tail",
-    "resume",
-    "try",
-    "try open",
+const highlighter = await createHighlighter({
+  langs: [
+    syntaxFile("voyd.tmLanguage"),
+    { ...syntaxFile("voyd-markdown-injection"), name: "fences" },
   ],
-  "Expected current control syntax to be highlighted",
-);
-
-assert(declarationKeywordPatterns?.length, "Expected declaration keyword patterns");
-assertMatchesAny(
-  declarationKeywordPatterns,
-  [
-    "use",
-    "pub",
-    "mod",
-    "impl",
-    "api",
-    "pri",
-    "fn",
-    "type",
-    "obj",
-    "val",
-    "trait",
-    "let",
-    "var",
-    "attribute",
-    "macro",
-    "macro_let",
-    "eff",
-    "test",
-    "enum",
-  ],
-  "Expected current declaration syntax to be highlighted",
-);
-["where", "union", "global"].forEach((word) =>
-  assert(
-    !declarationKeywordPatterns.some((pattern) => matchesEntirePattern(pattern, word)),
-    `Expected stale keyword '${word}' to remain an ordinary identifier`,
-  ),
-);
-
-assert(builtinTypePattern, "Expected built-in type grammar pattern to exist");
-assertMatchesAny(
-  [builtinTypePattern],
-  ["i32", "i64", "f32", "f64", "bool", "void"],
-  "Expected current built-in types to be highlighted",
-);
-["voyd", "string"].forEach((word) =>
-  assert(
-    !matchesEntirePattern(builtinTypePattern, word),
-    `Expected stale built-in type '${word}' to remain an ordinary identifier`,
-  ),
-);
-
-assert(operatorPatterns?.length, "Expected operator grammar patterns");
-assertMatchesAny(
-  operatorPatterns,
-  [
-    "+",
-    "-",
-    "*",
-    "/",
-    "%",
-    "^",
-    "==",
-    "!=",
-    "<",
-    ">",
-    "<=",
-    ">=",
-    ".",
-    "?.",
-    "|>",
-    "<|",
-    "|",
-    "&",
-    "=",
-    "+=",
-    "-=",
-    "*=",
-    "/=",
-    "->",
-    "=>",
-    ":",
-    "?:",
-    ":=",
-    "::",
-    ";",
-    "??",
-    "..",
-    "..=",
-    "..<",
-    "and",
-    "or",
-    "xor",
-    "as",
-    "is",
-    "is_subtype_of",
-    "in",
-    "has_trait",
-    "#",
-    "!",
-    "@",
-    "~",
-    "not",
-    "...",
-  ],
-  "Expected parser operators to be highlighted without whitespace requirements",
-);
-["extends", "final"].forEach((word) =>
-  assert(
-    !operatorPatterns.some((pattern) => matchesEntirePattern(pattern, word)),
-    `Expected stale operator '${word}' to remain an ordinary identifier`,
-  ),
-);
-
-assert(attributePattern, "Expected attribute grammar pattern to exist");
-["compiler_contract", "effect", "external", "instrument", "intrinsic", "intrinsic_type"].forEach(
-  (attribute) =>
-    assert(
-      matchesEntirePattern(attributePattern, `@${attribute}`),
-      `Expected @${attribute} to be highlighted as an attribute`,
-    ),
-);
-assert(
-  !matchesEntirePattern(attributePattern, "@"),
-  "Expected an attribute to require an identifier name",
-);
-
-assert(namespacePattern, "Expected module namespace grammar pattern to exist");
-assertMatchesAny(
-  [namespacePattern],
-  ["self", "super", "src", "std", "pkg"],
-  "Expected module root namespaces to be highlighted",
-);
-
-assert(numericPattern, "Expected numeric literal grammar pattern to exist");
-assertMatchesAny(
-  [numericPattern],
-  ["42", "-1", "1.5", "2e10", "3.0E-2", "7i64", "1.25f32"],
-  "Expected current numeric literal forms to be highlighted",
-);
-
-[grammar.patterns, grammar.repository.expression?.patterns].forEach((patterns) => {
-  const includes = patterns?.map((pattern) => pattern.include) ?? [];
-  assert(
-    includes.indexOf("#function-definition") < includes.indexOf("#keywords"),
-    "Function definitions must take precedence over the standalone fn keyword",
-  );
-  assert(
-    includes.indexOf("#comment") < includes.indexOf("#keywords"),
-    "Comments must take precedence over the division operator",
-  );
+  themes: ["github-dark"],
 });
 
-const interpolationRegex = new RegExp(interpolationPattern.begin, "g");
-assert(
-  [..."\"\\rScanlines remaining: ${image_height - i}\"".matchAll(interpolationRegex)].length === 1,
-  "Expected interpolation regex to match ${...} within strings that include escape prefixes"
-);
+function tokenize(code, language = "voyd") {
+  const grammar = highlighter.getLanguage(language);
+  let state;
+  const tokens = code.split("\n").flatMap((line) => {
+    const { ruleStack, tokens } = grammar.tokenizeLine(line, state);
+    state = ruleStack;
+    return tokens.map(({ startIndex, endIndex, scopes }) => ({
+      text: line.slice(startIndex, endIndex),
+      scope: scopes.at(-1),
+    }));
+  });
+  assert.equal(state.depth, 1, "syntax scopes leaked at end of source");
+  return tokens;
+}
 
-console.log("Voyd grammar regression checks passed");
+function hasScope(tokens, text, scope) {
+  assert.ok(
+    tokens.some((token) => token.text === text && token.scope === scope + ".voyd"),
+    `Expected ${JSON.stringify(text)} in ${scope}. Got ${JSON.stringify(tokens.filter((t) => t.text === text))}`,
+  );
+}
+
+const code = [
+  "#!no_prelude",
+  "//! A tiny view.",
+  "use std::vx::all",
+  "/// Button state.",
+  "pub object Button { busy: bool }",
+  "union Msg",
+  "  Save",
+  "  Reset",
+  '@effect(id: "example.read")',
+  "trait Input",
+  "  resume fn read(self) -> String",
+  "impl Button",
+  "  fn render(~self): (Input, open) -> Html<Msg>",
+  "    <section><p>Press<strong>here</strong></p>",
+  "      <button disabled={self.busy} on_click={Msg::Save {}}>Save</button>",
+  '      <h2>{"name: ${Input::read()} \\${literal}"}</h2>',
+  "      <hr />",
+  "    </section>",
+  "fn '..'() = 7",
+  'test "range":',
+  "  let bits = (0b1010_1001, 0xCA_FEi64)",
+  "  with Clock = Fixed {}",
+  "    for café in 0..=1_234i64:",
+  '      let next = profile?.nickname ?? "unknown"',
+  "      next.match",
+  "        Some { value }: value",
+  "        None: void",
+  "  // A comment can contain operators /= and names.",
+].join("\n");
+const tokens = tokenize(code);
+hasScope(tokens, "#!no_prelude", "meta.preprocessor");
+hasScope(tokens, "/// Button state.", "comment.line.documentation");
+hasScope(tokens, "@effect", "entity.other.attribute-name");
+for (const keyword of ["object", "trait", "union", "test"])
+  hasScope(tokens, keyword, "storage.type");
+for (const keyword of ["match", "with", "resume"]) hasScope(tokens, keyword, "keyword.control");
+for (const operator of ["?.", "??", "~", "..=", "::"])
+  hasScope(tokens, operator, "keyword.operator.access");
+for (const tag of ["section", "strong", "button", "hr"]) hasScope(tokens, tag, "entity.name.tag");
+hasScope(tokens, "on_click", "entity.other.attribute-name");
+hasScope(tokens, "Msg", "entity.name.type");
+hasScope(tokens, "open", "keyword.other.effect-row");
+hasScope(tokens, "read", "entity.name.function.call");
+hasScope(tokens, "'..'", "entity.name.function");
+hasScope(tokens, "café", "variable.other");
+hasScope(tokens, "1_234i64", "constant.numeric");
+hasScope(tokens, "0xCA_FEi64", "constant.numeric");
+hasScope(tokens, "0b1010_1001", "constant.numeric");
+hasScope(tokens, "\\$", "constant.character.escape");
+assert.equal(
+  tokens.filter((token) => token.scope === "meta.interpolation.voyd" && token.text === "${").length,
+  1,
+);
+const fences = tokenize(["```voyd", "object Entry {}", "```"].join("\n"), "fences");
+hasScope(fences, "Entry", "entity.name.type");
+highlighter.dispose();
+
+const config = JSON.parse(
+  readFileSync(new URL("../language-configuration.json", import.meta.url), "utf8"),
+);
+const indents = new RegExp(config.indentationRules.increaseIndentPattern);
+for (const header of [
+  "fn count() -> i32",
+  "fn get(n: i32 = 0)",
+  "union Msg",
+  "impl Msg",
+  "with Log = Sink {}",
+  "msg.match",
+  "if ok:",
+  "try open",
+]) {
+  assert.ok(indents.test(header), header);
+}
+for (const line of [
+  "let count = 2",
+  "fn sum() -> i32 = left()",
+  "fn twice(n: i32) = n * 2",
+  "  // head:",
+]) {
+  assert.ok(!indents.test(line), line);
+}
+console.log("Voyd syntax and indentation checks passed");

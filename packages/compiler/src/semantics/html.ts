@@ -103,14 +103,17 @@ function attributes(
       span,
       definition: param.decl.nameSpan ?? param.decl.span,
     });
-    if (!hasParam(substitute(b.types, param.type, slots))) return arg;
-    // Generic attributes can determine the child type for a view that lacks
-    // an expected result. Reuse their checked IR in the ordinary call.
-    const checked = b.expr(attr.value);
-    const payload = param.decl.optional
-      ? optionalPayload(checked.type)
-      : undefined;
-    infer(param.type, payload ?? checked.type, slots);
+    // Check in source order and reuse this IR in the ordinary call. A
+    // generic attribute can determine the child type without a result hint.
+    const target = substitute(b.types, param.type, slots);
+    const generic = hasParam(target);
+    const checked = b.expr(attr.value, generic ? undefined : target);
+    if (generic) {
+      const payload = param.decl.optional
+        ? optionalPayload(checked.type)
+        : undefined;
+      infer(param.type, payload ?? checked.type, slots);
+    }
     return { ...arg, checked };
   });
 }

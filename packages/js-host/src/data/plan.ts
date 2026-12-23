@@ -19,7 +19,7 @@ export type RecordPlan = Metadata & {
 type Variant = {
   tag: string;
   payload: RecordPlan;
-  /** A custom representation can be a scalar or array. Place it in the
+  /** A custom representation or user field named $variant needs a separate
    * value field to keep the discriminator independent of its wire shape. */
   wrapped?: boolean;
 };
@@ -74,7 +74,11 @@ export function planFor(types: Types, root: string): Plan {
     if (scalar) return { kind: "primitive", scalar, id, name: id };
     const info = Object.hasOwn(types, id) ? types[id] : undefined;
     if (!info) unsupported(id);
-    const metadata = { id, name: info.name, doc: info.doc };
+    const metadata = {
+      id: info.canonical ?? id,
+      name: info.name,
+      doc: info.doc,
+    };
     if (info.custom) {
       const { representation, read, write } = info.custom;
       return {
@@ -85,7 +89,7 @@ export function planFor(types: Types, root: string): Plan {
         write,
       };
     }
-    if (id.startsWith("Array<") && info.args?.length === 1) {
+    if (metadata.id.startsWith("Array<") && info.args?.length === 1) {
       return { ...metadata, kind: "array", element: resolve(info.args[0]) };
     }
     if (info.kind === "tuple") {
@@ -125,7 +129,10 @@ export function planFor(types: Types, root: string): Plan {
         )
           ? member.id
           : member.name;
-        if (member.kind === "custom") {
+        if (member.kind !== "custom" && (member.kind !== "record" || !member.nominal))
+          unsupported(member.id, "a nominal payload");
+        if (member.kind === "custom" ||
+          types[member.id]?.fields?.some(field=>field.name==="$variant")) {
           const payload: RecordPlan = {
             id: member.id,
             name: member.name,
@@ -137,8 +144,6 @@ export function planFor(types: Types, root: string): Plan {
           plan.variants.push({ tag, payload, wrapped: true });
           continue;
         }
-        if (member.kind !== "record" || !member.nominal)
-          unsupported(member.id, "a nominal payload");
         plan.variants.push({ tag, payload: member });
       }
       return plan;

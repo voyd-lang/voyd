@@ -1,604 +1,128 @@
 {
-  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
-  "name": "Voyd",
-  "patterns": [
-    { "include": "#jsx" },
-    { "include": "#comment" },
-    { "include": "#constants" },
-    { "include": "#attributes" },
-    { "include": "#function-definition" },
-    { "include": "#keywords" },
-    { "include": "#type-definition" },
-    { "include": "#types" },
-    { "include": "#function-call" },
-    { "include": "#identifiers" },
-    { "include": "#paren-expression" }
-  ],
+  "name": "voyd",
+  "scopeName": "source.voyd",
+  "fileTypes": ["voyd"],
+  "patterns": [{ "include": "#expression" }],
   "repository": {
     "expression": {
       "patterns": [
-        { "include": "#jsx" },
-        { "include": "#comment" },
-        { "include": "#constants" },
-        { "include": "#attributes" },
-        { "include": "#function-definition" },
+        { "name": "meta.preprocessor.voyd", "match": "^#!no_prelude\\b" },
+        { "name": "comment.line.documentation.voyd", "match": "//[/!].*$" },
+        { "name": "comment.line.double-slash.voyd", "match": "//.*$" },
+        { "name": "entity.other.attribute-name.voyd", "match": "@[[:alpha:]_]\\w*" },
+        { "include": "#string" },
+        { "include": "#function" },
+        { "include": "#declaration" },
         { "include": "#keywords" },
-        { "include": "#type-definition" },
-        { "include": "#types" },
-        { "include": "#function-call" },
-        { "include": "#identifiers" },
-        { "include": "#paren-expression" }
+        { "name": "keyword.operator.voyd", "match": "(?<=[\\w.)\\]])<(?=[[:alpha:]_])" },
+        { "include": "#html" },
+        { "include": "#braces" },
+        { "include": "#identifier" },
+        { "include": "#operators" },
+        { "name": "punctuation.separator.voyd", "match": "[\\[\\](),:]" }
       ]
     },
-    "comment": {
-      "patterns": [
-        {
-          "name": "comment.line.documentation.voyd",
-          "match": "(?:///|//!).*$"
-        },
-        {
-          "name": "comment.line.double-slash.voyd",
-          "match": "//.*$"
-        }
-      ]
-    },
-    "attributes": {
-      "name": "meta.annotation.voyd",
-      "match": "(@)\\s*([A-Za-z_][\\w]*)\\b",
+    "function": {
+      "match": "\\b(fn)\\s+([[:alpha:]_]\\w*|'[^']+')",
       "captures": {
-        "1": { "name": "punctuation.definition.annotation.voyd" },
-        "2": { "name": "entity.name.function.attribute.voyd" }
-      }
-    },
-    "function-definition": {
-      "name": "meta.function.definition.voyd",
-      "match": "\\b(fn)\\s+('[^'\\n]+'|[A-Za-z_][\\w]*)(?=\\s*(?:<[^\\n()]*>)?\\s*\\()",
-      "captures": {
-        "1": { "name": "storage.type.voyd" },
+        "1": { "name": "storage.type.function.voyd" },
         "2": { "name": "entity.name.function.voyd" }
       }
     },
-    "type-definition": {
-      "name": "meta.type-definition.voyd",
-      "begin": "\\b([A-Z][\\w0-9]*)\\b(?=<)",
-      "beginCaptures": {
-        "1": {
-          "name": "entity.name.type.voyd"
-        }
-      },
-      "end": ">",
+    "declaration": {
       "patterns": [
         {
-          "match": "\\b[a-zA-Z_][\\w]*\\b",
-          "name": "entity.name.type.voyd"
-        },
-        {
-          "match": ",",
-          "name": "punctuation.separator.comma.voyd"
-        }
-      ]
-    },
-    "type-arguments": {
-      "name": "meta.type-arguments.voyd",
-      "begin": "<",
-      "end": ">",
-      "patterns": [
-        { "include": "#type-arguments" },
-        {
-          "match": "\\b[a-zA-Z_][\\w]*\\b",
-          "name": "entity.name.type.voyd"
-        },
-        {
-          "match": ",",
-          "name": "punctuation.separator.comma.voyd"
-        }
-      ]
-    },
-    "function-call": {
-      "patterns": [
-        {
-          "name": "meta.function-call.elision.voyd",
-          "begin": "(?:(?<=^\\s*)|(?<=\\s(?:=|=>|:)\\s))([a-zA-Z_][\\w]*)\\b +(?!\\b(?:is|as|has_trait|is_subtype_of|extends|and|or)\\b|[+\\-*/=<>!&|?:])",
-          "beginCaptures": {
-            "1": {
-              "name": "entity.name.function.voyd"
-            }
-          },
-          "end": "(?=$|\\n)",
-          "patterns": [
-            {
-              "include": "#expression"
-            }
-          ]
-        },
-        {
-          "name": "meta.function-call.operator-word.voyd",
-          "begin": "(?<!\\bfn\\s)(\\b(?!impl\\b)([A-Z][\\w]*|[a-z_][\\w]*)\\b)(?=\\s*(?:\\(|<\\s*[A-Za-z_][\\w\\s,<>::]*>\\s*\\())(?=[^\\n]*\\)\\s*:)",
-          "beginCaptures": {
-            "1": {
-              "name": "entity.name.function.voyd"
-            }
-          },
-          "end": "(?=\\s*:)",
-          "patterns": [
-            { "include": "#type-arguments" },
-            { "include": "#keywords" },
-            {
-              "begin": "\\(",
-              "beginCaptures": {
-                "0": {
-                  "name": "punctuation.paren.open.voyd"
-                }
-              },
-              "end": "\\)",
-              "endCaptures": {
-                "0": {
-                  "name": "punctuation.paren.close.voyd"
-                }
-              },
-              "patterns": [
-                {
-                  "include": "#expression"
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "name": "meta.function-call.voyd",
-          "begin": "\\b(?!impl\\b)([A-Z][\\w]*|[a-z_][\\w]*)\\b(?=<|\\()",
-          "beginCaptures": {
-            "1": {
-              "name": "entity.name.function.voyd"
-            }
-          },
-          "end": "(?=\\(|\\s+[_$[:alpha:]][_$[:alnum:]]*\\s*=>)",
-          "patterns": [
-            { "include": "#type-arguments" },
-            {
-              "begin": "\\(",
-              "beginCaptures": {
-                "0": {
-                  "name": "punctuation.paren.open.voyd"
-                }
-              },
-              "end": "\\)",
-              "endCaptures": {
-                "0": {
-                  "name": "punctuation.paren.close.voyd"
-                }
-              },
-              "patterns": [
-                {
-                  "include": "#expression"
-                }
-              ]
-            }
-          ]
-        }
-      ]
-    },
-    "types": {
-      "name": "entity.name.type",
-      "match": "\\b([A-Z][a-zA-Z0-9]*)\\b"
-    },
-    "keywords": {
-      "patterns": [
-        {
-          "name": "keyword.control.voyd",
-          "match": "\\b(if|then|else|elif|while|for|match|return|break|continue|do|tail|resume|try open|try)\\b"
-        },
-        {
-          "name": "keyword.other.effect-row.voyd",
-          "match": "\\bopen\\b(?=\\s*\\)\\s*->)"
-        },
-        {
-          "name": "keyword.other.voyd",
-          "match": "\\b(use|pub|mod|impl|api|pri)\\b"
-        },
-        {
-          "name": "storage.type.voyd",
-          "match": "\\b(fn|type|obj|val|trait|let|var|attribute|macro|macro_let|eff|test|enum)\\b"
-        },
-        {
-          "name": "entity.name.type.voyd",
-          "match": "\\b(i32|i64|f32|f64|bool|void)\\b"
-        },
-        {
-          "name": "keyword.operator.voyd",
-          "match": "(?:\\.\\.\\.|\\.\\.=|\\.\\.<|\\.\\.|\\?\\.|\\?\\?|\\|>|<\\||->|=>|::|\\?:|[?.&|:;~@#])"
-        },
-        {
-          "name": "keyword.operator.assignment.voyd",
-          "match": "(?:\\+=|-=|\\*=|/=|:=|(?<!=)=(?!=|>))"
-        },
-        {
-          "name": "keyword.operator.logical.voyd",
-          "match": "(?:==|!=|>=|<=|(?<![.<>=])<(?![|<=])|(?<![-=])>(?![=>])|\\b(?:and|or|xor|not)\\b|!)"
-        },
-        {
-          "name": "keyword.operator.word.voyd",
-          "match": "\\b(?:is_subtype_of|has_trait|as|in|is)\\b"
-        },
-        {
-          "name": "keyword.operator.arithmetic.voyd",
-          "match": "(?:\\+|-|\\*|/|%|\\^)"
-        }
-      ]
-    },
-    "identifiers": {
-      "patterns": [
-        {
-          "name": "variable.language.voyd",
-          "match": "\\b(self|super|src|std|pkg)\\b"
-        },
-        {
-          "name": "variable.name.voyd",
-          "match": "[_a-z][a-zA-Z0-9]*"
-        },
-        {
-          "name": "variable.name.quoted.voyd",
-          "begin": "'",
-          "end": "'"
-        }
-      ]
-    },
-    "constants": {
-      "patterns": [
-        {
-          "name": "constant.numeric.voyd",
-          "match": "(?<![\\w.])[+-]?\\d+(?:\\.\\d+)?(?:[Ee][+-]?\\d+|(?:i|f)(?:32|64)?)?\\b"
-        },
-        {
-          "name": "constant.language.voyd",
-          "match": "\\b([A-Z]{2,}[A-Z0-9_]*|[A-Z][A-Z0-9]*_[A-Z0-9_]+)\\b"
-        },
-        {
-          "name": "constant.language.boolean.voyd",
-          "match": "\\b(true|false)\\b"
-        },
-        {
-          "name": "string.quoted.double.voyd",
-          "begin": "\"",
-          "end": "\"",
-          "patterns": [
-            {
-              "include": "#string-interpolation"
-            },
-            {
-              "name": "constant.character.escape.voyd",
-              "match": "\\\\."
-            }
-          ]
-        }
-      ]
-    },
-    "string-interpolation": {
-      "name": "meta.interpolation.voyd",
-      "begin": "\\$\\{",
-      "beginCaptures": {
-        "0": {
-          "name": "punctuation.section.interpolation.begin.voyd"
-        }
-      },
-      "end": "\\}",
-      "endCaptures": {
-        "0": {
-          "name": "punctuation.section.interpolation.end.voyd"
-        }
-      },
-      "patterns": [{ "include": "#expression" }]
-    },
-    "paren-expression": {
-      "begin": "[\\(\\{\\[]",
-      "end": "[\\)\\}\\]]",
-      "beginCaptures": {
-        "0": { "name": "punctuation.paren.open" }
-      },
-      "endCaptures": {
-        "0": { "name": "punctuation.paren.close" }
-      },
-      "name": "expression.group",
-      "patterns": [{ "include": "#expression" }]
-    },
-    "jsx": {
-      "patterns": [
-        {
-          "include": "#jsx-tag-without-attributes-in-expression"
-        },
-        {
-          "include": "#jsx-tag-in-expression"
-        }
-      ]
-    },
-    "jsx-tag-without-attributes-in-expression": {
-      "begin": "(?<!\\+\\+|--)(?<=[({\\[,?=>:*]|&&|\\|\\||\\?|\\*\\/|^await|[^\\._$[:alnum:]]await|^return|[^\\._$[:alnum:]]return|^default|[^\\._$[:alnum:]]default|^yield|[^\\._$[:alnum:]]yield|^)\\s*(?=(<)\\s*(?:([_$[:alpha:]][-_$[:alnum:].]*)(?<!\\.|-)(:))?((?:[a-z][a-z0-9]*|([_$[:alpha:]][-_$[:alnum:].]*))(?<!\\.|-))?\\s*(>))",
-      "end": "(?!(<)\\s*(?:([_$[:alpha:]][-_$[:alnum:].]*)(?<!\\.|-)(:))?((?:[a-z][a-z0-9]*|([_$[:alpha:]][-_$[:alnum:].]*))(?<!\\.|-))?\\s*(>))",
-      "patterns": [
-        {
-          "include": "#jsx-tag-without-attributes"
-        }
-      ]
-    },
-    "jsx-tag-without-attributes": {
-      "name": "meta.tag.without-attributes.js.jsx",
-      "begin": "(<)\\s*(?:([_$[:alpha:]][-_$[:alnum:].]*)(?<!\\.|-)(:))?((?:[a-z][a-z0-9]*|([_$[:alpha:]][-_$[:alnum:].]*))(?<!\\.|-))?\\s*(>)",
-      "end": "(</)\\s*(?:([_$[:alpha:]][-_$[:alnum:].]*)(?<!\\.|-)(:))?((?:[a-z][a-z0-9]*|([_$[:alpha:]][-_$[:alnum:].]*))(?<!\\.|-))?\\s*(>)",
-      "beginCaptures": {
-        "1": {
-          "name": "punctuation.definition.tag.begin.js.jsx"
-        },
-        "2": {
-          "name": "entity.name.tag.namespace.js.jsx"
-        },
-        "3": {
-          "name": "punctuation.separator.namespace.js.jsx"
-        },
-        "4": {
-          "name": "entity.name.tag.js.jsx"
-        },
-        "5": {
-          "name": "support.class.component.js.jsx"
-        },
-        "6": {
-          "name": "punctuation.definition.tag.end.js.jsx"
-        }
-      },
-      "endCaptures": {
-        "1": {
-          "name": "punctuation.definition.tag.begin.js.jsx"
-        },
-        "2": {
-          "name": "entity.name.tag.namespace.js.jsx"
-        },
-        "3": {
-          "name": "punctuation.separator.namespace.js.jsx"
-        },
-        "4": {
-          "name": "entity.name.tag.js.jsx"
-        },
-        "5": {
-          "name": "support.class.component.js.jsx"
-        },
-        "6": {
-          "name": "punctuation.definition.tag.end.js.jsx"
-        }
-      },
-      "contentName": "meta.jsx.children.js.jsx",
-      "patterns": [
-        {
-          "include": "#jsx-children"
-        }
-      ]
-    },
-    "jsx-tag-in-expression": {
-      "begin": "(?x)\n  (?<!\\+\\+|--)(?<=[({\\[,?=>:*]|&&|\\|\\||\\?|\\*\\/|^await|[^\\._$[:alnum:]]await|^return|[^\\._$[:alnum:]]return|^default|[^\\._$[:alnum:]]default|^yield|[^\\._$[:alnum:]]yield|^)\\s*\n  (?!<\\s*[_$[:alpha:]][_$[:alnum:]]*((\\s+extends\\s+[^=>])|,)) # look ahead is not type parameter of arrow\n  (?=(<)\\s*(?:([_$[:alpha:]][-_$[:alnum:].]*)(?<!\\.|-)(:))?((?:[a-z][a-z0-9]*|([_$[:alpha:]][-_$[:alnum:].]*))(?<!\\.|-))(?=((<\\s*)|(\\s+))(?!\\?)|\\/?>))",
-      "end": "(?!(<)\\s*(?:([_$[:alpha:]][-_$[:alnum:].]*)(?<!\\.|-)(:))?((?:[a-z][a-z0-9]*|([_$[:alpha:]][-_$[:alnum:].]*))(?<!\\.|-))(?=((<\\s*)|(\\s+))(?!\\?)|\\/?>))",
-      "patterns": [
-        {
-          "include": "#jsx-tag"
-        }
-      ]
-    },
-    "jsx-tag": {
-      "name": "meta.tag.js.jsx",
-      "begin": "(?=(<)\\s*(?:([_$[:alpha:]][-_$[:alnum:].]*)(?<!\\.|-)(:))?((?:[a-z][a-z0-9]*|([_$[:alpha:]][-_$[:alnum:].]*))(?<!\\.|-))(?=((<\\s*)|(\\s+))(?!\\?)|\\/?>))",
-      "end": "(/>)|(?:(</)\\s*(?:([_$[:alpha:]][-_$[:alnum:].]*)(?<!\\.|-)(:))?((?:[a-z][a-z0-9]*|([_$[:alpha:]][-_$[:alnum:].]*))(?<!\\.|-))?\\s*(>))",
-      "endCaptures": {
-        "1": {
-          "name": "punctuation.definition.tag.end.js.jsx"
-        },
-        "2": {
-          "name": "punctuation.definition.tag.begin.js.jsx"
-        },
-        "3": {
-          "name": "entity.name.tag.namespace.js.jsx"
-        },
-        "4": {
-          "name": "punctuation.separator.namespace.js.jsx"
-        },
-        "5": {
-          "name": "entity.name.tag.js.jsx"
-        },
-        "6": {
-          "name": "support.class.component.js.jsx"
-        },
-        "7": {
-          "name": "punctuation.definition.tag.end.js.jsx"
-        }
-      },
-      "patterns": [
-        {
-          "begin": "(<)\\s*(?:([_$[:alpha:]][-_$[:alnum:].]*)(?<!\\.|-)(:))?((?:[a-z][a-z0-9]*|([_$[:alpha:]][-_$[:alnum:].]*))(?<!\\.|-))(?=((<\\s*)|(\\s+))(?!\\?)|\\/?>)",
-          "beginCaptures": {
-            "1": {
-              "name": "punctuation.definition.tag.begin.js.jsx"
-            },
-            "2": {
-              "name": "entity.name.tag.namespace.js.jsx"
-            },
-            "3": {
-              "name": "punctuation.separator.namespace.js.jsx"
-            },
-            "4": {
-              "name": "entity.name.tag.js.jsx"
-            },
-            "5": {
-              "name": "support.class.component.js.jsx"
-            }
-          },
-          "end": "(?=[/]?>)",
-          "patterns": [
-            {
-              "include": "#comment"
-            },
-            {
-              "include": "#type-arguments"
-            },
-            {
-              "include": "#jsx-tag-attributes"
-            }
-          ]
-        },
-        {
-          "begin": "(>)",
-          "beginCaptures": {
-            "1": {
-              "name": "punctuation.definition.tag.end.js.jsx"
-            }
-          },
-          "end": "(?=</)",
-          "contentName": "meta.jsx.children.js.jsx",
-          "patterns": [
-            {
-              "include": "#jsx-children"
-            }
-          ]
-        }
-      ]
-    },
-    "jsx-children": {
-      "patterns": [
-        {
-          "include": "#jsx-tag-without-attributes"
-        },
-        {
-          "include": "#jsx-tag"
-        },
-        {
-          "include": "#jsx-evaluated-code"
-        },
-        {
-          "include": "#jsx-entities"
-        }
-      ]
-    },
-    "jsx-evaluated-code": {
-      "contentName": "meta.embedded.expression.js.jsx",
-      "begin": "\\{",
-      "end": "\\}",
-      "beginCaptures": {
-        "0": {
-          "name": "punctuation.section.embedded.begin.js.jsx"
-        }
-      },
-      "endCaptures": {
-        "0": {
-          "name": "punctuation.section.embedded.end.js.jsx"
-        }
-      },
-      "patterns": [
-        {
-          "include": "#expression"
-        }
-      ]
-    },
-    "jsx-entities": {
-      "patterns": [
-        {
-          "name": "constant.character.entity.js.jsx",
-          "match": "(&)([a-zA-Z0-9]+|#[0-9]+|#x[0-9a-fA-F]+)(;)",
+          "match": "\\b(object|trait|type|union)\\s+([[:alpha:]_]\\w*)",
           "captures": {
-            "1": {
-              "name": "punctuation.definition.entity.js.jsx"
-            },
-            "3": {
-              "name": "punctuation.definition.entity.js.jsx"
-            }
+            "1": { "name": "storage.type.voyd" },
+            "2": { "name": "entity.name.type.voyd" }
+          }
+        },
+        {
+          "match": "\\b(mod)\\s+([[:alpha:]_]\\w*)",
+          "captures": {
+            "1": { "name": "storage.type.voyd" },
+            "2": { "name": "entity.name.namespace.voyd" }
           }
         }
       ]
     },
-    "jsx-tag-attributes": {
-      "name": "meta.tag.attributes.js.jsx",
-      "begin": "\\s+",
-      "end": "(?=[/]?>)",
+    "keywords": {
       "patterns": [
-        {
-          "include": "#comment"
-        },
-        {
-          "include": "#jsx-tag-attribute-name"
-        },
-        {
-          "include": "#jsx-tag-attribute-assignment"
-        },
-        {
-          "include": "#jsx-string-double-quoted"
-        },
-        {
-          "include": "#jsx-string-single-quoted"
-        },
-        {
-          "include": "#jsx-evaluated-code"
-        },
-        {
-          "include": "#jsx-tag-attributes-illegal"
-        }
+        { "name": "keyword.control.voyd", "match": "\\b(?:if|then|else|match|while|for|break|continue|return|do|try|with|resume|tail)\\b" },
+        { "name": "keyword.other.effect-row.voyd", "match": "(?<=try )open\\b|\\bopen\\b(?=\\s*\\)\\s*->)" },
+        { "name": "keyword.operator.word.voyd", "match": "\\b(?:and|or|not|as|is|in)\\b" },
+        { "name": "storage.modifier.voyd", "match": "\\b(?:pub|use|impl)\\b" },
+        { "name": "storage.type.voyd", "match": "\\b(?:fn|object|type|union|trait|mod|let|var|test)\\b" },
+        { "name": "support.type.primitive.voyd", "match": "\\b(?:i32|i64|f32|f64|bool|void)\\b" },
+        { "name": "constant.language.boolean.voyd", "match": "\\b(?:true|false)\\b" },
+        { "name": "constant.numeric.voyd", "match": "\\b0(?:[xX][\\da-fA-F](?:_?[\\da-fA-F])*|[bB][01](?:_?[01])*)(?:i(?:32|64))?\\b" },
+        { "name": "constant.numeric.voyd", "match": "\\b\\d(?:_?\\d)*(?:\\.\\d(?:_?\\d)*)?(?:[Ee][+-]?\\d(?:_?\\d)*)?(?:[if](?:32|64))?\\b" },
+        { "name": "variable.language.voyd", "match": "\\b(?:self|super|src|std|pkg)\\b" }
       ]
     },
-    "jsx-tag-attribute-name": {
-      "match": "(?x)\n  \\s*\n  (?:([_$[:alpha:]][-_$[:alnum:].]*)(:))?\n  ([_$[:alpha:]][-_$[:alnum:]]*)\n  (?=\\s|=|/?>|/\\*|//)",
-      "captures": {
-        "1": {
-          "name": "entity.other.attribute-name.namespace.js.jsx"
-        },
-        "2": {
-          "name": "punctuation.separator.namespace.js.jsx"
-        },
-        "3": {
-          "name": "entity.other.attribute-name.js.jsx"
-        }
-      }
+    "identifier": {
+      "patterns": [
+        { "name": "entity.name.function.call.voyd", "match": "(?:[[:alpha:]_]\\w*|'[^']+')(?=(?:<[^()]+>)?\\()" },
+        { "name": "variable.other.quoted.voyd", "match": "'[^']+'" },
+        { "name": "entity.name.type.voyd", "match": "\\b[[:upper:]]\\w*" },
+        { "name": "variable.other.voyd", "match": "[[:alpha:]_]\\w*" }
+      ]
     },
-    "jsx-tag-attribute-assignment": {
-      "name": "keyword.operator.assignment.js.jsx",
-      "match": "=(?=\\s*(?:'|\"|{|/\\*|//|\\n))"
+    "operators": {
+      "patterns": [
+        { "name": "keyword.operator.access.voyd", "match": "\\.\\.\\.|\\.\\.[=<]?|\\?\\.|\\?\\?|::|[~?.]" },
+        { "name": "keyword.operator.voyd", "match": "=>|->|[+*/=!<>%-]=|[+*/=<>&|%-]" }
+      ]
     },
-    "jsx-string-double-quoted": {
-      "name": "string.quoted.double.js.jsx",
+    "braces": {
+      "begin": "\\{",
+      "end": "\\}",
+      "patterns": [{ "include": "#expression" }]
+    },
+    "string": {
+      "name": "string.quoted.double.voyd",
       "begin": "\"",
       "end": "\"",
-      "beginCaptures": {
-        "0": {
-          "name": "punctuation.definition.string.begin.js.jsx"
-        }
-      },
-      "endCaptures": {
-        "0": {
-          "name": "punctuation.definition.string.end.js.jsx"
-        }
-      },
       "patterns": [
+        { "name": "constant.character.escape.voyd", "match": "\\\\." },
         {
-          "include": "#jsx-entities"
+          "name": "meta.interpolation.voyd",
+          "begin": "\\$\\{",
+          "end": "\\}",
+          "patterns": [{ "include": "#expression" }]
         }
       ]
     },
-    "jsx-string-single-quoted": {
-      "name": "string.quoted.single.js.jsx",
-      "begin": "'",
-      "end": "'",
+    "html": {
+      "name": "meta.tag.voyd",
+      "begin": "(<)([[:alpha:]_][\\w.-]*)(?=[\\s>/]|$)",
       "beginCaptures": {
-        "0": {
-          "name": "punctuation.definition.string.begin.js.jsx"
-        }
+        "1": { "name": "punctuation.definition.tag.begin.voyd" },
+        "2": { "name": "entity.name.tag.voyd" }
       },
+      "end": "(/>)|(</)(\\2)\\s*(>)",
       "endCaptures": {
-        "0": {
-          "name": "punctuation.definition.string.end.js.jsx"
-        }
+        "1": { "name": "punctuation.definition.tag.end.voyd" },
+        "2": { "name": "punctuation.definition.tag.begin.voyd" },
+        "3": { "name": "entity.name.tag.voyd" },
+        "4": { "name": "punctuation.definition.tag.end.voyd" }
       },
       "patterns": [
+        { "name": "entity.other.attribute-name.voyd", "match": "[[:alpha:]_][\\w-]*(?=\\s*=)" },
+        { "include": "#string" },
+        { "include": "#braces" },
         {
-          "include": "#jsx-entities"
+          "begin": ">",
+          "end": "(?=</)",
+          "contentName": "text.html.voyd",
+          "patterns": [
+            { "include": "#html" },
+            { "include": "#braces" },
+            { "name": "constant.character.entity.voyd", "match": "&(?:[[:alpha:]]+|#\\d+|#x[0-9a-fA-F]+);" }
+          ]
         }
       ]
-    },
-    "jsx-tag-attributes-illegal": {
-      "name": "invalid.illegal.attribute.js.jsx",
-      "match": "\\S+"
     }
-  },
-  "scopeName": "source.voyd"
+  }
 }

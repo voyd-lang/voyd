@@ -60,6 +60,7 @@ function initializer(world: World, ref: SymbolRef): Checked {
   world.cache.set(key, fn);
   const body = new Body(world, fn, scope);
   const value = body.expr(decl.value, type);
+  if (type?.id === "void") body.coerce(value, type, decl.value.span);
   body.finish(value);
   if (!decl.type) {
     const definition = world.analysis.definitions.find(
@@ -91,7 +92,7 @@ function checkDependencies(world: World, roots: Map<string, SymbolRef>) {
     if (result) return result;
     if (active.has(id)) cycle(roots.get(id)!);
     active.add(id);
-    const value = new Dependencies(bodies, check).call(id, []);
+    const value = new Dependencies(world, bodies, check).call(id, []);
     active.delete(id);
     completed.set(id, value);
     return value;
@@ -120,6 +121,7 @@ class Dependencies {
   readonly #scalar = new Map<string, Flow>();
 
   constructor(
+    readonly world: World,
     readonly bodies: Map<string, IR>,
     readonly read: (id: string) => Flow,
   ) {}
@@ -196,10 +198,9 @@ class Dependencies {
 
   #site({ op, type, data }: Site, args: Flow[], handlers?: Handlers): Flow {
     const first = args[0] ?? [];
-    const name = data?.name!;
     switch (op) {
       case "constant":
-        return this.read(name);
+        return this.read(data!.name!);
       case "record":
         return [
           {
@@ -208,12 +209,12 @@ class Dependencies {
           },
         ];
       case "closure":
-        return [{ type, target: name, captures: args }];
+        return [{ type, target: data!.name!, captures: args }];
       case "invoke":
         return this.#invoke(first, args.slice(1), handlers);
       case "field":
       case "lens":
-        return first.flatMap((item) => item.fields?.get(name) ?? []);
+        return first.flatMap((item) => item.fields?.get(data!.name!) ?? []);
       case "trait":
         return first.length ? first : [{ type: data!.types![0]! }];
       case "copy":
@@ -256,11 +257,69 @@ class Dependencies {
               ? this.#invoke(callback, [[], ...args], h.outer)
               : this.#invoke(callback, args, handlers);
         }
+        return [];
       }
+    }
+    const subject = data?.types?.[0];
+    if (subject && this.world.metadata.size) {
+      for (const target of implicitCalls(this.world, op, subject))
+        this.call(target, [], handlers);
     }
     return [];
   }
 }
+
+/** Some primitives call user code through type metadata, including on
+ * fields of a record with derived equality or a nested wire representation. */
+function implicitCalls(world: World, op: string, subject: string): string[] {
+  const key = keyOperations.has(op);
+  const codec = encoders.has(op)
+    ? "write"
+    : decoders.has(op)
+      ? "read"
+      : undefined;
+  if (!key && !codec && op !== "equal") return [];
+  const seen = new Set<string>();
+  const targets: string[] = [];
+  function visit(id: string) {
+    if (seen.has(id)) return;
+    seen.add(id);
+    const info = world.metadata.get(id);
+    if (codec && info?.custom) {
+      targets.push(info.custom[codec]);
+      visit(info.custom.representation);
+      return;
+    }
+    if (!codec) {
+      if (key && info?.hash) targets.push(info.hash);
+      if (info?.equality) {
+        targets.push(info.equality);
+        return;
+      }
+    }
+    const t = world.types.table.get(id);
+    if (!t) return;
+    if (t.kind === "tuple" || t.origin?.id === "Array")
+      t.args.forEach((arg) => visit(arg.id));
+    if (t.kind === "union") t.variants.forEach((variant) => visit(variant.id));
+    if (t.kind === "object" || t.kind === "record")
+      t.fields.forEach((field) => visit(field.type.id));
+  }
+  visit(subject);
+  return targets;
+}
+
+const keyOperations = new Set([
+  "dict_set",
+  "dict_get",
+  "dict_contains",
+  "dict_remove",
+  "set_contains",
+  "set_insert",
+  "set_remove",
+]);
+const encoders = new Set(["encode", "encode_data", "encode_json_data"]);
+const decoders = new Set(["decode", "decode_data", "decode_json_data"]);
 
 const cycle = (ref: SymbolRef): never =>
   fail(

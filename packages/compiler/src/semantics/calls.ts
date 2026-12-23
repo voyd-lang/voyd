@@ -140,10 +140,13 @@ function match(b:Body,req:Request,sig:Signature,binding:number[][]):Match {
     const t=substitute(b.types,p.type,slots);
     const hint=grouped(a,p) || t.kind==="param" ? undefined : t;
     const v=a.checked??b.expr(a.value,hint);
-    if(a.value.kind==="number" && !/[if](32|64)$/.test(a.value.raw)) {
-      const preferred=/[.eE]/.test(a.value.raw)?"f64":"i32";
+    const literal=a.value.kind==="unary" && ["-","+"].includes(a.value.op)?a.value.value:a.value;
+    if(literal.kind==="number" && !/[if](32|64)$/.test(literal.raw)) {
+      const preferred=!/^0x/i.test(literal.raw) && /[.eE]/.test(literal.raw)?"f64":"i32";
       if(t.id===preferred) score+=1;
     }
+    if(grouped(a,p) && !["record","object","intersection"].includes(v.type.kind))
+      fail(a.span,"A group of labeled arguments requires a record or object","overload");
     for(const pos of binding[index]!) {
       const param=sig.params[pos]!;
       const field=grouped(a,param) && v.type.fields.find(f=>f.name===param.decl.label);
@@ -158,6 +161,7 @@ function match(b:Body,req:Request,sig:Signature,binding:number[][]):Match {
       const ok=b.relations.fits(source,want,b.scope.module) ||
         param.decl.optional && b.relations.fits(source,b.types.optional(want),b.scope.module);
       if(!ok && !hasParam(want)){
+        if(param.decl.mutable) fail(a.span,"Writable storage must match exactly. Expected "+want.id+" but found "+source.id,"access");
         if(want.fn && source.fn && want.fn.row && !want.fn.row.open)
           fail(a.span,"Callback type or effect row exceeds the bound of "+req.name,"effect");
         b.relations.check(source,want,b.scope.module,a.span);
@@ -177,6 +181,8 @@ function apply(b:Body,req:Request,m:Match):Value {
   const {span,args}=req;
   const {sig,slots,values,binding}=m;
   const {decl}=sig;
+  if(sig.trait?.origin && sig.trait.origin.module!==b.scope.module && !sig.trait.origin.decl.pub)
+    fail(span,"Trait "+sig.trait.name+" is private to "+sig.trait.origin.module.name,"access");
   if(sig.receiver && !sig.trait && sig.module!==b.scope.module && !decl.pub)
     fail(span,"Method "+decl.name+" is private to "+sig.module.name,"access");
   if(sig.result && req.expected) infer(sig.result,req.expected,slots);

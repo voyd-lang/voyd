@@ -1,74 +1,129 @@
-# External Package Adapter Boundary
+# External package adapters
 
-Status: implemented host ABI v2
+A Voyd package declares external functions by interface ID and major version.
+The declaration has a signature and no body.
 
-## Contract
+```voyd
+@external(id: "example:text/format@1")
+pub fn format(text: String) -> String
+```
 
-`@external(id: "...")` declares either a synchronous function or an effectful
-asynchronous interface implemented by a host-language package adapter. The Voyd
-declaration, interface ID, function name, execution kind, and boundary-compatible
-parameter/result shapes are the stable contract.
+The identity of this call is the pair `example:text/format@1` and `format`.
+Changing the provider's npm name has no effect on that identity. Use
+`namespace:package/interface@major` IDs for WIT generation. Effectful
+declarations must include their required capabilities in the signature.
 
-Generated contracts expand those shapes into a transport-neutral structural
-DTO schema and fingerprint the complete set of functions in each versioned
-interface. Compiler-local reference IDs never cross into the package contract.
+## Contract generation
 
-The core-Wasm fallback records only reachable function requirements. It
-validates those shapes, validates a provider's complete fingerprint against its
-own immutable contract, and forbids splitting one interface across providers;
-it cannot independently reconstruct an unused declaration's shape. The
-versioned interface ID is therefore the nominal compatibility promise in the
-fallback. Component Model linking later enforces the generated WIT interface as
-a whole without changing package or adapter source.
+Run `voyd generate adapter ./src --out ./generated` against the Voyd package
+entry. The CLI compiles it through the public SDK, collects external calls and
+writes the JSON contract, TypeScript declarations and adapter helper, and WIT
+interfaces. The compiled artifact carries call sites and type metadata in its
+`voyd.1` custom section. The JS host derives the same function contracts from
+that metadata at execution time.
 
-The compiler lowers reachable calls to imports in the `voyd.external` core-Wasm
-module and records normalized requirements in `voyd.external_requirements`.
-Synchronous arguments and results use external invocation/completion frames
-from host ABI v2. Every argument and result position carries the fingerprint
-from its compiler-derived DTO plan. The build-selected transport encodes the
-frame; transport pointers, buffer sizing, compiler type IDs, and wire bytes are
-not public package API.
+A function's contract specifies its name, interface, synchronous or asynchronous
+execution, parameter schemas in source order, and result schema. Each interface
+also has a fingerprint computed over its declared functions. This detects
+inconsistent generated metadata. It cannot prove package authenticity or
+compatibility with methods absent from the compiled artifact. The host checks
+each invoked function's complete schema against the provider.
 
-External effects lower through the normal Voyd effect runtime. The requirements
-section records their operation ID, signature hash, resume kind, and DTO schema;
-the host registers adapter functions as typed effect handlers.
+Schema fields and union variants retain declaration order. Object key insertion
+order and locale do not affect fingerprints. External values use the same DTO
+conversion as host entry points. JavaScript receives `i64` as `bigint`, bytes
+as `Uint8Array`, and named union cases as records with a `$variant`
+discriminator. Custom DTOs use their representation. External schemas support
+arrays, records and unions of data values. Use a named record for tuples and
+indexed records for recursive structures. External calls cannot pass mutable
+storage, raw Wasm references or task handles.
 
-`@voyd-lang/package-adapter` owns the host-language descriptor and
-`defineVoydPackageAdapter`. It deliberately has no compiler, SDK, JS-host, or VX
-dependency. `@voyd-lang/js-host` validates requirements and supplies the import
-trampolines during instantiation. Node discovery and build-time registry
-generation live in the SDK and CLI respectively.
+## Providing an implementation
 
-## Boundary rules
+An adapter module default-exports a descriptor built by the generated helper.
 
-- Adapter descriptors contain sync and async functions and, in a future revision, resources.
-- UI frameworks are consumers of functions, not adapter categories.
-- Recoverable errors belong in explicit Voyd result types. A thrown host error
-  is a runtime failure annotated with external function identity.
-- A synchronous external function returning a Promise is an error; an async
-  external effect may return either a value or Promise.
-- The host invokes functions with a host-owned `this` context. It reserves
-  optional cancellation and resource-table capabilities so they can be wired
-  without changing generated function signatures.
-- External schemas must stay within the Component Model-compatible DTO subset.
-- Recursive value graphs are rejected; callers must use explicit indexed DTOs
-  or future resource handles.
-- Installed packages are not loaded merely because they exist; only reachable
-  interface requirements select providers.
+```ts
+import { defineAdapter } from "./generated/voyd-adapter.js";
 
-## Component Model migration
+export default defineAdapter({
+  "example:text/format@1": {
+    format(text) {
+      return text.trim();
+    },
+  },
+});
+```
 
-The Component Model backend replaces core imports and selected-provider lowering with
-component imports and Canonical ABI lowering. Generated WIT already describes
-the stable `namespace:package/interface@version` identity and supported DTO
-subset. Voyd package APIs and generated adapter
-implementation shapes remain stable; packages may require rebuilding.
+The helper uses `defineVoydPackageAdapter` from `@voyd-lang/package-adapter`.
+It validates ABI version 1, the fingerprint for every declared interface and
+the exact set of implementations. It returns an immutable descriptor without
+registering it globally. Each call receives a host-owned `this.signal` for
+cooperative cancellation. A synchronous implementation must return a value
+directly. An effectful implementation may return a value or promise.
+Represent recoverable failures with Voyd result values. A thrown exception
+fails the invocation.
 
-The Component Model host keeps a generated adapter-value façade between
-canonical bindings and package implementations. It normalizes i64 and variant
-payload representations, so WIT binding conventions do not leak into the
-transport-neutral JavaScript adapter API.
+To make a package discoverable, publish the adapter subpath and Voyd entry.
+For example, its `package.json` can include the following fields.
 
-Resources should extend the same interface model. External integrations must
-not be implemented as special VX hooks or arbitrary JavaScript object escape
-hatches.
+```json
+{
+  "name": "@example/text",
+  "type": "module",
+  "exports": {
+    "./adapter": "./dist/adapter.js"
+  },
+  "voyd": {
+    "source": "./src/pkg.voyd",
+    "adapter": {
+      "abi": 1,
+      "interfaces": ["example:text/format@1"],
+      "node": "./adapter",
+      "browser": "./adapter"
+    }
+  }
+}
+```
+
+## Grants and provider selection
+
+Compilation loads Voyd source only. Execution requires a provider chosen by
+the embedding host. This Node example limits imports to a host-approved
+interface required by the compiled module.
+
+```js
+import { createSdk, loadVoydPackageAdapters } from "@voyd-lang/sdk";
+
+const result = await createSdk().compile({ entryPath: "./src/main.voyd" });
+if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
+const adapters = await loadVoydPackageAdapters({
+  startDir: process.cwd(),
+  interfaceIds: ["example:text/format@1"],
+  wasm: result.wasm,
+});
+await result.run({ entryName: "main", adapters });
+```
+
+The Node loader checks installed package manifests from the starting directory
+outward. The nearest installation of each package shadows outer installations.
+Missing or conflicting providers are errors. The module entry must resolve
+inside its provider's package. Granting one interface filters both the
+implementation table and the contract, even when the provider exposes several
+interfaces. Omitting `wasm` loads every explicitly named interface.
+
+The CLI uses `--allow-adapter <id>` for a provider. For effectful externals,
+the host must additionally grant each required capability through
+`capabilities` or `--allow-capability <id>`. Web applications have separate
+startup and request grants. A missing adapter or capability blocks the call
+before the implementation runs.
+
+For a browser, `voyd generate registry ./src --out ./generated/registry.ts`
+reads provider metadata and emits static imports restricted to the program's
+interfaces. Review those imports before bundling. Importing a registry loads
+the selected JavaScript modules. The host must pass the adapters to the run.
+
+An adapter runs with the permissions of the JavaScript process. A grant
+controls which Voyd calls reach it. It cannot constrain side effects in
+provider code or prevent that code from retaining data between invocations.
+Use trusted providers, restrict worker or process permissions and enforce
+resource limits outside the run when executing untrusted programs.

@@ -26,10 +26,19 @@ export const taskPrimitives = {
   },
   task_yield(ctx: Invocation, site: Site) {
     ctx.requireAsync(site);
-    const schedule = ctx.scope.grants.clock?.scheduleTask;
+    const { clock } = ctx.scope.grants;
+    const { signal } = ctx;
     const nextTurn = new Promise<void>((wake) => {
-      if (schedule) schedule(wake);
-      else setTimeout(wake, 0);
+      if (clock?.scheduleTask) {
+        clock.scheduleTask(wake, signal);
+        return;
+      }
+      const handle = setTimeout(() => {
+        signal.removeEventListener("abort", cancel);
+        wake();
+      }, 0);
+      const cancel = () => clearTimeout(handle);
+      signal.addEventListener("abort", cancel, { once: true });
     });
     return waitFor(ctx, nextTurn);
   },

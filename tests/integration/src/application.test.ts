@@ -38,7 +38,23 @@ it("runs the Reading Room API and hydrates its live loan preview", async () => {
         schema: { type: "boolean" },
       },
     ]);
-    expect(api.paths["/api/view"].post.requestBody.required).toBe(true);
+    expect(api.paths["/api/view"].post.requestBody).toMatchObject({
+      required: true,
+      content: {
+        "application/json": {
+          schema: { $ref: "#/components/schemas/Selection" },
+        },
+      },
+    });
+    const choices = api.components.schemas.Selection.oneOf;
+    expect(choices).toHaveLength(2);
+    for (const branch of ["London", "Paris"]) {
+      expect(choices).toContainEqual(
+        expect.objectContaining({
+          properties: { $variant: { const: branch } },
+        }),
+      );
+    }
     const page = await (await get("/")).text();
     expect(page).toContain("Café &amp; Company");
     expect(page).toContain('src="/__voyd/client.js"');

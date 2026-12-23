@@ -1,0 +1,119 @@
+import { fork, spawn } from "node:child_process";
+import { once } from "node:events";
+import { fileURLToPath } from "node:url";
+import { it, expect } from "vitest";
+import {
+  createProtocolConnection,
+  IPCMessageReader,
+  IPCMessageWriter,
+  type ProtocolConnection,
+  type PublishDiagnosticsParams,
+} from "vscode-languageserver/lib/node/main.js";
+
+// The same client exercises the source server and both packaged entry points.
+it("publishes versioned diagnostics, clears them on an incremental edit and answers navigation requests", async () => {
+  const { child, client } = launch();
+  const closed = once(child, "exit");
+  const uri = "file:///voyd-editor-smoke/src/main.voyd";
+  const text = "pub fn main() -> i32\n  let total: i32 = false\n  total";
+  client.listen();
+  try {
+    await client.sendRequest("initialize", { processId: null, rootUri: null, capabilities: {} });
+    await client.sendNotification("initialized", {});
+    const opened = diagnostics(client);
+    await client.sendNotification("textDocument/didOpen", {
+      textDocument: { uri, languageId: "voyd", version: 1, text },
+    });
+    const first = await opened;
+    expect(first).toMatchObject({
+      uri,
+      version: 1,
+      diagnostics: [{ message: expect.stringContaining("i32") }],
+    });
+    const updated = diagnostics(client);
+    await client.sendNotification("textDocument/didChange", {
+      textDocument: { uri, version: 2 },
+      contentChanges: [{ range: first.diagnostics[0]!.range, text: "7" }],
+    });
+    expect(await updated).toMatchObject({ uri, version: 2, diagnostics: [] });
+    const cursor = { textDocument: { uri }, position: { line: 2, character: 4 } };
+    expect(await client.sendRequest("textDocument/hover", cursor)).toMatchObject({
+      contents: { value: expect.stringContaining("total: i32") },
+    });
+    expect(await client.sendRequest("textDocument/definition", cursor)).toMatchObject([
+      { uri, range: { start: { line: 1, character: 6 } } },
+    ]);
+    const operation =
+      "trait Clock\n  fn now(self) -> i64\nfn tick(): (Clock) -> i64\n  Clock::now()";
+    await client.sendNotification("textDocument/didChange", {
+      textDocument: { uri, version: 3 },
+      contentChanges: [{ text: operation }],
+    });
+    const call = { textDocument: { uri }, position: { line: 3, character: 10 } };
+    expect(await client.sendRequest("textDocument/hover", call)).toMatchObject({
+      contents: { value: expect.stringContaining("fn now(self) -> i64") },
+    });
+    expect(await client.sendRequest("textDocument/definition", call)).toMatchObject([
+      { uri, range: { start: { line: 1, character: 5 }, end: { line: 1, character: 8 } } },
+    ]);
+    await client.sendNotification("textDocument/didChange", {
+      textDocument: { uri, version: 4 },
+      contentChanges: [{ text: operation.slice(0, -5) }],
+    });
+    expect(
+      await client.sendRequest("textDocument/completion", {
+        textDocument: { uri },
+        position: { line: 3, character: 9 },
+      }),
+    ).toMatchObject([{ label: "now" }]);
+    const library = await client.sendRequest("voyd/readLibrary", "voyd-library:/std/optional.voyd");
+    expect(library).toContain("type Optional");
+    expect(await client.sendRequest("voyd/readLibrary", uri)).toBeNull();
+    await client.sendRequest("shutdown");
+    await client.sendNotification("exit");
+    expect(await closed).toEqual([0, null]);
+  } finally {
+    client.dispose();
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+  }
+});
+
+function launch() {
+  const runtime = process.env.VOYD_LSP_RUNTIME ?? "source";
+  if (runtime === "vscode") {
+    const server = fileURLToPath(
+      new URL("../../../../apps/vscode/dist/server.js", import.meta.url),
+    );
+    const child = fork(server, ["--node-ipc"], { execArgv: [] });
+    const client = createProtocolConnection(
+      new IPCMessageReader(child),
+      new IPCMessageWriter(child),
+    );
+    return { child, client };
+  }
+  if (runtime !== "source" && runtime !== "dist") throw new Error("Unknown VOYD_LSP_RUNTIME");
+  const file = runtime === "source" ? "../server.ts" : "../../dist/server.js";
+  const args = runtime === "source" ? ["--conditions=voyd-source", "--import", "tsx"] : [];
+  const target = fileURLToPath(new URL(file, import.meta.url));
+  const child = spawn(process.execPath, [...args, target, "--stdio"], {
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  const client = createProtocolConnection(child.stdout, child.stdin);
+  return { child, client };
+}
+
+function diagnostics(client: ProtocolConnection) {
+  return new Promise<PublishDiagnosticsParams>((resolve, reject) => {
+    const listener = client.onNotification(
+      "textDocument/publishDiagnostics",
+      (params: PublishDiagnosticsParams) => {
+        listener.dispose();
+        closed.dispose();
+        resolve(params);
+      },
+    );
+    const closed = client.onClose(() =>
+      reject(new Error("Language server closed before publishing diagnostics")),
+    );
+  });
+}

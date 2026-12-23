@@ -33,6 +33,38 @@ type Callable = (...args: unknown[]) => unknown;
 
 for (const optimize of [false, true]) {
   describe(optimize ? "optimized" : "unoptimized", () => {
+    it("emits floating-point math operations without crossing the host boundary", () => {
+      const operations = [
+        ["abs", -2.5, 2.5],
+        ["sqrt", 2, Math.SQRT2],
+        ["ceil", 2.5, 3],
+        ["floor", -2.5, -3],
+        ["trunc", -2.5, -2],
+        ["nearest", 3.5, 4],
+      ] as const;
+      const widths = ["f32", "f64"];
+      const functions = widths.flatMap((type) => [
+        ...operations.map(([op]) =>
+          fn(`${type}_${op}`, [type], { kind: "unary", op, type, span, value: get(0, type) }),
+        ),
+        ...["min", "max"].map((op) =>
+          fn(`${type}_${op}`, [type, type], binary(op, get(0, type), get(1, type))),
+        ),
+      ]);
+      const { wasm, artifact } = emit({ functions, types: {}, tests: [] }, { optimize });
+      const module = new WebAssembly.Module(Uint8Array.from(wasm));
+      expect(artifact.sites).toEqual([]);
+      const { exports } = new WebAssembly.Instance(module, { voyd: { root: () => null } });
+      for (const [op, input, result] of operations) {
+        expect((exports[`f32_${op}`] as Callable)(input)).toBe(Math.fround(result));
+        expect((exports[`f64_${op}`] as Callable)(input)).toBe(result);
+      }
+      for (const type of widths) {
+        expect((exports[`${type}_min`] as Callable)(-0, 0)).toBe(-0);
+        expect((exports[`${type}_max`] as Callable)(0, -0)).toBe(0);
+      }
+    });
+
     it("maps an emitted opcode back to UTF-16 source coordinates without embedding source", () => {
       const file = 'src/pi-"λ".voyd';
       const source = "pub fn result() -> i32\r\n  42";

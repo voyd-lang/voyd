@@ -6,6 +6,8 @@ import { located, UnhandledCapabilityError } from "./errors.js";
 import { dispatch, trait } from "./dispatch.js";
 import { waitFor } from "./suspension.js";
 import { external } from "./external.js";
+import { constant } from "./constants.js";
+import { delimit, lexicalControl } from "./control.js";
 import { install, perform, prompt, resume } from "./handlers.js";
 import { checkCancelled } from "./task.js";
 import { taskPrimitives } from "./task-operations.js";
@@ -116,15 +118,14 @@ function unpack(exports: WebAssembly.Exports, pack: unknown): unknown[] {
   return args;
 }
 
-const evaluating = Symbol("constant initializer");
-
 const runtimePrimitives: Record<string, RuntimePrimitive> = {
   ...taskPrimitives,
+  ...lexicalControl,
   external,
   perform,
-  prompt,
+  prompt: delimit(prompt),
   resume,
-  with: install,
+  with: delimit(install),
   assert(ctx, site, [condition, message]) {
     if (!condition)
       ctx.panic(
@@ -135,27 +136,12 @@ const runtimePrimitives: Record<string, RuntimePrimitive> = {
   panic_message(ctx, site, [message]) {
     ctx.panic(site.span, String(message));
   },
-  constant(ctx, site) {
-    const { constants } = ctx.machine;
-    const target = site.name!;
-    const current = constants.get(target);
-    if (current === evaluating)
-      return ctx.panic(site.span, "Recursive constant initializer");
-    if (constants.has(target)) return current;
-    constants.set(target, evaluating);
-    try {
-      const value = ctx.invokeSync({ target, captures: [] }, []);
-      constants.set(target, value);
-      return value;
-    } catch (error) {
-      constants.delete(target);
-      throw error;
-    }
-  },
+  constant,
   closure: (_ctx, site, captures): Closure => ({
     target: site.name!,
     captures,
   }),
   invoke: (ctx, _site, [fn, ...args]) => ctx.invoke(fn, args),
-  dispatch, trait,
+  dispatch,
+  trait,
 };

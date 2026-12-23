@@ -145,11 +145,19 @@ export const corePrimitives: Primitives = {
   write: (_ctx, _site, [place, value]) => place.set(value),
   lens: (_ctx, site, [place]) => lens(place, site.name!),
   copy: (_ctx, _site, [value]) => copy(value),
-  record: (_ctx, site, args) => {
+  record: (ctx, site, args) => {
     const fields = Object.create(null);
     site.names?.forEach((name, i) => {
-      if (name) fields[name] = args[i];
-      else Object.assign(fields, args[i]);
+      if (name) {
+        fields[name] = args[i];
+        return;
+      }
+      // A width projection can still carry additional private fields in its
+      // physical representation. Only the declared shape participates in a spread.
+      const type = site.inputs[i];
+      const shape = ctx.artifact.types[type]?.fields;
+      if (!shape) throw new TypeError(`Missing spread shape for ${type}`);
+      for (const field of shape) fields[field.name] = args[i][field.name];
     });
     return record(site.type, fields);
   },
@@ -163,7 +171,6 @@ export const corePrimitives: Primitives = {
       end,
       inclusive: site.name === "inclusive",
     }),
-  text: (_ctx, _site, args) => args.join(""),
   string: (_ctx, site) => site.name ?? "",
   concat: (_ctx, _site, [left, right]) => left + right,
 };

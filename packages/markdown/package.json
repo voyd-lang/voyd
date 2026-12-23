@@ -16,7 +16,7 @@
   "exports": {
     "./adapter": {
       "types": "./dist/host/adapter.d.ts",
-      "development": "./host/adapter.ts",
+      "voyd-source": "./host/adapter.ts",
       "import": "./dist/host/adapter.js",
       "default": "./dist/host/adapter.js"
     },
@@ -27,7 +27,7 @@
     "adapter": {
       "abi": 1,
       "interfaces": [
-        "voyd:markdown/renderer@1"
+        "voyd:markdown/renderer@2"
       ],
       "browser": "./adapter",
       "node": "./adapter",
@@ -37,10 +37,9 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "clean": "rm -rf dist",
-    "generate": "voyd generate adapter ./src --out ./generated",
+    "generate": "node ../../apps/cli/bin/vt.js generate adapter ./src --out ./generated",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run --config ../../vitest.config.ts host --passWithNoTests",
-    "lint": "echo 'no lint configured'",
+    "test": "vitest run --config ../../vitest.config.ts host",
     "prepack": "npm run generate && npm run clean && npm run build",
     "prepublishOnly": "node ../../scripts/release/enforce-workspace-release.mjs"
   },

@@ -1,8 +1,10 @@
 import type { Context, Primitive, Primitives, Site } from "../contract.js";
 import { arrayPrimitives } from "./array.js";
 import { brand, none, some, variant } from "./core.js";
+import { interpolate } from "./format.js";
 
 export const textPrimitives: Primitives = {
+  text: interpolate,
   string_as_slice: (_ctx, _site, [text]) => asSlice(bytesOf(text)),
   string_byte_len: (_ctx, _site, [text]) => bytesOf(text).byteLength,
   string_rune_len: (_ctx, _site, [text]) => {

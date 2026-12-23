@@ -32,6 +32,8 @@ export function substitute(types:Types,t:Ty,slots:Map<string,Ty>):Ty {
   if (!slots.size || !hasParam(t)) return t;
   if (t.kind==="param") return slots.get(t.id)??t;
   const replace=(type:Ty)=>substitute(types,type,slots);
+  const alias=t.layout?.alias;
+  if(alias) return types.instantiate(alias.ref,alias.args.map(replace),alias.ref.decl.span);
   const args=t.args.map(replace);
   if(t.origin) return types.instantiate(t.origin,args,t.origin.decl.span);
   if(t.fn) return types.function({

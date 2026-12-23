@@ -1,0 +1,37 @@
+//! Build a VX forest with no event handlers.
+
+use std::vx::{ Html, VxAttrs, fragment, vx_text }
+use super::external::{ StaticAttrs, StaticHtml, StaticHtmlNode, to_static }
+
+/// Use <Markdown source={source} /> inside a typed view.
+@element(name: "Markdown")
+pub fn markdown<Msg>({ source: String }) -> Html<Msg>
+  from_static<Msg>(to_static(source))
+
+/// Render a slice with the same message type as its enclosing view.
+pub fn markdown<Msg>({ source: StringSlice }) -> Html<Msg>
+  markdown<Msg>(source: source.to_string())
+
+/// Reuse parsed Markdown in one or more views.
+/// Check every subtree count before taking children off the stack.
+pub fn from_static<Msg>(nodes: StaticHtml) -> Html<Msg>
+  var stack = Array<Html<Msg>>()
+  for node in nodes:
+    match node
+      StaticHtmlNode::Text { value }: stack.push(vx_text<Msg>(value))
+      StaticHtmlNode::Element { tag, attrs, child_count }:
+        assert(child_count >= 0 and child_count <= stack.len(), "Invalid Markdown child count")
+        let first = stack.len() - child_count
+        let children = stack[first..]
+        while stack.len() > first:
+          stack.pop()
+        stack.push(Html::Element<Msg> { tag, attrs: attributes(attrs), children, events: [] })
+  fragment<Msg>(stack)
+
+fn attributes(attrs: StaticAttrs) -> VxAttrs
+  if attrs.checked is Some:
+    return VxAttrs { type: "checkbox", checked: attrs.checked, disabled: true }
+  VxAttrs {
+    title: attrs.title, href: attrs.href, class: attrs.class,
+    start: attrs.start, align: attrs.align
+  }

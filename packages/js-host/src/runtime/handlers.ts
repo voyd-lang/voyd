@@ -97,13 +97,13 @@ export function perform(ctx: Invocation, site: Site, args: unknown[]): unknown {
     const callback = handler.callbacks.get(operation.id);
     if (!callback) continue;
     if (handler.kind === "with") {
-      return callInstalled(
+      return callInstalled({
         handler,
-        !!operation.mutable,
-        () => ctx.invoke(callback, args),
+        mutable: !!operation.mutable,
+        call: () => ctx.invoke(callback, args),
         ctx,
         site,
-      );
+      });
     }
     const parent = { ...ctx.scope, handlers: handler.parent };
     const call = (continuation: Continuation | null) =>
@@ -196,13 +196,19 @@ function callResumable(
   return answer.promise;
 }
 
-function callInstalled(
-  handler: Installed,
-  mutable: boolean,
-  call: () => unknown,
-  ctx: Invocation,
-  site: Site,
-): unknown {
+function callInstalled({
+  handler,
+  mutable,
+  call,
+  ctx,
+  site,
+}: {
+  handler: Installed;
+  mutable: boolean;
+  call: () => unknown;
+  ctx: Invocation;
+  site: Site;
+}): unknown {
   if (handler.access.writing || (mutable && handler.access.readers)) {
     ctx.panic(site.span, "Conflicting access to an installed receiver");
   }

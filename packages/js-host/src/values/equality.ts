@@ -23,15 +23,58 @@ type Comparison = {
   key?: boolean;
 };
 
-/** Use the static shape for width-subtyped records. A union, in contrast,
- * compares the actual nominal variant and all its fields. */
-export function equals({
-  ctx,
-  type,
-  left,
-  right,
-  key = false,
-}: Comparison): boolean {
+/** Traversals hold one cursor per enclosing value. Deep user data must not
+ * consume the host call stack. Each child is visited in declaration order. */
+export function equals(comparison: Comparison): boolean {
+  const root = compareNode(comparison);
+  if (typeof root === "boolean") return root;
+  const stack = [root];
+  while (stack.length) {
+    const { members, right } = stack[stack.length - 1]!;
+    if (!members.advance()) {
+      stack.pop();
+      continue;
+    }
+    if (!members.has(right)) return false;
+    const next = compareNode({
+      ctx: comparison.ctx,
+      key: comparison.key,
+      type: members.type,
+      left: members.read(),
+      right: members.read(right),
+    });
+    if (next === false) return false;
+    if (next !== true) stack.push(next);
+  }
+  return true;
+}
+
+export function hashKey(
+  ctx: Context,
+  type: string | undefined,
+  value: unknown,
+): number {
+  const root = hashNode(ctx, type, value);
+  if (typeof root === "number") return root;
+  const stack = [root];
+  while (true) {
+    const current = stack[stack.length - 1]!;
+    const { members } = current;
+    if (members.advance()) {
+      const next = hashNode(ctx, members.type, members.read());
+      if (typeof next === "number") current.hash = mix(current.hash, next);
+      else stack.push(next);
+      continue;
+    }
+    // Fold a completed child into its parent exactly once.
+    stack.pop();
+    const parent = stack.at(-1);
+    if (!parent) return current.hash;
+    parent.hash = mix(parent.hash, current.hash);
+  }
+}
+
+function compareNode({ ctx, type, left, right, key = false }: Comparison) {
   if (!isObject(left) || !isObject(right)) {
     return left === right || (key && Number.isNaN(left) && Number.isNaN(right));
   }
@@ -46,43 +89,11 @@ export function equals({
       ctx.invokeSync({ target: info.equality, captures: [] }, [left, right]),
     );
   }
-  if (Array.isArray(left) || left instanceof Uint8Array) {
-    if (
-      !(Array.isArray(right) || right instanceof Uint8Array) ||
-      left.length !== right.length
-    )
-      return false;
-    return left.every((item, i) =>
-      equals({
-        ctx,
-        type: elementType(info, i),
-        left: item,
-        right: right[i],
-        key,
-      }),
-    );
-  }
-  const fields = dataFields(info, left);
-  if (!info?.fields && fields.length !== Object.keys(right).length)
-    return false;
-  return fields.every(
-    (field) =>
-      Object.hasOwn(right, field.name) &&
-      equals({
-        ctx,
-        type: field.type,
-        left: payload(left, field),
-        right: payload(right, field),
-        key,
-      }),
-  );
+  const members = new Members(left, info);
+  return members.matches(right) ? { members, right } : false;
 }
 
-export function hashKey(
-  ctx: Context,
-  type: string | undefined,
-  value: unknown,
-): number {
+function hashNode(ctx: Context, type: string | undefined, value: unknown) {
   if (!isObject(value)) return scalarHash(value);
   if (value instanceof SharedCell) return refHash(ctx.metrics, value);
   const id = identity(ctx, type, value);
@@ -94,20 +105,12 @@ export function hashKey(
   }
   // A custom comparison may ignore arbitrary fields. A single bucket is safe
   // when it supplies no custom hash, while a derived field hash may disagree.
-  if (info?.equality) return textHash(id);
-  let hash = textHash(id);
-  if (Array.isArray(value) || value instanceof Uint8Array) {
-    for (let i = 0; i < value.length; ++i) {
-      hash = mix(hash, hashKey(ctx, elementType(info, i), value[i]));
-    }
-    return hash;
-  }
-  for (const field of dataFields(info, value)) {
-    hash = mix(hash, hashKey(ctx, field.type, payload(value, field)));
-  }
-  return hash;
+  const hash = textHash(id);
+  return info?.equality ? hash : { hash, members: new Members(value, info) };
 }
 
+/** Width-subtyped records use the declared shape. Unions use the actual
+ * nominal variant, including its concrete type arguments. */
 function identity(
   ctx: Context,
   type: string | undefined,
@@ -126,8 +129,49 @@ function identity(
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
 
-const elementType = (info: TypeInfo | undefined, i: number) =>
-  info?.args?.[info.kind === "tuple" ? i : 0];
+const indexed = (value: unknown): value is unknown[] | Uint8Array =>
+  Array.isArray(value) || value instanceof Uint8Array;
+
+class Members {
+  private index = -1;
+  private readonly length: number;
+  private readonly fields?: Field[];
+
+  constructor(
+    private readonly value: Record<string, unknown>,
+    private readonly info?: TypeInfo,
+  ) {
+    if (indexed(value)) {
+      this.length = value.length;
+      return;
+    }
+    this.fields = dataFields(info, value);
+    this.length = this.fields.length;
+  }
+
+  matches(other: Record<string, unknown>) {
+    if (!this.fields) return indexed(other) && other.length === this.length;
+    return !!this.info?.fields || Object.keys(other).length === this.length;
+  }
+
+  advance() {
+    return ++this.index < this.length;
+  }
+
+  get type() {
+    if (this.fields) return this.fields[this.index]!.type;
+    return this.info?.args?.[this.info.kind === "tuple" ? this.index : 0];
+  }
+
+  has(other: Record<string, unknown>) {
+    return !this.fields || Object.hasOwn(other, this.fields[this.index]!.name);
+  }
+
+  read(value = this.value) {
+    if (!this.fields) return value[this.index];
+    return payload(value, this.fields[this.index]!);
+  }
+}
 
 type Field = Pick<FieldInfo, "name" | "optional"> & { type?: string };
 

@@ -1,0 +1,48 @@
+//! Request decoding, a typed HTTP API and an interactive library card.
+
+use src::library::{ Loan, branch, preview }
+use pkg::web::all
+use std::vx::all
+
+type BookRequest = { params: { id: i32 }, query: { paris?: bool } }
+object Reply { pub loan?: Loan, pub error?: String }
+
+fn lookup(req: BookRequest) -> Json<Reply>
+  let library = branch(req.query.paris ?? false)
+  match preview(library, req.params.id)
+    Ok { value }: json(Reply { loan: value })
+    Err { error }: json(Reply { error: "Unknown book ${error.id}" }, status: 404)
+
+pub union Selection
+  London
+  Paris
+
+pub fn view(selection: Selection) -> Html<Selection>
+  let paris = selection is Selection::Paris
+  match preview(branch(paris), 1)
+    Err: <p>Book unavailable</p>
+    Ok { value: book }:
+      <main>
+        <header>Reading Room</header>
+        <section>
+          <small>Loan preview · 01</small>
+          <h1>{book.title}</h1>
+          <p>Available now <strong>{"${book.available}"}</strong></p>
+          <p>After one loan <strong>{"${book.remaining}"}</strong></p>
+        </section>
+        <nav aria-label="Library">
+          <button disabled={not paris} on_click={Selection::London {}}>London</button>
+          <button disabled={paris} on_click={Selection::Paris {}}>Paris</button>
+        </nav>
+        <footer><a href="/openapi.json">OpenAPI</a></footer>
+      </main>
+
+pub fn main(): HttpServer -> void
+  serve(port: 3000) do:
+    get("/") do:
+      view(Selection::London {})
+    group("/api") do:
+      get("/books/:id") do(req: BookRequest):
+        lookup(req)
+      post("/view") do(req: { body: Selection }):
+        json(view(req.body))

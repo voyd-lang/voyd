@@ -1,0 +1,46 @@
+use src::{ Version, compare, parse }
+
+test "A version can be extracted from a slice and printed in canonical form":
+  let text = "release 17.0.42!"
+  match parse(text.slice(bytes: 8, len: 7))
+    Some { value }:
+      assert(value == Version(major: 17, minor: 0, patch: 42))
+      assert(value.to_string() == "17.0.42")
+      assert(parse(value.to_string()) == Some { value })
+    None: assert(false)
+
+test "Every component spans the full nonnegative i32 range":
+  let largest = "2147483647.2147483647.2147483647"
+  assert((parse(largest)?.to_string() ?? "") == largest)
+  assert((parse("0.0.0")?.to_string() ?? "") == "0.0.0")
+  for invalid in [
+    "2147483648.0.0", "0.2147483648.0", "0.0.2147483648",
+    "99999999999999999999999999999.0.0"
+  ]:
+    assert(parse(invalid) is None, invalid)
+
+test "Invalid cores fail without accepting a valid prefix":
+  for invalid in [
+    "", "1", "1.2", "1.2.3.4", ".2.3", "1..3", "1.2.",
+    "01.2.3", "1.02.3", "1.2.03", "-0.1.2", "1.-2.3", "1.2.+3",
+    "v1.2.3", "1.2.3-rc.1", "1.2.3+build", "1.2.3 ", "1.2.3\n", "1.２.3"
+  ]:
+    assert(parse(invalid) is None, invalid)
+
+test "Ordering uses numbers and the first differing component":
+  let early = Version(major: 1, minor: 9, patch: 99)
+  let later = Version(major: 1, minor: 10, patch: 0)
+  assert(early < later and later > early)
+  assert(early <= early and early >= early)
+  assert(compare(early, later) == -1 and compare(later, early) == 1)
+  assert(compare(later, later) == 0)
+  assert(later > early.bump_patch())
+  assert(early.bump_major() > later)
+
+test "Incrementing one component resets only less significant components":
+  let release = Version { major: 2, minor: 5, patch: 9 }
+  assert(release.bump_major().to_string() == "3.0.0")
+  assert(release.bump_minor().to_string() == "2.6.0")
+  assert(release.bump_patch().to_string() == "2.5.10")
+  assert(release < release.bump_patch())
+  assert(release.to_string() == "2.5.9")

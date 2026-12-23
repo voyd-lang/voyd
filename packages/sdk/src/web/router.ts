@@ -25,7 +25,7 @@ export type WebRoute = {
   requestType?: string;
   responseType: string;
   span: Span;
-  /** Operations required when executing this handler, separate from registration. */
+  /** Capability types required by this handler, separate from registration. */
   effects: readonly string[];
 };
 export type WebStats = {
@@ -197,6 +197,11 @@ export class Router {
     const args = signature.params.slice(handler.captures.length);
     if (args.length > 1)
       throw new Error("Expected at most one request parameter");
+    // Signature IDs are canonical. The route's type arguments additionally
+    // preserve each declaration's field order, aliases and documentation.
+    const shapes = site.types;
+    if (!shapes || shapes.length !== args.length + 1)
+      throw new Error("Missing request or response metadata for " + path);
     const requestType = args[0];
     const responseType = signature.result;
     const effects = [...signature.effects];
@@ -211,7 +216,7 @@ export class Router {
     const api = this.api;
     const request = prepareRequest({
       ctx,
-      type: requestType,
+      type: requestType ? shapes[0] : undefined,
       pathNames: pattern.names,
       api,
       method,
@@ -219,7 +224,7 @@ export class Router {
     });
     const response = prepareResponse({
       ctx,
-      type: responseType,
+      shape: shapes[args.length],
       api,
       client: this.options.client !== undefined,
     });

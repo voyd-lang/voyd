@@ -1,6 +1,7 @@
 import { checkConstants,checkConstantDependencies } from "./constants.js";
+import { validateTemplates } from "./templates.js";
 import { validateDeclarations } from "./declarations.js";
-import { linkData } from "./data.js";
+import { linkData, linkShapes } from "./data.js";
 import { foreign,emitCall } from "./targets.js";
 import type { TypeInfo } from "@voyd-lang/lib/abi.js";
 import type { Analysis, CompileOptions, Span } from "../api.js";
@@ -9,7 +10,7 @@ import { fail } from "../source.js";
 import { Catalog, type Signature } from "./catalog.js";
 import type { FunctionView, ProgramCodegenView } from "./codegen-view/index.js";
 import type { Program } from "./modules.js";
-import { display,hasParam,Types, type Ty } from "./types.js";
+import { display,hasParam,layoutKey,Types, type Ty } from "./types.js";
 import { Body } from "./body.js";
 import { get,unit } from "./ir.js";
 
@@ -32,14 +33,15 @@ export class World {
   readonly analysis:Analysis;
   readonly options:CompileOptions;
 
-  constructor({program,analysis,options}:CheckRequest){
+  constructor({program,analysis,options}:CheckRequest,context?:Catalog){
     this.program=program; this.analysis=analysis; this.options=options;
-    this.types=new Types(program);
-    this.catalog=new Catalog(this.types,program);
+    this.types=context?.types??new Types(program);
+    this.catalog=context??new Catalog(this.types,program);
   }
 
   build():ProgramCodegenView {
     validateDeclarations(this);
+    validateTemplates(new World(this,this.catalog));
     const {entry}=this.program;
     for(const [name,refs] of entry.exports) {
       if(refs.length===1 && refs[0]!.decl.kind==="fn") this.exports.set(refs[0]!.decl,name);
@@ -60,14 +62,11 @@ export class World {
       if(impl.module.trusted || impl.env.size) continue;
       for(const decl of impl.decl.methods){
         if(decl.generics.length) continue;
-        const f=this.function(this.catalog.signature({...impl,receiver:impl.target,decl}));
-        if(["Eq","Hash"].includes(impl.trait?.id.split("<")[0]??"")){
-          const key=impl.trait!.name==="Eq"?"equality":"hash";
-          this.metadata.set(impl.target.id,{...this.metadata.get(impl.target.id),[key]:f.view.id});
-        }
+        this.function(this.catalog.signature({...impl,receiver:impl.target,decl}));
       }
     }
     linkData(this);
+    this.linkKeys();
     this.resolveDispatch();
     checkConstantDependencies(this);
     const types=Object.create(null) as Record<string,TypeInfo>;
@@ -81,7 +80,26 @@ export class World {
       }));
       types[t.id]=info;
     }
+    linkShapes(this, types);
     return {types,functions:this.functions.map(f=>f.view),tests:this.tests};
+  }
+
+  /** Custom key witnesses are selected per concrete specialization, even
+   * when the implementation itself is generic. */
+  private linkKeys(){
+    const candidates=this.catalog.impls.filter(i=>i.trait?.origin?.id==="Eq" || i.trait?.origin?.id==="Hash");
+    if(!candidates.length) return;
+    for(const t of this.types.table.values()) {
+      if(hasParam(t) || t.id.startsWith("$")) continue;
+      for (const impl of candidates) {
+        const concrete=this.catalog.match(impl,t);
+        if(!concrete || concrete.trait?.args[0]?.id!==t.id) continue;
+        const key=concrete.trait.name==="Eq"?"equality":"hash";
+        const decl=impl.decl.methods.find(m=>m.name===(key==="hash"?"hash":"eq"))!;
+        const f=this.function(this.catalog.signature({...concrete,receiver:t,decl}));
+        this.metadata.set(t.id,{...this.metadata.get(t.id),[key]:f.view.id});
+      }
+    }
   }
 
   resolveDispatch() {
@@ -110,7 +128,7 @@ export class World {
 
   function(sig:Signature):Checked {
     const {decl,module}=sig;
-    const key=[module.name,decl.span.start,sig.receiver?.id,...[...sig.env.values()].map(x=>x.id),
+    const key=[module.name,decl.span.start,sig.receiver?.id,...[...sig.env.values()].map(layoutKey),
       ...sig.params.map(p=>p.type.id)].join(";");
     const hit=this.cache.get(key);
     if(hit){
@@ -139,7 +157,7 @@ export class World {
     return fn;
   }
 
-  private verifyRow(sig:Signature,fn:Checked) {
+  verifyRow(sig:Signature,fn:Checked) {
     const {decl,trait}=sig;
     const req=trait && this.catalog.requirements(trait).find(c=>c.decl.name===decl.name && this.catalog.matchesRequirement(sig,c));
     const limit=req?this.catalog.signature(req).row??{open:false,types:[]}:sig.row;

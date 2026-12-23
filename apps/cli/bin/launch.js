@@ -30,13 +30,20 @@ export async function launch({ preferSource = false } = {}) {
   const child = spawn(
     process.execPath,
     [
-      "--conditions=development",
       "--import",
       import.meta.resolve("tsx"),
       fileURLToPath(source),
       ...process.argv.slice(2),
     ],
-    { stdio: "inherit" },
+    {
+      stdio: "inherit",
+      // Scope checkout paths to this tsx process. Third-party packages
+      // retain their normal installed exports even when loaded by vt.
+      env: {
+        ...process.env,
+        TSX_TSCONFIG_PATH: fileURLToPath(new URL("../../../tsconfig.dev.json",import.meta.url)),
+      },
+    },
   );
   const handlers = ["SIGINT", "SIGTERM", "SIGHUP"].map((signal) => {
     const forward = () => child.kill(signal);

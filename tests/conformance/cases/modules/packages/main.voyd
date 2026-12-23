@@ -1,6 +1,7 @@
 use src::geometry::{ Coordinate, make, Distance, '+' }
 use src::config::limit
 use src::options::{ Selection, source }
+use src::records::hidden
 
 fn distance<T: Distance>(item: T) -> i32
   item.distance()
@@ -43,3 +44,11 @@ pub fn narrowing() -> i32
   assert(score(source(2)) == 4 and score(source(3)) == 9)
   assert(last(source(1)) == 0)
   last(source(42))
+
+type Visible = { id: i32 }
+
+pub fn spread() -> i32
+  let narrow: Visible = hidden()
+  let combined = { secret: 42, ...narrow }
+  assert(combined.id == 7)
+  combined.secret

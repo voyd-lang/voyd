@@ -13,15 +13,18 @@ const success = (result: CompileResult) => {
 it("runs the same emitted module in a fresh host through both SDK entry points", async () => {
   const sdk = createSdk();
   const browser = createBrowserSdk();
-  const result = success(await browser.compile({
-    files: {
-      "main.voyd": "use pkg::math::twice\npub fn next(n: i32) -> i32 = twice(n) + 1",
-      "vendor/math/src/pkg.voyd": "pub fn twice(n: i32) -> i32 = n * 2",
-    },
-    pkgDirs: ["vendor"],
-    emitWasmText: true,
-    optimize: true,
-  }));
+  const result = success(
+    await browser.compile({
+      files: {
+        "main.voyd":
+          "use pkg::math::twice\npub fn next(n: i32) -> i32 = twice(n) + 1",
+        "vendor/math/src/pkg.voyd": "pub fn twice(n: i32) -> i32 = n * 2",
+      },
+      pkgDirs: ["vendor"],
+      emitWasmText: true,
+      optimize: true,
+    }),
+  );
   expect(result.wasmText).toMatch(/export "next"/);
   const request = { entryName: "next", args: [20] };
   await expect(result.run<number>(request)).resolves.toBe(41);
@@ -30,42 +33,99 @@ it("runs the same emitted module in a fresh host through both SDK entry points",
   await expect(result.measure(request)).rejects.toThrow(/instrument/);
 });
 
+it("resolves effect metadata using complete label segments and grants by stable ID", async () => {
+  const program = success(
+    await createSdk().compile({
+      source: `pub fn main(): output::Output -> void
+  print("hello")`,
+    }),
+  );
+  const { findUniqueOpByLabelSuffix } = program.effects;
+  const operation = findUniqueOpByLabelSuffix("write");
+  expect(operation.id).toBe("voyd.std.output.write");
+  expect(findUniqueOpByLabelSuffix("Output::write")).toBe(operation);
+  expect(() => findUniqueOpByLabelSuffix("rite")).toThrow(/found 0/);
+  const lines: string[] = [];
+  await program.run({
+    entryName: "main",
+    handlers: {
+      [operation.id](control, text) {
+        lines.push(text);
+        return control.tail();
+      },
+    },
+  });
+  expect(lines).toEqual(["hello\n"]);
+});
+
 it("retains failing assertion spans and reports filtered tests in order", async () => {
-  const source = `test "selected failure":
+  const source = `use src::helper::is_valid
+
+test "selected failure":
   assert(false)
 
 test "excluded":
   assert(false)
 
 test "selected success":
-  assert(true)`;
-  const result = success(await createSdk().compile({ source, includeTests: true, optimize: true }));
+  assert(is_valid())`;
+  const files = {
+    helper: `pub fn is_valid() -> bool = true
+test "selected child":
+  assert(is_valid())`,
+  };
+  const sdk = createSdk();
+  const options = { source, files, includeTests: true, optimize: true };
+  const result = success(await sdk.compile(options));
   const events: TestEvent[] = [];
   const summary = await result.runTests({
     filter: (test) => test.title.startsWith("selected"),
-    reporter: { onEvent(event) { events.push(event); } },
+    reporter: {
+      onEvent(event) {
+        events.push(event);
+      },
+    },
   });
   expect(summary).toMatchObject({ total: 2, failed: 1, passed: 1 });
   expect(summary.results[0]).toMatchObject({
     test: { title: "selected failure" },
-    error: { name: "VoydPanic", span: { start: source.indexOf("assert(false)") } },
+    error: {
+      name: "VoydPanic",
+      span: { start: source.indexOf("assert(false)") },
+    },
   });
   expect(events.map(({ type }) => type)).toEqual([
-    "discovery:complete", "test:start", "test:result", "test:start", "test:result", "run:complete",
+    "discovery:complete",
+    "test:start",
+    "test:result",
+    "test:start",
+    "test:result",
+    "run:complete",
+  ]);
+  const expanded = success(await sdk.compile({ ...options, testScope: "all" }));
+  expect(expanded.tests.map((test) => test.title)).toEqual([
+    "selected failure",
+    "excluded",
+    "selected success",
+    "selected child",
   ]);
 });
 
 it("invalidates a warm module when a file appears, changes, or disappears", async () => {
   const sdk = createSdk();
   const source = "use src::util::read\npub fn main() -> i32 = read()";
-  const compile = (value?: number) => sdk.compile({
-    source,
-    files: value === undefined ? {} : { util: `pub fn read() -> i32 = ${value}` },
-  });
+  const compile = (value?: number) =>
+    sdk.compile({
+      source,
+      files:
+        value === undefined ? {} : { util: `pub fn read() -> i32 = ${value}` },
+    });
   expect((await compile()).success).toBe(false);
   const first = success(await compile(1));
   // A consumer inspecting the parse tree cannot corrupt the cached program.
-  const entry = Object.keys(first.analysis.modules).find((file) => file.endsWith("/main.voyd"))!;
+  const entry = Object.keys(first.analysis.modules).find((file) =>
+    file.endsWith("/main.voyd"),
+  )!;
   expect(() => first.analysis.modules[entry]!.declarations.pop()).toThrow();
   const second = success(await compile(2));
   await expect(first.run({ entryName: "main" })).resolves.toBe(1);
@@ -83,7 +143,10 @@ it("keeps cold and warm builds aligned after private body, public row and field 
   const dep = path.join(dir, "vendor", "prices", "src");
   const sdk = createSdk();
   const compile = async (compiler: ReturnType<typeof createSdk>) => {
-    const result = await compiler.compile({ entryPath, pkgDirs: ["../vendor"] });
+    const result = await compiler.compile({
+      entryPath,
+      pkgDirs: ["../vendor"],
+    });
     if (!result.success) return { diagnostics: result.diagnostics };
     return {
       diagnostics: result.diagnostics,
@@ -100,24 +163,40 @@ it("keeps cold and warm builds aligned after private body, public row and field 
   try {
     await mkdir(path.dirname(entryPath));
     await mkdir(dep, { recursive: true });
-    await writeFile(entryPath, "use pkg::prices::read\npub fn main(): () -> i32 = read().price");
-    await writeFile(path.join(dep, "pkg.voyd"), "pub use self::catalog::{ Entry, Rates, read }");
+    await writeFile(
+      entryPath,
+      "use pkg::prices::read\npub fn main(): () -> i32 = read().price",
+    );
+    await writeFile(
+      path.join(dep, "pkg.voyd"),
+      "pub use self::catalog::{ Entry, Rates, read }",
+    );
     const catalog = `pub object Entry { pub price: i32 }
 pub trait Rates
   fn current(self) -> i32
 fn amount() = 12
 pub fn read() -> Entry = Entry { price: amount() }`;
     await expect(check(catalog)).resolves.toMatchObject({ value: 12 });
-    await expect(check(catalog.replace("12", "17"))).resolves.toMatchObject({ value: 17 });
-    const row = catalog.replace("read()", "read(): Rates").replace("price: amount()", "price: Rates::current()");
+    await expect(check(catalog.replace("12", "17"))).resolves.toMatchObject({
+      value: 17,
+    });
+    const row = catalog
+      .replace("read()", "read(): Rates")
+      .replace("price: amount()", "price: Rates::current()");
     const changedRow = await check(row);
-    expect(changedRow.diagnostics).toMatchObject([{
-      code: "effect", span: { file: entryPath.replaceAll("\\", "/") },
-    }]);
+    expect(changedRow.diagnostics).toMatchObject([
+      {
+        code: "effect",
+        span: { file: entryPath.replaceAll("\\", "/") },
+      },
+    ]);
     const changedField = await check(catalog.replaceAll("price", "total"));
-    expect(changedField.diagnostics).toMatchObject([{
-      code: "type", span: { file: entryPath.replaceAll("\\", "/") },
-    }]);
+    expect(changedField.diagnostics).toMatchObject([
+      {
+        code: "type",
+        span: { file: entryPath.replaceAll("\\", "/") },
+      },
+    ]);
     await expect(check(catalog)).resolves.toMatchObject({ value: 12 });
   } finally {
     await rm(dir, { recursive: true, force: true });

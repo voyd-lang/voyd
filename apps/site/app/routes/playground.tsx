@@ -1,100 +1,257 @@
-import type { Route } from "./+types/playground";
+import { useRef, useState } from "react";
+import { Link } from "react-router";
+import { usePageQuery } from "../use-page-query";
+import counter from "../../examples/counter.voyd?raw";
+import values from "../../examples/values.voyd?raw";
+import clock from "../../examples/clock.voyd?raw";
+import labels from "../../examples/labels.voyd?raw";
+import wiki from "../../examples/wiki/wiki.voyd?raw";
+import VoydEditor, { type EditorHandle } from "../components/VoydEditor";
+import type { Action, Problem, Response } from "../playground/protocol";
+import { useRunner } from "../playground/use-runner";
+import "./playground.css";
 
-import { VsxPlayground } from "~/components/VsxPlayground";
-
-export const prerender = true;
-
-export function meta({}: Route.MetaArgs) {
+export function meta() {
   return [
-    { title: "Voyd Playground" },
+    { title: "Voyd playground" },
     {
       name: "description",
       content:
-        "Try Voyd in the browser with an interactive compiler and VX renderer.",
+        "Compile, run and test Voyd examples and typed VX views in your browser.",
     },
   ];
 }
 
-const PLAYGROUND_STARTER = `use std::enums::{ enum }
-use std::vx::all
-
-obj Model {
-  count: i32
-}
-
-enum Msg
-  Increment
-
-pub fn app() -> Program<Model, Msg>
-  program({ init, step, view })
-
-fn init() -> Model
-  Model { count: 0 }
-
-fn step(model: Model, message: Msg) -> Program<Model, Msg>
-  match(message)
-    Msg::Increment:
-      next(Model { count: model.count + 1 })
-
-fn view(model: Model) -> Html<Msg>
-  <main style="
-    margin: 8px;
-    padding: 16px;
-    background: #0b1020;
-    color: #e2e8f0;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-  ">
-    <h2>Voyd Playground</h2>
-    <p>Edit this file, then run it again.</p>
-    <section style="
-      padding: 14px;
-      border-radius: 8px;
-      background: rgba(148, 163, 184, 0.12);
-    ">
-      <p>
-        Typed messages step the model in Voyd.
-      </p>
-      <button
-        type="button"
-        on_click={Msg::Increment {}}
-        style="
-          border: 1px solid rgba(125, 211, 252, 0.45);
-          padding: 10px 14px;
-          background: #0f172a;
-          color: #e0f2fe;
-          font-weight: 700;
-          cursor: pointer;
-        "
-      >
-        Count: {count_label(model.count)}
-      </button>
-    </section>
-  </main>
-
-fn count_label(value: i32) -> String
-  if
-    value == 0: "0"
-    value == 1: "1"
-    value == 2: "2"
-    value == 3: "3"
-    else: "many"`;
+const examples = [
+  { id: "counter", title: "VX counter", code: counter },
+  { id: "values", title: "Values", code: values },
+  { id: "clock", title: "Clock handler", code: clock },
+  { id: "labels", title: "Labels and output", code: labels },
+  { id: "wiki", title: "VX wiki", code: wiki },
+];
 
 export default function Playground() {
-  return (
-    <main className="mx-auto w-full max-w-6xl space-y-6 px-4 pb-16 pt-6">
-      <section className="rounded-2xl border border-[var(--site-border)] bg-[var(--site-surface)] p-5 sm:p-6">
-        <h1 className="m-0 text-3xl font-bold sm:text-4xl">Playground</h1>
-        <p className="m-0 mt-3 max-w-3xl text-[var(--site-text-muted)]">
-          Run Voyd directly in your browser. The left pane is the editor, and
-          the right pane renders the VX output from your `view` entrypoint.
-        </p>
-      </section>
+  const [query, setQuery] = usePageQuery();
+  const example =
+    examples.find((item) => item.id === query?.get("example")) ?? examples[0];
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [optimize, setOptimize] = useState(false);
+  const editor = useRef<EditorHandle>(null);
+  const { current, host, run, stop } = useRunner();
+  const source = drafts[example.id] ?? example.code;
+  const busy = Boolean(current && !current.response);
+  const changed = Boolean(
+    current &&
+    (source !== current.request.source ||
+      optimize !== current.request.optimize),
+  );
+  const response = current?.response;
+  const problems =
+    response?.kind === "failure"
+      ? response.problems
+      : response?.kind === "tests"
+        ? response.cases.flatMap((item) => item.failure ?? [])
+        : [];
+  const onRun = (action: Action) => {
+    if (!busy) void run({ action, source, optimize });
+  };
 
-      <section className="rounded-2xl border border-[var(--site-border)] bg-[var(--site-surface)] p-4 sm:p-5">
-        <div className="h-[720px] w-full">
-          <VsxPlayground value={PLAYGROUND_STARTER} />
-        </div>
-      </section>
+  return (
+    <main className="playground">
+      <header className="playground-heading">
+        <h1>Playground</h1>
+        <Link to="/docs" className="underline">
+          Language guide
+        </Link>
+      </header>
+      <div className="playground-tools">
+        <select
+          aria-label="Example"
+          value={example.id}
+          onChange={(event) => {
+            stop();
+            setQuery({ example: event.target.value }, { replace: true });
+          }}
+        >
+          {examples.map(({ id, title }) => (
+            <option key={id} value={id}>
+              {title}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          disabled={source === example.code}
+          onClick={() => {
+            stop();
+            setDrafts({ ...drafts, [example.id]: example.code });
+          }}
+        >
+          Restore example
+        </button>
+        <label className="playground-switch">
+          <input
+            type="checkbox"
+            checked={optimize}
+            onChange={(event) => setOptimize(event.target.checked)}
+          />
+          Optimize
+        </label>
+        <button
+          type="button"
+          onClick={() => onRun("test")}
+          disabled={busy}
+          title="Ctrl or ⌘ + Shift + Enter"
+        >
+          Run tests
+        </button>
+        {busy ? (
+          <button type="button" className="playground-run" onClick={stop}>
+            Stop
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="playground-run"
+            onClick={() => onRun("run")}
+            title="Ctrl or ⌘ + Enter"
+          >
+            ▶ Run
+          </button>
+        )}
+      </div>
+      <div className="playground-panes">
+        <VoydEditor
+          key={example.id}
+          ref={editor}
+          value={source}
+          onChange={(code) =>
+            setDrafts((current) => ({ ...current, [example.id]: code }))
+          }
+          onRun={onRun}
+          problems={changed ? [] : problems}
+        />
+        <section className="playground-output" aria-label="Program output">
+          <header className="playground-status" role="status">
+            <span>{status(current?.request.action, response)}</span>
+            {changed && <span>Source or options changed</span>}
+            {response?.kind === "view" && (
+              <button
+                type="button"
+                onClick={stop}
+                className="text-sm underline"
+              >
+                Stop preview
+              </button>
+            )}
+          </header>
+          {!current && (
+            <p className="playground-note">
+              Choose <strong>Run</strong> or press <kbd>Ctrl / ⌘</kbd> +{" "}
+              <kbd>Enter</kbd> to execute the program. Use{" "}
+              <strong>Run tests</strong> for named test blocks.
+            </p>
+          )}
+          <div
+            ref={host}
+            className="playground-view"
+            hidden={response?.kind !== "view"}
+          />
+          {response && (
+            <Output
+              response={response}
+              onReveal={
+                changed
+                  ? undefined
+                  : (problem) => editor.current?.reveal(problem)
+              }
+            />
+          )}
+        </section>
+      </div>
+      <footer className="playground-note">
+        Voyd runs in a browser worker with text output enabled. Export{" "}
+        <code>main()</code> for a return value or <code>init()</code>,{" "}
+        <code>update()</code> and <code>view()</code> for an interactive VX
+        view. Edits last until you reload or leave the playground.
+      </footer>
     </main>
+  );
+}
+
+function status(action?: Action, response?: Response) {
+  if (!action) return "Output";
+  if (!response)
+    return action === "test" ? "Running tests…" : "Compiling and running…";
+  if (response.kind === "failure") return "Error";
+  if (response.kind === "view") return "Live preview";
+  if (response.kind === "tests") {
+    const passed = response.cases.filter((item) => !item.failure).length;
+    return response.cases.length
+      ? passed + " of " + response.cases.length + " tests passed"
+      : "No tests found";
+  }
+  return "Result";
+}
+
+function Output({
+  response,
+  onReveal,
+}: {
+  response: Response;
+  onReveal?: (problem: Problem) => void;
+}) {
+  if (response.kind === "view" && !response.output) return null;
+  const problem = (issue: Problem) => {
+    const location = issue.line
+      ? "Line " + issue.line + ", column " + issue.column
+      : issue.span?.file;
+    return (
+      <div className="playground-problem">
+        {location &&
+          (issue.line && onReveal ? (
+            <button type="button" onClick={() => onReveal(issue)}>
+              {location}
+            </button>
+          ) : (
+            <strong>{location}</strong>
+          ))}
+        <pre>{issue.message}</pre>
+      </div>
+    );
+  };
+  return (
+    <div className="playground-result">
+      {response.output && <pre>{response.output}</pre>}
+      {response.kind === "value" &&
+        (response.value != null || !response.output) && (
+          <pre>{formatValue(response.value)}</pre>
+        )}
+      {response.kind === "failure" &&
+        response.problems.map((item, i) => <div key={i}>{problem(item)}</div>)}
+      {response.kind === "tests" && (
+        <ul className="space-y-4">
+          {response.cases.map(({ title, failure }, i) => (
+            <li key={i}>
+              <strong>
+                {failure ? "✕ " : "✓ "}
+                {title}
+              </strong>
+              {failure && problem(failure)}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function formatValue(value: unknown) {
+  if (value == null) return "void";
+  if (typeof value !== "object") return String(value);
+  return JSON.stringify(
+    value,
+    (_, item) => (typeof item === "bigint" ? String(item) : item),
+    2,
   );
 }

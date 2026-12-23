@@ -1,24 +1,25 @@
-package voyd:markdown@1.0.0;
+package voyd:markdown@2.0.0;
 
 interface renderer {
-  record type-205dd88c1c3a4170 {
-    attrs: type-f6707c0e97695e72,
-    children: type-3761ea7248d03056,
-    kind: string,
+  record dto1-payload1 {
+    value: string,
+  }
+  record dto2 {
+    title: option<string>,
+    href: option<string>,
+    class: option<string>,
+    start: option<s32>,
+    align: option<string>,
+    checked: option<bool>,
+  }
+  record dto1-payload2 {
     tag: string,
-    value: string,
+    attrs: dto2,
+    child-count: s32,
   }
-  type type-3761ea7248d03056 = list<s32>;
-  record type-4a5ccd431996f5e7 {
-    name: string,
-    value: string,
+  variant dto1 {
+    text(dto1-payload1),
+    element(dto1-payload2),
   }
-  record type-880476ac6a208990 {
-    nodes: type-cdce12171121a6f3,
-    root: s32,
-  }
-  type type-cdce12171121a6f3 = list<type-205dd88c1c3a4170>;
-  type type-f6707c0e97695e72 = list<type-4a5ccd431996f5e7>;
-
-  render-static: func(arg0: string) -> type-880476ac6a208990;
+  to-static: func(arg0: string) -> list<dto1>;
 }

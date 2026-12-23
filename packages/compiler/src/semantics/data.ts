@@ -1,3 +1,4 @@
+import type { TypeInfo } from "@voyd-lang/lib/abi.js";
 import { fail, type Span } from "../source.js";
 import type { Implementation } from "./catalog.js";
 import type { World } from "./check.js";
@@ -9,8 +10,10 @@ export function checkData(
   type: Ty,
   op: string,
   span: Span,
-): void {
-  if (!requests.has(op) || op === "try_shape_of" || hasParam(type)) return;
+): string | undefined {
+  if (!requests.has(op) && !routes.has(op)) return;
+  if (hasParam(type)) return;
+  if (op === "try_shape_of" || routes.has(op)) return shapeId(world, type);
   if (
     type.id === "void" &&
     (op === "decode" || op === "decode_data" || op === "decode_json_data")
@@ -24,6 +27,8 @@ export function checkData(
     if (complete.has(t.id) || scalars.has(t.id)) return;
     const parentDepth = active.get(t.id);
     if (parentDepth !== undefined) {
+      if (op === "external")
+        fail(span, "External adapter requires a nonrecursive DTO schema");
       // Recursion through an object is a graph edge. A direct cycle of
       // custom representations would keep converting without consuming data.
       if (recordDepth === parentDepth) {
@@ -39,6 +44,11 @@ export function checkData(
     if (custom) {
       visit(custom.representation, recordDepth);
     } else if (t.kind === "tuple" || t.origin?.id === "Array") {
+      if (op === "external" && t.kind === "tuple")
+        fail(
+          span,
+          "External adapter requires a named record instead of a tuple",
+        );
       t.args.forEach((arg) => visit(arg, recordDepth));
     } else if (t.kind === "union") {
       t.variants.forEach((variant) => visit(variant, recordDepth));
@@ -59,6 +69,61 @@ export function checkData(
     complete.add(t.id);
   }
   visit(type, 0);
+  return op === "shape_of" ? shapeId(world, type) : undefined;
+}
+
+/** Shape keys describe a spelling of a type. Equivalent record and union
+ * declarations share the runtime id while retaining distinct docs and order. */
+function shapeId(world: World, type: Ty): string {
+  if (scalars.has(type.id)) return type.id;
+  const requests = world.types.shapeRequests;
+  const previous = requests.get(type);
+  if (previous) return previous;
+  const key = "#shape" + requests.size;
+  requests.set(type, key);
+  return key;
+}
+
+/** Walk the requested graphs once, after custom conversion targets are known.
+ * Register each node before traversing its children to close recursive edges. */
+export function linkShapes(
+  world: World,
+  types: Record<string, TypeInfo>,
+): void {
+  const child = (type: Ty) => shapeId(world, type);
+  for (const [type, key] of world.types.shapeRequests) {
+    const canonical = types[type.id];
+    if (!canonical) continue;
+    const alias = type.layout?.alias?.ref.decl;
+    const info: TypeInfo = {
+      ...canonical,
+      canonical: type.id,
+      name: alias?.name ?? type.name,
+      doc: alias?.doc ?? type.origin?.decl.doc,
+    };
+    types[key] = info;
+    if (canonical.custom) {
+      const custom = customFor(world, type);
+      if (custom) {
+        info.custom = {
+          ...canonical.custom,
+          representation: child(custom.representation),
+        };
+      }
+    } else if (type.kind === "union") {
+      info.variants = type.variants.map(child);
+    } else if (type.kind === "tuple" || type.origin?.id === "Array") {
+      info.args = type.args.map(child);
+    } else if (type.kind === "record" || type.kind === "object") {
+      info.fields = type.fields.map((f) => ({
+        name: f.name,
+        type: child(f.type),
+        optional: f.optional,
+        doc: f.decl?.doc,
+        private: !!f.decl && !f.decl.pub,
+      }));
+    }
+  }
 }
 
 /**
@@ -86,6 +151,7 @@ export function linkData(world: World): void {
 }
 
 const requests = new Set([
+  "external",
   "shape_of",
   "try_shape_of",
   "encode",
@@ -94,6 +160,13 @@ const requests = new Set([
   "decode_data",
   "encode_json_data",
   "decode_json_data",
+]);
+const routes = new Set([
+  "web_get",
+  "web_post",
+  "web_put",
+  "web_patch",
+  "web_delete",
 ]);
 const scalars = new Set([
   "bool",

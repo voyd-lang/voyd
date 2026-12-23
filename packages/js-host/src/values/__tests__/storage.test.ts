@@ -174,6 +174,72 @@ describe("host value storage", () => {
   });
 });
 
+describe("bounded value displays", () => {
+  it("shows only the declared public shape and leaves executable or shared state opaque", () => {
+    const { ctx } = fixture();
+    const types = ctx.artifact.types;
+    types.User = {
+      kind: "object",
+      name: "User",
+      fields: [
+        { name: "id", type: "i32" },
+        { name: "key", type: "String", private: true },
+        { name: "name", type: "String" },
+      ],
+    };
+    types.Public = {
+      kind: "record",
+      name: "Public",
+      fields: [{ name: "id", type: "i32" }],
+    };
+    types.Action = { kind: "fn", name: "Action" };
+    types.Cell = { kind: "builtin", name: "Ref" };
+    const user = record("User", { id: 7, key: "secret", name: "Lin" });
+    const closure = { target: "private function", captures: [user] };
+    const cell = ops.ref_new(ctx, site, ["secret"]);
+    const inputs = [
+      "User",
+      "String",
+      "User",
+      "String",
+      "Action",
+      "String",
+      "Cell",
+    ];
+    const display = ops.text(
+      ctx,
+      { ...site, inputs, types: inputs.with(2, "Public") },
+      [user, " / ", user, " / ", closure, " / ", cell],
+    );
+    expect(display).toBe(
+      'User { id: 7, name: "Lin" } / { id: 7 } / <function> / <Ref>',
+    );
+  });
+
+  it("bounds deep and wide values while preserving plain scalar text", () => {
+    const { ctx } = fixture();
+    const types = ctx.artifact.types;
+    types.Node = {
+      kind: "object",
+      name: "Node",
+      fields: [{ name: "child", type: "Node" }],
+    };
+    types.Names = { kind: "builtin", name: "Array", args: ["String"] };
+    const format = (input: string, value: unknown) =>
+      ops.text(ctx, { ...site, inputs: [input] }, [value]) as string;
+    let node = record("Node", {});
+    for (let i = 0; i < 100; ++i) node = record("Node", { child: node });
+    expect(format("Node", node)).toContain("…");
+    expect(format("Names", new Array(100).fill("x"))).toContain("…");
+    const long = "x" + "🎵".repeat(5000);
+    const abbreviated = format("Names", [long]);
+    expect(abbreviated.length).toBeLessThanOrEqual(4096);
+    expect(abbreviated.endsWith("…")).toBe(true);
+    expect(abbreviated.isWellFormed()).toBe(true);
+    expect(format("String", long)).toBe(long);
+  });
+});
+
 const site: Site = {
   span: { file: "unit", start: 0, end: 1 },
   type: "Dict<i32,i32>",

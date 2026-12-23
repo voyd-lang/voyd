@@ -2,7 +2,11 @@ import type { Route } from "./+types/home";
 
 import type { CSSProperties, ReactNode } from "react";
 import { Link } from "react-router";
-import CodeBlock from "~/components/CodeBlock";
+import CodeBlock from "../components/CodeBlock";
+import server from "../../examples/server.voyd?raw";
+import clock from "../../examples/clock.voyd?raw";
+import values from "../../examples/values.voyd?raw";
+import labels from "../../examples/labels.voyd?raw";
 
 export const prerender = true;
 
@@ -57,221 +61,164 @@ const FEATURES: Feature[] = [
     id: "web-stack",
     number: "01",
     label: "The web stack",
-    title: "Designed for full-stack web",
+    title: "From URL to typed request",
     description: (
       <>
-        Voyd includes typed routes, request extraction, middleware, static
-        files, and server-rendered HTML. VX uses a typed model, message, and
-        update loop for browser interfaces, and renders the same virtual tree on
-        the server. Application models and logic can be shared across both.
+        Write a route as a function. The web package uses the request type to
+        read the path and query, check values and describe the route in OpenAPI.
       </>
     ),
     points: [
       {
-        title: "On the server",
-        detail: "Value-returning handlers and typed request data.",
+        title: "Decode once per request",
+        detail:
+          "Route registration prepares the decoder. Malformed input stops before the handler runs.",
       },
       {
-        title: "In the browser",
-        detail: "Elm-inspired UI with JSX-like markup.",
+        title: "Make absence explicit",
+        detail:
+          "Use an optional field and choose a fallback when a query parameter is missing.",
       },
       {
-        title: "Between them",
-        detail: "One type system for shared application logic.",
+        title: "Render a view",
+        detail: "The VX library uses typed messages for interactive HTML.",
       },
     ],
-    codeLabel: "app.voyd",
-    code: `use pkg::web::all
-use std::error::HostError
-use std::http::server
-use std::result::types::all
-use std::task::self as tasks
-use std::vx::all
-
-fn home() -> Response
-  html_response<Unit>(
-    Response::ok(),
-    <main>
-      <h1>Built with Voyd.</h1>
-      <p>One language, front to back.</p>
-    </main>
-  )
-
-pub fn main(): (server::HttpServer, tasks::TaskRuntime) -> Result<Unit, HostError>
-  serve(port: 3000) routes():
-    get("/") do:
-      home()`,
+    codeLabel: "server.voyd",
+    code: server,
   },
   {
     id: "effects",
     number: "02",
     label: "Effects",
-    title: "Type-check side effects, too",
+    title: "Bring your own clock",
     description: (
       <>
-        A strong data type system catches mistakes in values and interfaces.
-        Voyd’s effect system also tracks what functions can do, such as reading
-        a file, calling a service, or using the clock, and checks that those
-        effects are handled. Effect rows are inferred and polymorphic, so
-        higher-order code remains reusable without passing annotations through
-        every layer.
+        A trait defines the operation. A function that calls it can ask the
+        surrounding program to supply the answer. Here the handler picks a fixed
+        time so the test can run anywhere.
       </>
     ),
     points: [
       {
-        title: "Catch more at compile time",
-        detail: "Required capabilities stay visible in public APIs.",
+        title: "Declare a capability",
+        detail: "A Clock in the signature tells callers what to provide.",
       },
       {
-        title: "Inferred, not threaded",
-        detail: "Most local code does not need effect annotations.",
+        title: "Handle it locally",
+        detail:
+          "A handler can supply an answer or ask another service for one.",
       },
       {
-        title: "Test with handlers",
-        detail: "Replace I/O at the boundary without reshaping domain code.",
+        title: "Keep the caller simple",
+        detail: "Once main supplies the time, its caller needs no clock.",
       },
     ],
-    codeLabel: "orders.voyd",
-    code: `@effect(id: "app.orders")
-eff Orders
-  save(tail, order: Order) -> OrderId
-
-fn checkout(order: Order): Orders -> Receipt
-  let id = Orders::save(order)
-  Receipt { order_id: id }
-
-// The callback's effects are inferred and preserved.
-fn run_twice<T>(work: fn() -> T) -> Array<T>
-  [work(), work()]`,
+    codeLabel: "clock.voyd",
+    code: clock,
   },
   {
     id: "types",
     number: "03",
-    label: "Types",
-    title: "A strong, expressive type system",
+    label: "Values",
+    title: "Keep a snapshot",
     description: (
       <>
-        Voyd combines local inference with traits, constrained generics,
-        structural data, objects, and precise function types. These tools make
-        it possible to describe application invariants without adding type
-        annotations to every expression.
+        Assigning an object, array or dictionary gives you an independent value.
+        Save a score, update the current one, and the earlier score stays the
+        same.
       </>
     ),
     points: [
       {
-        title: "Model invariants",
-        detail: "Put domain rules into reusable constraints.",
+        title: "Choose what changes",
+        detail: "Use let for a stable binding and var for writable storage.",
       },
       {
-        title: "Shape exact APIs",
-        detail: "Use nominal or structural types as the boundary needs.",
+        title: "Lend write access",
+        detail: "The tilde marks the argument a function may change.",
       },
       {
-        title: "Refactor with confidence",
-        detail: "Catch incompatible changes before runtime.",
+        title: "Share changes deliberately",
+        detail: "Use a Ref when two holders should observe the same updates.",
       },
     ],
-    codeLabel: "repo.voyd",
-    code: `trait Persistable
-  fn id(self) -> String
-
-obj Repo<T: Persistable> {
-  items: Array<T>
-}
-
-impl<T: Persistable> Repo<T>
-  fn upsert(~self, value: T) -> void
-    self.items = self.items.filter(
-      item => item.id() != value.id()
-    )
-    self.items.push(value)`,
+    codeLabel: "values.voyd",
+    code: values,
   },
   {
     id: "syntax",
     number: "04",
-    label: "Syntax",
-    title: "Clear, modern syntax",
+    label: "Functions",
+    title: "Name the roles",
     description: (
       <>
-        Voyd pairs concise expressions with labeled parameters, overloads,
-        trailing closures, and uniform function-call syntax. The goal is to make
-        APIs readable while keeping control flow explicit.
+        Labels let callers see which number is the starting point. The function
+        body can use different names for those parameters.
       </>
     ),
     points: [
       {
-        title: "Clear at the call site",
-        detail: "Labels explain roles when names alone cannot.",
+        title: "Read an argument at a glance",
+        detail: "Write named arguments in the order that reads naturally.",
       },
       {
-        title: "Easy to compose",
-        detail: "Functions and methods share one consistent model.",
+        title: "Print a result",
+        detail: "Embed a typed expression directly inside a string.",
       },
       {
-        title: "Low on punctuation",
-        detail: "The important parts of the program stand out.",
+        title: "Test the function",
+        detail: "Run native tests in the browser or from the command line.",
       },
     ],
-    codeLabel: "geometry.voyd",
-    code: `fn add(a: i32, b: i32) = a + b
-fn add(a: f64, b: f64) = a + b
-
-fn move({ from: Vec, to destination: Vec })
-  send_move_instruction(from, destination)
-
-let point = Vec { x: 1, y: 2 }
-let moved = point.add(Vec { x: 3, y: 5 })
-
-move(from: point, to: moved)`,
+    codeLabel: "labels.voyd",
+    code: labels,
   },
   {
     id: "embedding",
     number: "05",
     label: "Embedding",
-    title: "Embeddable by design",
+    title: "Run Voyd from JavaScript",
     description: (
       <>
-        Voyd can be compiled from Node, the browser, or Deno for extensions,
-        sandboxed plugins, and generated programs. WebAssembly provides the
-        runtime boundary, while the host decides which capabilities are
-        available.
+        The SDK compiles source to WebAssembly. Your host chooses which
+        operations a program may request and validates values crossing the
+        boundary.
       </>
     ),
     points: [
       {
-        title: "Compile in process",
-        detail: "Use the public SDK without a separate toolchain.",
+        title: "Compile in a worker",
+        detail:
+          "Use the browser entry point to keep your interface responsive.",
       },
       {
-        title: "Bring your own modules",
-        detail: "Inject package source for extension systems.",
+        title: "See where compilation failed",
+        detail: "Diagnostics include the source file and the offending span.",
       },
       {
-        title: "Control the boundary",
-        detail: "Expose only the host operations your product allows.",
+        title: "Reuse compiled code",
+        detail: "Run an exported function with new arguments on each call.",
       },
     ],
     codeLabel: "host.ts",
     lang: "typescript",
-    code: `import { compile } from "@voyd-lang/sdk/browser";
+    code: `import { createSdk } from "@voyd-lang/sdk/browser";
 
-const source = \`use src::plugin::all
-
-pub fn main() -> i32
-  answer()\`;
-
-const result = await compile(source, {
-  files: {
-    "plugin.voyd": \`pub fn answer() -> i32
-  42\`,
-  },
+const sdk = createSdk();
+const result = await sdk.compile({
+  source: "pub fn double(n: i32) -> i32 = n * 2",
 });
 
-if (!result.success) {
-  throw new Error("Plugin compile failed");
-}
-
-const wasm = result.module.emitBinary();`,
+if (result.success) {
+  const answer = await result.run({
+    entryName: "double",
+    args: [21],
+  });
+  console.log(answer);
+} else {
+  console.error(result.diagnostics);
+}`,
   },
 ];
 
@@ -304,7 +251,7 @@ const TOOLING = [
   {
     title: "Test runner",
     detail:
-      "Discovery, isolation, structured events, and useful CLI summaries are built in.",
+      "List native tests, filter by title and view failures at their source locations.",
   },
   {
     title: "Documentation",
@@ -314,13 +261,13 @@ const TOOLING = [
   {
     title: "Editor tooling",
     detail:
-      "Refactors, auto-imports, diagnostics, and more are available in the VS Code extension.",
+      "Inspect types, jump to definitions and get diagnostics in VS Code.",
     href: "https://marketplace.visualstudio.com/items?itemName=voyd-lang.voyd-vscode",
   },
   {
     title: "One public SDK",
     detail:
-      "Compile, run, and test through aligned APIs for Node, browsers, and Deno.",
+      "Compile, run and test with the same public API in Node and your browser.",
   },
 ];
 
@@ -355,9 +302,8 @@ const Hero = () => {
       <div className="home-hero-inner">
         <h1>Voyd</h1>
         <p className="home-hero-lede">
-          Voyd is a statically typed language that compiles to WebAssembly.
-          Write servers, browser apps, and shared logic in one expressive
-          language—with practical effects and a first-party web stack.
+          Voyd is a statically typed language that compiles to WebAssembly. Use
+          typed effects to build servers, browser apps and the logic they share.
         </p>
         <div className="home-actions">
           <Link to="/docs" className="home-button home-button-primary">
@@ -380,16 +326,16 @@ const HeroStars = () => {
           key={index}
           style={
             {
-              "--home-star-left": `${star.left}%`,
-              "--home-star-top": `${star.top}%`,
+              "--home-star-left": `${star.left.toFixed(2)}%`,
+              "--home-star-top": `${star.top.toFixed(2)}%`,
               "--home-star-thickness": `${star.thickness}px`,
               "--home-star-length": `${star.length}px`,
-              "--home-star-opacity": star.opacity,
-              "--home-star-delay": `${star.delay}s`,
-              "--home-star-duration": `${star.duration}s`,
-              "--home-star-angle": `${star.angle}deg`,
-              "--home-star-travel-x": `${star.travelX}px`,
-              "--home-star-travel-y": `${star.travelY}px`,
+              "--home-star-opacity": star.opacity.toFixed(2),
+              "--home-star-delay": `${star.delay.toFixed(2)}s`,
+              "--home-star-duration": `${star.duration.toFixed(2)}s`,
+              "--home-star-angle": `${star.angle.toFixed(2)}deg`,
+              "--home-star-travel-x": `${star.travelX.toFixed(2)}px`,
+              "--home-star-travel-y": `${star.travelY.toFixed(2)}px`,
             } as CSSProperties
           }
         />
@@ -466,7 +412,7 @@ const ToolingSection = () => {
     <section className="home-tooling">
       <div className="home-tooling-heading">
         <p className="home-kicker">Tooling</p>
-        <h2>Batteries included</h2>
+        <h2>Tools for everyday development</h2>
         <p>
           Voyd includes the everyday tools needed to build, test, document, and
           maintain a project.

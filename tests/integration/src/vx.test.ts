@@ -9,7 +9,6 @@ import {
 import { Window } from "happy-dom";
 import { expect, it } from "vitest";
 
-// The same HTML syntax can target unrelated data in a different module.
 const controls = `
 use std::vx::all
 
@@ -161,18 +160,21 @@ it.each([false, true])(
 it("lowers a different element library through ordinary functions in source order", async () => {
   const program = await compile(
     `
-pub object Piece { pub label: String, pub action: i32 }
+mod pieces
+  pub object Piece { pub label: String, pub action: i32 }
 
-@text()
-fn phrase(value: String) -> Piece
-  Piece { label: value, action: 0 }
+  @text()
+  pub fn phrase(value: String) -> Piece
+    Piece { label: value, action: 0 }
 
-@element(name: "button")
-fn action({ on_click: i32, children: Array<Piece> }) -> Piece
-  var label = ""
-  for child in children:
-    label = label + child.label
-  Piece { label, action: on_click }
+  @element(name: "button")
+  pub fn action({ on_click: i32, children: Array<Piece> }) -> Piece
+    var label = ""
+    for child in children:
+      label = label + child.label
+    Piece { label, action: on_click }
+
+use self::pieces::{ Piece, phrase as caption, action as build }
 
 fn next(~n: i32) -> i32
   n += 1
@@ -192,7 +194,7 @@ pub fn main() -> Piece
 
 declare const VoydProbe: typeof import("./vx-client.js");
 
-if (process.env.VOYD_BROWSER) {
+if (process.env.VOYD_BROWSER || process.env.VOYD_BROWSER_TEST === "1") {
   it("runs the server-rendered controls and their Wasm update in Chromium", async () => {
     const { launchChromium } =
       await import("../../../scripts/testing/headless-chromium.mjs");
@@ -250,7 +252,7 @@ async function bundleClient() {
   const bundle = await build({
     configFile: false,
     logLevel: "error",
-    resolve: { conditions: ["development", "browser", "module"] },
+    resolve: { conditions: ["voyd-source", "browser", "module"] },
     build: {
       write: false,
       target: "esnext",

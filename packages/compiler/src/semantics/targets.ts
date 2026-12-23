@@ -6,7 +6,7 @@ import type { World } from "./check.js";
 import type { IR } from "./codegen-view/index.js";
 import { checkData } from "./data.js";
 import { runtime, type Value } from "./ir.js";
-import { parameterType, type Ty } from "./types.js";
+import { labelKey, parameterType, typeKey, type Ty } from "./types.js";
 
 export function emitCall(b:Body,sig:Signature,args:IR[],span:Span):Value {
   const {decl,trait}=sig;
@@ -39,10 +39,11 @@ export function emitCall(b:Body,sig:Signature,args:IR[],span:Span):Value {
 function primitive(b:Body,sig:Signature,args:IR[],span:Span,op:string):Value {
   const type=sig.result!;
   const generics=[...sig.env.values()];
-  const types=generics.map(t=>t.id);
-  if(generics[0]) checkData(b.world,generics[0],op,span);
+  const types=generics.map(t=>checkData(b.world,t,op,span) ?? t.id);
   if(["i32","i64","f32","f64","sqrt","abs","ceil","floor","trunc","nearest"].includes(op))
     return {type,ir:{kind:"unary",op,type:type.id,span,value:args[0]!}};
+  if(op==="min" || op==="max")
+    return {type,ir:{kind:"binary",op,type:type.id,span,left:args[0]!,right:args[1]!}};
   if(op.startsWith("wrapping_")){
     const symbol:Record<string,string>={wrapping_add:"+%",wrapping_sub:"-%",wrapping_mul:"*%"};
     return {type,ir:{kind:"binary",op:symbol[op]!,type:type.id,span,left:args[0]!,right:args[1]!}};
@@ -54,16 +55,35 @@ function primitive(b:Body,sig:Signature,args:IR[],span:Span,op:string):Value {
 
 export const effectId=(trait:Ty):string=>
   trait.origin?.decl.attrs.find(a=>a.name==="effect")?.args.id??trait.id;
-export function operationInfo(world:World,sig:Signature):Operation {
-  const trait=sig.trait!;
-  const params=sig.params.filter(p=>p.decl.name!=="self").map(p=>parameterType(p,world.types).id);
-  const label=trait.id+"::"+sig.decl.name;
-  const effect=effectId(trait);
-  const identity=sig.decl.attrs.find(a=>a.name==="operation")?.args.id;
-  const id=identity??effect+"::"+sig.decl.name+"("+params.join(",")+")";
-  if(!sig.result) fail(sig.decl.span,"Trait operation needs a result type","trait");
-  return {id,label,effect,params,result:sig.result.id,mutable:sig.decl.params[0]?.mutable,
-    mode:sig.decl.resume?"resume":"tail"};
+export function operationInfo(world: World, sig: Signature): Operation {
+  const { decl, result } = sig;
+  const trait = sig.trait!;
+  if (!result) fail(decl.span, "Trait operation needs a result type", "trait");
+  // Calls may already have dropped self or refined a callback's effect row.
+  // Handlers and callers must agree on the specialized declaration instead.
+  const inputs = world.types.params(decl.params.slice(1), sig);
+  const params = inputs.map(p => parameterType(p, world.types).id);
+  const signature = inputs.map(({decl: p, type}) => {
+    const label = p.label ? labelKey(p.label) + ":" : "";
+    return label + (p.optional ? "?" : "") + type.id;
+  });
+  const methodArgs = decl.generics.map(p => {
+    const type = sig.env.get(p.name);
+    if (!type) fail(p.span, "Generic operation requires a specialization", "effect");
+    return type;
+  });
+  const effect = effectId(trait);
+  const owner = effect === trait.id ? effect : typeKey(effect, trait.args);
+  const method = typeKey(labelKey(decl.name), methodArgs);
+  const explicit = decl.attrs.find(a => a.name === "operation")?.args.id;
+  const id = explicit
+    ? typeKey(explicit, [...trait.args, ...methodArgs])
+    : owner + "::" + method + "(" + signature.join(",") + ")";
+  return {
+    id, label: trait.id + "::" + decl.name, effect, params,
+    result: result.id, mutable: decl.params[0]?.mutable,
+    mode: decl.resume ? "resume" : "tail",
+  };
 }
 
 export function foreign(b:Body,sig:Signature,id:string,args:IR[]):Value {

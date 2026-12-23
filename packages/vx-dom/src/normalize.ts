@@ -131,9 +131,9 @@ function children(input: unknown, parentPath: string): VNode[] {
     }
     result.push(child);
   };
-  input.forEach((item, index) =>
-    append(normalizeVNode(item, path + "[" + index + "]")),
-  );
+  for (const [index, item] of input.entries()) {
+    append(normalizeVNode(item, path + "[" + index + "]"));
+  }
   return result;
 }
 
@@ -265,7 +265,7 @@ const eventTags = {
 function events(input: unknown, tag: string, path: string): VxEvent[] {
   if (!Array.isArray(input)) return invalid(path, "expected an array");
   const names = new Set<string>();
-  return input.map((item, index) => {
+  return Array.from(input, (item, index) => {
     const at = path + "[" + index + "]";
     const descriptor = record(item, at);
     const name = descriptor.event;

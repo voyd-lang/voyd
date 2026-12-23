@@ -3,7 +3,6 @@ import {
   type Artifact,
   type CompileOptions as CompilerOptions,
   type CompileResult as CompilerResult,
-  type Diagnostic,
 } from "@voyd-lang/compiler";
 import {
   externalContracts,
@@ -20,18 +19,30 @@ export type { Analysis, Artifact, Diagnostic, Span } from "@voyd-lang/compiler";
 export type { EffectHandler, RunOptions } from "@voyd-lang/js-host";
 export { VoydPanic } from "@voyd-lang/js-host";
 export type { Operation, Metrics } from "@voyd-lang/lib/abi.js";
-export type { TestCase, TestEvent, TestReporter, TestResult, TestRunOptions, TestRunSummary } from "./tests.js";
+export type {
+  TestCase,
+  TestEvent,
+  TestReporter,
+  TestResult,
+  TestRunOptions,
+  TestRunSummary,
+} from "./tests.js";
 
 export type OptimizationLevel = "none" | "release";
 export type ModuleRoots = {
   src?: string;
   std?: string;
-  pkg?: string;
   pkgDirs?: string[];
 };
 export type CompileOptions = Pick<
   CompilerOptions,
-  "source" | "packages" | "optimize" | "includeTests" | "testScope" | "emitWasmText" | "instrument"
+  | "source"
+  | "packages"
+  | "optimize"
+  | "includeTests"
+  | "testScope"
+  | "emitWasmText"
+  | "instrument"
 > & {
   entryPath?: string;
   /** In-memory files keyed by paths relative to the source root. */
@@ -42,7 +53,10 @@ export type CompileOptions = Pick<
   optimizationLevel?: OptimizationLevel;
 };
 export type CreateSdkOptions = { compilerCache?: "memory" | "none" };
-export type CompileSuccessResult = Extract<CompilerResult, { success: true }> & {
+export type CompileSuccessResult = Extract<
+  CompilerResult,
+  { success: true }
+> & {
   tests: Artifact["tests"];
   effects: EffectsInfo;
   external: { functions: ReturnType<typeof externalContracts> };
@@ -55,12 +69,22 @@ export type CompileFailureResult = Extract<CompilerResult, { success: false }>;
 export type CompileResult = CompileSuccessResult | CompileFailureResult;
 export type VoydSdk = {
   compile(options: CompileOptions): Promise<CompileResult>;
-  run<T = unknown>(options: RunOptions & { wasm: Uint8Array | WebAssembly.Module }): Promise<T>;
+  run<T = unknown>(
+    options: RunOptions & { wasm: Uint8Array | WebAssembly.Module },
+  ): Promise<T>;
 };
 
-export const createCore = (load: SourceLoader, options: CreateSdkOptions): VoydSdk => {
-  if (options.compilerCache !== undefined && !["memory", "none"].includes(options.compilerCache)) {
-    throw new TypeError(`Invalid compiler cache policy ${options.compilerCache}`);
+export const createCore = (
+  load: SourceLoader,
+  options: CreateSdkOptions,
+): VoydSdk => {
+  if (
+    options.compilerCache !== undefined &&
+    !["memory", "none"].includes(options.compilerCache)
+  ) {
+    throw new TypeError(
+      `Invalid compiler cache policy ${options.compilerCache}`,
+    );
   }
   // Keep the parsed modules of the last reachable graph. Rebuild all resolved
   // types and code on every invocation, including after a private body edit.
@@ -73,7 +97,8 @@ export const createCore = (load: SourceLoader, options: CreateSdkOptions): VoydS
         const result = compile({ ...inputs, parseCache });
         if (parseCache) {
           for (const [file, { module }] of parseCache) {
-            if (Object.hasOwn(result.analysis.modules, file)) freezeSyntax(module);
+            if (Object.hasOwn(result.analysis.modules, file))
+              freezeSyntax(module);
             else parseCache.delete(file);
           }
         }
@@ -83,7 +108,8 @@ export const createCore = (load: SourceLoader, options: CreateSdkOptions): VoydS
         throw error;
       }
     },
-    run: <T>(request: Parameters<typeof runWasm>[0]) => runWasm(request) as Promise<T>,
+    run: <T>(request: Parameters<typeof runWasm>[0]) =>
+      runWasm(request) as Promise<T>,
   };
 };
 
@@ -96,13 +122,7 @@ const freezeSyntax = (value: unknown): void => {
 };
 
 const failure = (error: SourceError): CompileFailureResult => {
-  const diagnostics: Diagnostic[] = [{
-    code: "resolve",
-    phase: "resolve",
-    severity: "error",
-    message: error.message,
-    span: { file: error.file, start: 0, end: 0 },
-  }];
+  const diagnostics = [error.diagnostic];
   return {
     success: false,
     diagnostics,
@@ -110,7 +130,9 @@ const failure = (error: SourceError): CompileFailureResult => {
   };
 };
 
-const executable = async (result: Extract<CompilerResult, { success: true }>): Promise<CompileSuccessResult> => {
+const executable = async (
+  result: Extract<CompilerResult, { success: true }>,
+): Promise<CompileSuccessResult> => {
   const { artifact, wasm } = result;
   // Share compiled instructions across invocations. Each host gets a fresh
   // instance, including each native test in the same compilation.
@@ -139,15 +161,20 @@ export type EffectsInfo = {
 const describeEffects = (artifact: Artifact): EffectsInfo => {
   const operations = new Map<string, Operation>();
   for (const { operation } of artifact.sites) {
-    if (operation && !operation.external) operations.set(operation.id, operation);
+    if (operation && !operation.external)
+      operations.set(operation.id, operation);
   }
   const ops = [...operations.values()];
   return {
     table: { ops },
     findUniqueOpByLabelSuffix(label) {
-      const matches = ops.filter((op) => op.label.endsWith(label));
+      const matches = ops.filter(
+        (op) => op.label === label || op.label.endsWith(`::${label}`),
+      );
       if (matches.length !== 1) {
-        throw new Error(`Expected one operation matching ${label}, found ${matches.length}`);
+        throw new Error(
+          `Expected one operation matching ${label}, found ${matches.length}`,
+        );
       }
       return matches[0]!;
     },

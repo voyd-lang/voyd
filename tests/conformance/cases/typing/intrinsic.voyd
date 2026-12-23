@@ -1,0 +1,5 @@
+@intrinsic(id: "i32")
+pub fn convert(n: i64) -> i32
+
+pub fn main() -> i32
+  0

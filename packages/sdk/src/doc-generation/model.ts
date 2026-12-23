@@ -1,6 +1,9 @@
 import type { Analysis, Module, Span } from "@voyd-lang/compiler";
 
-export type DocumentationModel = { entryModule: string; modules: ModuleDocumentationSection[] };
+export type DocumentationModel = {
+  entryModule: string;
+  modules: ModuleDocumentationSection[];
+};
 export type ModuleDocumentationSection = {
   id: string;
   documentation?: string;
@@ -18,7 +21,7 @@ export type DocumentationMember = {
 };
 
 type Declaration = Module["declarations"][number];
-type FunctionDecl = Extract<Declaration, {kind: "fn"}>;
+type FunctionDecl = Extract<Declaration, { kind: "fn" }>;
 type Export = NonNullable<Analysis["exports"]>[string][number];
 
 /** Follow the compiler's resolved export graph, including aliases and cycles.
@@ -27,7 +30,11 @@ export const createDocumentationModel = ({
   analysis,
   entryPath,
   namespace,
-}: { analysis: Analysis; entryPath: string; namespace?: string }): DocumentationModel => {
+}: {
+  analysis: Analysis;
+  entryPath: string;
+  namespace?: string;
+}): DocumentationModel => {
   const exports = analysis.exports ?? {};
   const entryName = Object.keys(exports)[0] ?? "src";
   const entryModule = namespace ?? entryName;
@@ -52,7 +59,8 @@ export const createDocumentationModel = ({
   return { entryModule, modules };
 };
 
-const spanKey = ({ file, start, end }: Span): string => `${file}:${start}:${end}`;
+const spanKey = ({ file, start, end }: Span): string =>
+  `${file}:${start}:${end}`;
 
 const collectScopes = (analysis: Analysis) => {
   const declarations = new Map<string, Declaration>();
@@ -65,15 +73,21 @@ const collectScopes = (analysis: Analysis) => {
       if (decl.nameSpan) owners.set(spanKey(decl.nameSpan), decl);
       if (decl.kind === "mod") indexScope(decl.declarations, decl.span);
       if (decl.kind === "trait") {
-        for (const method of decl.methods) declarations.set(spanKey(method.span), method);
+        for (const method of decl.methods)
+          declarations.set(spanKey(method.span), method);
       }
       if (decl.kind === "union") {
         for (const variant of decl.variants) {
           const variantDecl: Declaration = {
-            ...variant, kind: "object", pub: decl.pub, attrs: [], generics: decl.generics,
+            ...variant,
+            kind: "object",
+            pub: decl.pub,
+            attrs: [],
+            generics: decl.generics,
           };
           declarations.set(spanKey(variant.span), variantDecl);
-          if (variant.nameSpan) owners.set(spanKey(variant.nameSpan), variantDecl);
+          if (variant.nameSpan)
+            owners.set(spanKey(variant.nameSpan), variantDecl);
         }
       }
     }
@@ -90,25 +104,36 @@ const collectMethods = (
   member: (fn: FunctionDecl) => DocumentationMember,
 ) => {
   const { declarations, scopes, owners } = collectScopes(analysis);
-  const references = new Map(analysis.references.map((ref) => [spanKey(ref.span), spanKey(ref.definition)]));
+  const references = new Map(
+    analysis.references.map((ref) => [
+      spanKey(ref.span),
+      spanKey(ref.definition),
+    ]),
+  );
   const methods = new Map<Declaration, FunctionDecl[]>();
   const standalone = new Map<string, DocumentationItem[]>();
   for (const [key, scope] of scopes) {
     for (const decl of scope) {
-      if (decl.kind !== "impl" || decl.target.kind !== "name" || decl.trait) continue;
+      if (decl.kind !== "impl" || decl.target.kind !== "name" || decl.trait)
+        continue;
       const publicMethods = decl.methods.filter((method) => method.pub);
       if (!publicMethods.length) continue;
       const { name, nameSpan } = decl.target;
       const definition = nameSpan && references.get(spanKey(nameSpan));
-      const owner = definition ? owners.get(definition) : scope.find((item) => item.kind !== "use" && item.name === name);
+      const owner = definition
+        ? owners.get(definition)
+        : scope.find((item) => item.kind !== "use" && item.name === name);
       if (owner) {
         methods.set(owner, [...(methods.get(owner) ?? []), ...publicMethods]);
         continue;
       }
       // A primitive such as String has no declaration to attach methods to.
       const item: DocumentationItem = {
-        name, kind: "impl", signature: `impl ${clean(source(decl.target.span))}`,
-        documentation: decl.doc, members: publicMethods.map(member),
+        name,
+        kind: "impl",
+        signature: `impl ${clean(source(decl.target.span))}`,
+        documentation: decl.doc,
+        members: publicMethods.map(member),
       };
       standalone.set(key, [...(standalone.get(key) ?? []), item]);
     }
@@ -117,23 +142,34 @@ const collectMethods = (
 };
 
 const indexDeclarations = (analysis: Analysis) => {
-  const source = (span: Span) => analysis.sources?.[span.file]?.slice(span.start, span.end) ?? "";
+  const source = (span: Span) =>
+    analysis.sources?.[span.file]?.slice(span.start, span.end) ?? "";
   const member = (fn: FunctionDecl): DocumentationMember => ({
     name: fn.name,
     signature: signature(fn, source),
     documentation: fn.doc,
-    parameterDocs: fn.params.flatMap(({ name, doc }) => doc ? [{ name, documentation: doc }] : []),
+    parameterDocs: fn.params.flatMap(({ name, doc }) =>
+      doc ? [{ name, documentation: doc }] : [],
+    ),
   });
-  const { declarations, methods, standalone } = collectMethods(analysis, source, member);
-  const moduleDoc = (scope: Span) => scope.start === scope.end
-    ? analysis.modules[scope.file]?.doc
-    : declarations.get(spanKey(scope))?.doc;
+  const { declarations, methods, standalone } = collectMethods(
+    analysis,
+    source,
+    member,
+  );
+  const moduleDoc = (scope: Span) =>
+    scope.start === scope.end
+      ? analysis.modules[scope.file]?.doc
+      : declarations.get(spanKey(scope))?.doc;
   const describe = (binding: Export): DocumentationItem | undefined => {
     const { name, definition } = binding;
     const decl = declarations.get(spanKey(definition));
     if (binding.module) {
       return {
-        name, kind: "mod", signature: `pub mod ${name}`, members: [],
+        name,
+        kind: "mod",
+        signature: `pub mod ${name}`,
+        members: [],
         documentation: moduleDoc(definition),
       };
     }
@@ -141,12 +177,20 @@ const indexDeclarations = (analysis: Analysis) => {
     const members: DocumentationMember[] = [];
     if (decl.kind === "object") {
       for (const field of decl.fields.filter((field) => field.pub)) {
-        members.push({ name: field.name, signature: clean(source(field.span)), documentation: field.doc });
+        members.push({
+          name: field.name,
+          signature: clean(source(field.span)),
+          documentation: field.doc,
+        });
       }
     }
     if (decl.kind === "union") {
       for (const variant of decl.variants) {
-        members.push({ name: variant.name, signature: clean(source(variant.span)), documentation: variant.doc });
+        members.push({
+          name: variant.name,
+          signature: clean(source(variant.span)),
+          documentation: variant.doc,
+        });
       }
     }
     if (decl.kind === "trait") members.push(...decl.methods.map(member));
@@ -156,17 +200,23 @@ const indexDeclarations = (analysis: Analysis) => {
       kind: decl.kind,
       signature: signature(decl, source, name),
       documentation: decl.doc,
-      parameterDocs: decl.kind === "fn" ? member(decl).parameterDocs : undefined,
+      parameterDocs:
+        decl.kind === "fn" ? member(decl).parameterDocs : undefined,
       members,
     };
   };
-  return { describe, moduleDoc, extensions: (scope: Span) => standalone.get(spanKey(scope)) ?? [] };
+  return {
+    describe,
+    moduleDoc,
+    extensions: (scope: Span) => standalone.get(spanKey(scope)) ?? [],
+  };
 };
 
-const clean = (source: string) => source
-  .replace(/^\s*(?:@intrinsic[^\n]*|\/\/\/[^\n]*)$/gm, "")
-  .replace(/\s*\r?\n\s*/g, " ")
-  .trim();
+const clean = (source: string) =>
+  source
+    .replace(/^\s*(?:@intrinsic[^\n]*|\/\/\/[^\n]*)$/gm, "")
+    .replace(/\s*\r?\n\s*/g, " ")
+    .trim();
 
 const signature = (
   decl: Declaration,
@@ -174,16 +224,25 @@ const signature = (
   exportedName = decl.name,
 ): string => {
   // Slice signatures only. Initializers and bodies may contain private details.
-  const end = decl.kind === "fn" ? decl.body?.span.start
-    : decl.kind === "const" ? decl.value.span.start
-    : decl.kind === "trait" ? decl.methods[0]?.span.start
-    : decl.kind === "union" ? decl.variants[0]?.span.start
-    : undefined;
+  const end =
+    decl.kind === "fn"
+      ? decl.body?.span.start
+      : decl.kind === "const"
+        ? decl.value.span.start
+        : decl.kind === "trait"
+          ? decl.methods[0]?.span.start
+          : decl.kind === "union"
+            ? decl.variants[0]?.span.start
+            : undefined;
   const span = { ...decl.span, end: end ?? decl.span.end };
   const name = decl.nameSpan;
-  const text = clean(name && decl.name !== exportedName
-    ? source({ ...span, end: name.start }) + exportedName + source({ ...span, start: name.end })
-    : source(span));
+  const text = clean(
+    name && decl.name !== exportedName
+      ? source({ ...span, end: name.start }) +
+          exportedName +
+          source({ ...span, start: name.end })
+      : source(span),
+  );
   if (decl.kind === "object") {
     const params = decl.generics.map((generic) => source(generic.span));
     return `pub object ${exportedName}${params.length ? `<${params.join(", ")}>` : ""}`;

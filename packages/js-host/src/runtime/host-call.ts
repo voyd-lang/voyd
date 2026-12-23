@@ -13,7 +13,7 @@ export function hostCall(
   args: unknown[],
 ): unknown {
   const op = site.operation!;
-  const handler = resolveHandler(ctx, op);
+  const handler = resolveHandler(ctx, site);
   if (!handler) {
     throw new UnhandledCapabilityError(
       `No handler granted for ${op.label} (${op.id})`,
@@ -21,7 +21,7 @@ export function hostCall(
       { operation: op },
     );
   }
-  if (ctx.scope.sync || op.id === "voyd.std.time.sleep") ctx.requireAsync(site);
+  if (ctx.scope.sync) ctx.requireAsync(site);
   const values = op.params.map((type, i) => toHost(ctx, type, args[i]));
   const control = new Control(op, site.span, ctx.signal);
   let result: unknown;
@@ -34,7 +34,10 @@ export function hostCall(
   const complete = (response: unknown) => {
     const { ending, value } = control.take(response);
     if (ending) {
-      if (!ctx.scope.end) throw new TypeError("Only a public entry can supply a host termination result");
+      if (!ctx.scope.end)
+        throw new TypeError(
+          "Only a public entry can supply a host termination result",
+        );
       return ctx.scope.end(value);
     }
     return fromHost(ctx, op.result, value);
@@ -53,8 +56,9 @@ export function hostCall(
 
 function resolveHandler(
   ctx: Invocation,
-  op: Operation,
+  site: Site,
 ): EffectHandler | undefined {
+  const op = site.operation!;
   const { handlers, handlersByLabelSuffix, clock } = ctx.scope.grants;
   if (handlers && Object.hasOwn(handlers, op.id)) return handlers[op.id];
   if (handlersByLabelSuffix) {
@@ -64,7 +68,10 @@ function resolveHandler(
     for (const suffix of suffixes) {
       const ambiguous = ctx.artifact.sites.some(
         ({ operation }) =>
-          operation && operation.id !== op.id && matches(operation, suffix),
+          operation &&
+          !operation.external &&
+          operation.id !== op.id &&
+          matches(operation, suffix),
       );
       if (ambiguous || suffixes.length > 1) {
         throw new TypeError(
@@ -74,14 +81,20 @@ function resolveHandler(
       return handlersByLabelSuffix[suffix];
     }
   }
-  return clock && clockOperation(clock, op.id);
+  return clock && clockOperation(clock, ctx, site);
 }
 
 const matches = (op: Operation, suffix: string) =>
   op.label === suffix || op.label.endsWith(`::${suffix}`);
 
-function clockOperation(clock: Clock, id: string): EffectHandler | undefined {
+function clockOperation(
+  clock: Clock,
+  ctx: Invocation,
+  site: Site,
+): EffectHandler | undefined {
+  const { id } = site.operation!;
   if (id === "voyd.std.time.sleep") {
+    ctx.requireAsync(site);
     return async (control, value) => {
       const ms = Number(value);
       if (!Number.isSafeInteger(ms) || ms < 0)

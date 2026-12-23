@@ -43,6 +43,22 @@ describe("runtime scheduling", () => {
     await expect(sleep()).rejects.toBeInstanceOf(CancelledRunError);
     expect(clock.pendingTimerCount()).toBe(0);
   });
+
+  it("removes cancelled yields before a scheduler turn, even during a drain", async () => {
+    const clock = createDeterministicRuntime();
+    const controller = new AbortController();
+    const calls: number[] = [];
+    clock.scheduleTask(() => {
+      calls.push(1);
+      controller.abort();
+    });
+    clock.scheduleTask(() => calls.push(2), controller.signal);
+    expect(clock.pendingTaskCount()).toBe(2);
+    await clock.runUntilIdle();
+    clock.scheduleTask(() => calls.push(3), controller.signal);
+    expect(clock.pendingTaskCount()).toBe(0);
+    expect(calls).toEqual([1]);
+  });
 });
 
 describe("host isolation", () => {

@@ -1,0 +1,11 @@
+trait Read
+  fn value(self) -> i32
+
+fn show(n: i32): Read -> i32
+  Read::value() + n
+
+fn show(n: i32): () -> i32
+  n
+
+pub fn main() -> i32
+  0

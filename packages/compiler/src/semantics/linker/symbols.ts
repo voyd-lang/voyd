@@ -12,6 +12,13 @@ export function bind(
   alias?: { name: string; span: Span },
 ): boolean {
   const { name, span } = alias ?? ref.decl;
+  if ((alias || !ref.owner) && pathRoots.has(name)) {
+    fail(
+      alias?.span ?? ref.decl.nameSpan ?? span,
+      `'${name}' is reserved as a module path root`,
+      "resolve",
+    );
+  }
   const current = table.get(name);
   if (!current) {
     table.set(name, [ref]);
@@ -30,6 +37,8 @@ export function bind(
   current.push(ref);
   return true;
 }
+
+const pathRoots = new Set(["src", "std", "pkg", "self", "super"]);
 
 export const declare = (module: BoundModule, decl: Decl): SymbolRef => ({
   module,

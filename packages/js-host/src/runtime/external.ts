@@ -75,7 +75,9 @@ function resolveAdapter(
   const candidates = adapters.filter((adapter) => {
     if (!isVoydPackageAdapter(adapter))
       throw new TypeError(`Invalid adapter for ${interfaceId}`);
-    return adapter.contract.interfaces.some((provider) => provider.interfaceId === interfaceId);
+    return adapter.contract.interfaces.some(
+      (provider) => provider.interfaceId === interfaceId,
+    );
   });
   if (candidates.length !== 1) {
     throw new UnhandledCapabilityError(
@@ -85,8 +87,10 @@ function resolveAdapter(
     );
   }
   const [adapter] = candidates;
-  const fn = adapter.contract.functions.find((entry) =>
-    entry.interfaceId === interfaceId && entry.functionName === functionName);
+  const fn = adapter.contract.functions.find(
+    (entry) =>
+      entry.interfaceId === interfaceId && entry.functionName === functionName,
+  );
   if (!fn || !sameSchema(fn, expected))
     throw new TypeError(`Adapter contract mismatch for ${key}`);
   return adapter;

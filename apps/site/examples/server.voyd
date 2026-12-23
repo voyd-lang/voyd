@@ -1,0 +1,14 @@
+use pkg::web::all
+
+type Request = {
+  params: { id: i32 },
+  query: { verbose?: bool }
+}
+
+pub fn main(): HttpServer -> void
+  serve(port: 3000) do:
+    get("/users/:id") do(req: Request):
+      json({
+        id: req.params.id,
+        verbose: req.query.verbose ?? false
+      })

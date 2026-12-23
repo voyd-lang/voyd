@@ -1,0 +1,95 @@
+:host {
+  display: block;
+  color: var(--foreground);
+  font: inherit;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+* {
+  box-sizing: border-box;
+}
+h1,
+h2,
+h3 {
+  margin: 0 0 0.75rem;
+  letter-spacing: -0.025em;
+}
+p {
+  margin: 0 0 1.5rem;
+}
+button,
+input,
+textarea {
+  padding: 0.55rem 0.85rem;
+  border-radius: 0.45rem;
+  border: 1px solid var(--site-border);
+  background: var(--site-surface);
+  color: var(--foreground);
+  font: inherit;
+}
+button {
+  font-weight: bold;
+  cursor: pointer;
+  margin-right: 0.5rem;
+}
+button:hover {
+  background: var(--site-surface-soft);
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+button:first-of-type:not(:disabled),
+button.selected {
+  color: var(--site-button-solid-fg);
+  background: var(--site-button-solid-bg);
+}
+.wiki {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1fr) minmax(0, 2.5fr);
+  gap: 2rem;
+}
+.wiki aside,
+.wiki article,
+.wiki nav,
+.wiki label {
+  display: grid;
+  gap: 0.8rem;
+  align-content: start;
+}
+.wiki label {
+  font-weight: bold;
+}
+.wiki textarea {
+  min-height: 16rem;
+  resize: vertical;
+}
+.wiki input,
+.wiki textarea {
+  width: 100%;
+  min-width: 0;
+  font-weight: normal;
+}
+.wiki nav button {
+  text-align: left;
+  margin: 0;
+}
+.wiki nav button:not(.selected) {
+  background: var(--site-surface);
+  color: var(--foreground);
+}
+.wiki article span {
+  color: var(--site-text-muted);
+}
+.wiki footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  row-gap: 1rem;
+}
+@container (max-width: 38rem) {
+  .wiki {
+    grid-template-columns: 1fr;
+    gap: 1.5rem;
+  }
+}

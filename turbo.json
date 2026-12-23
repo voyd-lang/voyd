@@ -1,35 +1,44 @@
 {
   "$schema": "https://turbo.build/schema.json",
+  "globalDependencies": [
+    "tsconfig*.json",
+    "vite.config.ts",
+    "vitest.config.ts",
+    "scripts/bundle-sources.mjs",
+    "packages/std/src/**/*.voyd",
+    "packages/web/src/**/*.voyd",
+    "voyd-rewrite/voyd-language-overview.md"
+  ],
   "tasks": {
     "build": {
-      "dependsOn": ["^build"],
-      "outputs": ["dist/**", "build/**"]
-    },
-    "typecheck": {
-      "dependsOn": ["^typecheck"]
-    },
-    "test": {
-      "dependsOn": [],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/scripts/testing/compiler-test-shards.mjs",
-        "$TURBO_ROOT$/scripts/testing/run-sdk-test-shards.mjs",
-        "$TURBO_ROOT$/scripts/testing/run-std-test-shards.mjs"
+      "dependsOn": [
+        "^build"
+      ],
+      "outputs": [
+        "dist/**",
+        "build/**"
       ],
       "env": [
-        "VITEST_MAX_WORKERS",
-        "VOYD_COMPILER_TEST_SHARD",
-        "VOYD_SDK_TEST_SHARD",
-        "VOYD_STD_TEST_SHARD",
-        "VOYD_TEST_TIMINGS_DIR"
-      ],
-      "outputs": []
+        "GITHUB_PAGES_BASE_PATH"
+      ]
     },
-    "lint": {
+    "typecheck": {
+      "dependsOn": [
+        "^typecheck"
+      ]
+    },
+    "test": {
+      "dependsOn": [
+        "^test"
+      ],
+      "env": [
+        "VITEST_MAX_WORKERS"
+      ],
       "outputs": []
     },
     "dev": {
-      "cache": false
+      "cache": false,
+      "persistent": true
     },
     "clean": {
       "cache": false

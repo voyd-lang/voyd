@@ -1,7 +1,7 @@
 import { CancelledRunError } from "./errors.js";
 
 export type Clock = {
-  scheduleTask?(task: () => void): void;
+  scheduleTask?(task: () => void, signal?: AbortSignal): void;
   sleepMillis(ms: number, signal?: AbortSignal): Promise<void>;
   monotonicNowMillis?(): bigint;
   systemNowMillis?(): bigint;
@@ -13,7 +13,9 @@ export const systemClock: Clock = {
   systemNowMillis: () => BigInt(Date.now()),
   sleepMillis: (ms, signal) =>
     new Promise<void>((resolve, reject) => {
-      if (signal?.aborted) return reject(new CancelledRunError(signal.reason));
+      if (signal?.aborted) throw new CancelledRunError(signal.reason);
+      if (!Number.isSafeInteger(ms) || ms < 0)
+        throw new RangeError("Invalid sleep duration");
       const deadline = performance.now() + ms;
       const finished = () => {
         const remaining = deadline - performance.now();

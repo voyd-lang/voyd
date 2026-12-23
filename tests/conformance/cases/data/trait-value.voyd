@@ -1,0 +1,8 @@
+use std::meta::shape_of
+
+trait Source
+  fn read(self) -> i32
+
+pub fn main() -> i32
+  let description = shape_of<Source>()
+  0

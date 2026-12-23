@@ -61,7 +61,8 @@ export async function measureWasm(
   const group = new TaskGroup(options);
   const metrics = createMetrics();
   const value = await group.run((task) => execute(options, task, metrics));
-  if (!metrics.peakLiveFrames) throw new Error("Missing live frame observations");
+  if (!metrics.peakLiveFrames)
+    throw new Error("Missing live frame observations");
   return { ...metrics, value };
 }
 
@@ -78,17 +79,16 @@ export function readArtifact(module: WebAssembly.Module): Artifact {
     );
   const artifact = JSON.parse(
     new TextDecoder().decode(sections[0]),
-    (_key, value) => typeof value === "object" && value !== null ? Object.freeze(value) : value,
+    (_key, value) =>
+      typeof value === "object" && value !== null
+        ? Object.freeze(value)
+        : value,
   ) as Artifact;
   artifacts.set(module, artifact);
   return artifact;
 }
 
-async function execute(
-  options: WasmRunOptions,
-  task: Task,
-  metrics?: Metrics,
-) {
+async function execute(options: WasmRunOptions, task: Task, metrics?: Metrics) {
   const { wasm, entryName, args = [] } = options;
   const module =
     wasm instanceof WebAssembly.Module
@@ -104,7 +104,9 @@ async function execute(
   const signature = artifact.exports[entryName];
   const machine = new Machine(artifact, metrics);
   const ctx = new Invocation(machine, {
-    task, grants: options, sync: false,
+    task,
+    grants: options,
+    sync: false,
     end(value): never {
       const raw = fromHost(ctx, signature.result, value);
       return task.group.end(toHost(ctx, signature.result, raw));
@@ -122,7 +124,9 @@ async function execute(
       );
     }
     const inputs = signature.params.map((type, i) =>
-      options.argsFormat === "json" ? prepareJsonDecoder(ctx, type)(args[i]) : fromHost(ctx, type, args[i]),
+      options.argsFormat === "json"
+        ? prepareJsonDecoder(ctx, type)(args[i])
+        : fromHost(ctx, type, args[i]),
     );
     const raw = await ctx.execute(entryName, signature, inputs);
     return toHost(ctx, signature.result, raw);

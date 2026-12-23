@@ -9,20 +9,26 @@ jobs:
   ls-perf:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    strategy:
+      matrix:
+        include:
+          - modules: 500
+            functions: 85
+          - modules: 1100
+            functions: 90
     steps:
       - uses: actions/checkout@v6
       - name: Use Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: "24.x"
+          node-version: "26.x"
           cache: npm
           cache-dependency-path: package-lock.json
       - run: npm ci --include=optional
-      - name: Run language server perf harness
+      - name: Compare a dependency edit with a clean analysis
         env:
-          VOYD_USE_SRC: "1"
-          VOYD_LS_PERF: "1"
-          VOYD_LS_PERF_LEAF_COUNT: "500"
+          VOYD_LS_PERF_LEAF_COUNT: ${{ matrix.modules }}
+          VOYD_LS_PERF_FUNCTIONS: ${{ matrix.functions }}
           VOYD_LS_PERF_EDIT_RUNS: "5"
           VOYD_LS_PERF_MIN_SPEEDUP: "1.5"
-        run: npm run --workspace @voyd-lang/language-server test -- src/__tests__/analysis-coordinator.perf.test.ts
+        run: npm run bench:editor --workspace @voyd-lang/performance-tests

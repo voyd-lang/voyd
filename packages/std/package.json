@@ -9,15 +9,12 @@
   },
   "files": [
     "src",
-    "dist"
+    "!src/**/*.test.voyd"
   ],
   "scripts": {
-    "build": "node -e \"const fs=require('node:fs');fs.mkdirSync('dist',{recursive:true});fs.writeFileSync('dist/.placeholder','standard library source bundle');\"",
+    "pretest": "node ../../scripts/bundle-sources.mjs",
+    "test": "node ../../apps/cli/bin/vt.js test src --fail-empty-tests",
     "clean": "rm -rf dist",
-    "typecheck": "echo 'no types for voyd std'",
-    "test": "node ../../scripts/testing/run-std-test-shards.mjs",
-    "lint": "echo 'no lint configured'",
-    "prepack": "npm run clean && npm run build",
     "prepublishOnly": "node ../../scripts/release/enforce-workspace-release.mjs"
   }
 }

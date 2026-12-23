@@ -39,7 +39,7 @@ export function unpack(
         actual: field.name,
       });
     fields[field.name] =
-      json && field.name === "$variant" && typeOf(field.value) === "DataString"
+      json && plan.kind === "union" && field.name === "$variant" && typeOf(field.value) === "DataString"
         ? field.value.value
         : field.value;
   }
@@ -64,7 +64,7 @@ export function pack(plan: WirePlan, output: unknown, json: boolean) {
   const data = output as Record<string, unknown>;
   const fields = brand(
     Object.entries(data)
-      .filter(([key]) => key !== "$variant")
+      .filter(([key]) => plan.kind !== "union" || key !== "$variant")
       .map(([name, value]) => record("DataField", { name, value })),
     "Array<DataField>",
   );

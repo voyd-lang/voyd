@@ -1,24 +1,28 @@
-use std::string::type::String
-use std::array::Array
+//! This interface carries text and formatting instructions. HTML in the input stays text.
 
-pub type StaticHtmlAttr = {
-  name: String,
-  value: String
+/// Presentation fields recognized by the Markdown renderer.
+/// A present checked field represents a disabled task-list checkbox.
+pub object StaticAttrs {
+  pub title?: String,
+  pub href?: String,
+  pub class?: String,
+  pub start?: i32,
+  pub align?: String,
+  pub checked?: bool
 }
 
-pub type StaticHtmlNode = {
-  kind: String,
-  tag: String,
-  value: String,
-  attrs: Array<StaticHtmlAttr>,
-  children: Array<i32>
-}
+/// Each element consumes the last child_count complete subtrees, in order.
+pub union StaticHtmlNode
+  Text { pub value: String }
+  Element { pub tag: String, pub attrs: StaticAttrs, pub child_count: i32 }
 
-pub type StaticHtml = {
-  root: i32,
-  nodes: Array<StaticHtmlNode>
-}
+/// A forest in postorder. Empty input produces an empty array.
+pub type StaticHtml = Array<StaticHtmlNode>
 
-// Parses Markdown into a restricted, inert static HTML tree.
-@external(id: "voyd:markdown/renderer@1")
-pub fn render_static(source: String) -> StaticHtml
+/// Parse Markdown using the host-provided renderer.
+@external(id: "voyd:markdown/renderer@2")
+pub fn to_static(source: String) -> StaticHtml
+
+/// Parse a section of a string.
+pub fn to_static(source: StringSlice) -> StaticHtml
+  to_static(source.to_string())

@@ -1,64 +1,51 @@
----
-order: 0
----
+# Getting started
 
-# Voyd
+Voyd compiles to WebAssembly. Start in the [playground](/playground) with the
+**Values** example, or run this complete program in a local checkout.
 
-Voyd is a language for building WebAssembly programs with a small surface area,
-strong type checking, and a runtime model that stays close to the generated
-code.
+## A program and a test
+
+Save the following as `src/main.voyd`. Each block is indented by two spaces.
 
 ```voyd
-fn fib(n: i32) -> i32
-  if n < 2:
-    n
-  else:
-    fib(n - 1) + fib(n - 2)
+object Score { points: i32 }
+
+fn award(~score: Score, points: i32) -> void
+  score.points += points
 
 pub fn main() -> i32
-  fib(10)
+  var score = Score { points: 35 }
+  let saved = score
+  award(~score, 7)
+  assert(saved.points == 35)
+  score.points
+
+test "adding points":
+  assert(main() == 42)
 ```
 
-## Design goals
+The `~` on `award` gives the function temporary write access to `score`.
+The copy in `saved` retains its original value.
 
-- Read like a high-level language.
-- Compile like a systems language.
-- Keep package boundaries and effects explicit.
-- Make macros, traits, and Wasm-facing code practical instead of ornamental.
+## Run it locally
 
-## Installation
+Use a Node installation with WebAssembly GC and JavaScript Promise Integration
+for suspending programs. Node 26 supports both. From the repository root,
+install the locked dependencies, then run the source CLI.
 
 ```bash
-npm i -g @voyd-lang/cli
+npm ci
+node apps/cli/bin/vt.js --run src/main.voyd
+node apps/cli/bin/vt.js test src/main.voyd
 ```
 
-The installed command is `voyd`.
+The first program prints `42` as its return value. Change `35` to `36` only
+in the constructor and run the test again. The failing assertion points to the
+line that checked the saved score.
 
-## Start here
+## Next steps
 
-- [Basics](./basics.md)
-- [CLI](./cli.md)
-- [SDK](./sdk.md)
-- [Syntax](./syntax.md)
-- [Functions](./functions.md)
-- [Control Flow](./control-flow.md)
-- [Memory Safety](./memory-safety.md)
-- [Tasks and Time](./tasks-and-time.md)
-- [VX](./vx.md)
-- [Web](./web.md)
-- [Modules](./modules.md)
-- [External Packages](./external-packages.md)
-- [Types Overview](./types/overview.md)
-- [Type Shapes and Structural Codecs](./type-shapes-and-codecs.md)
-
-## Feature map
-
-- Structural and nominal types.
-- Traits with default methods.
-- Algebraic effects with typed handlers.
-- Same-run task concurrency and timer APIs built on the event loop.
-- Built-in VX render frames for browser/server UI runtimes.
-- Value-returning HTTP routes, typed request extraction, middleware, static
-  files, and VX-backed HTML responses through `pkg::web`.
-- Macros for surface-language features such as `enum` and `for`.
-- A package/module system built around `src/` and `pkg.voyd`.
+Use the language reference to explore value semantics, traits, effects,
+collections and HTML. Open the [wiki](/wiki) to edit a page, then follow its
+source link to see how VX turns input events into typed messages. The
+[SDK guide](sdk.md) shows how to call a Voyd function from JavaScript.

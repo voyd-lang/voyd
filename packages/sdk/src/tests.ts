@@ -51,7 +51,13 @@ export const runTests = async (
   }
   const total = results.length;
   const failed = results.filter(({ status }) => status === "failed").length;
-  const summary = { total, passed: total - failed, failed, durationMs: performance.now() - start, results };
+  const summary = {
+    total,
+    passed: total - failed,
+    failed,
+    durationMs: performance.now() - start,
+    results,
+  };
   await reporter?.onEvent({ type: "run:complete", summary });
   return summary;
 };

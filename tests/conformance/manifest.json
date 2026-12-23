@@ -53,6 +53,23 @@
       ]
     },
     {
+      "id": "data.trait-value",
+      "entry": "cases/data/trait-value.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "data.trait-value.rejected",
+          "title": "a trait value has no ordinary data representation",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "shape_of<Source>()",
+            "mentions": ["Source"]
+          }
+        }
+      ]
+    },
+    {
       "id": "data.void-decode",
       "entry": "cases/data/void-decode.voyd",
       "modes": ["debug", "optimized"],
@@ -65,6 +82,23 @@
             "code": "type",
             "at": "decode<void>(bytes)",
             "mentions": ["void"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.dependency",
+      "entry": "cases/effects/dependency.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.dependency.rejected",
+          "title": "installing a dependent trait does not install its dependency as a contextual operation",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "effect",
+            "at": "Base::read()",
+            "mentions": ["Base"]
           }
         }
       ]
@@ -154,6 +188,23 @@
       ]
     },
     {
+      "id": "effects.overload",
+      "entry": "cases/effects/overload.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.overload.rejected",
+          "title": "an effect annotation cannot distinguish two overloads",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "overload",
+            "at": "fn show(n: i32): () -> i32",
+            "mentions": ["show"]
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.overloaded-clause",
       "entry": "cases/effects/overloaded-clause.voyd",
       "modes": ["debug", "optimized"],
@@ -165,6 +216,49 @@
             "kind": "diagnostic",
             "code": "effect",
             "at": "Format::show(tail, value):"
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.scoped-control",
+      "entry": "cases/effects/scoped-control.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.scoped-control.early-return",
+          "title": "return exits the function from within a resumed computation",
+          "entryName": "early_return",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.scoped-control.installed-return",
+          "title": "return exits the function from within an installed value scope",
+          "entryName": "installed_return",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.scoped-control.propagation",
+          "title": "absence returns from the enclosing function across handler and installation scopes",
+          "entryName": "propagation",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.scoped-control.loop-exits",
+          "title": "a loop can continue and break from an installed value and a handler scope",
+          "entryName": "loop_exits",
+          "expect": {
+            "kind": "equals",
+            "value": 18
           }
         }
       ]
@@ -429,6 +523,15 @@
             "kind": "equals",
             "value": 42
           }
+        },
+        {
+          "id": "modules.packages.spread",
+          "title": "spreading a narrow type cannot overwrite a field with invisible storage",
+          "entryName": "spread",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
         }
       ]
     },
@@ -603,6 +706,59 @@
             "kind": "equals",
             "value": 10
           }
+        },
+        {
+          "id": "runtime.calls.method-fallback",
+          "title": "a method with incompatible arguments leaves an applicable free function visible",
+          "entryName": "method_fallback",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.calls.result-context",
+          "title": "the expected result fills missing generic arguments after selection",
+          "entryName": "result_context",
+          "expect": {
+            "kind": "equals",
+            "value": 6
+          }
+        },
+        {
+          "id": "runtime.calls.receiver-order",
+          "title": "a method evaluates its receiver once before its arguments",
+          "entryName": "receiver_order",
+          "expect": {
+            "kind": "equals",
+            "value": 212
+          }
+        },
+        {
+          "id": "runtime.calls.discarded-branch",
+          "title": "a discarded if can combine different branch result types",
+          "entryName": "discarded_branch",
+          "expect": {
+            "kind": "equals",
+            "value": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "runtime.handler-reentry",
+      "entry": "cases/runtime/handler-reentry.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "runtime.handler-reentry.rejected",
+          "title": "a handler cannot read a location lent to the suspended call",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "access",
+            "at": "tail(balance + 1)",
+            "mentions": ["balance"]
+          }
         }
       ]
     },
@@ -655,6 +811,15 @@
             "kind": "equals",
             "value": 112
           }
+        },
+        {
+          "id": "runtime.iteration.sequence-order",
+          "title": "for evaluates the user sequence and creates its iterator exactly once",
+          "entryName": "sequence_order",
+          "expect": {
+            "kind": "equals",
+            "value": 123
+          }
         }
       ]
     },
@@ -697,6 +862,15 @@
           "expect": {
             "kind": "equals",
             "value": 6
+          }
+        },
+        {
+          "id": "runtime.keys.generic",
+          "title": "specialized dictionary keys use generic custom equality and hashing",
+          "entryName": "generic",
+          "expect": {
+            "kind": "equals",
+            "value": 42
           }
         }
       ]
@@ -768,6 +942,15 @@
             "kind": "equals",
             "value": 14
           }
+        },
+        {
+          "id": "runtime.storage.reordered-fields",
+          "title": "field order preserves the writable storage type of a structural alias",
+          "entryName": "reordered_fields",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
         }
       ]
     },
@@ -828,6 +1011,24 @@
           "expect": {
             "kind": "equals",
             "value": 12
+          }
+        },
+        {
+          "id": "runtime.unions.inferred-returns",
+          "title": "union inference includes early returns in a function and a lambda",
+          "entryName": "inferred_returns",
+          "expect": {
+            "kind": "equals",
+            "value": 32
+          }
+        },
+        {
+          "id": "runtime.unions.single-evaluation",
+          "title": "prefix and postfix match each evaluate their scrutinee once",
+          "entryName": "single_evaluation",
+          "expect": {
+            "kind": "equals",
+            "value": 122
           }
         }
       ]
@@ -1065,6 +1266,23 @@
       ]
     },
     {
+      "id": "typing.dictionary-key",
+      "entry": "cases/typing/dictionary-key.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.dictionary-key.rejected",
+          "title": "dictionary keys require equality and hashing even when empty",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "Dict<Read, i32>",
+            "mentions": ["Eq", "Hash"]
+          }
+        }
+      ]
+    },
+    {
       "id": "typing.family-exhaustiveness",
       "entry": "cases/typing/family-exhaustiveness.voyd",
       "modes": ["debug", "optimized"],
@@ -1198,6 +1416,23 @@
       ]
     },
     {
+      "id": "typing.intrinsic",
+      "entry": "cases/typing/intrinsic.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.intrinsic.rejected",
+          "title": "ordinary packages cannot declare their own trusted primitives",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "access",
+            "at": "@intrinsic(id: \"i32\")",
+            "mentions": ["intrinsic"]
+          }
+        }
+      ]
+    },
+    {
       "id": "typing.literal-array",
       "entry": "cases/typing/literal-array.voyd",
       "modes": ["debug", "optimized"],
@@ -1232,6 +1467,22 @@
       ]
     },
     {
+      "id": "typing.nested-callback-equality",
+      "entry": "cases/typing/nested-callback-equality.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.nested-callback-equality.rejected",
+          "title": "automatic equality requires equality for every field",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "runner == runner"
+          }
+        }
+      ]
+    },
+    {
       "id": "typing.non-callable",
       "entry": "cases/typing/non-callable.voyd",
       "modes": ["debug", "optimized"],
@@ -1259,6 +1510,23 @@
             "kind": "diagnostic",
             "code": "access",
             "at": "replace(~point, ~point.x)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.overlapping-unions",
+      "entry": "cases/typing/overlapping-unions.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.overlapping-unions.rejected",
+          "title": "coherence considers reversed alternatives of a generic union",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "trait",
+            "at": "Choice<i32, String>",
+            "mentions": ["Overlapping"]
           }
         }
       ]
@@ -1307,6 +1575,39 @@
             "kind": "diagnostic",
             "code": "access",
             "at": "point.x = 2"
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.static-operation",
+      "entry": "cases/typing/static-operation.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.static-operation.rejected",
+          "title": "a static requirement cannot be requested as a contextual operation",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "Build::make()",
+            "mentions": ["make"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.trait-equality",
+      "entry": "cases/typing/trait-equality.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.trait-equality.rejected",
+          "title": "trait objects do not derive equality",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "first == second"
           }
         }
       ]

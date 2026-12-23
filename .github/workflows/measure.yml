@@ -1,0 +1,26 @@
+name: Voyd compiler measurements
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  budgets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26.x"
+          cache: npm
+      - run: npm ci --include=optional
+      - run: npm run test:rewrite:measure
+      - run: npm run test:perf
+        env:
+          VOYD_STORAGE_REPORT: storage.json
+      - uses: actions/upload-artifact@v6
+        with:
+          name: measurements
+          path: tests/performance/storage.json

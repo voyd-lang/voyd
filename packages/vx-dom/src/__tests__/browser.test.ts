@@ -64,6 +64,35 @@ describe("VX hydration and reconciliation", () => {
     expect(container.querySelector("li")).toBe(a);
   });
 
+  it("delegates clicks from descendants and prevents form navigation", () => {
+    const container = document.createElement("div");
+    const dispatch = vi.fn();
+    const renderer = createVxDomRenderer(container, { dispatch });
+    renderer.render(
+      element("form", {
+        events: [{ event: "submit", message: "save" }],
+        children: [
+          element("a", {
+            attrs: { href: "#edit" },
+            events: [{ event: "click", message: "edit" }],
+            children: [element("span", { children: [text("Edit")] })],
+          }),
+        ],
+      }),
+    );
+    const linkText = container.querySelector("span")!;
+    const form = container.querySelector("form")!;
+    const options = { bubbles: true, cancelable: true };
+    expect(linkText.dispatchEvent(new MouseEvent("click", options))).toBe(
+      false,
+    );
+    expect(form.dispatchEvent(new Event("submit", options))).toBe(false);
+    renderer.detach();
+    expect(form.dispatchEvent(new Event("submit", options))).toBe(true);
+    expect(dispatch.mock.calls.map(([msg]) => msg)).toEqual(["edit", "save"]);
+    renderer.dispose();
+  });
+
   it("reports and repairs hydration mismatches, rejecting invalid next trees before mutation", () => {
     const container = document.createElement("main");
     container.innerHTML = '<p id="stale">old</p><hr>';

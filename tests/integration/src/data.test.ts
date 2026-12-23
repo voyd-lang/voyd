@@ -8,7 +8,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 // All of these paths cross a compiled function boundary. The host-only units
 // separately exercise wire validation, malformed maps and graph preparation.
 const source = `
-use std::meta::{ Shape, shape_of }
+use std::meta::{ Shape, ShapeDefinition, shape_of }
 use std::data::{ CustomDto, CustomDtoError, DecodeError, DataValue }
 use std::data::decode as decode_data
 use std::msgpack::{ encode, decode }
@@ -25,6 +25,52 @@ type Roots = { numbers: Node<i32>, texts: Node<String> }
 
 pub fn graph() -> Shape
   shape_of<Roots>()
+
+pub fn resolve_in(graph: Shape, key: String) -> Optional<ShapeDefinition>
+  graph.resolve(key)
+
+/// Preserve forward order.
+type Forward = {
+  /// First X.
+  x: i32,
+  y: i32
+}
+
+/// Preserve reverse order.
+type Reverse = {
+  /// First Y.
+  y: i32,
+  x: i32
+}
+
+pub union Choice
+  /// The only choice.
+  Select { index: i32 }
+
+pub fn singleton(value: Choice) -> Choice
+  match value
+    Select { index }: Choice::Select { index: index + 1 }
+
+type ReversedActions = Action::Stop | Action::Store
+
+fn inspect<T>() -> Shape
+  shape_of<T>()
+
+fn inspect_handler<T>(handler: fn(T) -> i32) -> Shape
+  shape_of<T>()
+
+fn first_x(data: Forward) -> i32 = data.x
+fn first_y(data: Reverse) -> i32 = data.y
+
+pub fn layouts() -> Array<Shape>
+  [
+    inspect_handler(first_x),
+    inspect_handler(first_y),
+    inspect<Action>(),
+    inspect<ReversedActions>(),
+    inspect<Choice>(),
+    inspect<{ a: Node<Forward>, b: Node<Reverse> }>()
+  ]
 
 pub object Identifier { raw: i32 }
 
@@ -116,6 +162,14 @@ describe.each([false, true])("data through Wasm (optimize=%s)", (optimize) => {
     ]);
     const refs = nodes.map((node) => node.fields[1].shape.key);
     expect(new Set(refs).size).toBe(2);
+    for (const [i, key] of refs.entries()) {
+      const outcome = await program.run({ entryName: "resolve_in", args: [graph, key] });
+      expect(outcome).toMatchObject({
+        $variant: "Some",
+        value: { key, shape: nodes[i] },
+      });
+    }
+    expect(await program.run({ entryName: "resolve_in", args: [graph, "absent"] })).toEqual({ $variant: "None" });
     nodes.forEach((node, index) => {
       expect(node).toMatchObject({
         documentation: "A chain element.",
@@ -159,6 +213,45 @@ describe.each([false, true])("data through Wasm (optimize=%s)", (optimize) => {
     expect(requests).toEqual([]);
     expect(await send(packet)).toEqual({ ...packet, sequence: -1n });
     expect(requests).toEqual([packet]);
+  });
+
+  it("retains declaration order and docs for aliases through shared generic code", async () => {
+    const shapes = await program.run<{ root: ShapeNode }[]>({
+      entryName: "layouts",
+    });
+    const [forward, reverse, action, reversed, choice, pair] = shapes.map(
+      (s) => s.root,
+    );
+    expect(forward).toMatchObject({
+      name: "Forward",
+      documentation: "Preserve forward order.",
+      fields: [{ name: "x", documentation: "First X." }, { name: "y" }],
+    });
+    expect(reverse).toMatchObject({
+      name: "Reverse",
+      documentation: "Preserve reverse order.",
+      fields: [{ name: "y", documentation: "First Y." }, { name: "x" }],
+    });
+    expect(action).toMatchObject({
+      variants: [{ name: "Store" }, { name: "Stop" }],
+    });
+    expect(reversed).toMatchObject({
+      variants: [{ name: "Stop" }, { name: "Store" }],
+    });
+    expect(choice).toMatchObject({
+      $variant: "UnionShape",
+      variants: [{ name: "Select", documentation: "The only choice." }],
+    });
+    const [a, b] = pair.fields.map(({ shape }) => shape.fields);
+    expect(a[0].shape).toEqual(forward);
+    expect(b[0].shape).toEqual(reverse);
+    expect(a[1].shape.key).not.toBe(b[1].shape.key);
+    expect(
+      await program.run({
+        entryName: "singleton",
+        args: [{ $variant: "Select", index: 2 }],
+      }),
+    ).toEqual({ $variant: "Select", index: 3 });
   });
 
   it("uses the same custom representation in JS and MessagePack in both directions", async () => {
@@ -219,7 +312,8 @@ describe.each([false, true])("data through Wasm (optimize=%s)", (optimize) => {
       entryName: "write_json",
       args: [packet],
     });
-    expect(JSON.parse(encoded.value)).toEqual({
+    const parsed = JSON.parse(encoded.value);
+    expect(parsed).toEqual({
       ...packet,
       sequence: String(packet.sequence),
       body: "AID/",
@@ -230,8 +324,8 @@ describe.each([false, true])("data through Wasm (optimize=%s)", (optimize) => {
       $variant: "Ok",
       value: packet,
     });
-    const invalid = encoded.value.replace('"id":7', '"id":0');
-    expect(await read(invalid)).toMatchObject({
+    parsed.items[1].id = 0;
+    expect(await read(JSON.stringify(parsed))).toMatchObject({
       $variant: "Err",
       error: {
         $variant: "DecodeError",

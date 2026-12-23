@@ -1,3 +1,4 @@
+import { lexicalExit, type ExitKind } from "./exits.js";
 import { handle,type Continuation } from "./effects.js";
 import {lambda,functionValue} from "./functions.js";
 import { collection, construct, optionalAccess, project, unwrap } from "./values.js";
@@ -23,6 +24,18 @@ export class Body {
   loans=new Set<string>();
   continuation?:Continuation;
   loops=0;
+  /** A lexical handler body is lifted into a backend helper, unlike a user
+   * lambda it keeps its enclosing function and loop targets. */
+  enclosing?:Body;
+  exits=new Map<ExitKind,Ty>();
+  returns:Ty[]=[];
+  get owner():Body { return this.enclosing?.owner??this; }
+  unresolved(type:Ty):boolean {
+    if(type.kind==="param") return ![...this.scope.env.values()].includes(type);
+    if(type.kind==="record") return type.fields.some(field=>this.unresolved(field.type));
+    if(type.kind==="union") return type.variants.some(t=>this.unresolved(t));
+    return type.args.some(t=>this.unresolved(t));
+  }
   extent:Span;
   constructor(readonly world:World,readonly fn:Checked,public scope:Scope){
     this.types=world.types; this.catalog=world.catalog; this.relations=this.catalog.relations;
@@ -45,8 +58,10 @@ export class Body {
   }
   finish(v:Value) {
     const {fn}=this;
-    if(fn.result && fn.result.id!=="void") v=this.coerce(v,fn.result,v.ir.span);
-    fn.result??=v.type;
+    if(!fn.result) fn.result=this.returns.length
+      ? this.relations.join([...this.returns,v.type],this.scope.module,v.ir.span)
+      : v.type;
+    if(fn.result.id!=="void") v=this.coerce(v,fn.result,v.ir.span);
     fn.view.result=fn.result.id;
     fn.view.body=fn.result.id==="void"?block([v.ir,unit(v.ir.span)],v.ir.span):v.ir;
     fn.view.effects=[...fn.needs.keys()];
@@ -87,8 +102,8 @@ export class Body {
       case "void":return this.void(unit(span));
       case "string":{
         if(e.parts.every(s=>typeof s==="string")) return literal("String",e.parts.join(""));
-        const parts=e.parts.map(p=>typeof p==="string"?literal("String",p).ir:this.expr(p).ir);
-        return {type:builtin("String"),ir:runtime(span,"text","String",parts)};
+        const parts=e.parts.map(p=>typeof p==="string"?literal("String",p):this.expr(p));
+        return {type:builtin("String"),ir:runtime(span,"text","String",parts.map(p=>p.ir),{types:parts.map(p=>p.type.id)})};
       }
       case "name":{
         const local=this.locals.get(e.name);
@@ -135,15 +150,14 @@ export class Body {
         return this.void({kind:"while",span,type:"void",condition,body:body.ir});
       }
       case "break":case "continue":{
-        if(!this.loops) fail(span,e.kind+" requires a loop");
-        return {type:builtin("never"),ir:{kind:e.kind,type:"never",span}};
+        return {type:builtin("never"),ir:lexicalExit(this,e.kind,span)};
       }
       case "return":{
-        const result=this.fn.result;
+        const result=this.owner.fn.result;
         const value=e.value?this.expr(e.value,result):this.void(unit(span));
         const returned=result?this.coerce(value,result,span):value;
-        this.fn.result??=value.type;
-        return {type:builtin("never"),ir:{kind:"return",type:"never",span,value:returned.ir}};
+        this.owner.returns.push(returned.type);
+        return {type:builtin("never"),ir:lexicalExit(this,"return",span,returned)};
       }
       case "binary":{
         if(e.op==="??") return unwrap(this,{...e,kind:"binary"});
@@ -197,6 +211,8 @@ export class Body {
     this.relations.check(b.type,a.type,this.scope.module,span);
     const type=compare?this.types.get("bool"):a.type;
     if((op==="=="||op==="!=") && !isNumber(a.type) && a.type.id!=="bool"){
+      if(!this.catalog.implements(a.type,this.types.standard("Eq",[a.type])))
+        fail(span,"Type "+a.type.id+" has no equality implementation");
       const eq=runtime(span,"equal","bool",[a.ir,b.ir],{types:[a.type.id]});
       return {type,ir:op==="=="?eq:{kind:"unary",op:"not",value:eq,type:"bool",span}};
     }

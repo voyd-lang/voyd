@@ -1,16 +1,11 @@
-# Change Log
+# Changes
 
-All notable changes to the "voyd" extension will be documented in this file.
+## Unreleased
 
-Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
-
-## [0.2.0] - 2026-06-03
-
-- Updated the extension package to match the Voyd `0.2.0` release.
-- Refreshed the extension README and grammar test coverage.
-- Includes current compiler, language service, and syntax assets for the
-  `0.2.0` toolchain.
-
-## [0.1.1] - 2026-03-28
-
-- Initial public extension release.
+- Analyze open Voyd files and their imports with the redesigned compiler.
+- Follow module aliases, union variants and trait operations to their declarations.
+- Offer completions while a member expression is unfinished.
+- Check rename edits and suggested sibling imports against the project.
+- Open bundled library declarations in read-only documents.
+- Highlight effect rows, optional access, interpolation and markup in Voyd files
+  and Markdown code blocks.

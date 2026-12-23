@@ -35,7 +35,6 @@ export type ServeWebAppSuccessResult = {
   url: string;
   ready: Promise<void>;
   closed: Promise<unknown>;
-  running: Promise<unknown>;
   close(reason?: unknown): Promise<void>;
   openapi: OpenApiDocument;
   routes: readonly WebRoute[];
@@ -122,7 +121,6 @@ export async function serveWebApp(
       url: "http://" + hostname + ":" + port,
       ready: Promise.resolve(),
       closed,
-      running: closed,
       openapi: router.api.document,
       routes: router.routes,
       stats: router.stats,

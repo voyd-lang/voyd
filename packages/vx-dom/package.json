@@ -14,31 +14,31 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "development": "./src/index.ts",
+      "voyd-source": "./src/index.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
     "./browser": {
       "types": "./dist/browser.d.ts",
-      "development": "./src/browser.ts",
+      "voyd-source": "./src/browser.ts",
       "import": "./dist/browser.js",
       "default": "./dist/browser.js"
     },
     "./server": {
       "types": "./dist/server.d.ts",
-      "development": "./src/server.ts",
+      "voyd-source": "./src/server.ts",
       "import": "./dist/server.js",
       "default": "./dist/server.js"
     },
     "./*.js": {
       "types": "./dist/*.d.ts",
-      "development": "./src/*.ts",
+      "voyd-source": "./src/*.ts",
       "import": "./dist/*.js",
       "default": "./dist/*.js"
     },
     "./*": {
       "types": "./dist/*.d.ts",
-      "development": "./src/*.ts",
+      "voyd-source": "./src/*.ts",
       "import": "./dist/*.js",
       "default": "./dist/*.js"
     },
@@ -48,8 +48,7 @@
     "build": "tsc -p tsconfig.build.json",
     "clean": "rm -rf dist",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run --config ../../vitest.config.ts src --passWithNoTests",
-    "lint": "echo 'no lint configured'",
+    "test": "vitest run --config ../../vitest.config.ts src",
     "prepack": "npm run clean && npm run build",
     "prepublishOnly": "node ../../scripts/release/enforce-workspace-release.mjs"
   },

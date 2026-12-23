@@ -165,6 +165,22 @@ pub fn main() -> i32
     expect(() => build(files, options)).toThrow(/Ambiguous module/);
   });
 
+  it("settles pending re-exports before probing same-named files", () => {
+    for (const selected of ["Version", "all"]) {
+      const { entry, modules } = build(
+        {
+          "main.voyd": "use src::Version",
+          "pkg.voyd": "pub use self::version::" + selected,
+          "version.voyd": "pub object Version {}",
+          "Version.voyd": "pub object Other {}",
+        },
+        { entryPath: "main.voyd" },
+      );
+      expect(entry.lookup("Version")[0].id).toBe("src::version::Version");
+      expect(modules.map((m) => m.name)).not.toContain("src::Version");
+    }
+  });
+
   it("loads direct qualified references and restricts physical lookups to identifiers", () => {
     const files = {
       "pkg.voyd": "pub fn size() = src::layout::width()",
