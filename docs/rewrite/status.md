@@ -24,7 +24,9 @@ Use Node 26 with JSPI, npm 11 and the locked dependencies. Run `npm ci --include
 - `npm run check` and `npm run test:uncached` passed after the adapter and callback changes. The SDK ran 56 extra callback programs in each mode, 34 returning 42 and 22 rejected as intended. Separate matrices covered 514 inference, 152 storage and 506 equality observations. Public Markdown contracts regenerate even when a local overload shares the external function name.
 - The numeric matrix passed 496 checks in both modes combined. All 26 language-server tests passed. The VSIX installed in a fresh VS Code 1.151.1 profile and passed both Restricted Mode and trusted editor checks. Use `npm run test:editor --workspace voyd-vscode` with `VOYD_VSCODE` set to the editor CLI path.
 - Repeated edits now reuse syntax while refreshing bindings and inferred signatures. Median analysis after an edit took 162 ms for 42,500 functions and 403 ms for 99,000 with the source language server. The distribution measured 133 ms and 353 ms. See [editor measurements](editor.md).
+- One input now contributes one callback origin even through 512 successive branch joins. The Node SDK and CLI `--debug` show original Voyd call sites, verified on a nested panic in both modes and a Deno 2.9.10 smoke run.
+- HTML variants can share a response union with JSON and explicit HTTP status values. Live web and Reading Room checks passed 7 tests. Five independent request fixtures agreed across both modes on 64 HTTP observations and 10 OpenAPI reads.
 
 ## Next verification
 
-Check callback inference growth and run the root, affected, browser, measured and distribution lanes against the final checkout. No release, push or deployment.
+Audit source authoring and runtime edge cases and run the root, affected, browser, measured and distribution lanes against the final checkout. No release, push or deployment.

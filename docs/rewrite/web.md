@@ -46,6 +46,14 @@ URL values use UTF-8, signed decimal integers and the Boolean spellings `true` a
 
 Return a `String`, `Bytes`, `void`, or one of the package's response values. `json(value, status: 201)`, `text(body)` and `html(markup)` all allow an explicit status. Raw HTML should contain only trusted markup. Returning `Html<Msg>` directly renders the VX tree with escaped text and embeds hydration data. `json(view)` instead sends the typed tree to an existing page. An explicitly supplied client module runs on rendered VX pages. [Reading Room](application.md) demonstrates this flow.
 
+A response union can combine a typed page, a recoverable HTTP error and
+typed JSON. For example, a handler may declare `-> Html<Msg> | Response`,
+return a view on success and use `text("Try later", status: 409)` on failure.
+Registration prepares each alternative and lists the possible media types
+in OpenAPI. The server selects one encoder using the returned nominal value.
+The status can come from a runtime expression, so the schema also includes
+a default response for explicit status values.
+
 OpenAPI preserves each route's field order and documentation even when two request types have the same structure. Recursive records and custom data representations use references into `components.schemas`. A response wrapper can choose its status at runtime. Its OpenAPI operation includes a `default` response describing the body for handler-selected statuses.
 
 ## Host grants and diagnostics

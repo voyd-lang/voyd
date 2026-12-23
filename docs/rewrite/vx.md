@@ -26,6 +26,16 @@ pub fn update(model: Model, message: Msg) -> Model
 
 The return annotation supplies the message type to all children, including elements without controls. An incompatible `on_click` or a string in `disabled` is a type error. An embedded string becomes escaped text. Numbers and Booleans can also appear as text. An embedded `Html<Msg>` becomes a child. Use `fragment(items)` to insert an array of siblings.
 
+Use an explicit `-> Html<Msg>` when a single button sends one variant to a
+handler expecting the whole `Msg` union. This preserves the `$variant` tag
+at the wire boundary. Without that context the control can infer just
+`Msg::Save`, whose fields alone represent the message.
+
+```voyd
+fn draft() -> Html<Msg>
+  <button on_click={Msg::Save {}}>Save</button>
+```
+
 ## Boundary decisions
 
 The compiler lowers markup to ordinary annotated functions in the importing module. This lets editor navigation follow a tag to its builder and an attribute to its parameter. The function signature controls which attributes and children are allowed.

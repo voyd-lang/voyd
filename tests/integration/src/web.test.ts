@@ -185,6 +185,61 @@ it.each([false, true])(
   },
 );
 
+it.each([false, true])(
+  "renders the selected HTML variant in a union of route responses (optimize=%s)",
+  async (optimize) => {
+    const app = await start({
+      optimize,
+      source: `use pkg::web::all
+use std::vx::all
+
+union Action
+  Save
+  Cancel
+
+type Preview = Response | Html<Action> | Json<{ saved: bool }>
+
+fn page(mode: i32) -> Preview
+  if
+    mode == 0: text("Try later", status: 409)
+    mode == 1: <button on_click={Action::Save {}}>Save</button>
+    mode == 2: Html::Text<Action> { value: "<done>" }
+    mode == 3: fragment<Action>([<strong>Ready</strong>])
+    else: json({ saved: true })
+
+pub fn main(): HttpServer -> void
+  serve(port: 0) do:
+    get("/preview/:mode") do(req: { params: { mode: i32 } }):
+      page(req.params.mode)`,
+    });
+    const get = (mode: number) => fetch(app.url + "/preview/" + mode);
+    try {
+      const operation = app.openapi.paths["/preview/{mode}"].get;
+      expect(operation.responses["200"].content).toMatchObject({
+        "text/html": { schema: { type: "string" } },
+        "application/json": {
+          schema: { properties: { saved: { type: "boolean" } } },
+        },
+      });
+      expect(operation.responses.default.content).toHaveProperty("text/plain");
+      const conflict = await get(0);
+      expect(conflict.status).toBe(409);
+      expect(await conflict.text()).toBe("Try later");
+      const button = await get(1);
+      expect(button.headers.get("content-type")).toMatch(/^text\/html/);
+      const markup = await button.text();
+      expect(markup).toContain(">Save</button>");
+      expect(markup).toContain('"$variant":"Save"');
+      expect(await (await get(2)).text()).toContain("&lt;done&gt;");
+      expect(await (await get(3)).text()).toContain(">Ready</strong>");
+      expect(await (await get(4)).json()).toEqual({ saved: true });
+      expect(app.stats).toMatchObject({ decoderPreparations: 1, callbacks: 5 });
+    } finally {
+      await app.close();
+    }
+  },
+);
+
 it("rejects a path mismatch during registration, before listening", async () => {
   const failed = start({
     source: source.replace("/users/:id", "/users/:name"),

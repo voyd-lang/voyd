@@ -44,23 +44,26 @@ export function prepareResponse({
   const canonical = (key: string) => types[key]?.canonical ?? key;
   const type = canonical(shape);
   const info = types[shape];
-  const isView =
-    info?.kind === "union" &&
-    info.variants?.every((key) => canonical(key).startsWith("Html::"));
-  const alternatives = isView ? [shape] : (info?.variants ?? [shape]);
+  // Unions flatten, so a route returning Html<Msg> | Response presents
+  // the three nominal HTML variants alongside Response. Project the actual
+  // variant's data, then restore the VX discriminator at the view boundary.
+  const alternatives = info?.variants ?? [shape];
+  const views = new Map<string, string>();
   const shapes = new Map(alternatives.map((key) => [canonical(key), key]));
   let explicitStatus = false;
   for (const [id, key] of shapes) {
     if (id === "void") continue;
     const result = planFor(types, key);
-    if (isView) add("text/html", { type: "string" });
-    else if (id === "String") add("text/plain", { type: "string" });
+    if (id.startsWith("Html::") && result.kind === "record") {
+      views.set(id, types[id].name);
+      content["text/html"] ??= { schema: { type: "string" } };
+    } else if (id === "String") add("text/plain", { type: "string" });
     else if (id === "Bytes")
       add("application/octet-stream", { type: "string", format: "binary" });
     else if (id === "pkg::web::Response") {
       explicitStatus = true;
       add("text/plain", { type: "string" });
-      add("text/html", { type: "string" });
+      content["text/html"] ??= { schema: { type: "string" } };
     } else if (id.startsWith("pkg::web::Json<") && result.kind === "record") {
       explicitStatus = true;
       const payload = result.fields.find((field) => field.name === "value");
@@ -79,11 +82,13 @@ export function prepareResponse({
 
   async function encode(execution: Context, value: unknown): Promise<Reply> {
     if (type === "void") return textReply("", 204);
-    const id = shapes.size === 1 ? type : typeOf(value);
+    const id = info?.kind === "union" ? typeOf(value) : type;
     const key = shapes.get(id);
     if (!key) throw new Error("Unexpected route response type " + id);
     const data = toHost(execution, key, value);
-    if (isView) return renderView(data, client);
+    const view = views.get(id);
+    if (view)
+      return renderView({ ...(data as object), $variant: view }, client);
     if (id === "String") return textReply(data as string);
     if (id === "Bytes")
       return {
