@@ -39,23 +39,25 @@ export function emitResumable({
   );
   locations.attach(ref, emitter.spans);
 
-  const entry = "entry." + symbol;
-  const args = params.map((type, i) => mod.local.get(i, type));
-  const call = mod.return_call(
-    symbol,
-    [...start(mod, mod.ref.null(eqref)), ...args],
-    eqref,
-  );
-  const wrapper = mod.addFunction(
-    entry,
-    binaryen.createType(params),
-    eqref,
-    [],
-    call,
-  );
-  locations.attach(wrapper, new Map([[call, fn.span]]));
-  for (const name of runtime.program.exportNames(fn))
-    mod.addFunctionExport(entry, name);
+  if (fn.exportNames.length) {
+    const entry = "entry." + symbol;
+    const args = params.map((type, i) => mod.local.get(i, type));
+    const call = mod.return_call(
+      symbol,
+      [...start(mod, mod.ref.null(eqref)), ...args],
+      eqref,
+    );
+    const wrapper = mod.addFunction(
+      entry,
+      binaryen.createType(params),
+      eqref,
+      [],
+      call,
+    );
+    locations.attach(wrapper, new Map([[call, fn.span]]));
+    for (const name of runtime.program.exportNames(fn))
+      mod.addFunctionExport(entry, name);
+  }
 
   if (!flow.blocks.some((b) => b.exit.kind === "suspend")) return;
   const resumer = "resume." + symbol;

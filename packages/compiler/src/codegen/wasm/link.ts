@@ -30,7 +30,8 @@ import { text, textAccess } from "./text.js";
 export function link(program: Program): binaryen.Module {
   const { sites } = program.artifact;
   const surface = embedding(program);
-  const runtime = surface.values || sites.length > 0;
+  const runtime =
+    surface.values || sites.length > 0 || program.indirect.size > 0;
   const native = sites.some(
     (site) => site.op === "external" && !site.operation?.effects?.length,
   );
@@ -88,10 +89,17 @@ function runtimeHelpers(program: Program) {
 /** Accessors hide every concrete GC type. Export only the groups required
  * to call this module. Direct numeric callers never see the request API. */
 function embedding(program: Program) {
-  const { functions, sites } = program.artifact;
-  const signatures = Object.values(functions);
-  const outcomes = signatures.some((s) => s.suspending);
-  const callbacks = program.indirect.size > 0;
+  const { functions, exports, sites, types } = program.artifact;
+  // Initializers, key witnesses and trait dispatch also use the target
+  // table internally. Only first-class functions and codecs cross the ABI.
+  const callbacks =
+    sites.some((s) => s.op === "closure") ||
+    Object.values(types).some((t) => t.custom);
+  const signatures = Object.values(exports);
+  const outcomes =
+    signatures.some((s) => s.suspending) ||
+    (callbacks &&
+      [...program.indirect].some((id) => functions[id]?.suspending));
   const usesRef = (type: string) =>
     type !== "void" && type !== "never" && valueType(type) === binaryen.eqref;
   const values =

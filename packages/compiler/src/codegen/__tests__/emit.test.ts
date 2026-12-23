@@ -104,6 +104,8 @@ pub fn main() -> i32
       const { wasm, artifact } = result;
       const w = instantiate(new WebAssembly.Module(Uint8Array.from(wasm)));
       expect(artifact.exports.main?.suspending).toBeUndefined();
+      for (const id of Object.keys(artifact.functions))
+        expect(Object.hasOwn(w, id)).toBe(false);
       expect(w).not.toHaveProperty("$resume");
       expect(w.main()).toBe(42);
       expect(w.main()).toBe(42);
@@ -347,9 +349,9 @@ impl Range<i32>
       const module = new WebAssembly.Module(Uint8Array.from(wasm));
       const [names] = WebAssembly.Module.customSections(module, "name");
       expect(new TextDecoder().decode(names)).toContain(debugName);
-      expect(WebAssembly.Module.exports(module).map((x) => x.name)).toContain(
-        result.id,
-      );
+      const namesOnWire = WebAssembly.Module.exports(module).map((x) => x.name);
+      expect(namesOnWire).toContain("result");
+      expect(namesOnWire).not.toContain(result.id);
       const [section] = WebAssembly.Module.customSections(
         module,
         "sourceMappingURL",

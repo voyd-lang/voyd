@@ -1,5 +1,10 @@
 import type { Signature } from "@voyd-lang/lib/abi.js";
 import type {
+  RuntimeExports,
+  callbackExports,
+  outcomeExports,
+} from "@voyd-lang/lib/wasm-exports.js";
+import type {
   Artifact,
   Closure,
   Context,
@@ -25,6 +30,10 @@ type Scope = {
   sync: boolean;
   end?: (result: unknown) => never;
 };
+
+// Only these transfers may execute Voyd code and call back into adapters.
+type Transfer = keyof typeof callbackExports | "$fork" | "$resume";
+type Accessor = Exclude<keyof typeof outcomeExports, Transfer>;
 
 /** One instance per run. The module owns all data, continuations and counters.
  * Distinct tasks and incoming web requests can drive it independently. */
@@ -53,18 +62,34 @@ export class Machine {
   }
 
   metric(key: keyof Metrics | "liveFrames"): number {
-    return Number(this.call("$metric." + key)) >>> 0;
+    return Number(this.dispatch("$metric." + key, [])) >>> 0;
   }
 
-  /** Calls that may execute user code reinstall their task-local grants
-   * on every entry, including each resumption after a platform wait. */
-  enter(ctx: Invocation, name: string, ...args: unknown[]): unknown {
+  /** Application entry signatures come from the compiled module. Every
+   * later transfer uses the fixed embedding contract and reinstalls the
+   * same task-local grants, even after a platform wait. */
+  entry(ctx: Invocation, name: string, args: unknown[]): unknown {
     return this.bindings
-      ? this.bindings.enter(ctx, () => this.call(name, ...args))
-      : this.call(name, ...args);
+      ? this.bindings.enter(ctx, () => this.dispatch(name, args))
+      : this.dispatch(name, args);
   }
 
-  call(name: string, ...args: unknown[]): unknown {
+  enter<K extends Transfer>(
+    ctx: Invocation,
+    name: K,
+    ...args: Parameters<RuntimeExports[K]>
+  ): unknown {
+    return this.entry(ctx, name, args);
+  }
+
+  call<K extends Accessor>(
+    name: K,
+    ...args: Parameters<RuntimeExports[K]>
+  ): ReturnType<RuntimeExports[K]> {
+    return this.dispatch(name, args) as ReturnType<RuntimeExports[K]>;
+  }
+
+  private dispatch(name: string, args: unknown[]): unknown {
     const fn = this.exported(name);
     try {
       return fn(...args);
@@ -200,11 +225,7 @@ export class Invocation implements Context {
     const inputs = args.map((value, i) =>
       bridge.native(value, signature.params[i]),
     );
-    const result = this.machine.enter(
-      this,
-      signature.wasmName ?? name,
-      ...inputs,
-    );
+    const result = this.machine.entry(this, signature.wasmName ?? name, inputs);
     return signature.suspending
       ? drive(this, result, (value) => bridge.unpack(value))
       : bridge.fromNative(result, signature.result);

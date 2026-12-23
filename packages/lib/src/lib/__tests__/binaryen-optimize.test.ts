@@ -27,16 +27,20 @@ it("isolates optimization settings even if the pass throws", () => {
     binaryen.setClosedWorld(true);
     binaryen.setFastMath(true);
     binaryen.setTrapsNeverHappen(true);
+    binaryen.setPassArgument("no-inline", "other.*");
     const inherited = settings();
     vi.spyOn(mod, "optimize").mockImplementation(() => {
       expect(settings()).toMatchObject({
         closedWorld: false,
         fastMath: false,
         traps: false,
+        noInline: "fn.*",
       });
       throw new Error("pass failed");
     });
-    expect(() => optimizeBinaryenModule(mod)).toThrow("pass failed");
+    expect(() =>
+      optimizeBinaryenModule(mod, { preserveFrames: "fn.*" }),
+    ).toThrow("pass failed");
     expect(settings()).toEqual(inherited);
   } finally {
     binaryen.setOptimizeLevel(original.optimize);
@@ -44,6 +48,7 @@ it("isolates optimization settings even if the pass throws", () => {
     binaryen.setClosedWorld(original.closedWorld);
     binaryen.setFastMath(original.fastMath);
     binaryen.setTrapsNeverHappen(original.traps);
+    binaryen.setPassArgument("no-inline", original.noInline);
     vi.restoreAllMocks();
     mod.dispose();
   }
@@ -55,4 +60,5 @@ const settings = () => ({
   closedWorld: binaryen.getClosedWorld(),
   fastMath: binaryen.getFastMath(),
   traps: binaryen.getTrapsNeverHappen(),
+  noInline: binaryen.getPassArgument("no-inline"),
 });

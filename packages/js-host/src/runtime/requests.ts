@@ -30,7 +30,7 @@ async function drain(step: Step, finish: Finish) {
     const { request, response } = step;
     const { ctx, handle } = request;
     const release = ctx.scope.task.group.trackPending(
-      () => 1 + Number(ctx.machine.call("$pending", handle)),
+      () => 1 + ctx.machine.call("$pending", handle),
     );
     let answer: unknown;
     try {
@@ -52,7 +52,7 @@ function advance(ctx: Invocation, outcome: unknown): Step {
     if (status === OutcomeStatus.Done) return { done: true, value: outcome };
     if (status !== OutcomeStatus.Request)
       throw new Error("Expected a live Voyd request");
-    const index = Number(machine.call("$site", outcome));
+    const index = machine.call("$site", outcome);
     const request = {
       ctx,
       handle: outcome,

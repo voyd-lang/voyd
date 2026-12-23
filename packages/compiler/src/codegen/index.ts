@@ -34,7 +34,13 @@ export function emit(
     mod.runPasses(["remove-unused-module-elements"]);
     validate(mod);
     if (options.optimize) {
-      optimizeBinaryenModule(mod);
+      // Source maps describe concrete Wasm frames. Preserve the program's
+      // call sites while still allowing runtime helpers to inline.
+      optimizeBinaryenModule(mod, {
+        preserveFrames: options.sources
+          ? Program.sourcePrefix + "*"
+          : undefined,
+      });
       validate(mod);
     }
     const { artifact } = runtime;

@@ -24,6 +24,7 @@ type PlannedFunction = { fn: FunctionView; emit: EmitBody };
 /** Give code and the module's immutable metadata one index space. Interned
  * function ids occupy the first N nonzero tokens, in dispatch-table order. */
 export class Program implements Names {
+  static readonly sourcePrefix = "fn.";
   readonly strings = [""];
   readonly artifact: Artifact;
   readonly bodies: PlannedFunction[];
@@ -38,14 +39,23 @@ export class Program implements Names {
     readonly backend: ContinuationBackend,
   ) {
     const functions = view.functions.map(promoteCells);
-    const { resumable, suspends } = analyzeSuspension(functions);
     for (const fn of functions) {
+      if (!fn.id || fn.id.includes("\0") || this.symbols.has(fn.id))
+        fail(
+          fn.span,
+          `Invalid or duplicate function id ${fn.id}`,
+          "emit.target",
+        );
       const label = (fn.debugName ?? fn.exportNames[0] ?? fn.id).replaceAll(
         "\0",
         "_",
       );
-      this.symbols.set(fn.id, `fn.${this.id(fn.id) - 1}.${label}`);
+      this.symbols.set(
+        fn.id,
+        `${Program.sourcePrefix}${this.id(fn.id) - 1}.${label}`,
+      );
     }
+    const { resumable, suspends } = analyzeSuspension(functions);
     const signature = (fn: FunctionView): Signature => ({
       params: fn.params,
       result: fn.result,
@@ -79,12 +89,9 @@ export class Program implements Names {
   }
 
   exportNames(fn: FunctionView): string[] {
-    return [
-      fn.id,
-      ...fn.exportNames.map(
-        (name) => this.artifact.exports[name]!.wasmName ?? name,
-      ),
-    ];
+    return fn.exportNames.map(
+      (name) => this.artifact.exports[name]!.wasmName ?? name,
+    );
   }
 
   id(value: string): number {
@@ -127,7 +134,7 @@ export class Program implements Names {
   };
 }
 
-// Quoted identifiers can have the same spelling as helpers or private ids.
+// Quoted identifiers can have the same spelling as runtime helpers.
 // Preserve the source-level name in metadata and give just that entry a
 // distinct wire name. Keep it stable when instrumenting or optimizing.
 function planExports(
@@ -144,10 +151,6 @@ function planExports(
     if (duplicate)
       fail(span, `Duplicate Wasm export name ${name}`, "emit.export");
   };
-  for (const { id, span } of functions) {
-    check(id, span, reserved(id));
-    used.add(id);
-  }
   const names = new Set(functions.flatMap((fn) => fn.exportNames));
   let serial = 0;
   for (const fn of functions) {
