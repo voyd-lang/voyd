@@ -15,11 +15,25 @@ export type IR = { type: TypeId; span: Span } & (
   | { kind: "binary"; op: string; left: IR; right: IR }
   | { kind: "unary"; op: string; value: IR }
   | { kind: "call"; target: string; args: IR[] }
-  | { kind: "runtime"; op: string; args: IR[]; data?: Omit<Site,"span"|"type"|"inputs"> }
+  | {
+      kind: "runtime";
+      op: string;
+      intrinsic?: boolean;
+      args: IR[];
+      data?: Omit<Site, "span" | "type" | "inputs">;
+    }
 );
 export type FunctionView = {
-  id: string; debugName?: string; exportName?: string; span: Span; effects: string[];
-  params: TypeId[]; locals: TypeId[]; result: TypeId; body: IR; suspend?: boolean;
+  id: string;
+  debugName?: string;
+  exportName?: string;
+  span: Span;
+  effects: string[];
+  params: TypeId[];
+  locals: TypeId[];
+  result: TypeId;
+  body: IR;
+  suspend?: boolean;
 };
 export type ProgramCodegenView = {
   functions: FunctionView[];

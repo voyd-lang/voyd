@@ -14,7 +14,13 @@ entry's context. Internal exports have generated names beginning with `$` and
 take an initial `externref` context followed by captures and ordinary parameters.
 The ABI requires no linear memory export.
 
-A primitive import in the `voyd` namespace takes a context, an `i32` site
+Synchronous standard library intrinsics use `voyd.native.<operation>` with
+the invocation context, an `i32` site index and operands in their Wasm types.
+One operation can be imported at several signatures. The site records the
+types needed to distinguish `bool` from `i32`. The host only links these imports
+to known synchronous implementations. String literals use `voyd.string(ctx, site)`.
+
+The general primitive import in the `voyd` namespace takes a context, an `i32` site
 index and a WasmGC array of boxed arguments in source order. It returns an
 `externref`. Wasm reads the result using its static type and discards void.
 The host reads arguments through `$len(pack)` and `$at(pack, index)`. Paired

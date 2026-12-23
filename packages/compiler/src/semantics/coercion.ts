@@ -66,7 +66,8 @@ function convertFields(b: Body, source: Value, type: Ty): IR {
     const ir = runtime(span, "field", fieldType.id, [source.ir], {
       name: f.name,
     });
-    if (!needsWitness(actual.type, f.type)) return ir;
+    if (!needsWitness(actual.type, f.type))
+      return snapshot({ type: fieldType, ir });
     if (!f.optional)
       return coerce(b, { type: actual.type, ir }, f.type, span).ir;
     const setup: IR[] = [];

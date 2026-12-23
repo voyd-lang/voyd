@@ -4,13 +4,25 @@ export const ABI_SECTION = "voyd.1";
 export type Span = { file: string; start: number; end: number };
 export type TypeId = string;
 export type FieldInfo = {
-  name: string; type: TypeId; optional?: boolean; doc?: string; private?: boolean;
+  name: string;
+  type: TypeId;
+  optional?: boolean;
+  doc?: string;
+  private?: boolean;
 };
 export type TypeInfo = {
   /** Shape-only metadata can retain the source order of one declaration
    * while sharing a canonical runtime type with equivalent declarations. */
   canonical?: TypeId;
-  kind: "primitive" | "object" | "record" | "tuple" | "union" | "trait" | "fn" | "builtin";
+  kind:
+    | "primitive"
+    | "object"
+    | "record"
+    | "tuple"
+    | "union"
+    | "trait"
+    | "fn"
+    | "builtin";
   name: string;
   doc?: string;
   args?: TypeId[];
@@ -33,8 +45,11 @@ export type Operation = {
   effects?: string[];
 };
 export type Signature = {
-  params: TypeId[]; result: TypeId; effects: string[];
-  span: Span; suspend?: boolean;
+  params: TypeId[];
+  result: TypeId;
+  effects: string[];
+  span: Span;
+  suspend?: boolean;
 };
 export type Site = {
   span: Span;
@@ -65,9 +80,23 @@ export type Metrics = {
   peakLiveBytes: number;
 };
 
+/** Statically resolved, synchronous library imports receive native operands
+ * after context and site. Different Wasm signatures can share one JS import. */
+export const NATIVE_PREFIX = "native.";
 const suspendingImports = new Set([
-  "perform", "prompt", "resume", "invoke", "dispatch", "with", "task_spawn",
-  "task_detach", "task_await", "task_yield", "sleep", "external", "constant",
+  "perform",
+  "prompt",
+  "resume",
+  "invoke",
+  "dispatch",
+  "with",
+  "task_spawn",
+  "task_detach",
+  "task_await",
+  "task_yield",
+  "sleep",
+  "external",
+  "constant",
 ]);
 export const maySuspend = (op: string): boolean =>
   suspendingImports.has(op) || op.startsWith("web_");

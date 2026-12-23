@@ -110,7 +110,15 @@ function primitive(
   const name = op === "string_slice" ? sig.params[1]?.decl.label : undefined;
   return {
     type,
-    ir: runtime(span, op, type.id, args, { types, name }),
+    ir: {
+      kind: "runtime",
+      span,
+      op,
+      type: type.id,
+      args,
+      data: { types, name },
+      intrinsic: true,
+    },
     fresh: op.endsWith("_new"),
   };
 }

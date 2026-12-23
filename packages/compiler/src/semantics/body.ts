@@ -397,8 +397,14 @@ export class Body {
         return handle(this, e, expected, discard);
       case "lambda":
         return lambda(this, e, expected);
-      case "call":
-        return call(this, e, expected);
+      case "call": {
+        const value = call(this, e, expected);
+        // Ending a chain in statement position commits the last operation
+        // without reading back the receiver only to discard its value.
+        if (discard && value.place)
+          return this.void(block([value.place, unit(span)], span));
+        return value;
+      }
     }
   }
 

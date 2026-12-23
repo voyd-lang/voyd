@@ -171,6 +171,5 @@ export const corePrimitives: Primitives = {
       end,
       inclusive: site.name === "inclusive",
     }),
-  string: (_ctx, site) => site.name ?? "",
   concat: (_ctx, _site, [left, right]) => left + right,
 };

@@ -1,6 +1,13 @@
 import binaryen from "binaryen";
-import { defineFixedArray, type FixedArray } from "@voyd-lang/lib/binaryen-gc/index.js";
-import { maySuspend, type Signature } from "@voyd-lang/lib/abi.js";
+import {
+  defineFixedArray,
+  type FixedArray,
+} from "@voyd-lang/lib/binaryen-gc/index.js";
+import {
+  maySuspend,
+  NATIVE_PREFIX,
+  type Signature,
+} from "@voyd-lang/lib/abi.js";
 import { fail } from "../source.js";
 import type {
   Artifact,
@@ -24,25 +31,36 @@ export class Runtime {
   private readonly imports = new Set<string>();
   private readonly symbols = new Map<string, string>();
 
-  constructor(mod: binaryen.Module, view: ProgramCodegenView, instrument: boolean) {
+  constructor(
+    mod: binaryen.Module,
+    view: ProgramCodegenView,
+    instrument: boolean,
+  ) {
     this.mod = mod;
     const exported = new Set(["$len", "$at"]);
     for (const fn of view.functions) {
       for (const name of [fn.id, fn.exportName]) {
         if (name === undefined) continue;
-        if (!name || name.includes("\0")) fail(fn.span, "Invalid Wasm export name", "emit.export");
-        if (exported.has(name)) fail(fn.span, `Duplicate Wasm export ${name}`, "emit.export");
+        if (!name || name.includes("\0"))
+          fail(fn.span, "Invalid Wasm export name", "emit.export");
+        if (exported.has(name))
+          fail(fn.span, `Duplicate Wasm export ${name}`, "emit.export");
         exported.add(name);
       }
       // Debug names can repeat across specializations. Export stable ids for
       // the host independently of the symbols used in the Wasm name section.
-      const label = (fn.debugName ?? fn.exportName ?? fn.id).replaceAll("\0", "_");
+      const label = (fn.debugName ?? fn.exportName ?? fn.id).replaceAll(
+        "\0",
+        "_",
+      );
       this.symbols.set(fn.id, `fn.${this.symbols.size}.${label}`);
     }
     this.artifact = {
       types: view.types,
       sites: [],
-      functions: Object.fromEntries(view.functions.map((fn) => [fn.id, signature(fn)])),
+      functions: Object.fromEntries(
+        view.functions.map((fn) => [fn.id, signature(fn)]),
+      ),
       exports: Object.fromEntries(
         view.functions
           .filter((fn) => fn.exportName !== undefined)
@@ -83,17 +101,42 @@ export class Runtime {
     return this.call(op, [[externref, this.context()]], none);
   }
 
+  string(span: Span, name: string): Expr {
+    const index = this.site({ span, type: "String", name, inputs: [] });
+    return this.call(
+      "string",
+      [
+        [externref, this.context()],
+        [i32, index],
+      ],
+      externref,
+    );
+  }
+
   invoke({
     op,
+    intrinsic,
     site,
     values,
     reserveLocal,
   }: {
     op: string;
+    intrinsic?: boolean;
     site: Site;
     values: Expr[];
     reserveLocal: (type: Type) => number;
   }): Expr {
+    if (intrinsic && !maySuspend(op)) {
+      const args: [Type, Expr][] = [
+        [externref, this.context()],
+        [i32, this.site(site)],
+      ];
+      for (const [i, value] of values.entries()) {
+        const id = site.inputs[i]!;
+        args.push([valueType(id), id === "void" ? this.box(id, value) : value]);
+      }
+      return this.call(NATIVE_PREFIX + op, args, resultType(site.type));
+    }
     const packed = this.pack.create(
       values.map((value, i) => this.box(site.inputs[i]!, value)),
       reserveLocal,
@@ -101,7 +144,10 @@ export class Runtime {
     const result = this.primitive(op, this.site(site), packed);
     if (site.type === "void") return this.mod.drop(result);
     if (site.type === "never") {
-      return this.mod.block(null, [this.mod.drop(result), this.mod.unreachable()]);
+      return this.mod.block(null, [
+        this.mod.drop(result),
+        this.mod.unreachable(),
+      ]);
     }
     const type = valueType(site.type);
     return type === externref
@@ -165,17 +211,28 @@ export class Runtime {
 
   private box(id: TypeId, value: Expr): Expr {
     if (id === "void")
-      return this.mod.block(null, [value, this.mod.ref.null(externref)], externref);
+      return this.mod.block(
+        null,
+        [value, this.mod.ref.null(externref)],
+        externref,
+      );
     const type = valueType(id);
-    return type === externref ? value : this.call(`box_${id}`, [[type, value]], externref);
+    return type === externref
+      ? value
+      : this.call(`box_${id}`, [[type, value]], externref);
   }
 
   private call(name: string, args: [Type, Expr][], result: Type): Expr {
-    const id = `voyd.${name}`;
-    if (!this.imports.has(name)) {
+    // One intrinsic can occur at multiple scalar and reference layouts.
+    const native = name.startsWith(NATIVE_PREFIX);
+    const layout = native
+      ? "." + args.map(([type]) => type).join(".") + "." + result
+      : "";
+    const id = `voyd.${name}${layout}`;
+    if (!this.imports.has(id)) {
       const params = binaryen.createType(args.map(([type]) => type));
       this.mod.addFunctionImport(id, "voyd", name, params, result);
-      this.imports.add(name);
+      this.imports.add(id);
     }
     return this.mod.call(
       id,
@@ -185,7 +242,13 @@ export class Runtime {
   }
 }
 
-function signature({ params, result, effects, span, suspend }: FunctionView): Signature {
+function signature({
+  params,
+  result,
+  effects,
+  span,
+  suspend,
+}: FunctionView): Signature {
   return { params, result, effects, span, suspend };
 }
 

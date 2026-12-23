@@ -1,4 +1,4 @@
-import { maySuspend } from "@voyd-lang/lib/abi.js";
+import { maySuspend, NATIVE_PREFIX } from "@voyd-lang/lib/abi.js";
 import type { Closure, Primitive, Site } from "../contract.js";
 import { dataPrimitives } from "../data.js";
 import { specialize, valuePrimitives } from "../values.js";
@@ -23,6 +23,7 @@ export function createImports(
   const box = (value: unknown) => value;
   Object.assign(imports, {
     root: () => machine.context,
+    string: (ctx: Invocation, index: number) => ctx.artifact.sites[index]!.name,
     sync: (ctx: Invocation) => Number(ctx.synchronous),
     enter: (ctx: Invocation) => ctx.enter(),
     leave: (ctx: Invocation) => ctx.leave(),
@@ -50,6 +51,10 @@ export function createImports(
       );
     }
     if (Object.hasOwn(imports, name)) continue;
+    if (name.startsWith(NATIVE_PREFIX)) {
+      imports[name] = nativeImport(name.slice(NATIVE_PREFIX.length));
+      continue;
+    }
     const sync = name.startsWith("sync_");
     const op = sync ? name.slice(5) : name;
     const fn = primitiveImport(op);
@@ -63,11 +68,38 @@ export function createImports(
   return { voyd: imports };
 }
 
+const builtin = (op: string) =>
+  lookup(runtimePrimitives, op) ??
+  lookup(valuePrimitives, op) ??
+  lookup(dataPrimitives, op);
+
+/** Fixed-arity library calls cross once, with their native scalar layout.
+ * Dynamic and suspending operations retain the WasmGC argument pack. */
+function nativeImport(op: string) {
+  const impl = builtin(op);
+  if (!impl || maySuspend(op))
+    throw new WebAssembly.LinkError("Invalid synchronous library import " + op);
+  return (ctx: Invocation, index: number, ...args: unknown[]) => {
+    const site = ctx.artifact.sites[index]!;
+    try {
+      for (let i = 0; i < args.length; i++)
+        if (site.inputs[i] === "bool") args[i] = Boolean(args[i]);
+      const result = impl(ctx, site, args);
+      if (result instanceof Promise) {
+        void result.catch(() => undefined);
+        throw new TypeError(
+          "Synchronous primitive " + op + " returned a promise",
+        );
+      }
+      return specialize(ctx, site, result);
+    } catch (error) {
+      throw located(error, site.span);
+    }
+  };
+}
+
 const primitiveImport = (op: string) => {
-  const impl =
-    lookup(runtimePrimitives, op) ??
-    lookup(valuePrimitives, op) ??
-    lookup(dataPrimitives, op);
+  const impl = builtin(op);
   return (ctx: Invocation, index: number, pack: unknown) => {
     const site = ctx.artifact.sites[index];
     try {

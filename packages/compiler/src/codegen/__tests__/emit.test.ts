@@ -67,6 +67,44 @@ type Callable = (...args: unknown[]) => unknown;
 
 for (const optimize of [false, true]) {
   describe(optimize ? "optimized" : "unoptimized", () => {
+    it("shares one synchronous library import across native Wasm signatures", () => {
+      const types = ["i32", "bool", "i64", "f32", "f64", "String"];
+      const functions = types.map((type) =>
+        fn("push_" + type, ["$place", type], {
+          kind: "runtime",
+          intrinsic: true,
+          type: "void",
+          op: "array_push",
+          args: [get(0, "$place"), get(1, type)],
+          span,
+        }),
+      );
+      const { wasm, artifact } = emit(
+        { functions, types: {}, tests: [] },
+        { optimize },
+      );
+      const module = new WebAssembly.Module(Uint8Array.from(wasm));
+      const writes: unknown[] = [];
+      const exports = new WebAssembly.Instance(module, {
+        voyd: {
+          root: () => null,
+          "native.array_push": (
+            _ctx: unknown,
+            index: number,
+            place: unknown,
+            value: unknown,
+          ) => {
+            expect(place).toBe(writes);
+            writes.push([artifact.sites[index]!.inputs[1], value]);
+          },
+        },
+      }).exports as Record<string, Callable>;
+      const values = [-7, 1, (1n << 60n) + 1n, 0.5, 1.125, "Voyd"];
+      for (const [i, type] of types.entries())
+        exports["push_" + type]!(writes, values[i]);
+      expect(writes).toEqual(types.map((t, i) => [t, values[i]]));
+    });
+
     it("keeps bounded integer ranges in Wasm while respecting a selected iter override", () => {
       const build = (source: string) => {
         const result = compile({

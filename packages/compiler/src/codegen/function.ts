@@ -1,5 +1,9 @@
 import binaryen from "binaryen";
-import type { FunctionView, IR, Span } from "../semantics/codegen-view/index.js";
+import type {
+  FunctionView,
+  IR,
+  Span,
+} from "../semantics/codegen-view/index.js";
 import { fail } from "../source.js";
 import { resultType, Runtime, valueType } from "./runtime.js";
 import { binary, literal, unary } from "./scalar.js";
@@ -9,7 +13,11 @@ type Expr = binaryen.ExpressionRef;
 type Type = binaryen.Type;
 type Loop = { next: string; done: string };
 
-export function emitFunction(runtime: Runtime, fn: FunctionView, locations: SourceLocations): void {
+export function emitFunction(
+  runtime: Runtime,
+  fn: FunctionView,
+  locations: SourceLocations,
+): void {
   const { mod } = runtime;
   const params = fn.params.map(valueType);
   const result = resultType(fn.result);
@@ -29,7 +37,13 @@ export function emitFunction(runtime: Runtime, fn: FunctionView, locations: Sour
   const entry = `entry.${symbol}`;
   const args = params.map((type, i) => mod.local.get(i, type));
   const call = mod.return_call(symbol, [runtime.root(), ...args], result);
-  const wrapper = mod.addFunction(entry, binaryen.createType(params), result, [], call);
+  const wrapper = mod.addFunction(
+    entry,
+    binaryen.createType(params),
+    result,
+    [],
+    call,
+  );
   locations.attach(wrapper, new Map([[call, fn.span]]));
   mod.addFunctionExport(entry, fn.exportName);
 }
@@ -65,7 +79,11 @@ class FunctionEmitter {
   sequence(items: Expr[]): Expr {
     if (!items.length) return this.mod.nop();
     if (items.length === 1) return items[0]!;
-    return this.mod.block(null, items, binaryen.getExpressionType(items[items.length - 1]!));
+    return this.mod.block(
+      null,
+      items,
+      binaryen.getExpressionType(items[items.length - 1]!),
+    );
   }
 
   private expression(node: IR, tail = false): Expr {
@@ -73,7 +91,8 @@ class FunctionEmitter {
     // A Wasm call returning no values still has a normal successor. A Voyd
     // never-typed call must be usable even in a value-producing branch.
     const result =
-      node.type === "never" && binaryen.getExpressionType(value) !== binaryen.unreachable
+      node.type === "never" &&
+      binaryen.getExpressionType(value) !== binaryen.unreachable
         ? this.sequence([this.discard(value), this.mod.unreachable()])
         : value;
     // Keep the most precise location when a one-item block or no-op
@@ -87,14 +106,7 @@ class FunctionEmitter {
     switch (node.kind) {
       case "literal": {
         if (typeof node.value === "string") {
-          return this.primitive({
-            kind: "runtime",
-            op: "string",
-            args: [],
-            span: node.span,
-            type: node.type,
-            data: { name: node.value },
-          });
+          return runtime.string(node.span, node.value);
         }
         return literal(mod, node);
       }
@@ -113,7 +125,11 @@ class FunctionEmitter {
           const result = this.expression(part, tail);
           return node.type === "void" ? this.discard(result) : result;
         };
-        return mod.if(this.expression(node.condition), branch(node.yes), branch(node.no));
+        return mod.if(
+          this.expression(node.condition),
+          branch(node.yes),
+          branch(node.no),
+        );
       }
       case "while":
         return this.loop(node);
@@ -125,7 +141,8 @@ class FunctionEmitter {
       }
       case "return": {
         const result = this.leave(this.expression(node.value, true));
-        if (binaryen.getExpressionType(result) === binaryen.unreachable) return result;
+        if (binaryen.getExpressionType(result) === binaryen.unreachable)
+          return result;
         return this.fn.result === "void"
           ? this.sequence([this.discard(result), mod.return()])
           : mod.return(result);
@@ -142,7 +159,8 @@ class FunctionEmitter {
       case "call":
         return this.call(node, tail);
       case "runtime": {
-        if (node.op === "panic") return runtime.panic(node.span, node.data?.name ?? "panic");
+        if (node.op === "panic")
+          return runtime.panic(node.span, node.data?.name ?? "panic");
         return this.primitive(node);
       }
     }
@@ -151,6 +169,7 @@ class FunctionEmitter {
   private primitive(node: Extract<IR, { kind: "runtime" }>): Expr {
     return this.runtime.invoke({
       op: node.op,
+      intrinsic: node.intrinsic,
       site: {
         ...node.data,
         span: node.span,
@@ -166,7 +185,8 @@ class FunctionEmitter {
     let last = items.length - 1;
     // Unit literals at the end of a void body require no work after a call.
     if (tail && this.fn.result === "void") {
-      while (items[last]?.kind === "literal" && items[last]?.type === "void") last--;
+      while (items[last]?.kind === "literal" && items[last]?.type === "void")
+        last--;
     }
     return this.sequence(
       items.map((item, i) => {
@@ -185,12 +205,16 @@ class FunctionEmitter {
 
   private discard(value: Expr): Expr {
     const type = binaryen.getExpressionType(value);
-    return type === binaryen.none || type === binaryen.unreachable ? value : this.mod.drop(value);
+    return type === binaryen.none || type === binaryen.unreachable
+      ? value
+      : this.mod.drop(value);
   }
 
   private slotType(slot: number): Type {
-    const id = this.fn.params[slot] ?? this.fn.locals[slot - this.fn.params.length];
-    if (id === undefined) throw new Error(`Missing slot ${slot} of ${this.fn.id}`);
+    const id =
+      this.fn.params[slot] ?? this.fn.locals[slot - this.fn.params.length];
+    if (id === undefined)
+      throw new Error(`Missing slot ${slot} of ${this.fn.id}`);
     return valueType(id);
   }
 
@@ -205,7 +229,11 @@ class FunctionEmitter {
     return mod.block(labels.done, [
       mod.loop(
         labels.next,
-        this.sequence([mod.br_if(labels.done, mod.i32.eqz(condition)), body, mod.br(labels.next)]),
+        this.sequence([
+          mod.br_if(labels.done, mod.i32.eqz(condition)),
+          body,
+          mod.br(labels.next),
+        ]),
       ),
     ]);
   }
@@ -255,6 +283,10 @@ class FunctionEmitter {
     const leave = runtime.frame("leave");
     if (type === binaryen.none) return this.sequence([value, leave]);
     const slot = this.temporary(type);
-    return this.sequence([mod.local.set(slot, value), leave, mod.local.get(slot, type)]);
+    return this.sequence([
+      mod.local.set(slot, value),
+      leave,
+      mod.local.get(slot, type),
+    ]);
   }
 }
