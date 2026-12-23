@@ -1,0 +1,11 @@
+{
+  "name": "@voyd-lang/benchmarks",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "bench": "node runner/main.mjs"
+  },
+  "dependencies": {
+    "@voyd-lang/sdk": "^0.3.1"
+  }
+}

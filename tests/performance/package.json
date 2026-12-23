@@ -7,10 +7,12 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test:perf": "vitest run --config ../../vitest.config.ts --testTimeout 300000 src",
-    "bench:editor": "node --conditions=voyd-source --import tsx scripts/language-server.mjs"
+    "bench:editor": "node --conditions=voyd-source --import tsx scripts/language-server.mjs",
+    "check:binaryen": "node --conditions=voyd-source --import tsx scripts/binaryen-growth.mjs"
   },
   "dependencies": {
     "@voyd-lang/sdk": "^0.3.1",
-    "@voyd-lang/language-server": "^0.3.1"
+    "@voyd-lang/language-server": "^0.3.1",
+    "binaryen": "^125.0.0"
   }
 }

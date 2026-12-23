@@ -15,6 +15,16 @@ node apps/cli/bin/vt.js --run example.voyd
 
 The [example](example.voyd) returns `42`. The source CLI runs the TypeScript compiler directly. After `npm run build`, `node apps/cli/bin/voyd.js` uses the compiled distribution.
 
+To install this checkout globally after `npm ci`, run
+
+```sh
+npm run install:global
+voyd --version
+vt --run example.voyd
+```
+
+Both commands use the same bundled compiler, host and standard library. The install is independent of the checkout. Rerun it to pick up changes. To select a writable npm prefix, use `npm run install:global -- --prefix "$HOME/.local"` and include `$HOME/.local/bin` on your PATH. On POSIX, add `--pin-node` to bind the commands to the current Node executable if Node 26 is unavailable on the destination PATH. Reinstall if you move that executable. Remove the CLI with `npm uninstall -g @voyd-lang/cli`, passing the same `--prefix` if specified.
+
 ```voyd
 fn distance(a: i32, b: i32) -> i32
   if a > b then: a - b else: b - a
@@ -43,6 +53,7 @@ Run `node apps/cli/bin/vt.js bootstrap my-project --template console` to create 
 - [Standard library](docs/rewrite/stdlib.md), [web](docs/rewrite/web.md), [VX](docs/rewrite/vx.md) and [data formats](docs/rewrite/data.md)
 - [Compiler boundary](docs/architecture/codegen-semantics-boundary.md), [runtime ABI](docs/rewrite/abi.md) and [design decisions](docs/rewrite/decisions.md)
 - [Rewrite verification, results and commands for a fresh clone](docs/rewrite/verification.md)
+- [HTTP server and raytracing benchmarks against Rust, Swift, Java and Go](apps/benchmarks/README.md)
 
 ## Check the checkout
 

@@ -11,6 +11,8 @@
   "type": "module",
   "packageManager": "npm@11.5.2",
   "scripts": {
+    "install:global": "node scripts/install-cli.mjs",
+    "bench": "node apps/benchmarks/runner/main.mjs",
     "bundle:sources": "node scripts/bundle-sources.mjs",
     "prepare": "npm run bundle:sources",
     "prebuild": "npm run bundle:sources",

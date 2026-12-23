@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
-  lstatSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -11,15 +10,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { build, createServer } from "vite";
-import { validateArchive } from "../release/archive.mjs";
-import {
-  readJson,
-  releaseTargets,
-  repoRoot,
-  writeJson,
-} from "../release/manifest.mjs";
+import { installGlobalCli } from "../release/global-cli.mjs";
+import { installArchives } from "../release/local-packages.mjs";
+import { readJson, repoRoot, writeJson } from "../release/manifest.mjs";
 import { run } from "./run.mjs";
 
 const products = ["@voyd-lang/cli", "@voyd-lang/sdk", "@voyd-lang/markdown"];
@@ -35,76 +29,41 @@ run("turbo", [
 ]);
 const root = mkdtempSync(join(realpathSync(tmpdir()), "voyd-distribution-"));
 try {
-  installArchives();
+  checkGlobalCli();
+  installArchives(root, products);
   writeConsumers();
   checkConsumers();
   await checkBrowser();
   console.log(
-    "Verified the installed CLI, Markdown adapter, SDK and Vite browser imports.",
+    "Verified the global and local CLI, Markdown adapter, SDK and Vite browser imports.",
   );
 } finally {
   rmSync(root, { recursive: true, force: true });
 }
 
-function installArchives() {
-  // Use the exact third-party packages installed by npm ci. --install-links
-  // copies them into this project, so no imports use workspace symlinks or
-  // rely on registry metadata being available in the user's npm cache.
-  const names = new Set(products);
-  const workspaces = [];
-  const dependencies = {};
-  for (const name of names) {
-    const location = join(repoRoot, "node_modules", name);
-    const pkg = readJson(join(location, "package.json"));
-    for (const dep of Object.keys(pkg.dependencies ?? {})) names.add(dep);
-    if (Object.hasOwn(releaseTargets, name)) workspaces.push(name);
-    else dependencies[name] = pathToFileURL(location).href;
-  }
-  const archives = JSON.parse(
-    npm(repoRoot, [
-      "pack",
-      "--pack-destination",
-      root,
-      "--json",
-      ...workspaces.flatMap((name) => ["--workspace", name]),
-    ]),
-  );
-  assert.equal(archives.length, workspaces.length);
-  for (const archive of archives) {
-    validateArchive(archive);
-    dependencies[archive.name] = `file:./${archive.filename}`;
-  }
-  writeJson(join(root, "package.json"), {
-    name: "voyd-distribution-consumer",
-    private: true,
-    type: "module",
-    dependencies,
-  });
-  npm(root, ["install", "--install-links", "--no-audit", "--no-fund"]);
-  for (const name of names) {
-    assert(
-      lstatSync(join(root, "node_modules", name)).isDirectory(),
-      `Linked dependency ${name}`,
+function checkGlobalCli() {
+  // Run before populating the consumer. A missing bundled dependency must
+  // never be resolved by walking up to the consumer's node_modules.
+  const prefix = join(root, "global");
+  installGlobalCli({ prefix });
+  const cli = (name, args) =>
+    execFileSync(
+      process.platform === "win32"
+        ? join(prefix, name + ".cmd")
+        : join(prefix, "bin", name),
+      args,
+      { cwd: root, shell: process.platform === "win32" },
     );
-  }
-  console.log(
-    `Installed ${archives.length} Voyd tarballs in an isolated consumer.`,
+  writeFileSync(
+    join(root, "global.voyd"),
+    "pub fn main() -> i32\n  [6, 7].len() + 40\n",
   );
-}
-
-function npm(cwd, args) {
-  const cli = process.env.npm_execpath;
-  return execFileSync(
-    cli ? process.execPath : "npm",
-    [
-      ...(cli ? [cli] : []),
-      ...args,
-      "--offline",
-      "--ignore-scripts",
-      "--cache",
-      join(root, ".cache"),
-    ],
-    { cwd, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
+  const wasm = cli("voyd", ["--opt", "--emit-wasm", "global.voyd"]);
+  assert(WebAssembly.validate(wasm));
+  writeFileSync(join(root, "global.wasm"), wasm);
+  assert.equal(
+    cli("vt", ["--run-wasm", "global.wasm"]).toString().trim(),
+    "42",
   );
 }
 

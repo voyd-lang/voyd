@@ -1,0 +1,94 @@
+//! Four samples per pixel, three spheres, a tiled floor and two reflected rays.
+use std::math
+
+object Vec { x: f64, y: f64, z: f64 }
+
+fn vec(x: f64, y: f64, z: f64) -> Vec
+  Vec { x, y, z }
+
+fn add(a: Vec, b: Vec) -> Vec
+  vec(a.x + b.x, a.y + b.y, a.z + b.z)
+
+fn scale(v: Vec, k: f64) -> Vec
+  vec(v.x * k, v.y * k, v.z * k)
+
+fn dot(a: Vec, b: Vec) -> f64
+  a.x * b.x + a.y * b.y + a.z * b.z
+
+fn unit(v: Vec) -> Vec
+  scale(v, 1.0 / math::sqrt(dot(v, v)))
+
+let left = vec(-1.9, -0.1, 1.3)
+let middle = vec(0.2, 0.25, 2.5)
+let right = vec(1.8, -0.35, 0.6)
+let light = vec(-0.48, 0.8, -0.36)
+let miss = 10000.0
+
+fn sphere(origin: Vec, direction: Vec, center: Vec, radius: f64) -> f64
+  let offset = add(origin, scale(center, -1.0))
+  let b = dot(offset, direction)
+  let discriminant = b * b - dot(offset, offset) + radius * radius
+  if discriminant < 0.0:
+    return miss
+  let t = -b - math::sqrt(discriminant)
+  if t > 0.0001 then: t else: miss
+
+fn nearest(origin: Vec, direction: Vec) -> f64
+  let a = sphere(origin, direction, left, 0.9)
+  let b = sphere(origin, direction, middle, 1.25)
+  let c = sphere(origin, direction, right, 0.65)
+  math::min(a, math::min(b, c))
+
+fn sky(direction: Vec) -> Vec
+  add(vec(239.0, 226.0, 213.0), scale(vec(-310.0, -184.0, 40.0), direction.y))
+
+fn trace(origin: Vec, direction: Vec, depth: i32) -> Vec
+  let a = sphere(origin, direction, left, 0.9)
+  let b = sphere(origin, direction, middle, 1.25)
+  let c = sphere(origin, direction, right, 0.65)
+  let plane = if direction.y < -0.0001 then: (-1.0 - origin.y) / direction.y else: miss
+  let t = math::min(plane, math::min(a, math::min(b, c)))
+  if t >= miss:
+    return sky(direction)
+  let p = add(origin, scale(direction, t))
+  var normal = vec(0.0, 1.0, 0.0)
+  var color = vec(48.0, 61.0, 94.0)
+  if t == plane:
+    let tile = math::floor(p.x).to_i32() + math::floor(p.z).to_i32()
+    if tile % 2 == 0:
+      color = vec(233.0, 222.0, 198.0)
+  else:
+    let center = if t == a then: left else: if t == b then: middle else: right
+    normal = unit(add(p, scale(center, -1.0)))
+    color = if t == a then: vec(253.0, 75.0, 57.0) else: if t == b then: vec(26.0, 183.0, 186.0) else: vec(255.0, 171.0, 24.0)
+  let start = add(p, scale(normal, 0.0001))
+  let reflected = add(direction, scale(normal, -2.0 * dot(direction, normal)))
+  let lit = nearest(start, light) == miss
+  let diffuse = if lit then: math::max(0.0, dot(normal, light)) else: 0.0
+  var shine = if lit then: math::max(0.0, dot(reflected, light)) else: 0.0
+  for i in 0..<6:
+    shine = shine * shine
+  let base = add(scale(color, 0.21 + 0.79 * diffuse), scale(vec(255.0, 255.0, 255.0), shine))
+  if depth == 0:
+    return base
+  let weight = if t == plane then: 0.18 else: 0.32
+  add(scale(base, 1.0 - weight), scale(trace(start, reflected, depth - 1), weight))
+
+fn channel(value: f64) -> i32
+  math::min(255, math::max(0, (value * 0.25 + 0.5).to_i32()))
+
+pub fn render(width: i32, height: i32, phase: i32) -> Bytes
+  var pixels = ByteBuffer()
+  let camera = vec(phase.to_f64() * 0.15, 0.45, -5.0)
+  let h = height.to_f64()
+  for row in 0..<height:
+    for col in 0..<width:
+      var rgb = vec(0.0, 0.0, 0.0)
+      for sample in 0..<4:
+        let x = (col.to_f64() + 0.25 + (sample % 2).to_f64() * 0.5 - width.to_f64() * 0.5) / h
+        let y = (h * 0.5 - row.to_f64() - 0.25 - (sample / 2).to_f64() * 0.5) / h - 0.045
+        rgb = add(rgb, trace(camera, unit(vec(x, y, 1.25)), 2))
+      pixels.push(channel(rgb.x))
+      pixels.push(channel(rgb.y))
+      pixels.push(channel(rgb.z))
+  pixels.as_bytes()

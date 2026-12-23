@@ -1,0 +1,6 @@
+/out/
+/swift/.build/
+/swift/.swiftpm/
+/rust/target/
+
+/build/

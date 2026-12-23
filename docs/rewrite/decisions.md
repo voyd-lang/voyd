@@ -57,6 +57,12 @@
 - Keep Voyd syntax and indentation active in Restricted Mode. Start the language server after the workspace is trusted, since it follows imports to read other files.
 - Check written branches before reporting missing alternatives. This keeps pattern bindings available during editing. Exhaustiveness remains mandatory. Query member types for one source token on demand and prefer the declaration's own environment over callers' specializations. In an unfinished overload, tentative receiver types can inform completion without committing tentative diagnostics or bindings.
 
+## Distribution and measurement
+
+- Build the global CLI from the locked workspace dependency graph. Pack runtime dependencies alongside the command so it works outside the repository, even if a different compiler with the same version is published. Keep Node selection in the installer. Only the optional POSIX pinned install rewrites the staged launchers.
+- Use Binaryen to assemble, validate, optimize and serialize WasmGC. The compiler builds the runtime from its own WAT and lowers typed functions with Binaryen expressions. Keep GC binding declarations inside the library, and avoid views into Binaryen's Emscripten heap. A [separate stress probe](../../tests/performance/scripts/binaryen-growth.mjs) forces growth across type building and module emission.
+- Measure the [server and renderer](../../apps/benchmarks/README.md) independently. A server result includes HTTP, decoding and serialization in the language's normal host. The renderer is self-contained. Compare identical raw RGB bytes before accepting timings. Keep external toolchains out of the default test lane.
+
 ## Portable runtime
 
 - Use Binaryen to assemble compiler-owned WasmGC helpers, add typed functions with its expression API, validate, optionally optimize and serialize the module. Escape passive data as bytes. Never interpolate source text as instructions.
