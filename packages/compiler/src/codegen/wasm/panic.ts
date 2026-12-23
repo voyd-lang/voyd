@@ -6,18 +6,14 @@ export function panics(r: Names, hasRuntime: boolean) {
   r.id("panic");
   r.id("Integer overflow");
   r.id("Integer division by zero");
-  const reset = hasRuntime
-    ? "(call $abortActive)"
-    : r.instrument
-      ? "(global.set $live (i32.const 0))"
-      : "";
   return `
     (global $error.site (mut i32) (i32.const -1))
     (global $error.text (mut eqref) (ref.null eq))
     (func $panicSite (result i32) (global.get $error.site))
     (func $panicMessage (result eqref) (global.get $error.text))
     (func $resetPanic
-      ${reset}
+      ${hasRuntime ? "(call $abortActive)" : ""}
+      ${r.instrument ? "(global.set $live (global.get $paused))" : ""}
       (global.set $error.site (i32.const -1))
       (global.set $error.text (ref.null eq)))
     (func $panic (param $s i32) (param $msg eqref)

@@ -121,10 +121,10 @@ function clauses(r: Names): string {
       (local.set $body (call $parent (local.get $frame)))
       ;; The final operation of a clause can reuse the original prompt.
       (if (ref.eq (local.get $frame) (local.get $k))
-        (then (return_call $go (local.get $body) (local.get $answer))))
+        (then (return_call $resumeState (local.get $body) (local.get $answer))))
       (call $connect (local.get $frame) (call $parent (local.get $p)))
       (call $connect (local.get $p) (local.get $k))
-      (return_call $go (local.get $body) (local.get $answer)))
+      (return_call $resumeState (local.get $body) (local.get $answer)))
 
     (func $abandonClause (param $k eqref)
       (local $token (ref null $Token))
@@ -156,7 +156,7 @@ function exits(r: Names) {
       (local.set $next (struct.get $Delimiter $exit (call $delimiter (local.get $p))))
       (call $unwind (local.get $k) (local.get $next))
       (if (call $len (local.get $a)) (then (local.set $value (call $at (local.get $a) (i32.const 0)))))
-      (return_call $go (local.get $next)
+      (return_call $resumeState (local.get $next)
         (call $obj (i32.const ${Kind.Escape}) (call $siteName (local.get $s)) (local.get $value))))
     (func $op.is_escape (param $s i32) (param $a eqref) (result eqref)
       (local $v eqref)

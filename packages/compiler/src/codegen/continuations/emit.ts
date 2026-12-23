@@ -89,7 +89,7 @@ export function emitTargets(runtime: Runtime) {
     const call = runtime.artifact.functions[fn.id].suspending
       ? mod.return_call(symbol, [...start(mod, parent()), ...args], eqref)
       : mod.return_call(
-          "go",
+          "resumeState",
           [
             parent(),
             runtime.box(
@@ -220,7 +220,7 @@ class Segments extends FunctionEmitter {
           return value;
         const boxed = runtime.box(this.source.result, value);
         return this.forward({
-          name: "go",
+          name: "resumeState",
           args: [this.parent(), boxed],
           tail: true,
           site: exit.value,

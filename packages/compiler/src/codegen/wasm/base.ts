@@ -98,6 +98,7 @@ function metrics(r: Names) {
   if (!r.instrument) return "(func $enter) (func $leave)";
   return `
     (global $live (mut i32) (i32.const 0))
+    (global $paused (mut i32) (i32.const 0))
     (global $peak (mut i32) (i32.const 0))
     (func $enter
       (global.set $live (i32.add (global.get $live) (i32.const 1)))

@@ -75,7 +75,7 @@ def run_builds(folder):
     if adapters != {"debug", "optimized"}:
         raise AssertionError(f"Incomplete adapter coverage {adapters}")
     print(f"Wasmtime passed {dict(counts)} without guest imports")
-    print("Native adapter, one-shot resumption and cancellation passed in both modes")
+    print("Native adapter, resumption, cancellation and panic isolation passed in both modes")
     print("Stack switching and Wasm exceptions disabled")
 
 
@@ -280,18 +280,47 @@ def check_adapter(store, module, driver, artifact):
     if calls != [14, 7]:
         raise AssertionError(f"Initializer was replayed, saw calls {calls}")
 
-    # Drop a live local clause, then reenter the same instance to completion.
-    with link_entry(store, instance, driver, exports["resume_waiting"]) as step:
+    check_isolation(store, instance, driver, artifact)
+
+
+def check_isolation(store, instance, driver, artifact):
+    """Keep one clause live while other callers on this instance unwind."""
+    exports = instance.exports(store)
+    entry = exports["resume_waiting"]
+    frames = exports["$metric.liveFrames"]
+    with link_entry(store, instance, driver, entry) as step:
         step("start")
         expect_request(step, artifact, "database.query", 3)
-        frames = exports["$metric.liveFrames"]
-        if frames(store) == 0:
+        parked = frames(store)
+        if parked == 0:
             raise AssertionError("Expected suspended callers")
-        step("cancel")
-        check_consumed(step)
-        if frames(store) != 0:
-            raise AssertionError("Cancellation left live callers")
-        step("start")
+        with link_entry(store, instance, driver, entry) as other:
+            other("start")
+            expect_request(other, artifact, "database.query", 3)
+            if frames(store) != 2 * parked:
+                raise AssertionError("Overlapping requests lost saved callers")
+            other("cancel")
+            check_consumed(other)
+            if frames(store) != parked:
+                raise AssertionError("Cancellation disturbed another request")
+
+            # Adding the response to the caller's captured 3 must overflow.
+            other("start")
+            expect_request(other, artifact, "database.query", 3)
+            try:
+                other("resume", 2**31 - 1)
+            except Trap:
+                if exports["$panicSite"](store) < 0:
+                    raise
+                if "overflow" not in panic_message(store, instance):
+                    raise AssertionError("Expected an integer overflow")
+                other("reset")
+            else:
+                raise AssertionError("Overflow did not trap on resume")
+            check_consumed(other)
+            if frames(store) != parked:
+                raise AssertionError("Trap cleanup disturbed another request")
+
         expect_request(step, artifact, "database.query", 3)
         step("resume", 18)
         check_consumed(step)

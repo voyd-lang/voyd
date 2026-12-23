@@ -17,6 +17,7 @@ import { format } from "./format.js";
 import { messagepack } from "./messagepack.js";
 import { metadata } from "./metadata.js";
 import { MetadataImage } from "./metadata-image.js";
+import { outcomes } from "./outcomes.js";
 import { assertions, panics } from "./panic.js";
 import { records } from "./records.js";
 import { shapes } from "./shapes.js";
@@ -74,6 +75,7 @@ function runtimeHelpers(program: Program) {
   return [
     calls(program),
     assertions(program),
+    outcomes(program),
     program.backend.helpers(program),
     records(program),
     collections(program),

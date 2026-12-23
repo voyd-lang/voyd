@@ -28,8 +28,7 @@ export function frames(r: Names, count: number) {
     (global $active (mut eqref) (ref.null eq))
     (func $abortActive
       (call $unwind (global.get $active) (ref.null eq))
-      (global.set $active (ref.null eq))
-      ${r.instrument ? "(global.set $live (global.get $paused))" : ""})
+      (global.set $active (ref.null eq)))
     (func $parent (param $k eqref) (result eqref)
       (struct.get $Frame $parent (ref.cast (ref $Frame) (local.get $k))))
     (func $connect (param $k eqref) (param $parent eqref)
@@ -62,7 +61,7 @@ export function frames(r: Names, count: number) {
     (func $sync (param $id i32) (param $args eqref) (result eqref)
       (return_call $call (local.get $id) (local.get $args)
         (call $guard (i32.const ${Frame.Sync}) (i32.const 0) (ref.null eq) (i32.const 1))))
-    (func $go (param $k eqref) (param $v eqref) (result eqref)
+    (func $resumeState (param $k eqref) (param $v eqref) (result eqref)
       (local $code i32) (local $next eqref)
       (loop $pop
         (global.set $active (local.get $k))

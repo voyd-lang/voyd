@@ -10,9 +10,11 @@ export type EmitBody = (runtime: Runtime, locations: SourceLocations) => void;
  * it will emit before the linker seals the module's site and string tables.
  * A native stack backend could keep the original structured body here.
  *
- * The module-level contract is the public outcome protocol plus internal
- * synchronous calls ($sync) and trap cleanup ($abortActive). Only the
- * backend knows how to capture, resume, unwind and dispatch an activation. */
+ * The shared outcome protocol receives an opaque eqref via $makeRequest.
+ * The backend supplies $resumeState, $cancelState, $pendingClauses and
+ * $forkState. Only resume and cancellation consume that state. It also
+ * supplies callback dispatch ($apply and $sync) and trap cleanup
+ * ($abortActive). No other runtime helper inspects a saved activation. */
 export interface ContinuationBackend {
   prepare(input: {
     fn: FunctionView;
