@@ -1,3 +1,4 @@
+import { typeText } from "./type-text.js";
 import type { Expr, Expression } from "../parser/ast.js";
 import { CompileError, fail, type Span } from "../source.js";
 import type { Body } from "./body.js";
@@ -51,7 +52,7 @@ export function binary(
   if (op === "+" && operand.id === "String")
     return { type, ir: runtime(span, "concat", "String", [left.ir, other.ir]) };
   if (!isNumber(operand) && !(compare && operand.id === "bool"))
-    fail(span, "Operator " + op + " cannot be applied to " + operand.id);
+    fail(span, "Operator " + op + " cannot be applied to " + typeText(operand));
   return {
     type,
     ir: {
@@ -115,7 +116,7 @@ function equal(b: Body, comparison: Equality): Value {
       },
     };
   if (!hasEquality(b, common))
-    fail(span, "Type " + common.id + " has no equality implementation");
+    fail(span, "Type " + typeText(common) + " has no equality implementation");
   const eq = runtime(span, "equal", "bool", [snapshot(lhs), rhs.ir], {
     types: [common.id],
   });
@@ -143,7 +144,7 @@ function comparisonType(b: Body, { left, right, span }: Equality): Ty {
   const toLeft = b.relations.fits(rhs, lhs, b.scope.module);
   const toRight = b.relations.fits(lhs, rhs, b.scope.module);
   if (!toLeft && !toRight)
-    fail(span, "Cannot compare " + lhs.id + " with " + rhs.id);
+    fail(span, "Cannot compare " + typeText(lhs) + " with " + typeText(rhs));
   if (!toRight) return lhs;
   if (!toLeft) return rhs;
   // A trait object nested in an otherwise identical record or tuple can
@@ -152,7 +153,14 @@ function comparisonType(b: Body, { left, right, span }: Equality): Ty {
   const rightEq = hasEquality(b, rhs);
   if (leftEq !== rightEq) return leftEq ? lhs : rhs;
   if (!leftEq)
-    fail(span, "Neither " + lhs.id + " nor " + rhs.id + " supports equality");
+    fail(
+      span,
+      "Neither " +
+        typeText(lhs) +
+        " nor " +
+        typeText(rhs) +
+        " supports equality",
+    );
   // A singleton union and its member are mutually assignable. An
   // intersection can also expose the underlying type plus a trait witness.
   if (lhs.kind === "union" && rhs.kind === "object") return lhs;
@@ -208,7 +216,7 @@ function destructure(
     const lhs = b.storage(b.expr(target));
     if (!lhs.place)
       fail(target.span, "Tuple assignment requires writable storage", "access");
-    const value = project(b, source, String(i), target.span);
+    const value = project(b, source, { name: String(i), span: target.span });
     items.push(
       assignment(b, { lhs, place: lhs.place, value, span: target.span }),
     );

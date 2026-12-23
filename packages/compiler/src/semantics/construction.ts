@@ -1,3 +1,4 @@
+import { typeText } from "./type-text.js";
 import type { Expression, TypeNode } from "../parser/ast.js";
 import { fail, type Span } from "../source.js";
 import type { Body } from "./body.js";
@@ -48,7 +49,7 @@ export function construct(
       if (named.has(name)) fail(f.span, "Duplicate field " + name);
       named.add(name);
       if (object && !field(name))
-        fail(f.span, "Unknown field " + name + " on " + object.id);
+        fail(f.span, "Unknown field " + name + " on " + typeText(object));
     }
     const hint = name === undefined ? undefined : field(name)?.type;
     const value = b.expr(f.value, hint && substitute(b.types, hint, slots));

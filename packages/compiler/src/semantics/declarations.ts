@@ -1,3 +1,4 @@
+import { typeText } from "./type-text.js";
 import type { Decl, Named } from "../parser/ast.js";
 import { fail } from "../source.js";
 import type { Candidate, Implementation, Signature } from "./catalog.js";
@@ -157,7 +158,10 @@ function checkImplementation(
     if (!catalog.implements(target, required))
       fail(
         decl.target.span,
-        trait.name + " requires " + required.id + " for the same receiver",
+        trait.name +
+          " requires " +
+          typeText(required) +
+          " for the same receiver",
         "trait",
       );
   }

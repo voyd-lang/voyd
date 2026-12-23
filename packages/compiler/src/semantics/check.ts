@@ -1,3 +1,4 @@
+import { typeText } from "./type-text.js";
 import { checkConstants, checkConstantDependencies } from "./constants.js";
 import { Definitions } from "./definitions.js";
 import { GenericOperations } from "./generic-operations.js";
@@ -285,7 +286,7 @@ export class World {
               "Missing implementation of " +
                 sig.decl.name +
                 " for " +
-                receiver.id,
+                typeText(receiver),
               "trait",
             );
           const target = this.function(c);
@@ -431,7 +432,13 @@ export class World {
       const permits = (row: Signature["row"]) =>
         row?.open || row?.types.some((t) => t.id === id);
       if ((sig.row && !permits(sig.row)) || (req && !permits(req.row)))
-        fail(span, "Effect " + id + " is outside the declared row", "effect");
+        fail(
+          span,
+          "Effect " +
+            typeText(this.types.get(id)) +
+            " is outside the declared row",
+          "effect",
+        );
       const exported =
         this.program.api.has(decl) ||
         (decl.pub &&
@@ -445,7 +452,8 @@ export class World {
       )
         fail(
           decl.nameSpan ?? decl.span,
-          "Exported function must declare effect " + id,
+          "Exported function must declare effect " +
+            typeText(this.types.get(id)),
           "effect",
         );
     }

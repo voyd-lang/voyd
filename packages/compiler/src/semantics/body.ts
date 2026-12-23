@@ -1,3 +1,4 @@
+import { display } from "./type-text.js";
 import { literalDefault, numberValue, numericHint } from "./numbers.js";
 import { StorageFlow, loopBody } from "./flow.js";
 import { rootName } from "./access.js";
@@ -37,7 +38,6 @@ import {
   type Value,
 } from "./ir.js";
 import {
-  display,
   isNumber,
   parameterType,
   type Parameter,
@@ -368,10 +368,8 @@ export class Body {
         return collection(this, e, expected);
       case "member":
         return e.optional
-          ? optionalAccess(this, e.receiver, (v) =>
-              project(this, v, e.name, span),
-            )
-          : project(this, this.expr(e.receiver), e.name, span);
+          ? optionalAccess(this, e.receiver, (v) => project(this, v, e))
+          : project(this, this.expr(e.receiver), e);
       case "record":
         return construct(this, e, expected);
       case "index":

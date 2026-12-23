@@ -1,3 +1,4 @@
+import { typeText } from "./type-text.js";
 import type { Arg } from "../parser/ast.js";
 import { fail, type Span } from "../source.js";
 import { overlaps } from "./access.js";
@@ -110,7 +111,7 @@ export function stageArguments(
       if (group && !v.type.fields.some((f) => f.name === p.decl.label))
         continue;
       const supplied = group
-        ? project(b, groupValue, p.decl.label!, arg.span)
+        ? project(b, groupValue, { name: p.decl.label!, span: arg.span })
         : v;
       // A local handler can modify the original during a default, the
       // callee or a transitive callback. Prechecked arguments
@@ -247,9 +248,9 @@ function argument(
       fail(
         span,
         "Mutable storage must match exactly: " +
-          type.id +
+          typeText(type) +
           " required, found " +
-          storage.type.id,
+          typeText(storage.type),
         "access",
       );
     if (v.path) {

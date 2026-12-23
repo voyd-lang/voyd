@@ -1,13 +1,26 @@
-import { bundledSources, type Definition, parse } from "@voyd-lang/compiler/analysis.js";
+import {
+  bundledSources,
+  type Definition,
+  parse,
+} from "@voyd-lang/compiler/analysis.js";
 import {
   CompletionItemKind as Kind,
   type CompletionItem,
 } from "vscode-languageserver/lib/node/main.js";
-import { completionContext, type CompletionContext as Context } from "./completion-context.js";
+import {
+  completionContext,
+  type CompletionContext as Context,
+} from "./completion-context.js";
 import { declarationAt } from "./declarations.js";
 import { markupCompletions } from "./markup.js";
 import { localModuleNames } from "./imports.js";
-import { covers, spanKey, type Cursor, type ProjectAnalysis } from "./project.js";
+import { isName } from "./navigation.js";
+import {
+  covers,
+  spanKey,
+  type Cursor,
+  type ProjectAnalysis,
+} from "./project.js";
 
 type Binding = { name: string; definition: Definition; module?: string };
 
@@ -16,7 +29,10 @@ export function completionsAtPosition(
 ): CompletionItem[] {
   const context = completionContext(cursor);
   if (!context) return [];
-  if (!context.markup && (cursor.triggerCharacter === "<" || cursor.triggerCharacter === "/"))
+  if (
+    !context.markup &&
+    (cursor.triggerCharacter === "<" || cursor.triggerCharacter === "/")
+  )
     return [];
   const { receiver, operator, prefix } = context;
   const names = visibleBindings(context);
@@ -30,8 +46,15 @@ export function completionsAtPosition(
     ? memberCompletions(context, names)
     : [...names.map(completion), ...keywords.map(keyword)];
   if (operator === ".") candidates.push(keyword("match"));
-  if (operator === "::" && (receiver === "src" || receiver === "self" || receiver === "super")) {
-    for (const label of localModuleNames(context.analysis, context.file, receiver)) {
+  if (
+    operator === "::" &&
+    (receiver === "src" || receiver === "self" || receiver === "super")
+  ) {
+    for (const label of localModuleNames(
+      context.analysis,
+      context.file,
+      receiver,
+    )) {
       candidates.push({ label, kind: Kind.Module });
     }
   }
@@ -39,7 +62,10 @@ export function completionsAtPosition(
     const namespace = receiver + "::";
     for (const key of Object.keys(bundledSources)) {
       if (key.startsWith(namespace)) {
-        candidates.push({ label: key.slice(namespace.length).split("::")[0]!, kind: Kind.Module });
+        candidates.push({
+          label: key.slice(namespace.length).split("::")[0]!,
+          kind: Kind.Module,
+        });
       }
     }
   }
@@ -57,19 +83,27 @@ function visibleBindings({ analysis, file, offset }: Context): Binding[] {
       (d) =>
         !d.owner &&
         covers(d.scope, file, offset) &&
-        ((d.kind !== "variable" && d.kind !== "parameter") || d.span.end <= offset),
+        ((d.kind !== "variable" && d.kind !== "parameter") ||
+          d.span.end <= offset),
     )
-    .sort((a, b) => b.scope.start - a.scope.start || b.span.start - a.span.start)
+    .sort(
+      (a, b) => b.scope.start - a.scope.start || b.span.start - a.span.start,
+    )
     .map((definition) => ({ name: definition.name, definition }));
   const imported = (analysis.imports ?? []).flatMap((item) => {
     if (!covers(item.scope, file, offset)) return [];
     const definition = analysis.byDeclaration.get(spanKey(item.definition));
-    return definition ? [{ name: item.name, definition, module: item.module }] : [];
+    return definition
+      ? [{ name: item.name, definition, module: item.module }]
+      : [];
   });
   return [...local, ...imported];
 }
 
-function memberCompletions(context: Context, names: Binding[]): CompletionItem[] {
+function memberCompletions(
+  context: Context,
+  names: Binding[],
+): CompletionItem[] {
   const { analysis, file, receiver, receiverOffset, operator } = context;
   if (!receiver) return [];
   // For a chain such as request.query. the receiver is a field reference.
@@ -84,43 +118,69 @@ function memberCompletions(context: Context, names: Binding[]): CompletionItem[]
   const subject = unwrapAlias(analysis, target);
   const qualified = operator === "::";
   if (subject.kind === "module")
-    return qualified && binding ? moduleMembers(analysis, binding).map(completion) : [];
+    return qualified && binding
+      ? moduleMembers(analysis, binding).map(completion)
+      : [];
   const display = qualified ? subject.name : ownerName(subject.type, operator);
   if (!display) return [];
   if (display.startsWith("{")) return recordFields(display);
   const declaration =
-    subject.typeDefinition && analysis.byDeclaration.get(spanKey(subject.typeDefinition));
+    subject.typeDefinition &&
+    analysis.byDeclaration.get(spanKey(subject.typeDefinition));
   const type = qualified
     ? subject
     : (declaration ??
       names.find(
         (item) =>
-          ["type", "trait"].includes(item.definition.kind) && item.definition.name === display,
+          ["type", "trait"].includes(item.definition.kind) &&
+          item.definition.name === display,
       )?.definition);
   const owner = type?.owner ? type.owner + "::" + type.name : display;
   const members = analysis.definitions.filter((item) => {
     if (!item.owner || item.owner !== owner) return false;
     if (item.span.file !== file && !item.exported) return false;
-    if (type && spanKey(item.scope) !== spanKey(type.scope) && !extendsType(analysis, item, type))
+    if (
+      type &&
+      spanKey(item.scope) !== spanKey(type.scope) &&
+      !extendsType(analysis, item, type)
+    )
       return false;
-    if (!qualified) return item.kind === "field" || (item.kind === "method" && !item.static);
+    if (!qualified)
+      return item.kind === "field" || (item.kind === "method" && !item.static);
     if (item.kind === "type") return true;
-    return item.kind === "method" && (subject.kind === "trait" ? !item.static : item.static);
+    return (
+      item.kind === "method" &&
+      (subject.kind === "trait" ? !item.static : item.static)
+    );
   });
-  return members.map((definition) => completion({ name: definition.name, definition }));
+  return members.map((definition) =>
+    completion({ name: definition.name, definition }),
+  );
 }
 
-function extendsType(analysis: ProjectAnalysis, item: Definition, type: Definition) {
+function extendsType(
+  analysis: ProjectAnalysis,
+  item: Definition,
+  type: Definition,
+) {
   if (item.kind !== "method" || type.kind === "trait") return false;
   const decl = declarationAt(analysis, item.span);
   if (decl?.kind !== "impl" || decl.target.kind !== "name") return false;
   const span = decl.target.nameSpan ?? decl.target.span;
   const target = referencedDefinition(analysis, span.file, span.start);
-  return target && spanKey(unwrapAlias(analysis, target).span) === spanKey(type.span);
+  return (
+    target && spanKey(unwrapAlias(analysis, target).span) === spanKey(type.span)
+  );
 }
 
-function referencedDefinition(analysis: ProjectAnalysis, file: string, start: number) {
-  const reference = analysis.references.find((r) => r.span.file === file && r.span.start === start);
+function referencedDefinition(
+  analysis: ProjectAnalysis,
+  file: string,
+  start: number,
+) {
+  const reference = analysis.references.find(
+    (r) => r.span.file === file && r.span.start === start,
+  );
   return reference && analysis.byDeclaration.get(spanKey(reference.definition));
 }
 
@@ -146,7 +206,7 @@ function recordFields(type: string): CompletionItem[] {
     const decl = parse({ file: "completion.voyd", source }).declarations[0];
     if (decl?.kind !== "alias" || decl.type.kind !== "record") return [];
     return decl.type.fields.map(({ name, span }) => ({
-      label: name,
+      ...spelling(name),
       kind: Kind.Field,
       detail: source.slice(span.start, span.end),
     }));
@@ -174,7 +234,9 @@ function moduleMembers(analysis: ProjectAnalysis, binding: Binding): Binding[] {
   );
   if (!decl) return [];
   return analysis.definitions.flatMap((definition) =>
-    definition.exported && !definition.owner && spanKey(definition.scope) === spanKey(decl.span)
+    definition.exported &&
+    !definition.owner &&
+    spanKey(definition.scope) === spanKey(decl.span)
       ? [{ name: definition.name, definition }]
       : [],
   );
@@ -184,7 +246,11 @@ function ownerName(type?: string, operator?: string): string | undefined {
   if (!type) return;
   // Display types may expand the transparent Optional alias.
   const inner =
-    operator === "?." ? /^(?:Optional|(?:None\|)?Some)<(.+)>(?:\|None)?$/.exec(type)?.[1] : type;
+    operator === "?."
+      ? /^(?:Optional|(?:None\s*\|\s*)?Some)<(.+)>(?:\s*\|\s*None)?$/.exec(
+          type,
+        )?.[1]
+      : type;
   return inner?.startsWith("{") ? inner : inner?.split("<")[0];
 }
 
@@ -201,11 +267,22 @@ const kinds: Record<Definition["kind"], Kind> = {
 };
 
 const completion = ({ name, definition }: Binding): CompletionItem => ({
-  label: name,
-  kind: definition.owner && definition.kind === "type" ? Kind.EnumMember : kinds[definition.kind],
+  ...spelling(name),
+  kind:
+    definition.owner && definition.kind === "type"
+      ? Kind.EnumMember
+      : kinds[definition.kind],
   detail: definition.signature,
-  documentation: definition.doc ? { kind: "markdown", value: definition.doc } : undefined,
+  documentation: definition.doc
+    ? { kind: "markdown", value: definition.doc }
+    : undefined,
 });
+
+function spelling(name: string) {
+  return isName(name)
+    ? { label: name }
+    : { label: name, insertText: "'" + name + "'" };
+}
 
 const keywords = [
   "object",
@@ -255,4 +332,7 @@ const keywords = [
   "void",
   "bool",
 ];
-const keyword = (label: string): CompletionItem => ({ label, kind: Kind.Keyword });
+const keyword = (label: string): CompletionItem => ({
+  label,
+  kind: Kind.Keyword,
+});

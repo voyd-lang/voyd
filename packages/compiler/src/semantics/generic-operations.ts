@@ -81,14 +81,14 @@ export class GenericOperations {
     covered: ReadonlyMap<string, unknown>,
   ) {
     const trait = template.trait!.id;
-    let missing: string | undefined;
+    let missing: Signature | undefined;
     this.replay(template.decl, ({ id, signature }) => {
       if (
         signature.trait?.id === trait &&
         !covered.has(id) &&
         this.rows!.requests(caller, trait, id)
       )
-        missing ??= id;
+        missing ??= signature;
     });
     return missing;
   }

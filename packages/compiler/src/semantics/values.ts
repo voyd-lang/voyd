@@ -1,3 +1,4 @@
+import { typeText } from "./type-text.js";
 import { numericHint } from "./numbers.js";
 import type { Expr, Expression } from "../parser/ast.js";
 import { fail, type Span } from "../source.js";
@@ -11,16 +12,20 @@ import { checkStorageRow, retainRows } from "./callbacks.js";
 import { fieldInputs, mergedInput } from "./callback-inputs.js";
 import { writableProjection } from "./witness.js";
 
-export function project(b: Body, v: Value, name: string, span: Span): Value {
+export function project(
+  b: Body,
+  v: Value,
+  { name, span, nameSpan }: { name: string; span: Span; nameSpan?: Span },
+): Value {
   const type = v.type.bound ?? v.type;
   const field = type.fields.find((f) => f.name === name);
-  if (!field) fail(span, "No field " + name + " on " + type.id);
+  if (!field) fail(span, "No field " + name + " on " + typeText(type));
   if (!fieldVisible(field, b.scope.module))
     fail(span, "Field " + name + " is private", "access");
-  if (field.decl) {
-    const end = span.end;
+  // Implicit projections from grouped arguments have no field token.
+  if (field.decl && nameSpan) {
     b.world.analysis.references.push({
-      span: { ...span, start: end - name.length },
+      span: nameSpan,
       definition: field.decl.nameSpan ?? field.decl.span,
     });
   }

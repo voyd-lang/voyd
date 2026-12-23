@@ -214,6 +214,58 @@ describe("Voyd editor analysis", () => {
     expect(labels).not.toContain("local");
   });
 
+  it("keeps generic names in diagnostics stable across unrelated edits", () => {
+    for (const prefix of ["", "fn keep<U>(x: U) -> U = x\n"]) {
+      const code =
+        prefix + "fn wrong<T>(x: T) -> { '$34:F': fn(limit?: T): () -> T } = 1";
+      const { analysis, doc } = project(code);
+      const [diagnostic] = analysis.diagnosticsByUri.get(uri)!;
+      expect(diagnostic!.message).toContain(
+        "Expected { '$34:F': fn(limit?: T): () -> T } but found i32",
+      );
+      expect(doc.getText(diagnostic!.range)).toBe("1");
+    }
+  });
+
+  it("uses the complete quoted field token and inserts its source spelling", () => {
+    const code = [
+      "object Book { 'book-title': String }",
+      "fn title(book: Book) -> String = book.'book-title'",
+    ].join("\n");
+    const { analysis, at, doc } = project(code);
+    expect(analysis.diagnostics).toEqual([]);
+    const member = at(code.lastIndexOf("'book-title'"));
+    const [location] = definitionsAtPosition(member);
+    expect(doc.getText(location!.range)).toBe("'book-title'");
+    expect(doc.getText(hoverAtPosition(member)!.range)).toBe("'book-title'");
+    const partial = code.slice(0, code.lastIndexOf("'book-title'"));
+    expect(
+      completionsAtPosition(project(partial).at(partial.length)),
+    ).toContainEqual(
+      expect.objectContaining({
+        label: "book-title",
+        insertText: "'book-title'",
+      }),
+    );
+  });
+
+  it("keeps grouped values linked to their bindings without inventing a field reference", () => {
+    const code = [
+      "object Box { amount: i32 }",
+      "fn total({ amount: i32 }) -> i32 = amount",
+      "fn read(source: Box) -> i32 = total(source) + source.amount",
+    ].join("\n");
+    const { analysis, at, doc } = project(code);
+    expect(analysis.diagnostics).toEqual([]);
+    const uses = referencesAtPosition({
+      ...at(code.indexOf("amount")),
+      includeDeclaration: false,
+    });
+    expect(uses.map(({ range }) => doc.getText(range))).toEqual(["amount"]);
+    const [binding] = definitionsAtPosition(at(code.indexOf("source) +") + 2));
+    expect(doc.getText(binding!.range)).toBe("source");
+  });
+
   it("shows the declaring type parameter throughout a generic body checked at several types", () => {
     const code = [
       "fn relay<U>(value: U) = keep(value)",

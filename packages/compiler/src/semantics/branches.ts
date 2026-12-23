@@ -1,3 +1,4 @@
+import { typeText } from "./type-text.js";
 import { numericHint } from "./numbers.js";
 import type { State } from "./flow.js";
 import { mergedInput } from "./callback-inputs.js";
@@ -218,7 +219,10 @@ function typeGuard(b: Body, e: Expression<"is">): Guard {
   ) {
     fail(
       target.span,
-      "Type " + chosen.id + " is not an alternative of " + input.id,
+      "Type " +
+        typeText(chosen) +
+        " is not an alternative of " +
+        typeText(input),
       "match",
     );
   }

@@ -1,3 +1,4 @@
+import { typeText } from "./type-text.js";
 import type { IR } from "./codegen-view/index.js";
 import { substituteInput } from "./callback-inputs.js";
 import { forwardCallback } from "./callbacks.js";
@@ -36,11 +37,7 @@ export function call(b: Body, e: Expression<"call">, expected?: Ty): Value {
         !trait &&
         receiver.type.fields.some((f) => f.name === callee.name && f.type.fn)
       )
-        return invokeClosure(
-          b,
-          project(b, receiver, callee.name, callee.span),
-          e,
-        );
+        return invokeClosure(b, project(b, receiver, callee), e);
       return invokeMethod(b, receiver, {
         name: callee.name,
         args,
@@ -232,7 +229,10 @@ function apply(b: Body, req: Request, m: Match): Value {
     if (t.bound && !b.relations.fits(value, sub(t.bound), b.scope.module))
       fail(
         span,
-        "Type " + value.id + " does not satisfy " + sub(t.bound).id,
+        "Type " +
+          typeText(value) +
+          " does not satisfy " +
+          typeText(sub(t.bound)),
         "trait",
       );
   }
@@ -292,7 +292,7 @@ function apply(b: Body, req: Request, m: Match): Value {
 function invokeClosure(b: Body, closure: Value, e: Expression<"call">): Value {
   const { span, args } = e;
   const fn = closure.type.fn;
-  if (!fn) fail(span, "Cannot call value of type " + closure.type.id);
+  if (!fn) fail(span, "Cannot call value of type " + typeText(closure.type));
   if (
     (e.callee.kind === "name" || e.callee.kind === "member") &&
     e.callee.args.length

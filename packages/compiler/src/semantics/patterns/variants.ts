@@ -1,3 +1,4 @@
+import { typeText } from "../type-text.js";
 import type { Pattern, TypeNode } from "../../parser/ast.js";
 import { CompileError, fail, type Span } from "../../source.js";
 import type { SymbolRef } from "../modules.js";
@@ -82,7 +83,7 @@ export function resolveVariant(
     )
       fail(
         span,
-        "Type " + name + " is not an alternative of " + input.id,
+        "Type " + name + " is not an alternative of " + typeText(input),
         "match",
       );
     return parameter;
@@ -113,7 +114,11 @@ export function resolveVariant(
             contextual(context, input, t),
         );
   if (!candidates.length)
-    fail(span, "No visible variant " + name + " matches " + input.id, "match");
+    fail(
+      span,
+      "No visible variant " + name + " matches " + typeText(input),
+      "match",
+    );
   if (candidates.length > 1) {
     fail(
       span,

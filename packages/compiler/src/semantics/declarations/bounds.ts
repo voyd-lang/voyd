@@ -1,3 +1,4 @@
+import { typeText } from "../type-text.js";
 import type { Decl } from "../../parser/ast.js";
 import { fail, type Span } from "../../source.js";
 import type { World } from "../check.js";
@@ -76,9 +77,9 @@ function boundChecker({ types, catalog }: World) {
           fail(
             span,
             "Type argument " +
-              arg.name +
+              typeText(arg) +
               " does not satisfy " +
-              bound.id +
+              typeText(bound) +
               " required by " +
               decl.name,
           );

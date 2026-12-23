@@ -62,7 +62,10 @@ tag names and attribute labels, including those from a custom library.
   source over a read-only `voyd-library:` URI. Other LSP clients need a content
   provider using the `voyd/readLibrary` request to open those targets.
 - Source spans are UTF-16 offsets. Definitions and references use token ranges,
-  including separate names in qualified paths. Rename checks the edited graph
+  including separate names in qualified paths and the full spelling of
+  single-quoted field names. Completion inserts the necessary quotes.
+  Inferred signatures and diagnostics use source-level generic names.
+  Rename checks the edited graph
   with the compiler and verifies that all occurrences still resolve to the same
   declaration. It preserves import aliases and skips renaming modules, bundled
   definitions and external dependency declarations.

@@ -1,3 +1,4 @@
+import { display, operationText } from "./type-text.js";
 import type { Expr, Expression, Handler } from "../parser/ast.js";
 import { CompileError, fail, type Span } from "../source.js";
 import { Body } from "./body.js";
@@ -14,7 +15,6 @@ import { closure, lift, freeNames } from "./functions.js";
 import { block, get, read, runtime, snapshot, type Value } from "./ir.js";
 import { emitCall, operationInfo } from "./targets.js";
 import {
-  display,
   hasParam,
   parameterType,
   same,
@@ -186,11 +186,16 @@ function planHandlers(
             resumed: context.writes,
           });
         if (!fixed?.size || e.open) return;
-        const id = b.world.operations.missing(sig, context.child.fn, selected);
-        if (id)
+        const missing = b.world.operations.missing(
+          sig,
+          context.child.fn,
+          selected,
+        );
+        if (missing)
           fail(
             e.span,
-            "Incomplete handler, missing specialization " + id,
+            "Incomplete handler, missing specialization " +
+              operationText(missing),
             "effect",
           );
       });

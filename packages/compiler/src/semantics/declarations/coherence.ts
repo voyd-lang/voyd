@@ -1,3 +1,4 @@
+import { typeText } from "../type-text.js";
 import { fail } from "../../source.js";
 import type { Implementation } from "../catalog.js";
 import type { World } from "../check.js";
@@ -21,7 +22,10 @@ export function checkCoherence(world: World) {
       if (overlap(world, current, other))
         fail(
           later.decl.target.span,
-          "Overlapping implementations of " + name + " for " + later.target.id,
+          "Overlapping implementations of " +
+            name +
+            " for " +
+            typeText(later.target),
           "trait",
         );
     }

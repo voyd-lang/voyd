@@ -1,3 +1,4 @@
+import { typeText } from "./type-text.js";
 import { fail, type Span } from "../source.js";
 import type { BoundModule } from "./modules.js";
 import {
@@ -163,7 +164,7 @@ export class Relations {
       const source = from.fields.find((f) => f.name === field.name);
       if (!source) return "Missing field " + field.name;
       if (!fieldVisible(source, m))
-        return "Field " + field.name + " is private in " + from.id;
+        return "Field " + field.name + " is private in " + typeText(from);
       if (source.optional !== field.optional) {
         const found = source.optional ? "optional" : "required";
         const expected = field.optional
@@ -183,16 +184,16 @@ export class Relations {
           "Field " +
           field.name +
           " requires " +
-          field.type.id +
+          typeText(field.type) +
           " but has type " +
-          source.type.id
+          typeText(source.type)
         );
     }
   }
 
   check(from: Ty, to: Ty, m: BoundModule, span: Span): void {
     if (this.fits(from, to, m)) return;
-    const message = "Expected " + to.id + " but found " + from.id;
+    const message = "Expected " + typeText(to) + " but found " + typeText(from);
     if (to.kind !== "record") fail(span, message);
     const source =
       from.kind === "union"
@@ -210,7 +211,7 @@ export class Relations {
       return this.types.union(options, span);
     fail(
       span,
-      "Incompatible branch types " + options.map((t) => t.id).join(" and "),
+      "Incompatible branch types " + options.map(typeText).join(" and "),
     );
   }
 }

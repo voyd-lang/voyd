@@ -1,8 +1,9 @@
+import { typeText } from "./type-text.js";
 import type { TypeInfo } from "@voyd-lang/lib/abi.js";
 import { fail, type Span } from "../source.js";
 import type { Implementation } from "./catalog.js";
 import type { World } from "./check.js";
-import { display, hasParam, same, type Ty } from "./types.js";
+import { hasParam, same, type Ty } from "./types.js";
 
 /** Check a concrete request at the caller, including all nested alternatives. */
 export function checkData(
@@ -32,7 +33,7 @@ export function checkData(
       // Recursion through a wire container is a graph edge. A direct cycle of
       // custom representations would keep converting without consuming data.
       if (wireDepth === parentDepth) {
-        fail(span, "Recursive CustomDto representation for " + display(t));
+        fail(span, "Recursive CustomDto representation for " + typeText(t));
       }
       return;
     }
@@ -57,13 +58,13 @@ export function checkData(
         if (field.decl && !field.decl.pub) {
           fail(
             span,
-            `Data shape cannot include private field ${display(t)}.${field.name}`,
+            `Data shape cannot include private field ${typeText(t)}.${field.name}`,
           );
         }
         visit(field.type, wireDepth + 1);
       }
     } else {
-      fail(span, "Unsupported data shape for " + display(t));
+      fail(span, "Unsupported data shape for " + typeText(t));
     }
     active.delete(t.id);
     complete.add(t.id);
@@ -202,7 +203,7 @@ function customFor(world: World, type: Ty): Custom | undefined {
     if (selected) {
       fail(
         impl.decl.span,
-        "Conflicting CustomDto representations for " + display(type),
+        "Conflicting CustomDto representations for " + typeText(type),
         "trait",
       );
     }

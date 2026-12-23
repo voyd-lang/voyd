@@ -1,3 +1,4 @@
+import { typeText } from "./type-text.js";
 import type { Reference } from "../api.js";
 import type { Pattern } from "../parser/ast.js";
 import { fail, type Span } from "../source.js";
@@ -115,12 +116,12 @@ function checkedPatterns(input: CoverageRequest): Analysis[] {
       .map(
         ({ path, chosen }) =>
           (path.length ? path.map((p) => p.name).join(".") + " is " : "") +
-          chosen.id,
+          typeText(chosen),
       )
       .join(" and ");
     fail(
       input.span,
-      "Non-exhaustive match. Missing " + (example || input.type.id),
+      "Non-exhaustive match. Missing " + (example || typeText(input.type)),
       "match",
     );
   }
@@ -185,7 +186,7 @@ function analyze(context: Context, root: Pattern, type: Ty): Analysis {
         shape.kind !== "tuple" ||
         pattern.items.length !== shape.args.length
       ) {
-        fail(span, "Tuple pattern does not match " + type.id, "match");
+        fail(span, "Tuple pattern does not match " + typeText(type), "match");
       }
       pattern.items.forEach((item, index) => {
         const part = shape.args[index]!;
@@ -218,7 +219,7 @@ function analyze(context: Context, root: Pattern, type: Ty): Analysis {
     } else if (!["record", "object", "intersection"].includes(shape.kind)) {
       fail(
         span,
-        "Expected a record or object for this pattern, got " + type.id,
+        "Expected a record or object for this pattern, got " + typeText(type),
         "match",
       );
     }
@@ -231,7 +232,7 @@ function analyze(context: Context, root: Pattern, type: Ty): Analysis {
       if (!member)
         fail(
           field.span,
-          "Unknown field " + field.name + " on " + target.id,
+          "Unknown field " + field.name + " on " + typeText(target),
           "match",
         );
       if (!fieldVisible(member, scope.module)) {

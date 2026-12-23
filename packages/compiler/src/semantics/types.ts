@@ -95,13 +95,6 @@ export const hasParam = (t: Ty): boolean =>
  * specificity of its argument list. */
 export const shapeHasParam = (t: Ty): boolean =>
   t.fn ? t.args.some(shapeHasParam) : hasParam(t);
-/** Hide compiler-assigned type variable IDs and namespace prefixes in
- * editor text, preserving quoted labels verbatim. */
-export const display = (t: Ty) =>
-  t.id.replace(
-    /"(?:\\.|[^"\\])*"|\$\d+:|(?:[\p{ID_Continue}-]+::)+/gu,
-    (token) => (token.startsWith('"') ? token : ""),
-  );
 export const byName = (m: BoundModule, name: string, span?: Span) =>
   m
     .lookup(name, span)

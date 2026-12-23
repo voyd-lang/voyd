@@ -1,3 +1,4 @@
+import { typeText } from "./type-text.js";
 import { literalDefault } from "./numbers.js";
 import type { FnDecl } from "../parser/ast.js";
 import { CompileError, fail, type Span } from "../source.js";
@@ -210,9 +211,9 @@ function match(
           fail(
             a.span,
             "Writable storage must match exactly. Expected " +
-              want.id +
+              typeText(want) +
               " but found " +
-              source.id,
+              typeText(source),
             "access",
           );
         if (want.fn && source.fn && want.fn.row && !want.fn.row.open)
@@ -244,7 +245,10 @@ function match(
       if (!b.relations.fits(actual, constraint, b.scope.module))
         fail(
           req.span,
-          "Type " + actual.id + " does not satisfy " + constraint.id,
+          "Type " +
+            typeText(actual) +
+            " does not satisfy " +
+            typeText(constraint),
           "trait",
         );
       score += 1;

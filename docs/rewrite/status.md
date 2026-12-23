@@ -27,6 +27,7 @@ Use Node 26 with JSPI, npm 11 and the locked dependencies. Run `npm ci --include
 - One input now contributes one callback origin even through 512 successive branch joins. The Node SDK and CLI `--debug` show original Voyd call sites, verified on a nested panic in both modes and a Deno 2.9.10 smoke run.
 - HTML variants can share a response union with JSON and explicit HTTP status values. Live web and Reading Room checks passed 7 tests. Five independent request fixtures agreed across both modes on 64 HTTP observations and 10 OpenAPI reads.
 - Checked narrower implementation promises and recursive callbacks after exposing an unhandled capability through a returned record. In 130 independent SDK checks, 86 executed to 42 and 44 were rejected with source locations. The 514 inference checks still agree across modes.
+- Generic diagnostics now retain source names across unrelated edits. Quoted members have exact token ranges, and implicit grouped projections no longer produce spurious references. All 30 editor tests passed. A replay of 8,456 editing states found no analyzer exceptions or invalid ranges.
 
 ## Next verification
 
