@@ -40,6 +40,7 @@ Run `node apps/cli/bin/vt.js bootstrap my-project --template console` to create 
 - [Run the interactive playground](apps/site/README.md)
 - [Standard library](docs/rewrite/stdlib.md), [web](docs/rewrite/web.md), [VX](docs/rewrite/vx.md) and [data formats](docs/rewrite/data.md)
 - [Compiler boundary](docs/architecture/codegen-semantics-boundary.md), [runtime ABI](docs/rewrite/abi.md) and [design decisions](docs/rewrite/decisions.md)
+- [Rewrite verification, results and commands for a fresh clone](docs/rewrite/verification.md)
 
 ## Check the checkout
 

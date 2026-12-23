@@ -165,16 +165,16 @@ shows the new revision. The 1.5× gate compares median clean and post-edit
 analysis times. Peak RSS covers the benchmark process holding both analyses.
 The retired coordinator's worker and cache counters have no equivalent here.
 
-Local measurements with Node 26.15.1 on macOS during the rewrite follow.
+Local measurements used Node 26.15.1 on macOS at `bd2e4dcd`.
 Timing and peak memory vary with the machine and compiler revision.
 
 | Entry and leaf modules | Functions in leaves | Median clean | Median post-edit | Median hover | Speedup | Peak RSS |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 501 | 42,500 | 327 ms | 162 ms | 2.9 ms | 2.02× | 1,025 MiB |
-| 1,101 | 99,000 | 797 ms | 403 ms | 6.7 ms | 1.98× | 2,430 MiB |
+| 501 | 42,500 | 329 ms | 166 ms | 3.0 ms | 1.98× | 1,046 MiB |
+| 1,101 | 99,000 | 792 ms | 413 ms | 7.1 ms | 1.92× | 2,693 MiB |
 
 Before caching syntax, median post-edit times on these workloads were 233 ms
 and 556 ms. To measure the built language server, first run `npm run build`,
 then use the same environment variables with
 `node tests/performance/scripts/language-server.mjs`. That run measured
-133 ms and 353 ms after edits, with speedups of 1.93× and 1.70×.
+139 ms and 314 ms after edits, with speedups of 1.87× and 1.91×.

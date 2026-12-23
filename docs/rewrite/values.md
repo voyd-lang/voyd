@@ -66,19 +66,19 @@ The first two rows held for both 128 and 8,192 replacement rounds with either ch
 
 Tail recursion reached one live frame at depths 1,024 and 1,000,000. The non-tail control reached 9 frames at depth 8 and 65 at depth 64. A handler called a second recursive function while a depth-24 computation was suspended. The two overlapping descents reached 52 live frames and resumed to return 48.
 
-The separate optimized timing run omitted instrumentation and compilation time. Each sample includes SDK invocation and instance setup. After two warmups per case, seven samples per case alternated order. At 8,192 rounds the median times for separate and chained writes were 1.071 ms and 1.071 ms for a unique owner, and 1.083 ms and 1.069 ms with a snapshot. Machine load affects the timings. Only checksums and counters determine pass or failure.
+The separate optimized timing run omitted instrumentation and compilation time. Each sample includes SDK invocation and instance setup. After two warmups per case, seven samples per case alternated order. At 8,192 rounds the median times for separate and chained writes were 1.080 ms and 1.115 ms for a unique owner, and 1.074 ms and 1.082 ms with a snapshot. Machine load affects the timings. Only checksums and counters determine pass or failure.
 
 ## Cross-revision timings
 
-I built the public Node SDK in an isolated archive of `c3d72f9d` and in the rewrite. These are medians in milliseconds for nine warm samples per case, after two warmups. Each sample called the optimized, uninstrumented program through the SDK in a fresh instance, in alternating order, and checked the result. Both processes used the same Node version and machine described above.
+I built the public Node SDK in an isolated archive of `c3d72f9d` and in the rewrite at `bd2e4dcd`. These are medians in milliseconds for nine warm samples per case, after two warmups. Each sample called the optimized, uninstrumented program through the SDK in a fresh instance, in alternating order, and checked the result. Both processes used the same Node version and machine described above.
 
 | Workload | Starting revision | Rewrite |
 | --- | ---: | ---: |
-| Tail recursion, 1,024 steps | 0.075 | 0.012 |
-| Tail recursion, 1,000,000 steps | 0.303 | 0.470 |
-| Two mutable counters, 1,000,000 iterations | 0.310 | 0.472 |
-| String dictionary, 128 rounds | 0.114 | 0.055 |
-| String dictionary, 8,192 rounds | 0.810 | 0.872 |
+| Tail recursion, 1,024 steps | 0.075 | 0.013 |
+| Tail recursion, 1,000,000 steps | 0.295 | 0.470 |
+| Two mutable counters, 1,000,000 iterations | 0.301 | 0.474 |
+| String dictionary, 128 rounds | 0.100 | 0.055 |
+| String dictionary, 8,192 rounds | 0.732 | 0.847 |
 
 The recursive function decrements a positive argument and increments an accumulator until zero. The iterative one does the same with `while`. The dictionary test inserts the decimal string keys “0” through “127” with their numeric values, reads “7”, then replaces “7” and “9” with the loop index by separate calls. It returns the saved value plus both final values. String keys let both libraries use their built-in key support. Only construction and optional lookup syntax differed. The earlier library lacks the same built-in integer key contract. The timing comparison uses the common unique-owner case. Only the rewrite supplies the instrumented snapshot observations above.
 
