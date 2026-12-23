@@ -70,4 +70,6 @@ Two full runs at `ee84f991` on Bunny (Apple M5 Ultra) used Node 26.15.1 with V8 
 
 JavaScript served 2.42 times as many requests per second as Voyd in both orders. Voyd took 28.8 to 30.4 times as long to render each frame. These ratios describe two different workloads.
 
+The separate [server performance study](../../docs/rewrite/server-performance.md) profiles the HTTP path and compares experimental bindings against JavaScript with the same Node listener. Those experiments do not change the six application targets.
+
 A separate V8 CPU profile over four warm Voyd frames attributed about 41% of samples to the runtime field lookup helper and 14% to vector construction. The optimized module boxes each of the three numeric components. A useful next experiment is to give known record fields fixed offsets and store the numbers directly, then rerun the same pixel checks.

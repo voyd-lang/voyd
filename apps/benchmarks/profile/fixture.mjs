@@ -61,7 +61,7 @@ export async function withRoutes(
   await started.outcome;
 }
 
-function compact(source) {
+export function compact(source) {
   // Encode the immutable numeric catalog in one lane. Stock is 2..24
   // and prices are below 5000, so this is exact for every entry.
   const from = source.indexOf("    let product = products.get(sku)");
