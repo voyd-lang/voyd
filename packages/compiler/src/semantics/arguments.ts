@@ -1,7 +1,12 @@
 import { typeText } from "./type-text.js";
 import type { Arg } from "../parser/ast.js";
 import { fail, type Span } from "../source.js";
-import { overlaps, type CallEffects } from "./access.js";
+import {
+  overlaps,
+  requestsFrom,
+  type CallEffects,
+  type RequestSite,
+} from "./access.js";
 import type { Signature } from "./catalog.js";
 import type { Body } from "./body.js";
 import { checkStorageRow, forwardCallback, retainRows } from "./callbacks.js";
@@ -76,7 +81,28 @@ export const grouped = (a: Input, p: Parameter) => !a.label && !!p.decl.label;
 /** Calls through either a declaration or a function value obey the same
  * order. Stage written arguments once, then defaults in declaration order.
  * When source and signature order already agree, Wasm stages the operands. */
-export function stageArguments(
+export function stageArguments(b: Body, plan: Plan) {
+  const enclosing = b.requestSites;
+  if (!enclosing) return prepareArguments(b, plan);
+  // Supplied expressions have already been checked in written order. Run
+  // defaults and forward indirect callback requirements at the call site.
+  // A default's declaration can live in an entirely different source file.
+  const sites: RequestSite[] = [];
+  b.requestSites = sites;
+  try {
+    const result = prepareArguments(b, plan);
+    if (sites.length)
+      enclosing.push({
+        span: plan.span,
+        canRequest: requestsFrom(sites, () => true, b.world.rows),
+      });
+    return result;
+  } finally {
+    b.requestSites = enclosing;
+  }
+}
+
+function prepareArguments(
   b: Body,
   {
     args,

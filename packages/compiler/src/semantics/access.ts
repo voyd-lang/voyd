@@ -7,20 +7,28 @@ import type { Mask, Requirements } from "./requirements.js";
 import type { Ty } from "./types.js";
 
 export type Access = { root: string; path: string; span: Span; capture?: Span };
+type Request = (trait: string, operation: string) => boolean;
 type CallLoan = {
   declaration: Span;
   path: string;
-  canRequest: (trait: string, operation: string) => boolean;
+  canRequest: Request;
 };
 export type HandlerAccess = {
   trait: string;
   operation: string;
   fn: Checked;
   loans: Loan[];
+  beforeResume?: Request;
 };
-export type Loan =
-  | CallLoan
-  | { body: Loan[]; mask: Mask; handlers: HandlerAccess[] };
+interface Scope<T> {
+  body: T[];
+  mask: Mask;
+  handlers: HandlerAccess[];
+}
+export type Loan = CallLoan | Scope<Loan>;
+export type RequestSite =
+  | { span: Span; canRequest: Request }
+  | Scope<RequestSite>;
 
 /** A field loan excludes its ancestors and descendants. A sibling field
  * remains independently accessible, including while an operation waits. */
@@ -73,6 +81,47 @@ export function lend(b: Body, paths: string[], sources: CallEffects[]) {
   }
 }
 
+/** Requests made by a clause after resume returns cannot see an outstanding
+ * loan from the resumed computation. Keep all sites, even when the same
+ * operation also occurs before resumption. Nested prompts mask or translate
+ * sites within their own bodies. The clause's public row stays unchanged. */
+export function requestsFrom(
+  sites: RequestSite[],
+  pending: (span: Span) => boolean,
+  rows: Requirements,
+): Request {
+  const sources = sites.flatMap((site) => {
+    if ("canRequest" in site)
+      return pending(site.span) ? [site.canRequest] : [];
+    const inner = requestsFrom(site.body, pending, rows);
+    // A nested handler's own resume only completes its inner body. Its
+    // enclosing clause can still hold the original loan afterwards.
+    return [
+      translate(site, inner, (handler, trait, id) =>
+        rows.requests(handler.fn, trait, id),
+      ),
+    ];
+  });
+  return (trait, id) => sources.some((request) => request(trait, id));
+}
+
+function translate(
+  { mask, handlers }: Pick<Scope<unknown>, "mask" | "handlers">,
+  request: Request,
+  through: (handler: HandlerAccess, trait: string, id: string) => boolean,
+): Request {
+  // This is first queried after inference. Reuse the reached clauses so
+  // nested scopes do not recursively rescan each inner handler per query.
+  let reached: HandlerAccess[] | undefined;
+  return (trait, id) => {
+    const excluded = mask.get(trait);
+    const visible = excluded !== "all" && !excluded?.has(id);
+    if (visible && request(trait, id)) return true;
+    reached ??= handlers.filter((h) => request(h.trait, h.operation));
+    return reached.some((handler) => through(handler, trait, id));
+  };
+}
+
 /** Crossing a handler can hide a request, translate it to another operation,
  * or start a new loan in the clause itself. Resolve the live scope tree only
  * after recursive rows and late generic clauses have settled. */
@@ -82,22 +131,18 @@ function* outward(loans: Loan[], rows: Requirements): Iterable<CallLoan> {
       yield scope;
       continue;
     }
-    const { body, handlers, mask } = scope;
+    const { body, handlers } = scope;
     for (const handler of handlers) yield* outward(handler.loans, rows);
     for (const loan of outward(body, rows)) {
-      const reached = handlers.filter(({ trait, operation }) =>
-        loan.canRequest(trait, operation),
-      );
       yield {
         ...loan,
-        canRequest(trait, id) {
-          const excluded = mask.get(trait);
-          const visible = excluded !== "all" && !excluded?.has(id);
-          return (
-            (visible && loan.canRequest(trait, id)) ||
-            reached.some(({ fn }) => rows.requests(fn, trait, id))
-          );
-        },
+        canRequest: translate(
+          scope,
+          loan.canRequest,
+          (handler, trait, id) =>
+            handler.beforeResume?.(trait, id) ??
+            rows.requests(handler.fn, trait, id),
+        ),
       };
     }
   }

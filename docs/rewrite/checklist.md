@@ -55,6 +55,7 @@ From the repository root, use `npm run test:rewrite` for the frozen harness, `np
 ## Mutation and sharing
 
 - `effects.precise-loans.callable-sibling` calls a callback field through a structural bound and a nested closure while a sibling is on loan. `effects.handler-method.rejected` checks that a method on the whole object still conflicts.
+- `effects.precise-loans.translated-after-resume` allows an outer handler to update released storage through a default argument and a translated operation. `effects.conditional-loan.rejected` covers a default that may run before resumption.
 - `runtime.storage.constructed-temporary`, `runtime.storage.operator-values`, `runtime.storage.chain-target` and `effects.precise-loans.saved-at-entry` observe a retained original after constructor calls, operator evaluation, interpolation, compound writes and handler reentry.
 - `typing.stale-guard`, `typing.stale-loop`, `typing.stale-write` and `typing.stale-projection` reject assumptions about a replaced variant. `typing.stale-install`, `typing.stale-request`, `typing.stale-handler` and `typing.stale-default` extend that rule to effectful receiver installation, repeated invocations and default arguments. `runtime.refinements` verifies safe reads and shadowed handlers.
 - `runtime.keys.witnesses` and `runtime.keys.nested-custom` use derived trait dispatch and explicit nested equality and hash implementations.

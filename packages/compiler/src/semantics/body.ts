@@ -3,7 +3,7 @@ import { literalDefault, numberValue, numericHint } from "./numbers.js";
 import { StorageFlow, loopBody } from "./flow.js";
 import { rootName } from "./access.js";
 import { coerce } from "./coercion.js";
-import type { CallReads, Loan } from "./access.js";
+import type { CallReads, Loan, RequestSite } from "./access.js";
 import { assign, binary } from "./operators.js";
 import { parameterInput, mergedInput } from "./callback-inputs.js";
 import { retainRows } from "./callbacks.js";
@@ -64,6 +64,7 @@ export class Body {
   locals = new Map<string, Binding>();
   loans: Loan[] = [];
   callReads?: CallReads;
+  requestSites?: RequestSite[];
   flow = new StorageFlow();
   revision(span: Span) {
     return this.flow.version(span);
@@ -244,9 +245,10 @@ export class Body {
     }: { operation?: string; linked?: boolean; via?: Value["input"] } = {},
   ) {
     for (const t of types) {
-      this.flow.request(
-        (trait, id) => t.id === trait && (!operation || id === operation),
-      );
+      const canRequest = (trait: string, id: string) =>
+        t.id === trait && (!operation || id === operation);
+      this.flow.request(canRequest);
+      this.requestSites?.push({ span, canRequest });
       for (const input of via?.effects?.get(t.id) ?? [undefined])
         this.world.rows.add(this.fn, span, {
           trait: t.id,
@@ -268,6 +270,10 @@ export class Body {
   }
   forward(source: Checked, span: Span, forwarding?: Forwarding) {
     this.flow.request((trait, id) => this.requests(source, trait, id));
+    this.requestSites?.push({
+      span,
+      canRequest: (trait, id) => this.world.rows.requests(source, trait, id),
+    });
     this.link(source, span, forwarding);
   }
   link(

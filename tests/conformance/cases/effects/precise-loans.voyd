@@ -99,6 +99,26 @@ pub fn completed_loan() -> i32
     let read = () => count
     read() + result
 
+fn finish(value: i32, extra: i32 = Query::get()) -> i32
+  value + extra
+
+pub fn translated_after_resume() -> i32
+  var count = 20
+  try
+    try
+      Mutate::next(~count)
+      count += 1
+      count
+    Mutate::next(resume, ~n: i32):
+      let value = finish(resume(0))
+      try
+        value + Measure::count()
+      Measure::count(tail):
+        tail(Query::get())
+  Query::get(tail):
+    count += 1
+    tail(count)
+
 pub fn before_resume() -> i32
   var count = 20
   try

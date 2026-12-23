@@ -23,7 +23,14 @@ export function checkContinuation(
       "A tail continuation must be called on every normal path through the handler",
     );
   }
-  return (span: Span) => flow.entries.get(span) === consumed;
+  return {
+    hasResumed: (span: Span) => flow.entries.get(span) === consumed,
+    pendingAtCall: (span: Span) =>
+      !!(
+        (flow.calls.get(span) ?? flow.entries.get(span) ?? available) &
+        available
+      ),
+  };
 }
 
 // The two bits record which paths reach a program point. A branch joins
@@ -39,6 +46,7 @@ class ContinuationFlow {
   /** Only a use reached exclusively after resume can see its caller's
    * storage again. A loop can reach a node in both states. */
   readonly entries = new WeakMap<Span, Paths>();
+  readonly calls = new WeakMap<Span, Paths>();
   private loop?: Loop;
   private prompt?: { exits: Paths };
 
@@ -225,6 +233,9 @@ class ContinuationFlow {
       (state, arg) => this.visit(arg.value, state),
       start,
     );
+    // A call's operations start after evaluating even its last argument.
+    if (this.mode === "resume")
+      this.calls.set(node.span, (this.calls.get(node.span) ?? 0) | after);
     if (!direct)
       return callee.kind === "member" && callee.optional
         ? start | after

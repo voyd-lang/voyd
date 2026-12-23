@@ -138,6 +138,23 @@
       ]
     },
     {
+      "id": "effects.conditional-loan",
+      "entry": "cases/effects/conditional-loan.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.conditional-loan.rejected",
+          "title": "an omitted argument can request an outer operation before a conditional resumption",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "tail(count)",
+            "code": "access",
+            "mentions": ["exclusive", "count"]
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.dependency",
       "entry": "cases/effects/dependency.voyd",
       "modes": ["debug", "optimized"],
@@ -785,6 +802,15 @@
           "expect": {
             "kind": "equals",
             "value": 42
+          }
+        },
+        {
+          "id": "effects.precise-loans.translated-after-resume",
+          "title": "default and translated requests after resumption can use the released storage",
+          "entryName": "translated_after_resume",
+          "expect": {
+            "kind": "equals",
+            "value": 66
           }
         },
         {

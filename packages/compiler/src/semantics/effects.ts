@@ -7,12 +7,12 @@ import { implicitParam } from "./calls.js";
 import type { IR } from "./codegen-view/index.js";
 import { checkContinuation, checkContinuationForm } from "./continuations.js";
 import {
+  requestsFrom,
   CallReads,
   checkConflicts,
   type HandlerAccess,
   type Loan,
 } from "./access.js";
-import type { Checked } from "./check.js";
 import { Specializations } from "./specializations.js";
 import { selectHandlers, type Selection } from "./handler-selection.js";
 import { scopedResult } from "./exits.js";
@@ -38,7 +38,9 @@ export type Continuation = {
   nonReturning: WeakSet<Expr>;
 };
 
-type BoundOperation = { callback: IR; fn: Checked; loans: Loan[] };
+type BoundOperation = Pick<HandlerAccess, "fn" | "loans" | "beforeResume"> & {
+  callback: IR;
+};
 type Plan = Selection & { installed?: () => BoundOperation };
 
 export function handle(
@@ -61,6 +63,7 @@ export function handle(
     mode: "scope",
   });
   child.enclosing = b;
+  if (b.requestSites) child.requestSites = [];
   // A lexical scope runs inside the same clause. The lifted Wasm helper
   // has its own slots, including the captured continuation handle.
   if (b.continuation) {
@@ -83,6 +86,8 @@ export function handle(
   const handlers: HandlerAccess[] = [];
   bind({ child, writes, callbacks, names, handlers, expired });
   b.loans.push({ body: child.loans, mask, handlers });
+  if (child.requestSites)
+    b.requestSites?.push({ body: child.requestSites, mask, handlers });
   // Requests within the scope have already updated the enclosing storage
   // state at the point of the call. Only the outward row remains to link.
   b.link(child.fn, span, { mask });
@@ -274,6 +279,7 @@ function bindHandlers(
       operation,
       fn: bound.fn,
       loans: bound.loans,
+      beforeResume: bound.beforeResume,
     });
     callbacks.push(bound.callback);
     names.push(operation);
@@ -408,6 +414,7 @@ function clause(
   });
   child.flow = b.flow.fork();
   const calls = (child.callReads ??= new CallReads());
+  if (mode === "resume") child.requestSites = [];
   for (const span of resumed) child.invalidate(span);
   const operation = operationInfo(b.world, sig).id;
   if (expired) child.flow.enterClause(expired, sig.trait!.id, operation);
@@ -432,9 +439,11 @@ function clause(
     resumed,
     nonReturning,
   };
-  const { writes } = child.flow.observe(() => {
+  const { writes, value: pending } = child.flow.observe(() => {
     const value = child.expr(h.body, result, result.id === "void");
-    const hasResumed = checkContinuation(h, (e) => nonReturning.has(e));
+    const { hasResumed, pendingAtCall } = checkContinuation(h, (e) =>
+      nonReturning.has(e),
+    );
     checkConflicts(b, {
       loans,
       calls,
@@ -443,6 +452,10 @@ function clause(
       operation,
     });
     child.finish(value);
+    return (
+      child.requestSites &&
+      requestsFrom(child.requestSites, pendingAtCall, b.world.rows)
+    );
   });
   if (observed) for (const written of writes) observed.add(written);
   b.link(child.fn, span);
@@ -451,6 +464,7 @@ function clause(
       .ir,
     fn: child.fn,
     loans: child.loans,
+    beforeResume: pending,
   };
 }
 
