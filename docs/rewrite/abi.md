@@ -77,7 +77,12 @@ resuming unwinds the suspended body before delivering the clause result.
 A `with` site has the same closure order. Its methods capture an installed
 receiver and take ordinary operation arguments. Readers and exclusive writers
 share an access guard across tasks until their method invocation settles.
-Child tasks inherit handlers with fresh prompt destinations.
+Child tasks inherit handlers with fresh prompt destinations. A child can use
+an inherited tail operation regardless of its result type. An inherited
+resumable operation can replace the child's answer, so it requires the
+enclosing prompt and the child to return the same type. If they differ, the
+runtime raises a located panic when the child asks for that operation. A local
+handler in the child gives the continuation its own answer type.
 
 For lexical exits from a lifted body, `escape` throws a private signal carrying
 `return`, `break` or `continue` and an optional value. A `prompt` or `with`
@@ -121,7 +126,9 @@ describes public execution, DTOs, grants and isolation limits.
   typed contract and every declared capability. Entry points, handlers and
   adapters share the same data conversion and validation layer.
 - A managed run owns a task group. Each task joins its attached children
-  and propagates unobserved failures. The group joins detached work and
+  and propagates unobserved failures. If the owner finishes and a child
+  fails without a live observer, its siblings are cancelled before joining.
+  Cancelling a pending observer releases its claim. The group joins detached work and
   reports its failures separately. Cancellation propagates through abort
   signals. A cancelled foreign wait detaches its promise callbacks from
   the suspended stack, even if the foreign promise never settles.

@@ -6,6 +6,7 @@ import { UnhandledCapabilityError } from "./errors.js";
 import type { Invocation } from "./machine.js";
 import type { EffectControl, EffectHandler } from "./options.js";
 import { waitFor } from "./suspension.js";
+import { checkCancelled } from "./task.js";
 
 export function hostCall(
   ctx: Invocation,
@@ -32,6 +33,9 @@ export function hostCall(
     throw error;
   }
   const complete = (response: unknown) => {
+    // A token can be issued while a child is live and reach this callback
+    // after its owner has cancelled it. Never end the run for that child.
+    checkCancelled(ctx.signal);
     const { ending, value } = control.take(response);
     if (ending) {
       if (!ctx.scope.end)

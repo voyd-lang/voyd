@@ -20,7 +20,19 @@ export function waitFor<T>(ctx: Invocation, result: Promise<T>): Promise<T> {
   };
   if (signal.aborted) cancel();
   else signal.addEventListener("abort", cancel, { once: true });
-  return pending.promise.finally(release);
+  // A resolved promise may still have a queued delivery. Cancellation wins
+  // until that delivery runs, even when rejecting pending is already a no-op.
+  return pending.promise.then(
+    (value) => {
+      release();
+      if (signal.aborted) throw new CancelledRunError(signal.reason);
+      return value;
+    },
+    (error) => {
+      release();
+      throw error;
+    },
+  );
 }
 
 // These callbacks capture only a mutable link, never a task, context or scope.

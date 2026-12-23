@@ -11,7 +11,7 @@ export const taskPrimitives = {
   task_await(ctx: Invocation, site: Site, [handle]: unknown[]) {
     ctx.requireAsync(site);
     const task = taskFor(ctx, site, handle);
-    return waitFor(ctx, task.observe()).then((outcome) => {
+    return task.observe(ctx).then((outcome) => {
       if (outcome.kind === "cancel") return variant("Cancelled");
       if (outcome.kind === "error") {
         const { error } = outcome;

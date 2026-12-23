@@ -9,6 +9,8 @@ type Clauses = {
 };
 type Prompt = Clauses & {
   kind: "prompt";
+  answer: string;
+  childResult?: string;
   completion?: PromiseWithResolvers<unknown>;
 };
 type Installed = Clauses & {
@@ -40,7 +42,11 @@ export function prompt(
   site: Site,
   [body, ...callbacks]: Closure[],
 ) {
-  const handlers: Prompt = { ...clauses(ctx, site, callbacks), kind: "prompt" };
+  const handlers: Prompt = {
+    ...clauses(ctx, site, callbacks),
+    kind: "prompt",
+    answer: ctx.artifact.functions[body.target].result,
+  };
   const start = () => ctx.call(body, [], { ...ctx.scope, handlers });
   if (ctx.synchronous) {
     try {
@@ -64,6 +70,8 @@ export function callTask(ctx: Invocation, fn: Closure, task: Task): unknown {
       if (handler.kind === "with") return start({ ...handler, parent });
       const delimiter: Prompt = {
         kind: "prompt",
+        answer: handler.answer,
+        childResult: ctx.artifact.functions[fn.target].result,
         callbacks: handler.callbacks,
         parent,
       };
@@ -109,6 +117,18 @@ export function perform(ctx: Invocation, site: Site, args: unknown[]): unknown {
     const call = (continuation: Continuation | null) =>
       ctx.call(callback, [continuation, ...args], parent);
     if (operation.mode === "tail") return call(null);
+    // A resumable clause consumes the whole delimiter's answer. The child
+    // has its own stack and may return a different type than its parent's
+    // try expression. Never reinterpret one result as the other in Wasm.
+    if (handler.childResult !== undefined) {
+      const canonical = (id: string) => ctx.artifact.types[id]?.canonical ?? id;
+      if (canonical(handler.childResult) !== canonical(handler.answer)) {
+        ctx.panic(
+          site.span,
+          `Inherited handler for ${operation.label} expects ${handler.answer}, but the child returns ${handler.childResult}. Install the handler inside the child.`,
+        );
+      }
+    }
     return callResumable(ctx, handler, call);
   }
   return hostCall(ctx, site, args);

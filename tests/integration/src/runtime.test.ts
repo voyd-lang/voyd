@@ -135,6 +135,79 @@ pub fn end_waiting(): (task::TaskRuntime, Database) -> i32
 fn failing_child() -> i32
   panic("child failed")
 
+fn gated_failure(): Database -> i32
+  Database::query(1)
+  failing_child()
+
+pub fn sibling_observer(cancel: bool): (task::TaskRuntime, Database) -> i32
+  let worker = task::spawn(() => gated_failure())
+  let observer = task::spawn(() => worker.await())
+  task::yield_now()
+  if cancel:
+    task::cancel(observer)
+  Database::lookup(2)
+  42
+
+pub fn blocked_sibling(): (task::TaskRuntime, Database) -> i32
+  task::spawn(() => Database::query(1))
+  task::spawn(() => failing_child())
+  42
+
+pub fn cancelled_response(): (task::TaskRuntime, Database) -> i32
+  let worker = task::spawn(() => Database::query(1))
+  Database::lookup(2)
+  if task::cancel(worker):
+    Database::lookup(3)
+  42
+
+fn text_child(resumable: bool): Local -> String
+  if resumable:
+    Local::second(1)
+  else:
+    Local::first(1)
+  "child"
+
+pub fn inherited(resumable: bool): task::TaskRuntime -> i32
+  try
+    task::spawn(() => text_child(resumable))
+    42
+  Local::first(tail, id):
+    tail(id)
+  Local::second(resume, id):
+    let result = resume(id)
+    result + 1
+
+fn scoped_child(): Local -> i32
+  var n = 0
+  while n < 2:
+    try
+      let step = Database::lookup(n)
+      if step == 1:
+        break
+      n += 1
+    Database::lookup(tail, id): tail(id)
+    Database::query(resume, id): resume(id)
+  try
+    let result = Local::second(n + 39)
+    if result > 0:
+      return result
+    0
+  Database::lookup(tail, id): tail(id)
+  Database::query(resume, id): resume(id)
+
+pub fn isolated(): task::TaskRuntime -> i32
+  try
+    let child = task::spawn(() => scoped_child())
+    child.await().match
+      Ok { value }: value + 1
+      Err: -1
+      Cancelled: -2
+  Local::first(tail, id):
+    tail(id)
+  Local::second(resume, id):
+    let result = resume(id)
+    result + 1
+
 pub fn observed(): task::TaskRuntime -> String
   let child = task::spawn(() => failing_child())
   child.await().match
@@ -380,6 +453,106 @@ describe.each([false, true])(
       expect(reported).toEqual(detached.detachedFailures);
       expect(reported).toHaveLength(1);
       expect(reported[0]).toBeInstanceOf(VoydPanic);
+    });
+
+    it("counts a sibling as an observer only when await delivers the failure", async () => {
+      const run = (cancel: boolean) => {
+        const gate = Promise.withResolvers<void>();
+        return program.run({
+          entryName: "sibling_observer",
+          args: [cancel],
+          handlers: {
+            "database.query": async (control) => {
+              await gate.promise;
+              return control.resume(0);
+            },
+            "database.lookup": (control) => {
+              gate.resolve();
+              return control.resume(0);
+            },
+          },
+        });
+      };
+      await expect(run(false)).resolves.toBe(42);
+      await expect(run(true)).rejects.toMatchObject({
+        name: "VoydPanic",
+        message: "child failed",
+      });
+    });
+
+    it("cancels a blocked sibling while joining an unobserved failure", async () => {
+      let signal: AbortSignal | undefined;
+      const run = program.runManaged({
+        entryName: "blocked_sibling",
+        handlers: {
+          "database.query": (control) => {
+            signal = control.signal;
+            return new Promise(() => {});
+          },
+        },
+      });
+      await expect(run.outcome).rejects.toMatchObject({
+        name: "VoydPanic",
+        message: "child failed",
+      });
+      expect(signal?.aborted).toBe(true);
+      expect(run.stats()).toEqual({
+        activeTasks: 0,
+        spawnedTasks: 2,
+        pendingContinuations: 0,
+      });
+    });
+
+    it("drops a queued termination token when its child was cancelled before delivery", async () => {
+      const response = Promise.withResolvers<unknown>();
+      const seen: number[] = [];
+      let end: () => unknown;
+      const run = program.runManaged({
+        entryName: "cancelled_response",
+        handlers: {
+          "database.query": (control, id) => {
+            seen.push(id);
+            end = () => control.end(7);
+            return response.promise;
+          },
+          "database.lookup": (control, id) => {
+            seen.push(id);
+            if (id === 2) response.resolve(end());
+            return control.resume(0);
+          },
+        },
+      });
+      await expect(run.outcome).resolves.toBe(42);
+      expect(seen).toEqual([1, 2, 3]);
+      expect(run.stats().pendingContinuations).toBe(0);
+    });
+
+    it("checks inherited resumable answer types only when requested by the child", async () => {
+      const run = (resumable: boolean) =>
+        program.run({ entryName: "inherited", args: [resumable] });
+      await expect(run(false)).resolves.toBe(42);
+      await expect(run(true)).rejects.toMatchObject({
+        name: "VoydPanic",
+        message: expect.stringMatching(
+          /expects i32.*child returns String.*inside the child/,
+        ),
+        span: {
+          start: source.indexOf(
+            "Local::second(1)",
+            source.indexOf("fn text_child"),
+          ),
+        },
+      });
+    });
+
+    it("keeps child break and return local through an inherited resumable handler", async () => {
+      const run = program.runManaged({ entryName: "isolated" });
+      await expect(run.outcome).resolves.toBe(42);
+      expect(run.stats()).toEqual({
+        activeTasks: 0,
+        spawnedTasks: 1,
+        pendingContinuations: 0,
+      });
     });
 
     it("cancels an owner and child exactly once, ignoring late host completion", async () => {

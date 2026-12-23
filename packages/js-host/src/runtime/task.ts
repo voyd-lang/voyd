@@ -1,5 +1,7 @@
 import { CancelledRunError } from "./errors.js";
+import type { Invocation } from "./machine.js";
 import type { RequestGrants, RunStats } from "./options.js";
+import { waitFor } from "./suspension.js";
 
 export type TaskResult =
   | { kind: "ok"; value: unknown }
@@ -79,7 +81,9 @@ export class Task {
   readonly #children = new Set<Task>();
   readonly #finished = Promise.withResolvers<TaskResult>();
   readonly result = this.#finished.promise;
+  #owner?: Task;
   #observed = false;
+  #deliveries?: Set<Promise<TaskResult>>;
   #done = false;
 
   constructor(
@@ -94,7 +98,9 @@ export class Task {
     void this.#run(work).then((outcome) => {
       this.#done = true;
       this.group.stats.activeTasks--;
+      for (const child of this.#children) child.#owner = undefined;
       this.#children.clear();
+      if (outcome.kind !== "error") this.#release();
       this.#finished.resolve(outcome);
     });
     return this;
@@ -103,11 +109,8 @@ export class Task {
   child(work: (task: Task) => unknown) {
     const child = new Task(this.group, this.signal);
     this.group.stats.spawnedTasks++;
+    child.#owner = this;
     this.#children.add(child);
-    void child.result.then((result) => {
-      if (result.kind !== "error" || child.#observed)
-        this.#children.delete(child);
-    });
     return child.start(work);
   }
 
@@ -117,23 +120,47 @@ export class Task {
     return true;
   }
 
-  observe() {
-    this.#observed = true;
-    return this.result;
+  /** Only delivery observes a failure. Starting an await and then cancelling
+   * that waiter must leave the child attached to its owner. */
+  observe(ctx?: Invocation) {
+    const delivery = ctx ? waitFor(ctx, this.result) : this.result;
+    if (this.#observed) return delivery;
+    const deliveries = (this.#deliveries ??= new Set());
+    deliveries.add(delivery);
+    void delivery.then(
+      () => {
+        this.#observed = true;
+        this.#release();
+        deliveries.delete(delivery);
+      },
+      () => deliveries.delete(delivery),
+    );
+    return delivery;
+  }
+
+  #release() {
+    if (this.#owner) this.#owner.#children.delete(this);
+    this.#owner = undefined;
+  }
+
+  async #join() {
+    const outcome = await this.result;
+    if (outcome.kind !== "error" || this.#observed) return;
+    // A sibling already awaiting this result gets its turn to accept it.
+    // The result is settled, so these deliveries never depend on other work.
+    if (this.#deliveries?.size) await Promise.allSettled(this.#deliveries);
+    if (!this.#observed) throw outcome.error;
   }
 
   async #run(work: (task: Task) => unknown): Promise<TaskResult> {
     try {
       checkCancelled(this.signal);
       const value = await work(this);
-      const children = [...this.#children];
-      const outcomes = await Promise.all(children.map((child) => child.result));
+      // Fail promptly after the owner returns. An unrelated sibling may be
+      // waiting on I/O that only stops when the owner cancels it.
+      await Promise.all([...this.#children].map((child) => child.#join()));
       checkCancelled(this.signal);
-      const failure = outcomes.find(
-        (result, index) =>
-          result.kind === "error" && !children[index].#observed,
-      );
-      return failure ?? { kind: "ok", value };
+      return { kind: "ok", value };
     } catch (error) {
       this.#children.forEach((child) => child.cancel(error));
       await Promise.all([...this.#children].map((child) => child.result));
