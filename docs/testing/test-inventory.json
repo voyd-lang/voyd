@@ -54,6 +54,17 @@
     ]
   },
   {
+    "file": "packages/compiler/src/semantics/__tests__/requirements.test.ts",
+    "owner": "compiler-implementation",
+    "disposition": "compiler-local-with-portable-signal",
+    "rationale": "The checker records a bounded set of input origins through branch joins, argument substitution and captures. Portable cases separately observe exported callback forwarding and independently introduced operations.",
+    "reviewed": "2026-12-23",
+    "portableCaseIds": [
+      "effects.forwarded-inputs.nested",
+      "effects.independent-request.rejected"
+    ]
+  },
+  {
     "file": "packages/compiler/src/semantics/continuations/__tests__/flow.test.ts",
     "owner": "compiler-implementation",
     "disposition": "compiler-local-with-portable-signal",

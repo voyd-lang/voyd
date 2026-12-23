@@ -5,12 +5,13 @@ import type { Parameter, Ty } from "./types.js";
  * record says nothing about the first, even if both require the same trait. */
 export type Input = { parameter: Param; path: string[] };
 export type Source = {
-  effects?: ReadonlyMap<string, readonly Input[]>;
+  effects?: ReadonlyMap<string, ReadonlySet<Input>>;
   fields?: ReadonlyMap<string, Source>;
 };
 type Choice = { type: Ty; input?: Source };
 
 export function parameterInput(p: Parameter) {
+  if (!p.type.fn && p.type.kind !== "tuple" && p.type.kind !== "record") return;
   return collect([p], { parameter: p.decl, path: [] });
 }
 
@@ -36,7 +37,9 @@ export function projectInput(source: Source | undefined, path: string[]) {
  * it. A pure branch adds no requirement. A concrete use on any branch makes
  * that capability part of the function's own obligations. */
 function collect(values: Choice[], parameter?: Input): Source | undefined {
-  const effects = new Map<string, Input[]>();
+  // A diamond in the control flow can reach the same parameter many times.
+  // Carry each origin once regardless of the number of paths to it.
+  const effects = new Map<string, Set<Input>>();
   const concrete = new Set<string>();
   const fields = new Map<string, Choice[]>();
   for (const { type, input } of values) {
@@ -54,7 +57,11 @@ function collect(values: Choice[], parameter?: Input): Source | undefined {
     for (const { id } of type.fn.row?.types ?? []) {
       const origins = parameter ? [parameter] : input?.effects?.get(id);
       if (!origins) concrete.add(id);
-      else effects.set(id, [...(effects.get(id) ?? []), ...origins]);
+      else {
+        const group = effects.get(id) ?? new Set<Input>();
+        for (const origin of origins) group.add(origin);
+        effects.set(id, group);
+      }
     }
   }
   for (const id of concrete) effects.delete(id);
@@ -90,11 +97,15 @@ export function substituteInput(
   inputs?: Arguments,
 ): Source | undefined {
   if (!source || !inputs) return source;
-  const effects = new Map<string, Input[]>();
-  for (const [id, origins] of source.effects ?? []) {
-    const mapped = origins.map((input) => substituteOrigin(inputs, id, input));
-    if (mapped.every((value) => value !== undefined))
-      effects.set(id, mapped.flat());
+  const effects = new Map<string, Set<Input>>();
+  effect: for (const [id, origins] of source.effects ?? []) {
+    const group = new Set<Input>();
+    for (const origin of origins) {
+      const actual = substituteOrigin(inputs, id, origin);
+      if (!actual) continue effect;
+      for (const input of actual) group.add(input);
+    }
+    effects.set(id, group);
   }
   const nested =
     source.fields &&

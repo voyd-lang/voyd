@@ -77,14 +77,16 @@ export class Requirements {
    * a settled row has complete information about all its concrete uses. */
   captured(source: Checked): Source | undefined {
     if (!source.needs.size || this.pending(source)) return;
-    const effects = new Map<string, Input[]>();
-    for (const [trait, ops] of this.known(source) ?? []) {
-      const origins = new Set([...ops.values()].flatMap((set) => [...set]));
-      if (!origins.has(undefined))
-        effects.set(
-          trait,
-          [...origins].filter((input) => input !== undefined),
-        );
+    const effects = new Map<string, Set<Input>>();
+    effect: for (const [trait, ops] of this.known(source) ?? []) {
+      const group = new Set<Input>();
+      for (const origins of ops.values()) {
+        for (const origin of origins) {
+          if (!origin) continue effect;
+          group.add(origin);
+        }
+      }
+      effects.set(trait, group);
     }
     return effects.size ? { effects } : undefined;
   }
