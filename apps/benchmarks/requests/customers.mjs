@@ -1,7 +1,7 @@
 import { open } from "node:fs/promises";
 import { Agent, get } from "node:http";
 
-export const rates = Uint8Array.from(
+export const rates = /* @__PURE__ */ Uint8Array.from(
   { length: 4096 },
   (_, id) => (id * 7 + 3) % 13,
 );

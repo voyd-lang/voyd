@@ -1,4 +1,20 @@
+import java.nio.file.Files;
+import java.nio.file.Path;
+
 final class Ray {
+    public static void main(String[] args) throws Exception {
+        int width = Integer.parseInt(args[1]);
+        int height = Integer.parseInt(args[2]);
+        int frames = Integer.parseInt(args[3]);
+        for (int frame = 0; frame < frames; frame++) {
+            long start = System.nanoTime();
+            byte[] pixels = render(width, height, frame % 2);
+            long elapsed = System.nanoTime() - start;
+            Files.write(Path.of(args[4], frame + ".rgb"), pixels);
+            System.out.println(elapsed / 1e6);
+        }
+    }
+
     record V(double x, double y, double z) {
         V add(V b) { return new V(x + b.x, y + b.y, z + b.z); }
         V scale(double k) { return new V(x * k, y * k, z * k); }

@@ -1,3 +1,20 @@
+use std::{env, fs, path::Path, time::Instant};
+
+fn main() {
+    let args: Vec<_> = env::args().collect();
+    let width: usize = args[2].parse().unwrap();
+    let height = args[3].parse().unwrap();
+    let frames: usize = args[4].parse().unwrap();
+    let out = Path::new(&args[5]);
+    for i in 0..frames {
+        let start = Instant::now();
+        let pixels = render(width, height, i % 2);
+        let elapsed = start.elapsed().as_secs_f64() * 1000.0;
+        fs::write(out.join(format!("{i}.rgb")), pixels).unwrap();
+        println!("{elapsed}");
+    }
+}
+
 #[derive(Clone, Copy)]
 struct V(f64, f64, f64);
 
@@ -105,7 +122,7 @@ fn channel(v: f64) -> u8 {
     (v * 0.25 + 0.5).clamp(0.0, 255.0) as u8
 }
 
-pub fn render(width: usize, height: usize, phase: usize) -> Vec<u8> {
+fn render(width: usize, height: usize, phase: usize) -> Vec<u8> {
     let mut pixels = Vec::with_capacity(width * height * 3);
     let camera = V(phase as f64 * 0.15, 0.45, -5.0);
     let h = height as f64;

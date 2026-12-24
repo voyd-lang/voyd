@@ -14,7 +14,7 @@ final class Server {
 
     private static final Product[] catalog = new Product[512];
 
-    static void serve() throws IOException {
+    public static void main(String[] args) throws IOException {
         for (int id = 0; id < catalog.length; id++) {
             catalog[id] = new Product(id, 100 + (id * 137) % 4900, 2 + (id * 13) % 23);
         }

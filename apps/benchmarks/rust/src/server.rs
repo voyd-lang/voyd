@@ -32,7 +32,15 @@ struct Quote {
 
 type Catalog = Arc<[Product]>;
 
-pub async fn serve() {
+fn main() {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(serve());
+}
+
+async fn serve() {
     let catalog: Catalog = (0..512)
         .map(|id| Product {
             id,

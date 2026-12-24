@@ -31,7 +31,7 @@ func send(w http.ResponseWriter, status int, data any) {
 	}
 }
 
-func serve() {
+func main() {
 	catalog := make([]product, 512)
 	for id := range catalog {
 		catalog[id] = product{id, 100 + (id*137)%4900, 2 + (id*13)%23}

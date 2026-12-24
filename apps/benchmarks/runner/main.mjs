@@ -25,13 +25,14 @@ const { values } = parseArgs({
 
 if (values.help) {
   console.log(
-    `npm run bench -- [--quick] [--workload all|server|ray|requests] [--languages ${Object.keys(builders).join(",")}] [--clients 1|2|4] [--out DIR]
+    `npm run bench -- [--quick] [--workload all|server|ray|requests|sizes] [--languages ${Object.keys(builders).join(",")}] [--clients 1|2|4] [--out DIR]
   --workload requests [--cases local,effect,file,upstream,json,cart,checkout,mixed] [--concurrency 8] [--upstream-ms 0] [--rounds 1 | --observe counters|full]`,
   );
   process.exit(0);
 }
 
 const extended = values.workload === "requests";
+const sizing = values.workload === "sizes";
 const available = extended ? ["voyd", "javascript"] : Object.keys(builders);
 const names = values.languages?.split(",") ?? available;
 if (
@@ -39,8 +40,8 @@ if (
   names.some((name) => !available.includes(name))
 )
   throw Error("Specify distinct languages from " + available.join(","));
-if (!["all", "server", "ray", "requests"].includes(values.workload))
-  throw Error("Select --workload all, server, ray or requests");
+if (!["all", "server", "ray", "requests", "sizes"].includes(values.workload))
+  throw Error("Select --workload all, server, ray, requests or sizes");
 if (
   !extended &&
   ["cases", "rounds", "concurrency", "upstream-ms", "observe"].some(
@@ -51,21 +52,22 @@ if (
 
 const clients = Number(values.clients);
 if (![1, 2, 4].includes(clients)) throw Error("Select --clients 1, 2 or 4");
-const profile = values.quick
-  ? {
-      server: {
-        clients,
-        concurrency: 8,
-        warmup: 200,
-        requests: 500,
-        samples: 2,
-      },
-      ray: { width: 96, height: 54, warmup: 2, samples: 4 },
-    }
-  : {
-      server: { ...fullServerProfile, clients },
-      ray: { width: 320, height: 180, warmup: 10, samples: 12 },
-    };
+const profile =
+  values.quick || sizing
+    ? {
+        server: {
+          clients,
+          concurrency: 8,
+          warmup: 200,
+          requests: 500,
+          samples: 2,
+        },
+        ray: { width: 96, height: 54, warmup: 2, samples: 4 },
+      }
+    : {
+        server: { ...fullServerProfile, clients },
+        ray: { width: 320, height: 180, warmup: 10, samples: 12 },
+      };
 const options = extended ? settings(values) : undefined;
 const out = values.out
   ? resolve(values.out)
@@ -73,14 +75,19 @@ const out = values.out
       root,
       "out",
       extended ? "requests" : "",
-      values.quick ? "quick" : "full",
+      sizing ? "sizes" : values.quick ? "quick" : "full",
     );
 mkdirSync(out, { recursive: true });
 
-const targets = names.map(build);
-const results = Object.fromEntries(
-  targets.map(({ name, version }) => [name, { version }]),
-);
+const results = Object.fromEntries(names.map((name) => [name, {}]));
+const nodeTargets = new Map();
+function target(name, workload, optimized) {
+  if (nodeTargets.has(name)) return nodeTargets.get(name);
+  const built = build(name, workload, optimized);
+  if (name === "voyd" || name === "javascript") nodeTargets.set(name, built);
+  results[name].version = built.version;
+  return built;
+}
 const run = {
   time: new Date().toISOString(),
   revision: revision(),
@@ -93,12 +100,25 @@ const run = {
   profile,
   results,
 };
-if (extended) await requests({ run, out, options });
-else await standard();
+if (sizing) {
+  const { sizes } = await import("./sizes.mjs");
+  await sizes({ run, out, target });
+} else if (extended) {
+  for (const name of names) target(name);
+  await requests({ run, out, options });
+} else await standard();
 
 async function standard() {
-  for (const [workload, measure] of Object.entries({ server, ray })) {
-    if (values.workload !== "all" && workload !== values.workload) continue;
+  const jobs = Object.entries({ server, ray })
+    .filter(
+      ([workload]) => values.workload === "all" || workload === values.workload,
+    )
+    .map(([workload, measure]) => ({
+      workload,
+      measure,
+      targets: names.map((name) => target(name, workload)),
+    }));
+  for (const { workload, measure, targets } of jobs) {
     for (const target of targets) {
       console.log("Running", target.name, workload);
       results[target.name][workload] = await measure(

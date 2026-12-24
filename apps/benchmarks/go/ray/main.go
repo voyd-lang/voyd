@@ -18,10 +18,6 @@ func number(s string) int {
 
 func main() {
 	args := os.Args
-	if args[1] == "server" {
-		serve()
-		return
-	}
 	width, height, frames := number(args[2]), number(args[3]), number(args[4])
 	for i := 0; i < frames; i++ {
 		start := time.Now()

@@ -44,17 +44,8 @@ export function settings(values) {
 export async function requests({ run, out, options }) {
   const { cases, rounds, concurrency, observe } = options;
   const names = Object.keys(run.results);
-  const dir = mkdtempSync(join(out, "accounts-"));
-  const path = join(dir, "rates.bin");
-  const upstream = new Worker(new URL("./upstream.mjs", import.meta.url), {
-    workerData: options.upstreamMs,
-  });
   const file = join(out, observe ? "profiles.json" : "results.json");
-  const save = () => writeFileSync(file, JSON.stringify(run, null, 2) + "\n");
-  try {
-    writeFileSync(path, rates);
-    const [port] = await once(upstream, "message");
-    const service = JSON.stringify({ port, path, concurrency });
+  await withAccounts({ out, ...options }, async (service) => {
     run.options = options;
     run.profile = { ...run.profile.server, concurrency };
     const target = (name) => ({
@@ -72,39 +63,55 @@ export async function requests({ run, out, options }) {
         out,
         observe,
       });
-    } else {
-      run.processes = [];
-      const orders =
-        names.length === 1
-          ? { forward: names }
-          : { forward: names, reverse: names.toReversed() };
-      for (let round = 1; round <= rounds; round++) {
-        for (const workload of cases) {
-          for (const [order, sequence] of Object.entries(orders)) {
-            for (const name of sequence) {
-              const result = await server(target(name), {
-                ...run.profile,
-                workload,
-              });
-              console.log(
-                round,
-                order,
-                workload,
-                name,
-                Math.round(result.requestsPerSecond),
-                result.p95Ms.toFixed(3),
-                result.audit.checked,
-              );
-              run.processes.push({ round, order, workload, name, ...result });
-            }
+      return;
+    }
+    run.processes = [];
+    const orders =
+      names.length === 1
+        ? { forward: names }
+        : { forward: names, reverse: names.toReversed() };
+    for (let round = 1; round <= rounds; round++) {
+      for (const workload of cases) {
+        for (const [order, sequence] of Object.entries(orders)) {
+          for (const name of sequence) {
+            const result = await server(target(name), {
+              ...run.profile,
+              workload,
+            });
+            console.log(
+              round,
+              order,
+              workload,
+              name,
+              Math.round(result.requestsPerSecond),
+              result.p95Ms.toFixed(3),
+              result.audit.checked,
+            );
+            run.processes.push({ round, order, workload, name, ...result });
           }
         }
       }
-      run.summary = summarize(run.processes, cases, names);
-      console.table(run.summary);
     }
-    save();
-    console.log("Verified results saved in", file);
+    run.summary = summarize(run.processes, cases, names);
+    console.table(run.summary);
+  });
+  writeFileSync(file, JSON.stringify(run, null, 2) + "\n");
+  console.log("Verified results saved in", file);
+}
+
+export async function withAccounts(
+  { out, concurrency, upstreamMs = 0 },
+  measure,
+) {
+  const dir = mkdtempSync(join(out, "accounts-"));
+  const path = join(dir, "rates.bin");
+  const upstream = new Worker(new URL("./upstream.mjs", import.meta.url), {
+    workerData: upstreamMs,
+  });
+  try {
+    writeFileSync(path, rates);
+    const [port] = await once(upstream, "message");
+    return await measure(JSON.stringify({ port, path, concurrency }));
   } finally {
     await upstream.terminate();
     rmSync(dir, { recursive: true, force: true });
