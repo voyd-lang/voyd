@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -125,9 +125,139 @@ for (const runtime of ["native", "node"]) {
     process.env,
   );
 }
-console.log("Native CLI, portable artifact and standalone images passed");
+await adapters();
+console.log(
+  "Native CLI, linked adapters, portable artifact and standalone images passed",
+);
 
-async function check(cmd, args, environment, cleanup) {
+async function adapters() {
+  const id = "tests:runtime/math@1";
+  const capability = "voyd.tests.database";
+  const pkg = join(dir, "node_modules", "test-adapter");
+  mkdirSync(pkg, { recursive: true });
+  cpSync(join(dir, "generated"), join(pkg, "generated"), { recursive: true });
+  writeFileSync(
+    join(pkg, "package.json"),
+    JSON.stringify({
+      name: "test-adapter",
+      voyd: { adapter: { abi: 1, interfaces: [id], native: "./Cargo.toml" } },
+    }),
+  );
+  writeFileSync(
+    join(pkg, "Cargo.toml"),
+    `[package]
+name = "test-math"
+version = "0.1.0"
+edition = "2024"
+[lib]
+path = "lib.rs"
+[dependencies]
+anyhow = "1"
+serde_json = "1"
+tokio = { version = "1", features = ["time"] }
+`,
+  );
+  writeFileSync(
+    join(pkg, "lib.rs"),
+    `#[path="generated/voyd_adapter.rs"]
+mod math;
+struct Provider;
+impl math::Adapter for Provider {
+    fn triple(&self, n: i32) -> anyhow::Result<i32> { Ok(n*3) }
+    async fn remote(&self, n: i32) -> anyhow::Result<i32> {
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        Ok(n*2)
+    }
+}
+pub fn adapter() -> math::Bindings { math::bind(Provider) }
+`,
+  );
+  const permission = ["--allow-adapter", id, "--allow-capability", capability];
+  assert.equal(
+    cli(
+      "--run-wasm",
+      join(dir, "adapter.optimized.wasm"),
+      "--entry",
+      "via_adapter",
+      "--runtime",
+      "native",
+      ...permission,
+    ).trim(),
+    "42",
+  );
+
+  const source = join(dir, "adapter-server.voyd");
+  writeFileSync(
+    source,
+    `use pkg::web::all
+@effect(id: "voyd.tests.database")
+trait Database
+  @operation(id: "database.lookup")
+  fn lookup(self, id: i32) -> i32
+
+@external(id: "tests:runtime/math@1")
+fn triple(value: i32) -> i32
+
+@external(id: "tests:runtime/math@1")
+fn remote(value: i32): Database -> i32
+
+pub fn main(): Database -> i32
+  triple(remote(7))
+
+pub fn server(): HttpServer -> void
+  serve(port: 0) do:
+    get("/health") do:
+      "alive"
+    get("/price/:n") do(req: { params: { n: i32 } }):
+      json({ price: triple(remote(req.params.n)) })
+`,
+  );
+  const image = join(dir, "linked" + exe);
+  cli(
+    "build",
+    source,
+    "--target",
+    "native",
+    "--include-adapter",
+    id,
+    "--out",
+    image,
+    "-o",
+    "--aot",
+  );
+  const run = (...args) =>
+    execFileSync(image, args, { env, stdio: "pipe", encoding: "utf8" }).trim();
+  assert.throws(() => run(), /Missing native package adapter/);
+  assert.throws(
+    () => run("--allow-adapter", id),
+    /Missing capability voyd.tests.database/,
+  );
+  assert.equal(run(...permission), "42");
+
+  // A startup grant cannot be borrowed by a request. The successful
+  // request calls the sync provider again after a real asynchronous wait.
+  const entry = ["--entry", "server"];
+  await check(image, [...entry, ...permission], env, undefined, async (get) => {
+    assert.equal((await get("/price/7")).status, 500);
+  });
+  await check(
+    image,
+    [...entry, "--request-adapter", id, "--request-capability", capability],
+    env,
+    undefined,
+    async (get) => {
+      await Promise.all(
+        Array.from({ length: 16 }, async (_, n) => {
+          assert.deepEqual(await (await get("/price/" + n)).json(), {
+            price: n * 6,
+          });
+        }),
+      );
+    },
+  );
+}
+
+async function check(cmd, args, environment, cleanup, verify) {
   const proc = spawn(cmd, [...args, "--port", "0", "--no-openapi"], {
     env: environment,
     cwd: dir,
@@ -146,6 +276,10 @@ async function check(cmd, args, environment, cleanup) {
     assert.equal(await (await get("/health")).text(), "alive");
     assert.equal((await get("/openapi.json")).status, 404);
     if (cleanup) return;
+    if (verify) {
+      await verify(get);
+      return;
+    }
     const counts = await Promise.all(
       Array.from(
         { length: 32 },

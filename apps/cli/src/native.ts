@@ -11,13 +11,23 @@ import {
 } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
-import { createSdk } from "@voyd-lang/sdk";
+import {
+  createSdk,
+  findVoydNativePackageProviders,
+  type VoydNativePackageProvider,
+} from "@voyd-lang/sdk";
+import { linkedProject } from "./native-project.js";
 import type { Options } from "./commands.js";
 import type { ListenerOptions } from "./serve.js";
 import { checkCompilation } from "./diagnostics.js";
 import { entryFile } from "./files.js";
 
-type BuildOptions = { target: "wasm" | "native"; aot?: boolean; out?: string };
+type BuildOptions = {
+  target: "wasm" | "native";
+  aot?: boolean;
+  out?: string;
+  includeAdapter: string[];
+};
 const executable = process.platform === "win32" ? ".exe" : "";
 
 export const build = async (
@@ -27,6 +37,8 @@ export const build = async (
 ) => {
   const native = build.target === "native";
   if (build.aot && !native) throw new Error("--aot requires --target native");
+  if (build.includeAdapter.length && !native)
+    throw new Error("--include-adapter requires --target native");
   const input = entryFile(path);
   const file = basename(input, extname(input));
   const out = resolve(
@@ -40,7 +52,19 @@ export const build = async (
     const artifact = join(dir, "app.wasm");
     await writeFile(artifact, wasm);
     if (!native) return rename(artifact, out);
-    const image = await cargo({ dir, artifact, aot: build.aot });
+    const providers = await findVoydNativePackageProviders({
+      startDir: dirname(input),
+      interfaceIds: build.includeAdapter,
+      wasm,
+    });
+    const linked = new Set(providers.flatMap((p) => p.interfaces));
+    for (const id of build.includeAdapter) {
+      if (!linked.has(id))
+        throw new Error(
+          `No compiled external declaration for --include-adapter ${id}`,
+        );
+    }
+    const image = await cargo({ dir, artifact, aot: build.aot, providers });
     const staged = join(dir, "app" + executable);
     // Cargo can hard-link a cached product. The user owns a distinct copy.
     await copyFile(image, staged);
@@ -54,15 +78,6 @@ export const runNative = async (
   options: Options,
   listener?: ListenerOptions,
 ) => {
-  if (
-    options.allowAdapter.length ||
-    options.allowCapability.length ||
-    listener?.requestAdapter.length ||
-    listener?.requestCapability.length
-  )
-    throw new Error(
-      "JavaScript package adapters require --runtime node. Native hosts can supply Rust effect grants.",
-    );
   const emitted = options.runWasm || (listener && extname(path) === ".wasm");
   const input = emitted ? resolve(path) : entryFile(path);
   const args = ["--entry", options.entry];
@@ -83,8 +98,32 @@ export const runNative = async (
   }
   await temporary(tmpdir(), async (dir) => {
     const file = emitted ? input : join(dir, "app.wasm");
-    if (!emitted) await writeFile(file, await compile(input, options));
-    const runner = process.env.VOYD_NATIVE_RUNNER ?? (await cargo({ dir }));
+    const wasm = emitted
+      ? await readFile(input)
+      : await compile(input, options);
+    if (!emitted) await writeFile(file, wasm);
+    const providers = await findVoydNativePackageProviders({
+      interfaceIds: [
+        ...options.allowAdapter,
+        ...(listener?.requestAdapter ?? []),
+      ],
+      startDir: dirname(input),
+      wasm,
+    });
+    const selected = new Set(providers.flatMap((p) => p.interfaces));
+    const grant = (flag: string, ids: string[], filter = false) => {
+      for (const id of ids)
+        if (!filter || selected.has(id)) args.push(`--${flag}=${id}`);
+    };
+    grant("allow-adapter", options.allowAdapter, true);
+    grant("allow-capability", options.allowCapability);
+    if (listener) {
+      grant("request-adapter", listener.requestAdapter, true);
+      grant("request-capability", listener.requestCapability);
+    }
+    const runner =
+      (!providers.length && process.env.VOYD_NATIVE_RUNNER) ||
+      (await cargo({ dir, providers }));
     process.exitCode = await command(runner, [file, ...args]);
   });
 };
@@ -106,10 +145,12 @@ const cargo = async ({
   dir,
   artifact,
   aot,
+  providers,
 }: {
   dir: string;
   artifact?: string;
   aot?: boolean;
+  providers: VoydNativePackageProvider[];
 }) => {
   const cache = packaged
     ? join(
@@ -119,21 +160,25 @@ const cargo = async ({
         (await readFile(join(root, "revision"), "utf8")).trim(),
       )
     : join(root, "target");
-  const name = artifact ? "voyd-image" : "voyd-native";
+  const linked = providers.length > 0;
+  const cwd = linked
+    ? await linkedProject({ cache, image: !!artifact, aot, providers })
+    : root;
+  const name = linked ? "voyd-linked" : artifact ? "voyd-image" : "voyd-native";
   const args = [
     "build",
     "--release",
     "--locked",
     "--quiet",
     "-p",
-    artifact ? "voyd-image" : "voyd-runner",
+    linked ? "voyd-linked" : artifact ? "voyd-image" : "voyd-runner",
     "--bin",
     name,
   ];
-  if (aot) args.push("--no-default-features", "--features", "aot");
+  if (aot && !linked) args.push("--no-default-features", "--features", "aot");
   const target = join(dir, "target");
   const status = await command("cargo", args, {
-    cwd: root,
+    cwd,
     env: {
       ...process.env,
       VOYD_APP: artifact,

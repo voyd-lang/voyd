@@ -160,6 +160,12 @@ const addBuildCommand = (cli: Command) => {
     )
     .option("--out <file>", "output file (defaults to build/<source name>)")
     .option(
+      "--include-adapter <id>",
+      "link a trusted adapter into the native image without granting it (repeatable)",
+      append,
+      [],
+    )
+    .option(
       "--aot",
       "precompile for this machine, omitting the Wasm compiler from the native executable",
     )

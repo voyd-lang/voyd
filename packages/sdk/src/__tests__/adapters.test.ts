@@ -5,6 +5,7 @@ import { expect, it } from "vitest";
 import {
   createSdk,
   findVoydPackageAdapterSpecifiers,
+  findVoydNativePackageProviders,
   loadVoydPackageAdapters,
 } from "@voyd-lang/sdk";
 import { defineVoydPackageAdapter } from "@voyd-lang/sdk/js-host";
@@ -71,6 +72,13 @@ fn answer() -> i32
 pub fn main() -> i32 = answer()`,
     });
     if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
+    const native = () =>
+      findVoydNativePackageProviders({
+        startDir,
+        interfaceIds: [math, text],
+        wasm: result.wasm,
+      });
+    await expect(native()).rejects.toThrow(/no native or portable adapter/);
     const adapters = await loadVoydPackageAdapters({
       startDir,
       interfaceIds: [math, text],
@@ -79,6 +87,32 @@ pub fn main() -> i32 = answer()`,
     expect(adapters).toHaveLength(1);
     expect(Object.keys(adapters[0]!.implementation)).toEqual([math]);
     await expect(result.run({ entryName: "main", adapters })).resolves.toBe(42);
+    const advertise = (native?: string) =>
+      writeFile(
+        path.join(dir, "package.json"),
+        JSON.stringify({
+          voyd: {
+            adapter: {
+              abi: 1,
+              interfaces: [math, text],
+              native,
+              portable: "./adapter.wasm",
+            },
+          },
+        }),
+      );
+    await advertise("./../Cargo.toml");
+    await expect(native()).rejects.toThrow(/Invalid native adapter path/);
+    await advertise("./Cargo.toml");
+    await writeFile(path.join(dir, "Cargo.toml"), "");
+    await expect(native()).resolves.toMatchObject([
+      { kind: "native", interfaces: [math] },
+    ]);
+    await advertise();
+    await writeFile(path.join(dir, "adapter.wasm"), "");
+    await expect(native()).resolves.toMatchObject([
+      { kind: "portable", interfaces: [math] },
+    ]);
   } finally {
     await rm(startDir, { recursive: true, force: true });
   }

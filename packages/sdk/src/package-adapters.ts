@@ -16,6 +16,8 @@ type AdapterMetadata = {
   interfaces?: string[];
   browser?: string;
   node?: string;
+  native?: string;
+  portable?: string;
   default?: string;
 };
 type Provider = {
@@ -23,6 +25,75 @@ type Provider = {
   root: string;
   metadata: AdapterMetadata;
   grants: string[];
+};
+
+export type VoydNativePackageProvider = {
+  name: string;
+  interfaces: string[];
+  kind: "native" | "portable";
+  file: string;
+};
+
+/** Resolve data only. A native build may execute trusted Rust build scripts,
+ * so do not include any interface that the caller has not selected. */
+export const findVoydNativePackageProviders = async ({
+  interfaceIds,
+  startDir = process.cwd(),
+  wasm,
+}: Lookup & { wasm: Uint8Array | WebAssembly.Module }): Promise<
+  VoydNativePackageProvider[]
+> => {
+  if (!interfaceIds.length) return [];
+  const required = await requiredInterfaces(wasm);
+  const providers = await findProviders(
+    interfaceIds.filter((id) => required.has(id)),
+    startDir,
+  );
+  return Promise.all(
+    providers.map(async (provider) => {
+      const kind =
+        provider.metadata.native !== undefined ? "native" : "portable";
+      if (provider.metadata[kind] === undefined)
+        throw new Error(
+          `Package ${provider.name} has no native or portable adapter for ${provider.grants.join(", ")}. For a JavaScript provider use --runtime node.`,
+        );
+      return {
+        name: provider.name,
+        interfaces: provider.grants,
+        kind,
+        file: await providerFile(provider, kind),
+      };
+    }),
+  );
+};
+
+const providerFile = async (
+  provider: Provider,
+  kind: "native" | "portable",
+) => {
+  const entry = provider.metadata[kind];
+  const suffix = kind === "native" ? "/Cargo.toml" : ".wasm";
+  if (
+    typeof entry !== "string" ||
+    !entry.startsWith("./") ||
+    !entry.endsWith(suffix) ||
+    entry
+      .slice(2)
+      .split("/")
+      .some(
+        (part) =>
+          !part || part === "." || part === ".." || /[\\\0\r\n]/.test(part),
+      )
+  )
+    throw new Error(
+      `Invalid ${kind} adapter path for ${provider.name}, expected ./…${suffix}`,
+    );
+  const file = await realpath(path.resolve(provider.root, entry));
+  if (!file.startsWith((await realpath(provider.root)) + path.sep))
+    throw new Error(
+      `Adapter entry ${entry} must resolve inside its provider package`,
+    );
+  return file;
 };
 
 /** Loading an installed JS adapter executes trusted package code. Only the

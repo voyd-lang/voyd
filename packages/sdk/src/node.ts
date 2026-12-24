@@ -41,6 +41,8 @@ export {
 export {
   collectNodeModulesDirs,
   findVoydPackageAdapterSpecifiers,
+  findVoydNativePackageProviders,
+  type VoydNativePackageProvider,
   loadVoydPackageAdapters,
 } from "./package-adapters.js";
 export type {

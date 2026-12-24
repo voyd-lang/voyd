@@ -29,6 +29,18 @@ pub struct Options {
     /// Grant the clock to the entry.
     #[arg(long)]
     allow_time: bool,
+    /// Grant a linked interface to the entry.
+    #[arg(long)]
+    allow_adapter: Vec<String>,
+    /// Permit an adapter capability at the entry.
+    #[arg(long)]
+    allow_capability: Vec<String>,
+    /// Grant a linked interface to HTTP handlers.
+    #[arg(long)]
+    request_adapter: Vec<String>,
+    /// Permit an adapter capability in HTTP handlers.
+    #[arg(long)]
+    request_capability: Vec<String>,
     /// Listen address for HTTP.
     #[arg(long, default_value = "127.0.0.1")]
     host: String,
@@ -52,9 +64,37 @@ pub struct Options {
     request_time: bool,
 }
 
+#[cfg(feature = "compiler")]
+#[derive(Parser)]
+#[command(about = "Run a portable Voyd Wasm artifact with Wasmtime")]
+struct FileOptions {
+    /// A compiled .wasm file.
+    file: PathBuf,
+    /// Allow the entry to register routes and start HTTP.
+    #[arg(long)]
+    serve: bool,
+    #[command(flatten)]
+    options: Options,
+}
+#[cfg(feature = "compiler")]
+pub fn file(install: impl FnOnce(&mut Registry) -> Result<()>) -> Result<()> {
+    let opts = FileOptions::parse();
+    let wasm = std::fs::read(&opts.file)
+        .with_context(|| format!("Cannot read {}", opts.file.display()))?;
+    let program = Program::compile(&wasm, Collection::default())?;
+    execute_with(program, opts.options, opts.serve, install)
+}
+
 /// Embedded programs with an HttpServer entry are themselves server
 /// executables. The general file runner requires an explicit listener grant.
 pub fn embedded(load: impl FnOnce() -> Result<Program>) -> Result<()> {
+    embedded_with(load, |_| Ok(()))
+}
+
+pub fn embedded_with(
+    load: impl FnOnce() -> Result<Program>,
+    install: impl FnOnce(&mut Registry) -> Result<()>,
+) -> Result<()> {
     let opts = Options::parse();
     let program = load()?;
     let serve = program
@@ -63,15 +103,28 @@ pub fn embedded(load: impl FnOnce() -> Result<Program>) -> Result<()> {
         .effects
         .iter()
         .any(|id| id == "pkg::web::HttpServer");
-    execute(program, opts, serve)
+    execute_with(program, opts, serve, install)
 }
 
 pub fn execute(program: Program, opts: Options, serve: bool) -> Result<()> {
+    execute_with(program, opts, serve, |_| Ok(()))
+}
+
+fn execute_with(
+    program: Program,
+    opts: Options,
+    serve: bool,
+    install: impl FnOnce(&mut Registry) -> Result<()>,
+) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     runtime.block_on(async move {
+        let mut registry = Registry::default();
+        install(&mut registry)?;
+        registry.check(program.metadata())?;
         let mut grants = Grants::default();
+        grants.adapters = registry.grant(&opts.allow_adapter, &opts.allow_capability)?;
         if opts.allow_output {
             if opts.measure {
                 grants.write_to(std::io::stderr())?
@@ -89,6 +142,7 @@ pub fn execute(program: Program, opts: Options, serve: bool) -> Result<()> {
             serde_json::from_str(&opts.args).context("--args expects a JSON array")?;
         let web = if serve {
             let mut request = Grants::default();
+            request.adapters = registry.grant(&opts.request_adapter, &opts.request_capability)?;
             if opts.request_output {
                 request.output()?;
             }
@@ -109,6 +163,8 @@ pub fn execute(program: Program, opts: Options, serve: bool) -> Result<()> {
             ensure!(
                 opts.port.is_none()
                     && opts.client.is_none()
+                    && opts.request_adapter.is_empty()
+                    && opts.request_capability.is_empty()
                     && !opts.request_output
                     && !opts.request_time,
                 "Listener options require an HTTP server"
