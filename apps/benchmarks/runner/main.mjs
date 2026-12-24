@@ -5,12 +5,18 @@ import { parseArgs } from "node:util";
 import { builders, build, revision, root } from "./build.mjs";
 import { fullServerProfile, server } from "./server.mjs";
 import { ray } from "./ray.mjs";
+import { requests, settings } from "../requests/run.mjs";
 
 const { values } = parseArgs({
   options: {
     quick: { type: "boolean", default: false },
     clients: { type: "string", default: "4" },
-    languages: { type: "string", default: Object.keys(builders).join(",") },
+    languages: { type: "string" },
+    cases: { type: "string" },
+    rounds: { type: "string" },
+    concurrency: { type: "string" },
+    "upstream-ms": { type: "string" },
+    observe: { type: "string" },
     workload: { type: "string", default: "all" },
     out: { type: "string" },
     help: { type: "boolean", short: "h" },
@@ -19,21 +25,29 @@ const { values } = parseArgs({
 
 if (values.help) {
   console.log(
-    `npm run bench -- [--quick] [--workload all|server|ray] [--languages ${Object.keys(builders).join(",")}] [--clients 1|2|4] [--out DIR]`,
+    `npm run bench -- [--quick] [--workload all|server|ray|requests] [--languages ${Object.keys(builders).join(",")}] [--clients 1|2|4] [--out DIR]
+  --workload requests [--cases local,effect,file,upstream,json,cart,checkout,mixed] [--concurrency 8] [--upstream-ms 0] [--rounds 1 | --observe counters|full]`,
   );
   process.exit(0);
 }
 
-const names = values.languages.split(",");
+const extended = values.workload === "requests";
+const available = extended ? ["voyd", "javascript"] : Object.keys(builders);
+const names = values.languages?.split(",") ?? available;
 if (
   new Set(names).size !== names.length ||
-  names.some((name) => !Object.hasOwn(builders, name))
+  names.some((name) => !available.includes(name))
 )
-  throw Error(
-    "Specify distinct languages from " + Object.keys(builders).join(","),
-  );
-if (!["all", "server", "ray"].includes(values.workload))
-  throw Error("Select --workload all, server or ray");
+  throw Error("Specify distinct languages from " + available.join(","));
+if (!["all", "server", "ray", "requests"].includes(values.workload))
+  throw Error("Select --workload all, server, ray or requests");
+if (
+  !extended &&
+  ["cases", "rounds", "concurrency", "upstream-ms", "observe"].some(
+    (key) => values[key] !== undefined,
+  )
+)
+  throw Error("Request options require --workload requests");
 
 const clients = Number(values.clients);
 if (![1, 2, 4].includes(clients)) throw Error("Select --clients 1, 2 or 4");
@@ -52,9 +66,15 @@ const profile = values.quick
       server: { ...fullServerProfile, clients },
       ray: { width: 320, height: 180, warmup: 10, samples: 12 },
     };
+const options = extended ? settings(values) : undefined;
 const out = values.out
   ? resolve(values.out)
-  : join(root, "out", values.quick ? "quick" : "full");
+  : join(
+      root,
+      "out",
+      extended ? "requests" : "",
+      values.quick ? "quick" : "full",
+    );
 mkdirSync(out, { recursive: true });
 
 const targets = names.map(build);
@@ -73,37 +93,42 @@ const run = {
   profile,
   results,
 };
-for (const [workload, measure] of Object.entries({ server, ray })) {
-  if (values.workload !== "all" && workload !== values.workload) continue;
-  for (const target of targets) {
-    console.log("Running", target.name, workload);
-    results[target.name][workload] = await measure(
-      target,
-      profile[workload],
-      out,
-    );
-  }
-}
+if (extended) await requests({ run, out, options });
+else await standard();
 
-writeFileSync(join(out, "results.json"), JSON.stringify(run, null, 2) + "\n");
-console.table(
-  Object.fromEntries(
-    names.map((name) => {
-      const { server, ray } = results[name];
-      return [
-        name,
-        {
-          ...(server && {
-            "HTTP req/s": Math.round(server.requestsPerSecond),
-            "p95 ms": server.p95Ms.toFixed(3),
-          }),
-          ...(ray && {
-            "ms/frame": ray.frameMs.toFixed(3),
-            "frames/s": (1000 / ray.frameMs).toFixed(2),
-          }),
-        },
-      ];
-    }),
-  ),
-);
-console.log("Verified results saved in", out);
+async function standard() {
+  for (const [workload, measure] of Object.entries({ server, ray })) {
+    if (values.workload !== "all" && workload !== values.workload) continue;
+    for (const target of targets) {
+      console.log("Running", target.name, workload);
+      results[target.name][workload] = await measure(
+        target,
+        profile[workload],
+        out,
+      );
+    }
+  }
+
+  writeFileSync(join(out, "results.json"), JSON.stringify(run, null, 2) + "\n");
+  console.table(
+    Object.fromEntries(
+      names.map((name) => {
+        const { server, ray } = results[name];
+        return [
+          name,
+          {
+            ...(server && {
+              "HTTP req/s": Math.round(server.requestsPerSecond),
+              "p95 ms": server.p95Ms.toFixed(3),
+            }),
+            ...(ray && {
+              "ms/frame": ray.frameMs.toFixed(3),
+              "frames/s": (1000 / ray.frameMs).toFixed(2),
+            }),
+          },
+        ];
+      }),
+    ),
+  );
+  console.log("Verified results saved in", out);
+}

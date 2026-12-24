@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { on } from "node:events";
-import { Agent, get } from "node:http";
+import { Agent, get, request as send } from "node:http";
 import { parentPort, workerData } from "node:worker_threads";
+import * as extended from "../requests/cases.mjs";
 
-const { port, index, clients, concurrency } = workerData;
+const { port, index, clients, concurrency, workload } = workerData;
 const sockets = concurrency / clients;
 const agent = new Agent({ keepAlive: true, maxSockets: sockets });
 const client = { host: "127.0.0.1", port, agent, timeout: 10000 };
@@ -15,9 +16,10 @@ for await (const [message] of on(parentPort, "message")) {
       if (first && index === 0) await preflight();
       first = false;
       const count = message.count / clients;
-      cases = Array.from({ length: count }, (_, i) =>
-        scenario(message.offset + index * count + i),
-      );
+      cases = Array.from({ length: count }, (_, i) => {
+        const id = message.offset + index * count + i;
+        return workload ? extended.scenario(workload, id) : scenario(id);
+      });
       results = new Array(count);
       parentPort.postMessage("ready");
       break;
@@ -33,16 +35,18 @@ for await (const [message] of on(parentPort, "message")) {
 }
 
 async function preflight() {
-  const checks = [
-    product(0),
-    product(511),
-    product(512),
-    quote(0, 0, false),
-    quote(99999, 4, true),
-    quote(1, 5, true),
-    quote(100000, 1, false),
-  ];
-  for (const check of checks) verify(check, await request(client, check.path));
+  const checks = workload
+    ? extended.preflight(workload)
+    : [
+        product(0),
+        product(511),
+        product(512),
+        quote(0, 0, false),
+        quote(99999, 4, true),
+        quote(1, 5, true),
+        quote(100000, 1, false),
+      ];
+  for (const check of checks) verify(check, await request(client, check));
 }
 
 async function measure() {
@@ -50,7 +54,7 @@ async function measure() {
   async function worker() {
     while (next < cases.length) {
       const i = next++;
-      results[i] = await request(client, cases[i].path);
+      results[i] = await request(client, cases[i]);
     }
   }
   const start = performance.now();
@@ -59,10 +63,10 @@ async function measure() {
   return { start, end: performance.now() };
 }
 
-function request(client, path) {
+function request(client, { path, payload, contentType }) {
   return new Promise((resolve, reject) => {
     const start = performance.now();
-    const req = get({ ...client, path }, (response) => {
+    const receive = (response) => {
       let body = "";
       response.setEncoding("utf8");
       response.on("data", (chunk) => {
@@ -77,9 +81,25 @@ function request(client, path) {
           type: response.headers["content-type"],
         }),
       );
-    });
+    };
+    const req =
+      payload === undefined
+        ? get({ ...client, path }, receive)
+        : send(
+            {
+              ...client,
+              path,
+              method: "POST",
+              headers: {
+                "Content-Type": contentType ?? "application/json",
+                "Content-Length": Buffer.byteLength(payload),
+              },
+            },
+            receive,
+          );
     req.on("error", reject);
     req.on("timeout", () => req.destroy(Error("HTTP timeout on " + path)));
+    if (payload !== undefined) req.end(payload);
   });
 }
 

@@ -1,4 +1,6 @@
 import { once } from "node:events";
+import assert from "node:assert/strict";
+import { expectedReads, preflight } from "../requests/cases.mjs";
 import { spawn } from "node:child_process";
 import { Worker } from "node:worker_threads";
 import { createInterface } from "node:readline";
@@ -17,7 +19,7 @@ export async function server(target, profile) {
   const { command, args, name } = target;
   const child = spawn(command, [...args, "server"], {
     ...runtime(name),
-    stdio: ["ignore", "pipe", "inherit"],
+    stdio: ["ignore", "pipe", "inherit", ...(profile.workload ? ["ipc"] : [])],
   });
   const stop = () => child.kill("SIGKILL");
   process.once("exit", stop);
@@ -32,6 +34,7 @@ export async function server(target, profile) {
         new Worker(new URL("./client.mjs", import.meta.url), {
           workerData: {
             port,
+            workload: profile.workload,
             index,
             clients: profile.clients,
             concurrency: profile.concurrency,
@@ -47,7 +50,12 @@ export async function server(target, profile) {
         await batch(profile.requests, profile.warmup + i * profile.requests),
       );
     }
+    const count = profile.warmup + profile.samples * profile.requests;
+    const audit = profile.workload
+      ? await checkReads(child, profile.workload, count)
+      : undefined;
     return {
+      audit,
       requestsPerSecond: median(runs.map((run) => run.requestsPerSecond)),
       p95Ms: median(runs.map((run) => run.p95Ms)),
       warmup,
@@ -59,6 +67,18 @@ export async function server(target, profile) {
     await closed;
     process.off("exit", stop);
   }
+}
+
+async function checkReads(child, workload, count) {
+  const reply = once(child, "message", { signal: AbortSignal.timeout(5000) });
+  child.send("audit");
+  const [reads] = await reply;
+  assert.deepEqual(
+    reads,
+    expectedReads(workload, count),
+    "Unexpected completed customer lookups",
+  );
+  return { checked: count + preflight(workload).length, reads };
 }
 
 function ready(child) {

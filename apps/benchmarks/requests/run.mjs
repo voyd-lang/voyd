@@ -1,0 +1,133 @@
+import { once } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { Worker } from "node:worker_threads";
+import { server } from "../runner/server.mjs";
+import { median } from "../runner/stats.mjs";
+import { rates } from "./customers.mjs";
+import { workloads } from "./cases.mjs";
+
+export function settings(values) {
+  const cases = values.cases?.split(",") ?? workloads;
+  if (
+    cases.some((n) => !workloads.includes(n)) ||
+    new Set(cases).size !== cases.length
+  )
+    throw Error("Select distinct cases from " + workloads.join(","));
+  const rounds = Number(values.rounds ?? 1);
+  if (!Number.isSafeInteger(rounds) || rounds < 1)
+    throw Error("Expected a positive number of rounds");
+  const concurrency = Number(values.concurrency ?? 8);
+  if (
+    !Number.isSafeInteger(concurrency) ||
+    concurrency < 1 ||
+    concurrency > 256 ||
+    concurrency % Number(values.clients)
+  )
+    throw Error(
+      "Concurrency must be 1–256 and divisible by the number of clients",
+    );
+  const observe = values.observe;
+  if (
+    observe !== undefined &&
+    (!["counters", "full"].includes(observe) || values.quick || values.rounds)
+  )
+    throw Error(
+      "Use --observe counters or --observe full separately from --rounds and --quick",
+    );
+  const upstreamMs = Number(values["upstream-ms"] ?? 0);
+  if (!Number.isSafeInteger(upstreamMs) || upstreamMs < 0 || upstreamMs > 1000)
+    throw Error("Expected an upstream delay of 0–1000 milliseconds");
+  return { cases, rounds, concurrency, observe, upstreamMs };
+}
+
+export async function requests({ run, out, options }) {
+  const { cases, rounds, concurrency, observe } = options;
+  const names = Object.keys(run.results);
+  const dir = mkdtempSync(join(out, "accounts-"));
+  const path = join(dir, "rates.bin");
+  const upstream = new Worker(new URL("./upstream.mjs", import.meta.url), {
+    workerData: options.upstreamMs,
+  });
+  const file = join(out, observe ? "profiles.json" : "results.json");
+  const save = () => writeFileSync(file, JSON.stringify(run, null, 2) + "\n");
+  try {
+    writeFileSync(path, rates);
+    const [port] = await once(upstream, "message");
+    const service = JSON.stringify({ port, path, concurrency });
+    run.options = options;
+    run.profile = { ...run.profile.server, concurrency };
+    const target = (name) => ({
+      name,
+      command: process.execPath,
+      args: ["requests/app.mjs", name, service],
+    });
+    if (observe) {
+      const { measureProfiles } = await import("../profile/requests.mjs");
+      run.profiles = await measureProfiles({
+        names,
+        cases,
+        target,
+        profile: run.profile,
+        out,
+        observe,
+      });
+    } else {
+      run.processes = [];
+      const orders =
+        names.length === 1
+          ? { forward: names }
+          : { forward: names, reverse: names.toReversed() };
+      for (let round = 1; round <= rounds; round++) {
+        for (const workload of cases) {
+          for (const [order, sequence] of Object.entries(orders)) {
+            for (const name of sequence) {
+              const result = await server(target(name), {
+                ...run.profile,
+                workload,
+              });
+              console.log(
+                round,
+                order,
+                workload,
+                name,
+                Math.round(result.requestsPerSecond),
+                result.p95Ms.toFixed(3),
+                result.audit.checked,
+              );
+              run.processes.push({ round, order, workload, name, ...result });
+            }
+          }
+        }
+      }
+      run.summary = summarize(run.processes, cases, names);
+      console.table(run.summary);
+    }
+    save();
+    console.log("Verified results saved in", file);
+  } finally {
+    await upstream.terminate();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function summarize(processes, cases, names) {
+  return cases.map((workload) => {
+    const row = { workload };
+    for (const name of names) {
+      const xs = processes.filter(
+        (x) => x.workload === workload && x.name === name,
+      );
+      row[name + " req/s"] = Math.round(
+        median(xs.map((x) => x.requestsPerSecond)),
+      );
+      row[name + " p95 ms"] = +median(xs.map((x) => x.p95Ms)).toFixed(4);
+    }
+    if (names.length === 2)
+      row["Voyd/JS %"] = +(
+        (100 * row["voyd req/s"]) /
+        row["javascript req/s"]
+      ).toFixed(1);
+    return row;
+  });
+}
