@@ -4,6 +4,7 @@ import { Argument, Command, InvalidArgumentError, Option } from "commander";
 export type Options = {
   run?: boolean;
   runWasm?: boolean;
+  runtime?: "native" | "node";
   check?: boolean;
   emitParserAst?: boolean;
   emitIrAst?: boolean;
@@ -35,6 +36,11 @@ export const createCli = (): Command => {
     .argument("[path]", "source file or directory", "./src")
     .option("-r, --run", "compile and invoke a public function")
     .option("--run-wasm", "run an emitted Voyd Wasm module")
+    .addOption(
+      new Option("--runtime <name>", "execution host for run and serve")
+        .choices(["node", "native"])
+        .default("node"),
+    )
     .option("--check", "check the program without running it (default)")
     .option("--entry <name>", "public function to invoke", "main")
     .option(
@@ -95,6 +101,7 @@ export const createCli = (): Command => {
 
   addTestCommand(cli);
   addServeCommand(cli);
+  addBuildCommand(cli);
   addDocCommand(cli);
   addGenerateCommand(cli);
   addBootstrapCommand(cli);
@@ -131,17 +138,54 @@ const addTestCommand = (cli: Command) => {
     });
 };
 
+const addBuildCommand = (cli: Command) => {
+  cli
+    .command("build")
+    .addHelpText(
+      "after",
+      "\nUse -o to optimize the Voyd module. Native builds require Cargo and Rust 1.97 or newer.\n  voyd build src -o --target native --aot --out build/server",
+    )
+    .description(
+      "Create a portable Wasm module or a standalone native executable.",
+    )
+    .argument("[path]", "source file or directory", "./src")
+    .addOption(
+      new Option("--target <target>", "output format")
+        .choices(["wasm", "native"])
+        .default("wasm"),
+    )
+    .option("--out <file>", "output file (defaults to build/<source name>)")
+    .option(
+      "--aot",
+      "precompile for this machine, omitting the Wasm compiler from the native executable",
+    )
+    .action(async (path: string, options) => {
+      const { build } = await import("./native.js");
+      await build(path, cli.opts<Options>(), options);
+    });
+};
+
 const addServeCommand = (cli: Command) => {
   cli
     .command("serve")
     .description("Register web routes and grant the program an HTTP listener.")
-    .argument("[path]", "source file or directory", "./src")
+    .argument("[path]", "source file, directory, or compiled .wasm", "./src")
+    .addHelpText(
+      "after",
+      "\nChoose the host with --runtime node (default) or --runtime native.\n  voyd serve src -o --runtime native --request-time",
+    )
     .option("--host <address>", "listen address", "127.0.0.1")
     .option("--client <path>", "serve a browser module for VX hydration")
     .option(
       "--port <number>",
       "override the program's port (0 selects a free port)",
       parsePort,
+    )
+    .option("--no-openapi", "disable the OpenAPI endpoint")
+    .option(
+      "--max-body-bytes <number>",
+      "request body limit in bytes (default 1048576)",
+      parseLimit,
     )
     .option("--request-output", "grant stdout to request handlers")
     .option("--request-time", "grant the system clock to request handlers")
@@ -239,6 +283,12 @@ export const parseShard = (value: string): Shard => {
     throw new InvalidArgumentError("expected a one-based shard such as 1/4");
   }
   return { index: index - 1, count };
+};
+
+const parseLimit = (value: string) => {
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)))
+    throw new InvalidArgumentError("expected a nonnegative byte limit");
+  return Number(value);
 };
 
 const parsePort = (value: string) => {

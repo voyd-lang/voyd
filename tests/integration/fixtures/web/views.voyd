@@ -1,0 +1,21 @@
+use pkg::web::all
+use std::vx::all
+
+union Action
+  Save
+  Cancel
+
+type Preview = Response | Html<Action> | Json<{ saved: bool }>
+
+fn page(mode: i32) -> Preview
+  if
+    mode == 0: text("Try later", status: 409)
+    mode == 1: <button on_click={Action::Save {}}>Save</button>
+    mode == 2: Html::Text<Action> { value: "<done>" }
+    mode == 3: fragment<Action>([<strong>Ready</strong>])
+    else: json({ saved: true })
+
+pub fn main(): HttpServer -> void
+  serve(port: 0) do:
+    get("/preview/:mode") do(req: { params: { mode: i32 } }):
+      page(req.params.mode)

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { nativeFiles } from "../../apps/cli/bundle-native.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -49,6 +50,7 @@ export const releaseTargets = {
     required: ["dist/index.d.ts"],
   }),
   "@voyd-lang/cli": npm("apps/cli", {
+    copiedFiles: nativeFiles,
     required: [
       "bin/launch.js",
       "dist/cli.js",

@@ -1,5 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  cpSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 import { afterAll, expect, it } from "vitest";
 
@@ -14,6 +20,16 @@ it("executes both installed bins with only package metadata, bin and dist", () =
       recursive: true,
     });
   }
+  for (const file of [
+    "Cargo.lock",
+    "Cargo.toml",
+    "crates/image/build.rs",
+    "crates/runner/src/main.rs",
+    "revision",
+  ]) {
+    expect(existsSync(join(dir, "dist/native", file)), file).toBe(true);
+  }
+  expect(existsSync(join(dir, "dist/native/target"))).toBe(false);
   const file = join(dir, "main.voyd");
   writeFileSync(
     file,

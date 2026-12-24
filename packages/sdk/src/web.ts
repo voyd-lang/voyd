@@ -1,4 +1,9 @@
-import type { Primitives, RequestGrants } from "@voyd-lang/js-host";
+import {
+  runManaged,
+  type Primitives,
+  type RequestGrants,
+  type WasmRunOptions,
+} from "@voyd-lang/js-host";
 import type {
   CompileOptions,
   CompileResult,
@@ -10,7 +15,7 @@ import { listen, type RequestErrorHandler } from "./web/listener.js";
 import { Router, type WebRoute, type WebStats } from "./web/router.js";
 import type { OpenApiDocument } from "./web/schema.js";
 
-export type ServeWebAppOptions = CompileOptions & {
+type ServerOptions = {
   /** Defaults to loopback. Set port 0 to request a fresh port from the OS. */
   host?: string;
   port?: number;
@@ -27,9 +32,14 @@ export type ServeWebAppOptions = CompileOptions & {
   onRequestError?: RequestErrorHandler;
 };
 
-export type ServeWebAppSuccessResult = {
-  success: true;
+export type ServeWebAppOptions = CompileOptions & ServerOptions;
+export type ServeWebModuleOptions = ServerOptions &
+  Pick<WasmRunOptions, "wasm">;
+export type ServeWebAppSuccessResult = WebServer & {
   result: CompileSuccessResult;
+};
+export type WebServer = {
+  success: true;
   host: string;
   port: number;
   url: string;
@@ -51,6 +61,22 @@ export async function serveWebApp(
 ): Promise<ServeWebAppResult> {
   const result = await compile(options);
   if (!result.success) return result;
+  const server = await serve(options, result.runManaged);
+  return { ...server, result };
+}
+
+/** Grant an HTTP listener to an already compiled artifact, without loading the compiler. */
+export function serveWebModule({
+  wasm,
+  ...options
+}: ServeWebModuleOptions): Promise<WebServer> {
+  return serve(options, (run) => runManaged({ ...run, wasm }));
+}
+
+async function serve(
+  options: ServerOptions,
+  start: CompileSuccessResult["runManaged"],
+): Promise<WebServer> {
   const {
     host = "127.0.0.1",
     entryName = "main",
@@ -93,7 +119,7 @@ export async function serveWebApp(
     },
   };
 
-  const started = result.runManaged({ ...run, entryName, primitives });
+  const started = start({ ...run, entryName, primitives });
   const closed = started.outcome.finally(async () => {
     shutdown.abort();
     // Runtime cancellation detaches a suspended primitive immediately. The
@@ -115,7 +141,6 @@ export async function serveWebApp(
     const hostname = host.includes(":") ? "[" + host + "]" : host;
     return {
       success: true,
-      result,
       host,
       port,
       url: "http://" + hostname + ":" + port,

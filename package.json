@@ -37,6 +37,7 @@
     "test:rewrite:measure": "node scripts/testing/rewrite.mjs --measure",
     "test:perf": "npm --workspace @voyd-lang/performance-tests run test:perf",
     "test:portable": "python3 scripts/portable/run.py",
+    "test:native": "node scripts/native/test.mjs",
     "test:browser": "node scripts/testing/browser.mjs",
     "release:check": "node scripts/release/check.mjs",
     "release:inspect": "node scripts/release/inspect.mjs",

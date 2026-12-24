@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { channel } from "node:diagnostics_channel";
 import {
   request as httpRequest,
@@ -12,97 +13,15 @@ import {
 } from "@voyd-lang/sdk";
 import { expect, it } from "vitest";
 
+const fixture = (name: string) =>
+  readFileSync(
+    new URL(`../fixtures/web/${name}.voyd`, import.meta.url),
+    "utf8",
+  );
+
 // Both builds use the same source. The listener retains the original Wasm
 // callbacks and decoder for the entire sequence of independent requests.
-const source = `
-use pkg::web::all
-use std::task
-
-@effect(id: "voyd.test.user-reader")
-trait Reader
-  @operation(id: "voyd.test.user-reader.read")
-  fn read(self, id: i32) -> i32
-
-@effect(id: "voyd.test.startup")
-trait Secrets
-  @operation(id: "voyd.test.startup.read")
-  fn read(self) -> String
-
-type UserRequest = {
-  params: { id: i32 },
-  query: { verbose?: bool }
-}
-
-type Inspect = {
-  params: { first: i32, last: i32 },
-  query: { status: i32, enabled: bool }
-}
-type Batch = {
-  params: { id: i32 },
-  body: { base: i32, rows: Array<{ data: { n: i32 }, active: bool }>, offsets: Array<i32> }
-}
-object Sample { pub last: i32, pub first: i32, pub enabled: bool, pub offset: i32 }
-
-fn users(): Routes -> void
-  get("/users/:id") do(req: UserRequest):
-    let id = Reader::read(req.params.id)
-    json({ id, verbose: req.query.verbose ?? false })
-
-pub fn main(): HttpServer -> void
-  let health = "alive"
-  let offset = 13
-  let adjust = (value: i32) => value + offset
-  let visits = Ref(0)
-  serve(port: 3000) do:
-    get("/health") do:
-      health
-    get("/visits") do:
-      visits.update() do(~count):
-        count += 1
-      json({ count: visits.get() })
-    group("/api") do:
-      users()
-      post("/users/import") do:
-        no_content()
-    get("/private") do:
-      Secrets::read()
-    get("/readings/:last/:first") do(req: Inspect):
-      if req.query.status == 599:
-        panic("reading unavailable")
-      let sample = Sample { last: req.params.last, first: req.params.first, enabled: req.query.enabled, offset: adjust(0) }
-      json(sample, status: req.query.status)
-    post("/readings/3/4") do:
-      no_content()
-    post("/readings/5/:id") do(req: { params: { id: i32 } }):
-      json(req.params.id)
-    get("/scale/:by") do(req: { params: { by: f32 }, query: { amount: f32 } }):
-      json(req.query.amount / req.params.by)
-    get("/parallel") do:
-      let child = task::spawn(() => Reader::read(100))
-      task::detach(() => Reader::read(200))
-      let answer = child.await().match
-        Ok { value }: value
-        else: -1
-      json(answer)
-    get("/child_error") do:
-      task::spawn(() => Reader::read(300))
-      json(1)
-    get("/remote/:id") do(req: { params: { id: i32 } }):
-      let first = Reader::read(req.params.id)
-      if first < 0:
-        panic("reading failed")
-      let second = Reader::read(first + offset)
-      json({ second, first }, status: 202)
-    post("/batch/:id") do(req: Batch):
-      let id = Reader::read(req.params.id)
-      var total = req.body.base
-      for row in req.body.rows:
-        if row.active:
-          total += row.data.n
-      for delta in req.body.offsets:
-        total += delta
-      json({ id, total })
-`;
+const source = fixture("routes");
 
 const sdk = createSdk();
 async function start(options: ServeWebAppOptions) {
@@ -557,27 +476,7 @@ it.each([false, true])(
   async (optimize) => {
     const app = await start({
       optimize,
-      source: `use pkg::web::all
-use std::vx::all
-
-union Action
-  Save
-  Cancel
-
-type Preview = Response | Html<Action> | Json<{ saved: bool }>
-
-fn page(mode: i32) -> Preview
-  if
-    mode == 0: text("Try later", status: 409)
-    mode == 1: <button on_click={Action::Save {}}>Save</button>
-    mode == 2: Html::Text<Action> { value: "<done>" }
-    mode == 3: fragment<Action>([<strong>Ready</strong>])
-    else: json({ saved: true })
-
-pub fn main(): HttpServer -> void
-  serve(port: 0) do:
-    get("/preview/:mode") do(req: { params: { mode: i32 } }):
-      page(req.params.mode)`,
+      source: fixture("views"),
     });
     const get = (mode: number) => fetch(app.url + "/preview/" + mode);
     try {
@@ -625,50 +524,7 @@ it("applies the DTO wire contract and body limit before running the handler", as
     onRequestError: (error) => errors.push(error),
     maxBodyBytes: 96,
     exposeOpenApi: false,
-    source: `
-use pkg::web::all
-use std::data::{ CustomDto, CustomDtoError }
-
-object Payload { sequence: i64, data: Bytes, previous?: Payload }
-type Wire = { sequence: i64, data: Bytes, previous?: Payload }
-
-impl CustomDto<Payload, Wire> for Payload
-  fn write(value: Payload) -> Wire
-    { sequence: value.sequence, data: value.data, previous: value.previous }
-
-  fn read(value: Wire) -> Result<Payload, CustomDtoError>
-    let payload = Payload { sequence: value.sequence, data: value.data, previous: value.previous }
-    Ok { value: payload }
-
-type Entry = { body: Payload }
-
-type ByTag = {
-  /// Match any tag.
-  tag: Array<String>,
-  limit?: i32
-}
-
-type Recent = {
-  limit?: i32,
-  /// Filter recent activity.
-  tag: Array<String>
-}
-
-fn store(request: Entry) -> Json<Payload>
-  json(request.body, status: 201)
-
-pub fn main(): HttpServer -> void
-  serve(port: 0) do:
-    get("/healthy") do:
-      json(true)
-    post("/entries", store)
-    post("/entry") do(req: { body: { id: i32 } }):
-      json(req.body.id)
-    get("/tags") do(req: { headers: { x_user: String }, query: ByTag }):
-      json({ user: req.headers.x_user, tags: req.query.tag })
-    get("/recent") do(req: { headers: { x_user: String }, query: Recent }):
-      json(req.query.tag)
-`,
+    source: fixture("payload"),
   });
   const post = (body: string, contentType = "application/json") =>
     fetch(app.url + "/entries", {

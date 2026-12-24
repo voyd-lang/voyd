@@ -1,0 +1,87 @@
+use pkg::web::all
+use std::task
+
+@effect(id: "voyd.test.user-reader")
+trait Reader
+  @operation(id: "voyd.test.user-reader.read")
+  fn read(self, id: i32) -> i32
+
+@effect(id: "voyd.test.startup")
+trait Secrets
+  @operation(id: "voyd.test.startup.read")
+  fn read(self) -> String
+
+type UserRequest = {
+  params: { id: i32 },
+  query: { verbose?: bool }
+}
+
+type Inspect = {
+  params: { first: i32, last: i32 },
+  query: { status: i32, enabled: bool }
+}
+type Batch = {
+  params: { id: i32 },
+  body: { base: i32, rows: Array<{ data: { n: i32 }, active: bool }>, offsets: Array<i32> }
+}
+object Sample { pub last: i32, pub first: i32, pub enabled: bool, pub offset: i32 }
+
+fn users(): Routes -> void
+  get("/users/:id") do(req: UserRequest):
+    let id = Reader::read(req.params.id)
+    json({ id, verbose: req.query.verbose ?? false })
+
+pub fn main(): HttpServer -> void
+  let health = "alive"
+  let offset = 13
+  let adjust = (value: i32) => value + offset
+  let visits = Ref(0)
+  serve(port: 3000) do:
+    get("/health") do:
+      health
+    get("/visits") do:
+      visits.update() do(~count):
+        count += 1
+      json({ count: visits.get() })
+    group("/api") do:
+      users()
+      post("/users/import") do:
+        no_content()
+    get("/private") do:
+      Secrets::read()
+    get("/readings/:last/:first") do(req: Inspect):
+      if req.query.status == 599:
+        panic("reading unavailable")
+      let sample = Sample { last: req.params.last, first: req.params.first, enabled: req.query.enabled, offset: adjust(0) }
+      json(sample, status: req.query.status)
+    post("/readings/3/4") do:
+      no_content()
+    post("/readings/5/:id") do(req: { params: { id: i32 } }):
+      json(req.params.id)
+    get("/scale/:by") do(req: { params: { by: f32 }, query: { amount: f32 } }):
+      json(req.query.amount / req.params.by)
+    get("/parallel") do:
+      let child = task::spawn(() => Reader::read(100))
+      task::detach(() => Reader::read(200))
+      let answer = child.await().match
+        Ok { value }: value
+        else: -1
+      json(answer)
+    get("/child_error") do:
+      task::spawn(() => Reader::read(300))
+      json(1)
+    get("/remote/:id") do(req: { params: { id: i32 } }):
+      let first = Reader::read(req.params.id)
+      if first < 0:
+        panic("reading failed")
+      let second = Reader::read(first + offset)
+      json({ second, first }, status: 202)
+    post("/batch/:id") do(req: Batch):
+      let id = Reader::read(req.params.id)
+      var total = req.body.base
+      for row in req.body.rows:
+        if row.active:
+          total += row.data.n
+      for delta in req.body.offsets:
+        total += delta
+      json({ id, total })

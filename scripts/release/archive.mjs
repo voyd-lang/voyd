@@ -93,7 +93,9 @@ export function validateArchive({ name, version, files }) {
   const target = getTarget(name);
   const cwd = resolveTargetCwd(name);
   const paths = new Set(files.map((file) => file.path));
+  const copied = target.copiedFiles?.() ?? new Map();
   const required = new Set([
+    ...copied.keys(),
     "package.json",
     ...target.required,
     ...entries(pkg),
@@ -119,6 +121,13 @@ export function validateArchive({ name, version, files }) {
       (target.tsRoot === null && target.voyd && file.startsWith("dist/"))
     ) {
       throw new Error(`${name} includes repository-only file ${file}`);
+    }
+    if (copied.has(file)) {
+      if (!fs.readFileSync(path.join(cwd, file)).equals(copied.get(file)))
+        throw new Error(
+          name + " contains stale output " + file + ". Rebuild before packing.",
+        );
+      continue;
     }
     if (
       !target.tsRoot ||

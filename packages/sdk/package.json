@@ -42,6 +42,12 @@
       "import": "./dist/doc-generation/index.js",
       "default": "./dist/doc-generation/index.js"
     },
+    "./web": {
+      "types": "./dist/web-module.d.ts",
+      "voyd-source": "./src/web-module.ts",
+      "import": "./dist/web-module.js",
+      "default": "./dist/web-module.js"
+    },
     "./js-host": {
       "types": "./dist/js-host.d.ts",
       "voyd-source": "./src/js-host.ts",

@@ -22,6 +22,16 @@
         "GITHUB_PAGES_BASE_PATH"
       ]
     },
+    "@voyd-lang/cli#build": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/native/Cargo.toml",
+        "$TURBO_ROOT$/native/Cargo.lock",
+        "$TURBO_ROOT$/native/crates/**"
+      ],
+      "outputs": ["dist/**"]
+    },
     "typecheck": {
       "dependsOn": [
         "^typecheck"

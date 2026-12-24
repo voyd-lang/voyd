@@ -1,0 +1,42 @@
+use pkg::web::all
+use std::data::{ CustomDto, CustomDtoError }
+
+object Payload { sequence: i64, data: Bytes, previous?: Payload }
+type Wire = { sequence: i64, data: Bytes, previous?: Payload }
+
+impl CustomDto<Payload, Wire> for Payload
+  fn write(value: Payload) -> Wire
+    { sequence: value.sequence, data: value.data, previous: value.previous }
+
+  fn read(value: Wire) -> Result<Payload, CustomDtoError>
+    let payload = Payload { sequence: value.sequence, data: value.data, previous: value.previous }
+    Ok { value: payload }
+
+type Entry = { body: Payload }
+
+type ByTag = {
+  /// Match any tag.
+  tag: Array<String>,
+  limit?: i32
+}
+
+type Recent = {
+  limit?: i32,
+  /// Filter recent activity.
+  tag: Array<String>
+}
+
+fn store(request: Entry) -> Json<Payload>
+  json(request.body, status: 201)
+
+pub fn main(): HttpServer -> void
+  serve(port: 0) do:
+    get("/healthy") do:
+      json(true)
+    post("/entries", store)
+    post("/entry") do(req: { body: { id: i32 } }):
+      json(req.body.id)
+    get("/tags") do(req: { headers: { x_user: String }, query: ByTag }):
+      json({ user: req.headers.x_user, tags: req.query.tag })
+    get("/recent") do(req: { headers: { x_user: String }, query: Recent }):
+      json(req.query.tag)

@@ -29,6 +29,13 @@ export const execute = async (
       "Select one operation (run, check, run-wasm or one output format)",
     );
   }
+  if (
+    options.runtime === "native" &&
+    (options.run || options.runWasm || options.measure)
+  ) {
+    const { runNative } = await import("./native.js");
+    return runNative(path, options);
+  }
   const sdk = createSdk();
   const call = {
     entryName: options.entry,
