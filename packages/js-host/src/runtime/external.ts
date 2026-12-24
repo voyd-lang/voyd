@@ -2,9 +2,14 @@ import {
   canonicalCapabilityIds,
   externalFunctionKey,
   isVoydPackageAdapter,
+  type VoydExternalFunction,
   type VoydExternalFunctionContract,
   type VoydPackageAdapter,
 } from "@voyd-lang/package-adapter";
+import {
+  componentContract,
+  isVerifiedAdapter,
+} from "@voyd-lang/package-adapter/runtime";
 import type { Artifact, Site } from "../contract.js";
 import { dtoSchema, fromHost, toHost } from "../data.js";
 import { UnhandledCapabilityError } from "./errors.js";
@@ -33,25 +38,72 @@ export function external(
   site: Site,
   args: unknown[],
 ): unknown {
-  const expected = contractFor(ctx.artifact, site);
+  return invoke(ctx, grant(ctx, site), args);
+}
+
+/** Synchronous Wasm imports have a live argument vector. Resolve grants
+ * before accessing it. Only a method with its own checked component codec
+ * can bypass the generic DTO graph conversion. */
+export function externalSync(ctx: Invocation, site: Site, vector: unknown) {
+  const binding = grant(ctx, site);
+  const { bridge } = ctx.machine;
+  if (binding.component) {
+    const plan = bridge.component(site.operation!);
+    if (plan) return plan(binding.call, vector);
+  }
+  const args =
+    bridge.readScalarArguments(site.operation!.params, vector) ??
+    bridge.readArgs(vector);
+  return bridge.pack(invoke(ctx, binding, args), site.type);
+}
+
+type Binding = {
+  contract: VoydExternalFunctionContract;
+  call: VoydExternalFunction;
+  component: boolean;
+  site: Site;
+};
+
+// Sites are decoded from the deeply frozen Wasm metadata. Cache type
+// comparisons, never the current request's set of grants.
+type Link = {
+  expected: VoydExternalFunctionContract;
+  checked: WeakMap<VoydPackageAdapter, Binding>;
+};
+const sites = new WeakMap<Site, Link>();
+
+function grant(ctx: Invocation, site: Site): Binding {
+  let link = sites.get(site);
+  if (!link) {
+    link = {
+      expected: contractFor(ctx.artifact, site),
+      checked: new WeakMap(),
+    };
+    sites.set(site, link);
+  }
+  const { expected } = link;
   const operation = site.operation!;
   const { adapters = [], capabilities = [] } = ctx.scope.grants;
-  const { interfaceId, functionName } = expected;
-  const adapter = resolveAdapter(expected, adapters, site);
+  const binding = resolveAdapter(link, adapters, site);
   for (const effect of expected.capabilities) {
     if (!capabilities.includes(effect)) {
       throw new UnhandledCapabilityError(
-        `Missing capability ${effect} for ${functionName}`,
+        `Missing capability ${effect} for ${expected.functionName}`,
         site.span,
         { operation, missingCapability: effect },
       );
     }
   }
   if (expected.kind === "async") ctx.requireAsync(site);
+  return binding;
+}
+
+function invoke(ctx: Invocation, binding: Binding, args: unknown[]) {
+  const { contract: expected, call: fn, site } = binding;
+  const operation = site.operation!;
   const values = operation.params.map((type, index) =>
     toHost(ctx, type, args[index]),
   );
-  const fn = adapter.implementation[interfaceId][functionName];
   const result = fn.apply({ signal: ctx.signal }, values as never[]);
   const convert = (value: unknown) => fromHost(ctx, operation.result, value);
   if (expected.kind === "async") {
@@ -60,34 +112,40 @@ export function external(
   }
   if (discardPromise(result)) {
     throw new TypeError(
-      `Synchronous external ${functionName} returned a promise`,
+      `Synchronous external ${expected.functionName} returned a promise`,
     );
   }
   return convert(result);
 }
 
 function resolveAdapter(
-  expected: VoydExternalFunctionContract,
+  { expected, checked }: Link,
   adapters: readonly VoydPackageAdapter[],
   site: Site,
 ) {
   const { interfaceId, functionName } = expected;
-  const key = externalFunctionKey(interfaceId, functionName);
-  const candidates = adapters.filter((adapter) => {
-    if (!isVoydPackageAdapter(adapter))
+  let adapter: VoydPackageAdapter | undefined;
+  for (const candidate of adapters) {
+    if (!isVoydPackageAdapter(candidate))
       throw new TypeError(`Invalid adapter for ${interfaceId}`);
-    return adapter.contract.interfaces.some(
-      (provider) => provider.interfaceId === interfaceId,
-    );
-  });
-  if (candidates.length !== 1) {
+    if (
+      !candidate.contract.interfaces.some((p) => p.interfaceId === interfaceId)
+    )
+      continue;
+    if (adapter) {
+      adapter = undefined;
+      break;
+    }
+    adapter = candidate;
+  }
+  if (!adapter)
     throw new UnhandledCapabilityError(
-      `Expected exactly one granted adapter for ${key}`,
+      `Expected exactly one granted adapter for ${externalFunctionKey(interfaceId, functionName)}`,
       site.span,
       { operation: site.operation },
     );
-  }
-  const [adapter] = candidates;
+  const cached = checked.get(adapter);
+  if (cached) return cached;
   const fn = adapter.contract.functions.find(
     (entry) =>
       entry.interfaceId === interfaceId && entry.functionName === functionName,
@@ -99,8 +157,18 @@ function resolveAdapter(
       expected,
     )
   )
-    throw new TypeError(`Adapter contract mismatch for ${key}`);
-  return adapter;
+    throw new TypeError(
+      `Adapter contract mismatch for ${externalFunctionKey(interfaceId, functionName)}`,
+    );
+  const call = adapter.implementation[interfaceId][functionName];
+  const binding = {
+    contract: expected,
+    call,
+    site,
+    component: sameSchema(componentContract(call), expected),
+  };
+  if (isVerifiedAdapter(adapter)) checked.set(adapter, binding);
+  return binding;
 }
 
 function contractFor(

@@ -59,6 +59,10 @@ export type VoydPackageAdapter = Readonly<{
 // Only descriptors created and deeply frozen here may skip revalidation.
 const verified = new WeakSet<VoydPackageAdapter>();
 
+export function isVerifiedAdapter(adapter: VoydPackageAdapter): boolean {
+  return verified.has(adapter);
+}
+
 export const defineVoydPackageAdapter = (
   input: VoydPackageAdapterContractInput,
   implementation: VoydPackageAdapterImplementation,

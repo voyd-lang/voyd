@@ -76,6 +76,18 @@ impl Budget {
             .context("Portable adapter transfer too large")?;
         Ok(())
     }
+
+    // Match the numeric typed arrays used by Jco. For other lists charge
+    // one slot per element, plus any nested text, buffers and lists.
+    fn list(&mut self, element: &Shape, count: usize) -> Result<()> {
+        let width = match element {
+            Shape::I32 | Shape::F32 => 4,
+            Shape::I64 | Shape::F64 => 8,
+            Shape::Custom { representation, .. } => return self.list(representation, count),
+            _ => 1,
+        };
+        self.take(count.saturating_mul(width))
+    }
 }
 
 impl Shape {
@@ -161,7 +173,7 @@ impl Shape {
             }
             Self::Array(_, element) => {
                 let size = t.size(v)?;
-                budget.take(size as usize)?;
+                budget.list(element, size as usize)?;
                 let mut list = Vec::with_capacity(size as usize);
                 for i in 0..size {
                     let item = t.item((v, i))?;
@@ -250,7 +262,7 @@ impl Shape {
                 t.make_text("Bytes", &bytes)
             }
             (Self::Array(token, element), Val::List(items)) => {
-                budget.take(items.len())?;
+                budget.list(element, items.len())?;
                 let vec = t.vec(items.len().try_into()?)?;
                 for (i, item) in items.into_iter().enumerate() {
                     let item = element.lift(t, item, budget)?;

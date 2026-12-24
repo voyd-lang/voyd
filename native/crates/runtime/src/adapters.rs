@@ -57,7 +57,27 @@ impl Adapter {
                     .into_iter()
                     .map(|(id, name, f)| (id, name, Handler::Async(f))),
             );
-        Self::checked(contract, handlers)
+        let mut bindings = HashMap::<&str, HashMap<&str, Handler>>::new();
+        for (id, name, handler) in handlers {
+            ensure!(
+                bindings
+                    .entry(id)
+                    .or_default()
+                    .insert(name, handler)
+                    .is_none(),
+                "Duplicate adapter binding {id}::{name}"
+            );
+        }
+        let adapter = Self::checked(contract, |f| {
+            bindings
+                .get_mut(f.interface_id.as_str())?
+                .remove(f.function_name.as_str())
+        })?;
+        ensure!(
+            bindings.values().all(HashMap::is_empty),
+            "Undeclared adapter bindings"
+        );
+        Ok(adapter)
     }
 
     pub fn direct<T: 'static>(contract: Contract, bindings: Vec<T>) -> Result<Self> {
@@ -65,43 +85,22 @@ impl Adapter {
             contract.functions.len() == bindings.len(),
             "Wrong number of component bindings"
         );
-        let names = contract
-            .functions
-            .iter()
-            .map(|f| (f.interface_id.clone(), f.function_name.clone()))
-            .collect::<Vec<_>>();
-        Self::checked(
-            contract,
-            names.iter().zip(bindings).map(|((id, name), binding)| {
-                (
-                    id.as_str(),
-                    name.as_str(),
-                    Handler::Direct(Box::new(binding)),
-                )
-            }),
-        )
+        let mut entries = bindings.into_iter();
+        Self::checked(contract, |_| {
+            entries.next().map(|item| Handler::Direct(Box::new(item)))
+        })
     }
 
-    fn checked<'a>(
+    fn checked(
         contract: Contract,
-        handlers: impl Iterator<Item = Binding<'a, Handler>>,
+        mut handler_for: impl FnMut(&Function) -> Option<Handler>,
     ) -> Result<Self> {
-        let mut bindings = HashMap::new();
-        for (id, name, handler) in handlers {
-            ensure!(
-                bindings
-                    .insert((id.to_owned(), name.to_owned()), handler)
-                    .is_none(),
-                "Duplicate adapter binding {id}::{name}"
-            );
-        }
         let mut interfaces = HashMap::<String, Methods>::new();
         for f in contract.functions {
             let id = &f.interface_id;
             let name = &f.function_name;
-            let handler = bindings
-                .remove(&(id.clone(), name.clone()))
-                .with_context(|| format!("Missing adapter binding {id}::{name}"))?;
+            let handler =
+                handler_for(&f).with_context(|| format!("Missing adapter binding {id}::{name}"))?;
             ensure!(
                 matches!(handler, Handler::Sync(_) | Handler::Direct(_)) == (f.kind == Kind::Sync),
                 "Incorrect adapter binding kind for {id}::{name}"
@@ -114,7 +113,6 @@ impl Adapter {
                 },
             );
         }
-        ensure!(bindings.is_empty(), "Undeclared adapter bindings");
         Ok(Self {
             interfaces: interfaces
                 .into_iter()

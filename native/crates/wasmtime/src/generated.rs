@@ -29,6 +29,7 @@ bindings! {
     keys: "$keys", Local => Local;
     values: "$values", Local => Local;
     bytes: "$bytes", i32 => Local;
+    byte_snapshot: "$byteSnapshot", Local => Local;
     store_byte: "$storeByte", (Local, i32, i32) => ();
     text: "$text", (i32, Local, i32, i32) => Local;
     opaque: "$opaque", (i32, HostRef) => Local;

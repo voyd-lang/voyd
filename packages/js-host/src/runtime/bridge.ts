@@ -1,7 +1,14 @@
-import { Kind, type Artifact, type TypeInfo } from "@voyd-lang/lib/abi.js";
+import {
+  Kind,
+  type Artifact,
+  type Operation,
+  type TypeInfo,
+} from "@voyd-lang/lib/abi.js";
 import type { Closure, Place } from "../contract.js";
 import { brand, record, tuple, typeOf } from "../values.js";
 import type { ValueExports } from "@voyd-lang/lib/wasm-exports.js";
+import { readBytes, writeBytes } from "./byte-transfer.js";
+import { bindComponent, type ComponentCall } from "./component.js";
 
 /** Translate the checked DTOs and callbacks used by host adapters. Only the
  * creating instance can turn an opaque capture or task result back into a
@@ -13,6 +20,7 @@ export class Bridge {
     ((vec: unknown) => unknown[]) | null
   >();
   readonly #handles = new WeakMap<object, unknown>();
+  readonly #components = new WeakMap<Operation, ComponentCall | null>();
 
   constructor(
     readonly artifact: Artifact,
@@ -26,6 +34,15 @@ export class Bridge {
     if (token === undefined)
       throw new WebAssembly.LinkError(`Unknown Voyd token ${name}`);
     return token;
+  }
+
+  component(op: Operation) {
+    let bound = this.#components.get(op);
+    if (bound === undefined) {
+      bound = bindComponent(this, this.#wasm, op);
+      this.#components.set(op, bound);
+    }
+    return bound;
   }
 
   /** Native entry points pass scalars directly. Resumptions, vectors and
@@ -268,17 +285,13 @@ export class Bridge {
   }
 
   #text(type: string, bytes: Uint8Array) {
-    const buffer = this.#wasm.$bytes(bytes.length);
-    for (let i = 0; i < bytes.length; i++)
-      this.#wasm.$storeByte(buffer, i, bytes[i]);
+    const buffer = writeBytes(this.#wasm, bytes);
     return this.#wasm.$text(this.token(type), buffer, 0, bytes.length);
   }
 
   #readText(value: unknown, type: string) {
     if (type !== "String" && type !== "Bytes") return this.raw(value);
-    const bytes = new Uint8Array(this.#wasm.$byteLen(value));
-    for (let i = 0; i < bytes.length; i++)
-      bytes[i] = this.#wasm.$byte(value, i);
+    const bytes = readBytes(this.#wasm, value);
     return type === "String" ? decoder.decode(bytes) : bytes;
   }
 

@@ -3,12 +3,13 @@
 use crate::bindings::{Local, Turn};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Map, Value, json};
+use std::rc::Rc;
 use voyd_abi::{
     TypeInfo,
     data::{self, failure, field_path, mismatch},
     kind,
 };
-use wasmtime::Val;
+use wasmtime::{ArrayRef, ArrayRefPre, Val};
 
 impl Turn<'_> {
     pub fn string(&mut self, v: Local) -> Result<String> {
@@ -17,11 +18,44 @@ impl Turn<'_> {
 
     pub(crate) fn read_bytes(&mut self, v: Local) -> Result<Vec<u8>> {
         let len = self.byte_len(v)?;
+        ensure!(len >= 0, "Invalid byte length");
+        if self.api.byte_snapshot.is_some() && len >= 32 {
+            let snapshot = self.byte_snapshot(v)?.context("Missing byte snapshot")?;
+            let array = snapshot
+                .as_array(&self.roots)?
+                .context("Expected packed bytes")?;
+            ensure!(
+                array.len(&self.roots)? == len as u32,
+                "Invalid byte snapshot"
+            );
+            let mut bytes = vec![0; len as usize];
+            array.copy_to_i8_slice(&mut self.roots, &mut bytes)?;
+            return Ok(bytes);
+        }
         (0..len).map(|i| Ok(self.byte((v, i))? as u8)).collect()
     }
 
     pub(crate) fn make_text(&mut self, id: &str, bytes: &[u8]) -> Result<Local> {
         let len = i32::try_from(bytes.len())?;
+        if self.api.byte_snapshot.is_some() && len >= 32 {
+            let allocator = match self.roots.data().byte_allocator.clone() {
+                Some(allocator) => allocator,
+                None => {
+                    // Learn the concrete array type through the public
+                    // constructor, never by inspecting application objects.
+                    let sample = self.bytes(0)?.context("Missing byte buffer")?;
+                    let ty = sample
+                        .as_array(&self.roots)?
+                        .context("Expected packed bytes")?
+                        .ty(&self.roots)?;
+                    let allocator = Rc::new(ArrayRefPre::new(&mut self.roots, ty));
+                    self.roots.data_mut().byte_allocator = Some(allocator.clone());
+                    allocator
+                }
+            };
+            let array = ArrayRef::new_from_i8_slice(&mut self.roots, &allocator, bytes)?;
+            return self.text((self.meta.token(id)?, Some(array.to_eqref()), 0, len));
+        }
         let buffer = self.bytes(len)?;
         for (i, b) in bytes.iter().enumerate() {
             self.store_byte((buffer, i as i32, i32::from(*b)))?;

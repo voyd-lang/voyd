@@ -50,6 +50,9 @@ export const valueExports = {
   $keys: ["eqref", "eqref"],
   $values: ["eqref", "eqref"],
   $bytes: ["i32", "eqref"],
+  // Like $bytes, the result is an owned, mutable WasmGC i8 array. It
+  // includes only this view's bytes and can never alias a program value.
+  $byteSnapshot: ["eqref", "eqref"],
   $storeByte: ["eqref", "i32", "i32", "void"],
   $text: ["i32", "eqref", "i32", "i32", "eqref"],
   $opaque: ["i32", "externref", "eqref"],

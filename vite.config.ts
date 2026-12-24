@@ -19,8 +19,12 @@ export default defineConfig({
       fileName: () => "browser/index.js",
     },
     rollupOptions: {
-      // The consuming browser bundler resolves Binaryen.
-      external: ["binaryen"],
+      // Share the adapter identity registry with packages in the application.
+      external: [
+        "binaryen",
+        "@voyd-lang/package-adapter",
+        "@voyd-lang/package-adapter/runtime",
+      ],
     },
     target: "esnext",
     sourcemap: true,

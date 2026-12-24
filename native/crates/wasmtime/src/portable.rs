@@ -18,6 +18,7 @@ use wasmtime::{
 
 pub struct Portable {
     component: Component,
+    #[cfg(feature = "compiler")]
     descriptor: Vec<u8>,
     contract: Contract,
     exports: Vec<ComponentExportIndex>,
@@ -51,6 +52,7 @@ impl Portable {
         let exports = contract::validate(&component, &contract)?;
         Ok(Self {
             component,
+            #[cfg(feature = "compiler")]
             descriptor: descriptor.into(),
             contract,
             exports,
@@ -102,7 +104,14 @@ impl Method {
             );
             let data = turn.read_bytes(input)?;
             let bytes = self.provider.call(self.index, |store, func| {
-                let typed: BytesFn = func.typed(&*store)?;
+                let typed = match func.bytes {
+                    Some(typed) => typed,
+                    None => {
+                        let typed = func.handle.typed(&*store)?;
+                        func.bytes = Some(typed);
+                        typed
+                    }
+                };
                 let (result,) = typed.call(store, (data,))?;
                 Ok(result)
             })?;
@@ -117,7 +126,7 @@ impl Method {
         }
         let output = self.provider.call(self.index, |store, func| {
             let mut results = [Val::Bool(false)];
-            func.call(store, &inputs, &mut results)?;
+            func.handle.call(store, &inputs, &mut results)?;
             let [Val::Result(value)] = results else {
                 bail!("Expected component result")
             };
@@ -148,7 +157,12 @@ struct Provider {
 
 struct Session {
     store: Store<()>,
-    functions: Vec<Func>,
+    functions: Vec<Bound>,
+}
+
+struct Bound {
+    handle: Func,
+    bytes: Option<BytesFn>,
 }
 
 impl Provider {
@@ -162,6 +176,10 @@ impl Provider {
             .map(|index| {
                 instance
                     .get_func(&mut store, index)
+                    .map(|handle| Bound {
+                        handle,
+                        bytes: None,
+                    })
                     .context("Missing component binding")
             })
             .collect::<Result<_>>()?;
@@ -171,7 +189,7 @@ impl Provider {
     fn call<T>(
         &self,
         index: usize,
-        invoke: impl FnOnce(&mut Store<()>, Func) -> Result<Result<T, String>>,
+        invoke: impl FnOnce(&mut Store<()>, &mut Bound) -> Result<Result<T, String>>,
     ) -> Result<T> {
         let mut slot = self
             .active
@@ -183,7 +201,7 @@ impl Provider {
         };
         // Wasmtime 51 performs post-return automatically. Discard the entire
         // store on a trap, but retain it across ordinary WIT result errors.
-        let result = invoke(&mut session.store, session.functions[index])?;
+        let result = invoke(&mut session.store, &mut session.functions[index])?;
         *slot = Some(session);
         result.map_err(anyhow::Error::msg)
     }

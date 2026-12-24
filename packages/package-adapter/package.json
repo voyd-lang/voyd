@@ -15,6 +15,12 @@
     "binaryen": "^125.0.0"
   },
   "exports": {
+    "./runtime": {
+      "types": "./dist/runtime.d.ts",
+      "voyd-source": "./src/runtime.ts",
+      "import": "./dist/runtime.js",
+      "default": "./dist/runtime.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "voyd-source": "./src/index.ts",

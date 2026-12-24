@@ -112,6 +112,12 @@ describe.each([false, true])("WasmGC storage (optimize %s)", (optimize) => {
     const part = w.part(text);
     expect(w.$type(part)).toBe(tokens.indexOf("StringSlice"));
     expect(decode(w, part)).toBe("é");
+    const snapshot = w.$byteSnapshot(part);
+    w.$storeByte(snapshot, 1, 0xa8);
+    expect(decode(w, part)).toBe("é");
+    expect(() => w.$storeByte(snapshot, 2, 0)).toThrow(
+      WebAssembly.RuntimeError,
+    );
     // Changing the second byte of é in the raw input distinguishes a view
     // from a copied buffer, without exporting a backing array from Voyd.
     w.$storeByte(bytes, 6, 0xa8);

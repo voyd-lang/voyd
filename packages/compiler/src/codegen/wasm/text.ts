@@ -15,6 +15,15 @@ const lengthOps = ["string_byte_len", "bytes_len", "byte_buffer_len"];
  * published prefix stable, even when a program appends twice to one string. */
 export function text(r: Names): string {
   return `
+    ;; The host can bulk-copy this independent packed array without
+    ;; acquiring a writable alias to a string or its adjacent slices.
+    (func $byteSnapshot (param $x eqref) (result eqref)
+      (local $buffer eqref)
+      (local.set $buffer (call $bytes (call $byteLen (local.get $x))))
+      (call $copyBytes (local.get $buffer) (i32.const 0)
+        (local.get $x) (i32.const 0) (call $byteLen (local.get $x)))
+      (local.get $buffer))
+
     ;; Internal callers have already checked both ranges.
     (func $copyBytes (param $dst eqref) (param $to i32) (param $src eqref) (param $from i32) (param $n i32)
       (local $v (ref null $TextSpan))

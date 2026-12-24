@@ -14,6 +14,7 @@ use wasmtime::{Caller, Instance, StoreContextMut};
 
 #[derive(Default)]
 pub struct State {
+    pub byte_allocator: Option<Rc<wasmtime::ArrayRefPre>>,
     #[cfg(feature = "components")]
     conversions: std::collections::HashMap<usize, Rc<Conversion>>,
     pub link: Option<Rc<Link>>,

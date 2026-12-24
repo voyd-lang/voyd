@@ -1,9 +1,6 @@
 import provider from "#renderer";
 import { contract } from "../generated/contract.js";
-import {
-  defineAdapter,
-  type AdapterImplementation,
-} from "../generated/voyd-adapter.js";
+import type { AdapterImplementation } from "../generated/voyd-adapter.js";
 
 const id = "voyd:markdown/renderer@2";
 type Renderer = AdapterImplementation[typeof id]["to_static"];
@@ -34,4 +31,4 @@ export function parseMarkdown(source: string): StaticHtml {
   }
 }
 
-export default defineAdapter({ [id]: { to_static: parseMarkdown } });
+export default provider;

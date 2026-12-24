@@ -1,5 +1,5 @@
 import { located } from "./errors.js";
-import { external } from "./external.js";
+import { externalSync } from "./external.js";
 import type { Invocation } from "./machine.js";
 import { checkCancelled } from "./cancellation.js";
 
@@ -54,13 +54,12 @@ export class NativeAdapters {
     )
       throw new WebAssembly.LinkError("Invalid synchronous adapter request");
     const ctx = caller.restricted();
-    const { bridge } = ctx.machine;
     this.#active = ctx;
     try {
       checkCancelled(ctx.signal);
-      const value = external(ctx, site, bridge.readArgs(args));
+      const value = externalSync(ctx, site, args);
       checkCancelled(ctx.signal);
-      return bridge.pack(value, site.type);
+      return value;
     } catch (error) {
       throw located(error, site.span);
     } finally {
