@@ -12,6 +12,7 @@ Use Node 26 and npm 11. Run commands at the repository root. Start with `npm ci`
 | `npm run test:affected` | Turbo's affected workspace test graph plus the mandatory root and distribution checks |
 | `npm run test:rewrite` | Only the original Vitest acceptance pair with the production SDK adapter |
 | `npm run test:native` | Build the Rust Wasmtime host, run cross-host conformance, effects, HTTP, CLI and standalone image checks |
+| `npm run test:adapters` | Generate and compile a provider, then run one Voyd test suite on Node and native with portable and linked implementations |
 | `npm run test:portable` | Run production modules in Wasmtime with stack switching disabled, including native tests, executable conformance cases and an external adapter |
 | `npm run test:codegen` | Backend unit cases, also included in compiler tests |
 | `npm run build` | Build JavaScript, declarations, site and editor bundles |
@@ -28,6 +29,14 @@ cargo fmt --manifest-path native/Cargo.toml --all --check
 cargo clippy --manifest-path native/Cargo.toml --workspace --locked --all-targets -- -D warnings
 npm run test:native
 node apps/benchmarks/wasmtime/run.mjs native --quick --targets native
+```
+
+The adapter lane additionally needs Rust's `wasm32-unknown-unknown` target. The first command below installs the specific compiler used to reproduce the checked-in [Markdown provider](../../packages/markdown). The ordinary correctness lane uses its prebuilt module. The independent [test fixture](../../tests/integration/fixtures/adapters) exercises generated bindings, portable fallback, an explicit native provider, multiple interfaces and denial with a partial grant.
+
+```sh
+rustup toolchain install 1.99.1 --profile minimal --target wasm32-unknown-unknown
+RUSTUP_TOOLCHAIN=1.99.1 npm run build:renderer -w @voyd-lang/markdown -- --check
+RUSTUP_TOOLCHAIN=1.99.1 npm run test:adapters
 ```
 
 The portable lane uses a separate Python environment. Node compiles the programs and exits. Wasmtime runs the resulting files, checks import lists, drives the supported conformance operations and verifies one-shot request ownership. See [the ABI guide](../rewrite/abi.md) for the host protocol.

@@ -46,6 +46,8 @@ voyd build examples/number-server.voyd -o --target native --aot --out build/numb
 
 See [native execution and packaging](docs/rewrite/native.md) for grants, precompiled modules and Rust embedding.
 
+[Package adapters](docs/architecture/external-package-adapters.md) let one Voyd API call a shared portable Wasm library, a native Rust crate or a JavaScript provider. Try [Markdown](packages/markdown) on Node or native with the same source and interface grant.
+
 Start [Reading Room](docs/rewrite/application.md) with `npm run example`. Open [localhost](http://127.0.0.1:3000/) and switch libraries. [The application](examples/reading-room/src/main.voyd) has typed GET and POST routes, checked input, recoverable errors, server rendering and a hydrated view. [Its library module](examples/reading-room/src/library.voyd) substitutes two implementations of a trait and keeps a dictionary snapshot.
 
 ```sh
@@ -70,6 +72,7 @@ Run `node apps/cli/bin/vt.js bootstrap my-project --template console` to create 
 - [Release optimization, measurements and compatibility checks](docs/rewrite/release-performance.md)
 - [Mixed HTTP performance with effects, async I/O and JSON](docs/rewrite/mixed-performance.md)
 - [Native server measurements on Bunny](docs/rewrite/native-performance.md)
+- [Go and Voyd on the mixed server workload](docs/rewrite/go-performance.md)
 
 ## Check the checkout
 

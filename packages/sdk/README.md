@@ -132,12 +132,17 @@ await program.run({
 Use `loadVoydPackageAdapters({ interfaceIds, startDir, wasm })` from the Node
 entry to import explicitly approved providers, then pass the resulting
 `adapters` to `run`. With `wasm`, the loader also filters the grant list to
-interfaces used by the module. For static browser registries,
-`findVoydPackageAdapterSpecifiers` reads provider metadata without importing
-JavaScript. Restrict the imported adapters with `restrictVoydPackageAdapter`.
+interfaces used by the module. A Node provider can be a JavaScript module
+or an import-free portable Wasm file. `findVoydBrowserPackageProviders` and
+`findVoydNativePackageProviders` resolve provider metadata and paths without
+running the provider. `findVoydPackageAdapterSpecifiers` returns JavaScript
+module specifiers for browser bundlers. Restrict the imported adapters with
+`restrictVoydPackageAdapter`.
 Effectful externals additionally require the host to grant their declared
-capability IDs through `capabilities`. An adapter is trusted JavaScript with
-the privileges of its host process.
+capability IDs through `capabilities`. JavaScript and linked Rust providers
+run with the privileges of the host process. See the
+[adapter guide](https://github.com/voyd-lang/voyd/blob/main/docs/architecture/external-package-adapters.md)
+for package metadata, grants and authoring examples.
 
 Use `runManaged` for an `outcome` promise, `cancel(reason)`, task statistics
 and detached failures. Cancellation is cooperative. It cannot interrupt

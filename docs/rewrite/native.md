@@ -31,6 +31,7 @@ voyd build server.voyd -o --target native --aot --out build/orders
 | Command | Artifact or execution | Runtime requirements |
 | --- | --- | --- |
 | `voyd --run example.voyd --runtime native` | Compile, then run the selected entry | CLI and native runner |
+| `voyd test src --runtime native` | Run the selected Voyd tests in isolated native processes | CLI and native runner |
 | `voyd serve src -o --runtime native` | Compile, then give the app an HTTP listener | CLI and native runner |
 | `voyd build src -o --target wasm` | Portable `build/main.wasm` for a `main.voyd` entry | A compatible Voyd host |
 | `voyd build src -o --target native` | Executable containing portable Wasm and Cranelift | Target OS and architecture, compiles Wasm on startup |
@@ -57,7 +58,23 @@ cargo build --locked --release --manifest-path native/Cargo.toml -p voyd-runner
 native/target/release/voyd-native build/numbers.wasm --serve --port 8000
 ```
 
-The native CLI builds its runner on demand. Set `VOYD_NATIVE_RUNNER` to the absolute path of an existing compatible runner to skip that build when running or serving. Native executable builds still need Cargo. In a checkout, Cargo uses `native/target` for shared work. An installed CLI uses `$XDG_CACHE_HOME/voyd/native`, falling back to `~/.cache/voyd/native`, with a separate cache per bundled source revision. Each build has a private directory for its output. Successful builds copy the program to a staging file before renaming it to the requested path.
+The native CLI builds its runner on demand. Set `VOYD_NATIVE_RUNNER` to the absolute path of an existing compatible runner to skip that build for runs, tests and servers with no linked Rust providers. Native executable builds and registry builds with Rust crates still need Cargo. In a checkout, Cargo uses `native/target` for shared work. An installed CLI uses `$XDG_CACHE_HOME/voyd/native`, falling back to `~/.cache/voyd/native`, with a separate cache per bundled source revision. Each build has a private directory for its output. Successful builds copy the program to a staging file before renaming it to the requested path.
+
+### Package adapters
+
+The [package adapter guide](../architecture/external-package-adapters.md) shows how to build a portable provider or link a Rust provider directly. The same Voyd import works on both targets. For example, install `@voyd-lang/markdown` and use the [Markdown program](../../packages/markdown/README.md#run-a-program).
+
+```sh
+voyd --run main.voyd --runtime native --allow-adapter voyd:markdown/renderer@2
+voyd build main.voyd --target native --aot --include-adapter voyd:markdown/renderer@2
+./build/main --allow-adapter voyd:markdown/renderer@2
+```
+
+For a standalone executable, select trusted packages at build time with repeatable `--include-adapter` flags. The CLI resolves the provider from installed package metadata. It prefers the `native` crate and otherwise uses the `portable` Wasm module. A JavaScript-only provider requires Node. Applications that consume a file directly through `voyd-native` can supply `--portable-adapter <interface> <file>` once per interface.
+
+The CLI generates a small Cargo workspace containing the selected registry. It keys that workspace by the linkage source, provider paths and host lockfile. Cargo tracks changes in the actual crate sources and embedded module files. Resolution starts from the host lockfile and adds provider dependencies, consulting the local registry first. The final build uses the resulting lockfile with `--locked`. Review provider crates and their dependencies before including them. Cargo build scripts can run during compilation.
+
+JIT images embed provider bytes. AOT images precompile portable providers with the same local Wasmtime as the app. The shipped program needs neither the original npm packages nor a JavaScript runtime. The adapter is installed on startup. Entry and request permissions remain separate.
 
 ### Grants and HTTP behavior
 
@@ -65,7 +82,28 @@ The native CLI builds its runner on demand. Set `VOYD_NATIVE_RUNNER` to the abso
 - `--allow-output`, `--allow-input` and `--allow-time` grant capabilities to the entry. Request handlers have their own `--request-output` and `--request-time` grants. There is no implicit access to the entry's handlers, listener or registration service.
 - The listener defaults to `127.0.0.1` and uses the port requested by the app. `--host` and `--port` override them. Use `--port 0` to choose a free port. `--max-body-bytes` defaults to 1 MiB. `--no-openapi` hides the OpenAPI endpoint. `--client path/to/client.js` serves an explicit browser module for [VX hydration](vx.md).
 - Request bodies, parameters, headers, return types, status and OpenAPI follow the [web package](web.md). A client disconnect cancels the pending guest request and drops its host future. A signal stops the listener, cancels outstanding requests and lets code after `serve` run. A second signal can interrupt cleanup. Cancellation is cooperative. Code in a long synchronous Wasm turn must yield before other requests can progress.
-- Only grant operations you intend an app to use. The built-in native runner cannot load JavaScript package adapters. Use Node for those adapters. Access to a native application service requires an explicit Rust grant. A missing handler fails the invocation. A failure inside a request returns a generic 500 and logs the cause locally.
+- Grant package interfaces with `--allow-adapter` for the entry or `--request-adapter` for handlers. Grant the capability IDs required by effectful methods with `--allow-capability` or `--request-capability`. Repeat the flags to grant multiple IDs. Unprovided operations fail when called. A failure inside a request returns a generic 500 and logs the cause locally.
+
+### Embedding package providers
+
+For a generated Rust provider crate named `text_provider`, the following code installs one interface and grants it to an entry. Run it before calling `Runtime::run`. Supply any effect capability IDs in the second slice passed to `grant`.
+
+```rust
+use voyd_runner::{Adapter, Grants, Program, Registry};
+
+fn text_grants(program: &Program) -> anyhow::Result<Grants> {
+    let provider = text_provider::adapter();
+    let adapter = Adapter::new(provider.contract, provider.sync, provider.asynchronous)?;
+    let mut registry = Registry::default();
+    registry.install(adapter, &["example:text/format@1"])?;
+    registry.check(program.metadata())?;
+    let mut grants = Grants::default();
+    grants.adapters = registry.grant(&["example:text/format@1".into()], &[])?;
+    Ok(grants)
+}
+```
+
+For an import-free Wasm provider replace the first two lines of the function with `let adapter = voyd_runner::Portable::compile(bytes)?.adapter()?;` using a compiler-enabled runner. A separate `registry.grant` call can populate the request grants in `WebOptions`.
 
 ## Embedding application services
 
