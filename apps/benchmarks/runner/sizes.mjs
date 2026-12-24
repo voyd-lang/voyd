@@ -21,7 +21,7 @@ export async function sizes({ run, out, target }) {
         const mode = optimized ? "optimized" : "unoptimized";
         console.log("Building and checking", name, workload, mode);
         const built = target(name, workload, optimized);
-        const dir = join(out, name, workload, mode);
+        const dir = join(out, "build", name, workload, mode);
         mkdirSync(dir, { recursive: true });
         const artifact = node
           ? await nodePackage({ dir, name, workload, optimized })

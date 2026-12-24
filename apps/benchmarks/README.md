@@ -1,6 +1,6 @@
 # Application benchmarks
 
-Compare Voyd, JavaScript, Rust, Swift, Java and Go on the same HTTP shopping service and a small reflective raytracer. Each program implements both workloads. A Node driver builds the selected targets first, runs one at a time, and checks all responses and rendered frames.
+Compare Voyd, JavaScript, Rust, Swift, Java and Go on the same HTTP shopping service and a small reflective raytracer. A Node driver builds the selected targets first, runs one at a time, and checks all responses and rendered frames. Separate opt-in runs compare [effectful and JSON requests](#effectful-and-json-requests) against Node and measure [output sizes](#output-sizes). See the [latest results](../../docs/rewrite/request-performance.md) for both comparisons and fresh six-language timings.
 
 ## Run
 
@@ -54,6 +54,43 @@ Full mode renders ten warmup frames and twelve measured frames at 320×180. Quic
 The [JavaScript renderer](javascript/ray.mjs) uses ordinary JavaScript vectors and writes RGB bytes to a fresh `Uint8Array`. All ray calculations run in JavaScript. Both Node targets use the driver's Node executable in separate processes and share [one timing loop](runner/node-ray.mjs). Their report entries record the exact Node and V8 versions.
 
 The table reports the median frame time and its reciprocal in frames per second. Inspect the PNGs in the output directory or read [the Voyd renderer](voyd/ray.voyd) to change the scene. An intentional scene change requires comparing all six renderers again before updating the reference hashes.
+
+## Effectful and JSON requests
+
+`--workload requests` compares [Voyd](voyd/requests.voyd) and [JavaScript](javascript/requests.mjs) in isolation from the six-language suite. See the [results, bottlenecks, renderer comparison and sizes](../../docs/rewrite/request-performance.md) for the full measurements.
+
+```sh
+npm run bench -- --workload requests --quick
+npm run bench -- --workload requests --rounds 2 --out apps/benchmarks/out/requests/paired
+npm run bench -- --workload requests --cases checkout,mixed --concurrency 32
+npm run bench -- --workload requests --cases checkout --upstream-ms 2 --concurrency 8
+npm run bench -- --workload requests --observe full --out apps/benchmarks/out/requests/profile
+```
+
+All routes return a priced receipt. The driver owns the [inputs, independent price calculation, preflights and expected lookup counts](requests/cases.mjs). Both servers use the same [account data and host I/O](requests/customers.mjs). A separate worker serves the account endpoint on loopback. It can wait an extra `--upstream-ms` before sending its JSON response. The fixture uses only temporary files and ephemeral loopback ports.
+
+| Case | Work | Share in `mixed` |
+| --- | --- | ---: |
+| `local` | GET with computed discount | 25% |
+| `effect` | GET with synchronous memory lookup | 15% |
+| `file` | GET with async positional read of a warm file | 10% |
+| `upstream` | GET with a second HTTP request | 10% |
+| `json` | POST customer and zone as JSON | 10% |
+| `cart` | POST a JSON cart with 12 line records | 15% |
+| `checkout` | POST the same cart and query the HTTP account service | 15% |
+
+Every case runs in a fresh process, including the interleaved `mixed` case. Each round runs both language orders unless only one language is selected. One round is the default. The client settings and batch sizes match the main HTTP benchmark. Set `--concurrency` to a multiple of `--clients` between 1 and 256. Use separate output directories for each experiment. `results.json` includes every batch, a per-process audit of completed I/O and the median across processes. The default directory is `out/requests/full` or `out/requests/quick` under this app.
+
+Use `--observe counters` separately for server CPU, V8 allocation and GC measurements or `--observe full` to also collect CPU and allocation samples in separate runs. These write `profiles.json` and the underlying profiles. On the `local` case, `general` forces the same optimized Voyd handler through the full request path. The control runs only in an instrumented child. Compare throughput using ordinary runs without probes.
+
+## Output sizes
+
+```sh
+npm run bench -- --workload sizes
+npm run bench -- --workload sizes --languages voyd,javascript
+```
+
+`sizes` builds server and renderer separately and runs the quick correctness checks against both variants of every selected artifact. For Voyd and JS it also verifies the extended service using `mixed`. The report in `out/sizes/results.json` gives raw and gzip-9 bytes for each file and package, with Node launchers measured separately. Node artifacts go under the output directory’s `build/` subdirectory. The report also records Voyd ABI metadata and source map payload sizes. See [build flags and runtime boundaries](../../docs/rewrite/request-performance.md#output-sizes) before comparing languages. Native builds require `strip` for Swift and `codesign` on macOS. Java uses the JDK `jar` tool.
 
 ## Measured example
 
