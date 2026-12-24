@@ -49,6 +49,7 @@ for (const file of positionals) {
       count + preflight(workload, profile.jsonFormat).length,
     );
     assert.deepEqual(audit.reads, expectedReads(workload, count));
+    if (name === "go") assert.equal(audit.metrics.gomaxprocs, 1);
     assert.equal(
       row.requestsPerSecond,
       median(runs.map((r) => r.requestsPerSecond)),
@@ -77,6 +78,8 @@ for (const file of positionals) {
       wasm_gc_capacity: audit.metrics?.heapCapacity,
       decoded: audit.metrics?.decoded,
       fallback: audit.metrics?.fallback,
+      go_version: audit.metrics?.go,
+      gomaxprocs: audit.metrics?.gomaxprocs,
     });
     for (const [i, s] of [warmup, ...runs].entries()) {
       batches.push({

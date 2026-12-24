@@ -166,7 +166,11 @@ Both `native` and `requests` default to the interleaved `mixed` case. Choose `--
 | `native-jit` | Same host, compiles the embedded Wasm on startup |
 | `rust` | Handwritten Rust pricing on Hyper with a local task per connection |
 | `rust-poll` | Same Rust code using the native host's connection polling strategy |
+| `go` (optional) | Go 1.22+ on Unix, net/http and encoding/json, GOMAXPROCS=1 |
+| `go-default` (optional) | Same binary with the GOMAXPROCS environment override removed |
 | `voyd` (optional) | SDK compiling the source inside the Node server |
+
+Include both Go targets with `node apps/benchmarks/wasmtime/run.mjs native --quick --targets go,go-default,native`. The [Go server](go/requests) uses a shared HTTP transport, a positional file read for each file lookup and a typed JSON decoder that checks required fields. The runner snapshots completed reads, process CPU and peak RSS using the same signal protocol as the native host. The process report records the actual Go runtime version and scheduler setting. A scheduler setting limits parallel Go code execution, without pinning OS threads to a core.
 
 Use `--targets native` for a fast correctness check of the new host. To reuse binaries, use `requests --targets javascript,node-wasm,native,native-jit,rust,rust-poll` after `native`. That action writes `requests.json`. Rebuild after source changes. To include the earlier codec controls, also run `build` and `verify` below. `both-poll` repeats `both` using the native host's connection polling strategy.
 

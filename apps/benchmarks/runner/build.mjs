@@ -159,10 +159,7 @@ function java(workload, optimized) {
 }
 
 function go(workload, optimized) {
-  const output = join(
-    bin,
-    "go-" + workload + (optimized ? "-release" : "-debug"),
-  );
+  const output = goBinary(workload, optimized);
   run(
     "go",
     [
@@ -179,7 +176,16 @@ function go(workload, optimized) {
   return [version("go", ["version"]), output];
 }
 
+export function goBinary(workload, optimized = true) {
+  return join(bin, "go-" + workload + (optimized ? "-release" : "-debug"));
+}
+
 export function runtime(name) {
+  if (name === "go-default") {
+    const env = { ...process.env };
+    delete env.GOMAXPROCS;
+    return { cwd: root, env };
+  }
   return {
     cwd: root,
     env: name === "go" ? { ...process.env, GOMAXPROCS: "1" } : process.env,

@@ -6,7 +6,7 @@ import {
   fullServerProfile,
   steadyServerProfile,
 } from "../runner/server.mjs";
-import { nativeTarget } from "../native/target.mjs";
+import { goTargets, nativeTarget } from "../native/target.mjs";
 import { binary, dir } from "./build.mjs";
 
 const variants = ["rows", "packed", "decode", "encode", "both"];
@@ -14,6 +14,7 @@ const previous = ["javascript", "voyd", "rust", ...variants, "drc", "null"];
 
 const supported = [
   ...previous,
+  ...goTargets,
   "native",
   "native-jit",
   "node-wasm",
@@ -86,7 +87,7 @@ export async function compare({ save, values, quick, rounds, out }) {
   });
 }
 export function target(name, service) {
-  if (["native", "native-jit", "node-wasm"].includes(name))
+  if (["native", "native-jit", "node-wasm", ...goTargets].includes(name))
     return nativeTarget(name, service);
   if (name === "javascript" || name === "voyd")
     return {

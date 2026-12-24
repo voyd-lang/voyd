@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { build, root } from "../runner/build.mjs";
+import { build, goBinary, root } from "../runner/build.mjs";
 
 const folder = join(root, "build/native");
 const artifact = join(folder, "requests.wasm");
@@ -16,10 +16,15 @@ export const defaults = [
   "rust-poll",
 ];
 
+export const goTargets = ["go", "go-default"];
+
 export async function prepareNative(names) {
-  const valid = [...defaults, "voyd"];
+  const valid = [...defaults, "voyd", ...goTargets];
   if (names.some((name) => !valid.includes(name)))
     throw Error("Select native comparison targets from " + valid);
+  if (names.some((name) => goTargets.includes(name))) build("go", "requests");
+  if (names.every((name) => goTargets.includes(name) || name === "javascript"))
+    return;
   build("voyd");
   mkdirSync(folder, { recursive: true });
   const { createSdk } = await import("@voyd-lang/sdk");
@@ -86,7 +91,9 @@ export function nativeTarget(name, service) {
   let start;
   return {
     name,
-    command: join(folder, name),
+    command: goTargets.includes(name)
+      ? goBinary("requests")
+      : join(folder, name),
     args: [service],
     async afterWarmup(_port, child) {
       start = await snapshot(child);
