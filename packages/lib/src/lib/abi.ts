@@ -53,6 +53,11 @@ export type ScalarSlot = {
   path: readonly string[];
   type: "i32" | "bool" | "f32" | "f64";
 };
+/** One array of fixed-width rows. Each field path starts at the element. */
+export type ArraySlot = {
+  path: readonly string[];
+  fields: readonly ScalarSlot[];
+};
 /** An optimized closure whose body is known to run in one host turn.
  * Some signatures additionally admit a flat, multi-value Wasm entry. */
 export type CallbackEntry = {
@@ -67,6 +72,8 @@ export type RequestEntry = {
   captures: number;
   start: string;
   project: string;
+  /** Each writer initializes one element of a fresh $vec from native lanes. */
+  writers?: string[];
 };
 export type Signature = {
   /** A quoted public name can collide with an ABI export. */

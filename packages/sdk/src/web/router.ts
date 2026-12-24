@@ -196,12 +196,21 @@ export class Router {
         ? AbortSignal.any([grants.signal, signal])
         : signal,
     };
-    const prepared = handle.prepared?.({ segments, request, grants: scope });
-    if (prepared) return prepared;
-    return handle.run(
-      { request, query, params: pattern.params(segments), maxBodyBytes },
-      scope,
-    );
+    const input = {
+      request,
+      query,
+      params: pattern.params(segments),
+      maxBodyBytes,
+    };
+    if (handle.prepared) {
+      const prepared = await handle.prepared({
+        segments,
+        input,
+        grants: scope,
+      });
+      if (prepared) return prepared;
+    }
+    return handle.run(input, scope);
   }
 
   #match(path: string, segments: string[]) {
@@ -319,7 +328,10 @@ export class Router {
     }
     // The request task owns custom DTO conversions as well as the body.
     // Startup adapters and locally installed handlers stay out of all three.
-    const callback = jsonPayload && ctx.prepareRequestCallback?.(handler);
+    const callback =
+      jsonPayload &&
+      (method !== "GET" || !resource.immediate) &&
+      ctx.prepareRequestCallback?.(handler);
     const prepared =
       callback && jsonPayload
         ? prepareRequestRoute({

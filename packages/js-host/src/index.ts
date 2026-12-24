@@ -8,6 +8,7 @@ import type { ManagedRun, WasmRunOptions } from "./runtime/options.js";
 import { checkCancelled, type Task, TaskGroup } from "./runtime/task.js";
 
 export type {
+  ArraySlot,
   Artifact,
   Closure,
   Context,

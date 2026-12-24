@@ -1,12 +1,13 @@
 import type { RequestGrants } from "./runtime/options.js";
 import type {
+  ArraySlot,
   Artifact,
   Metrics,
   ScalarSlot,
   Site,
   Span,
 } from "@voyd-lang/lib/abi.js";
-export type { Artifact, Metrics, ScalarSlot, Site, Span };
+export type { ArraySlot, Artifact, Metrics, ScalarSlot, Site, Span };
 export type Closure = { target: string; captures: unknown[] };
 export type ScalarCallback = {
   inputs: readonly ScalarSlot[];
@@ -15,12 +16,14 @@ export type ScalarCallback = {
 };
 export type RequestCallback = {
   inputs: readonly ScalarSlot[];
+  arrays: readonly ArraySlot[];
   results: readonly ScalarSlot[];
   /** Runs in a new request task. The return value is always the final
    * projection, never an intermediate operation or a request handle. */
   invoke(
     grants: RequestGrants,
     values: readonly number[],
+    arrays?: readonly (readonly number[])[],
   ): Promise<readonly number[]>;
 };
 export type PreparedCallback = {

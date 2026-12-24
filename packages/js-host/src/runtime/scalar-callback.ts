@@ -1,4 +1,4 @@
-import type { ScalarCallback, ScalarSlot } from "../contract.js";
+import type { ArraySlot, ScalarCallback, ScalarSlot } from "../contract.js";
 import { checkCancelled } from "./task.js";
 
 /** Validate before Wasm can silently coerce JS numbers or truncate integers.
@@ -38,16 +38,22 @@ export function bindScalarCallback({
 export function prepareArguments(
   inputs: readonly ScalarSlot[],
   captures: unknown,
+  writers: readonly ((values: readonly number[]) => unknown)[] = [],
 ) {
   const types = inputs.map((slot) => slot.type);
-  return (values: readonly number[]) => {
+  return (
+    values: readonly number[],
+    arrays?: readonly (readonly number[])[],
+  ) => {
     if (values.length !== types.length)
       throw new TypeError(
         `Expected ${types.length} scalar arguments, got ${values.length}`,
       );
     // A host array can have getters or a custom iterator. Pass only the
     // primitive numbers we checked, without reading any argument twice.
-    const args = new Array<unknown>(types.length + 1);
+    if ((arrays?.length ?? 0) !== writers.length)
+      throw new TypeError(`Expected ${writers.length} array arguments`);
+    const args = new Array<unknown>(types.length + 1 + writers.length);
     args[0] = captures;
     for (let i = 0; i < types.length; i++) {
       const value = values[i]!;
@@ -55,7 +61,39 @@ export function prepareArguments(
         throw new TypeError(`Expected ${types[i]} at scalar argument ${i}`);
       args[i + 1] = value;
     }
+    for (let i = 0; i < writers.length; i++)
+      args[types.length + 1 + i] = writers[i](arrays![i]);
     return args;
+  };
+}
+
+/** Bind a typed row initializer once per array parameter. No mutable vector
+ * or untrusted element value is exposed to other host code. */
+export function prepareArrayWriter(
+  slot: ArraySlot,
+  store: CallableFunction,
+  allocate: (length: number) => unknown,
+) {
+  const types = slot.fields.map((field) => field.type);
+  const width = types.length;
+  return (values: readonly number[]) => {
+    const count = values.length / width;
+    if (!Number.isInteger(count) || count < 0 || count > 0x7fffffff)
+      throw new TypeError(`Expected complete rows of ${width} scalar fields`);
+    const vector = allocate(count);
+    const args = new Array<unknown>(width + 2);
+    args[0] = vector;
+    for (let i = 0, offset = 0; i < count; i++) {
+      args[1] = i;
+      for (let j = 0; j < width; j++) {
+        const value = values[offset++];
+        if (!valid(types[j], value))
+          throw new TypeError(`Expected ${types[j]} at row ${i}, field ${j}`);
+        args[j + 2] = value;
+      }
+      Reflect.apply(store, undefined, args);
+    }
+    return vector;
   };
 }
 

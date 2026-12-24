@@ -20,7 +20,8 @@ import { located, VoydPanic } from "./errors.js";
 import type { NativeAdapters } from "./native.js";
 import type { RequestGrants } from "./options.js";
 import { drive } from "./requests.js";
-import { bindScalarCallback, prepareArguments } from "./scalar-callback.js";
+import { bindRequestCallback } from "./request-callback.js";
+import { bindScalarCallback } from "./scalar-callback.js";
 import {
   checkCancelled,
   combinedSignal,
@@ -110,34 +111,30 @@ export class Machine {
     if (!binding) return;
     const { signature, bound, captures } = binding;
     const entry = signature.request;
-    if (entry?.version !== 1 || !signature.suspending) return;
-    if (entry.captures !== bound.captures.length) return;
-    const plan = scalarPlan(this.artifact.types, signature, entry.captures);
-    if (!plan) return;
-    const prepare = prepareArguments(plan.inputs, captures);
-    const start = this.exported(entry.start);
-    const project = this.exported(entry.project);
-    const single = plan.results.length === 1;
-    const finish = (answer: unknown): readonly number[] => {
-      const result = project(answer);
-      return single ? [result] : result;
-    };
-    return {
-      inputs: plan.inputs,
-      results: plan.results,
-      invoke: (grants, values) =>
-        ctx.withRequest(grants, async (execution) => {
-          const args = prepare(values);
-          checkCancelled(execution.signal);
-          let outcome: unknown;
-          try {
-            outcome = Reflect.apply(start, undefined, args);
-          } catch (error) {
-            throw located(this.trap(error), signature.span);
-          }
-          return drive(execution, outcome, finish);
-        }),
-    };
+    if (!entry) {
+      const scalar = this.prepareCallback(ctx, fn)?.scalar;
+      if (!scalar) return;
+      return {
+        inputs: scalar.inputs,
+        arrays: [],
+        results: scalar.results,
+        async invoke(grants, values, arrays) {
+          if (arrays?.length)
+            throw new TypeError("Expected no array arguments");
+          if (grants.signal) checkCancelled(grants.signal);
+          return scalar.invoke(values);
+        },
+      };
+    }
+    if (entry.version !== 1 || entry.captures !== bound.captures.length) return;
+    return bindRequestCallback({
+      ctx,
+      signature,
+      entry,
+      captures,
+      exported: (name) => this.exported(name),
+      onTrap: (error) => located(this.trap(error), signature.span),
+    });
   }
 
   private bindClosure(fn: Closure) {

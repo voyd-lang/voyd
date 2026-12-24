@@ -1,11 +1,11 @@
 import binaryen from "binaryen";
 import type { Artifact, Signature } from "@voyd-lang/lib/abi.js";
-import { scalarPlan, type ScalarShape } from "@voyd-lang/lib/scalar-entry.js";
+import { requestPlan, type ScalarShape } from "@voyd-lang/lib/scalar-entry.js";
 import { platformOperation } from "./continuations/analysis.js";
 import { type Runtime, valueType } from "./runtime.js";
 
 type Expr = binaryen.ExpressionRef;
-type Plan = NonNullable<ReturnType<typeof scalarPlan>> & { captures: number };
+type Plan = NonNullable<ReturnType<typeof requestPlan>> & { captures: number };
 export type ScalarEntries = Map<string, Plan>;
 
 /** The transfer convention and immediate execution are independent. Both
@@ -32,16 +32,17 @@ export function planCallbacks(artifact: Artifact) {
       if (signature.effects.length) continue;
       signature.callback = { version: 1, captures: inputs.length };
     }
-    const plan = scalarPlan(types, signature, inputs.length);
+    const plan = requestPlan(types, signature, inputs.length);
     if (!plan) continue;
     if (plan.input) collect(plan.input);
+    for (const array of plan.arrays) collect(array.element);
     collect(plan.output);
     entries.set(name, { ...plan, captures: inputs.length });
   }
   return { entries, records };
 
   function collect(shape: ScalarShape) {
-    if ("index" in shape || records.has(shape.type)) return;
+    if (!("fields" in shape) || records.has(shape.type)) return;
     records.add(shape.type);
     for (const field of shape.fields) collect(field.value);
   }
@@ -51,6 +52,7 @@ export function emitScalarEntries(runtime: Runtime): void {
   const { mod, program } = runtime;
   let serial = 0;
   const projections = new Map<string, string>();
+  const writers = new Map<string, string>();
   function expose(name: string): string {
     // Public quoted identifiers can have the same spelling as a helper.
     let wasmName: string;
@@ -68,8 +70,9 @@ export function emitScalarEntries(runtime: Runtime): void {
     const params = binaryen.createType([
       binaryen.eqref,
       ...plan.inputs.map((input) => valueType(input.type)),
+      ...plan.arrays.map(() => binaryen.eqref),
     ]);
-    if (!signature.suspending) {
+    if (!signature.suspending && !plan.arrays.length) {
       const call = mod.call(target, args, valueType(signature.result));
       const output = projectOutput({
         runtime,
@@ -82,43 +85,88 @@ export function emitScalarEntries(runtime: Runtime): void {
       signature.callback!.scalar = expose(entry);
       continue;
     }
-    let project = projections.get(signature.result);
-    if (!project) {
-      const raw = runtime.unbox(
-        signature.result,
-        mod.local.get(0, binaryen.eqref),
-      );
-      const output = projectOutput({
-        runtime,
-        output: plan.output,
-        call: raw,
-        firstLocal: 1,
-      });
-      if (!output) continue;
-      const fn = `project.${target}`;
-      mod.addFunction(
-        fn,
-        binaryen.eqref,
-        output.type,
-        output.locals,
-        output.body,
-      );
-      project = expose(fn);
-      projections.set(signature.result, project);
+    const project = projection(signature, plan, target);
+    if (!project) continue;
+    const stores: string[] = [];
+    for (const array of plan.arrays) {
+      const store = writer(array);
+      if (!store) break;
+      stores.push(store);
     }
-    mod.addFunction(
-      entry,
-      params,
-      binaryen.eqref,
-      [],
-      program.backend.start(mod, target, args),
-    );
+    if (stores.length !== plan.arrays.length) continue;
+    const outcome = signature.suspending
+      ? program.backend.start(mod, target, args)
+      : runtime.box(
+          signature.result,
+          mod.call(target, args, valueType(signature.result)),
+        );
+    mod.addFunction(entry, params, binaryen.eqref, [], outcome);
     signature.request = {
       version: 1,
       captures: plan.captures,
       start: expose(entry),
       project,
+      ...(stores.length && { writers: stores }),
     };
+  }
+
+  function projection(signature: Signature, plan: Plan, target: string) {
+    const cached = projections.get(signature.result);
+    if (cached) return cached;
+    const raw = runtime.unbox(
+      signature.result,
+      mod.local.get(0, binaryen.eqref),
+    );
+    const output = projectOutput({
+      runtime,
+      output: plan.output,
+      call: raw,
+      firstLocal: 1,
+    });
+    if (!output) return;
+    const fn = `project.${target}`;
+    mod.addFunction(
+      fn,
+      binaryen.eqref,
+      output.type,
+      output.locals,
+      output.body,
+    );
+    const project = expose(fn);
+    projections.set(signature.result, project);
+    return project;
+  }
+
+  // One call per row constructs the full value in Wasm. Each invocation
+  // supplies its own vector. No scratch buffer survives an asynchronous wait.
+  function writer(array: Plan["arrays"][number]) {
+    const cached = writers.get(array.type);
+    if (cached) return cached;
+    const value = constructInput(runtime, array.element, { offset: 2 });
+    if (value === undefined) return;
+    const fn = "row." + writers.size;
+    mod.addFunction(
+      fn,
+      binaryen.createType([
+        binaryen.eqref,
+        binaryen.i32,
+        ...array.fields.map((field) => valueType(field.type)),
+      ]),
+      binaryen.none,
+      [],
+      mod.call(
+        "put",
+        [
+          mod.local.get(0, binaryen.eqref),
+          mod.local.get(1, binaryen.i32),
+          runtime.box(array.element.type, value),
+        ],
+        binaryen.none,
+      ),
+    );
+    const store = expose(fn);
+    writers.set(array.type, store);
+    return store;
   }
 }
 
@@ -131,7 +179,10 @@ function argumentsFor(runtime: Runtime, signature: Signature, plan: Plan) {
       runtime.unbox(type, runtime.at(mod.local.get(0, binaryen.eqref), i)),
     );
   if (plan.input) {
-    const arg = constructInput(runtime, plan.input);
+    const arg = constructInput(runtime, plan.input, {
+      offset: 1,
+      vectors: plan.inputs.length + 1,
+    });
     if (arg === undefined) return;
     args.push(arg);
   }
@@ -141,10 +192,22 @@ function argumentsFor(runtime: Runtime, signature: Signature, plan: Plan) {
 function constructInput(
   runtime: Runtime,
   shape: ScalarShape,
+  params: { offset: number; vectors?: number },
 ): Expr | undefined {
   const { mod, program } = runtime;
   if ("index" in shape)
-    return mod.local.get(shape.index + 1, valueType(shape.type));
+    return mod.local.get(shape.index + params.offset, valueType(shape.type));
+  if ("vector" in shape) {
+    if (params.vectors === undefined) return;
+    return mod.call(
+      "array",
+      [
+        runtime.token(shape.type),
+        mod.local.get(params.vectors + shape.vector, binaryen.eqref),
+      ],
+      binaryen.eqref,
+    );
+  }
   const make = program.layouts.construct(
     shape.type,
     shape.fields.map((field) => field.name),
@@ -153,7 +216,7 @@ function constructInput(
   if (!make) return;
   const operands: Expr[] = [];
   for (const { value } of shape.fields) {
-    const field = constructInput(runtime, value);
+    const field = constructInput(runtime, value, params);
     if (field === undefined) return;
     operands.push(field);
   }
@@ -188,6 +251,7 @@ function projectOutput({
       values.push(expression);
       return true;
     }
+    if ("vector" in shape) return false;
     const slot = firstLocal + locals.push(binaryen.eqref) - 1;
     body.push(mod.local.set(slot, expression));
     for (const { name, value } of shape.fields) {

@@ -1,4 +1,3 @@
-import type { IncomingMessage } from "node:http";
 import type {
   RequestCallback,
   RequestGrants,
@@ -7,8 +6,9 @@ import type {
 } from "@voyd-lang/js-host";
 import type { Plan, RecordPlan } from "@voyd-lang/js-host/data.js";
 import { MAX_DATA_DEPTH } from "@voyd-lang/lib/data-plan.js";
-import { numberReader } from "./decoder.js";
+import { numberReader, type RequestInput } from "./decoder.js";
 import { jsonReply, type Reply } from "./response.js";
+import { prepareScalarBody } from "./scalar-body.js";
 
 export type ScalarRoute = (
   segments: string[],
@@ -25,9 +25,9 @@ type RouteSchema = {
 
 export type RequestRoute = (input: {
   segments: string[];
-  request: IncomingMessage;
+  input: RequestInput;
   grants: RequestGrants;
-}) => Promise<Reply> | undefined;
+}) => Promise<Reply | undefined>;
 
 export function prepareRequestRoute({
   callback,
@@ -36,17 +36,23 @@ export function prepareRequestRoute({
   positions,
   stats,
 }: RouteSchema & { callback: RequestCallback }): RequestRoute | undefined {
+  const body = request?.fields.find((field) => field.name === "body");
+  const read = body && prepareScalarBody(callback, body.type);
+  if (body ? body.optional || !read : callback.arrays.length) return;
   const decode = prepareInputs(callback.inputs, request, positions);
   if (!decode) return;
   const encode = prepareOutput(callback.results, payload);
   if (!encode) return;
-  return ({ segments, request, grants }) => {
+  return async ({ segments, input, grants }) => {
     if (grants.signal?.aborted) return;
-    const target = request.url ?? "/";
+    const target = input.request.url ?? "/";
     const args = decode(segments, target, target.indexOf("?"));
     if (!args) return;
+    const arrays = read ? await read(input, args) : undefined;
+    if (read && !arrays) return;
+    grants.signal?.throwIfAborted();
     stats.callbacks++;
-    return callback.invoke(grants, args).then(encode);
+    return encode(await callback.invoke(grants, args, arrays));
   };
 }
 
@@ -83,6 +89,7 @@ function prepareInputs(
   const params: (Input & { index: number })[] = [];
   const query: (Input & { prefix: string })[] = [];
   for (const group of request?.fields ?? []) {
+    if (group.name === "body") continue;
     if (group.optional || group.type.kind !== "record") return;
     if (group.name !== "params" && group.name !== "query") return;
     for (const field of group.type.fields) {
@@ -100,7 +107,11 @@ function prepareInputs(
       }
     }
   }
-  if (params.length + query.length !== slots.length) return;
+  if (
+    params.length + query.length !==
+    slots.filter((slot) => slot.path[0] !== "body").length
+  )
+    return;
 
   // Recognize only the declared key sequence. Reordered, escaped, duplicate,
   // missing or unknown fields retain the general reader's exact diagnostics.

@@ -32,6 +32,10 @@ type Inspect = {
   params: { first: i32, last: i32 },
   query: { status: i32, enabled: bool }
 }
+type Batch = {
+  params: { id: i32 },
+  body: { base: i32, rows: Array<{ data: { n: i32 }, active: bool }>, offsets: Array<i32> }
+}
 object Sample { pub last: i32, pub first: i32, pub enabled: bool, pub offset: i32 }
 
 fn users(): Routes -> void
@@ -74,6 +78,15 @@ pub fn main(): HttpServer -> void
         panic("reading failed")
       let second = Reader::read(first + offset)
       json({ second, first }, status: 202)
+    post("/batch/:id") do(req: Batch):
+      let id = Reader::read(req.params.id)
+      var total = req.body.base
+      for row in req.body.rows:
+        if row.active:
+          total += row.data.n
+      for delta in req.body.offsets:
+        total += delta
+      json({ id, total })
 `;
 
 const sdk = createSdk();
@@ -121,7 +134,7 @@ it.each([false, true])(
     const get = (path: string) => fetch(app.url + path);
     try {
       await app.ready;
-      expect(app.stats.decoderPreparations).toBe(5);
+      expect(app.stats.decoderPreparations).toBe(6);
       const health = await observeResponse(app, "/health", optimize);
       expect(await health.text()).toBe("alive");
       await checkPipelinedRequests(app.port);
@@ -154,7 +167,7 @@ it.each([false, true])(
       expect(reads).toEqual([42, 7, -1]);
       expect(app.stats).toEqual({
         callbacks: before,
-        decoderPreparations: 5,
+        decoderPreparations: 6,
         rejections: 4,
       });
 
@@ -208,6 +221,8 @@ it.each([false, true])(
         span: { start: source.indexOf('panic("reading failed")') },
       });
       expect(reads.slice(3)).toEqual([3, 16, -9]);
+      await checkBatch(app);
+      expect(reads.slice(6)).toEqual([42, 42]);
       pause = true;
       const interrupted = get("/remote/20").then(
         () => false,
@@ -239,6 +254,43 @@ it.each([false, true])(
     await app.closed;
   },
 );
+
+async function checkBatch(app: ServeWebAppSuccessResult) {
+  const post = (body: string) =>
+    fetch(app.url + "/batch/42", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+    });
+  const before = app.stats.callbacks;
+  const valid =
+    '{"offsets":[-2,5],"rows":[{"active":true,"data":{"n":7}},{"data":{"n":90},"active":false}],"base":1}';
+  expect(await (await post(valid)).json()).toEqual({ id: 42, total: 11 });
+  expect(
+    await (await post('{"rows":[],"base":-1,"offsets":[]}')).json(),
+  ).toEqual({ id: 42, total: -1 });
+  const failures = [
+    [valid.replace('"n":7', '"n":1,"\\u006e":7'), "Duplicate field in $.body"],
+    [
+      valid.replace('"n":7', '"n":7,"extra":0'),
+      "UnknownField at $.body.rows[0].data.extra",
+    ],
+    [valid.replace('"n":7', ""), "MissingField at $.body.rows[0].data.n"],
+    [valid.replace("true", "1"), "TypeMismatch at $.body.rows[0].active"],
+    [
+      valid.replace("-2,5", "-2,2147483648"),
+      "TypeMismatch at $.body.offsets[1]",
+    ],
+    [valid.replace("[-2,5]", "{}"), "TypeMismatch at $.body.offsets"],
+    ["{", "Invalid JSON at $.body"],
+  ];
+  for (const [body, error] of failures) {
+    const response = await post(body);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error });
+  }
+  expect(app.stats.callbacks).toBe(before + 2);
+}
 
 async function checkPipelinedRequests(port: number) {
   // The first request needs full percent decoding. A later immediate

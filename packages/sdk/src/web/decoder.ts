@@ -18,6 +18,9 @@ import {
 
 export type RequestInput = {
   request: IncomingMessage;
+  /** Validated JSON retained only on a prepared decoder miss. The stream
+   * must never be read a second time for the ordinary diagnostic path. */
+  parsedBody?: unknown;
   params: Map<string, string>;
   query: URLSearchParams;
   maxBodyBytes: number;
@@ -269,7 +272,18 @@ export function numberReader(
   };
 }
 
-async function readBody(field: Field, { request, maxBodyBytes }: RequestInput) {
+async function readBody(field: Field, input: RequestInput) {
+  if (input.parsedBody !== undefined) return input.parsedBody;
+  const parsed = await readJson(input, field.optional);
+  if (!parsed) return;
+  checkKeys(parsed.text);
+  return parsed.value;
+}
+
+export async function readJson(
+  { request, maxBodyBytes }: RequestInput,
+  optional = false,
+) {
   const tooLarge = () =>
     new Rejection(413, "Request body exceeds the configured limit");
   if (Number(request.headers["content-length"]) > maxBodyBytes)
@@ -281,7 +295,7 @@ async function readBody(field: Field, { request, maxBodyBytes }: RequestInput) {
     if (size > maxBodyBytes) throw tooLarge();
     chunks.push(chunk);
   }
-  if (!size && field.optional) return;
+  if (!size && optional) return;
   const media = request.headers["content-type"]
     ?.split(";")[0]
     .trim()
@@ -293,15 +307,14 @@ async function readBody(field: Field, { request, maxBodyBytes }: RequestInput) {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(
       Buffer.concat(chunks),
     );
-    return parseBody(text);
+    return { text, value: JSON.parse(text) as unknown };
   } catch (error) {
     if (error instanceof Rejection) throw error;
     throw new Rejection(400, "Invalid JSON at $.body");
   }
 }
 
-function parseBody(text: string): unknown {
-  const body: unknown = JSON.parse(text);
+export function checkKeys(text: string) {
   // JSON.parse silently replaces repeated keys. Scan only valid JSON, honoring
   // quoted strings and escapes so "id" and "\u0069d" collide in the same object.
   const objects: Set<string>[] = [];
@@ -320,5 +333,4 @@ function parseBody(text: string): unknown {
       fields.add(key);
     }
   }
-  return body;
 }

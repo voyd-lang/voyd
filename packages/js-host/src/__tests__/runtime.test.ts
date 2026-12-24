@@ -8,7 +8,10 @@ import {
   type Artifact,
 } from "../index.js";
 import { Invocation, Machine } from "../runtime/machine.js";
-import { bindScalarCallback } from "../runtime/scalar-callback.js";
+import {
+  bindScalarCallback,
+  prepareArrayWriter,
+} from "../runtime/scalar-callback.js";
 import { taskPrimitives } from "../runtime/task-operations.js";
 import { TaskGroup } from "../runtime/task.js";
 
@@ -118,6 +121,34 @@ describe("host isolation", () => {
     });
     expect(() => callback.invoke(inputs)).toThrow(CancelledRunError);
     expect(calls).toBe(1);
+  });
+
+  it("checks complete rows before writing each typed element to its own input vector", () => {
+    const write = prepareArrayWriter(
+      {
+        path: ["body"],
+        fields: [
+          { type: "i32", path: ["key"] },
+          { type: "bool", path: ["active"] },
+        ],
+      },
+      (rows: number[][], index: number, ...values: number[]) => {
+        rows[index] = values;
+      },
+      (size) => new Array(size),
+    );
+    const values = [1, 1, 2, 0];
+    let reads = 0;
+    Object.defineProperty(values, 0, { get: () => ++reads });
+    const rows = write(values);
+    expect(reads).toBe(1);
+    expect(write([])).toEqual([]);
+    expect(rows).toEqual([
+      [1, 1],
+      [2, 0],
+    ]);
+    for (const malformed of [[1], [2, 1, 3, 2], [-2147483649, 0]])
+      expect(() => write(malformed)).toThrow(TypeError);
   });
 
   it("rejects raw modules missing Voyd metadata", () => {
