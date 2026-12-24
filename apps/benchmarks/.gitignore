@@ -2,5 +2,6 @@
 /swift/.build/
 /swift/.swiftpm/
 /rust/target/
+/wasmtime/target/
 
 /build/

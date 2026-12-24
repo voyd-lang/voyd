@@ -1,3 +1,4 @@
+import { getHeapStatistics } from "node:v8";
 import { once } from "node:events";
 import { customers } from "./customers.mjs";
 
@@ -32,6 +33,14 @@ export async function startVoyd(serve, settings) {
 
 async function accounts(settings) {
   const source = await customers(JSON.parse(settings));
-  process.on("message", () => process.send(source.reads));
+  process.on("message", (message) => {
+    if (message !== "resources") return process.send(source.reads);
+    const { user, system } = process.cpuUsage();
+    process.send({
+      cpuUs: user + system,
+      peakKiB: process.resourceUsage().maxRSS,
+      allocated: getHeapStatistics().total_allocated_bytes,
+    });
+  });
   return source;
 }

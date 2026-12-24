@@ -1,0 +1,55 @@
+//! Small deterministic engine probes. The host verifies every return value.
+object Point { x: i32, y: i32 }
+
+pub fn records(n: i32) -> i32
+  var p = Point { x: 0, y: 0 }
+  for i in 0..<n:
+    p = Point { x: (p.x + i) % 997, y: (p.y + p.x) % 991 }
+  p.x + p.y
+
+pub fn graph(n: i32) -> i32
+  var points = Array<Point>()
+  for i in 0..<n:
+    points.push(Point { x: i, y: n - i })
+  var total = 0
+  for p in points:
+    total += p.x + p.y
+  total
+
+pub fn numeric(n: i32) -> i32
+  var values = Array<i32>()
+  for i in 0..<n:
+    values.push(i)
+  var total = 0
+  for v in values:
+    total += v
+  total
+
+trait Step
+  fn next(self, n: i32) -> i32
+
+fn iterate(n: i32): Step -> i32
+  var total = 0
+  for i in 0..<n:
+    total += Step::next(i)
+  total
+
+pub fn local(n: i32) -> i32
+  try
+    iterate(n)
+  Step::next(tail, i):
+    tail(i + 1)
+
+@effect(id: "bench.step")
+pub trait Host
+  @operation(id: "bench.step.next")
+  fn next(self, i: i32) -> i32
+
+pub fn foreign(n: i32): Host -> i32
+  var total = 0
+  for i in 0..<n:
+    total += Host::next(i)
+  total
+
+pub fn scalar(n: i32) -> i32
+  n + 1

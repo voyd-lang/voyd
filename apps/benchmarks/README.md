@@ -144,3 +144,32 @@ JavaScript served 2.42 times as many requests per second as Voyd in both orders.
 The separate [server performance study](../../docs/rewrite/server-performance.md) profiles the HTTP path and compares experimental bindings against JavaScript with the same Node listener. Those experiments do not change the six application targets.
 
 A separate V8 CPU profile over four warm Voyd frames on that revision attributed about 41% of samples to the runtime field lookup helper and 14% to vector construction. That compiler boxed each numeric component. Release builds now use typed fields and replace many temporary vectors with scalar values.
+
+## Wasmtime experiments
+
+See the [Bunny measurements](../../docs/rewrite/wasmtime-performance.md). The opt-in runner builds the same Voyd application Wasm for V8 and Wasmtime 51 with Cranelift. It requires Node 26, npm workspace dependencies and Cargo on a Unix host. The first build fetches locked dependencies. Run from the repository root and rebuild after editing the compiler, Voyd program, Rust host or adapter.
+
+```sh
+node apps/benchmarks/wasmtime/run.mjs build
+node apps/benchmarks/wasmtime/run.mjs verify
+node apps/benchmarks/wasmtime/run.mjs kernels --rounds 4
+node apps/benchmarks/wasmtime/run.mjs ray --rounds 2
+node apps/benchmarks/wasmtime/run.mjs memory
+node apps/benchmarks/wasmtime/run.mjs requests --rounds 4
+```
+
+Add `--quick` to a measurement command for a correctness smoke test. Results go to `out/wasmtime/full` or `out/wasmtime/quick` under the benchmark directory. Supply a separate `--out` per run to retain data. One round visits each selected target once. Even-numbered passes run in reverse order. The ray command uses the steady camera protocol plus a shorter optimized/default control. The memory command samples V8 heap allocation separately from the performance runs.
+
+`requests` accepts the usual `--cases`, `--json-format` and `--concurrency` options. Use `--targets javascript,voyd,rust,packed,both,drc` for a subset. JavaScript and Voyd use the existing Node launchers. Rust and every Wasmtime configuration share the same Hyper listener and account services. The Rust control has its own pricing implementation. The other native processes execute the Voyd handlers.
+
+| Target | Input | Output | Collector |
+| --- | --- | --- | --- |
+| `rows` | Serde, one guest call per line | Serde | Copying |
+| `packed` | Serde, packed integer rows | Serde | Copying |
+| `decode` | UTF-8, generated decoder | Serde | Copying |
+| `encode` | Serde, packed integer rows | Generated encoder | Copying |
+| `both` | UTF-8, generated decoder | Generated encoder | Copying |
+| `drc` | Same as `both` | Same as `both` | Deferred reference counting |
+| `null` | Same as `both` | Same as `both` | No reclamation |
+
+The native executable is a loopback benchmark for the trusted seven-route fixture. Keep it isolated from untrusted traffic. The null collector is a bounded diagnostic in a fresh process and will exhaust memory in a long-running service. `verify` checks codec limits, overlapping checkouts, suspension cancellation on disconnect and subsequent recovery. The driver verifies every timed reply and audits account reads, outstanding requests and decoder use outside the measured batches.

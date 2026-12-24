@@ -19,7 +19,12 @@ export async function server(target, profile) {
   const { command, args, name } = target;
   const child = spawn(command, [...args, "server"], {
     ...runtime(name),
-    stdio: ["ignore", "pipe", "inherit", ...(profile.workload ? ["ipc"] : [])],
+    stdio: [
+      "ignore",
+      "pipe",
+      "inherit",
+      ...(profile.workload && !target.audit ? ["ipc"] : []),
+    ],
   });
   const stop = () => child.kill("SIGKILL");
   process.once("exit", stop);
@@ -45,6 +50,10 @@ export async function server(target, profile) {
     }
     const batch = (count, offset) => measure(workers, count, offset);
     const warmup = await batch(profile.warmup, 0);
+    await target.afterWarmup?.(port);
+    const initial = target.nodeResources
+      ? await nodeAudit(child, "resources")
+      : undefined;
     const runs = [];
     for (let i = 0; i < profile.samples; i++) {
       runs.push(
@@ -53,8 +62,20 @@ export async function server(target, profile) {
     }
     const count = profile.warmup + profile.samples * profile.requests;
     const audit = profile.workload
-      ? await checkReads(child, profile.workload, count)
+      ? await checkReads({
+          child,
+          target,
+          port,
+          workload: profile.workload,
+          count,
+        })
       : undefined;
+    if (initial) {
+      const end = await nodeAudit(child, "resources");
+      audit.cpuUs = end.cpuUs - initial.cpuUs;
+      audit.peakKiB = end.peakKiB;
+      audit.allocated = end.allocated - initial.allocated;
+    }
     return {
       audit,
       requestsPerSecond: median(runs.map((run) => run.requestsPerSecond)),
@@ -70,19 +91,26 @@ export async function server(target, profile) {
   }
 }
 
-async function checkReads(child, workload, count) {
-  const reply = once(child, "message", { signal: AbortSignal.timeout(5000) });
-  child.send("audit");
-  const [reads] = await reply;
+async function checkReads({ child, target, port, workload, count }) {
+  const { reads, ...metrics } = target.audit
+    ? await target.audit(port)
+    : await nodeAudit(child);
   assert.deepEqual(
     reads,
     expectedReads(workload, count),
     "Unexpected completed customer lookups",
   );
-  return { checked: count + preflight(workload).length, reads };
+  return { checked: count + preflight(workload).length, reads, ...metrics };
 }
 
-function ready(child) {
+async function nodeAudit(child, message = "audit") {
+  const reply = once(child, "message", { signal: AbortSignal.timeout(5000) });
+  child.send(message);
+  const [reads] = await reply;
+  return message === "audit" ? { reads } : reads;
+}
+
+export function ready(child) {
   const { promise, resolve, reject } = Promise.withResolvers();
   const timeout = setTimeout(
     () => reject(Error("Timed out starting HTTP server")),

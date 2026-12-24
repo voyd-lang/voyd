@@ -1,0 +1,58 @@
+;; Scratch only lives within a synchronous call. Byte offsets:
+;; reply lanes 0..31, encoded reply 128..1023, decoded request
+;; 1024..4095, input bytes 4096..end. Nothing borrowed survives a yield.
+(memory (export "memory") 17 17)
+(global $pos (mut i32) (i32.const 0))
+(global $end (mut i32) (i32.const 0))
+(global $valid (mut i32) (i32.const 1))
+
+(func $peek (result i32)
+ (if (result i32) (i32.lt_u (global.get $pos) (global.get $end))
+  (then (i32.load8_u (global.get $pos))) (else (i32.const -1))))
+(func $advance (global.set $pos (i32.add (global.get $pos) (i32.const 1))))
+(func $skip (local $c i32)
+ (loop $space
+  (local.set $c (call $peek))
+  (if (i32.or (i32.or (i32.eq (local.get $c) (i32.const 32))
+                       (i32.eq (local.get $c) (i32.const 9)))
+              (i32.or (i32.eq (local.get $c) (i32.const 10))
+                       (i32.eq (local.get $c) (i32.const 13))))
+   (then (call $advance) (br $space)))))
+(func $take (param $c i32) (result i32)
+ (call $skip)
+ (if (i32.ne (call $peek) (local.get $c)) (then (return (i32.const 0))))
+ (call $advance) (i32.const 1))
+
+;; Only canonical integer tokens qualify. Overflow, decimals, escapes
+;; and other misses are reparsed by the validating host before dispatch.
+(func $integer (result i32) (local $negative i32) (local $v i64) (local $d i32)
+ (call $skip)
+ (local.set $negative (i32.eq (call $peek) (i32.const 45)))
+ (if (local.get $negative) (then (call $advance)))
+ (local.set $d (i32.sub (call $peek) (i32.const 48)))
+ (if (i32.gt_u (local.get $d) (i32.const 9))
+   (then (global.set $valid (i32.const 0)) (return (i32.const 0))))
+ (if (i32.eqz (local.get $d)) (then (call $advance) (return (i32.const 0))))
+ (loop $digits
+  (local.set $v (i64.add (i64.mul (local.get $v) (i64.const 10)) (i64.extend_i32_u (local.get $d))))
+  (if (i64.gt_u (local.get $v) (i64.const 2147483648))
+    (then (global.set $valid (i32.const 0)) (return (i32.const 0))))
+  (call $advance)
+  (local.set $d (i32.sub (call $peek) (i32.const 48)))
+  (br_if $digits (i32.le_u (local.get $d) (i32.const 9))))
+ (if (local.get $negative)
+   (then (return (i32.sub (i32.const 0) (i32.wrap_i64 (local.get $v))))))
+ (if (i64.gt_u (local.get $v) (i64.const 2147483647)) (then (global.set $valid (i32.const 0))))
+ (i32.wrap_i64 (local.get $v)))
+
+(func $emit (param i32)
+ (i32.store8 (global.get $pos) (local.get 0))
+ (call $advance))
+(func $uint (param $n i32)
+ (if (i32.ge_u (local.get $n) (i32.const 10))
+   (then (call $uint (i32.div_u (local.get $n) (i32.const 10)))))
+ (call $emit (i32.add (i32.const 48) (i32.rem_u (local.get $n) (i32.const 10)))))
+(func $signed (param $n i32)
+ (if (i32.lt_s (local.get $n) (i32.const 0))
+   (then (call $emit (i32.const 45)) (local.set $n (i32.sub (i32.const 0) (local.get $n)))))
+ (call $uint (local.get $n)))

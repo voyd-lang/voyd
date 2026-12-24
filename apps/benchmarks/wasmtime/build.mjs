@@ -1,0 +1,56 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { build, root } from "../runner/build.mjs";
+
+export const binary = join(root, "build/wasmtime/release/voyd-wasmtime-bench");
+export const dir = join(root, "build/wasmtime/guest");
+export const readModule = (name) =>
+  new WebAssembly.Module(readFileSync(join(dir, name + ".wasm")));
+
+export async function prepare() {
+  build("voyd");
+  execFileSync(
+    "cargo",
+    [
+      "build",
+      "--release",
+      "--locked",
+      "--manifest-path",
+      "wasmtime/Cargo.toml",
+      "--target-dir",
+      "build/wasmtime",
+    ],
+    { cwd: root, stdio: "inherit" },
+  );
+  const { createSdk } = await import("@voyd-lang/sdk");
+  const sdk = createSdk();
+  mkdirSync(dir, { recursive: true });
+  for (const name of ["kernels", "ray", "ray-default", "requests"]) {
+    const source =
+      name === "kernels"
+        ? "wasmtime/kernels.voyd"
+        : "voyd/" + name.split("-")[0] + ".voyd";
+    const result = await sdk.compile({
+      entryPath: join(root, source),
+      optimize: name !== "ray-default",
+    });
+    if (!result.success) throw Error(JSON.stringify(result.diagnostics));
+    writeFileSync(join(dir, name + ".wasm"), result.wasm);
+  }
+  const app = readModule("requests");
+  const { serverBridge } = await import("./server-bridge.mjs");
+  const adapter = serverBridge(app);
+  writeFileSync(join(dir, "server.wat"), adapter);
+  for (const name of ["engine", "ray", "server"]) {
+    const input = join(
+      name === "server" ? dir : import.meta.dirname,
+      name + ".wat",
+    );
+    execFileSync(
+      binary,
+      ["assemble", input, join(dir, name + "-bridge.wasm")],
+      { stdio: "inherit" },
+    );
+  }
+}

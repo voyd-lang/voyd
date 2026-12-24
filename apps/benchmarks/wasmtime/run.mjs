@@ -1,0 +1,54 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { cpus, release } from "node:os";
+import { parseArgs } from "node:util";
+import { prepare } from "./build.mjs";
+import { frames, kernels, memory } from "./engines.mjs";
+import { root, revision } from "../runner/build.mjs";
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    quick: { type: "boolean" },
+    rounds: { type: "string" },
+    concurrency: { type: "string" },
+    out: { type: "string" },
+    cases: { type: "string" },
+    targets: { type: "string" },
+    "json-format": { type: "string" },
+  },
+});
+const [action] = positionals;
+const quick = values.quick ?? false;
+const rounds = Number(values.rounds ?? (quick ? 1 : 2));
+if (!Number.isSafeInteger(rounds) || rounds < 1) throw Error("invalid rounds");
+const out = resolve(
+  values.out ?? join(root, "out/wasmtime", quick ? "quick" : "full"),
+);
+mkdirSync(out, { recursive: true });
+const meta = {
+  date: new Date().toISOString(),
+  revision: revision(),
+  cpu: cpus()[0].model,
+  os: release(),
+  arch: process.arch,
+  node: process.version,
+  v8: process.versions.v8,
+  quick,
+  rounds,
+  action,
+  options: values,
+};
+const save = (results) =>
+  writeFileSync(
+    join(out, action + ".json"),
+    JSON.stringify({ ...meta, results }, null, 2) + "\n",
+  );
+const options = { quick, rounds, out, save, values };
+if (action === "build") await prepare();
+else if (action === "verify") await (await import("./verify.mjs")).verify();
+else if (action === "kernels") kernels(options);
+else if (action === "memory") memory(options);
+else if (action === "ray") frames(options);
+else if (action === "requests")
+  await (await import("./requests.mjs")).compare(options);
+else throw Error("Use build, verify, kernels, memory, ray or requests");
