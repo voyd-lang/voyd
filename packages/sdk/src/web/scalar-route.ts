@@ -61,7 +61,8 @@ export function prepareRequestRoute({
       if (!arrays || scope.lifetime.aborted) return;
     }
     stats.callbacks++;
-    return encode(await callback.invoke(scope, args, arrays));
+    const result = callback.invoke(scope, args, arrays);
+    return encode(Array.isArray(result) ? result : await result);
   };
 }
 

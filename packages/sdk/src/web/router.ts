@@ -42,7 +42,7 @@ export type WebStats = {
   callbacks: number;
   rejections: number;
 };
-export type RequestMatch = { segments: string[]; run: RequestRoute };
+type RequestMatch = { segments: string[]; run: RequestRoute };
 type Handler = {
   prepared?: RequestRoute;
   run: (input: RequestInput, grants: RequestGrants) => Reply | Promise<Reply>;

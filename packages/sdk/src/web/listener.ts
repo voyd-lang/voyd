@@ -1,11 +1,10 @@
 import {
   createServer,
   type IncomingMessage,
-  type OutgoingHttpHeaders,
   type ServerResponse,
 } from "node:http";
 import { RequestLifetime } from "@voyd-lang/js-host";
-import type { Router, RequestMatch } from "./router.js";
+import type { Router } from "./router.js";
 import { textReply, type Reply } from "./response.js";
 
 export type RequestErrorHandler = (
@@ -62,56 +61,40 @@ function requestHandler({ router, signal, onRequestError }: ListenOptions) {
   let pending = 0;
   let drained: PromiseWithResolvers<void> | undefined;
   return {
-    handle(request: IncomingMessage, response: ServerResponse) {
+    async handle(request: IncomingMessage, response: ServerResponse) {
       let state = sockets.get(request.socket);
+      let lifetime: RequestLifetime | undefined;
       try {
         const match = state?.active
           ? undefined
           : router.resolve(request, signal);
-        if (match && "status" in match) {
-          // Node drains unread requests when a response finishes.
-          send(response, match);
-          return;
-        }
+        // Keep complete responses on the incoming turn, before the first wait.
+        // Node drains unread requests when a response finishes.
+        if (match && "status" in match) return send(response, match);
+
         if (!state) sockets.set(request.socket, (state = { active: 0 }));
         state.active++;
         pending++;
-        void schedule({ request, response, match, state }).catch(() =>
-          response.destroy(),
-        );
+        lifetime = new RequestLifetime(signal);
+        response.once("close", () => lifetime?.close());
+        send(response, await router.respond(request, lifetime, match));
       } catch (error) {
-        if (!signal.aborted) fail(response, error, onRequestError);
-        request.resume();
+        if (!signal.aborted && !lifetime?.aborted)
+          fail(response, error, onRequestError);
+        if (!lifetime) request.resume();
+      } finally {
+        if (lifetime && state) {
+          state.active--;
+          if (--pending === 0) drained?.resolve();
+          if (request.readableDidRead && !request.readableEnded)
+            request.resume();
+        }
       }
     },
     drain() {
       if (pending) return (drained ??= Promise.withResolvers<void>()).promise;
     },
   };
-
-  async function schedule({
-    request,
-    response,
-    match,
-    state,
-  }: {
-    request: IncomingMessage;
-    response: ServerResponse;
-    match?: RequestMatch;
-    state: { active: number };
-  }) {
-    const lifetime = new RequestLifetime(signal);
-    response.once("close", () => lifetime.close());
-    try {
-      send(response, await router.respond(request, lifetime, match));
-    } catch (error) {
-      if (!lifetime.aborted) fail(response, error, onRequestError);
-    } finally {
-      state.active--;
-      if (--pending === 0) drained?.resolve();
-      if (request.readableDidRead && !request.readableEnded) request.resume();
-    }
-  }
 }
 
 function fail(
@@ -142,13 +125,16 @@ function send(response: ServerResponse<IncomingMessage>, reply: Reply): void {
     response.end();
     return;
   }
-  const headers: OutgoingHttpHeaders = {
-    "X-Content-Type-Options": "nosniff",
-    "Content-Type": contentType,
-    "Content-Length": Buffer.byteLength(body),
-  };
-  if (status === 413) headers.Connection = "close";
-  if (allow) headers.Allow = allow;
+  const headers = [
+    "X-Content-Type-Options",
+    "nosniff",
+    "Content-Type",
+    contentType,
+    "Content-Length",
+    String(Buffer.byteLength(body)),
+  ];
+  if (status === 413) headers.push("Connection", "close");
+  if (allow) headers.push("Allow", allow);
   response.writeHead(status, headers);
   response.end(response.req.method === "HEAD" ? undefined : body);
 }

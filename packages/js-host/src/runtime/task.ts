@@ -14,9 +14,9 @@ export type TaskResult =
   | { kind: "error"; error: unknown }
   | { kind: "cancel"; reason: unknown };
 
-// Joining even an empty set gives the owner a turn to cancel a child
-// before it commits its outcome. Share the already resolved promise.
-const noChildren = Promise.resolve();
+// A scheduled join and publication are separate turns, even when no
+// children remain. Share the already resolved promise across these waits.
+const nextTurn = Promise.resolve();
 
 /** A run owns detached work even after the task that spawned it finishes. */
 export class TaskGroup {
@@ -145,18 +145,7 @@ export class Task {
 
   start(work: (task: Task) => unknown) {
     this.group.activeTasks++;
-    // Publish completion on its own turn. A handle remains cancellable
-    // through the join, including for immediately returning or failing work.
-    this.#result = this.#run(work).then((outcome) => {
-      this.#done = true;
-      this.group.activeTasks--;
-      if (this.#children) {
-        for (const child of this.#children) child.#owner = undefined;
-        this.#children = undefined;
-      }
-      if (outcome.kind !== "error") this.#release();
-      return outcome;
-    });
+    this.#result = this.#run(work);
     return this;
   }
 
@@ -207,26 +196,43 @@ export class Task {
     if (!this.#observed) throw outcome.error;
   }
 
+  // Only a private request root which never spawned work is unobservable
+  // to the scheduler. A child handle can be cancelled through its join.
+  get #scheduled() {
+    return !!this.#controller || this.group.spawnedTasks !== 0;
+  }
+
   async #run(work: (task: Task) => unknown): Promise<TaskResult> {
+    let outcome: TaskResult;
     try {
       checkCancelled(this.cancellation);
       const value = await work(this);
       // Fail promptly after the owner returns. An unrelated sibling may be
       // waiting on I/O that only stops when the owner cancels it.
-      await (this.#children?.size
-        ? Promise.all([...this.#children].map((child) => child.#join()))
-        : noChildren);
+      if (this.#children?.size)
+        await Promise.all([...this.#children].map((child) => child.#join()));
+      else if (this.#scheduled) await nextTurn;
       checkCancelled(this.cancellation);
-      return { kind: "ok", value };
+      outcome = { kind: "ok", value };
     } catch (error) {
-      this.#children?.forEach((child) => child.cancel(error));
-      await (this.#children?.size
-        ? Promise.all([...this.#children].map((child) => child.result))
-        : noChildren);
-      return this.cancellation.aborted
+      if (this.#children?.size) {
+        this.#children.forEach((child) => child.cancel(error));
+        await Promise.all([...this.#children].map((child) => child.result));
+      } else if (this.#scheduled) await nextTurn;
+      outcome = this.cancellation.aborted
         ? { kind: "cancel", reason: this.cancellation.reason }
         : { kind: "error", error };
     }
+
+    if (this.#scheduled) await nextTurn;
+    this.#done = true;
+    this.group.activeTasks--;
+    if (this.#children) {
+      for (const child of this.#children) child.#owner = undefined;
+      this.#children = undefined;
+    }
+    if (outcome.kind !== "error") this.#release();
+    return outcome;
   }
 }
 

@@ -58,7 +58,7 @@ export function bindRequestCallback({
       return;
     return {
       ...layout,
-      async invoke(scope, values, arrays) {
+      invoke(scope, values, arrays) {
         checkRequest(scope);
         const args = prepare(values, arrays);
         checkRequest(scope);

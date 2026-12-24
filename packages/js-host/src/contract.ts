@@ -19,13 +19,13 @@ export type RequestCallback = {
   inputs: readonly ScalarSlot[];
   arrays: readonly ArraySlot[];
   results: readonly ScalarSlot[];
-  /** Runs with this request's grants and cancellation boundary. The return value is always the final
-   * projection, never an intermediate operation or a request handle. */
+  /** A certified closed invocation may return directly. Awaiting either
+   * form yields only the final projection under this request's grants. */
   invoke(
     scope: RequestScope,
     values: readonly number[],
     arrays?: readonly (readonly number[])[],
-  ): Promise<readonly number[]>;
+  ): readonly number[] | Promise<readonly number[]>;
 };
 export type PreparedCallback = {
   /** Uses the same values as Context.invoke and completes synchronously. */
