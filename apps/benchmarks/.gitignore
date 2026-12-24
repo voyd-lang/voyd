@@ -3,5 +3,7 @@
 /swift/.swiftpm/
 /rust/target/
 /wasmtime/target/
+/native/target/
+/requests/target/
 
 /build/

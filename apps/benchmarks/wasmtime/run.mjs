@@ -15,6 +15,7 @@ const { values, positionals } = parseArgs({
     cases: { type: "string" },
     targets: { type: "string" },
     "json-format": { type: "string" },
+    "upstream-ms": { type: "string" },
   },
 });
 const [action] = positionals;
@@ -49,6 +50,11 @@ else if (action === "verify") await (await import("./verify.mjs")).verify();
 else if (action === "kernels") kernels(options);
 else if (action === "memory") memory(options);
 else if (action === "ray") frames(options);
-else if (action === "requests")
+else if (action === "native") {
+  const { prepareNative, defaults } = await import("../native/target.mjs");
+  values.targets ??= defaults.join(",");
+  await prepareNative(values.targets.split(","));
   await (await import("./requests.mjs")).compare(options);
-else throw Error("Use build, verify, kernels, memory, ray or requests");
+} else if (action === "requests")
+  await (await import("./requests.mjs")).compare(options);
+else throw Error("Use build, verify, kernels, memory, ray, native or requests");

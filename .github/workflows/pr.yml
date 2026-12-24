@@ -9,6 +9,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_BUILD_DIR: ${{ github.workspace }}/native/target
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26.x"
+          cache: npm
+      - run: npm ci --include=optional
+      - name: Check the native workspace
+        working-directory: native
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: npm run test:native
+      - name: Verify the mixed workload on the native host
+        run: node apps/benchmarks/wasmtime/run.mjs native --quick --targets native
   correctness:
     runs-on: ubuntu-latest
     timeout-minutes: 25

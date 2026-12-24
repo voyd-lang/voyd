@@ -2,95 +2,16 @@ use crate::{
     guest::{self, Guest, Reply},
     pricing::{Catalog, Order, Route},
 };
-use anyhow::{Result, ensure};
+use anyhow::Result;
+pub use bench_accounts::Accounts;
 use bytes::Bytes;
-use http_body_util::{BodyExt, Empty, Full, Limited};
+use http_body_util::{BodyExt, Full, Limited};
 use hyper::{Request, Response, body::Incoming, server::conn::http1, service::service_fn};
-use hyper_util::{
-    client::legacy::{Client, connect::HttpConnector},
-    rt::{TokioExecutor, TokioIo},
-};
-use serde::Deserialize;
+use hyper_util::rt::TokioIo;
 use serde_json::json;
-use std::{
-    cell::{Cell, RefCell},
-    convert::Infallible,
-    fs::File,
-    os::unix::fs::FileExt,
-    path::Path,
-    rc::Rc,
-    sync::Arc,
-    time::Duration,
-};
+use std::{cell::RefCell, convert::Infallible, path::Path, rc::Rc};
 use tokio::{net::TcpListener, task::LocalSet};
 
-#[derive(Deserialize)]
-struct Config {
-    path: String,
-    port: u16,
-    concurrency: usize,
-}
-#[derive(Deserialize)]
-struct Account {
-    id: i32,
-    rate: i32,
-}
-
-pub struct Accounts {
-    file: Arc<File>,
-    port: u16,
-    rates: [u8; 4096],
-    client: Client<HttpConnector, Empty<Bytes>>,
-    memory_reads: Cell<u64>,
-    file_reads: Cell<u64>,
-    remote_reads: Cell<u64>,
-}
-impl Accounts {
-    fn open(config: Config) -> Result<Self> {
-        let file = File::open(config.path)?;
-        let mut rates = [0; 4096];
-        file.read_exact_at(&mut rates, 0)?;
-        let client = Client::builder(TokioExecutor::new())
-            .pool_max_idle_per_host(config.concurrency)
-            .build_http();
-        Ok(Self {
-            file: Arc::new(file),
-            rates,
-            port: config.port,
-            client,
-            memory_reads: Cell::new(0),
-            file_reads: Cell::new(0),
-            remote_reads: Cell::new(0),
-        })
-    }
-    pub fn memory(&self, id: i32) -> i32 {
-        self.memory_reads.set(self.memory_reads.get() + 1);
-        self.rates[id as usize] as i32
-    }
-    pub async fn file(&self, id: i32) -> Result<i32> {
-        let file = self.file.clone();
-        let rate = tokio::task::spawn_blocking(move || {
-            let mut b = [0u8];
-            file.read_exact_at(&mut b, id as u64).map(|_| b[0])
-        })
-        .await??;
-        self.file_reads.set(self.file_reads.get() + 1);
-        Ok(i32::from(rate))
-    }
-    pub async fn remote(&self, id: i32) -> Result<i32> {
-        let url = format!("http://127.0.0.1:{}/accounts/{id}", self.port).parse()?;
-        let data = tokio::time::timeout(Duration::from_secs(5), async {
-            let response = self.client.get(url).await?;
-            ensure!(response.status().is_success());
-            Ok::<_, anyhow::Error>(response.collect().await?.to_bytes())
-        })
-        .await??;
-        let json: Account = serde_json::from_slice(&data)?;
-        ensure!(json.id == id);
-        self.remote_reads.set(self.remote_reads.get() + 1);
-        Ok(json.rate)
-    }
-}
 pub enum Input {
     Params(i32, i32),
     Body(Bytes),
@@ -112,7 +33,7 @@ pub fn run(args: &[String]) -> Result<()> {
 }
 
 async fn serve(args: &[String]) -> Result<()> {
-    let accounts = Accounts::open(serde_json::from_str(&args[3])?)?;
+    let accounts = Accounts::open(&args[3])?;
     let app = if args[2] == "rust" {
         App::Rust(Box::new(Catalog::new()))
     } else {
@@ -163,14 +84,7 @@ async fn dispatch(state: &State, req: Request<Incoming>) -> Result<Reply> {
             App::Voyd(g) => g.borrow().metrics(),
             App::Rust(_) => json!({}),
         };
-        let (peak, cpu) = crate::resources();
-        let reads = json!({"memory":accounts.memory_reads.get(),"file":accounts.file_reads.get(),"remote":accounts.remote_reads.get()});
-        return Ok((
-            200,
-            serde_json::to_vec(
-                &json!({"reads":reads,"peakKiB":peak,"cpuUs":cpu,"metrics":metrics}),
-            )?,
-        ));
+        return Ok((200, serde_json::to_vec(&accounts.audit(metrics))?));
     }
     let (route, input) = match req.method().as_str() {
         "GET" => {

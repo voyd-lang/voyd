@@ -2,19 +2,22 @@ import assert from "node:assert/strict";
 import { preflight } from "../requests/cases.mjs";
 import { settings, withAccounts } from "../requests/run.mjs";
 import { server, fullServerProfile } from "../runner/server.mjs";
+import { nativeTarget } from "../native/target.mjs";
 import { binary, dir } from "./build.mjs";
 
 const variants = ["rows", "packed", "decode", "encode", "both"];
-const supported = ["javascript", "voyd", "rust", ...variants, "drc", "null"];
+const previous = ["javascript", "voyd", "rust", ...variants, "drc", "null"];
 
-export async function compare({ save, values, quick, rounds }) {
-  const names = values.targets?.split(",") ?? supported;
+const supported = [...previous, "native", "native-jit", "node-wasm"];
+
+export async function compare({ save, values, quick, rounds, out }) {
+  const names = values.targets?.split(",") ?? previous;
   if (
     names.some((n) => !supported.includes(n)) ||
     new Set(names).size !== names.length
   )
     throw Error("Select distinct targets from " + supported);
-  const { cases, jsonFormat, concurrency } = settings({
+  const { cases, jsonFormat, concurrency, upstreamMs } = settings({
     ...values,
     clients: 4,
     cases: values.cases ?? "mixed",
@@ -22,11 +25,12 @@ export async function compare({ save, values, quick, rounds }) {
   const profile = {
     ...fullServerProfile,
     concurrency,
+    upstreamMs,
     jsonFormat,
     ...(quick && { warmup: 200, requests: 500, samples: 2 }),
   };
   const results = [];
-  await withAccounts({ out: dir, concurrency }, async (service) => {
+  await withAccounts({ out, concurrency, upstreamMs }, async (service) => {
     for (let round = 0; round < rounds; round++) {
       for (const workload of cases) {
         for (const name of round % 2 ? names.toReversed() : names) {
@@ -71,6 +75,8 @@ export async function compare({ save, values, quick, rounds }) {
   });
 }
 export function target(name, service) {
+  if (["native", "native-jit", "node-wasm"].includes(name))
+    return nativeTarget(name, service);
   if (name === "javascript" || name === "voyd")
     return {
       name,

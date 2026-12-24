@@ -63,24 +63,5 @@ fn instantiate(
 }
 
 fn peak_kib() -> u64 {
-    resources().0
-}
-
-fn resources() -> (u64, u64) {
-    // SAFETY: getrusage initializes the supplied struct on success.
-    let mut data = std::mem::MaybeUninit::uninit();
-    unsafe {
-        if libc::getrusage(libc::RUSAGE_SELF, data.as_mut_ptr()) != 0 {
-            return (0, 0);
-        }
-        let usage = data.assume_init();
-        let micros = |v: libc::timeval| v.tv_sec as u64 * 1_000_000 + v.tv_usec as u64;
-        let bytes = usage.ru_maxrss as u64;
-        let peak = if cfg!(target_os = "macos") {
-            bytes / 1024
-        } else {
-            bytes
-        };
-        (peak, micros(usage.ru_utime) + micros(usage.ru_stime))
-    }
+    bench_accounts::resources().0
 }

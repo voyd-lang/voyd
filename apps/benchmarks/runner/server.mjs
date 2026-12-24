@@ -50,7 +50,7 @@ export async function server(target, profile) {
     }
     const batch = (count, offset) => measure(workers, count, offset);
     const warmup = await batch(profile.warmup, 0);
-    await target.afterWarmup?.(port);
+    await target.afterWarmup?.(port, child);
     const initial = target.nodeResources
       ? await nodeAudit(child, "resources")
       : undefined;
@@ -93,7 +93,7 @@ export async function server(target, profile) {
 
 async function checkReads({ child, target, port, workload, count }) {
   const { reads, ...metrics } = target.audit
-    ? await target.audit(port)
+    ? await target.audit(port, child)
     : await nodeAudit(child);
   assert.deepEqual(
     reads,
