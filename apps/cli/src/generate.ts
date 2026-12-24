@@ -6,7 +6,7 @@ import {
   voydInterfaceFingerprint,
   type VoydPackageAdapterContract,
 } from "@voyd-lang/package-adapter";
-import { createSdk, findVoydPackageAdapterSpecifiers } from "@voyd-lang/sdk";
+import { createSdk, findVoydBrowserPackageProviders } from "@voyd-lang/sdk";
 import { renderBindings, renderRegistry } from "./bindings/typescript.js";
 import { renderWit } from "./bindings/wit.js";
 import { renderRust } from "./bindings/rust.js";
@@ -33,13 +33,23 @@ export const generate = async ({
     ...new Set(functions.map((fn) => fn.interfaceId)),
   ].sort();
   if (kind === "registry") {
-    const specifiers = await findVoydPackageAdapterSpecifiers({
+    const providers = await findVoydBrowserPackageProviders({
       interfaceIds,
       startDir: dirname(entryPath),
     });
     const target = resolve(out ?? "generated/voyd-adapters.ts");
     await mkdir(dirname(target), { recursive: true });
-    await writeFile(target, renderRegistry(specifiers, interfaceIds));
+    const entries = await Promise.all(
+      providers.map(async (provider) =>
+        provider.kind === "portable"
+          ? {
+              interfaces: provider.interfaces,
+              wasm: (await readFile(provider.file)).toString("base64"),
+            }
+          : provider,
+      ),
+    );
+    await writeFile(target, renderRegistry(entries));
     console.log(target);
     return;
   }

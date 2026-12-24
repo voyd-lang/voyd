@@ -4,8 +4,10 @@ mod adapters;
 mod bindings;
 mod callback;
 mod calls;
+mod portable;
 pub use callback::Callback;
 pub use calls::Handle;
+pub use portable::Portable;
 mod values;
 
 use adapters::{Link, State};

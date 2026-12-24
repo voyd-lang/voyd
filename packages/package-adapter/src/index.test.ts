@@ -1,5 +1,7 @@
+import binaryen from "binaryen";
 import { describe, expect, it } from "vitest";
 import {
+  createPortableVoydPackageAdapter,
   defineVoydPackageAdapter,
   isVoydPackageAdapter,
   restrictVoydPackageAdapter,
@@ -198,4 +200,112 @@ it("restricts both metadata and implementations to the supplied grants", () => {
   expect(restrictVoydPackageAdapter(adapter, []).contract.functions).toEqual(
     [],
   );
+});
+
+describe("portable adapter transport", () => {
+  const echoType: VoydDtoSchema = {
+    kind: "union",
+    variants: [
+      { name: "Empty", fields: [] },
+      {
+        name: "Data",
+        fields: [
+          { name: "id", schema: { kind: "i64" } },
+          { name: "data", schema: { kind: "bytes" } },
+          {
+            name: "numbers",
+            schema: { kind: "array", element: { kind: "f64" } },
+          },
+          { name: "label", schema: { kind: "string" }, optional: true },
+        ],
+      },
+    ],
+  };
+  const [example] = contract.functions;
+  const descriptor = (kind: "sync" | "async" = "sync") => {
+    const fn = {
+      ...example!,
+      kind,
+      params: [echoType],
+      result: echoType,
+      capabilities: kind === "sync" ? [] : ["db.read"],
+    };
+    return {
+      ...contract,
+      functions: [fn],
+      interfaces: [
+        {
+          interfaceId: fn.interfaceId,
+          fingerprint: voydInterfaceFingerprint([fn]),
+        },
+      ],
+    };
+  };
+
+  // Reframe [argument] as [true,argument]. Both exports grow memory so
+  // retaining a typed array view across either call would corrupt the test.
+  const provider = (
+    metadata: unknown = descriptor(),
+    body = `
+    (drop (memory.grow (i32.const 1)))
+    (i32.store8 (i32.const 5) (i32.const 44))
+    (i64.shl (i64.extend_i32_u (global.get $size)) (i64.const 32))
+  `,
+    imports = "",
+  ) => {
+    const mod = binaryen.parseText(`(module
+      ${imports}
+      (memory (export "memory") 1)
+      (data (i32.const 0) "[true")
+      (global $size (mut i32) (i32.const 0))
+      (func (export "voyd_adapter_alloc") (param i32) (result i32)
+        (drop (memory.grow (i32.const 1)))
+        (global.set $size (i32.add (local.get 0) (i32.const 5)))
+        (i32.const 5))
+      (func (export "voyd_adapter_call") (param i32) (result i64) ${body})
+    )`);
+    try {
+      mod.addCustomSection(
+        "voyd.adapter.1",
+        new TextEncoder().encode(JSON.stringify(metadata)),
+      );
+      return createPortableVoydPackageAdapter(
+        Uint8Array.from(mod.emitBinary()),
+      );
+    } finally {
+      mod.dispose();
+    }
+  };
+
+  it("retains scalar widths, optional fields and variants over growing memory", () => {
+    const echo = provider().implementation[example!.interfaceId]!.double as (
+      data: unknown,
+    ) => unknown;
+    const data = {
+      $variant: "Data",
+      id: -(1n << 63n),
+      data: new Uint8Array([0, 255]),
+      numbers: [-0, NaN, -Infinity, Infinity, 0.125],
+      label: "🐇",
+    };
+    expect(echo(data)).toEqual(data);
+    expect(echo({ $variant: "Empty" })).toEqual({ $variant: "Empty" });
+    expect(() => echo({ ...data, id: 1n << 63n })).toThrow(/i64/);
+    expect(() => echo({ ...data, extra: true })).toThrow(/union/);
+  });
+
+  it("rejects imports, effects, stale contracts and out-of-bounds replies", () => {
+    expect(() =>
+      provider(undefined, undefined, '(import "env" "read" (func))'),
+    ).toThrow(/must not import/);
+    expect(() => provider(descriptor("async"))).toThrow(/pure synchronous/);
+    const stale = descriptor();
+    stale.functions[0]!.functionName = "different";
+    expect(() => provider(stale)).toThrow(/fingerprint/);
+    const adapter = provider(undefined, "(i64.const 8589934591)");
+    const call = adapter.implementation[example!.interfaceId]!.double as (
+      data: unknown,
+    ) => unknown;
+    expect(() => call({ $variant: "Empty" })).toThrow(RangeError);
+  });
 });

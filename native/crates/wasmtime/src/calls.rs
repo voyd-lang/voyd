@@ -223,7 +223,13 @@ impl Machine for Guest {
             let site_info = t.meta.site(site)?;
             let ty = &site_info.ty;
             let reply = match answer {
-                Reply::Data(data) if site_info.op == "external" => t.encode_adapter(ty, &data)?,
+                Reply::Data(data) if site_info.op == "external" => {
+                    let op = site_info
+                        .operation
+                        .as_ref()
+                        .context("Missing adapter operation")?;
+                    t.encode_adapter(&op.result, &data)?
+                }
                 Reply::Data(data) => t.encode(ty, &data)?,
                 Reply::Task(id) => {
                     let object = ExternRef::new(&mut t.roots, id)?;

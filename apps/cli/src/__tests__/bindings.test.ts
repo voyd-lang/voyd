@@ -45,7 +45,9 @@ describe("typed adapter generation", () => {
       adapter.contract.interfaces[0]!.fingerprint,
     );
     expect(bindings["contract.ts"]).toContain('"demo.posts.read"');
-    const rust = (await renderRust(adapter.contract))["voyd_adapter.rs"];
+    const files = await renderRust(adapter.contract);
+    expect(files).not.toHaveProperty("voyd_portable.rs");
+    const rust = files["voyd_adapter.rs"];
     expect(rust).toContain(
       "async fn load_posts(&self, arg0: i64) -> Result<LoadPostsResult>",
     );
@@ -68,9 +70,18 @@ describe("typed adapter generation", () => {
   });
 
   it("emits a registry that grants only the selected interfaces", () => {
-    const source = renderRegistry(["@demo/posts/adapter"], [fn.interfaceId]);
+    const source = renderRegistry([
+      { specifier: "@demo/posts/adapter", interfaces: [fn.interfaceId] },
+      { wasm: "AGFzbQEAAAA=", interfaces: ["demo:math/eval@1"] },
+    ]);
     expect(source).toContain('import adapter0 from "@demo/posts/adapter"');
     expect(source).toContain('["demo:posts/api@2"]');
-    expect(source).toContain("restrictVoydPackageAdapter(adapter0, grants)");
+    expect(source).toContain("restrictVoydPackageAdapter(adapter0,");
+    expect(source).toContain(
+      "createPortableVoydPackageAdapter(Uint8Array.from",
+    );
+    expect(source).toContain(
+      'restrictVoydPackageAdapter(adapter1, ["demo:math/eval@1"])',
+    );
   });
 });

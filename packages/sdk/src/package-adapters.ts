@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { moduleResolve } from "import-meta-resolve";
 import {
+  createPortableVoydPackageAdapter,
   isVoydPackageAdapter,
   restrictVoydPackageAdapter,
   VOYD_PACKAGE_ADAPTER_ABI,
@@ -115,6 +116,26 @@ export const loadVoydPackageAdapters = async ({
 };
 
 /** Metadata-only lookup for generating a static browser import registry. */
+export const findVoydBrowserPackageProviders = async ({
+  interfaceIds,
+  startDir = process.cwd(),
+}: Lookup) =>
+  Promise.all(
+    (await findProviders(interfaceIds, startDir)).map(async (provider) => ({
+      interfaces: provider.grants,
+      ...(usePortable(provider, "browser")
+        ? {
+            kind: "portable" as const,
+            file: await providerFile(provider, "portable"),
+          }
+        : {
+            kind: "javascript" as const,
+            specifier: specifier(provider, "browser"),
+          }),
+    })),
+  );
+
+/** JavaScript-only convenience for bundlers that need module specifiers. */
 export const findVoydPackageAdapterSpecifiers = async ({
   interfaceIds,
   startDir = process.cwd(),
@@ -177,10 +198,20 @@ const findProviders = async (
   return [...new Set(byInterface.values())];
 };
 
+const usePortable = ({ metadata }: Provider, target: "node" | "browser") =>
+  metadata[target] === undefined &&
+  metadata.default === undefined &&
+  metadata.portable !== undefined;
+
 const loadAdapter = async (
   provider: Provider,
   startDir: string,
 ): Promise<VoydPackageAdapter> => {
+  if (usePortable(provider, "node")) {
+    const file = await providerFile(provider, "portable");
+    const adapter = createPortableVoydPackageAdapter(await readFile(file));
+    return grantedAdapter(adapter, provider, file);
+  }
   const entry = specifier(provider, "node");
   const parent = pathToFileURL(path.resolve(startDir, "__voyd__.mjs"));
   const url = resolveEntry(entry, parent);
@@ -200,6 +231,14 @@ const loadAdapter = async (
       `Expected ${entry} to default-export a Voyd package adapter`,
     );
   }
+  return grantedAdapter(loaded, provider, entry);
+};
+
+const grantedAdapter = (
+  loaded: VoydPackageAdapter,
+  provider: Provider,
+  entry: string,
+) => {
   for (const id of provider.grants) {
     if (!Object.hasOwn(loaded.implementation, id))
       throw new Error(`Missing interface ${id} in ${entry}`);

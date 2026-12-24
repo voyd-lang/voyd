@@ -30,7 +30,24 @@ export async function linkedProject({ cache, image, aot, providers }: Project) {
   const crate = image ? "image" : "runner";
   const host = join(nativeRoot, "crates", crate);
   const features = aot ? "aot" : "compiler";
-  const bindings = await Promise.all(providers.map(providerBinding));
+  const bindings = await Promise.all(
+    providers.map((provider, index) =>
+      provider.kind === "portable"
+        ? portableBinding(provider, index, !!aot)
+        : providerBinding(provider, index),
+    ),
+  );
+  const compile = bindings.flatMap((binding) =>
+    "build" in binding && binding.build ? [binding.build] : [],
+  );
+  const build = compile.length
+    ? `fn main() -> anyhow::Result<()> {
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+${compile.join("\n")}
+    Ok(())
+}
+`
+    : "";
   const manifest = `[workspace]
 [package]
 name = "voyd-linked"
@@ -45,6 +62,13 @@ strip = "symbols"
 anyhow = "1"
 voyd-${crate} = { path = ${quote(host)}, default-features = false, features = [${quote(features)}] }
 ${bindings.map((b) => b.dependency).join("\n")}
+${
+  build
+    ? `[build-dependencies]
+anyhow = "1"
+voyd-wasmtime = { path = ${quote(join(nativeRoot, "crates/wasmtime"))} }`
+    : ""
+}
 `;
   const main = `use ${image ? "voyd_image::host" : "voyd_runner"} as host;
 
@@ -61,6 +85,7 @@ fn main() -> anyhow::Result<()> {
   const key = createHash("sha256")
     .update(manifest)
     .update(main)
+    .update(build)
     .update(lock)
     .digest("hex");
   const parent = join(cache, "registries");
@@ -72,6 +97,7 @@ fn main() -> anyhow::Result<()> {
   try {
     await mkdir(join(temp, "src"));
     await writeFile(join(temp, "src/main.rs"), main);
+    if (build) await writeFile(join(temp, "build.rs"), build);
     await writeFile(join(temp, "Cargo.toml"), manifest);
     await writeFile(join(temp, "Cargo.lock"), lock);
     await rename(temp, dir).catch((error: NodeJS.ErrnoException) => {
@@ -89,12 +115,34 @@ fn main() -> anyhow::Result<()> {
   return dir;
 }
 
+function portableBinding(
+  provider: VoydNativePackageProvider,
+  index: number,
+  aot: boolean,
+) {
+  const bytes = `include_bytes!(${quote(provider.file)})`;
+  const embedded = (suffix: string) =>
+    `include_bytes!(concat!(env!("OUT_DIR"), "/${index}.${suffix}"))`;
+  const load = aot
+    ? `// SAFETY: build.rs compiled the exact bundled module with this Wasmtime.
+    let module = unsafe { host::Portable::from_embedded(${embedded("cwasm")}, ${embedded("json")})? };`
+    : `let module = host::Portable::compile(${bytes})?;`;
+  return {
+    dependency: "",
+    register: `    ${load}
+    registry.install(module.adapter()?, &[${provider.interfaces.map(quote).join(", ")}])?;`,
+    build: aot
+      ? `    let (image, contract) = voyd_wasmtime::Portable::precompile(${bytes})?;
+    std::fs::write(out.join("${index}.cwasm"), image)?;
+    std::fs::write(out.join("${index}.json"), contract)?;`
+      : "",
+  };
+}
+
 async function providerBinding(
   provider: VoydNativePackageProvider,
   index: number,
 ) {
-  if (provider.kind !== "native")
-    throw new Error(`Unsupported provider for ${provider.name}`);
   const { stdout } = await run(
     "cargo",
     [

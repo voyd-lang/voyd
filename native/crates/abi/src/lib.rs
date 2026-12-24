@@ -11,13 +11,17 @@ use std::ops::Deref;
 use wasmparser::{Parser, Payload};
 
 pub fn section(wasm: &[u8]) -> Result<&[u8]> {
+    custom_section(wasm, SECTION)
+}
+
+pub fn custom_section<'a>(wasm: &'a [u8], name: &str) -> Result<&'a [u8]> {
     let mut found = None;
     for payload in Parser::new(0).parse_all(wasm) {
         match payload? {
-            Payload::CustomSection(s) if s.name() == SECTION => {
+            Payload::CustomSection(s) if s.name() == name => {
                 ensure!(
                     found.replace(s.data()).is_none(),
-                    "Duplicate {SECTION} section"
+                    "Duplicate {name} section"
                 );
             }
             Payload::Version {
@@ -27,8 +31,7 @@ pub fn section(wasm: &[u8]) -> Result<&[u8]> {
             _ => {}
         }
     }
-    found
-        .with_context(|| format!("Missing {SECTION} metadata. Recompile with this version of Voyd"))
+    found.with_context(|| format!("Missing {name} metadata. Recompile with this version of Voyd"))
 }
 
 /// The two integer namespaces (string tokens and operation sites) are local

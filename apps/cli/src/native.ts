@@ -121,9 +121,15 @@ export const runNative = async (
       grant("request-adapter", listener.requestAdapter, true);
       grant("request-capability", listener.requestCapability);
     }
+    const crates = providers.filter((p) => p.kind === "native");
+    for (const provider of providers) {
+      if (provider.kind !== "portable") continue;
+      for (const id of provider.interfaces)
+        args.push("--portable-adapter", id, provider.file);
+    }
     const runner =
-      (!providers.length && process.env.VOYD_NATIVE_RUNNER) ||
-      (await cargo({ dir, providers }));
+      (!crates.length && process.env.VOYD_NATIVE_RUNNER) ||
+      (await cargo({ dir, providers: crates }));
     process.exitCode = await command(runner, [file, ...args]);
   });
 };

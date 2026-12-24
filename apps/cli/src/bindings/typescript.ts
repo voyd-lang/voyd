@@ -31,21 +31,28 @@ export const defineAdapter = (implementation: AdapterImplementation) =>
   };
 };
 
-export const renderRegistry = (
-  specifiers: string[],
-  interfaceIds: string[],
-) => {
-  if (!specifiers.length) return "export const adapters = [] as const;\n";
-  const imports = specifiers.map(
-    (name, i) => `import adapter${i} from ${JSON.stringify(name)};`,
+type RegistryEntry = { interfaces: string[] } & (
+  | { specifier: string }
+  | { wasm: string }
+);
+
+export const renderRegistry = (entries: RegistryEntry[]) => {
+  if (!entries.length) return "export const adapters = [] as const;\n";
+  const imports = entries.map((entry, i) =>
+    "specifier" in entry
+      ? `import adapter${i} from ${JSON.stringify(entry.specifier)};`
+      : `const adapter${i} = createPortableVoydPackageAdapter(Uint8Array.from(atob(${JSON.stringify(entry.wasm)}), c => c.charCodeAt(0)));`,
   );
-  const adapters = specifiers.map(
-    (_, i) => `  restrictVoydPackageAdapter(adapter${i}, grants),`,
+  const adapters = entries.map(
+    ({ interfaces }, i) =>
+      `  restrictVoydPackageAdapter(adapter${i}, ${JSON.stringify(interfaces)}),`,
   );
-  return `import { restrictVoydPackageAdapter } from "@voyd-lang/package-adapter";
+  const portable = entries.some((e) => "wasm" in e)
+    ? ", createPortableVoydPackageAdapter"
+    : "";
+  return `import { restrictVoydPackageAdapter${portable} } from "@voyd-lang/package-adapter";
 ${imports.join("\n")}
 
-const grants = ${JSON.stringify(interfaceIds)};
 export const adapters = [
 ${adapters.join("\n")}
 ] as const;

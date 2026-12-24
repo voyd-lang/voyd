@@ -11,6 +11,9 @@
   "files": [
     "dist"
   ],
+  "devDependencies": {
+    "binaryen": "^125.0.0"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",

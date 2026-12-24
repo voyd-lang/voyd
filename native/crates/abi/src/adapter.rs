@@ -198,7 +198,7 @@ impl Function {
             .context("Missing required external capabilities")?;
         normalize(&mut capabilities)?;
         ensure!(
-            site.ty == op.result && !op.mutable,
+            meta.canonical(&site.ty) == meta.canonical(&op.result) && !op.mutable,
             "Invalid adapter result or mutable parameter"
         );
         let schema = |id: &String| {
