@@ -1,0 +1,43 @@
+// Use an installed fixture so package lookup and packaging match real consumers.
+import { cpSync, mkdirSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { execFileSync } from "node:child_process";
+
+const root = resolve(import.meta.dirname, "../../..");
+const out = join(root, "apps/benchmarks/build/adapters");
+const pkg = join(out, "node_modules/values");
+mkdirSync(pkg, { recursive: true });
+cpSync(join(import.meta.dirname, "provider"), pkg, { recursive: true });
+cpSync(join(import.meta.dirname, "main.voyd"), join(out, "main.voyd"));
+const cli = (...args) =>
+  execFileSync(process.execPath, [join(root, "apps/cli/bin/vt.js"), ...args], {
+    cwd: out,
+    stdio: "inherit",
+  });
+
+cli("generate", "adapter", join(pkg, "src"), "--out", join(pkg, "generated"));
+const target = "wasm32-unknown-unknown";
+execFileSync("cargo", ["build", "--release", "--locked", "--target", target], {
+  cwd: pkg,
+  stdio: "inherit",
+});
+cpSync(
+  join(pkg, "target", target, "release/voyd_bench_values.wasm"),
+  join(pkg, "values.wasm"),
+);
+cli("build", "main.voyd", "-o", "--out", "app.wasm");
+const include = ["bench:portable/values@1", "voyd:markdown/renderer@2"].flatMap(
+  (id) => ["--include-adapter", id],
+);
+for (const mode of ["aot", "jit"])
+  cli(
+    "build",
+    "main.voyd",
+    "-o",
+    "--out",
+    mode,
+    "--target",
+    "native",
+    ...include,
+    ...(mode === "aot" ? ["--aot"] : []),
+  );

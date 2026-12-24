@@ -1,0 +1,72 @@
+"""Measure a prebuilt Voyd application. Each observation runs in a fresh process."""
+import argparse
+import csv
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[3]
+BUILD = ROOT / "apps/benchmarks/build/adapters"
+GRANTS = ["--allow-time", "--allow-adapter", "bench:portable/values@1",
+          "--allow-adapter", "voyd:markdown/renderer@2"]
+HOSTS = {
+    "node": ["node", str(ROOT / "apps/cli/bin/voyd.js"), "--run-wasm", "app.wasm"],
+    "aot": ["./aot"],
+    "jit": ["./jit"],
+}
+# Include a cold single call and keep validation inside every hot loop.
+CASES = ["cold", "scalar", "bytes4096", "bytes65536", "rows32", "markdown"]
+
+
+def measure(host, case, count):
+    cold = case == "cold"
+    task = 0 if cold else CASES.index(case) - 1
+    warm = 0 if cold else max(1, count // 4)
+    args = [*HOSTS[host], *GRANTS, "--args", f"[{task},{warm},{count}]"]
+    with tempfile.TemporaryFile() as out:
+        start = time.perf_counter_ns()
+        with subprocess.Popen(args, cwd=BUILD, stdout=out) as proc:
+            _, status, usage = os.wait4(proc.pid, 0)
+            proc.returncode = os.waitstatus_to_exitcode(status)
+        wall = (time.perf_counter_ns() - start) / 1e6
+        if proc.returncode:
+            raise subprocess.CalledProcessError(proc.returncode, args)
+        out.seek(0)
+        ms = int(out.read())
+    rss = usage.ru_maxrss / (1048576 if sys.platform == "darwin" else 1024)
+    cpu = (usage.ru_utime + usage.ru_stime) * 1000
+    return dict(host=host, case=case, warm=warm, calls=count, elapsed_ms=ms,
+                wall_ms=round(wall, 3), cpu_ms=round(cpu, 3), peak_mib=round(rss, 3))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--quick", action="store_true")
+    parser.add_argument("--rounds", type=int, default=6)
+    args = parser.parse_args()
+    counts = dict(zip(CASES, [1, 20000, 100, 8, 300, 300]))
+    jobs = [(host, case) for case in CASES for host in HOSTS]
+    writer = None
+    sizes = {}
+    for index in range(1 if args.quick else args.rounds):
+        for host, case in (jobs if index % 2 == 0 else reversed(jobs)):
+            count = sizes.get((host, case), counts[case])
+            obs = measure(host, case, count)
+            if not args.quick and not index and case != "cold":
+                # Calibrate to avoid timing fast paths at the clock's 1 ms floor.
+                count = max(1, round(count * 350 / max(1, obs["elapsed_ms"])))
+                sizes[host, case] = count
+                obs = measure(host, case, count)
+            row = dict(round=index + 1, **obs)
+            if writer is None:
+                writer = csv.DictWriter(sys.stdout, fieldnames=row.keys(), lineterminator="\n")
+                writer.writeheader()
+            writer.writerow(row)
+            sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()
