@@ -92,7 +92,7 @@ async function measure({ router, route, name, mode }) {
         Number(path.reduce((item, key) => item[key], host)),
       );
       assert.deepEqual(scalar.invoke(lanes), expected);
-      assert.deepEqual(router.tryRespondSync(req, signal), reply);
+      assert.deepEqual(router.resolve(req, signal), reply);
     }
     assert.deepEqual(
       JSON.parse(reply.body),
@@ -133,7 +133,7 @@ async function measure({ router, route, name, mode }) {
       stringify: (r) => JSON.stringify(r.host.value),
       specialized: (r) => codec.invoke(r.id, r.zone, r.member),
       scalar: (r) => scalar.invoke(r.lanes),
-      immediate: (r) => router.tryRespondSync(r.req, r.signal),
+      immediate: (r) => router.resolve(r.req, r.signal),
     });
     Object.assign(asyncJobs, {
       decode: (r) => request.decode(ctx, r.input),

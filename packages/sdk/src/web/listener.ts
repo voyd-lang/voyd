@@ -5,7 +5,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { RequestLifetime } from "@voyd-lang/js-host";
-import type { Router } from "./router.js";
+import type { Router, RequestMatch } from "./router.js";
 import { textReply, type Reply } from "./response.js";
 
 export type RequestErrorHandler = (
@@ -58,56 +58,49 @@ export async function listen(options: ListenOptions): Promise<void> {
 function requestHandler({ router, signal, onRequestError }: ListenOptions) {
   // Node can parse pipelined requests before the first decoder's microtask.
   // Keep a socket on the general path until those requests have finished.
-  const pending = new Map<IncomingMessage["socket"], Set<Promise<void>>>();
+  const pending = new Map<IncomingMessage["socket"], number>();
+  let drained: PromiseWithResolvers<void> | undefined;
   return {
     handle(request: IncomingMessage, response: ServerResponse) {
-      const active = pending.size ? pending.get(request.socket) : undefined;
-      if (!active) {
-        try {
-          const reply = router.tryRespondSync(request, signal);
-          if (reply) {
-            // No code on this path consumes the stream. Node drains unread
-            // requests when the response finishes, including GET bodies.
-            send(response, reply);
-            return;
-          }
-        } catch (error) {
-          if (!signal.aborted) fail(response, error, onRequestError);
-          request.resume();
+      const active = pending.size ? (pending.get(request.socket) ?? 0) : 0;
+      try {
+        const match = active ? undefined : router.resolve(request, signal);
+        if (match && "status" in match) {
+          // Node drains unread requests when a response finishes.
+          send(response, match);
           return;
         }
+        pending.set(request.socket, active + 1);
+        void schedule(request, response, match).catch(() => response.destroy());
+      } catch (error) {
+        if (!signal.aborted) fail(response, error, onRequestError);
+        request.resume();
       }
-      schedule(request, response, active);
     },
-    drain: () =>
-      Promise.allSettled([...pending.values()].flatMap((set) => [...set])),
+    drain() {
+      if (pending.size)
+        return (drained ??= Promise.withResolvers<void>()).promise;
+    },
   };
 
-  function schedule(
+  async function schedule(
     request: IncomingMessage,
     response: ServerResponse,
-    current?: Set<Promise<void>>,
+    match?: RequestMatch,
   ) {
     const socket = request.socket;
-    const active = current ?? new Set<Promise<void>>();
-    pending.set(socket, active);
     const lifetime = new RequestLifetime(signal);
     response.once("close", () => lifetime.close());
-    const done = respond();
-    active.add(done);
-    done.catch(() => response.destroy());
-
-    async function respond() {
-      try {
-        send(response, await router.respond(request, lifetime, !!current));
-      } catch (error) {
-        if (!lifetime.aborted) fail(response, error, onRequestError);
-      } finally {
-        active.delete(done);
-        if (!active.size) pending.delete(socket);
-        // Node drains unread streams. Finish any partially read bodies.
-        if (request.readableDidRead && !request.readableEnded) request.resume();
-      }
+    try {
+      send(response, await router.respond(request, lifetime, match));
+    } catch (error) {
+      if (!lifetime.aborted) fail(response, error, onRequestError);
+    } finally {
+      const active = pending.get(socket)!;
+      if (active > 1) pending.set(socket, active - 1);
+      else pending.delete(socket);
+      if (!pending.size) drained?.resolve();
+      if (request.readableDidRead && !request.readableEnded) request.resume();
     }
   }
 }

@@ -1,4 +1,9 @@
-import type { IncomingMessage } from "node:http";
+import {
+  checkKeys,
+  readJson,
+  Rejection,
+  type RequestInput,
+} from "./request.js";
 import type { Context, ScalarSlot } from "@voyd-lang/js-host";
 import { hasCustomConversion } from "@voyd-lang/lib/data-plan.js";
 import {
@@ -16,15 +21,6 @@ import {
   type RequestBody,
 } from "./schema.js";
 
-export type RequestInput = {
-  request: IncomingMessage;
-  /** Validated JSON retained only on a prepared decoder miss. The stream
-   * must never be read a second time for the ordinary diagnostic path. */
-  parsedBody?: unknown;
-  params: Map<string, string>;
-  query: URLSearchParams;
-  maxBodyBytes: number;
-};
 type InputReader = (input: RequestInput) => unknown;
 type Decoder = {
   plan?: RecordPlan;
@@ -109,15 +105,6 @@ export function prepareRequest({
       if (!(error instanceof VoydDataError)) throw error;
       throw new Rejection(400, error.category + " at " + error.path);
     }
-  }
-}
-
-export class Rejection extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
   }
 }
 
@@ -278,59 +265,4 @@ async function readBody(field: Field, input: RequestInput) {
   if (!parsed) return;
   checkKeys(parsed.text);
   return parsed.value;
-}
-
-export async function readJson(
-  { request, maxBodyBytes }: RequestInput,
-  optional = false,
-) {
-  const tooLarge = () =>
-    new Rejection(413, "Request body exceeds the configured limit");
-  if (Number(request.headers["content-length"]) > maxBodyBytes)
-    throw tooLarge();
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
-    size += chunk.length;
-    if (size > maxBodyBytes) throw tooLarge();
-    chunks.push(chunk);
-  }
-  if (!size && optional) return;
-  const media = request.headers["content-type"]
-    ?.split(";")[0]
-    .trim()
-    .toLowerCase();
-  if (media !== "application/json" && !media?.endsWith("+json")) {
-    throw new Rejection(415, "Expected a JSON request body");
-  }
-  try {
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(
-      Buffer.concat(chunks),
-    );
-    return { text, value: JSON.parse(text) as unknown };
-  } catch (error) {
-    if (error instanceof Rejection) throw error;
-    throw new Rejection(400, "Invalid JSON at $.body");
-  }
-}
-
-export function checkKeys(text: string) {
-  // JSON.parse silently replaces repeated keys. Scan only valid JSON, honoring
-  // quoted strings and escapes so "id" and "\u0069d" collide in the same object.
-  const objects: Set<string>[] = [];
-  for (const [token] of text.matchAll(/[{}]|"(?:\\.|[^"\\])*"(?:\s*:)?/g)) {
-    if (token === "{") {
-      if (objects.length >= 128)
-        throw new Rejection(400, "JSON nesting limit exceeded at $.body");
-      objects.push(new Set());
-    } else if (token === "}") {
-      objects.pop();
-    } else if (token.endsWith(":")) {
-      const fields = objects.at(-1)!;
-      const key: string = JSON.parse(token.slice(0, -1));
-      if (fields.has(key))
-        throw new Rejection(400, "Duplicate field in $.body");
-      fields.add(key);
-    }
-  }
 }

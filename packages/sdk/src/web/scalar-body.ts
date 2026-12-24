@@ -1,6 +1,6 @@
 import type { RequestCallback, ScalarSlot } from "@voyd-lang/js-host";
 import type { Plan } from "@voyd-lang/js-host/data.js";
-import { checkKeys, readJson, type RequestInput } from "./decoder.js";
+import { checkKeys, readJson, type BodyInput } from "./request.js";
 
 type Output = { values: number[]; arrays: number[][]; keys: number };
 type Read = (value: unknown, into: Output, offset: number) => boolean;
@@ -20,7 +20,7 @@ export function prepareScalarBody(callback: RequestCallback, body: Plan) {
   )
     return;
 
-  return async (input: RequestInput, values: number[]) => {
+  return async (input: BodyInput, values: number[]) => {
     const parsed = await readJson(input);
     if (!parsed) return;
     const out: Output = { values, arrays: new Array(arrays.length), keys: 0 };

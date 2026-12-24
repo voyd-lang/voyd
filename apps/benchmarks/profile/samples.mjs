@@ -45,12 +45,19 @@ function category({ url, functionName: name }, parent) {
   if (name === "(garbage collector)") return "GC";
   if (url.startsWith("wasm:"))
     return name.startsWith("js-to-wasm") ? "Wasm wrappers" : "Wasm";
-  if (/abort_controller|domexception/.test(url)) return "cancellation";
+  if (
+    /abort_controller|domexception/.test(url) ||
+    url.endsWith("/runtime/cancellation.js") ||
+    url.endsWith("/request-scope.js")
+  )
+    return "cancellation";
   if (url.includes("/javascript/")) return "JS application";
   if (url.endsWith("/requests/customers.mjs")) return "customer lookup";
   if (
-    url.endsWith("/web/decoder.js") &&
-    ["readBody", "parseBody"].includes(name)
+    url.endsWith("/web/request.js") ||
+    url.endsWith("/web/scalar-body.js") ||
+    (url.endsWith("/web/decoder.js") &&
+      ["readBody", "readJson", "checkKeys", "parseBody"].includes(name))
   )
     return "body and JSON input";
   if (
@@ -64,7 +71,11 @@ function category({ url, functionName: name }, parent) {
       ? "SDK listener"
       : "SDK routing and HTTP conversion";
   if (url.endsWith("/data/json.js")) return "JSON policy";
-  if (url.endsWith("/runtime/scalar-callback.js")) return "scalar invocation";
+  if (
+    url.endsWith("/runtime/scalar-callback.js") ||
+    url.endsWith("/runtime/request-callback.js")
+  )
+    return "scalar invocation";
   if (url.endsWith("/runtime/machine.js"))
     return name === "withRequest" ? "tasks" : "invocation";
   if (url.endsWith("/runtime/task.js")) return "tasks";

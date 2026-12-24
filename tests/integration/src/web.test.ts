@@ -1,5 +1,9 @@
 import { channel } from "node:diagnostics_channel";
-import type { IncomingMessage, ServerResponse } from "node:http";
+import {
+  request as httpRequest,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
 import { createConnection } from "node:net";
 import {
   createSdk,
@@ -259,7 +263,11 @@ it.each([false, true])(
         () => true,
       );
       const readSignal = await unobserved.promise;
+      // Include a client stalled halfway through a POST while the server drains.
+      const partial = await partialUpload(app);
       await app.close("test shutdown");
+      await partial.closed;
+      expect(partial.responseCompleted()).toBe(false);
       expect(await never).toBe(true);
       expect(readSignal().reason).toBe("test shutdown");
       expect(signal.aborted).toBe(true);
@@ -271,6 +279,60 @@ it.each([false, true])(
     await app.closed;
   },
 );
+
+async function postChunks(url: string, chunks: Buffer[]) {
+  return new Promise<{ status: number; body: unknown }>((resolve, reject) => {
+    const req = httpRequest(
+      url,
+      {
+        method: "POST",
+        headers: { "content-type": "application/example+json; charset=utf-8" },
+      },
+      (res) => {
+        let body = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk: string) => {
+          body += chunk;
+        });
+        res.once("error", reject);
+        res.once("end", () => {
+          try {
+            resolve({ status: res.statusCode!, body: JSON.parse(body) });
+          } catch (error) {
+            reject(error);
+          }
+        });
+      },
+    );
+    req.once("error", reject);
+    for (const chunk of chunks) req.write(chunk);
+    req.end();
+  });
+}
+
+async function partialUpload(app: ServeWebAppSuccessResult) {
+  const started = Promise.withResolvers<void>();
+  const closed = Promise.withResolvers<void>();
+  const socket = createConnection(app.port, "127.0.0.1");
+  let responseCompleted = false;
+  socket.on("data", () => {
+    responseCompleted = true;
+  });
+  socket.on("error", (error) => started.reject(error));
+  socket.once("close", () => closed.resolve());
+  const requests = channel("http.server.request.start");
+  const observe = (event: unknown) => {
+    const { request } = event as { request: IncomingMessage };
+    if (request.socket.localPort === app.port && request.url === "/batch/1")
+      request.once("data", () => started.resolve());
+  };
+  requests.subscribe(observe);
+  socket.write(
+    "POST /batch/1 HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 40\r\n\r\n{",
+  );
+  await started.promise.finally(() => requests.unsubscribe(observe));
+  return { closed: closed.promise, responseCompleted: () => responseCompleted };
+}
 
 async function checkBatch(app: ServeWebAppSuccessResult) {
   const post = (body: string) =>
@@ -602,6 +664,25 @@ pub fn main(): HttpServer -> void
     expect((await post('{"sequence":1,"data":"","extra":3}')).status).toBe(400);
     expect((await post("x".repeat(97))).status).toBe(413);
     expect((await post("{}", "text/plain")).status).toBe(415);
+    const stream = (...chunks: Buffer[]) =>
+      postChunks(app.url + "/entries", chunks);
+    const line = Buffer.from('{"sequence":"1","data":"","é":42,"é":3}');
+    const middle = line.indexOf("é") + 1;
+    expect(
+      await stream(line.subarray(0, middle), line.subarray(middle)),
+    ).toEqual({
+      status: 400,
+      body: { error: "Duplicate field in $.body" },
+    });
+    expect(await stream(Buffer.from([0xc3]), Buffer.from("!"))).toEqual({
+      status: 400,
+      body: { error: "Invalid JSON at $.body" },
+    });
+    expect((await stream(Buffer.alloc(60), Buffer.alloc(37))).status).toBe(413);
+    const content = Buffer.from(JSON.stringify(payload).padEnd(96));
+    expect(await stream(content.subarray(0, 50), content.subarray(50))).toEqual(
+      { status: 201, body: payload },
+    );
     const wrongMethod = await fetch(app.url + "/entries");
     expect(wrongMethod.status).toBe(405);
     expect(wrongMethod.headers.get("allow")).toBe("POST");
@@ -626,8 +707,8 @@ pub fn main(): HttpServer -> void
     expect((await fetch(app.url + "/openapi.json")).status).toBe(404);
     expect(app.stats).toEqual({
       decoderPreparations: 3,
-      callbacks: 2,
-      rejections: 5,
+      callbacks: 3,
+      rejections: 8,
     });
     expect(await (await fetch(app.url + "/healthy")).json()).toBe(true);
     requests.abort("request grant revoked");
@@ -635,7 +716,7 @@ pub fn main(): HttpServer -> void
     expect(errors).toMatchObject([
       { name: "CancelledRunError", reason: "request grant revoked" },
     ]);
-    expect(app.stats.callbacks).toBe(3);
+    expect(app.stats.callbacks).toBe(4);
   } finally {
     stop.abort();
     await expect(app.closed).rejects.toMatchObject({

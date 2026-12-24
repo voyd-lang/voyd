@@ -10,7 +10,8 @@ import type {
   Site,
   Span,
 } from "@voyd-lang/js-host";
-import { prepareRequest, Rejection, type RequestInput } from "./decoder.js";
+import { prepareRequest } from "./decoder.js";
+import { Rejection, type BodyInput, type RequestInput } from "./request.js";
 import { joinRoute, parseTarget, plainSegments, routePattern } from "./path.js";
 import {
   clientPath,
@@ -41,6 +42,7 @@ export type WebStats = {
   callbacks: number;
   rejections: number;
 };
+export type RequestMatch = { segments: string[]; run: RequestRoute };
 type Handler = {
   prepared?: RequestRoute;
   run: (input: RequestInput, grants: RequestGrants) => Reply | Promise<Reply>;
@@ -78,7 +80,7 @@ export class Router {
   readonly api = new OpenApi();
   readonly routes: WebRoute[] = [];
   readonly #byDepth = new Map<number, ResourceGroup>();
-  #hasImmediateRoutes = false;
+  #hasPreparedRoutes = false;
   #prefix = "/";
   #registering = false;
   constructor(readonly options: Options) {}
@@ -87,7 +89,7 @@ export class Router {
     // Release the closures and their Wasm instance. Route metadata remains
     // available to callers after the server closes.
     this.#byDepth.clear();
-    this.#hasImmediateRoutes = false;
+    this.#hasPreparedRoutes = false;
   }
 
   primitives(): Primitives {
@@ -127,22 +129,31 @@ export class Router {
     }
   }
 
-  /** A closed callback and its readers run to completion on this turn. No
-   * task, adapter, child operation or suspension can observe a new signal. */
-  tryRespondSync(
+  /** Match plain targets once. Closed readers may finish now, while routes
+   * with effects or bodies require a lifetime before they can start. */
+  resolve(
     request: IncomingMessage,
     signal: AbortSignal,
-  ): Reply | undefined {
-    if (!this.#hasImmediateRoutes || signal.aborted) return;
-    if (request.method !== "GET" && request.method !== "HEAD") return;
-    if (this.options.request?.signal?.aborted) return;
+  ): Reply | RequestMatch | undefined {
+    if (
+      !this.#hasPreparedRoutes ||
+      signal.aborted ||
+      this.options.request?.signal?.aborted
+    )
+      return;
     const target = request.url ?? "/";
     const queryAt = target.indexOf("?");
     const path = queryAt === -1 ? target : target.slice(0, queryAt);
     const segments = plainSegments(path);
     if (!segments) return;
     const resource = this.#match(path, segments);
-    if (!resource?.immediate) return;
+    if (!resource) return;
+    const method = request.method === "HEAD" ? "GET" : request.method;
+    if (method !== "GET" || !resource.immediate) {
+      const run = resource.handlers.get(method ?? "")?.prepared;
+      if (run) return { segments, run };
+      return;
+    }
     const { scalar, run } = resource.immediate;
     if (scalar) return scalar(segments, target, queryAt);
     try {
@@ -161,10 +172,26 @@ export class Router {
   async respond(
     request: IncomingMessage,
     lifetime: RequestLifetime,
-    pipelined: boolean,
+    match?: RequestMatch,
   ): Promise<Reply> {
     try {
-      return await this.#dispatch(request, lifetime, pipelined);
+      const input: BodyInput = {
+        request,
+        maxBodyBytes: this.options.maxBodyBytes,
+      };
+      const scope: RequestScope = {
+        grants: { ...this.options.request },
+        lifetime,
+      };
+      if (match) {
+        const reply = await match.run({
+          segments: match.segments,
+          input,
+          scope,
+        });
+        if (reply) return reply;
+      }
+      return await this.#dispatch(input, scope);
     } catch (error) {
       return this.#reject(error);
     }
@@ -176,11 +203,8 @@ export class Router {
     return jsonReply({ error: error.message }, error.status);
   }
 
-  async #dispatch(
-    request: IncomingMessage,
-    lifetime: RequestLifetime,
-    pipelined: boolean,
-  ): Promise<Reply> {
+  #dispatch(input: BodyInput, { grants, lifetime }: RequestScope) {
+    const { request } = input;
     const { segments, query } = requestTarget(request);
     const path = "/" + segments.join("/");
     const method = request.method === "HEAD" ? "GET" : request.method;
@@ -196,26 +220,13 @@ export class Router {
         allow: allowed.join(", "),
       };
     }
-    const { request: grants, maxBodyBytes } = this.options;
-    const scope: RequestScope = { grants: { ...grants }, lifetime };
-    const input = {
-      request,
-      query,
-      params: pattern.params(segments),
-      maxBodyBytes,
-    };
-    if (handle.prepared && !pipelined) {
-      const prepared = await handle.prepared({
-        segments,
-        input,
-        scope,
-      });
-      if (prepared) return prepared;
-    }
-    const signal = scope.grants.signal
-      ? AbortSignal.any([scope.grants.signal, lifetime.signal])
+    const signal = grants.signal
+      ? AbortSignal.any([grants.signal, lifetime.signal])
       : lifetime.signal;
-    return handle.run(input, { ...scope.grants, signal });
+    return handle.run(
+      { ...input, query, params: pattern.params(segments) },
+      { ...grants, signal },
+    );
   }
 
   #match(path: string, segments: string[]) {
@@ -311,7 +322,7 @@ export class Router {
     if (method === "GET" && readSync && encodeSync) {
       const callback = ctx.prepareCallback?.(handler);
       if (callback) {
-        this.#hasImmediateRoutes = true;
+        this.#hasPreparedRoutes = true;
         resource.immediate = {
           scalar:
             callback.scalar && jsonPayload
@@ -347,6 +358,7 @@ export class Router {
             stats: this.stats,
           })
         : undefined;
+    if (prepared) this.#hasPreparedRoutes = true;
     handlers.set(method, {
       prepared,
       run: (input, grants) =>

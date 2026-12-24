@@ -30,7 +30,7 @@ await withRoutes(serve, {
 async function serve({ ctx, routes, router }) {
   // These ablations exercise the generic SDK path. The stock "voyd" target
   // runs the production listener with automatic callback preparation intact.
-  router.tryRespondSync = () => undefined;
+  router.resolve = () => undefined;
   const signal = AbortSignal.any([ctx.signal, new AbortController().signal]);
   const listening = (port) => console.log("READY", port);
   if (["pure", "both", "bridge-pure"].includes(variant)) {

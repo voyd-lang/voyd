@@ -6,7 +6,8 @@ import type {
 } from "@voyd-lang/js-host";
 import type { Plan, RecordPlan } from "@voyd-lang/js-host/data.js";
 import { MAX_DATA_DEPTH } from "@voyd-lang/lib/data-plan.js";
-import { numberReader, type RequestInput } from "./decoder.js";
+import { numberReader } from "./decoder.js";
+import type { BodyInput } from "./request.js";
 import { jsonReply, type Reply } from "./response.js";
 import { prepareScalarBody } from "./scalar-body.js";
 
@@ -25,7 +26,7 @@ type RouteSchema = {
 
 export type RequestRoute = (input: {
   segments: string[];
-  input: RequestInput;
+  input: BodyInput;
   scope: RequestScope;
 }) => Promise<Reply | undefined>;
 
