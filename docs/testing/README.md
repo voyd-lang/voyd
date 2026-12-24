@@ -31,7 +31,7 @@ npm run test:native
 node apps/benchmarks/wasmtime/run.mjs native --quick --targets native
 ```
 
-The adapter lane additionally needs Rust's `wasm32-unknown-unknown` target. The first command below installs the specific compiler used to reproduce the checked-in [Markdown provider](../../packages/markdown). The ordinary correctness lane uses its prebuilt module. The independent [test fixture](../../tests/integration/fixtures/adapters) exercises generated bindings, portable fallback, an explicit native provider, multiple interfaces and denial with a partial grant.
+The adapter lane additionally needs Rust's `wasm32-unknown-unknown` target. The first command below installs the specific compiler used to reproduce the checked-in [Markdown provider](../../packages/markdown). The ordinary correctness lane uses its prebuilt component and JS bindings. The installed browser test sends 72,000 bytes of Unicode text across the component boundary. The independent [test fixture](../../tests/integration/fixtures/adapters) exercises generated bindings, portable fallback, a linked native provider, partial grants, versioned interfaces, multi-page byte slices, stale JS and incompatible WIT. It also alternates two native AOT registries to check build cache isolation. The extra release builds run only in the opt-in adapter lane.
 
 ```sh
 rustup toolchain install 1.99.1 --profile minimal --target wasm32-unknown-unknown

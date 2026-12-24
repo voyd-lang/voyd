@@ -4,7 +4,7 @@ Use ordinary Voyd when the package can express its work with existing language f
 
 | Package needs | Author supplies | Runs on |
 | --- | --- | --- |
-| A pure computation in an existing library | One import-free Wasm module | Node, browsers and native |
+| A pure computation in an existing library | One import-free WebAssembly component | Node, browsers and native |
 | A native library or OS service | A Rust crate implementing a generated trait | Native |
 | An npm package or browser API | A JavaScript module implementing a generated interface | Node or browser |
 | Platform-specific I/O on both hosts | A common Voyd API and one provider per platform | Each supported host |
@@ -56,9 +56,10 @@ The first command writes the following files. The second checks them without wri
 | --- | --- |
 | `contract.json` and `contract.ts` | ABI version, interface fingerprints, ordered data schemas and capability IDs |
 | `voyd-adapter.ts` | Typed JavaScript implementation and registration helper |
-| `voyd_adapter.rs` and `voyd_wire.rs` | Rust trait, data types, registration callbacks and codecs |
-| `voyd_portable.rs` | Core Wasm exports for a contract containing only pure synchronous functions |
-| `interface.wit` and any numbered siblings | WIT descriptions for each versioned package |
+| `voyd_adapter.rs` | Shared Rust trait and owned data types |
+| `voyd_wire.rs` | Direct Rust host registration and codecs |
+| `voyd_portable.rs` | Typed canonical ABI bindings for a pure synchronous contract |
+| `interface.wit` | One WIT world with versioned interfaces and their dependencies |
 
 ### One portable implementation
 
@@ -75,10 +76,15 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 anyhow = "1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wit-bindgen = { version = "=0.64.1", default-features = false, features = ["macros", "realloc", "std"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 serde_json = { version = "1", features = ["float_roundtrip"] }
 ```
 
-Implement the trait in `src/lib.rs`. The generated code owns wire conversion and indexes methods by the original interface ID and function name. The provider has no dependency on a particular Wasmtime or executor version.
+Implement the trait in `src/lib.rs`. The generated Rust bindings use the same trait on both targets. Only a direct native build needs the host codecs and `serde_json`. The provider has no dependency on a particular Wasmtime or executor version.
 
 ```rust
 #[path = "../generated/voyd_adapter.rs"]
@@ -97,32 +103,35 @@ pub fn adapter() -> bindings::Bindings {
 }
 ```
 
-Build a core Wasm library with a Rust toolchain that includes the target. Check the compiled provider against the current source before packaging it.
+Build the Rust library for the bare Wasm target, then let Voyd assemble and validate the component and generate a synchronous ES module using Jco. The CLI includes the build tools. Check the output against the current source before packaging it.
 
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo build --release --target wasm32-unknown-unknown
-cp target/wasm32-unknown-unknown/release/text_provider.wasm provider.wasm
+voyd build adapter target/wasm32-unknown-unknown/release/text_provider.wasm --out provider.wasm
 voyd generate adapter ./src --out ./generated --check --portable provider.wasm
 ```
 
-Publish the Voyd source and the compiled provider. Consumers need no Rust Wasm target. A minimal `package.json` for this example follows.
+Publish the Voyd source, component and prebuilt bindings. Consumers need no Rust Wasm target. The following `package.json` opts into loading the prebuilt JavaScript on Node.
 
 ```json
 {
   "name": "@example/text",
   "version": "1.0.0",
-  "files": ["src/pkg.voyd", "provider.wasm"],
+  "files": ["src/pkg.voyd", "provider.wasm", "provider.wasm.mjs"],
   "voyd": {
     "source": "./src/pkg.voyd",
     "adapter": {
       "abi": 1,
       "interfaces": ["example:text/format@1"],
-      "portable": "./provider.wasm"
+      "portable": "./provider.wasm",
+      "bindings": "./provider.wasm.mjs"
     }
   }
 }
 ```
+
+The optional `bindings` entry names **trusted executable JavaScript**. The loader checks its component digest for stale builds. Without this entry, Node generates bindings locally from the component at load time, even when a neighboring JS file exists. This adds startup cost. The native host only reads the component. Use `voyd build adapter … --out provider.wasm --check` to compare both outputs with a fresh local build.
 
 When a consumer imports `pkg::text` from this custom npm scope, include `"voyd": { "packageDirectories": ["./node_modules/@example"] }` in the consumer's `package.json`. For an entry under `src`, a one-off invocation can use `--pkg-dir ../node_modules/@example`. This locates source during compilation. Adapter selection happens separately.
 
@@ -190,7 +199,7 @@ voyd test src --runtime node --allow-adapter example:text/format@1 --fail-empty-
 voyd test src --runtime native --allow-adapter example:text/format@1 --fail-empty-tests
 ```
 
-The native test runner compiles and links once per file, then gives each selected test a fresh process. `--list` only performs discovery. The [cross-host fixture](../../tests/integration/fixtures/adapters) tests nested packets, scalar widths, variants, void results and multiple interfaces through both portable hosts and a linked Rust provider.
+The native test runner compiles and links once per file, then gives each selected test a fresh process. `--list` only performs discovery. The [cross-host fixture](../../tests/integration/fixtures/adapters) tests nested packets, scalar widths, variants, multi-page slices, void results and multiple interface versions through both portable hosts and a linked Rust provider. It also checks failed calls, mismatched WIT, partial grants and reuse of the native build cache.
 
 ## Resolution and trust
 
@@ -217,7 +226,7 @@ const adapters = await loadVoydPackageAdapters({
 await result.run({ entryName: "main", adapters });
 ```
 
-Omitting `wasm` loads every explicitly named interface. Restriction filters both the contract and implementation table. For the browser, `voyd generate registry ./src --out ./generated/registry.ts` emits static imports and embeds portable modules as base64. Review the selected providers before bundling. Pass the exported `adapters` to the SDK run. `--check` also works with `generate registry`.
+Omitting `wasm` loads every explicitly named interface. Restriction filters both the contract and implementation table. For the browser, `voyd generate registry ./src --out ./generated/registry.ts` emits static imports. For a portable fallback it embeds the component as base64, copies declared prebuilt bindings after checking the digest and writes `.d.mts` declarations. It generates bindings at build time only if the package omits them. Keep these files together. Review the selected providers before bundling. Pass the exported `adapters` to the SDK run. `--check` also works with `generate registry`. The browser loads no Jco toolchain and needs no runtime JavaScript generation.
 
 Rust builds can run dependency build scripts. JavaScript and linked Rust execute with the host's permissions. Grant only reviewed providers. A grant limits which Voyd calls reach a provider. It cannot constrain the provider's own access to resources or state retention. Portable modules have no imports, but can still consume CPU and memory. Use external process or worker limits for hard budgets.
 
@@ -229,17 +238,40 @@ Pure functions use the synchronous `voyd.external(site, args)` import. Effectful
 
 Custom DTOs use their representation. External schemas support scalars, arrays, records and named unions of data. Use a named record for a tuple and indexed records for recursive structures. Mutable storage, task handles and raw Wasm references cannot cross this boundary. JavaScript receives `i64` as `bigint`, bytes as `Uint8Array` and union cases as records with a `$variant` discriminator.
 
-### Portable transport v1
+### Portable components
 
-This transport uses an isolated core module and the generated JSON contract. WIT files describe the interface for tooling. The current hosts invoke the following core exports directly.
+The application remains a WasmGC core module. Only a portable package provider is a WebAssembly component. The Voyd declaration supplies the API. Its generated WIT world defines the component boundary. For the example above it is equivalent to the following.
 
-| Item | Contract |
-| --- | --- |
-| `voyd.adapter.1` | Exactly one custom section containing the UTF-8 JSON contract. All methods must be synchronous with empty capability rows. |
-| `memory` | Provider-owned linear memory. The host copies all data and refreshes views after each guest call. |
-| `voyd_adapter_alloc(length: i32) -> i32` | Reserve input space and return the unsigned byte offset. |
-| `voyd_adapter_call(index: i32) -> i64` | Dispatch by zero-based index into `contract.functions`. Low 32 bits give the reply offset and high 32 bits give its byte length. |
+```wit
+package example:text@1.0.0;
 
-Input is a UTF-8 JSON array in parameter order. A reply is `[true, value]` or `[false, message]`. Each direction has a 64 MiB transport limit. Use one call for a document or batch to amortize serialization. The generated bindings encode `void` as null, signed 64-bit integers as `{"$i64":"-42"}`, bytes as `{"$bytes":[0,255]}` and exceptional floats as `{"$float":"-0"}`, `"NaN"`, `"Infinity"` or `"-Infinity"` using the same tag. Ordinary numeric floats are JSON numbers. Optional fields may be omitted.
+interface format {
+  format: func(arg0: string) -> result<string, string>;
+}
 
-The host copies the reply before calling again. A trap discards the provider instance. No pointer into the application's GC heap or host process is given to a provider. The native AOT image embeds trusted local precompilations of both the app and its selected portable modules. See [native packaging and embedding](../rewrite/native.md).
+world voyd-provider {
+  export format;
+}
+```
+
+Each method returns a WIT `result<T, string>`. The error arm carries a provider failure. A user-declared Voyd `Result` is data inside the success arm. A `void` method returns `result<_, string>`. The renderer, for example, returns a list of variants with record payloads. The [generated WIT](../../packages/markdown/generated/interface.wit) shows the complete shape.
+
+| Voyd | WIT | JS package API | Rust provider |
+| --- | --- | --- | --- |
+| `bool`, `i32`, `i64` | `bool`, `s32`, `s64` | `boolean`, `number`, `bigint` | `bool`, `i32`, `i64` |
+| `f32`, `f64` | `f32`, `f64` | `number` | `f32`, `f64` |
+| `String`, `Bytes` | `string`, `list<u8>` | `string`, `Uint8Array` | `String`, `Vec<u8>` |
+| `Array<T>` | `list<T>` | Array | `Vec<T>` |
+| Record, optional field | `record`, `option<T>` | Object, omitted property | Struct, `Option<T>` |
+| Empty object | A one-case `enum` with value `unit` | Empty object | Empty struct |
+| Named union | `variant` | Object with `$variant` | Enum |
+
+The supported profile has one import-free core module and pure synchronous exports. The core contains one `voyd.adapter.1` section with the UTF-8 JSON **descriptor**. The descriptor preserves source names, versioned IDs, public types and fingerprints. Calls use the canonical ABI and never serialize arguments or replies as JSON. An effect row still requires a platform implementation. These components have no WASI imports, async tasks, resources or JSPI dependency.
+
+- **Wasmtime** validates the component type and exported signatures before installation. It binds conversions per call site, including custom DTO representations, and uses a separate store per provider. The host uses native component values and a typed buffer call for `Bytes` to `Bytes`. AOT images precompile the component and application during the same local build.
+- **JavaScript** uses generated Jco bindings with the core extracted from those same component bytes. Generation verifies the canonical definitions and wiring against the world while allowing top-level producer metadata to vary. Static bindings contain no second copy of the core. For a verified component method the JS host converts WasmGC values directly to and from Jco records, numeric typed arrays and variants. Custom codecs and wrapped cases retain the context-aware conversion path. A wrapped JavaScript method or a second copy of the adapter library also uses the checked public API.
+- **Ownership** stays separate. Each side receives owned values. A trap discards the failed provider instance. An ordinary WIT error leaves it usable. Each direction allows 64 MiB of variable-length data, charging UTF-8 bytes, raw bytes, the width of numeric list elements and one slot per other list element plus its nested data. This transfer check does not cap the provider heap or execution time.
+
+### Migration
+
+Regenerate the bindings, update the Rust target dependencies, rebuild from the provider source and publish the resulting component. Retire old numbered WIT files and raw transport modules. The CLI rejects the earlier core-only format. Application imports, interface IDs, grants, generated provider trait and JS helper signatures stay the same. Hosts using the low-level JS factory now supply the component bytes and matching generated bindings together. See [the embedding example](../../packages/package-adapter/README.md) and [Bunny measurements](../rewrite/adapter-performance.md).

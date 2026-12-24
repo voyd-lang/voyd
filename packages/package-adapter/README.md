@@ -42,17 +42,42 @@ module provides more interfaces than a program may call. For effectful calls
 the host must grant each declared capability as well. Adapter modules are
 trusted JavaScript with the permissions of the host process.
 
-For a pure provider, one import-free Wasm module can serve Node, browsers
-and native applications. The generator includes a Wasm transport for Rust
-providers with only synchronous methods. Set `voyd.adapter.portable` to a
-package-relative path such as `./provider.wasm`. Use `voyd.adapter.native`
-for an optional Rust implementation such as `./Cargo.toml`.
+For a pure provider, one import-free WebAssembly component can serve Node,
+browsers and native applications. Generate the WIT world and Rust bindings,
+compile the library for `wasm32-unknown-unknown` and package it with the CLI.
 
-To embed a portable module directly in a JavaScript host, call
-`createPortableVoydPackageAdapter(bytes)` and pass the descriptor in
-`adapters`. The function accepts a `Uint8Array` or a compiled
-`WebAssembly.Module`. Use `readPortableVoydPackageAdapterContract(bytes)` to
-check the declared functions and required exports without instantiating it.
+```sh
+voyd build adapter target/wasm32-unknown-unknown/release/text_provider.wasm --out provider.wasm
+voyd generate adapter ./src --out ./generated --check --portable provider.wasm
+```
+
+Ship both outputs. Set `voyd.adapter.portable` to `./provider.wasm` and
+`voyd.adapter.bindings` to `./provider.wasm.mjs`. Node and static browser
+registries reuse those prebuilt bindings. The authoring check compares
+the declared files with the generated world and binding source. Only
+point this option at trusted JS. Omitting `bindings` requests local
+generation from the component. Use
+`voyd.adapter.native` for an optional direct Rust implementation such as
+`./Cargo.toml`.
+
+The low-level JS factory takes the component bytes and generated bindings.
+Keep the two outputs together. A Node host can embed them as follows.
+
+```js
+import { readFileSync } from "node:fs";
+import { createPortableVoydPackageAdapter } from "@voyd-lang/package-adapter";
+import * as bindings from "./provider.wasm.mjs";
+
+const bytes = readFileSync(new URL("./provider.wasm", import.meta.url));
+export default createPortableVoydPackageAdapter(bytes, bindings);
+```
+
+Pass the adapter to the SDK run. A browser can load the bytes with `fetch`,
+or use a static registry from `voyd generate registry`.
+`readPortableVoydPackageAdapterContract(bytes)` checks the embedded
+descriptor without instantiating it. Use the CLI to verify the WIT world,
+generated files and component together. Rebuild providers that used the
+previous core-only transport.
 
 The [adapter boundary](https://github.com/voyd-lang/voyd/blob/main/docs/architecture/external-package-adapters.md)
 describes provider metadata, schema conversion and Node and browser setup.
