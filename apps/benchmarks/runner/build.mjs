@@ -180,14 +180,20 @@ export function goBinary(workload, optimized = true) {
   return join(bin, "go-" + workload + (optimized ? "-release" : "-debug"));
 }
 
+export const goSchedulers = new Map([
+  ["go", 1],
+  ["go-2", 2],
+  ["go-4", 4],
+  ["go-8", 8],
+  ["go-16", 16],
+  ["go-default", undefined],
+]);
+
 export function runtime(name) {
-  if (name === "go-default") {
-    const env = { ...process.env };
-    delete env.GOMAXPROCS;
-    return { cwd: root, env };
-  }
-  return {
-    cwd: root,
-    env: name === "go" ? { ...process.env, GOMAXPROCS: "1" } : process.env,
-  };
+  if (!goSchedulers.has(name)) return { cwd: root, env: process.env };
+  const env = { ...process.env };
+  const parallelism = goSchedulers.get(name);
+  if (parallelism) env.GOMAXPROCS = String(parallelism);
+  else delete env.GOMAXPROCS;
+  return { cwd: root, env };
 }

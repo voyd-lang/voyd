@@ -167,6 +167,7 @@ Both `native` and `requests` default to the interleaved `mixed` case. Choose `--
 | `rust` | Handwritten Rust pricing on Hyper with a local task per connection |
 | `rust-poll` | Same Rust code using the native host's connection polling strategy |
 | `go` (optional) | Go 1.22+ on Unix, net/http and encoding/json, GOMAXPROCS=1 |
+| `go-2`, `go-4`, `go-8`, `go-16` (optional) | Same Go server, GOMAXPROCS set to the specified value |
 | `go-default` (optional) | Same binary with the GOMAXPROCS environment override removed |
 | `voyd` (optional) | SDK compiling the source inside the Node server |
 

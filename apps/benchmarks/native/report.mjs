@@ -6,6 +6,7 @@ import { basename, dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { expectedReads, preflight } from "../requests/cases.mjs";
 import { median } from "../runner/stats.mjs";
+import { goSchedulers } from "../runner/build.mjs";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -49,7 +50,11 @@ for (const file of positionals) {
       count + preflight(workload, profile.jsonFormat).length,
     );
     assert.deepEqual(audit.reads, expectedReads(workload, count));
-    if (name === "go") assert.equal(audit.metrics.gomaxprocs, 1);
+    if (goSchedulers.has(name)) {
+      assert(audit.metrics.gomaxprocs >= 1);
+      if (goSchedulers.get(name))
+        assert.equal(audit.metrics.gomaxprocs, goSchedulers.get(name));
+    }
     assert.equal(
       row.requestsPerSecond,
       median(runs.map((r) => r.requestsPerSecond)),
@@ -68,7 +73,9 @@ for (const file of positionals) {
       warmup: profile.warmup,
       timed,
       checked: audit.checked,
-      ...audit.reads,
+      memory: audit.reads.memory,
+      file: audit.reads.file,
+      remote: audit.reads.remote,
       rps: row.requestsPerSecond.toFixed(4),
       p95_us: (row.p95Ms * 1000).toFixed(3),
       p99_us: (median(runs.map((r) => r.p99Ms)) * 1000).toFixed(3),
@@ -115,6 +122,11 @@ console.table(
 );
 
 function csv(rows) {
+  const columns = Object.keys(rows[0]).filter(
+    (key) =>
+      !["go_version", "gomaxprocs"].includes(key) ||
+      rows.some((row) => row[key] !== undefined),
+  );
   const safe = (v) => String(v ?? "").replaceAll('"', '""');
   const line = (cells) =>
     cells
@@ -123,8 +135,8 @@ function csv(rows) {
       .join(",");
   return (
     [
-      line(Object.keys(rows[0])),
-      ...rows.map((row) => line(Object.values(row))),
+      line(columns),
+      ...rows.map((row) => line(columns.map((key) => row[key]))),
     ].join("\n") + "\n"
   );
 }

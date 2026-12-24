@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { build, goBinary, root } from "../runner/build.mjs";
+import { build, goBinary, goSchedulers, root } from "../runner/build.mjs";
 
 const folder = join(root, "build/native");
 const artifact = join(folder, "requests.wasm");
@@ -16,7 +16,7 @@ export const defaults = [
   "rust-poll",
 ];
 
-export const goTargets = ["go", "go-default"];
+export const goTargets = [...goSchedulers.keys()];
 
 export async function prepareNative(names) {
   const valid = [...defaults, "voyd", ...goTargets];
