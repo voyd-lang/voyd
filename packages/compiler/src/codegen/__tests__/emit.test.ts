@@ -92,7 +92,14 @@ for (const optimize of [false, true]) {
       const result = compile({
         entryPath: "src/main.voyd",
         optimize,
-        source: `let offset = 1
+        source: `object Pair { x: i32, y: i32 }
+pub fn rotate(n: i32) -> i32
+  var p = Pair { x: 1, y: 2 }
+  for i in 0..<n:
+    p = Pair { x: p.y, y: p.x + i }
+  p.x * 10 + p.y
+
+let offset = 1
 fn apply(f: fn(i32) -> i32) -> i32 = f(39)
 pub fn main() -> i32
   let cell = Ref(apply((n: i32) => n + offset))
@@ -109,6 +116,8 @@ pub fn main() -> i32
       expect(w).not.toHaveProperty("$resume");
       expect(w.main()).toBe(42);
       expect(w.main()).toBe(42);
+      expect(w.rotate(1)).toBe(21);
+      expect(w.rotate(2)).toBe(13);
     });
 
     it("retains the generic callback ABI alongside a scalar entry for a host effect", () => {

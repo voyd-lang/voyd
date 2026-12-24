@@ -128,9 +128,20 @@ export class FunctionEmitter {
       case "set": {
         const value = this.operand(node.value);
         const slot = this.slotIndex(node.slot);
-        return node.type === "void"
-          ? mod.local.set(slot, value)
-          : mod.local.tee(slot, value, this.slotType(node.slot));
+        const type = this.slotType(node.slot);
+        const store = (rhs: Expr) =>
+          node.type === "void"
+            ? mod.local.set(slot, rhs)
+            : mod.local.tee(slot, rhs, type);
+        const shape = this.signature?.slots[node.slot]?.aggregate;
+        if (!shape || shape.fields.length === 1) return store(value);
+        // Tuple lowering can write a lane while a later lane still reads
+        // the old record. Evaluate the whole RHS into a distinct location.
+        const snapshot = this.temporary(type);
+        return this.sequence([
+          mod.local.set(snapshot, value),
+          store(mod.local.get(snapshot, type)),
+        ]);
       }
       case "block":
         return this.block(node.items, tail);
