@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { nativeRoot as root, packaged } from "./native-root.js";
 import {
   copyFile,
   mkdir,
@@ -111,10 +111,6 @@ const cargo = async ({
   artifact?: string;
   aot?: boolean;
 }) => {
-  const bundled = join(import.meta.dirname, "native");
-  const source = resolve(import.meta.dirname, "../../../native");
-  const packaged = existsSync(join(bundled, "revision"));
-  const root = packaged ? bundled : source;
   const cache = packaged
     ? join(
         process.env.XDG_CACHE_HOME || join(homedir(), ".cache"),

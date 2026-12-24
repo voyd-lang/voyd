@@ -9,6 +9,7 @@ import {
 import { createSdk, findVoydPackageAdapterSpecifiers } from "@voyd-lang/sdk";
 import { renderBindings, renderRegistry } from "./bindings/typescript.js";
 import { renderWit } from "./bindings/wit.js";
+import { renderRust } from "./bindings/rust.js";
 import { checkCompilation } from "./diagnostics.js";
 import { entryFile, json } from "./files.js";
 
@@ -64,6 +65,7 @@ export const generate = async ({
     "contract.json": json(contract) + "\n",
     ...renderBindings(contract),
     ...renderWit(functions),
+    ...(await renderRust(contract)),
   };
   const target = resolve(out ?? "generated/voyd-adapter");
   await mkdir(target, { recursive: true });

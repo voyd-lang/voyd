@@ -5,6 +5,7 @@ import {
 } from "@voyd-lang/package-adapter";
 import { renderBindings, renderRegistry } from "../bindings/typescript.js";
 import { renderWit } from "../bindings/wit.js";
+import { renderRust } from "../bindings/rust.js";
 
 const fn: VoydExternalFunctionContract = {
   interfaceId: "demo:posts/api@2",
@@ -25,7 +26,7 @@ const fn: VoydExternalFunctionContract = {
 };
 
 describe("typed adapter generation", () => {
-  it("retains the host discriminator, exact integer width and async result type", () => {
+  it("retains the host discriminator, exact integer width and async result type", async () => {
     const adapter = defineVoydPackageAdapter(
       { abiVersion: 1, packageName: "demo", functions: [fn] },
       {
@@ -44,6 +45,15 @@ describe("typed adapter generation", () => {
       adapter.contract.interfaces[0]!.fingerprint,
     );
     expect(bindings["contract.ts"]).toContain('"demo.posts.read"');
+    const rust = (await renderRust(adapter.contract))["voyd_adapter.rs"];
+    expect(rust).toContain(
+      "async fn load_posts(&self, arg0: i64) -> Result<LoadPostsResult>",
+    );
+    expect(rust).toContain("Found { data: Option<Vec<u8>> }");
+    expect(rust).toContain(
+      'out.insert("$variant".into(), Value::from("Missing"))',
+    );
+    expect(rust).toContain("bindings.asynchronous.push");
   });
 
   it("describes nested values in WIT, normalizes names and rejects collisions", () => {

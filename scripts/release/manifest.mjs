@@ -33,6 +33,8 @@ export const releaseTargets = {
       "generated/contract.ts",
       "generated/interface.wit",
       "generated/voyd-adapter.ts",
+      "generated/voyd_adapter.rs",
+      "generated/voyd_wire.rs",
       "dist/generated/contract.js",
       "dist/generated/voyd-adapter.js",
     ],

@@ -18,6 +18,7 @@ export function nativeFiles() {
     [
       "Cargo.toml",
       "Cargo.lock",
+      "templates/*.rs",
       "crates/*/Cargo.toml",
       "crates/*/build.rs",
       "crates/*/src/**/*.rs",
