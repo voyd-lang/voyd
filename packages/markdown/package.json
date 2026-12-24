@@ -1,7 +1,7 @@
 {
   "name": "@voyd-lang/markdown",
   "version": "0.3.1",
-  "description": "JS-backed Markdown rendering for Voyd and VX",
+  "description": "Portable Markdown rendering for Voyd and VX",
   "type": "module",
   "main": "./dist/host/adapter.js",
   "repository": {
@@ -11,8 +11,20 @@
   "files": [
     "src",
     "dist",
-    "generated"
+    "generated",
+    "renderer/renderer.wasm",
+    "renderer/THIRD-PARTY.txt",
+    "renderer/node.js",
+    "renderer/browser.js",
+    "renderer/module.d.ts"
   ],
+  "imports": {
+    "#renderer": {
+      "types": "./renderer/module.d.ts",
+      "node": "./renderer/node.js",
+      "default": "./renderer/browser.js"
+    }
+  },
   "exports": {
     "./adapter": {
       "types": "./dist/host/adapter.d.ts",
@@ -31,22 +43,23 @@
       ],
       "browser": "./adapter",
       "node": "./adapter",
-      "default": "./adapter"
+      "default": "./adapter",
+      "portable": "./renderer/renderer.wasm"
     }
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "build:renderer": "node renderer/build.mjs",
     "clean": "rm -rf dist",
     "generate": "node ../../apps/cli/bin/vt.js generate adapter ./src --out ./generated",
+    "check:bindings": "npm run generate -- --check --portable renderer/renderer.wasm",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run --config ../../vitest.config.ts host",
-    "prepack": "npm run generate && npm run clean && npm run build",
+    "prepack": "npm run check:bindings && npm run clean && npm run build",
     "prepublishOnly": "node ../../scripts/release/enforce-workspace-release.mjs"
   },
   "dependencies": {
     "@voyd-lang/package-adapter": "^0.3.1",
-    "@voyd-lang/std": "^0.3.1",
-    "entities": "^4.5.0",
-    "marked": "^14.0.0"
+    "@voyd-lang/std": "^0.3.1"
   }
 }

@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { resolve, join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -133,6 +139,14 @@ console.log(
 async function adapters() {
   const id = "tests:runtime/math@1";
   const capability = "voyd.tests.database";
+  const renderer = "voyd:markdown/renderer@2";
+  const scope = join(dir, "node_modules", "@voyd-lang");
+  mkdirSync(scope, { recursive: true });
+  symlinkSync(
+    resolve("packages/markdown"),
+    join(scope, "markdown"),
+    "junction",
+  );
   const pkg = join(dir, "node_modules", "test-adapter");
   mkdirSync(pkg, { recursive: true });
   cpSync(join(dir, "generated"), join(pkg, "generated"), { recursive: true });
@@ -190,6 +204,8 @@ pub fn adapter() -> math::Bindings { math::bind(Provider) }
   writeFileSync(
     source,
     `use pkg::web::all
+use pkg::markdown::{ StaticHtml, to_static }
+
 @effect(id: "voyd.tests.database")
 trait Database
   @operation(id: "database.lookup")
@@ -204,6 +220,13 @@ fn remote(value: i32): Database -> i32
 pub fn main(): Database -> i32
   triple(remote(7))
 
+pub fn render(text: String) -> StaticHtml
+  to_static(text)
+
+pub fn combined(): Database -> i32
+  let amount = remote(7)
+  amount * to_static("**one**").len()
+
 pub fn server(): HttpServer -> void
   serve(port: 0) do:
     get("/health") do:
@@ -211,6 +234,21 @@ pub fn server(): HttpServer -> void
     get("/price/:n") do(req: { params: { n: i32 } }):
       json({ price: triple(remote(req.params.n)) })
 `,
+  );
+  const render = [
+    "--entry",
+    "render",
+    "--allow-adapter",
+    renderer,
+    "--args",
+    JSON.stringify([
+      "# Hello 🐇\n\n[bad](javascript:alert(1)) **ok**\n\n3. [x] done",
+    ]),
+  ];
+  const expected = JSON.parse(cli("--run", source, ...render));
+  assert.deepEqual(
+    JSON.parse(cli("--run", source, "--runtime", "native", ...render)),
+    expected,
   );
   const image = join(dir, "linked" + exe);
   cli(
@@ -220,6 +258,8 @@ pub fn server(): HttpServer -> void
     "native",
     "--include-adapter",
     id,
+    "--include-adapter",
+    renderer,
     "--out",
     image,
     "-o",
@@ -233,6 +273,15 @@ pub fn server(): HttpServer -> void
     /Missing capability voyd.tests.database/,
   );
   assert.equal(run(...permission), "42");
+  assert.deepEqual(JSON.parse(run(...render)), expected);
+  assert.throws(
+    () => run("--entry", "combined", ...permission),
+    /Missing native package adapter/,
+  );
+  assert.equal(
+    run("--entry", "combined", ...permission, "--allow-adapter", renderer),
+    "42",
+  );
 
   // A startup grant cannot be borrowed by a request. The successful
   // request calls the sync provider again after a real asynchronous wait.

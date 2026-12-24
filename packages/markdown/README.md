@@ -1,6 +1,6 @@
 # Markdown for Voyd
 
-The host parses GitHub Flavored Markdown into a typed array of text and element nodes. A Voyd program can inspect that array directly or convert it to a VX view. The renderer handles headings, links, tables, code blocks, blockquotes, task lists and inline formatting.
+One portable Wasm renderer parses GitHub Flavored Markdown into a typed array of text and element nodes on Node, in browsers and on native Wasmtime. A Voyd program can inspect that array directly or convert it to a VX view. The renderer handles headings, links, tables, code blocks, blockquotes, task lists and inline formatting.
 
 ## Run a program
 
@@ -17,6 +17,9 @@ Grant the renderer explicitly when running the program.
 
 ```sh
 voyd --run --allow-adapter voyd:markdown/renderer@2 main.voyd
+voyd --run --runtime native --allow-adapter voyd:markdown/renderer@2 main.voyd
+voyd build main.voyd --target native --aot --include-adapter voyd:markdown/renderer@2
+./build/main --allow-adapter voyd:markdown/renderer@2
 ```
 
 The result contains a `Text` node for “Hello” followed by an `Element` node for `h1`. Each element consumes the preceding `child_count` complete subtrees in order. This flat format allows multiple top-level nodes and prevents cycles.
@@ -53,14 +56,19 @@ console.log(renderNodeToString(tree));
 
 Raw HTML becomes text. The adapter permits relative links and HTTP, HTTPS, mail and telephone links. A disallowed link retains its label. Images become links using their alt text, so rendering never fetches image data. VX validates the tree and escapes text and attributes before writing HTML.
 
-The parser runs synchronously in the host. It rejects inputs over 1,000,000 UTF-16 code units, output over 50,000 nodes and nesting beyond 48 elements with a `RangeError`. These bounds do not guarantee a time budget. An application processing untrusted documents should enforce its own size and execution limits.
+The JavaScript export loads the renderer once. The browser entry uses top-level await to fetch the Wasm asset relative to its module. The `parseMarkdown` helper and the Voyd operation run synchronously. The renderer rejects inputs over 1,000,000 UTF-16 code units, output over 50,000 nodes and nesting beyond 48 elements. The JavaScript helper reports these limits with a `RangeError`. An application processing untrusted documents should enforce its own size and execution limits.
 
 ## Maintain the package
 
-The `@external` declaration in `src/external.voyd` defines the `voyd:markdown/renderer@2` contract. Regenerate its TypeScript, JSON and WIT representations from the repository root after a signature change.
+The `@external` declaration in `src/external.voyd` defines the `voyd:markdown/renderer@2` contract. The package ships a prebuilt core module so ordinary builds need no Rust Wasm target. To change the renderer or the contract, rebuild from the repository root using the pinned Rust compiler and the crate's lockfile.
 
 ```sh
+rustup toolchain install 1.99.1 --profile minimal --target wasm32-unknown-unknown
 npm run generate --workspace @voyd-lang/markdown
+RUSTUP_TOOLCHAIN=1.99.1 npm run build:renderer --workspace @voyd-lang/markdown
+npm run check:bindings --workspace @voyd-lang/markdown
 npm run build --workspace @voyd-lang/markdown
 npx vitest run packages/markdown/host tests/integration/src/markdown.test.ts
 ```
+
+Commit the generated bindings, `renderer/renderer.wasm` and `renderer/THIRD-PARTY.txt` together with source changes. Append `-- --check` to the renderer build command to compare the resulting bytes without overwriting them.

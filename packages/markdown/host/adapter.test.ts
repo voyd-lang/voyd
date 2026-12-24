@@ -68,12 +68,28 @@ it("keeps GFM list structure with typed start and checked values", () => {
   ).toEqual([true, false]);
 });
 
+it("preserves escape boundaries, literal image labels and block spacing", () => {
+  const text = (source: string) =>
+    parseMarkdown(source).flatMap((node) =>
+      node.$variant === "Text" ? [node.value] : [],
+    );
+  expect(text("\\*literal\\*")).toEqual(["*", "literal", "*"]);
+  expect(text("\\<script\\>")).toEqual(["<", "script", ">"]);
+  expect(text("[escaped\\]](x)")).toEqual(["escaped]"]);
+  expect(text("![a **b** &amp; \\[c\\]](/image)")).toEqual(["a **b** & [c]"]);
+  expect(text("<div>x</div>\r\n\r\na\rb")).toEqual([
+    "<div>x</div>\n\n",
+    "a\nb",
+  ]);
+});
+
 it("bounds input, output, and nested formatting", () => {
-  expect(() => parseMarkdown("x".repeat(1_000_001))).toThrow(/input too long/);
+  expect(() => parseMarkdown("x".repeat(1_000_001))).toThrow(RangeError);
   expect(() => parseMarkdown("----\n".repeat(50_001))).toThrow(
-    /output too large/,
+    new RangeError("Markdown output too large"),
   );
   expect(() => parseMarkdown("> ".repeat(64) + "nested")).toThrow(
     /nesting limit/,
   );
+  expect(parseMarkdown("ok")).toHaveLength(2);
 });
