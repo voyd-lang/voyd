@@ -122,10 +122,11 @@ try {
   );
   const report = JSON.parse(restricted.stdout);
   assert.equal(report.passed, 2);
-  assert.match(
-    report.results.find((test) => test.status === "failed").error,
-    /Missing native package adapter/,
-  );
+  const failure = report.results.find((test) => test.status === "failed");
+  assert.doesNotMatch(failure.error, /^Error: Error:/);
+  assert.match(failure.error, /Missing native package adapter/);
+  assert.ok(failure.error.includes(interfaces[1]));
+  assert.ok(failure.location.line > 0);
   // A valid unrelated module must not be accepted based on its manifest.
   // Linking a native implementation must then take priority over this file.
   cpSync(join(root, "packages/markdown/renderer/renderer.wasm"), portable);

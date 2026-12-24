@@ -118,10 +118,11 @@ export const testNative = ({
           message = (message + chunk).slice(-64 * 1024);
         },
       });
-      if (status)
-        throw new Error(
-          message.trim() || `Native test exited with status ${status}`,
-        );
+      if (status) {
+        // Rust's main already prefixes its diagnostic with the error type.
+        const detail = message.trim().replace(/^Error: /, "");
+        throw new Error(detail || `Native test exited with status ${status}`);
+      }
       if (message) process.stderr.write(message);
     }),
   );
