@@ -15,8 +15,15 @@ export const fullServerProfile = Object.freeze({
   samples: 5,
 });
 
+export const steadyServerProfile = Object.freeze({
+  ...fullServerProfile,
+  warmup: 120_000,
+  samples: 15,
+});
+
 export async function server(target, profile) {
   const { command, args, name } = target;
+  const started = performance.now();
   const child = spawn(command, [...args, "server"], {
     ...runtime(name),
     stdio: [
@@ -34,6 +41,7 @@ export async function server(target, profile) {
   const workers = [];
   try {
     const port = await ready(child);
+    const readyMs = performance.now() - started;
     for (let index = 0; index < profile.clients; index++) {
       workers.push(
         new Worker(new URL("./client.mjs", import.meta.url), {
@@ -77,6 +85,7 @@ export async function server(target, profile) {
       audit.allocated = end.allocated - initial.allocated;
     }
     return {
+      readyMs,
       audit,
       requestsPerSecond: median(runs.map((run) => run.requestsPerSecond)),
       p95Ms: median(runs.map((run) => run.p95Ms)),

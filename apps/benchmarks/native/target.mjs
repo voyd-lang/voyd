@@ -13,6 +13,7 @@ export const defaults = [
   "native",
   "native-jit",
   "rust",
+  "rust-poll",
 ];
 
 export async function prepareNative(names) {
@@ -47,7 +48,7 @@ export async function prepareNative(names) {
         env: { ...process.env, VOYD_APP: artifact },
       },
     );
-  if (names.includes("rust")) cargo("wasmtime");
+  if (names.includes("rust") || names.includes("rust-poll")) cargo("wasmtime");
   for (const name of ["native", "native-jit"]) {
     if (!names.includes(name)) continue;
     cargo(

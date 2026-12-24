@@ -1,14 +1,25 @@
 import assert from "node:assert/strict";
 import { preflight } from "../requests/cases.mjs";
 import { settings, withAccounts } from "../requests/run.mjs";
-import { server, fullServerProfile } from "../runner/server.mjs";
+import {
+  server,
+  fullServerProfile,
+  steadyServerProfile,
+} from "../runner/server.mjs";
 import { nativeTarget } from "../native/target.mjs";
 import { binary, dir } from "./build.mjs";
 
 const variants = ["rows", "packed", "decode", "encode", "both"];
 const previous = ["javascript", "voyd", "rust", ...variants, "drc", "null"];
 
-const supported = [...previous, "native", "native-jit", "node-wasm"];
+const supported = [
+  ...previous,
+  "native",
+  "native-jit",
+  "node-wasm",
+  "rust-poll",
+  "both-poll",
+];
 
 export async function compare({ save, values, quick, rounds, out }) {
   const names = values.targets?.split(",") ?? previous;
@@ -23,7 +34,7 @@ export async function compare({ save, values, quick, rounds, out }) {
     cases: values.cases ?? "mixed",
   });
   const profile = {
-    ...fullServerProfile,
+    ...(values.steady ? steadyServerProfile : fullServerProfile),
     concurrency,
     upstreamMs,
     jsonFormat,
@@ -38,7 +49,7 @@ export async function compare({ save, values, quick, rounds, out }) {
             ...profile,
             workload,
           });
-          if (["both", "decode", "drc", "null"].includes(name)) {
+          if (["both", "both-poll", "decode", "drc", "null"].includes(name)) {
             const count = profile.warmup + profile.samples * profile.requests;
             const posted =
               workload === "mixed"
@@ -109,7 +120,7 @@ export function target(name, service) {
     audit: async (port) => {
       const metrics = await snapshot(port);
       metrics.cpuUs -= initial.cpuUs;
-      if (name !== "rust") {
+      if (name !== "rust" && name !== "rust-poll") {
         assert.equal(metrics.metrics.pending, 0);
         assert.equal(metrics.metrics.cancelled, 0);
       }

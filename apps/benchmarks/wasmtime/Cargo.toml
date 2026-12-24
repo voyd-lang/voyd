@@ -8,6 +8,7 @@ publish = false
 anyhow = "1"
 bytes = "1"
 http-body-util = "0.1"
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 hyper = { version = "1", features = ["http1", "server", "client"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 bench-accounts = { path = "../requests" }

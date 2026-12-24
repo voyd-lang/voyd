@@ -9,6 +9,7 @@ const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     quick: { type: "boolean" },
+    steady: { type: "boolean" },
     rounds: { type: "string" },
     concurrency: { type: "string" },
     out: { type: "string" },
@@ -20,10 +21,17 @@ const { values, positionals } = parseArgs({
 });
 const [action] = positionals;
 const quick = values.quick ?? false;
+if (values.steady && (quick || !["requests", "native"].includes(action)))
+  throw Error("Use --steady with native or requests, without --quick");
 const rounds = Number(values.rounds ?? (quick ? 1 : 2));
 if (!Number.isSafeInteger(rounds) || rounds < 1) throw Error("invalid rounds");
 const out = resolve(
-  values.out ?? join(root, "out/wasmtime", quick ? "quick" : "full"),
+  values.out ??
+    join(
+      root,
+      "out/wasmtime",
+      quick ? "quick" : values.steady ? "steady" : "full",
+    ),
 );
 mkdirSync(out, { recursive: true });
 const meta = {

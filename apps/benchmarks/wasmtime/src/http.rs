@@ -5,9 +5,10 @@ use crate::{
 use anyhow::Result;
 pub use bench_accounts::Accounts;
 use bytes::Bytes;
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{Request, Response, body::Incoming, server::conn::http1, service::service_fn};
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioIo, TokioTimer};
 use serde_json::json;
 use std::{cell::RefCell, convert::Infallible, path::Path, rc::Rc};
 use tokio::{net::TcpListener, task::LocalSet};
@@ -29,23 +30,32 @@ pub fn run(args: &[String]) -> Result<()> {
         .max_blocking_threads(4)
         .enable_all()
         .build()?;
-    LocalSet::new().block_on(&runtime, serve(args))
+    let polled = args[2].ends_with("-poll");
+    if polled {
+        runtime.block_on(serve(args, true))
+    } else {
+        LocalSet::new().block_on(&runtime, serve(args, false))
+    }
 }
 
-async fn serve(args: &[String]) -> Result<()> {
+async fn serve(args: &[String], polled: bool) -> Result<()> {
     let accounts = Accounts::open(&args[3])?;
-    let app = if args[2] == "rust" {
+    let name = args[2].strip_suffix("-poll").unwrap_or(&args[2]);
+    let app = if name == "rust" {
         App::Rust(Box::new(Catalog::new()))
     } else {
         App::Voyd(Box::new(RefCell::new(Guest::load(
             Path::new(&args[0]),
             &args[1],
-            &args[2],
+            name,
         )?)))
     };
     let state = Rc::new(State { app, accounts });
     let tcp = TcpListener::bind("127.0.0.1:0").await?;
     println!("READY {}", tcp.local_addr()?.port());
+    if polled {
+        return poll_connections(tcp, state).await;
+    }
     loop {
         let (stream, _) = tcp.accept().await?;
         stream.set_nodelay(true)?;
@@ -58,6 +68,26 @@ async fn serve(args: &[String]) -> Result<()> {
         });
     }
 }
+// Match the native host's single-owner HTTP connection loop. Keep the
+// same benchmark dispatch, response and accounts as the LocalSet control.
+async fn poll_connections(tcp: TcpListener, state: Rc<State>) -> Result<()> {
+    let mut connections = FuturesUnordered::new();
+    let mut http = http1::Builder::new();
+    http.timer(TokioTimer::new())
+        .header_read_timeout(std::time::Duration::from_secs(60));
+    loop {
+        tokio::select! {
+            Some(_) = connections.next(), if !connections.is_empty() => {}
+            accepted = tcp.accept() => {
+                let (stream, _) = accepted?;
+                stream.set_nodelay(true)?;
+                let service = service_fn(|req| handle(state.clone(), req));
+                connections.push(http.serve_connection(TokioIo::new(stream), service));
+            }
+        }
+    }
+}
+
 async fn handle(
     state: Rc<State>,
     req: Request<Incoming>,

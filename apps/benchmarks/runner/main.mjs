@@ -3,7 +3,7 @@ import { cpus, release } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { builders, build, revision, root } from "./build.mjs";
-import { fullServerProfile, server } from "./server.mjs";
+import { fullServerProfile, steadyServerProfile, server } from "./server.mjs";
 import { ray } from "./ray.mjs";
 import { requests, settings } from "../requests/run.mjs";
 
@@ -81,9 +81,10 @@ const profile =
       }
     : {
         server: {
-          ...fullServerProfile,
+          ...(extended && values.steady
+            ? steadyServerProfile
+            : fullServerProfile),
           clients,
-          ...(extended && values.steady && { warmup: 120_000, samples: 15 }),
         },
         ray: {
           width: 320,
