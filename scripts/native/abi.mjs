@@ -45,8 +45,11 @@ function rustType(node, parent) {
         field.type,
         parent + key[0].toUpperCase() + key.slice(1),
       );
+      // A missing capability row is not a declaration of purity.
       const defaulted =
-        field.questionToken && (ty === "bool" || ty.startsWith("Vec<"));
+        field.questionToken &&
+        !(parent === "Operation" && key === "effects") &&
+        (ty === "bool" || ty.startsWith("Vec<"));
       const optional = field.questionToken && !defaulted;
       return `${key !== name ? '#[serde(rename="' + key + '")]' : ""} ${defaulted ? "#[serde(default)]" : ""}pub ${name}: ${optional ? "Option<" + ty + ">" : ty},`;
     });

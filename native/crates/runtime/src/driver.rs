@@ -1,6 +1,6 @@
 use crate::grants::Response;
 use crate::{
-    Action, Closure, Grants, Machine, Outcome, Reply,
+    Action, Adapters, Closure, Grants, Machine, Outcome, Reply,
     tasks::{Group, Task, drive_group},
 };
 use anyhow::{Context as _, Result, bail, ensure};
@@ -39,12 +39,14 @@ pub(crate) enum Exit<V> {
 pub struct Runtime<M: Machine> {
     machine: Rc<RefCell<M>>,
     metadata: Rc<Metadata>,
+    adapters: Adapters,
 }
 impl<M: Machine> Clone for Runtime<M> {
     fn clone(&self) -> Self {
         Self {
             machine: self.machine.clone(),
             metadata: self.metadata.clone(),
+            adapters: self.adapters.clone(),
         }
     }
 }
@@ -53,16 +55,24 @@ impl<M: Machine> Runtime<M> {
         Self {
             metadata: machine.metadata(),
             machine: Rc::new(RefCell::new(machine)),
+            adapters: Adapters::default(),
         }
     }
     pub fn metadata(&self) -> &Metadata {
         &self.metadata
     }
     pub fn turn<T>(&self, f: impl FnOnce(&mut M) -> Result<T>) -> Result<T> {
-        f(&mut *self
-            .machine
+        self.machine
             .try_borrow_mut()
-            .context("Reentrant Voyd execution")?)
+            .context("Reentrant Voyd execution")?
+            .with_adapters(&self.adapters, f)
+    }
+
+    pub fn scoped(&self, grants: &Grants) -> Self {
+        Self {
+            adapters: grants.adapters.clone(),
+            ..self.clone()
+        }
     }
     pub async fn run(
         &self,
@@ -72,9 +82,10 @@ impl<M: Machine> Runtime<M> {
         services: Option<Rc<dyn Primitives<M>>>,
     ) -> Result<Value> {
         let result = &self.metadata.entry(entry)?.result;
-        let first = self.turn(|m| m.start(entry, args))?;
-        match self.complete(first, grants, services).await? {
-            Exit::Done(value) => self.turn(|m| m.value(value, result)),
+        let runtime = self.scoped(&grants);
+        let first = runtime.turn(|m| m.start(entry, args))?;
+        match runtime.complete(first, grants, services).await? {
+            Exit::Done(value) => runtime.turn(|m| m.value(value, result)),
             Exit::Ended(value) => Ok(value),
         }
     }
@@ -85,14 +96,16 @@ impl<M: Machine> Runtime<M> {
         args: &[Value],
         grants: Grants,
     ) -> Result<M::Handle> {
+        let runtime = self.scoped(&grants);
         let first =
-            self.turn(|m| m.begin(handler, args))
+            runtime
+                .turn(|m| m.begin(handler, args))
                 .map_err(|err| match err.downcast::<voyd_abi::data::DataError>() {
                     Ok(input) => InvalidInput(input).into(),
                     Err(e) => e,
                 })?;
-        match self.complete(first, grants, None).await? {
-            Exit::Done(v) => self.turn(|m| m.project(handler, v)),
+        match runtime.complete(first, grants, None).await? {
+            Exit::Done(v) => runtime.turn(|m| m.project(handler, v)),
             Exit::Ended(_) => bail!("Only a public entry can supply a host termination result"),
         }
     }
@@ -135,7 +148,7 @@ impl<M: Machine> Context<M> {
             };
             let site = self.runtime.metadata.site(index)?;
             let reply = self
-                .service(site, &token)
+                .service(index, site, &token)
                 .await
                 .with_context(|| format!("{} at {}", site.op, site.span))?;
             ensure!(!self.task.cancel.is_cancelled(), "Cancelled Voyd task");
@@ -144,11 +157,16 @@ impl<M: Machine> Context<M> {
         }
     }
 
-    async fn service(&self, site: &Site, token: &M::Handle) -> Result<Reply<M::Handle>> {
+    async fn service(
+        &self,
+        index: usize,
+        site: &Site,
+        token: &M::Handle,
+    ) -> Result<Reply<M::Handle>> {
         let response = match site.op.as_str() {
             "perform" => {
                 let op = site.operation.as_ref().context("Missing operation")?;
-                let args = self.runtime.turn(|m| m.arguments(token, &op.params))?;
+                let args = self.runtime.turn(|m| m.arguments(token, op))?;
                 let action = match self.group.grants.perform(op, args)? {
                     Response::Now(answer) => answer,
                     Response::Later(pending) => {
@@ -176,7 +194,18 @@ impl<M: Machine> Context<M> {
                 tokio::task::yield_now().await;
                 Value::Null
             }
-            "external" => bail!("A native package adapter is required for this external operation"),
+            "external" => {
+                let f = self.runtime.metadata.external(index)?;
+                let handler = self.runtime.adapters.asynchronous(f)?;
+                let op = site
+                    .operation
+                    .as_ref()
+                    .context("Missing adapter operation")?;
+                let args = self.runtime.turn(|m| m.arguments(token, op))?;
+                let answer = handler(args).await;
+                self.group.delivery().await;
+                answer?
+            }
             op => {
                 let host = self
                     .group

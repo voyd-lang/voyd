@@ -193,6 +193,8 @@ impl<V> Router<V> {
         let result = runtime
             .request(&route.callback, &args, options.request.clone())
             .await?;
-        runtime.turn(|m| route.output.encode(m, result, options.client.is_some()))
+        runtime
+            .scoped(&options.request)
+            .turn(|m| route.output.encode(m, result, options.client.is_some()))
     }
 }

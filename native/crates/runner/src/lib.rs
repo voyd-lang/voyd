@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use serde_json::Value;
 use std::path::PathBuf;
-pub use voyd_runtime::{Action, Grants, Runtime};
+pub use voyd_runtime::{Action, Adapter, Adapters, Grants, Registry, Runtime};
 pub use voyd_wasmtime::{Collection, Guest, Program};
 pub use voyd_web::{Options as WebOptions, Web};
 

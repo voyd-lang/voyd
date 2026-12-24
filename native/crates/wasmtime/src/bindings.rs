@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use voyd_abi::Metadata;
-use wasmtime::{EqRef, ExternRef, Instance, RootScope, Rooted, Store, TypedFunc};
+use wasmtime::{EqRef, ExternRef, Instance, Rooted, Store, StoreContextMut, TypedFunc};
 
 pub type Local = Option<Rooted<EqRef>>;
 type HostRef = Option<Rooted<ExternRef>>;
@@ -9,7 +9,7 @@ type HostRef = Option<Rooted<ExternRef>>;
 /// escaping this scope must be explicitly promoted to OwnedRooted.
 pub struct Turn<'a> {
     pub owner: &'a std::rc::Rc<()>,
-    pub roots: RootScope<&'a mut Store<()>>,
+    pub roots: StoreContextMut<'a, crate::adapters::State>,
     pub api: &'a Bindings,
     pub meta: &'a Metadata,
     pub instance: Instance,
@@ -23,7 +23,7 @@ macro_rules! bindings {
             $(pub $name:Option<TypedFunc<$args,$result>>),+
         }
         impl Bindings {
-            pub fn new(store:&mut Store<()>,instance:Instance)->Result<Self>{
+            pub fn new(store:&mut Store<crate::adapters::State>,instance:Instance)->Result<Self>{
                 Ok(Self{
                     $($name:instance.get_func(&mut *store,$symbol)
                         .map(|f| f.typed::<$args,$result>(&*store))

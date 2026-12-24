@@ -1,5 +1,5 @@
 //! The runtime/adapter program is shared with the JS integration and
-//! standalone Wasmtime drivers. Only tests requiring JS imports are excluded.
+//! standalone Wasmtime drivers.
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 use tokio::sync::Notify;
-use voyd_runner::{Action, Collection, Grants, Program, Runtime};
+use voyd_runner::{Action, Adapter, Collection, Grants, Program, Registry, Runtime};
 
 #[tokio::test]
 #[ignore = "npm run test:native compiles runtime/src/main.voyd"]
@@ -50,6 +50,7 @@ async fn runtime() -> Result<()> {
                 fails(run(&p, name, &args, Grants::default()).await, reason);
             }
             signals(&p).await?;
+            adapters(&p, &std::fs::read(dir.join("generated/contract.json"))?).await?;
             cancelled_response(&p).await?;
             for cancel in [false, true] {
                 observers(&p, cancel).await?;
@@ -225,5 +226,60 @@ async fn cancellation(p: &Program, name: &str) -> Result<()> {
         }
     }
     assert_eq!(drops.get(), 1, "{name}");
+    Ok(())
+}
+
+async fn adapters(p: &Program, contract: &[u8]) -> Result<()> {
+    const ID: &str = "tests:runtime/math@1";
+    let calls = Rc::new(Cell::new(0));
+    let bind = |fail: bool| {
+        let calls = calls.clone();
+        Adapter::new(
+            contract,
+            vec![(
+                ID,
+                "triple",
+                Box::new(move |args| {
+                    ensure!(!fail, "adapter failed");
+                    Ok(json!(args[0].as_i64().unwrap() * 3))
+                }),
+            )],
+            vec![(
+                ID,
+                "remote",
+                Box::new(move |args| {
+                    calls.set(calls.get() + 1);
+                    Box::pin(async move {
+                        tokio::task::yield_now().await;
+                        Ok(json!(args[0].as_i64().unwrap() * 2))
+                    })
+                }),
+            )],
+        )
+    };
+    let mut registry = Registry::default();
+    registry.install(bind(false)?, &[ID])?;
+    ensure!(registry.install(bind(false)?, &[ID]).is_err());
+    registry.check(p.metadata())?;
+    let mut grants = Grants::default();
+    grants.adapters = registry.grant(&[ID.into()], &[])?;
+    fails(
+        run(p, "via_adapter", &[], grants.clone()).await,
+        "Missing capability voyd.tests.database",
+    );
+    assert_eq!(calls.get(), 0);
+    grants.adapters = registry.grant(&[ID.into()], &["voyd.tests.database".into()])?;
+    assert_eq!(run(p, "via_adapter", &[], grants).await?, 42);
+    assert_eq!(calls.get(), 1);
+
+    let mut registry = Registry::default();
+    registry.install(bind(true)?, &[ID])?;
+    let mut grants = Grants::default();
+    grants.adapters = registry.grant(&[ID.into()], &[])?;
+    grants.grant("database.query", |_| async {
+        tokio::task::yield_now().await;
+        Ok(json!(42))
+    })?;
+    assert_eq!(run(p, "adapter_failure", &[], grants).await?, 42);
     Ok(())
 }

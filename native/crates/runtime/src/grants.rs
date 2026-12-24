@@ -27,6 +27,7 @@ pub(crate) enum Response {
 #[derive(Clone, Default)]
 pub struct Grants {
     handlers: Rc<HashMap<String, Handler>>,
+    pub adapters: crate::Adapters,
 }
 impl Grants {
     /// A synchronous operation does not yield a scheduling turn.

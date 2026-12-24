@@ -1,5 +1,6 @@
 //! Wasmtime embedding of the public Voyd ABI. Guest values are opaque and
 //! garbage-collected. No host call knows a Wasm struct field offset.
+mod adapters;
 mod bindings;
 mod callback;
 mod calls;
@@ -7,12 +8,13 @@ pub use callback::Callback;
 pub use calls::Handle;
 mod values;
 
+use adapters::{Link, State};
 use anyhow::{Result, ensure};
 use bindings::{Bindings, Turn};
 use std::rc::Rc;
 use voyd_abi::Metadata;
 use wasmtime::error::Context;
-use wasmtime::{Collector, Config, Engine, Instance, Module, RootScope, Store};
+use wasmtime::{AsContextMut, Collector, Config, Engine, Instance, Module, RootScope, Store};
 
 #[derive(Clone, Copy, Default)]
 pub enum Collection {
@@ -95,51 +97,39 @@ impl Program {
     }
 
     pub fn instantiate(&self) -> Result<Guest> {
-        let mut store = Store::new(self.module.engine(), ());
-        // The mere presence of a package operation does not grant it or
-        // prevent unrelated public entries from running. Check the exact
-        // import signature at link time and fail closed on any attempted use.
-        let imports: Vec<_> = self
+        let mut store = Store::new(self.module.engine(), State::default());
+        let imports = self
             .module
             .imports()
-            .map(|_| {
-                wasmtime::Func::wrap(
-                    &mut store,
-                    |_site: i32, _args: bindings::Local| -> wasmtime::Result<bindings::Local> {
-                        Err(wasmtime::Error::msg(
-                            "A native package adapter is required for this external operation",
-                        ))
-                    },
-                )
-                .into()
-            })
-            .collect();
+            .map(|_| wasmtime::Func::wrap(&mut store, adapters::external).into())
+            .collect::<Vec<_>>();
         let instance = Instance::new(&mut store, &self.module, &imports)
             .context("Cannot instantiate Voyd module")?;
-        let api = Bindings::new(&mut store, instance)?;
-        Ok(Guest {
+        let link = Rc::new(Link {
             owner: Rc::new(()),
-            store,
             instance,
-            api,
+            api: Bindings::new(&mut store, instance)?,
             meta: self.meta.clone(),
-        })
+        });
+        store.data_mut().link = Some(link.clone());
+        Ok(Guest { store, link })
     }
 }
 
 pub struct Guest {
-    owner: Rc<()>,
-    store: Store<()>,
-    instance: Instance,
-    api: Bindings,
-    meta: Rc<Metadata>,
+    store: Store<State>,
+    link: Rc<Link>,
 }
 
 impl Guest {
     pub fn metrics(&mut self) -> Result<serde_json::Value> {
-        ensure!(self.meta.instrument, "Expected instrumented Voyd module");
+        ensure!(
+            self.link.meta.instrument,
+            "Expected instrumented Voyd module"
+        );
         let mut read = |name: &str| -> Result<u32> {
             let f = self
+                .link
                 .instance
                 .get_typed_func::<(), i32>(&mut self.store, &format!("$metric.{name}"))?;
             Ok(f.call(&mut self.store, ())? as u32)
@@ -164,13 +154,8 @@ impl Guest {
     }
 
     fn turn<R>(&mut self, work: impl FnOnce(&mut Turn<'_>) -> Result<R>) -> Result<R> {
-        let mut turn = Turn {
-            owner: &self.owner,
-            roots: RootScope::new(&mut self.store),
-            api: &self.api,
-            meta: &self.meta,
-            instance: self.instance,
-        };
+        let mut roots = RootScope::new(&mut self.store);
+        let mut turn = self.link.turn(roots.as_context_mut());
         match work(&mut turn) {
             Ok(result) => Ok(result),
             Err(error) => {

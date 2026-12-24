@@ -31,11 +31,57 @@ impl Turn<'_> {
 
     pub fn encode(&mut self, id: &str, v: &Value) -> Result<Local> {
         self.meta.check_data(id)?;
-        self.pack(id, v, "$", 0)
+        self.pack::<false>(id, v, "$", 0)
     }
-    fn pack(&mut self, id: &str, v: &Value, path: &str, depth: usize) -> Result<Local> {
+    pub fn encode_adapter(&mut self, id: &str, v: &Value) -> Result<Local> {
+        self.pack::<true>(id, v, "$", 0)
+    }
+    fn pack<const TYPED: bool>(
+        &mut self,
+        id: &str,
+        v: &Value,
+        path: &str,
+        depth: usize,
+    ) -> Result<Local> {
         if depth > data::MAX_DEPTH {
             return Err(failure("LimitExceeded", path));
+        }
+        if TYPED {
+            let tag = |key: &str| {
+                v.as_object()
+                    .filter(|fields| fields.len() == 1)
+                    .and_then(|fields| fields.get(key))
+                    .ok_or_else(|| mismatch(path))
+            };
+            match id {
+                "i64" => {
+                    let n = tag("$i64")?;
+                    if !n.is_string() {
+                        return Err(mismatch(path));
+                    }
+                    return self.box_i64(data::i64_value(n, path)?);
+                }
+                "Bytes" => {
+                    let bytes: Vec<u8> = serde_json::from_value(tag("$bytes")?.clone())
+                        .map_err(|_| mismatch(path))?;
+                    return self.make_text(id, &bytes);
+                }
+                "f32" | "f64" if v.is_object() => {
+                    let n = match tag("$float")?.as_str() {
+                        Some("NaN") => f64::NAN,
+                        Some("Infinity") => f64::INFINITY,
+                        Some("-Infinity") => f64::NEG_INFINITY,
+                        Some("-0") => -0.0,
+                        _ => return Err(mismatch(path)),
+                    };
+                    return if id == "f32" {
+                        self.box_f32(n as f32)
+                    } else {
+                        self.box_f64(n)
+                    };
+                }
+                _ => {}
+            }
         }
         if let Some(val) = native(id, v, path)? {
             return match (id, val) {
@@ -65,7 +111,7 @@ impl Turn<'_> {
         let info = meta.info(id)?;
         let canonical = meta.canonical(id);
         if let Some(custom) = &info.custom {
-            let rep = self.pack(&custom.representation, v, path, depth)?;
+            let rep = self.pack::<TYPED>(&custom.representation, v, path, depth)?;
             let answer = self.convert(&custom.read, rep)?;
             let tag = self.tag(answer)?;
             ensure!(
@@ -89,7 +135,7 @@ impl Turn<'_> {
                 let ty = types
                     .get(if tuple { i } else { 0 })
                     .context("Missing element type")?;
-                let value = self.pack(ty, item, &format!("{path}[{i}]"), depth + 1)?;
+                let value = self.pack::<TYPED>(ty, item, &format!("{path}[{i}]"), depth + 1)?;
                 self.put((vector, i as i32, value))?;
             }
             let token = meta.token(canonical)?;
@@ -117,14 +163,14 @@ impl Turn<'_> {
                 let inner = fields
                     .get("value")
                     .ok_or_else(|| failure("MissingField", &at))?;
-                return self.pack(member.id, inner, &at, depth + 1);
+                return self.pack::<TYPED>(member.id, inner, &at, depth + 1);
             }
-            return self.pack_fields(member.id, fields, path, depth, true);
+            return self.pack_fields::<TYPED>(member.id, fields, path, depth, true);
         }
-        self.pack_fields(id, fields, path, depth, false)
+        self.pack_fields::<TYPED>(id, fields, path, depth, false)
     }
 
-    fn pack_fields(
+    fn pack_fields<const TYPED: bool>(
         &mut self,
         id: &str,
         fields: &Map<String, Value>,
@@ -147,7 +193,7 @@ impl Turn<'_> {
             let at = field_path(path, key);
             let value = match fields.get(key) {
                 Some(item) => {
-                    let inner = self.pack(&field.ty, item, &at, depth + 1)?;
+                    let inner = self.pack::<TYPED>(&field.ty, item, &at, depth + 1)?;
                     if field.optional {
                         self.make_record(
                             &format!("Some<{}>", self.meta.canonical(&field.ty)),

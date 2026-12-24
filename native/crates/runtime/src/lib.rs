@@ -34,6 +34,12 @@ pub trait Machine: 'static {
     /// A prepared callback may bind the optional scalar entry or use the
     /// ordinary closure ABI. Only final results pass through projection.
     type Callback: 'static;
+    /// The synchronous import may only see the current invocation's grants.
+    fn with_adapters<T>(
+        &mut self,
+        adapters: &Adapters,
+        turn: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T>;
     fn bind(
         &mut self,
         closure: Closure<Self::Handle>,
@@ -56,7 +62,11 @@ pub trait Machine: 'static {
     fn type_id(&mut self, handle: &Self::Handle) -> Result<String>;
     fn value(&mut self, handle: Self::Handle, ty: &str) -> Result<Value>;
     fn argument(&mut self, token: &Self::Handle, index: usize, ty: &str) -> Result<Value>;
-    fn arguments(&mut self, token: &Self::Handle, types: &[String]) -> Result<Vec<Value>>;
+    fn arguments(
+        &mut self,
+        token: &Self::Handle,
+        operation: &voyd_abi::Operation,
+    ) -> Result<Vec<Value>>;
     fn closure(&mut self, token: &Self::Handle, index: usize) -> Result<Closure<Self::Handle>>;
     fn task(&mut self, token: &Self::Handle) -> Result<TaskId>;
     fn fork(&mut self, token: &Self::Handle) -> Result<Outcome<Self::Handle>>;
@@ -71,6 +81,8 @@ pub trait Machine: 'static {
     fn cancel(&mut self, token: &Self::Handle) -> Result<()>;
 }
 
+pub mod adapters;
+pub use adapters::{Adapter, Adapters, Registry};
 mod driver;
 mod grants;
 mod tasks;

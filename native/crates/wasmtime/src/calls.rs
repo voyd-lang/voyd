@@ -28,6 +28,16 @@ impl Handle {
 
 impl Machine for Guest {
     type Callback = Callback;
+    fn with_adapters<T>(
+        &mut self,
+        adapters: &voyd_runtime::Adapters,
+        turn: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let previous = self.store.data_mut().active.replace(adapters.clone());
+        let answer = turn(self);
+        self.store.data_mut().active = previous;
+        answer
+    }
     fn bind(
         &mut self,
         closure: Closure<Handle>,
@@ -37,14 +47,14 @@ impl Machine for Guest {
         self.turn(|t| Callback::bind(t, closure, input, output))
     }
     fn begin(&mut self, callback: &Callback, args: &[Value]) -> Result<Outcome<Handle>> {
-        callback.check(&self.owner)?;
+        callback.check(&self.link.owner)?;
         match &callback.entry {
             Some(entry) => self.turn(|t| entry.start(t, &callback.closure.captures, args)),
             None => self.apply(&callback.closure, args, callback.input.as_deref()),
         }
     }
     fn project(&mut self, callback: &Callback, value: Handle) -> Result<Handle> {
-        callback.check(&self.owner)?;
+        callback.check(&self.link.owner)?;
         match &callback.entry {
             Some(entry) => self.turn(|t| entry.project(t, value)),
             None => Ok(value),
@@ -52,7 +62,7 @@ impl Machine for Guest {
     }
     type Handle = Handle;
     fn metadata(&self) -> Rc<Metadata> {
-        self.meta.clone()
+        self.link.meta.clone()
     }
     fn start(&mut self, entry: &str, args: &[Value]) -> Result<Outcome<Handle>> {
         self.turn(|t| {
@@ -160,22 +170,11 @@ impl Machine for Guest {
             t.decode(ty, arg)
         })
     }
-    fn arguments(&mut self, token: &Handle, types: &[String]) -> Result<Vec<Value>> {
+    fn arguments(&mut self, token: &Handle, operation: &voyd_abi::Operation) -> Result<Vec<Value>> {
         self.turn(|t| {
             let v = t.local(token)?;
             let args = t.args(v)?;
-            ensure!(
-                t.len(args)? as usize == types.len(),
-                "Unexpected operation arity"
-            );
-            types
-                .iter()
-                .enumerate()
-                .map(|(i, ty)| {
-                    let arg = t.at((args, i as i32))?;
-                    t.decode(ty, arg)
-                })
-                .collect()
+            t.decode_arguments(args, operation)
         })
     }
     fn closure(&mut self, token: &Handle, index: usize) -> Result<Closure<Handle>> {
@@ -221,8 +220,10 @@ impl Machine for Guest {
     ) -> Result<Outcome<Handle>> {
         self.turn(|t| {
             let request = t.local(token)?;
-            let ty = &t.meta.site(site)?.ty;
+            let site_info = t.meta.site(site)?;
+            let ty = &site_info.ty;
             let reply = match answer {
+                Reply::Data(data) if site_info.op == "external" => t.encode_adapter(ty, &data)?,
                 Reply::Data(data) => t.encode(ty, &data)?,
                 Reply::Task(id) => {
                     let object = ExternRef::new(&mut t.roots, id)?;

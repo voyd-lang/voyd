@@ -1,4 +1,5 @@
 //! Checked, engine-independent description of a Voyd artifact.
+pub mod adapter;
 pub mod data;
 mod generated;
 pub mod scalar;
@@ -35,6 +36,7 @@ pub fn section(wasm: &[u8]) -> Result<&[u8]> {
 pub struct Metadata {
     artifact: Artifact,
     tokens: HashMap<String, i32>,
+    externals: HashMap<usize, adapter::Function>,
 }
 
 impl Deref for Metadata {
@@ -75,7 +77,37 @@ impl Metadata {
                 );
             }
         }
-        Ok(Self { artifact, tokens })
+        let mut meta = Self {
+            artifact,
+            tokens,
+            externals: HashMap::new(),
+        };
+        let mut seen = HashMap::new();
+        for (i, site) in meta.artifact.sites.iter().enumerate() {
+            if site.op != "external" {
+                continue;
+            }
+            let f = adapter::Function::from_site(&meta, site)?;
+            let key = (f.interface_id.clone(), f.function_name.clone());
+            if let Some(previous) = seen.insert(key, i) {
+                ensure!(
+                    meta.external(previous)? == &f,
+                    "Conflicting adapter contracts for {}::{}",
+                    f.interface_id,
+                    f.function_name
+                );
+            }
+            meta.externals.insert(i, f);
+        }
+        Ok(meta)
+    }
+    pub fn external(&self, index: usize) -> Result<&adapter::Function> {
+        self.externals
+            .get(&index)
+            .context("Invalid external adapter site")
+    }
+    pub fn externals(&self) -> impl Iterator<Item = &adapter::Function> {
+        self.externals.values()
     }
     pub fn name(&self, token: i32) -> Result<&str> {
         self.strings

@@ -22,6 +22,14 @@ try {
   run(process.execPath, ["scripts/native/abi.mjs", "--check"]);
   fixture("scripts/portable/compile.mjs");
   fixture("scripts/native/fixtures.mjs");
+  run(process.execPath, [
+    "apps/cli/bin/vt.js",
+    "generate",
+    "adapter",
+    "tests/integration/fixtures/runtime/src",
+    "--out",
+    join(dir, "generated"),
+  ]);
   run("cargo", [
     "test",
     "--locked",
