@@ -30,9 +30,9 @@ export function hostCall(
   try {
     const result = handler(control, ...values);
     const pending = waitFor(ctx, result);
-    if (!pending) return complete(ctx, control, result);
+    if (!pending) return complete({ ctx, control, op, response: result });
     return pending.then(
-      (response) => complete(ctx, control, response),
+      (response) => complete({ ctx, control, op, response }),
       (error) => {
         control.close();
         throw error;
@@ -52,7 +52,17 @@ function argumentsFor(ctx: Invocation, op: Operation, vector: unknown) {
   return op.params.map((type, i) => toHost(ctx, type, args[i]));
 }
 
-function complete(ctx: Invocation, control: Control, response: unknown) {
+function complete({
+  ctx,
+  control,
+  op,
+  response,
+}: {
+  ctx: Invocation;
+  control: Control;
+  op: Operation;
+  response: unknown;
+}) {
   // A token can be issued while a child is live and delivered after its
   // owner cancels it. Never end the run for that child.
   if (ctx.cancellation.aborted) {
@@ -67,7 +77,7 @@ function complete(ctx: Invocation, control: Control, response: unknown) {
       );
     return ctx.scope.end(value);
   }
-  return fromHost(ctx, control.operation.result, value);
+  return fromHost(ctx, op.result, value);
 }
 
 function resolveHandler(
@@ -129,15 +139,25 @@ class Control implements EffectControl {
   #response?: Response;
   #closed = false;
   readonly #cancellation: Cancellation;
+  declare readonly signal: AbortSignal;
+
+  // Keep signal enumerable for handlers forwarding { ...control }, without
+  // creating a platform signal or a fresh getter for every operation.
+  static readonly #signal = {
+    enumerable: true,
+    configurable: true,
+    get(this: Control) {
+      return signalFor(this.#cancellation);
+    },
+  };
+
   constructor(
     readonly operation: Operation,
     readonly span: Site["span"],
     cancellation: Cancellation,
   ) {
     this.#cancellation = cancellation;
-  }
-  get signal() {
-    return signalFor(this.#cancellation);
+    Object.defineProperty(this, "signal", Control.#signal);
   }
 
   resume = (value?: unknown) => this.#claim(false, value);

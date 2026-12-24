@@ -326,6 +326,17 @@ async function postChunks(url: string, chunks: Buffer[]) {
   });
 }
 
+function onFirstChunk(port: number, path: string, callback: () => void) {
+  const requests = channel("http.server.request.start");
+  const observe = (event: unknown) => {
+    const { request } = event as { request: IncomingMessage };
+    if (request.socket.localPort === port && request.url === path)
+      request.once("data", callback);
+  };
+  requests.subscribe(observe);
+  return () => requests.unsubscribe(observe);
+}
+
 async function partialUpload(app: ServeWebAppSuccessResult) {
   const started = Promise.withResolvers<void>();
   const closed = Promise.withResolvers<void>();
@@ -336,17 +347,13 @@ async function partialUpload(app: ServeWebAppSuccessResult) {
   });
   socket.on("error", (error) => started.reject(error));
   socket.once("close", () => closed.resolve());
-  const requests = channel("http.server.request.start");
-  const observe = (event: unknown) => {
-    const { request } = event as { request: IncomingMessage };
-    if (request.socket.localPort === app.port && request.url === "/batch/1")
-      request.once("data", () => started.resolve());
-  };
-  requests.subscribe(observe);
+  const unsubscribe = onFirstChunk(app.port, "/batch/1", () =>
+    started.resolve(),
+  );
   socket.write(
     "POST /batch/1 HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 40\r\n\r\n{",
   );
-  await started.promise.finally(() => requests.unsubscribe(observe));
+  await started.promise.finally(unsubscribe);
   return { closed: closed.promise, responseCompleted: () => responseCompleted };
 }
 
@@ -655,6 +662,8 @@ pub fn main(): HttpServer -> void
     get("/healthy") do:
       json(true)
     post("/entries", store)
+    post("/entry") do(req: { body: { id: i32 } }):
+      json(req.body.id)
     get("/tags") do(req: { headers: { x_user: String }, query: ByTag }):
       json({ user: req.headers.x_user, tags: req.query.tag })
     get("/recent") do(req: { headers: { x_user: String }, query: Recent }):
@@ -739,14 +748,24 @@ pub fn main(): HttpServer -> void
     ]);
     expect((await fetch(app.url + "/openapi.json")).status).toBe(404);
     expect(app.stats).toEqual({
-      decoderPreparations: 3,
+      decoderPreparations: 4,
       callbacks: 3,
       rejections: 8,
     });
     expect(await (await fetch(app.url + "/healthy")).json()).toBe(true);
-    requests.abort("request grant revoked");
+    // Revoke during decoding. A malformed body must not mask cancellation.
+    const unsubscribe = onFirstChunk(app.port, "/entry", () =>
+      requests.abort("request grant revoked"),
+    );
+    const interrupted = await fetch(app.url + "/entry", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: '{"id":',
+    }).finally(unsubscribe);
+    expect(interrupted.status).toBe(500);
     expect((await fetch(app.url + "/healthy")).status).toBe(500);
     expect(errors).toMatchObject([
+      { name: "CancelledRunError", reason: "request grant revoked" },
       { name: "CancelledRunError", reason: "request grant revoked" },
     ]);
     expect(app.stats.callbacks).toBe(4);

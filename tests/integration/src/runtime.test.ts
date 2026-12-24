@@ -155,7 +155,8 @@ describe.each([false, true])(
       const handler =
         (answer: number): EffectHandler =>
         (control, value) => {
-          const { operation, span } = control;
+          const { operation, span, ...continuation } = control;
+          expect(continuation.signal).toBe(control.signal);
           expect(span.file).toMatch(/main\.voyd$/);
           trace.push([
             operation.id,

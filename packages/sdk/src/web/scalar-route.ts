@@ -1,8 +1,9 @@
-import type {
-  RequestCallback,
-  RequestScope,
-  ScalarCallback,
-  ScalarSlot,
+import {
+  CancelledRunError,
+  type RequestCallback,
+  type RequestScope,
+  type ScalarCallback,
+  type ScalarSlot,
 } from "@voyd-lang/js-host";
 import type { Plan, RecordPlan } from "@voyd-lang/js-host/data.js";
 import { MAX_DATA_DEPTH } from "@voyd-lang/lib/data-plan.js";
@@ -49,13 +50,23 @@ export function prepareRequestRoute({
     const target = input.request.url ?? "/";
     const args = decode(segments, target, target.indexOf("?"));
     if (!args) return;
-    const arrays = read ? await read(input, args) : undefined;
-    if (read && !arrays) return;
-    if (scope.lifetime.aborted) return;
-    scope.grants.signal?.throwIfAborted();
+    let arrays: number[][] | undefined;
+    if (read) {
+      try {
+        arrays = await read(input, args);
+      } finally {
+        // As in the ordinary task, cancellation wins over a decoder error.
+        checkGrant(scope.grants.signal);
+      }
+      if (!arrays || scope.lifetime.aborted) return;
+    }
     stats.callbacks++;
     return encode(await callback.invoke(scope, args, arrays));
   };
+}
+
+function checkGrant(signal?: AbortSignal) {
+  if (signal?.aborted) throw new CancelledRunError(signal.reason);
 }
 
 /** The host certifies the callback. Independently bind the public route schemas
