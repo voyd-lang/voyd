@@ -216,6 +216,22 @@ pub fn installed_access(): (task::TaskRuntime, Database) -> i32
     assert(waiting.await() is Cancelled)
     Count::next()
 
+pub fn cancel_on_return(failed: bool): task::TaskRuntime -> bool
+  let worker = task::spawn(() => if failed then: failing_child() else: 42)
+  if not failed:
+    task::spawn(() => 0)
+  let accepted = task::cancel(worker)
+  let cancelled = worker.await() is Cancelled
+  accepted and cancelled
+
+pub fn cancel_after_sibling(): (task::TaskRuntime, Database) -> bool
+  let pending = task::spawn(() => Database::query(1))
+  let local = task::spawn(() => 42)
+  local.await()
+  let accepted = task::cancel(pending)
+  let cancelled = pending.await() is Cancelled
+  accepted and cancelled
+
 pub fn observed(): task::TaskRuntime -> String
   let child = task::spawn(() => failing_child())
   child.await().match

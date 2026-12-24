@@ -297,6 +297,22 @@ describe.each([false, true])(
       });
     });
 
+    it("keeps a returning or failing child cancellable through its join turn", async () => {
+      for (const failed of [true, false]) {
+        await expect(
+          program.run({ entryName: "cancel_on_return", args: [failed] }),
+        ).resolves.toBe(true);
+      }
+    });
+
+    it("preserves the parent's chance to cancel a queued host reply after joining a local sibling", async () => {
+      const pending = program.run({
+        entryName: "cancel_after_sibling",
+        handlers: { "database.query": async (control) => control.resume(1) },
+      });
+      await expect(pending).resolves.toBe(true);
+    });
+
     it("fails the owner only for an unobserved attached child failure", async () => {
       await expect(program.run({ entryName: "observed" })).resolves.toBe(
         "child failed",

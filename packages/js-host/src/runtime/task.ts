@@ -14,6 +14,10 @@ export type TaskResult =
   | { kind: "error"; error: unknown }
   | { kind: "cancel"; reason: unknown };
 
+// Joining even an empty set gives the owner a turn to cancel a child
+// before it commits its outcome. Share the already resolved promise.
+const noChildren = Promise.resolve();
+
 /** A run owns detached work even after the task that spawned it finishes. */
 export class TaskGroup {
   readonly #controller?: AbortController;
@@ -141,7 +145,18 @@ export class Task {
 
   start(work: (task: Task) => unknown) {
     this.group.activeTasks++;
-    this.#result = this.#run(work);
+    // Publish completion on its own turn. A handle remains cancellable
+    // through the join, including for immediately returning or failing work.
+    this.#result = this.#run(work).then((outcome) => {
+      this.#done = true;
+      this.group.activeTasks--;
+      if (this.#children) {
+        for (const child of this.#children) child.#owner = undefined;
+        this.#children = undefined;
+      }
+      if (outcome.kind !== "error") this.#release();
+      return outcome;
+    });
     return this;
   }
 
@@ -198,26 +213,19 @@ export class Task {
       const value = await work(this);
       // Fail promptly after the owner returns. An unrelated sibling may be
       // waiting on I/O that only stops when the owner cancels it.
-      if (this.#children?.size)
-        await Promise.all([...this.#children].map((child) => child.#join()));
+      await (this.#children?.size
+        ? Promise.all([...this.#children].map((child) => child.#join()))
+        : noChildren);
       checkCancelled(this.cancellation);
-      this.#release();
       return { kind: "ok", value };
     } catch (error) {
-      if (this.#children?.size) {
-        this.#children.forEach((child) => child.cancel(error));
-        await Promise.all([...this.#children].map((child) => child.result));
-      }
-      if (!this.cancellation.aborted) return { kind: "error", error };
-      this.#release();
-      return { kind: "cancel", reason: this.cancellation.reason };
-    } finally {
-      this.#done = true;
-      this.group.activeTasks--;
-      if (this.#children) {
-        for (const child of this.#children) child.#owner = undefined;
-        this.#children = undefined;
-      }
+      this.#children?.forEach((child) => child.cancel(error));
+      await (this.#children?.size
+        ? Promise.all([...this.#children].map((child) => child.result))
+        : noChildren);
+      return this.cancellation.aborted
+        ? { kind: "cancel", reason: this.cancellation.reason }
+        : { kind: "error", error };
     }
   }
 }

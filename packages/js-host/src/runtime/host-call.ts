@@ -31,13 +31,11 @@ export function hostCall(
     const result = handler(control, ...values);
     const pending = waitFor(ctx, result);
     if (!pending) return complete({ ctx, control, op, response: result });
-    return pending.then(
-      (response) => complete({ ctx, control, op, response }),
-      (error) => {
-        control.close();
-        throw error;
-      },
-    );
+    // Close before publishing an asynchronous answer. This boundary also
+    // preserves the ordering of sibling cancellation and queued resumptions.
+    return pending
+      .then((response) => complete({ ctx, control, op, response }))
+      .finally(() => control.close());
   } catch (error) {
     control.close();
     throw error;
