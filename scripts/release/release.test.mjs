@@ -98,7 +98,13 @@ it("distinguishes exact versions and ordinary version increments", () => {
 it("checks installed entry points, catches stale builds, and ignores workspace conditions", () => {
   const name = "@voyd-lang/package-adapter";
   const { version } = readTargetPackageJson(name);
-  const entries = ["package.json", "dist/index.js", "dist/index.d.ts"];
+  const entries = [
+    "package.json",
+    "dist/index.js",
+    "dist/index.d.ts",
+    "dist/runtime.js",
+    "dist/runtime.d.ts",
+  ];
   const verify = (files) =>
     validateArchive({
       name,
@@ -107,6 +113,7 @@ it("checks installed entry points, catches stale builds, and ignores workspace c
     });
   expect(() => verify(entries)).not.toThrow();
   expect(() => verify(entries.slice(0, 2))).toThrow(/index.d.ts/);
+  expect(() => verify(entries.slice(0, 3))).toThrow(/runtime.js/);
   expect(() => verify([...entries, "src/index.ts"])).toThrow(/repository-only/);
   expect(() => verify([...entries, "dist/removed.js"])).toThrow(/stale output/);
   expect(() => verify([...entries, "dist/example.test.js"])).toThrow(

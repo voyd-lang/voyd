@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { lstatSync } from "node:fs";
-import { join } from "node:path";
+import { constants, cpSync, existsSync, lstatSync } from "node:fs";
+import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { validateArchive } from "./archive.mjs";
 import { readJson, writeJson, releaseTargets, repoRoot } from "./manifest.mjs";
@@ -13,12 +13,40 @@ export function installArchives(root, products) {
   const names = new Set(products);
   const workspaces = [];
   const dependencies = {};
-  for (const name of names) {
-    const location = join(repoRoot, "node_modules", name);
+  const modules = join(repoRoot, "node_modules");
+  const visited = new Set();
+  const collect = (location, parents = []) => {
+    if (visited.has(location)) return [];
+    visited.add(location);
     const pkg = readJson(join(location, "package.json"));
-    for (const dep of Object.keys(pkg.dependencies ?? {})) names.add(dep);
+    const local = [join(location, "node_modules"), ...parents];
+    const nested = [];
+    for (const dep of Object.keys({
+      ...pkg.dependencies,
+      ...pkg.optionalDependencies,
+    })) {
+      const index = local.findIndex((dir) =>
+        existsSync(join(dir, dep, "package.json")),
+      );
+      if (index >= 0) {
+        nested.push(dep);
+        collect(join(local[index], dep), local.slice(index));
+      } else if (existsSync(join(modules, dep, "package.json"))) names.add(dep);
+      else if (!Object.hasOwn(pkg.optionalDependencies ?? {}, dep))
+        throw new Error(
+          "Missing installed dependency " + dep + " for " + pkg.name,
+        );
+    }
+    return nested;
+  };
+  for (const name of names) {
+    const location = join(modules, name);
+    const nested = collect(location);
     if (Object.hasOwn(releaseTargets, name)) workspaces.push(name);
-    else dependencies[name] = pathToFileURL(location).href;
+    else
+      dependencies[name] = nested.length
+        ? bundleNested(root, name, nested)
+        : pathToFileURL(location).href;
   }
   const archives = JSON.parse(
     offlineNpm(root, repoRoot, [
@@ -55,6 +83,29 @@ export function installArchives(root, products) {
   console.log(
     `Installed ${archives.length} Voyd tarballs in an isolated consumer.`,
   );
+}
+
+// A file: directory installation omits nested node_modules. Pack a private
+// copy from its own directory so npm retains the locked, non-hoisted versions
+// (e.g. Jco and the compiler require different releases of Binaryen).
+function bundleNested(root, name, nested) {
+  const copy = join(root, "vendor", name);
+  cpSync(join(repoRoot, "node_modules", name), copy, {
+    recursive: true,
+    mode: constants.COPYFILE_FICLONE,
+    filter: (file) => basename(file) !== ".bin",
+  });
+  const manifest = join(copy, "package.json");
+  writeJson(manifest, { ...readJson(manifest), bundleDependencies: nested });
+  const [archive] = JSON.parse(
+    offlineNpm(root, copy, ["pack", "--json", "--pack-destination", root]),
+  );
+  for (const dep of nested)
+    assert(
+      archive.bundled.includes(dep),
+      "Missing bundled dependency " + dep + " for " + name,
+    );
+  return `file:./${archive.filename}`;
 }
 
 export function offlineNpm(root, cwd, args) {
