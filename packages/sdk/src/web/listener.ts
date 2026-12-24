@@ -58,37 +58,48 @@ export async function listen(options: ListenOptions): Promise<void> {
 function requestHandler({ router, signal, onRequestError }: ListenOptions) {
   // Node can parse pipelined requests before the first decoder's microtask.
   // Keep a socket on the general path until those requests have finished.
-  const pending = new Map<IncomingMessage["socket"], number>();
+  const sockets = new WeakMap<IncomingMessage["socket"], { active: number }>();
+  let pending = 0;
   let drained: PromiseWithResolvers<void> | undefined;
   return {
     handle(request: IncomingMessage, response: ServerResponse) {
-      const active = pending.size ? (pending.get(request.socket) ?? 0) : 0;
+      let state = sockets.get(request.socket);
       try {
-        const match = active ? undefined : router.resolve(request, signal);
+        const match = state?.active
+          ? undefined
+          : router.resolve(request, signal);
         if (match && "status" in match) {
           // Node drains unread requests when a response finishes.
           send(response, match);
           return;
         }
-        pending.set(request.socket, active + 1);
-        void schedule(request, response, match).catch(() => response.destroy());
+        if (!state) sockets.set(request.socket, (state = { active: 0 }));
+        state.active++;
+        pending++;
+        void schedule({ request, response, match, state }).catch(() =>
+          response.destroy(),
+        );
       } catch (error) {
         if (!signal.aborted) fail(response, error, onRequestError);
         request.resume();
       }
     },
     drain() {
-      if (pending.size)
-        return (drained ??= Promise.withResolvers<void>()).promise;
+      if (pending) return (drained ??= Promise.withResolvers<void>()).promise;
     },
   };
 
-  async function schedule(
-    request: IncomingMessage,
-    response: ServerResponse,
-    match?: RequestMatch,
-  ) {
-    const socket = request.socket;
+  async function schedule({
+    request,
+    response,
+    match,
+    state,
+  }: {
+    request: IncomingMessage;
+    response: ServerResponse;
+    match?: RequestMatch;
+    state: { active: number };
+  }) {
     const lifetime = new RequestLifetime(signal);
     response.once("close", () => lifetime.close());
     try {
@@ -96,10 +107,8 @@ function requestHandler({ router, signal, onRequestError }: ListenOptions) {
     } catch (error) {
       if (!lifetime.aborted) fail(response, error, onRequestError);
     } finally {
-      const active = pending.get(socket)!;
-      if (active > 1) pending.set(socket, active - 1);
-      else pending.delete(socket);
-      if (!pending.size) drained?.resolve();
+      state.active--;
+      if (--pending === 0) drained?.resolve();
       if (request.readableDidRead && !request.readableEnded) request.resume();
     }
   }

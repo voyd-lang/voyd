@@ -1,4 +1,4 @@
-import type { Signature } from "@voyd-lang/lib/abi.js";
+import { OutcomeStatus, type Signature } from "@voyd-lang/lib/abi.js";
 import { scalarPlan } from "@voyd-lang/lib/scalar-entry.js";
 import type {
   RuntimeExports,
@@ -41,6 +41,10 @@ type Accessor = Exclude<keyof typeof outcomeExports, Transfer>;
  * Distinct tasks and incoming web requests can drive it independently. */
 export class Machine {
   readonly bridge: Bridge;
+  readonly #fixed: Pick<
+    RuntimeExports,
+    "$status" | "$site" | "$args" | "$resume"
+  >;
 
   constructor(
     readonly artifact: Artifact,
@@ -48,6 +52,7 @@ export class Machine {
     private readonly bindings?: NativeAdapters,
   ) {
     this.bridge = new Bridge(artifact, exports);
+    this.#fixed = exports as unknown as RuntimeExports;
   }
 
   get metrics(): Metrics {
@@ -130,6 +135,37 @@ export class Machine {
     const captures = this.bridge.captures(fn, bound);
     if (captures === undefined) return;
     return { signature, bound, captures };
+  }
+
+  // The fixed outcome accessors do not transfer control to user code.
+  // Read the site only for a live handle. Keep invalid/replayed handles
+  // distinct from completed results.
+  requestSite(outcome: unknown): number | undefined {
+    try {
+      const status = this.#fixed.$status(outcome);
+      if (status === OutcomeStatus.Done) return;
+      if (status === OutcomeStatus.Request) return this.#fixed.$site(outcome);
+    } catch (error) {
+      throw this.trap(error);
+    }
+    throw new Error("Expected a live Voyd request");
+  }
+
+  requestArguments(outcome: unknown) {
+    try {
+      return this.#fixed.$args(outcome);
+    } catch (error) {
+      throw this.trap(error);
+    }
+  }
+
+  resume(ctx: Invocation, handle: unknown, answer: unknown) {
+    if (this.bindings) return this.enter(ctx, "$resume", handle, answer);
+    try {
+      return this.#fixed.$resume(handle, answer);
+    } catch (error) {
+      throw this.trap(error);
+    }
   }
 
   /** Application entry signatures come from the compiled module. Every

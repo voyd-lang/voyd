@@ -16,6 +16,7 @@ import { expect, it } from "vitest";
 // callbacks and decoder for the entire sequence of independent requests.
 const source = `
 use pkg::web::all
+use std::task
 
 @effect(id: "voyd.test.user-reader")
 trait Reader
@@ -76,6 +77,16 @@ pub fn main(): HttpServer -> void
       json(req.params.id)
     get("/scale/:by") do(req: { params: { by: f32 }, query: { amount: f32 } }):
       json(req.query.amount / req.params.by)
+    get("/parallel") do:
+      let child = task::spawn(() => Reader::read(100))
+      task::detach(() => Reader::read(200))
+      let answer = child.await().match
+        Ok { value }: value
+        else: -1
+      json(answer)
+    get("/child_error") do:
+      task::spawn(() => Reader::read(300))
+      json(1)
     get("/remote/:id") do(req: { params: { id: i32 } }):
       let first = Reader::read(req.params.id)
       if first < 0:
@@ -126,6 +137,7 @@ it.each([false, true])(
         handlers: {
           "voyd.test.user-reader.read": async (control, id: number) => {
             reads.push(id);
+            if (id === 300) throw new Error("child read failed");
             if (id === 1001) {
               unobserved.resolve(() => control.signal);
               return new Promise<never>(() => {});
@@ -237,6 +249,10 @@ it.each([false, true])(
       expect(reads.slice(3)).toEqual([3, 16, -9]);
       await checkBatch(app);
       expect(reads.slice(6)).toEqual([42, 42, 42, 42]);
+      expect(await (await get("/parallel")).json()).toBe(100);
+      expect(reads.slice(-2)).toEqual([100, 200]);
+      expect((await get("/child_error")).status).toBe(500);
+      expect(errors.at(-1)).toMatchObject({ message: "child read failed" });
       pause = true;
       const interrupted = get("/remote/20").then(
         () => false,

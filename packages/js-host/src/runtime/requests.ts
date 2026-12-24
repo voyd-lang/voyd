@@ -48,11 +48,8 @@ async function drain<T>(step: Step, finish: Finish<T>): Promise<T> {
 function advance(ctx: Invocation, outcome: unknown): Step {
   const { machine } = ctx;
   for (;;) {
-    const status = machine.call("$status", outcome);
-    if (status === OutcomeStatus.Done) return { done: true, value: outcome };
-    if (status !== OutcomeStatus.Request)
-      throw new Error("Expected a live Voyd request");
-    const index = machine.call("$site", outcome);
+    const index = machine.requestSite(outcome);
+    if (index === undefined) return { done: true, value: outcome };
     const request = {
       ctx,
       handle: outcome,
@@ -76,7 +73,7 @@ function advance(ctx: Invocation, outcome: unknown): Step {
 function resume({ ctx, handle }: Request, answer: unknown) {
   const { machine } = ctx;
   try {
-    return machine.enter(ctx, "$resume", handle, answer);
+    return machine.resume(ctx, handle, answer);
   } catch (error) {
     // A malformed reply leaves the original request intact. A trap in
     // resumed user code has already consumed it and unwound the stack.
@@ -101,7 +98,7 @@ function service({ ctx, handle, site, index }: Request): unknown {
   ctx.requireAsync(site);
   if (op === "task_spawn" || op === "task_detach")
     return spawn(ctx, site, handle);
-  const vector = ctx.machine.call("$args", handle);
+  const vector = ctx.machine.requestArguments(handle);
   if (op === "perform") return hostCall(ctx, site, vector);
   const args = ctx.machine.bridge.readArgs(vector);
   switch (op) {
