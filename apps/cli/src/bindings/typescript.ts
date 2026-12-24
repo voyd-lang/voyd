@@ -33,7 +33,7 @@ export const defineAdapter = (implementation: AdapterImplementation) =>
 
 type RegistryEntry = { interfaces: string[] } & (
   | { specifier: string }
-  | { wasm: string }
+  | { wasm: string; bindings: string }
 );
 
 export const renderRegistry = (entries: RegistryEntry[]) => {
@@ -41,7 +41,8 @@ export const renderRegistry = (entries: RegistryEntry[]) => {
   const imports = entries.map((entry, i) =>
     "specifier" in entry
       ? `import adapter${i} from ${JSON.stringify(entry.specifier)};`
-      : `const adapter${i} = createPortableVoydPackageAdapter(Uint8Array.from(atob(${JSON.stringify(entry.wasm)}), c => c.charCodeAt(0)));`,
+      : `import * as bindings${i} from ${JSON.stringify(entry.bindings)};
+const adapter${i} = createPortableVoydPackageAdapter(Uint8Array.from(atob(${JSON.stringify(entry.wasm)}), c => c.charCodeAt(0)), bindings${i});`,
   );
   const adapters = entries.map(
     ({ interfaces }, i) =>

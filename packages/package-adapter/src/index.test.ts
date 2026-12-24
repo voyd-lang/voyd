@@ -242,42 +242,45 @@ describe("portable adapter transport", () => {
     };
   };
 
-  // Reframe [argument] as [true,argument]. Both exports grow memory so
-  // retaining a typed array view across either call would corrupt the test.
+  // Stub the boundary immediately above Jco. Real component compilation,
+  // memory growth and browser loading are covered by the adapter lane.
   const provider = (
     metadata: unknown = descriptor(),
-    body = `
-    (drop (memory.grow (i32.const 1)))
-    (i32.store8 (i32.const 5) (i32.const 44))
-    (i64.shl (i64.extend_i32_u (global.get $size)) (i64.const 32))
-  `,
+    implementation = () => (value: unknown) => value,
     imports = "",
   ) => {
-    const mod = binaryen.parseText(`(module
-      ${imports}
-      (memory (export "memory") 1)
-      (data (i32.const 0) "[true")
-      (global $size (mut i32) (i32.const 0))
-      (func (export "voyd_adapter_alloc") (param i32) (result i32)
-        (drop (memory.grow (i32.const 1)))
-        (global.set $size (i32.add (local.get 0) (i32.const 5)))
-        (i32.const 5))
-      (func (export "voyd_adapter_call") (param i32) (result i64) ${body})
-    )`);
+    const mod = binaryen.parseText(`(module ${imports})`);
     try {
       mod.addCustomSection(
         "voyd.adapter.1",
         new TextEncoder().encode(JSON.stringify(metadata)),
       );
-      return createPortableVoydPackageAdapter(
-        Uint8Array.from(mod.emitBinary()),
-      );
+      const core = mod.emitBinary();
+      const bytes = Uint8Array.from([
+        0,
+        97,
+        115,
+        109,
+        13,
+        0,
+        1,
+        0,
+        1,
+        (core.length & 127) | 128,
+        core.length >> 7,
+        ...core,
+      ]);
+      return createPortableVoydPackageAdapter(bytes, {
+        instantiate: () => ({
+          "example:math/ops@1.0.0": { double: implementation() },
+        }),
+      });
     } finally {
       mod.dispose();
     }
   };
 
-  it("retains scalar widths, optional fields and variants over growing memory", () => {
+  it("maps exact scalar widths, optional fields and variants to typed JS values", () => {
     const echo = provider().implementation[example!.interfaceId]!.double as (
       data: unknown,
     ) => unknown;
@@ -291,10 +294,12 @@ describe("portable adapter transport", () => {
     expect(echo(data)).toEqual(data);
     expect(echo({ $variant: "Empty" })).toEqual({ $variant: "Empty" });
     expect(() => echo({ ...data, id: 1n << 63n })).toThrow(/i64/);
-    expect(() => echo({ ...data, extra: true })).toThrow(/union/);
+    expect(() => echo({ ...data, extra: true })).toThrow(
+      /Unexpected portable adapter field/,
+    );
   });
 
-  it("rejects imports, effects, stale contracts and out-of-bounds replies", () => {
+  it("rejects imports, effects and stale contracts", () => {
     expect(() =>
       provider(undefined, undefined, '(import "env" "read" (func))'),
     ).toThrow(/must not import/);
@@ -302,10 +307,24 @@ describe("portable adapter transport", () => {
     const stale = descriptor();
     stale.functions[0]!.functionName = "different";
     expect(() => provider(stale)).toThrow(/fingerprint/);
-    const adapter = provider(undefined, "(i64.const 8589934591)");
+  });
+
+  it("discards trapped instances and retains the original call failure", () => {
+    let instances = 0;
+    const adapter = provider(undefined, () => {
+      const first = ++instances === 1;
+      return (value: unknown) => {
+        if (first) throw new WebAssembly.RuntimeError("trapped");
+        return value;
+      };
+    });
     const call = adapter.implementation[example!.interfaceId]!.double as (
-      data: unknown,
+      v: unknown,
     ) => unknown;
-    expect(() => call({ $variant: "Empty" })).toThrow(RangeError);
+    const empty = { $variant: "Empty" };
+    expect(() => call(empty)).toThrow("trapped");
+    expect(call(empty)).toEqual(empty);
+    expect(call(empty)).toEqual(empty);
+    expect(instances).toBe(2);
   });
 });

@@ -4,7 +4,7 @@ import {
   type VoydExternalFunctionContract,
 } from "@voyd-lang/package-adapter";
 import { renderBindings, renderRegistry } from "../bindings/typescript.js";
-import { renderWit } from "../bindings/wit.js";
+import { renderWit } from "@voyd-lang/sdk/component";
 import { renderRust } from "../bindings/rust.js";
 
 const fn: VoydExternalFunctionContract = {
@@ -72,7 +72,11 @@ describe("typed adapter generation", () => {
   it("emits a registry that grants only the selected interfaces", () => {
     const source = renderRegistry([
       { specifier: "@demo/posts/adapter", interfaces: [fn.interfaceId] },
-      { wasm: "AGFzbQEAAAA=", interfaces: ["demo:math/eval@1"] },
+      {
+        bindings: "./registry.1.mjs",
+        wasm: "AGFzbQEAAAA=",
+        interfaces: ["demo:math/eval@1"],
+      },
     ]);
     expect(source).toContain('import adapter0 from "@demo/posts/adapter"');
     expect(source).toContain('["demo:posts/api@2"]');

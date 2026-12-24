@@ -1,15 +1,21 @@
 //! Reenter the caller through its public accessors only. The import uses
 //! Wasmtime's caller root scope so its result stays live through the return.
 use crate::bindings::{Bindings, Local, Turn};
+#[cfg(feature = "components")]
+use crate::portable::{Conversion, Method};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::rc::Rc;
 use voyd_abi::Metadata;
-use voyd_runtime::Adapters;
+use voyd_runtime::{Adapters, adapters::Synchronous};
+#[cfg(not(feature = "components"))]
+enum Method {}
 use wasmtime::{Caller, Instance, StoreContextMut};
 
 #[derive(Default)]
 pub struct State {
+    #[cfg(feature = "components")]
+    conversions: std::collections::HashMap<usize, Rc<Conversion>>,
     pub link: Option<Rc<Link>>,
     pub active: Option<Adapters>,
 }
@@ -54,11 +60,24 @@ fn invoke(caller: Caller<'_, State>, index: usize, args: Local) -> Result<Local>
         .operation
         .as_ref()
         .context("Missing adapter operation")?;
-    let run = || {
-        let handler = access.synchronous(f)?;
-        let mut turn = link.turn(caller.into());
-        let values = turn.decode_arguments(args, op)?;
-        turn.encode_adapter(&op.result, &handler(values)?)
+    let run = || match access.synchronous::<Method>(f)? {
+        Synchronous::Host(handler) => {
+            let mut turn = link.turn(caller.into());
+            let values = turn.decode_arguments(args, op)?;
+            turn.encode_adapter(&op.result, &handler(values)?)
+        }
+        #[cfg(feature = "components")]
+        Synchronous::Direct(binding) => {
+            use std::collections::hash_map::Entry;
+            let mut caller = caller;
+            let plan = match caller.data_mut().conversions.entry(index) {
+                Entry::Occupied(e) => e.get().clone(),
+                Entry::Vacant(e) => e.insert(Rc::new(Conversion::new(&link.meta, op)?)).clone(),
+            };
+            binding.invoke(&mut link.turn(caller.into()), &plan, args)
+        }
+        #[cfg(not(feature = "components"))]
+        Synchronous::Direct(never) => match *never {},
     };
     run().with_context(|| format!("{}::{} at {}", f.interface_id, f.function_name, site.span))
 }

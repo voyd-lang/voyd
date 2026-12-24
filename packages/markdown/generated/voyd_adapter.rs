@@ -2,12 +2,20 @@
 #[cfg(target_arch = "wasm32")]
 #[path = "voyd_portable.rs"]
 mod portable;
+#[cfg(target_arch = "wasm32")]
+pub type Bindings = Box<dyn Adapter>;
+#[cfg(target_arch = "wasm32")]
+pub fn bind(provider: impl Adapter) -> Bindings { Box::new(provider) }
+#[cfg(not(target_arch = "wasm32"))]
 #[allow(dead_code)]
 #[path = "voyd_wire.rs"]
 mod wire;
+#[cfg(not(target_arch = "wasm32"))]
 pub use wire::Bindings;
+#[cfg(not(target_arch = "wasm32"))]
 use wire::Wire;
 use anyhow::Result;
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::Value;
 
 #[allow(async_fn_in_trait)]
@@ -26,6 +34,7 @@ pub struct ToStaticResultItemElementAttrs {
     pub checked: Option<bool>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Wire for ToStaticResultItemElementAttrs {
     fn read(v: &Value) -> Result<Self> {
         anyhow::ensure!(v.is_object(), "Expected ToStaticResultItemElementAttrs");
@@ -49,6 +58,7 @@ pub enum ToStaticResultItem {
     Element { tag: String, attrs: ToStaticResultItemElementAttrs, child_count: i32 },
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Wire for ToStaticResultItem {
     fn read(v: &Value) -> Result<Self> {
         match v["$variant"].as_str() {
@@ -75,6 +85,7 @@ impl Wire for ToStaticResultItem {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn bind(provider: impl Adapter) -> Bindings {
     let provider = std::rc::Rc::new(provider);
     let mut bindings = Bindings {

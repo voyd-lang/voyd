@@ -156,7 +156,7 @@ pub fn carry(packet: Packet) -> Packet = packet
     cli(["generate", "adapter", pkg, "--out", out]);
     const contract = readFileSync(join(out, "contract.json"), "utf8");
     expect(readFileSync(join(out, "interface.wit"), "utf8")).toContain(
-      "lower: func(arg0: string) -> string",
+      "lower: func(arg0: string) -> result<string, string>",
     );
     // Registry generation reads manifest metadata only. The adapter module
     // does not exist yet, so an accidental import would fail this command.

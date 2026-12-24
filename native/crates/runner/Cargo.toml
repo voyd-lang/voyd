@@ -15,7 +15,8 @@ tokio.workspace = true
 clap.workspace = true
 
 [features]
-default = ["compiler"]
+components = ["voyd-wasmtime/components"]
+default = ["compiler", "components"]
 compiler = ["voyd-wasmtime/compiler"]
 
 [[bin]]

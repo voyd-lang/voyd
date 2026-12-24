@@ -30,6 +30,12 @@
       "import": "./dist/deno.js",
       "default": "./dist/deno.js"
     },
+    "./component": {
+      "types": "./dist/component.d.ts",
+      "voyd-source": "./src/component.ts",
+      "import": "./dist/component.js",
+      "default": "./dist/component.js"
+    },
     "./compiler": {
       "types": "./dist/compiler.d.ts",
       "voyd-source": "./src/compiler.ts",
@@ -66,13 +72,15 @@
     "prepublishOnly": "node ../../scripts/release/enforce-workspace-release.mjs"
   },
   "dependencies": {
+    "@bytecodealliance/jco-transpile": "0.26.0",
     "@voyd-lang/compiler": "^0.3.1",
     "@voyd-lang/js-host": "^0.3.1",
     "@voyd-lang/lib": "^0.3.1",
     "@voyd-lang/package-adapter": "^0.3.1",
-    "binaryen": "^125.0.0",
-    "import-meta-resolve": "^4.2.0",
     "@voyd-lang/vx-dom": "^0.3.1",
+    "binaryen": "^125.0.0",
+    "esbuild": "0.28.1",
+    "import-meta-resolve": "^4.2.0",
     "micromark": "^4.0.2"
   }
 }

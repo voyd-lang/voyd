@@ -143,7 +143,7 @@ const addTestCommand = (cli: Command) => {
 };
 
 const addBuildCommand = (cli: Command) => {
-  cli
+  const build = cli
     .command("build")
     .addHelpText(
       "after",
@@ -172,6 +172,21 @@ const addBuildCommand = (cli: Command) => {
     .action(async (path: string, options) => {
       const { build } = await import("./native.js");
       await build(path, cli.opts<Options>(), options);
+    });
+  build
+    .command("adapter <module>")
+    .description(
+      "Wrap a provider core module as a Wasm component and generate synchronous JS bindings.",
+    )
+    .option("--out <file>", "component output (.wasm)")
+    .option("--check", "check the outputs without writing")
+    .action(async (input: string, options) => {
+      const { buildAdapter } = await import("./build-adapter.js");
+      await buildAdapter(
+        input,
+        options.out ?? build.opts().out ?? "provider.wasm",
+        !!(options.check || cli.opts().check),
+      );
     });
 };
 

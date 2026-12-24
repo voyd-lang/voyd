@@ -15,7 +15,7 @@ import type { VoydNativePackageProvider } from "@voyd-lang/sdk";
 import { nativeRoot } from "./native-root.js";
 
 const run = promisify(execFile);
-const quote = (value: string) => JSON.stringify(value);
+const quote = (value: string | string[]) => JSON.stringify(value);
 
 type Project = {
   cache: string;
@@ -29,7 +29,11 @@ type Project = {
 export async function linkedProject({ cache, image, aot, providers }: Project) {
   const crate = image ? "image" : "runner";
   const host = join(nativeRoot, "crates", crate);
-  const features = aot ? "aot" : "compiler";
+  const components = !image || providers.some((p) => p.kind === "portable");
+  const features = [
+    aot ? "aot" : "compiler",
+    ...(components ? ["components"] : []),
+  ];
   const bindings = await Promise.all(
     providers.map((provider, index) =>
       provider.kind === "portable"
@@ -60,13 +64,13 @@ strip = "symbols"
 
 [dependencies]
 anyhow = "1"
-voyd-${crate} = { path = ${quote(host)}, default-features = false, features = [${quote(features)}] }
+voyd-${crate} = { path = ${quote(host)}, default-features = false, features = ${quote(features)} }
 ${bindings.map((b) => b.dependency).join("\n")}
 ${
   build
     ? `[build-dependencies]
 anyhow = "1"
-voyd-wasmtime = { path = ${quote(join(nativeRoot, "crates/wasmtime"))} }`
+voyd-wasmtime = { path = ${quote(join(nativeRoot, "crates/wasmtime"))}, features = ["components"] }`
     : ""
 }
 `;

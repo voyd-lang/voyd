@@ -21,5 +21,9 @@ interface renderer {
     text(dto1-payload1),
     element(dto1-payload2),
   }
-  to-static: func(arg0: string) -> list<dto1>;
+  to-static: func(arg0: string) -> result<list<dto1>, string>;
+}
+
+world voyd-provider {
+  export renderer;
 }

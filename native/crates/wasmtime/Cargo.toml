@@ -12,5 +12,6 @@ serde_json.workspace = true
 wasmtime.workspace = true
 
 [features]
+components = ["wasmtime/component-model","voyd-abi/components"]
 default = ["compiler"]
 compiler = ["wasmtime/cranelift"]

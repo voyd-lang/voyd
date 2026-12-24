@@ -50,7 +50,19 @@ assert(
     readFileSync(join(cwd, "../generated/contract.json")),
   ),
 );
-emit("renderer.wasm", bytes);
+execFileSync(
+  process.execPath,
+  [
+    resolve(cwd, "../../../apps/cli/bin/vt.js"),
+    "build",
+    "adapter",
+    file,
+    "--out",
+    join(cwd, "renderer.wasm"),
+    ...(process.argv.includes("--check") ? ["--check"] : []),
+  ],
+  { stdio: "inherit", cwd },
+);
 emit("THIRD-PARTY.txt", Buffer.from(notices(packages)));
 
 function emit(name, content) {
@@ -73,7 +85,7 @@ function notices(packages) {
       /^license(?:-mit|-unicode)?$/i.test(name),
     );
     assert(
-      files.length && /MIT|Unicode-3.0/.test(pkg.license),
+      files.length && /MIT|Unicode-3.0|^Zlib$/.test(pkg.license),
       `Review ${pkg.name}'s license`,
     );
     for (const file of files.sort()) {
@@ -89,6 +101,16 @@ function notices(packages) {
     [
       "Third-party dependencies of the portable Markdown renderer",
       "Built with the Rust standard library (https://www.rust-lang.org/policies/licenses).",
+      "Generated JavaScript bindings from Jco (https://github.com/bytecodealliance/jco)",
+      readFileSync(
+        new URL(
+          "../LICENSE",
+          import.meta.resolve("@bytecodealliance/jco-transpile"),
+        ),
+        "utf8",
+      )
+        .trim()
+        .replace(/[ \t]+$/gm, ""),
       ...Array.from(
         groups,
         ([text, names]) => names.join(", ") + "\n\n" + text,

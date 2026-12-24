@@ -9,6 +9,7 @@ voyd-runner.workspace = true
 anyhow.workspace = true
 
 [features]
+components = ["voyd-runner/components", "voyd-wasmtime?/components"]
 default = ["compiler"]
 compiler = ["voyd-runner/compiler"]
 aot = ["dep:voyd-wasmtime"]

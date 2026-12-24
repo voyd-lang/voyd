@@ -1,5 +1,5 @@
 //! Pure Markdown provider. All policy and tree construction live here,
-//! whether the crate is linked directly or compiled to core WebAssembly.
+//! whether the crate is linked directly or compiled as a Wasm component.
 #[path = "../../generated/voyd_adapter.rs"]
 mod bindings;
 mod source;

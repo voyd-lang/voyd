@@ -10,5 +10,9 @@ export {
 } from "./adapter.js";
 export {
   createPortableVoydPackageAdapter,
+  componentCore,
+  readCoreContract,
+  type ComponentBindings,
   readPortableVoydPackageAdapterContract,
 } from "./portable.js";
+export { witInterface, witName } from "./wit.js";

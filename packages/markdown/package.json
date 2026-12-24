@@ -13,6 +13,7 @@
     "dist",
     "generated",
     "renderer/renderer.wasm",
+    "renderer/renderer.wasm.mjs",
     "renderer/THIRD-PARTY.txt",
     "renderer/node.js",
     "renderer/browser.js",

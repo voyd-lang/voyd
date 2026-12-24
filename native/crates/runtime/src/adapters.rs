@@ -19,6 +19,14 @@ pub type Binding<'a, F> = (&'a str, &'a str, F);
 enum Handler {
     Sync(SyncFn),
     Async(AsyncFn),
+    // The scheduler never sees engine values. Only the invoking backend can
+    // recover its own typed binding after the normal contract/grant checks.
+    Direct(Box<dyn std::any::Any>),
+}
+
+pub enum Synchronous<'a, T> {
+    Host(&'a SyncFn),
+    Direct(&'a T),
 }
 
 struct Entry {
@@ -41,7 +49,6 @@ impl Adapter {
         asynchronous: Vec<Binding<'_, AsyncFn>>,
     ) -> Result<Self> {
         let contract = Contract::parse(contract)?;
-        let mut bindings = HashMap::new();
         let handlers = sync
             .into_iter()
             .map(|(id, name, f)| (id, name, Handler::Sync(f)))
@@ -50,6 +57,36 @@ impl Adapter {
                     .into_iter()
                     .map(|(id, name, f)| (id, name, Handler::Async(f))),
             );
+        Self::checked(contract, handlers)
+    }
+
+    pub fn direct<T: 'static>(contract: Contract, bindings: Vec<T>) -> Result<Self> {
+        ensure!(
+            contract.functions.len() == bindings.len(),
+            "Wrong number of component bindings"
+        );
+        let names = contract
+            .functions
+            .iter()
+            .map(|f| (f.interface_id.clone(), f.function_name.clone()))
+            .collect::<Vec<_>>();
+        Self::checked(
+            contract,
+            names.iter().zip(bindings).map(|((id, name), binding)| {
+                (
+                    id.as_str(),
+                    name.as_str(),
+                    Handler::Direct(Box::new(binding)),
+                )
+            }),
+        )
+    }
+
+    fn checked<'a>(
+        contract: Contract,
+        handlers: impl Iterator<Item = Binding<'a, Handler>>,
+    ) -> Result<Self> {
+        let mut bindings = HashMap::new();
         for (id, name, handler) in handlers {
             ensure!(
                 bindings
@@ -66,7 +103,7 @@ impl Adapter {
                 .remove(&(id.clone(), name.clone()))
                 .with_context(|| format!("Missing adapter binding {id}::{name}"))?;
             ensure!(
-                matches!(handler, Handler::Sync(_)) == (f.kind == Kind::Sync),
+                matches!(handler, Handler::Sync(_) | Handler::Direct(_)) == (f.kind == Kind::Sync),
                 "Incorrect adapter binding kind for {id}::{name}"
             );
             interfaces.entry(id.clone()).or_default().insert(
@@ -178,11 +215,15 @@ impl Adapters {
         }
         Ok(implementation)
     }
-    pub fn synchronous(&self, f: &Function) -> Result<&SyncFn> {
-        let Handler::Sync(handler) = self.lookup(f)? else {
-            anyhow::bail!("Invalid synchronous adapter invocation")
-        };
-        Ok(handler)
+    pub fn synchronous<T: 'static>(&self, f: &Function) -> Result<Synchronous<'_, T>> {
+        match self.lookup(f)? {
+            Handler::Sync(h) => Ok(Synchronous::Host(h)),
+            Handler::Direct(h) => Ok(Synchronous::Direct(
+                h.downcast_ref()
+                    .context("Adapter belongs to a different execution engine")?,
+            )),
+            Handler::Async(_) => anyhow::bail!("Invalid synchronous adapter invocation"),
+        }
     }
     pub(crate) fn asynchronous(&self, f: &Function) -> Result<&AsyncFn> {
         let Handler::Async(handler) = self.lookup(f)? else {

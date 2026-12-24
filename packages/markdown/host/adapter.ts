@@ -1,5 +1,4 @@
-import { createPortableVoydPackageAdapter } from "@voyd-lang/package-adapter";
-import renderer from "#renderer";
+import provider from "#renderer";
 import { contract } from "../generated/contract.js";
 import {
   defineAdapter,
@@ -10,7 +9,6 @@ const id = "voyd:markdown/renderer@2";
 type Renderer = AdapterImplementation[typeof id]["to_static"];
 export type StaticHtml = ReturnType<Renderer>;
 
-const provider = createPortableVoydPackageAdapter(renderer);
 if (
   provider.contract.interfaces[0]?.fingerprint !==
   contract.interfaces[0].fingerprint

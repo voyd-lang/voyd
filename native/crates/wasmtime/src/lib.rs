@@ -4,9 +4,11 @@ mod adapters;
 mod bindings;
 mod callback;
 mod calls;
+#[cfg(feature = "components")]
 mod portable;
 pub use callback::Callback;
 pub use calls::Handle;
+#[cfg(feature = "components")]
 pub use portable::Portable;
 mod values;
 

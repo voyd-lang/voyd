@@ -5,7 +5,9 @@ use clap::Parser;
 use serde_json::Value;
 use std::path::PathBuf;
 pub use voyd_runtime::{Action, Adapter, Adapters, Grants, Registry, Runtime};
-pub use voyd_wasmtime::{Collection, Guest, Portable, Program};
+#[cfg(feature = "components")]
+pub use voyd_wasmtime::Portable;
+pub use voyd_wasmtime::{Collection, Guest, Program};
 pub use voyd_web::{Options as WebOptions, Web};
 
 #[derive(Parser)]
@@ -75,6 +77,7 @@ struct FileOptions {
     serve: bool,
     /// Install one interface from an import-free provider. Grants are separate.
     #[arg(long, value_names = ["INTERFACE", "FILE"], num_args = 2)]
+    #[cfg(feature = "components")]
     portable_adapter: Vec<String>,
     #[command(flatten)]
     options: Options,
@@ -87,17 +90,20 @@ pub fn file(install: impl FnOnce(&mut Registry) -> Result<()>) -> Result<()> {
     let program = Program::compile(&wasm, Collection::default())?;
     execute_with(program, opts.options, opts.serve, |registry| {
         install(registry)?;
-        let mut modules = std::collections::BTreeMap::new();
-        for [id, path] in opts.portable_adapter.as_chunks::<2>().0 {
-            modules
-                .entry(path)
-                .or_insert_with(Vec::new)
-                .push(id.as_str());
-        }
-        for (path, ids) in modules {
-            let provider = Portable::compile(&std::fs::read(path)?)
-                .with_context(|| format!("Cannot load {path}"))?;
-            registry.install(provider.adapter()?, &ids)?;
+        #[cfg(feature = "components")]
+        {
+            let mut modules = std::collections::BTreeMap::new();
+            for [id, path] in opts.portable_adapter.as_chunks::<2>().0 {
+                modules
+                    .entry(path)
+                    .or_insert_with(Vec::new)
+                    .push(id.as_str());
+            }
+            for (path, ids) in modules {
+                let provider = Portable::compile(&std::fs::read(path)?)
+                    .with_context(|| format!("Cannot load {path}"))?;
+                registry.install(provider.adapter()?, &ids)?;
+            }
         }
         Ok(())
     })

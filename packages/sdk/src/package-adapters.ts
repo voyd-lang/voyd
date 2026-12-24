@@ -19,6 +19,7 @@ type AdapterMetadata = {
   node?: string;
   native?: string;
   portable?: string;
+  bindings?: string;
   default?: string;
 };
 type Provider = {
@@ -70,10 +71,11 @@ export const findVoydNativePackageProviders = async ({
 
 const providerFile = async (
   provider: Provider,
-  kind: "native" | "portable",
+  kind: "native" | "portable" | "bindings",
 ) => {
   const entry = provider.metadata[kind];
-  const suffix = kind === "native" ? "/Cargo.toml" : ".wasm";
+  const suffix =
+    kind === "native" ? "/Cargo.toml" : kind === "bindings" ? ".mjs" : ".wasm";
   if (
     typeof entry !== "string" ||
     !entry.startsWith("./") ||
@@ -209,7 +211,16 @@ const loadAdapter = async (
 ): Promise<VoydPackageAdapter> => {
   if (usePortable(provider, "node")) {
     const file = await providerFile(provider, "portable");
-    const adapter = createPortableVoydPackageAdapter(await readFile(file));
+    const bytes = await readFile(file);
+    const trusted =
+      provider.metadata.bindings === undefined
+        ? undefined
+        : pathToFileURL(await providerFile(provider, "bindings"));
+    const { loadComponentBindings } = await import("./component.js");
+    const adapter = createPortableVoydPackageAdapter(
+      bytes,
+      await loadComponentBindings(bytes, trusted),
+    );
     return grantedAdapter(adapter, provider, file);
   }
   const entry = specifier(provider, "node");

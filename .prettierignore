@@ -7,3 +7,4 @@ voyd-rewrite/
 packages/compiler/src/library.generated.ts
 packages/markdown/generated/
 package-lock.json
+packages/markdown/renderer/*.wasm.mjs

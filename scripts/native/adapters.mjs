@@ -71,9 +71,13 @@ try {
     ],
     { cwd: pkg, stdio: "inherit" },
   );
-  cpSync(
-    join(dir, "target", target, "release", "voyd_test_wire.wasm"),
-    portable,
+  const core = join(dir, "target", target, "release", "voyd_test_wire.wasm");
+  const build = ["build", "adapter", core, "--out", portable];
+  cli(build);
+  cli([...build, "--check"]);
+  assert.doesNotMatch(
+    readFileSync(portable + ".mjs", "utf8"),
+    /WebAssembly\.(Suspending|promising)/,
   );
   cli([...generate, "--check", "--portable", portable]);
   assert.match(

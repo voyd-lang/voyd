@@ -9,7 +9,7 @@ import {
 } from "@voyd-lang/package-adapter";
 import { createSdk, findVoydBrowserPackageProviders } from "@voyd-lang/sdk";
 import { renderBindings, renderRegistry } from "./bindings/typescript.js";
-import { renderWit } from "./bindings/wit.js";
+import { componentBindings, renderWit } from "@voyd-lang/sdk/component";
 import { renderRust } from "./bindings/rust.js";
 import { checkCompilation } from "./diagnostics.js";
 import { entryFile, json } from "./files.js";
@@ -46,14 +46,23 @@ export const generate = async ({
     });
     const target = resolve(out ?? "generated/voyd-adapters.ts");
     const entries = await Promise.all(
-      providers.map(async (provider) => {
+      providers.map(async (provider, i) => {
         if (provider.kind === "javascript") return provider;
         const bytes = await readFile(provider.file);
         const descriptor = readPortableVoydPackageAdapterContract(bytes);
         for (const id of provider.interfaces)
           if (!descriptor.interfaces.some((entry) => entry.interfaceId === id))
             throw new Error(`Missing interface ${id} in ${provider.file}`);
+        const file = basename(target) + "." + i + ".mjs";
+        const glue = await componentBindings(bytes);
+        await output(join(dirname(target), file), glue, check);
+        await output(
+          join(dirname(target), file.slice(0, -4) + ".d.mts"),
+          bindingTypes,
+          check,
+        );
         return {
+          bindings: "./" + file,
           interfaces: provider.interfaces,
           wasm: bytes.toString("base64"),
         };
@@ -105,9 +114,8 @@ export const generate = async ({
       );
   }
   if (portable) {
-    const embedded = readPortableVoydPackageAdapterContract(
-      await readFile(portable),
-    );
+    const bytes = await readFile(portable);
+    const embedded = readPortableVoydPackageAdapterContract(bytes);
     if (
       JSON.stringify(embedded.interfaces) !==
       JSON.stringify(contract.interfaces)
@@ -115,6 +123,9 @@ export const generate = async ({
       throw new Error(
         `Stale contract in ${portable}. Rebuild the portable adapter.`,
       );
+    const glue = await componentBindings(bytes);
+    if (existsSync(portable + ".mjs"))
+      await output(portable + ".mjs", glue, true);
   }
   console.log(target);
 };
@@ -141,3 +152,7 @@ const packageName = async (file: string): Promise<string> => {
     if (dir === dirname(dir)) return basename(file, ".voyd");
   }
 };
+
+const bindingTypes = `import type { ComponentBindings } from "@voyd-lang/package-adapter";
+export declare const instantiate: ComponentBindings["instantiate"];
+`;

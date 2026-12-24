@@ -4,237 +4,126 @@ import {
   type VoydPackageAdapter,
   type VoydPackageAdapterContract,
   type VoydExternalFunction,
-  type VoydDtoSchema,
 } from "./adapter.js";
+import { codec, jsName, Transfer } from "./component-codec.js";
+import { witInterface } from "./wit.js";
 
-// A separate, import-free core Wasm module with no access to the Voyd
-// instance. Guest memory belongs to the provider and can grow on either call.
-const section = "voyd.adapter.1";
-const maxBytes = 64 * 1024 * 1024;
-const decoder = new TextDecoder("utf-8", { fatal: true });
-const encoder = new TextEncoder();
+/** A sync Jco binding produced by the package build. No WASI or other
+ * host imports are linked. Each adapter owns its own component instance. */
+export type ComponentBindings = {
+  instantiate: (
+    getCoreModule: (name: string) => WebAssembly.Module,
+    imports: Record<string, never>,
+  ) => unknown;
+};
 
-const compile = (input: Uint8Array | WebAssembly.Module) =>
-  input instanceof WebAssembly.Module
-    ? input
-    : new WebAssembly.Module(Uint8Array.from(input));
+// Supported components contain one import-free core. Read section lengths
+// only to locate that module, never interpret the component as JavaScript.
+export function componentCore(bytes: Uint8Array): Uint8Array {
+  const header = [0, 97, 115, 109, 13, 0, 1, 0];
+  if (!header.every((v, i) => bytes[i] === v))
+    throw new Error("Expected a Wasm component. Rebuild the portable adapter.");
+  let offset = 8;
+  let module: Uint8Array | undefined;
+  while (offset < bytes.length) {
+    const id = bytes[offset++]!;
+    let length = 0;
+    for (let shift = 0; ; shift += 7) {
+      const b = bytes[offset++];
+      if (b === undefined || (shift === 28 && b > 15))
+        throw new Error("Invalid component section length");
+      length += (b & 127) * 2 ** shift;
+      if (b < 128) break;
+    }
+    const end = offset + length;
+    if (end > bytes.length) throw new Error("Truncated component section");
+    if (id === 1) {
+      if (module) throw new Error("Expected one portable core module");
+      module = bytes.subarray(offset, end);
+    }
+    if (id === 10)
+      throw new Error(
+        "Portable adapters cannot contain imports",
+      );
+    offset = end;
+  }
+  if (!module) throw new Error("Missing portable core module");
+  return module;
+}
 
-/** Check metadata and the export surface without executing a start function. */
-export function readPortableVoydPackageAdapterContract(
-  input: Uint8Array | WebAssembly.Module,
+export function readPortableVoydPackageAdapterContract(bytes: Uint8Array) {
+  return readCoreContract(
+    new WebAssembly.Module(Uint8Array.from(componentCore(bytes))),
+  );
+}
+
+export function readCoreContract(
+  module: WebAssembly.Module,
 ): VoydPackageAdapterContract {
-  const module = compile(input);
   if (WebAssembly.Module.imports(module).length)
     throw new Error(
       "Portable adapters must not import host functions or memory",
     );
-  const sections = WebAssembly.Module.customSections(module, section);
+  const sections = WebAssembly.Module.customSections(module, "voyd.adapter.1");
   if (sections.length !== 1)
-    throw new Error(`Expected exactly one ${section} contract`);
-  const contract: VoydPackageAdapterContract = JSON.parse(
-    decoder.decode(sections[0]),
+    throw new Error("Expected exactly one voyd.adapter.1 contract");
+  const input = JSON.parse(
+    new TextDecoder("utf-8", { fatal: true }).decode(sections[0]),
   );
-  if (
-    !Array.isArray(contract?.interfaces) ||
-    !Array.isArray(contract.functions) ||
-    !contract.functions.length
-  )
+  if (!Array.isArray(input?.interfaces))
     throw new Error("Invalid portable adapter contract");
-  const verified = checkedContract(contract);
-  for (const fn of verified.functions) {
-    if (fn.kind !== "sync" || fn.capabilities.length)
-      throw new Error(
-        "Portable adapters support pure synchronous functions only",
-      );
-  }
-  const exports = new Map(
-    WebAssembly.Module.exports(module).map(({ name, kind }) => [name, kind]),
-  );
+  const contract = checkedContract(input);
   if (
-    exports.get("memory") !== "memory" ||
-    exports.get("voyd_adapter_alloc") !== "function" ||
-    exports.get("voyd_adapter_call") !== "function"
+    !contract.functions.length ||
+    contract.functions.some((f) => f.kind !== "sync" || f.capabilities.length)
   )
-    throw new Error("Invalid portable adapter exports");
-  return verified;
+    throw new Error(
+      "Portable adapters support pure synchronous functions only",
+    );
+  return contract;
 }
+
+type Exports = Record<string, Record<string, (...args: unknown[]) => unknown>>;
 
 export function createPortableVoydPackageAdapter(
-  input: Uint8Array | WebAssembly.Module,
+  bytes: Uint8Array,
+  bindings: ComponentBindings,
 ): VoydPackageAdapter {
-  const module = compile(input);
-  const contract = readPortableVoydPackageAdapterContract(module);
+  const module = new WebAssembly.Module(Uint8Array.from(componentCore(bytes)));
+  const contract = readCoreContract(module);
+  const instantiate = () => bindings.instantiate(() => module, {}) as Exports;
+  let instance: Exports | undefined = instantiate();
+  let active = false;
   const methods = new Map<string, Record<string, VoydExternalFunction>>();
-  const call = new PortableCall(module);
-  contract.functions.forEach((fn, index) => {
+  for (const fn of contract.functions) {
+    const id = witInterface(fn.interfaceId).exportName;
+    const key = jsName(fn.functionName);
     const table = methods.get(fn.interfaceId) ?? Object.create(null);
     methods.set(fn.interfaceId, table);
+    if (typeof instance[id]?.[key] !== "function")
+      throw new Error(`Missing component export ${id}#${key}`);
+    const lower = fn.params.map((p) => codec(p, true));
+    const lift = codec(fn.result, false);
     table[fn.functionName] = (...args: unknown[]) => {
-      if (args.length !== fn.params.length)
+      if (active) throw new Error("Reentrant portable adapter");
+      if (args.length !== lower.length)
         throw new Error("Unexpected portable adapter arity");
-      const values = args.map((v, i) => convert(fn.params[i]!, v, true));
-      return convert(fn.result, call.invoke(index, values), false);
+      const budget = new Transfer();
+      const inputs = lower.map((convert, i) => convert(args[i], budget));
+      active = true;
+      try {
+        const target = (instance ??= instantiate());
+        return lift(target[id]![key]!(...inputs), new Transfer());
+      } catch (error) {
+        // Jco throws the WIT error payload for an ordinary result::err.
+        // A trap poisons canonical state. Only reuse healthy instances.
+        if (!(error instanceof Error && Object.hasOwn(error, "payload")))
+          instance = undefined;
+        throw error;
+      } finally {
+        active = false;
+      }
     };
-  });
-  const provider = defineVoydPackageAdapter(
-    contract,
-    Object.fromEntries(methods),
-  );
-  call.initialize();
-  return provider;
-}
-
-class PortableCall {
-  private instance?: WebAssembly.Instance;
-  constructor(private readonly module: WebAssembly.Module) {}
-
-  initialize() {
-    const instance = new WebAssembly.Instance(this.module);
-    this.instance = instance;
-    return instance;
   }
-
-  invoke(index: number, args: unknown[]): unknown {
-    const bytes = encoder.encode(JSON.stringify(args));
-    if (bytes.length > maxBytes)
-      throw new RangeError("Portable adapter arguments too large");
-    const api = (this.instance ?? this.initialize()).exports;
-    const memory = api.memory as WebAssembly.Memory;
-    let response: unknown;
-    try {
-      const offset = (api.voyd_adapter_alloc as CallableFunction)(bytes.length);
-      if (!Number.isInteger(offset))
-        throw new Error("Invalid adapter allocation");
-      new Uint8Array(memory.buffer, offset >>> 0, bytes.length).set(bytes);
-      const reply = (api.voyd_adapter_call as CallableFunction)(index);
-      if (typeof reply !== "bigint")
-        throw new Error("Expected an i64 portable reply");
-      const start = Number(BigInt.asUintN(32, reply));
-      const length = Number(BigInt.asUintN(64, reply) >> 32n);
-      if (length > maxBytes)
-        throw new RangeError("Portable adapter reply too large");
-      response = JSON.parse(
-        decoder.decode(new Uint8Array(memory.buffer, start, length)),
-      );
-    } catch (error) {
-      // A trap may leave the module in the middle of a call.
-      this.instance = undefined;
-      throw error;
-    }
-    if (
-      !Array.isArray(response) ||
-      response.length !== 2 ||
-      typeof response[0] !== "boolean"
-    )
-      throw new Error("Invalid portable adapter reply");
-    if (!response[0]) {
-      if (typeof response[1] !== "string")
-        throw new Error("Invalid portable adapter error");
-      throw new Error(response[1]);
-    }
-    return response[1];
-  }
+  return defineVoydPackageAdapter(contract, Object.fromEntries(methods));
 }
-
-// Use the same tagged scalars as the Wasmtime host. Walk the schema so
-// record fields with tag-like names always remain ordinary data.
-function convert(
-  type: VoydDtoSchema,
-  value: unknown,
-  encode: boolean,
-): unknown {
-  const fail = (): never => {
-    throw new TypeError("Invalid portable adapter " + type.kind);
-  };
-  const tag = (name: string): unknown => {
-    if (
-      !object(value) ||
-      Object.keys(value).length !== 1 ||
-      !Object.hasOwn(value, name)
-    )
-      return fail();
-    return value[name];
-  };
-  switch (type.kind) {
-    case "void":
-      if (encode && value == null) return null;
-      return value === null ? undefined : fail();
-    case "bool":
-      return typeof value === "boolean" ? value : fail();
-    case "string":
-      return typeof value === "string" && !/[\ud800-\udfff]/u.test(value)
-        ? value
-        : fail();
-    case "i32":
-      return typeof value === "number" && (value | 0) === value
-        ? value
-        : fail();
-    case "bytes": {
-      if (encode)
-        return value instanceof Uint8Array
-          ? { $bytes: Array.from(value) }
-          : fail();
-      const data = tag("$bytes");
-      return Array.isArray(data) &&
-        data.every((n) => Number.isInteger(n) && n >= 0 && n < 256)
-        ? Uint8Array.from(data)
-        : fail();
-    }
-    case "i64": {
-      if (encode)
-        return typeof value === "bigint" && BigInt.asIntN(64, value) === value
-          ? { $i64: String(value) }
-          : fail();
-      const n = tag("$i64");
-      if (typeof n !== "string" || !/^-?\d{1,19}$/.test(n)) return fail();
-      const integer = BigInt(n);
-      return BigInt.asIntN(64, integer) === integer ? integer : fail();
-    }
-    case "f32":
-    case "f64": {
-      if (typeof value === "number") {
-        if (!encode) return Number.isFinite(value) ? value : fail();
-        if (Object.is(value, -0)) return { $float: "-0" };
-        return Number.isFinite(value) ? value : { $float: String(value) };
-      }
-      if (encode) return fail();
-      const n = tag("$float");
-      return typeof n === "string" &&
-        ["NaN", "Infinity", "-Infinity", "-0"].includes(n)
-        ? Number(n)
-        : fail();
-    }
-    case "array":
-      return Array.isArray(value)
-        ? value.map((item) => convert(type.element, item, encode))
-        : fail();
-    case "record":
-    case "union": {
-      if (!object(value)) return fail();
-      const union = type.kind === "union";
-      const fields = union
-        ? type.variants.find((v) => v.name === value.$variant)?.fields
-        : type.fields;
-      if (!fields) return fail();
-      const entries: [string, unknown][] = union
-        ? [["$variant", value.$variant]]
-        : [];
-      for (const field of fields) {
-        if (!Object.hasOwn(value, field.name)) {
-          if (field.optional) continue;
-          return fail();
-        }
-        entries.push([
-          field.name,
-          convert(field.schema, value[field.name], encode),
-        ]);
-      }
-      return entries.length === Object.keys(value).length
-        ? Object.fromEntries(entries)
-        : fail();
-    }
-  }
-}
-
-const object = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);

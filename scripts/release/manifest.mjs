@@ -37,6 +37,7 @@ export const releaseTargets = {
       "generated/voyd_wire.rs",
       "generated/voyd_portable.rs",
       "renderer/renderer.wasm",
+      "renderer/renderer.wasm.mjs",
       "renderer/node.js",
       "renderer/browser.js",
       "renderer/THIRD-PARTY.txt",

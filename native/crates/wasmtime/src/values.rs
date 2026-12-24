@@ -15,12 +15,12 @@ impl Turn<'_> {
         Ok(String::from_utf8(self.read_bytes(v)?)?)
     }
 
-    fn read_bytes(&mut self, v: Local) -> Result<Vec<u8>> {
+    pub(crate) fn read_bytes(&mut self, v: Local) -> Result<Vec<u8>> {
         let len = self.byte_len(v)?;
         (0..len).map(|i| Ok(self.byte((v, i))? as u8)).collect()
     }
 
-    fn make_text(&mut self, id: &str, bytes: &[u8]) -> Result<Local> {
+    pub(crate) fn make_text(&mut self, id: &str, bytes: &[u8]) -> Result<Local> {
         let len = i32::try_from(bytes.len())?;
         let buffer = self.bytes(len)?;
         for (i, b) in bytes.iter().enumerate() {
@@ -210,7 +210,7 @@ impl Turn<'_> {
         }
         self.make_record(self.meta.canonical(id), &pairs)
     }
-    fn make_record(&mut self, id: &str, pairs: &[(&str, Local)]) -> Result<Local> {
+    pub(crate) fn make_record(&mut self, id: &str, pairs: &[(&str, Local)]) -> Result<Local> {
         let len = i32::try_from(pairs.len())?;
         let keys = self.vec(len)?;
         let values = self.vec(len)?;
@@ -221,7 +221,7 @@ impl Turn<'_> {
         }
         self.record((self.meta.token(id)?, keys, values))
     }
-    fn convert(&mut self, target: &str, value: Local) -> Result<Local> {
+    pub(crate) fn convert(&mut self, target: &str, value: Local) -> Result<Local> {
         let args = self.vec(1)?;
         self.put((args, 0, value))?;
         self.sync((self.meta.token(target)?, args))
@@ -337,12 +337,12 @@ impl Turn<'_> {
         Ok(())
     }
 
-    fn tag(&mut self, v: Local) -> Result<String> {
+    pub(crate) fn tag(&mut self, v: Local) -> Result<String> {
         ensure!(self.kind(v)? == kind::RECORD, "Expected a record");
         let token = self.type_id(v)?;
         Ok(self.meta.name(token)?.to_owned())
     }
-    fn field(&mut self, object: Local, name: &str) -> Result<Local> {
+    pub(crate) fn field(&mut self, object: Local, name: &str) -> Result<Local> {
         let token = self.meta.token(name)?;
         let keys = self.keys(object)?;
         for i in 0..self.len(keys)? {
@@ -396,7 +396,7 @@ fn typed_float(n: f64) -> Result<Value> {
     };
     Ok(json!({"$float":tag}))
 }
-fn same_nominal(a: &str, b: &str) -> bool {
+pub(crate) fn same_nominal(a: &str, b: &str) -> bool {
     a == b
         || (matches!(b, "Some" | "Ok" | "Err")
             && a.strip_prefix(b).is_some_and(|s| s.starts_with('<')))

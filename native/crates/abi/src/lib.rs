@@ -14,6 +14,40 @@ pub fn section(wasm: &[u8]) -> Result<&[u8]> {
     custom_section(wasm, SECTION)
 }
 
+/// The portable profile embeds one core module with the Voyd descriptor.
+/// Ignore nested component metadata and never accept a core program here.
+#[cfg(feature = "components")]
+pub fn component_contract(wasm: &[u8]) -> Result<&[u8]> {
+    let mut module = None;
+    let mut depth = 0;
+    for payload in Parser::new(0).parse_all(wasm) {
+        match payload? {
+            Payload::Version { encoding, .. } => {
+                ensure!(
+                    depth > 0 || encoding == wasmparser::Encoding::Component,
+                    "Expected a Wasm component. Rebuild the portable adapter."
+                );
+                depth += 1;
+            }
+            Payload::ModuleSection {
+                unchecked_range, ..
+            } => {
+                ensure!(
+                    depth == 1 && module.is_none(),
+                    "Expected one portable core module"
+                );
+                module = wasm.get(
+                    usize::try_from(unchecked_range.start)?..usize::try_from(unchecked_range.end)?,
+                );
+            }
+            Payload::End(_) => depth -= 1,
+            _ => {}
+        }
+    }
+    let core = module.context("Missing portable core module")?;
+    custom_section(core, "voyd.adapter.1")
+}
+
 pub fn custom_section<'a>(wasm: &'a [u8], name: &str) -> Result<&'a [u8]> {
     let mut found = None;
     for payload in Parser::new(0).parse_all(wasm) {

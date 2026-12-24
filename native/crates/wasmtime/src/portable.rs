@@ -1,61 +1,59 @@
-//! A portable provider has an isolated store, no imports and a typed
-//! descriptor. The transport carries plain data only, never GC references.
-use crate::Collection;
-use anyhow::{Context, Result, ensure};
-use serde_json::Value;
+//! Pure, synchronous WIT providers. Each component has its own store. The
+//! application retains its WasmGC ABI and never shares pointers with it.
+mod codec;
+mod contract;
+use crate::{
+    Collection,
+    bindings::{Local, Turn},
+};
+use anyhow::{Context, Result, bail, ensure};
+use codec::{Budget, LIMIT, Plan, Shape};
 use std::{cell::RefCell, rc::Rc};
-use voyd_abi::adapter::{Contract, Kind};
-use voyd_runtime::{Adapter, adapters::SyncFn};
-use wasmtime::{Instance, Memory, Module, Store, TypedFunc};
-
-#[cfg(feature = "compiler")]
-const SECTION: &str = "voyd.adapter.1";
-const MAX_BYTES: usize = 64 * 1024 * 1024;
+use voyd_abi::adapter::Contract;
+use voyd_runtime::Adapter;
+use wasmtime::{
+    Store,
+    component::{Component, ComponentExportIndex, Func, Linker, TypedFunc, Val},
+};
 
 pub struct Portable {
-    module: Module,
-    contract: Contract,
+    component: Component,
     descriptor: Vec<u8>,
+    contract: Contract,
+    exports: Vec<ComponentExportIndex>,
 }
 
 impl Portable {
     #[cfg(feature = "compiler")]
-    pub fn compile(wasm: &[u8]) -> Result<Self> {
-        let bytes = voyd_abi::custom_section(wasm, SECTION)?;
-        let module = Module::new(&Collection::default().engine()?, wasm)?;
-        Self::checked(module, bytes)
+    pub fn compile(bytes: &[u8]) -> Result<Self> {
+        let descriptor = voyd_abi::component_contract(bytes)?;
+        let component = Component::new(&Collection::default().engine()?, bytes)?;
+        Self::checked(component, descriptor)
     }
 
     #[cfg(feature = "compiler")]
-    pub fn precompile(wasm: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
-        let provider = Self::compile(wasm)?;
-        Ok((provider.module.serialize()?, provider.descriptor))
+    pub fn precompile(bytes: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
+        let provider = Self::compile(bytes)?;
+        Ok((provider.component.serialize()?, provider.descriptor))
     }
 
     /// # Safety
-    /// Only pass the exact output of Portable::precompile made by the
-    /// trusted local image build. Never deserialize external machine code.
+    /// Only deserialize the unmodified output of the trusted local image
+    /// builder. Never use machine code supplied by a provider package.
     pub unsafe fn from_embedded(image: &'static [u8], descriptor: &'static [u8]) -> Result<Self> {
-        // SAFETY: the caller guarantees the provenance of the embedded code.
-        let module = unsafe { Module::deserialize(&Collection::default().engine()?, image)? };
-        Self::checked(module, descriptor)
+        // SAFETY: The caller ensures provenance and a matching Wasmtime.
+        let component = unsafe { Component::deserialize(&Collection::default().engine()?, image)? };
+        Self::checked(component, descriptor)
     }
 
-    fn checked(module: Module, bytes: &[u8]) -> Result<Self> {
-        ensure!(
-            module.imports().next().is_none(),
-            "Portable adapters cannot have imports"
-        );
-        let contract = Contract::parse(bytes)?;
-        ensure!(
-            !contract.functions.is_empty()
-                && contract.functions.iter().all(|f| f.kind == Kind::Sync),
-            "Portable adapters support pure synchronous functions only"
-        );
+    fn checked(component: Component, descriptor: &[u8]) -> Result<Self> {
+        let contract = Contract::parse(descriptor)?;
+        let exports = contract::validate(&component, &contract)?;
         Ok(Self {
-            module,
+            component,
+            descriptor: descriptor.into(),
             contract,
-            descriptor: bytes.to_vec(),
+            exports,
         })
     }
 
@@ -67,98 +65,126 @@ impl Portable {
     }
 
     pub fn adapter(self) -> Result<Adapter> {
-        let provider = Rc::new(RefCell::new(Provider::new(self.module)?));
-        let bindings = self
-            .contract
-            .functions
-            .iter()
-            .enumerate()
-            .map(|(index, f)| {
-                let provider = provider.clone();
-                let handler: SyncFn = Box::new(move |args| {
-                    provider
-                        .try_borrow_mut()
-                        .context("Reentrant portable adapter")?
-                        .invoke(index, args)
-                });
-                (f.interface_id.as_str(), f.function_name.as_str(), handler)
+        let provider = Rc::new(Provider {
+            component: self.component,
+            exports: self.exports,
+            active: RefCell::new(None),
+        });
+        let calls = (0..provider.exports.len())
+            .map(|index| Method {
+                provider: provider.clone(),
+                index,
             })
             .collect();
-        Adapter::new(&self.descriptor, bindings, vec![])
+        Adapter::direct(self.contract, calls)
     }
 }
+
+pub(super) use codec::Plan as Conversion;
+
+pub(super) struct Method {
+    index: usize,
+    provider: Rc<Provider>,
+}
+
+impl Method {
+    pub fn invoke(&self, turn: &mut Turn<'_>, plan: &Plan, args: Local) -> Result<Local> {
+        ensure!(
+            turn.len(args)? as usize == plan.params.len(),
+            "Unexpected component arity"
+        );
+        // Use Wasmtime's slice specialization instead of a Val per byte.
+        if let ([Shape::Bytes], Shape::Bytes) = (&plan.params[..], &plan.output) {
+            let input = turn.at((args, 0))?;
+            ensure!(
+                turn.byte_len(input)? as usize <= LIMIT,
+                "Portable adapter transfer too large"
+            );
+            let data = turn.read_bytes(input)?;
+            let bytes = self.provider.call(self.index, |store, func| {
+                let typed: BytesFn = func.typed(&*store)?;
+                let (result,) = typed.call(store, (data,))?;
+                Ok(result)
+            })?;
+            ensure!(bytes.len() <= LIMIT, "Portable adapter transfer too large");
+            return turn.make_text("Bytes", &bytes);
+        }
+        let mut budget = Budget::new();
+        let mut inputs = Vec::with_capacity(plan.params.len());
+        for (index, shape) in plan.params.iter().enumerate() {
+            let arg = turn.at((args, index as i32))?;
+            inputs.push(shape.lower(turn, arg, &mut budget)?);
+        }
+        let output = self.provider.call(self.index, |store, func| {
+            let mut results = [Val::Bool(false)];
+            func.call(store, &inputs, &mut results)?;
+            let [Val::Result(value)] = results else {
+                bail!("Expected component result")
+            };
+            match value {
+                Ok(v) => Ok(Ok(v)),
+                Err(Some(err)) => match *err {
+                    Val::String(message) => Ok(Err(message)),
+                    _ => bail!("Expected component failure message"),
+                },
+                _ => bail!("Missing failure message"),
+            }
+        })?;
+        match output {
+            Some(v) => plan.output.lift(turn, *v, &mut Budget::new()),
+            None if matches!(plan.output, Shape::Void) => Ok(None),
+            None => bail!("Missing component result"),
+        }
+    }
+}
+
+type BytesFn = TypedFunc<(Vec<u8>,), (Result<Vec<u8>, String>,)>;
 
 struct Provider {
-    module: Module,
-    instance: Option<Session>,
-}
-
-impl Provider {
-    fn new(module: Module) -> Result<Self> {
-        Ok(Self {
-            instance: Some(Session::new(&module)?),
-            module,
-        })
-    }
-
-    fn invoke(&mut self, index: usize, args: Vec<Value>) -> Result<Value> {
-        // Retain the instance across successful calls and provider errors.
-        // A trap may leave a partially updated buffer, so discard that store.
-        let mut session = match self.instance.take() {
-            Some(s) => s,
-            None => Session::new(&self.module)?,
-        };
-        let (ok, value) = session.invoke(index, &args)?;
-        self.instance = Some(session);
-        if !ok {
-            anyhow::bail!(
-                "{}",
-                value.as_str().context("Invalid portable adapter error")?
-            );
-        }
-        Ok(value)
-    }
+    component: Component,
+    exports: Vec<ComponentExportIndex>,
+    active: RefCell<Option<Session>>,
 }
 
 struct Session {
     store: Store<()>,
-    memory: Memory,
-    allocate: TypedFunc<u32, u32>,
-    call: TypedFunc<u32, u64>,
+    functions: Vec<Func>,
 }
 
-impl Session {
-    fn new(module: &Module) -> Result<Self> {
-        let mut store = Store::new(module.engine(), ());
-        let instance = Instance::new(&mut store, module, &[])?;
-        Ok(Self {
-            memory: instance
-                .get_memory(&mut store, "memory")
-                .context("Missing portable adapter memory")?,
-            allocate: instance.get_typed_func(&mut store, "voyd_adapter_alloc")?,
-            call: instance.get_typed_func(&mut store, "voyd_adapter_call")?,
-            store,
-        })
+impl Provider {
+    fn instantiate(&self) -> Result<Session> {
+        let engine = self.component.engine();
+        let mut store = Store::new(engine, ());
+        let instance = Linker::new(engine).instantiate(&mut store, &self.component)?;
+        let functions = self
+            .exports
+            .iter()
+            .map(|index| {
+                instance
+                    .get_func(&mut store, index)
+                    .context("Missing component binding")
+            })
+            .collect::<Result<_>>()?;
+        Ok(Session { store, functions })
     }
-    fn invoke(&mut self, index: usize, args: &[Value]) -> Result<(bool, Value)> {
-        let input = serde_json::to_vec(args)?;
-        ensure!(
-            input.len() <= MAX_BYTES,
-            "Portable adapter arguments too large"
-        );
-        let at = self
-            .allocate
-            .call(&mut self.store, input.len().try_into()?)?;
-        self.memory.write(&mut self.store, at as usize, &input)?;
-        let reply = self.call.call(&mut self.store, index.try_into()?)?;
-        let start = reply as u32 as usize;
-        let length = (reply >> 32) as usize;
-        ensure!(length <= MAX_BYTES, "Portable adapter reply too large");
-        let data = self
-            .memory
-            .data(&self.store)
-            .get(start..start.saturating_add(length))
-            .context("Portable adapter reply outside memory")?;
-        serde_json::from_slice(data).context("Invalid portable adapter reply")
+
+    fn call<T>(
+        &self,
+        index: usize,
+        invoke: impl FnOnce(&mut Store<()>, Func) -> Result<Result<T, String>>,
+    ) -> Result<T> {
+        let mut slot = self
+            .active
+            .try_borrow_mut()
+            .context("Reentrant portable adapter")?;
+        let mut session = match slot.take() {
+            Some(session) => session,
+            None => self.instantiate()?,
+        };
+        // Wasmtime 51 performs post-return automatically. Discard the entire
+        // store on a trap, but retain it across ordinary WIT result errors.
+        let result = invoke(&mut session.store, session.functions[index])?;
+        *slot = Some(session);
+        result.map_err(anyhow::Error::msg)
     }
 }
