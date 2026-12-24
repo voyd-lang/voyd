@@ -10,6 +10,7 @@ import { requests, settings } from "../requests/run.mjs";
 const { values } = parseArgs({
   options: {
     quick: { type: "boolean", default: false },
+    steady: { type: "boolean", default: false },
     clients: { type: "string", default: "4" },
     languages: { type: "string" },
     cases: { type: "string" },
@@ -26,6 +27,7 @@ const { values } = parseArgs({
 if (values.help) {
   console.log(
     `npm run bench -- [--quick] [--workload all|server|ray|requests|sizes] [--languages ${Object.keys(builders).join(",")}] [--clients 1|2|4] [--out DIR]
+  --workload ray [--steady]
   --workload requests [--cases local,effect,file,upstream,json,cart,checkout,mixed] [--concurrency 8] [--upstream-ms 0] [--rounds 1 | --observe counters|full]`,
   );
   process.exit(0);
@@ -42,6 +44,8 @@ if (
   throw Error("Specify distinct languages from " + available.join(","));
 if (!["all", "server", "ray", "requests", "sizes"].includes(values.workload))
   throw Error("Select --workload all, server, ray, requests or sizes");
+if (values.steady && (values.workload !== "ray" || values.quick))
+  throw Error("Use --steady with --workload ray and without --quick");
 if (
   !extended &&
   ["cases", "rounds", "concurrency", "upstream-ms", "observe"].some(
@@ -66,7 +70,12 @@ const profile =
       }
     : {
         server: { ...fullServerProfile, clients },
-        ray: { width: 320, height: 180, warmup: 10, samples: 12 },
+        ray: {
+          width: 320,
+          height: 180,
+          warmup: values.steady ? 60 : 10,
+          samples: values.steady ? 60 : 12,
+        },
       };
 const options = extended ? settings(values) : undefined;
 const out = values.out
@@ -75,7 +84,13 @@ const out = values.out
       root,
       "out",
       extended ? "requests" : "",
-      sizing ? "sizes" : values.quick ? "quick" : "full",
+      sizing
+        ? "sizes"
+        : values.steady
+          ? "steady"
+          : values.quick
+            ? "quick"
+            : "full",
     );
 mkdirSync(out, { recursive: true });
 

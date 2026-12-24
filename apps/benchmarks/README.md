@@ -17,6 +17,7 @@ Select a subset to run without the other toolchains. List languages in the desir
 ```sh
 npm run bench -- --languages voyd,javascript --quick
 npm run bench -- --workload ray --languages voyd,rust --out /tmp/voyd-ray
+npm run bench -- --workload ray --steady
 npm run bench -- --workload server --clients 2
 npm run bench -- --languages go,java,swift,rust,javascript,voyd --out apps/benchmarks/out/reverse
 ```
@@ -54,6 +55,8 @@ Full mode renders ten warmup frames and twelve measured frames at 320×180. Quic
 The [JavaScript renderer](javascript/ray.mjs) uses ordinary JavaScript vectors and writes RGB bytes to a fresh `Uint8Array`. All ray calculations run in JavaScript. Both Node targets use the driver's Node executable in separate processes and share [one timing loop](runner/node-ray.mjs). Their report entries record the exact Node and V8 versions.
 
 The table reports the median frame time and its reciprocal in frames per second. Inspect the PNGs in the output directory or read [the Voyd renderer](voyd/ray.voyd) to change the scene. An intentional scene change requires comparing all six renderers again before updating the reference hashes.
+
+For a longer comparison, `--workload ray --steady` runs 60 warmup frames and then 60 timed frames at 320×180, with the same timing boundaries and camera checks. Results default to `out/steady`. This can expose a late change in JIT performance that the original 10-frame warmup misses. Inspect the per-frame samples before drawing conclusions.
 
 ## Effectful and JSON requests
 
