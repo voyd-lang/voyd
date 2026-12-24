@@ -1,0 +1,25 @@
+pub object Sample {
+  pub id: i64,
+  pub payload: Bytes,
+  pub label?: String,
+  pub numbers: Array<f64>,
+  pub scale: f32,
+  pub active: bool
+}
+
+pub union Packet
+  Empty
+  Item { pub sample: Sample }
+
+@external(id: "tests:wire/packet@1")
+pub fn echo(packet: Packet) -> Packet
+
+@external(id: "tests:wire/packet@1")
+pub fn ping() -> void
+
+@external(id: "tests:wire/calc@1")
+pub fn difference(a: i32, b: i32) -> i32
+
+pub fn main() -> i32
+  ping()
+  difference(45, 3)

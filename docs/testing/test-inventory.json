@@ -3,7 +3,7 @@
     "file": "apps/cli/src/__tests__/bindings.test.ts",
     "owner": "cli-contract",
     "disposition": "cli-local",
-    "rationale": "The CLI emits TypeScript and WIT declarations plus an adapter registry with the selected grants."
+    "rationale": "The CLI emits TypeScript, Rust and WIT declarations plus an adapter registry with the selected grants."
   },
   {
     "file": "apps/cli/src/__tests__/cli-dist-smoke.test.ts",
@@ -307,6 +307,12 @@
     "owner": "language-conformance",
     "disposition": "portable-conformance",
     "rationale": "The manifest runner checks portable diagnostics, exported values, ordered interactions, panics and Wasm boundaries in both modes."
+  },
+  {
+    "file": "tests/integration/fixtures/adapters/src/pkg.test.voyd",
+    "owner": "cross-package-integration",
+    "disposition": "cross-package-integration",
+    "rationale": "The adapter lane runs the same Voyd assertions on Node and Wasmtime with generated portable and statically linked Rust providers."
   },
   {
     "file": "tests/integration/src/application.test.ts",

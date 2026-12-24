@@ -27,6 +27,13 @@ jobs:
           cargo fmt --all --check
           cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: npm run test:native
+      - name: Rebuild the portable renderer and exercise the provider author workflow
+        env:
+          RUSTUP_TOOLCHAIN: 1.99.1
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --target wasm32-unknown-unknown
+          npm run build:renderer -w @voyd-lang/markdown -- --check
+          npm run test:adapters
       - name: Verify the mixed workload on the native host
         run: node apps/benchmarks/wasmtime/run.mjs native --quick --targets native
   correctness:

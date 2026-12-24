@@ -1,0 +1,13 @@
+[package]
+name = "voyd-test-wire"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "provider.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }

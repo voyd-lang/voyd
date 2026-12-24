@@ -281,5 +281,54 @@ async fn adapters(p: &Program, contract: &[u8]) -> Result<()> {
         Ok(json!(42))
     })?;
     assert_eq!(run(p, "adapter_failure", &[], grants).await?, 42);
+    cancel_adapter(p, contract).await?;
+    Ok(())
+}
+
+async fn cancel_adapter(p: &Program, contract: &[u8]) -> Result<()> {
+    const ID: &str = "tests:runtime/math@1";
+    let started = Rc::new(Notify::new());
+    let ready = started.clone();
+    let drops = Rc::new(Cell::new(0));
+    let counter = drops.clone();
+    let adapter = Adapter::new(
+        contract,
+        vec![(ID, "triple", Box::new(|_| Ok(json!(21))))],
+        vec![(
+            ID,
+            "remote",
+            Box::new(move |_| {
+                let guard = Pending(counter.clone());
+                ready.notify_one();
+                Box::pin(async move {
+                    let _guard = guard;
+                    std::future::pending().await
+                })
+            }),
+        )],
+    )?;
+    let mut registry = Registry::default();
+    registry.install(adapter, &[ID])?;
+    let mut grants = Grants::default();
+    grants.adapters = registry.grant(&[ID.into()], &["voyd.tests.database".into()])?;
+    let app = Runtime::new(p.instantiate()?);
+    let active = app.run("via_adapter", &[], grants, None);
+    tokio::select! {
+        _ = started.notified() => {},
+        result = active => anyhow::bail!("Expected pending adapter, got {result:?}"),
+        _ = tokio::time::sleep(Duration::from_secs(3)) => anyhow::bail!("Adapter did not start"),
+    }
+    // Cancellation must release the native future and its grant scope,
+    // including after a synchronous provider initialized a shared constant.
+    assert_eq!(drops.get(), 1);
+    fails(
+        app.run("via_adapter", &[], Grants::default(), None).await,
+        "Missing native package adapter",
+    );
+    assert_eq!(
+        app.run("shared_panic", &[], Grants::default(), None)
+            .await?,
+        42
+    );
     Ok(())
 }
