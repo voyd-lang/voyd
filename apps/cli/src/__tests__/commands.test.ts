@@ -17,6 +17,20 @@ import { locate, reportError } from "../diagnostics.js";
 import { discoverTests, entryFile, json } from "../files.js";
 
 describe("CLI command wiring", () => {
+  it("allows -o on a serve invocation with a port override", async () => {
+    const cli = createCli();
+    const action = vi.fn();
+    cli.commands.find((command) => command.name() === "serve")!.action(action);
+    await cli.parseAsync(["serve", "app.voyd", "-o", "--port", "0"], {
+      from: "user",
+    });
+    expect(cli.opts().opt).toBe(true);
+    expect(action.mock.calls[0]!.slice(0, 2)).toMatchObject([
+      "app.voyd",
+      { port: 0 },
+    ]);
+  });
+
   it("preserves grants and package paths around the subcommand", async () => {
     const cli = createCli();
     const action = vi.fn();

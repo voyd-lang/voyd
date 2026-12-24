@@ -1,5 +1,6 @@
 import type { IncomingMessage } from "node:http";
-import type { Context } from "@voyd-lang/js-host";
+import type { Context, ScalarSlot } from "@voyd-lang/js-host";
+import { hasCustomConversion } from "@voyd-lang/lib/data-plan.js";
 import {
   planFor,
   prepareJsonDecoder,
@@ -23,8 +24,10 @@ export type RequestInput = {
 };
 type InputReader = (input: RequestInput) => unknown;
 type Decoder = {
+  plan?: RecordPlan;
   parameters: Parameter[];
   requestBody?: RequestBody;
+  readSync?: (input: RequestInput) => unknown[];
   decode: (execution: Context, input: RequestInput) => Promise<unknown[]>;
 };
 
@@ -46,7 +49,7 @@ export function prepareRequest({
 }): Decoder {
   if (!type) {
     checkPath(pathNames, []);
-    return { parameters: [], decode: async () => [] };
+    return { parameters: [], readSync: () => [], decode: async () => [] };
   }
   const root = requireRecord(planFor(ctx.artifact.types, type), "request");
   const params = root.fields.find((field) => field.name === "params");
@@ -73,22 +76,37 @@ export function prepareRequest({
   const decoder = prepareJsonDecoder(ctx, type);
   stats.decoderPreparations++;
   return {
+    plan: root,
     parameters,
     requestBody,
+    readSync: requestBody || hasCustomConversion(root) ? undefined : readSync,
     async decode(execution, input) {
       const record: Record<string, unknown> = Object.create(null);
       for (const { field, read } of readers) {
         const value = await read(input);
         if (value !== undefined) record[field.name] = value;
       }
-      try {
-        return [decoder(record, execution)];
-      } catch (error) {
-        if (!(error instanceof VoydDataError)) throw error;
-        throw new Rejection(400, error.category + " at " + error.path);
-      }
+      return convert(record, execution);
     },
   };
+
+  function readSync(input: RequestInput) {
+    const record: Record<string, unknown> = Object.create(null);
+    for (const { field, read } of readers) {
+      const value = read(input);
+      if (value !== undefined) record[field.name] = value;
+    }
+    return convert(record, ctx);
+  }
+
+  function convert(record: Record<string, unknown>, execution: Context) {
+    try {
+      return [decoder(record, execution)];
+    } catch (error) {
+      if (!(error instanceof VoydDataError)) throw error;
+      throw new Rejection(400, error.category + " at " + error.path);
+    }
+  }
 }
 
 export class Rejection extends Error {
@@ -216,27 +234,39 @@ function scalarReader(plan: Plan, path: string): Parse {
   switch (plan.scalar) {
     case "String":
       return (text) => text;
-    case "bool":
-      return (text) =>
-        text === "true" ? true : text === "false" ? false : invalid();
+    case "bool": {
+      const read = numberReader(plan.scalar);
+      return (text) => Boolean(read(text) ?? invalid());
+    }
     case "i32":
-      return (text) => (/^-?\d+$/.test(text) ? Number(text) : invalid());
+    case "f32":
+    case "f64": {
+      const read = numberReader(plan.scalar);
+      return (text) => read(text) ?? invalid();
+    }
     case "i64":
       return (text) => (/^-?\d{1,19}$/.test(text) ? BigInt(text) : invalid());
-    case "f32":
-    case "f64":
-      return (text) => {
-        if (!/^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(text)) invalid();
-        const n =
-          plan.scalar === "f32" ? Math.fround(Number(text)) : Number(text);
-        return Number.isFinite(n) ? n : invalid();
-      };
     case "Bytes":
       return (text) => {
         const bytes = Buffer.from(text, "base64");
         return bytes.toString("base64") === text ? bytes : invalid();
       };
   }
+}
+
+/** Shared URL grammar. The DTO or scalar binder checks i32 range separately. */
+export function numberReader(
+  type: ScalarSlot["type"],
+): (text: string) => number | undefined {
+  if (type === "bool")
+    return (text) => (text === "true" ? 1 : text === "false" ? 0 : undefined);
+  if (type === "i32")
+    return (text) => (/^-?\d+$/.test(text) ? Number(text) : undefined);
+  return (text) => {
+    if (!/^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(text)) return;
+    const n = type === "f32" ? Math.fround(Number(text)) : Number(text);
+    return Number.isFinite(n) ? n : undefined;
+  };
 }
 
 async function readBody(field: Field, { request, maxBodyBytes }: RequestInput) {

@@ -9,7 +9,7 @@ import type {
   Span,
 } from "@voyd-lang/js-host";
 import { prepareRequest, Rejection, type RequestInput } from "./decoder.js";
-import { joinRoute, parseTarget, routePattern } from "./path.js";
+import { joinRoute, parseTarget, plainSegments, routePattern } from "./path.js";
 import {
   clientPath,
   jsonReply,
@@ -17,6 +17,7 @@ import {
   textReply,
   type Reply,
 } from "./response.js";
+import { prepareScalarRoute, type ScalarRoute } from "./scalar-route.js";
 import { OpenApi } from "./schema.js";
 
 export type WebRoute = {
@@ -41,6 +42,14 @@ type Resource = {
   path: string;
   pattern: ReturnType<typeof routePattern>;
   handlers: Map<string, Handler>;
+  immediate?: {
+    scalar?: ScalarRoute;
+    run(input: RequestInput): Reply;
+  };
+};
+type ResourceGroup = {
+  all: Map<string, Resource>;
+  dynamic: Resource[];
 };
 type Options = {
   maxBodyBytes: number;
@@ -61,8 +70,8 @@ export class Router {
   };
   readonly api = new OpenApi();
   readonly routes: WebRoute[] = [];
-  readonly #resources = new Map<string, Resource>();
-  readonly #dynamic: Resource[] = [];
+  readonly #byDepth = new Map<number, ResourceGroup>();
+  #hasImmediateRoutes = false;
   #prefix = "/";
   #registering = false;
   constructor(readonly options: Options) {}
@@ -70,8 +79,8 @@ export class Router {
   dispose() {
     // Release the closures and their Wasm instance. Route metadata remains
     // available to callers after the server closes.
-    this.#resources.clear();
-    this.#dynamic.length = 0;
+    this.#byDepth.clear();
+    this.#hasImmediateRoutes = false;
   }
 
   primitives(): Primitives {
@@ -97,7 +106,8 @@ export class Router {
     } finally {
       this.#registering = false;
     }
-    this.#dynamic.sort((a, b) => a.pattern.names.size - b.pattern.names.size);
+    for (const { dynamic } of this.#byDepth.values())
+      dynamic.sort((a, b) => a.pattern.names.size - b.pattern.names.size);
     if (this.options.exposeOpenApi !== false) {
       this.#asset(docsPath, jsonReply(this.api.document));
     }
@@ -110,14 +120,49 @@ export class Router {
     }
   }
 
+  /** A closed callback and its readers run to completion on this turn. No
+   * task, adapter, child operation or suspension can observe a new signal. */
+  tryRespondSync(
+    request: IncomingMessage,
+    signal: AbortSignal,
+  ): Reply | undefined {
+    if (!this.#hasImmediateRoutes || signal.aborted) return;
+    if (request.method !== "GET" && request.method !== "HEAD") return;
+    if (this.options.request?.signal?.aborted) return;
+    const target = request.url ?? "/";
+    const queryAt = target.indexOf("?");
+    const path = queryAt === -1 ? target : target.slice(0, queryAt);
+    const segments = plainSegments(path);
+    if (!segments) return;
+    const resource = this.#match(path, segments);
+    if (!resource?.immediate) return;
+    const { scalar, run } = resource.immediate;
+    if (scalar) return scalar(segments, target, queryAt);
+    try {
+      const { query } = requestTarget(request);
+      return run({
+        request,
+        query,
+        params: resource.pattern.params(segments),
+        maxBodyBytes: this.options.maxBodyBytes,
+      });
+    } catch (error) {
+      return this.#reject(error);
+    }
+  }
+
   async respond(request: IncomingMessage, signal: AbortSignal): Promise<Reply> {
     try {
       return await this.#dispatch(request, signal);
     } catch (error) {
-      if (!(error instanceof Rejection)) throw error;
-      this.stats.rejections++;
-      return jsonReply({ error: error.message }, error.status);
+      return this.#reject(error);
     }
+  }
+
+  #reject(error: unknown) {
+    if (!(error instanceof Rejection)) throw error;
+    this.stats.rejections++;
+    return jsonReply({ error: error.message }, error.status);
   }
 
   async #dispatch(
@@ -129,7 +174,7 @@ export class Router {
     const method = request.method === "HEAD" ? "GET" : request.method;
     const matched = this.#match(path, segments);
     if (!matched) return textReply("Not found", 404);
-    const { handlers, params } = matched;
+    const { handlers, pattern } = matched;
     const handle = handlers.get(method ?? "");
     if (!handle) {
       const allowed = [...handlers.keys()];
@@ -140,6 +185,7 @@ export class Router {
       };
     }
     const { request: grants, maxBodyBytes } = this.options;
+    const params = pattern.params(segments);
     return handle(
       { request, query, params, maxBodyBytes },
       {
@@ -152,14 +198,17 @@ export class Router {
   }
 
   #match(path: string, segments: string[]) {
+    const group = this.#byDepth.get(segments.length);
+    if (!group) return;
+    const { all, dynamic } = group;
     // A literal resource wins over a placeholder, even if its method differs.
-    const fixed = this.#resources.get(path);
-    if (fixed && !fixed.pattern.names.size) {
-      return { handlers: fixed.handlers, params: new Map<string, string>() };
+    // Avoid hashing arbitrary paths at depths with no literal resources.
+    if (all.size !== dynamic.length) {
+      const fixed = all.get(path);
+      if (fixed && !fixed.pattern.names.size) return fixed;
     }
-    for (const { pattern, handlers } of this.#dynamic) {
-      const params = pattern.match(segments);
-      if (params) return { handlers, params };
+    for (const resource of dynamic) {
+      if (resource.pattern.matches(segments)) return resource;
     }
   }
 
@@ -191,7 +240,8 @@ export class Router {
   }): void {
     this.#checkActive();
     const path = joinRoute(this.#prefix, suffix);
-    const { pattern, handlers } = this.#resource(path, method);
+    const resource = this.#resource(path, method);
+    const { pattern, handlers } = resource;
 
     const signature = ctx.artifact.functions[handler.target];
     const args = signature.params.slice(handler.captures.length);
@@ -235,6 +285,31 @@ export class Router {
       responses: response.responses,
       "x-voyd-effects": effects,
     };
+    const { readSync } = request;
+    const { encodeSync, jsonPayload } = response;
+    if (method === "GET" && readSync && encodeSync) {
+      const callback = ctx.prepareCallback?.(handler);
+      if (callback) {
+        this.#hasImmediateRoutes = true;
+        resource.immediate = {
+          scalar:
+            callback.scalar && jsonPayload
+              ? prepareScalarRoute({
+                  callback: callback.scalar,
+                  request: request.plan,
+                  payload: jsonPayload,
+                  positions: pattern.positions,
+                  stats: this.stats,
+                })
+              : undefined,
+          run: (input) => {
+            const args = readSync(input);
+            this.stats.callbacks++;
+            return encodeSync(callback.invoke(args));
+          },
+        };
+      }
+    }
     // The request task owns custom DTO conversions as well as the body.
     // Startup adapters and locally installed handlers stay out of all three.
     handlers.set(method, (input, grants) =>
@@ -254,7 +329,12 @@ export class Router {
 
   #resource(path: string, method: string): Resource {
     const pattern = routePattern(path);
-    const other = this.#resources.get(pattern.key);
+    let group = this.#byDepth.get(pattern.depth);
+    if (!group) {
+      group = { all: new Map(), dynamic: [] };
+      this.#byDepth.set(pattern.depth, group);
+    }
+    const other = group.all.get(pattern.key);
     if (other) {
       if (other.handlers.has(method))
         throw new Error("Duplicate " + method + " route " + path);
@@ -263,8 +343,8 @@ export class Router {
       return other;
     }
     const resource = { path, pattern, handlers: new Map<string, Handler>() };
-    this.#resources.set(pattern.key, resource);
-    if (pattern.names.size) this.#dynamic.push(resource);
+    group.all.set(pattern.key, resource);
+    if (pattern.names.size) group.dynamic.push(resource);
     return resource;
   }
 

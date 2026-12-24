@@ -1,7 +1,23 @@
 import type { RequestGrants } from "./runtime/options.js";
-import type { Artifact, Metrics, Site, Span } from "@voyd-lang/lib/abi.js";
-export type { Artifact, Metrics, Site, Span };
+import type {
+  Artifact,
+  Metrics,
+  ScalarSlot,
+  Site,
+  Span,
+} from "@voyd-lang/lib/abi.js";
+export type { Artifact, Metrics, ScalarSlot, Site, Span };
 export type Closure = { target: string; captures: unknown[] };
+export type ScalarCallback = {
+  inputs: readonly ScalarSlot[];
+  results: readonly ScalarSlot[];
+  invoke(values: readonly number[]): readonly number[];
+};
+export type PreparedCallback = {
+  /** Uses the same values as Context.invoke and completes synchronously. */
+  invoke(args: unknown[]): unknown;
+  scalar?: ScalarCallback;
+};
 export type Place<T = unknown> = { get(): T; set(value: T): void };
 export type Context = {
   signal?: AbortSignal;
@@ -13,6 +29,8 @@ export type Context = {
   metrics: Metrics;
   invoke(fn: Closure, args: unknown[]): unknown;
   invokeSync(fn: Closure, args: unknown[]): unknown;
+  /** Resolve once at registration. Hosts without the optional ABI can decline. */
+  prepareCallback?(fn: Closure): PreparedCallback | undefined;
   panic(span: Span, message: string): never;
 };
 export type Primitive = (ctx: Context, site: Site, args: any[]) => unknown;

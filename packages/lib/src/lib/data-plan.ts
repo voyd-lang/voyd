@@ -48,6 +48,31 @@ const scalars = [
 export type Scalar = (typeof scalars)[number];
 const plans = new WeakMap<Types, Map<string, Plan>>();
 
+/** A custom read or write reenters user code. Check the full graph once
+ * when deciding whether a conversion can run without a request context. */
+export function hasCustomConversion(root: Plan): boolean {
+  const pending = new Set([root]);
+  for (const plan of pending) {
+    switch (plan.kind) {
+      case "custom":
+        return true;
+      case "array":
+        pending.add(plan.element);
+        break;
+      case "tuple":
+        plan.items.forEach((item) => pending.add(item));
+        break;
+      case "record":
+        plan.fields.forEach((field) => pending.add(field.type));
+        break;
+      case "union":
+        plan.variants.forEach((variant) => pending.add(variant.payload));
+        break;
+    }
+  }
+  return false;
+}
+
 /**
  * Close every edge before exposing the graph. An empty collection or an
  * unselected variant must not conceal a private or unsupported field.

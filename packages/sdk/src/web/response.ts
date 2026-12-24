@@ -1,6 +1,12 @@
 import type { Context } from "@voyd-lang/js-host";
-import { encodeJson, planFor, toHost } from "@voyd-lang/js-host/data.js";
+import {
+  encodeJson,
+  planFor,
+  toHost,
+  type Plan,
+} from "@voyd-lang/js-host/data.js";
 import { typeOf } from "@voyd-lang/js-host/values.js";
+import { hasCustomConversion } from "@voyd-lang/lib/data-plan.js";
 import { renderVxToString } from "@voyd-lang/vx-dom/server";
 import type { Content, OpenApi, Operation, Schema } from "./schema.js";
 
@@ -51,9 +57,12 @@ export function prepareResponse({
   const views = new Map<string, string>();
   const shapes = new Map(alternatives.map((key) => [canonical(key), key]));
   let explicitStatus = false;
+  let jsonPayload: Plan | undefined;
+  let readsUserData = false;
   for (const [id, key] of shapes) {
     if (id === "void") continue;
     const result = planFor(types, key);
+    readsUserData ||= hasCustomConversion(result);
     if (id.startsWith("Html::") && result.kind === "record") {
       views.set(id, types[id].name);
       content["text/html"] ??= { schema: { type: "string" } };
@@ -68,6 +77,7 @@ export function prepareResponse({
       explicitStatus = true;
       const payload = result.fields.find((field) => field.name === "value");
       if (!payload) throw new Error("Missing JSON payload type");
+      if (!info?.variants && !payload.optional) jsonPayload = payload.type;
       add("application/json", api.schema(payload.type));
     } else
       throw new Error(
@@ -80,15 +90,29 @@ export function prepareResponse({
     responses.default = { description: "Status set by the handler", content };
   }
 
-  async function encode(execution: Context, value: unknown): Promise<Reply> {
-    if (type === "void") return textReply("", 204);
+  function convert(execution: Context, value: unknown) {
+    if (type === "void") return { id: type, data: undefined };
     const id = info?.kind === "union" ? typeOf(value) : type;
     const key = shapes.get(id);
     if (!key) throw new Error("Unexpected route response type " + id);
-    const data = toHost(execution, key, value);
+    return { id, data: toHost(execution, key, value) };
+  }
+
+  async function encode(execution: Context, value: unknown): Promise<Reply> {
+    const { id, data } = convert(execution, value);
     const view = views.get(id);
     if (view)
       return renderView({ ...(data as object), $variant: view }, client);
+    return reply(id, data);
+  }
+
+  function encodeSync(value: unknown) {
+    const { id, data } = convert(ctx, value);
+    return reply(id, data);
+  }
+
+  function reply(id: string, data: unknown): Reply {
+    if (id === "void") return textReply("", 204);
     if (id === "String") return textReply(data as string);
     if (id === "Bytes")
       return {
@@ -107,17 +131,34 @@ export function prepareResponse({
       content_type: string;
       value: unknown;
     };
-    if (status < 200 || status > 599)
-      throw new Error("Invalid HTTP response status " + status);
     return id === "pkg::web::Response"
-      ? { status, body, contentType: content_type }
+      ? { status: checkedStatus(status), body, contentType: content_type }
       : jsonReply(payload, status);
   }
-  return { encode, responses };
+  return {
+    encode,
+    responses,
+    jsonPayload,
+    encodeSync: views.size || readsUserData ? undefined : encodeSync,
+  };
 }
 
-export function jsonReply(data: unknown, status = 200): Reply {
-  return { status, contentType: json, body: encodeJson(data) };
+export function jsonReply(
+  data: unknown,
+  status = 200,
+  encode = encodeJson,
+): Reply {
+  return {
+    status: checkedStatus(status),
+    contentType: json,
+    body: encode(data),
+  };
+}
+
+function checkedStatus(status: number) {
+  if (status < 200 || status > 599)
+    throw new Error("Invalid HTTP response status " + status);
+  return status;
 }
 
 async function renderView(tree: unknown, client: boolean): Promise<Reply> {

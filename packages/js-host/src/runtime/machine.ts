@@ -1,4 +1,5 @@
 import type { Signature } from "@voyd-lang/lib/abi.js";
+import { scalarPlan } from "@voyd-lang/lib/scalar-entry.js";
 import type {
   RuntimeExports,
   callbackExports,
@@ -9,6 +10,7 @@ import type {
   Closure,
   Context,
   Metrics,
+  PreparedCallback,
   Site,
   Span,
 } from "../contract.js";
@@ -17,6 +19,7 @@ import { located, VoydPanic } from "./errors.js";
 import type { NativeAdapters } from "./native.js";
 import type { RequestGrants } from "./options.js";
 import { drive } from "./requests.js";
+import { bindScalarCallback } from "./scalar-callback.js";
 import {
   checkCancelled,
   combinedSignal,
@@ -63,6 +66,42 @@ export class Machine {
 
   metric(key: keyof Metrics | "liveFrames"): number {
     return Number(this.dispatch("$metric." + key, [])) >>> 0;
+  }
+
+  /** Only a closed, import-free Wasm call can bypass task setup. It cannot
+   * leave the instance, acquire grants or suspend on a host operation. */
+  prepareCallback(ctx: Invocation, fn: Closure): PreparedCallback | undefined {
+    if (this.bindings) return;
+    const target = fn.target;
+    if (!Object.hasOwn(this.artifact.functions, target)) return;
+    const signature = this.artifact.functions[target];
+    const entry = signature.callback;
+    if (
+      entry?.version !== 1 ||
+      signature.suspending ||
+      signature.effects.length
+    )
+      return;
+    const bound = { target, captures: [...fn.captures] };
+    if (entry.captures !== bound.captures.length) return;
+    const captures = this.bridge.captures(fn, bound);
+    if (captures === undefined) return;
+    const closed = ctx.restricted();
+    const prepared: PreparedCallback = {
+      invoke: (args) => closed.invoke(bound, args),
+    };
+    if (!entry.scalar) return prepared;
+    const plan = scalarPlan(this.artifact.types, signature, entry.captures);
+    if (!plan) return prepared;
+    prepared.scalar = bindScalarCallback({
+      inputs: plan.inputs,
+      results: plan.results,
+      captures,
+      signal: closed.signal,
+      entry: this.exported(entry.scalar),
+      onTrap: (error) => located(this.trap(error), signature.span),
+    });
+    return prepared;
   }
 
   /** Application entry signatures come from the compiled module. Every
@@ -182,6 +221,10 @@ export class Invocation implements Context {
 
   invokeSync(fn: Closure, args: unknown[]) {
     return this.restricted().invoke(fn, args);
+  }
+
+  prepareCallback(fn: Closure) {
+    return this.machine.prepareCallback(this, fn);
   }
 
   /** Closed initializers and synchronous callbacks may call a declared

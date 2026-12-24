@@ -13,8 +13,11 @@ export type {
   Context,
   Metrics,
   Place,
+  PreparedCallback,
   Primitive,
   Primitives,
+  ScalarCallback,
+  ScalarSlot,
   Site,
   Span,
 } from "./contract.js";

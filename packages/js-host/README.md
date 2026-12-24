@@ -71,6 +71,23 @@ compiled Wasm as trusted. Run untrusted workloads in a separate worker or
 process with resource limits. Cooperative cancellation cannot interrupt a
 CPU-bound Wasm loop or force third-party JavaScript to stop.
 
+## Prepare a closed callback
+
+A trusted primitive receiving a Voyd closure can call
+`const prepared = ctx.prepareCallback?.(closure)` once. If available,
+`prepared.invoke(args)` accepts the usual host values and completes
+synchronously. Otherwise use `ctx.invoke(closure, args)` in the normal
+execution context, including any required task and grants.
+
+For a compatible signature, `prepared.scalar` also provides input and output
+slots with field paths and numeric types. Match both lists against the host's
+schema before choosing this entry. Pass one number per input slot, using
+`0` and `1` for booleans. `prepared.scalar.invoke(numbers)` returns one list
+of result numbers, even for a single scalar. The instance keeps the captures.
+Do not retry a failed call through another entry. A callback can update a
+shared reference before raising a panic. See the [ABI](../../docs/rewrite/abi.md)
+for the versioned contract.
+
 ## Observe a run
 
 `runManaged(options)` accepts the same options as `runWasm(options)`. It returns

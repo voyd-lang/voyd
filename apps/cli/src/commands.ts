@@ -52,7 +52,9 @@ export const createCli = (): Command => {
     .option("--emit-wasm-text", "print the Wasm text representation")
     .option("--measure", "instrument and run, printing the result and counters")
     .addOption(
-      new Option("--opt", "enable release optimization").conflicts("optLevel"),
+      new Option("-o, --opt", "enable release optimization").conflicts(
+        "optLevel",
+      ),
     )
     .addOption(
       new Option("--opt-level <level>", "optimization level").choices([

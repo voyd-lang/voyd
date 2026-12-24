@@ -33,6 +33,8 @@ pub fn main() -> i32
   distance(8, 50)
 ```
 
+Use `-o` (or `--opt`) for a release build. For example, `voyd -o --run example.voyd` runs the optimized program. Use `voyd serve server.voyd -o` with a [typed HTTP server](docs/rewrite/web.md). The SDK accepts `optimize: true` for the same pipeline.
+
 Start [Reading Room](docs/rewrite/application.md) with `npm run example`. Open [localhost](http://127.0.0.1:3000/) and switch libraries. [The application](examples/reading-room/src/main.voyd) has typed GET and POST routes, checked input, recoverable errors, server rendering and a hydrated view. [Its library module](examples/reading-room/src/library.voyd) substitutes two implementations of a trait and keeps a dictionary snapshot.
 
 ```sh
@@ -53,7 +55,7 @@ Run `node apps/cli/bin/vt.js bootstrap my-project --template console` to create 
 - [Standard library](docs/rewrite/stdlib.md), [web](docs/rewrite/web.md), [VX](docs/rewrite/vx.md) and [data formats](docs/rewrite/data.md)
 - [Compiler boundary](docs/architecture/codegen-semantics-boundary.md), [runtime ABI](docs/rewrite/abi.md) and [design decisions](docs/rewrite/decisions.md)
 - [Rewrite verification, results and commands for a fresh clone](docs/rewrite/verification.md)
-- [HTTP server and raytracing benchmarks against Rust, Swift, Java and Go](apps/benchmarks/README.md)
+- [HTTP server and raytracing benchmarks against JavaScript, Rust, Swift, Java and Go](apps/benchmarks/README.md)
 
 ## Check the checkout
 

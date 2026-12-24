@@ -1,6 +1,6 @@
 # Embedding a Voyd module
 
-Voyd emits a WebAssembly module that owns its values, code, handlers and suspended computations. The engine needs WasmGC, reference types, tail calls, bulk memory and sign extension. The host supplies services and scheduling. Execution needs no JavaScript engine, stack switching, exception handling, WASI, exported table or public linear memory.
+Voyd emits a WebAssembly module that owns its values, code, handlers and suspended computations. The engine needs WasmGC, reference types, tail calls, bulk memory and sign extension. Release builds can also use multivalue returns. The host supplies services and scheduling. Execution needs no JavaScript engine, stack switching, exception handling, WASI, exported table or public linear memory.
 
 The [metadata contract](../../packages/lib/src/lib/abi.ts) is UTF-8 JSON in a single `voyd.2` custom section. The [export signatures](../../packages/lib/src/lib/wasm-exports.ts) describe parameter types followed by the result. Recompile artifacts from earlier section versions. The external package adapter contract has its own version.
 
@@ -86,6 +86,20 @@ Keep each handle with its originating instance. A second use or consumption in a
 The module keeps closure captures, trait witnesses, writable places and table storage private. First-class targets use a function token and a vector containing captures followed by arguments. `$apply` returns an outcome. `$sync` enforces a synchronous callback boundary. Only functions referenced by closures, runtime dispatch, initializers or type witnesses have dynamic table entries. The linker omits accessor groups that cannot be used by the module.
 
 There is one optional import, `voyd.external(site: i32, args: eqref) -> eqref`. It exists for a linked synchronous `@external` declaration. For example, a key witness or data conversion can synchronously call a granted adapter. The embedder checks the interface, exact signature and capability list before servicing a call. An external declaration with effects returns a request. Tasks, web services and other unhandled operations also use requests. Pure language values, text, reflection, MessagePack, JSON, local handlers and closures execute inside Wasm.
+
+## Prepared callbacks
+
+Release builds may set `artifact.functions[target].callback` on closures that can cross the host boundary. This optional `voyd.2` extension preserves the ordinary token and argument-vector path. Hosts that lack support for the metadata version can ignore it. The JS adapter API exposes `ctx.prepareCallback?.(closure)`. It returns `undefined` when the host cannot certify this closure and instance. A prepared callback's `invoke(args)` accepts the same values as `ctx.invoke(closure, args)` and completes synchronously.
+
+Version 1 requires an empty outward effect row, a non-suspending call graph and an instance without synchronous adapter imports. Callers must check cancellation and separately account for any work surrounding the call. The web SDK can complete GET and HEAD requests on the listener turn when both conversions are synchronous and contain no custom DTO hooks. Request bodies, custom adapters and asynchronous operations retain the usual request scope.
+
+The optional `callback.scalar` names an auxiliary Wasm export. Its spelling is private. Read the name from metadata. The first argument is the opaque `eqref` returned by `$captures` for this closure, holding exactly `callback.captures` leading parameters. Keep it in the same instance. Remaining arguments and results follow the [shared traversal](../../packages/lib/src/lib/scalar-entry.ts).
+
+- After captures, accept zero or one source argument. The result and any input must be a scalar or a tree of required public record or object fields. Traverse `artifact.types[type].fields` depth first in metadata order. Each input or result tree is limited to 64 nodes and eight levels below the root. Custom conversions, optional fields and recursive shapes use the ordinary ABI.
+- Pass `i32`, `f32` and `f64` natively. Pass `bool` as `i32` with exactly 0 or 1. Validate ranges before the call. A single result uses one Wasm result. Multiple results use the multivalue convention.
+- In JS, `prepared.scalar.inputs` and `prepared.scalar.results` describe the field paths and types. Bind by path because two source aliases can use different field orders. `prepared.scalar.invoke(numbers)` always returns a list. Never retry with a different entry after invocation. A callback may have updated a captured reference before failing.
+
+Direct record layouts and unboxed arrays stay inside Wasm. Use `$keys`, `$values`, `$size` and `$item` exactly as for an unoptimized artifact. Accessor results can be freshly materialized projections. Their identity is private.
 
 ## Failure and cleanup
 

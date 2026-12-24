@@ -13,6 +13,10 @@ Base `c3d72f9d1ad319cb680cb596e6d78c34aaa65b2f` on main, matching the historical
 
 Use Node 26, npm 11 and the locked dependencies. Run `npm ci --include=optional`, `npm run build`, then `node apps/cli/bin/vt.js --run example.voyd` for 42 or `npm run example` for [Reading Room](application.md). Use `npm run bundle:sources` after changing the bundled libraries. See [decisions](decisions.md), [coverage](checklist.md), [test migration](test-migration.md) and [measurements](values.md).
 
+## Release optimizer
+
+The compiler and host now run the unmodified benchmark routes through compiler-planned, synchronous callback entries. Typed WasmGC records, scalar replacement across private functions, primitive array storage, optional fusion and known-witness calls run only in release mode. The first paired HTTP runs reached the [server study](server-performance.md) target. Both builds passed the 277 standard language checks. Independent probes exposed an argument re-read at the host boundary and a pipelining order change on sockets with earlier asynchronous requests. Regression tests cover both fixes.
+
 ## Installation and application workloads
 
 Started from clean `563c8d04`. After `npm ci`, use `npm run install:global` to build and install a self-contained npm distribution with both CLI commands. Verified the installed commands outside the repository, including a POSIX installation pinned to Node 26 with no Node on PATH. The [Binaryen stress probe](../../tests/performance/README.md) validated and resumed ten modules after eight compiler heap resizes.

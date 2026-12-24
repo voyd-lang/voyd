@@ -45,6 +45,24 @@ export class Bridge {
     return this.#readVector(vec, (ref) => this.unpack(ref));
   }
 
+  /** Bind only the original environment of a closure from this instance.
+   * A host-constructed or edited Closure still works via the checked ABI. */
+  captures(handle: Closure, fn: Closure): unknown {
+    const w = this.#wasm;
+    const ref = this.#handles.get(handle);
+    if (!ref || w.$kind(ref) !== Kind.Closure) return;
+    if (this.#name(w.$target(ref)) !== fn.target) return;
+    const vector = w.$captures(ref);
+    if (w.$len(vector) !== fn.captures.length) return;
+    for (let i = 0; i < fn.captures.length; i++) {
+      const handle = fn.captures[i];
+      const raw =
+        handle === undefined ? null : this.#handles.get(handle as object);
+      if (raw !== w.$at(vector, i)) return;
+    }
+    return vector;
+  }
+
   /** Keep captures and results in Wasm across an asynchronous host call. */
   raw(ref: unknown): unknown {
     if (ref == null) return undefined;

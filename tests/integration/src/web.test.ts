@@ -1,4 +1,11 @@
-import { createSdk, type ServeWebAppOptions } from "@voyd-lang/sdk";
+import { channel } from "node:diagnostics_channel";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { createConnection } from "node:net";
+import {
+  createSdk,
+  type ServeWebAppOptions,
+  type ServeWebAppSuccessResult,
+} from "@voyd-lang/sdk";
 import { expect, it } from "vitest";
 
 // Both builds use the same source. The listener retains the original Wasm
@@ -21,6 +28,12 @@ type UserRequest = {
   query: { verbose?: bool }
 }
 
+type Inspect = {
+  params: { first: i32, last: i32 },
+  query: { status: i32, enabled: bool }
+}
+object Sample { pub last: i32, pub first: i32, pub enabled: bool, pub offset: i32 }
+
 fn users(): Routes -> void
   get("/users/:id") do(req: UserRequest):
     let id = Reader::read(req.params.id)
@@ -28,15 +41,33 @@ fn users(): Routes -> void
 
 pub fn main(): HttpServer -> void
   let health = "alive"
+  let offset = 13
+  let adjust = (value: i32) => value + offset
+  let visits = Ref(0)
   serve(port: 3000) do:
     get("/health") do:
       health
+    get("/visits") do:
+      visits.update() do(~count):
+        count += 1
+      json({ count: visits.get() })
     group("/api") do:
       users()
       post("/users/import") do:
         no_content()
     get("/private") do:
       Secrets::read()
+    get("/readings/:last/:first") do(req: Inspect):
+      if req.query.status == 599:
+        panic("reading unavailable")
+      let sample = Sample { last: req.params.last, first: req.params.first, enabled: req.query.enabled, offset: adjust(0) }
+      json(sample, status: req.query.status)
+    post("/readings/3/4") do:
+      no_content()
+    post("/readings/5/:id") do(req: { params: { id: i32 } }):
+      json(req.params.id)
+    get("/scale/:by") do(req: { params: { by: f32 }, query: { amount: f32 } }):
+      json(req.query.amount / req.params.by)
 `;
 
 const sdk = createSdk();
@@ -84,8 +115,10 @@ it.each([false, true])(
     const get = (path: string) => fetch(app.url + path);
     try {
       await app.ready;
-      expect(app.stats.decoderPreparations).toBe(1);
-      expect(await (await get("/health")).text()).toBe("alive");
+      expect(app.stats.decoderPreparations).toBe(4);
+      const health = await observeResponse(app, "/health", optimize);
+      expect(await health.text()).toBe("alive");
+      await checkPipelinedRequests(app.port);
       // A literal resource cannot fall through to the numeric placeholder.
       expect((await get("/api/users/import")).status).toBe(405);
       expect(
@@ -115,7 +148,7 @@ it.each([false, true])(
       expect(reads).toEqual([42, 7, -1]);
       expect(app.stats).toEqual({
         callbacks: before,
-        decoderPreparations: 1,
+        decoderPreparations: 4,
         rejections: 4,
       });
 
@@ -174,6 +207,7 @@ it.each([false, true])(
         id: 21,
         verbose: true,
       });
+      await checkScalarRoutes(app, optimize, errors);
       await app.close();
       expect(signal.aborted).toBe(true);
       expect(await interrupted).toBe(true);
@@ -184,6 +218,147 @@ it.each([false, true])(
     await app.closed;
   },
 );
+
+async function checkPipelinedRequests(port: number) {
+  // The first request needs full percent decoding. A later immediate
+  // callback on this socket must not update the shared counter first.
+  const first = await pipeline(
+    port,
+    "GET /%76isits HTTP/1.1\r\nHost: localhost\r\n\r\n",
+  );
+  expect(first).toEqual(['{"count":1}', '{"count":2}']);
+  // An immediate response must allow a subsequent request even when the
+  // client sent a body larger than Node's stream high-water mark.
+  const body = "x".repeat(131072);
+  const next = await pipeline(
+    port,
+    `GET /visits HTTP/1.1\r\nHost: localhost\r\nContent-Length: ${body.length}\r\n\r\n${body}`,
+  );
+  expect(next).toEqual(['{"count":3}', '{"count":4}']);
+}
+
+async function pipeline(port: number, first: string) {
+  const socket = createConnection(port, "127.0.0.1");
+  socket.setTimeout(3000, () =>
+    socket.destroy(new Error("No pipelined replies")),
+  );
+  socket.write(
+    first +
+      "GET /visits HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+  );
+  let data = "";
+  for await (const chunk of socket) data += chunk;
+  return data.match(/\{"count":\d+\}/g);
+}
+
+async function observeResponse(
+  app: ServeWebAppSuccessResult,
+  path: string,
+  optimize: boolean,
+) {
+  // A successful closed callback ends the response before Node's first
+  // microtask. This observes real dispatch without adding a public SDK knob.
+  const requests = channel("http.server.request.start");
+  let synchronous: boolean | undefined;
+  const observe = (event: unknown) => {
+    const { request, response } = event as {
+      request: IncomingMessage;
+      response: ServerResponse;
+    };
+    if (request.socket.localPort !== app.port || request.url !== path) return;
+    queueMicrotask(() => {
+      synchronous = response.writableEnded;
+    });
+  };
+  requests.subscribe(observe);
+  const reply = await fetch(app.url + path).finally(() =>
+    requests.unsubscribe(observe),
+  );
+  expect(synchronous).toBe(optimize);
+  return reply;
+}
+
+async function checkScalarRoutes(
+  app: ServeWebAppSuccessResult,
+  optimize: boolean,
+  errors: unknown[],
+) {
+  const get = (path: string) => fetch(app.url + path);
+  const query = "?status=201&enabled=true";
+  const path = "/readings/42/-2" + query;
+  const expected = '{"last":42,"first":-2,"enabled":true,"offset":13}';
+  const reply = await observeResponse(app, path, optimize);
+  expect(reply.status).toBe(201);
+  expect(reply.headers.get("content-type")).toBe(
+    "application/json; charset=utf-8",
+  );
+  expect(reply.headers.get("x-content-type-options")).toBe("nosniff");
+  expect(await reply.text()).toBe(expected);
+  const head = await fetch(app.url + path, { method: "HEAD" });
+  expect(head.status).toBe(201);
+  expect(head.headers.get("content-length")).toBe(String(expected.length));
+  expect(await head.text()).toBe("");
+  expect(
+    await (await get("/readings/%34%32/-2?enabled=tr%75e&status=201")).text(),
+  ).toBe(expected);
+  expect(
+    await (
+      await get("/readings/-2147483648/2147483647?status=200&enabled=false")
+    ).json(),
+  ).toMatchObject({
+    last: -2147483648,
+    first: 2147483647,
+    enabled: false,
+  });
+  expect(await (await get("/scale/2?amount=1e%2B2")).json()).toBe(50);
+  expect(await (await get("/scale/2?amount=1.5")).json()).toBe(0.75);
+  const before = { ...app.stats };
+  for (const target of ["/readings/3/4", "/readings/5/6"]) {
+    const rejected = await get(target + query);
+    expect(rejected.status).toBe(405);
+    expect(rejected.headers.get("allow")).toBe("POST");
+  }
+  const invalid = [
+    ["/readings/2147483648/1" + query, "TypeMismatch at $.params.last"],
+    ["/readings/1/%2F" + query, "Invalid request target"],
+    ["/readings/1/2?status=200&enabled=1", "Invalid bool at $.query.enabled"],
+    [path + "&enabled=false", "Duplicate $.query.enabled"],
+    [path + "&other=0", "Unexpected query parameter other"],
+    [path + "%zz", "Invalid request target"],
+    ["/readings/1/2?status=200", "Missing $.query.enabled"],
+    ["/scale/2?amount=1e+2", "Invalid f32 at $.query.amount"],
+  ];
+  for (const [target, error] of invalid) {
+    const rejected = await get(target);
+    expect(rejected.status).toBe(400);
+    expect(await rejected.json()).toEqual({ error });
+  }
+  expect(app.stats).toEqual({
+    ...before,
+    rejections: before.rejections + invalid.length,
+  });
+
+  for (const target of [
+    "/readings/1/2?status=599&enabled=true",
+    "/readings/1/2?status=600&enabled=true",
+    "/scale/0?amount=1",
+  ]) {
+    const failure = await get(target);
+    expect(failure.status).toBe(500);
+    expect(await failure.text()).toBe("Internal server error");
+  }
+  expect(errors.slice(-3)).toMatchObject([
+    {
+      name: "VoydPanic",
+      message: "reading unavailable",
+      span: { start: source.indexOf('panic("reading unavailable")') },
+    },
+    { message: "Invalid HTTP response status 600" },
+    { name: "VoydDataError", category: "TypeMismatch", path: "$" },
+  ]);
+  expect(await (await get(path)).text()).toBe(expected);
+  expect(app.stats.callbacks).toBe(before.callbacks + 4);
+}
 
 it.each([false, true])(
   "renders the selected HTML variant in a union of route responses (optimize=%s)",
@@ -249,8 +424,13 @@ it("rejects a path mismatch during registration, before listening", async () => 
 
 it("applies the DTO wire contract and body limit before running the handler", async () => {
   const stop = new AbortController();
+  const requests = new AbortController();
+  const errors: unknown[] = [];
   const app = await start({
+    optimize: true,
     run: { signal: stop.signal },
+    request: { signal: requests.signal },
+    onRequestError: (error) => errors.push(error),
     maxBodyBytes: 96,
     exposeOpenApi: false,
     source: `
@@ -287,6 +467,8 @@ fn store(request: Entry) -> Json<Payload>
 
 pub fn main(): HttpServer -> void
   serve(port: 0) do:
+    get("/healthy") do:
+      json(true)
     post("/entries", store)
     get("/tags") do(req: { headers: { x_user: String }, query: ByTag }):
       json({ user: req.headers.x_user, tags: req.query.tag })
@@ -357,6 +539,13 @@ pub fn main(): HttpServer -> void
       callbacks: 2,
       rejections: 5,
     });
+    expect(await (await fetch(app.url + "/healthy")).json()).toBe(true);
+    requests.abort("request grant revoked");
+    expect((await fetch(app.url + "/healthy")).status).toBe(500);
+    expect(errors).toMatchObject([
+      { name: "CancelledRunError", reason: "request grant revoked" },
+    ]);
+    expect(app.stats.callbacks).toBe(3);
   } finally {
     stop.abort();
     await expect(app.closed).rejects.toMatchObject({

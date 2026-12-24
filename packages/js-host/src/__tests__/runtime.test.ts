@@ -8,6 +8,7 @@ import {
   type Artifact,
 } from "../index.js";
 import { Invocation, Machine } from "../runtime/machine.js";
+import { bindScalarCallback } from "../runtime/scalar-callback.js";
 import { taskPrimitives } from "../runtime/task-operations.js";
 import { TaskGroup } from "../runtime/task.js";
 
@@ -72,6 +73,52 @@ describe("host isolation", () => {
     tests: [],
     instrument: false,
   };
+
+  it("passes the exact scalar values checked before entering Wasm", () => {
+    const controller = new AbortController();
+    const captures = {};
+    let calls = 0;
+    const callback = bindScalarCallback({
+      inputs: [
+        { type: "i32", path: ["count"] },
+        { type: "bool", path: ["include"] },
+        { type: "f32", path: ["scale"] },
+      ],
+      results: [{ type: "i32", path: [] }],
+      captures,
+      signal: controller.signal,
+      entry: (environment: unknown, count: number) => {
+        expect(environment).toBe(captures);
+        calls++;
+        return count;
+      },
+      onTrap: (error) => error,
+    });
+    for (const args of [
+      [1, 1],
+      [2147483648, 1, 1],
+      [1, 2, 1],
+      [1, 0, Number.MAX_VALUE],
+      [1, 1, NaN],
+    ])
+      expect(() => callback.invoke(args)).toThrow(TypeError);
+    let reads = 0;
+    const inputs = [0, 1, 0.5];
+    Object.defineProperty(inputs, 0, { get: () => ++reads });
+    Object.defineProperty(inputs, Symbol.iterator, {
+      value: () => [42][Symbol.iterator](),
+    });
+    expect(callback.invoke(inputs)).toEqual([1]);
+    expect(reads).toBe(1);
+    Object.defineProperty(inputs, 1, {
+      get() {
+        controller.abort();
+        return 0;
+      },
+    });
+    expect(() => callback.invoke(inputs)).toThrow(CancelledRunError);
+    expect(calls).toBe(1);
+  });
 
   it("rejects raw modules missing Voyd metadata", () => {
     const module = new WebAssembly.Module(
