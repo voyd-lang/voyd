@@ -128,7 +128,7 @@ try {
     const result = JSON.parse(
       cli([...args, "--runtime", runtime, ...grants, ...flags]).stdout,
     );
-    assert.equal(result.passed, 6);
+    assert.equal(result.passed, 7);
     return result;
   }
   const node = check("node");
@@ -160,7 +160,7 @@ try {
     1,
   );
   const report = JSON.parse(restricted.stdout);
-  assert.equal(report.passed, 4);
+  assert.equal(report.passed, 5);
   const failure = report.results.find(
     (test) => test.status === "failed" && test.error.includes(interfaces[1]),
   );

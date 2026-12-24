@@ -1,4 +1,12 @@
-use src::{ Sample, Packet, Marker, Identifier, echo, mark, mirror, ping, difference, map, double_ids }
+use src::{ Sample, Packet, Marker, Identifier, echo, reply, mark, mirror, ping, difference, map, double_ids }
+
+test "a successful provider call preserves both arms of a Voyd Result":
+  match reply(Err { error: "bad input" })
+    Err { error }: assert(error == "bad input")
+    Ok: assert(false)
+  match reply(Ok { value: 42 })
+    Ok { value }: assert(value == 42)
+    Err: assert(false)
 
 test "custom representations are converted in both directions":
   let ids = double_ids([Identifier { raw: 5 }])

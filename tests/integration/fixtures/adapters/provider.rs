@@ -17,6 +17,10 @@ impl bindings::Adapter for Wire {
         Ok(packet)
     }
 
+    fn reply(&self, data: bindings::ReplyArg0) -> Result<bindings::ReplyArg0> {
+        Ok(data)
+    }
+
     fn ping(&self) -> Result<()> {
         Ok(())
     }

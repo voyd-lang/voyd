@@ -41,6 +41,9 @@ pub fn mark(value: Marker) -> Marker
 pub fn echo(packet: Packet) -> Packet
 
 @external(id: "tests:wire/packet@1")
+pub fn reply(data: Result<i32, String>) -> Result<i32, String>
+
+@external(id: "tests:wire/packet@1")
 pub fn ping() -> void
 
 @external(id: "tests:wire/packet@1")
