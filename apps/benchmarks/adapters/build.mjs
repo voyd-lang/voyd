@@ -1,5 +1,5 @@
 // Use an installed fixture so package lookup and packaging match real consumers.
-import { cpSync, mkdirSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 
@@ -29,6 +29,16 @@ cli(
   join(pkg, "values.wasm"),
 );
 cli("build", "main.voyd", "-o", "--out", "app.wasm");
+// Isolate the Node startup cost for packages that ship only the component.
+// Keep the same program, component bytes and other granted interfaces.
+const generated = join(out, "generated");
+const minimal = join(generated, "node_modules/values");
+mkdirSync(minimal, { recursive: true });
+const manifest = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8"));
+delete manifest.voyd.adapter.bindings;
+writeFileSync(join(minimal, "package.json"), JSON.stringify(manifest));
+cpSync(join(pkg, "values.wasm"), join(minimal, "values.wasm"));
+cpSync(join(out, "app.wasm"), join(generated, "app.wasm"));
 const include = ["bench:portable/values@1", "voyd:markdown/renderer@2"].flatMap(
   (id) => ["--include-adapter", id],
 );

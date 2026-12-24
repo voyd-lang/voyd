@@ -1,0 +1,13 @@
+round,host,case,warm,calls,elapsed_ms,wall_ms,cpu_ms,peak_mib
+1,node,cold,0,1,1,196.277,232.634,218.984
+1,node-generated,cold,0,1,1,319.478,567.044,291.016
+2,node-generated,cold,0,1,0,315.786,560.293,291.031
+2,node,cold,0,1,1,194.85,233.214,217.688
+3,node,cold,0,1,1,198.042,236.332,218.0
+3,node-generated,cold,0,1,1,322.202,569.664,291.188
+4,node-generated,cold,0,1,0,312.847,558.866,291.672
+4,node,cold,0,1,0,196.795,233.439,218.469
+5,node,cold,0,1,1,194.792,232.106,218.453
+5,node-generated,cold,0,1,1,318.182,570.389,291.453
+6,node-generated,cold,0,1,0,316.126,560.806,291.672
+6,node,cold,0,1,1,194.361,232.28,218.344

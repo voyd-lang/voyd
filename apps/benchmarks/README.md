@@ -2,6 +2,8 @@
 
 Compare Voyd, JavaScript, Rust, Swift, Java and Go on the same HTTP shopping service and a small reflective raytracer. A Node driver builds the selected targets first, runs one at a time, and checks all responses and rendered frames. Separate opt-in runs compare [effectful and JSON requests](#effectful-and-json-requests) against Node and measure [output sizes](#output-sizes). See [mixed HTTP performance](../../docs/rewrite/mixed-performance.md) and the [six-language timings and sizes](../../docs/rewrite/request-performance.md).
 
+The [portable adapter benchmark](adapters/README.md) measures a different boundary. It exercises typed WIT calls, record and byte transfers, and the Markdown package on Node and Wasmtime. See the [Bunny transport comparison](../../docs/rewrite/adapter-performance.md).
+
 ## Run
 
 Use a POSIX host with Node 26 and npm 11. From the repository root, run

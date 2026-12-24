@@ -55,21 +55,18 @@ for (const [name, src, file, lib, id] of probes) {
   );
   const { bytes } = await buildComponent(wasm);
   const binding = await loadComponentBindings(bytes);
-  const Instance = WebAssembly.Instance;
   let counters;
-  // Capture the instrumented instance without exposing any additional
-  // operations on the provider's public interface.
-  WebAssembly.Instance = new Proxy(Instance, {
-    construct(type, args) {
-      const instance = new type(...args);
-      if (instance.exports.allocation_count) counters = instance.exports;
-      return instance;
+  // Use Jco's instantiateCore callback to observe this provider only. Its
+  // public component interface and the host's global WebAssembly stay intact.
+  const api = createPortableVoydPackageAdapter(bytes, {
+    instantiate(getCore, imports) {
+      return binding.instantiate(getCore, imports, (module, bindings) => {
+        const instance = new WebAssembly.Instance(module, bindings);
+        counters = instance.exports;
+        return instance;
+      });
     },
-  });
-  const api = createPortableVoydPackageAdapter(bytes, binding).implementation[
-    id
-  ];
-  WebAssembly.Instance = Instance;
+  }).implementation[id];
   assert.ok(counters);
   function sample(label, run) {
     for (let i = 0; i < 16; i++) run();
