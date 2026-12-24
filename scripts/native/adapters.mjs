@@ -128,12 +128,17 @@ try {
     const result = JSON.parse(
       cli([...args, "--runtime", runtime, ...grants, ...flags]).stdout,
     );
-    assert.equal(result.passed, 5);
+    assert.equal(result.passed, 6);
     return result;
   }
   const node = check("node");
   assert.deepEqual(check("native", ["-o"]), node);
   for (const runtime of ["node", "native"]) {
+    const bad = cli(
+      ["--run", source, "--runtime", runtime, ...grants, "--entry", "bad_id"],
+      1,
+    );
+    assert.match(bad.stderr, /CustomDtoFailure.*\$\[1\]/);
     assert.match(
       cli(
         [
@@ -155,7 +160,7 @@ try {
     1,
   );
   const report = JSON.parse(restricted.stdout);
-  assert.equal(report.passed, 3);
+  assert.equal(report.passed, 4);
   const failure = report.results.find(
     (test) => test.status === "failed" && test.error.includes(interfaces[1]),
   );

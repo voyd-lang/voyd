@@ -92,6 +92,12 @@ function renderInterface(world: World, index: number, names: Names) {
       const wit = bound(schema);
       return [true, false].map((lower) => {
         const [input, output] = lower ? [local, wit] : [wit, local];
+        if (schema.kind === "record" && !schema.fields.length)
+          return `impl From<${input}> for ${output} {
+    fn from(_: ${input}) -> Self {
+        ${lower ? "Self::Unit" : "Self {}"}
+    }
+}`;
         const fields = (members: readonly Field[], source: string) =>
           members
             .map(({ name, schema, optional }, i) => {

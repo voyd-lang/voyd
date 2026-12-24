@@ -20,6 +20,7 @@ export class Transfer {
 
 type Convert = (value: unknown, budget: Transfer) => unknown;
 type Fields = Record<string, unknown>;
+const encoder = new TextEncoder();
 const object = (value: unknown): value is Fields =>
   !!value && typeof value === "object" && !Array.isArray(value);
 
@@ -44,9 +45,7 @@ export function codec(type: Schema, lower: boolean): Convert {
       return (v, budget) => {
         if (typeof v !== "string" || !v.isWellFormed()) return fail();
         budget.take(
-          /^[\x00-\x7f]*$/.test(v)
-            ? v.length
-            : new TextEncoder().encode(v).length,
+          /^[\x00-\x7f]*$/.test(v) ? v.length : encoder.encode(v).length,
         );
         return v;
       };
@@ -76,6 +75,10 @@ export function codec(type: Schema, lower: boolean): Convert {
       };
     }
     case "record":
+      if (!type.fields.length)
+        return lower
+          ? (v) => (object(v) && !Object.keys(v).length ? "unit" : fail())
+          : (v) => (v === "unit" ? {} : fail());
       return fields(type.fields, lower);
     case "union": {
       const cases = new Map(
@@ -116,7 +119,9 @@ function fields(members: readonly Field[], lower: boolean, tagged = false) {
   return (value: unknown, budget: Transfer): Fields => {
     if (!object(value)) throw new TypeError("Expected portable adapter record");
     let count = tagged ? 1 : 0;
-    const result: Fields = {};
+    // Jco reads optional properties directly. Absent keys such as
+    // "constructor" must not resolve to members of Object.prototype.
+    const result: Fields = lower ? Object.create(null) : {};
     for (const { source, target, convert, optional } of entries) {
       if (!Object.hasOwn(value, source)) {
         if (optional) continue;
@@ -139,7 +144,7 @@ function fields(members: readonly Field[], lower: boolean, tagged = false) {
   };
 }
 
-function typedList(kind: Schema["kind"]) {
+export function typedList(kind: string) {
   switch (kind) {
     case "i32":
       return Int32Array;

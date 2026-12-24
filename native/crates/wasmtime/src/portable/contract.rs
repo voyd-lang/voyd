@@ -109,6 +109,11 @@ fn check_type(schema: &Schema, ty: Type) -> Result<()> {
         | (Schema::String, Type::String) => Ok(()),
         (Schema::Bytes, Type::List(l)) if l.ty() == Type::U8 => Ok(()),
         (Schema::Array { element }, Type::List(l)) => check_type(element, l.ty()),
+        (Schema::Record { fields }, Type::Enum(e))
+            if fields.is_empty() && e.names().eq(["unit"]) =>
+        {
+            Ok(())
+        }
         (Schema::Record { fields }, Type::Record(r)) => check_fields(fields, r),
         (Schema::Union { variants }, Type::Variant(v)) => {
             ensure!(variants.len() == v.cases().len(), "Wrong case count");

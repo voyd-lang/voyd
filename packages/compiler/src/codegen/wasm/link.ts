@@ -1,5 +1,6 @@
 import binaryen from "binaryen";
 import {
+  adapterExports,
   panicExports,
   valueExports,
   outcomeExports,
@@ -34,11 +35,11 @@ export function link(program: Program): binaryen.Module {
   const surface = embedding(program);
   const runtime =
     surface.values || sites.length > 0 || program.indirect.size > 0;
-  const native = sites.some(
+  const syncExternal = sites.some(
     (site) => site.op === "external" && !site.operation?.effects?.length,
   );
   const helpers = [
-    native
+    syncExternal
       ? '(import "voyd" "external" (func $op.external (param i32 eqref) (result eqref)))'
       : "",
     base(program),
@@ -60,6 +61,7 @@ export function link(program: Program): binaryen.Module {
       mod.addFunctionExport(name.slice(1), name);
   };
   expose(panicExports);
+  if (syncExternal) expose(adapterExports);
   if (surface.values) expose(valueExports);
   if (surface.callbacks) expose(callbackExports);
   if (surface.outcomes) expose(outcomeExports);

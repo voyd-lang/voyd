@@ -1,7 +1,10 @@
+use std::data::{ CustomDto, CustomDtoError }
+
 pub object Sample {
   pub id: i64,
   pub payload: Bytes,
   pub label?: String,
+  pub constructor?: String,
   pub numbers: Array<f64>,
   pub scale: f32,
   pub active: bool
@@ -10,6 +13,29 @@ pub object Sample {
 pub union Packet
   Empty
   Item { pub sample: Sample }
+
+pub object Marker {}
+
+pub object Identifier { pub raw: i32 }
+
+impl CustomDto<Identifier, i32> for Identifier
+  fn write(value: Identifier) -> i32
+    value.raw + 1
+
+  fn read(value: i32) -> Result<Identifier, CustomDtoError>
+    if value <= 0:
+      Err { error: CustomDtoError { code: "identifier", message: "must be positive" } }
+    else:
+      Ok { value: Identifier { raw: value - 1 } }
+
+@external(id: "tests:wire/packet@1")
+pub fn double_ids(values: Array<Identifier>) -> Array<Identifier>
+
+pub fn bad_id() -> i32
+  double_ids([Identifier { raw: 2 }, Identifier { raw: -1 }]).len()
+
+@external(id: "tests:wire/packet@1")
+pub fn mark(value: Marker) -> Marker
 
 @external(id: "tests:wire/packet@1")
 pub fn echo(packet: Packet) -> Packet

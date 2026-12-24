@@ -17,6 +17,14 @@ export const callbackExports = {
   $sync: ["i32", "eqref", "eqref"],
 } as const;
 
+/** Record projections for synchronous external calls. These operate on
+ * concrete data without invoking a user-defined trait or exposing layout. */
+export const adapterExports = {
+  $recordField: ["eqref", "i32", "eqref"],
+  $unit: ["i32", "eqref"],
+  $record1: ["i32", "i32", "eqref", "eqref"],
+} as const;
+
 export const panicExports = {
   $panicSite: ["i32"],
   $panicMessage: ["eqref"],
@@ -67,6 +75,7 @@ export const valueExports = {
 } as const;
 
 export const runtimeExports = {
+  ...adapterExports,
   ...panicExports,
   ...valueExports,
   ...callbackExports,
@@ -96,4 +105,5 @@ export type RuntimeExports = {
 export type ValueExports = Pick<
   RuntimeExports,
   keyof typeof valueExports | keyof typeof panicExports
->;
+> &
+  Partial<Pick<RuntimeExports, keyof typeof adapterExports>>;

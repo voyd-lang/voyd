@@ -73,6 +73,12 @@ const renderInterface = (
   let serial = 0;
 
   const record = (id: string, fields: readonly VoydDtoFieldSchema[]) => {
+    // WIT rejects empty records. A singleton enum has exactly one value,
+    // unlike a sentinel boolean or a nullable representation.
+    if (!fields.length) {
+      definitions.push(`  enum ${id} { unit }`);
+      return id;
+    }
     const members = new Set<string>();
     const entries = fields.map(({ name, schema, optional }) => {
       const field = unique(name, members);

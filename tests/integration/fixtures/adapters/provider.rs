@@ -5,6 +5,14 @@ use anyhow::Result;
 struct Wire;
 
 impl bindings::Adapter for Wire {
+    fn double_ids(&self, values: Vec<i32>) -> Result<Vec<i32>> {
+        Ok(values.into_iter().map(|v| v * 2).collect())
+    }
+
+    fn mark(&self, value: bindings::MarkArg0) -> Result<bindings::MarkArg0> {
+        Ok(value)
+    }
+
     fn echo(&self, packet: bindings::EchoArg0) -> Result<bindings::EchoArg0> {
         Ok(packet)
     }

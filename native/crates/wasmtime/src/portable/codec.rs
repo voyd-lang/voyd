@@ -5,9 +5,10 @@ use super::contract::identifier;
 use crate::bindings::{Local, Turn};
 use crate::values::same_nominal;
 use anyhow::{Context, Result, bail, ensure};
+use std::collections::HashMap;
 use voyd_abi::{
     Metadata, Operation, TypeInfo,
-    data::{DataError, MAX_DEPTH},
+    data::{DataError, MAX_DEPTH, field_path},
 };
 use wasmtime::component::Val;
 
@@ -39,7 +40,11 @@ pub(super) enum Shape {
     Text,
     Bytes,
     Array(i32, Box<Shape>),
-    Record(String, Vec<Field>),
+    Record {
+        id: String,
+        nominal: bool,
+        fields: Vec<Field>,
+    },
     Union(Vec<Case>),
     Custom {
         read: String,
@@ -65,10 +70,12 @@ pub(super) struct Field {
 
 pub(super) const LIMIT: usize = 64 * 1024 * 1024;
 pub(super) struct Budget(usize);
-impl Budget {
-    pub fn new() -> Self {
+impl Default for Budget {
+    fn default() -> Self {
         Self(LIMIT)
     }
+}
+impl Budget {
     fn take(&mut self, size: usize) -> Result<()> {
         self.0 = self
             .0
@@ -87,6 +94,29 @@ impl Budget {
             _ => 1,
         };
         self.take(count.saturating_mul(width))
+    }
+}
+
+// Field names are immutable. A list can reuse a key vector for each
+// layout, but a GC root cannot leave the Turn in which it was created.
+#[derive(Default)]
+pub(super) struct Lift<'a> {
+    budget: Budget,
+    keys: HashMap<&'a str, Local>,
+}
+
+impl<'a> Lift<'a> {
+    fn keys(&mut self, t: &mut Turn<'_>, id: &'a str, fields: &[Field]) -> Result<Local> {
+        if let Some(keys) = self.keys.get(id) {
+            return Ok(*keys);
+        }
+        let keys = t.vec(fields.len().try_into()?)?;
+        for (i, field) in fields.iter().enumerate() {
+            let key = t.box_i32(field.key)?;
+            t.put((keys, i as i32, key))?;
+        }
+        self.keys.insert(id, keys);
+        Ok(keys)
     }
 }
 
@@ -132,7 +162,11 @@ impl Shape {
                     }
                     Self::Union(cases)
                 } else {
-                    Self::Record(name.to_owned(), Self::fields(meta, info, depth)?)
+                    Self::Record {
+                        id: id.to_owned(),
+                        nominal: info.kind == "object",
+                        fields: Self::fields(meta, info, depth)?,
+                    }
                 }
             }
         })
@@ -181,16 +215,24 @@ impl Shape {
                 }
                 Val::List(list)
             }
-            Self::Record(_, fields) => {
-                let keys = t.keys(v)?;
-                let values = t.values(v)?;
+            Self::Record {
+                id,
+                nominal,
+                fields,
+            } => {
+                if *nominal {
+                    ensure!(
+                        same_nominal(t.meta.canonical(id), t.tag(v)?),
+                        "Unexpected component record"
+                    );
+                }
+                if fields.is_empty() {
+                    return Ok(Val::Enum("unit".into()));
+                }
                 let mut out = Vec::with_capacity(fields.len());
-                for (index, field) in fields.iter().enumerate() {
-                    // Wider records can supply the same projected fields in a
-                    // different order. Always check the key before using a slot.
-                    let key = t.at((keys, index as i32))?;
-                    let mut value = if t.unbox_i32(key)? == field.key {
-                        t.at((values, index as i32))?
+                for field in fields {
+                    let mut value = if t.api.record_field.is_some() {
+                        t.record_field((v, field.key))?
                     } else {
                         t.field(v, &field.name)?
                     };
@@ -214,7 +256,7 @@ impl Shape {
                 let tag = t.tag(v)?;
                 let case = cases
                     .iter()
-                    .find(|case| same_nominal(&case.id, &tag))
+                    .find(|case| same_nominal(&case.id, tag))
                     .context("Invalid variant")?;
                 let payload = if case.empty() {
                     None
@@ -239,7 +281,7 @@ impl Shape {
         })
     }
 
-    pub fn lift(&self, t: &mut Turn<'_>, value: Val, budget: &mut Budget) -> Result<Local> {
+    pub fn lift<'a>(&'a self, t: &mut Turn<'_>, value: Val, scope: &mut Lift<'a>) -> Result<Local> {
         match (self, value) {
             (Self::Bool, Val::Bool(n)) => t.box_bool(n.into()),
             (Self::I32, Val::S32(n)) => t.box_i32(n),
@@ -247,11 +289,11 @@ impl Shape {
             (Self::F32, Val::Float32(n)) => t.box_f32(n),
             (Self::F64, Val::Float64(n)) => t.box_f64(n),
             (Self::Text, Val::String(s)) => {
-                budget.take(s.len())?;
+                scope.budget.take(s.len())?;
                 t.make_text("String", s.as_bytes())
             }
             (Self::Bytes, Val::List(items)) => {
-                budget.take(items.len())?;
+                scope.budget.take(items.len())?;
                 let bytes = items
                     .into_iter()
                     .map(|v| match v {
@@ -262,30 +304,44 @@ impl Shape {
                 t.make_text("Bytes", &bytes)
             }
             (Self::Array(token, element), Val::List(items)) => {
-                budget.list(element, items.len())?;
+                scope.budget.list(element, items.len())?;
                 let vec = t.vec(items.len().try_into()?)?;
                 for (i, item) in items.into_iter().enumerate() {
-                    let item = element.lift(t, item, budget)?;
+                    let item = element
+                        .lift(t, item, scope)
+                        .map_err(|e| at(e, || format!("$[{i}]")))?;
                     t.put((vec, i as i32, item))?;
                 }
                 t.array((*token, vec))
             }
-            (Self::Record(id, fields), Val::Record(values)) => {
+            (Self::Record { id, fields, .. }, Val::Enum(name))
+                if fields.is_empty() && name == "unit" =>
+            {
+                t.make_record(t.meta.canonical(id), &[])
+            }
+            (Self::Record { id, fields, .. }, Val::Record(values)) => {
                 ensure!(fields.len() == values.len(), "Wrong WIT field count");
-                let mut entries = Vec::with_capacity(fields.len());
-                for (field, (_, v)) in fields.iter().zip(values) {
+                let keys = scope.keys(t, id, fields)?;
+                let out = t.vec(fields.len().try_into()?)?;
+                for (i, (field, (_, v))) in fields.iter().zip(values).enumerate() {
+                    let mut convert = |v| {
+                        field
+                            .shape
+                            .lift(t, v, scope)
+                            .map_err(|e| at(e, || field_path("$", &field.name)))
+                    };
                     let item = match (&field.some, v) {
                         (Some(_), Val::Option(None)) => t.make_record("None", &[])?,
                         (Some(some), Val::Option(Some(item))) => {
-                            let item = field.shape.lift(t, *item, budget)?;
+                            let item = convert(*item)?;
                             t.make_record(some, &[("value", item)])?
                         }
-                        (None, v) => field.shape.lift(t, v, budget)?,
+                        (None, v) => convert(v)?,
                         _ => bail!("Expected optional field"),
                     };
-                    entries.push((field.name.as_str(), item));
+                    t.put((out, i as i32, item))?;
                 }
-                t.make_record(id, &entries)
+                t.record((t.meta.token(t.meta.canonical(id))?, keys, out))
             }
             (Self::Union(cases), Val::Variant(name, payload)) => {
                 let case = cases
@@ -304,7 +360,11 @@ impl Shape {
                 } else {
                     item
                 };
-                case.payload.lift(t, value, budget)
+                let result = case.payload.lift(t, value, scope);
+                if case.wrapped {
+                    return result.map_err(|e| at(e, || "$.value".into()));
+                }
+                result
             }
             (
                 Self::Custom {
@@ -314,7 +374,7 @@ impl Shape {
                 },
                 value,
             ) => {
-                let rep = representation.lift(t, value, budget)?;
+                let rep = representation.lift(t, value, scope)?;
                 let answer = t.convert(read, rep)?;
                 ensure!(
                     t.tag(answer)?.split('<').next() == Some("Ok"),
@@ -332,6 +392,14 @@ impl Shape {
 
 impl Case {
     fn empty(&self) -> bool {
-        !self.wrapped && matches!(&self.payload,Shape::Record(_,fields) if fields.is_empty())
+        !self.wrapped && matches!(&self.payload, Shape::Record { fields, .. } if fields.is_empty())
     }
+}
+
+// Reconstruct a failing custom DTO's path during unwinding only.
+fn at(mut error: anyhow::Error, prefix: impl FnOnce() -> String) -> anyhow::Error {
+    if let Some(failure) = error.downcast_mut::<DataError>() {
+        failure.path.replace_range(..1, &prefix());
+    }
+    error
 }

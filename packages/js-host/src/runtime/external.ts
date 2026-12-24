@@ -7,8 +7,9 @@ import {
   type VoydPackageAdapter,
 } from "@voyd-lang/package-adapter";
 import {
-  componentContract,
+  componentEntry,
   isVerifiedAdapter,
+  type ComponentInvoke,
 } from "@voyd-lang/package-adapter/runtime";
 import type { Artifact, Site } from "../contract.js";
 import { dtoSchema, fromHost, toHost } from "../data.js";
@@ -49,7 +50,7 @@ export function externalSync(ctx: Invocation, site: Site, vector: unknown) {
   const { bridge } = ctx.machine;
   if (binding.component) {
     const plan = bridge.component(site.operation!);
-    if (plan) return plan(binding.call, vector);
+    if (plan) return plan(binding.component, vector);
   }
   const args =
     bridge.readScalarArguments(site.operation!.params, vector) ??
@@ -60,7 +61,7 @@ export function externalSync(ctx: Invocation, site: Site, vector: unknown) {
 type Binding = {
   contract: VoydExternalFunctionContract;
   call: VoydExternalFunction;
-  component: boolean;
+  component?: ComponentInvoke;
   site: Site;
 };
 
@@ -161,11 +162,13 @@ function resolveAdapter(
       `Adapter contract mismatch for ${externalFunctionKey(interfaceId, functionName)}`,
     );
   const call = adapter.implementation[interfaceId][functionName];
+  const entry = componentEntry(call);
   const binding = {
     contract: expected,
     call,
     site,
-    component: sameSchema(componentContract(call), expected),
+    component:
+      entry && sameSchema(entry.contract, expected) ? entry.invoke : undefined,
   };
   if (isVerifiedAdapter(adapter)) checked.set(adapter, binding);
   return binding;

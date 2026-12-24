@@ -7,7 +7,7 @@ use crate::{
     bindings::{Local, Turn},
 };
 use anyhow::{Context, Result, bail, ensure};
-use codec::{Budget, LIMIT, Plan, Shape};
+use codec::{Budget, LIMIT, Lift, Plan, Shape};
 use std::{cell::RefCell, rc::Rc};
 use voyd_abi::adapter::Contract;
 use voyd_runtime::Adapter;
@@ -118,7 +118,7 @@ impl Method {
             ensure!(bytes.len() <= LIMIT, "Portable adapter transfer too large");
             return turn.make_text("Bytes", &bytes);
         }
-        let mut budget = Budget::new();
+        let mut budget = Budget::default();
         let mut inputs = Vec::with_capacity(plan.params.len());
         for (index, shape) in plan.params.iter().enumerate() {
             let arg = turn.at((args, index as i32))?;
@@ -140,7 +140,7 @@ impl Method {
             }
         })?;
         match output {
-            Some(v) => plan.output.lift(turn, *v, &mut Budget::new()),
+            Some(v) => plan.output.lift(turn, *v, &mut Lift::default()),
             None if matches!(plan.output, Shape::Void) => Ok(None),
             None => bail!("Missing component result"),
         }

@@ -16,6 +16,11 @@ export function records(r: Names): string {
       (call $obj (i32.const ${Kind.Record}) (local.get $type)
         (struct.new $Record (local.get $keys) (local.get $values))))
 
+    ;; Host projections must never dispatch to a trait witness.
+    (func $recordField (param $v eqref) (param $name i32) (result eqref)
+      (if (i32.ne (call $kind (local.get $v)) (i32.const ${Kind.Record})) (then unreachable))
+      (return_call $field (local.get $v) (local.get $name)))
+
     (func $tuple (param $type i32) (param $items eqref) (result eqref)
       (call $obj (i32.const ${Kind.Tuple}) (local.get $type) (local.get $items)))
 

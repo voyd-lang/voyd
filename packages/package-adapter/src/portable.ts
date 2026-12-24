@@ -86,13 +86,17 @@ export function readCoreContract(
 
 type Exports = Record<string, Record<string, (...args: unknown[]) => unknown>>;
 
-// Keep the checked shape on the method itself across grant restriction.
-// A handwritten JS provider cannot opt out of host DTO validation.
+export type ComponentInvoke = (inputs: unknown[]) => unknown;
+// A host with its own typed lowering may use Jco values directly. Tie this
+// privilege to the original method and its frozen signature across grants.
 const methodsByFunction = new WeakMap<
   VoydExternalFunction,
-  VoydExternalFunctionContract
+  Readonly<{
+    contract: VoydExternalFunctionContract;
+    invoke: ComponentInvoke;
+  }>
 >();
-export function componentContract(fn: VoydExternalFunction) {
+export function componentEntry(fn: VoydExternalFunction) {
   return methodsByFunction.get(fn);
 }
 
@@ -108,6 +112,7 @@ export function createPortableVoydPackageAdapter(
   let instance: Exports | undefined = instantiate();
   let active = false;
   const methods = new Map<string, Record<string, VoydExternalFunction>>();
+  const calls = new Map<VoydExternalFunction, ComponentInvoke>();
   for (const fn of contract.functions) {
     const id = witInterface(fn.interfaceId).exportName;
     const key = jsName(fn.functionName);
@@ -117,16 +122,12 @@ export function createPortableVoydPackageAdapter(
       throw new Error(`Missing component export ${id}#${key}`);
     const lower = fn.params.map((p) => codec(p, true));
     const lift = codec(fn.result, false);
-    const method = (...args: unknown[]) => {
+    const invoke: ComponentInvoke = (inputs) => {
       if (active) throw new Error("Reentrant portable adapter");
-      if (args.length !== lower.length)
-        throw new Error("Unexpected portable adapter arity");
-      const budget = new Transfer();
-      const inputs = lower.map((convert, i) => convert(args[i], budget));
       active = true;
       try {
         const target = (instance ??= instantiate());
-        return lift(target[id]![key]!(...inputs), new Transfer());
+        return target[id]![key]!(...inputs);
       } catch (error) {
         // Jco throws the WIT error payload for an ordinary result::err.
         // A trap poisons canonical state. Only reuse healthy instances.
@@ -137,6 +138,14 @@ export function createPortableVoydPackageAdapter(
         active = false;
       }
     };
+    const method = (...args: unknown[]) => {
+      if (args.length !== lower.length)
+        throw new Error("Unexpected portable adapter arity");
+      const budget = new Transfer();
+      const inputs = lower.map((convert, i) => convert(args[i], budget));
+      return lift(invoke(inputs), new Transfer());
+    };
+    calls.set(method, invoke);
     table[fn.functionName] = method;
   }
   const adapter = defineVoydPackageAdapter(
@@ -145,7 +154,13 @@ export function createPortableVoydPackageAdapter(
   );
   for (const fn of adapter.contract.functions) {
     const method = adapter.implementation[fn.interfaceId]![fn.functionName]!;
-    methodsByFunction.set(method, fn);
+    methodsByFunction.set(
+      method,
+      Object.freeze({
+        contract: fn,
+        invoke: calls.get(method)!,
+      }),
+    );
   }
   return adapter;
 }

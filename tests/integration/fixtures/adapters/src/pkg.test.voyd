@@ -1,4 +1,8 @@
-use src::{ Sample, Packet, echo, mirror, ping, difference, map }
+use src::{ Sample, Packet, Marker, Identifier, echo, mark, mirror, ping, difference, map, double_ids }
+
+test "custom representations are converted in both directions":
+  let ids = double_ids([Identifier { raw: 5 }])
+  assert((ids[0] ?? panic("missing id")).raw == 11)
 
 test "a nested packet keeps its typed wire data":
   var buffer = ByteBuffer()
@@ -17,6 +21,7 @@ test "a nested packet keeps its typed wire data":
       assert(sample.id == item.id)
       assert(sample.payload.at(0) == 0 and sample.payload.at(1) == 255)
       assert((sample.label ?? "") == "héllo 🐇")
+      assert(sample.constructor is None)
       assert(sample.active and sample.scale == 1.25f32)
       assert(1.0 / (sample.numbers[0] ?? 1.0) < 0.0)
       assert((sample.numbers[1] ?? 0.0) == 1.0 / 0.0)
@@ -26,10 +31,12 @@ test "a nested packet keeps its typed wire data":
 
 test "void and empty variants round trip":
   ping()
+  assert(mark(Marker {}) is Marker)
   assert(echo(Packet::Empty {}) is Packet::Empty)
   let empty = Sample {
     id: 0i64,
     payload: ByteBuffer().as_bytes(),
+    constructor: "present",
     numbers: [],
     scale: -0.0f32,
     active: false
@@ -37,6 +44,7 @@ test "void and empty variants round trip":
   match echo(Packet::Item { sample: empty })
     Item { sample }:
       assert(sample.label is None)
+      assert((sample.constructor ?? "") == "present")
       assert(sample.payload.is_empty() and sample.numbers.len() == 0)
       assert(1.0f32 / sample.scale < 0.0f32)
     Empty: assert(false)
