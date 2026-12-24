@@ -38,7 +38,10 @@ export function settings(values) {
   const upstreamMs = Number(values["upstream-ms"] ?? 0);
   if (!Number.isSafeInteger(upstreamMs) || upstreamMs < 0 || upstreamMs > 1000)
     throw Error("Expected an upstream delay of 0–1000 milliseconds");
-  return { cases, rounds, concurrency, observe, upstreamMs };
+  const jsonFormat = values["json-format"] ?? "compact";
+  if (!["compact", "reordered", "pretty"].includes(jsonFormat))
+    throw Error("Expected --json-format compact, reordered or pretty");
+  return { cases, rounds, concurrency, observe, upstreamMs, jsonFormat };
 }
 
 export async function requests({ run, out, options }) {
@@ -47,7 +50,11 @@ export async function requests({ run, out, options }) {
   const file = join(out, observe ? "profiles.json" : "results.json");
   await withAccounts({ out, ...options }, async (service) => {
     run.options = options;
-    run.profile = { ...run.profile.server, concurrency };
+    run.profile = {
+      ...run.profile.server,
+      concurrency,
+      jsonFormat: options.jsonFormat,
+    };
     const target = (name) => ({
       name,
       command: process.execPath,

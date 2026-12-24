@@ -35,6 +35,7 @@ export async function server(target, profile) {
           workerData: {
             port,
             workload: profile.workload,
+            jsonFormat: profile.jsonFormat,
             index,
             clients: profile.clients,
             concurrency: profile.concurrency,

@@ -17,6 +17,7 @@ const { values } = parseArgs({
     rounds: { type: "string" },
     concurrency: { type: "string" },
     "upstream-ms": { type: "string" },
+    "json-format": { type: "string" },
     observe: { type: "string" },
     workload: { type: "string", default: "all" },
     out: { type: "string" },
@@ -28,7 +29,7 @@ if (values.help) {
   console.log(
     `npm run bench -- [--quick] [--workload all|server|ray|requests|sizes] [--languages ${Object.keys(builders).join(",")}] [--clients 1|2|4] [--out DIR]
   --workload ray [--steady]
-  --workload requests [--cases local,effect,file,upstream,json,cart,checkout,mixed] [--concurrency 8] [--upstream-ms 0] [--rounds 1 | --observe counters|full]`,
+  --workload requests [--cases local,effect,file,upstream,json,cart,checkout,mixed] [--concurrency 8] [--upstream-ms 0] [--json-format compact|reordered|pretty] [--rounds 1 | --observe counters|full]`,
   );
   process.exit(0);
 }
@@ -48,9 +49,14 @@ if (values.steady && (values.workload !== "ray" || values.quick))
   throw Error("Use --steady with --workload ray and without --quick");
 if (
   !extended &&
-  ["cases", "rounds", "concurrency", "upstream-ms", "observe"].some(
-    (key) => values[key] !== undefined,
-  )
+  [
+    "cases",
+    "rounds",
+    "concurrency",
+    "upstream-ms",
+    "json-format",
+    "observe",
+  ].some((key) => values[key] !== undefined)
 )
   throw Error("Request options require --workload requests");
 

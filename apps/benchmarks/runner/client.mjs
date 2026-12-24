@@ -4,7 +4,7 @@ import { Agent, get, request as send } from "node:http";
 import { parentPort, workerData } from "node:worker_threads";
 import * as extended from "../requests/cases.mjs";
 
-const { port, index, clients, concurrency, workload } = workerData;
+const { port, index, clients, concurrency, workload, jsonFormat } = workerData;
 const sockets = concurrency / clients;
 const agent = new Agent({ keepAlive: true, maxSockets: sockets });
 const client = { host: "127.0.0.1", port, agent, timeout: 10000 };
@@ -18,7 +18,9 @@ for await (const [message] of on(parentPort, "message")) {
       const count = message.count / clients;
       cases = Array.from({ length: count }, (_, i) => {
         const id = message.offset + index * count + i;
-        return workload ? extended.scenario(workload, id) : scenario(id);
+        return workload
+          ? extended.scenario(workload, id, jsonFormat)
+          : scenario(id);
       });
       results = new Array(count);
       parentPort.postMessage("ready");
@@ -36,7 +38,7 @@ for await (const [message] of on(parentPort, "message")) {
 
 async function preflight() {
   const checks = workload
-    ? extended.preflight(workload)
+    ? extended.preflight(workload, jsonFormat)
     : [
         product(0),
         product(511),

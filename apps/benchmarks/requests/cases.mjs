@@ -41,25 +41,22 @@ const source = {
 const routeAt = (workload, i) =>
   workload === "mixed" ? mix[i % mix.length] : workload;
 
-export function scenario(workload, i) {
+export function scenario(workload, i, jsonFormat) {
   const route = routeAt(workload, i);
   const customer = (i * 7919) % 4096;
   const zone = Math.floor(i / 20) % 5;
   // Vary the posted lines independently of the customer. Identical on the
   // two detailed POST endpoints, including the below-stock and capped lines.
-  return order(route, customer, zone, 1 + (i % 23));
+  return order(route, { customer, zone, seed: 1 + (i % 23) }, jsonFormat);
 }
 
-export function preflight(workload) {
+export function preflight(workload, jsonFormat) {
   const routes = workload === "mixed" ? paths : [workload];
   const checks = [];
   for (const route of routes) {
-    checks.push(
-      order(route, 0, 0),
-      order(route, 4095, 4),
-      order(route, 4096, 0),
-      order(route, 2, 5),
-    );
+    const sample = (customer, zone, lines) =>
+      order(route, { customer, zone, lines }, jsonFormat);
+    checks.push(sample(0, 0), sample(4095, 4), sample(4096, 0), sample(2, 5));
     if (!isPost(route)) continue;
     const path = "/" + route;
     checks.push(
@@ -79,10 +76,10 @@ export function preflight(workload) {
     );
     if (route !== "json") {
       checks.push(
-        order(route, 0, 1, 0, []),
-        order(route, 4, 0, 0, [{ sku: 512, quantity: 2 }]),
-        order(route, 5, 1, 0, [{ sku: 0, quantity: 0 }]),
-        order(route, 6, 0, 0, [{ sku: 511, quantity: 99 }]),
+        sample(0, 1, []),
+        sample(4, 0, [{ sku: 512, quantity: 2 }]),
+        sample(5, 1, [{ sku: 0, quantity: 0 }]),
+        sample(6, 0, [{ sku: 511, quantity: 99 }]),
       );
     }
   }
@@ -102,7 +99,25 @@ export function expectedReads(workload, count) {
 const isPost = (route) =>
   route === "json" || route === "cart" || route === "checkout";
 
-function order(route, customer, zone, seed = 0, overrides) {
+// Change the wire spelling in the client preparation phase. Both applications
+// receive identical bytes and the independent price calculation stays fixed.
+function payload({ customer, zone, lines }, format) {
+  if (format === "reordered") {
+    const reversed = lines?.map(({ sku, quantity }) => ({ quantity, sku }));
+    return JSON.stringify({ lines: reversed, zone, customer });
+  }
+  return JSON.stringify(
+    { customer, zone, lines },
+    null,
+    format === "pretty" ? 2 : undefined,
+  );
+}
+
+function order(
+  route,
+  { customer, zone, seed = 0, lines: overrides },
+  jsonFormat,
+) {
   const detailed = route === "cart" || route === "checkout";
   const salt = detailed ? seed : 0;
   const lines =
@@ -114,7 +129,10 @@ function order(route, customer, zone, seed = 0, overrides) {
   const request = isPost(route)
     ? {
         path: "/" + route,
-        payload: JSON.stringify({ customer, zone, ...(detailed && { lines }) }),
+        payload: payload(
+          { customer, zone, lines: detailed ? lines : undefined },
+          jsonFormat,
+        ),
       }
     : { path: `/${route}/${customer}?zone=${zone}` };
   const failed = {
