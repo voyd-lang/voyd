@@ -93,3 +93,9 @@ The source-level optimization passes operate on `ProgramCodegenView`. The contin
 Keep the routing index in the SDK. Group resources by path length, check literal routes first, then use the most specific dynamic pattern and preserve registration order on ties. A plain request can take the synchronous path only while its socket has no earlier asynchronous work outstanding. Otherwise a later request could update a captured `Ref` before an earlier request has finished decoding. Node drains an unread incoming stream when the response ends. Explicitly resume partially consumed streams on the asynchronous path.
 
 Specialized layouts trade module size for speed. A synthetic 1,000-field mutable record grew from 313,554 to 365,484 bytes while its repeated construction, update and read became about 3.4 times faster on Bunny. Keep specialization through the 1,000-parameter constructor limit and vector storage above it. Limit scalar replacement to eight fields and preserve larger private signatures to bound register pressure and parameter expansion.
+
+## Extended application measurements
+
+Keep the six-language GET and renderer workloads as historical controls. Exercise effectful handlers, file and HTTP reads, and typed JSON separately against idiomatic Node. Give both implementations the same account adapter and audit completed reads alongside response checks. Use independent server processes for timing and profiling so instrumentation does not affect the throughput comparison.
+
+Build one executable per workload and verify both distribution and development artifacts. Account for the JS host separately from the complete Wasm file. Keep the original renderer protocol and also report longer runs because Java changed speed late enough to affect its rank. See the [measurements, limits and reproduction commands](request-performance.md).
