@@ -147,7 +147,7 @@ A separate V8 CPU profile over four warm Voyd frames on that revision attributed
 
 ## Native server target
 
-See [native performance on Bunny](../../docs/rewrite/native-performance.md) and [how to build a native app](../../docs/rewrite/native.md). The `native` command builds the real Wasmtime host with [three explicit Rust grants](native/src/main.rs), compiles [the mixed Voyd app](voyd/requests.voyd) once and runs a verified comparison. It needs Node 26, the npm workspaces, Rust 1.97 or later, Cargo and a Unix host. Run from the repository root.
+See [the Go comparison](../../docs/rewrite/go-performance.md), [native performance on Bunny](../../docs/rewrite/native-performance.md) and [how to build a native app](../../docs/rewrite/native.md). The `native` command builds the real Wasmtime host with [three explicit Rust grants](native/src/main.rs), compiles [the mixed Voyd app](voyd/requests.voyd) once and runs a verified comparison. It needs Node 26, the npm workspaces, Rust 1.97 or later, Cargo and a Unix host. Run from the repository root.
 
 ```sh
 node apps/benchmarks/wasmtime/run.mjs native --quick
