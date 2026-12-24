@@ -27,7 +27,7 @@ def report_sizes():
     for folder, file in [
         (BUILD, "app.wasm"),
         (BUILD / "node_modules/values", "values.wasm"),
-        (ROOT / "packages/markdown/renderer", "renderer.wasm"),
+        (ROOT / "packages/markdown/host/portable", "renderer.wasm"),
         (BUILD, "aot"),
         (BUILD, "jit"),
     ]:

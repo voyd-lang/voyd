@@ -1,5 +1,6 @@
 // Exercise the package-author workflow with one Rust source, one set of
 // Voyd tests and two providers. Keep the Wasm Rust target out of npm test.
+import { createSdk } from "@voyd-lang/sdk";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
@@ -25,7 +26,7 @@ const bin = join(root, "apps/cli/bin/vt.js");
 const dir = mkdtempSync(join(tmpdir(), "voyd-adapter-"));
 const pkg = join(dir, "node_modules", "wire");
 const source = join(pkg, "src");
-const generated = join(pkg, "generated");
+const generated = join(pkg, "host/generated");
 const portable = join(pkg, "provider.wasm");
 const interfaces = [
   "tests:wire/packet@1",
@@ -42,11 +43,12 @@ const manifest = (extra = {}) =>
       },
     }),
   );
-const cli = (args, status = 0) => {
+const cli = (args, status = 0, input = "") => {
   const result = spawnSync(process.execPath, [bin, ...args], {
     cwd: dir,
     encoding: "utf8",
     timeout: 300000,
+    input,
   });
   if (result.error) throw result.error;
   assert.equal(result.status, status, result.stdout + result.stderr);
@@ -58,7 +60,7 @@ try {
     recursive: true,
   });
   manifest();
-  const generate = ["generate", "adapter", source, "--out", generated];
+  const generate = ["generate", "adapter", source];
   cli(generate);
   const bindings = join(generated, "voyd_adapter.rs");
   writeFileSync(bindings, "stale");
@@ -78,7 +80,7 @@ try {
       "--target-dir",
       join(dir, "target"),
     ],
-    { cwd: pkg, stdio: "inherit" },
+    { cwd: join(pkg, "host/native"), stdio: "inherit" },
   );
   const core = join(dir, "target", target, "release", "voyd_test_wire.wasm");
   const build = ["build", "adapter", core, "--out", portable];
@@ -95,7 +97,7 @@ try {
         ...generate,
         "--check",
         "--portable",
-        join(root, "packages/markdown/renderer/renderer.wasm"),
+        join(root, "packages/markdown/host/portable/renderer.wasm"),
       ],
       1,
     ).stderr,
@@ -122,18 +124,26 @@ try {
   );
   assert.equal(adapters[0].implementation[interfaces[1]].difference(45, 3), 42);
 
+  await checkSuspension(adapters);
+
   const args = ["test", source, "--reporter", "json", "--fail-empty-tests"];
-  const grants = interfaces.flatMap((id) => ["--allow-adapter", id]);
+  const grants = [
+    ...interfaces.flatMap((id) => ["--allow-adapter", id]),
+    "--allow-capability",
+    "voyd.std.time",
+    "--allow-time",
+  ];
   function check(runtime, flags = []) {
     const result = JSON.parse(
       cli([...args, "--runtime", runtime, ...grants, ...flags]).stdout,
     );
-    assert.equal(result.passed, 7);
+    assert.equal(result.passed, 8);
     return result;
   }
   const node = check("node");
   assert.deepEqual(check("native", ["-o"]), node);
   for (const runtime of ["node", "native"]) {
+    checkEffects(runtime, grants);
     const bad = cli(
       ["--run", source, "--runtime", runtime, ...grants, "--entry", "bad_id"],
       1,
@@ -206,6 +216,22 @@ try {
   assert.equal(standalone(source, interfaces.slice(0, 2)), "42");
   assert.equal(standalone(markdown, ["voyd:markdown/renderer@2"]), "2");
   assert.equal(standalone(source, interfaces.slice(0, 2)), "42");
+  assert.equal(
+    execFileSync(
+      image,
+      [
+        "--entry",
+        "after_delay",
+        "--allow-adapter",
+        interfaces[1],
+        "--allow-time",
+        "--allow-capability",
+        "voyd.std.time",
+      ],
+      { encoding: "utf8", env: { ...process.env, PATH: dir } },
+    ).trim(),
+    "42",
+  );
   const glue = portable + ".mjs";
   const run = ["--run", source, ...grants];
   const original = readFileSync(glue, "utf8");
@@ -239,33 +265,187 @@ try {
   manifest();
   const wit = readFileSync(join(generated, "interface.wit"), "utf8");
   const binary = componentParts(readFileSync(portable)).core;
-  const wrong = await componentEmbed({
-    binary,
-    witSource: wit.replace("active: bool", "active: s32"),
-    world: "voyd-provider",
-  });
-  writeFileSync(portable, await componentNew(wrong));
-  for (const runtime of ["node", "native"])
+  // The reply variant is part of the ABI even when the lowered core
+  // uses the same register width for both types.
+  for (const witSource of [
+    wit.replace("active: bool", "active: s32"),
+    wit.replace("op0(s64)", "op0(u64)"),
+  ]) {
+    assert.notEqual(witSource, wit);
+    const wrong = await componentEmbed({
+      binary,
+      witSource,
+      world: "voyd-provider",
+    });
+    writeFileSync(portable, await componentNew(wrong));
+    for (const runtime of ["node", "native"])
+      assert.match(
+        cli([...run, "--runtime", runtime], 1).stderr,
+        /Component signature/,
+      );
     assert.match(
-      cli([...run, "--runtime", runtime], 1).stderr,
+      cli([...generate, "--check", "--portable", portable], 1).stderr,
       /Component signature/,
     );
-  assert.match(
-    cli([...generate, "--check", "--portable", portable], 1).stderr,
-    /Component signature/,
-  );
+  }
   // A valid unrelated module must not be accepted based on its manifest.
   // Linking a native implementation must then take priority over this file.
-  cpSync(join(root, "packages/markdown/renderer/renderer.wasm"), portable);
+  cpSync(join(root, "packages/markdown/host/portable/renderer.wasm"), portable);
   assert.match(
     cli(["--run", source, "--runtime", "native", ...grants], 1).stderr,
     /Missing provider interface/,
   );
-  manifest({ native: "./Cargo.toml" });
+  manifest({ native: "./host/native/Cargo.toml" });
   assert.deepEqual(check("native"), node);
   console.log(
     "Passed the same Voyd tests with portable Node, portable Wasmtime and linked Rust providers.",
   );
 } finally {
   rmSync(dir, { recursive: true, force: true });
+}
+
+async function checkSuspension(adapters) {
+  // Same prebuilt registry, overlapping calls with different clocks. A
+  // cancelled call must release its provider even if the handler resolves late.
+  const app = await createSdk().compile({
+    entryPath: join(source, "pkg.voyd"),
+    optimize: true,
+  });
+  assert(app.success, JSON.stringify(app.diagnostics));
+  const options = {
+    entryName: "after_delay",
+    adapters,
+    capabilities: ["voyd.std.time"],
+  };
+  const pending = Promise.withResolvers();
+  const began = Promise.withResolvers();
+  const abort = new AbortController();
+  let reads = 0;
+  const first = app.run({
+    ...options,
+    signal: abort.signal,
+    clock: {
+      monotonicNowMillis: () => BigInt(++reads),
+      sleepMillis: (ms, signal) => {
+        assert.equal(ms, 1);
+        began.resolve(signal);
+        return pending.promise;
+      },
+    },
+  });
+  const signal = await began.promise;
+  const other = () =>
+    app.run({
+      ...options,
+      clock: { monotonicNowMillis: () => 100n, sleepMillis: async () => {} },
+    });
+  assert.equal(await other(), 42);
+  abort.abort();
+  await assert.rejects(first, /cancel/i);
+  assert(signal.aborted);
+  pending.resolve();
+  assert.equal(await other(), 42);
+  assert.equal(reads, 1);
+  await assert.rejects(
+    app.run({
+      ...options,
+      handlers: {
+        "voyd.std.time.monotonic_now": (control) => control.tail("invalid"),
+      },
+    }),
+    /i64/,
+  );
+
+  if (process.env.VOYD_BROWSER_TEST === "1") await checkBrowser(app.wasm);
+}
+
+function checkEffects(runtime, grants) {
+  assert.equal(
+    cli([
+      "--run",
+      source,
+      "--runtime",
+      runtime,
+      "--entry",
+      "interrupt",
+      ...grants,
+    ]).stdout.trim(),
+    "true",
+  );
+  const delayed = [
+    "--run",
+    source,
+    "--runtime",
+    runtime,
+    "--entry",
+    "after_delay",
+    "--allow-adapter",
+    interfaces[1],
+  ];
+  assert.match(
+    cli([...delayed, "--allow-time"], 1).stderr,
+    /Missing capability/,
+  );
+  assert.match(
+    cli([...delayed, "--allow-capability", "voyd.std.time"], 1).stderr,
+    /No handler granted/,
+  );
+  const relay = [
+    "--run",
+    source,
+    "--runtime",
+    runtime,
+    "--entry",
+    "relay",
+    "--allow-adapter",
+    interfaces[1],
+    "--allow-input",
+    "--allow-output",
+    "--allow-capability",
+    "voyd.std.input",
+    "--allow-capability",
+    "voyd.std.output",
+    "-o",
+  ];
+  assert.equal(cli(relay, 0, "hello 🐇\n").stdout.trim(), "hello 🐇\n42");
+  assert.match(cli(relay, 1).stderr, /End of input/);
+}
+
+// Bundle the actual static registry into a clean browser realm. No Node
+// hooks, host imports or JSPI helpers are available to the component.
+async function checkBrowser(wasm) {
+  const { build } = await import("esbuild");
+  const { launchChromium } = await import("../testing/headless-chromium.mjs");
+  const { outputFiles } = await build({
+    stdin: {
+      contents: `import {runWasm,systemClock} from "@voyd-lang/js-host";
+        import {adapters} from ${JSON.stringify(join(dir, "registry.ts"))};
+        globalThis.run = wasm => runWasm({wasm,adapters,clock:systemClock,capabilities:["voyd.std.time"],entryName:"after_delay"});`,
+      resolveDir: root,
+    },
+    format: "iife",
+    bundle: true,
+    write: false,
+    conditions: ["voyd-source"],
+  });
+  const browser = await launchChromium();
+  try {
+    const page = await browser.newPage();
+    await page.evaluate(() => {
+      for (const name of ["Suspending", "promising"])
+        Object.defineProperty(WebAssembly, name, { value: undefined });
+    });
+    await page.addScriptTag({ content: outputFiles[0].text });
+    assert.equal(
+      await page.evaluate(
+        (bytes) =>
+          globalThis.run(Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0))),
+        Buffer.from(wasm).toString("base64"),
+      ),
+      42,
+    );
+    console.log("Verified typed suspension in Chromium without JSPI.");
+  } finally {
+    await browser.close();
+  }
 }

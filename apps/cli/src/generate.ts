@@ -105,7 +105,7 @@ export const generate = async ({
     ...renderWit(functions),
     ...(await renderRust(contract)),
   };
-  const target = resolve(out ?? "generated/voyd-adapter");
+  const target = resolve(out ?? join(pkg.root, "host", "generated"));
   await Promise.all(
     Object.entries(files).map(([name, content]) =>
       output(join(target, name), content, check),

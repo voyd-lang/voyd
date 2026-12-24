@@ -299,11 +299,34 @@ describe("portable adapter transport", () => {
     );
   });
 
-  it("rejects imports, effects and stale contracts", () => {
+  it("rejects imports, missing resume exports and stale contracts", () => {
     expect(() =>
       provider(undefined, undefined, '(import "env" "read" (func))'),
     ).toThrow(/must not import/);
-    expect(() => provider(descriptor("async"))).toThrow(/pure synchronous/);
+    const asyncContract = descriptor("async");
+    const fn = {
+      ...asyncContract.functions[0]!,
+      operations: [
+        {
+          id: "db.lookup",
+          effect: "db.read",
+          params: [],
+          result: { kind: "void" as const },
+        },
+      ],
+    };
+    expect(() =>
+      provider({
+        ...asyncContract,
+        functions: [fn],
+        interfaces: [
+          {
+            interfaceId: fn.interfaceId,
+            fingerprint: voydInterfaceFingerprint([fn]),
+          },
+        ],
+      }),
+    ).toThrow(/resume export/);
     const stale = descriptor();
     stale.functions[0]!.functionName = "different";
     expect(() => provider(stale)).toThrow(/fingerprint/);

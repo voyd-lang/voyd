@@ -5,6 +5,7 @@ Use ordinary Voyd when the package can express its work with existing language f
 | Package needs | Author supplies | Runs on |
 | --- | --- | --- |
 | A pure computation in an existing library | One import-free WebAssembly component | Node, browsers and native |
+| An async workflow using granted host operations | One portable component with generated suspension bindings | Node, browsers and native |
 | A native library or OS service | A Rust crate implementing a generated trait | Native |
 | An npm package or browser API | A JavaScript module implementing a generated interface | Node or browser |
 | Platform-specific I/O on both hosts | A common Voyd API and one provider per platform | Each supported host |
@@ -46,11 +47,27 @@ pub fn format(text: String) -> String
 The interface ID and function name identify the call independently of the npm package name. Use `namespace:package/interface@major` for WIT generation. Changing the required capabilities, argument types or result breaks the contract. Publish incompatible revisions under a new major version.
 
 ```sh
-voyd generate adapter ./src --out ./generated
-voyd generate adapter ./src --out ./generated --check
+voyd generate adapter ./src
+voyd generate adapter ./src --check
 ```
 
-The first command writes the following files. The second checks them without writing.
+By default the first command writes to `host/generated` under the package root. The second checks the same files without writing. Use `--out` to override the directory. A package can provide any subset of these host implementations.
+
+```text
+text/
+  package.json
+  src/pkg.voyd
+  host/
+    node/adapter.ts
+    native/Cargo.toml
+    native/src/lib.rs
+    generated/
+    portable/provider.wasm
+    portable/provider.wasm.mjs
+  dist/
+```
+
+Keep the prebuilt component and Jco module together, outside the TypeScript build directory. Packages only need to publish the implementations selected in their manifest.
 
 | File | Role |
 | --- | --- |
@@ -58,12 +75,12 @@ The first command writes the following files. The second checks them without wri
 | `voyd-adapter.ts` | Typed JavaScript implementation and registration helper |
 | `voyd_adapter.rs` | Shared Rust trait and owned data types |
 | `voyd_wire.rs` | Direct Rust host registration and codecs |
-| `voyd_portable.rs` | Typed canonical ABI bindings for a pure synchronous contract |
+| `voyd_portable.rs` | Typed canonical ABI bindings and any required suspension support |
 | `interface.wit` | One WIT world with versioned interfaces and their dependencies |
 
 ### One portable implementation
 
-For the `format` declaration above, put `Cargo.toml` at the package root next to `generated` and `src`. The provider can share a directory with Voyd source.
+For the `format` declaration above, put `Cargo.toml` in `host/native`.
 
 ```toml
 [package]
@@ -84,10 +101,10 @@ wit-bindgen = { version = "=0.64.1", default-features = false, features = ["macr
 serde_json = { version = "1", features = ["float_roundtrip"] }
 ```
 
-Implement the trait in `src/lib.rs`. The generated Rust bindings use the same trait on both targets. Only a direct native build needs the host codecs and `serde_json`. The provider has no dependency on a particular Wasmtime or executor version.
+Implement the trait in `host/native/src/lib.rs`. The generated Rust bindings use the same trait on both targets. Only a direct native build needs the host codecs and `serde_json`. The provider has no dependency on a particular Wasmtime or executor version.
 
 ```rust
-#[path = "../generated/voyd_adapter.rs"]
+#[path = "../../generated/voyd_adapter.rs"]
 mod bindings;
 
 struct Formatter;
@@ -107,9 +124,9 @@ Build the Rust library for the bare Wasm target, then let Voyd assemble and vali
 
 ```sh
 rustup target add wasm32-unknown-unknown
-cargo build --release --target wasm32-unknown-unknown
-voyd build adapter target/wasm32-unknown-unknown/release/text_provider.wasm --out provider.wasm
-voyd generate adapter ./src --out ./generated --check --portable provider.wasm
+cargo build --manifest-path host/native/Cargo.toml --release --target wasm32-unknown-unknown
+voyd build adapter host/native/target/wasm32-unknown-unknown/release/text_provider.wasm --out host/portable/provider.wasm
+voyd generate adapter ./src --check --portable host/portable/provider.wasm
 ```
 
 Publish the Voyd source, component and prebuilt bindings. Consumers need no Rust Wasm target. The following `package.json` opts into loading the prebuilt JavaScript on Node.
@@ -118,26 +135,61 @@ Publish the Voyd source, component and prebuilt bindings. Consumers need no Rust
 {
   "name": "@example/text",
   "version": "1.0.0",
-  "files": ["src/pkg.voyd", "provider.wasm", "provider.wasm.mjs"],
+  "files": ["src", "host/portable"],
   "voyd": {
     "source": "./src/pkg.voyd",
     "adapter": {
       "abi": 1,
       "interfaces": ["example:text/format@1"],
-      "portable": "./provider.wasm",
-      "bindings": "./provider.wasm.mjs"
+      "portable": "./host/portable/provider.wasm",
+      "bindings": "./host/portable/provider.wasm.mjs"
     }
   }
 }
 ```
 
-The optional `bindings` entry names **trusted executable JavaScript**. The loader checks its component digest for stale builds. Without this entry, Node generates bindings locally from the component at load time, even when a neighboring JS file exists. This adds startup cost. The native host only reads the component. Use `voyd build adapter … --out provider.wasm --check` to compare both outputs with a fresh local build.
+The optional `bindings` entry names **trusted executable JavaScript**. The loader checks its component digest for stale builds. Without this entry, Node generates bindings locally from the component at load time, even when a neighboring JS file exists. This adds startup cost. The native host only reads the component. Use `voyd build adapter … --out host/portable/provider.wasm --check` to compare both outputs with a fresh local build.
 
 When a consumer imports `pkg::text` from this custom npm scope, include `"voyd": { "packageDirectories": ["./node_modules/@example"] }` in the consumer's `package.json`. For an entry under `src`, a one-off invocation can use `--pkg-dir ../node_modules/@example`. This locates source during compilation. Adapter selection happens separately.
 
+### Awaiting host operations from a portable adapter
+
+An effectful provider can use a host service without linking to Node or Wasmtime. For example, save this in `src/pkg.voyd`.
+
+```voyd
+use std::time::Time
+
+@external(id: "example:text/format@1")
+pub fn delayed(value: i32): Time -> i32
+```
+
+Generate bindings as above. Use the same crate layout and `adapter()` factory. The portable implementation is ordinary Rust.
+
+```rust
+impl bindings::Adapter for Formatter {
+    async fn delayed(&self, value: i32) -> anyhow::Result<i32> {
+        bindings::host::voyd_std_time_sleep(1).await?;
+        Ok(value)
+    }
+}
+```
+
+Publish the component and its prebuilt bindings under `portable` and `bindings`. This implementation runs on native through the component host. The optional `native` entry selects a separately linked crate with direct access to Rust libraries. Generated `bindings::host` operations are for the Wasm target.
+
+The application grants the interface, the capability and a clock handler. For an application calling `delayed`, run either command.
+
+```sh
+voyd --run main.voyd --allow-adapter example:text/format@1 --allow-capability voyd.std.time --allow-time
+voyd --run main.voyd --runtime native --allow-adapter example:text/format@1 --allow-capability voyd.std.time --allow-time
+```
+
+For custom capabilities, give the trait a stable `@effect` ID and each operation a stable `@operation` ID. A concrete, immutable instance method with a data-only signature becomes an awaitable helper named for its operation ID in snake case. Generic methods, mutable parameters and non-data signatures are excluded. The application supplies handlers by exact operation ID using the normal SDK `handlers` or native `Grants` API. The provider cannot select a handler outside its declared row, request ambient WASI access or capture an application continuation. Keep host handlers scoped to the intended resources. An operation grant authorizes the provider to supply its own argument values.
+
+The [working provider](../../tests/integration/fixtures/adapters/host/native/src/lib.rs) uses timers and relays Unicode text between input and output. Its [Voyd entrypoints](../../tests/integration/fixtures/adapters/src/pkg.voyd) also exercise sibling cancellation.
+
 ### Linking Rust directly
 
-To link the same implementation on native, add `"native": "./Cargo.toml"` beside `portable` and ship `Cargo.toml`, `src/lib.rs`, the generated directory and any other crate sources. Include the `rlib` crate type. The native CLI calls the crate's `adapter()` and installs only the selected interfaces.
+To link the same implementation on native, add `"native": "./host/native/Cargo.toml"` beside `portable` and ship `host/native/Cargo.toml`, `host/native/src/lib.rs`, `host/generated` and any other crate sources. Include the `rlib` crate type. The native CLI calls the crate's `adapter()` and installs only the selected interfaces.
 
 Rust methods receive owned values. Arrays become `Vec<T>`, bytes become `Vec<u8>`, optional fields use `Option<T>` and variants become enums. The generator reuses identical data shapes in a contract. For larger records it can be helpful to define a local alias for the generated type.
 
@@ -170,7 +222,7 @@ Grant both `example:catalog/products@1` and `example.catalog.read`. The operatio
 A JavaScript module can default-export a descriptor built by the generated helper.
 
 ```ts
-import { defineAdapter } from "./generated/voyd-adapter.js";
+import { defineAdapter } from "../generated/voyd-adapter.js";
 
 export default defineAdapter({
   "example:text/format@1": {
@@ -181,7 +233,7 @@ export default defineAdapter({
 });
 ```
 
-Publish the module under a package export such as `"./adapter": "./dist/adapter.js"` and set `node` and/or `browser` to `"./adapter"` in `voyd.adapter`. The package depends on `@voyd-lang/package-adapter`. Its `defineVoydPackageAdapter` helper returns a deeply frozen descriptor scoped to the host. A method receives a host-owned `this.signal` for cooperative cancellation. Pure functions return directly. An effectful implementation may return a value or a promise. Throwing an exception fails the invocation.
+Publish the module under a package export such as `"./adapter": "./dist/host/node/adapter.js"` and set `node` and/or `browser` to `"./adapter"` in `voyd.adapter`. The package depends on `@voyd-lang/package-adapter`. Its `defineVoydPackageAdapter` helper returns a deeply frozen descriptor scoped to the host. A method receives a host-owned `this.signal` for cooperative cancellation. Pure functions return directly. An effectful implementation may return a value or a promise. Throwing an exception fails the invocation.
 
 ### Conformance
 
@@ -232,7 +284,7 @@ Rust builds can run dependency build scripts. JavaScript and linked Rust execute
 
 ## Runtime contracts
 
-The compiled application carries call sites and type metadata in its `voyd.2` section. The hosts derive the expected signature from each site and verify it against the provider. The adapter contract has its own version, currently 1. Fingerprints cover all declared functions per interface, including sorted capability IDs and ordered fields and variants. They detect stale metadata. They provide no authentication. A consumer can require just a subset of methods.
+The compiled application carries call sites and type metadata in its `voyd.2` section. The hosts derive the expected signature from each site and verify it against the provider. The adapter contract has its own version, currently 1. Fingerprints cover all declared functions per interface, including sorted capability IDs, typed operation tables, ordered fields and variants. They detect stale metadata. They provide no authentication. A consumer can require just a subset of methods.
 
 Pure functions use the synchronous `voyd.external(site, args)` import. Effectful calls return [one-shot requests](../rewrite/abi.md) carrying the operation identity and required capability row. The native host scopes access to the invoking task for calls, resumptions, nested conversions and response encoding. Children inherit the current grants. The host rechecks the required capabilities before each call.
 
@@ -254,7 +306,7 @@ world voyd-provider {
 }
 ```
 
-Each method returns a WIT `result<T, string>`. The error arm carries a provider failure. A user-declared Voyd `Result` is data inside the success arm. A `void` method returns `result<_, string>`. The renderer, for example, returns a list of variants with record payloads. The [generated WIT](../../packages/markdown/generated/interface.wit) shows the complete shape.
+Each pure method returns a WIT `result<T, string>`. The error arm carries a provider failure. A user-declared Voyd `Result` is data inside the success arm. A `void` method returns `result<_, string>`. The renderer, for example, returns a list of variants with record payloads. The [generated WIT](../../packages/markdown/host/generated/interface.wit) shows the complete shape.
 
 | Voyd | WIT | JS package API | Rust provider |
 | --- | --- | --- | --- |
@@ -266,11 +318,18 @@ Each method returns a WIT `result<T, string>`. The error arm carries a provider 
 | Empty object | A one-case `enum` with value `unit` | Empty object | Empty struct |
 | Named union | `variant` | Object with `$variant` | Enum |
 
-The supported profile has one import-free core module and pure synchronous exports. The core contains one `voyd.adapter.1` section with the UTF-8 JSON **descriptor**. The descriptor preserves source names, versioned IDs, public types and fingerprints. Calls use the canonical ABI and never serialize arguments or replies as JSON. An effect row still requires a platform implementation. These components have no WASI imports, async tasks, resources or JSPI dependency.
+The supported profile has one import-free core module and synchronous canonical ABI exports. Effectful methods return typed steps. The core contains one `voyd.adapter.1` section with the UTF-8 JSON **descriptor**. The descriptor preserves source names, versioned IDs, public types and fingerprints. Calls use the canonical ABI and never serialize arguments or replies as JSON. The component has no WASI imports, native component tasks, resources or JSPI dependency.
 
-- **Wasmtime** validates the component type and exported signatures before installation. It binds conversions per call site, including custom DTO representations, and uses a separate store per provider. The host uses native component values and a typed buffer call for `Bytes` to `Bytes`. AOT images precompile the component and application during the same local build.
+- **Wasmtime** validates the component type and exported signatures before installation. It binds conversions per call site, including custom DTO representations, and uses a shared store for pure methods and an isolated store per effectful invocation. The host uses native component values and a typed buffer call for `Bytes` to `Bytes`. AOT images precompile the component and application during the same local build.
 - **JavaScript** uses generated Jco bindings with the core extracted from those same component bytes. Generation verifies the canonical definitions and wiring against the world while allowing top-level producer metadata to vary. Static bindings contain no second copy of the core. For a verified component method the JS host converts WasmGC values directly to and from Jco records, numeric typed arrays and variants. Custom codecs and wrapped cases retain the context-aware conversion path. A wrapped JavaScript method or a second copy of the adapter library also uses the checked public API.
 - **Ownership** stays separate. Each side receives owned values. A trap discards the failed provider instance. An ordinary WIT error leaves it usable. Each direction allows 64 MiB of variable-length data, charging UTF-8 bytes, raw bytes, the width of numeric list elements and one slot per other list element plus its nested data. This transfer check does not cap the provider heap or execution time.
+
+### Suspension protocol and decisions
+
+* **Typed operations.** The compiler records eligible operations in canonical ID order on the external call site. The descriptor and function fingerprint include each operation ID, capability and ordered data signature. Portable dispatch verifies the table against the application. Direct platform providers only need the declared function signature and capability IDs because they implement I/O themselves.
+* **One outstanding request.** The public Rust trait keeps its async signature. The generated entry polls the future until completion or a host request. Its WIT result contains either a provider error or a step variant. The `done` case carries the external result. Each `opN` case carries that operation's argument tuple. The companion `resume-*` function accepts a matching typed reply variant and produces the next step. A void payload is absent. The scheduler awaits the granted operation with the same cancellation and termination rules as an ordinary host request.
+* **Lifetime.** Each effectful call gets a fresh instance of the compiled component. Only that invocation owns its pending Rust future. The host discards the instance on completion, cancellation, trap or handler error. Concurrent calls cannot exchange replies. No application store borrow spans an await. The tradeoff is per-call instantiation and no persistent in-component state between effectful calls. Store shared resources in the host. Dropping a component does not run Rust destructors inside it, so external resources need host-managed cleanup.
+* **Scope.** A Rust provider can await several operations sequentially. Spawn concurrent work in Voyd or inside the host service. The generated poller supports futures driven by those requests. It has no Tokio executor inside Wasm. A future that yields without issuing a request fails. The separate pending-call driver on each backend can later use Component Model async while retaining the same application contracts, provider trait and grant checks. Such a transport would need new bindings and its own validation.
 
 ### Migration
 

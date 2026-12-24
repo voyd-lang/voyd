@@ -17,24 +17,54 @@ export function hostCall(
   site: Site,
   vector: unknown,
 ): unknown {
+  return dispatch({
+    ctx,
+    site,
+    inputs: () => argumentsFor(ctx, site.operation!, vector),
+  });
+}
+
+/** The component codec already lifted owned arguments and checks the
+ * returned DTO. Retain normal handler control, cancellation and scheduling. */
+export function performAdapterOperation(
+  ctx: Invocation,
+  site: Site,
+  args: unknown[],
+) {
+  checkCancelled(ctx.cancellation);
+  return dispatch({ ctx, site, inputs: () => args, portable: true });
+}
+
+function dispatch({
+  ctx,
+  site,
+  inputs,
+  portable = false,
+}: {
+  ctx: Invocation;
+  site: Site;
+  inputs: () => unknown[];
+  portable?: boolean;
+}) {
   const op = site.operation!;
-  const handler = resolveHandler(ctx, site);
+  const handler = resolveHandler(ctx, site, portable);
   if (!handler)
     throw new UnhandledCapabilityError(
       `No handler granted for ${op.label} (${op.id})`,
       site.span,
       { operation: op },
     );
-  const values = argumentsFor(ctx, op, vector);
+  const values = inputs();
   const control = new Control(op, site.span, ctx.cancellation);
   try {
     const result = handler(control, ...values);
     const pending = waitFor(ctx, result);
-    if (!pending) return complete({ ctx, control, op, response: result });
+    if (!pending)
+      return complete({ ctx, control, op, portable, response: result });
     // Close before publishing an asynchronous answer. This boundary also
     // preserves the ordering of sibling cancellation and queued resumptions.
     return pending
-      .then((response) => complete({ ctx, control, op, response }))
+      .then((response) => complete({ ctx, control, op, portable, response }))
       .finally(() => control.close());
   } catch (error) {
     control.close();
@@ -55,7 +85,9 @@ function complete({
   control,
   op,
   response,
+  portable,
 }: {
+  portable: boolean;
   ctx: Invocation;
   control: Control;
   op: Operation;
@@ -75,17 +107,18 @@ function complete({
       );
     return ctx.scope.end(value);
   }
-  return fromHost(ctx, op.result, value);
+  return portable ? value : fromHost(ctx, op.result, value);
 }
 
 function resolveHandler(
   ctx: Invocation,
   site: Site,
+  exact: boolean,
 ): EffectHandler | undefined {
   const op = site.operation!;
   const { handlers, handlersByLabelSuffix, clock } = ctx.scope.grants;
   if (handlers && Object.hasOwn(handlers, op.id)) return handlers[op.id];
-  if (handlersByLabelSuffix) {
+  if (!exact && handlersByLabelSuffix) {
     const suffixes = Object.keys(handlersByLabelSuffix).filter((key) =>
       matches(op, key),
     );

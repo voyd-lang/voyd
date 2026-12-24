@@ -1,11 +1,12 @@
 import {
   checkedContract,
-  defineVoydPackageAdapter,
+  defineProvider,
   type VoydPackageAdapter,
   type VoydPackageAdapterContract,
   type VoydExternalFunction,
   type VoydExternalFunctionContract,
 } from "./adapter.js";
+import { componentTask } from "./component-task.js";
 import { codec, jsName, Transfer } from "./component-codec.js";
 import { witInterface } from "./wit.js";
 
@@ -76,11 +77,11 @@ export function readCoreContract(
   const contract = checkedContract(input);
   if (
     !contract.functions.length ||
-    contract.functions.some((f) => f.kind !== "sync" || f.capabilities.length)
+    contract.functions.some(
+      (f) => (f.kind === "sync") !== !f.capabilities.length,
+    )
   )
-    throw new Error(
-      "Portable adapters support pure synchronous functions only",
-    );
+    throw new Error("Invalid portable adapter binding kind");
   return contract;
 }
 
@@ -120,6 +121,13 @@ export function createPortableVoydPackageAdapter(
     methods.set(fn.interfaceId, table);
     if (typeof instance[id]?.[key] !== "function")
       throw new Error(`Missing component export ${id}#${key}`);
+    if (fn.kind === "async") {
+      const resume = jsName("resume-" + fn.functionName);
+      if (fn.operations && typeof instance[id]?.[resume] !== "function")
+        throw new Error("Missing component resume export " + resume);
+      table[fn.functionName] = componentTask(fn, () => instantiate()[id]!);
+      continue;
+    }
     const lower = fn.params.map((p) => codec(p, true));
     const lift = codec(fn.result, false);
     const invoke: ComponentInvoke = (inputs) => {
@@ -148,12 +156,14 @@ export function createPortableVoydPackageAdapter(
     calls.set(method, invoke);
     table[fn.functionName] = method;
   }
-  const adapter = defineVoydPackageAdapter(
+  const adapter = defineProvider(
     contract,
     Object.fromEntries(methods),
+    "component",
   );
   for (const fn of adapter.contract.functions) {
     const method = adapter.implementation[fn.interfaceId]![fn.functionName]!;
+    if (fn.kind === "async") continue;
     methodsByFunction.set(
       method,
       Object.freeze({

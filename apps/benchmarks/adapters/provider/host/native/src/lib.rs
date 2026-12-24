@@ -1,4 +1,4 @@
-#[path = "generated/voyd_adapter.rs"]
+#[path = "../../generated/voyd_adapter.rs"]
 mod bindings;
 use anyhow::Result;
 use bindings::ReverseArg0Item as Row;

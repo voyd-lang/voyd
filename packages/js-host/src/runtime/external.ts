@@ -15,6 +15,7 @@ import type { Artifact, Site } from "../contract.js";
 import { dtoSchema, fromHost, toHost } from "../data.js";
 import { UnhandledCapabilityError } from "./errors.js";
 import type { Invocation } from "./machine.js";
+import { performAdapterOperation } from "./host-call.js";
 import { discardPromise, waitFor } from "./suspension.js";
 
 /** The same contract is used for generating an adapter and validating it. */
@@ -61,6 +62,7 @@ export function externalSync(ctx: Invocation, site: Site, vector: unknown) {
 type Binding = {
   contract: VoydExternalFunctionContract;
   call: VoydExternalFunction;
+  portable: boolean;
   component?: ComponentInvoke;
   site: Site;
 };
@@ -105,7 +107,29 @@ function invoke(ctx: Invocation, binding: Binding, args: unknown[]) {
   const values = operation.params.map((type, index) =>
     toHost(ctx, type, args[index]),
   );
-  const result = fn.apply({ signal: ctx.signal }, values as never[]);
+  const result = fn.apply(
+    {
+      signal: ctx.signal,
+      ...(binding.portable &&
+        expected.operations && {
+          perform: (index: number, args: unknown[]) => {
+            const port = operation.ports?.[index];
+            if (
+              !Number.isSafeInteger(index) ||
+              !port ||
+              !expected.capabilities.includes(port.effect)
+            )
+              throw new TypeError("Undeclared portable operation");
+            return performAdapterOperation(
+              ctx,
+              { ...site, op: "perform", operation: port },
+              args,
+            );
+          },
+        }),
+    },
+    values as never[],
+  );
   const convert = (value: unknown) => fromHost(ctx, operation.result, value);
   if (expected.kind === "async") {
     const pending = waitFor(ctx, result);
@@ -151,13 +175,8 @@ function resolveAdapter(
     (entry) =>
       entry.interfaceId === interfaceId && entry.functionName === functionName,
   );
-  if (
-    !fn ||
-    !sameSchema(
-      { ...fn, capabilities: canonicalCapabilityIds(fn.capabilities) },
-      expected,
-    )
-  )
+  const portable = adapter.transport === "component";
+  if (!fn || !sameDeclaration(fn, expected, portable))
     throw new TypeError(
       `Adapter contract mismatch for ${externalFunctionKey(interfaceId, functionName)}`,
     );
@@ -165,6 +184,7 @@ function resolveAdapter(
   const entry = componentEntry(call);
   const binding = {
     contract: expected,
+    portable,
     call,
     site,
     component:
@@ -189,9 +209,36 @@ function contractFor(
     interfaceId: op.external!,
     functionName: site.name!,
     capabilities,
+    ...(op.ports?.length && {
+      operations: op.ports.map((port) => ({
+        id: port.id,
+        effect: port.effect,
+        params: port.params.map((type) => dtoSchema(types, type)),
+        result: dtoSchema(types, port.result),
+      })),
+    }),
     params: op.params.map((type) => dtoSchema(types, type)),
     result: dtoSchema(types, op.result),
   };
+}
+
+function sameDeclaration(
+  actual: VoydExternalFunctionContract,
+  expected: VoydExternalFunctionContract,
+  portable: boolean,
+) {
+  const { operations, ...signature } = actual;
+  const { operations: required, ...declaration } = expected;
+  return (
+    (!portable || sameSchema(operations, required)) &&
+    sameSchema(
+      {
+        ...signature,
+        capabilities: canonicalCapabilityIds(signature.capabilities),
+      },
+      declaration,
+    )
+  );
 }
 
 // Field order is significant. Object property insertion order is not.

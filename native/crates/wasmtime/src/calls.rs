@@ -61,6 +61,22 @@ impl Machine for Guest {
         }
     }
     type Handle = Handle;
+    #[cfg(feature = "components")]
+    fn begin_adapter(
+        &mut self,
+        binding: &dyn std::any::Any,
+        site: usize,
+        token: &Handle,
+    ) -> Result<voyd_runtime::AdapterStep<Self>> {
+        let method = binding
+            .downcast_ref::<crate::portable::Method>()
+            .context("Invalid component method")?;
+        self.turn(|t| {
+            let v = t.local(token)?;
+            let args = t.args(v)?;
+            method.start(t, site, args)
+        })
+    }
     fn metadata(&self) -> Rc<Metadata> {
         self.link.meta.clone()
     }
@@ -223,6 +239,10 @@ impl Machine for Guest {
             let site_info = t.meta.site(site)?;
             let ty = &site_info.ty;
             let reply = match answer {
+                Reply::Adapter(value) => {
+                    ensure!(site_info.op == "external", "Unexpected adapter result");
+                    t.local(&value)?
+                }
                 Reply::Data(data) if site_info.op == "external" => {
                     let op = site_info
                         .operation
@@ -289,7 +309,7 @@ impl Turn<'_> {
         ensure!(v.scalar.is_none(), "Expected a guest-owned value");
         Ok(None)
     }
-    fn keep(&mut self, v: Local) -> Result<Handle> {
+    pub(super) fn keep(&mut self, v: Local) -> Result<Handle> {
         let root = v
             .map(|r| r.to_owned_rooted(&mut self.roots))
             .transpose()?

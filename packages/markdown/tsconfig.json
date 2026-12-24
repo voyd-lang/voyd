@@ -1,4 +1,4 @@
 {
   "extends": "../../tsconfig.dev.json",
-  "include": ["host/**/*", "generated/**/*"]
+  "include": ["host/node/**/*", "host/generated/**/*"]
 }

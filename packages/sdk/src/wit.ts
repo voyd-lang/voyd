@@ -13,9 +13,6 @@ export const renderWit = (functions: readonly FunctionContract[]) => ({
 export function witWorld(functions: readonly FunctionContract[]) {
   const packages = new Map<string, Map<string, string>>();
   const interfaces = [];
-  const portable = functions.every(
-    (f) => f.kind === "sync" && !f.capabilities.length,
-  );
   const exports: string[] = [];
   for (const [id, entries] of Map.groupBy(functions, (fn) => fn.interfaceId)) {
     const { namespace, packageName, interfaceName, semver } = witInterface(id);
@@ -25,7 +22,7 @@ export function witWorld(functions: readonly FunctionContract[]) {
     const group = packages.get(pkg) ?? new Map();
     if (group.has(name))
       throw new Error(`Conflicting interface names in ${pkg}: ${name}`);
-    const plan = renderInterface(name, entries, portable);
+    const plan = renderInterface(name, entries);
     group.set(name, plan.source);
     packages.set(pkg, group);
     interfaces.push({ id, entries, ...plan });
@@ -49,15 +46,10 @@ export function witWorld(functions: readonly FunctionContract[]) {
     source: [root, world, ...dependencies].join("\n\n") + "\n",
     worldName,
     interfaces,
-    portable,
   };
 }
 
-const renderInterface = (
-  name: string,
-  functions: FunctionContract[],
-  portable: boolean,
-) => {
+const renderInterface = (name: string, functions: FunctionContract[]) => {
   const definitions: string[] = [];
   const types = new Map<
     string,
@@ -133,20 +125,49 @@ const renderInterface = (
   };
 
   const declarations = functions.map(
-    ({ params, result, kind, capabilities }, i) => {
+    ({ params, result, kind, capabilities, operations }, i) => {
       const args = params.map((p, j) => `arg${j}: ${wit(p)}`).join(", ");
       const output = result.kind === "void" ? undefined : wit(result);
       // A provider failure is distinct from a user-declared Result DTO.
-      const returns = portable
-        ? ` -> result<${output ?? "_"}, string>`
-        : output
-          ? ` -> ${output}`
-          : "";
-      const call = kind === "async" ? "async func" : "func";
+      let value = output ?? "_";
+      let resume = "";
+      if (kind === "async") {
+        const step = unique("step" + i, names);
+        const cases = [output ? "done(" + output + ")" : "done"];
+        const replies: string[] = [];
+        for (const [index, op] of (operations ?? []).entries()) {
+          const tag = "op" + index;
+          cases.push(
+            tag +
+              (op.params.length
+                ? "(tuple<" + op.params.map(wit).join(", ") + ">)"
+                : ""),
+          );
+          replies.push(
+            tag + (op.result.kind === "void" ? "" : "(" + wit(op.result) + ")"),
+          );
+        }
+        definitions.push("  variant " + step + " { " + cases.join(", ") + " }");
+        value = step;
+        if (replies.length) {
+          const reply = unique("reply" + i, names);
+          definitions.push(
+            "  variant " + reply + " { " + replies.join(", ") + " }",
+          );
+          resume =
+            "\n  " +
+            unique("resume-" + functions[i]!.functionName, names) +
+            ": func(answer: " +
+            reply +
+            ") -> result<" +
+            step +
+            ", string>;";
+        }
+      }
       const required = capabilities.length
         ? `  /// Requires ${capabilities.map((id) => JSON.stringify(id)).join(", ")}.\n`
         : "";
-      return `${required}  ${methods[i]}: ${call}(${args})${returns};`;
+      return `${required}  ${methods[i]}: func(${args}) -> result<${value}, string>;${resume}`;
     },
   );
   return {

@@ -54,6 +54,8 @@ pub struct Operation {
     pub mutable: bool,
     pub external: Option<String>,
     pub effects: Option<Vec<String>>,
+    #[serde(default)]
+    pub ports: Vec<Operation>,
 }
 #[derive(Debug, Clone, Deserialize)]
 pub struct ScalarSlot {

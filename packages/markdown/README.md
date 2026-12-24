@@ -71,4 +71,4 @@ npm run build --workspace @voyd-lang/markdown
 npx vitest run packages/markdown/host tests/integration/src/markdown.test.ts
 ```
 
-Commit the generated bindings, `renderer/renderer.wasm`, `renderer/renderer.wasm.mjs` and `renderer/THIRD-PARTY.txt` together with source changes. Append `-- --check` to the renderer build command to compare the resulting bytes without overwriting them.
+Commit the generated bindings, `host/portable/renderer.wasm`, `host/portable/renderer.wasm.mjs` and `host/portable/THIRD-PARTY.txt` together with source changes. Append `-- --check` to the renderer build command to compare the resulting bytes without overwriting them.

@@ -1,3 +1,8 @@
+use std::time::Time
+use std::task
+use std::async::types::Cancelled
+use std::input::Input
+use std::output::Output
 use std::data::{ CustomDto, CustomDtoError }
 
 pub object Sample {
@@ -61,3 +66,24 @@ pub fn main() -> i32
 
 pub fn rejected() -> i32
   difference(0, 1)
+
+@external(id: "tests:wire/calc@1")
+pub fn delayed(n: i32): Time -> i32
+
+pub fn after_delay(): Time -> i32
+  delayed(40)
+
+pub fn interrupt(): (Time, task::TaskRuntime) -> bool
+  let pending = task::spawn(() => delayed(-1))
+  let sibling = task::spawn(() => delayed(40))
+  sibling.await()
+  let accepted = task::cancel(pending)
+  let cancelled = pending.await() is Cancelled
+  accepted and cancelled and delayed(40) == 42
+
+@external(id: "tests:wire/calc@1")
+pub fn copy_line(): (Input, Output) -> void
+
+pub fn relay(): (Input, Output) -> i32
+  copy_line()
+  42

@@ -13,14 +13,14 @@ const out = resolve(import.meta.dirname, "../build/adapters");
 const probes = [
   [
     "values",
-    join(out, "node_modules/values"),
-    "provider.rs",
+    join(out, "node_modules/values/host/native"),
+    "src/lib.rs",
     "voyd_bench_values",
     "bench:portable/values@1",
   ],
   [
     "markdown",
-    resolve(import.meta.dirname, "../../../packages/markdown/renderer"),
+    resolve(import.meta.dirname, "../../../packages/markdown/host/native"),
     "src/lib.rs",
     "voyd_markdown",
     "voyd:markdown/renderer@2",
@@ -33,7 +33,7 @@ for (const [name, src, file, lib, id] of probes) {
   const copy = (from, to) => cpSync(from, to, { recursive: true });
   for (const path of ["Cargo.toml", "Cargo.lock", file.split("/")[0]])
     copy(join(src, path), join(cwd, path));
-  const generated = name === "values" ? "generated" : "../generated";
+  const generated = "../generated";
   copy(join(src, generated), join(cwd, generated));
   const entry = join(cwd, file);
   copy(

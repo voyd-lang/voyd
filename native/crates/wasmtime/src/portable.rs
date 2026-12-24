@@ -1,7 +1,8 @@
-//! Pure, synchronous WIT providers. Each component has its own store. The
+//! Import-free WIT providers with synchronous calls and typed suspension. Each component has its own store. The
 //! application retains its WasmGC ABI and never shares pointers with it.
 mod codec;
 mod contract;
+mod suspension;
 use crate::{
     Collection,
     bindings::{Local, Turn},
@@ -13,7 +14,7 @@ use voyd_abi::adapter::Contract;
 use voyd_runtime::Adapter;
 use wasmtime::{
     Store,
-    component::{Component, ComponentExportIndex, Func, Linker, TypedFunc, Val},
+    component::{Component, Func, Linker, TypedFunc, Val},
 };
 
 pub struct Portable {
@@ -21,7 +22,7 @@ pub struct Portable {
     #[cfg(feature = "compiler")]
     descriptor: Vec<u8>,
     contract: Contract,
-    exports: Vec<ComponentExportIndex>,
+    exports: Vec<contract::Exports>,
 }
 
 impl Portable {
@@ -151,7 +152,7 @@ type BytesFn = TypedFunc<(Vec<u8>,), (Result<Vec<u8>, String>,)>;
 
 struct Provider {
     component: Component,
-    exports: Vec<ComponentExportIndex>,
+    exports: Vec<contract::Exports>,
     active: RefCell<Option<Session>>,
 }
 
@@ -175,7 +176,7 @@ impl Provider {
             .iter()
             .map(|index| {
                 instance
-                    .get_func(&mut store, index)
+                    .get_func(&mut store, index.start)
                     .map(|handle| Bound {
                         handle,
                         bytes: None,

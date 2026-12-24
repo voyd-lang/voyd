@@ -5,7 +5,6 @@ edition = "2024"
 publish = false
 
 [lib]
-path = "provider.rs"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]

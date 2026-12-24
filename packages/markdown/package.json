@@ -3,7 +3,7 @@
   "version": "0.3.1",
   "description": "Portable Markdown rendering for Voyd and VX",
   "type": "module",
-  "main": "./dist/host/adapter.js",
+  "main": "./dist/host/node/adapter.js",
   "repository": {
     "type": "git",
     "url": "https://github.com/voyd-lang/voyd"
@@ -11,27 +11,27 @@
   "files": [
     "src",
     "dist",
-    "generated",
-    "renderer/renderer.wasm",
-    "renderer/renderer.wasm.mjs",
-    "renderer/THIRD-PARTY.txt",
-    "renderer/node.js",
-    "renderer/browser.js",
-    "renderer/module.d.ts"
+    "host/generated",
+    "host/portable/renderer.wasm",
+    "host/portable/renderer.wasm.mjs",
+    "host/portable/THIRD-PARTY.txt",
+    "host/portable/node.js",
+    "host/portable/browser.js",
+    "host/portable/module.d.ts"
   ],
   "imports": {
     "#renderer": {
-      "types": "./renderer/module.d.ts",
-      "node": "./renderer/node.js",
-      "default": "./renderer/browser.js"
+      "types": "./host/portable/module.d.ts",
+      "node": "./host/portable/node.js",
+      "default": "./host/portable/browser.js"
     }
   },
   "exports": {
     "./adapter": {
-      "types": "./dist/host/adapter.d.ts",
-      "voyd-source": "./host/adapter.ts",
-      "import": "./dist/host/adapter.js",
-      "default": "./dist/host/adapter.js"
+      "types": "./dist/host/node/adapter.d.ts",
+      "voyd-source": "./host/node/adapter.ts",
+      "import": "./dist/host/node/adapter.js",
+      "default": "./dist/host/node/adapter.js"
     },
     "./package.json": "./package.json"
   },
@@ -43,19 +43,19 @@
         "voyd:markdown/renderer@2"
       ],
       "browser": "./adapter",
-      "portable": "./renderer/renderer.wasm",
-      "bindings": "./renderer/renderer.wasm.mjs"
+      "portable": "./host/portable/renderer.wasm",
+      "bindings": "./host/portable/renderer.wasm.mjs"
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
-    "build:renderer": "node renderer/build.mjs",
+    "build": "npm run clean && tsc -p tsconfig.build.json",
+    "build:renderer": "node host/native/build.mjs",
     "clean": "rm -rf dist",
-    "generate": "node ../../apps/cli/bin/vt.js generate adapter ./src --out ./generated",
-    "check:bindings": "npm run generate -- --check --portable renderer/renderer.wasm",
+    "generate": "node ../../apps/cli/bin/vt.js generate adapter ./src",
+    "check:bindings": "npm run generate -- --check --portable host/portable/renderer.wasm",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run --config ../../vitest.config.ts host",
-    "prepack": "npm run check:bindings && npm run clean && npm run build",
+    "prepack": "npm run check:bindings && npm run build",
     "prepublishOnly": "node ../../scripts/release/enforce-workspace-release.mjs"
   },
   "dependencies": {

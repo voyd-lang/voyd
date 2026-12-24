@@ -148,23 +148,29 @@ async function adapters() {
     "junction",
   );
   const pkg = join(dir, "node_modules", "test-adapter");
-  mkdirSync(pkg, { recursive: true });
-  cpSync(join(dir, "generated"), join(pkg, "generated"), { recursive: true });
+  mkdirSync(join(pkg, "host/native/src"), { recursive: true });
+  cpSync(join(dir, "generated"), join(pkg, "host/generated"), {
+    recursive: true,
+  });
   writeFileSync(
     join(pkg, "package.json"),
     JSON.stringify({
       name: "test-adapter",
-      voyd: { adapter: { abi: 1, interfaces: [id], native: "./Cargo.toml" } },
+      voyd: {
+        adapter: {
+          abi: 1,
+          interfaces: [id],
+          native: "./host/native/Cargo.toml",
+        },
+      },
     }),
   );
   writeFileSync(
-    join(pkg, "Cargo.toml"),
+    join(pkg, "host/native/Cargo.toml"),
     `[package]
 name = "test-math"
 version = "0.1.0"
 edition = "2024"
-[lib]
-path = "lib.rs"
 [dependencies]
 anyhow = "1"
 serde_json = "1"
@@ -172,8 +178,8 @@ tokio = { version = "1", features = ["time"] }
 `,
   );
   writeFileSync(
-    join(pkg, "lib.rs"),
-    `#[path="generated/voyd_adapter.rs"]
+    join(pkg, "host/native/src/lib.rs"),
+    `#[path="../../generated/voyd_adapter.rs"]
 mod math;
 struct Provider;
 impl math::Adapter for Provider {

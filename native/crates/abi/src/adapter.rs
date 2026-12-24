@@ -28,6 +28,16 @@ pub struct Function {
     pub interface_id: String,
     pub function_name: String,
     pub capabilities: Vec<String>,
+    #[serde(default)]
+    pub operations: Vec<Port>,
+    pub params: Vec<Schema>,
+    pub result: Schema,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Port {
+    pub id: String,
+    pub effect: String,
     pub params: Vec<Schema>,
     pub result: Schema,
 }
@@ -98,6 +108,18 @@ impl Contract {
                 key.0,
                 key.1
             );
+            let mut ports = HashSet::new();
+            for port in &f.operations {
+                ensure!(
+                    !port.id.trim().is_empty()
+                        && ports.insert(&port.id)
+                        && f.capabilities.contains(&port.effect),
+                    "Invalid or duplicate portable operation"
+                );
+                for ty in port.params.iter().chain([&port.result]) {
+                    ty.validate()?;
+                }
+            }
             for ty in f.params.iter().chain([&f.result]) {
                 ty.validate()?;
             }
@@ -165,6 +187,8 @@ fn fingerprint(mut functions: Vec<&Function>) -> Result<String> {
         capabilities: &'a [String],
         params: &'a [Schema],
         result: &'a Schema,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        operations: &'a Vec<Port>,
     }
     functions.sort_by(|a, b| compare(&a.function_name, &b.function_name));
     let signatures = functions
@@ -175,6 +199,7 @@ fn fingerprint(mut functions: Vec<&Function>) -> Result<String> {
             capabilities: &f.capabilities,
             params: &f.params,
             result: &f.result,
+            operations: &f.operations,
         })
         .collect::<Vec<_>>();
     let mut left = 0x811c9dc5_u32;
@@ -216,6 +241,25 @@ impl Function {
             } else {
                 Kind::Async
             },
+            operations: op
+                .ports
+                .iter()
+                .map(|p| {
+                    ensure!(
+                        !p.mutable
+                            && p.external.is_none()
+                            && p.ports.is_empty()
+                            && capabilities.contains(&p.effect),
+                        "Invalid external host operation"
+                    );
+                    Ok(Port {
+                        id: p.id.clone(),
+                        effect: p.effect.clone(),
+                        params: p.params.iter().map(schema).collect::<Result<_>>()?,
+                        result: schema(&p.result)?,
+                    })
+                })
+                .collect::<Result<_>>()?,
             capabilities,
             params: op.params.iter().map(schema).collect::<Result<_>>()?,
             result: schema(&op.result)?,

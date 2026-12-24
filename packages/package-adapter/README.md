@@ -12,11 +12,11 @@ Generate the typed `defineAdapter` helper, Rust trait, data codecs, WIT and
 contract from the package entry. Use `--check` in CI to detect stale files.
 
 ```bash
-voyd generate adapter ./src --out ./generated
+voyd generate adapter ./src
 ```
 
 ```ts
-import { defineAdapter } from "./generated/voyd-adapter.js";
+import { defineAdapter } from "../generated/voyd-adapter.js";
 
 export default defineAdapter({
   "example:text/format@1": {
@@ -42,13 +42,13 @@ module provides more interfaces than a program may call. For effectful calls
 the host must grant each declared capability as well. Adapter modules are
 trusted JavaScript with the permissions of the host process.
 
-For a pure provider, one import-free WebAssembly component can serve Node,
+One import-free WebAssembly component can serve Node,
 browsers and native applications. Generate the WIT world and Rust bindings,
 compile the library for `wasm32-unknown-unknown` and package it with the CLI.
 
 ```sh
-voyd build adapter target/wasm32-unknown-unknown/release/text_provider.wasm --out provider.wasm
-voyd generate adapter ./src --out ./generated --check --portable provider.wasm
+voyd build adapter host/native/target/wasm32-unknown-unknown/release/text_provider.wasm --out provider.wasm
+voyd generate adapter ./src --check --portable provider.wasm
 ```
 
 Ship both outputs. Set `voyd.adapter.portable` to `./provider.wasm` and
@@ -58,7 +58,15 @@ the declared files with the generated world and binding source. Only
 point this option at trusted JS. Omitting `bindings` requests local
 generation from the component. Use
 `voyd.adapter.native` for an optional direct Rust implementation such as
-`./Cargo.toml`.
+`./host/native/Cargo.toml`.
+
+The CLI writes bindings to `host/generated` by default. Place the TypeScript
+provider in `host/node/adapter.ts` and Rust in `host/native/src/lib.rs`.
+An effectful portable provider implements the generated Rust `async fn` and
+awaits helpers in `bindings::host`. Each helper requests an explicitly named
+Voyd operation from the current run. Grant the interface, each capability
+in its effect row and the actual handler. The generated step and reply
+types keep the prebuilt Jco path independent of JSPI.
 
 The low-level JS factory takes the component bytes and generated bindings.
 Keep the two outputs together. A Node host can embed them as follows.

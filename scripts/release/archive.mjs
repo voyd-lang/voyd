@@ -35,7 +35,7 @@ export function checkAdapterBindings(targetNames) {
       "adapter",
       "./src",
       "--out",
-      "./generated",
+      "./host/generated",
       "--check",
     ];
     if (adapter.portable) args.push("--portable", adapter.portable);

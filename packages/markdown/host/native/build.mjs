@@ -13,7 +13,7 @@ const env = {
   ...process.env,
   CARGO_ENCODED_RUSTFLAGS: [
     `--remap-path-prefix=${cargoHome}=/cargo`,
-    `--remap-path-prefix=${resolve(cwd, "../../..")}=/voyd`,
+    `--remap-path-prefix=${resolve(cwd, "../../../..")}=/voyd`,
   ].join("\x1f"),
 };
 const cargo = (...args) =>
@@ -53,12 +53,12 @@ assert(
 execFileSync(
   process.execPath,
   [
-    resolve(cwd, "../../../apps/cli/bin/vt.js"),
+    resolve(cwd, "../../../../apps/cli/bin/vt.js"),
     "build",
     "adapter",
     file,
     "--out",
-    join(cwd, "renderer.wasm"),
+    join(cwd, "../portable/renderer.wasm"),
     ...(process.argv.includes("--check") ? ["--check"] : []),
   ],
   { stdio: "inherit", cwd },
@@ -66,7 +66,7 @@ execFileSync(
 emit("THIRD-PARTY.txt", Buffer.from(notices(packages)));
 
 function emit(name, content) {
-  const path = join(cwd, name);
+  const path = join(cwd, "../portable", name);
   if (process.argv.includes("--check")) {
     assert(
       content.equals(readFileSync(path)),

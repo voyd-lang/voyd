@@ -1,4 +1,4 @@
-use src::{ Sample, Packet, Marker, Identifier, echo, reply, mark, mirror, ping, difference, map, double_ids }
+use src::{ after_delay, Sample, Packet, Marker, Identifier, echo, reply, mark, mirror, ping, difference, map, double_ids }
 
 test "a successful provider call preserves both arms of a Voyd Result":
   match reply(Err { error: "bad input" })
@@ -74,3 +74,6 @@ test "a sliced byte list crosses a page boundary":
   assert(result.len() == data.len())
   for i in 0..<data.len():
     assert(result.at(i) == (i + 23) % 251)
+
+test "an external can await multiple host operations":
+  assert(after_delay() == 42)

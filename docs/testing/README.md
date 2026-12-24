@@ -33,12 +33,13 @@ node apps/benchmarks/wasmtime/run.mjs native --quick --targets native
 
 The adapter lane additionally needs Rust's `wasm32-unknown-unknown` target. The first command below installs the specific compiler used to reproduce the checked-in [Markdown provider](../../packages/markdown). The ordinary correctness lane uses its prebuilt component and JS bindings. The installed CLI test blocks runtime Jco generation and the installed browser test sends 72,000 bytes of Unicode text across the component boundary.
 
-The independent [test fixture](../../tests/integration/fixtures/adapters) exercises generated bindings, portable fallback, a linked native provider, partial grants, versioned interfaces, multi-page byte slices, stale JS and incompatible WIT. It checks custom conversion failure paths and distinguishes user `Result` values from provider failures. It also alternates two native AOT registries to check build cache isolation. The extra release builds run only in the opt-in adapter lane.
+The independent [test fixture](../../tests/integration/fixtures/adapters) exercises generated bindings, portable fallback, a linked native provider, partial grants, versioned interfaces, multi-page byte slices, stale JS and incompatible WIT. It checks typed suspension, cancellation, overlapping invocations, clock and stream grants, custom conversion failure paths and distinguishes user `Result` values from provider failures. It also alternates two native AOT registries to check build cache isolation. The extra release builds run only in the opt-in adapter lane.
 
 ```sh
 rustup toolchain install 1.99.1 --profile minimal --target wasm32-unknown-unknown
 RUSTUP_TOOLCHAIN=1.99.1 npm run build:renderer -w @voyd-lang/markdown -- --check
 RUSTUP_TOOLCHAIN=1.99.1 npm run test:adapters
+VOYD_BROWSER_TEST=1 RUSTUP_TOOLCHAIN=1.99.1 npm run test:adapters
 ```
 
 The portable lane uses a separate Python environment. Node compiles the programs and exits. Wasmtime runs the resulting files, checks import lists, drives the supported conformance operations and verifies one-shot request ownership. See [the ABI guide](../rewrite/abi.md) for the host protocol.

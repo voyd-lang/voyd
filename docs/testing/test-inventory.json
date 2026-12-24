@@ -201,7 +201,7 @@
     "rationale": "Filesystem resolution must preserve case, root precedence and validation of published source entries."
   },
   {
-    "file": "packages/markdown/host/adapter.test.ts",
+    "file": "packages/markdown/host/node/adapter.test.ts",
     "owner": "package-unit",
     "disposition": "package-local",
     "rationale": "The Markdown provider owns bounded parsing, literal text, link policy and the typed tree returned for nested lists."

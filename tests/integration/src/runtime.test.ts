@@ -54,6 +54,8 @@ it.each([false, true])(
         source: `
 @effect(id: "${auth}")
 pub trait Auth
+  @operation(id: "tests.auth.verify")
+  fn verify(self, value: String) -> bool
 
 @effect(id: "tests.audit")
 pub trait Audit
@@ -75,12 +77,23 @@ pub fn send(value: String): (${row}) -> String
     ]);
     expect(reordered.external.functions).toEqual(published.external.functions);
 
+    expect(published.external.functions[0]?.operations).toEqual([
+      {
+        id: "tests.auth.verify",
+        effect: "tests.restricted",
+        params: [{ kind: "string" }],
+        result: { kind: "bool" },
+      },
+    ]);
     const calls: string[] = [];
     const adapter = defineVoydPackageAdapter(
       {
         abiVersion: 1,
         packageName: "tests-service",
-        functions: published.external.functions,
+        // A platform provider does not use the portable operation table.
+        functions: published.external.functions.map(
+          ({ operations: _operations, ...fn }) => fn,
+        ),
       },
       {
         [interfaceId]: {
@@ -109,6 +122,14 @@ pub fn send(value: String): (${row}) -> String
       name: "UnhandledCapabilityError",
       missingCapability: "tests.restricted",
     });
+    await expect(
+      published.run({
+        entryName: "send",
+        args: ["unreachable"],
+        capabilities: ["tests.audit", "tests.restricted"],
+        adapters: [{ ...adapter, transport: "component" }],
+      }),
+    ).rejects.toThrow(/Adapter contract mismatch/);
     expect(calls).toEqual([]);
     await expect(
       run(reordered, ["tests.restricted", "tests.audit"]),

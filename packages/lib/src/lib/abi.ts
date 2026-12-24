@@ -44,6 +44,8 @@ export type Operation = {
   external?: string;
   /** Complete, sorted set of capability IDs for an external declaration. */
   effects?: string[];
+  /** Concrete host operations for a portable implementation of this external. */
+  ports?: Operation[];
 };
 /** Optional accelerator for a closed callback with at most one argument.
  * Paths use public field names, independently of object storage or DTO order.

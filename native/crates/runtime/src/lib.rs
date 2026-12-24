@@ -17,7 +17,20 @@ pub enum Outcome<V> {
     Waiting { token: V, site: usize },
 }
 
+/// One-shot engine continuation. The scheduler sees only owned operation
+/// data. Dropping an unfinished request releases the entire invocation.
+pub type AdapterResume<M> = Box<dyn FnOnce(&mut M, Value) -> Result<AdapterStep<M>>>;
+pub enum AdapterStep<M: Machine> {
+    Done(M::Handle),
+    Request {
+        port: usize,
+        args: Vec<Value>,
+        resume: AdapterResume<M>,
+    },
+}
+
 pub enum Reply<V> {
+    Adapter(V),
     Data(Value),
     Task(TaskId),
     Joined { status: i32, value: V },
@@ -50,6 +63,17 @@ pub trait Machine: 'static {
     -> Result<Outcome<Self::Handle>>;
     fn project(&mut self, callback: &Self::Callback, value: Self::Handle) -> Result<Self::Handle>;
     fn metadata(&self) -> Rc<Metadata>;
+    fn begin_adapter(
+        &mut self,
+        _binding: &dyn std::any::Any,
+        _site: usize,
+        _token: &Self::Handle,
+    ) -> Result<AdapterStep<Self>>
+    where
+        Self: Sized,
+    {
+        anyhow::bail!("No component backend available")
+    }
     fn start(&mut self, entry: &str, args: &[Value]) -> Result<Outcome<Self::Handle>>;
     fn apply(
         &mut self,

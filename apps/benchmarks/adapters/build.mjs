@@ -15,16 +15,16 @@ const cli = (...args) =>
     stdio: "inherit",
   });
 
-cli("generate", "adapter", join(pkg, "src"), "--out", join(pkg, "generated"));
+cli("generate", "adapter", join(pkg, "src"));
 const target = "wasm32-unknown-unknown";
 execFileSync("cargo", ["build", "--release", "--locked", "--target", target], {
-  cwd: pkg,
+  cwd: join(pkg, "host/native"),
   stdio: "inherit",
 });
 cli(
   "build",
   "adapter",
-  join(pkg, "target", target, "release/voyd_bench_values.wasm"),
+  join(pkg, "host/native/target", target, "release/voyd_bench_values.wasm"),
   "--out",
   join(pkg, "values.wasm"),
 );

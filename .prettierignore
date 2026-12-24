@@ -5,6 +5,6 @@ voyd-rewrite/
 **/.react-router/
 **/.turbo/
 packages/compiler/src/library.generated.ts
-packages/markdown/generated/
+packages/markdown/host/generated/
 package-lock.json
-packages/markdown/renderer/*.wasm.mjs
+packages/markdown/host/portable/*.wasm.mjs

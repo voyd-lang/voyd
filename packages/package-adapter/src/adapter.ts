@@ -8,7 +8,15 @@ export type {
 
 export const VOYD_PACKAGE_ADAPTER_ABI = 1 as const;
 
+export type VoydAdapterOperation = {
+  id: string;
+  effect: string;
+  params: readonly VoydDtoSchema[];
+  result: VoydDtoSchema;
+};
+
 export type VoydExternalFunctionContract = {
+  operations?: readonly VoydAdapterOperation[];
   kind: "sync" | "async";
   interfaceId: string;
   functionName: string;
@@ -52,6 +60,7 @@ export type VoydPackageAdapterImplementation = Readonly<
 
 export type VoydPackageAdapter = Readonly<{
   kind: "voyd-package-adapter";
+  transport?: "component";
   contract: VoydPackageAdapterContract;
   implementation: VoydPackageAdapterImplementation;
 }>;
@@ -67,16 +76,25 @@ export const defineVoydPackageAdapter = (
   input: VoydPackageAdapterContractInput,
   implementation: VoydPackageAdapterImplementation,
 ): VoydPackageAdapter => {
+  return defineProvider(input, implementation);
+};
+
+export function defineProvider(
+  input: VoydPackageAdapterContractInput,
+  implementation: VoydPackageAdapterImplementation,
+  transport?: "component",
+): VoydPackageAdapter {
   const contract = checkedContract(input);
   validateImplementation(contract, implementation);
   const adapter = Object.freeze({
     kind: "voyd-package-adapter" as const,
+    ...(transport && { transport }),
     contract: deepFreeze(contract),
     implementation: deepFreeze(implementation),
   });
   verified.add(adapter);
   return adapter;
-};
+}
 
 const validateImplementation = (
   contract: VoydPackageAdapterContract,
@@ -139,7 +157,7 @@ export const restrictVoydPackageAdapter = (
   const { contract, implementation } = adapter;
   const granted = ({ interfaceId }: { interfaceId: string }) =>
     allowed.has(interfaceId);
-  return defineVoydPackageAdapter(
+  return defineProvider(
     {
       packageName: contract.packageName,
       abiVersion: contract.abiVersion,
@@ -149,6 +167,7 @@ export const restrictVoydPackageAdapter = (
     Object.fromEntries(
       Object.entries(implementation).filter(([id]) => allowed.has(id)),
     ),
+    adapter.transport,
   );
 };
 
@@ -175,13 +194,21 @@ export const voydInterfaceFingerprint = (
           ? 1
           : 0,
     )
-    .map(({ kind, functionName, capabilities, params, result }) => ({
-      kind,
-      functionName,
-      capabilities: canonicalCapabilityIds(capabilities),
-      params: params.map(canonicalSchema),
-      result: canonicalSchema(result),
-    }));
+    .map(
+      ({ kind, functionName, capabilities, params, result, operations }) => ({
+        kind,
+        functionName,
+        capabilities: canonicalCapabilityIds(capabilities),
+        params: params.map(canonicalSchema),
+        result: canonicalSchema(result),
+        operations: operations?.map(({ id, effect, params, result }) => ({
+          id,
+          effect,
+          params: params.map(canonicalSchema),
+          result: canonicalSchema(result),
+        })),
+      }),
+    );
   return stableHash(JSON.stringify(canonical));
 };
 
@@ -253,6 +280,26 @@ export const checkedContract = (
     ...fn,
     capabilities: canonicalCapabilityIds(fn.capabilities),
   }));
+  for (const fn of functions) {
+    if (fn.operations === undefined) continue;
+    const ids = new Set<string>();
+    if (
+      !Array.isArray(fn.operations) ||
+      !fn.operations.length ||
+      fn.kind !== "async"
+    )
+      throw new TypeError("Invalid portable operation table");
+    for (const op of fn.operations) {
+      if (
+        typeof op.id !== "string" ||
+        !op.id.trim() ||
+        ids.has(op.id) ||
+        !fn.capabilities.includes(op.effect)
+      )
+        throw new TypeError("Invalid or duplicate portable operation");
+      ids.add(op.id);
+    }
+  }
   const interfaces = interfaceContractsFor(functions);
   if (contract.interfaces !== undefined) {
     const supplied = new Map(

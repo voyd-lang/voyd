@@ -22,55 +22,65 @@ export function checkData(
     fail(span, "Decoding requires a value-bearing type, found void");
   }
 
+  const issue = dataIssue(world, type, op === "external");
+  if (issue) fail(span, issue);
+  return op === "shape_of" ? shapeId(world, type) : undefined;
+}
+
+/** A capability may also contain methods usable only by platform providers. */
+export function supportsAdapterData(world: World, type: Ty): boolean {
+  return !hasParam(type) && !dataIssue(world, type, true);
+}
+
+function dataIssue(
+  world: World,
+  type: Ty,
+  external: boolean,
+): string | undefined {
   const complete = new Set<string>();
   const active = new Map<string, number>();
-  function visit(t: Ty, wireDepth: number) {
+  function visit(t: Ty, wireDepth: number): string | undefined {
     if (complete.has(t.id) || scalars.has(t.id)) return;
     const parentDepth = active.get(t.id);
     if (parentDepth !== undefined) {
-      if (op === "external")
-        fail(span, "External adapter requires a nonrecursive DTO schema");
+      if (external)
+        return "External adapter requires a nonrecursive DTO schema";
       // Recursion through a wire container is a graph edge. A direct cycle of
       // custom representations would keep converting without consuming data.
-      if (wireDepth === parentDepth) {
-        fail(span, "Recursive CustomDto representation for " + typeText(t));
+      if (wireDepth === parentDepth)
+        return "Recursive CustomDto representation for " + typeText(t);
+      return;
+    }
+    if (active.size >= 128)
+      return "Data shape exceeds 128 nested types near " + t.name;
+    active.set(t.id, wireDepth);
+    const issue = members(t, wireDepth);
+    active.delete(t.id);
+    complete.add(t.id);
+    return issue;
+  }
+  function members(t: Ty, wireDepth: number): string | undefined {
+    const custom = customFor(world, t);
+    if (custom) return visit(custom.representation, wireDepth);
+    if (t.kind === "tuple" || t.origin?.id === "Array" || t.kind === "union") {
+      if (external && t.kind === "tuple")
+        return "External adapter requires a named record instead of a tuple";
+      for (const child of t.kind === "union" ? t.variants : t.args) {
+        const issue = visit(child, wireDepth + 1);
+        if (issue) return issue;
       }
       return;
     }
-    if (active.size >= 128) {
-      fail(span, "Data shape exceeds 128 nested types near " + t.name);
+    if (t.kind !== "object" && t.kind !== "record")
+      return "Unsupported data shape for " + typeText(t);
+    for (const field of t.fields) {
+      if (field.decl && !field.decl.pub)
+        return `Data shape cannot include private field ${typeText(t)}.${field.name}`;
+      const issue = visit(field.type, wireDepth + 1);
+      if (issue) return issue;
     }
-    active.set(t.id, wireDepth);
-    const custom = customFor(world, t);
-    if (custom) {
-      visit(custom.representation, wireDepth);
-    } else if (t.kind === "tuple" || t.origin?.id === "Array") {
-      if (op === "external" && t.kind === "tuple")
-        fail(
-          span,
-          "External adapter requires a named record instead of a tuple",
-        );
-      t.args.forEach((arg) => visit(arg, wireDepth + 1));
-    } else if (t.kind === "union") {
-      t.variants.forEach((variant) => visit(variant, wireDepth + 1));
-    } else if (t.kind === "object" || t.kind === "record") {
-      for (const field of t.fields) {
-        if (field.decl && !field.decl.pub) {
-          fail(
-            span,
-            `Data shape cannot include private field ${typeText(t)}.${field.name}`,
-          );
-        }
-        visit(field.type, wireDepth + 1);
-      }
-    } else {
-      fail(span, "Unsupported data shape for " + typeText(t));
-    }
-    active.delete(t.id);
-    complete.add(t.id);
   }
-  visit(type, 0);
-  return op === "shape_of" ? shapeId(world, type) : undefined;
+  return visit(type, 0);
 }
 
 /** Shape keys describe a spelling of a type. Equivalent record and union

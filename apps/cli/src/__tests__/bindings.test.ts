@@ -12,6 +12,14 @@ const fn: VoydExternalFunctionContract = {
   functionName: "load_posts",
   kind: "async",
   capabilities: ["demo.posts.read"],
+  operations: [
+    {
+      id: "demo.posts.by_id",
+      effect: "demo.posts.read",
+      params: [{ kind: "i64" }],
+      result: { kind: "bytes" },
+    },
+  ],
   params: [{ kind: "i64" }],
   result: {
     kind: "union",
@@ -46,7 +54,9 @@ describe("typed adapter generation", () => {
     );
     expect(bindings["contract.ts"]).toContain('"demo.posts.read"');
     const files = await renderRust(adapter.contract);
-    expect(files).not.toHaveProperty("voyd_portable.rs");
+    expect(files["voyd_portable.rs"]).toContain(
+      "async fn demo_posts_by_id(arg0: i64) -> anyhow::Result<Vec<u8>>",
+    );
     const rust = files["voyd_adapter.rs"];
     expect(rust).toContain(
       "async fn load_posts(&self, arg0: i64) -> Result<LoadPostsResult>",
@@ -64,7 +74,13 @@ describe("typed adapter generation", () => {
     expect(wit).toContain("package demo:posts@2.0.0;");
     expect(wit).toContain("data: option<list<u8>>");
     expect(wit).toContain('/// Requires "demo.posts.read".');
-    expect(wit).toContain("load-posts: async func(arg0: s64) ->");
+    expect(wit).toContain(
+      "load-posts: func(arg0: s64) -> result<step0, string>",
+    );
+    expect(wit).toContain("op0(tuple<s64>)");
+    expect(wit).toContain("variant reply0 { op0(list<u8>) }");
+    expect(wit).toContain("resume-load-posts: func(answer: reply0)");
+    expect(wit).not.toContain("async func");
     expect(() => renderWit([fn, { ...fn, functionName: "loadPosts" }])).toThrow(
       /collision/i,
     );

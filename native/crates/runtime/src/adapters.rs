@@ -24,6 +24,11 @@ enum Handler {
     Direct(Box<dyn std::any::Any>),
 }
 
+pub(crate) enum Asynchronous<'a> {
+    Host(&'a AsyncFn),
+    Direct(&'a dyn std::any::Any),
+}
+
 pub enum Synchronous<'a, T> {
     Host(&'a SyncFn),
     Direct(&'a T),
@@ -102,7 +107,8 @@ impl Adapter {
             let handler =
                 handler_for(&f).with_context(|| format!("Missing adapter binding {id}::{name}"))?;
             ensure!(
-                matches!(handler, Handler::Sync(_) | Handler::Direct(_)) == (f.kind == Kind::Sync),
+                matches!(handler, Handler::Direct(_))
+                    || matches!(handler, Handler::Sync(_)) == (f.kind == Kind::Sync),
                 "Incorrect adapter binding kind for {id}::{name}"
             );
             interfaces.entry(id.clone()).or_default().insert(
@@ -178,8 +184,16 @@ fn resolve<'a>(methods: &'a Methods, expected: &Function) -> Result<&'a Handler>
     let entry = methods
         .get(name)
         .with_context(|| format!("Missing adapter function {id}::{name}"))?;
+    // A linked provider owns its I/O. Only components dispatch through
+    // the application's operation table, whose order is part of that ABI.
+    let actual = &entry.contract;
     ensure!(
-        entry.contract == *expected,
+        actual.kind == expected.kind
+            && actual.capabilities == expected.capabilities
+            && actual.params == expected.params
+            && actual.result == expected.result
+            && (!matches!(entry.handler, Handler::Direct(_))
+                || actual.operations == expected.operations),
         "Adapter contract mismatch for {id}::{name}"
     );
     Ok(&entry.handler)
@@ -214,6 +228,7 @@ impl Adapters {
         Ok(implementation)
     }
     pub fn synchronous<T: 'static>(&self, f: &Function) -> Result<Synchronous<'_, T>> {
+        ensure!(f.kind == Kind::Sync, "Expected synchronous adapter");
         match self.lookup(f)? {
             Handler::Sync(h) => Ok(Synchronous::Host(h)),
             Handler::Direct(h) => Ok(Synchronous::Direct(
@@ -223,10 +238,12 @@ impl Adapters {
             Handler::Async(_) => anyhow::bail!("Invalid synchronous adapter invocation"),
         }
     }
-    pub(crate) fn asynchronous(&self, f: &Function) -> Result<&AsyncFn> {
-        let Handler::Async(handler) = self.lookup(f)? else {
-            anyhow::bail!("Invalid asynchronous adapter invocation")
-        };
-        Ok(handler)
+    pub(crate) fn asynchronous(&self, f: &Function) -> Result<Asynchronous<'_>> {
+        ensure!(f.kind == Kind::Async, "Expected asynchronous adapter");
+        match self.lookup(f)? {
+            Handler::Async(h) => Ok(Asynchronous::Host(h)),
+            Handler::Direct(h) => Ok(Asynchronous::Direct(h.as_ref())),
+            Handler::Sync(_) => anyhow::bail!("Invalid asynchronous adapter invocation"),
+        }
     }
 }

@@ -6,7 +6,7 @@ import type { World } from "./check.js";
 import type { IR } from "./codegen-view/index.js";
 import { substituteInput } from "./callback-inputs.js";
 import { forwardCallback } from "./callbacks.js";
-import { checkData, shapeId } from "./data.js";
+import { checkData, shapeId, supportsAdapterData } from "./data.js";
 import { runtime, type Value } from "./ir.js";
 import {
   labelKey,
@@ -227,8 +227,10 @@ export function foreign(
     shapeId(b.world, parameterType(p, b.types)),
   );
   const label = id + "::" + name;
+  const ports = adapterOperations(b, sig);
   const operation: Operation = {
     external: id,
+    ...(ports.length && { ports }),
     id: label,
     label,
     params,
@@ -242,4 +244,48 @@ export function foreign(
     type: sig.result,
     ir: runtime(span, "external", sig.result.id, args, { operation, name }),
   };
+}
+
+function adapterOperations(b: Body, sig: Signature): Operation[] {
+  // Only explicitly named operations are stable across package builds.
+  // Keep the operation table at the call site so a provider cannot choose
+  // arbitrary host operation IDs under an otherwise valid grant.
+  return (sig.row?.types ?? [])
+    .flatMap((trait) =>
+      b.catalog.requirements(trait).flatMap((candidate) => {
+        const { decl } = candidate;
+        if (
+          decl.params[0]?.name !== "self" ||
+          decl.params[0].mutable ||
+          decl.generics.length ||
+          !decl.attrs.some((a) => a.name === "operation")
+        )
+          return [];
+        const method = b.catalog.signature(candidate);
+        if (
+          !method.result ||
+          method.params.slice(1).some((p) => p.decl.mutable)
+        )
+          return [];
+        const params = method.params
+          .slice(1)
+          .map((p) => parameterType(p, b.types));
+        // An effect row can also authorize a platform implementation. A
+        // non-data operation should not make that signature uncompilable.
+        if (
+          ![...params, method.result].every((type) =>
+            supportsAdapterData(b.world, type),
+          )
+        )
+          return [];
+        return [
+          {
+            ...operationInfo(b.world, method),
+            params: params.map((type) => shapeId(b.world, type)),
+            result: shapeId(b.world, method.result),
+          },
+        ];
+      }),
+    )
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }

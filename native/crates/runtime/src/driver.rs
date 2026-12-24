@@ -157,6 +157,47 @@ impl<M: Machine> Context<M> {
         }
     }
 
+    async fn perform(&self, op: &voyd_abi::Operation, args: Vec<Value>) -> Result<Value> {
+        let action = match self.group.grants.perform(op, args)? {
+            Response::Now(answer) => answer,
+            Response::Later(pending) => {
+                let answer = pending.await;
+                self.group.delivery().await;
+                answer
+            }
+        };
+        ensure!(!self.task.cancel.is_cancelled(), "Cancelled Voyd task");
+        Ok(match action? {
+            Action::Resume(v) => v,
+            Action::End(v) => {
+                self.group.end(v);
+                bail!("Host ended the run")
+            }
+        })
+    }
+
+    /// The engine owns the invocation between steps. Only the declared
+    /// operation at this call site can reach the current task's grants.
+    async fn drive_adapter(
+        &self,
+        method: &voyd_abi::Operation,
+        mut step: crate::AdapterStep<M>,
+    ) -> Result<Reply<M::Handle>> {
+        loop {
+            match step {
+                crate::AdapterStep::Done(value) => return Ok(Reply::Adapter(value)),
+                crate::AdapterStep::Request { port, args, resume } => {
+                    let operation = method
+                        .ports
+                        .get(port)
+                        .context("Undeclared adapter operation")?;
+                    let answer = self.perform(operation, args).await?;
+                    step = self.runtime.turn(|machine| resume(machine, answer))?;
+                }
+            }
+        }
+    }
+
     async fn service(
         &self,
         index: usize,
@@ -167,22 +208,7 @@ impl<M: Machine> Context<M> {
             "perform" => {
                 let op = site.operation.as_ref().context("Missing operation")?;
                 let args = self.runtime.turn(|m| m.arguments(token, op))?;
-                let action = match self.group.grants.perform(op, args)? {
-                    Response::Now(answer) => answer,
-                    Response::Later(pending) => {
-                        let answer = pending.await;
-                        self.group.delivery().await;
-                        answer
-                    }
-                };
-                ensure!(!self.task.cancel.is_cancelled(), "Cancelled Voyd task");
-                match action? {
-                    Action::Resume(v) => v,
-                    Action::End(v) => {
-                        self.group.end(v);
-                        bail!("Host ended the run")
-                    }
-                }
+                self.perform(op, args).await?
             }
             "task_spawn" | "task_detach" => {
                 return self.spawn(site.op == "task_detach", token).await;
@@ -201,6 +227,15 @@ impl<M: Machine> Context<M> {
                     .operation
                     .as_ref()
                     .context("Missing adapter operation")?;
+                let handler = match handler {
+                    crate::adapters::Asynchronous::Host(h) => h,
+                    crate::adapters::Asynchronous::Direct(binding) => {
+                        let step = self
+                            .runtime
+                            .turn(|m| m.begin_adapter(binding, index, token))?;
+                        return self.drive_adapter(op, step).await;
+                    }
+                };
                 let args = self.runtime.turn(|m| m.arguments(token, op))?;
                 let answer = handler(args).await;
                 self.group.delivery().await;
