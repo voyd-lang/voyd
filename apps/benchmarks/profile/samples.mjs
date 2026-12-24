@@ -56,6 +56,7 @@ function category({ url, functionName: name }, parent) {
   if (
     url.endsWith("/web/request.js") ||
     url.endsWith("/web/scalar-body.js") ||
+    url.endsWith("/web/compact-json.js") ||
     (url.endsWith("/web/decoder.js") &&
       ["readBody", "readJson", "checkKeys", "parseBody"].includes(name))
   )

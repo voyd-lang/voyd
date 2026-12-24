@@ -22,7 +22,7 @@ export class Rejection extends Error {
 
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
-export async function readJson(input: BodyInput, optional = false) {
+export async function readJsonText(input: BodyInput, optional = false) {
   const { request, maxBodyBytes } = input;
   if (Number(request.headers["content-length"]) > maxBodyBytes)
     throw tooLarge();
@@ -35,10 +35,15 @@ export async function readJson(input: BodyInput, optional = false) {
       throw new Rejection(415, "Expected a JSON request body");
   }
   try {
-    const text = utf8.decode(
-      chunks.length === 1 ? chunks[0] : Buffer.concat(chunks),
-    );
-    return { text, value: JSON.parse(text) as unknown };
+    return utf8.decode(chunks.length === 1 ? chunks[0] : Buffer.concat(chunks));
+  } catch {
+    throw new Rejection(400, "Invalid JSON at $.body");
+  }
+}
+
+export function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
   } catch {
     throw new Rejection(400, "Invalid JSON at $.body");
   }

@@ -236,7 +236,7 @@ it.each([false, true])(
       });
       expect(reads.slice(3)).toEqual([3, 16, -9]);
       await checkBatch(app);
-      expect(reads.slice(6)).toEqual([42, 42]);
+      expect(reads.slice(6)).toEqual([42, 42, 42, 42]);
       pause = true;
       const interrupted = get("/remote/20").then(
         () => false,
@@ -348,7 +348,24 @@ async function checkBatch(app: ServeWebAppSuccessResult) {
   expect(
     await (await post('{"rows":[],"base":-1,"offsets":[]}')).json(),
   ).toEqual({ id: 42, total: -1 });
+  const compact =
+    '{"base":-2147483648,"rows":[{"data":{"n":2147483647},"active":true},{"data":{"n":1},"active":false}],"offsets":[-0,2]}';
+  expect(await (await post(compact)).json()).toEqual({ id: 42, total: 1 });
+  expect(
+    await (await post('{"base":1e2, "rows":[], "offsets":[-2.0,3]} ')).json(),
+  ).toEqual({ id: 42, total: 101 });
   const failures = [
+    [compact.replace("-0,2", "-00,2"), "Invalid JSON at $.body"],
+    [compact.replace("-0,2", "1,"), "Invalid JSON at $.body"],
+    [compact + "{}", "Invalid JSON at $.body"],
+    [
+      compact.replace("true", 'true,"active":false'),
+      "Duplicate field in $.body",
+    ],
+    [
+      compact.replace("-2147483648", "-2147483649"),
+      "TypeMismatch at $.body.base",
+    ],
     [valid.replace('"n":7', '"n":1,"\\u006e":7'), "Duplicate field in $.body"],
     [
       valid.replace('"n":7', '"n":7,"extra":0'),
@@ -368,7 +385,7 @@ async function checkBatch(app: ServeWebAppSuccessResult) {
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ error });
   }
-  expect(app.stats.callbacks).toBe(before + 2);
+  expect(app.stats.callbacks).toBe(before + 4);
 }
 
 async function checkPipelinedRequests(port: number) {

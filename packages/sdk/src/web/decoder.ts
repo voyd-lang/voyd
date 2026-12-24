@@ -1,6 +1,7 @@
 import {
   checkKeys,
-  readJson,
+  readJsonText,
+  parseJson,
   Rejection,
   type RequestInput,
 } from "./request.js";
@@ -261,8 +262,9 @@ export function numberReader(
 
 async function readBody(field: Field, input: RequestInput) {
   if (input.parsedBody !== undefined) return input.parsedBody;
-  const parsed = await readJson(input, field.optional);
-  if (!parsed) return;
-  checkKeys(parsed.text);
-  return parsed.value;
+  const text = await readJsonText(input, field.optional);
+  if (text === undefined) return;
+  const value = parseJson(text);
+  checkKeys(text);
+  return value;
 }
