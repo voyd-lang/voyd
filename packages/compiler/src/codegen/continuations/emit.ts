@@ -42,11 +42,7 @@ export function emitResumable({
   if (fn.exportNames.length) {
     const entry = "entry." + symbol;
     const args = params.map((type, i) => mod.local.get(i, type));
-    const call = mod.return_call(
-      symbol,
-      [...start(mod, mod.ref.null(eqref)), ...args],
-      eqref,
-    );
+    const call = startComputation(mod, symbol, args);
     const wrapper = mod.addFunction(
       entry,
       binaryen.createType(params),
@@ -282,6 +278,18 @@ class Segments extends FunctionEmitter {
     this.spans.set(call, site.span);
     return this.sequence([...setup, call]);
   }
+}
+
+export function startComputation(
+  mod: binaryen.Module,
+  target: string,
+  args: Expr[],
+) {
+  return mod.return_call(
+    target,
+    [...start(mod, mod.ref.null(eqref)), ...args],
+    eqref,
+  );
 }
 
 function start(mod: binaryen.Module, parent: Expr) {

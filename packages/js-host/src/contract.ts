@@ -13,6 +13,16 @@ export type ScalarCallback = {
   results: readonly ScalarSlot[];
   invoke(values: readonly number[]): readonly number[];
 };
+export type RequestCallback = {
+  inputs: readonly ScalarSlot[];
+  results: readonly ScalarSlot[];
+  /** Runs in a new request task. The return value is always the final
+   * projection, never an intermediate operation or a request handle. */
+  invoke(
+    grants: RequestGrants,
+    values: readonly number[],
+  ): Promise<readonly number[]>;
+};
 export type PreparedCallback = {
   /** Uses the same values as Context.invoke and completes synchronously. */
   invoke(args: unknown[]): unknown;
@@ -31,6 +41,7 @@ export type Context = {
   invokeSync(fn: Closure, args: unknown[]): unknown;
   /** Resolve once at registration. Hosts without the optional ABI can decline. */
   prepareCallback?(fn: Closure): PreparedCallback | undefined;
+  prepareRequestCallback?(fn: Closure): RequestCallback | undefined;
   panic(span: Span, message: string): never;
 };
 export type Primitive = (ctx: Context, site: Site, args: any[]) => unknown;

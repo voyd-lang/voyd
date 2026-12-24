@@ -1,3 +1,4 @@
+import type binaryen from "binaryen";
 import type { FunctionView, IR } from "../../semantics/codegen-view/index.js";
 import type { Program } from "../plan.js";
 import type { Runtime } from "../runtime.js";
@@ -17,6 +18,13 @@ export type EmitBody = (runtime: Runtime, locations: SourceLocations) => void;
  * ($guardedUpdate and $guardedInitializer) and trap cleanup ($abortActive).
  * No other runtime helper inspects a saved activation. */
 export interface ContinuationBackend {
+  /** Tail-enter a fresh computation with native arguments. The caller has
+   * no knowledge of activation layout, even for specialized host entries. */
+  start(
+    mod: binaryen.Module,
+    target: string,
+    args: binaryen.ExpressionRef[],
+  ): binaryen.ExpressionRef;
   prepare(input: {
     fn: FunctionView;
     suspends(node: IR): boolean;

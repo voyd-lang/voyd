@@ -16,27 +16,14 @@ export function bindScalarCallback({
   signal: AbortSignal;
   onTrap: (error: unknown) => unknown;
 }): ScalarCallback {
-  const types = inputs.map((slot) => slot.type);
+  const prepare = prepareArguments(inputs, captures);
   const single = results.length === 1;
   return {
     inputs,
     results,
     invoke(values) {
       checkCancelled(signal);
-      if (values.length !== types.length)
-        throw new TypeError(
-          `Expected ${types.length} scalar arguments, got ${values.length}`,
-        );
-      // A host array can have getters or a custom iterator. Pass only the
-      // primitive numbers we checked, without reading any argument twice.
-      const args = new Array<unknown>(types.length + 1);
-      args[0] = captures;
-      for (let i = 0; i < types.length; i++) {
-        const value = values[i]!;
-        if (!valid(types[i]!, value))
-          throw new TypeError(`Expected ${types[i]} at scalar argument ${i}`);
-        args[i + 1] = value;
-      }
+      const args = prepare(values);
       checkCancelled(signal);
       try {
         const result = Reflect.apply(entry, undefined, args);
@@ -45,6 +32,30 @@ export function bindScalarCallback({
         throw onTrap(error);
       }
     },
+  };
+}
+
+export function prepareArguments(
+  inputs: readonly ScalarSlot[],
+  captures: unknown,
+) {
+  const types = inputs.map((slot) => slot.type);
+  return (values: readonly number[]) => {
+    if (values.length !== types.length)
+      throw new TypeError(
+        `Expected ${types.length} scalar arguments, got ${values.length}`,
+      );
+    // A host array can have getters or a custom iterator. Pass only the
+    // primitive numbers we checked, without reading any argument twice.
+    const args = new Array<unknown>(types.length + 1);
+    args[0] = captures;
+    for (let i = 0; i < types.length; i++) {
+      const value = values[i]!;
+      if (!valid(types[i]!, value))
+        throw new TypeError(`Expected ${types[i]} at scalar argument ${i}`);
+      args[i + 1] = value;
+    }
+    return args;
   };
 }
 

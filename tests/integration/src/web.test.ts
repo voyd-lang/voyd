@@ -68,6 +68,12 @@ pub fn main(): HttpServer -> void
       json(req.params.id)
     get("/scale/:by") do(req: { params: { by: f32 }, query: { amount: f32 } }):
       json(req.query.amount / req.params.by)
+    get("/remote/:id") do(req: { params: { id: i32 } }):
+      let first = Reader::read(req.params.id)
+      if first < 0:
+        panic("reading failed")
+      let second = Reader::read(first + offset)
+      json({ second, first }, status: 202)
 `;
 
 const sdk = createSdk();
@@ -115,7 +121,7 @@ it.each([false, true])(
     const get = (path: string) => fetch(app.url + path);
     try {
       await app.ready;
-      expect(app.stats.decoderPreparations).toBe(4);
+      expect(app.stats.decoderPreparations).toBe(5);
       const health = await observeResponse(app, "/health", optimize);
       expect(await health.text()).toBe("alive");
       await checkPipelinedRequests(app.port);
@@ -148,7 +154,7 @@ it.each([false, true])(
       expect(reads).toEqual([42, 7, -1]);
       expect(app.stats).toEqual({
         callbacks: before,
-        decoderPreparations: 4,
+        decoderPreparations: 5,
         rejections: 4,
       });
 
@@ -191,8 +197,19 @@ it.each([false, true])(
           name: "UnhandledCapabilityError",
         },
       );
+      const reply = await get("/remote/3");
+      expect(reply.status).toBe(202);
+      expect(await reply.text()).toBe('{"second":16,"first":3}');
+      expect((await get("/remote/2147483648")).status).toBe(400);
+      expect((await get("/remote/-9")).status).toBe(500);
+      expect(errors.at(-1)).toMatchObject({
+        name: "VoydPanic",
+        message: "reading failed",
+        span: { start: source.indexOf('panic("reading failed")') },
+      });
+      expect(reads.slice(3)).toEqual([3, 16, -9]);
       pause = true;
-      const interrupted = get("/api/users/20").then(
+      const interrupted = get("/remote/20").then(
         () => false,
         () => true,
       );
@@ -203,6 +220,10 @@ it.each([false, true])(
         }),
       ]);
       // Another request can finish the same operation while this one is suspended.
+      expect(await (await get("/remote/12")).json()).toEqual({
+        second: 25,
+        first: 12,
+      });
       expect(await (await get("/api/users/21?verbose=true")).json()).toEqual({
         id: 21,
         verbose: true,

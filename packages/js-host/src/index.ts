@@ -14,6 +14,7 @@ export type {
   Metrics,
   Place,
   PreparedCallback,
+  RequestCallback,
   Primitive,
   Primitives,
   ScalarCallback,

@@ -17,7 +17,12 @@ import {
   textReply,
   type Reply,
 } from "./response.js";
-import { prepareScalarRoute, type ScalarRoute } from "./scalar-route.js";
+import {
+  prepareRequestRoute,
+  prepareScalarRoute,
+  type RequestRoute,
+  type ScalarRoute,
+} from "./scalar-route.js";
 import { OpenApi } from "./schema.js";
 
 export type WebRoute = {
@@ -34,10 +39,10 @@ export type WebStats = {
   callbacks: number;
   rejections: number;
 };
-type Handler = (
-  input: RequestInput,
-  grants: RequestGrants,
-) => Reply | Promise<Reply>;
+type Handler = {
+  prepared?: RequestRoute;
+  run: (input: RequestInput, grants: RequestGrants) => Reply | Promise<Reply>;
+};
 type Resource = {
   path: string;
   pattern: ReturnType<typeof routePattern>;
@@ -185,15 +190,17 @@ export class Router {
       };
     }
     const { request: grants, maxBodyBytes } = this.options;
-    const params = pattern.params(segments);
-    return handle(
-      { request, query, params, maxBodyBytes },
-      {
-        ...grants,
-        signal: grants?.signal
-          ? AbortSignal.any([grants.signal, signal])
-          : signal,
-      },
+    const scope = {
+      ...grants,
+      signal: grants?.signal
+        ? AbortSignal.any([grants.signal, signal])
+        : signal,
+    };
+    const prepared = handle.prepared?.({ segments, request, grants: scope });
+    if (prepared) return prepared;
+    return handle.run(
+      { request, query, params: pattern.params(segments), maxBodyBytes },
+      scope,
     );
   }
 
@@ -312,19 +319,32 @@ export class Router {
     }
     // The request task owns custom DTO conversions as well as the body.
     // Startup adapters and locally installed handlers stay out of all three.
-    handlers.set(method, (input, grants) =>
-      ctx.withRequest!(grants, async (execution) => {
-        const values = await request.decode(execution, input);
-        execution.signal?.throwIfAborted();
-        this.stats.callbacks++;
-        const value = await execution.invoke(handler, values);
-        return response.encode(execution, value);
-      }),
-    );
+    const callback = jsonPayload && ctx.prepareRequestCallback?.(handler);
+    const prepared =
+      callback && jsonPayload
+        ? prepareRequestRoute({
+            callback,
+            request: request.plan,
+            payload: jsonPayload,
+            positions: pattern.positions,
+            stats: this.stats,
+          })
+        : undefined;
+    handlers.set(method, {
+      prepared,
+      run: (input, grants) =>
+        ctx.withRequest!(grants, async (execution) => {
+          const values = await request.decode(execution, input);
+          execution.signal?.throwIfAborted();
+          this.stats.callbacks++;
+          const value = await execution.invoke(handler, values);
+          return response.encode(execution, value);
+        }),
+    });
   }
 
   #asset(path: string, reply: Reply) {
-    this.#resource(path, "GET").handlers.set("GET", () => reply);
+    this.#resource(path, "GET").handlers.set("GET", { run: () => reply });
   }
 
   #resource(path: string, method: string): Resource {

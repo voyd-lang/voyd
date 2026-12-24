@@ -119,6 +119,16 @@ pub fn main() -> i32
 trait Job
   @operation(id: "test.job.run")
   fn run(self, work: fn(i32) -> i32) -> i32
+  @operation(id: "test.job.later")
+  fn later(self, work: fn(i32): Read -> i32) -> i32
+
+@effect(id: "test.read")
+trait Read
+  @operation(id: "test.read.value")
+  fn value(self, key: i32) -> i32
+
+pub fn later(offset: i32): Job -> i32
+  Job::later((key: i32) => Read::value(key) + offset)
 
 pub fn main(offset: i32): Job -> i32
   Job::run((n: i32) => n + offset)`,
@@ -141,6 +151,26 @@ pub fn main(offset: i32): Job -> i32
       expect(w["$unbox.i32"](w.$resume(request, w.$apply(target, args)))).toBe(
         42,
       );
+
+      const next = w.later(2);
+      const closure = w.$at(w.$args(next), 0);
+      const signature =
+        artifact.functions[artifact.strings[Number(w.$target(closure))]];
+      expect(signature.callback).toBeUndefined();
+      const entry = signature.request;
+      if (optimize) {
+        expect(entry).toMatchObject({ version: 1, captures: 1 });
+        const read = w[entry!.start](w.$captures(closure), 12);
+        expect(w.$status(read)).toBe(1);
+        expect(w["$unbox.i32"](w.$at(w.$args(read), 0))).toBe(12);
+        const done = w.$resume(read, w["$box.i32"](40));
+        expect(w.$status(done)).toBe(0);
+        expect(w[entry!.project](done)).toBe(42);
+        expect(w["$unbox.i32"](w.$resume(next, done))).toBe(42);
+      } else {
+        expect(entry).toBeUndefined();
+        w.$cancel(next);
+      }
     });
 
     it("specializes value witnesses before planning direct and resumable calls", () => {

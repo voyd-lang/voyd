@@ -60,6 +60,14 @@ export type CallbackEntry = {
   captures: number;
   scalar?: string;
 };
+/** A prepared request starts with native inputs but still returns an
+ * ordinary outcome. Project only the final value, after all resumptions. */
+export type RequestEntry = {
+  version: 1;
+  captures: number;
+  start: string;
+  project: string;
+};
 export type Signature = {
   /** A quoted public name can collide with an ABI export. */
   wasmName?: string;
@@ -67,6 +75,8 @@ export type Signature = {
   suspending?: boolean;
   /** The normal closure ABI remains available on every optimized module. */
   callback?: CallbackEntry;
+  /** Independent of the closed callback certificate. Requires a fresh scope. */
+  request?: RequestEntry;
   params: TypeId[];
   result: TypeId;
   effects: string[];

@@ -6,9 +6,10 @@ import { handlers } from "./handlers.js";
 import { inheritance } from "./inherit.js";
 import { requests } from "./requests.js";
 import { transfer } from "./transfer.js";
-import { emitResumable, emitTargets } from "./emit.js";
+import { emitResumable, emitTargets, startComputation } from "./emit.js";
 
 export const gcContinuations: ContinuationBackend = {
+  start: startComputation,
   prepare({ fn, suspends, register }) {
     const flow = planFlow(fn, suspends);
     for (const { items, exit } of flow.blocks) {

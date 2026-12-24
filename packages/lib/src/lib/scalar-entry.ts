@@ -13,9 +13,9 @@ export function scalarPlan(
   signature: Signature,
   captures: number,
 ) {
-  const { params, result, suspending, effects } = signature;
+  const { params, result } = signature;
   const arity = params.length - captures;
-  if (suspending || effects.length || (arity !== 0 && arity !== 1)) return;
+  if (arity !== 0 && arity !== 1) return;
   const inputs: ScalarSlot[] = [];
   const results: ScalarSlot[] = [];
   const input = arity ? shape(types, params[captures]!, inputs) : undefined;

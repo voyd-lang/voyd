@@ -8,7 +8,7 @@ import { waitFor } from "./suspension.js";
 import { spawn, taskPrimitives, taskResult } from "./task-operations.js";
 import { checkCancelled } from "./task.js";
 
-type Finish = (answer: unknown) => unknown;
+type Finish<T> = (answer: unknown) => T;
 type Request = { ctx: Invocation; handle: unknown; site: Site; index: number };
 type Step =
   | { done: true; value: unknown }
@@ -16,16 +16,16 @@ type Step =
 
 /** Drive ordinary Wasm calls to completion on the caller's turn. One async
  * loop owns all later waits, including repeated waits in a long-running task. */
-export function drive(
+export function drive<T>(
   ctx: Invocation,
   outcome: unknown,
-  finish: Finish,
-): unknown {
+  finish: Finish<T>,
+): T | Promise<T> {
   const step = advance(ctx, outcome);
   return step.done ? finish(step.value) : drain(step, finish);
 }
 
-async function drain(step: Step, finish: Finish) {
+async function drain<T>(step: Step, finish: Finish<T>): Promise<T> {
   while (!step.done) {
     const { request, response } = step;
     const { ctx, handle } = request;

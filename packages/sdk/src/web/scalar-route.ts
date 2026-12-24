@@ -1,4 +1,10 @@
-import type { ScalarCallback, ScalarSlot } from "@voyd-lang/js-host";
+import type { IncomingMessage } from "node:http";
+import type {
+  RequestCallback,
+  RequestGrants,
+  ScalarCallback,
+  ScalarSlot,
+} from "@voyd-lang/js-host";
 import type { Plan, RecordPlan } from "@voyd-lang/js-host/data.js";
 import { MAX_DATA_DEPTH } from "@voyd-lang/lib/data-plan.js";
 import { numberReader } from "./decoder.js";
@@ -10,6 +16,40 @@ export type ScalarRoute = (
   queryAt: number,
 ) => Reply | undefined;
 
+type RouteSchema = {
+  request?: RecordPlan;
+  payload: Plan;
+  positions: ReadonlyMap<string, number>;
+  stats: { callbacks: number };
+};
+
+export type RequestRoute = (input: {
+  segments: string[];
+  request: IncomingMessage;
+  grants: RequestGrants;
+}) => Promise<Reply> | undefined;
+
+export function prepareRequestRoute({
+  callback,
+  request,
+  payload,
+  positions,
+  stats,
+}: RouteSchema & { callback: RequestCallback }): RequestRoute | undefined {
+  const decode = prepareInputs(callback.inputs, request, positions);
+  if (!decode) return;
+  const encode = prepareOutput(callback.results, payload);
+  if (!encode) return;
+  return ({ segments, request, grants }) => {
+    if (grants.signal?.aborted) return;
+    const target = request.url ?? "/";
+    const args = decode(segments, target, target.indexOf("?"));
+    if (!args) return;
+    stats.callbacks++;
+    return callback.invoke(grants, args).then(encode);
+  };
+}
+
 /** The host certifies the callback. Independently bind the public route schemas
  * by name, since a canonical type need not use the declaration's field order. */
 export function prepareScalarRoute({
@@ -18,13 +58,7 @@ export function prepareScalarRoute({
   payload,
   positions,
   stats,
-}: {
-  callback: ScalarCallback;
-  request?: RecordPlan;
-  payload: Plan;
-  positions: ReadonlyMap<string, number>;
-  stats: { callbacks: number };
-}): ScalarRoute | undefined {
+}: RouteSchema & { callback: ScalarCallback }): ScalarRoute | undefined {
   const decode = prepareInputs(callback.inputs, request, positions);
   if (!decode) return;
   const encode = prepareOutput(callback.results, payload);

@@ -11,6 +11,7 @@ import type {
   Context,
   Metrics,
   PreparedCallback,
+  RequestCallback,
   Site,
   Span,
 } from "../contract.js";
@@ -19,7 +20,7 @@ import { located, VoydPanic } from "./errors.js";
 import type { NativeAdapters } from "./native.js";
 import type { RequestGrants } from "./options.js";
 import { drive } from "./requests.js";
-import { bindScalarCallback } from "./scalar-callback.js";
+import { bindScalarCallback, prepareArguments } from "./scalar-callback.js";
 import {
   checkCancelled,
   combinedSignal,
@@ -71,21 +72,17 @@ export class Machine {
   /** Only a closed, import-free Wasm call can bypass task setup. It cannot
    * leave the instance, acquire grants or suspend on a host operation. */
   prepareCallback(ctx: Invocation, fn: Closure): PreparedCallback | undefined {
-    if (this.bindings) return;
-    const target = fn.target;
-    if (!Object.hasOwn(this.artifact.functions, target)) return;
-    const signature = this.artifact.functions[target];
+    const binding = this.bindClosure(fn);
+    if (!binding) return;
+    const { signature, bound, captures } = binding;
     const entry = signature.callback;
     if (
       entry?.version !== 1 ||
+      entry.captures !== bound.captures.length ||
       signature.suspending ||
       signature.effects.length
     )
       return;
-    const bound = { target, captures: [...fn.captures] };
-    if (entry.captures !== bound.captures.length) return;
-    const captures = this.bridge.captures(fn, bound);
-    if (captures === undefined) return;
     const closed = ctx.restricted();
     const prepared: PreparedCallback = {
       invoke: (args) => closed.invoke(bound, args),
@@ -102,6 +99,57 @@ export class Machine {
       onTrap: (error) => located(this.trap(error), signature.span),
     });
     return prepared;
+  }
+
+  prepareRequestCallback(
+    ctx: Invocation,
+    fn: Closure,
+  ): RequestCallback | undefined {
+    if (ctx.scope.sync) return;
+    const binding = this.bindClosure(fn);
+    if (!binding) return;
+    const { signature, bound, captures } = binding;
+    const entry = signature.request;
+    if (entry?.version !== 1 || !signature.suspending) return;
+    if (entry.captures !== bound.captures.length) return;
+    const plan = scalarPlan(this.artifact.types, signature, entry.captures);
+    if (!plan) return;
+    const prepare = prepareArguments(plan.inputs, captures);
+    const start = this.exported(entry.start);
+    const project = this.exported(entry.project);
+    const single = plan.results.length === 1;
+    const finish = (answer: unknown): readonly number[] => {
+      const result = project(answer);
+      return single ? [result] : result;
+    };
+    return {
+      inputs: plan.inputs,
+      results: plan.results,
+      invoke: (grants, values) =>
+        ctx.withRequest(grants, async (execution) => {
+          const args = prepare(values);
+          checkCancelled(execution.signal);
+          let outcome: unknown;
+          try {
+            outcome = Reflect.apply(start, undefined, args);
+          } catch (error) {
+            throw located(this.trap(error), signature.span);
+          }
+          return drive(execution, outcome, finish);
+        }),
+    };
+  }
+
+  private bindClosure(fn: Closure) {
+    if (this.bindings) return;
+    const { target } = fn;
+    if (!Object.hasOwn(this.artifact.functions, target)) return;
+    const signature = this.artifact.functions[target];
+    if (!signature.callback && !signature.request) return;
+    const bound = { target, captures: [...fn.captures] };
+    const captures = this.bridge.captures(fn, bound);
+    if (captures === undefined) return;
+    return { signature, bound, captures };
   }
 
   /** Application entry signatures come from the compiled module. Every
@@ -227,6 +275,10 @@ export class Invocation implements Context {
     return this.machine.prepareCallback(this, fn);
   }
 
+  prepareRequestCallback(fn: Closure) {
+    return this.machine.prepareRequestCallback(this, fn);
+  }
+
   /** Closed initializers and synchronous callbacks may call a declared
    * synchronous adapter. They never acquire the caller's capabilities. */
   restricted(): Invocation {
@@ -241,7 +293,7 @@ export class Invocation implements Context {
 
   async withRequest<T>(
     grants: RequestGrants,
-    work: (ctx: Context) => Promise<T>,
+    work: (ctx: Invocation) => Promise<T>,
   ): Promise<T> {
     const signal = combinedSignal(this.signal, grants.signal);
     const group = new TaskGroup({ ...grants, signal });
