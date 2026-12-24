@@ -163,6 +163,44 @@ try {
   assert.match(failure.error, /Missing native package adapter/);
   assert.ok(failure.error.includes(interfaces[1]));
   assert.ok(failure.location.line > 0);
+  // Alternate two AOT registries in the shared Cargo build directory.
+  // Both precompile provider slot zero. A repeat must keep its own module.
+  symlinkSync(
+    join(root, "packages/markdown"),
+    join(scope, "markdown"),
+    "junction",
+  );
+  const markdown = join(dir, "render.voyd");
+  writeFileSync(
+    markdown,
+    'use pkg::markdown::to_static\npub fn main() -> i32\n  to_static("# Hello").len()\n',
+  );
+  const image = join(dir, process.platform === "win32" ? "app.exe" : "app");
+  function standalone(input, ids) {
+    const include = ids.flatMap((id) => ["--include-adapter", id]);
+    cli([
+      "build",
+      input,
+      "--target",
+      "native",
+      "--aot",
+      "-o",
+      "--out",
+      image,
+      ...include,
+    ]);
+    return execFileSync(
+      image,
+      ids.flatMap((id) => ["--allow-adapter", id]),
+      {
+        encoding: "utf8",
+        env: { ...process.env, PATH: dir },
+      },
+    ).trim();
+  }
+  assert.equal(standalone(source, interfaces.slice(0, 2)), "42");
+  assert.equal(standalone(markdown, ["voyd:markdown/renderer@2"]), "2");
+  assert.equal(standalone(source, interfaces.slice(0, 2)), "42");
   const glue = portable + ".mjs";
   manifest({ bindings: "./provider.wasm.mjs" });
   const run = ["--run", source, ...grants];

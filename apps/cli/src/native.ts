@@ -222,8 +222,7 @@ const cargo = async ({
     "--release",
     "--locked",
     "--quiet",
-    "-p",
-    linked ? "voyd-linked" : artifact ? "voyd-image" : "voyd-runner",
+    ...(linked ? [] : ["-p", artifact ? "voyd-image" : "voyd-runner"]),
     "--bin",
     name,
   ];

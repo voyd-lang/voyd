@@ -52,12 +52,13 @@ ${compile.join("\n")}
 }
 `
     : "";
-  const manifest = `[workspace]
-[package]
-name = "voyd-linked"
-version = "0.0.0"
+  const manifest = `version = "0.0.0"
 edition = "2024"
 publish = false
+
+[[bin]]
+name = "voyd-linked"
+path = "src/main.rs"
 
 [profile.release]
 strip = "symbols"
@@ -94,6 +95,13 @@ fn main() -> anyhow::Result<()> {
     .digest("hex");
   const parent = join(cache, "registries");
   const dir = join(parent, key);
+  // Cargo shares build script outputs across workspace roots with the
+  // same package identity in CARGO_BUILD_BUILD_DIR. Include the registry
+  // key in that identity, or a second project can replace our AOT providers.
+  const project = `[workspace]
+[package]
+name = "voyd-linked-${key}"
+${manifest}`;
   await mkdir(parent, { recursive: true });
   // Publish an entire registry atomically. Concurrent builds can race to
   // create it. They use separate target directories for the final products.
@@ -102,7 +110,7 @@ fn main() -> anyhow::Result<()> {
     await mkdir(join(temp, "src"));
     await writeFile(join(temp, "src/main.rs"), main);
     if (build) await writeFile(join(temp, "build.rs"), build);
-    await writeFile(join(temp, "Cargo.toml"), manifest);
+    await writeFile(join(temp, "Cargo.toml"), project);
     await writeFile(join(temp, "Cargo.lock"), lock);
     await rename(temp, dir).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "EEXIST" && error.code !== "ENOTEMPTY") throw error;
