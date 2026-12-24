@@ -1,6 +1,6 @@
 # Application benchmarks
 
-Compare Voyd, JavaScript, Rust, Swift, Java and Go on the same HTTP shopping service and a small reflective raytracer. A Node driver builds the selected targets first, runs one at a time, and checks all responses and rendered frames. Separate opt-in runs compare [effectful and JSON requests](#effectful-and-json-requests) against Node and measure [output sizes](#output-sizes). See the [latest results](../../docs/rewrite/request-performance.md) for both comparisons and fresh six-language timings.
+Compare Voyd, JavaScript, Rust, Swift, Java and Go on the same HTTP shopping service and a small reflective raytracer. A Node driver builds the selected targets first, runs one at a time, and checks all responses and rendered frames. Separate opt-in runs compare [effectful and JSON requests](#effectful-and-json-requests) against Node and measure [output sizes](#output-sizes). See [mixed HTTP performance](../../docs/rewrite/mixed-performance.md) and the [six-language timings and sizes](../../docs/rewrite/request-performance.md).
 
 ## Run
 
@@ -60,11 +60,12 @@ For a longer comparison, `--workload ray --steady` runs 60 warmup frames and the
 
 ## Effectful and JSON requests
 
-`--workload requests` compares [Voyd](voyd/requests.voyd) and [JavaScript](javascript/requests.mjs) in isolation from the six-language suite. See the [results, bottlenecks, renderer comparison and sizes](../../docs/rewrite/request-performance.md) for the full measurements.
+`--workload requests` compares [Voyd](voyd/requests.voyd) and [JavaScript](javascript/requests.mjs) in isolation from the six-language suite. See the [optimized mixed workload and profiles](../../docs/rewrite/mixed-performance.md) and the [initial comparison, renderer and sizes](../../docs/rewrite/request-performance.md).
 
 ```sh
 npm run bench -- --workload requests --quick
 npm run bench -- --workload requests --rounds 2 --out apps/benchmarks/out/requests/paired
+npm run bench -- --workload requests --cases mixed --steady --rounds 3
 npm run bench -- --workload requests --cases checkout,mixed --concurrency 32
 npm run bench -- --workload requests --cases mixed --json-format reordered --rounds 3 --out apps/benchmarks/out/requests/reordered
 npm run bench -- --workload requests --cases checkout --upstream-ms 2 --concurrency 8
@@ -84,6 +85,8 @@ All routes return a priced receipt. The driver owns the [inputs, independent pri
 | `checkout` | POST the same cart and query the HTTP account service | 15% |
 
 Every case runs in a fresh process, including the interleaved `mixed` case. Each round runs both language orders unless only one language is selected. One round is the default. The client settings and batch sizes match the main HTTP benchmark. Set `--concurrency` to a multiple of `--clients` between 1 and 256. Use separate output directories for each experiment. `results.json` includes every batch, a per-process audit of completed I/O and the median across processes. The default directory is `out/requests/full` or `out/requests/quick` under this app.
+
+For a longer run, `--workload requests --steady` warms each server with 120,000 requests, then measures 15 batches of 24,000. This checks whether the comparison changes as the JS and Wasm engines optimize hot code. It uses `out/requests/steady` by default and runs separately from `--quick` and `--observe`.
 
 The default `--json-format compact` uses declaration order. Use `--json-format reordered` to reverse fields at both levels without changing the byte count, or `--json-format pretty` to indent the same input by two spaces. Both implementations receive the same bytes in each run. The client prepares the payloads before timing. Inputs, pricing, lookup counts and the response oracle stay fixed.
 

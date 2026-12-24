@@ -19,6 +19,10 @@ Starting from `d70e4a0c`, `452f5c82` added the release compiler passes and optio
 
 The existing program uses ordinary typed routes. Typed WasmGC records, scalar replacement across private functions, primitive array storage, optional fusion and known-witness calls run only in release mode. Independent probes exposed an argument re-read at the host boundary and a pipelining order change on sockets with earlier asynchronous requests. Regression tests cover both fixes. The global `voyd` and `vt` commands on Bunny were reinstalled with Node 26 pinned and checked from outside the checkout.
 
+## Mixed HTTP optimization
+
+Starting from `0c544d3a`, the compiler, runtime and SDK gained prepared resumable callbacks, typed JSON array inputs, shared request cancellation and cheaper effect dispatch. On Bunny, `d5fe8f34` reached 92.8% and 92.3% of idiomatic JavaScript throughput in the two orders without modifying either application. See the [mixed workload results](mixed-performance.md) for latency, allocations, artifact sizes, verification and limits.
+
 ## Installation and application workloads
 
 Started from clean `563c8d04`. After `npm ci`, use `npm run install:global` to build and install a self-contained npm distribution with both CLI commands. Verified the installed commands outside the repository, including a POSIX installation pinned to Node 26 with no Node on PATH. The [Binaryen stress probe](../../tests/performance/README.md) validated and resumed ten modules after eight compiler heap resizes.

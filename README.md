@@ -59,6 +59,7 @@ Run `node apps/cli/bin/vt.js bootstrap my-project --template console` to create 
 - [Rewrite verification, results and commands for a fresh clone](docs/rewrite/verification.md)
 - [HTTP server and raytracing benchmarks against JavaScript, Rust, Swift, Java and Go](apps/benchmarks/README.md)
 - [Release optimization, measurements and compatibility checks](docs/rewrite/release-performance.md)
+- [Mixed HTTP performance with effects, async I/O and JSON](docs/rewrite/mixed-performance.md)
 
 ## Check the checkout
 

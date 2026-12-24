@@ -101,6 +101,19 @@ The optional `callback.scalar` names an auxiliary Wasm export. Its spelling is p
 
 Direct record layouts and unboxed arrays stay inside Wasm. Use `$keys`, `$values`, `$size` and `$item` exactly as for an unoptimized artifact. Accessor results can be freshly materialized projections. Their identity is private.
 
+### Resumable request callbacks
+
+A second optional entry, `artifact.functions[target].request` version 1, separates typed arguments and result projection from the decision to suspend. It can coexist with `callback` on a closed handler that takes arrays. The host may always use `$apply` instead. The compiler retains the original signature, operation sites and capture vector. The JS host offers `ctx.prepareRequestCallback?.(closure)` to bind these entries to one instance. It declines synchronous contexts, instances with synchronous adapter imports, unknown versions and mismatched captures.
+
+1. Use [`requestPlan`](../../packages/lib/src/lib/scalar-entry.ts) with `request.captures`. It uses the scalar traversal above and additionally permits arrays in the input. An element must be a scalar or a fixed tree of required public scalar fields. Its paths start at the element. The element shares the input's 64-node budget. Nested arrays and arrays in results stay on the ordinary ABI.
+2. Read the export names from the entry. For each array, allocate a fresh `$vec(length)` in the same instance. For each zero-based index, call the corresponding `writers[i](vector, index, ...elementScalars)` exactly once. The writer constructs the row in Wasm, including its nested records. Supply an empty vector for an empty array. The embedding owns the vectors only during initialization and relinquishes them when starting the callback.
+3. Call `start(captures, ...scalarInputs, ...vectors)` once. Use the usual outcome protocol for a suspending signature. Service each request under the current request's grants. On cancellation abandon the live request with `$cancel`. A closed entry returns the boxed answer directly.
+4. Invoke `project(answer)` exactly once on the final answer. Its native results use the same order as `callback.scalar`. Neither an operation handle nor a cancelled continuation is an answer. A trap, invalid reply or failed projection ends that invocation. Never retry user code through another entry.
+
+The JavaScript binding accepts `invoke({ grants, lifetime }, numbers, arrays?)`. Each array argument is a flat list of scalars in row order. The binding validates the width and primitive values before calling a writer, keeps the vectors private and returns the final scalar list directly or via a promise. Use `await` for either form. A host can use the same binding for an ordinary closed scalar entry. The web SDK manages these details for application authors.
+
+Only the continuation backend defines how to start and resume a suspended computation. A host stores opaque outcomes across waits. It needs no frame offsets, implicit current request, scratch buffer or JavaScript stack switching.
+
 ## Failure and cleanup
 
 On a trap, inspect `$panicSite()`. A nonnegative index marks a Voyd panic. Read `$panicMessage()` as a string and use the site's span. Preserve an unmarked engine trap or host exception as such. Call `$resetPanic()` before reentering after a trap or throwing import. This releases active guards, pending initializers and current frames, preserving independently suspended tasks.
@@ -167,6 +180,14 @@ describes public execution, DTOs, grants and isolation limits.
   reports its failures separately. Cancellation propagates through abort
   signals. A cancelled foreign wait detaches its promise callbacks from
   the suspended stack, even if the foreign promise never settles.
-- A request scope starts a separate task group with explicit request grants
-  and combines request and server cancellation signals. Input conversion,
-  user code and output conversion all run inside that scope.
+- A request has explicit grants and a lifetime tied to its connection and
+  server. Code that can suspend or observe capabilities runs in a separate
+  task group. Its root and group share a cancellation boundary. Children
+  can still be cancelled independently. Internal waits subscribe to closure
+  and cancellation even when the handler never reads `control.signal`.
+  Reading that property returns the same platform signal for the task.
+  An explicitly revocable request grant binds its signal up front to
+  preserve the first cancellation reason.
+- Parsing and validating plain scalar fields requires no user code.
+  Custom conversions, rendering and general callbacks retain the request
+  scope. Closed callbacks cannot acquire grants or create children.

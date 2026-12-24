@@ -1,5 +1,7 @@
 # Effectful HTTP, raytracing and artifact sizes on Bunny
 
+> This is the initial measurement. The [mixed HTTP follow-up](mixed-performance.md) measures the four optimizations below using the same server and client. The six-language results here remain a separate comparison.
+
 **The fast GET result generalizes poorly to handlers that take a body or perform an effect.** On the same Node runtime, the optimized Voyd server handled 93% of JavaScript throughput on the local GET, 42% on the traffic mix and 24% on a nested JSON cart. The biggest opportunities are in how the host constructs requests, converts typed values and manages cancellation. Long waits can hide these costs.
 
 The [longer rendering comparison](#longer-renderer-warmup) puts Voyd at **120 frames/s**, about twice the JS rate and 12% below warmed Java in frames per second. [Optimized Voyd modules](#output-sizes) range from 35 to 79 KiB. With their Node launchers the corresponding packages range from 36 to 140 KiB.
