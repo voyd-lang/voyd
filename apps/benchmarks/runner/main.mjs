@@ -29,7 +29,7 @@ if (values.help) {
   console.log(
     `npm run bench -- [--quick] [--workload all|server|ray|requests|sizes] [--languages ${Object.keys(builders).join(",")}] [--clients 1|2|4] [--out DIR]
   --workload ray [--steady]
-  --workload requests [--cases local,effect,file,upstream,json,cart,checkout,mixed] [--concurrency 8] [--upstream-ms 0] [--json-format compact|reordered|pretty] [--rounds 1 | --observe counters|full]`,
+  --workload requests [--steady] [--cases local,effect,file,upstream,json,cart,checkout,mixed] [--concurrency 8] [--upstream-ms 0] [--json-format compact|reordered|pretty] [--rounds 1 | --observe counters|full]`,
   );
   process.exit(0);
 }
@@ -45,8 +45,13 @@ if (
   throw Error("Specify distinct languages from " + available.join(","));
 if (!["all", "server", "ray", "requests", "sizes"].includes(values.workload))
   throw Error("Select --workload all, server, ray, requests or sizes");
-if (values.steady && (values.workload !== "ray" || values.quick))
-  throw Error("Use --steady with --workload ray and without --quick");
+if (
+  values.steady &&
+  ((!extended && values.workload !== "ray") || values.quick || values.observe)
+)
+  throw Error(
+    "Use --steady with --workload ray or requests, without --quick or --observe",
+  );
 if (
   !extended &&
   [
@@ -75,7 +80,11 @@ const profile =
         ray: { width: 96, height: 54, warmup: 2, samples: 4 },
       }
     : {
-        server: { ...fullServerProfile, clients },
+        server: {
+          ...fullServerProfile,
+          clients,
+          ...(extended && values.steady && { warmup: 120_000, samples: 15 }),
+        },
         ray: {
           width: 320,
           height: 180,
