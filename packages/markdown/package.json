@@ -43,9 +43,8 @@
         "voyd:markdown/renderer@2"
       ],
       "browser": "./adapter",
-      "node": "./adapter",
-      "default": "./adapter",
-      "portable": "./renderer/renderer.wasm"
+      "portable": "./renderer/renderer.wasm",
+      "bindings": "./renderer/renderer.wasm.mjs"
     }
   },
   "scripts": {

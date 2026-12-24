@@ -9,7 +9,13 @@ import {
 } from "@voyd-lang/package-adapter";
 import { createSdk, findVoydBrowserPackageProviders } from "@voyd-lang/sdk";
 import { renderBindings, renderRegistry } from "./bindings/typescript.js";
-import { componentBindings, renderWit } from "@voyd-lang/sdk/component";
+import {
+  componentBindings,
+  readPrebuiltBindings,
+  renderWit,
+  checkComponentBindings,
+  type ProviderFiles,
+} from "@voyd-lang/sdk/component";
 import { renderRust } from "./bindings/rust.js";
 import { checkCompilation } from "./diagnostics.js";
 import { entryFile, json } from "./files.js";
@@ -54,7 +60,9 @@ export const generate = async ({
           if (!descriptor.interfaces.some((entry) => entry.interfaceId === id))
             throw new Error(`Missing interface ${id} in ${provider.file}`);
         const file = basename(target) + "." + i + ".mjs";
-        const glue = await componentBindings(bytes);
+        const glue = provider.bindings
+          ? await readPrebuiltBindings(bytes, provider.bindings)
+          : await componentBindings(bytes);
         await output(join(dirname(target), file), glue, check);
         await output(
           join(dirname(target), file.slice(0, -4) + ".d.mts"),
@@ -78,9 +86,10 @@ export const generate = async ({
       `No @external declarations found in the public API of ${entryPath}`,
     );
   }
+  const pkg = await sourcePackage(entryPath);
   const contract: VoydPackageAdapterContract = {
     abiVersion: VOYD_PACKAGE_ADAPTER_ABI,
-    packageName: await packageName(entryPath),
+    packageName: pkg.name,
     interfaces: interfaceIds.map((interfaceId) => ({
       interfaceId,
       fingerprint: voydInterfaceFingerprint(
@@ -123,9 +132,7 @@ export const generate = async ({
       throw new Error(
         `Stale contract in ${portable}. Rebuild the portable adapter.`,
       );
-    const glue = await componentBindings(bytes);
-    if (existsSync(portable + ".mjs"))
-      await output(portable + ".mjs", glue, true);
+    await checkComponentBindings(pkg, portable, bytes);
   }
   console.log(target);
 };
@@ -142,14 +149,20 @@ async function output(path: string, content: string, check?: boolean) {
   await writeFile(path, content);
 }
 
-const packageName = async (file: string): Promise<string> => {
-  for (let dir = dirname(file); ; dir = dirname(dir)) {
-    const manifest = join(dir, "package.json");
+const sourcePackage = async (file: string): Promise<ProviderFiles> => {
+  for (let root = dirname(file); ; root = dirname(root)) {
+    const manifest = join(root, "package.json");
     if (existsSync(manifest)) {
-      const { name } = JSON.parse(await readFile(manifest, "utf8"));
-      if (typeof name === "string" && name.trim()) return name;
+      const { name, voyd } = JSON.parse(await readFile(manifest, "utf8"));
+      if (typeof name === "string" && name.trim())
+        return { name, root, metadata: voyd?.adapter ?? {} };
     }
-    if (dir === dirname(dir)) return basename(file, ".voyd");
+    if (root === dirname(root))
+      return {
+        name: basename(file, ".voyd"),
+        root: dirname(file),
+        metadata: {},
+      };
   }
 };
 

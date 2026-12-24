@@ -2,6 +2,7 @@ import { readdir, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { moduleResolve } from "import-meta-resolve";
+import { providerFile } from "./provider-files.js";
 import {
   createPortableVoydPackageAdapter,
   isVoydPackageAdapter,
@@ -69,36 +70,6 @@ export const findVoydNativePackageProviders = async ({
   );
 };
 
-const providerFile = async (
-  provider: Provider,
-  kind: "native" | "portable" | "bindings",
-) => {
-  const entry = provider.metadata[kind];
-  const suffix =
-    kind === "native" ? "/Cargo.toml" : kind === "bindings" ? ".mjs" : ".wasm";
-  if (
-    typeof entry !== "string" ||
-    !entry.startsWith("./") ||
-    !entry.endsWith(suffix) ||
-    entry
-      .slice(2)
-      .split("/")
-      .some(
-        (part) =>
-          !part || part === "." || part === ".." || /[\\\0\r\n]/.test(part),
-      )
-  )
-    throw new Error(
-      `Invalid ${kind} adapter path for ${provider.name}, expected ./…${suffix}`,
-    );
-  const file = await realpath(path.resolve(provider.root, entry));
-  if (!file.startsWith((await realpath(provider.root)) + path.sep))
-    throw new Error(
-      `Adapter entry ${entry} must resolve inside its provider package`,
-    );
-  return file;
-};
-
 /** Loading an installed JS adapter executes trusted package code. Only the
  * embedding host may nominate interfaces. A module can narrow, never add,
  * grants. Compilation, test discovery and ordinary run never import adapters. */
@@ -129,6 +100,10 @@ export const findVoydBrowserPackageProviders = async ({
         ? {
             kind: "portable" as const,
             file: await providerFile(provider, "portable"),
+            bindings:
+              provider.metadata.bindings === undefined
+                ? undefined
+                : await providerFile(provider, "bindings"),
           }
         : {
             kind: "javascript" as const,

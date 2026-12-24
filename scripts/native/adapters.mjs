@@ -207,15 +207,30 @@ try {
   assert.equal(standalone(markdown, ["voyd:markdown/renderer@2"]), "2");
   assert.equal(standalone(source, interfaces.slice(0, 2)), "42");
   const glue = portable + ".mjs";
-  manifest({ bindings: "./provider.wasm.mjs" });
   const run = ["--run", source, ...grants];
-  assert.equal(cli(run).stdout.trim(), "42");
   const original = readFileSync(glue, "utf8");
+  // A package may ship its prebuilt glue under a different filename.
+  // Check its declared path rather than a good neighboring file.
+  manifest({ bindings: "./published.mjs" });
+  const verify = [...generate, "--check", "--portable", portable];
+  assert.match(cli(verify, 1).stderr, /published\.mjs/);
+  const published = join(pkg, "published.mjs");
+  writeFileSync(published, original);
+  cli(verify);
+  cli([...command, "--check"]);
+  assert.equal(cli(run).stdout.trim(), "42");
+  writeFileSync(published, original + "\n");
+  assert.match(cli(verify, 1).stderr, /Stale component bindings/);
+  manifest({ bindings: "./provider.wasm.mjs" });
   writeFileSync(
     glue,
     original.replace(/componentHash = ".*"/, 'componentHash = "stale"'),
   );
   assert.match(cli(run, 1).stderr, /Stale component bindings/);
+  assert.match(
+    cli([...command, "--check"], 1).stderr,
+    /Stale component bindings/,
+  );
   assert.match(cli([...build, "--check"], 1).stderr, /stale adapter output/);
   writeFileSync(glue, original);
 

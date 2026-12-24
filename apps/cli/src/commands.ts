@@ -176,9 +176,12 @@ const addBuildCommand = (cli: Command) => {
   build
     .command("adapter <module>")
     .description(
-      "Wrap a provider core module as a Wasm component and generate synchronous JS bindings.",
+      "Build a Wasm component and its prebuilt synchronous Jco bindings. Ship both files.",
     )
-    .option("--out <file>", "component output (.wasm)")
+    .option(
+      "--out <file>",
+      "component output (.wasm) with adjacent bindings (.wasm.mjs)",
+    )
     .option("--check", "check the outputs without writing")
     .action(async (input: string, options) => {
       const { buildAdapter } = await import("./build-adapter.js");

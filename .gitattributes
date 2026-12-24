@@ -1,3 +1,5 @@
 *.voyd linguist-language=Swift
 # Preserve the audited inputs on checkouts configured for CRLF.
 voyd-rewrite/* text eol=lf
+# Generated JS is compared byte-for-byte by the portable package checks.
+*.wasm.mjs text eol=lf

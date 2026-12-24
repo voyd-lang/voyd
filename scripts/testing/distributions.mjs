@@ -103,6 +103,25 @@ function checkGlobalCli() {
 }
 
 function writeConsumers() {
+  // A normal installation must use the shipped binding. Fail if the CLI
+  // tries to load the authoring toolchain while running a Voyd program.
+  writeFileSync(
+    join(root, "prebuilt.mjs"),
+    `import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+
+let prebuilt = false;
+registerHooks({
+  load(url, context, next) {
+    if (url.includes("/@bytecodealliance/") || url.includes("/esbuild/"))
+      throw new Error("Unexpected binding generation at runtime: " + url);
+    if (url.endsWith("/renderer/renderer.wasm.mjs")) prebuilt = true;
+    return next(url, context);
+  }
+});
+process.once("exit", () => assert(prebuilt, "Expected packaged Jco bindings"));
+`,
+  );
   const installedSource = join(root, "node_modules/@voyd-lang/markdown/src");
   const files = readdirSync(installedSource)
     .filter((name) => name.endsWith(".voyd"))
@@ -176,7 +195,15 @@ function checkConsumers() {
   );
   const output = execFileSync(
     process.execPath,
-    [cli, "--run", "--allow-adapter", renderer, "main.voyd"],
+    [
+      "--import",
+      "./prebuilt.mjs",
+      cli,
+      "--run",
+      "--allow-adapter",
+      renderer,
+      "main.voyd",
+    ],
     {
       cwd: root,
       encoding: "utf8",
@@ -250,6 +277,9 @@ async function checkBrowser() {
     (chunk) => chunk.isEntry && chunk.exports.includes("render"),
   );
   assert(entry, "Missing browser entry in the production bundle");
+  const modules = chunks.flatMap((chunk) => Object.keys(chunk.modules));
+  assert(modules.some((m) => m.endsWith("/renderer/renderer.wasm.mjs")));
+  assert(!modules.some((m) => m.includes("/@bytecodealliance/")));
   if (process.env.VOYD_BROWSER_TEST === "1") await checkChromium(entry, chunks);
 }
 
