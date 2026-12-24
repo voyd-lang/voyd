@@ -46,16 +46,26 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--quick", action="store_true")
     parser.add_argument("--rounds", type=int, default=6)
+    parser.add_argument("--match", type=Path, help="use the exact iteration counts in this CSV")
     args = parser.parse_args()
     counts = dict(zip(CASES, [1, 20000, 100, 8, 300, 300]))
     jobs = [(host, case) for case in CASES for host in HOSTS]
     writer = None
     sizes = {}
+    if args.match:
+        with args.match.open() as handle:
+            for row in csv.DictReader(handle):
+                key = (row["host"], row["case"])
+                calls = int(row["calls"])
+                if sizes.setdefault(key, calls) != calls:
+                    raise ValueError("Counts vary between rounds")
+        if set(sizes) != set(jobs):
+            raise ValueError("The reference must include every case on every host")
     for index in range(1 if args.quick else args.rounds):
         for host, case in (jobs if index % 2 == 0 else reversed(jobs)):
             count = sizes.get((host, case), counts[case])
             obs = measure(host, case, count)
-            if not args.quick and not index and case != "cold":
+            if not args.quick and not args.match and not index and case != "cold":
                 # Calibrate to avoid timing fast paths at the clock's 1 ms floor.
                 count = max(1, round(count * 350 / max(1, obs["elapsed_ms"])))
                 sizes[host, case] = count

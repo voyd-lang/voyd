@@ -1,6 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { cpSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import {
+  buildComponent,
+  loadComponentBindings,
+} from "@voyd-lang/sdk/component";
 import assert from "node:assert/strict";
 import { createPortableVoydPackageAdapter } from "@voyd-lang/package-adapter";
 
@@ -49,6 +53,8 @@ for (const [name, src, file, lib, id] of probes) {
   const wasm = readFileSync(
     join(cwd, "target", target, "release", lib + ".wasm"),
   );
+  const { bytes } = await buildComponent(wasm);
+  const binding = await loadComponentBindings(bytes);
   const Instance = WebAssembly.Instance;
   let counters;
   // Capture the instrumented instance without exposing any additional
@@ -60,7 +66,9 @@ for (const [name, src, file, lib, id] of probes) {
       return instance;
     },
   });
-  const api = createPortableVoydPackageAdapter(wasm).implementation[id];
+  const api = createPortableVoydPackageAdapter(bytes, binding).implementation[
+    id
+  ];
   WebAssembly.Instance = Instance;
   assert.ok(counters);
   function sample(label, run) {

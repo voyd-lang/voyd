@@ -21,8 +21,11 @@ execFileSync("cargo", ["build", "--release", "--locked", "--target", target], {
   cwd: pkg,
   stdio: "inherit",
 });
-cpSync(
+cli(
+  "build",
+  "adapter",
   join(pkg, "target", target, "release/voyd_bench_values.wasm"),
+  "--out",
   join(pkg, "values.wasm"),
 );
 cli("build", "main.voyd", "-o", "--out", "app.wasm");
