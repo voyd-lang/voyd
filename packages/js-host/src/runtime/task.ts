@@ -53,6 +53,8 @@ export class TaskGroup {
   }
 
   trackPending(count: () => number) {
+    // Only managed runs expose a stats handle. No request group can be polled.
+    if (this.cancellation instanceof RequestCancellation) return;
     const pending = (this.#pending ??= new Set());
     pending.add(count);
     return () => pending.delete(count);
@@ -139,16 +141,7 @@ export class Task {
 
   start(work: (task: Task) => unknown) {
     this.group.activeTasks++;
-    this.#result = this.#run(work).then((outcome) => {
-      this.#done = true;
-      this.group.activeTasks--;
-      if (this.#children) {
-        for (const child of this.#children) child.#owner = undefined;
-        this.#children = undefined;
-      }
-      if (outcome.kind !== "error") this.#release();
-      return outcome;
-    });
+    this.#result = this.#run(work);
     return this;
   }
 
@@ -208,15 +201,23 @@ export class Task {
       if (this.#children?.size)
         await Promise.all([...this.#children].map((child) => child.#join()));
       checkCancelled(this.cancellation);
+      this.#release();
       return { kind: "ok", value };
     } catch (error) {
       if (this.#children?.size) {
         this.#children.forEach((child) => child.cancel(error));
         await Promise.all([...this.#children].map((child) => child.result));
       }
-      return this.cancellation.aborted
-        ? { kind: "cancel", reason: this.cancellation.reason }
-        : { kind: "error", error };
+      if (!this.cancellation.aborted) return { kind: "error", error };
+      this.#release();
+      return { kind: "cancel", reason: this.cancellation.reason };
+    } finally {
+      this.#done = true;
+      this.group.activeTasks--;
+      if (this.#children) {
+        for (const child of this.#children) child.#owner = undefined;
+        this.#children = undefined;
+      }
     }
   }
 }

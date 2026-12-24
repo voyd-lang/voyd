@@ -69,6 +69,12 @@ type Step = Omit<Cursor, "plan" | "depth"> & {
 function convert(ctx: Context, current: Cursor): unknown {
   const { plan, path, depth } = current;
   checkDepth(depth, path);
+  if (plan.kind === "primitive") {
+    const raw = current.json
+      ? jsonInput(plan.scalar, current.value, path)
+      : current.value;
+    return scalar(plan.scalar, raw, path);
+  }
   const next = (type: Plan, input: unknown, at = path) =>
     convert(ctx, {
       ...current,
@@ -81,12 +87,6 @@ function convert(ctx: Context, current: Cursor): unknown {
   switch (plan.kind) {
     case "custom":
       return custom(ctx, plan, step);
-    case "primitive": {
-      const raw = current.json
-        ? jsonInput(plan.scalar, current.value, path)
-        : current.value;
-      return scalar(plan.scalar, raw, path);
-    }
     case "array":
     case "tuple":
       return sequence(plan, step);

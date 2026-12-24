@@ -133,6 +133,23 @@ describe.each([false, true])(
       program = result;
     });
 
+    it("preserves the distinct scalar representations of an operation and validates replies", async () => {
+      const large = 2n ** 60n + 1n;
+      const run = (reply: unknown) =>
+        program.run({
+          entryName: "measure",
+          args: [true, large, 1 / 3, -0],
+          handlers: {
+            "format.measure": async (control, ...args) => {
+              expect(args).toEqual([true, large, Math.fround(1 / 3), -0]);
+              return control.tail(reply);
+            },
+          },
+        });
+      await expect(run(large)).resolves.toBe(large);
+      await expect(run(2n ** 63n)).rejects.toBeInstanceOf(VoydDataError);
+    });
+
     it("distinguishes same-named modules and overloads, including source locations", async () => {
       const trace: unknown[] = [];
       const handler =

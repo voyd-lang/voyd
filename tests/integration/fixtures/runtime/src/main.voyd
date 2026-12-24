@@ -17,6 +17,11 @@ pub trait Format
   fn show(self, value: i32) -> i32
   @operation(id: "format.text")
   fn show(self, value: String) -> i32
+  @operation(id: "format.measure")
+  fn measure(self, { enabled: bool, large: i64, scale: f32, ratio: f64 }) -> i64
+
+pub fn measure({ enabled: bool, large: i64, scale: f32, ratio: f64 }): Format -> i64
+  Format::measure(enabled: enabled, large: large, scale: scale, ratio: ratio)
 
 pub fn collect(): (Left, Right, Format) -> i32
   let a = Left::read(3)

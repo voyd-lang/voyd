@@ -15,44 +15,59 @@ import {
 export function hostCall(
   ctx: Invocation,
   site: Site,
-  args: unknown[],
+  vector: unknown,
 ): unknown {
   const op = site.operation!;
   const handler = resolveHandler(ctx, site);
-  if (!handler) {
+  if (!handler)
     throw new UnhandledCapabilityError(
       `No handler granted for ${op.label} (${op.id})`,
       site.span,
       { operation: op },
     );
-  }
-  const values = op.params.map((type, i) => toHost(ctx, type, args[i]));
+  const values = argumentsFor(ctx, op, vector);
   const control = new Control(op, site.span, ctx.cancellation);
-  let result: unknown;
   try {
-    result = handler(control, ...values);
+    const result = handler(control, ...values);
+    const pending = waitFor(ctx, result);
+    if (!pending) return complete(ctx, control, result);
+    return pending.then(
+      (response) => complete(ctx, control, response),
+      (error) => {
+        control.close();
+        throw error;
+      },
+    );
   } catch (error) {
     control.close();
     throw error;
   }
-  const complete = (response: unknown) => {
-    // A token can be issued while a child is live and reach this callback
-    // after its owner has cancelled it. Never end the run for that child.
+}
+
+function argumentsFor(ctx: Invocation, op: Operation, vector: unknown) {
+  const { bridge } = ctx.machine;
+  const scalars = bridge.readScalarArguments(op.params, vector);
+  if (scalars) return scalars;
+  const args = bridge.readArgs(vector);
+  return op.params.map((type, i) => toHost(ctx, type, args[i]));
+}
+
+function complete(ctx: Invocation, control: Control, response: unknown) {
+  // A token can be issued while a child is live and delivered after its
+  // owner cancels it. Never end the run for that child.
+  if (ctx.cancellation.aborted) {
+    control.close();
     checkCancelled(ctx.cancellation);
-    const { ending, value } = control.take(response);
-    if (ending) {
-      if (!ctx.scope.end)
-        throw new TypeError(
-          "Only a public entry can supply a host termination result",
-        );
-      return ctx.scope.end(value);
-    }
-    return fromHost(ctx, op.result, value);
-  };
-  const pending = waitFor(ctx, result);
-  return pending
-    ? pending.then(complete).finally(() => control.close())
-    : complete(result);
+  }
+  const { ending, value } = control.take(response);
+  if (ending) {
+    if (!ctx.scope.end)
+      throw new TypeError(
+        "Only a public entry can supply a host termination result",
+      );
+    return ctx.scope.end(value);
+  }
+  return fromHost(ctx, control.operation.result, value);
 }
 
 function resolveHandler(

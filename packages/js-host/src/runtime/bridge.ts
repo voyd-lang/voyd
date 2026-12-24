@@ -8,6 +8,10 @@ import type { ValueExports } from "@voyd-lang/lib/wasm-exports.js";
  * value. The host never needs the layout of an object or continuation. */
 export class Bridge {
   readonly #wasm: ValueExports;
+  readonly #readers = new WeakMap<
+    readonly string[],
+    ((vec: unknown) => unknown[]) | null
+  >();
   readonly #handles = new WeakMap<object, unknown>();
 
   constructor(
@@ -42,7 +46,46 @@ export class Bridge {
   }
 
   readArgs(vec: unknown): unknown[] {
-    return this.#readVector(vec, (ref) => this.unpack(ref));
+    const w = this.#wasm;
+    const length = w.$len(vec);
+    const args = new Array<unknown>(length);
+    for (let i = 0; i < length; i++) args[i] = this.unpack(w.$at(vec, i));
+    return args;
+  }
+
+  /** Only canonical Wasm scalars have an unambiguous host representation.
+   * Bind their checked unbox exports once. Records and user conversions
+   * continue through the graph reader. */
+  readScalarArguments(types: readonly string[], vector: unknown) {
+    let read = this.#readers.get(types);
+    if (read === undefined) {
+      read = this.#bindScalars(types) ?? null;
+      this.#readers.set(types, read);
+    }
+    return read?.(vector);
+  }
+
+  #bindScalars(types: readonly string[]) {
+    const w = this.#wasm;
+    const read: ((ref: unknown) => unknown)[] = [];
+    for (const type of types) {
+      if (type === "bool") read.push((ref) => Boolean(w["$unbox.bool"](ref)));
+      else if (
+        type === "i32" ||
+        type === "i64" ||
+        type === "f32" ||
+        type === "f64"
+      )
+        read.push(w[`$unbox.${type}`]);
+      else return;
+    }
+    return (vec: unknown) => {
+      if (w.$len(vec) !== read.length)
+        throw new TypeError("Invalid operation arity");
+      const values = new Array<unknown>(read.length);
+      for (let i = 0; i < read.length; i++) values[i] = read[i](w.$at(vec, i));
+      return values;
+    };
   }
 
   /** Bind only the original environment of a closure from this instance.

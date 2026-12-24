@@ -38,7 +38,7 @@ async function drain<T>(step: Step, finish: Finish<T>): Promise<T> {
     } catch (error) {
       return abandon(request, error);
     } finally {
-      release();
+      release?.();
     }
     step = advance(ctx, resume(request, answer));
   }
@@ -101,10 +101,10 @@ function service({ ctx, handle, site, index }: Request): unknown {
   ctx.requireAsync(site);
   if (op === "task_spawn" || op === "task_detach")
     return spawn(ctx, site, handle);
-  const args = ctx.machine.bridge.readArgs(ctx.machine.call("$args", handle));
+  const vector = ctx.machine.call("$args", handle);
+  if (op === "perform") return hostCall(ctx, site, vector);
+  const args = ctx.machine.bridge.readArgs(vector);
   switch (op) {
-    case "perform":
-      return hostCall(ctx, site, args);
     case "external":
       return external(ctx, site, args);
     case "task_yield":
