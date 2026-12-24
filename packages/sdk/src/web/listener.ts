@@ -4,6 +4,7 @@ import {
   type OutgoingHttpHeaders,
   type ServerResponse,
 } from "node:http";
+import { RequestLifetime } from "@voyd-lang/js-host";
 import type { Router } from "./router.js";
 import { textReply, type Reply } from "./response.js";
 
@@ -85,27 +86,29 @@ function requestHandler({ router, signal, onRequestError }: ListenOptions) {
   function schedule(
     request: IncomingMessage,
     response: ServerResponse,
-    active = new Set<Promise<void>>(),
+    current?: Set<Promise<void>>,
   ) {
     const socket = request.socket;
+    const active = current ?? new Set<Promise<void>>();
     pending.set(socket, active);
-    const client = new AbortController();
-    response.once("close", () => client.abort());
-    const requestSignal = AbortSignal.any([signal, client.signal]);
-    const done = router
-      .respond(request, requestSignal)
-      .then((reply) => send(response, reply))
-      .catch((error) => {
-        if (!requestSignal.aborted) fail(response, error, onRequestError);
-      })
-      .finally(() => {
-        active.delete(done);
-        if (!active.size) pending.delete(socket);
-        // Body decoders may have stopped after reading just part of a stream.
-        request.resume();
-      });
+    const lifetime = new RequestLifetime(signal);
+    response.once("close", () => lifetime.close());
+    const done = respond();
     active.add(done);
     done.catch(() => response.destroy());
+
+    async function respond() {
+      try {
+        send(response, await router.respond(request, lifetime, !!current));
+      } catch (error) {
+        if (!lifetime.aborted) fail(response, error, onRequestError);
+      } finally {
+        active.delete(done);
+        if (!active.size) pending.delete(socket);
+        // Node drains unread streams. Finish any partially read bodies.
+        if (request.readableDidRead && !request.readableEnded) request.resume();
+      }
+    }
   }
 }
 

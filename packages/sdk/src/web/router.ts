@@ -5,6 +5,8 @@ import type {
   Primitive,
   Primitives,
   RequestGrants,
+  RequestLifetime,
+  RequestScope,
   Site,
   Span,
 } from "@voyd-lang/js-host";
@@ -156,9 +158,13 @@ export class Router {
     }
   }
 
-  async respond(request: IncomingMessage, signal: AbortSignal): Promise<Reply> {
+  async respond(
+    request: IncomingMessage,
+    lifetime: RequestLifetime,
+    pipelined: boolean,
+  ): Promise<Reply> {
     try {
-      return await this.#dispatch(request, signal);
+      return await this.#dispatch(request, lifetime, pipelined);
     } catch (error) {
       return this.#reject(error);
     }
@@ -172,7 +178,8 @@ export class Router {
 
   async #dispatch(
     request: IncomingMessage,
-    signal: AbortSignal,
+    lifetime: RequestLifetime,
+    pipelined: boolean,
   ): Promise<Reply> {
     const { segments, query } = requestTarget(request);
     const path = "/" + segments.join("/");
@@ -190,27 +197,25 @@ export class Router {
       };
     }
     const { request: grants, maxBodyBytes } = this.options;
-    const scope = {
-      ...grants,
-      signal: grants?.signal
-        ? AbortSignal.any([grants.signal, signal])
-        : signal,
-    };
+    const scope: RequestScope = { grants: { ...grants }, lifetime };
     const input = {
       request,
       query,
       params: pattern.params(segments),
       maxBodyBytes,
     };
-    if (handle.prepared) {
+    if (handle.prepared && !pipelined) {
       const prepared = await handle.prepared({
         segments,
         input,
-        grants: scope,
+        scope,
       });
       if (prepared) return prepared;
     }
-    return handle.run(input, scope);
+    const signal = scope.grants.signal
+      ? AbortSignal.any([scope.grants.signal, lifetime.signal])
+      : lifetime.signal;
+    return handle.run(input, { ...scope.grants, signal });
   }
 
   #match(path: string, segments: string[]) {

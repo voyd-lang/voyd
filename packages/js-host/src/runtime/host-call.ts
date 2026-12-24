@@ -6,7 +6,11 @@ import { UnhandledCapabilityError } from "./errors.js";
 import type { Invocation } from "./machine.js";
 import type { EffectControl, EffectHandler } from "./options.js";
 import { waitFor } from "./suspension.js";
-import { checkCancelled } from "./task.js";
+import {
+  type Cancellation,
+  checkCancelled,
+  signalFor,
+} from "./cancellation.js";
 
 export function hostCall(
   ctx: Invocation,
@@ -23,7 +27,7 @@ export function hostCall(
     );
   }
   const values = op.params.map((type, i) => toHost(ctx, type, args[i]));
-  const control = new Control(op, site.span, ctx.signal);
+  const control = new Control(op, site.span, ctx.cancellation);
   let result: unknown;
   try {
     result = handler(control, ...values);
@@ -34,7 +38,7 @@ export function hostCall(
   const complete = (response: unknown) => {
     // A token can be issued while a child is live and reach this callback
     // after its owner has cancelled it. Never end the run for that child.
-    checkCancelled(ctx.signal);
+    checkCancelled(ctx.cancellation);
     const { ending, value } = control.take(response);
     if (ending) {
       if (!ctx.scope.end)
@@ -109,11 +113,17 @@ type Response = { ending: boolean; value: unknown };
 class Control implements EffectControl {
   #response?: Response;
   #closed = false;
+  readonly #cancellation: Cancellation;
   constructor(
     readonly operation: Operation,
     readonly span: Site["span"],
-    readonly signal: AbortSignal,
-  ) {}
+    cancellation: Cancellation,
+  ) {
+    this.#cancellation = cancellation;
+  }
+  get signal() {
+    return signalFor(this.#cancellation);
+  }
 
   resume = (value?: unknown) => this.#claim(false, value);
   end = (value?: unknown) => this.#claim(true, value);
@@ -124,7 +134,7 @@ class Control implements EffectControl {
   };
 
   #claim(ending: boolean, value: unknown) {
-    if (this.#closed || this.#response || this.signal.aborted) {
+    if (this.#closed || this.#response || this.#cancellation.aborted) {
       throw new TypeError("The operation continuation is no longer active");
     }
     this.#response = Object.freeze({ ending, value });

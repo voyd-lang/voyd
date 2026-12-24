@@ -4,6 +4,7 @@ import {
   CancelledRunError,
   createDeterministicRuntime,
   readArtifact,
+  RequestLifetime,
   VoydPanic,
   type Artifact,
 } from "../index.js";
@@ -12,6 +13,7 @@ import {
   bindScalarCallback,
   prepareArrayWriter,
 } from "../runtime/scalar-callback.js";
+import { waitFor } from "../runtime/suspension.js";
 import { taskPrimitives } from "../runtime/task-operations.js";
 import { TaskGroup } from "../runtime/task.js";
 
@@ -76,6 +78,58 @@ describe("host isolation", () => {
     tests: [],
     instrument: false,
   };
+
+  it.each(["owner", "server", "grant", "client"] as const)(
+    "cancels blocked requests on %s without requiring access to a platform signal",
+    async (source) => {
+      const owner = new TaskGroup({});
+      const server = new AbortController();
+      const grant = new AbortController();
+      const lifetime = new RequestLifetime(server.signal);
+      const sibling = new RequestLifetime(server.signal);
+      const blocked = Promise.withResolvers<void>();
+      const result = owner.run((task) => {
+        const ctx = new Invocation(new Machine(artifact), {
+          task,
+          grants: {},
+          sync: false,
+        });
+        const suspend = (lifetime: RequestLifetime) =>
+          ctx.withRequest(
+            source === "grant" ? { signal: grant.signal } : {},
+            (session) => waitFor(session, blocked.promise),
+            lifetime,
+          );
+        const first = suspend(lifetime);
+        const second = suspend(sibling);
+        const cancelled =
+          source === "client"
+            ? { name: "CancelledRunError", reason: { name: "AbortError" } }
+            : { name: "CancelledRunError", reason: source };
+        const checks = Promise.all([
+          expect(first).rejects.toMatchObject(cancelled),
+          source === "client"
+            ? expect(second).resolves.toBeUndefined()
+            : expect(second).rejects.toMatchObject(cancelled),
+        ]);
+        if (source === "owner") owner.cancel(source);
+        if (source === "server") server.abort(source);
+        if (source === "grant") grant.abort(source);
+        if (source === "client") {
+          lifetime.close();
+          lifetime.close();
+          blocked.resolve();
+        }
+        return checks;
+      });
+      if (source === "owner")
+        await expect(result).rejects.toMatchObject({
+          name: "CancelledRunError",
+          reason: source,
+        });
+      else await result;
+    },
+  );
 
   it("passes the exact scalar values checked before entering Wasm", () => {
     const controller = new AbortController();

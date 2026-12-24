@@ -1,3 +1,4 @@
+import { subscribe, checkCancelled } from "./cancellation.js";
 import { CancelledRunError } from "./errors.js";
 import type { Invocation } from "./machine.js";
 
@@ -11,26 +12,24 @@ export function waitFor(
 ): Promise<unknown> | undefined;
 export function waitFor<T>(ctx: Invocation, result: unknown) {
   if (!candidate(result)) return;
-  const { signal } = ctx;
+  const { cancellation } = ctx;
   const pending = Promise.withResolvers<T>();
   const link = connect(result, pending);
   if (!link) return;
+  const remove = subscribe(cancellation, () => {
+    link.detach();
+    pending.reject(new CancelledRunError(cancellation.reason));
+  });
   const release = () => {
     link.detach();
-    signal.removeEventListener("abort", cancel);
+    remove?.();
   };
-  const cancel = () => {
-    link.detach();
-    pending.reject(new CancelledRunError(signal.reason));
-  };
-  if (signal.aborted) cancel();
-  else signal.addEventListener("abort", cancel, { once: true });
   // A resolved promise may still have a queued delivery. Cancellation wins
   // until that delivery runs, even when rejecting pending is already a no-op.
   return pending.promise.then(
     (value) => {
       release();
-      if (signal.aborted) throw new CancelledRunError(signal.reason);
+      checkCancelled(cancellation);
       return value;
     },
     (error) => {

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { getHeapStatistics } from "node:v8";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { RequestLifetime } from "@voyd-lang/js-host";
 import { encodeJson, toHost } from "@voyd-lang/js-host/data.js";
 import { Bridge } from "../../../packages/js-host/dist/runtime/bridge.js";
 import {
@@ -79,7 +80,10 @@ async function measure({ router, route, name, mode }) {
     const host = toHost(ctx, shape, result);
     const reply = await response.encode(ctx, result);
     const signal = new AbortController().signal;
-    assert.deepEqual(await router.respond(req, signal), reply);
+    assert.deepEqual(
+      await router.respond(req, new RequestLifetime(signal)),
+      reply,
+    );
     const lanes = scalar?.inputs.map(({ path }) =>
       Number(path.reduce((item, key) => item[key], args[0])),
     );
@@ -135,7 +139,7 @@ async function measure({ router, route, name, mode }) {
       decode: (r) => request.decode(ctx, r.input),
       encode: (r) => response.encode(ctx, r.result),
       emptyTask: (r) => ctx.withRequest({ signal: r.signal }, async () => r.id),
-      router: (r) => router.respond(r.req, r.signal),
+      router: (r) => router.respond(r.req, new RequestLifetime(r.signal)),
     });
   }
   const jobs = [...Object.entries(sync), ...Object.entries(asyncJobs)];

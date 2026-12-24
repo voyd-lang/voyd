@@ -1,7 +1,7 @@
 import { located } from "./errors.js";
 import { external } from "./external.js";
 import type { Invocation } from "./machine.js";
-import { checkCancelled } from "./task.js";
+import { checkCancelled } from "./cancellation.js";
 
 /** A synchronous adapter can be called from an ordinary Wasm function,
  * including a codec or hash witness. Its optional import receives the

@@ -15,6 +15,8 @@ import type {
   Site,
   Span,
 } from "../contract.js";
+import type { RequestLifetime } from "../request-scope.js";
+import { checkCancelled, RequestCancellation } from "./cancellation.js";
 import { Bridge } from "./bridge.js";
 import { located, VoydPanic } from "./errors.js";
 import type { NativeAdapters } from "./native.js";
@@ -22,12 +24,7 @@ import type { RequestGrants } from "./options.js";
 import { drive } from "./requests.js";
 import { bindRequestCallback } from "./request-callback.js";
 import { bindScalarCallback } from "./scalar-callback.js";
-import {
-  checkCancelled,
-  combinedSignal,
-  type Task,
-  TaskGroup,
-} from "./task.js";
+import { combinedSignal, type Task, TaskGroup } from "./task.js";
 
 type Scope = {
   grants: RequestGrants;
@@ -110,23 +107,9 @@ export class Machine {
     const binding = this.bindClosure(fn);
     if (!binding) return;
     const { signature, bound, captures } = binding;
-    const entry = signature.request;
-    if (!entry) {
-      const scalar = this.prepareCallback(ctx, fn)?.scalar;
-      if (!scalar) return;
-      return {
-        inputs: scalar.inputs,
-        arrays: [],
-        results: scalar.results,
-        async invoke(grants, values, arrays) {
-          if (arrays?.length)
-            throw new TypeError("Expected no array arguments");
-          if (grants.signal) checkCancelled(grants.signal);
-          return scalar.invoke(values);
-        },
-      };
-    }
-    if (entry.version !== 1 || entry.captures !== bound.captures.length) return;
+    const entry = signature.request ?? signature.callback;
+    if (entry?.version !== 1 || entry.captures !== bound.captures.length)
+      return;
     return bindRequestCallback({
       ctx,
       signature,
@@ -225,6 +208,10 @@ export class Invocation implements Context {
     return this.machine.metrics;
   }
 
+  get cancellation() {
+    return this.scope.task.cancellation;
+  }
+
   get signal() {
     return this.scope.task.signal;
   }
@@ -239,7 +226,7 @@ export class Invocation implements Context {
   }
 
   invoke(fn: Closure, args: unknown[]): unknown {
-    checkCancelled(this.signal);
+    checkCancelled(this.cancellation);
     if (!Object.hasOwn(this.artifact.functions, fn.target))
       throw new TypeError(`Unknown callback ${fn.target}`);
     const signature = this.artifact.functions[fn.target];
@@ -288,12 +275,20 @@ export class Invocation implements Context {
     });
   }
 
-  async withRequest<T>(
+  withRequest<T>(
     grants: RequestGrants,
-    work: (ctx: Invocation) => Promise<T>,
+    work: (ctx: Invocation) => T | Promise<T>,
+    lifetime?: RequestLifetime,
   ): Promise<T> {
-    const signal = combinedSignal(this.signal, grants.signal);
-    const group = new TaskGroup({ ...grants, signal });
+    const group = lifetime
+      ? new TaskGroup(
+          grants,
+          new RequestCancellation(lifetime, this.signal, grants.signal),
+        )
+      : new TaskGroup({
+          ...grants,
+          signal: combinedSignal(this.signal, grants.signal),
+        });
     return group.run((task) =>
       work(new Invocation(this.machine, { grants, task, sync: false })),
     ) as Promise<T>;
@@ -312,7 +307,7 @@ export class Invocation implements Context {
   }
 
   execute(name: string, signature: Signature, args: unknown[]): unknown {
-    checkCancelled(this.signal);
+    checkCancelled(this.cancellation);
     const { bridge } = this.machine;
     const inputs = args.map((value, i) =>
       bridge.native(value, signature.params[i]),

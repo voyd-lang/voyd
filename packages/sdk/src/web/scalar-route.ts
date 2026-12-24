@@ -1,6 +1,6 @@
 import type {
   RequestCallback,
-  RequestGrants,
+  RequestScope,
   ScalarCallback,
   ScalarSlot,
 } from "@voyd-lang/js-host";
@@ -26,7 +26,7 @@ type RouteSchema = {
 export type RequestRoute = (input: {
   segments: string[];
   input: RequestInput;
-  grants: RequestGrants;
+  scope: RequestScope;
 }) => Promise<Reply | undefined>;
 
 export function prepareRequestRoute({
@@ -43,16 +43,17 @@ export function prepareRequestRoute({
   if (!decode) return;
   const encode = prepareOutput(callback.results, payload);
   if (!encode) return;
-  return async ({ segments, input, grants }) => {
-    if (grants.signal?.aborted) return;
+  return async ({ segments, input, scope }) => {
+    if (scope.lifetime.aborted || scope.grants.signal?.aborted) return;
     const target = input.request.url ?? "/";
     const args = decode(segments, target, target.indexOf("?"));
     if (!args) return;
     const arrays = read ? await read(input, args) : undefined;
     if (read && !arrays) return;
-    grants.signal?.throwIfAborted();
+    if (scope.lifetime.aborted) return;
+    scope.grants.signal?.throwIfAborted();
     stats.callbacks++;
-    return encode(await callback.invoke(grants, args, arrays));
+    return encode(await callback.invoke(scope, args, arrays));
   };
 }
 

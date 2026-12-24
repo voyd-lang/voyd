@@ -1,5 +1,6 @@
 // Diagnostic variants only. The benchmark never chooses these as language
 // targets. Keep the SDK router for everything outside the two GET schemas.
+import { RequestLifetime } from "@voyd-lang/js-host";
 import { createServer } from "node:http";
 import { listen } from "../../../packages/sdk/dist/web/listener.js";
 import { Invocation } from "../../../packages/js-host/dist/runtime/machine.js";
@@ -39,7 +40,7 @@ async function serve({ ctx, routes, router }) {
       const value = await work(
         new Invocation(ctx.machine, {
           grants: {},
-          task: { signal },
+          task: { signal, cancellation: signal },
           sync: false,
         }),
       );
@@ -70,10 +71,10 @@ async function serve({ ctx, routes, router }) {
     if (variant.startsWith("direct"))
       return direct({ dispatch, router, signal, listening });
     const generic = router.respond.bind(router);
-    router.respond = (request, signal) => {
+    router.respond = (request, lifetime) => {
       const args = match(request);
-      if (!args) return generic(request, signal);
-      return ctx.withRequest({ signal }, async (execution) => {
+      if (!args) return generic(request, lifetime);
+      return ctx.withRequest({ signal: lifetime.signal }, async (execution) => {
         execution.signal.throwIfAborted();
         return dispatch(args);
       });
@@ -135,7 +136,7 @@ function direct({ dispatch, router, signal, listening }) {
       return;
     }
     router
-      .respond(request, signal)
+      .respond(request, new RequestLifetime(signal))
       .then(send)
       .catch(() => response.destroy());
   });

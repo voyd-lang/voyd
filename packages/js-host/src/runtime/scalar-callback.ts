@@ -1,5 +1,5 @@
 import type { ArraySlot, ScalarCallback, ScalarSlot } from "../contract.js";
-import { checkCancelled } from "./task.js";
+import { checkCancelled } from "./cancellation.js";
 
 /** Validate before Wasm can silently coerce JS numbers or truncate integers.
  * Multi-value Wasm returns an array, a single native result returns a number. */

@@ -6,7 +6,7 @@ import { hostCall } from "./host-call.js";
 import type { Invocation } from "./machine.js";
 import { waitFor } from "./suspension.js";
 import { spawn, taskPrimitives, taskResult } from "./task-operations.js";
-import { checkCancelled } from "./task.js";
+import { checkCancelled } from "./cancellation.js";
 
 type Finish<T> = (answer: unknown) => T;
 type Request = { ctx: Invocation; handle: unknown; site: Site; index: number };
@@ -61,7 +61,7 @@ function advance(ctx: Invocation, outcome: unknown): Step {
     };
     let answer: unknown;
     try {
-      checkCancelled(ctx.signal);
+      checkCancelled(ctx.cancellation);
       const response = service(request);
       if (response instanceof Promise)
         return { done: false, request, response };
@@ -87,7 +87,7 @@ function resume({ ctx, handle }: Request, answer: unknown) {
 }
 
 function pack({ ctx, site }: Request, response: unknown) {
-  checkCancelled(ctx.signal);
+  checkCancelled(ctx.cancellation);
   return ctx.machine.bridge.pack(response, site.type);
 }
 

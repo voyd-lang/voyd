@@ -1,3 +1,9 @@
+import {
+  type Cancellation,
+  checkCancelled,
+  RequestCancellation,
+  signalFor,
+} from "./cancellation.js";
 import { CancelledRunError } from "./errors.js";
 import type { Invocation } from "./machine.js";
 import type { RequestGrants, RunStats } from "./options.js";
@@ -10,58 +16,72 @@ export type TaskResult =
 
 /** A run owns detached work even after the task that spawned it finishes. */
 export class TaskGroup {
-  readonly #controller = new AbortController();
+  readonly #controller?: AbortController;
   #ended?: { value: unknown };
   #done = false;
-  readonly signal: AbortSignal;
-  readonly #detached = new Set<Task>();
-  readonly #pending = new Set<() => number>();
+  readonly cancellation: Cancellation;
+  get signal() {
+    return signalFor(this.cancellation);
+  }
+  #detached?: Set<Task>;
+  #pending?: Set<() => number>;
   readonly failures: unknown[] = [];
   activeTasks = 0;
   spawnedTasks = 0;
 
-  constructor(readonly grants: RequestGrants) {
-    this.signal = combinedSignal(this.#controller.signal, grants.signal);
+  constructor(
+    readonly grants: RequestGrants,
+    request?: RequestCancellation,
+  ) {
+    if (request) this.cancellation = request;
+    else {
+      this.#controller = new AbortController();
+      this.cancellation = combinedSignal(
+        this.#controller.signal,
+        grants.signal,
+      );
+    }
   }
 
   /** Counting suspended local clauses may require traversing the whole
    * continuation. Do that only when a caller asks for a snapshot. */
   stats(): RunStats {
     let pendingContinuations = 0;
-    for (const count of this.#pending) pendingContinuations += count();
+    for (const count of this.#pending ?? []) pendingContinuations += count();
     const { activeTasks, spawnedTasks } = this;
     return { activeTasks, spawnedTasks, pendingContinuations };
   }
 
   trackPending(count: () => number) {
-    this.#pending.add(count);
-    return () => this.#pending.delete(count);
+    const pending = (this.#pending ??= new Set());
+    pending.add(count);
+    return () => pending.delete(count);
   }
 
   cancel(reason?: unknown) {
-    if (this.#done || this.signal.aborted) return;
+    if (!this.#controller || this.#done || this.cancellation.aborted) return;
     this.#controller.abort(reason);
   }
 
   /** A host termination has a result, but abandons every pending stack in
    * this run. Waiting for the child results first could deadlock the owner. */
   end(value: unknown): never {
-    checkCancelled(this.signal);
+    checkCancelled(this.cancellation);
     this.#ended = { value };
     this.cancel("Host ended the computation");
     throw new CancelledRunError(this.signal.reason);
   }
 
   async run(work: (root: Task) => unknown) {
-    const root = new Task(this, this.signal);
+    const root = new Task(this, this.cancellation);
     const result = await root.start(work).result;
-    if (result.kind !== "ok") this.#detached.forEach((task) => task.cancel());
-    while (this.#detached.size) {
+    if (result.kind !== "ok") this.#detached?.forEach((task) => task.cancel());
+    while (this.#detached?.size) {
       await Promise.all([...this.#detached].map((task) => task.result));
     }
     this.#done = true;
     if (this.#ended) return this.#ended.value;
-    checkCancelled(this.signal);
+    checkCancelled(this.cancellation);
     if (result.kind === "error") throw result.error;
     if (result.kind === "cancel") throw new CancelledRunError(result.reason);
     return result.value;
@@ -70,9 +90,11 @@ export class TaskGroup {
   detach(work: (task: Task) => unknown) {
     const child = new Task(this, this.signal);
     this.spawnedTasks++;
-    this.#detached.add(child);
+    const detached = (this.#detached ??= new Set());
+    detached.add(child);
+    child.start(work);
     void child.result.then((result) => {
-      this.#detached.delete(child);
+      detached.delete(child);
       if (result.kind !== "error") return;
       this.failures.push(result.error);
       try {
@@ -81,18 +103,24 @@ export class TaskGroup {
         this.failures.push(observerError);
       }
     });
-    return child.start(work);
+    return child;
   }
 }
 
 /** A task handle has identity within one group. Successes may be collected
  * immediately. Keep unobserved failures until the owner joins its children. */
 export class Task {
-  readonly signal: AbortSignal;
-  readonly #controller = new AbortController();
-  readonly #children = new Set<Task>();
-  readonly #finished = Promise.withResolvers<TaskResult>();
-  readonly result = this.#finished.promise;
+  readonly cancellation: Cancellation;
+  get signal() {
+    return signalFor(this.cancellation);
+  }
+  readonly #controller?: AbortController;
+  #children?: Set<Task>;
+  #result?: Promise<TaskResult>;
+  get result() {
+    if (!this.#result) throw new Error("Task has not started");
+    return this.#result;
+  }
   #owner?: Task;
   #observed = false;
   #deliveries?: Set<Promise<TaskResult>>;
@@ -100,20 +128,26 @@ export class Task {
 
   constructor(
     readonly group: TaskGroup,
-    signal: AbortSignal,
+    signal: Cancellation,
   ) {
-    this.signal = combinedSignal(this.#controller.signal, signal);
+    if (signal instanceof RequestCancellation) this.cancellation = signal;
+    else {
+      this.#controller = new AbortController();
+      this.cancellation = combinedSignal(this.#controller.signal, signal);
+    }
   }
 
   start(work: (task: Task) => unknown) {
     this.group.activeTasks++;
-    void this.#run(work).then((outcome) => {
+    this.#result = this.#run(work).then((outcome) => {
       this.#done = true;
       this.group.activeTasks--;
-      for (const child of this.#children) child.#owner = undefined;
-      this.#children.clear();
+      if (this.#children) {
+        for (const child of this.#children) child.#owner = undefined;
+        this.#children = undefined;
+      }
       if (outcome.kind !== "error") this.#release();
-      this.#finished.resolve(outcome);
+      return outcome;
     });
     return this;
   }
@@ -122,12 +156,13 @@ export class Task {
     const child = new Task(this.group, this.signal);
     this.group.spawnedTasks++;
     child.#owner = this;
-    this.#children.add(child);
+    (this.#children ??= new Set()).add(child);
     return child.start(work);
   }
 
   cancel(reason?: unknown): boolean {
-    if (this.signal.aborted || this.#done) return false;
+    if (!this.#controller || this.cancellation.aborted || this.#done)
+      return false;
     this.#controller.abort(reason);
     return true;
   }
@@ -151,7 +186,7 @@ export class Task {
   }
 
   #release() {
-    if (this.#owner) this.#owner.#children.delete(this);
+    if (this.#owner) this.#owner.#children?.delete(this);
     this.#owner = undefined;
   }
 
@@ -166,25 +201,24 @@ export class Task {
 
   async #run(work: (task: Task) => unknown): Promise<TaskResult> {
     try {
-      checkCancelled(this.signal);
+      checkCancelled(this.cancellation);
       const value = await work(this);
       // Fail promptly after the owner returns. An unrelated sibling may be
       // waiting on I/O that only stops when the owner cancels it.
-      await Promise.all([...this.#children].map((child) => child.#join()));
-      checkCancelled(this.signal);
+      if (this.#children?.size)
+        await Promise.all([...this.#children].map((child) => child.#join()));
+      checkCancelled(this.cancellation);
       return { kind: "ok", value };
     } catch (error) {
-      this.#children.forEach((child) => child.cancel(error));
-      await Promise.all([...this.#children].map((child) => child.result));
-      return this.signal.aborted
-        ? { kind: "cancel", reason: this.signal.reason }
+      if (this.#children?.size) {
+        this.#children.forEach((child) => child.cancel(error));
+        await Promise.all([...this.#children].map((child) => child.result));
+      }
+      return this.cancellation.aborted
+        ? { kind: "cancel", reason: this.cancellation.reason }
         : { kind: "error", error };
     }
   }
-}
-
-export function checkCancelled(signal: AbortSignal) {
-  if (signal.aborted) throw new CancelledRunError(signal.reason);
 }
 
 export const combinedSignal = (owner: AbortSignal, child?: AbortSignal) =>

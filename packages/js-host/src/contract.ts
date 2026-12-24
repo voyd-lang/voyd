@@ -1,3 +1,4 @@
+import type { RequestScope } from "./request-scope.js";
 import type { RequestGrants } from "./runtime/options.js";
 import type {
   ArraySlot,
@@ -18,10 +19,10 @@ export type RequestCallback = {
   inputs: readonly ScalarSlot[];
   arrays: readonly ArraySlot[];
   results: readonly ScalarSlot[];
-  /** Runs in a new request task. The return value is always the final
+  /** Runs with this request's grants and cancellation boundary. The return value is always the final
    * projection, never an intermediate operation or a request handle. */
   invoke(
-    grants: RequestGrants,
+    scope: RequestScope,
     values: readonly number[],
     arrays?: readonly (readonly number[])[],
   ): Promise<readonly number[]>;

@@ -103,6 +103,8 @@ it.each([false, true])(
     const errors: unknown[] = [];
     const suspended = Promise.withResolvers<AbortSignal>();
     const release = Promise.withResolvers<void>();
+    const unobserved = Promise.withResolvers<() => AbortSignal>();
+    const completed: (() => AbortSignal)[] = [];
     let pause = false;
     let secrets = 0;
     const app = await start({
@@ -120,6 +122,11 @@ it.each([false, true])(
         handlers: {
           "voyd.test.user-reader.read": async (control, id: number) => {
             reads.push(id);
+            if (id === 1001) {
+              unobserved.resolve(() => control.signal);
+              return new Promise<never>(() => {});
+            }
+            if (id === 3 || id === 16) completed.push(() => control.signal);
             if (pause) {
               pause = false;
               suspended.resolve(control.signal);
@@ -213,6 +220,9 @@ it.each([false, true])(
       const reply = await get("/remote/3");
       expect(reply.status).toBe(202);
       expect(await reply.text()).toBe('{"second":16,"first":3}');
+      expect(completed).toHaveLength(2);
+      expect(completed[0]()).toBe(completed[1]());
+      expect(completed[0]().aborted).toBe(true);
       expect((await get("/remote/2147483648")).status).toBe(400);
       expect((await get("/remote/-9")).status).toBe(500);
       expect(errors.at(-1)).toMatchObject({
@@ -244,7 +254,14 @@ it.each([false, true])(
         verbose: true,
       });
       await checkScalarRoutes(app, optimize, errors);
-      await app.close();
+      const never = get("/remote/1001").then(
+        () => false,
+        () => true,
+      );
+      const readSignal = await unobserved.promise;
+      await app.close("test shutdown");
+      expect(await never).toBe(true);
+      expect(readSignal().reason).toBe("test shutdown");
       expect(signal.aborted).toBe(true);
       expect(await interrupted).toBe(true);
     } finally {

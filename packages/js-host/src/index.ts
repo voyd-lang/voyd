@@ -5,8 +5,10 @@ import { located } from "./runtime/errors.js";
 import { Invocation, Machine } from "./runtime/machine.js";
 import { NativeAdapters } from "./runtime/native.js";
 import type { ManagedRun, WasmRunOptions } from "./runtime/options.js";
-import { checkCancelled, type Task, TaskGroup } from "./runtime/task.js";
+import { checkCancelled } from "./runtime/cancellation.js";
+import { type Task, TaskGroup } from "./runtime/task.js";
 
+export { RequestLifetime, type RequestScope } from "./request-scope.js";
 export type {
   ArraySlot,
   Artifact,
