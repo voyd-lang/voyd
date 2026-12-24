@@ -10,7 +10,7 @@ export {
 } from "./adapter.js";
 export {
   createPortableVoydPackageAdapter,
-  componentCore,
+  componentParts,
   readCoreContract,
   type ComponentBindings,
   readPortableVoydPackageAdapterContract,

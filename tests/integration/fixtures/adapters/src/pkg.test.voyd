@@ -1,4 +1,4 @@
-use src::{ Sample, Packet, echo, ping, difference }
+use src::{ Sample, Packet, echo, mirror, ping, difference, map }
 
 test "a nested packet keeps its typed wire data":
   var buffer = ByteBuffer()
@@ -43,3 +43,18 @@ test "void and empty variants round trip":
 
 test "another interface preserves argument order":
   assert(difference(45, 3) == 42)
+
+test "a second interface version supports WIT keywords and signed integer lists":
+  let result = map([-9007199254740993i64, 9223372036854775807i64])
+  assert((result[0] ?? 0i64) == 9223372036854775807i64)
+  assert((result[1] ?? 0i64) == -9007199254740993i64)
+
+test "a sliced byte list crosses a page boundary":
+  var buffer = ByteBuffer()
+  for i in 0..<70000:
+    buffer.push(i % 251)
+  let data = buffer.as_bytes().slice(from: 23, len: 69960)
+  let result = mirror(data)
+  assert(result.len() == data.len())
+  for i in 0..<data.len():
+    assert(result.at(i) == (i + 23) % 251)

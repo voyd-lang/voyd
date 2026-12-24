@@ -4,6 +4,7 @@ import {
   type VoydPackageAdapter,
   type VoydPackageAdapterContract,
   type VoydExternalFunction,
+  type VoydExternalFunctionContract,
 } from "./adapter.js";
 import { codec, jsName, Transfer } from "./component-codec.js";
 import { witInterface } from "./wit.js";
@@ -19,13 +20,15 @@ export type ComponentBindings = {
 
 // Supported components contain one import-free core. Read section lengths
 // only to locate that module, never interpret the component as JavaScript.
-export function componentCore(bytes: Uint8Array): Uint8Array {
+export function componentParts(bytes: Uint8Array) {
   const header = [0, 97, 115, 109, 13, 0, 1, 0];
   if (!header.every((v, i) => bytes[i] === v))
     throw new Error("Expected a Wasm component. Rebuild the portable adapter.");
   let offset = 8;
   let module: Uint8Array | undefined;
+  const definitions: Uint8Array[] = [];
   while (offset < bytes.length) {
+    const start = offset;
     const id = bytes[offset++]!;
     let length = 0;
     for (let shift = 0; ; shift += 7) {
@@ -40,20 +43,18 @@ export function componentCore(bytes: Uint8Array): Uint8Array {
     if (id === 1) {
       if (module) throw new Error("Expected one portable core module");
       module = bytes.subarray(offset, end);
-    }
-    if (id === 10)
-      throw new Error(
-        "Portable adapters cannot contain imports",
-      );
+    } else if (id === 10) {
+      throw new Error("Portable adapters cannot contain imports");
+    } else if (id !== 0) definitions.push(bytes.subarray(start, end));
     offset = end;
   }
   if (!module) throw new Error("Missing portable core module");
-  return module;
+  return { core: module, definitions };
 }
 
 export function readPortableVoydPackageAdapterContract(bytes: Uint8Array) {
   return readCoreContract(
-    new WebAssembly.Module(Uint8Array.from(componentCore(bytes))),
+    new WebAssembly.Module(Uint8Array.from(componentParts(bytes).core)),
   );
 }
 
@@ -85,11 +86,23 @@ export function readCoreContract(
 
 type Exports = Record<string, Record<string, (...args: unknown[]) => unknown>>;
 
+// Keep the checked shape on the method itself across grant restriction.
+// A handwritten JS provider cannot opt out of host DTO validation.
+const methodsByFunction = new WeakMap<
+  VoydExternalFunction,
+  VoydExternalFunctionContract
+>();
+export function componentContract(fn: VoydExternalFunction) {
+  return methodsByFunction.get(fn);
+}
+
 export function createPortableVoydPackageAdapter(
   bytes: Uint8Array,
   bindings: ComponentBindings,
 ): VoydPackageAdapter {
-  const module = new WebAssembly.Module(Uint8Array.from(componentCore(bytes)));
+  const module = new WebAssembly.Module(
+    Uint8Array.from(componentParts(bytes).core),
+  );
   const contract = readCoreContract(module);
   const instantiate = () => bindings.instantiate(() => module, {}) as Exports;
   let instance: Exports | undefined = instantiate();
@@ -104,7 +117,7 @@ export function createPortableVoydPackageAdapter(
       throw new Error(`Missing component export ${id}#${key}`);
     const lower = fn.params.map((p) => codec(p, true));
     const lift = codec(fn.result, false);
-    table[fn.functionName] = (...args: unknown[]) => {
+    const method = (...args: unknown[]) => {
       if (active) throw new Error("Reentrant portable adapter");
       if (args.length !== lower.length)
         throw new Error("Unexpected portable adapter arity");
@@ -124,6 +137,15 @@ export function createPortableVoydPackageAdapter(
         active = false;
       }
     };
+    table[fn.functionName] = method;
   }
-  return defineVoydPackageAdapter(contract, Object.fromEntries(methods));
+  const adapter = defineVoydPackageAdapter(
+    contract,
+    Object.fromEntries(methods),
+  );
+  for (const fn of adapter.contract.functions) {
+    const method = adapter.implementation[fn.interfaceId]![fn.functionName]!;
+    methodsByFunction.set(method, fn);
+  }
+  return adapter;
 }

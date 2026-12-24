@@ -21,7 +21,25 @@ pub(super) fn validate(
         !contract.functions.is_empty() && ty.exports(engine).len() == contract.interfaces.len(),
         "Unexpected component exports"
     );
-    let mut exports = std::collections::HashSet::new();
+    let mut declared = std::collections::HashSet::new();
+    for (id, item) in ty.exports(engine) {
+        let ComponentItem::ComponentInstance(api) = item.ty else {
+            bail!("Unexpected component export {id}")
+        };
+        for (name, item) in api.exports(engine) {
+            match item.ty {
+                ComponentItem::ComponentFunc(_) => {
+                    declared.insert((id.to_owned(), name.to_owned()));
+                }
+                ComponentItem::Type(_) => (),
+                _ => bail!("Unexpected interface export {id}#{name}"),
+            }
+        }
+    }
+    ensure!(
+        declared.len() == contract.functions.len(),
+        "Unexpected component methods"
+    );
     contract
         .functions
         .iter()
@@ -33,8 +51,8 @@ pub(super) fn validate(
             let id = interface(&f.interface_id)?;
             let name = identifier(&f.function_name);
             ensure!(
-                exports.insert((id.clone(), name.clone())),
-                "Duplicate WIT export {id}#{name}"
+                declared.remove(&(id.clone(), name.clone())),
+                "Missing or duplicate WIT export {id}#{name}"
             );
             let Some(ComponentItem::ComponentInstance(api)) =
                 ty.get_export(engine, &id).map(|e| e.ty)

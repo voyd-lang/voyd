@@ -52,10 +52,11 @@ describe("typed adapter generation", () => {
       "async fn load_posts(&self, arg0: i64) -> Result<LoadPostsResult>",
     );
     expect(rust).toContain("Found { data: Option<Vec<u8>> }");
-    expect(rust).toContain(
+    const wire = files["voyd_wire.rs"];
+    expect(wire).toContain(
       'out.insert("$variant".into(), Value::from("Missing"))',
     );
-    expect(rust).toContain("bindings.asynchronous.push");
+    expect(wire).toContain("bindings.asynchronous.push");
   });
 
   it("describes nested values in WIT, normalizes names and rejects collisions", () => {

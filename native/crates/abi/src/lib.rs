@@ -40,6 +40,10 @@ pub fn component_contract(wasm: &[u8]) -> Result<&[u8]> {
                     usize::try_from(unchecked_range.start)?..usize::try_from(unchecked_range.end)?,
                 );
             }
+            Payload::ImportSection(imports) => ensure!(
+                imports.count() == 0,
+                "Portable core modules cannot import host functions or memory"
+            ),
             Payload::End(_) => depth -= 1,
             _ => {}
         }

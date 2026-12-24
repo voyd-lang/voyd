@@ -40,9 +40,14 @@ export function witWorld(functions: readonly FunctionContract[]) {
       ? `package ${pkg};\n\n${body}`
       : `package ${pkg} {\n${body}\n}`;
   });
-  const world = `world voyd-provider {\n${exports.join("\n")}\n}`;
+  const rootItems = packages.values().next().value;
+  if (!rootItems) throw new Error("Expected at least one WIT interface");
+  let worldName = "voyd-provider";
+  while (rootItems.has(worldName)) worldName += "-world";
+  const world = `world ${worldName} {\n${exports.join("\n")}\n}`;
   return {
     source: [root, world, ...dependencies].join("\n\n") + "\n",
+    worldName,
     interfaces,
     portable,
   };
@@ -171,6 +176,7 @@ const keywords = new Set([
   "include",
   "interface",
   "list",
+  "map",
   "option",
   "own",
   "package",

@@ -78,19 +78,23 @@ pub fn bind(provider: impl Adapter) -> Bindings { Box::new(provider) }`
 ${native}#[allow(dead_code)]
 #[path = "voyd_wire.rs"]
 mod wire;
-${native}pub use wire::Bindings;
-${native}use wire::Wire;
+${native}pub use wire::{bind, Bindings};
 use anyhow::Result;
-${types.definitions.length ? native + "use serde_json::Value;" : ""}
 
 #[allow(async_fn_in_trait)]
 pub trait Adapter: 'static {
 ${methods.join("\n")}
 }
 
-${types.definitions.join("\n\n").replaceAll("impl Wire for ", native + "impl Wire for ")}
+${types.definitions.map((d) => d.declaration).join("\n\n")}
+`.replace(/\n{3,}/g, "\n\n");
+  const wire = await readFile(join(nativeRoot, "templates/wire.rs"), "utf8");
+  const host = `${wire}
+use super::*;
 
-${native}pub fn bind(provider: impl Adapter) -> Bindings {
+${types.definitions.map((d) => d.wire).join("\n\n")}
+
+pub fn bind(provider: impl Adapter) -> Bindings {
     let provider = std::rc::Rc::new(provider);
     let mut bindings = Bindings {
         contract: include_bytes!("contract.json"),
@@ -111,17 +115,14 @@ ${[...sync, ...asynchronous].join("\n")}
         variant: (name) => unique(new Set(), name, true),
       }),
     }),
-    "voyd_wire.rs": await readFile(
-      join(nativeRoot, "templates/wire.rs"),
-      "utf8",
-    ),
+    "voyd_wire.rs": host,
   };
 }
 
 type Field = { name: string; key: string; type: string; optional?: boolean };
 
 class DataTypes {
-  readonly definitions: string[] = [];
+  readonly definitions: { declaration: string; wire: string }[] = [];
   private aliases = new Map<string, string>();
   private names = new Set<string>();
 
@@ -177,12 +178,12 @@ class DataTypes {
 
 function record(name: string, fields: Field[]) {
   const defaults = fields.every((f) => f.optional) ? ", Default" : "";
-  return `#[derive(Debug, Clone, PartialEq${defaults})]
+  return {
+    declaration: `#[derive(Debug, Clone, PartialEq${defaults})]
 pub struct ${name} {
 ${fields.map((f) => `    pub ${declaration(f)},`).join("\n")}
-}
-
-impl Wire for ${name} {
+}`,
+    wire: `impl Wire for ${name} {
     fn read(v: &Value) -> Result<Self> {
         anyhow::ensure!(v.is_object(), "Expected ${name}");
         Ok(Self { ${fields.map(read).join(", ")} })
@@ -192,7 +193,8 @@ impl Wire for ${name} {
 ${fields.map((f) => `        ${write(f, "self." + f.name)}`).join("\n")}
         Value::Object(out)
     }
-}`;
+}`,
+  };
 }
 
 function union(
@@ -214,12 +216,12 @@ function union(
 ${fields.map((f, i) => `                ${write(f, "field" + i)}`).join("\n")}
             }`;
   });
-  return `#[derive(Debug, Clone, PartialEq)]
+  return {
+    declaration: `#[derive(Debug, Clone, PartialEq)]
 pub enum ${name} {
 ${cases.join("\n")}
-}
-
-impl Wire for ${name} {
+}`,
+    wire: `impl Wire for ${name} {
     fn read(v: &Value) -> Result<Self> {
         match v["$variant"].as_str() {
 ${readers.join("\n")}
@@ -233,13 +235,14 @@ ${writers.join("\n")}
         }
         Value::Object(out)
     }
-}`;
+}`,
+  };
 }
 
 const declaration = (f: Field) =>
   `${f.name}: ${f.optional ? `Option<${f.type}>` : f.type}`;
 const read = (f: Field) =>
-  `${f.name}: ${f.optional ? `v.get(${f.key}).map(Wire::read).transpose()?` : `wire::field(v, ${f.key})?`}`;
+  `${f.name}: ${f.optional ? `v.get(${f.key}).map(Wire::read).transpose()?` : `field(v, ${f.key})?`}`;
 const write = (f: Field, value: string) =>
   f.optional
     ? `if let Some(item) = ${value} { out.insert(${f.key}.into(), item.write()); }`

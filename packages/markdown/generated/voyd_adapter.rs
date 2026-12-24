@@ -11,12 +11,8 @@ pub fn bind(provider: impl Adapter) -> Bindings { Box::new(provider) }
 #[path = "voyd_wire.rs"]
 mod wire;
 #[cfg(not(target_arch = "wasm32"))]
-pub use wire::Bindings;
-#[cfg(not(target_arch = "wasm32"))]
-use wire::Wire;
+pub use wire::{bind, Bindings};
 use anyhow::Result;
-#[cfg(not(target_arch = "wasm32"))]
-use serde_json::Value;
 
 #[allow(async_fn_in_trait)]
 pub trait Adapter: 'static {
@@ -34,71 +30,8 @@ pub struct ToStaticResultItemElementAttrs {
     pub checked: Option<bool>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-impl Wire for ToStaticResultItemElementAttrs {
-    fn read(v: &Value) -> Result<Self> {
-        anyhow::ensure!(v.is_object(), "Expected ToStaticResultItemElementAttrs");
-        Ok(Self { title: v.get("title").map(Wire::read).transpose()?, href: v.get("href").map(Wire::read).transpose()?, class: v.get("class").map(Wire::read).transpose()?, start: v.get("start").map(Wire::read).transpose()?, align: v.get("align").map(Wire::read).transpose()?, checked: v.get("checked").map(Wire::read).transpose()? })
-    }
-    fn write(self) -> Value {
-        let mut out = serde_json::Map::new();
-        if let Some(item) = self.title { out.insert("title".into(), item.write()); }
-        if let Some(item) = self.href { out.insert("href".into(), item.write()); }
-        if let Some(item) = self.class { out.insert("class".into(), item.write()); }
-        if let Some(item) = self.start { out.insert("start".into(), item.write()); }
-        if let Some(item) = self.align { out.insert("align".into(), item.write()); }
-        if let Some(item) = self.checked { out.insert("checked".into(), item.write()); }
-        Value::Object(out)
-    }
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub enum ToStaticResultItem {
     Text { value: String },
     Element { tag: String, attrs: ToStaticResultItemElementAttrs, child_count: i32 },
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl Wire for ToStaticResultItem {
-    fn read(v: &Value) -> Result<Self> {
-        match v["$variant"].as_str() {
-            Some("Text") => Ok(Self::Text { value: wire::field(v, "value")? }),
-            Some("Element") => Ok(Self::Element { tag: wire::field(v, "tag")?, attrs: wire::field(v, "attrs")?, child_count: wire::field(v, "child_count")? }),
-            _ => anyhow::bail!("Invalid ToStaticResultItem variant"),
-        }
-    }
-    fn write(self) -> Value {
-        let mut out = serde_json::Map::new();
-        match self {
-            Self::Text { value: field0 } => {
-                out.insert("$variant".into(), Value::from("Text"));
-                out.insert("value".into(), field0.write());
-            }
-            Self::Element { tag: field0, attrs: field1, child_count: field2 } => {
-                out.insert("$variant".into(), Value::from("Element"));
-                out.insert("tag".into(), field0.write());
-                out.insert("attrs".into(), field1.write());
-                out.insert("child_count".into(), field2.write());
-            }
-        }
-        Value::Object(out)
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub fn bind(provider: impl Adapter) -> Bindings {
-    let provider = std::rc::Rc::new(provider);
-    let mut bindings = Bindings {
-        contract: include_bytes!("contract.json"),
-        sync: Vec::new(),
-        asynchronous: Vec::new(),
-    };
-    {
-        let provider = provider.clone();
-        bindings.sync.push(("voyd:markdown/renderer@2", "to_static", Box::new(move |args| {
-            anyhow::ensure!(args.len() == 1, "Unexpected argument count");
-            Ok(Adapter::to_static(provider.as_ref(), Wire::read(&args[0])?)?.write())
-        })));
-    }
-    bindings
 }

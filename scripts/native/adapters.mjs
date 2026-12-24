@@ -14,6 +14,11 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { componentParts } from "@voyd-lang/package-adapter";
+import {
+  componentEmbed,
+  componentNew,
+} from "@bytecodealliance/jco-transpile/wasm-tools";
 
 const root = resolve(import.meta.dirname, "../..");
 const bin = join(root, "apps/cli/bin/vt.js");
@@ -22,7 +27,11 @@ const pkg = join(dir, "node_modules", "wire");
 const source = join(pkg, "src");
 const generated = join(pkg, "generated");
 const portable = join(pkg, "provider.wasm");
-const interfaces = ["tests:wire/packet@1", "tests:wire/calc@1"];
+const interfaces = [
+  "tests:wire/packet@1",
+  "tests:wire/calc@1",
+  "tests:wire/packet@2",
+];
 const manifest = (extra = {}) =>
   writeFileSync(
     join(pkg, "package.json"),
@@ -107,6 +116,10 @@ try {
   cli([...command, "--check"]);
   const { adapters } = await import(pathToFileURL(registry).href);
   assert.equal(adapters.length, 1);
+  assert.throws(
+    () => adapters[0].implementation[interfaces[1]].difference(0, 1),
+    /negative difference/,
+  );
   assert.equal(adapters[0].implementation[interfaces[1]].difference(45, 3), 42);
 
   const args = ["test", source, "--reporter", "json", "--fail-empty-tests"];
@@ -115,22 +128,74 @@ try {
     const result = JSON.parse(
       cli([...args, "--runtime", runtime, ...grants, ...flags]).stdout,
     );
-    assert.equal(result.passed, 3);
+    assert.equal(result.passed, 5);
     return result;
   }
   const node = check("node");
   assert.deepEqual(check("native", ["-o"]), node);
+  for (const runtime of ["node", "native"]) {
+    assert.match(
+      cli(
+        [
+          "--run",
+          source,
+          "--runtime",
+          runtime,
+          ...grants,
+          "--entry",
+          "rejected",
+        ],
+        1,
+      ).stderr,
+      /negative difference/,
+    );
+  }
   const restricted = cli(
     [...args, "--runtime", "native", "--allow-adapter", interfaces[0]],
     1,
   );
   const report = JSON.parse(restricted.stdout);
-  assert.equal(report.passed, 2);
-  const failure = report.results.find((test) => test.status === "failed");
+  assert.equal(report.passed, 3);
+  const failure = report.results.find(
+    (test) => test.status === "failed" && test.error.includes(interfaces[1]),
+  );
   assert.doesNotMatch(failure.error, /^Error: Error:/);
   assert.match(failure.error, /Missing native package adapter/);
   assert.ok(failure.error.includes(interfaces[1]));
   assert.ok(failure.location.line > 0);
+  const glue = portable + ".mjs";
+  manifest({ bindings: "./provider.wasm.mjs" });
+  const run = ["--run", source, ...grants];
+  assert.equal(cli(run).stdout.trim(), "42");
+  const original = readFileSync(glue, "utf8");
+  writeFileSync(
+    glue,
+    original.replace(/componentHash = ".*"/, 'componentHash = "stale"'),
+  );
+  assert.match(cli(run, 1).stderr, /Stale component bindings/);
+  assert.match(cli([...build, "--check"], 1).stderr, /stale adapter output/);
+  writeFileSync(glue, original);
+
+  // A valid component with all expected names and the right Voyd contract,
+  // but a different nested field type. Reject it before invoking the guest.
+  manifest();
+  const wit = readFileSync(join(generated, "interface.wit"), "utf8");
+  const binary = componentParts(readFileSync(portable)).core;
+  const wrong = await componentEmbed({
+    binary,
+    witSource: wit.replace("active: bool", "active: s32"),
+    world: "voyd-provider",
+  });
+  writeFileSync(portable, await componentNew(wrong));
+  for (const runtime of ["node", "native"])
+    assert.match(
+      cli([...run, "--runtime", runtime], 1).stderr,
+      /Component signature/,
+    );
+  assert.match(
+    cli([...generate, "--check", "--portable", portable], 1).stderr,
+    /Component signature/,
+  );
   // A valid unrelated module must not be accepted based on its manifest.
   // Linking a native implementation must then take priority over this file.
   cpSync(join(root, "packages/markdown/renderer/renderer.wasm"), portable);

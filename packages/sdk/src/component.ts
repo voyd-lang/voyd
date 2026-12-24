@@ -2,11 +2,11 @@
  * application bundle or the prebuilt provider execution path. */
 import { createHash } from "node:crypto";
 import {
-  componentCore,
+  componentParts,
   readCoreContract,
-  readPortableVoydPackageAdapterContract,
   witInterface,
   type ComponentBindings,
+  type VoydPackageAdapterContract,
 } from "@voyd-lang/package-adapter";
 import { witWorld } from "./wit.js";
 export { renderWit, witWorld } from "./wit.js";
@@ -15,24 +15,43 @@ export { renderWit, witWorld } from "./wit.js";
  * componentNew validates the exported functions without running the guest. */
 export async function buildComponent(core: Uint8Array) {
   const module = new WebAssembly.Module(Uint8Array.from(core));
-  const contract = readCoreContract(module);
+  const bytes = await wrap(core, readCoreContract(module));
+  return { bytes, bindings: await componentBindings(bytes) };
+}
+
+async function wrap(core: Uint8Array, contract: VoydPackageAdapterContract) {
   const { componentNew, componentEmbed } =
     await import("@bytecodealliance/jco-transpile/wasm-tools");
   const world = witWorld(contract.functions);
-  const bytes = await componentNew(
+  return componentNew(
     await componentEmbed({
       binary: core,
       witSource: world.source,
-      world: "voyd-provider",
+      world: world.worldName,
     }),
   );
-  return { bytes, bindings: await componentBindings(bytes) };
 }
 
 /** The generated module only contains trusted Jco glue. Its getCoreModule
  * callback receives the very same core that Wasmtime runs in the component. */
 export async function componentBindings(bytes: Uint8Array) {
-  const contract = readPortableVoydPackageAdapterContract(bytes);
+  const { core, definitions } = componentParts(bytes);
+  const contract = readCoreContract(
+    new WebAssembly.Module(Uint8Array.from(core)),
+  );
+  // Reconstruct the supported single-module world from its descriptor. An
+  // export name alone cannot distinguish e.g. s32 and f32 record fields.
+  // Compare the definitions and canonical wiring, ignoring producer metadata.
+  const expected = componentParts(await wrap(core, contract)).definitions;
+  if (
+    definitions.length !== expected.length ||
+    definitions.some(
+      (section, i) => Buffer.compare(section, expected[i]!) !== 0,
+    )
+  )
+    throw new Error(
+      "Component signature or wiring mismatch. Rebuild with voyd build adapter.",
+    );
   const { callBindgen, generateWithInputFiles } =
     await import("@bytecodealliance/jco-transpile/component");
   const output = await callBindgen(() =>
@@ -46,7 +65,6 @@ export async function componentBindings(bytes: Uint8Array) {
       emitConditionalSuspendingWasm: false,
     }),
   );
-  const core = componentCore(bytes);
   const range = output.inputFiles[0]?.[1];
   if (
     output.imports.length ||

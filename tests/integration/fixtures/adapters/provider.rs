@@ -13,7 +13,17 @@ impl bindings::Adapter for Wire {
         Ok(())
     }
 
+    fn mirror(&self, data: Vec<u8>) -> Result<Vec<u8>> {
+        Ok(data)
+    }
+
+    fn map(&self, mut data: Vec<i64>) -> Result<Vec<i64>> {
+        data.reverse();
+        Ok(data)
+    }
+
     fn difference(&self, a: i32, b: i32) -> Result<i32> {
+        anyhow::ensure!(a >= b, "negative difference");
         Ok(a - b)
     }
 }
