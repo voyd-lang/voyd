@@ -1,5 +1,7 @@
 # Rewrite verification
 
+For the optimizer changes after this original handoff, see [release verification and measurements](release-performance.md#verification). The clean release check there used `bdf5db9f` and the same frozen inputs.
+
 The local branch is `drewy/voyd-rewrite`. Work began at `c3d72f9d1ad319cb680cb596e6d78c34aaa65b2f` with only the six supplied inputs untracked. The portable runtime follow-up began at `b80d9d3e02e2205637cfd32da7c2120ec1d33721`. The clean installation, build and product checks below used implementation commit `96c0a1f6838701adcbec914166e9e3a90014f713` on macOS arm64 with Node 26.15.1 and npm 11.5.2. The [decision record](decisions.md), [coverage checklist](checklist.md) and [migration map](test-migration.md) give the rationale and individual tests. No publication or deployment is part of these checks.
 
 ## Start here

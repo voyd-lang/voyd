@@ -1,5 +1,7 @@
 # Server performance on Bunny
 
+**Historical baseline.** This study predates the five release optimizations. The [production follow-up](release-performance.md) compares the unchanged SDK application with the original and rebuilt scalar prototypes and includes new CPU and allocation measurements.
+
 **Reasonable parity with Node is plausible for closed, numeric GET handlers.** Stock Voyd served about 48,000 requests/s against 115,000–117,000 for JavaScript in the original comparison. A controlled scalar-entry prototype reached 91–96% of its contemporaneous idiomatic JS controls across four runs, with p95 within 6%. No variant showed a repeatable lead. [The matched listener results](#the-node-target) separate what was demonstrated from what still needs compiler and SDK work.
 
 **First, reduce per-request task and cancellation work for provably synchronous routes.** Then specialize typed conversion across the whole request path. The compiled arithmetic is a small part of this service's CPU cost. The existing SDK still needs its general path for effects, custom conversions and less predictable data.

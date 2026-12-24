@@ -57,6 +57,31 @@ The table reports the median frame time and its reciprocal in frames per second.
 
 ## Measured example
 
+Two full runs on Bunny at `bdf5db9f` used the unchanged six programs, clients, scene and RGB hashes. The first ran in table order and the second in reverse. The machine has an Apple M5 Ultra. Both Node targets used Node 26.15.1 with V8 14.6.202.34-node.59. The other toolchains were Rust 1.99.1, Apple Swift 6.4.2, OpenJDK 21.0.13.1 and Go 1.27.5. Every language passed all 144,007 HTTP checks and all 22 frame checks in each full run. Quick mode also passed for all six.
+
+| Language | HTTP req/s | Reverse req/s | HTTP p95 ms | Reverse p95 ms | ms/frame | Reverse ms/frame |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Voyd | 93,986 | 94,038 | 0.1528 | 0.1555 | 8.454 | 8.437 |
+| JavaScript | 107,428 | 106,390 | 0.1514 | 0.1493 | 17.948 | 17.958 |
+| Rust | 117,260 | 108,943 | 0.1098 | 0.1103 | 5.006 | 5.009 |
+| Swift | 97,414 | 93,526 | 0.1665 | 0.1773 | 6.960 | 6.943 |
+| Java | 73,268 | 70,597 | 0.1725 | 0.2017 | 12.617 | 12.829 |
+| Go | 94,123 | 98,046 | 0.1653 | 0.1665 | 5.309 | 5.365 |
+
+Voyd handled 87.5% and 88.4% of JavaScript throughput here with p95 within 5%. An independent [seven-round comparison](../../docs/rewrite/release-performance.md) measured 90.2% and 91.7% of JavaScript, and 99.0% and 101.7% of the original scalar prototype. The spread matters when interpreting small differences. Timing is outside the correctness suite.
+
+The optimized Voyd renderer ran about 2.1 times as fast as the JS renderer. To separate compiler changes from changes in machine conditions, I reran the identical Voyd source and ray driver on `d70e4a0c` and `bdf5db9f` in both orders. The previous compiler took 518.902 and 518.993 ms/frame. Release took 8.443 and 8.391 ms/frame, about 61–62 times faster with identical pixels. The renderer exercises small temporary vectors, calls, numeric fields and byte writes. This compares the entire release pipeline, so it does not isolate any one pass.
+
+## Compare the SDK and scalar prototype
+
+```sh
+node apps/benchmarks/profile/matched.mjs --parity
+```
+
+This runs the production Voyd server, the prototype compiled with the same compiler and the ordinary JavaScript application in both directions. Use `--rounds N` to change the default of three and `--baseline /path/to/built/checkout` to also run the earlier SDK and its version of the prototype. The driver checks that the two checkouts use identical server sources, launchers and prototype code. Results go to `apps/benchmarks/out/profile/parity.json`. See the [profiling commands](../../docs/rewrite/release-performance.md#reproduce) for the full experiment.
+
+## Before release optimization
+
 Two full runs at `ee84f991` on Bunny (Apple M5 Ultra) used Node 26.15.1 with V8 14.6.202.34-node.59, Rust 1.99.1, Apple Swift 6.4.2, OpenJDK 21.0.13.1 and Go 1.27.5. The first ran in table order and the second ran in reverse. Both used four client workers. Each implementation passed 144,007 HTTP checks per run, including warmup and preflight. All 22 frames per target matched the original RGB hashes in each run.
 
 | Language | HTTP req/s | Reverse req/s | HTTP p95 ms | Reverse p95 ms | ms/frame | Reverse ms/frame |
@@ -72,4 +97,4 @@ JavaScript served 2.42 times as many requests per second as Voyd in both orders.
 
 The separate [server performance study](../../docs/rewrite/server-performance.md) profiles the HTTP path and compares experimental bindings against JavaScript with the same Node listener. Those experiments do not change the six application targets.
 
-A separate V8 CPU profile over four warm Voyd frames attributed about 41% of samples to the runtime field lookup helper and 14% to vector construction. The optimized module boxes each of the three numeric components. A useful next experiment is to give known record fields fixed offsets and store the numbers directly, then rerun the same pixel checks.
+A separate V8 CPU profile over four warm Voyd frames on that revision attributed about 41% of samples to the runtime field lookup helper and 14% to vector construction. That compiler boxed each numeric component. Release builds now use typed fields and replace many temporary vectors with scalar values.

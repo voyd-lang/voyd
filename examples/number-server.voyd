@@ -1,0 +1,11 @@
+use pkg::web::all
+
+type NumberRequest = { params: { n: i32 } }
+
+pub fn main(): HttpServer -> void
+  serve(port: 3000) do:
+    get("/health") do:
+      "ok"
+    get("/numbers/:n") do(req: NumberRequest):
+      let n = req.params.n
+      json({ value: n, even: n % 2 == 0 })

@@ -15,13 +15,15 @@ Use Node 26, npm 11 and the locked dependencies. Run `npm ci --include=optional`
 
 ## Release optimizer
 
-The compiler and host now run the unmodified benchmark routes through compiler-planned, synchronous callback entries. Typed WasmGC records, scalar replacement across private functions, primitive array storage, optional fusion and known-witness calls run only in release mode. The first paired HTTP runs reached the [server study](server-performance.md) target. Both builds passed the 277 standard language checks. Independent probes exposed an argument re-read at the host boundary and a pipelining order change on sockets with earlier asynchronous requests. Regression tests cover both fixes.
+Starting from `d70e4a0c`, `452f5c82` added the release compiler passes and optional scalar ABI. `256c9611` integrated the host, SDK and CLI. `bdf5db9f` added the paired measurements. Use `voyd serve server.voyd -o` or `optimize: true` in the SDK. A seven-round comparison in each order measured 98,394 and 101,749 requests/s, **99.0% and 101.7% of the original scalar prototype**. Both p95 medians were 0.153 ms. See [release performance](release-performance.md) for the profiles, limits, run data and verification.
+
+The existing program uses ordinary typed routes. Typed WasmGC records, scalar replacement across private functions, primitive array storage, optional fusion and known-witness calls run only in release mode. Independent probes exposed an argument re-read at the host boundary and a pipelining order change on sockets with earlier asynchronous requests. Regression tests cover both fixes. The global `voyd` and `vt` commands on Bunny were reinstalled with Node 26 pinned and checked from outside the checkout.
 
 ## Installation and application workloads
 
 Started from clean `563c8d04`. After `npm ci`, use `npm run install:global` to build and install a self-contained npm distribution with both CLI commands. Verified the installed commands outside the repository, including a POSIX installation pinned to Node 26 with no Node on PATH. The [Binaryen stress probe](../../tests/performance/README.md) validated and resumed ten modules after eight compiler heap resizes.
 
-Run `npm run bench -- --quick` to check [all five implementations](../../apps/benchmarks/README.md), then `npm run bench` for measured samples. At `f4dad32b` both execution orders passed with identical RGB bytes. See [measurements](../../apps/benchmarks/README.md#measured-example) for the comparison and the case for investigating numeric record access. A fresh archive passed `npm ci`, the global install, execution after moving the checkout, and removal of the temporary install. The main checkout passed `npm run check`, `npm test`, `npm run test:rewrite:measure` and `npm run test:distributions`.
+Run `npm run bench -- --quick` to check [all six implementations](../../apps/benchmarks/README.md), then `npm run bench` for measured samples. At `f4dad32b` both execution orders passed with identical RGB bytes. See [measurements](../../apps/benchmarks/README.md#measured-example) for the latest comparison. A fresh archive passed `npm ci`, the global install, execution after moving the checkout, and removal of the temporary install. The main checkout passed `npm run check`, `npm test`, `npm run test:rewrite:measure` and `npm run test:distributions`.
 
 ## Portable runtime follow-up
 
