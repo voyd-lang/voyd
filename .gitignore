@@ -15,3 +15,6 @@ output/
 /tmp/
 DS_Store
 /packages/compiler/src/library.generated.ts
+
+/native/target/
+/build/

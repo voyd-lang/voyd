@@ -1,0 +1,207 @@
+use crate::grants::Response;
+use crate::{
+    Action, Closure, Grants, Machine, Outcome, Reply,
+    tasks::{Group, Task, drive_group},
+};
+use anyhow::{Context as _, Result, bail, ensure};
+use futures::future::LocalBoxFuture;
+use serde_json::Value;
+use std::{cell::RefCell, rc::Rc};
+use voyd_abi::{Metadata, Site};
+
+/// A platform service such as HTTP registration, separate from the operation
+/// grants available to application code. A request gets a fresh group with
+/// no access to the listener or registration services.
+pub trait Primitives<M: Machine>: 'static {
+    fn handle<'a>(
+        &'a self,
+        ctx: &'a Context<M>,
+        site: &'a Site,
+        token: &'a M::Handle,
+    ) -> LocalBoxFuture<'a, Result<Value>>;
+}
+
+/// Conversion errors at the caller boundary only. A bad answer from a
+/// granted effect or invalid output must not be blamed on the caller.
+#[derive(Debug)]
+pub struct InvalidInput(voyd_abi::data::DataError);
+impl std::fmt::Display for InvalidInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl std::error::Error for InvalidInput {}
+
+pub(crate) enum Exit<V> {
+    Done(V),
+    Ended(Value),
+}
+pub struct Runtime<M: Machine> {
+    machine: Rc<RefCell<M>>,
+    metadata: Rc<Metadata>,
+}
+impl<M: Machine> Clone for Runtime<M> {
+    fn clone(&self) -> Self {
+        Self {
+            machine: self.machine.clone(),
+            metadata: self.metadata.clone(),
+        }
+    }
+}
+impl<M: Machine> Runtime<M> {
+    pub fn new(machine: M) -> Self {
+        Self {
+            metadata: machine.metadata(),
+            machine: Rc::new(RefCell::new(machine)),
+        }
+    }
+    pub fn metadata(&self) -> &Metadata {
+        &self.metadata
+    }
+    pub fn turn<T>(&self, f: impl FnOnce(&mut M) -> Result<T>) -> Result<T> {
+        f(&mut *self
+            .machine
+            .try_borrow_mut()
+            .context("Reentrant Voyd execution")?)
+    }
+    pub async fn run(
+        &self,
+        entry: &str,
+        args: &[Value],
+        grants: Grants,
+        services: Option<Rc<dyn Primitives<M>>>,
+    ) -> Result<Value> {
+        let result = &self.metadata.entry(entry)?.result;
+        let first = self.turn(|m| m.start(entry, args))?;
+        match self.complete(first, grants, services).await? {
+            Exit::Done(value) => self.turn(|m| m.value(value, result)),
+            Exit::Ended(value) => Ok(value),
+        }
+    }
+
+    pub async fn request(
+        &self,
+        handler: &M::Callback,
+        args: &[Value],
+        grants: Grants,
+    ) -> Result<M::Handle> {
+        let first =
+            self.turn(|m| m.begin(handler, args))
+                .map_err(|err| match err.downcast::<voyd_abi::data::DataError>() {
+                    Ok(input) => InvalidInput(input).into(),
+                    Err(e) => e,
+                })?;
+        match self.complete(first, grants, None).await? {
+            Exit::Done(v) => self.turn(|m| m.project(handler, v)),
+            Exit::Ended(_) => bail!("Only a public entry can supply a host termination result"),
+        }
+    }
+
+    async fn complete(
+        &self,
+        first: Outcome<M::Handle>,
+        grants: Grants,
+        services: Option<Rc<dyn Primitives<M>>>,
+    ) -> Result<Exit<M::Handle>> {
+        match first {
+            Outcome::Done(value) => Ok(Exit::Done(value)),
+            wait => drive_group(self.clone(), wait, grants, services).await,
+        }
+    }
+}
+
+pub struct Context<M: Machine> {
+    pub runtime: Runtime<M>,
+    pub(crate) group: Rc<Group<M>>,
+    pub(crate) task: Rc<Task<M::Handle>>,
+}
+impl<M: Machine> Context<M> {
+    /// A nested platform callback (e.g. a route group) stays in the
+    /// invoking task. Do not create a separate group or inherit new grants.
+    pub async fn invoke(&self, closure: &Closure<M::Handle>) -> Result<M::Handle> {
+        let first = self.runtime.turn(|m| m.apply(closure, &[], None))?;
+        self.drive(first).await
+    }
+
+    pub(crate) async fn drive(&self, mut step: Outcome<M::Handle>) -> Result<M::Handle> {
+        loop {
+            let (token, index) = match step {
+                Outcome::Done(v) => return Ok(v),
+                Outcome::Waiting { token, site } => (token, site),
+            };
+            let mut pending = Pending {
+                runtime: &self.runtime,
+                token: Some(&token),
+            };
+            let site = self.runtime.metadata.site(index)?;
+            let reply = self
+                .service(site, &token)
+                .await
+                .with_context(|| format!("{} at {}", site.op, site.span))?;
+            ensure!(!self.task.cancel.is_cancelled(), "Cancelled Voyd task");
+            step = self.runtime.turn(|m| m.resume(&token, index, reply))?;
+            pending.token = None;
+        }
+    }
+
+    async fn service(&self, site: &Site, token: &M::Handle) -> Result<Reply<M::Handle>> {
+        let response = match site.op.as_str() {
+            "perform" => {
+                let op = site.operation.as_ref().context("Missing operation")?;
+                let args = self.runtime.turn(|m| m.arguments(token, &op.params))?;
+                let action = match self.group.grants.perform(op, args)? {
+                    Response::Now(answer) => answer,
+                    Response::Later(pending) => {
+                        let answer = pending.await;
+                        self.group.delivery().await;
+                        answer
+                    }
+                };
+                ensure!(!self.task.cancel.is_cancelled(), "Cancelled Voyd task");
+                match action? {
+                    Action::Resume(v) => v,
+                    Action::End(v) => {
+                        self.group.end(v);
+                        bail!("Host ended the run")
+                    }
+                }
+            }
+            "task_spawn" | "task_detach" => {
+                return self.spawn(site.op == "task_detach", token).await;
+            }
+            "task_cancel" | "task_await" => {
+                return self.observe(site.op == "task_cancel", token).await;
+            }
+            "task_yield" => {
+                tokio::task::yield_now().await;
+                Value::Null
+            }
+            "external" => bail!("A native package adapter is required for this external operation"),
+            op => {
+                let host = self
+                    .group
+                    .services
+                    .as_ref()
+                    .with_context(|| format!("No grant for Voyd primitive {op}"))?;
+                host.handle(self, site, token).await?
+            }
+        };
+        Ok(Reply::Data(response))
+    }
+}
+
+// Dropping a connection, timeout or run drops its pending future. A trap
+// after a resume may already have consumed the token. The machine checks.
+struct Pending<'a, M: Machine> {
+    runtime: &'a Runtime<M>,
+    token: Option<&'a M::Handle>,
+}
+impl<M: Machine> Drop for Pending<'_, M> {
+    fn drop(&mut self) {
+        if let Some(t) = self.token
+            && let Err(e) = self.runtime.turn(|m| m.cancel(t))
+        {
+            eprintln!("Voyd cancellation failed: {e:#}");
+        }
+    }
+}

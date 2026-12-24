@@ -1,3 +1,14 @@
+import {
+  elements,
+  voidTags,
+  common,
+  controlTypes,
+  additional,
+  formProperties,
+  eventTags,
+  linkProtocols,
+} from "./policy.js";
+export { voidTags };
 import type { VNode, VxElementNode, VxEvent, VxRenderFrame } from "./types.js";
 
 /** Accept only the data protocol emitted by std::vx. Validate a whole tree
@@ -26,53 +37,6 @@ export function normalizeVNode(input: unknown, path = "root"): VNode {
       return invalid(path, "expected Html variant Text, Fragment or Element");
   }
 }
-
-const elements = new Set([
-  "section",
-  "article",
-  "header",
-  "footer",
-  "main",
-  "nav",
-  "aside",
-  "div",
-  "h1",
-  "h2",
-  "h3",
-  "h4",
-  "h5",
-  "h6",
-  "p",
-  "span",
-  "strong",
-  "em",
-  "small",
-  "b",
-  "i",
-  "ul",
-  "ol",
-  "li",
-  "blockquote",
-  "del",
-  "table",
-  "thead",
-  "tbody",
-  "tr",
-  "th",
-  "td",
-  "pre",
-  "code",
-  "label",
-  "br",
-  "hr",
-  "button",
-  "form",
-  "input",
-  "textarea",
-  "a",
-]);
-
-export const voidTags = new Set(["input", "br", "hr"]);
 
 function element(node: Record<string, unknown>, path: string): VxElementNode {
   const tag = text(node.tag, path + ".tag");
@@ -137,39 +101,6 @@ function children(input: unknown, parentPath: string): VNode[] {
   return result;
 }
 
-const common = new Set(["id", "class", "title", "aria_label", "data_id"]);
-const controlTypes = new Map([
-  ["button", new Set(["button", "submit", "reset"])],
-  [
-    "input",
-    new Set([
-      "button",
-      "submit",
-      "reset",
-      "text",
-      "search",
-      "email",
-      "password",
-      "number",
-      "checkbox",
-      "radio",
-      "date",
-      "time",
-      "tel",
-      "url",
-    ]),
-  ],
-]);
-const additional = new Map<string, string[]>([
-  ["ol", ["start"]],
-  ["th", ["align"]],
-  ["td", ["align"]],
-  ["input", ["type", "placeholder", "name", "value", "checked", "disabled"]],
-  ["textarea", ["placeholder", "name", "value", "disabled"]],
-  ["button", ["name", "type", "value", "disabled"]],
-  ["a", ["href"]],
-]);
-
 function attributes(
   input: unknown,
   tag: string,
@@ -210,23 +141,6 @@ function attributes(
   return result;
 }
 
-// HTMLFormElement exposes named controls directly, even when their names
-// shadow the methods and collections used to reconcile the form itself.
-const formProperties = new Set([
-  "attributes",
-  "childNodes",
-  "getAttribute",
-  "hasAttribute",
-  "insertBefore",
-  "localName",
-  "nodeName",
-  "nodeType",
-  "ownerDocument",
-  "remove",
-  "removeAttribute",
-  "setAttribute",
-]);
-
 function checkForm(nodes: VNode[], path: string): void {
   nodes.forEach((node, index) => {
     if (node.$variant !== "Element") return;
@@ -251,16 +165,10 @@ function validateLink(input: string, path: string): void {
   } catch {
     return invalid(path, "invalid link");
   }
-  if (!["http:", "https:", "mailto:", "tel:"].includes(parsed.protocol)) {
+  if (!linkProtocols.includes(parsed.protocol)) {
     invalid(path, "unsupported link protocol");
   }
 }
-
-const eventTags = {
-  click: ["button", "a"],
-  input: ["input", "textarea"],
-  submit: ["form"],
-};
 
 function events(input: unknown, tag: string, path: string): VxEvent[] {
   if (!Array.isArray(input)) return invalid(path, "expected an array");

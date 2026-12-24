@@ -1,0 +1,78 @@
+//! Engine-independent host contract. A turn is synchronous. All guest
+//! references retained between turns are owned by the originating instance.
+use anyhow::Result;
+use serde_json::Value;
+use std::rc::Rc;
+use voyd_abi::Metadata;
+
+#[derive(Clone)]
+pub struct Closure<V> {
+    pub target: i32,
+    pub captures: V,
+    pub count: usize,
+}
+
+pub enum Outcome<V> {
+    Done(V),
+    Waiting { token: V, site: usize },
+}
+
+pub enum Reply<V> {
+    Data(Value),
+    Task(TaskId),
+    Joined { status: i32, value: V },
+    Failed(String),
+}
+
+mod registry;
+pub use registry::TaskId;
+
+/// The continuation backend is private to the engine. In particular, the
+/// scheduler never assumes a frame layout or holds a mutable store over I/O.
+pub trait Machine: 'static {
+    type Handle: Clone + Default + 'static;
+    /// A prepared callback may bind the optional scalar entry or use the
+    /// ordinary closure ABI. Only final results pass through projection.
+    type Callback: 'static;
+    fn bind(
+        &mut self,
+        closure: Closure<Self::Handle>,
+        input: Option<&str>,
+        output: &str,
+    ) -> Result<Self::Callback>;
+    fn begin(&mut self, callback: &Self::Callback, args: &[Value])
+    -> Result<Outcome<Self::Handle>>;
+    fn project(&mut self, callback: &Self::Callback, value: Self::Handle) -> Result<Self::Handle>;
+    fn metadata(&self) -> Rc<Metadata>;
+    fn start(&mut self, entry: &str, args: &[Value]) -> Result<Outcome<Self::Handle>>;
+    fn apply(
+        &mut self,
+        closure: &Closure<Self::Handle>,
+        args: &[Value],
+        input_shape: Option<&str>,
+    ) -> Result<Outcome<Self::Handle>>;
+    /// Preserve wide integers, bytes and exceptional floats as tagged data.
+    fn typed_value(&mut self, handle: &Self::Handle, ty: &str) -> Result<Value>;
+    fn type_id(&mut self, handle: &Self::Handle) -> Result<String>;
+    fn value(&mut self, handle: Self::Handle, ty: &str) -> Result<Value>;
+    fn argument(&mut self, token: &Self::Handle, index: usize, ty: &str) -> Result<Value>;
+    fn arguments(&mut self, token: &Self::Handle, types: &[String]) -> Result<Vec<Value>>;
+    fn closure(&mut self, token: &Self::Handle, index: usize) -> Result<Closure<Self::Handle>>;
+    fn task(&mut self, token: &Self::Handle) -> Result<TaskId>;
+    fn fork(&mut self, token: &Self::Handle) -> Result<Outcome<Self::Handle>>;
+    /// On failure the caller checks liveness with `cancel` before dropping.
+    fn resume(
+        &mut self,
+        token: &Self::Handle,
+        site: usize,
+        answer: Reply<Self::Handle>,
+    ) -> Result<Outcome<Self::Handle>>;
+    /// Abandon a live request, allowing a consumed token after a trap.
+    fn cancel(&mut self, token: &Self::Handle) -> Result<()>;
+}
+
+mod driver;
+mod grants;
+mod tasks;
+pub use driver::{Context, InvalidInput, Primitives, Runtime};
+pub use grants::{Action, Grants};

@@ -1,0 +1,196 @@
+//! Wasmtime embedding of the public Voyd ABI. Guest values are opaque and
+//! garbage-collected. No host call knows a Wasm struct field offset.
+mod bindings;
+mod callback;
+mod calls;
+pub use callback::Callback;
+pub use calls::Handle;
+mod values;
+
+use anyhow::{Result, ensure};
+use bindings::{Bindings, Turn};
+use std::rc::Rc;
+use voyd_abi::Metadata;
+use wasmtime::error::Context;
+use wasmtime::{Collector, Config, Engine, Instance, Module, RootScope, Store};
+
+#[derive(Clone, Copy, Default)]
+pub enum Collection {
+    #[default]
+    Copying,
+    Deferred,
+}
+impl Collection {
+    fn engine(self) -> Result<Engine> {
+        let mut config = Config::new();
+        config
+            .wasm_gc(true)
+            .wasm_function_references(true)
+            .wasm_tail_call(true)
+            .collector(match self {
+                Self::Copying => Collector::Copying,
+                Self::Deferred => Collector::DeferredReferenceCounting,
+            });
+        Ok(Engine::new(&config)?)
+    }
+}
+
+pub struct Program {
+    module: Module,
+    meta: Rc<Metadata>,
+}
+
+impl Program {
+    #[cfg(feature = "compiler")]
+    pub fn compile(wasm: &[u8], collection: Collection) -> Result<Self> {
+        let meta = Rc::new(Metadata::parse(voyd_abi::section(wasm)?)?);
+        let module = Module::new(&collection.engine()?, wasm)?;
+        Self::checked(module, meta)
+    }
+
+    /// Build an image locally. Only the image builder uses serialized code.
+    #[cfg(feature = "compiler")]
+    pub fn precompile(wasm: &[u8], collection: Collection) -> Result<(Vec<u8>, &[u8])> {
+        let program = Self::compile(wasm, collection)?;
+        Ok((program.module.serialize()?, voyd_abi::section(wasm)?))
+    }
+
+    /// Load a statically linked image made by the native builder.
+    ///
+    /// # Safety
+    /// The code must be unmodified output from Wasmtime's own serializer.
+    /// Never pass application-supplied bytes, user paths or network data.
+    pub unsafe fn from_embedded(
+        code: &'static [u8],
+        section: &'static [u8],
+        collection: Collection,
+    ) -> Result<Self> {
+        let meta = Rc::new(Metadata::parse(section)?);
+        // SAFETY: The caller must uphold Module::deserialize's provenance requirement.
+        let module = unsafe { Module::deserialize(&collection.engine()?, code)? };
+        Self::checked(module, meta)
+    }
+
+    fn checked(module: Module, meta: Rc<Metadata>) -> Result<Self> {
+        for import in module.imports() {
+            ensure!(
+                import.module() == "voyd" && import.name() == "external",
+                "Unsupported native import {}.{}",
+                import.module(),
+                import.name()
+            );
+        }
+        for (name, sig) in &meta.exports {
+            let export = sig.wasm_name.as_ref().unwrap_or(name);
+            ensure!(
+                module.get_export(export).is_some(),
+                "Missing public export {export}"
+            );
+        }
+        Ok(Self { module, meta })
+    }
+
+    pub fn metadata(&self) -> &Metadata {
+        &self.meta
+    }
+
+    pub fn instantiate(&self) -> Result<Guest> {
+        let mut store = Store::new(self.module.engine(), ());
+        // The mere presence of a package operation does not grant it or
+        // prevent unrelated public entries from running. Check the exact
+        // import signature at link time and fail closed on any attempted use.
+        let imports: Vec<_> = self
+            .module
+            .imports()
+            .map(|_| {
+                wasmtime::Func::wrap(
+                    &mut store,
+                    |_site: i32, _args: bindings::Local| -> wasmtime::Result<bindings::Local> {
+                        Err(wasmtime::Error::msg(
+                            "A native package adapter is required for this external operation",
+                        ))
+                    },
+                )
+                .into()
+            })
+            .collect();
+        let instance = Instance::new(&mut store, &self.module, &imports)
+            .context("Cannot instantiate Voyd module")?;
+        let api = Bindings::new(&mut store, instance)?;
+        Ok(Guest {
+            owner: Rc::new(()),
+            store,
+            instance,
+            api,
+            meta: self.meta.clone(),
+        })
+    }
+}
+
+pub struct Guest {
+    owner: Rc<()>,
+    store: Store<()>,
+    instance: Instance,
+    api: Bindings,
+    meta: Rc<Metadata>,
+}
+
+impl Guest {
+    pub fn metrics(&mut self) -> Result<serde_json::Value> {
+        ensure!(self.meta.instrument, "Expected instrumented Voyd module");
+        let mut read = |name: &str| -> Result<u32> {
+            let f = self
+                .instance
+                .get_typed_func::<(), i32>(&mut self.store, &format!("$metric.{name}"))?;
+            Ok(f.call(&mut self.store, ())? as u32)
+        };
+        ensure!(
+            read("liveFrames")? == 0,
+            "Unbalanced Voyd frame counters on return"
+        );
+        let mut report = serde_json::json!({});
+        for key in voyd_abi::METRICS {
+            report[*key] = read(key)?.into();
+        }
+        ensure!(
+            report["peakLiveFrames"] != 0,
+            "Missing live frame observations"
+        );
+        Ok(report)
+    }
+
+    pub fn heap_capacity(&self) -> usize {
+        self.store.gc_heap_capacity()
+    }
+
+    fn turn<R>(&mut self, work: impl FnOnce(&mut Turn<'_>) -> Result<R>) -> Result<R> {
+        let mut turn = Turn {
+            owner: &self.owner,
+            roots: RootScope::new(&mut self.store),
+            api: &self.api,
+            meta: &self.meta,
+            instance: self.instance,
+        };
+        match work(&mut turn) {
+            Ok(result) => Ok(result),
+            Err(error) => {
+                let panic = turn.panic_site(()).ok().filter(|i| *i >= 0).map(|i| {
+                    let message = turn
+                        .panic_message(())
+                        .and_then(|v| turn.string(v))
+                        .unwrap_or_else(|_| "Voyd panic".into());
+                    let span = turn
+                        .meta
+                        .site(i as usize)
+                        .map(|s| s.span.to_string())
+                        .unwrap_or_default();
+                    anyhow::anyhow!(message).context(format!("Voyd panic at {span}"))
+                });
+                if turn.api.reset_panic.is_some() {
+                    turn.reset_panic(())?;
+                }
+                Err(panic.unwrap_or(error))
+            }
+        }
+    }
+}
