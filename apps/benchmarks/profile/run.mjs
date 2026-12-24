@@ -2,17 +2,10 @@
 import { mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { build, root } from "../runner/build.mjs";
-import { server } from "../runner/server.mjs";
+import { fullServerProfile as profile, server } from "../runner/server.mjs";
 
 const out = join(root, "out/profile");
 mkdirSync(out, { recursive: true });
-const profile = {
-  clients: 4,
-  concurrency: 8,
-  warmup: 24000,
-  requests: 24000,
-  samples: 5,
-};
 const voyd = build("voyd");
 const javascript = build("javascript");
 const targetFor = (name) =>

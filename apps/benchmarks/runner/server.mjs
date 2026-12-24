@@ -5,6 +5,14 @@ import { createInterface } from "node:readline";
 import { runtime } from "./build.mjs";
 import { median } from "./stats.mjs";
 
+export const fullServerProfile = Object.freeze({
+  clients: 4,
+  concurrency: 8,
+  warmup: 24000,
+  requests: 24000,
+  samples: 5,
+});
+
 export async function server(target, profile) {
   const { command, args, name } = target;
   const child = spawn(command, [...args, "server"], {

@@ -53,6 +53,8 @@ async function measure({ router, route, name, mode }) {
   const { bridge, exports: w } = ctx.machine;
   const quotes = name === "quotes";
   const codec = await specialize(route, quotes);
+  const scalar = ctx.prepareCallback?.(fn)?.scalar;
+  assert.equal(!!scalar, mode !== "unoptimized");
   const target = bridge.token(fn.target);
   const pattern = routePattern("/api/" + name + "/:id");
   const rows = [];
@@ -78,6 +80,16 @@ async function measure({ router, route, name, mode }) {
     const reply = await response.encode(ctx, result);
     const signal = new AbortController().signal;
     assert.deepEqual(await router.respond(req, signal), reply);
+    const lanes = scalar?.inputs.map(({ path }) =>
+      Number(path.reduce((item, key) => item[key], args[0])),
+    );
+    if (scalar) {
+      const expected = scalar.results.map(({ path }) =>
+        Number(path.reduce((item, key) => item[key], host)),
+      );
+      assert.deepEqual(scalar.invoke(lanes), expected);
+      assert.deepEqual(router.tryRespondSync(req, signal), reply);
+    }
     assert.deepEqual(
       JSON.parse(reply.body),
       codec.invoke(id, zone, member).value,
@@ -89,6 +101,7 @@ async function measure({ router, route, name, mode }) {
       args,
       values,
       packed,
+      lanes,
       raw,
       result,
       host,
@@ -115,6 +128,8 @@ async function measure({ router, route, name, mode }) {
       json: (r) => encodeJson(r.host.value),
       stringify: (r) => JSON.stringify(r.host.value),
       specialized: (r) => codec.invoke(r.id, r.zone, r.member),
+      scalar: (r) => scalar.invoke(r.lanes),
+      immediate: (r) => router.tryRespondSync(r.req, r.signal),
     });
     Object.assign(asyncJobs, {
       decode: (r) => request.decode(ctx, r.input),

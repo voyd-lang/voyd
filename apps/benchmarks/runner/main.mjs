@@ -1,10 +1,9 @@
-import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { cpus, release } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { builders, build, root } from "./build.mjs";
-import { server } from "./server.mjs";
+import { builders, build, revision, root } from "./build.mjs";
+import { fullServerProfile, server } from "./server.mjs";
 import { ray } from "./ray.mjs";
 
 const { values } = parseArgs({
@@ -50,13 +49,7 @@ const profile = values.quick
       ray: { width: 96, height: 54, warmup: 2, samples: 4 },
     }
   : {
-      server: {
-        clients,
-        concurrency: 8,
-        warmup: 24000,
-        requests: 24000,
-        samples: 5,
-      },
+      server: { ...fullServerProfile, clients },
       ray: { width: 320, height: 180, warmup: 10, samples: 12 },
     };
 const out = values.out
@@ -114,19 +107,3 @@ console.table(
   ),
 );
 console.log("Verified results saved in", out);
-
-function revision() {
-  try {
-    const git = (...args) =>
-      execFileSync("git", args, {
-        cwd: root,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-      }).trim();
-    return (
-      git("rev-parse", "HEAD") + (git("status", "--porcelain") ? "-dirty" : "")
-    );
-  } catch {
-    return null;
-  }
-}

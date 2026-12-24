@@ -6,6 +6,22 @@ export const root = resolve(import.meta.dirname, "..");
 const bin = join(root, "build");
 const repo = resolve(root, "../..");
 
+export function revision(cwd = root) {
+  try {
+    const git = (...args) =>
+      execFileSync("git", args, {
+        cwd,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      }).trim();
+    return (
+      git("rev-parse", "HEAD") + (git("status", "--porcelain") ? "-dirty" : "")
+    );
+  } catch {
+    return null;
+  }
+}
+
 export const builders = { voyd, javascript, rust, swift, java, go };
 
 export function build(name) {

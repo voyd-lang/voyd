@@ -76,6 +76,7 @@ function category({ url, functionName: name }, parent) {
       ? "SDK listener"
       : "SDK routing and HTTP conversion";
   if (url.endsWith("/data/json.js")) return "JSON policy";
+  if (url.endsWith("/runtime/scalar-callback.js")) return "scalar invocation";
   if (url.endsWith("/runtime/machine.js"))
     return name === "withRequest" ? "tasks" : "invocation";
   if (url.endsWith("/runtime/task.js")) return "tasks";
