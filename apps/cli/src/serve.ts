@@ -54,7 +54,7 @@ export const serve = async (
         maxBodyBytes: listener.maxBodyBytes,
         port: listener.port,
         client: listener.client ? await readFile(listener.client) : undefined,
-        run: { ...run, args: options.args, argsFormat: "json" },
+        run: { ...run, args: options.args?.values, argsFormat: "json" },
         request,
         onRequestError(error, { method, path }) {
           console.error(`${method} ${path} failed`);

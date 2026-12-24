@@ -66,7 +66,7 @@ export const runNative = async (
   const emitted = options.runWasm || (listener && extname(path) === ".wasm");
   const input = emitted ? resolve(path) : entryFile(path);
   const args = ["--entry", options.entry];
-  if (options.args) args.push("--args", JSON.stringify(options.args));
+  if (options.args) args.push("--args", options.args.json);
   if (options.allowOutput) args.push("--allow-output");
   if (options.allowInput) args.push("--allow-input");
   if (options.allowTime) args.push("--allow-time");

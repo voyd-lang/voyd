@@ -39,7 +39,7 @@ export const execute = async (
   const sdk = createSdk();
   const call = {
     entryName: options.entry,
-    args: options.args,
+    args: options.args?.values,
     argsFormat: "json" as const,
   };
   if (options.runWasm) {

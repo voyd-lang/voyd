@@ -1,6 +1,10 @@
 import { createRequire } from "node:module";
 import { Argument, Command, InvalidArgumentError, Option } from "commander";
 
+// Keep the original JSON for subprocesses. Serializing parsed numbers
+// again would silently turn a floating-point -0 into 0.
+type EntryArguments = { json: string; values: unknown[] };
+
 export type Options = {
   run?: boolean;
   runWasm?: boolean;
@@ -15,7 +19,7 @@ export type Options = {
   opt?: boolean;
   optLevel?: "none" | "release";
   entry: string;
-  args?: unknown[];
+  args?: EntryArguments;
   pkgDir: string[];
   allowAdapter: string[];
   allowCapability: string[];
@@ -298,7 +302,7 @@ const parsePort = (value: string) => {
   return Number(value);
 };
 
-const parseArguments = (json: string): unknown[] => {
+const parseArguments = (json: string): EntryArguments => {
   let args: unknown;
   try {
     args = JSON.parse(json);
@@ -307,5 +311,5 @@ const parseArguments = (json: string): unknown[] => {
   }
   if (!Array.isArray(args))
     throw new InvalidArgumentError("expected a JSON array");
-  return args;
+  return { json, values: args };
 };

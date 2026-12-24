@@ -25,6 +25,7 @@ use std::output
 use std::time
 pub fn main() -> i32 = 21 * 2
 pub fn plus(n: i32) -> i32 = n + 1
+pub fn negative(n: f64) -> bool = 1.0 / n < 0.0
 pub fn ratio(n: f64) -> { amount: f64 } = { amount: n }
 pub fn server(): (HttpServer, output::Output) -> void
   serve(port: 3000) do:
@@ -61,6 +62,22 @@ assert.equal(
   ).trim(),
   "9",
 );
+
+for (const runtime of ["native", "node"]) {
+  assert.equal(
+    cli(
+      "--run-wasm",
+      emitted,
+      "--runtime",
+      runtime,
+      "--entry",
+      "negative",
+      "--args",
+      "[-0]",
+    ).trim(),
+    "true",
+  );
+}
 
 const standalone = join(dir, "demo" + exe);
 cli("build", demo, "--target", "native", "--out", standalone);
@@ -117,6 +134,7 @@ async function check(cmd, args, environment, cleanup) {
     stdio: ["ignore", "pipe", "inherit"],
   });
   const ended = once(proc, "exit");
+  const drained = once(proc, "close");
   const reader = createInterface({ input: proc.stdout });
   const timeout = setTimeout(() => proc.kill("SIGTERM"), 30000);
   try {
@@ -141,7 +159,6 @@ async function check(cmd, args, environment, cleanup) {
   } finally {
     const tail = [];
     reader.on("line", (line) => tail.push(line));
-    const drained = once(proc, "close");
     proc.kill("SIGINT");
     const close = await ended;
     clearTimeout(timeout);
