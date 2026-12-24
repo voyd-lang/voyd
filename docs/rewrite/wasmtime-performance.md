@@ -1,5 +1,7 @@
 # Voyd on Wasmtime and V8 on Bunny
 
+The HTTP results here describe the original seven-route experiment. See [the native target measurements](native-performance.md) for the general-purpose host, standalone AOT and JIT executables and a comparison with a precompiled Node app.
+
 **On mixed HTTP, Voyd on Wasmtime with deferred reference counting served 79,045 requests/s at eight connections and 89,885 at 32.** That is 2% and 13% above JavaScript. At eight connections it also had 25% worse p95, while at 32 connections it improved p95 by 7%. Optimized Voyd on Node stayed within 10% of JS on both metrics at both loads. On the renderer, optimized Voyd on Node reached about 120 fps, JavaScript 57 fps and Voyd on Wasmtime 54 fps.
 
 Keep V8 for the existing product. The strongest case for a native host here is concurrent HTTP or embedding without JavaScript. Test the native host with production-equivalent scheduling, disconnects, routing, grant checks, error behavior and realistic upstream delays before considering a shipping backend. A production raw JSON generator is a lower priority. The packed control already competes with it. For compute-heavy code, first reduce the number of escaping records and suspension allocations, then profile the remaining arithmetic and checks in Cranelift.

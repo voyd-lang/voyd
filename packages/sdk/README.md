@@ -153,6 +153,11 @@ traps can also reject a run.
   on an available port. A successful result exposes `url`, `routes`,
   `openapi`, the compiled `result` and an async `close()`. Supply startup
   grants under `run` and per-request grants separately under `request`.
+- `import { serveWebModule } from "@voyd-lang/sdk/web"` loads only the Node
+  serving path. Pass `{ wasm, port: 0, run, request }` to serve a precompiled
+  artifact with the same grants and lifecycle. The return value is a
+  `WebServer` without compilation results. The same function is available
+  as `sdk.serveWebModule`.
 - `@voyd-lang/sdk/doc-generation` exports `generateDocumentation`. Pass
   `{ entryPath, format: "html" }` or `{ entryPath, format: "json" }` and
   inspect `diagnostics` before publishing `content`. A directory entry

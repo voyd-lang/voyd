@@ -24,6 +24,8 @@ pub fn main(): HttpServer -> void
 
 Save as `src/main.voyd` and use `voyd serve src`. From a checkout, use `node apps/cli/bin/vt.js serve src`. The default interface is `127.0.0.1`. Pass `--port 0` for a free port, or a specific port to override the Voyd program. Stop the server with Ctrl+C.
 
+Use `voyd serve src -o --runtime native` to run the same routes on Wasmtime. Both hosts also accept a file from `voyd build src -o --target wasm`. The [native guide](native.md) covers standalone images and application-specific grants.
+
 - `GET /api/users/42` returns `{"id":42,"verbose":false}`.
 - `GET /api/users/42?verbose=true` enables the option.
 - `GET /api/users/42?verbose=1` returns 400 before running the callback.
@@ -82,11 +84,11 @@ in OpenAPI. The server selects one encoder using the returned nominal value.
 The status can come from a runtime expression, so the schema also includes
 a default response for explicit status values.
 
-For a compact body with required Boolean and 32-bit integer fields in declaration order, the prepared reader can recognize the complete JSON spelling directly. It verifies the delimiters, keys, values and end of input before invoking a handler. Other spellings, including escaped keys, whitespace, reordered fields and decimal exponents, use the full JSON reader. Both paths enforce the body limit, media type, UTF-8, duplicate keys and typed validation. A fallback reuses the bytes or parsed value. The SDK never rereads the stream or retries the handler.
+On Node, for a compact body with required Boolean and 32-bit integer fields in declaration order, the prepared reader can recognize the complete JSON spelling directly. It verifies the delimiters, keys, values and end of input before invoking a handler. Other spellings, including escaped keys, whitespace, reordered fields and decimal exponents, use the full JSON reader. Both paths enforce the body limit, media type, UTF-8, duplicate keys and typed validation. A fallback reuses the bytes or parsed value. The SDK never rereads the stream or retries the handler.
 
 OpenAPI preserves each route's field order and documentation even when two request types have the same structure. Recursive records and custom data representations use references into `components.schemas`. A response wrapper can choose its status at runtime. Its OpenAPI operation includes a `default` response describing the body for handler-selected statuses.
 
-## Host grants and diagnostics
+## Node host grants and diagnostics
 
 ```ts
 import { createSdk } from "@voyd-lang/sdk";
@@ -115,4 +117,4 @@ try {
 
 `await app.close()` stops accepting connections, cancels pending requests and waits for socket cleanup. Host handlers can observe cancellation through `control.signal`. Disconnects and shutdown also abandon blocked Voyd continuations when the host ignores the signal. Pass the signal to cancellable I/O to stop the underlying platform work. Aborting `run.signal` also stops the server and rejects `app.closed` with a cancellation error.
 
-Run `npx vitest run tests/integration/src/web.test.ts` to exercise real loopback registration, request permissions, decoding and error responses.
+Run `npx vitest run tests/integration/src/web.test.ts` for Node integration. Run `npm run test:native` to replay the same programs on Node and Wasmtime, including typed requests, task cancellation, VX and OpenAPI.

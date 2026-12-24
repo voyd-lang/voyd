@@ -145,6 +145,33 @@ The separate [server performance study](../../docs/rewrite/server-performance.md
 
 A separate V8 CPU profile over four warm Voyd frames on that revision attributed about 41% of samples to the runtime field lookup helper and 14% to vector construction. That compiler boxed each numeric component. Release builds now use typed fields and replace many temporary vectors with scalar values.
 
+## Native server target
+
+See [native performance on Bunny](../../docs/rewrite/native-performance.md) and [how to build a native app](../../docs/rewrite/native.md). The `native` command builds the real Wasmtime host with [three explicit Rust grants](native/src/main.rs), compiles [the mixed Voyd app](voyd/requests.voyd) once and runs a verified comparison. It needs Node 26, the npm workspaces, Rust 1.97 or later, Cargo and a Unix host. Run from the repository root.
+
+```sh
+node apps/benchmarks/wasmtime/run.mjs native --quick
+node apps/benchmarks/wasmtime/run.mjs native --rounds 4 --out apps/benchmarks/out/native/mix8
+node apps/benchmarks/wasmtime/run.mjs native --concurrency 32 --upstream-ms 2 --rounds 2 --out apps/benchmarks/out/native/delay
+node apps/benchmarks/native/report.mjs apps/benchmarks/out/native/{mix8,delay}/native.json --out apps/benchmarks/out/native/report
+```
+
+Both `native` and `requests` default to the interleaved `mixed` case. Choose `--cases local,effect,file,upstream,json,cart,checkout` for isolated endpoints. Use `--json-format reordered` or `--json-format pretty` for alternative spellings. `--steady` selects the longer warmup and 15 measured batches used by the SDK comparison. One round runs each target in a fresh process, alternating the target order between rounds. Use a separate output directory per run. The report command checks completeness, medians and lookup counts, then prints results. Its optional `--out` directory receives per-process and per-batch CSVs.
+
+| Target | Program and host |
+| --- | --- |
+| `javascript` | JavaScript on Node with `node:http` |
+| `node-wasm` | Node SDK serving the optimized Wasm file |
+| `native` | Standalone Voyd AOT image with the production Wasmtime, HTTP and effect runtime |
+| `native-jit` | Same host, compiles the embedded Wasm on startup |
+| `rust` | Handwritten Rust pricing on Hyper with a local task per connection |
+| `rust-poll` | Same Rust code using the native host's connection polling strategy |
+| `voyd` (optional) | SDK compiling the source inside the Node server |
+
+Use `--targets native` for a fast correctness check of the new host. To reuse binaries, use `requests --targets javascript,node-wasm,native,native-jit,rust,rust-poll` after `native`. That action writes `requests.json`. Rebuild after source changes. To include the earlier codec controls, also run `build` and `verify` below. `both-poll` repeats `both` using the native host's connection polling strategy.
+
+The Rust implementations share [the same account and resource code](requests/accounts.rs). Native production hosts use an out-of-band `SIGUSR1` snapshot. Pricing, route definitions and status decisions execute in Voyd. The production host has no special audit endpoint, fixture routes or generated Wasm JSON adapter.
+
 ## Wasmtime experiments
 
 See the [Bunny measurements](../../docs/rewrite/wasmtime-performance.md). The opt-in runner builds the same Voyd application Wasm for V8 and Wasmtime 51 with Cranelift. It requires Node 26, npm workspace dependencies and Cargo on a Unix host. The first build fetches locked dependencies. Run from the repository root and rebuild after editing the compiler, Voyd program, Rust host or adapter.
@@ -160,7 +187,7 @@ node apps/benchmarks/wasmtime/run.mjs requests --rounds 4
 
 Add `--quick` to a measurement command for a correctness smoke test. Results go to `out/wasmtime/full` or `out/wasmtime/quick` under the benchmark directory. Supply a separate `--out` per run to retain data. One round visits each selected target once. Even-numbered passes run in reverse order. The ray command uses the steady camera protocol plus a shorter optimized/default control. The memory command samples V8 heap allocation separately from the performance runs.
 
-`requests` accepts the usual `--cases`, `--json-format` and `--concurrency` options. Use `--targets javascript,voyd,rust,packed,both,drc` for a subset. JavaScript and Voyd use the existing Node launchers. Rust and every Wasmtime configuration share the same Hyper listener and account services. The Rust control has its own pricing implementation. The other native processes execute the Voyd handlers.
+`requests` accepts the usual `--cases`, `--json-format` and `--concurrency` options. Use `--targets javascript,voyd,rust,packed,both,drc` for a subset. JavaScript and Voyd use the existing Node launchers. The original Rust and Wasmtime experiment targets share a Hyper listener and account services. The Rust control has its own pricing implementation. The other native processes execute the Voyd handlers.
 
 | Target | Input | Output | Collector |
 | --- | --- | --- | --- |
@@ -172,4 +199,4 @@ Add `--quick` to a measurement command for a correctness smoke test. Results go 
 | `drc` | Same as `both` | Same as `both` | Deferred reference counting |
 | `null` | Same as `both` | Same as `both` | No reclamation |
 
-The native executable is a loopback benchmark for the trusted seven-route fixture. Keep it isolated from untrusted traffic. The null collector is a bounded diagnostic in a fresh process and will exhaust memory in a long-running service. `verify` checks codec limits, overlapping checkouts, suspension cancellation on disconnect and subsequent recovery. The driver verifies every timed reply and audits account reads, outstanding requests and decoder use outside the measured batches.
+The experimental executable is a loopback benchmark for the trusted seven-route fixture. Keep it isolated from untrusted traffic. The null collector is a bounded diagnostic in a fresh process and will exhaust memory in a long-running service. `verify` checks codec limits, overlapping checkouts, suspension cancellation on disconnect and subsequent recovery. The driver verifies every timed reply and audits account reads, outstanding requests and decoder use outside the measured batches.

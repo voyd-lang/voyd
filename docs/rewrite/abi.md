@@ -8,6 +8,8 @@ The [metadata contract](../../packages/lib/src/lib/abi.ts) is UTF-8 JSON in a si
 
 Run `node apps/cli/bin/vt.js --emit-wasm example.voyd > /tmp/example.wasm`. Instantiating that file with an empty import object and calling `main()` yields the native `i32` value 42. Use `--emit-abi` to see the corresponding metadata.
 
+Run the same file with `voyd --run-wasm /tmp/example.wasm --runtime native`. The [native host](native.md) links typed Wasmtime functions generated from the public signatures, retains guest handles across waits and supports explicit grants for effectful entries.
+
 Try the file directly on Wasmtime using the [Python environment](../testing/README.md) from the portable test setup. This uses a native store with stack switching disabled.
 
 ```sh

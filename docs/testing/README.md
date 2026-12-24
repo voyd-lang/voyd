@@ -11,6 +11,7 @@ Use Node 26 and npm 11. Run commands at the repository root. Start with `npm ci`
 | `npm run test:uncached` | The same checks with forced workspace test execution |
 | `npm run test:affected` | Turbo's affected workspace test graph plus the mandatory root and distribution checks |
 | `npm run test:rewrite` | Only the original Vitest acceptance pair with the production SDK adapter |
+| `npm run test:native` | Build the Rust Wasmtime host, run cross-host conformance, effects, HTTP, CLI and standalone image checks |
 | `npm run test:portable` | Run production modules in Wasmtime with stack switching disabled, including native tests, executable conformance cases and an external adapter |
 | `npm run test:codegen` | Backend unit cases, also included in compiler tests |
 | `npm run build` | Build JavaScript, declarations, site and editor bundles |
@@ -19,6 +20,15 @@ Use Node 26 and npm 11. Run commands at the repository root. Start with `npm ci`
 | `npm run test:browser` | Build and exercise the site, Reading Room and VX in desktop Chrome |
 
 The [pull request workflow](../../.github/workflows/pr.yml) runs the deterministic gates. Tests use temporary directories and loopback servers. The browser lane needs Chrome installed, or set `VOYD_BROWSER` to a Chromium executable. Add `VOYD_BROWSER_TEST=1` to the distribution command to also run the packaged browser SDK in Chrome.
+
+The [native target](../rewrite/native.md) has a separate CI lane. Install Rust 1.97 or newer with Cargo, rustfmt, Clippy and a linker. The first run downloads and compiles the locked crates. `npm run test:native` checks generated ABI and VX bindings, compiles portable programs with the SDK, runs Cargo tests and exercises CLI builds. It uses a temporary directory and loopback ports. The HTTP checks reuse the Node integration programs in `tests/integration/fixtures/web`. The final CI smoke command runs the mixed workload through the standalone image with explicit Rust account grants.
+
+```sh
+cargo fmt --manifest-path native/Cargo.toml --all --check
+cargo clippy --manifest-path native/Cargo.toml --workspace --locked --all-targets -- -D warnings
+npm run test:native
+node apps/benchmarks/wasmtime/run.mjs native --quick --targets native
+```
 
 The portable lane uses a separate Python environment. Node compiles the programs and exits. Wasmtime runs the resulting files, checks import lists, drives the supported conformance operations and verifies one-shot request ownership. See [the ABI guide](../rewrite/abi.md) for the host protocol.
 

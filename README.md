@@ -2,7 +2,7 @@
 
 Voyd is a statically typed language for WebAssembly. Functions, closures and data use value semantics. You can lend storage for an update, share identity with a `Ref`, and give a program explicit capabilities for its interactions with the host.
 
-The compiler uses Binaryen to build WasmGC modules. Ordinary functions use native Wasm calls. A suspended computation returns an opaque request that a host can resume or cancel. A native embedder can use the [Wasm ABI](docs/rewrite/abi.md) without a JavaScript runtime. [Testing](docs/testing/README.md) includes a Wasmtime example.
+The compiler uses Binaryen to build WasmGC modules. Ordinary functions use native Wasm calls. A suspended computation returns an opaque request that a host can resume or cancel. The Node and [native Wasmtime hosts](docs/rewrite/native.md) use the same [Wasm ABI](docs/rewrite/abi.md). A standalone native executable runs without Node.
 
 ## Run a program
 
@@ -37,6 +37,15 @@ Use `-o` (or `--opt`) for a release build. For example, `voyd -o --run example.v
 
 Run the [small HTTP server](examples/number-server.voyd) with `voyd serve examples/number-server.voyd -o`. In another terminal, `curl http://127.0.0.1:3000/numbers/42` returns `{"value":42,"even":true}`. The [web guide](docs/rewrite/web.md) covers typed request fields, grants and error handling.
 
+With Cargo and Rust 1.97 or newer, run the same server with `voyd serve examples/number-server.voyd -o --runtime native` or build an executable for this machine.
+
+```sh
+voyd build examples/number-server.voyd -o --target native --aot --out build/numbers
+./build/numbers --port 8000
+```
+
+See [native execution and packaging](docs/rewrite/native.md) for grants, precompiled modules and Rust embedding.
+
 Start [Reading Room](docs/rewrite/application.md) with `npm run example`. Open [localhost](http://127.0.0.1:3000/) and switch libraries. [The application](examples/reading-room/src/main.voyd) has typed GET and POST routes, checked input, recoverable errors, server rendering and a hydrated view. [Its library module](examples/reading-room/src/library.voyd) substitutes two implementations of a trait and keeps a dictionary snapshot.
 
 ```sh
@@ -60,6 +69,7 @@ Run `node apps/cli/bin/vt.js bootstrap my-project --template console` to create 
 - [HTTP server and raytracing benchmarks against JavaScript, Rust, Swift, Java and Go](apps/benchmarks/README.md)
 - [Release optimization, measurements and compatibility checks](docs/rewrite/release-performance.md)
 - [Mixed HTTP performance with effects, async I/O and JSON](docs/rewrite/mixed-performance.md)
+- [Native server measurements on Bunny](docs/rewrite/native-performance.md)
 
 ## Check the checkout
 
