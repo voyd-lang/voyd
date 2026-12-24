@@ -28,7 +28,8 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/native/Cargo.toml",
         "$TURBO_ROOT$/native/Cargo.lock",
-        "$TURBO_ROOT$/native/crates/**"
+        "$TURBO_ROOT$/native/crates/**",
+        "$TURBO_ROOT$/native/templates/*.rs"
       ],
       "outputs": ["dist/**"]
     },

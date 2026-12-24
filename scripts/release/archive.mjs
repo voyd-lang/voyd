@@ -22,42 +22,25 @@ export function inspectDistributions(targetNames) {
   if (targetNames.includes("voyd-vscode")) inspectExtension();
 }
 
-// Compare generated adapters with the production CLI in a fresh directory.
-// Writing directly into the package here would hide outdated contracts.
+// Use the public authoring check against the packaged CLI. It also verifies
+// the embedded contract of each portable provider without executing it.
 export function checkAdapterBindings(targetNames) {
   const cli = path.join(resolveTargetCwd("@voyd-lang/cli"), "dist/cli.js");
   for (const name of targetNames) {
-    if (!readTargetPackageJson(name).voyd?.adapter) continue;
-    const cwd = resolveTargetCwd(name);
-    const temp = fs.mkdtempSync(path.join(os.tmpdir(), "voyd-bindings-"));
-    try {
-      execFileSync(
-        process.execPath,
-        [cli, "generate", "adapter", "./src", "--out", temp],
-        { cwd },
-      );
-      const stored = path.join(cwd, "generated");
-      const files = new Set([
-        ...fs.readdirSync(temp),
-        ...fs.readdirSync(stored),
-      ]);
-      for (const file of files) {
-        const fresh = path.join(temp, file);
-        const current = path.join(stored, file);
-        if (
-          !fs.existsSync(fresh) ||
-          !fs.existsSync(current) ||
-          !fs.readFileSync(fresh).equals(fs.readFileSync(current))
-        ) {
-          throw new Error(
-            `Outdated ${name} binding ${file}. Run npm run --workspace ${name} generate.`,
-          );
-        }
-      }
-      console.log("Checked", name, files.size, "generated adapter files");
-    } finally {
-      fs.rmSync(temp, { force: true, recursive: true });
-    }
+    const adapter = readTargetPackageJson(name).voyd?.adapter;
+    if (!adapter) continue;
+    const args = [
+      cli,
+      "generate",
+      "adapter",
+      "./src",
+      "--out",
+      "./generated",
+      "--check",
+    ];
+    if (adapter.portable) args.push("--portable", adapter.portable);
+    execFileSync(process.execPath, args, { cwd: resolveTargetCwd(name) });
+    console.log("Checked", name, "generated adapter bindings");
   }
 }
 

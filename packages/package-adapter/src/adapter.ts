@@ -214,7 +214,7 @@ export const isVoydPackageAdapter = (
   }
 };
 
-const checkedContract = (
+export const checkedContract = (
   contract: VoydPackageAdapterContractInput,
 ): VoydPackageAdapterContract => {
   if (contract.abiVersion !== VOYD_PACKAGE_ADAPTER_ABI) {

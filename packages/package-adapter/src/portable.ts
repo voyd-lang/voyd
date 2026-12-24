@@ -1,4 +1,5 @@
 import {
+  checkedContract,
   defineVoydPackageAdapter,
   type VoydPackageAdapter,
   type VoydPackageAdapterContract,
@@ -13,13 +14,16 @@ const maxBytes = 64 * 1024 * 1024;
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const encoder = new TextEncoder();
 
-export function createPortableVoydPackageAdapter(
+const compile = (input: Uint8Array | WebAssembly.Module) =>
+  input instanceof WebAssembly.Module
+    ? input
+    : new WebAssembly.Module(Uint8Array.from(input));
+
+/** Check metadata and the export surface without executing a start function. */
+export function readPortableVoydPackageAdapterContract(
   input: Uint8Array | WebAssembly.Module,
-): VoydPackageAdapter {
-  const module =
-    input instanceof WebAssembly.Module
-      ? input
-      : new WebAssembly.Module(Uint8Array.from(input));
+): VoydPackageAdapterContract {
+  const module = compile(input);
   if (WebAssembly.Module.imports(module).length)
     throw new Error(
       "Portable adapters must not import host functions or memory",
@@ -36,13 +40,33 @@ export function createPortableVoydPackageAdapter(
     !contract.functions.length
   )
     throw new Error("Invalid portable adapter contract");
-  const methods = new Map<string, Record<string, VoydExternalFunction>>();
-  const call = new PortableCall(module);
-  contract.functions.forEach((fn, index) => {
+  const verified = checkedContract(contract);
+  for (const fn of verified.functions) {
     if (fn.kind !== "sync" || fn.capabilities.length)
       throw new Error(
         "Portable adapters support pure synchronous functions only",
       );
+  }
+  const exports = new Map(
+    WebAssembly.Module.exports(module).map(({ name, kind }) => [name, kind]),
+  );
+  if (
+    exports.get("memory") !== "memory" ||
+    exports.get("voyd_adapter_alloc") !== "function" ||
+    exports.get("voyd_adapter_call") !== "function"
+  )
+    throw new Error("Invalid portable adapter exports");
+  return verified;
+}
+
+export function createPortableVoydPackageAdapter(
+  input: Uint8Array | WebAssembly.Module,
+): VoydPackageAdapter {
+  const module = compile(input);
+  const contract = readPortableVoydPackageAdapterContract(module);
+  const methods = new Map<string, Record<string, VoydExternalFunction>>();
+  const call = new PortableCall(module);
+  contract.functions.forEach((fn, index) => {
     const table = methods.get(fn.interfaceId) ?? Object.create(null);
     methods.set(fn.interfaceId, table);
     table[fn.functionName] = (...args: unknown[]) => {
@@ -66,13 +90,6 @@ class PortableCall {
 
   initialize() {
     const instance = new WebAssembly.Instance(this.module);
-    const { memory, voyd_adapter_alloc, voyd_adapter_call } = instance.exports;
-    if (
-      !(memory instanceof WebAssembly.Memory) ||
-      typeof voyd_adapter_alloc !== "function" ||
-      typeof voyd_adapter_call !== "function"
-    )
-      throw new Error("Invalid portable adapter exports");
     this.instance = instance;
     return instance;
   }

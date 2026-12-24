@@ -1,8 +1,9 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import {
   VOYD_PACKAGE_ADAPTER_ABI,
+  readPortableVoydPackageAdapterContract,
   voydInterfaceFingerprint,
   type VoydPackageAdapterContract,
 } from "@voyd-lang/package-adapter";
@@ -17,13 +18,19 @@ export const generate = async ({
   kind,
   path,
   out,
+  check,
+  portable,
   pkgDirs,
 }: {
   kind: "adapter" | "registry";
   path: string;
   out?: string;
+  check?: boolean;
+  portable?: string;
   pkgDirs: string[];
 }) => {
+  if (portable && (kind !== "adapter" || !check))
+    throw new Error("--portable requires generate adapter --check");
   const entryPath = entryFile(path, kind === "adapter");
   const result = await createSdk().compile({ entryPath, pkgDirs });
   checkCompilation(result);
@@ -38,18 +45,21 @@ export const generate = async ({
       startDir: dirname(entryPath),
     });
     const target = resolve(out ?? "generated/voyd-adapters.ts");
-    await mkdir(dirname(target), { recursive: true });
     const entries = await Promise.all(
-      providers.map(async (provider) =>
-        provider.kind === "portable"
-          ? {
-              interfaces: provider.interfaces,
-              wasm: (await readFile(provider.file)).toString("base64"),
-            }
-          : provider,
-      ),
+      providers.map(async (provider) => {
+        if (provider.kind === "javascript") return provider;
+        const bytes = await readFile(provider.file);
+        const descriptor = readPortableVoydPackageAdapterContract(bytes);
+        for (const id of provider.interfaces)
+          if (!descriptor.interfaces.some((entry) => entry.interfaceId === id))
+            throw new Error(`Missing interface ${id} in ${provider.file}`);
+        return {
+          interfaces: provider.interfaces,
+          wasm: bytes.toString("base64"),
+        };
+      }),
     );
-    await writeFile(target, renderRegistry(entries));
+    await output(target, renderRegistry(entries), check);
     console.log(target);
     return;
   }
@@ -78,14 +88,48 @@ export const generate = async ({
     ...(await renderRust(contract)),
   };
   const target = resolve(out ?? "generated/voyd-adapter");
-  await mkdir(target, { recursive: true });
   await Promise.all(
     Object.entries(files).map(([name, content]) =>
-      writeFile(join(target, name), content),
+      output(join(target, name), content, check),
     ),
   );
+  if (check) {
+    const obsolete = (await readdir(target)).filter(
+      (name) =>
+        /^(?:interface(?:-\d+)?\.wit|voyd_portable\.rs)$/.test(name) &&
+        !Object.hasOwn(files, name),
+    );
+    if (obsolete.length)
+      throw new Error(
+        `Remove obsolete bindings from ${target}: ${obsolete.join(", ")}`,
+      );
+  }
+  if (portable) {
+    const embedded = readPortableVoydPackageAdapterContract(
+      await readFile(portable),
+    );
+    if (
+      JSON.stringify(embedded.interfaces) !==
+      JSON.stringify(contract.interfaces)
+    )
+      throw new Error(
+        `Stale contract in ${portable}. Rebuild the portable adapter.`,
+      );
+  }
   console.log(target);
 };
+
+async function output(path: string, content: string, check?: boolean) {
+  if (check) {
+    if (!existsSync(path) || (await readFile(path, "utf8")) !== content)
+      throw new Error(
+        `Missing or stale generated file ${path}. Run generate without --check.`,
+      );
+    return;
+  }
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, content);
+}
 
 const packageName = async (file: string): Promise<string> => {
   for (let dir = dirname(file); ; dir = dirname(dir)) {

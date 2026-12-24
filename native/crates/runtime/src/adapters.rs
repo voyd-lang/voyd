@@ -118,7 +118,7 @@ impl Registry {
             let provider = self
                 .providers
                 .get(id)
-                .with_context(|| format!("Missing native package adapter for {id}"))?;
+                .with_context(|| format!("Missing native package adapter for {id}. For a standalone image, rebuild with --include-adapter {id}"))?;
             access.providers.insert(id.clone(), provider.clone());
         }
         access.capabilities.extend(capabilities.iter().cloned());

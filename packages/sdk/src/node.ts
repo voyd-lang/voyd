@@ -54,5 +54,6 @@ export type {
   WebServer,
 } from "./web.js";
 export { formatVoydStack } from "./debug.js";
+export { runTests as runTestCases } from "./tests.js";
 export type * from "./shared.js";
 export { VoydPanic, restrictVoydPackageAdapter } from "./shared.js";

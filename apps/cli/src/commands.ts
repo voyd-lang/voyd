@@ -41,7 +41,7 @@ export const createCli = (): Command => {
     .option("-r, --run", "compile and invoke a public function")
     .option("--run-wasm", "run an emitted Voyd Wasm module")
     .addOption(
-      new Option("--runtime <name>", "execution host for run and serve")
+      new Option("--runtime <name>", "execution host for run, serve and test")
         .choices(["node", "native"])
         .default("node"),
     )
@@ -245,12 +245,19 @@ const addGenerateCommand = (cli: Command) => {
     .addArgument(new Argument("<kind>").choices(["adapter", "registry"]))
     .argument("[path]", "package file or directory", "./src")
     .option("--out <path>", "adapter directory or registry file")
+    .option("--check", "verify generated files without writing")
+    .option(
+      "--portable <file>",
+      "also verify a portable module's contract with adapter --check",
+    )
     .action(async (kind, path, options) => {
       const { generate } = await import("./generate.js");
       await generate({
         kind,
         path,
         out: options.out,
+        check: options.check || cli.opts<Options>().check,
+        portable: options.portable,
         pkgDirs: cli.opts<Options>().pkgDir,
       });
     });

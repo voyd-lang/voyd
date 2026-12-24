@@ -70,16 +70,27 @@ export const test = async (
       }
       continue;
     }
-    const run = await withGrants(
-      entryPath,
-      {
-        ...options,
-        wasm: result.wasm,
-        machineOutput: reporter === "json",
-        sources: result.analysis.sources,
-      },
-      (grants) => result.runTests({ ...grants, filter: matches }),
-    );
+    const run =
+      options.runtime === "native"
+        ? await (
+            await import("./native.js")
+          ).testNative({
+            input: entryPath,
+            options,
+            wasm: result.wasm,
+            tests: selected,
+            machineOutput: reporter === "json",
+          })
+        : await withGrants(
+            entryPath,
+            {
+              ...options,
+              wasm: result.wasm,
+              machineOutput: reporter === "json",
+              sources: result.analysis.sources,
+            },
+            (grants) => result.runTests({ ...grants, filter: matches }),
+          );
     for (const { test: item, status, error } of run.results) {
       const title = item.title;
       const span = runtimeSpan(error) ?? item.span;

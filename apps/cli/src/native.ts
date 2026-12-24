@@ -14,6 +14,8 @@ import { homedir, tmpdir } from "node:os";
 import {
   createSdk,
   findVoydNativePackageProviders,
+  runTestCases,
+  type TestCase,
   type VoydNativePackageProvider,
 } from "@voyd-lang/sdk";
 import { linkedProject } from "./native-project.js";
@@ -80,12 +82,58 @@ export const runNative = async (
 ) => {
   const emitted = options.runWasm || (listener && extname(path) === ".wasm");
   const input = emitted ? resolve(path) : entryFile(path);
-  const args = ["--entry", options.entry];
-  if (options.args) args.push("--args", options.args.json);
+  const wasm = emitted ? await readFile(input) : await compile(input, options);
+  process.exitCode = await withRunner(
+    { input, wasm, options, emitted, listener },
+    (runner, args) => {
+      args.push("--entry", options.entry);
+      if (options.args) args.push("--args", options.args.json);
+      if (options.measure) args.push("--measure");
+      return command(runner, args);
+    },
+  );
+};
+
+type Invocation = {
+  input: string;
+  wasm: Uint8Array;
+  options: Options;
+  emitted?: boolean;
+  listener?: ListenerOptions;
+};
+
+/** Reuse one compilation and linkage per file. Give each test its own
+ * process so a trap or a stateful provider cannot affect the next test. */
+export const testNative = ({
+  tests,
+  machineOutput,
+  ...invocation
+}: Invocation & { tests: readonly TestCase[]; machineOutput: boolean }) =>
+  withRunner(invocation, (runner, args) =>
+    runTestCases(tests, async ({ entryName }) => {
+      let message = "";
+      const status = await command(runner, [...args, "--entry", entryName], {
+        machineOutput,
+        onErrorText: (chunk) => {
+          message = (message + chunk).slice(-64 * 1024);
+        },
+      });
+      if (status)
+        throw new Error(
+          message.trim() || `Native test exited with status ${status}`,
+        );
+      if (message) process.stderr.write(message);
+    }),
+  );
+
+const withRunner = async <T>(
+  { input, wasm, options, emitted, listener }: Invocation,
+  invoke: (runner: string, args: string[]) => Promise<T>,
+) => {
+  const args: string[] = [];
   if (options.allowOutput) args.push("--allow-output");
   if (options.allowInput) args.push("--allow-input");
   if (options.allowTime) args.push("--allow-time");
-  if (options.measure) args.push("--measure");
   if (listener) {
     args.push("--serve", "--host", listener.host);
     if (listener.port !== undefined) args.push("--port", String(listener.port));
@@ -96,11 +144,8 @@ export const runNative = async (
     if (listener.requestTime) args.push("--request-time");
     if (listener.client) args.push("--client", resolve(listener.client));
   }
-  await temporary(tmpdir(), async (dir) => {
+  return temporary(tmpdir(), async (dir) => {
     const file = emitted ? input : join(dir, "app.wasm");
-    const wasm = emitted
-      ? await readFile(input)
-      : await compile(input, options);
     if (!emitted) await writeFile(file, wasm);
     const providers = await findVoydNativePackageProviders({
       interfaceIds: [
@@ -130,7 +175,7 @@ export const runNative = async (
     const runner =
       (!crates.length && process.env.VOYD_NATIVE_RUNNER) ||
       (await cargo({ dir, providers: crates }));
-    process.exitCode = await command(runner, [file, ...args]);
+    return invoke(runner, [file, ...args]);
   });
 };
 
@@ -202,13 +247,13 @@ const cargo = async ({
   return join(target, "release", name + executable);
 };
 
-const temporary = async (
+const temporary = async <T>(
   parent: string,
-  run: (dir: string) => Promise<void>,
+  run: (dir: string) => Promise<T>,
 ) => {
   const dir = await mkdtemp(join(parent, ".voyd-native-"));
   try {
-    await run(dir);
+    return await run(dir);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -217,10 +262,24 @@ const temporary = async (
 const command = (
   file: string,
   args: string[],
-  settings?: { cwd: string; env: NodeJS.ProcessEnv },
+  settings: {
+    cwd?: string;
+    env?: NodeJS.ProcessEnv;
+    machineOutput?: boolean;
+    onErrorText?: (chunk: string) => void;
+  } = {},
 ) =>
   new Promise<number>((complete, reject) => {
-    const child = spawn(file, args, { ...settings, stdio: "inherit" });
+    const { machineOutput, onErrorText, ...spawnOptions } = settings;
+    const child = spawn(file, args, {
+      ...spawnOptions,
+      stdio: [
+        "inherit",
+        machineOutput ? 2 : "inherit",
+        onErrorText ? "pipe" : "inherit",
+      ],
+    });
+    if (onErrorText) child.stderr?.setEncoding("utf8").on("data", onErrorText);
     const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
     const forwards = signals.map((signal) => {
       const forward = () => child.kill(signal);
