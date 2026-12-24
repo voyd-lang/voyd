@@ -51,6 +51,27 @@ pub fn optional_payload() -> i32
   assert(not m.contains(other) and (m[OptionalKey {}] ?? 0) == 8)
   m[thin] ?? 0
 
+object Packet { count: i32, ready: bool, wide: i64, single: f32, double: f64, tag?: i32 }
+
+// The first two fields share the Wasm i32 storage type in either order.
+pub fn packet(reverse: bool) -> Packet
+  if reverse:
+    return Packet { ready: true, count: 17, wide: 9007199254740993i64, single: 0.1f32, double: 0.1, tag: 8 }
+  Packet { count: 17, ready: true, wide: 9007199254740993i64, single: 0.1f32, double: 0.1, tag: 8 }
+
+pub fn count_packet(value: Packet) -> i32 = value.count
+
+object Batch { packet: Packet, ids: Array<i32> }
+
+pub fn update_batch() -> i32
+  var batch = Batch { packet: packet(false), ids: [10] }
+  let saved = batch
+  batch.ids.push(20)
+  batch.packet.count = 3
+  assert(saved.ids.len() == 1 and batch.ids.len() == 2)
+  assert(saved.packet.count == 17 and (batch.packet.tag ?? 0) == 8)
+  batch.packet.count
+
 object Chain { index: i32, next?: Chain }
 
 fn chain(n: i32) -> Chain

@@ -45,11 +45,28 @@ export type Operation = {
   /** Complete, sorted set of capability IDs for an external declaration. */
   effects?: string[];
 };
+/** Optional accelerator for a closed callback with at most one argument.
+ * Paths use public field names, independently of object storage or DTO order.
+ * The first Wasm argument is the closure's existing vector of captures.
+ * A boolean occupies one i32 lane, with values restricted to zero or one. */
+export type ScalarSlot = {
+  path: readonly string[];
+  type: "i32" | "bool" | "f32" | "f64";
+};
+/** An optimized closure whose body is known to run in one host turn.
+ * Some signatures additionally admit a flat, multi-value Wasm entry. */
+export type CallbackEntry = {
+  version: 1;
+  captures: number;
+  scalar?: string;
+};
 export type Signature = {
   /** A quoted public name can collide with an ABI export. */
   wasmName?: string;
   /** Suspending calls return a boxed answer or a one-shot request. */
   suspending?: boolean;
+  /** The normal closure ABI remains available on every optimized module. */
+  callback?: CallbackEntry;
   params: TypeId[];
   result: TypeId;
   effects: string[];

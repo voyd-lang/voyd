@@ -111,6 +111,148 @@ pub fn main() -> i32
       expect(w.main()).toBe(42);
     });
 
+    it("retains the generic callback ABI alongside a scalar entry for a host effect", () => {
+      const result = compile({
+        entryPath: "src/main.voyd",
+        optimize,
+        source: `@effect(id: "test.job")
+trait Job
+  @operation(id: "test.job.run")
+  fn run(self, work: fn(i32) -> i32) -> i32
+
+pub fn main(offset: i32): Job -> i32
+  Job::run((n: i32) => n + offset)`,
+      });
+      if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
+      const { wasm, artifact } = result;
+      const w = instantiate(new WebAssembly.Module(Uint8Array.from(wasm)));
+      const request = w.main(2);
+      const fn = w.$at(w.$args(request), 0);
+      const captures = w.$captures(fn);
+      const target = Number(w.$target(fn));
+      const { callback } = artifact.functions[artifact.strings[target]];
+      if (optimize) {
+        expect(callback).toMatchObject({ version: 1, captures: 1 });
+        expect(w[callback!.scalar!](captures, 40)).toBe(42);
+      } else expect(callback).toBeUndefined();
+      const args = w.$vec(2);
+      w.$put(args, 0, w.$at(captures, 0));
+      w.$put(args, 1, w["$box.i32"](40));
+      expect(w["$unbox.i32"](w.$resume(request, w.$apply(target, args)))).toBe(
+        42,
+      );
+    });
+
+    it("specializes value witnesses before planning direct and resumable calls", () => {
+      const source = `trait Score
+  fn points(self) -> i32
+impl Score for i32
+  fn points(self) -> i32 = self
+impl Score for f64
+  fn points(self) -> i32 = self.to_i32() + 1
+
+trait Twice
+  fn twice(self) -> i32
+impl Twice for Score
+  fn twice(self) -> i32 = self.points() * 2
+
+fn double(value: Twice) -> i32 = value.twice()
+pub fn nested() -> i32
+  let base: Score = 20
+  let saved = base
+  let other: Score = 10.0
+  saved.points() + double(other)
+
+trait Total
+  fn total(self) -> i32
+  fn bump(~self) -> void
+object Holder { n: i32 }
+impl Total for Holder
+  fn total(self) -> i32 = self.n
+  fn bump(~self) -> void
+    self.n += 1
+
+fn invoke(value: Total) -> i32 = value.total()
+pub fn projected() -> i32
+  var base: Total & { n: i32 } = Holder { n: 20 }
+  let wrapped: Total & { n: Score } = base
+  base.bump()
+  invoke(wrapped) + wrapped.n.points() + base.total()
+
+trait Wait
+  resume fn answer(self, n: i32) -> i32
+trait Respond
+  fn compute(self, n: i32): Wait -> i32
+impl Respond for i32
+  fn compute(self, n: i32): Wait -> i32 = Wait::answer(self + n)
+
+pub fn compute(value: Respond): Wait -> i32 = value.compute(Wait::answer(1))
+pub fn paused(): Wait -> i32 = compute(40)
+
+trait Hop
+  fn next(self) -> i32
+impl Hop for i32
+  fn next(self) -> i32
+    if self == 0 then: 42 else: go(self - 1)
+fn go(value: Hop) -> i32 = value.next()
+pub fn tail(n: i32) -> i32 = go(n)`;
+      const result = compile({ entryPath: "src/main.voyd", source, optimize });
+      if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
+      const { artifact, wasm } = result;
+      const w = instantiate(new WebAssembly.Module(Uint8Array.from(wasm)));
+      const dispatches = artifact.sites
+        .filter((site) => site.op === "dispatch")
+        .map(({ span }) => source.slice(span.start, span.end));
+      expect(dispatches).toEqual(
+        expect.arrayContaining([
+          "self.points()",
+          "wrapped.n.points()",
+          "base.bump()",
+        ]),
+      );
+      for (const call of [
+        "saved.points()",
+        "value.twice()",
+        "value.total()",
+        "value.compute(Wait::answer(1))",
+        "value.next()",
+      ])
+        expect(dispatches.includes(call), call).toBe(!optimize);
+
+      // One call stops at a trait-on-trait implementation. Another must
+      // skip the outer field adapter and reach the original copied Holder.
+      expect(w.nested()).toBe(42);
+      expect(w.projected()).toBe(61);
+      expect(!!artifact.exports.tail?.suspending).toBe(!optimize);
+      const tail = w.tail(1024);
+      expect(optimize ? tail : w["$unbox.i32"](tail)).toBe(42);
+
+      // Both the argument and the target can suspend. Each runs once.
+      let outcome = w.paused();
+      for (const [input, reply] of [
+        [1, 2],
+        [42, 7],
+      ]) {
+        expect(w.$status(outcome)).toBe(1);
+        expect(w["$unbox.i32"](w.$at(w.$args(outcome), 0))).toBe(input);
+        outcome = w.$resume(outcome, w["$box.i32"](reply));
+      }
+      expect(w.$status(outcome)).toBe(0);
+      expect(w["$unbox.i32"](outcome)).toBe(7);
+
+      // The low-level entry can receive a malformed receiver. Its argument
+      // must still execute before witness resolution reports the error.
+      const missing = w.compute(w["$box.i32"](40));
+      expect(w.$status(missing)).toBe(1);
+      const site = panic(
+        w,
+        () => w.$resume(missing, w["$box.i32"](2)),
+        /Missing trait implementation/,
+      );
+      const { start, end } = artifact.sites[site]!.span;
+      expect(source.slice(start, end)).toBe("value.compute(Wait::answer(1))");
+    });
+
     it("stores native arguments in WasmGC collections without runtime imports", () => {
       const types = ["i32", "bool", "i64", "f32", "f64", "String"];
       const functions = types.map((type) =>

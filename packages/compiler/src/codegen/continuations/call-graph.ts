@@ -1,5 +1,5 @@
-/** Functions use their ids. An indirect call goes through a node for its
- * number of explicit arguments. Sharing that node keeps the graph linear
+/** Functions use their ids. A closure call goes through a numeric vertex
+ * for its possible targets. Sharing that vertex keeps the graph linear
  * even when many closure values can reach many call sites. */
 type Vertex = string | number;
 type Edges = Map<Vertex, Set<Vertex>>;

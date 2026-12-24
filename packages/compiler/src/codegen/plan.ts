@@ -13,11 +13,14 @@ import type {
   Span,
 } from "../semantics/codegen-view/index.js";
 import { analyzeSuspension } from "./continuations/analysis.js";
+import { planAggregates, type AggregatePlan } from "./aggregates.js";
 import type { ContinuationBackend, EmitBody } from "./continuations/backend.js";
 import { emitFunction } from "./function.js";
 import { mapChildren } from "./ir-children.js";
 import { promoteCells } from "./promote-cells.js";
+import { planCallbacks, type ScalarEntries } from "./scalar-entry.js";
 import type { Names } from "./wasm/contract.js";
+import { RecordLayouts } from "./wasm/record-layouts.js";
 
 type PlannedFunction = { fn: FunctionView; emit: EmitBody };
 
@@ -28,6 +31,11 @@ export class Program implements Names {
   readonly strings = [""];
   readonly artifact: Artifact;
   readonly bodies: PlannedFunction[];
+  readonly optimize: boolean;
+  readonly layouts: RecordLayouts;
+  readonly aggregates?: AggregatePlan;
+  readonly scalarEntries: ScalarEntries;
+  readonly instrument: boolean;
   readonly indirect = new Set<string>();
   private readonly indices = new Map([["", 0]]);
   private readonly symbols = new Map<string, string>();
@@ -35,9 +43,11 @@ export class Program implements Names {
 
   constructor(
     view: ProgramCodegenView,
-    readonly instrument: boolean,
+    options: { instrument?: boolean; optimize?: boolean },
     readonly backend: ContinuationBackend,
   ) {
+    this.instrument = !!options.instrument;
+    this.optimize = !!options.optimize;
     const functions = view.functions.map(promoteCells);
     for (const fn of functions) {
       if (!fn.id || fn.id.includes("\0") || this.symbols.has(fn.id))
@@ -55,7 +65,10 @@ export class Program implements Names {
         `${Program.sourcePrefix}${this.id(fn.id) - 1}.${label}`,
       );
     }
-    const { resumable, suspends } = analyzeSuspension(functions);
+    const { resumable, suspends } = analyzeSuspension(
+      functions,
+      this.optimize ? view.types : undefined,
+    );
     const signature = (fn: FunctionView): Signature => ({
       params: fn.params,
       result: fn.result,
@@ -72,7 +85,7 @@ export class Program implements Names {
       ),
       exports: planExports(functions, signature),
       tests: view.tests,
-      instrument,
+      instrument: this.instrument,
     };
     visitWitnesses(view.types, (id) => this.indirect.add(id));
     this.bodies = functions.map((fn) => {
@@ -86,6 +99,21 @@ export class Program implements Names {
         emit: (runtime, locations) => emitFunction(runtime, fn, locations),
       };
     });
+    const callbacks = this.optimize ? planCallbacks(this.artifact) : undefined;
+    this.scalarEntries = callbacks?.entries ?? new Map();
+    this.layouts = new RecordLayouts(
+      this.artifact,
+      this.optimize,
+      callbacks?.records,
+    );
+    if (this.optimize)
+      this.aggregates = planAggregates({
+        functions,
+        types: view.types,
+        resumable,
+        indirect: this.indirect,
+        instrument: this.instrument,
+      });
   }
 
   exportNames(fn: FunctionView): string[] {

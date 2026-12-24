@@ -80,7 +80,7 @@ function runtimeHelpers(program: Program) {
     outcomes(program),
     program.backend.helpers(program),
     records(program),
-    collections(program),
+    collections(program, program.optimize ? artifact.types : undefined),
     tables(program),
     text(program),
     numericText ? floats(program) + format(program) : "",

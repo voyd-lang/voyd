@@ -1,4 +1,5 @@
 import { Kind, type Names } from "./contract.js";
+import { updateRecord } from "./records-typed.js";
 
 /** A place has one mutable root cell. A projection stores its parent place
  * and a field token (zero for a trait payload), never a stale parent value.
@@ -58,6 +59,7 @@ export function places(r: Names): string {
 
     (func $record.updated (param $old eqref) (param $key i32) (param $v eqref) (result eqref)
       (local $src eqref) (local $dst eqref)
+      ${updateRecord(r)}
       (local.set $src (call $values (local.get $old)))
       (local.set $dst (call $vec (call $len (local.get $src))))
       (array.copy $Vec $Vec

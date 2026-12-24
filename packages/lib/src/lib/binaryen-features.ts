@@ -7,5 +7,6 @@ export const VOYD_BINARYEN_FEATURES =
   binaryen.Features.BulkMemory |
   binaryen.Features.BulkMemoryOpt |
   binaryen.Features.ReferenceTypes |
+  binaryen.Features.Multivalue |
   binaryen.Features.TailCall |
   binaryen.Features.SignExt;

@@ -2,13 +2,15 @@ import { Kind, type Names } from "./contract.js";
 import { places } from "./records-places.js";
 import { snapshots } from "./records-snapshots.js";
 import { traits } from "./records-traits.js";
+import { projectRecord, typedRecords } from "./records-typed.js";
 
-/** Records have parallel immutable vectors. Keys are interned names, never
- * user-controlled offsets. A tuple needs only the positional value vector.
- * Both layouts can preserve extra fields behind a narrower structural view. */
+/** The generic representation uses parallel immutable vectors. Typed
+ * records project the same vectors on demand, preserving every field
+ * behind a narrower structural view. Tuples need only positional values. */
 export function records(r: Names): string {
   return `
     (type $Record (struct (field $keys eqref) (field $values eqref)))
+    ${typedRecords(r)}
 
     (func $record (param $type i32) (param $keys eqref) (param $values eqref) (result eqref)
       (call $obj (i32.const ${Kind.Record}) (local.get $type)
@@ -18,11 +20,13 @@ export function records(r: Names): string {
       (call $obj (i32.const ${Kind.Tuple}) (local.get $type) (local.get $items)))
 
     (func $keys (param $v eqref) (result eqref)
+      ${projectRecord(r, "keys")}
       (struct.get $Record $keys (ref.cast (ref $Record) (call $data (local.get $v)))))
 
     (func $values (param $v eqref) (result eqref)
       (if (i32.eq (call $kind (local.get $v)) (i32.const ${Kind.Tuple}))
         (then (return (call $data (local.get $v)))))
+      ${projectRecord(r, "values")}
       (struct.get $Record $values (ref.cast (ref $Record) (call $data (local.get $v)))))
 
     (func $record.index (param $v eqref) (param $name i32) (result i32)
@@ -59,7 +63,7 @@ export function records(r: Names): string {
     ${variants(r)}
     ${traits(r)}
     ${places(r)}
-    ${snapshots}
+    ${snapshots(r)}
   `;
 }
 

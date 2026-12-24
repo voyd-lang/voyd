@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { IR } from "../../semantics/codegen-view/index.js";
+import type { FunctionView, IR } from "../../semantics/codegen-view/index.js";
+import { analyzeSuspension } from "../continuations/analysis.js";
 import { planFlow } from "../continuations/flow.js";
 
 const span = { file: "flow.voyd", start: 3, end: 10 };
@@ -49,6 +50,70 @@ const flow = (body: IR, params: string[] = [], result = body.type) =>
   );
 
 describe("continuation flow", () => {
+  it("groups compatible callbacks even when results widen or signatures are erased", () => {
+    const fn = (id: string, params: string[], body: IR): FunctionView => ({
+      id,
+      params,
+      body,
+      span,
+      result: body.type,
+      locals: [],
+      effects: [],
+      exportNames: [],
+    });
+    const closure = (name: string, type: string): IR => ({
+      kind: "runtime",
+      op: "closure",
+      type,
+      args: [],
+      data: { name },
+      span,
+    });
+    const invoke: IR = {
+      kind: "runtime",
+      op: "invoke",
+      type: "Wide",
+      span,
+      args: [get(0, "request"), get(1, "i32")],
+    };
+    const build = (other: string) => [
+      fn("other", [other], {
+        kind: "runtime",
+        op: "perform",
+        type: "Small",
+        span,
+        args: [],
+      }),
+      fn("sync", ["i32"], get(0)),
+      fn(
+        "make",
+        [],
+        block(closure("other", "otherType"), closure("sync", "pureType")),
+      ),
+      fn("caller", ["request", "i32"], invoke),
+    ];
+    const signature = (input: string, result: string) => ({
+      kind: "fn" as const,
+      args: [input, result],
+      name: "callback",
+    });
+    const common = {
+      request: signature("i32", "Wide"),
+      pureType: signature("i32", "i32"),
+    };
+    const analyze = (input: string) =>
+      analyzeSuspension(build(input), {
+        ...common,
+        otherType: signature(input, "Small"),
+      });
+    expect(analyze("String").suspends(invoke)).toBe(false);
+    expect(analyze("i32").suspends(invoke)).toBe(true);
+    expect(analyzeSuspension(build("String"), common).suspends(invoke)).toBe(
+      true,
+    );
+    expect(analyzeSuspension(build("String")).suspends(invoke)).toBe(true);
+  });
+
   it("stages earlier operands before a later argument mutates storage and waits", () => {
     const observe = call("observe", [get(1)]);
     const wait = call("wait", [get(0)]);

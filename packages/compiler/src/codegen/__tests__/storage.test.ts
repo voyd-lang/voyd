@@ -13,6 +13,7 @@ type Functions = Record<string, (...args: unknown[]) => unknown>;
 describe.each([false, true])("WasmGC storage (optimize %s)", (optimize) => {
   let module: WebAssembly.Module;
   let tokens: readonly string[];
+  let wasmText: string;
 
   beforeAll(() => {
     const result = compile({
@@ -20,11 +21,13 @@ describe.each([false, true])("WasmGC storage (optimize %s)", (optimize) => {
       entryPath: "src/storage.voyd",
       instrument: true,
       optimize,
+      emitWasmText: true,
     });
     if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
     module = new WebAssembly.Module(Uint8Array.from(result.wasm));
     expect(WebAssembly.Module.imports(module)).toEqual([]);
     tokens = result.artifact.strings;
+    wasmText = result.wasmText!;
   });
 
   // Fresh instances isolate measurement and panic state. The tests use the
@@ -59,6 +62,44 @@ describe.each([false, true])("WasmGC storage (optimize %s)", (optimize) => {
     const w = instance();
     expect(w.optional_payload()).toBe(7);
     expect(w.recursive_key(8192)).toBe(42);
+  });
+
+  it("projects native fields in initialization order and accepts generic host records", () => {
+    const w = instance();
+    // Identical Wasm storage widths do not imply identical names or tags.
+    const slots = ["i32", "i32", "i64", "f32", "f64", "eqref"]
+      .map((type, i) => `(field $f${i} ${type})`)
+      .join(" ");
+    expect(wasmText.includes(slots)).toBe(optimize);
+    for (const reverse of [false, true]) {
+      const packet = w.packet(reverse);
+      const keys = w.$keys(packet);
+      const values = w.$values(packet);
+      const prefix = reverse ? ["ready", "count"] : ["count", "ready"];
+      const names = [...prefix, "wide", "single", "double", "tag"];
+      const types = [
+        ...(reverse ? ["bool", "i32"] : ["i32", "bool"]),
+        "i64",
+        "f32",
+        "f64",
+        "Some<i32>",
+      ];
+      expect(w.$len(keys)).toBe(names.length);
+      expect(w.$len(values)).toBe(names.length);
+      names.forEach((name, i) => {
+        expect(w["$unbox.i32"](w.$at(keys, i))).toBe(tokens.indexOf(name));
+        expect(w.$type(w.$at(values, i))).toBe(tokens.indexOf(types[i]!));
+      });
+      expect(w["$unbox.i64"](w.$at(values, 2))).toBe(9007199254740993n);
+      expect(w["$unbox.f32"](w.$at(values, 3))).toBe(Math.fround(0.1));
+      expect(w["$unbox.f64"](w.$at(values, 4))).toBe(0.1);
+      expect(w.count_packet(packet)).toBe(17);
+      expect(w.count_packet(w.$record(w.$type(packet), keys, values))).toBe(17);
+    }
+  });
+
+  it("detaches nested collections before updating a record through a lens", () => {
+    expect(instance().update_batch()).toBe(3);
   });
 
   it("keeps both cursors on the prior deque slots during wrapped growth", () => {
@@ -120,7 +161,7 @@ it("re-reads nested witnesses when a field lens outlives receiver replacement", 
   // the storage implementation directly, exposing only this test's helpers.
   const program = new Program(
     { functions: [], types: {}, tests: [] },
-    false,
+    {},
     gcContinuations,
   );
   const span = { file: "witness.voyd", start: 0, end: 1 };

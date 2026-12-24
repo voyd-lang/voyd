@@ -1,4 +1,5 @@
 import { Kind, type Names } from "./contract.js";
+import { projectRecord } from "./records-typed.js";
 
 /** A trait stores its concrete witness independently from its payload's
  * runtime tag. The same variant can be dispatched through a union witness or
@@ -18,6 +19,20 @@ export function traits(r: Names): string {
 
     (func $trait.value (param $v eqref) (result eqref)
       (call $at (call $data (local.get $v)) (i32.const 1)))
+
+    ;; A direct call can still require forwarding across outer witnesses.
+    ;; A zero key means the compiler proved the outermost layer matches.
+    (func $trait.receiver (param $s i32) (param $v eqref) (param $key i32) (result eqref)
+      (if (i32.eqz (local.get $key))
+        (then (return_call $trait.value (local.get $v))))
+      (loop $witness
+        (if (i32.ne (call $kind (local.get $v)) (i32.const ${Kind.Trait}))
+          (then (call $fail (local.get $s) (i32.const ${r.id("Missing trait implementation")}))))
+        (if (i32.eq (local.get $key)
+              (call $unbox.i32 (call $at (call $data (local.get $v)) (i32.const 0))))
+          (then (return_call $trait.value (local.get $v))))
+        (local.set $v (call $trait.value (local.get $v)))
+        (br $witness)))
 
     (func $trait.site (param $v eqref) (result i32)
       (call $unbox.i32 (call $at (call $data (local.get $v)) (i32.const 2))))
@@ -47,6 +62,7 @@ export function traits(r: Names): string {
         (if (local.get $project)
           (then (return_call $sync (local.get $project) (array.new_fixed $Vec 1 (local.get $v)))))
         (br $witness)))
+      ${projectRecord(r, "field")}
       (call $at (call $values (local.get $v)) (call $record.index (local.get $v) (local.get $name))))
 
     ;; An exact projected assignment replaces the payload and retains every

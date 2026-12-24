@@ -62,11 +62,15 @@ export function text(r: Names): string {
       (call $some (local.get $s) (call $box.i32 (local.get $b))))
 
     (func $op.bytes_at (param $s i32) (param $a eqref) (result eqref)
+      (call $box.i32 (call $bytes.at (local.get $s) (call $at (local.get $a) (i32.const 0))
+        (call $unbox.i32 (call $at (local.get $a) (i32.const 1))))))
+
+    (func $bytes.at (param $s i32) (param $value eqref) (param $index i32) (result i32)
       (local $b i32)
-      (local.set $b (call $text.lookup (local.get $a)))
+      (local.set $b (call $byte (local.get $value) (local.get $index)))
       (if (i32.lt_s (local.get $b) (i32.const 0))
         (then (call $fail (local.get $s) (i32.const ${r.id("Bytes index out of bounds")}))))
-      (call $box.i32 (local.get $b)))
+      (local.get $b))
 
     (func $op.bytes_slice (param $s i32) (param $a eqref) (result eqref)
       (call $text.sliceBytes (local.get $s) (local.get $a) (i32.const 0)))
@@ -119,12 +123,14 @@ function append(r: Names): string {
           (i32.const 0) (i32.const 0) (i32.const 1))))
 
     (func $op.byte_buffer_push (param $s i32) (param $a eqref) (result eqref)
-      (local $place eqref) (local $buffer eqref) (local $b i32)
-      (local $v (ref null $TextSpan)) (local $n i32) (local $replace i32)
-      (local.set $b (call $unbox.i32 (call $at (local.get $a) (i32.const 1))))
+      (call $bytes.push (local.get $s) (call $at (local.get $a) (i32.const 0))
+        (call $unbox.i32 (call $at (local.get $a) (i32.const 1))))
+      (ref.null eq))
+
+    (func $bytes.push (param $s i32) (param $place eqref) (param $b i32)
+      (local $buffer eqref) (local $v (ref null $TextSpan)) (local $n i32) (local $replace i32)
       (if (i32.gt_u (local.get $b) (i32.const 255))
         (then (call $fail (local.get $s) (i32.const ${r.id("Byte is out of range")}))))
-      (local.set $place (call $at (local.get $a) (i32.const 0)))
       (local.set $buffer (call $read (local.get $place)))
       (local.set $v (call $text.span (local.get $buffer)))
       (local.set $n (struct.get $TextSpan $length (local.get $v)))
@@ -138,8 +144,7 @@ function append(r: Names): string {
       (array.set $Bytes (struct.get $TextSpan $bytes (local.get $v)) (local.get $n) (local.get $b))
       (if (local.get $replace)
         (then (call $write (local.get $place)
-          (call $obj (i32.const ${Kind.Text}) (call $type (local.get $buffer)) (local.get $v)))))
-      (ref.null eq))
+          (call $obj (i32.const ${Kind.Text}) (call $type (local.get $buffer)) (local.get $v))))))
   `;
 }
 

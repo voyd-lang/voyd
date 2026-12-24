@@ -30,6 +30,31 @@
     "rationale": "The playground owns preview state, output capture, source links and safe defaults for bundled examples."
   },
   {
+    "file": "packages/compiler/src/codegen/__tests__/aggregates.test.ts",
+    "owner": "compiler-implementation",
+    "disposition": "compiler-local-with-portable-signal",
+    "rationale": "The emitter selects flattened private signatures and multivalue results, stages initializers and boxes escapes. Portable cases observe defaults, wide values and closures.",
+    "reviewed": "2026-12-23",
+    "portableCaseIds": [
+      "runtime.wide-values.generic-round-trip",
+      "runtime.wide-values.closures",
+      "runtime.wide-values.defaults",
+      "effects.suspension.defaults"
+    ]
+  },
+  {
+    "file": "packages/compiler/src/codegen/__tests__/collections.test.ts",
+    "owner": "compiler-implementation",
+    "disposition": "compiler-local-with-portable-signal",
+    "rationale": "Compiler tests distinguish typed backing stores, optional fusion and proved iterator rewrites from their generic fallbacks. Portable cases check snapshot and iteration behavior.",
+    "reviewed": "2026-12-23",
+    "portableCaseIds": [
+      "runtime.wide-values.array-growth",
+      "runtime.iteration.shared-elements",
+      "runtime.iteration.fixed-storage"
+    ]
+  },
+  {
     "file": "packages/compiler/src/codegen/__tests__/emit.test.ts",
     "owner": "compiler-implementation",
     "disposition": "compiler-local-with-portable-signal",

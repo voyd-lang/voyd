@@ -1,9 +1,17 @@
 import { Kind, type Names } from "./contract.js";
+import type { Artifact } from "../../semantics/codegen-view/index.js";
 import { iteration } from "./collections-iteration.js";
+import { elements } from "./collections-elements.js";
 import { storage } from "./collections-storage.js";
 
-export function collections(r: Names): string {
-  return [storage, sequences(r), slices(r), iteration(r)].join("\n");
+export function collections(r: Names, types?: Artifact["types"]): string {
+  return [
+    storage,
+    elements(r, types),
+    sequences(r),
+    slices(r),
+    iteration(r),
+  ].join("\n");
 }
 
 function sequences(r: Names): string {
@@ -25,28 +33,46 @@ function sequences(r: Names): string {
       (call $op.array_len (local.get $s) (local.get $a)))
 
     (func $op.array_get (param $s i32) (param $a eqref) (result eqref)
-      (local $value eqref) (local $index i32)
-      (local.set $value (call $at (local.get $a) (i32.const 0)))
-      (local.set $index (call $unbox.i32 (call $at (local.get $a) (i32.const 1))))
-      (if (result eqref) (i32.lt_u (local.get $index) (call $size (local.get $value)))
-        (then (call $some (local.get $s) (call $copy (call $item (local.get $value) (local.get $index)))))
+      (call $array.get (local.get $s) (call $at (local.get $a) (i32.const 0))
+        (call $unbox.i32 (call $at (local.get $a) (i32.const 1)))))
+
+    (func $array.inBounds (param $value eqref) (param $index i32) (result i32)
+      (i32.lt_u (local.get $index) (call $size (local.get $value))))
+
+    ;; Raw read after a logical bounds check. The caller snapshots the
+    ;; result. Unlike a deque, an Array or FixedArray starts at slot zero.
+    (func $array.item (param $value eqref) (param $index i32) (result eqref)
+      (call $slots.load (struct.get $Ring $items (call $ring.ref (local.get $value)))
+        (local.get $index)))
+
+    (func $array.get (param $s i32) (param $value eqref) (param $index i32) (result eqref)
+      (if (result eqref) (call $array.inBounds (local.get $value) (local.get $index))
+        (then (call $some (local.get $s) (call $copy (call $array.item (local.get $value) (local.get $index)))))
         (else (call $none))))
 
     (func $op.fixed_get (param $s i32) (param $a eqref) (result eqref)
       (call $op.array_get (local.get $s) (local.get $a)))
 
     (func $op.array_set (param $s i32) (param $a eqref) (result eqref)
-      (local $place eqref) (local $index i32) (local $value eqref) (local $source eqref)
-      (local.set $place (call $at (local.get $a) (i32.const 0)))
-      (local.set $source (call $read (local.get $place)))
-      (local.set $index (call $unbox.i32 (call $at (local.get $a) (i32.const 1))))
-      (if (i32.ge_u (local.get $index) (call $size (local.get $source)))
-        (then (call $fail (local.get $s) (i32.const ${r.id("Array index out of bounds")}))))
-      (local.set $value (call $copy (call $at (local.get $a) (i32.const 2))))
-      (array.set $Vec
-        (struct.get $Ring $items (call $ring.writable (local.get $place) (local.get $source) (i32.const 0)))
-        (local.get $index) (local.get $value))
+      (call $array.set (local.get $s) (call $at (local.get $a) (i32.const 0))
+        (call $unbox.i32 (call $at (local.get $a) (i32.const 1)))
+        (call $at (local.get $a) (i32.const 2)))
       (ref.null eq))
+
+    (func $array.checked (param $s i32) (param $place eqref) (param $index i32) (result eqref)
+      (local $source eqref)
+      (local.set $source (call $read (local.get $place)))
+      (if (i32.eqz (call $array.inBounds (local.get $source) (local.get $index)))
+        (then (call $fail (local.get $s) (i32.const ${r.id("Array index out of bounds")}))))
+      (local.get $source))
+
+    (func $array.set (param $s i32) (param $place eqref) (param $index i32) (param $value eqref)
+      (local $source eqref)
+      (local.set $source (call $array.checked (local.get $s) (local.get $place) (local.get $index)))
+      (local.set $value (call $copy (local.get $value)))
+      (call $slots.store
+        (struct.get $Ring $items (call $ring.writable (local.get $place) (local.get $source) (i32.const 0)))
+        (local.get $index) (local.get $value)))
 
     (func $op.array_push (param $s i32) (param $a eqref) (result eqref)
       (call $push (call $at (local.get $a) (i32.const 0)) (call $at (local.get $a) (i32.const 1)))
@@ -74,11 +100,11 @@ function sequences(r: Names): string {
 function slices(r: Names): string {
   return `
     ;; Only Array and FixedArray expose ranges. Their storage always starts at zero.
-    (func $array.part (param $source eqref) (param $start i32) (param $count i32) (result (ref $Vec))
-      (local $out (ref $Vec))
-      (local.set $out (array.new_default $Vec (local.get $count)))
-      (array.copy $Vec $Vec (local.get $out) (i32.const 0)
-        (struct.get $Ring $items (call $ring.ref (local.get $source)))
+    (func $array.part (param $source eqref) (param $start i32) (param $count i32) (result (ref array))
+      (local $items (ref array)) (local $out (ref array))
+      (local.set $items (struct.get $Ring $items (call $ring.ref (local.get $source))))
+      (local.set $out (call $slots.allocate (local.get $items) (local.get $count)))
+      (call $slots.copy (local.get $out) (i32.const 0) (local.get $items)
         (local.get $start) (local.get $count))
       (local.get $out))
 
@@ -99,14 +125,14 @@ function slices(r: Names): string {
       (if (i32.or (i32.gt_u (local.get $start) (local.get $end))
                   (i32.gt_u (local.get $end) (call $size (local.get $source))))
         (then (call $fail (local.get $s) (i32.const ${r.id("Array slice out of bounds")}))))
-      (call $array (call $siteType (local.get $s))
+      (call $array.wrap (call $siteType (local.get $s))
         (call $array.part (local.get $source) (local.get $start)
           (i32.sub (local.get $end) (local.get $start)))))
 
     (func $op.fixed_new (param $s i32) (param $a eqref) (result eqref)
       (local $source eqref)
       (local.set $source (call $at (local.get $a) (i32.const 0)))
-      (call $array (call $siteType (local.get $s))
+      (call $array.wrap (call $siteType (local.get $s))
         (call $array.part (local.get $source) (i32.const 0) (call $size (local.get $source)))))
 
     ;; Unsigned comparisons reject negative offsets and lengths. Subtract from
@@ -119,7 +145,7 @@ function slices(r: Names): string {
 
     (func $op.fixed_copy (param $s i32) (param $a eqref) (result eqref)
       (local $dst eqref) (local $selection eqref) (local $source eqref)
-      (local $start i32) (local $to i32) (local $count i32) (local $out (ref $Vec))
+      (local $start i32) (local $to i32) (local $count i32) (local $out (ref array))
       (local.set $dst (call $at (local.get $a) (i32.const 0)))
       (local.set $selection (call $at (local.get $a) (i32.const 1)))
       (local.set $source (call $field (local.get $selection) (i32.const ${r.id("from")})))
@@ -131,8 +157,8 @@ function slices(r: Names): string {
             (call $array.fits (local.get $dst) (local.get $to) (local.get $count))))
         (then (call $fail (local.get $s) (i32.const ${r.id("FixedArray copy range out of bounds")}))))
       (local.set $out (call $array.part (local.get $dst) (i32.const 0) (call $size (local.get $dst))))
-      (array.copy $Vec $Vec (local.get $out) (local.get $to)
+      (call $slots.copy (local.get $out) (local.get $to)
         (struct.get $Ring $items (call $ring.ref (local.get $source))) (local.get $start) (local.get $count))
-      (call $array (call $siteType (local.get $s)) (local.get $out)))
+      (call $array.wrap (call $siteType (local.get $s)) (local.get $out)))
   `;
 }

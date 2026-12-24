@@ -5,8 +5,16 @@ import type {
   Span,
 } from "../semantics/codegen-view/index.js";
 import { fail } from "../source.js";
+import type { AggregateSignature } from "./aggregates.js";
+import {
+  aggregateOperation,
+  aggregateParameter,
+  expandArgument,
+} from "./aggregate-values.js";
 import { resultType, Runtime, valueType } from "./runtime.js";
 import { binary, literal, unary } from "./scalar.js";
+import { collectionOperation } from "./collection-ops.js";
+import { directOperation } from "./direct-ops.js";
 import type { SourceLocations } from "./source-map.js";
 
 type Expr = binaryen.ExpressionRef;
@@ -19,15 +27,13 @@ export function emitFunction(
   locations: SourceLocations,
 ): void {
   const { mod } = runtime;
-  const params = fn.params.map(valueType);
-  const result = resultType(fn.result);
   const emitter = new FunctionEmitter(runtime, fn);
   const body = emitter.body();
   const symbol = runtime.symbol(fn.id, fn.span);
   const ref = mod.addFunction(
     symbol,
-    binaryen.createType(params),
-    result,
+    binaryen.createType(emitter.params),
+    emitter.result,
     emitter.locals,
     body,
   );
@@ -38,10 +44,13 @@ export function emitFunction(
 
 export class FunctionEmitter {
   readonly spans = new Map<Expr, Span>();
+  readonly params: Type[];
+  readonly result: Type;
   readonly locals: Type[];
   readonly mod: binaryen.Module;
   readonly runtime: Runtime;
   private readonly fn: FunctionView;
+  private readonly signature?: AggregateSignature;
   private readonly loops: Loop[] = [];
   private recursive = false;
   private nextLabel = 0;
@@ -54,7 +63,14 @@ export class FunctionEmitter {
     this.runtime = runtime;
     this.mod = runtime.mod;
     this.fn = fn;
-    this.locals = fn.locals.map(valueType);
+    this.signature = runtime.program.aggregates?.signatures.get(fn.id);
+    this.params = this.signature?.params ?? fn.params.map(valueType);
+    this.result = this.signature?.result ?? resultType(fn.result);
+    this.locals = fn.locals.map(
+      (type, i) =>
+        this.signature?.slots[fn.params.length + i]?.aggregate?.wasm ??
+        valueType(type),
+    );
   }
 
   body(): Expr {
@@ -65,7 +81,7 @@ export class FunctionEmitter {
   }
 
   temporary(type: Type): number {
-    return this.prefix + this.fn.params.length + this.locals.push(type) - 1;
+    return this.prefix + this.params.length + this.locals.push(type) - 1;
   }
 
   sequence(items: Expr[]): Expr {
@@ -102,17 +118,19 @@ export class FunctionEmitter {
         }
         return literal(mod, node);
       }
-      case "get":
-        return mod.local.get(node.slot + this.prefix, this.slotType(node.slot));
+      case "get": {
+        const slot = this.slotIndex(node.slot);
+        const aggregate = this.signature?.slots[node.slot]?.aggregate;
+        if (aggregate && node.slot < this.fn.params.length)
+          return aggregateParameter(mod, slot, aggregate);
+        return mod.local.get(slot, this.slotType(node.slot));
+      }
       case "set": {
         const value = this.operand(node.value);
+        const slot = this.slotIndex(node.slot);
         return node.type === "void"
-          ? mod.local.set(node.slot + this.prefix, value)
-          : mod.local.tee(
-              node.slot + this.prefix,
-              value,
-              this.slotType(node.slot),
-            );
+          ? mod.local.set(slot, value)
+          : mod.local.tee(slot, value, this.slotType(node.slot));
       }
       case "block":
         return this.block(node.items, tail);
@@ -153,8 +171,12 @@ export class FunctionEmitter {
       case "unary":
         return unary(this, node, this.expression(node.value));
       case "call":
-        return this.call(node, tail);
       case "runtime": {
+        if (this.signature) {
+          const value = aggregateOperation(this, node);
+          if (value !== undefined) return value;
+        }
+        if (node.kind === "call") return this.call(node, tail);
         if (node.op === "panic")
           return this.panic(node.span, node.data?.name ?? "panic");
         return this.primitive(node);
@@ -174,6 +196,11 @@ export class FunctionEmitter {
   }
 
   private primitive(node: Extract<IR, { kind: "runtime" }>): Expr {
+    if (this.runtime.program.optimize) {
+      const fast =
+        directOperation(this, node) ?? collectionOperation(this, node);
+      if (fast !== undefined) return fast;
+    }
     return this.runtime.invoke(node, this.arguments(node), this.spans);
   }
 
@@ -206,12 +233,16 @@ export class FunctionEmitter {
       : this.mod.drop(value);
   }
 
+  private slotIndex(slot: number) {
+    return (this.signature?.slots[slot]?.index ?? slot) + this.prefix;
+  }
+
   private slotType(slot: number): Type {
     const id =
       this.fn.params[slot] ?? this.fn.locals[slot - this.fn.params.length];
     if (id === undefined)
       throw new Error(`Missing slot ${slot} of ${this.fn.id}`);
-    return valueType(id);
+    return this.signature?.slots[slot]?.aggregate?.wasm ?? valueType(id);
   }
 
   private loop(node: Extract<IR, { kind: "while" }>): Expr {
@@ -241,9 +272,12 @@ export class FunctionEmitter {
     if (node.args.length !== target.params.length) {
       fail(node.span, `Invalid call arity for ${symbol}`, "emit.target");
     }
-    const args = node.args.map((arg) => this.operand(arg));
-    const result = resultType(target.result);
-    if (!tail || result !== resultType(this.fn.result)) {
+    const signature = runtime.program.aggregates?.signatures.get(node.target);
+    const args = node.args.flatMap((arg, i) =>
+      expandArgument(this, arg, signature?.slots[i]?.aggregate),
+    );
+    const result = signature?.result ?? resultType(target.result);
+    if (!tail || result !== this.result) {
       return mod.call(symbol, args, result);
     }
     if (!runtime.artifact.instrument && node.target !== this.fn.id) {
@@ -251,9 +285,9 @@ export class FunctionEmitter {
     }
     // Evaluate operands before overwriting parameters or popping the caller.
     // Calls inside the operands can themselves wait, return early, or panic.
-    const staged = target.params
-      .map(valueType)
-      .map((type) => ({ type, slot: this.temporary(type) }));
+    const staged = (signature?.params ?? target.params.map(valueType)).map(
+      (type) => ({ type, slot: this.temporary(type) }),
+    );
     const save = args.map((arg, i) => mod.local.set(staged[i]!.slot, arg));
     const load = staged.map(({ type, slot }) => mod.local.get(slot, type));
     if (node.target === this.fn.id) {

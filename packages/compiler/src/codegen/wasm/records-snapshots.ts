@@ -1,11 +1,16 @@
-import { Kind } from "./contract.js";
+import { Kind, type Names } from "./contract.js";
+import { projectRecord } from "./records-typed.js";
 
 /** A lens can reach a mutable collection through any number of records,
  * tuples or trait wrappers. Mark these paths once per immutable aggregate.
  * Collection reads take a snapshot when extracting an item. Ref identities,
  * captured places and other runtime handles stay opaque. */
-export const snapshots = `
+export const snapshots = (r: Names) => `
   (type $Snapshot (struct (field $value eqref) (field $next eqref)))
+
+  (func $record.references (param $v eqref) (result eqref)
+    ${projectRecord(r, "references")}
+    (call $values (local.get $v)))
 
   (func $record.share (param $v eqref) (param $pending eqref) (result eqref)
     (local $kind i32)
@@ -23,7 +28,7 @@ export const snapshots = `
         (call $mark (local.get $v))
         (if (i32.eq (local.get $kind) (i32.const ${Kind.Trait}))
           (then (return_call $record.share (call $trait.value (local.get $v)) (local.get $pending))))
-        (return (struct.new $Snapshot (call $values (local.get $v)) (local.get $pending)))))
+        (return (struct.new $Snapshot (call $record.references (local.get $v)) (local.get $pending)))))
     (local.get $pending))
 
   (func $copy (param $v eqref) (result eqref)

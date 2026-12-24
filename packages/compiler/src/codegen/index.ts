@@ -8,7 +8,10 @@ import type {
 import { gcContinuations } from "./continuations/gc.js";
 import { Program } from "./plan.js";
 import { Runtime } from "./runtime.js";
+import { emitScalarEntries } from "./scalar-entry.js";
 import { SourceLocations } from "./source-map.js";
+import { specializeCollections } from "./specialize-collections.js";
+import { specializeTraits } from "./specialize-traits.js";
 
 export type EmitOptions = {
   optimize?: boolean;
@@ -21,7 +24,10 @@ export function emit(
   view: ProgramCodegenView,
   options: EmitOptions = {},
 ): { wasm: Uint8Array; wasmText?: string; artifact: Artifact } {
-  const program = new Program(view, !!options.instrument, gcContinuations);
+  const lowered = options.optimize
+    ? specializeCollections(specializeTraits(view))
+    : view;
+  const program = new Program(lowered, options, gcContinuations);
   const mod = link(program);
   const debugInfo = binaryen.getDebugInfo();
   try {
@@ -29,6 +35,7 @@ export function emit(
     const runtime = new Runtime(mod, program);
     const locations = new SourceLocations(mod, options.sources);
     for (const body of program.bodies) body.emit(runtime, locations);
+    if (program.optimize) emitScalarEntries(runtime);
     program.backend.finish(runtime);
     validate(mod);
     mod.runPasses(["remove-unused-module-elements"]);
