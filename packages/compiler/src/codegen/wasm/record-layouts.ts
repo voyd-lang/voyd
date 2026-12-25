@@ -15,10 +15,11 @@ export type RecordLayout = {
 export class RecordLayouts {
   readonly all: readonly RecordLayout[];
   readonly hasLenses: boolean;
+  private readonly snapshots = new Map<string, boolean>();
   private readonly byType = new Map<string, RecordLayout[]>();
 
   constructor(
-    artifact: Artifact,
+    private readonly artifact: Artifact,
     enabled: boolean,
     abiTypes: ReadonlySet<string> = new Set(),
   ) {
@@ -60,6 +61,26 @@ export class RecordLayouts {
     }
   }
 
+  /** Only closed shapes prove that no mutable storage is reachable. A
+   * structural record or trait may have unseen fields. Stop on recursive
+   * edges instead of assuming a cycle contains only immutable objects. */
+  immutable(type: string): boolean {
+    const known = this.snapshots.get(type);
+    if (known !== undefined) return known;
+    this.snapshots.set(type, false);
+    const t = this.artifact.types[type];
+    const safe =
+      t?.kind === "primitive" ||
+      t?.kind === "fn" ||
+      (t?.kind === "builtin" &&
+        ["Bytes", "StringSlice", "Ref"].includes(t.name)) ||
+      (t?.kind === "object" &&
+        !!t.fields?.every((f) => this.immutable(f.type))) ||
+      (t?.kind === "union" && !!t.variants?.every((id) => this.immutable(id)));
+    this.snapshots.set(type, safe);
+    return safe;
+  }
+
   construct(
     type: string,
     names: readonly string[],
@@ -73,10 +94,18 @@ export class RecordLayouts {
   }
 
   reader(type: string, name: string, result: string): string | undefined {
-    const layout = this.byType.get(type)?.[0];
-    if (!layout || result === "void" || result === "never") return;
-    const slot = layout.slots.find((slot) => slot.name === name);
-    return slot?.storage === storage(result) ? slot.reader : undefined;
+    if (result === "void" || result === "never") return;
+    // A pattern can project a variant while the saved subject still has
+    // the union type. Each reader guards its concrete layout at runtime and
+    // falls back to the ordinary field path for other variants or orders.
+    const t = this.artifact.types[type];
+    const candidates = t?.kind === "union" && t.variants ? t.variants : [type];
+    for (const id of candidates) {
+      const layout = this.byType.get(id)?.[0];
+      const slot = layout?.slots.find((slot) => slot.name === name);
+      if (slot?.storage === storage(result)) return slot.reader;
+    }
+    return;
   }
 }
 

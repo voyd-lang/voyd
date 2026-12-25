@@ -6,11 +6,32 @@ import { updateRecord } from "./records-typed.js";
  * All readers and writers, including resumed calls, follow the same path. */
 export function places(r: Names): string {
   return `
-    (type $Location (struct (field $parent (mut eqref)) (field $key i32)))
+    ;; Positive keys are field lenses, zero is a trait payload. A root can
+    ;; hold a generic value (-1) or an unboxed integer (-2). Generic writes
+    ;; switch it back to a reference, including through a widened view.
+    (type $Location (struct (field $parent (mut eqref)) (field $key (mut i32)) (field $int (mut i32))))
 
     (func $location (param $parent eqref) (param $key i32) (result eqref)
       (call $obj (i32.const ${Kind.Place}) (i32.const ${r.id("$place")})
-        (struct.new $Location (local.get $parent) (local.get $key))))
+        (struct.new $Location (local.get $parent) (local.get $key) (i32.const 0))))
+
+    (func $cell.i32 (param $v i32) (result eqref)
+      (call $obj (i32.const ${Kind.Place}) (i32.const ${r.id("$place")})
+        (struct.new $Location (ref.null eq) (i32.const -2) (local.get $v))))
+
+    (func $read.i32 (param $p eqref) (result i32)
+      (local $loc (ref $Location))
+      (local.set $loc (ref.cast (ref $Location) (call $data (local.get $p))))
+      (if (i32.eq (struct.get $Location $key (local.get $loc)) (i32.const -2))
+        (then (return (struct.get $Location $int (local.get $loc)))))
+      (call $unbox.i32 (call $read (local.get $p))))
+
+    (func $write.i32 (param $p eqref) (param $v i32)
+      (local $loc (ref $Location))
+      (local.set $loc (ref.cast (ref $Location) (call $data (local.get $p))))
+      (if (i32.eq (struct.get $Location $key (local.get $loc)) (i32.const -2))
+        (then (struct.set $Location $int (local.get $loc) (local.get $v)))
+        (else (call $write (local.get $p) (call $box.i32 (local.get $v))))))
 
     (func $cell (param $v eqref) (result eqref)
       (call $location (local.get $v) (i32.const -1)))
@@ -27,6 +48,8 @@ export function places(r: Names): string {
       (local.set $key (struct.get $Location $key (local.get $loc)))
       (local.set $parent (struct.get $Location $parent (local.get $loc)))
       (if (i32.eq (local.get $key) (i32.const -1)) (then (return (local.get $parent))))
+      (if (i32.eq (local.get $key) (i32.const -2))
+        (then (return (call $box.i32 (struct.get $Location $int (local.get $loc))))))
       (if (i32.eqz (local.get $key))
         (then (return (call $trait.value (call $read (local.get $parent))))))
       (call $field (call $read (local.get $parent)) (local.get $key)))
@@ -36,8 +59,11 @@ export function places(r: Names): string {
       (local $old eqref) (local $update i32)
       (local.set $loc (ref.cast (ref $Location) (call $data (local.get $p))))
       (local.set $key (struct.get $Location $key (local.get $loc)))
-      (if (i32.eq (local.get $key) (i32.const -1))
-        (then (struct.set $Location $parent (local.get $loc) (local.get $v)) (return)))
+      (if (i32.lt_s (local.get $key) (i32.const 0))
+        (then
+          (struct.set $Location $key (local.get $loc) (i32.const -1))
+          (struct.set $Location $parent (local.get $loc) (local.get $v))
+          (return)))
 
       (local.set $parent (struct.get $Location $parent (local.get $loc)))
       (local.set $old (call $read (local.get $parent)))

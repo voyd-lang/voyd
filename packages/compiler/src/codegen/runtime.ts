@@ -46,7 +46,14 @@ export class Runtime {
   }
 
   literal(value: string): Expr {
-    return this.mod.call("literal", [this.token(value)], eqref);
+    const slot = this.program.literals.get(value);
+    return slot === undefined
+      ? this.mod.call("literal", [this.token(value)], eqref)
+      : this.mod.call(
+          "sourceLiteral",
+          [this.token(value), this.mod.i32.const(slot)],
+          eqref,
+        );
   }
 
   pack(values: Expr[], reserve: (type: Type) => number): Expr {

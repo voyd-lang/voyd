@@ -86,6 +86,27 @@ pub fn wide() -> i64
   assert((values.pop() ?? 0i64) == 1i64)
   (first[0] ?? 0i64) + (values[0] ?? 0i64)
 
+pub fn pop_value(items: Array<i32>) -> i32
+  var stack = items
+  let last = stack.pop() ?? -1
+  last * 100 + stack.len() * 10 + items.len()
+
+pub fn pop_empty() -> i32
+  var stack = Array<i32>()
+  stack.pop() ?? 17
+
+pub fn pop_snapshot() -> i32
+  var stack = [[3]]
+  let before = stack
+  var item = stack.pop() ?? panic("missing")
+  item.push(4)
+  let original = before[0] ?? panic("lost")
+  stack.len() * 100 + item.len() * 10 + original.len()
+
+pub fn pop_optional() -> Optional<i32>
+  var stack = [4]
+  stack.pop()
+
 pub fn narrow(n: f32) -> f32
   var values = Array<f32>()
   values.push(n)
@@ -151,6 +172,17 @@ describe.each([false, true])("collection storage (optimize %s)", (optimize) => {
     expect(w.read(values, -1)).toBe(-1);
     expect(artifact.strings[w.$type(w.escape(values, 1))]).toBe("Some<i32>");
     expect(artifact.strings[w.$type(w.escape(values, 3))]).toBe("None");
+  });
+
+  it("fuses a consumed pop and preserves shared, empty and escaping values", () => {
+    expect(artifact.sites.some((s) => s.op === "array_take_last")).toBe(
+      optimize,
+    );
+    expect(w.pop_value(input())).toBe(323);
+    expect(w.pop_value(input(0))).toBe(323);
+    expect(w.pop_empty()).toBe(17);
+    expect(w.pop_snapshot()).toBe(21);
+    expect(artifact.strings[w.$type(w.pop_optional())]).toBe("Some<i32>");
   });
 
   it("advances the snapshot before suspension and preserves a custom iterator", () => {

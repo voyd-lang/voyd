@@ -152,17 +152,21 @@ function variants(r: Names): string {
       .join("")}
 
     (func $op.is (param $s i32) (param $a eqref) (result eqref)
-      (local $actual i32) (local $expected i32)
-      (local.set $actual (call $canonical (call $type (call $at (local.get $a) (i32.const 0)))))
-      (local.set $expected (call $canonical (call $siteName (local.get $s))))
+      (call $box.bool (call $isType (call $at (local.get $a) (i32.const 0))
+        (call $siteName (local.get $s)))))
+
+    (func $isType (param $v eqref) (param $expected i32) (result i32)
+      (local $actual i32)
+      (local.set $actual (call $canonical (call $type (local.get $v))))
+      (local.set $expected (call $canonical (local.get $expected)))
       (if (i32.eq (local.get $actual) (local.get $expected))
-        (then (return (call $box.bool (i32.const 1)))))
+        (then (return (i32.const 1))))
       ;; Foreign data may still carry erased library variants.
       (if (i32.or (i32.eq (local.get $actual) (i32.const ${r.id("Some")}))
                   (i32.or (i32.eq (local.get $actual) (i32.const ${r.id("Ok")}))
                           (i32.eq (local.get $actual) (i32.const ${r.id("Err")}))))
-        (then (return (call $box.bool
-          (i32.eq (call $variant (local.get $expected) (local.get $actual)) (local.get $expected))))))
-      (call $box.bool (i32.const 0)))
+        (then (return
+          (i32.eq (call $variant (local.get $expected) (local.get $actual)) (local.get $expected)))))
+      (i32.const 0))
   `;
 }

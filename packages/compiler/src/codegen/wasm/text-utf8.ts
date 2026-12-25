@@ -46,10 +46,15 @@ export function utf8(r: Names): string {
         (local.get $start) (i32.sub (local.get $end) (local.get $start))))
 
     (func $text.sliceBytes (param $s i32) (param $a eqref) (param $checkUtf8 i32) (result eqref)
-      (local $x eqref) (local $start i32) (local $n i32) (local $end i32)
-      (local.set $x (call $at (local.get $a) (i32.const 0)))
-      (local.set $start (call $unbox.i32 (call $at (local.get $a) (i32.const 1))))
-      (local.set $n (call $unbox.i32 (call $at (local.get $a) (i32.const 2))))
+      (call $text.byteRange (local.get $s) (call $siteType (local.get $s))
+        (call $at (local.get $a) (i32.const 0))
+        (call $unbox.i32 (call $at (local.get $a) (i32.const 1)))
+        (call $unbox.i32 (call $at (local.get $a) (i32.const 2)))
+        (local.get $checkUtf8)))
+
+    (func $text.byteRange (param $s i32) (param $type i32) (param $x eqref)
+        (param $start i32) (param $n i32) (param $checkUtf8 i32) (result eqref)
+      (local $end i32)
       (local.set $end (call $byteLen (local.get $x)))
       ;; Compare each operand before adding them so a wrapped sum never passes.
       (if (i32.or (i32.gt_u (local.get $start) (local.get $end))
@@ -61,7 +66,7 @@ export function utf8(r: Names): string {
                 (call $utf8.cont (call $byte (local.get $x) (local.get $start)))
                 (call $utf8.cont (call $byte (local.get $x) (i32.add (local.get $start) (local.get $n)))))
             (then (call $fail (local.get $s) (i32.const ${r.id("String byte slice splits a UTF-8 character")}))))))
-      (call $text.view (call $siteType (local.get $s)) (local.get $x) (local.get $start) (local.get $n)))
+      (call $text.view (local.get $type) (local.get $x) (local.get $start) (local.get $n)))
 
     (func $op.string_slice_bytes (param $s i32) (param $a eqref) (result eqref)
       (call $text.sliceBytes (local.get $s) (local.get $a) (i32.const 1)))

@@ -52,6 +52,37 @@ describe.each([false, true])("WasmGC storage (optimize %s)", (optimize) => {
     expect(w["$metric.fullTableCopies"]()).toBe(1);
   });
 
+  it("borrows an independent table across field reads and recursive calls", () => {
+    const w = instance();
+    expect(w.independent()).toBe(10);
+    expect(w["$metric.fullTableCopies"]()).toBe(0);
+  });
+
+  it("borrows through read-only forwarding and preserves an escaping capture", () => {
+    const w = instance();
+    expect(w.observe()).toBe(12);
+    expect(w["$metric.fullTableCopies"]()).toBe(optimize ? 0 : 1);
+    const retained = instance();
+    expect(retained.retain()).toBe(98);
+    expect(retained["$metric.fullTableCopies"]()).toBe(1);
+  });
+
+  it("snapshots before a write in a field receiver or an overlapping loan", () => {
+    const w = instance();
+    expect(w.overlapping()).toBe(123);
+    expect(w["$metric.fullTableCopies"]()).toBe(2);
+  });
+
+  it("separates sibling projections but protects the parent during a child loan", () => {
+    const w = instance();
+    expect(w.field_loans()).toBe(115);
+    expect(w["$metric.fullTableCopies"]()).toBe(1);
+  });
+
+  it("keeps sliced string keys, escaped optionals and mutable payloads independent", () => {
+    expect(instance().text_keys()).toBe(123);
+  });
+
   it("preserves probes across the last slot and an empty custom hash stream", () => {
     const w = instance();
     expect(w.cluster()).toBe(4);

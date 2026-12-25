@@ -126,6 +126,14 @@ function prepareArguments(
     ) &&
     binding.length === params.length &&
     !chain;
+  const hasLoans = params.some((p) => p.decl.mutable);
+  const loans =
+    hasLoans && simple
+      ? values.filter((_, i) => params[i]!.decl.mutable)
+      : undefined;
+  // Checked receivers and subscripts can have placeholder syntax. Inspect
+  // the resolved operands once, in their written (evaluation) order.
+  const lastHazard = values.findLastIndex((v) => !readOnly(v.ir));
   for (const [i, arg] of args.entries()) {
     const v = values[i]!;
     const positions = binding[i]!;
@@ -141,19 +149,12 @@ function prepareArguments(
         ? project(b, groupValue, { name: p.decl.label!, span: arg.span })
         : v;
       // A local handler can modify the original during a default, the
-      // callee or a transitive callback. Prechecked arguments
-      // can carry effects even if their AST slot is empty.
+      // callee or a transitive callback.
       const borrowHazard =
         !!b.enclosing ||
         !!b.continuation ||
-        params.some((other) => other.decl.mutable) ||
-        args
-          .slice(i + 1)
-          .some(
-            (other) =>
-              !!other.checked ||
-              !["name", "number", "bool", "void"].includes(other.value.kind),
-          );
+        (hasLoans && (!loans || !independent(b, supplied, loans))) ||
+        i < lastHazard;
       if (!p.decl.mutable) {
         const actual = p.decl.optional
           ? (optionalPayload(supplied.type) ?? supplied.type)
@@ -209,6 +210,44 @@ function prepareArguments(
       b.checkProjection(values[i]!);
   }
   return { prepare, ordered, paths, forwarded };
+}
+
+/** A projection is only as safe as its base. Calls, requests, user-defined
+ * equality and unrecognized operations may write through another argument. */
+function readOnly(ir: IR): boolean {
+  switch (ir.kind) {
+    case "get":
+    case "literal":
+      return true;
+    case "unary":
+      return readOnly(ir.value);
+    case "binary":
+      return readOnly(ir.left) && readOnly(ir.right);
+    case "runtime":
+      return (
+        (ir.op === "read" || ir.op === "field" || ir.op === "lens") &&
+        readOnly(ir.args[0]!)
+      );
+    default:
+      return false;
+  }
+}
+
+/** Writable roots have exclusive storage. Two projections may still overlap
+ * through an ancestor, so compare the same escaped paths used for loans.
+ * Ordinary parameters can be forwarded through recursion: any conflict with
+ * a mutable parameter was snapshotted when entering this function. Arbitrary
+ * expressions (including a call returning its input) have no such guarantee. */
+function independent(b: Body, value: Value, loans: Value[]): boolean {
+  const { path } = value;
+  if (path) return loans.every((v) => v.path && !overlaps(path, v.path));
+  let root = value.ir;
+  while (root.kind === "runtime" && root.op === "field") root = root.args[0]!;
+  return (
+    root.kind === "get" &&
+    root.slot < b.fn.view.params.length &&
+    root.type !== "$place"
+  );
 }
 
 function forwardOpen(

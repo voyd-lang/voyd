@@ -87,14 +87,15 @@ function definition(r: Names, layout: RecordLayout) {
   const keys = fields.map((f) => `(call $box.i32 ${f.token})`);
   const values = fields.map((f) => f.boxed);
   const refs = fields.filter((f) => f.reference).map((f) => f.boxed);
-  // Scalar-only immutable records have no reachable mutable collections.
-  // Mark them shared from birth to make every snapshot a no-op.
+  // A record containing only immutable references (e.g. text) needs no
+  // traversal vector or pending snapshot frame, even in a generic store.
+  const shared = !refs.length || r.layouts.immutable(type);
   return `
     (type ${name} (sub final $TypedRecord (struct ${header}
       ${fields.map((f, i) => `(field $f${i} ${f.native})`).join(" ")})))
     (func $${layout.make} (param ${fields.map((f) => f.native).join(" ")}) (result eqref)
       (struct.new ${name} (i32.const ${Kind.Record}) (i32.const ${r.id(type)})
-        (ref.null eq) (i32.const ${Number(!refs.length)}) (i32.const ${index})
+        (ref.null eq) (i32.const ${Number(shared)}) (i32.const ${index})
         ${fields.map((_, i) => `(local.get ${i})`).join(" ")}))
     ${fields.map((f) => f.read).join("")}
     ${r.layouts.hasLenses ? replacement(layout, updates) : ""}

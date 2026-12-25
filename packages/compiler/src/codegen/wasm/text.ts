@@ -157,6 +157,26 @@ function append(r: Names): string {
   `;
 }
 
+/** Each source literal is an immutable span over the module's byte pool.
+ * Cache only the strings in the program, excluding reflection metadata.
+ * A literal never owns the writable tail used by concatenation. */
+export function literalPool(count: number): string {
+  if (!count) return "";
+  return `
+    (global $sourceLiterals (mut (ref null $Vec)) (ref.null $Vec))
+    (func $sourceLiteral (param $token i32) (param $slot i32) (result eqref)
+      (local $v eqref)
+      (if (ref.is_null (global.get $sourceLiterals))
+        (then (global.set $sourceLiterals (array.new_default $Vec (i32.const ${count})))))
+      (local.set $v (array.get $Vec (global.get $sourceLiterals) (local.get $slot)))
+      (if (ref.is_null (local.get $v))
+        (then
+          (local.set $v (call $literal (local.get $token)))
+          (array.set $Vec (global.get $sourceLiterals) (local.get $slot) (local.get $v))))
+      (local.get $v))
+  `;
+}
+
 /** Reading a diagnostic needs only the packed byte view. */
 export const textAccess = `
     (type $TextSpan (struct

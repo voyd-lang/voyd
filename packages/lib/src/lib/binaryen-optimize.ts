@@ -12,9 +12,13 @@ export function optimizeBinaryenModule(
   const fastMath = binaryen.getFastMath();
   const trapsNeverHappen = binaryen.getTrapsNeverHappen();
   const noInline = binaryen.getPassArgument("no-inline");
+  const always = binaryen.getAlwaysInlineMaxSize();
+  const flexible = binaryen.getFlexibleInlineMaxSize();
+  const oneCaller = binaryen.getOneCallerInlineMaxSize();
   try {
     binaryen.setOptimizeLevel(2);
-    binaryen.setShrinkLevel(1);
+    // Favor build and execution time over size-only transformations.
+    binaryen.setShrinkLevel(0);
     binaryen.setClosedWorld(false);
     binaryen.setFastMath(false);
     binaryen.setTrapsNeverHappen(false);
@@ -23,6 +27,15 @@ export function optimizeBinaryenModule(
       module.runPasses(["no-inline"]);
     }
     module.optimize();
+
+    // Many GC accessors are just a cast and a load after optimization.
+    // Inline small bodies once, without rerunning the full optimizer on
+    // every caller. Disable the separate allowance for large single uses.
+    const limit = 8;
+    binaryen.setAlwaysInlineMaxSize(limit);
+    binaryen.setFlexibleInlineMaxSize(limit);
+    binaryen.setOneCallerInlineMaxSize(0);
+    module.runPasses(["inlining", "simplify-locals-nostructure", "vacuum"]);
   } finally {
     binaryen.setOptimizeLevel(optimize);
     binaryen.setShrinkLevel(shrink);
@@ -30,5 +43,8 @@ export function optimizeBinaryenModule(
     binaryen.setFastMath(fastMath);
     binaryen.setTrapsNeverHappen(trapsNeverHappen);
     binaryen.setPassArgument("no-inline", noInline);
+    binaryen.setAlwaysInlineMaxSize(always);
+    binaryen.setFlexibleInlineMaxSize(flexible);
+    binaryen.setOneCallerInlineMaxSize(oneCaller);
   }
 }

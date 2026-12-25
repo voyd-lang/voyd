@@ -299,28 +299,46 @@ function scalarKeys(r: Names): string {
 
 function textKeys(): string {
   return `
+    ;; Text keys may be slices of a larger buffer. Check the length once
+    ;; and walk precisely that range, including embedded zeros.
     (func $key.hashText (param $a eqref) (result i32)
-      (local $hash i32) (local $n i32) (local $i i32)
+      (local $span (ref $TextSpan)) (local $bytes (ref $Bytes))
+      (local $hash i32) (local $end i32) (local $i i32)
       (local.set $hash (i32.const 0x811c9dc5))
-      (local.set $n (call $byteLen (local.get $a)))
-      (loop $bytes
-        (if (i32.ge_u (local.get $i) (local.get $n)) (then (return (local.get $hash))))
-        (local.set $hash (call $key.mix (local.get $hash) (call $byte (local.get $a) (local.get $i))))
+      (local.set $span (call $text.span (local.get $a)))
+      (local.set $bytes (struct.get $TextSpan $bytes (local.get $span)))
+      (local.set $i (struct.get $TextSpan $start (local.get $span)))
+      (local.set $end (i32.add (local.get $i) (struct.get $TextSpan $length (local.get $span))))
+      (loop $next
+        (if (i32.ge_u (local.get $i) (local.get $end)) (then (return (local.get $hash))))
+        (local.set $hash (call $key.mix (local.get $hash)
+          (array.get_u $Bytes (local.get $bytes) (local.get $i))))
         (local.set $i (i32.add (local.get $i) (i32.const 1)))
-        (br $bytes))
+        (br $next))
       unreachable)
 
     (func $key.sameText (param $a eqref) (param $b eqref) (result i32)
-      (local $n i32) (local $i i32)
+      (local $x (ref $TextSpan)) (local $y (ref $TextSpan))
+      (local $left (ref $Bytes)) (local $right (ref $Bytes))
+      (local $n i32) (local $i i32) (local $j i32)
       (if (ref.eq (local.get $a) (local.get $b)) (then (return (i32.const 1))))
-      (local.set $n (call $byteLen (local.get $a)))
-      (if (i32.ne (local.get $n) (call $byteLen (local.get $b))) (then (return (i32.const 0))))
-      (loop $bytes
-        (if (i32.ge_u (local.get $i) (local.get $n)) (then (return (i32.const 1))))
-        (if (i32.ne (call $byte (local.get $a) (local.get $i)) (call $byte (local.get $b) (local.get $i)))
+      (local.set $x (call $text.span (local.get $a)))
+      (local.set $y (call $text.span (local.get $b)))
+      (local.set $n (struct.get $TextSpan $length (local.get $x)))
+      (if (i32.ne (local.get $n) (struct.get $TextSpan $length (local.get $y))) (then (return (i32.const 0))))
+      (local.set $left (struct.get $TextSpan $bytes (local.get $x)))
+      (local.set $right (struct.get $TextSpan $bytes (local.get $y)))
+      (local.set $i (struct.get $TextSpan $start (local.get $x)))
+      (local.set $j (struct.get $TextSpan $start (local.get $y)))
+      (loop $next
+        (if (i32.eqz (local.get $n)) (then (return (i32.const 1))))
+        (if (i32.ne (array.get_u $Bytes (local.get $left) (local.get $i))
+                    (array.get_u $Bytes (local.get $right) (local.get $j)))
           (then (return (i32.const 0))))
         (local.set $i (i32.add (local.get $i) (i32.const 1)))
-        (br $bytes))
+        (local.set $j (i32.add (local.get $j) (i32.const 1)))
+        (local.set $n (i32.sub (local.get $n) (i32.const 1)))
+        (br $next))
       unreachable)
   `;
 }

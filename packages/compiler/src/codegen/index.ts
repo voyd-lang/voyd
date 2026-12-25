@@ -10,6 +10,7 @@ import { Program } from "./plan.js";
 import { Runtime } from "./runtime.js";
 import { emitScalarEntries } from "./scalar-entry.js";
 import { SourceLocations } from "./source-map.js";
+import { elideSnapshots } from "./elide-snapshots.js";
 import { specializeCollections } from "./specialize-collections.js";
 import { specializeTraits } from "./specialize-traits.js";
 
@@ -25,7 +26,7 @@ export function emit(
   options: EmitOptions = {},
 ): { wasm: Uint8Array; wasmText?: string; artifact: Artifact } {
   const lowered = options.optimize
-    ? specializeCollections(specializeTraits(view))
+    ? elideSnapshots(specializeCollections(specializeTraits(view)))
     : view;
   const program = new Program(lowered, options, gcContinuations);
   const mod = link(program);

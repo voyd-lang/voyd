@@ -21,6 +21,95 @@ pub fn projections() -> i32
   assert((source[0] ?? 0) == 1 and (pair.0[0] ?? 0) == 2)
   pair.1
 
+object Lookup { key: i32 }
+
+fn visit(source: Dict<i32, i32>, ~out: Array<i32>, key: i32) -> void
+  if key > 0:
+    visit(source, ~out, key - 1)
+  out.push(source[key] ?? -1)
+
+pub fn independent() -> i32
+  var source = Dict<i32, i32>()
+  var out = Array<i32>()
+  for i in 0..<4:
+    let item = Lookup { key: i }
+    assert(not source.contains(item.key))
+    source.set(i, i)
+    visit(source, ~out, item.key)
+    source.set(i, i + 10)
+  out.len()
+
+fn count_keys(d: Dict<i32, i32>, depth: i32) -> i32
+  let view = d
+  if depth == 0:
+    view.len()
+  else:
+    count_keys(view, depth - 1)
+
+pub fn observe() -> i32
+  var d = Dict<i32, i32>()
+  d.set(0, 9)
+  let count = count_keys(d, 5)
+  d.set(1, 1)
+  count * 10 + d.len()
+
+fn save_reader(d: Dict<i32, i32>) -> fn() -> i32
+  let view = d
+  () => view[0] ?? -1
+
+pub fn retain() -> i32
+  var d = Dict<i32, i32>()
+  d.set(0, 9)
+  let read = save_reader(d)
+  d.set(0, 8)
+  read() * 10 + (d[0] ?? -1)
+
+fn replace_key(~d: Dict<i32, i32>) -> Lookup
+  d.set(0, 2)
+  Lookup { key: 0 }
+
+fn change(before: Dict<i32, i32>, ~d: Dict<i32, i32>) -> i32
+  d.set(0, 3)
+  before[0] ?? -1
+
+pub fn overlapping() -> i32
+  var d = Dict<i32, i32>()
+  d.set(0, 1)
+  let first = d[replace_key(~d).key] ?? -1
+  let second = change(d, ~d)
+  first * 100 + second * 10 + (d[0] ?? -1)
+
+object Tables { a: Dict<i32, i32>, b: Dict<i32, i32> }
+
+fn parent(before: Tables, ~child: Dict<i32, i32>) -> i32
+  child.set(0, 5)
+  before.a[0] ?? -1
+
+pub fn field_loans() -> i32
+  var tables = Tables { a: Dict<i32, i32>(), b: Dict<i32, i32>() }
+  tables.a.set(0, 1)
+  let first = change(tables.a, ~tables.b)
+  let second = parent(tables, ~tables.a)
+  first * 100 + second * 10 + (tables.a[0] ?? -1)
+
+fn names(d: Dict<String, Array<i32>>, key: String) -> Optional<Array<i32>>
+  d[key]
+
+pub fn text_keys() -> i32
+  let key = "aé🍏z".slice(bytes: 1, len: 6).to_string()
+  var d = Dict<String, Array<i32>>()
+  d.set(key, [1])
+  d.set("", [2, 3])
+  let retained = names(d, "é🍏")
+  assert(d.contains("é🍏") and not d.contains("é"))
+  var items = d["é🍏"] ?? panic("missing")
+  items.push(4)
+  d.set(key, items)
+  let prior = retained ?? panic("lost")
+  let found = d[""] ?? panic("missing empty")
+  let absent = d["é🍎"] ?? [5, 6, 7]
+  prior.len() * 100 + found.len() * 10 + absent.len()
+
 // The first four keys hash to the final slot. The fifth probes from slot one.
 pub fn cluster() -> i32
   var m = Dict<i32, i32>()

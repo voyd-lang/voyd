@@ -92,6 +92,14 @@ export function elements(r: Names, types: Types = {}): string {
             (return)))`,
       )}
       (call $put (local.get $items) (local.get $i) (local.get $value)))
+    ;; A closed immutable reference has no nested storage to mark shared.
+    ;; Unlike a deque an array always appends at its current length.
+    (func $array.push.ref (param $place eqref) (param $value eqref)
+      (local $ring (ref $Ring)) (local $i i32)
+      (local.set $ring (call $ring.writable (local.get $place) (call $read (local.get $place)) (i32.const 1)))
+      (local.set $i (struct.get $Ring $length (local.get $ring)))
+      (call $put (struct.get $Ring $items (local.get $ring)) (local.get $i) (local.get $value))
+      (struct.set $Ring $length (local.get $ring) (i32.add (local.get $i) (i32.const 1))))
     ${each(nativeAccess)}
   `;
 }
@@ -131,6 +139,20 @@ function nativeAccess({ type, name }: Width): string {
       (if (result ${type}) (ref.test (ref $${name}) (local.get $items))
         (then (array.get $${name} (ref.cast (ref $${name}) (local.get $items)) (local.get $i)))
         (else (call $unbox.${type} (call $at (local.get $items) (local.get $i))))))
+
+    ;; The Optional test has already proved the source nonempty. A shared
+    ;; array still detaches before the new length becomes observable.
+    (func $array.take.${type} (param $place eqref) (param $source eqref) (result ${type})
+      (local $ring (ref $Ring)) (local $items (ref array)) (local $i i32) (local $value ${type})
+      (local.set $ring (call $ring.writable (local.get $place) (local.get $source) (i32.const 0)))
+      (local.set $i (i32.sub (struct.get $Ring $length (local.get $ring)) (i32.const 1)))
+      (local.set $items (struct.get $Ring $items (local.get $ring)))
+      (struct.set $Ring $length (local.get $ring) (local.get $i))
+      (if (ref.test (ref $${name}) (local.get $items))
+        (then (return (array.get $${name} (ref.cast (ref $${name}) (local.get $items)) (local.get $i)))))
+      (local.set $value (call $unbox.${type} (call $at (local.get $items) (local.get $i))))
+      (call $put (local.get $items) (local.get $i) (ref.null eq))
+      (local.get $value))
 
     (func $array.store.${type} (param $ring (ref $Ring)) (param $i i32) (param $value ${type})
       (local $items (ref array))

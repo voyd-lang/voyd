@@ -9,7 +9,7 @@ export function tables(r: Names): string {
     storage(r),
     keyOperations(r),
     constructors(r),
-    lookups(),
+    lookups(r),
     mutations(),
     traversal(r),
   ].join("\n");
@@ -42,28 +42,39 @@ function constructors(r: Names): string {
   `;
 }
 
-function lookups(): string {
+function lookups(r: Names): string {
   return `
     (func $table.hash (param $t (ref null $Table)) (param $key eqref) (result i32)
       (local $hash i32)
       (local.set $hash (if (result i32) (ref.test (ref $Ints) (struct.get $Table $keys (local.get $t)))
         (then (call $key.integer (call $unbox.i32 (local.get $key))))
-        (else (call $hashKey (struct.get $Table $keyType (local.get $t)) (local.get $key)))))
+        (else (if (result i32) (i32.eq (struct.get $Table $keyType (local.get $t)) (i32.const ${r.id("String")}))
+          (then (call $key.hashText (local.get $key)))
+          (else (call $hashKey (struct.get $Table $keyType (local.get $t)) (local.get $key)))))))
       (select (local.get $hash) (i32.const 1) (local.get $hash)))
 
     (func $table.find (param $t (ref null $Table)) (param $key eqref) (result i32)
       (call $table.probe (local.get $t) (call $table.hash (local.get $t) (local.get $key))
         (local.get $key) (i32.const 0)))
 
+    (func $table.size (param $source eqref) (result i32)
+      (struct.get $Table $count (call $table (local.get $source))))
+
+    (func $table.index (param $source eqref) (param $key eqref) (result i32)
+      (call $table.find (call $table (local.get $source)) (local.get $key)))
+
+    (func $table.item (param $source eqref) (param $index i32) (result eqref)
+      (call $table.load (struct.get $Table $values (call $table (local.get $source))) (local.get $index)))
+
     (func $op.dict_len (param $s i32) (param $a eqref) (result eqref)
-      (call $box.i32 (struct.get $Table $count (call $table (call $at (local.get $a) (i32.const 0))))))
+      (call $box.i32 (call $table.size (call $at (local.get $a) (i32.const 0)))))
 
     (func $op.set_len (param $s i32) (param $a eqref) (result eqref)
       (call $op.dict_len (local.get $s) (local.get $a)))
 
     (func $op.dict_contains (param $s i32) (param $a eqref) (result eqref)
       (call $box.bool (i32.ge_s
-        (call $table.find (call $table (call $at (local.get $a) (i32.const 0)))
+        (call $table.index (call $at (local.get $a) (i32.const 0))
           (call $at (local.get $a) (i32.const 1))) (i32.const 0))))
 
     (func $op.set_contains (param $s i32) (param $a eqref) (result eqref)

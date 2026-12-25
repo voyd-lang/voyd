@@ -54,14 +54,53 @@ export function directOperation(
           runtime.token(data?.types?.[0] ?? ""),
         ]),
       );
+    case "is":
+      if (data?.name)
+        return mod.call(
+          "isType",
+          [boxed(args[0]!), runtime.token(data.name)],
+          binaryen.i32,
+        );
+      return;
+    case "assert":
+      // A supplied message must still run even on success.
+      if (args.length === 1 && type === "void")
+        return mod.if(
+          mod.i32.eqz(emitter.expression(args[0]!)),
+          mod.call(
+            "fail",
+            [runtime.site(node), runtime.token("Assertion failed")],
+            binaryen.none,
+          ),
+        );
+      return;
+    case "equal":
+      if (args[0]?.type === "String" && args[1]?.type === "String")
+        return mod.call("key.sameText", args.map(boxed), binaryen.i32);
+      return;
     case "copy":
       if (args[0]!.type === type && valueType(type) !== binaryen.eqref)
         return emitter.expression(args[0]!);
       return runtime.unbox(type, ref("copy", [boxed(args[0]!)]));
     case "read":
-    case "cell":
+      if (type === "i32")
+        return mod.call(
+          "read.i32",
+          [emitter.expression(args[0]!)],
+          binaryen.i32,
+        );
       return runtime.unbox(type, ref(op, [boxed(args[0]!)]));
+    case "cell":
+      if (args[0]?.type === "i32")
+        return ref("cell.i32", [emitter.expression(args[0])]);
+      return ref("cell", [boxed(args[0]!)]);
     case "write":
+      if (type === "void" && args[1]?.type === "i32")
+        return mod.call(
+          "write.i32",
+          args.map((a) => emitter.expression(a)),
+          binaryen.none,
+        );
       if (type === "void")
         return mod.call("write", args.map(boxed), binaryen.none);
       return;

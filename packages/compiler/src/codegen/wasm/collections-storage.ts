@@ -66,23 +66,28 @@ export const storage = `
           (local.get $items) (i32.const 0) (i32.sub (local.get $length) (local.get $first)))))
     (local.get $out))
 
-  ;; Detach once, including when a shared sequence also needs to grow.
+  ;; Keep the common unique, in-capacity path free of allocation work.
   (func $ring.writable (param $place eqref) (param $value eqref) (param $append i32) (result (ref $Ring))
-    (local $old (ref $Ring)) (local $length i32) (local $capacity i32)
+    (local $old (ref $Ring)) (local $capacity i32)
     (local.set $old (call $ring.ref (local.get $value)))
-    (local.set $length (struct.get $Ring $length (local.get $old)))
     (local.set $capacity (array.len (struct.get $Ring $items (local.get $old))))
-    (if (i32.and (local.get $append) (i32.eq (local.get $length) (local.get $capacity)))
-      (then
-        (local.set $capacity
-          (select (i32.const 8) (i32.shl (local.get $capacity) (i32.const 1))
-            (i32.lt_u (local.get $capacity) (i32.const 4)))))
-      (else
-        (if (i32.eqz (call $shared (local.get $value)))
-          (then (return (local.get $old))))))
+    (if (i32.and (local.get $append)
+                 (i32.eq (struct.get $Ring $length (local.get $old)) (local.get $capacity)))
+      (then (return_call $ring.replace (local.get $place) (local.get $value) (local.get $old)
+        (select (i32.const 8) (i32.shl (local.get $capacity) (i32.const 1))
+          (i32.lt_u (local.get $capacity) (i32.const 4))))))
+    (if (call $shared (local.get $value))
+      (then (return_call $ring.replace (local.get $place) (local.get $value)
+        (local.get $old) (local.get $capacity))))
+    (local.get $old))
+
+  ;; Detach once, including when a shared sequence also needs to grow.
+  (func $ring.replace (param $place eqref) (param $value eqref) (param $old (ref $Ring))
+      (param $capacity i32) (result (ref $Ring))
     (local.set $value
       (call $ring.new (call $kind (local.get $value)) (call $type (local.get $value))
-        (call $ring.repack (local.get $old) (local.get $capacity)) (local.get $length)))
+        (call $ring.repack (local.get $old) (local.get $capacity))
+        (struct.get $Ring $length (local.get $old))))
     (call $write (local.get $place) (local.get $value))
     (call $ring.ref (local.get $value)))
 
@@ -107,12 +112,16 @@ export const storage = `
     (call $ring.push (local.get $place) (local.get $value) (i32.const 0)))
 
   (func $ring.pop (param $s i32) (param $place eqref) (param $front i32) (result eqref)
-    (local $ring (ref $Ring)) (local $items (ref array)) (local $slot i32)
-    (local $length i32) (local $source eqref) (local $value eqref)
+    (local $source eqref)
     (local.set $source (call $read (local.get $place)))
-    (local.set $length (call $size (local.get $source)))
-    (if (i32.eqz (local.get $length)) (then (return (call $none))))
-    (local.set $length (i32.sub (local.get $length) (i32.const 1)))
+    (if (i32.eqz (call $size (local.get $source))) (then (return (call $none))))
+    (call $some (local.get $s) (call $ring.take (local.get $place) (local.get $source) (local.get $front))))
+
+  ;; The caller has checked that this exact source is nonempty.
+  (func $ring.take (param $place eqref) (param $source eqref) (param $front i32) (result eqref)
+    (local $ring (ref $Ring)) (local $items (ref array)) (local $slot i32)
+    (local $length i32) (local $value eqref)
+    (local.set $length (i32.sub (call $size (local.get $source)) (i32.const 1)))
     (local.set $ring (call $ring.writable (local.get $place) (local.get $source) (i32.const 0)))
     (local.set $items (struct.get $Ring $items (local.get $ring)))
     (local.set $slot
@@ -123,5 +132,5 @@ export const storage = `
     (struct.set $Ring $length (local.get $ring) (local.get $length))
     (if (local.get $front)
       (then (struct.set $Ring $head (local.get $ring) (call $ring.index (local.get $ring) (i32.const 1)))))
-    (call $some (local.get $s) (call $copy (local.get $value))))
+    (call $copy (local.get $value)))
 `;

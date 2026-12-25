@@ -62,12 +62,26 @@ class Collections {
     binding: Assignment,
     branch: Extract<IR, { kind: "if" }>,
   ): IR[] | undefined {
-    const read = getter(binding.value, this.functions);
+    const read = isOp(binding.value, "array_pop", 1)
+      ? binding.value
+      : getter(binding.value, this.functions);
     if (!read) return;
     const [source, index] = read.args;
-    if (!source || index?.type !== "i32") return;
-    const element = this.element(source.type);
-    if (!element) return;
+    if (!source) return;
+    const pop = read.op === "array_pop";
+    const dict = read.op === "dict_get";
+    if (
+      pop ? source.type !== "$place" : !index || (!dict && index.type !== "i32")
+    )
+      return;
+    const element = this.types[read.type]?.args?.[0];
+    if (!element || element === "void" || element === "never") return;
+    if (!pop && !dict && this.element(source.type) !== element) return;
+    if (dict) {
+      const t = this.types[source.type];
+      if (t?.kind !== "builtin" || t.name !== "Dict" || t.args?.[1] !== element)
+        return;
+    }
     const test = variantTest(branch.condition, binding.slot);
     const missing = test === "None";
     if (!test || !this.types[read.type]?.variants?.includes(test)) return;
@@ -79,23 +93,47 @@ class Collections {
     );
     if (!success) return;
 
-    // Even a local source must be staged. Evaluating the index may assign
-    // to that local. Load the element before the successful arm can mutate it.
-    const array = this.save(source);
-    const position = this.save(index);
-    const args = [array.get, position.get];
+    // Stage the owner and all operands once. The success arm consumes
+    // the item (including the pop mutation) before the user's first action.
+    const owner = this.save(source);
     const op = operationAt(read.span);
-    const load = snapshotItem(element, args, read.span);
+    const operand = this.save(
+      pop
+        ? op("read", "$array", [owner.get])
+        : dict
+          ? op("dict_index", "i32", [owner.get, index!])
+          : index!,
+    );
+    const args = [owner.get, operand.get];
+    let load: IR, condition: IR;
+    if (pop) {
+      load = op("array_take_last", element, args);
+      condition = op("array_nonempty", "bool", [operand.get]);
+    } else if (dict) {
+      // The original probe runs once. Missing slots are encoded as the
+      // complement of the insertion index, so slot zero is a valid hit.
+      load = op("copy", element, [op("dict_item", element, args)]);
+      condition = {
+        kind: "binary",
+        op: ">=",
+        type: "bool",
+        span: read.span,
+        left: operand.get,
+        right: { kind: "literal", type: "i32", value: 0, span: read.span },
+      };
+    } else {
+      load = snapshotItem(element, args, read.span);
+      condition = op("array_in_bounds", "bool", args);
+    }
     const yes: IR = {
       kind: "block",
       type: success.type,
       span: success.span,
       items: [{ ...binding, value: load }, success],
     };
-    const condition = op("array_in_bounds", "bool", args);
     return [
-      array.set,
-      position.set,
+      owner.set,
+      operand.set,
       { ...branch, condition, yes, no: missing ? branch.yes : branch.no },
     ];
   }
@@ -227,7 +265,12 @@ class Collections {
 function getter(node: IR, functions: Functions): RuntimeOp | undefined {
   const target = node.kind === "call" ? functions.get(node.target) : undefined;
   const read = target ? single(target.body) : node;
-  if (!isOp(read, "array_get", 2) && !isOp(read, "fixed_get", 2)) return;
+  if (
+    !isOp(read, "array_get", 2) &&
+    !isOp(read, "fixed_get", 2) &&
+    !isOp(read, "dict_get", 2)
+  )
+    return;
   if (node.kind !== "call") return read;
   if (
     target?.params.length !== 2 ||

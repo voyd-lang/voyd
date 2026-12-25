@@ -25,7 +25,7 @@ import { records } from "./records.js";
 import { shapes } from "./shapes.js";
 import { tables } from "./tables.js";
 import { tableCounters } from "./tables-storage.js";
-import { text, textAccess } from "./text.js";
+import { text, textAccess, literalPool } from "./text.js";
 
 /** Build the WasmGC runtime first, then add user functions with Binaryen's
  * expression builder. Only fixed helper instructions and compiler-owned
@@ -44,6 +44,7 @@ export function link(program: Program): binaryen.Module {
       : "",
     base(program),
     textAccess,
+    literalPool(program.literals.size),
     panics(program, runtime),
     program.instrument ? tableCounters() : "",
     ...(runtime ? runtimeHelpers(program) : []),

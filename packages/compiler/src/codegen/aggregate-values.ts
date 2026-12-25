@@ -37,7 +37,10 @@ export function aggregateOperation(
     case "copy":
       // A narrowed structural view may hide a mutable collection. Only a
       // proven scalar flow or a closed nominal layout can omit the snapshot.
-      if (source?.type === node.type && (shape || plan.immutable(node.type)))
+      if (
+        source?.type === node.type &&
+        (shape || runtime.program.layouts.immutable(node.type))
+      )
         return emitter.expression(source);
       return;
     case "constant":

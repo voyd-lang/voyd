@@ -27,7 +27,6 @@ export type AggregatePlan = {
   signatures: ReadonlyMap<string, AggregateSignature>;
   value: (node: IR) => Aggregate | undefined;
   source: (node: IR) => AggregateSource | undefined;
-  immutable: (type: TypeId) => boolean;
 };
 
 type Input = {
@@ -79,7 +78,6 @@ export function planAggregates(input: Input): AggregatePlan {
     signatures,
     source: sources.source,
     value: (node) => values.get(node)?.scalar(),
-    immutable: (type) => !!shapes.get(type)?.nominal,
   };
 }
 

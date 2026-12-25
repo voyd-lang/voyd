@@ -29,6 +29,7 @@ type PlannedFunction = { fn: FunctionView; emit: EmitBody };
 export class Program implements Names {
   static readonly sourcePrefix = "fn.";
   readonly strings = [""];
+  readonly literals = new Map<string, number>();
   readonly artifact: Artifact;
   readonly bodies: PlannedFunction[];
   readonly optimize: boolean;
@@ -156,8 +157,11 @@ export class Program implements Names {
         }) - 1;
       this.sites.set(node, index);
     }
-    if (node.kind === "literal" && typeof node.value === "string")
+    if (node.kind === "literal" && typeof node.value === "string") {
       this.id(node.value);
+      if (this.optimize && !this.literals.has(node.value))
+        this.literals.set(node.value, this.literals.size);
+    }
     return mapChildren(node, this.register);
   };
 }

@@ -36,6 +36,23 @@ export function collectionOperation(
     case "array_len":
     case "deque_len":
       return mod.call("size", [arg(0)], binaryen.i32);
+    case "array_nonempty":
+      return mod.i32.ne(
+        mod.call("size", [arg(0)], binaryen.i32),
+        mod.i32.const(0),
+      );
+    case "array_take_last": {
+      const take = native("take", node.type);
+      if (take) return mod.call(take, [arg(0), arg(1)], valueType(node.type));
+      return runtime.unbox(
+        node.type,
+        mod.call(
+          "ring.take",
+          [arg(0), arg(1), mod.i32.const(0)],
+          binaryen.eqref,
+        ),
+      );
+    }
     case "array_in_bounds":
       return mod.call("array.inBounds", [arg(0), arg(1)], binaryen.i32);
     case "array_item": {
@@ -62,6 +79,13 @@ export function collectionOperation(
     }
     case "array_push":
     case "deque_push_back": {
+      const item = node.args[1]!;
+      if (
+        node.op === "array_push" &&
+        valueType(item.type) === binaryen.eqref &&
+        runtime.program.layouts.immutable(item.type)
+      )
+        return mod.call("array.push.ref", [arg(0), boxed(1)], binaryen.none);
       const push =
         node.op === "array_push"
           ? native("push", node.args[1]!.type)
@@ -72,16 +96,69 @@ export function collectionOperation(
         binaryen.none,
       );
     }
+    case "dict_len":
+    case "set_len":
+      return mod.call("table.size", [arg(0)], binaryen.i32);
+    case "dict_index":
+    case "dict_contains":
+    case "set_contains": {
+      const index = mod.call("table.index", [arg(0), boxed(1)], binaryen.i32);
+      return node.op === "dict_index"
+        ? index
+        : mod.i32.ge_s(index, mod.i32.const(0));
+    }
+    case "dict_item":
+      return runtime.unbox(
+        node.type,
+        mod.call("table.item", [arg(0), arg(1)], binaryen.eqref),
+      );
+    case "dict_set":
+      return mod.drop(
+        mod.call("table.insert", [arg(0), boxed(1), boxed(2)], binaryen.i32),
+      );
+    case "set_insert":
+      return mod.call(
+        "table.insert",
+        [arg(0), boxed(1), mod.ref.null(binaryen.eqref)],
+        binaryen.i32,
+      );
     case "bytes_len":
     case "byte_buffer_len":
     case "string_byte_len":
       return mod.call("byteLen", [arg(0)], binaryen.i32);
-    case "byte_buffer_as_bytes":
+    case "string_to_string":
+    case "string_as_slice":
+    case "string_to_bytes":
+    case "string_slice_bytes":
+    case "bytes_slice":
+    case "byte_buffer_as_bytes": {
+      // A cast of a byte slice can construct the final view in one step.
+      // Keep the bounds check and panic location of the original slice.
+      const source = node.args[0]!;
+      const slice =
+        node.op === "string_slice_bytes" || node.op === "bytes_slice"
+          ? node
+          : source;
+      if (
+        slice.kind === "runtime" &&
+        (slice.op === "string_slice_bytes" || slice.op === "bytes_slice")
+      )
+        return mod.call(
+          "text.byteRange",
+          [
+            runtime.site(slice),
+            runtime.token(node.type),
+            ...slice.args.map((a) => emitter.expression(a)),
+            mod.i32.const(Number(slice.op === "string_slice_bytes")),
+          ],
+          binaryen.eqref,
+        );
       return mod.call(
         "text.cast",
         [runtime.token(node.type), arg(0)],
         binaryen.eqref,
       );
+    }
     case "bytes_at":
       return mod.call(
         "bytes.at",

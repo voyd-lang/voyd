@@ -85,6 +85,8 @@ export function storage(r: Names): string {
         (then (return (i32.eq
           (array.get $Ints (ref.cast (ref $Ints) (local.get $keys)) (local.get $i))
           (call $unbox.i32 (local.get $key))))))
+      (if (i32.eq (struct.get $Table $keyType (local.get $t)) (i32.const ${r.id("String")}))
+        (then (return (call $key.sameText (call $at (local.get $keys) (local.get $i)) (local.get $key)))))
       (call $equals (struct.get $Table $keyType (local.get $t))
         (call $at (local.get $keys) (local.get $i)) (local.get $key) (i32.const 1)))
 
