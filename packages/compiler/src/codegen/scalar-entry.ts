@@ -52,7 +52,7 @@ export function emitScalarEntries(runtime: Runtime): void {
   const { mod, program } = runtime;
   let serial = 0;
   const projections = new Map<string, string>();
-  const writers = new Map<string, { single: string; batch: string }>();
+  const writers = new Map<string, string>();
   function expose(name: string): string {
     // Public quoted identifiers can have the same spelling as a helper.
     let wasmName: string;
@@ -88,12 +88,10 @@ export function emitScalarEntries(runtime: Runtime): void {
     const project = projection(signature, plan, target);
     if (!project) continue;
     const stores: string[] = [];
-    const batches: string[] = [];
     for (const array of plan.arrays) {
       const store = writer(array);
       if (!store) break;
-      stores.push(store.single);
-      batches.push(store.batch);
+      stores.push(store);
     }
     if (stores.length !== plan.arrays.length) continue;
     const outcome = signature.suspending
@@ -108,7 +106,7 @@ export function emitScalarEntries(runtime: Runtime): void {
       captures: plan.captures,
       start: expose(entry),
       project,
-      ...(stores.length && { writers: stores, writers4: batches }),
+      ...(stores.length && { writers: stores }),
     };
   }
 
@@ -139,7 +137,7 @@ export function emitScalarEntries(runtime: Runtime): void {
     return project;
   }
 
-  // A batch delegates to the normal constructor inside Wasm. Each invocation
+  // One call per row constructs the full value in Wasm. Each invocation
   // supplies its own vector. No scratch buffer survives an asynchronous wait.
   function writer(array: Plan["arrays"][number]) {
     const cached = writers.get(array.type);
@@ -166,38 +164,7 @@ export function emitScalarEntries(runtime: Runtime): void {
         binaryen.none,
       ),
     );
-    // At most 64 scalar fields per row. Even the widest batch stays
-    // below the Wasm parameter limit. Never pad or write a partial batch.
-    const fields = array.fields.map((field) => valueType(field.type));
-    const rows = [0, 1, 2, 3];
-    const batch = fn + ".four";
-    mod.addFunction(
-      batch,
-      binaryen.createType([
-        binaryen.eqref,
-        binaryen.i32,
-        ...rows.flatMap(() => fields),
-      ]),
-      binaryen.none,
-      [],
-      mod.block(
-        null,
-        rows.map((row) =>
-          mod.call(
-            fn,
-            [
-              mod.local.get(0, binaryen.eqref),
-              mod.i32.add(mod.local.get(1, binaryen.i32), mod.i32.const(row)),
-              ...fields.map((type, index) =>
-                mod.local.get(2 + row * fields.length + index, type),
-              ),
-            ],
-            binaryen.none,
-          ),
-        ),
-      ),
-    );
-    const store = { single: expose(fn), batch: expose(batch) };
+    const store = expose(fn);
     writers.set(array.type, store);
     return store;
   }

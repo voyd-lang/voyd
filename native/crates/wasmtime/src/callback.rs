@@ -27,7 +27,7 @@ pub struct Callback {
 pub(super) struct Entry {
     pub(super) layout: Layout,
     start: Func,
-    writers: Vec<Writer>,
+    writers: Vec<Func>,
     project: Option<Func>,
     suspending: bool,
 }
@@ -100,21 +100,10 @@ impl Entry {
         };
         let start = export(name)?;
         let project = request.map(|r| export(&r.project)).transpose()?;
-        let batches = request.map(|r| r.writers4.as_slice()).unwrap_or_default();
-        ensure!(
-            batches.is_empty() || batches.len() == layout.vectors,
-            "Invalid batch writer count"
-        );
         let writers = request
             .into_iter()
             .flat_map(|r| &r.writers)
-            .enumerate()
-            .map(|(i, key)| {
-                Ok(Writer {
-                    single: export(key)?,
-                    batch: batches.get(i).map(&mut export).transpose()?,
-                })
-            })
+            .map(export)
             .collect::<Result<Vec<_>>>()?;
         ensure!(
             writers.len() == layout.vectors,
@@ -168,7 +157,7 @@ impl Entry {
             let width = self.layout.widths[index];
             ensure!(rows.len() % width == 0, "Incomplete callback row");
             let count = rows.len() / width;
-            let vector = self.writers[index].write(t, count, width, |_, i, target| {
+            let vector = write_vector(t, self.writers[index], count, width, |_, i, target| {
                 for (to, value) in target.iter_mut().zip(&rows[i * width..]) {
                     *to = lane(value);
                 }
@@ -204,43 +193,24 @@ impl Entry {
     }
 }
 
-struct Writer {
-    single: Func,
-    batch: Option<Func>,
-}
-
-impl Writer {
-    fn write(
-        &self,
-        t: &mut Turn<'_>,
-        count: usize,
-        width: usize,
-        mut read: impl FnMut(&mut Turn<'_>, usize, &mut [Val]) -> Result<()>,
-    ) -> Result<Val> {
-        let vector = as_val(t.vec(count.try_into()?)?);
-        let capacity = if self.batch.is_some() && count >= 4 {
-            4
-        } else {
-            1
-        };
-        let mut args = vec![Val::I32(0); 2 + width * capacity];
-        args[0] = vector;
-        let mut i = 0;
-        while i < count {
-            let (store, size) = match self.batch {
-                Some(batch) if count - i >= 4 => (batch, 4),
-                _ => (self.single, 1),
-            };
-            let args = &mut args[..2 + width * size];
-            args[1] = Val::I32(i as i32);
-            for row in args[2..].chunks_exact_mut(width) {
-                read(t, i, row)?;
-                i += 1;
-            }
-            store.call(&mut t.roots, args, &mut [])?;
-        }
-        Ok(vector)
+// The direct decoder and the diagnostic path both initialize the same
+// fresh vector, with a single argument buffer reused across its rows.
+fn write_vector(
+    t: &mut Turn<'_>,
+    writer: Func,
+    count: usize,
+    width: usize,
+    mut read: impl FnMut(&mut Turn<'_>, usize, &mut [Val]) -> Result<()>,
+) -> Result<Val> {
+    let vector = as_val(t.vec(count.try_into()?)?);
+    let mut args = vec![Val::I32(0); 2 + width];
+    args[0] = vector;
+    for i in 0..count {
+        args[1] = Val::I32(i as i32);
+        read(t, i, &mut args[2..])?;
+        writer.call(&mut t.roots, &args, &mut [])?;
     }
+    Ok(vector)
 }
 
 fn lane(value: &Lane) -> Val {
@@ -269,7 +239,7 @@ fn fill(
     value: &Value,
     lanes: &mut [Val],
     vectors: usize,
-    writers: &[Writer],
+    writers: &[Func],
 ) -> Result<()> {
     match shape {
         Shape::Scalar { ty, index } => {
@@ -296,7 +266,7 @@ fn fill(
             width,
         } => {
             let items = value.as_array().ok_or_else(|| mismatch("$"))?;
-            let vector = writers[*index].write(t, items.len(), *width, |t, i, target| {
+            let vector = write_vector(t, writers[*index], items.len(), *width, |t, i, target| {
                 fill(t, element, &items[i], target, 0, &[]).map_err(|e| at(e, format!("$[{i}]")))
             })?;
             lanes[vectors + *index] = vector;

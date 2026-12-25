@@ -129,7 +129,7 @@ try {
     await compare("/health", { method: "HEAD" });
     await compare("/api/users/import", { method: "POST" });
     await compare("/readings/5/8", { method: "POST" });
-    // Exercise the body-only layout, two full batches and a partial tail.
+    // Exercise a body-only layout with two arrays of different lengths.
     // Compare errors as well as successful reordered and escaped inputs.
     const scores =
       '{"rows":[{"n":1,"active":true},{"active":false,"n":2},{"n":3,"active":true},{"n":4,"active":true},{"n":5,"active":true}],"offsets":[1,2,3,4,5,6,7,8,9],"scale":1.25}';

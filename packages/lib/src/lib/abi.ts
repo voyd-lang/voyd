@@ -76,9 +76,6 @@ export type RequestEntry = {
   project: string;
   /** Each writer initializes one element of a fresh $vec from native lanes. */
   writers?: string[];
-  /** Optional parallel exports take the same prefix and four consecutive
-   * rows in row-major order. Single writers handle any remainder. */
-  writers4?: string[];
 };
 export type Signature = {
   /** A quoted public name can collide with an ABI export. */

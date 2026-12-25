@@ -33,14 +33,12 @@ export function bindRequestCallback({
   const plan = requestPlan(ctx.artifact.types, signature, entry.captures);
   const stores = request?.writers ?? [];
   if (!plan || plan.arrays.length !== stores.length) return;
-  const batches = request?.writers4;
-  if (batches && batches.length !== stores.length) return;
   const writers = plan.arrays.map((slot, i) =>
-    prepareArrayWriter(slot, {
-      store: exported(stores[i]!),
-      batch: batches && exported(batches[i]!),
-      allocate: exported("$vec") as (size: number) => unknown,
-    }),
+    prepareArrayWriter(
+      slot,
+      exported(stores[i]),
+      exported("$vec") as (size: number) => unknown,
+    ),
   );
   const prepare = prepareArguments(plan.inputs, captures, writers);
   const start = exported(target);
