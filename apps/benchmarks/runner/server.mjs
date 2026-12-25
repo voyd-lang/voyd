@@ -1,11 +1,10 @@
 import { once } from "node:events";
 import assert from "node:assert/strict";
-import { expectedReads, preflight } from "../requests/cases.mjs";
+import { expectedReads, preflight, routeSelector } from "../requests/cases.mjs";
 import { spawn } from "node:child_process";
 import { Worker } from "node:worker_threads";
 import { createInterface } from "node:readline";
 import { runtime } from "./build.mjs";
-import { median } from "./stats.mjs";
 
 export const fullServerProfile = Object.freeze({
   clients: 4,
@@ -47,6 +46,8 @@ export async function server(target, profile) {
         new Worker(new URL("./client.mjs", import.meta.url), {
           workerData: {
             port,
+            seed: profile.seed,
+            rate: profile.rate,
             workload: profile.workload,
             jsonFormat: profile.jsonFormat,
             index,
@@ -56,12 +57,12 @@ export async function server(target, profile) {
         }),
       );
     }
-    const batch = (count, offset) => measure(workers, count, offset);
+    const batch = (count, offset) =>
+      measure(workers, count, offset, profile.rate);
     const warmup = await batch(profile.warmup, 0);
-    await target.afterWarmup?.(port, child);
     const initial = target.nodeResources
       ? await nodeAudit(child, "resources")
-      : undefined;
+      : await target.afterWarmup?.(port, child);
     const runs = [];
     for (let i = 0; i < profile.samples; i++) {
       runs.push(
@@ -75,23 +76,17 @@ export async function server(target, profile) {
           target,
           port,
           workload: profile.workload,
+          seed: profile.seed,
           count,
         })
       : undefined;
     if (initial) {
-      const end = await nodeAudit(child, "resources");
-      audit.cpuUs = end.cpuUs - initial.cpuUs;
-      audit.peakKiB = end.peakKiB;
-      audit.allocated = end.allocated - initial.allocated;
+      const end = target.nodeResources
+        ? await nodeAudit(child, "resources")
+        : audit;
+      Object.assign(audit, resourceDelta(initial, end));
     }
-    return {
-      readyMs,
-      audit,
-      requestsPerSecond: median(runs.map((run) => run.requestsPerSecond)),
-      p95Ms: median(runs.map((run) => run.p95Ms)),
-      warmup,
-      runs,
-    };
+    return { readyMs, audit, ...summarizeServer(profile, warmup, runs) };
   } finally {
     await Promise.all(workers.map((worker) => worker.terminate()));
     stop();
@@ -100,13 +95,13 @@ export async function server(target, profile) {
   }
 }
 
-async function checkReads({ child, target, port, workload, count }) {
+async function checkReads({ child, target, port, workload, seed, count }) {
   const { reads, ...metrics } = target.audit
     ? await target.audit(port, child)
     : await nodeAudit(child);
   assert.deepEqual(
     reads,
-    expectedReads(workload, count),
+    expectedReads(workload, count, seed),
     "Unexpected completed customer lookups",
   );
   return { checked: count + preflight(workload).length, reads, ...metrics };
@@ -139,7 +134,7 @@ export function ready(child) {
 
 // Each worker has its own HTTP client. Use a barrier before starting the
 // clock and another before validating so verification cannot skew timings.
-async function measure(workers, count, offset) {
+async function measure(workers, count, offset, rate) {
   const send = (command) =>
     Promise.all(
       workers.map(async (worker) => {
@@ -149,19 +144,87 @@ async function measure(workers, count, offset) {
       }),
     );
   await send({ action: "prepare", count, offset });
-  const intervals = await send({ action: "run" });
+  // Node workers share a monotonic clock origin. Allow time to deliver
+  // the schedule. Late starts are charged to the measured requests.
+  const intervals = await send({
+    action: "run",
+    start: rate ? performance.now() + 10 : undefined,
+  });
   const elapsedMs =
     Math.max(...intervals.map((r) => r.end)) -
     Math.min(...intervals.map((r) => r.start));
-  const latencies = (await send({ action: "verify" }))
-    .flat()
-    .sort((a, b) => a - b);
-  const percentile = (p) => latencies[Math.ceil(p * count) - 1];
+  const verified = await send({ action: "verify" });
+  const latencies = verified.flatMap((r) => r.latencies);
+  assert.equal(latencies.length, count);
   return {
     elapsedMs,
-    requestsPerSecond: (count * 1000) / elapsedMs,
+    latencies,
+    lag: rate ? verified.flatMap((r) => r.lag) : undefined,
+  };
+}
+
+export function resourceDelta(start, end) {
+  const delta = { peakKiB: end.peakKiB };
+  for (const key of [
+    "cpuUs",
+    "userUs",
+    "systemUs",
+    "voluntarySwitches",
+    "involuntarySwitches",
+    "allocated",
+  ]) {
+    if (start[key] === undefined && end[key] === undefined) continue;
+    const value = end[key] - start[key];
+    assert(
+      Number.isFinite(value) && value >= 0,
+      "Invalid server counter " + key,
+    );
+    delta[key] = value;
+  }
+  return delta;
+}
+
+// Pool every timed observation. A slow batch must count towards both the
+// throughput denominator and the tail. Keep the individual batches too.
+export function summarizeServer(profile, warmup, runs) {
+  const latencies = runs.flatMap((r) => r.latencies);
+  const lag = profile.rate ? runs.flatMap((r) => r.lag) : undefined;
+  const elapsedMs = runs.reduce((total, r) => total + r.elapsedMs, 0);
+  const routeAt = routeSelector(profile.workload, profile.seed);
+  const routes = profile.workload
+    ? Object.fromEntries(
+        Object.entries(
+          Object.groupBy(latencies, (_, i) => routeAt(profile.warmup + i)),
+        ).map(([route, times]) => [route, percentiles(times)]),
+      )
+    : undefined;
+  return {
+    aggregation: "pooled",
+    ...batchStats({ latencies, lag, elapsedMs }),
+    routes,
+    warmup: batchStats(warmup),
+    runs: runs.map(batchStats),
+  };
+}
+
+function batchStats({ latencies, lag, elapsedMs }) {
+  return {
+    elapsedMs,
+    requestsPerSecond: (latencies.length * 1000) / elapsedMs,
+    ...percentiles(latencies),
+    dispatchLag: lag && percentiles(lag),
+    afterDispatch: lag && percentiles(latencies.map((ms, i) => ms - lag[i])),
+  };
+}
+
+function percentiles(values) {
+  const sorted = values.toSorted((a, b) => a - b);
+  const percentile = (p) => sorted[Math.ceil(p * sorted.length) - 1];
+  return {
+    count: values.length,
     p50Ms: percentile(0.5),
     p95Ms: percentile(0.95),
     p99Ms: percentile(0.99),
+    maxMs: sorted.at(-1),
   };
 }

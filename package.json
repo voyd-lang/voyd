@@ -13,6 +13,7 @@
   "scripts": {
     "install:global": "node scripts/install-cli.mjs",
     "bench": "node apps/benchmarks/runner/main.mjs",
+    "bench:server": "node apps/benchmarks/native/suite.mjs",
     "bundle:sources": "node scripts/bundle-sources.mjs",
     "generate:grants": "node --conditions=voyd-source --import tsx scripts/standard-grants.mjs",
     "generate:vx": "node --import tsx scripts/vx.mjs",

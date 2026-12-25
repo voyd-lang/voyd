@@ -4,7 +4,9 @@ Compare Voyd, JavaScript, Rust, Swift, Java and Go on the same HTTP shopping ser
 
 The [portable adapter benchmark](adapters/README.md) measures a different boundary. It exercises typed WIT calls, record and byte transfers, and the Markdown package on Node and Wasmtime. See the [Bunny transport comparison](results/adapter-performance.md).
 
-The [self-hosting benchmark](#self-hosting) compares a small compiler written in Voyd, JavaScript, Rust and optionally Java. See the [original profiles](results/selfhost-performance.md) and [staged compiler improvements](results/selfhost-optimizations.md).
+The [self-hosting benchmark](#self-hosting) compares a small compiler written in Voyd, JavaScript, Rust and optionally Java. The [compiler and HTTP measurements](results/compiler-and-http.md) break down reservation, representation and request costs, including optimized build time. See the [original profiles](results/selfhost-performance.md) and [staged compiler improvements](results/selfhost-optimizations.md).
+
+For server performance start with the [seven-condition HTTP comparison](#server-comparison) and `npm run bench:server`.
 
 ## Run
 
@@ -75,6 +77,45 @@ Comparison mode uses 4,096 bindings and rotates the named builds through the mea
 
 Use `--through compile` to stop after emitting checked bytecode. The other endpoints are `lex`, `parse` and `full`. With an explicit endpoint, comparison mode skips SDK and Wasmtime build timing and writes to `out/selfhost/through-NAME`. Preflights still check all four results. Optional CPU and collector profiles always cover the full invocation.
 
+## Server comparison
+
+Use this suite for cross-runtime comparisons. The [in-memory HTTP service](#http-service) isolates a smaller amount of work. The [single-case native driver](#native-server-target) is useful for investigating one result. A single zero-delay loopback run can reward a particular interaction with the OS scheduler. Keep all conditions together when publishing numbers.
+
+```sh
+npm run bench:server -- --quick
+npm run bench:server -- --out apps/benchmarks/out/comparison
+node apps/benchmarks/native/report.mjs --suite apps/benchmarks/out/comparison --out apps/benchmarks/out/comparison
+```
+
+The [suite](native/suite.mjs) builds once, then starts each target in a fresh process for each condition. It needs the Node workspace, Cargo and Go 1.22+ on Unix. Use `--targets javascript,node-wasm,native,native-jit,rust,rust-poll,go` to specify the default order or select a subset. The second pass reverses the order. Use an even `--rounds` for more pairs. Every process gets the same input schedule. By default results go into a timestamped directory under `apps/benchmarks/out/server/`. A [manual Linux workflow](../../.github/workflows/server-benchmarks.yml) saves the same files. Hosted runners have variable resource contention.
+
+| Condition | Connections | Traffic and interpretation |
+| --- | ---: | --- |
+| Synchronous | 8 and 32 | Replace file and upstream GETs with memory lookups and checkout with cart. Keep the same prices, GET/POST shares and cart payloads. This isolates synchronous dispatch, validation and pricing over HTTP. |
+| Loopback | 8 and 32 | All seven routes in the [mixed workload](#effectful-and-json-requests). Includes real warm-file reads and a separate HTTP service without added delay. Sensitive to kernel scheduling. |
+| Delayed | 8 and 32 | Same mix. The upstream worker requests a 2 ms timer on 25% of calls. Timer granularity and queueing affect the actual delay. |
+| Paced | 32 | The delayed mix at a common 20,000 scheduled requests/s. Compare latency and how closely clients achieve the offered rate. Throughput here is load-limited. |
+
+**What the numbers cover**
+
+- One machine runs the server, four Node load-generator workers and a Node upstream worker over persistent HTTP/1.1 on loopback. The clients compete for CPU with the application. Files are hot in the OS cache. There is no TLS, database, separate network, production trace or dedicated CPU pinning. Go uses GOMAXPROCS=1. Application workers can still use runtime helper threads.
+- The [route selector](requests/cases.mjs) permutes each block of 20 using the absolute request index and `--seed` (default 73 in the suite). This avoids repeating the same phase in each worker and preserves the route weights. Workers get contiguous input ranges. Concurrent completion order can differ. Individual drivers keep the original order unless given a seed.
+- The first six conditions are closed loop. One completed response frees a slot for the next request. These runs reduce offered traffic when the service stalls. In the paced case each batch instead starts from a shared monotonic deadline. Workers interleave scheduled arrivals 50 µs apart, up to 32 outstanding requests across workers. Late arrivals stay queued and drain before the batch ends. Latency starts at the scheduled instant. See dispatch lag and time from dispatch to final body separately. Node timers may bunch arrivals. Percentiles of the components do not add.
+- Each process handles preflight checks and 24,000 warmups, then five timed batches of 24,000 requests. Clients prepare cases before timing and validate every status, content type and parsed receipt afterwards. The driver also verifies the total completed account lookups including preflights and warmup. Any discrepancy, request failure or timeout fails the run. A partial run cannot produce a verified suite summary. Quick runs use one pass, 200 warmups and two batches of 500 for correctness only.
+- Throughput is all timed responses divided by the sum of timed batch durations. Latency percentiles use nearest ranks across all timed requests in a process. The summary reports medians of process results and the full range of process throughput. No outlier trimming or cross-scenario score. Two passes show order sensitivity but do not establish statistical significance.
+- User and kernel CPU time, voluntary and involuntary context switches are server-process deltas from post-warmup to post-measurement snapshots divided by the number of timed requests (switches per 1,000). This includes helper threads, background work between batches and a small amount of audit work. It excludes the clients and upstream service. Peak RSS includes startup. Node reports process resources by IPC, native and Go use a signal, and the Rust comparison uses an extra untimed audit request. The [target descriptions](#native-server-target) explain the application and host differences.
+
+**Reading the output**
+
+`suite.json` describes the conditions. Each subdirectory retains JSON with machine and version information, per-process observations, route counts, preflights plus warmup and timed lookup totals, and batch statistics. The report verifies completeness and accounting. It cannot reconstruct individual request samples from percentiles.
+
+| File | Grain |
+| --- | --- |
+| `native-summary.csv` | Each target and condition, including range, CPU split, switches, memory and latency |
+| `native-http.csv` | Each process, with settings, checks, CPU counters and process peaks |
+| `native-batches.csv` | Warmup and all measured batches, with elapsed time, throughput and tails |
+| `native-routes.csv` | Each route within a measured process, with request counts and latency percentiles |
+
 ## HTTP service
 
 Each server binds an ephemeral port on `127.0.0.1`. An in-memory catalog holds 512 products. One in five requests reads `GET /api/products/31` with varying IDs. The other four request a quote such as `GET /api/quotes/325?zone=2&member=true`. The cart ID determines twelve lines. The service looks up stock, caps quantities, and computes a subtotal, member discount, tax, shipping and final price in integer cents. No external database, TLS or response cache participates.
@@ -83,7 +124,7 @@ The driver checks product boundaries and invalid carts, including 404 and 422 re
 
 - Eight persistent HTTP/1.1 connections keep one request in flight per connection. `--clients 1`, `2` or `4` distributes those eight connections over that many load-generator workers. The default is four.
 - Full mode warms up with 24,000 requests, then times five batches of 24,000. Quick mode uses 200 warmup requests and two batches of 500.
-- Throughput divides the batch size by elapsed wall time from the earliest client start to the final response body. Latency covers each request through the end of its response. The table shows median batch throughput and the median of the per-batch p95 latencies. The JSON also records p50 and p99.
+- Throughput divides the batch size by elapsed wall time from the earliest client start to the final response body. Latency covers each request through the end of its response. The table pools all timed responses and divides by total timed batch duration. The JSON also records p50, p95, p99 and maximum latency. Earlier published runs use medians of batch statistics. The native report labels the aggregation method.
 - These are whole-stack measurements. HTTP parsers, serialization, host calls, client capacity, scheduling and runtime background threads affect the result. A single application worker does not constrain JIT or GC threads. Compare nearby numbers with care and repeat in reverse order.
 
 ## Raytracer
@@ -124,7 +165,7 @@ All routes return a priced receipt. The driver owns the [inputs, independent pri
 | `cart` | POST a JSON cart with 12 line records | 15% |
 | `checkout` | POST the same cart and query the HTTP account service | 15% |
 
-Every case runs in a fresh process, including the interleaved `mixed` case. Each round runs both language orders unless only one language is selected. One round is the default. The client settings and batch sizes match the main HTTP benchmark. Set `--concurrency` to a multiple of `--clients` between 1 and 256. Use separate output directories for each experiment. `results.json` includes every batch, a per-process audit of completed I/O and the median across processes. The default directory is `out/requests/full` or `out/requests/quick` under this app.
+The `sync` control replaces the asynchronous operations as described in the [server comparison](#server-comparison). Use `--seed N` for reproducible route shuffling, and `--rate N` to schedule N requests per second across the client workers. Both flags also work with the native HTTP driver. Every case runs in a fresh process, including the interleaved `mixed` case. Each round runs both language orders unless only one language is selected. One round is the default. The client settings and batch sizes match the main HTTP benchmark. Set `--concurrency` to a multiple of `--clients` between 1 and 256. Use separate output directories for each experiment. `results.json` includes every batch, a per-process audit of completed I/O and the median across processes. The default directory is `out/requests/full` or `out/requests/quick` under this app.
 
 For a longer run, `--workload requests --steady` warms each server with 120,000 requests, then measures 15 batches of 24,000. This checks whether the comparison changes as the JS and Wasm engines optimize hot code. It uses `out/requests/steady` by default and runs separately from `--quick` and `--observe`.
 
@@ -186,6 +227,8 @@ The separate [server performance study](results/server-performance.md) profiles 
 A separate V8 CPU profile over four warm Voyd frames on that revision attributed about 41% of samples to the runtime field lookup helper and 14% to vector construction. That compiler boxed each numeric component. Release builds now use typed fields and replace many temporary vectors with scalar values.
 
 ## Native server target
+
+Use `npm run bench:server` for the [complete set of comparisons](#server-comparison). The following single-condition runs are useful for diagnosis.
 
 See [the Go comparison](results/go-performance.md), [native performance on Bunny](results/native-performance.md) and [how to build a native app](../../native/README.md). The `native` command builds the real Wasmtime host with [three explicit Rust grants](native/src/main.rs), compiles [the mixed Voyd app](voyd/requests.voyd) once and runs a verified comparison. It needs Node 26, the npm workspaces, Rust 1.97 or later, Cargo and a Unix host. Run from the repository root.
 

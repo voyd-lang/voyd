@@ -88,20 +88,13 @@ export function nativeTarget(name, service) {
       nodeResources: true,
       args: ["native/node.mjs", service, artifact],
     };
-  let start;
   return {
     name,
     command: goTargets.includes(name)
       ? goBinary("requests")
       : join(folder, name),
     args: [service],
-    async afterWarmup(_port, child) {
-      start = await snapshot(child);
-    },
-    async audit(_port, child) {
-      const metrics = await snapshot(child);
-      metrics.cpuUs -= start.cpuUs;
-      return metrics;
-    },
+    afterWarmup: (_port, child) => snapshot(child),
+    audit: (_port, child) => snapshot(child),
   };
 }

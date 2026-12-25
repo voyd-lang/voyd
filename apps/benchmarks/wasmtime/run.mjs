@@ -11,6 +11,8 @@ const { values, positionals } = parseArgs({
     quick: { type: "boolean" },
     steady: { type: "boolean" },
     rounds: { type: "string" },
+    rate: { type: "string" },
+    seed: { type: "string" },
     concurrency: { type: "string" },
     out: { type: "string" },
     cases: { type: "string" },
@@ -20,6 +22,11 @@ const { values, positionals } = parseArgs({
   },
 });
 const [action] = positionals;
+if (
+  (values.rate !== undefined || values.seed !== undefined) &&
+  !["native", "requests"].includes(action)
+)
+  throw Error("Use --rate and --seed with native or requests");
 const quick = values.quick ?? false;
 if (values.steady && (quick || !["requests", "native"].includes(action)))
   throw Error("Use --steady with native or requests, without --quick");

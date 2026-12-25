@@ -105,9 +105,12 @@ func (a *accounts) audit() {
 			if runtime.GOOS == "darwin" {
 				peak /= 1024
 			}
+			user, system := usage.Utime.Nano()/1000, usage.Stime.Nano()/1000
 			report := map[string]any{
 				"reads":   map[string]uint64{"memory": a.memoryReads.Load(), "file": a.fileReads.Load(), "remote": a.remoteReads.Load()},
-				"peakKiB": peak, "cpuUs": (usage.Utime.Nano() + usage.Stime.Nano()) / 1000,
+				"peakKiB": peak, "cpuUs": user + system,
+				"userUs": user, "systemUs": system,
+				"voluntarySwitches": usage.Nvcsw, "involuntarySwitches": usage.Nivcsw,
 				"metrics": map[string]any{"gomaxprocs": runtime.GOMAXPROCS(0), "go": runtime.Version()},
 			}
 			data, err := json.Marshal(report)

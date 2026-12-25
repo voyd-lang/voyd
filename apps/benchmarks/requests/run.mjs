@@ -41,7 +41,25 @@ export function settings(values) {
   const jsonFormat = values["json-format"] ?? "compact";
   if (!["compact", "reordered", "pretty"].includes(jsonFormat))
     throw Error("Expected --json-format compact, reordered or pretty");
-  return { cases, rounds, concurrency, observe, upstreamMs, jsonFormat };
+  const rate = values.rate === undefined ? undefined : Number(values.rate);
+  if (rate !== undefined && (!Number.isSafeInteger(rate) || rate < 1))
+    throw Error("Expected a positive integer --rate in requests/second");
+  const seed = values.seed === undefined ? undefined : Number(values.seed);
+  if (
+    seed !== undefined &&
+    (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff)
+  )
+    throw Error("Expected a 32-bit unsigned --seed");
+  return {
+    cases,
+    rounds,
+    concurrency,
+    observe,
+    upstreamMs,
+    jsonFormat,
+    rate,
+    seed,
+  };
 }
 
 export async function requests({ run, out, options }) {
@@ -53,11 +71,15 @@ export async function requests({ run, out, options }) {
     run.profile = {
       ...run.profile.server,
       concurrency,
+      rate: options.rate,
+      seed: options.seed,
+      upstreamMs: options.upstreamMs,
       jsonFormat: options.jsonFormat,
     };
     const target = (name) => ({
       name,
       command: process.execPath,
+      nodeResources: !observe,
       args: ["requests/app.mjs", name, service],
     });
     if (observe) {
@@ -136,12 +158,12 @@ function summarize(processes, cases, names) {
         median(xs.map((x) => x.requestsPerSecond)),
       );
       row[name + " p95 ms"] = +median(xs.map((x) => x.p95Ms)).toFixed(4);
+      row[name + " p99 ms"] = +median(xs.map((x) => x.p99Ms)).toFixed(4);
+      if (xs[0].dispatchLag)
+        row[name + " p95 lag ms"] = +median(
+          xs.map((x) => x.dispatchLag.p95Ms),
+        ).toFixed(4);
     }
-    if (names.length === 2)
-      row["Voyd/JS %"] = +(
-        (100 * row["voyd req/s"]) /
-        row["javascript req/s"]
-      ).toFixed(1);
     return row;
   });
 }

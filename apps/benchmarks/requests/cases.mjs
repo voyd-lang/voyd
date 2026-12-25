@@ -1,5 +1,5 @@
 // The client owns the workload and oracle. No pricing or service implementation
-// is imported here. The mix repeats every 20 requests, including in quick mode.
+// is imported here. Every 20 requests have the same mix, even in quick mode.
 const paths = [
   "local",
   "effect",
@@ -9,7 +9,7 @@ const paths = [
   "cart",
   "checkout",
 ];
-export const workloads = [...paths, "mixed"];
+export const workloads = [...paths, "mixed", "sync"];
 const mix = [
   "local",
   "effect",
@@ -38,11 +38,37 @@ const source = {
   upstream: "remote",
   checkout: "remote",
 };
-const routeAt = (workload, i) =>
-  workload === "mixed" ? mix[i % mix.length] : workload;
+// Replace I/O while keeping the same GET/POST split and cart payloads.
+const synchronous = { file: "effect", upstream: "effect", checkout: "cart" };
+
+// Start from an absolute request index so worker boundaries cannot change
+// the corpus. Each shuffled block keeps exactly the original route shares.
+export function routeSelector(workload, seed) {
+  if (workload !== "mixed" && workload !== "sync") return () => workload;
+  let previous;
+  let routes = mix;
+  return (i) => {
+    const block = Math.floor(i / mix.length);
+    if (seed !== undefined && block !== previous) {
+      previous = block;
+      routes = mix.slice();
+      let state = seed ^ Math.imul(block + 1, 0x9e3779b9);
+      for (let j = routes.length - 1; j > 0; j--) {
+        state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+        const k = Math.floor((state / 2 ** 32) * (j + 1));
+        [routes[j], routes[k]] = [routes[k], routes[j]];
+      }
+    }
+    const route = routes[i % routes.length];
+    return workload === "sync" ? (synchronous[route] ?? route) : route;
+  };
+}
 
 export function scenario(workload, i, jsonFormat) {
-  const route = routeAt(workload, i);
+  const route =
+    workload === "mixed" || workload === "sync"
+      ? routeSelector(workload)(i)
+      : workload;
   const customer = (i * 7919) % 4096;
   const zone = Math.floor(i / 20) % 5;
   // Vary the posted lines independently of the customer. Identical on the
@@ -51,7 +77,12 @@ export function scenario(workload, i, jsonFormat) {
 }
 
 export function preflight(workload, jsonFormat) {
-  const routes = workload === "mixed" ? paths : [workload];
+  const routes =
+    workload === "mixed"
+      ? paths
+      : workload === "sync"
+        ? paths.filter((route) => !synchronous[route])
+        : [workload];
   const checks = [];
   for (const route of routes) {
     const sample = (customer, zone, lines) =>
@@ -86,11 +117,12 @@ export function preflight(workload, jsonFormat) {
   return checks;
 }
 
-export function expectedReads(workload, count) {
+export function expectedReads(workload, count, seed) {
   const reads = { memory: 0, file: 0, remote: 0 };
   for (const { lookup } of preflight(workload)) if (lookup) reads[lookup]++;
+  const routeAt = routeSelector(workload, seed);
   for (let i = 0; i < count; i++) {
-    const lookup = source[routeAt(workload, i)];
+    const lookup = source[routeAt(i)];
     if (lookup) reads[lookup]++;
   }
   return reads;

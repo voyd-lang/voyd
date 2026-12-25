@@ -81,27 +81,41 @@ impl Accounts {
 
 impl Accounts {
     pub fn audit(&self, metrics: Value) -> Value {
-        let (peak, cpu) = resources();
-        let reads = json!({"memory":self.memory_reads.get(),"file":self.file_reads.get(),"remote":self.remote_reads.get()});
-        json!({"reads":reads,"peakKiB":peak,"cpuUs":cpu,"metrics":metrics})
+        let (peak, usage) = resources();
+        let micros = |v: libc::timeval| v.tv_sec as u64 * 1_000_000 + v.tv_usec as u64;
+        let user = micros(usage.ru_utime);
+        let system = micros(usage.ru_stime);
+        json!({
+            "reads": {
+                "memory": self.memory_reads.get(),
+                "file": self.file_reads.get(),
+                "remote": self.remote_reads.get(),
+            },
+            "peakKiB": peak,
+            "cpuUs": user + system,
+            "userUs": user,
+            "systemUs": system,
+            "voluntarySwitches": usage.ru_nvcsw,
+            "involuntarySwitches": usage.ru_nivcsw,
+            "metrics": metrics
+        })
     }
 }
 
-pub fn resources() -> (u64, u64) {
+pub fn resources() -> (u64, libc::rusage) {
     // SAFETY: getrusage initializes the supplied struct on success.
     let mut data = std::mem::MaybeUninit::uninit();
     unsafe {
         if libc::getrusage(libc::RUSAGE_SELF, data.as_mut_ptr()) != 0 {
-            return (0, 0);
+            panic!("getrusage failed: {}", std::io::Error::last_os_error());
         }
         let usage = data.assume_init();
-        let micros = |v: libc::timeval| v.tv_sec as u64 * 1_000_000 + v.tv_usec as u64;
         let bytes = usage.ru_maxrss as u64;
         let peak = if cfg!(target_os = "macos") {
             bytes / 1024
         } else {
             bytes
         };
-        (peak, micros(usage.ru_utime) + micros(usage.ru_stime))
+        (peak, usage)
     }
 }

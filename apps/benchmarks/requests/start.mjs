@@ -39,10 +39,14 @@ async function accounts(settings) {
   const source = await customers(JSON.parse(settings));
   process.on("message", (message) => {
     if (message !== "resources") return process.send(source.reads);
-    const { user, system } = process.cpuUsage();
+    const usage = process.resourceUsage();
     process.send({
-      cpuUs: user + system,
-      peakKiB: process.resourceUsage().maxRSS,
+      cpuUs: usage.userCPUTime + usage.systemCPUTime,
+      userUs: usage.userCPUTime,
+      systemUs: usage.systemCPUTime,
+      voluntarySwitches: usage.voluntaryContextSwitches,
+      involuntarySwitches: usage.involuntaryContextSwitches,
+      peakKiB: usage.maxRSS,
       allocated: getHeapStatistics().total_allocated_bytes,
     });
   });

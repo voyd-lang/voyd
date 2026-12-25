@@ -386,6 +386,12 @@
     "rationale": "Loopback requests verify registration-time validation, decoder reuse, request-scoped grants, limits and malformed input handling."
   },
   {
+    "file": "tests/performance/src/server.test.mjs",
+    "owner": "performance",
+    "disposition": "opt-in-performance",
+    "rationale": "The HTTP benchmark must preserve the route mix, include queued and slow requests, and separate timed CPU from process peaks."
+  },
+  {
     "file": "tests/performance/src/storage.test.ts",
     "owner": "performance",
     "disposition": "opt-in-performance",

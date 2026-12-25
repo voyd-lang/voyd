@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { on } from "node:events";
 import { Agent, get, request as send } from "node:http";
+import { setTimeout as sleep } from "node:timers/promises";
 import { parentPort, workerData } from "node:worker_threads";
 import * as extended from "../requests/cases.mjs";
 
-const { port, index, clients, concurrency, workload, jsonFormat } = workerData;
+const { port, index, clients, concurrency, workload, jsonFormat, rate, seed } =
+  workerData;
+const routeAt = extended.routeSelector(workload, seed);
 const sockets = concurrency / clients;
 const agent = new Agent({ keepAlive: true, maxSockets: sockets });
 const client = { host: "127.0.0.1", port, agent, timeout: 10000 };
@@ -19,7 +22,7 @@ for await (const [message] of on(parentPort, "message")) {
       cases = Array.from({ length: count }, (_, i) => {
         const id = message.offset + index * count + i;
         return workload
-          ? extended.scenario(workload, id, jsonFormat)
+          ? extended.scenario(routeAt(id), id, jsonFormat)
           : scenario(id);
       });
       results = new Array(count);
@@ -27,11 +30,14 @@ for await (const [message] of on(parentPort, "message")) {
       break;
     }
     case "run":
-      parentPort.postMessage(await measure());
+      parentPort.postMessage(await measure(message.start));
       break;
     case "verify":
       results.forEach((result, i) => verify(cases[i], result));
-      parentPort.postMessage(results.map((result) => result.ms));
+      parentPort.postMessage({
+        latencies: results.map((result) => result.ms),
+        lag: rate ? results.map((result) => result.lag) : undefined,
+      });
       break;
   }
 }
@@ -51,21 +57,30 @@ async function preflight() {
   for (const check of checks) verify(check, await request(client, check));
 }
 
-async function measure() {
+async function measure(start) {
   let next = 0;
   async function worker() {
     while (next < cases.length) {
       const i = next++;
-      results[i] = await request(client, cases[i]);
+      // A slow completion never moves a scheduled arrival to a later time.
+      // Keep overdue work queued locally and include that wait in latency.
+      let due;
+      if (rate) {
+        due = start + ((i * clients + index) * 1000) / rate;
+        let remaining;
+        while ((remaining = due - performance.now()) > 0)
+          await sleep(remaining);
+      }
+      results[i] = await request(client, cases[i], due);
     }
   }
-  const start = performance.now();
+  start ??= performance.now();
   await Promise.all(Array.from({ length: sockets }, worker));
 
   return { start, end: performance.now() };
 }
 
-function request(client, { path, payload, contentType }) {
+function request(client, { path, payload, contentType }, due) {
   return new Promise((resolve, reject) => {
     const start = performance.now();
     const receive = (response) => {
@@ -77,7 +92,8 @@ function request(client, { path, payload, contentType }) {
       response.on("error", reject);
       response.on("end", () =>
         resolve({
-          ms: performance.now() - start,
+          ms: performance.now() - (due ?? start),
+          lag: due === undefined ? undefined : start - due,
           body,
           status: response.statusCode,
           type: response.headers["content-type"],

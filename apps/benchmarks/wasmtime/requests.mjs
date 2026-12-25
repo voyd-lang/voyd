@@ -29,7 +29,7 @@ export async function compare({ save, values, quick, rounds, out }) {
     new Set(names).size !== names.length
   )
     throw Error("Select distinct targets from " + supported);
-  const { cases, jsonFormat, concurrency, upstreamMs } = settings({
+  const { cases, jsonFormat, concurrency, upstreamMs, rate, seed } = settings({
     ...values,
     clients: 4,
     cases: values.cases ?? "mixed",
@@ -38,10 +38,24 @@ export async function compare({ save, values, quick, rounds, out }) {
     ...(values.steady ? steadyServerProfile : fullServerProfile),
     concurrency,
     upstreamMs,
+    rate,
+    seed,
     jsonFormat,
     ...(quick && { warmup: 200, requests: 500, samples: 2 }),
   };
   const results = [];
+  console.log(
+    "Local HTTP/1.1,",
+    concurrency,
+    "connections,",
+    upstreamMs,
+    "ms upstream timer.",
+    rate ? rate + " scheduled req/s including queueing." : "Closed loop.",
+    quick ? "Smoke check only." : "",
+  );
+  console.log(
+    "Round, case, target, pooled req/s, p95 ms, p99 ms, verified responses",
+  );
   await withAccounts({ out, concurrency, upstreamMs }, async (service) => {
     for (let round = 0; round < rounds; round++) {
       for (const workload of cases) {
@@ -53,7 +67,7 @@ export async function compare({ save, values, quick, rounds, out }) {
           if (["both", "both-poll", "decode", "drc", "null"].includes(name)) {
             const count = profile.warmup + profile.samples * profile.requests;
             const posted =
-              workload === "mixed"
+              workload === "mixed" || workload === "sync"
                 ? count * 0.4
                 : ["json", "cart", "checkout"].includes(workload)
                   ? count
@@ -77,6 +91,7 @@ export async function compare({ save, values, quick, rounds, out }) {
             name,
             Math.round(result.requestsPerSecond),
             result.p95Ms.toFixed(4),
+            result.p99Ms.toFixed(4),
             result.audit.checked,
           );
           results.push({ round, name, workload, profile, ...result });
@@ -97,7 +112,6 @@ export function target(name, service) {
       args: ["requests/app.mjs", name, service],
     };
   const alternative = name === "drc" || name === "null";
-  let initial;
   const snapshot = async (port) => {
     const response = await fetch("http://127.0.0.1:" + port + "/__audit", {
       signal: AbortSignal.timeout(5000),
@@ -115,12 +129,9 @@ export function target(name, service) {
       alternative ? "both" : name,
       service,
     ],
-    afterWarmup: async (port) => {
-      initial = await snapshot(port);
-    },
+    afterWarmup: snapshot,
     audit: async (port) => {
       const metrics = await snapshot(port);
-      metrics.cpuUs -= initial.cpuUs;
       if (name !== "rust" && name !== "rust-poll") {
         assert.equal(metrics.metrics.pending, 0);
         assert.equal(metrics.metrics.cancelled, 0);

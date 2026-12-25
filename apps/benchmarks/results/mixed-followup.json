@@ -1,0 +1,412 @@
+{
+  "date": "2026-12-25",
+  "optimizations": "e6a3c095a20238c15e1cd082ce744423feb36931",
+  "workingTreeIncludesOtherChanges": true,
+  "hardware": "Apple M5 Ultra",
+  "os": "macOS arm64",
+  "node": "26.15.1",
+  "wasmtime": "51.0.0",
+  "units": {
+    "rps": "requests per second",
+    "p50": "us",
+    "p95": "us",
+    "p99": "us",
+    "user": "us/request",
+    "kernel": "us/request",
+    "total": "us/request",
+    "switches": "involuntary per 1000 requests",
+    "raw": "requests per second for each process in round order"
+  },
+  "sha256": {
+    "base": {
+      "native": "4317f000f7c3af3a73ce780266399d43ad331c548038c55e53ae23dc323ab250",
+      "requests.wasm": "1a3b25e089ef0ea4b502d8178d431ddadbbb978ed0e948336b5211abab06fa22"
+    },
+    "final": {
+      "native": "3529659f9df3c8d4e186541a910507b1a1aa87cbb5733158f5b6ef946f29da25",
+      "requests.wasm": "cb3090fcbdef89a7fdeb3a0f7fae879ca0fe566d4ca72ef899ae02e7e9a63f70"
+    },
+    "compact": {
+      "native": "8e4cc559e5816a38f1def3cf6aa515ef67352ed2a48cef67ad957eb6d9102f3b",
+      "requests.wasm": "0a3719a17a4f986730e503b51195d5ef867d599bb8ead0857e8a267b6d378b6c"
+    },
+    "kept": {
+      "native": "3529659f9df3c8d4e186541a910507b1a1aa87cbb5733158f5b6ef946f29da25",
+      "requests.wasm": "cb3090fcbdef89a7fdeb3a0f7fae879ca0fe566d4ca72ef899ae02e7e9a63f70"
+    },
+    "text": {
+      "native": "0d081b060b98849169cbaa96b9f84f3ba36dde0d4d2ceb01042dc52eb8d3bed4",
+      "requests.wasm": "c17d78623f0cc839d97e1e48c87fb56b76f5d040f52fa49530a4cc0341d2baa4"
+    }
+  },
+  "results": {
+    "Mixed 8, seed 73": {
+      "options": {
+        "clients": 4,
+        "concurrency": 8,
+        "warmup": 24000,
+        "requests": 24000,
+        "samples": 5,
+        "upstreamMs": 0,
+        "workload": "mixed",
+        "seed": 73,
+        "jsonFormat": "compact"
+      },
+      "first": "base",
+      "readsIncludingWarmupAndPreflight": {
+        "memory": 21602,
+        "file": 14402,
+        "remote": 36008
+      },
+      "base": {
+        "rps": 83314.35528704658,
+        "p50": 73.74950000030367,
+        "p95": 194.6045000004233,
+        "p99": 304.08299999908195,
+        "user": 5.6334125,
+        "kernel": 6.8356625,
+        "total": 12.440166666666666,
+        "switches": 111.80833333333334,
+        "rounds": 6,
+        "raw": [
+          83093.2428518825,
+          85260.50440161292,
+          83283.84497376587,
+          82838.38828745374,
+          83344.86560032729,
+          83594.26563511835
+        ]
+      },
+      "final": {
+        "rps": 81152.60059964634,
+        "p50": 85.16649999978654,
+        "p95": 203.50049999979092,
+        "p99": 292.77049999973315,
+        "user": 4.971683333333333,
+        "kernel": 7.751554166666667,
+        "total": 12.725195833333334,
+        "switches": 120.02083333333333,
+        "rounds": 6,
+        "raw": [
+          80927.1668507385,
+          79651.56206460568,
+          81132.56786346664,
+          81504.86037084846,
+          81172.63333582602,
+          82408.04074372207
+        ]
+      }
+    },
+    "Mixed 8, seed 197": {
+      "options": {
+        "clients": 4,
+        "concurrency": 8,
+        "warmup": 24000,
+        "requests": 24000,
+        "samples": 5,
+        "upstreamMs": 0,
+        "workload": "mixed",
+        "seed": 197,
+        "jsonFormat": "compact"
+      },
+      "first": "final",
+      "readsIncludingWarmupAndPreflight": {
+        "memory": 21602,
+        "file": 14402,
+        "remote": 36008
+      },
+      "base": {
+        "rps": 84738.79635044526,
+        "p50": 71.43800000085321,
+        "p95": 188.22950000139826,
+        "p99": 300.1870000002782,
+        "user": 5.609120833333334,
+        "kernel": 6.634154166666667,
+        "total": 12.247499999999999,
+        "switches": 111.6875,
+        "rounds": 6,
+        "raw": [
+          86251.70579998563,
+          83017.31259778746,
+          83822.2894119964,
+          83640.926674722,
+          86198.50575881546,
+          85655.30328889412
+        ]
+      },
+      "final": {
+        "rps": 82340.90219013677,
+        "p50": 83.31250000082946,
+        "p95": 199.81249999909778,
+        "p99": 291.93750000035834,
+        "user": 4.908041666666667,
+        "kernel": 7.644725,
+        "total": 12.551508333333334,
+        "switches": 118.3,
+        "rounds": 6,
+        "raw": [
+          82812.4535247453,
+          81456.33754926317,
+          82619.8051721719,
+          83142.80489829421,
+          79314.09168225598,
+          82061.99920810164
+        ]
+      }
+    },
+    "Mixed 32": {
+      "options": {
+        "clients": 4,
+        "concurrency": 32,
+        "warmup": 24000,
+        "requests": 24000,
+        "samples": 5,
+        "upstreamMs": 0,
+        "workload": "mixed",
+        "seed": 73,
+        "jsonFormat": "compact"
+      },
+      "first": "base",
+      "readsIncludingWarmupAndPreflight": {
+        "memory": 21602,
+        "file": 14402,
+        "remote": 36008
+      },
+      "base": {
+        "rps": 91886.34628705014,
+        "p50": 269.91649999945366,
+        "p95": 630.583500000057,
+        "p99": 970.9374999993088,
+        "user": 5.50965,
+        "kernel": 5.816741666666667,
+        "total": 11.324183333333334,
+        "switches": 108.34583333333333,
+        "rounds": 4,
+        "raw": [
+          91709.18406338939,
+          91352.26761130351,
+          92222.54599764891,
+          92063.5085107109
+        ]
+      },
+      "final": {
+        "rps": 92436.85898595274,
+        "p50": 295.0625000000855,
+        "p95": 684.1044999998758,
+        "p99": 929.9579999992602,
+        "user": 4.7560875,
+        "kernel": 6.49755,
+        "total": 11.265062499999999,
+        "switches": 107.8125,
+        "rounds": 4,
+        "raw": [
+          91407.06308546437,
+          90787.67669744494,
+          93466.6548864411,
+          96166.66976350061
+        ]
+      }
+    },
+    "Cart 8": {
+      "options": {
+        "clients": 4,
+        "concurrency": 8,
+        "warmup": 24000,
+        "requests": 24000,
+        "samples": 5,
+        "upstreamMs": 0,
+        "workload": "cart",
+        "seed": 73,
+        "jsonFormat": "compact"
+      },
+      "first": "base",
+      "readsIncludingWarmupAndPreflight": {
+        "memory": 0,
+        "file": 0,
+        "remote": 0
+      },
+      "base": {
+        "rps": 95396.2831010971,
+        "p50": 75.89649999954418,
+        "p95": 141.1454999997659,
+        "p99": 157.687499999156,
+        "user": 6.5251625,
+        "kernel": 3.9726833333333333,
+        "total": 10.4658375,
+        "switches": 2.7125000000000004,
+        "rounds": 4,
+        "raw": [
+          96695.0927516008,
+          95526.79845119196,
+          92630.47080742098,
+          95265.76775100225
+        ]
+      },
+      "final": {
+        "rps": 114820.56655484012,
+        "p50": 58.291500001359964,
+        "p95": 128.81200000083481,
+        "p99": 141.77049999852898,
+        "user": 4.12895,
+        "kernel": 4.568216666666666,
+        "total": 8.680420833333333,
+        "switches": 5.283333333333333,
+        "rounds": 4,
+        "raw": [
+          115139.12813520366,
+          115369.24664791467,
+          112280.5703270231,
+          114502.00497447657
+        ]
+      }
+    },
+    "Delayed 8": {
+      "options": {
+        "clients": 4,
+        "concurrency": 8,
+        "warmup": 24000,
+        "requests": 24000,
+        "samples": 5,
+        "upstreamMs": 2,
+        "workload": "mixed",
+        "seed": 73,
+        "jsonFormat": "compact"
+      },
+      "first": "final",
+      "readsIncludingWarmupAndPreflight": {
+        "memory": 21602,
+        "file": 14402,
+        "remote": 36008
+      },
+      "base": {
+        "rps": 11437.29741227319,
+        "p50": 150.6874999977299,
+        "p95": 2708.0834999997023,
+        "p99": 3270.229500001733,
+        "user": 24.335791666666665,
+        "kernel": 16.026966666666667,
+        "total": 40.36275833333333,
+        "switches": 652.4125,
+        "rounds": 2,
+        "raw": [
+          11393.540855452944,
+          11481.053969093437
+        ]
+      },
+      "final": {
+        "rps": 11514.64952128048,
+        "p50": 141.56250000087311,
+        "p95": 2718.2710000015504,
+        "p99": 3281.457999999475,
+        "user": 22.053600000000003,
+        "kernel": 15.991204166666666,
+        "total": 38.044804166666665,
+        "switches": 671.5541666666667,
+        "rounds": 2,
+        "raw": [
+          11533.172129630873,
+          11496.126912930085
+        ]
+      }
+    },
+    "Delayed 32": {
+      "options": {
+        "clients": 4,
+        "concurrency": 32,
+        "warmup": 24000,
+        "requests": 24000,
+        "samples": 5,
+        "upstreamMs": 2,
+        "workload": "mixed",
+        "seed": 73,
+        "jsonFormat": "compact"
+      },
+      "first": "final",
+      "readsIncludingWarmupAndPreflight": {
+        "memory": 21602,
+        "file": 14402,
+        "remote": 36008
+      },
+      "base": {
+        "rps": 44319.928316895755,
+        "p50": 204.45850000032806,
+        "p95": 2885.291500002495,
+        "p99": 3261.2704999992275,
+        "user": 6.35425,
+        "kernel": 8.414495833333334,
+        "total": 14.768745833333334,
+        "switches": 217.49166666666667,
+        "rounds": 2,
+        "raw": [
+          44194.38335894731,
+          44445.473274844204
+        ]
+      },
+      "final": {
+        "rps": 43770.1084101889,
+        "p50": 205.04150000124355,
+        "p95": 2889.4585000016377,
+        "p99": 3270.1874999984284,
+        "user": 5.687308333333333,
+        "kernel": 8.834366666666668,
+        "total": 14.521675,
+        "switches": 222.7625,
+        "rounds": 2,
+        "raw": [
+          43799.83059276739,
+          43740.386227610405
+        ]
+      }
+    },
+    "Paced 32": {
+      "options": {
+        "clients": 4,
+        "concurrency": 32,
+        "warmup": 24000,
+        "requests": 24000,
+        "samples": 5,
+        "upstreamMs": 2,
+        "workload": "mixed",
+        "seed": 73,
+        "jsonFormat": "compact",
+        "rate": 20000
+      },
+      "first": "final",
+      "readsIncludingWarmupAndPreflight": {
+        "memory": 21602,
+        "file": 14402,
+        "remote": 36008
+      },
+      "base": {
+        "rps": 19942.252019072097,
+        "p50": 1245.8125000048312,
+        "p95": 3934.8959999988438,
+        "p99": 4741.228999992018,
+        "user": 19.69455,
+        "kernel": 12.434208333333334,
+        "total": 32.12875833333334,
+        "switches": 211.59583333333333,
+        "rounds": 2,
+        "raw": [
+          19943.469540888866,
+          19941.034497255332
+        ]
+      },
+      "final": {
+        "rps": 19944.76589202477,
+        "p50": 1243.6664999986533,
+        "p95": 3910.3125000110595,
+        "p99": 4735.771000006935,
+        "user": 17.2919125,
+        "kernel": 12.952545833333332,
+        "total": 30.244458333333334,
+        "switches": 220.19583333333333,
+        "rounds": 2,
+        "raw": [
+          19947.66674441057,
+          19941.86503963897
+        ]
+      }
+    }
+  }
+}

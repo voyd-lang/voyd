@@ -15,6 +15,8 @@ const { values } = parseArgs({
     languages: { type: "string" },
     cases: { type: "string" },
     rounds: { type: "string" },
+    rate: { type: "string" },
+    seed: { type: "string" },
     concurrency: { type: "string" },
     "upstream-ms": { type: "string" },
     "json-format": { type: "string" },
@@ -29,7 +31,7 @@ if (values.help) {
   console.log(
     `npm run bench -- [--quick] [--workload all|server|ray|requests|sizes] [--languages ${Object.keys(builders).join(",")}] [--clients 1|2|4] [--out DIR]
   --workload ray [--steady]
-  --workload requests [--steady] [--cases local,effect,file,upstream,json,cart,checkout,mixed] [--concurrency 8] [--upstream-ms 0] [--json-format compact|reordered|pretty] [--rounds 1 | --observe counters|full]`,
+  --workload requests [--steady] [--cases local,effect,file,upstream,json,cart,checkout,mixed,sync] [--seed N] [--rate REQUESTS_PER_SECOND] [--concurrency 8] [--upstream-ms 0] [--json-format compact|reordered|pretty] [--rounds 1 | --observe counters|full]`,
   );
   process.exit(0);
 }
@@ -57,6 +59,8 @@ if (
   [
     "cases",
     "rounds",
+    "seed",
+    "rate",
     "concurrency",
     "upstream-ms",
     "json-format",
@@ -135,6 +139,17 @@ if (sizing) {
   const { sizes } = await import("./sizes.mjs");
   await sizes({ run, out, target });
 } else if (extended) {
+  console.log(
+    "Loopback HTTP/1.1, pooled client latency and throughput.",
+    options.rate
+      ? options.rate + " scheduled req/s including queueing."
+      : "Closed loop.",
+    options.concurrency,
+    "connections,",
+    options.upstreamMs,
+    "ms upstream timer.",
+    values.quick ? "Smoke check only." : "",
+  );
   for (const name of names) target(name);
   await requests({ run, out, options });
 } else await standard();
@@ -150,6 +165,13 @@ async function standard() {
       targets: names.map((name) => target(name, workload)),
     }));
   for (const { workload, measure, targets } of jobs) {
+    if (workload === "server")
+      console.log(
+        "In-memory HTTP on loopback, 8 connections, closed loop. Use npm run bench:server for mixed I/O.",
+        values.quick
+          ? "Smoke check only."
+          : "A single pass follows the listed order.",
+      );
     for (const target of targets) {
       console.log("Running", target.name, workload);
       results[target.name][workload] = await measure(
@@ -171,6 +193,7 @@ async function standard() {
             ...(server && {
               "HTTP req/s": Math.round(server.requestsPerSecond),
               "p95 ms": server.p95Ms.toFixed(3),
+              "p99 ms": server.p99Ms.toFixed(3),
             }),
             ...(ray && {
               "ms/frame": ray.frameMs.toFixed(3),
