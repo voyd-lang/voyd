@@ -1385,6 +1385,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bench-accounts",
+ "log",
  "serde_json",
  "tokio",
  "voyd-image",

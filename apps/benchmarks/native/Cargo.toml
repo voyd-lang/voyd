@@ -18,3 +18,10 @@ compiler = ["voyd-image/compiler"]
 
 [profile.release]
 strip = "symbols"
+
+[dev-dependencies]
+log = "0.4"
+
+[[example]]
+name = "selfhost"
+path = "../selfhost/host.rs"

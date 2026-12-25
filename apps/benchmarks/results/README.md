@@ -4,6 +4,7 @@ These reports record measurements on the named machine and revisions. Each repor
 
 | Question | Reports |
 | --- | --- |
+| How does Voyd perform as a compiler implementation language? | [Self-hosting workload and profiles](selfhost-performance.md), [seven compiler changes](selfhost-optimizations.md) |
 | How did the HTTP prototype inform the release optimizer? | [Server investigation](server-performance.md), [release optimization](release-performance.md) |
 | How do asynchronous requests, rendering and artifact sizes compare? | [Application workloads](request-performance.md), [mixed HTTP](mixed-performance.md) |
 | How much does the engine or host change the result? | [Wasmtime and V8](wasmtime-performance.md), [native host](native-performance.md), [Go comparison](go-performance.md) |

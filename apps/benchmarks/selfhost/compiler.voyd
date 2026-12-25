@@ -1,0 +1,198 @@
+//! Compile a module of immutable, typed bindings to stack bytecode.
+//! Only the source text survives between invocations.
+let sources = Ref(Array<String>())
+
+pub fn load(source: String) -> void
+  sources.update() do(~items):
+    items.push(source)
+
+pub fn run(index: i32, stage: i32) -> i32
+  let source = sources.get().at(index)
+  let tokens = lex(source)
+  if stage == 1:
+    return tokens.len()
+  let tree = parse(tokens)
+  if stage == 2:
+    return tree.nodes.len()
+  let code = compile(tree)
+  if stage == 3:
+    return code.len()
+  execute(code)
+
+// Punctuation doubles as its ASCII token and opcode.
+let keyword = 1
+let name = 2
+let number = 3
+let plus = 43
+let minus = 45
+let times = 42
+let less = 60
+let choose = 63
+
+obj Token { kind: i32, text: String, value: i32 }
+
+fn digit(c: i32) -> bool = c >= 48 and c <= 57
+fn letter(c: i32) -> bool = c >= 97 and c <= 122
+
+fn lex(source: String) -> Array<Token>
+  let bytes = source.to_bytes()
+  // Estimate one token per three bytes. Longer runs can still grow.
+  var tokens = Array<Token>(capacity: bytes.len() / 3)
+  var i = 0
+  while i < bytes.len():
+    let start = i
+    let c = bytes.at(i)
+    i += 1
+    if c == 32 or c == 10:
+      continue
+    if letter(c):
+      while i < bytes.len() and (letter(bytes.at(i)) or digit(bytes.at(i))):
+        i += 1
+      let text = source.slice(bytes: start, len: i - start).to_string()
+      let kind = if text == "let" then: keyword else: name
+      tokens.push(Token { kind, text, value: 0 })
+    else:
+      if digit(c):
+        var value = c - 48
+        while i < bytes.len() and digit(bytes.at(i)):
+          value = value * 10 + (bytes.at(i) - 48)
+          i += 1
+        tokens.push(Token { kind: number, text: "", value })
+      else:
+        tokens.push(Token { kind: c, text: "", value: 0 })
+  tokens
+
+union Expr
+  Literal { value: i32 }
+  Read { key: String }
+  Binary { op: i32, left: i32, right: i32 }
+  Select { condition: i32, yes: i32, no: i32 }
+
+obj Decl { key: String, root: i32 }
+obj Tree { nodes: Array<Expr>, declarations: Array<Decl> }
+
+fn precedence(op: i32) -> i32
+  if
+    op == less: 1
+    op == plus or op == minus: 2
+    op == times: 3
+    else: 0
+
+fn take(tokens: Array<Token>, ~pos: i32, { expecting: i32 }) -> Token
+  let token = tokens.at(pos)
+  assert(token.kind == expecting)
+  pos += 1
+  token
+
+fn expression(tokens: Array<Token>, ~pos: i32, ~nodes: Array<Expr>, { minimum: i32 }) -> i32
+  let token = tokens.at(pos)
+  pos += 1
+  var left = nodes.len()
+  if
+    token.kind == name: nodes.push(Expr::Read { key: token.text })
+    token.kind == number: nodes.push(Expr::Literal { value: token.value })
+    token.kind == 40:
+      left = expression(tokens, ~pos, ~nodes, minimum: 1)
+      take(tokens, ~pos, expecting: 41)
+      void
+    else: panic("expected operand")
+  while true:
+    let op = tokens.at(pos).kind
+    let level = precedence(op)
+    if level < minimum:
+      break
+    pos += 1
+    let right = expression(tokens, ~pos, ~nodes, minimum: level + 1)
+    nodes.push(Expr::Binary { op, left, right })
+    left = nodes.len() - 1
+  if minimum == 1 and tokens.at(pos).kind == choose:
+    pos += 1
+    let yes = expression(tokens, ~pos, ~nodes, minimum: 1)
+    take(tokens, ~pos, expecting: 58)
+    let no = expression(tokens, ~pos, ~nodes, minimum: 1)
+    nodes.push(Expr::Select { condition: left, yes, no })
+    left = nodes.len() - 1
+  left
+
+fn parse(tokens: Array<Token>) -> Tree
+  var pos = 0
+  // Each AST node consumes at least one token.
+  var nodes = Array<Expr>(capacity: tokens.len())
+  var declarations = Array<Decl>()
+  while pos < tokens.len():
+    take(tokens, ~pos, expecting: keyword)
+    let key = take(tokens, ~pos, expecting: name).text
+    take(tokens, ~pos, expecting: 61)
+    let root = expression(tokens, ~pos, ~nodes, minimum: 1)
+    take(tokens, ~pos, expecting: 59)
+    declarations.push(Decl { key, root })
+  Tree { nodes, declarations }
+
+obj Binding { slot: i32, boolean: bool }
+obj Instruction { op: i32, arg: i32 }
+
+// Resolve references and emit in postorder. The return value is the inferred type.
+fn emit(nodes: Array<Expr>, symbols: Dict<String, Binding>, ~code: Array<Instruction>, { at index: i32 }) -> bool
+  match nodes.at(index)
+    Literal { value }:
+      code.push(Instruction { op: number, arg: value })
+      false
+    Read { key }:
+      let binding = symbols[key] ?? panic("undefined name")
+      code.push(Instruction { op: name, arg: binding.slot })
+      binding.boolean
+    Binary { op, left, right }:
+      assert(not emit(nodes, symbols, ~code, at: left))
+      assert(not emit(nodes, symbols, ~code, at: right))
+      code.push(Instruction { op, arg: 0 })
+      op == less
+    Select { condition, yes, no }:
+      assert(emit(nodes, symbols, ~code, at: condition))
+      let boolean = emit(nodes, symbols, ~code, at: yes)
+      assert(boolean == emit(nodes, symbols, ~code, at: no))
+      code.push(Instruction { op: choose, arg: 0 })
+      boolean
+
+fn compile(tree: Tree) -> Array<Instruction>
+  var code = Array<Instruction>(capacity: tree.nodes.len() + tree.declarations.len())
+  var symbols = Dict<String, Binding>(capacity: tree.declarations.len())
+  for decl in tree.declarations:
+    // Resolve against earlier declarations only. Emission is local to
+    // this build, so a duplicate can fail when publishing the binding.
+    let boolean = emit(tree.nodes, symbols, ~code, at: decl.root)
+    let slot = symbols.len()
+    assert(symbols.try_insert(decl.key, Binding { slot, boolean }))
+    code.push(Instruction { op: keyword, arg: slot })
+  code
+
+fn pop(~stack: Array<i32>) -> i32 = stack.pop() ?? panic("empty stack")
+
+fn execute(code: Array<Instruction>) -> i32
+  var locals = Array<i32>()
+  var stack = Array<i32>()
+  var digest = 0
+  for inst in code:
+    let op = inst.op
+    if
+      op == number: stack.push(inst.arg)
+      op == name: stack.push(locals.at(inst.arg))
+      op == keyword:
+        let value = pop(~stack)
+        assert(stack.len() == 0 and locals.len() == inst.arg)
+        locals.push(value)
+        digest = wrapping_add(wrapping_mul(digest, 31), value)
+      op == choose:
+        let no = pop(~stack)
+        let yes = pop(~stack)
+        let condition = pop(~stack)
+        stack.push(if condition == 1 then: yes else: no)
+      else:
+        let b = pop(~stack)
+        let a = pop(~stack)
+        let result = if
+          op == plus: wrapping_add(a, b)
+          op == minus: wrapping_sub(a, b)
+          op == times: wrapping_mul(a, b)
+          else: if a < b then: 1 else: 0
+        stack.push(result)
+  digest

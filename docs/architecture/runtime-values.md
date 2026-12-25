@@ -20,7 +20,7 @@ The optimized backend [tracks escapes](../../packages/compiler/src/codegen/elide
 
 The [collection lowering](../../packages/compiler/src/codegen/specialize-collections.ts) recognizes a consumed optional from an array read, array pop or dictionary lookup. It stages operands once and loads the payload before executing the success arm. A pop detaches shared storage before shortening it. Dictionary keys are probed once, and slot zero is a hit. If the optional itself escapes, its full tag and payload remain available. Packed scalar pops accept boxed vectors from the host as well.
 
-The [Binaryen optimizer](../../packages/lib/src/lib/binaryen-optimize.ts) runs at level two with shrinking disabled. A final inlining pass targets small bodies such as a cast followed by a field load. The source map rules still preserve source functions, and a single caller alone cannot force a large body through the final pass.
+The [Binaryen optimizer](../../packages/lib/src/lib/binaryen-optimize.ts) runs at level two with shrinking disabled. A final inlining pass targets small bodies such as a cast followed by a field load. The source map rules still preserve source functions, and a single caller alone cannot force a large body through the final pass. The [self-hosting study](../../apps/benchmarks/results/selfhost-optimizations.md) measures this tradeoff separately for SDK builds and Wasmtime precompilation.
 
 ## Collection edits and snapshots
 

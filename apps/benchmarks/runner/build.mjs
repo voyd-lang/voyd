@@ -124,7 +124,10 @@ function java(workload, optimized) {
         )
       : undefined);
   const tool = (name) => (home ? join(home, "bin", name) : name);
-  const app = workload === "server" ? "Server" : "Ray";
+  const app = { server: "Server", ray: "Ray", selfhost: "MiniCompiler" }[
+    workload
+  ];
+  if (!app) throw Error("Unknown Java workload " + workload);
   const classes = mkdtempSync(join(bin, "classes-"));
   const jar = join(bin, app + (optimized ? "-release.jar" : "-debug.jar"));
   try {
@@ -152,7 +155,7 @@ function java(workload, optimized) {
   return [
     version(tool("java")),
     tool("java"),
-    "-Dsun.net.httpserver.nodelay=true",
+    ...(workload === "server" ? ["-Dsun.net.httpserver.nodelay=true"] : []),
     "-jar",
     jar,
   ];

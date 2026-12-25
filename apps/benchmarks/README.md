@@ -4,6 +4,8 @@ Compare Voyd, JavaScript, Rust, Swift, Java and Go on the same HTTP shopping ser
 
 The [portable adapter benchmark](adapters/README.md) measures a different boundary. It exercises typed WIT calls, record and byte transfers, and the Markdown package on Node and Wasmtime. See the [Bunny transport comparison](results/adapter-performance.md).
 
+The [self-hosting benchmark](#self-hosting) compares a small compiler written in Voyd, JavaScript, Rust and optionally Java. See the [original profiles](results/selfhost-performance.md) and [staged compiler improvements](results/selfhost-optimizations.md).
+
 ## Run
 
 Use a POSIX host with Node 26 and npm 11. From the repository root, run
@@ -36,6 +38,42 @@ The default output is `apps/benchmarks/out/full` or `apps/benchmarks/out/quick`.
 | Go | Go 1.22 or newer, `go build -trimpath` | net/http and encoding/json with GOMAXPROCS=1 |
 
 Install toolchains for the selected languages and place them on PATH. The first Rust and Swift builds fetch their pinned dependencies. The suite was exercised with Rust 1.99, Swift 6.4, OpenJDK 21 and Go 1.27. On macOS, the runner looks for Homebrew's keg-only `openjdk@21` if `JAVA_HOME` is unset. Set `JAVA_HOME` explicitly to override discovery.
+
+## Self-hosting
+
+Run from the repository root with the Node workspace installed and the Rust toolchain used by the [native host](../../native/README.md). Cargo builds the locked release binaries. The first build may need to fetch dependencies.
+
+```sh
+node apps/benchmarks/selfhost/run.mjs --quick
+node apps/benchmarks/selfhost/run.mjs
+node apps/benchmarks/selfhost/run.mjs --java --steady
+node apps/benchmarks/selfhost/run.mjs --java --steady --through compile
+node apps/benchmarks/selfhost/run.mjs --profile --rounds 4 --out apps/benchmarks/out/selfhost/profile
+```
+
+The [Voyd](selfhost/compiler.voyd), [JavaScript](selfhost/compiler.mjs) and [Rust](selfhost/compiler.rs) implementations read the same generated source. Each call lexes, parses, resolves names, checks types, emits stack bytecode and runs it. The [driver](selfhost/run.mjs) checks token, AST and instruction counts and a digest of all computed values against an [independent recurrence](selfhost/corpus.mjs). It runs the same optimized Voyd module on Node V8, Wasmtime JIT and a Wasmtime native AOT image. No standalone Wasmtime installation is needed.
+
+Add `--java` to include the [Java control](java/MiniCompiler.java). It uses JDK 21 records, indexed trees, a string-keyed HashMap and primitive arrays for the stack and locals. It builds with the same JDK discovery as the renderer. The driver loads both sources before timing and checks every stage against the same oracle. JVM startup and input transfer are excluded. The first full call is recorded separately in `firstMs`.
+
+Full mode measures three module sizes in four rounds, with 24 warmups and 32 measured calls per process. Use `--steady` for 512 warmups and 512 measured calls on **every** target to reduce sensitivity to JVM and V8 warmup. Quick mode runs one small smoke check. Use `--profile` for cumulative stage timings, V8 CPU profiles, Wasmtime copying collector traces, SDK storage counters and a controlled change to argument passing. The [report](results/selfhost-performance.md) explains the controls. Each run writes `results.json` and `samples.csv` under `out/selfhost/` in this directory. The driver appends `-java` and `-steady` to the default run directory when selected. Choose a distinct `--out` to retain earlier runs.
+
+### Comparing compiler changes
+
+Save named builds before and after a compiler edit, keeping the benchmark, toolchains and other workspace dependencies fixed. These commands show a two-build comparison. Run the first command before making the edit and the other two afterwards.
+
+```sh
+node apps/benchmarks/selfhost/stages.mjs save before
+node apps/benchmarks/selfhost/stages.mjs save after
+node apps/benchmarks/selfhost/run.mjs --compare before,after --rounds 6 --profile
+```
+
+Each [snapshot](selfhost/stages.mjs) saves the Voyd source, built compiler, shared library and SDK, optimized module, JIT and native binaries, and separately instrumented table counters under `build/selfhost-stages/NAME`. Use a new name to retain a previous build. Snapshots are local to this machine and checkout. The SDK recompiles each snapshot’s own source with its parse cache disabled and verifies every output against the saved bytes. A separate Rust process measures Wasmtime compilation and serialization using the image builder's settings.
+
+The comparison records each source hash alongside its Wasm hash. Snapshots made before source capture use the working copy and must still reproduce the saved Wasm to report compile times.
+
+Comparison mode uses 4,096 bindings and rotates the named builds through the measurement positions. It runs JavaScript, Rust and the optional Java control once per round and each saved module on all three Wasm targets. With `--profile` it collects separate V8 and Wasmtime profiles for each build. Output defaults to `out/selfhost/stages`. The [optimization report](results/selfhost-optimizations.md) includes the eight-build command and explains the timing boundaries.
+
+Use `--through compile` to stop after emitting checked bytecode. The other endpoints are `lex`, `parse` and `full`. With an explicit endpoint, comparison mode skips SDK and Wasmtime build timing and writes to `out/selfhost/through-NAME`. Preflights still check all four results. Optional CPU and collector profiles always cover the full invocation.
 
 ## HTTP service
 
