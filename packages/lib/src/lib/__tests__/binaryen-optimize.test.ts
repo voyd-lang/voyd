@@ -25,7 +25,7 @@ it("isolates optimization settings even if the pass throws", () => {
   const original = settings();
   try {
     binaryen.setOptimizeLevel(0);
-    binaryen.setShrinkLevel(0);
+    binaryen.setShrinkLevel(2);
     binaryen.setClosedWorld(true);
     binaryen.setFastMath(true);
     binaryen.setTrapsNeverHappen(true);
@@ -33,6 +33,8 @@ it("isolates optimization settings even if the pass throws", () => {
     const inherited = settings();
     vi.spyOn(mod, "optimize").mockImplementation(() => {
       expect(settings()).toMatchObject({
+        optimize: 1,
+        shrink: 0,
         closedWorld: false,
         fastMath: false,
         traps: false,
@@ -56,6 +58,38 @@ it("isolates optimization settings even if the pass throws", () => {
   }
 });
 
+it("inlines tiny helpers while retaining large single uses and source frames", () => {
+  const mod = binaryen.parseText(`(module
+    (import "host" "observe" (func $observe))
+    (func $tiny (call $observe))
+    (func $fn.source (call $observe) (call $observe))
+    (func $large ${"(call $observe) ".repeat(64)})
+    (func (export "run") (call $tiny) (call $fn.source) (call $large)))`);
+  const original = settings();
+  try {
+    binaryen.setAlwaysInlineMaxSize(1024);
+    binaryen.setFlexibleInlineMaxSize(1024);
+    binaryen.setOneCallerInlineMaxSize(-1);
+    const inherited = settings();
+    optimizeBinaryenModule(mod, { preserveFrames: "fn.*" });
+    expect(settings()).toEqual(inherited);
+    const text = mod.emitText();
+    expect(text).not.toContain("(call $tiny");
+    expect(text).toContain("(call $fn.source");
+    expect(text).toContain("(call $large");
+    const module = new WebAssembly.Module(Uint8Array.from(mod.emitBinary()));
+    const observe = vi.fn();
+    const w = new WebAssembly.Instance(module, { host: { observe } });
+    (w.exports.run as CallableFunction)();
+    expect(observe).toHaveBeenCalledTimes(67);
+  } finally {
+    binaryen.setAlwaysInlineMaxSize(original.always);
+    binaryen.setFlexibleInlineMaxSize(original.flexible);
+    binaryen.setOneCallerInlineMaxSize(original.oneCaller);
+    mod.dispose();
+  }
+});
+
 it("restores the inlining limits if the final pass fails", () => {
   const mod = new binaryen.Module();
   const original = settings();
@@ -66,7 +100,11 @@ it("restores the inlining limits if the final pass fails", () => {
     const inherited = settings();
     vi.spyOn(mod, "runPasses").mockImplementation((passes) => {
       expect(passes).toContain("inlining");
-      expect(settings().always).not.toBe(inherited.always);
+      expect(settings()).toMatchObject({
+        always: 8,
+        flexible: 32,
+        oneCaller: 48,
+      });
       throw new Error("inlining failed");
     });
     expect(() => optimizeBinaryenModule(mod)).toThrow("inlining failed");

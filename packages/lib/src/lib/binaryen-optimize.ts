@@ -16,9 +16,14 @@ export function optimizeBinaryenModule(
   const flexible = binaryen.getFlexibleInlineMaxSize();
   const oneCaller = binaryen.getOneCallerInlineMaxSize();
   try {
-    binaryen.setOptimizeLevel(2);
-    // Favor build and execution time over size-only transformations.
+    // Use the cheaper speed pipeline, then inline once after the GC
+    // helpers have been simplified. Bound both phases, including functions
+    // with one caller, independently of the embedding application's flags.
+    binaryen.setOptimizeLevel(1);
     binaryen.setShrinkLevel(0);
+    binaryen.setAlwaysInlineMaxSize(8);
+    binaryen.setFlexibleInlineMaxSize(32);
+    binaryen.setOneCallerInlineMaxSize(48);
     binaryen.setClosedWorld(false);
     binaryen.setFastMath(false);
     binaryen.setTrapsNeverHappen(false);
@@ -27,14 +32,7 @@ export function optimizeBinaryenModule(
       module.runPasses(["no-inline"]);
     }
     module.optimize();
-
-    // Many GC accessors are just a cast and a load after optimization.
-    // Inline small bodies once, without rerunning the full optimizer on
-    // every caller. Disable the separate allowance for large single uses.
-    const limit = 8;
-    binaryen.setAlwaysInlineMaxSize(limit);
-    binaryen.setFlexibleInlineMaxSize(limit);
-    binaryen.setOneCallerInlineMaxSize(0);
+    // Clean up the introduced locals without reoptimizing entire callers.
     module.runPasses(["inlining", "simplify-locals-nostructure", "vacuum"]);
   } finally {
     binaryen.setOptimizeLevel(optimize);

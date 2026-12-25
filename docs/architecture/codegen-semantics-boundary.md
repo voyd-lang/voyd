@@ -22,6 +22,16 @@ Only public application and test entries get Wasm exports. Internal symbols appe
 
 The [calling convention analysis](../../packages/compiler/src/codegen/continuations/analysis.ts) propagates control transfers through direct calls, dynamic witnesses and possible closure targets. A closed effect row can still use a local handler. An ordinary function keeps its declared Wasm parameter and result types. Unaliased local places can become typed locals. An indirect edge inside a [recursive call group](../../packages/compiler/src/codegen/continuations/call-graph.ts) uses the continuation convention, even for a pure computation. This lets a trait or closure tail call release the boxed dispatch adapter. Constants and exclusive shared updates install synchronous guards so their callers stay direct.
 
+## Optimized values
+
+A [typed record reader](../../packages/compiler/src/codegen/wasm/records-typed.ts) casts once to the concrete WasmGC shape and checks its layout ID. Wasm can give two field orders the same physical type. A miss uses the ordinary named projection, including for records built by a host. Text spans, array and deque rings, and writable locations carry the common object header directly. The accessors, snapshot rules and public tags stay the same.
+
+The [layout planner](../../packages/compiler/src/codegen/wasm/record-layouts.ts) allows direct tag comparisons only for closed unions of nominal objects with a single runtime spelling per variant. Consecutive tests of one saved local can share the tag. A shape alias, generic variant or custom representation keeps the general runtime check.
+
+A [byte view](../../packages/compiler/src/codegen/byte-views.ts) can stay in three Wasm locals when one store defines it and every use reads its length or an indexed byte. Each store refreshes the backing array, offset and length, even inside a loop. Each indexed read evaluates the index once and checks the logical length at the original source site. An escaping value or a suspended function keeps the tagged reference.
+
+[Release optimization](../../packages/lib/src/lib/binaryen-optimize.ts) uses Binaryen level 1 with shrinking disabled and a bounded inlining pass. Small shared helpers have a tighter limit than functions with one caller. The compiler restores process-wide settings even on failure. No source annotations or host configuration are required.
+
 ## Replacing continuation storage
 
 The [backend interface](../../packages/compiler/src/codegen/continuations/backend.ts) has three responsibilities.
