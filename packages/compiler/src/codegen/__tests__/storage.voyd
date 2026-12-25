@@ -177,6 +177,7 @@ pub fn recursive_key(n: i32) -> i32
 union Code
   Negative { amount: i32 }
   Positive { amount: i32 }
+  Zero {}
 
 pub fn code(negative: bool) -> Code
   if negative:
@@ -187,6 +188,13 @@ pub fn classify(value: Code) -> i32
   match value
     Negative { amount }: -amount
     Positive { amount }: amount
+    Zero: 0
+
+pub fn classify_pair(left: Code, right: Code) -> i32
+  if
+    left is Code::Negative: -1
+    right is Code::Positive: 1
+    else: 0
 
 union Seen
   Here {}

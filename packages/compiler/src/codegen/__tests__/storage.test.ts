@@ -153,6 +153,8 @@ describe.each([false, true])("WasmGC storage (optimize %s)", (optimize) => {
       expect(w.classify(code)).toBe(negative ? -7 : 7);
       expect(w.classify(raw)).toBe(negative ? -7 : 7);
     }
+    expect(w.classify_pair(w.code(false), w.code(true))).toBe(0);
+    expect(w.classify_pair(w.code(false), w.code(false))).toBe(1);
     expect(hereShape).toBeGreaterThan(0);
     expect(w.is_here(w.$record(hereShape, w.$vec(0), w.$vec(0)))).toBe(1);
     const tag = w.$at(w.$values(w.packet(false)), 5);

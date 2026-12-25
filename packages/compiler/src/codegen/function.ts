@@ -15,7 +15,7 @@ import { resultType, Runtime, valueType } from "./runtime.js";
 import { binary, literal, unary } from "./scalar.js";
 import { planByteViews, type ByteViews } from "./byte-views.js";
 import { collectionOperation } from "./collection-ops.js";
-import { directOperation } from "./direct-ops.js";
+import { directOperation, directTagChain } from "./direct-ops.js";
 import type { SourceLocations } from "./source-map.js";
 
 type Expr = binaryen.ExpressionRef;
@@ -153,6 +153,10 @@ export class FunctionEmitter {
           const result = this.expression(part, tail);
           return node.type === "void" ? this.discard(result) : result;
         };
+        if (this.signature && node.no.kind === "if") {
+          const chain = directTagChain(this, node, branch);
+          if (chain !== undefined) return chain;
+        }
         return mod.if(
           this.expression(node.condition),
           branch(node.yes),

@@ -113,3 +113,50 @@ export function directOperation(
       return;
   }
 }
+
+type Conditional = Extract<IR, { kind: "if" }>;
+
+/** A failed nominal test on a saved local cannot change that local. Share
+ * its tag along the uninterrupted else path only. A different subject, a
+ * guard, a block or any computed receiver ends the chain. */
+export function directTagChain(
+  emitter: FunctionEmitter,
+  node: Conditional,
+  branch: (part: IR) => binaryen.ExpressionRef,
+): binaryen.ExpressionRef | undefined {
+  const { mod, runtime } = emitter;
+  const arms: { test: Conditional; name: string }[] = [];
+  let subject: Extract<IR, { kind: "get" }> | undefined;
+  let rest: IR = node;
+  while (rest.kind === "if" && rest.type === node.type) {
+    const check = rest.condition;
+    if (check.kind !== "runtime" || check.op !== "is" || !check.data?.name)
+      break;
+    const value = check.args[0];
+    if (
+      value?.kind !== "get" ||
+      (subject &&
+        (subject.slot !== value.slot || subject.type !== value.type)) ||
+      !runtime.program.layouts.hasDirectTag(value.type, check.data.name)
+    )
+      break;
+    subject ??= value;
+    arms.push({ test: rest, name: check.data.name });
+    rest = rest.no;
+  }
+  if (!subject || arms.length < 2) return;
+
+  const slot = emitter.temporary(binaryen.i32);
+  const tag = mod.call("type", [emitter.expression(subject)], binaryen.i32);
+  let result = branch(rest);
+  for (const { test, name } of arms.reverse()) {
+    const matches = mod.i32.eq(
+      mod.local.get(slot, binaryen.i32),
+      runtime.token(name),
+    );
+    emitter.spans.set(matches, test.condition.span);
+    result = mod.if(matches, branch(test.yes), result);
+    emitter.spans.set(result, test.span);
+  }
+  return emitter.sequence([mod.local.set(slot, tag), result]);
+}
