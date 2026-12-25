@@ -14,6 +14,7 @@ describe.each([false, true])("WasmGC storage (optimize %s)", (optimize) => {
   let module: WebAssembly.Module;
   let tokens: readonly string[];
   let wasmText: string;
+  let hereShape: number;
 
   beforeAll(() => {
     const result = compile({
@@ -27,6 +28,10 @@ describe.each([false, true])("WasmGC storage (optimize %s)", (optimize) => {
     module = new WebAssembly.Module(Uint8Array.from(result.wasm));
     expect(WebAssembly.Module.imports(module)).toEqual([]);
     tokens = result.artifact.strings;
+    const alias = Object.entries(result.artifact.types).find(([, t]) =>
+      t.canonical?.endsWith("::Seen::Here"),
+    );
+    hereShape = alias ? tokens.indexOf(alias[0]) : -1;
     wasmText = result.wasmText!;
   });
 
@@ -132,6 +137,21 @@ describe.each([false, true])("WasmGC storage (optimize %s)", (optimize) => {
 
   it("detaches nested collections before updating a record through a lens", () => {
     expect(instance().update_batch()).toBe(3);
+  });
+
+  it("distinguishes equal layouts and accepts canonical and erased host tags", () => {
+    const w = instance();
+    for (const negative of [false, true]) {
+      const code = w.code(negative);
+      const raw = w.$record(w.$type(code), w.$keys(code), w.$values(code));
+      expect(w.classify(code)).toBe(negative ? -7 : 7);
+      expect(w.classify(raw)).toBe(negative ? -7 : 7);
+    }
+    expect(hereShape).toBeGreaterThan(0);
+    expect(w.is_here(w.$record(hereShape, w.$vec(0), w.$vec(0)))).toBe(1);
+    const tag = w.$at(w.$values(w.packet(false)), 5);
+    const some = w.$record(tokens.indexOf("Some"), w.$keys(tag), w.$values(tag));
+    expect(w.present(some)).toBe(1);
   });
 
   it("keeps both cursors on the prior deque slots during wrapped growth", () => {

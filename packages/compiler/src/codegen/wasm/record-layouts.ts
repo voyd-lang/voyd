@@ -15,6 +15,7 @@ export type RecordLayout = {
 export class RecordLayouts {
   readonly all: readonly RecordLayout[];
   readonly hasLenses: boolean;
+  private readonly tags = new Map<string, ReadonlySet<string>>();
   private readonly snapshots = new Map<string, boolean>();
   private readonly byType = new Map<string, RecordLayout[]>();
 
@@ -28,6 +29,8 @@ export class RecordLayouts {
     this.hasLenses =
       enabled && artifact.sites.some((site) => site.op === "lens");
     if (!enabled) return;
+    if (artifact.sites.some((site) => site.op === "is"))
+      this.planTags(artifact.types);
     const orders = constructionOrders(artifact, abiTypes);
     for (const [type, variants] of orders) {
       const info = artifact.types[type];
@@ -59,6 +62,36 @@ export class RecordLayouts {
       }
       if (family.length) this.byType.set(type, family);
     }
+  }
+
+  /** A host may send a shape token that canonicalizes to a variant, or
+   * an erased library constructor such as Some. Only use token equality
+   * for closed families whose members each have one nominal spelling. */
+  private planTags(types: Artifact["types"]) {
+    const aliases = new Set(Object.values(types).map((t) => t.canonical));
+    const nominal = (id: string) => {
+      const t = types[id];
+      return (
+        t?.kind === "object" &&
+        !t.args?.length &&
+        !t.custom &&
+        !t.canonical &&
+        !aliases.has(id)
+      );
+    };
+    for (const [id, t] of Object.entries(types)) {
+      if (
+        t.kind === "union" &&
+        !t.canonical &&
+        !t.args?.length &&
+        t.variants?.every(nominal)
+      )
+        this.tags.set(id, new Set(t.variants));
+    }
+  }
+
+  hasDirectTag(type: string, variant: string): boolean {
+    return this.tags.get(type)?.has(variant) ?? false;
   }
 
   /** Only closed shapes prove that no mutable storage is reachable. A

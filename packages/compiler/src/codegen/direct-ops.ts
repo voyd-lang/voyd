@@ -54,14 +54,17 @@ export function directOperation(
           runtime.token(data?.types?.[0] ?? ""),
         ]),
       );
-    case "is":
-      if (data?.name)
-        return mod.call(
-          "isType",
-          [boxed(args[0]!), runtime.token(data.name)],
-          binaryen.i32,
+    case "is": {
+      if (!data?.name) return;
+      const value = args[0]!;
+      const expected = runtime.token(data.name);
+      if (runtime.program.layouts.hasDirectTag(value.type, data.name))
+        return mod.i32.eq(
+          mod.call("type", [emitter.expression(value)], binaryen.i32),
+          expected,
         );
-      return;
+      return mod.call("isType", [boxed(value), expected], binaryen.i32);
+    }
     case "assert":
       // A supplied message must still run even on success.
       if (args.length === 1 && type === "void")

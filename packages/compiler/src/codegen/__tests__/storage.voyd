@@ -1,3 +1,4 @@
+use std::meta::shape_of
 use std::traits::Hasher
 
 // Seven entries force exactly one growth from the initial eight slots.
@@ -172,6 +173,30 @@ fn chain(n: i32) -> Chain
 pub fn recursive_key(n: i32) -> i32
   let m = Dict<Chain, i32>().set(chain(n), 42)
   m[chain(n)] ?? -1
+
+union Code
+  Negative { amount: i32 }
+  Positive { amount: i32 }
+
+pub fn code(negative: bool) -> Code
+  if negative:
+    return Code::Negative { amount: 7 }
+  Code::Positive { amount: 7 }
+
+pub fn classify(value: Code) -> i32
+  match value
+    Negative { amount }: -amount
+    Positive { amount }: amount
+
+union Seen
+  Here {}
+  There {}
+
+pub fn is_here(value: Seen) -> bool
+  let _ = shape_of<Seen>()
+  value is Seen::Here
+
+pub fn present(value: Optional<i32>) -> bool = value is Some<i32>
 
 pub fn wrapped() -> i32
   var q = Deque<i32>()
