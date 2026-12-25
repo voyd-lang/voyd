@@ -48,6 +48,9 @@ export function emit(
         preserveFrames: options.sources
           ? Program.sourcePrefix + "*"
           : undefined,
+        // Avoid duplicating growth and snapshot detachment in hot array
+        // operations, even in builds that omit source maps.
+        keepOutOfLine: "ring.replace",
       });
       validate(mod);
     }

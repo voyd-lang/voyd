@@ -4,7 +4,7 @@ import binaryen from "binaryen";
  * and trap semantics independent of other compilers in the same process. */
 export function optimizeBinaryenModule(
   module: binaryen.Module,
-  options: { preserveFrames?: string } = {},
+  options: { preserveFrames?: string; keepOutOfLine?: string } = {},
 ): void {
   const optimize = binaryen.getOptimizeLevel();
   const shrink = binaryen.getShrinkLevel();
@@ -21,14 +21,17 @@ export function optimizeBinaryenModule(
     // with one caller, independently of the embedding application's flags.
     binaryen.setOptimizeLevel(1);
     binaryen.setShrinkLevel(0);
-    binaryen.setAlwaysInlineMaxSize(8);
+    binaryen.setAlwaysInlineMaxSize(32);
     binaryen.setFlexibleInlineMaxSize(32);
     binaryen.setOneCallerInlineMaxSize(48);
     binaryen.setClosedWorld(false);
     binaryen.setFastMath(false);
     binaryen.setTrapsNeverHappen(false);
-    if (options.preserveFrames) {
-      binaryen.setPassArgument("no-inline", options.preserveFrames);
+    // Each pass marks matching functions before the next pattern replaces
+    // Binaryen's process-wide argument.
+    for (const pattern of [options.preserveFrames, options.keepOutOfLine]) {
+      if (!pattern) continue;
+      binaryen.setPassArgument("no-inline", pattern);
       module.runPasses(["no-inline"]);
     }
     module.optimize();

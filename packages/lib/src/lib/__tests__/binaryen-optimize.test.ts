@@ -62,26 +62,31 @@ it("inlines tiny helpers while retaining large single uses and source frames", (
   const mod = binaryen.parseText(`(module
     (import "host" "observe" (func $observe))
     (func $tiny (call $observe))
+    (func $cold (call $observe) (call $observe) (call $observe))
     (func $fn.source (call $observe) (call $observe))
     (func $large ${"(call $observe) ".repeat(64)})
-    (func (export "run") (call $tiny) (call $fn.source) (call $large)))`);
+    (func (export "run") (call $tiny) (call $fn.source) (call $cold) (call $large)))`);
   const original = settings();
   try {
     binaryen.setAlwaysInlineMaxSize(1024);
     binaryen.setFlexibleInlineMaxSize(1024);
     binaryen.setOneCallerInlineMaxSize(-1);
     const inherited = settings();
-    optimizeBinaryenModule(mod, { preserveFrames: "fn.*" });
+    optimizeBinaryenModule(mod, {
+      preserveFrames: "fn.*",
+      keepOutOfLine: "cold",
+    });
     expect(settings()).toEqual(inherited);
     const text = mod.emitText();
     expect(text).not.toContain("(call $tiny");
     expect(text).toContain("(call $fn.source");
+    expect(text).toContain("(call $cold");
     expect(text).toContain("(call $large");
     const module = new WebAssembly.Module(Uint8Array.from(mod.emitBinary()));
     const observe = vi.fn();
     const w = new WebAssembly.Instance(module, { host: { observe } });
     (w.exports.run as CallableFunction)();
-    expect(observe).toHaveBeenCalledTimes(67);
+    expect(observe).toHaveBeenCalledTimes(70);
   } finally {
     binaryen.setAlwaysInlineMaxSize(original.always);
     binaryen.setFlexibleInlineMaxSize(original.flexible);
@@ -101,7 +106,7 @@ it("restores the inlining limits if the final pass fails", () => {
     vi.spyOn(mod, "runPasses").mockImplementation((passes) => {
       expect(passes).toContain("inlining");
       expect(settings()).toMatchObject({
-        always: 8,
+        always: 32,
         flexible: 32,
         oneCaller: 48,
       });
