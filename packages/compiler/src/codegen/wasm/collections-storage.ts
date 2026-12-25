@@ -1,3 +1,4 @@
+import { objectFields } from "./base.js";
 import { Kind } from "./contract.js";
 
 /**
@@ -9,15 +10,15 @@ import { Kind } from "./contract.js";
  * each operation that hands a slot to Voyd snapshots it on the way out.
  */
 export const storage = `
-  (type $Ring (struct
+  (type $Ring (sub final $Obj (struct ${objectFields}
     (field $items (ref array))
     (field $head (mut i32))
-    (field $length (mut i32))))
+    (field $length (mut i32)))))
 
   (func $ring.new (param $kind i32) (param $type i32) (param $items eqref) (param $length i32)
       (result eqref)
-    (call $obj (local.get $kind) (local.get $type)
-      (struct.new $Ring (ref.cast (ref array) (local.get $items)) (i32.const 0) (local.get $length))))
+    (struct.new $Ring (local.get $kind) (local.get $type) (ref.null eq) (i32.const 0)
+      (ref.cast (ref array) (local.get $items)) (i32.const 0) (local.get $length)))
 
   (func $array (param $type i32) (param $items eqref) (result eqref)
     (call $array.wrap (local.get $type)
@@ -28,7 +29,7 @@ export const storage = `
       (local.get $items) (array.len (ref.cast (ref array) (local.get $items)))))
 
   (func $ring.ref (param $value eqref) (result (ref $Ring))
-    (ref.cast (ref $Ring) (call $data (local.get $value))))
+    (ref.cast (ref $Ring) (local.get $value)))
 
   (func $size (param $value eqref) (result i32)
     (struct.get $Ring $length (call $ring.ref (local.get $value))))
@@ -76,7 +77,7 @@ export const storage = `
       (then (return_call $ring.replace (local.get $place) (local.get $value) (local.get $old)
         (select (i32.const 8) (i32.shl (local.get $capacity) (i32.const 1))
           (i32.lt_u (local.get $capacity) (i32.const 4))))))
-    (if (call $shared (local.get $value))
+    (if (struct.get $Ring $shared (local.get $old))
       (then (return_call $ring.replace (local.get $place) (local.get $value)
         (local.get $old) (local.get $capacity))))
     (local.get $old))
@@ -85,7 +86,7 @@ export const storage = `
   (func $ring.replace (param $place eqref) (param $value eqref) (param $old (ref $Ring))
       (param $capacity i32) (result (ref $Ring))
     (local.set $value
-      (call $ring.new (call $kind (local.get $value)) (call $type (local.get $value))
+      (call $ring.new (struct.get $Ring $kind (local.get $old)) (struct.get $Ring $type (local.get $old))
         (call $ring.repack (local.get $old) (local.get $capacity))
         (struct.get $Ring $length (local.get $old))))
     (call $write (local.get $place) (local.get $value))

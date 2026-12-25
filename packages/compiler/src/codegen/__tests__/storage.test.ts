@@ -164,7 +164,19 @@ describe.each([false, true])("WasmGC storage (optimize %s)", (optimize) => {
 
   it("transfers spare capacity without changing earlier forks or byte views", () => {
     const w = instance();
-    expect(decode(w, w.fork())).toBe("xy xya xyb");
+    const result = w.fork();
+    expect(w.$type(result)).toBe(tokens.indexOf("String"));
+    expect(decode(w, result)).toBe("xy xya xyb");
+  });
+
+  it("keeps the builder's type and bytes when a shared buffer grows", () => {
+    const w = instance();
+    const buffer = w.grow_buffer();
+    expect(w.$type(buffer)).toBe(tokens.indexOf("ByteBuffer"));
+    expect(w.$byteLen(buffer)).toBe(17);
+    expect(w.$byte(buffer, 15)).toBe(15);
+    expect(w.$byte(buffer, 16)).toBe(255);
+    expect(w.$byte(buffer, 17)).toBe(-1);
   });
 
   it("limits displays to visible fields and hides executable and shared state", () => {

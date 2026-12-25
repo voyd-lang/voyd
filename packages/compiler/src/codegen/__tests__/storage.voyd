@@ -198,6 +198,15 @@ pub fn split() -> StringSlice = "é".slice(bytes: 1, len: 0)
 
 object Builder { bytes: ByteBuffer }
 
+pub fn grow_buffer() -> ByteBuffer
+  var bytes = ByteBuffer()
+  for i in 0..=15:
+    bytes.push(i)
+  let saved = bytes
+  bytes.push(255)
+  assert(saved.as_bytes().len() == 16)
+  bytes
+
 pub fn fork() -> String
   let prefix = "x" + "y"
   let a = prefix + "a"

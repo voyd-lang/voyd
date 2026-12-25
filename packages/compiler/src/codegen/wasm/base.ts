@@ -5,12 +5,11 @@ import { Kind, type Names } from "./contract.js";
  * polymorphic calling convention. The tag on a box keeps bool distinct
  * from i32, and preserves the width and bit pattern of floats. */
 export function base(r: Names): string {
-  const obj = `(struct ${objectFields})`;
   return `
     (type $Vec (array (mut eqref)))
     (type $Ints (array (mut i32)))
     (type $Bytes (array (mut i8)))
-    (type $Obj ${r.layouts.all.length ? `(sub ${obj})` : obj})
+    (type $Obj (sub (struct ${objectFields})))
     (type $Scalar (struct (field $type i32) (field $bits i64)))
     (type $Foreign (struct (field $value externref)))
 
@@ -53,7 +52,8 @@ export function base(r: Names): string {
   `;
 }
 
-// Subtypes repeat the base fields in their WasmGC definitions.
+// Every concrete subtype repeats this prefix so generic kind, type and
+// snapshot operations still use the same header without an outer wrapper.
 export const objectFields = `
   (field $kind i32) (field $type i32)
   (field $data (mut eqref)) (field $shared (mut i32))`;
