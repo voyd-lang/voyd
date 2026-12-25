@@ -15,6 +15,7 @@ describe.each([false, true])("WasmGC storage (optimize %s)", (optimize) => {
   let tokens: readonly string[];
   let wasmText: string;
   let hereShape: number;
+  let byteSite: number;
 
   beforeAll(() => {
     const result = compile({
@@ -32,6 +33,11 @@ describe.each([false, true])("WasmGC storage (optimize %s)", (optimize) => {
       t.canonical?.endsWith("::Seen::Here"),
     );
     hereShape = alias ? tokens.indexOf(alias[0]) : -1;
+    byteSite = result.artifact.sites.findIndex(
+      (s) =>
+        s.op === "bytes_at" &&
+        source.slice(s.span.start, s.span.end) === "view.at(index)",
+    );
     wasmText = result.wasmText!;
   });
 
@@ -150,7 +156,11 @@ describe.each([false, true])("WasmGC storage (optimize %s)", (optimize) => {
     expect(hereShape).toBeGreaterThan(0);
     expect(w.is_here(w.$record(hereShape, w.$vec(0), w.$vec(0)))).toBe(1);
     const tag = w.$at(w.$values(w.packet(false)), 5);
-    const some = w.$record(tokens.indexOf("Some"), w.$keys(tag), w.$values(tag));
+    const some = w.$record(
+      tokens.indexOf("Some"),
+      w.$keys(tag),
+      w.$values(tag),
+    );
     expect(w.present(some)).toBe(1);
   });
 
@@ -174,6 +184,33 @@ describe.each([false, true])("WasmGC storage (optimize %s)", (optimize) => {
     // from a copied buffer, without exporting a backing array from Voyd.
     w.$storeByte(bytes, 6, 0xa8);
     expect(decode(w, part)).toBe("è");
+  });
+
+  it("refreshes byte views in loops and evaluates an index only once", () => {
+    const w = instance();
+    const { text } = packText(w, tokens, "ABCD");
+    expect(w.read_views(text)).toBe(65 + 66 + 67 + 65 + 66);
+  });
+
+  it("checks the logical byte range at the original site on both sides", () => {
+    const w = instance();
+    const { text, bytes } = packText(w, tokens, "aéb");
+    expect(w.view_byte(text, 0)).toBe(512 + 0xc3);
+    expect(w.view_byte(text, 1)).toBe(512 + 0xa9);
+    w.$storeByte(bytes, 2, 0xa8);
+    expect(w.view_byte(text, 1)).toBe(512 + 0xa8);
+    expect(byteSite).toBeGreaterThanOrEqual(0);
+    for (const index of [-1, 2]) {
+      const fresh = instance();
+      const input = packText(fresh, tokens, "aéb").text;
+      expect(() => fresh.view_byte(input, index)).toThrow(
+        WebAssembly.RuntimeError,
+      );
+      expect(fresh.$panicSite()).toBe(byteSite);
+      expect(decode(fresh, fresh.$panicMessage())).toBe(
+        "Bytes index out of bounds",
+      );
+    }
   });
 
   it("rejects an empty slice that starts on a UTF-8 continuation byte", () => {

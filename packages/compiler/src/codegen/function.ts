@@ -13,6 +13,7 @@ import {
 } from "./aggregate-values.js";
 import { resultType, Runtime, valueType } from "./runtime.js";
 import { binary, literal, unary } from "./scalar.js";
+import { planByteViews, type ByteViews } from "./byte-views.js";
 import { collectionOperation } from "./collection-ops.js";
 import { directOperation } from "./direct-ops.js";
 import type { SourceLocations } from "./source-map.js";
@@ -49,6 +50,7 @@ export class FunctionEmitter {
   readonly locals: Type[];
   readonly mod: binaryen.Module;
   readonly runtime: Runtime;
+  readonly byteViews?: ByteViews;
   private readonly fn: FunctionView;
   private readonly signature?: AggregateSignature;
   private readonly loops: Loop[] = [];
@@ -66,11 +68,10 @@ export class FunctionEmitter {
     this.signature = runtime.program.aggregates?.signatures.get(fn.id);
     this.params = this.signature?.params ?? fn.params.map(valueType);
     this.result = this.signature?.result ?? resultType(fn.result);
-    this.locals = fn.locals.map(
-      (type, i) =>
-        this.signature?.slots[fn.params.length + i]?.aggregate?.wasm ??
-        valueType(type),
-    );
+    // Only ordinary optimized bodies have an aggregate signature. A
+    // continuation must save and restore the original reference slots.
+    if (this.signature) this.byteViews = planByteViews(fn, this.mod);
+    this.locals = fn.locals.map((_, i) => this.slotType(fn.params.length + i));
   }
 
   body(): Expr {
@@ -129,6 +130,8 @@ export class FunctionEmitter {
         const value = this.operand(node.value);
         const slot = this.slotIndex(node.slot);
         const type = this.slotType(node.slot);
+        if (this.byteViews?.slots.has(node.slot))
+          return mod.local.set(slot, mod.call("bytes.view", [value], type));
         const store = (rhs: Expr) =>
           node.type === "void"
             ? mod.local.set(slot, rhs)
@@ -249,6 +252,7 @@ export class FunctionEmitter {
   }
 
   private slotType(slot: number): Type {
+    if (this.byteViews?.slots.has(slot)) return this.byteViews.type;
     const id =
       this.fn.params[slot] ?? this.fn.locals[slot - this.fn.params.length];
     if (id === undefined)

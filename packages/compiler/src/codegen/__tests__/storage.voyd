@@ -219,6 +219,26 @@ pub fn part(input: String) -> StringSlice
   assert(prefix.rune_len() == 2)
   prefix.slice(bytes: 4, len: 2)
 
+pub fn view_byte(input: String, index: i32) -> i32
+  let view = input.to_bytes().slice(from: 1, len: 2)
+  view.len() * 256 + view.at(index)
+
+fn first_index(~calls: i32) -> i32
+  calls += 1
+  0
+
+pub fn read_views(input: String) -> i32
+  var total = 0
+  var calls = 0
+  for offset in 0..=2:
+    let view = input.to_bytes().slice(from: offset, len: 1)
+    total += view.len() * view.at(first_index(~calls))
+  var current = input.to_bytes()
+  let first = current.at(0)
+  current = current.slice(from: 1, len: 2)
+  assert(current.len() == 2 and calls == 3)
+  total + first + current.at(0)
+
 pub fn split() -> StringSlice = "é".slice(bytes: 1, len: 0)
 
 object Builder { bytes: ByteBuffer }

@@ -19,6 +19,19 @@ export function collectionOperation(
     const name = `array.${op}.${type}`;
     return mod.getFunction(name) ? name : undefined;
   };
+  const source = node.args[0];
+  if (source?.kind === "get" && emitter.byteViews?.slots.has(source.slot)) {
+    // Only a local.get is duplicated. The index runs once at the original
+    // site, after loading the view and before checking its logical bounds.
+    const lane = (i: number) => mod.tuple.extract(arg(0), i);
+    if (node.op === "bytes_len") return lane(2);
+    if (node.op === "bytes_at")
+      return mod.call(
+        "bytes.read",
+        [runtime.site(node), lane(0), lane(1), lane(2), arg(1)],
+        binaryen.i32,
+      );
+  }
   switch (node.op) {
     case "array":
     case "array_new": {

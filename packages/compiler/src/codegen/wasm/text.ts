@@ -75,12 +75,21 @@ export function text(r: Names): string {
       (call $box.i32 (call $bytes.at (local.get $s) (call $at (local.get $a) (i32.const 0))
         (call $unbox.i32 (call $at (local.get $a) (i32.const 1))))))
 
+    (func $bytes.view (param $value eqref) (result (ref null $Bytes) i32 i32)
+      (local $v (ref $TextSpan))
+      (local.set $v (call $text.span (local.get $value)))
+      (struct.get $TextSpan $bytes (local.get $v))
+      (struct.get $TextSpan $start (local.get $v))
+      (struct.get $TextSpan $length (local.get $v)))
+
     (func $bytes.at (param $s i32) (param $value eqref) (param $index i32) (result i32)
-      (local $b i32)
-      (local.set $b (call $byte (local.get $value) (local.get $index)))
-      (if (i32.lt_s (local.get $b) (i32.const 0))
-        (then (call $fail (local.get $s) (i32.const ${r.id("Bytes index out of bounds")}))))
-      (local.get $b))
+      (call $bytes.read (local.get $s) (call $bytes.view (local.get $value)) (local.get $index)))
+
+    (func $bytes.read (param $s i32) (param $bytes (ref null $Bytes))
+        (param $start i32) (param $n i32) (param $index i32) (result i32)
+      (if (i32.ge_u (local.get $index) (local.get $n))
+        (then (call $fail (local.get $s) (i32.const ${r.id("Bytes index out of bounds")})) unreachable))
+      (array.get_u $Bytes (local.get $bytes) (i32.add (local.get $start) (local.get $index))))
 
     (func $op.bytes_slice (param $s i32) (param $a eqref) (result eqref)
       (call $text.sliceBytes (local.get $s) (local.get $a) (i32.const 0)))
