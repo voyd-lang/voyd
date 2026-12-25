@@ -69,11 +69,18 @@ function definition(r: Names, layout: RecordLayout) {
     const unbox = (expr: string) =>
       reference ? expr : `(call $unbox.${storage} ${expr})`;
     const fallback = `(call $field (local.get $v) ${token})`;
+    // A successful cast gives both loads the same concrete reference. The
+    // layout id still guards against other orders with identical Wasm fields.
     const read = reader
       ? `
       (func $${reader} (param $v eqref) (result ${native})
-        (if (i32.eq (call $record.layout (local.get $v)) (i32.const ${index}))
-          (then (return ${get})))
+        (local $record (ref ${name}))
+        (block $miss
+          (local.set $record (block $hit (result (ref ${name}))
+            (drop (br_on_cast $hit eqref (ref ${name}) (local.get $v)))
+            (br $miss)))
+          (if (i32.eq (struct.get ${name} $layout (local.get $record)) (i32.const ${index}))
+            (then (return (struct.get ${name} $f${i} (local.get $record))))))
         ${unbox(fallback)})`
       : "";
     const update = `

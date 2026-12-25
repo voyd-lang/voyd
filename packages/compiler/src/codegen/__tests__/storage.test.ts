@@ -102,6 +102,7 @@ describe.each([false, true])("WasmGC storage (optimize %s)", (optimize) => {
       .map((type, i) => `(field $f${i} ${type})`)
       .join(" ");
     expect(wasmText.includes(slots)).toBe(optimize);
+    expect(/br_on_cast .*\(ref \$Record\./.test(wasmText)).toBe(optimize);
     for (const reverse of [false, true]) {
       const packet = w.packet(reverse);
       const keys = w.$keys(packet);
