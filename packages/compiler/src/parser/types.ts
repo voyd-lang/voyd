@@ -40,7 +40,7 @@ const primaryType = (p: Cursor): TypeNode => {
       : { kind: "tuple", items, span: p.from(start) };
   }
   if (p.at("{")) {
-    const fields = parseFields(p, true);
+    const fields = parseFields(p);
     return { kind: "record", fields, span: p.from(start) };
   }
   if (p.at("~"))
@@ -89,22 +89,29 @@ export const parseRow = (p: Cursor): Row | undefined => {
   return { types, open, span: p.from(start) };
 };
 
-export const parseFields = (p: Cursor, publicByDefault: boolean): Field[] =>
-  p.list("{", "}", () => {
-    const start = p.token;
-    const pub = p.eat("pub") || publicByDefault;
-    const name = p.name();
-    const optional = p.eat("?");
-    p.expect(":");
-    const type = parseType(p);
-    return {
-      ...name,
-      doc: start.doc,
-      type,
-      optional,
-      pub,
-      span: p.from(start),
-    };
+/** Structural records have no declaring module and always expose their fields. */
+export const parseFields = (p: Cursor, parentPublic?: boolean): Field[] =>
+  p.delimited({
+    open: "{",
+    close: "}",
+    allowNewlines: parentPublic !== undefined,
+    item: () => {
+      const start = p.token;
+      const visibility = p.visibility(parentPublic !== undefined);
+      const pub = visibility ? visibility === "pub" : (parentPublic ?? true);
+      const name = p.name();
+      const optional = p.eat("?");
+      p.expect(":");
+      const type = parseType(p);
+      return {
+        ...name,
+        doc: start.doc,
+        type,
+        optional,
+        pub,
+        span: p.from(start),
+      };
+    },
   });
 
 export const generics = (p: Cursor): Generic[] => {

@@ -1,0 +1,9 @@
+let value: i32 = compute()
+
+fn compute() -> i32
+  var items = Dict<i32, i32>()
+  items.update_or_insert(0, default: () => value) do(~x):
+    x += 1
+  items[0] ?? -1
+
+pub fn main() -> i32 = value

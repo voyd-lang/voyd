@@ -4,6 +4,7 @@ import { Body } from "./body.js";
 import type { Checked, World } from "./check.js";
 import type { IR } from "./codegen-view/index.js";
 import { runtime, type Value } from "./ir.js";
+import { keyOperations } from "./keys.js";
 import type { SymbolRef } from "./modules.js";
 
 /** Check every initializer, including unused declarations. Evaluation is a
@@ -226,6 +227,15 @@ class Dependencies {
       case "ref_update":
       case "ref_try_update":
         return this.#invoke(args[1]!, [[]], handlers);
+      case "array_update":
+      case "dict_update":
+        this.#invoke(args[2]!, [[]], handlers);
+        break;
+      case "dict_update_or_insert": {
+        const initial = this.#invoke(args[2]!, [], handlers);
+        this.#invoke(args[3]!, [initial], handlers);
+        break;
+      }
       case "dispatch": {
         const targets = data!.targets!;
         const known = first
@@ -275,7 +285,7 @@ function implicitCalls(world: World, op: string, subject: string): string[] {
     : decoders.has(op)
       ? "read"
       : undefined;
-  if (!key && !codec && op !== "equal") return [];
+  if (!key && !codec && op !== "equal" && op !== "hash_value") return [];
   const seen = new Set<string>();
   const targets: string[] = [];
   function visit(id: string) {
@@ -288,7 +298,8 @@ function implicitCalls(world: World, op: string, subject: string): string[] {
       return;
     }
     if (!codec) {
-      if (key && info?.hash) targets.push(info.hash);
+      if ((key || op === "hash_value") && info?.hash) targets.push(info.hash);
+      if (op === "hash_value" && (info?.hash || info?.equality)) return;
       if (info?.equality) {
         targets.push(info.equality);
         return;
@@ -296,7 +307,7 @@ function implicitCalls(world: World, op: string, subject: string): string[] {
     }
     const t = world.types.table.get(id);
     if (!t) return;
-    if (t.kind === "tuple" || t.origin?.id === "Array")
+    if (t.kind === "tuple" || (t.kind === "builtin" && t.origin?.id !== "Ref"))
       t.args.forEach((arg) => visit(arg.id));
     if (t.kind === "union") t.variants.forEach((variant) => visit(variant.id));
     if (t.kind === "object" || t.kind === "record")
@@ -306,15 +317,6 @@ function implicitCalls(world: World, op: string, subject: string): string[] {
   return targets;
 }
 
-const keyOperations = new Set([
-  "dict_set",
-  "dict_get",
-  "dict_contains",
-  "dict_remove",
-  "set_contains",
-  "set_insert",
-  "set_remove",
-]);
 const encoders = new Set(["encode", "encode_data", "encode_json_data"]);
 const decoders = new Set(["decode", "decode_data", "decode_json_data"]);
 

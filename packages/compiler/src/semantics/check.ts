@@ -2,6 +2,7 @@ import { typeText } from "./type-text.js";
 import { checkConstants, checkConstantDependencies } from "./constants.js";
 import { Definitions, MemberInspector } from "./definitions.js";
 import { GenericOperations } from "./generic-operations.js";
+import { HashUses } from "./keys.js";
 import { Requirements } from "./requirements.js";
 import { RecursiveRows } from "./recursive-rows.js";
 import { selectReachable } from "./reachable.js";
@@ -9,7 +10,8 @@ import { Specializations } from "./specializations.js";
 import { TemplateMethods, validateTemplates } from "./templates.js";
 import { validateDeclarations } from "./declarations.js";
 import { linkData, linkShapes } from "./data.js";
-import { foreign, emitCall } from "./targets.js";
+import { foreign, emitCall, effectId } from "./targets.js";
+import { publicCapabilities } from "./public-capabilities.js";
 import type { TypeInfo } from "@voyd-lang/lib/abi.js";
 import type { Analysis, CompileOptions, Span } from "../api.js";
 import type { Source } from "./callback-inputs.js";
@@ -37,6 +39,8 @@ export type CheckRequest = {
 };
 export type Checked = {
   view: FunctionView;
+  /** User call that requested a bundled library specialization. */
+  userSite?: Span;
   result?: Ty;
   resultInput?: Source;
   callbackParameters?: Map<Param, number>;
@@ -67,7 +71,10 @@ export function check(request: CheckRequest): ProgramCodegenView {
       );
       const view = world.build();
       retry = recursion.changed();
-      if (!retry) return view;
+      if (!retry) {
+        world.hashUses.diagnose(world);
+        return view;
+      }
     } finally {
       if (!retry) {
         analysis.definitions = pass.definitions;
@@ -87,6 +94,7 @@ export class World {
   });
   readonly recursion: RecursiveRows;
   readonly methods = new TemplateMethods();
+  readonly hashUses = new HashUses();
   readonly operations: GenericOperations;
   private active = new Specializations();
   /** A selected call can specialize an open callback parameter by the
@@ -150,6 +158,7 @@ export class World {
   private inherited?: World;
 
   build(): ProgramCodegenView {
+    this.definitions.indexDeclarations(this.catalog);
     validateDeclarations(this);
     const templates = new World(this, this.catalog, this.definitions);
     validateTemplates(templates);
@@ -157,13 +166,14 @@ export class World {
     this.methods.inherited = templates.methods;
     const { entry } = this.program;
     const names = new Map<FnDecl, string[]>();
-    const external = new Set<FnDecl>();
+    const external = new Map<FnDecl, string>();
     for (const [name, refs] of entry.exports) {
       // An overloaded family has no single Wasm entry signature. Its public
       // external members still form part of the package adapter interface.
       for (const { decl } of refs) {
-        if (decl.kind === "fn" && decl.attrs.some((a) => a.name === "external"))
-          external.add(decl);
+        if (decl.kind !== "fn") continue;
+        const attr = decl.attrs.find((a) => a.name === "external");
+        if (attr) external.set(decl, attr.args.id + "::" + decl.name);
       }
       const decl = refs.length === 1 ? refs[0]!.decl : undefined;
       if (decl?.kind !== "fn" || decl.test !== undefined) continue;
@@ -188,7 +198,7 @@ export class World {
       }
       const { view } = this.declaration(this.catalog.signature(c));
       view.exportNames = names.get(decl) ?? [];
-      if (external.has(decl)) view.exportedExternal = true;
+      if (external.has(decl)) view.exportedExternal = external.get(decl);
     }
     for (const impl of this.catalog.impls) {
       if (impl.module.trusted || impl.env.size) continue;
@@ -199,6 +209,7 @@ export class World {
         );
       }
     }
+    const capabilities = publicCapabilities(this);
     linkData(this);
     this.linkKeys();
     this.resolveDispatch();
@@ -232,11 +243,15 @@ export class World {
       types[t.id] = info;
     }
     linkShapes(this, types);
-    return selectReachable({
-      types,
-      functions: this.functions.map((f) => f.view),
-      tests: this.tests,
-    });
+    return selectReachable(
+      {
+        types,
+        functions: this.functions.map((f) => f.view),
+        tests: this.tests,
+        capabilities,
+      },
+      (id) => effectId(this.types.get(id)),
+    );
   }
 
   /** Custom key witnesses are selected per concrete specialization, even
@@ -356,7 +371,7 @@ export class World {
       return hit;
     }
     try {
-      return this.active.check(sig, () => this.checkBody(sig, key));
+      return this.active.check(sig, () => this.checkBody(sig, key, site));
     } catch (error) {
       // A specialization failure in bundled library source belongs at the
       // call that supplied the type argument, not a compiler-owned file.
@@ -376,7 +391,7 @@ export class World {
     return this.cache.get(key) ?? this.inherited?.lookup(key);
   }
 
-  private checkBody(sig: Signature, key: string): Checked {
+  private checkBody(sig: Signature, key: string, site?: Span): Checked {
     const { decl, module } = sig;
     const params = sig.params.map((p) =>
       p.decl.mutable
@@ -407,6 +422,7 @@ export class World {
       decl.test !== undefined ? this.types.get("void") : declared,
     );
     fn.view.debugName = module.name + "::" + decl.name;
+    if (module.trusted) fn.userSite = site;
     this.cache.set(key, fn);
     const body = new Body(this, fn, sig);
     body.parameters(sig.params);
@@ -459,12 +475,11 @@ export class World {
             " is outside the declared row",
           "effect",
         );
-      const exported =
-        this.program.api.has(decl) ||
-        (decl.pub &&
-          sig.receiver?.origin &&
-          this.program.api.has(sig.receiver.origin.decl));
-      if (!exported || sig.row?.types.some((t) => t.id === id)) continue;
+      if (
+        !this.catalog.isApiFunction(sig) ||
+        sig.row?.types.some((t) => t.id === id)
+      )
+        continue;
       if (
         this.rows.introduced(fn, id, (param) =>
           sig.params.some((p) => p.decl === param),

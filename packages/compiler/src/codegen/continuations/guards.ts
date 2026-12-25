@@ -1,6 +1,6 @@
 import { Frame } from "./frames.js";
 
-export const Scope = { Sync: 1, Update: 2 } as const;
+export const Scope = { Sync: 1, Update: 2, Edit: 4 } as const;
 
 /** A guarded transfer links its cleanup to the enclosing computation but
  * masks the caller's handlers. Nested calls retain every scope restriction. */
@@ -15,6 +15,9 @@ export function guards() {
     (func $guardedUpdate (param $s i32) (param $r eqref) (param $fn eqref) (param $place eqref) (result eqref)
       (return_call $invoke (local.get $fn) (array.new_fixed $Vec 1 (local.get $place))
         (call $guard (i32.const ${Frame.Update}) (local.get $s) (local.get $r) (i32.const ${Scope.Update}))))
+    (func $guardedEdit (param $fn eqref) (param $args eqref) (result eqref)
+      (return_call $invoke (local.get $fn) (local.get $args)
+        (call $guard (i32.const ${Frame.Sync}) (i32.const 0) (ref.null eq) (i32.const ${Scope.Edit}))))
     (func $guardedInitializer (param $id i32) (param $args eqref) (result eqref)
       (return_call $call (local.get $id) (local.get $args)
         (call $guard (i32.const ${Frame.Constant}) (local.get $id) (ref.null eq) (i32.const ${Scope.Sync}))))

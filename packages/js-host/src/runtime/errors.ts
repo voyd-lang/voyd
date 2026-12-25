@@ -1,5 +1,16 @@
 import type { Operation } from "@voyd-lang/lib/abi.js";
 import type { Span } from "../contract.js";
+import type { ExecutionLimits } from "../grants/types.js";
+
+export class ExecutionLimitError extends Error {
+  readonly name = "ExecutionLimitError";
+  constructor(
+    readonly limit: keyof ExecutionLimits,
+    readonly maximum: number,
+  ) {
+    super(`Voyd execution exceeded ${limit} (${maximum})`);
+  }
+}
 
 export class VoydPanic extends Error {
   readonly name = "VoydPanic";
@@ -14,15 +25,17 @@ export class VoydPanic extends Error {
 export class UnhandledCapabilityError extends Error {
   readonly name = "UnhandledCapabilityError";
   readonly operation?: Operation;
-  readonly missingCapability?: string;
+  readonly via?: string;
+  readonly service?: string;
   constructor(
     message: string,
     readonly span: Span,
-    details: { operation?: Operation; missingCapability?: string } = {},
+    details: { operation?: Operation; via?: string; service?: string } = {},
   ) {
     super(message);
     this.operation = details.operation;
-    this.missingCapability = details.missingCapability;
+    this.via = details.via;
+    this.service = details.service;
   }
 }
 

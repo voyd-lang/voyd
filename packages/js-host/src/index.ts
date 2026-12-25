@@ -1,3 +1,16 @@
+import { resolvePolicy } from "./grants/policy.js";
+export {
+  assertHttpLimits,
+  isExecutionLimit,
+  type HttpExecutionLimits,
+  resolvePolicy,
+  type ResolvedPolicy,
+  type ApprovedExternal,
+  type OperationTable,
+} from "./grants/policy.js";
+export { approvals as approvedCapabilities } from "./grants/adapters.js";
+export { operationContract } from "./grants/contracts.js";
+export * from "./grants/index.js";
 import { ABI_SECTION } from "@voyd-lang/lib/abi.js";
 import type { Artifact, Metrics } from "./contract.js";
 import { fromHost, prepareJsonDecoder, toHost } from "./data.js";
@@ -29,12 +42,15 @@ export type {
   EffectHandler,
   EffectControl,
   ManagedRun,
+  InvocationOptions,
+  LifecycleOptions,
   RequestGrants,
   RunOptions,
   RunStats,
   WasmRunOptions,
 } from "./runtime/options.js";
 export {
+  ExecutionLimitError,
   CancelledRunError,
   UnhandledCapabilityError,
   VoydPanic,
@@ -48,11 +64,21 @@ export { systemClock, type Clock } from "./runtime/clock.js";
 export { VoydDataError, encodeJson } from "./data.js";
 export { externalContracts } from "./runtime/external.js";
 
-export function runWasm(options: WasmRunOptions): Promise<unknown> {
+export async function runWasm(options: WasmRunOptions): Promise<unknown> {
   return runManaged(options).outcome;
 }
 
-export function runManaged(options: WasmRunOptions): ManagedRun {
+function prepare(options: WasmRunOptions) {
+  const policy = options.policy ?? resolvePolicy(options);
+  if (options.isolation !== undefined)
+    throw new TypeError("Worker isolation requires the SDK");
+  if (policy.limits.timeoutMs !== undefined)
+    throw new TypeError("A hard timeout requires an isolated SDK worker");
+  return { ...options, policy };
+}
+
+export function runManaged(request: WasmRunOptions): ManagedRun {
+  const options = prepare(request);
   const group = new TaskGroup(options);
   return {
     outcome: group.run(async (task) =>
@@ -65,8 +91,9 @@ export function runManaged(options: WasmRunOptions): ManagedRun {
 }
 
 export async function measureWasm(
-  options: WasmRunOptions,
+  request: WasmRunOptions,
 ): Promise<Metrics & { value: unknown }> {
+  const options = prepare(request);
   const group = new TaskGroup(options);
   const machine = await instantiate(options.wasm, group.signal);
   if (!machine.artifact.instrument)
@@ -184,3 +211,12 @@ async function execute(options: WasmRunOptions, task: Task, machine: Machine) {
     throw located(error, signature.span);
   }
 }
+export {
+  inspectArtifact,
+  type HostRequest,
+  type InspectOptions,
+  type Inspection,
+  type ScopeInspection,
+  type InspectionPolicy,
+  type MissingGrant,
+} from "./grants/inspect.js";

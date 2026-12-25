@@ -21,10 +21,7 @@ pub fn from_static<Msg>(nodes: StaticHtml) -> Html<Msg>
       StaticHtmlNode::Text { value }: stack.push(vx_text<Msg>(value))
       StaticHtmlNode::Element { tag, attrs, child_count }:
         assert(child_count >= 0 and child_count <= stack.len(), "Invalid Markdown child count")
-        let first = stack.len() - child_count
-        let children = stack[first..]
-        while stack.len() > first:
-          stack.pop()
+        let children = stack.split_off(at: stack.len() - child_count)
         stack.push(Html::Element<Msg> { tag, attrs: attributes(attrs), children, events: [] })
   fragment<Msg>(stack)
 

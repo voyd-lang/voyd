@@ -2,6 +2,17 @@ import type { Artifact, Site } from "@voyd-lang/lib/abi.js";
 
 type Mark = (target: string) => void;
 
+const routes = new Set([
+  "web_get",
+  "web_post",
+  "web_put",
+  "web_delete",
+  "web_patch",
+]);
+
+/** Only these primitives register a callback for a later HTTP request. */
+export const isRouteRegistration = (op: string) => routes.has(op);
+
 /** Every indirect reference must be retained during reachability and
  * accessible to the runtime through the same function id. */
 export function visitWitnesses(types: Artifact["types"], mark: Mark) {

@@ -8,10 +8,10 @@ pub union Level
   Error
 
 /// A record suitable for capture or output.
-pub object Entry { pub level: Level, pub message: String }
+pub obj Entry { level: Level, message: String }
 
 /// A logger chosen by the surrounding computation.
-@effect(id: "voyd.std.log")
+@capability(id: "voyd.std.log")
 pub trait Log
   @operation(id: "voyd.std.log.write")
   fn write(self, entry: Entry) -> void

@@ -40,8 +40,8 @@ pub fn alias_overloads() -> i32
 trait Echo<T>
   fn send(self, value: T) -> T
 
-object Numbers {}
-object Text {}
+obj Numbers {}
+obj Text {}
 
 impl Echo<i32> for Numbers
   fn send(self, value: i32) -> i32
@@ -60,7 +60,7 @@ pub fn specialized_handlers() -> i32
     with Echo<String> = Text {}
       exchange()
 
-object Item { n: i32 }
+obj Item { priv n: i32 }
 trait Process
   fn step(self, item: Item) -> Item
 
@@ -81,7 +81,7 @@ type Stop = never
 fn stop() = panic("unreachable")
 
 impl Item
-  fn end(self) -> Stop = panic("unreachable")
+  priv fn end(self) -> Stop = panic("unreachable")
 
 pub fn lexical_continuations() -> i32
   try

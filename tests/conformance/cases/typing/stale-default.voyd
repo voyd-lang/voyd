@@ -1,5 +1,5 @@
-object Count { item: i32 }
-object Label { item: String }
+obj Count { priv item: i32 }
+obj Label { priv item: String }
 type Entry = Count | Label
 
 trait Ticker

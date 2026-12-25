@@ -1,5 +1,5 @@
 union View<T>
-  Data { value: T }
+  Data { priv value: T }
   Empty
 
 type Numbers = View<i32>

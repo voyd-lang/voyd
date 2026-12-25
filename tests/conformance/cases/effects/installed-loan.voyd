@@ -4,7 +4,7 @@ trait Outer
 trait Reader
   fn read(self): Outer -> i32
 
-object Source {}
+obj Source {}
 
 impl Reader for Source
   fn read(self): Outer -> i32 = Outer::read()

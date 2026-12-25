@@ -1,7 +1,7 @@
 trait Shift
   fn add(~self, n: i32) -> ~self
 
-object Amount { n: i32 }
+obj Amount { priv n: i32 }
 
 impl Shift for Amount
   fn add(~self, n: i32) -> ~self

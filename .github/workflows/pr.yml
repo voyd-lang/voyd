@@ -51,10 +51,9 @@ jobs:
           node-version: "26.x"
           cache: npm
       - run: npm ci --include=optional
-      - run: sha256sum --check docs/rewrite/inputs.sha256
       - run: npm run check
       - run: npm run build
-      - name: Run workspace, native, frozen and distribution checks
+      - name: Run workspace, acceptance, CLI and distribution checks
         run: npm test
       - name: Run native and conformance programs outside JavaScript
         run: |

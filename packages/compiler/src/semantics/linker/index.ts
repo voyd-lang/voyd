@@ -69,6 +69,17 @@ class Linker {
           );
         }
         const ref = selected.values().next().value?.[0];
+        // A use of a module, a named import or a wildcard brings that
+        // module's public extensions into scope. An extension-only module
+        // can have an empty wildcard. Never propagate imports backwards
+        // into dependencies just because both modules are linked.
+        for (const refs of selected.values())
+          for (const item of refs) module.extensions.add(item.module);
+        if (use.path.endsWith("::all")) {
+          const target = this.#walk(module, use.path.slice(0, -5), use.span)
+            .refs[0];
+          if (target) module.extensions.add(target.module);
+        }
         this.#navigation.use(module, use, ref);
       }
       this.#implicit(module)?.exports.forEach((refs, name) => {
@@ -380,6 +391,7 @@ class Linker {
       source: input.source,
       symbols: new Map(),
       exports: new Map(),
+      extensions: new Set(),
       lookup: (name, span) => {
         const items = this.#walk(module, name, span ?? ast.span).refs;
         if (span && items.length === 1)

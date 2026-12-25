@@ -1,5 +1,5 @@
-object A { a: i32 }
-object B { b: i32 }
+obj A { priv a: i32 }
+obj B { priv b: i32 }
 type U = A | B
 fn replace(~item: U) -> void
   item = B { b: 4 }

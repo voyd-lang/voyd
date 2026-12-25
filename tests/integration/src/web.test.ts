@@ -8,6 +8,7 @@ import {
 import { createConnection } from "node:net";
 import {
   createSdk,
+  grant,
   type ServeWebAppOptions,
   type ServeWebAppSuccessResult,
 } from "@voyd-lang/sdk";
@@ -44,32 +45,36 @@ it.each([false, true])(
     const app = await start({
       source,
       optimize,
+      exposeOpenApi: true,
       run: {
-        handlers: {
-          "voyd.test.startup.read": (control) => {
+        grants: [
+          grant.handler("voyd.test.startup.read", (control) => {
             secrets++;
             return control.tail("private value");
-          },
-        },
+          }),
+        ],
       },
       request: {
-        handlers: {
-          "voyd.test.user-reader.read": async (control, id: number) => {
-            reads.push(id);
-            if (id === 300) throw new Error("child read failed");
-            if (id === 1001) {
-              unobserved.resolve(() => control.signal);
-              return new Promise<never>(() => {});
-            }
-            if (id === 3 || id === 16) completed.push(() => control.signal);
-            if (pause) {
-              pause = false;
-              suspended.resolve(control.signal);
-              await release.promise;
-            }
-            return control.tail(id);
-          },
-        },
+        grants: [
+          grant.handler(
+            "voyd.test.user-reader.read",
+            async (control, id: number) => {
+              reads.push(id);
+              if (id === 300) throw new Error("child read failed");
+              if (id === 1001) {
+                unobserved.resolve(() => control.signal);
+                return new Promise<never>(() => {});
+              }
+              if (id === 3 || id === 16) completed.push(() => control.signal);
+              if (pause) {
+                pause = false;
+                suspended.resolve(control.signal);
+                await release.promise;
+              }
+              return control.tail(id);
+            },
+          ),
+        ],
       },
       onRequestError: (error) => errors.push(error),
     });
@@ -145,6 +150,11 @@ it.each([false, true])(
         app.routes.find((item) => item.path === "/health")?.effects,
       ).toEqual([]);
 
+      const requirements = app.result.inspect({ entryName: "main" });
+      expect(requirements.operations).toEqual([]);
+      expect(
+        requirements.request?.operations.map((op) => op.id).sort(),
+      ).toEqual(["voyd.test.startup.read", "voyd.test.user-reader.read"]);
       expect((await get("/private")).status).toBe(500);
       expect(secrets).toBe(0);
       expect(errors).toMatchObject([{ name: "UnhandledCapabilityError" }]);
@@ -524,7 +534,6 @@ it("applies the DTO wire contract and body limit before running the handler", as
     request: { signal: requests.signal },
     onRequestError: (error) => errors.push(error),
     maxBodyBytes: 96,
-    exposeOpenApi: false,
     source: fixture("payload"),
   });
   const post = (body: string, contentType = "application/json") =>

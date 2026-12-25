@@ -2,10 +2,10 @@
 //! The host resolves paths relative to the roots it chose to grant.
 
 /// A failed file operation. The host supplies a stable code and explanation.
-pub object IoError { pub code: String, pub message: String }
+pub obj IoError { code: String, message: String }
 
 /// The minimal file capability. A program may install an in-memory implementation.
-@effect(id: "voyd.std.fs")
+@capability(id: "voyd.std.fs")
 pub trait Fs
   @operation(id: "voyd.std.fs.read")
   fn read(self, path: String) -> Result<Bytes, IoError>

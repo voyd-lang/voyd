@@ -15,7 +15,7 @@ export type EmitBody = (runtime: Runtime, locations: SourceLocations) => void;
  * The backend supplies $resumeState, $cancelState, $pendingClauses and
  * $forkState. Only resume and cancellation consume that state. It also
  * supplies callback dispatch ($apply and $sync), synchronous guards
- * ($guardedUpdate and $guardedInitializer) and trap cleanup ($abortActive).
+ * ($guardedUpdate, $guardedEdit and $guardedInitializer) and trap cleanup ($abortActive).
  * No other runtime helper inspects a saved activation. */
 export interface ContinuationBackend {
   /** Tail-enter a fresh computation with native arguments. The caller has

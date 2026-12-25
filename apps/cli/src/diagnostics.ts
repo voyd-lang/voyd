@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { standardGrant } from "./policy.js";
 import { UnhandledCapabilityError } from "@voyd-lang/sdk/js-host";
 import { formatVoydStack } from "@voyd-lang/sdk";
 import type {
@@ -56,7 +56,6 @@ export const reportError = (
   failure: unknown,
   {
     debug = false,
-    showSource = true,
     fallback,
     sources = failure instanceof InvocationFailure
       ? failure.sources
@@ -65,7 +64,6 @@ export const reportError = (
     request = false,
   }: {
     debug?: boolean;
-    showSource?: boolean;
     fallback?: Span;
     sources?: Sources;
     wasm?: Uint8Array;
@@ -74,51 +72,61 @@ export const reportError = (
 ): void => {
   const error = failure instanceof InvocationFailure ? failure.cause : failure;
   if (error instanceof CompilationFailure) {
-    printDiagnostics(error.diagnostics, error.sources, showSource);
+    printDiagnostics(error.diagnostics, error.sources);
     return;
   }
   if (error instanceof Error && "diagnostic" in error) {
-    printDiagnostics([error.diagnostic as Diagnostic], sources, showSource);
+    printDiagnostics([error.diagnostic as Diagnostic], sources);
     return;
   }
   const span = runtimeSpan(error) ?? fallback;
   const message =
     debug && error instanceof Error
-      ? showSource && wasm
+      ? wasm
         ? formatVoydStack(error, wasm)
         : (error.stack ?? String(error))
       : String(error);
-  console.error(
-    span ? annotate(span, message, { sources, showSource }) : message,
-  );
+  console.error(span ? annotate(span, message, sources) : message);
   if (error instanceof UnhandledCapabilityError) {
-    const grant = grantOption(error, request);
-    if (grant) console.error(`To grant this access, use ${grant}`);
+    console.error(describeDenial(error, request));
   }
 };
 
-const grantOption = (
-  { operation, missingCapability }: UnhandledCapabilityError,
+function describeDenial(
+  { operation, via, service }: UnhandledCapabilityError,
   request: boolean,
-): string | undefined => {
-  const prefix = request ? "--request" : "--allow";
-  const optionId = (id: string) =>
-    /^[a-zA-Z0-9.][a-zA-Z0-9_@./:-]*$/.test(id) ? id : "<id>";
-  if (missingCapability)
-    return `${prefix}-capability ${optionId(missingCapability)}`;
-  if (operation?.external)
-    return `${prefix}-adapter ${optionId(operation.external)}`;
-  switch (operation?.id) {
-    case "voyd.std.output.write":
-      return `${prefix}-output`;
-    case "voyd.std.input.read_line":
-      return request ? undefined : "--allow-input";
-    case "voyd.std.time.sleep":
-    case "voyd.std.time.monotonic_now":
-    case "voyd.std.time.system_now":
-      return `${prefix}-time`;
-  }
-};
+) {
+  const scope = request ? "HTTP request" : "program";
+  const lines = [`Scope       ${scope}`];
+  const prefix = request ? "--request-grant" : "--grant";
+  if (operation?.external) {
+    lines.push("External    " + operation.id);
+    if (operation.effects?.length)
+      lines.push(
+        "Requires    " + operation.effects.join(", "),
+        "Approve these capabilities on this function in --grants.",
+      );
+    else if (/^[a-zA-Z0-9.][a-zA-Z0-9_@./:-]*$/.test(operation.id))
+      lines.push(
+        `To grant this function, use ${prefix} external:${operation.id}`,
+      );
+  } else if (operation) {
+    lines.push(
+      "Operation   " + operation.id,
+      "Capability  " + operation.effect,
+    );
+    const grant = standardGrant(operation.id);
+    if (request && grant && !grant.request)
+      lines.push("HTTP requests cannot read process stdin.");
+    else if (via && grant)
+      lines.push(`Delegate ${grant.names[0]} only to ${via} in --grants.`);
+    else if (grant)
+      lines.push(`To grant this operation, use ${prefix} ${grant.names[0]}`);
+    else lines.push("This operation requires a host implementation.");
+  } else if (service === "web_serve")
+    lines.push("Use voyd serve to grant an HTTP listener.");
+  return lines.join("\n");
+}
 
 export const runtimeSpan = (error: unknown): Span | undefined => {
   if (!error || typeof error !== "object" || !("span" in error)) return;
@@ -135,14 +143,10 @@ export const runtimeSpan = (error: unknown): Span | undefined => {
 const printDiagnostics = (
   diagnostics: readonly Diagnostic[],
   sources?: Sources,
-  showSource = true,
 ): void => {
   const messages = new Set(
     diagnostics.map(({ severity, code, message, span }) =>
-      annotate(span, `${severity} [${code}] ${message}`, {
-        sources,
-        showSource,
-      }),
+      annotate(span, `${severity} [${code}] ${message}`, sources),
     ),
   );
   for (const message of messages) console.error(message);
@@ -165,28 +169,21 @@ export const locate = (span: Span, source: string) => {
   return { file: span.file, line, column, text, width };
 };
 
-const annotate = (
-  span: Span,
-  message: string,
-  { sources, showSource }: { sources?: Sources; showSource: boolean },
-): string => {
+const annotate = (span: Span, message: string, sources?: Sources): string => {
   // A separately supplied Wasm module controls its metadata. Only read
   // source locations originating from the compiler invoked in this run.
   const location = `${span.file}@${span.start} ${message}`;
-  if (!showSource) return location;
-  try {
-    const { file, line, column, text, width } = locate(
-      span,
-      sources?.[span.file] ?? readFileSync(span.file, "utf8"),
-    );
-    const gutter = `${line} | `;
-    const padding = text.slice(0, column - 1).replace(/[^\t]/gu, " ");
-    return [
-      `${file}:${line}:${column} ${message}`,
-      gutter + text,
-      `${" ".repeat(gutter.length - 2)}| ${padding}${"^".repeat(width)}`,
-    ].join("\n");
-  } catch {
-    return location;
-  }
+  const source =
+    sources && Object.hasOwn(sources, span.file)
+      ? sources[span.file]
+      : undefined;
+  if (source === undefined) return location;
+  const { file, line, column, text, width } = locate(span, source);
+  const gutter = `${line} | `;
+  const padding = text.slice(0, column - 1).replace(/[^\t]/gu, " ");
+  return [
+    `${file}:${line}:${column} ${message}`,
+    gutter + text,
+    `${" ".repeat(gutter.length - 2)}| ${padding}${"^".repeat(width)}`,
+  ].join("\n");
 };

@@ -1,10 +1,10 @@
-# Immutable originals and generated files
-voyd-rewrite/
+# Generated files
 **/dist/
 **/build/
 **/.react-router/
 **/.turbo/
 packages/compiler/src/library.generated.ts
+packages/sdk/src/worker.generated.ts
 packages/markdown/host/generated/
 package-lock.json
 packages/markdown/host/portable/*.wasm.mjs

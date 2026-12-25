@@ -70,7 +70,7 @@ impl<M: Machine> Runtime<M> {
 
     pub fn scoped(&self, grants: &Grants) -> Self {
         Self {
-            adapters: grants.adapters.clone(),
+            adapters: grants.adapters.scoped(grants.request_scope),
             ..self.clone()
         }
     }
@@ -176,8 +176,21 @@ impl<M: Machine> Context<M> {
         }
     }
 
-    async fn perform(&self, op: &voyd_abi::Operation, args: Vec<Value>) -> Result<Value> {
-        let action = match self.group.grants.perform(op, args)? {
+    async fn perform(
+        &self,
+        grants: &Grants,
+        op: &voyd_abi::Operation,
+        args: Vec<Value>,
+    ) -> Result<Value> {
+        if op.id == "voyd.std.output.write" && grants.has(&op.id) {
+            self.group.output(
+                args.first()
+                    .and_then(Value::as_str)
+                    .context("Output.write expects text")?
+                    .len(),
+            )?;
+        }
+        let action = match grants.perform(&self.runtime.metadata, op, args)? {
             Response::Now(answer) => answer,
             Response::Later(pending) => {
                 let answer = pending.await;
@@ -196,10 +209,11 @@ impl<M: Machine> Context<M> {
     }
 
     /// The engine owns the invocation between steps. Only the declared
-    /// operation at this call site can reach the current task's grants.
+    /// ports of this function can reach its delegated operations.
     async fn drive_adapter(
         &self,
         method: &voyd_abi::Operation,
+        delegated: &Grants,
         mut step: crate::AdapterStep<M>,
     ) -> Result<Reply<M::Handle>> {
         loop {
@@ -210,7 +224,17 @@ impl<M: Machine> Context<M> {
                         .ports
                         .get(port)
                         .context("Undeclared adapter operation")?;
-                    let answer = self.perform(operation, args).await?;
+                    ensure!(
+                        method
+                            .effects
+                            .as_ref()
+                            .is_some_and(|ids| ids.contains(&operation.effect)),
+                        "Undeclared adapter capability"
+                    );
+                    let answer = self
+                        .perform(delegated, operation, args)
+                        .await
+                        .with_context(|| format!("Delegated operation for {}", method.id))?;
                     step = self.runtime.turn(|machine| resume(machine, answer))?;
                 }
             }
@@ -227,7 +251,7 @@ impl<M: Machine> Context<M> {
             "perform" => {
                 let op = site.operation.as_ref().context("Missing operation")?;
                 let args = self.runtime.turn(|m| m.arguments(token, op))?;
-                self.perform(op, args).await?
+                self.perform(&self.group.grants, op, args).await?
             }
             "task_spawn" | "task_detach" => {
                 return self.spawn(site.op == "task_detach", token).await;
@@ -248,11 +272,11 @@ impl<M: Machine> Context<M> {
                     .context("Missing adapter operation")?;
                 let handler = match handler {
                     crate::adapters::Asynchronous::Host(h) => h,
-                    crate::adapters::Asynchronous::Direct(binding) => {
+                    crate::adapters::Asynchronous::Direct(binding, delegated) => {
                         let step = self
                             .runtime
                             .turn(|m| m.begin_adapter(binding, index, token))?;
-                        return self.drive_adapter(op, step).await;
+                        return self.drive_adapter(op, delegated, step).await;
                     }
                 };
                 let args = self.runtime.turn(|m| m.arguments(token, op))?;
@@ -265,7 +289,13 @@ impl<M: Machine> Context<M> {
                     .group
                     .services
                     .as_ref()
-                    .with_context(|| format!("No grant for Voyd primitive {op}"))?;
+                    .with_context(|| {
+                        if op=="web_serve" {
+                            "No grant for Voyd primitive web_serve. Use voyd serve or --serve on a standalone image.".to_owned()
+                        }else{
+                            format!("No grant for Voyd primitive {op}")
+                        }
+                    })?;
                 host.handle(self, site, token).await?
             }
         };

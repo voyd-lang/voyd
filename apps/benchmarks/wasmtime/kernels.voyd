@@ -1,5 +1,5 @@
 //! Small deterministic engine probes. The host verifies every return value.
-object Point { x: i32, y: i32 }
+obj Point { priv x: i32, priv y: i32 }
 
 pub fn records(n: i32) -> i32
   var p = Point { x: 0, y: 0 }

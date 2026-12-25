@@ -3,8 +3,12 @@
 ## Unreleased
 
 - The new TypeScript compiler targets WasmGC through Binaryen. Use Node 26 for the CLI, build and tests.
-- The [new language reference](voyd-rewrite/voyd-language-overview.md) describes the syntax and semantics used by the SDK, compiler, browser playground and editor.
-- Source projects can begin with the CLI templates or the [Reading Room application](docs/rewrite/application.md).
-- Earlier source and binaries are incompatible. Recompile dependencies with this toolchain. The [decision record](docs/rewrite/decisions.md) and [test audit](docs/rewrite/test-migration.md) explain the transition.
+- The [new language reference](packages/reference/docs/language.md) describes the syntax and semantics used by the SDK, compiler, browser playground and editor.
+- [Collection APIs](packages/std/README.md#indexed-collections) now distinguish optional reads with `array[i]` from checked reads that panic with `array.at(i)`. Call methods directly on `FixedArray` instead of importing `std::fixed_array::fns`. Both `Array` and `Dict` accept a [capacity estimate](packages/std/README.md#reserving-space).
+- `obj` declares an object. Fields and `impl` methods [inherit their parent's visibility](packages/reference/docs/language.md#visibility-and-exports). Override it with `priv` or `pub`. Module exports require `pub`.
+- The [CLI](apps/cli/README.md) uses subcommands. `run`, `serve` and `inspect` accept source and Wasm. Host operations require explicit grants, and HTTP handlers have their own permissions and budgets. Publishing OpenAPI is opt-in.
+- The SDK and CLI share operation, capability and adapter grants. Use generated bindings or stable IDs. A program receives no adapter's delegated permissions.
+- Source projects can begin with the CLI templates or the [Reading Room application](examples/reading-room/README.md).
+- Earlier source and binaries are incompatible. Recompile dependencies with this toolchain. The [decision record](docs/architecture/decisions/README.md) and [coverage checklist](docs/testing/language-coverage.md) explain the transition.
 
 Earlier releases are available in Git history.

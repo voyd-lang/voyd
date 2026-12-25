@@ -1,7 +1,7 @@
 use std::data::{ CustomDto, CustomDtoError }
 use std::meta::shape_of
 
-object Token { pub id: i32 }
+obj Token { pub id: i32 }
 
 impl CustomDto<Token, Token> for Token
   fn write(value: Token) -> Token

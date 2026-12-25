@@ -11,17 +11,17 @@ The [application benchmarks](../../apps/benchmarks/README.md) measure HTTP and r
 ## Storage and stack depth
 
 ```sh
-npm run test:rewrite:measure
+npm run test:acceptance:measure
 VOYD_STORAGE_REPORT=/tmp/voyd-storage.json npm run test:perf
 ```
 
-The first command runs the three frozen implementation budgets. The second runs independent controls through the public SDK. The optional report path receives JSON with Node and V8 versions, raw counter observations, individual timing samples and medians. To show the tables in the terminal, run `npx vitest run tests/performance/src/storage.test.ts --silent=false`.
+The first command runs the three implementation budgets in the acceptance suite. The second runs independent controls through the public SDK. The optional report path receives JSON with Node and V8 versions, raw counter observations, individual timing samples and medians. To show the tables in the terminal, run `npx vitest run tests/performance/src/storage.test.ts --silent=false`.
 
 - Compare direct, trait-dispatched and closure tail calls with ordinary recursion at increasing depths. A separate handler probe checks that suspended callers stay in the live-frame count.
 - Replace two keys in a 128-entry dictionary with separate and chained calls, with and without a retained snapshot. Two independently modified copies check that the counters detect both detachments.
 - Compare repeated warm runs of optimized code with instrumentation disabled. The timing comparison has no pass threshold.
 
-See [runtime measurements](../../docs/rewrite/values.md#reproducing-the-measurements) for observed results and the limits of storage accounting.
+See [runtime measurements](../../docs/architecture/runtime-values.md#reproducing-the-measurements) for observed results and the limits of storage accounting.
 
 ## Editor performance
 

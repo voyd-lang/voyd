@@ -1,19 +1,21 @@
 # Language conformance
 
-The frozen [native examples](../../voyd-rewrite/language.voyd) and [Vitest harness](../../voyd-rewrite/language.test.ts) stay together. Add independent checks in [tests/conformance](../../tests/conformance). The [coverage checklist](../rewrite/checklist.md) links reference sections to cases. [Ownership](ownership.md) covers the distinction between portable tests, package units and integration.
+The acceptance suite pairs [native examples](../../tests/conformance/acceptance/language.voyd) with a [Vitest harness](../../tests/conformance/acceptance/language.test.ts). Add independent checks to the [portable manifest](../../tests/conformance/manifest.json). The [coverage checklist](language-coverage.md) links reference sections to cases. [Ownership](ownership.md) covers the distinction between portable tests, package units and integration.
 
 ## Run from the repository root
 
 ```sh
-npm run test:rewrite
+npm run test:acceptance
 npm run --workspace @voyd-lang/conformance-tests test
 npx vitest run tests/conformance/src/conformance.test.ts -t 'runtime.unions.named-family'
-node apps/cli/bin/vt.js test voyd-rewrite/language.voyd
-node apps/cli/bin/vt.js test voyd-rewrite/language.voyd --opt
-npm run test:rewrite:measure
+node apps/cli/bin/vt.js test tests/conformance/acceptance/language.voyd
+node apps/cli/bin/vt.js test tests/conformance/acceptance/language.voyd --opt
+npm run test:acceptance:measure
 ```
 
-The frozen harness builds an exported entry for each native body and includes separate rejection, panic, host and package fixtures. The two CLI commands exercise native test discovery. The measurement command runs the opt-in frame and dictionary budgets. The root rewrite scripts select the repository adapter and clear any prefix filter.
+The harness builds an exported entry for each native body and includes separate rejection, panic, host and package fixtures. The two CLI commands exercise native test discovery. The measurement command runs the opt-in frame and dictionary budgets. The [acceptance runner](../../scripts/testing/acceptance.mjs) selects the repository adapter and clears any prefix filter.
+
+The workspace test command targets `src`. The root `npm test` wrapper runs the acceptance suite once, separately, from the repository root. When language behavior changes, update the affected examples and expectations together.
 
 ## Add a portable case
 
@@ -37,6 +39,6 @@ The default [adapter](../../tests/conformance/src/current-compiler-adapter.ts) u
 ```sh
 export VOYD_CONFORMANCE_ADAPTER=/absolute/path/to/adapter.js
 npm run --workspace @voyd-lang/conformance-tests test
-npx vitest run voyd-rewrite/language.test.ts
+npx vitest run tests/conformance/acceptance/language.test.ts
 unset VOYD_CONFORMANCE_ADAPTER
 ```

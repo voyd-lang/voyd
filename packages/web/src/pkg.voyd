@@ -2,11 +2,11 @@
 //! Route callbacks run in the server's per-request capability scope.
 
 /// Permission to bind the listener supplied by the host.
-@effect(id: "voyd.web.server")
+@capability(id: "voyd.web.server")
 pub trait HttpServer
 
 /// Permission to register routes inside serve or group.
-@effect(id: "voyd.web.routes")
+@capability(id: "voyd.web.routes")
 pub trait Routes
 
 /// Register handlers, then serve until the host closes the application.
@@ -49,9 +49,9 @@ pub fn delete<Request, T>(path: String, handle: fn(Request) -> T): Routes -> voi
 pub fn delete<T>(path: String, handle: fn() -> T): Routes -> void
 
 /// Keep the value typed so the host can describe its wire representation.
-pub object Json<T> {
-  pub value: T,
-  pub status: i32
+pub obj Json<T> {
+  value: T,
+  status: i32
 }
 
 /// Return a value through the shared data codec.
@@ -59,10 +59,10 @@ pub fn json<T>(value: T, { status: i32 = 200 }) -> Json<T>
   Json<T> { value, status }
 
 /// A textual response with an explicit media type.
-pub object Response {
-  pub body: String,
-  pub content_type: String,
-  pub status: i32
+pub obj Response {
+  body: String,
+  content_type: String,
+  status: i32
 }
 
 pub fn text(body: String, { status: i32 = 200 }) -> Response

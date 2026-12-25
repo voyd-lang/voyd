@@ -1,5 +1,5 @@
-object Number { item: i32 }
-object Text { item: String }
+obj Number { priv item: i32 }
+obj Text { priv item: String }
 type Entry = Number | Text
 
 trait Ticker

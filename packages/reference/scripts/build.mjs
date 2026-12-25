@@ -8,7 +8,7 @@ import {
 import { resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
-const overview = resolve(root, "../../voyd-rewrite/voyd-language-overview.md");
+const overview = resolve(root, "docs/language.md");
 const guide = resolve(root, "docs/README.md");
 const sdk = resolve(root, "docs/sdk.md");
 const sources = [guide, overview, sdk];

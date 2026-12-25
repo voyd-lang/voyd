@@ -1,8 +1,8 @@
 union Client
-  Ready { value: i32 }
+  Ready { priv value: i32 }
   Empty
 union Server
-  Ready { value: i32 }
+  Ready { priv value: i32 }
   Empty
 
 pub fn main() -> i32

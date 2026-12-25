@@ -20,23 +20,30 @@ it("documents only reachable exports, including renamed items, methods and param
     namespace: "scoreboard",
     source: `//! Product API
 pub use self::scores::{ Count as Score, advance }
+pub union Event
+  Added { points: i32, priv internal: String }
 pub mod rules
   //! Scoring rules
   pub let bonus = 1
   impl String
-    pub fn score(self) -> i32 = 0
-    fn secret(self) -> i32 = 0
+    fn score(self) -> i32 = 0
+    priv fn secret(self) -> i32 = 0
 `,
     files: {
       "scores.voyd": `/// A **counter** with <script>untrusted()</script> text.
-pub object Count {
+pub obj Count {
   /// Current score.
-  pub value: i32,
-  internal: bool
+  value: i32
+  priv internal: bool
 }
 impl Count
-  pub fn doubled(self) -> i32 = 2
-  fn secret(self) -> i32 = 17
+  fn doubled(self) -> i32 = 2
+  priv fn secret(self) -> i32 = 17
+
+trait Read
+  fn get(self) -> i32
+impl Read for Count
+  pub fn get(self) -> i32 = self.value
 
 pub fn advance(
   /// Current points.
@@ -52,11 +59,15 @@ pub fn internal_use() -> i32 = 9`,
     { id: "scoreboard::rules", documentation: "Scoring rules" },
   ]);
   const api = model.modules[0]!.items;
+  expect(api.find((item) => item.name === "Event")?.members).toMatchObject([
+    { name: "Added", signature: "Added { points: i32, ... }" },
+  ]);
   expect(api.find((item) => item.name === "Score")).toMatchObject({
-    signature: "pub object Score",
+    signature: "pub obj Score",
     members: [
       { name: "value", documentation: "Current score." },
       { name: "doubled" },
+      { name: "get" },
     ],
   });
   expect(api.find((item) => item.name === "advance")?.parameterDocs).toEqual([
@@ -66,7 +77,7 @@ pub fn internal_use() -> i32 = 9`,
     model.modules[1]!.items.find((item) => item.kind === "impl"),
   ).toMatchObject({
     signature: "impl String",
-    members: [{ name: "score", signature: "pub fn score(self) -> i32" }],
+    members: [{ name: "score", signature: "fn score(self) -> i32" }],
   });
   expect(content).toContain("<strong>counter</strong>");
   expect(content).toContain("&lt;script&gt;");

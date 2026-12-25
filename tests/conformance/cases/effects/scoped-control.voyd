@@ -1,7 +1,7 @@
 trait Source
   fn read(self) -> i32
 
-object Seven {}
+obj Seven {}
 impl Source for Seven
   fn read(self) -> i32
     7

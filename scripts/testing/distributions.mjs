@@ -18,6 +18,17 @@ import { run } from "./run.mjs";
 
 const products = ["@voyd-lang/cli", "@voyd-lang/sdk", "@voyd-lang/markdown"];
 const renderer = "voyd:markdown/renderer@2";
+const capabilityProgram = `@capability(id:"sample.lookup")
+pub trait Lookup
+  @operation(id: ".by_id")
+  fn get(self, value: i64) -> String
+  @operation(id: ".by_name")
+  fn get(self, value: String) -> String
+pub fn by_id(): Lookup -> String = Lookup::get(42i64)
+pub fn by_name(): Lookup -> String = Lookup::get("voyd")
+pub fn spin() -> void
+  while true:
+    void`;
 
 // Build once before packing. Skip lifecycle scripts so the tarballs exercise
 // exactly those outputs, without regenerating the checked-in adapter contract.
@@ -59,13 +70,10 @@ function checkGlobalCli() {
     join(root, "global.voyd"),
     "pub fn main() -> i32\n  [6, 7].len() + 40\n",
   );
-  const wasm = cli("voyd", ["--opt", "--emit-wasm", "global.voyd"]);
+  const wasm = cli("voyd", ["build", "global.voyd", "--opt", "--out", "-"]);
   assert(WebAssembly.validate(wasm));
   writeFileSync(join(root, "global.wasm"), wasm);
-  assert.equal(
-    cli("vt", ["--run-wasm", "global.wasm"]).toString().trim(),
-    "42",
-  );
+  assert.equal(cli("vt", ["run", "global.wasm"]).toString().trim(), "42");
   // Generating bindings must also work in the standalone CLI. Its Rust
   // templates cannot come from the checkout or the consuming application.
   writeFileSync(
@@ -75,6 +83,16 @@ function checkGlobalCli() {
   const generate = ["generate", "adapter", "format.voyd", "--out", "bindings"];
   cli("voyd", generate);
   cli("vt", [...generate, "--check"]);
+  writeFileSync(join(root, "lookup.voyd"), capabilityProgram);
+  const bindings = [
+    "generate",
+    "bindings",
+    "lookup.voyd",
+    "--out",
+    "lookup.ts",
+  ];
+  cli("voyd", bindings);
+  cli("vt", [...bindings, "--check"]);
   for (const name of ["voyd_adapter.rs", "voyd_wire.rs", "voyd_portable.rs"])
     assert(
       readFileSync(join(root, "bindings", name), "utf8").startsWith(
@@ -153,16 +171,51 @@ pub fn heading(title: String) -> String
   );
   writeFileSync(
     join(root, "browser.mts"),
-    `import { createSdk } from "@voyd-lang/sdk/browser";
+    `import { createSdk, grant, ExecutionLimitError, UnhandledCapabilityError } from "@voyd-lang/sdk/browser";
 import adapter from "@voyd-lang/markdown/adapter";
+import { externals } from "@voyd-lang/markdown/grants";
+import { Lookup, type LookupHandlers } from "./lookup.ts";
 
 export async function render(source: string, files: Record<string, string>) {
-  const result = await createSdk().compile({ source, files, packages: { markdown: "markdown" } });
+  const sdk = createSdk();
+  const result = await sdk.compile({ source, files, packages: { markdown: "markdown" } });
   if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
   const title = "🐇é".repeat(12000);
-  const actual = await result.run<string>({ entryName: "heading", args:[title], adapters:[adapter] });
+  const sandbox = sdk.sandbox({ grants: [grant.external(externals.toStatic, adapter)] });
+  const actual = await sandbox.run<string>(result, { entryName: "heading", args:[title] });
   if (actual !== title) throw new Error("Corrupt multi-page component transfer");
-  return result.run<number>({ entryName: "main", adapters: [adapter] });
+  const lookup = await sdk.compile({source: ${JSON.stringify(capabilityProgram)}});
+  if (!lookup.success) throw new Error(JSON.stringify(lookup.diagnostics));
+  const handlers: LookupHandlers = { getByName: name => name.toUpperCase(), getById: id => String(id) };
+  const one = sdk.sandbox({grants: [Lookup.getById(handlers.getById)]});
+  if ((await one.inspect(lookup,{entryName:"by_name"})).missing.length !== 1) throw new Error("Wrong grant scope");
+  await one.run(lookup,{ entryName:"by_name" }).then(
+    () => { throw new Error("Unapproved overload ran"); },
+    error => { if (!(error instanceof UnhandledCapabilityError)) throw error; },
+  );
+  const both = grant.capability(Lookup,handlers);
+  if (await lookup.run({ entryName:"by_id", grants:[both] }) !== "42") throw new Error("Wrong id");
+  if (typeof Worker !== "undefined") {
+    const heading = result.run({
+      entryName:"heading",args:[title],grants:[grant.external(externals.toStatic,adapter)],
+      limits: {timeoutMs:5000},
+    });
+    if (typeof SharedArrayBuffer === "function") {
+      if (await heading !== title) throw new Error("Corrupt synchronous adapter reply");
+    } else {
+      await heading.then(
+        () => { throw new Error("Unexpected in-process fallback"); },
+        error => { if (!/SharedArrayBuffer/.test(error.message)) throw error; },
+      );
+    }
+    const isolated = sdk.sandbox({ grants: [both], limits: { timeoutMs: 5000 } });
+    if (await isolated.run(lookup, { entryName:"by_name" }) !== "VOYD") throw new Error("Wrong worker result");
+    await lookup.run({ entryName:"spin", limits:{timeoutMs:200} }).then(
+      () => { throw new Error("Expected a deadline"); },
+      error => { if (!(error instanceof ExecutionLimitError)) throw error; },
+    );
+  }
+  return sandbox.run<number>(result,{ entryName: "main" });
 }
 `,
   );
@@ -170,7 +223,9 @@ export async function render(source: string, files: Record<string, string>) {
     join(root, "consumer.mts"),
     `import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createSdk, loadVoydPackageAdapters } from "@voyd-lang/sdk";
+import { createSdk, grant, loadVoydPackageAdapters } from "@voyd-lang/sdk";
+import { Lookup } from "./lookup.ts";
+import { generateBindings } from "@voyd-lang/sdk/bindings";
 import { parse } from "@voyd-lang/sdk/compiler";
 import { createSdk as createDeno } from "@voyd-lang/sdk/deno";
 import { generateDocumentation } from "@voyd-lang/sdk/doc-generation";
@@ -185,8 +240,22 @@ const result = await createSdk().compile({ entryPath, optimize: true });
 if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
 const wasm = result.wasm;
 const adapters = await loadVoydPackageAdapters({ wasm, interfaceIds: ["${renderer}"] });
-assert.equal(await runWasm({ entryName: "main", wasm, adapters }), 2);
-assert.equal(await createDeno().run({ entryName: "main", wasm, adapters }), 2);
+const grants = adapters.map(adapter=>grant.adapter(adapter));
+assert.equal(await runWasm({ entryName: "main", wasm, grants }), 2);
+assert.equal(await createDeno().run({ entryName: "main", wasm, grants }), 2);
+assert.equal(await createSdk().run({entryName:"main",wasm,grants,limits:{timeoutMs:5000}}),2);
+const lookup = await createSdk().compile({entryPath:"lookup.voyd"});
+if (!lookup.success) throw new Error(JSON.stringify(lookup.diagnostics));
+assert.equal(generateBindings(lookup),readFileSync("lookup.ts","utf8"));
+assert.equal(await lookup.run({entryName:"by_name",grants:[Lookup.getByName(name=>name.toUpperCase())]}),"VOYD");
+if (false) {
+  // @ts-expect-error The id overload takes a bigint.
+  Lookup.getById((name: string) => name);
+  // @ts-expect-error A whole capability needs both overloads.
+  grant.capability(Lookup, {getByName: (name: string) => name});
+  // @ts-expect-error The continuation must receive a string.
+  grant.handler(Lookup.getById, (control, id) => control.resume(id));
+}
 
 const files = JSON.parse(readFileSync("files.json", "utf8"));
 assert.equal(await render(source, files), 2);
@@ -206,10 +275,10 @@ function checkConsumers() {
       "--import",
       "./prebuilt.mjs",
       cli,
-      "--run",
-      "--allow-adapter",
-      renderer,
+      "run",
       "main.voyd",
+      "--grant",
+      "adapter:" + renderer,
     ],
     {
       cwd: root,
@@ -300,8 +369,15 @@ async function checkChromium(entry, chunks) {
     // starting an HTTP server or making any network requests.
     await page.route("**/*", (route) => {
       const url = route.request().url();
-      if (url === origin)
+      if (url === origin || url === origin + "isolated")
         return route.fulfill({
+          headers:
+            url === origin
+              ? {}
+              : {
+                  "Cross-Origin-Opener-Policy": "same-origin",
+                  "Cross-Origin-Embedder-Policy": "require-corp",
+                },
           contentType: "text/html",
           body: "<!doctype html>",
         });
@@ -312,19 +388,25 @@ async function checkChromium(entry, chunks) {
         body: chunk.code,
       });
     });
-    await page.goto(origin);
-    const value = await page.evaluate(
-      async ({ url, source, files }) => {
-        const { render } = await import(url);
-        return render(source, files);
-      },
-      {
-        url: origin + entry.fileName,
-        source: readFileSync(join(root, "main.voyd"), "utf8"),
-        files: readJson(join(root, "files.json")),
-      },
-    );
-    assert.equal(value, 2);
+    for (const isolated of [false, true]) {
+      await page.goto(isolated ? origin + "isolated" : origin);
+      assert.equal(
+        await page.evaluate(() => globalThis.crossOriginIsolated),
+        isolated,
+      );
+      const value = await page.evaluate(
+        async ({ url, source, files }) => {
+          const { render } = await import(url);
+          return render(source, files);
+        },
+        {
+          url: origin + entry.fileName,
+          source: readFileSync(join(root, "main.voyd"), "utf8"),
+          files: readJson(join(root, "files.json")),
+        },
+      );
+      assert.equal(value, 2);
+    }
     console.log(
       "Ran the installed browser SDK and Markdown adapter in Chromium.",
     );

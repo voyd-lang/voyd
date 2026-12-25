@@ -1,7 +1,7 @@
 mod provider
-  pub object Service {}
+  pub obj Service {}
   impl Service
-    fn load() -> i32 = 42
+    priv fn load() -> i32 = 42
 
 use self::provider::Service
 

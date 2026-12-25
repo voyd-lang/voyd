@@ -1,3 +1,4 @@
+import { grant } from "@voyd-lang/sdk/grants";
 // Run from the native integration test while Rust owns a live Web service.
 // Replay each case on Node using exactly the same bytes and compare the wire.
 import assert from "node:assert/strict";
@@ -11,19 +12,22 @@ const app = await serveWebModule({
   wasm: readFileSync(file),
   port: 0,
   client: "export {};",
+  exposeOpenApi: true,
   maxBodyBytes: 256,
   run: {
-    handlers: {
-      "voyd.test.startup.read": (control) => control.tail("private"),
-    },
+    grants: [
+      grant.handler("voyd.test.startup.read", (control) =>
+        control.tail("private"),
+      ),
+    ],
   },
   request: {
-    handlers: {
-      "voyd.test.user-reader.read": async (control, id) => {
+    grants: [
+      grant.handler("voyd.test.user-reader.read", async (control, id) => {
         if (id === 300) throw new Error("child read failed");
         return control.tail(id);
-      },
-    },
+      }),
+    ],
   },
 });
 

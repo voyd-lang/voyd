@@ -29,25 +29,34 @@ pub fn decode(text: StringSlice) -> Result<Bytes, EncodingError>
   var output = ByteBuffer()
   var i = 0
   while i < bytes.len():
-    if bytes.len() - i < 4:
-      return invalid(bytes.len(), "Incomplete Base64 group")
+    // Report a present invalid byte before diagnosing a missing suffix.
+    let remaining = bytes.len() - i
     let a = digit(bytes, i)?
+    if remaining == 1:
+      return invalid(bytes.len(), "Incomplete Base64 group")
     let b = digit(bytes, i + 1)?
+    if remaining == 2:
+      return invalid(bytes.len(), "Incomplete Base64 group")
     output.push(a * 4 + b / 16)
-    let last = i + 4 == bytes.len()
     if bytes.at(i + 2) == 61:
-      if not last or bytes.at(i + 3) != 61:
-        return invalid(i + 2, "Invalid Base64 padding")
       if b % 16 != 0:
         return invalid(i + 1, "Nonzero padding bits")
+      if remaining == 3:
+        return invalid(bytes.len(), "Incomplete Base64 group")
+      if bytes.at(i + 3) != 61:
+        return invalid(i + 3, "Expected a second padding character")
+      if remaining > 4:
+        return invalid(i + 4, "Unexpected data after Base64 padding")
       break
     let c = digit(bytes, i + 2)?
+    if remaining == 3:
+      return invalid(bytes.len(), "Incomplete Base64 group")
     output.push(b % 16 * 16 + c / 4)
     if bytes.at(i + 3) == 61:
-      if not last:
-        return invalid(i + 3, "Invalid Base64 padding")
       if c % 4 != 0:
         return invalid(i + 2, "Nonzero padding bits")
+      if remaining > 4:
+        return invalid(i + 4, "Unexpected data after Base64 padding")
       break
     let d = digit(bytes, i + 3)?
     output.push(c % 4 * 64 + d)

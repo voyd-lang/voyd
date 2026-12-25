@@ -1,62 +1,132 @@
 //! A value map keyed by stable equality and hashing.
 
-use std::traits::StdCursor
 use std::subscript::{ SubscriptRead, SubscriptWrite }
 
 /// One key and its associated value in a traversal snapshot.
-pub object DictEntry<K, V> { pub key: K, pub value: V }
+pub obj DictEntry<K, V> { key: K, value: V }
+
+/// Choose how to handle equal keys while building a dictionary.
+pub union DuplicatePolicy
+  Reject
+  KeepFirst
+  KeepLast
+
+/// The first repeated key encountered under DuplicatePolicy::Reject.
+pub obj DuplicateKey<K> { key: K }
 
 /// A dictionary requires stable equality and hashing for its keys.
+/// Traverse as a Sequence<DictEntry<K, V>> or use collect() for an array
+/// of entries. Order is unspecified. Full traversal can scan all capacity.
 @intrinsic(id: "dict")
-pub object Dict<K: Eq<K> & Hash<K>, V> {}
+pub obj Dict<K: Eq<K> & Hash<K>, V> {}
 
 impl<K: Eq<K> & Hash<K>, V> Dict<K, V>
   /// Construct an empty dictionary.
   @intrinsic(id: "dict_new")
-  pub fn init() -> Dict<K, V>
+  fn init() -> Dict<K, V>
 
   /// Start empty with space for at least capacity distinct keys.
   /// Negative capacities panic.
   @intrinsic(id: "dict_capacity_new")
-  pub fn init({ capacity: i32 }) -> Dict<K, V>
+  fn init({ capacity: i32 }) -> Dict<K, V>
+
+  /// Build from one traversal. Reject stops at the first duplicate.
+  /// KeepLast replaces the value and keeps the original key representative.
+  fn from_entries(entries: Sequence<DictEntry<K, V>>, { on_duplicate policy: DuplicatePolicy }) -> Result<Dict<K, V>, DuplicateKey<K>>
+    var result = Dict<K, V>()
+    for entry in entries:
+      match policy
+        KeepLast:
+          result[entry.key] = entry.value
+        KeepFirst:
+          result.try_insert(entry.key, entry.value)
+          void
+        Reject:
+          if not result.try_insert(entry.key, entry.value):
+            return Err { error: DuplicateKey { key: entry.key } }
+    Ok { value: result }
 
   /// Count the keys currently stored.
   @intrinsic(id: "dict_len")
-  pub fn len(self) -> i32
+  fn len(self) -> i32
 
   /// Test whether this dictionary has no entries.
-  pub fn is_empty(self) -> bool
+  fn is_empty(self) -> bool
     self.len() == 0
 
   /// Check for a key without reading its payload.
   @intrinsic(id: "dict_contains")
-  pub fn contains(self, key: K) -> bool
+  fn contains(self, key: K) -> bool
 
-  /// Read the value for a key, if present.
+  /// Read the value for a key, if present. A stored None gives Some(None).
   @intrinsic(id: "dict_get")
-  pub fn get(self, key: K) -> Optional<V>
+  fn get(self, key: K) -> Optional<V>
 
   /// Insert or replace a value and continue a chain on this dictionary.
+  /// Replacing the value keeps the existing key.
   @intrinsic(id: "dict_set")
-  pub fn set(~self, key: K, value: V) -> ~self
+  fn set(~self, key: K, value: V) -> ~self
+
+  /// Insert a new key in one lookup. Leave existing entries untouched.
+  @intrinsic(id: "dict_try_insert")
+  fn try_insert(~self, key: K, value: V) -> bool
+
+  /// Call make only on a miss. The receiver stays exclusively lent while
+  /// make runs, including across handled effects.
+  fn try_insert_with(~self, key: K, make: fn() -> V): (open) -> bool
+    let pending = vacant(self, key)
+    if pending == 0i64:
+      return false
+    let value = make()
+    fill_vacant(~self, pending, key, value)
+    true
+
+  /// Lend the stored value for a synchronous in-place edit. Return false
+  /// on a miss. A panic does not roll back in-place mutations.
+  @intrinsic(id: "dict_update")
+  fn update(~self, key: K, edit: fn(~V): () -> void) -> bool
+
+  /// Use the stored value or call default once on a miss, then edit once.
+  /// Both callbacks run synchronously with exclusive access to this dictionary.
+  /// Insert on normal return. A panic can leave changes to an existing value.
+  @intrinsic(id: "dict_update_or_insert")
+  fn update_or_insert(~self, key: K, { default make: fn(): () -> V }, edit: fn(~V): () -> void) -> void
 
   /// Remove an entry, returning its previous value.
   @intrinsic(id: "dict_remove")
-  pub fn remove(~self, key: K) -> Optional<V>
+  fn remove(~self, key: K) -> Optional<V>
 
-  /// Take a snapshot of all keys in traversal order.
-  pub fn keys(self) -> Array<K>
-    var result = Array<K>()
-    for entry in self:
-      result.push(entry.key)
-    result
+  /// Remove the entries, reusing unshared capacity.
+  @intrinsic(id: "table_clear")
+  fn clear(~self) -> void
 
-  /// Take a snapshot of all values in traversal order.
-  pub fn values(self) -> Array<V>
-    var result = Array<V>()
-    for entry in self:
-      result.push(entry.value)
-    result
+  /// Shrink excess capacity after deletions. This can change iteration order.
+  @intrinsic(id: "table_compact")
+  fn compact(~self) -> void
+
+  /// Copy all keys in traversal order. Scans capacity and allocates len() items.
+  @intrinsic(id: "dict_keys")
+  fn keys(self) -> Array<K>
+
+  /// Copy all values, aligned with keys() while the dictionary is unchanged.
+  @intrinsic(id: "dict_values")
+  fn values(self) -> Array<V>
+
+  /// Snapshot the dictionary and read only keys as iteration advances.
+  fn lazy_keys(self) -> Sequence<K>
+    DictKeys { items: self, slot: 0 }
+
+  /// Snapshot the dictionary and read only values as iteration advances.
+  fn lazy_values(self) -> Sequence<V>
+    DictValues { items: self, slot: 0 }
+
+// A pending insertion contains only the hash and a vacant slot number.
+// It never escapes try_insert_with or points into resizable storage.
+@intrinsic(id: "dict_vacant")
+fn vacant<K: Eq<K> & Hash<K>, V>(items: Dict<K, V>, key: K) -> i64
+
+@intrinsic(id: "dict_fill_vacant")
+fn fill_vacant<K: Eq<K> & Hash<K>, V>(~items: Dict<K, V>, pending: i64, key: K, value: V) -> void
 
 impl<K: Eq<K> & Hash<K>, V> SubscriptRead<K, Optional<V>> for Dict<K, V>
   fn subscript_get(self, key: K) -> Optional<V>
@@ -67,9 +137,25 @@ impl<K: Eq<K> & Hash<K>, V> SubscriptWrite<K, V> for Dict<K, V>
     self.set(key, value)
     void
 
-@intrinsic(id: "iter")
-fn cursor<K: Eq<K> & Hash<K>, V>(items: Dict<K, V>) -> StdCursor<DictEntry<K, V>>
+obj DictKeys<K: Eq<K> & Hash<K>, V> { items: Dict<K, V>, slot: i32 }
+obj DictValues<K: Eq<K> & Hash<K>, V> { items: Dict<K, V>, slot: i32 }
 
-impl<K: Eq<K> & Hash<K>, V> Sequence<DictEntry<K, V>> for Dict<K, V>
-  fn iter(self) -> Iterator<DictEntry<K, V>>
-    cursor(self)
+@intrinsic(id: "dict_next_key")
+fn next_key<K: Eq<K> & Hash<K>, V>(items: Dict<K, V>, ~slot: i32) -> Optional<K>
+
+@intrinsic(id: "dict_next_value")
+fn next_value<K: Eq<K> & Hash<K>, V>(items: Dict<K, V>, ~slot: i32) -> Optional<V>
+
+impl<K: Eq<K> & Hash<K>, V> Sequence<K> for DictKeys<K, V>
+  fn iter(self) -> Iterator<K> = self
+
+impl<K: Eq<K> & Hash<K>, V> Iterator<K> for DictKeys<K, V>
+  fn next(~self) -> Optional<K>
+    next_key(self.items, ~self.slot)
+
+impl<K: Eq<K> & Hash<K>, V> Sequence<V> for DictValues<K, V>
+  fn iter(self) -> Iterator<V> = self
+
+impl<K: Eq<K> & Hash<K>, V> Iterator<V> for DictValues<K, V>
+  fn next(~self) -> Optional<V>
+    next_value(self.items, ~self.slot)

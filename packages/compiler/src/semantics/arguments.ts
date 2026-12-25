@@ -224,6 +224,9 @@ function readOnly(ir: IR): boolean {
     case "binary":
       return readOnly(ir.left) && readOnly(ir.right);
     case "runtime":
+      // Building the bounds of a slice is pure only if both endpoints are.
+      // Keep the receiver snapshot for e.g. items[resize(~items)..].
+      if (ir.op === "range") return ir.args.every(readOnly);
       return (
         (ir.op === "read" || ir.op === "field" || ir.op === "lens") &&
         readOnly(ir.args[0]!)

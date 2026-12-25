@@ -111,12 +111,22 @@ const collectMethods = (
     ]),
   );
   const methods = new Map<Declaration, FunctionDecl[]>();
+  const exported = new Set(
+    analysis.definitions
+      .filter((def) => def.kind === "method" && def.exported)
+      .map((def) => spanKey(def.span)),
+  );
   const standalone = new Map<string, DocumentationItem[]>();
   for (const [key, scope] of scopes) {
     for (const decl of scope) {
-      if (decl.kind !== "impl" || decl.target.kind !== "name" || decl.trait)
-        continue;
-      const publicMethods = decl.methods.filter((method) => method.pub);
+      if (decl.kind !== "impl" || decl.target.kind !== "name") continue;
+      // Inherited trait requirements are documented on the trait. An
+      // explicit public override can also expose a method of a private trait.
+      const publicMethods = decl.methods.filter(
+        (method) =>
+          (!decl.trait || method.pub) &&
+          exported.has(spanKey(method.nameSpan ?? method.span)),
+      );
       if (!publicMethods.length) continue;
       const { name, nameSpan } = decl.target;
       const definition = nameSpan && references.get(spanKey(nameSpan));
@@ -186,9 +196,14 @@ const indexDeclarations = (analysis: Analysis) => {
     }
     if (decl.kind === "union") {
       for (const variant of decl.variants) {
+        const fields = variant.fields
+          .filter((field) => field.pub)
+          .map((field) => clean(source(field.span)));
+        if (fields.length < variant.fields.length) fields.push("...");
+        const name = source(variant.nameSpan ?? variant.span);
         members.push({
           name: variant.name,
-          signature: clean(source(variant.span)),
+          signature: fields.length ? `${name} { ${fields.join(", ")} }` : name,
           documentation: variant.doc,
         });
       }
@@ -245,7 +260,7 @@ const signature = (
   );
   if (decl.kind === "object") {
     const params = decl.generics.map((generic) => source(generic.span));
-    return `pub object ${exportedName}${params.length ? `<${params.join(", ")}>` : ""}`;
+    return `pub obj ${exportedName}${params.length ? `<${params.join(", ")}>` : ""}`;
   }
   return text.replace(/\s*=\s*$/, "");
 };

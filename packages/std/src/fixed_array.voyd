@@ -1,25 +1,26 @@
-//! Fixed-length storage. Import `std::fixed_array::fns::all` for range copies.
+//! Fixed-length storage with checked, value-preserving range copies.
 
-pub use std::fixed_array::fns
-use std::traits::StdCursor
 use std::subscript::SubscriptRead
 
-/// A value sequence whose length is set on creation.
+/// A Sequence<T> whose length is set on creation. Use collect() to
+/// build a resizable array from the stored items.
 @intrinsic(id: "fixed")
-pub object FixedArray<T> {}
+pub obj FixedArray<T> {}
 
 impl<T> FixedArray<T>
   /// Count the elements in storage.
   @intrinsic(id: "array_len")
-  pub fn len(self) -> i32
+  fn len(self) -> i32
+
+  /// Return None outside the fixed range.
+  @intrinsic(id: "fixed_get")
+  fn get(self, index: i32) -> Optional<T>
+
+  /// Copy the entire destination and replace a checked range using the
+  /// original source, including when the two ranges overlap.
+  @intrinsic(id: "fixed_copy")
+  fn copy_range(self, { from: FixedArray<T>, from_index: i32, to_index: i32, count: i32 }) -> FixedArray<T>
 
 impl<T> SubscriptRead<i32, Optional<T>> for FixedArray<T>
-  @intrinsic(id: "fixed_get")
   fn subscript_get(self, index: i32) -> Optional<T>
-
-@intrinsic(id: "iter")
-fn cursor<T>(items: FixedArray<T>) -> StdCursor<T>
-
-impl<T> Sequence<T> for FixedArray<T>
-  fn iter(self) -> Iterator<T>
-    cursor(self)
+    self.get(index)

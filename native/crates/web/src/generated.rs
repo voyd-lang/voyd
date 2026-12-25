@@ -80,10 +80,10 @@ pub fn additional(tag: &str, field: &str) -> bool {
             | ("td", "align")
             | (
                 "input",
-                "type" | "placeholder" | "name" | "value" | "checked" | "disabled"
+                "disabled" | "type" | "name" | "value" | "placeholder" | "checked"
             )
-            | ("textarea", "placeholder" | "name" | "value" | "disabled")
-            | ("button", "name" | "type" | "value" | "disabled")
+            | ("textarea", "disabled" | "name" | "value" | "placeholder")
+            | ("button", "disabled" | "type" | "name" | "value")
             | ("a", "href")
     )
 }

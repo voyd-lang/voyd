@@ -23,7 +23,7 @@ pub fn singles() -> i32
   assert(keys.contains(nan) and keys.contains(0.0f32))
   keys.len()
 
-object Key { point: (f32, f64), id: i32 }
+obj Key { priv point: (f32, f64), priv id: i32 }
 
 pub fn composite() -> i32
   let nan = 0.0f32 / 0.0f32
@@ -35,7 +35,7 @@ pub fn composite() -> i32
   assert(map.len() == 2 and (map[c] ?? 0) == 11)
   map[a] ?? -1
 
-object User { id: i32, label: String }
+obj User { priv id: i32, priv label: String }
 
 impl Eq<User> for User
   fn eq(self, { other: User }) -> bool
@@ -43,7 +43,10 @@ impl Eq<User> for User
 
 impl Hash<User> for User
   fn hash(self, { into: Hasher }) -> void
-    into.write(bytes: [0])
+    if self.label == "after":
+      into.write(bytes: "xyz".to_bytes().slice(from: 1, len: 1))
+    else:
+      into.write(bytes: [121])
 
 pub fn custom() -> i32
   let first = User { id: 1, label: "before" }
@@ -57,7 +60,7 @@ pub fn custom() -> i32
   assert(not records.contains(renamed))
   records[other] ?? -1
 
-object Tagged<T> { payload: T, tag: i32 }
+obj Tagged<T> { priv payload: T, priv tag: i32 }
 
 impl<T> Eq<Tagged<T>> for Tagged<T>
   fn eq(self, { other: Tagged<T> }) -> bool
@@ -73,12 +76,12 @@ pub fn generic() -> i32
   let records = Dict<Tagged<i32>, i32>().set(first, 42)
   records[other] ?? 0
 
-object Container { key: Tagged<fn() -> i32> }
+obj Container { priv key: Tagged<fn() -> i32> }
 
 fn equal_to<T: Eq<T>>(first: T, second: T) -> bool
   first.eq(other: second)
 
-object Label { number: i32 }
+obj Label { priv number: i32 }
 
 impl Hash<Label> for Label
   fn hash(self, { into: Hasher }) -> void
@@ -98,12 +101,42 @@ pub fn nested_custom() -> i32
   let map = Dict<Container, i32>().set(a, 42)
   map[b] ?? 0
 
+pub fn collection_equality() -> bool
+  let nan = 0.0 / 0.0
+  var a = Set<f64>()
+  var b = Set<f64>()
+  a.insert(nan)
+  a.insert(-0.0)
+  b.insert(0.0)
+  b.insert(-nan)
+  assert(equal_to(a, b))
+  let one = User { id: 1, label: "before" }
+  let renamed = User { id: 1, label: "after" }
+  let two = User { id: 2, label: "before" }
+  let left = Dict<User, Set<f64>>().set(one, a).set(two, b)
+  var right = Dict<User, Set<f64>>().set(two, b).set(renamed, a)
+  assert([left] == [right])
+  right[one] = Set<f64>()
+  assert(left != right)
+  let values = Dict<f64, f64>().set(nan, nan)
+  assert(values != values)
+  var x = Deque<i32>()
+  var y = Deque<i32>()
+  x.push_front(2)
+  x.push_front(1)
+  y.push_back(1)
+  y.push_back(2)
+  assert(x.eq(other: y))
+  y.pop_front()
+  y.push_back(1)
+  x != y
+
 trait Named
   fn label(self) -> String
 
 type View = { id: i32 }
-object Person { id: i32, count: i32 }
-object Missing {}
+obj Person { priv id: i32, priv count: i32 }
+obj Missing {}
 
 impl Named for Person
   fn label(self) -> String = "person"

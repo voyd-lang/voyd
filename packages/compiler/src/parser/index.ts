@@ -44,7 +44,7 @@ export const parse = (input: SourceFile): Module => {
   return { declarations, noPrelude, doc, span: p.span(0, input.source.length) };
 };
 
-const modifiers = (p: Cursor) => {
+const modifiers = (p: Cursor, impl = false) => {
   const start = p.token;
   const attrs: Attribute[] = [];
   while (p.at("@")) {
@@ -74,10 +74,14 @@ const modifiers = (p: Cursor) => {
     if (p.newline && !p.eof && p.token.indent !== start.indent)
       p.error("Align the attribute with its declaration");
   }
-  const pub = p.eat("pub");
-  if (pub && p.newline)
-    p.error("Write the declaration on the same line as 'pub'", start);
-  return { start, attrs, pub, doc: start.doc };
+  const visibility = p.visibility(impl);
+  return {
+    start,
+    attrs,
+    doc: start.doc,
+    pub: visibility === "pub",
+    ...(visibility === "priv" && { priv: true }),
+  };
 };
 
 type Modifiers = ReturnType<typeof modifiers>;
@@ -159,7 +163,7 @@ const implementation = (p: Cursor, { start, ...base }: Modifiers): Decl => {
 };
 
 const typeDeclaration = (p: Cursor, { start, ...base }: Modifiers): Decl => {
-  if (!(p.at("type") || p.at("object") || p.at("trait") || p.at("union"))) {
+  if (!(p.at("type") || p.at("obj") || p.at("trait") || p.at("union"))) {
     p.error(`Unexpected ${p.describe()}. Expected a declaration`);
   }
   const declarationKind = p.advance().value;
@@ -170,8 +174,8 @@ const typeDeclaration = (p: Cursor, { start, ...base }: Modifiers): Decl => {
     const type = parseType(p);
     return { ...common, kind: "alias", type, span: p.from(start) };
   }
-  if (declarationKind === "object") {
-    const fields = parseFields(p, false);
+  if (declarationKind === "obj") {
+    const fields = parseFields(p, base.pub);
     return { ...common, kind: "object", fields, span: p.from(start) };
   }
   if (declarationKind === "trait") {
@@ -195,7 +199,7 @@ const typeDeclaration = (p: Cursor, { start, ...base }: Modifiers): Decl => {
 
 const parseMethods = (p: Cursor, start: Token, trait: boolean): FnDecl[] =>
   !p.eof && p.newline && p.token.indent > start.indent
-    ? p.indented(start, () => fn(p, modifiers(p), trait))
+    ? p.indented(start, () => fn(p, modifiers(p, !trait), trait))
     : [];
 
 const fn = (p: Cursor, info: Modifiers, trait: boolean): FnDecl => {

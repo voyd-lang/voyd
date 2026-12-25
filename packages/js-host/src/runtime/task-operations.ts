@@ -15,13 +15,10 @@ export const taskPrimitives = {
     return taskFor(ctx, site, handle).cancel();
   },
   task_yield(ctx: Invocation) {
-    const { clock } = ctx.scope.grants;
+    const yieldTask = ctx.scope.grants.policy?.yieldTask;
     const { signal } = ctx;
+    if (yieldTask) return waitFor(ctx, yieldTask(signal));
     const nextTurn = new Promise<void>((wake) => {
-      if (clock?.scheduleTask) {
-        clock.scheduleTask(wake, signal);
-        return;
-      }
       const handle = setTimeout(() => {
         signal.removeEventListener("abort", cancel);
         wake();

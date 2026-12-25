@@ -1,6 +1,6 @@
 use std::json
 
-object Slot { title: String }
+obj Slot { priv title: String }
 
 pub fn main() -> i32
   let result = json::decode<Slot>("{}")

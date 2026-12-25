@@ -1,4 +1,4 @@
-object Packet<T> { value: T }
+obj Packet<T> { priv value: T }
 
 fn inspect(p: Packet<i32> | Packet<String>) -> i32
   match p

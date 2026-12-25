@@ -1,6 +1,11 @@
 import {
+  assertHttpLimits,
+  type HttpExecutionLimits,
   runManaged,
+  resolvePolicy,
   type Primitives,
+  type LifecycleOptions,
+  type SandboxOptions,
   type RequestGrants,
   type WasmRunOptions,
 } from "@voyd-lang/js-host";
@@ -11,9 +16,16 @@ import type {
   RunOptions,
   VoydSdk,
 } from "./shared.js";
+import { validateServerOptions } from "./sandbox.js";
 import { listen, type RequestErrorHandler } from "./web/listener.js";
 import { Router, type WebRoute, type WebStats } from "./web/router.js";
 import type { OpenApiDocument } from "./web/schema.js";
+
+type ServerGrants = SandboxOptions &
+  LifecycleOptions & {
+    isolation?: never;
+    limits?: HttpExecutionLimits;
+  };
 
 type ServerOptions = {
   /** Defaults to loopback. Set port 0 to request a fresh port from the OS. */
@@ -22,9 +34,9 @@ type ServerOptions = {
   entryName?: string;
   readinessTimeoutMs?: number;
   /** Grants for program startup only. */
-  run?: Omit<RunOptions, "entryName">;
+  run?: ServerGrants & Pick<RunOptions, "args" | "argsFormat">;
   /** Grants for individual requests. No listener or route registration capability is inherited. */
-  request?: RequestGrants;
+  request?: ServerGrants;
   maxBodyBytes?: number;
   exposeOpenApi?: boolean;
   /** Optional bundled ES module served from /__voyd/client.js on VX pages. */
@@ -59,9 +71,10 @@ export async function serveWebApp(
   options: ServeWebAppOptions,
   compile: VoydSdk["compile"],
 ): Promise<ServeWebAppResult> {
+  const grants = serverGrants(options);
   const result = await compile(options);
   if (!result.success) return result;
-  const server = await serve(options, result.runManaged);
+  const server = await serve(options, grants, result.module);
   return { ...server, result };
 }
 
@@ -70,12 +83,31 @@ export function serveWebModule({
   wasm,
   ...options
 }: ServeWebModuleOptions): Promise<WebServer> {
-  return serve(options, (run) => runManaged({ ...run, wasm }));
+  return serve(options, serverGrants(options), wasm);
+}
+
+function serverGrants({ run = {}, request = {} }: ServerOptions) {
+  const prepare = (
+    options: NonNullable<ServerOptions["request"]>,
+    startup: boolean,
+  ): RequestGrants => {
+    validateServerOptions(options, startup);
+    if (options.isolation !== undefined)
+      throw new TypeError(
+        "Worker limits cannot be enforced on an in-process HTTP listener",
+      );
+    const { signal, onDetachedFailure } = options;
+    const policy = resolvePolicy(options);
+    assertHttpLimits(policy.limits);
+    return { signal, onDetachedFailure, policy };
+  };
+  return { run: prepare(run, true), request: prepare(request, false) };
 }
 
 async function serve(
   options: ServerOptions,
-  start: CompileSuccessResult["runManaged"],
+  grants: ReturnType<typeof serverGrants>,
+  wasm: WasmRunOptions["wasm"],
 ): Promise<WebServer> {
   const {
     host = "127.0.0.1",
@@ -89,7 +121,7 @@ async function serve(
   }
   const router = new Router({
     maxBodyBytes,
-    request: options.request,
+    request: grants.request,
     client: options.client,
     exposeOpenApi: options.exposeOpenApi,
   });
@@ -98,7 +130,6 @@ async function serve(
   let listener: Promise<void> | undefined;
   let serving = false;
   const primitives: Primitives = {
-    ...run?.primitives,
     ...router.primitives(),
     async web_serve(ctx, _site, [requestedPort, register]) {
       if (serving) throw new Error("A web application may bind one listener");
@@ -119,7 +150,14 @@ async function serve(
     },
   };
 
-  const started = start({ ...run, entryName, primitives });
+  const started = runManaged({
+    ...grants.run,
+    entryName,
+    args: run?.args,
+    argsFormat: run?.argsFormat,
+    primitives,
+    wasm,
+  });
   const closed = started.outcome.finally(async () => {
     shutdown.abort();
     // Runtime cancellation detaches a suspended primitive immediately. The

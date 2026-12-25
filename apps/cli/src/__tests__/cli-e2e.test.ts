@@ -14,7 +14,7 @@ const repo = resolve(import.meta.dirname, "../../../..");
 const dist = process.env.VOYD_CLI_E2E_RUNTIME === "dist";
 const launcher = join(repo, "apps/cli/bin", dist ? "voyd.js" : "vt.js");
 const cwd = mkdtempSync(join(tmpdir(), "voyd-cli-e2e-"));
-const native = join(repo, "voyd-rewrite/language.voyd");
+const native = join(repo, "tests/conformance/acceptance/language.voyd");
 
 afterAll(() => rmSync(cwd, { recursive: true, force: true }));
 
@@ -40,6 +40,38 @@ const cli = (args: string[], expected = 0, input?: string) => {
 };
 
 describe(`${dist ? "built" : "source"} CLI`, () => {
+  it("generates a capability-only package in one pass and detects stale grant bindings", () => {
+    const input = join(cwd, "database.voyd");
+    const out = join(cwd, "database.ts");
+    writeFileSync(
+      input,
+      `@capability(id:"sample.database")
+pub trait Database
+  @operation(id:".by_id")
+  fn lookup(self, user: i64) -> String
+  @operation(id:".by_key")
+  fn lookup(self, user: String) -> String
+@external(id:"demo:internal/api@1")
+fn hidden() -> i32
+pub fn unrelated() -> i32 = hidden()`,
+    );
+    const args = ["generate", "bindings", input, "--out", out];
+    cli(args);
+    const generated = readFileSync(out, "utf8");
+    expect(generated).toContain(
+      '["lookupById"]: defineOperation<[user: bigint], string>',
+    );
+    expect(generated).toContain(
+      '["lookupByKey"]: defineOperation<[user: string], string>',
+    );
+    expect(generated).not.toContain("demo:internal");
+    writeFileSync(out, generated + "// changed");
+    expect(cli([...args, "--check"], 1).stderr).toContain(
+      "stale generated file",
+    );
+    expect(readFileSync(out, "utf8")).toContain("// changed");
+  });
+
   it("discovers every native title once, runs it, and emits a machine-readable summary", () => {
     const names = [
       ...readFileSync(native, "utf8").matchAll(/^test "([^"]+)":/gm),
@@ -95,12 +127,12 @@ type Packet = { id: i64, label: String, data: Bytes }
 pub fn carry(packet: Packet) -> Packet = packet
 `,
     );
-    const { bytes } = cli(["--emit-wasm", "--opt", source]);
+    const { bytes } = cli(["build", source, "--opt", "--out", "-"]);
     expect(WebAssembly.validate(Uint8Array.from(bytes))).toBe(true);
     writeFileSync(binary, bytes);
     expect(
       cli([
-        "--run-wasm",
+        "run",
         binary,
         "--entry",
         "product",
@@ -114,7 +146,7 @@ pub fn carry(packet: Packet) -> Packet = packet
       data: "AP8=",
     };
     const result = cli([
-      "--run-wasm",
+      "run",
       binary,
       "--entry",
       "carry",
@@ -137,7 +169,7 @@ pub fn carry(packet: Packet) -> Packet = packet
     );
     writeFileSync(
       join(src, "main.voyd"),
-      'use pkg::format::lower\npub fn main() -> String = lower("HELLO")\n',
+      'use pkg::format::lower\npub fn main() -> String = lower("HELLO")\ntest "only arithmetic":\n  assert(1 + 1 == 2)\ntest "formatting":\n  assert(main() == "hello")\n',
     );
     writeFileSync(
       join(provider, "package.json"),
@@ -148,13 +180,65 @@ pub fn carry(packet: Packet) -> Packet = packet
         voyd: { adapter: { abi: 1, interfaces: [id], default: "./adapter" } },
       }),
     );
-    const args = ["--run", root, "--pkg-dir", "../packages"];
+    const args = ["run", root, "--pkg-dir", "../packages"];
     const denied = cli(args, 1);
     expect(denied.stderr).toContain("UnhandledCapabilityError");
-    expect(denied.stderr).toContain("--allow-adapter");
+    expect(denied.stderr).toContain("--grant external:" + id + "::lower");
+    const policy = join(root, "policy.json");
+    const permission = (name: string) =>
+      writeFileSync(
+        policy,
+        JSON.stringify({
+          grants: [
+            {
+              kind: "external",
+              external: id + "::lower",
+              provider: name,
+            },
+          ],
+        }),
+      );
+    // The provider has metadata but no implementation file yet. Inspection
+    // and a rejected provider pin must both finish without importing it.
+    permission("wrong-provider");
+    expect(cli([...args, "--grants", policy], 1).stderr).toContain(
+      "Expected provider wrong-provider",
+    );
+    permission("lowercase");
+    const report = cli([
+      "inspect",
+      root,
+      "--pkg-dir",
+      "../packages",
+      "--entry",
+      "main",
+      "--grants",
+      policy,
+      "--json",
+    ]);
+    expect(JSON.parse(report.stdout)).toMatchObject({
+      scope: "entry",
+      providers: { [id]: "lowercase" },
+      unresolved: [],
+      missing: [],
+    });
+    const selected = cli([
+      "test",
+      root,
+      "--pkg-dir",
+      "../packages",
+      "--exact",
+      "only arithmetic",
+      "--grant",
+      "adapter:" + id,
+    ]);
+    expect(selected.stdout).toContain("PASS only arithmetic");
     const out = join(root, "bindings");
     cli(["generate", "adapter", pkg, "--out", out]);
     const contract = readFileSync(join(out, "contract.json"), "utf8");
+    expect(readFileSync(join(out, "grants.ts"), "utf8")).toContain(
+      '["lower"]: contract.functions[0]',
+    );
     expect(readFileSync(join(out, "interface.wit"), "utf8")).toContain(
       "lower: func(arg0: string) -> result<string, string>",
     );
@@ -178,7 +262,7 @@ pub fn carry(packet: Packet) -> Packet = packet
       implementation: { "${id}": { lower: (value) => value.toLowerCase() } }
     };`,
     );
-    expect(cli([...args, "--allow-adapter", id]).stdout.trim()).toBe("hello");
+    expect(cli([...args, "--grants", policy]).stdout.trim()).toBe("hello");
   });
 
   it("separates granted line I/O from machine-readable measurement output", () => {
@@ -196,11 +280,38 @@ pub fn main(): (input::Input, output::Output, time::Time) -> void
   print("lines \${first}:\${second}:\${third}")
 `,
     );
-    const denied = cli(["--run", file], 1);
+    const denied = cli(["run", file], 1);
     expect(denied.stderr).toContain("Input::read_line()");
-    expect(denied.stderr).toContain("--allow-input");
+    expect(denied.stderr).toContain("--grant input");
+    const wasm = cli(["build", file]).stdout.trim();
+    const report = JSON.parse(
+      cli([
+        "inspect",
+        wasm,
+        "--json",
+        "--entry",
+        "main",
+        "--grant",
+        "time.sleep",
+        "--grant",
+        "input",
+      ]).stdout,
+    );
+    expect(report.missing).toEqual([
+      { kind: "operation", id: "voyd.std.output.write", reason: "missing" },
+    ]);
     const measured = cli(
-      ["--measure", file, "--allow-output", "--allow-input", "--allow-time"],
+      [
+        "run",
+        file,
+        "--measure",
+        "--grant",
+        "output",
+        "--grant",
+        "input",
+        "--grant",
+        "time.sleep",
+      ],
       0,
       "reader\r\n\n",
     );
@@ -211,13 +322,15 @@ pub fn main(): (input::Input, output::Output, time::Time) -> void
   it("runs a fresh starter with an explicit stdout grant and displays source diagnostics", () => {
     const app = join(cwd, "starter");
     cli(["bootstrap", app, "--template", "console"]);
-    expect(cli(["--run", app, "--allow-output"]).stdout).toBe("Hello, Voyd!\n");
+    expect(cli(["run", app, "--grant", "output"]).stdout).toBe(
+      "Hello, Voyd!\n",
+    );
     const file = join(app, "src", "main.voyd");
     writeFileSync(
       file,
       "pub fn main() -> i32\n  let count: i32 = false\n  count\n",
     );
-    const result = cli(["--check", file], 1);
+    const result = cli(["check", file], 1);
     expect(result.stderr).toContain(`${file}:2:`);
     expect(result.stderr).toContain("let count: i32 = false");
     expect(result.stderr).toContain("^");

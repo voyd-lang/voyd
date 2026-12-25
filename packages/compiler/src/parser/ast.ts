@@ -24,6 +24,8 @@ export type Attribute = Named & { args: Record<string, string> };
 export type DeclBase = Named & { pub: boolean; attrs: Attribute[] };
 export type FnDecl = DeclBase & {
   kind: "fn";
+  /** An unmarked impl method inherits visibility after resolving its owner. */
+  priv?: boolean;
   generics: Generic[];
   params: Param[];
   row?: Row;

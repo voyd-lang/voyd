@@ -4,7 +4,7 @@ trait Echo<T>
 trait Relay
   fn pass<U>(self, x: U): Echo<U> -> U
 
-object Identity {}
+obj Identity {}
 
 impl Relay for Identity
   fn pass<V>(self, x: V): Echo<V> -> V = Echo<V>::say(x)
@@ -12,14 +12,14 @@ impl Relay for Identity
 trait Work
   fn run(self): Relay -> i32
 
-object Box<T> { value: T }
+obj Box<T> { priv value: T }
 
 impl<T> Work for Box<T>
   fn run(self) -> i32 = Relay::pass(42)
 
 union Slot
-  Num { n: i32 }
-  Text { s: String }
+  Num { priv n: i32 }
+  Text { priv s: String }
 
 pub fn main() -> i32
   let work: Work = Box { value: 10 }

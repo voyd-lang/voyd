@@ -29,6 +29,9 @@ pub(crate) struct Group<M: Machine> {
     pub grants: Grants,
     pub services: Option<Rc<dyn Primitives<M>>>,
     ended: RefCell<Option<Value>>,
+    output_bytes: Cell<usize>,
+    spawned: Cell<usize>,
+    exceeded: Cell<Option<(&'static str, usize)>>,
     id: u64,
     tasks: RefCell<Registry<Task<M::Handle>>>,
     jobs: Weak<Queue>,
@@ -37,6 +40,31 @@ pub(crate) struct Group<M: Machine> {
 }
 
 impl<M: Machine> Group<M> {
+    pub fn output(&self, bytes: usize) -> Result<()> {
+        self.charge(
+            "maxOutputBytes",
+            self.grants.max_output_bytes,
+            &self.output_bytes,
+            bytes,
+        )
+    }
+    fn charge(
+        &self,
+        name: &'static str,
+        maximum: Option<usize>,
+        used: &Cell<usize>,
+        amount: usize,
+    ) -> Result<()> {
+        if let Some(maximum) = maximum {
+            if amount > maximum - used.get() {
+                self.exceeded.set(Some((name, maximum)));
+                self.cancel.cancel();
+                anyhow::bail!("Voyd execution exceeded {name} ({maximum})")
+            }
+            used.set(used.get() + amount);
+        }
+        Ok(())
+    }
     pub async fn delivery(&self) {
         if self.tasks.borrow().started() {
             Turns::wait(&self.turns.replies).await;
@@ -167,6 +195,9 @@ pub(crate) async fn drive_group<M: Machine>(
         task: Task::new(cancel.child_token(), Weak::new()),
         group: Rc::new(Group {
             ended: RefCell::new(None),
+            output_bytes: Cell::default(),
+            spawned: Cell::default(),
+            exceeded: Cell::default(),
             id: NEXT_GROUP.fetch_add(1, Ordering::Relaxed),
             grants,
             services,
@@ -201,6 +232,12 @@ pub(crate) async fn drive_group<M: Machine>(
                 break;
             }
         }
+        // A caught or detached child failure cannot suppress a run limit.
+        if let Some((name, maximum)) = root.group.exceeded.get() {
+            return Poll::Ready(Err(anyhow::anyhow!(
+                "Voyd execution exceeded {name} ({maximum})"
+            )));
+        }
         root.group.turns.wake();
         if let Some(value) = root.group.ended.take() {
             return Poll::Ready(Ok(Exit::Ended(value)));
@@ -221,6 +258,12 @@ impl<M: Machine> Context<M> {
         detached: bool,
         request: &M::Handle,
     ) -> Result<Reply<M::Handle>> {
+        self.group.charge(
+            "maxTasks",
+            self.group.grants.max_tasks,
+            &self.group.spawned,
+            1,
+        )?;
         let owner = if detached {
             &self.group.cancel
         } else {

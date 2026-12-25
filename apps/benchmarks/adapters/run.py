@@ -10,10 +10,10 @@ import time
 
 ROOT = Path(__file__).resolve().parents[3]
 BUILD = ROOT / "apps/benchmarks/build/adapters"
-GRANTS = ["--allow-time", "--allow-adapter", "bench:portable/values@1",
-          "--allow-adapter", "voyd:markdown/renderer@2"]
+GRANTS = ["--grant", "time.monotonic_now", "--grant", "adapter:bench:portable/values@1",
+          "--grant", "adapter:voyd:markdown/renderer@2"]
 HOSTS = {
-    "node": ["node", str(ROOT / "apps/cli/bin/voyd.js"), "--run-wasm", "app.wasm"],
+    "node": ["node", str(ROOT / "apps/cli/bin/voyd.js"), "run", "app.wasm"],
     "aot": ["./aot"],
     "jit": ["./jit"],
 }

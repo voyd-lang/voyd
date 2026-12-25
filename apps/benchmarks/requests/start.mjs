@@ -1,3 +1,4 @@
+import { grant } from "@voyd-lang/sdk/grants";
 import { getHeapStatistics } from "node:v8";
 import { once } from "node:events";
 import { customers } from "./customers.mjs";
@@ -16,14 +17,17 @@ export async function startVoyd(serve, settings) {
     port: 0,
     onRequestError: console.error,
     request: {
-      handlers: {
-        "bench.customer.memory": (control, id) =>
+      grants: [
+        grant.handler("bench.customer.memory", (control, id) =>
           control.tail(source.memory(id)),
-        "bench.customer.file": async (control, id) =>
+        ),
+        grant.handler("bench.customer.file", async (control, id) =>
           control.tail(await source.file(id)),
-        "bench.customer.remote": async (control, id) =>
+        ),
+        grant.handler("bench.customer.remote", async (control, id) =>
           control.tail(await source.remote(id)),
-      },
+        ),
+      ],
     },
   });
   if (!app.success) throw Error(JSON.stringify(app.diagnostics));

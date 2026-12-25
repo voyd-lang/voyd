@@ -1,5 +1,5 @@
-object Point { x: i32, y: i32 }
-object Box { point: Point, values: Array<i32> }
+obj Point { priv x: i32, priv y: i32 }
+obj Box { priv point: Point, priv values: Array<i32> }
 
 fn set_right(~right: i32) -> i32
   right = 7
@@ -109,7 +109,7 @@ impl Editable for Point
   fn current(self) -> i32
     self.x
 
-object Counter { n: i32 }
+obj Counter { priv n: i32 }
 
 impl Editable for Counter
   fn replace_and_report(~self) -> (i32, i32)
@@ -167,15 +167,15 @@ pub fn pair_fields() -> i32
   assert((items[0]?.n ?? 0) == 2 and (items[1]?.n ?? 0) == 12)
   (items[0]?.n ?? 0) + (items[1]?.n ?? 0)
 
-object Group { xs: Array<i32> }
+obj Group { priv xs: Array<i32> }
 let initial = Group { xs: [4] }
 
 impl Group
-  fn init() -> Group = initial
-  fn init(other: Group) -> Group = other
-  fn update(~self) -> ~self
+  priv fn init() -> Group = initial
+  priv fn init(other: Group) -> Group = other
+  priv fn update(~self) -> ~self
     self.xs[0] = 7
-  fn '+'(self, other: Group) -> i32
+  priv fn '+'(self, other: Group) -> i32
     (self.xs[0] ?? 0) * 10 + (other.xs[0] ?? 0)
 
 fn alter(~group: Group) -> Group
@@ -198,7 +198,7 @@ pub fn operator_values() -> i32
   42
 
 impl Counter
-  fn step(~self, ~count: i32) -> ~self
+  priv fn step(~self, ~count: i32) -> ~self
     count += 1
     self.n += 1
 
@@ -208,6 +208,72 @@ pub fn chain_target() -> i32
   value.step(~count).n += 2
   assert(count == 1)
   value.n
+
+pub fn nested_edits() -> i32
+  let initial_row = [1]
+  var rows = [initial_row, initial_row]
+  assert(rows.update(0, (~row) => row.push(2)))
+  assert(initial_row == [1] and rows.at(1) == [1])
+  let captured = () => rows
+  rows.push([9])
+  rows.update(0) do(~row):
+    row.push(3)
+  assert(captured() == [[1, 2], [1]])
+  let prefix = rows[..1]
+  rows.update(0) do(~row):
+    row.push(4)
+  assert(prefix == [[1, 2, 3]])
+  var books = Dict<i32, Group>().set(0, Group { xs: rows.at(0) })
+  books.update(0) do(~item):
+    item.xs.push(5)
+  let original = books
+  // Detach the outer table by writing a different key. The value at
+  // zero now has two owners even though neither was read by the program.
+  books[1] = Group { xs: [6] }
+  books.update(0) do(~item):
+    item.xs.push(6)
+  assert((original[0]?.xs ?? []) == [1, 2, 3, 4, 5])
+  assert(rows.at(0) == [1, 2, 3, 4])
+  let replacement = [40]
+  books.update(0) do(~item):
+    item.xs = replacement
+    item.xs.push(2)
+  assert(replacement == [40])
+  let last = books[0] ?? panic("missing")
+  last.xs.at(0) + last.xs.at(1)
+
+trait Generate
+  resume fn number(self) -> i32
+
+fn generated() -> i32
+  try
+    Generate::number() + 1
+  Generate::number(resume):
+    let value = resume(40)
+    value + 1
+
+pub fn lazy_insertion() -> i32
+  var dict = Dict<String, i32>()
+  let inserted =
+    try
+      dict.try_insert_with("key", () => Generate::number())
+    Generate::number(resume):
+      resume(42)
+  assert(inserted)
+  assert(not dict.try_insert_with("key", () => panic("unexpected duplicate")))
+  dict["key"] ?? -1
+
+pub fn suspended_edit() -> i32
+  var items = [1]
+  items.update(0) do(~item):
+    item = generated()
+  items.at(0)
+
+pub fn suspended_default() -> i32
+  var dict = Dict<String, i32>()
+  dict.update_or_insert("key", default: generated) do(~item):
+    item += 1
+  dict["key"] ?? -1
 
 pub fn reserved_storage() -> i32
   var values = Array<i32>(capacity: 3)
@@ -219,11 +285,11 @@ pub fn reserved_storage() -> i32
     values.push(n)
     table[n] = values
   values[0] = 42
-  assert((names[0] ?? "") == "first" and (values[0] ?? -1) == 42)
+  assert(names.at(0) == "first" and values.at(0) == 42)
   let first = table[0] ?? panic("missing first")
   let last = table[9] ?? panic("missing last")
-  assert(first.len() == 1 and last.len() == 10 and (last[0] ?? -1) == 0)
-  table.len() + (last[9] ?? -1)
+  assert(first.len() == 1 and last.len() == 10 and last.at(0) == 0)
+  table.len() + last.at(9)
 
 pub fn negative_array_capacity() -> i32
   Array<i32>(capacity: -1).len()

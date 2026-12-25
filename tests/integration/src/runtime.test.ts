@@ -4,6 +4,7 @@ import { runInNewContext } from "node:vm";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   createSdk,
+  grant,
   type CompileSuccessResult,
   type EffectHandler,
 } from "@voyd-lang/sdk";
@@ -104,30 +105,32 @@ pub fn send(value: String): (${row}) -> String
         },
       },
     );
-    const run = (program: CompileSuccessResult, capabilities: string[]) =>
+    const run = async (program: CompileSuccessResult, capabilities: string[]) =>
       program.run({
         entryName: "send",
         args: ["message"],
-        adapters: [adapter],
-        capabilities,
+        grants: [grant.external("send", adapter, { capabilities })],
       });
 
     await expect(
       run(changed, ["tests.audit", "tests.allowed"]),
-    ).rejects.toThrow(/Adapter contract mismatch/);
+    ).rejects.toThrow(/Missing capability/);
     await expect(
       run(changed, ["tests.restricted", "tests.allowed", "tests.audit"]),
     ).rejects.toThrow(/Adapter contract mismatch/);
-    await expect(run(reordered, ["tests.audit"])).rejects.toMatchObject({
-      name: "UnhandledCapabilityError",
-      missingCapability: "tests.restricted",
-    });
+    await expect(run(reordered, ["tests.audit"])).rejects.toThrow(
+      /Missing capability tests.restricted/,
+    );
     await expect(
       published.run({
         entryName: "send",
         args: ["unreachable"],
-        capabilities: ["tests.audit", "tests.restricted"],
-        adapters: [{ ...adapter, transport: "component" }],
+        grants: [
+          grant.adapter(
+            { ...adapter, transport: "component" },
+            { capabilities: ["tests.audit", "tests.restricted"] },
+          ),
+        ],
       }),
     ).rejects.toThrow(/Adapter contract mismatch/);
     expect(calls).toEqual([]);
@@ -160,12 +163,12 @@ describe.each([false, true])(
         program.run({
           entryName: "measure",
           args: [true, large, 1 / 3, -0],
-          handlers: {
-            "format.measure": async (control, ...args) => {
+          grants: [
+            grant.handler("format.measure", async (control, ...args) => {
               expect(args).toEqual([true, large, Math.fround(1 / 3), -0]);
               return control.tail(reply);
-            },
-          },
+            }),
+          ],
         });
       await expect(run(large)).resolves.toBe(large);
       await expect(run(2n ** 63n)).rejects.toBeInstanceOf(VoydDataError);
@@ -187,13 +190,13 @@ describe.each([false, true])(
           ]);
           return control.tail(answer);
         };
-      const handlers = {
-        "meter.left": handler(5),
-        "meter.right": handler(8),
-        "format.int": handler(13),
-        "format.text": handler(21),
-      };
-      expect(await program.run({ entryName: "collect", handlers })).toBe(34);
+      const grants = [
+        grant.handler("meter.left", handler(5)),
+        grant.handler("meter.right", handler(8)),
+        grant.handler("format.int", handler(13)),
+        grant.handler("format.text", handler(21)),
+      ];
+      expect(await program.run({ entryName: "collect", grants })).toBe(34);
       expect(trace).toEqual([
         ["meter.left", "voyd.tests.left", 3, "Left::read(3)"],
         ["meter.right", "voyd.tests.right", 5, "Right::read(a)"],
@@ -203,9 +206,9 @@ describe.each([false, true])(
       await expect(
         program.run({
           entryName: "collect",
-          handlersByLabelSuffix: { read: handler(0) },
+          grants: [grant.handler("read", handler(0))],
         }),
-      ).rejects.toThrow(/ambiguous/i);
+      ).rejects.toMatchObject({ name: "UnhandledCapabilityError" });
       expect(trace).toHaveLength(4);
     });
 
@@ -225,10 +228,10 @@ describe.each([false, true])(
           };
         const run = program.runManaged({
           entryName,
-          handlers: {
-            "database.lookup": handler(10),
-            "database.query": handler(8),
-          },
+          grants: [
+            grant.handler("database.lookup", handler(10)),
+            grant.handler("database.query", handler(8)),
+          ],
         });
         await expect(run.outcome).resolves.toBe(expected);
         expect(trace).toEqual([
@@ -246,7 +249,9 @@ describe.each([false, true])(
       await expect(
         program.run({
           entryName: "terminal",
-          handlers: { "database.query": (control) => control.resume("bad") },
+          grants: [
+            grant.handler("database.query", (control) => control.resume("bad")),
+          ],
         }),
       ).rejects.toBeInstanceOf(VoydDataError);
     });
@@ -255,10 +260,10 @@ describe.each([false, true])(
       const run = (lookup: EffectHandler) =>
         program.run({
           entryName: "terminal",
-          handlers: {
-            "database.query": (control) => control.resume(41),
-            "database.lookup": lookup,
-          },
+          grants: [
+            grant.handler("database.query", (control) => control.resume(41)),
+            grant.handler("database.lookup", lookup),
+          ],
         });
       const handler: EffectHandler = runInNewContext(
         "(async (control, n) => { await 0; return control.tail(n + 1) })",
@@ -282,7 +287,7 @@ describe.each([false, true])(
       const run = (handler: EffectHandler) =>
         program.run({
           entryName: "terminal",
-          handlers: { "database.query": handler },
+          grants: [grant.handler("database.query", handler)],
         });
       await expect(
         run((control) => {
@@ -298,16 +303,16 @@ describe.each([false, true])(
       const started = Promise.withResolvers<AbortSignal>();
       const run = program.runManaged({
         entryName: "end_waiting",
-        handlers: {
-          "database.query": async (control, id) => {
+        grants: [
+          grant.handler("database.query", async (control, id) => {
             if (id === 7) {
               started.resolve(control.signal);
               return new Promise(() => {});
             }
             await started.promise;
             return control.end(42);
-          },
-        },
+          }),
+        ],
       });
       await expect(run.outcome).resolves.toBe(42);
       expect((await started.promise).aborted).toBe(true);
@@ -329,7 +334,9 @@ describe.each([false, true])(
     it("preserves the parent's chance to cancel a queued host reply after joining a local sibling", async () => {
       const pending = program.run({
         entryName: "cancel_after_sibling",
-        handlers: { "database.query": async (control) => control.resume(1) },
+        grants: [
+          grant.handler("database.query", async (control) => control.resume(1)),
+        ],
       });
       await expect(pending).resolves.toBe(true);
     });
@@ -361,16 +368,16 @@ describe.each([false, true])(
         return program.run({
           entryName: "sibling_observer",
           args: [cancel],
-          handlers: {
-            "database.query": async (control) => {
+          grants: [
+            grant.handler("database.query", async (control) => {
               await gate.promise;
               return control.resume(0);
-            },
-            "database.lookup": (control) => {
+            }),
+            grant.handler("database.lookup", (control) => {
               gate.resolve();
               return control.resume(0);
-            },
-          },
+            }),
+          ],
         });
       };
       await expect(run(false)).resolves.toBe(42);
@@ -384,12 +391,12 @@ describe.each([false, true])(
       let signal: AbortSignal | undefined;
       const run = program.runManaged({
         entryName: "blocked_sibling",
-        handlers: {
-          "database.query": (control) => {
+        grants: [
+          grant.handler("database.query", (control) => {
             signal = control.signal;
             return new Promise(() => {});
-          },
-        },
+          }),
+        ],
       });
       await expect(run.outcome).rejects.toMatchObject({
         name: "VoydPanic",
@@ -409,18 +416,18 @@ describe.each([false, true])(
       let end: () => unknown;
       const run = program.runManaged({
         entryName: "cancelled_response",
-        handlers: {
-          "database.query": (control, id) => {
+        grants: [
+          grant.handler("database.query", (control, id) => {
             seen.push(id);
             end = () => control.end(7);
             return response.promise;
-          },
-          "database.lookup": (control, id) => {
+          }),
+          grant.handler("database.lookup", (control, id) => {
             seen.push(id);
             if (id === 2) response.resolve(end());
             return control.resume(0);
-          },
-        },
+          }),
+        ],
       });
       await expect(run.outcome).resolves.toBe(42);
       expect(seen).toEqual([1, 2, 3]);
@@ -461,17 +468,17 @@ describe.each([false, true])(
       const calls: unknown[] = [];
       const run = program.runManaged({
         entryName: "installed_access",
-        handlers: {
-          "database.query": (control, n) => {
+        grants: [
+          grant.handler("database.query", (control, n) => {
             calls.push(n);
             started.resolve(control);
             return waiting.promise;
-          },
-          "database.lookup": async (control) => {
+          }),
+          grant.handler("database.lookup", async (control) => {
             await started.promise;
             return control.tail(1);
-          },
-        },
+          }),
+        ],
       });
       await expect(run.outcome).resolves.toBe(42);
       const child = await started.promise;
@@ -492,13 +499,13 @@ describe.each([false, true])(
       let requests = 0;
       const run = program.runManaged({
         entryName: "pending",
-        handlers: {
-          "database.query": async (control) => {
+        grants: [
+          grant.handler("database.query", async (control) => {
             requests++;
             started.resolve(control);
             return control.resume(await response.promise);
-          },
-        },
+          }),
+        ],
       });
       const control = await Promise.race([
         started.promise,
@@ -552,17 +559,17 @@ describe.each([false, true])(
       const requests: number[] = [];
       const run = program.runManaged({
         entryName: "resume_waiting",
-        handlers: {
-          "database.query": (control, value) => {
+        grants: [
+          grant.handler("database.query", (control, value) => {
             requests.push(value);
             started.resolve(control);
             return new Promise(() => {});
-          },
-          "database.lookup": (control, value) => {
+          }),
+          grant.handler("database.lookup", (control, value) => {
             requests.push(value);
             return control.resume(value);
-          },
-        },
+          }),
+        ],
       });
       const control = await Promise.race([
         started.promise,
@@ -588,13 +595,13 @@ describe.each([false, true])(
       const events: number[] = [];
       const run = program.runManaged({
         entryName: "timers",
-        clock,
-        handlers: {
-          "database.lookup": (control, value) => {
+        grants: [
+          grant.time(clock),
+          grant.handler("database.lookup", (control, value) => {
             events.push(value);
             return control.resume(value);
-          },
-        },
+          }),
+        ],
       });
       await clock.advanceTo(19);
       expect(clock.pendingTimerCount()).toBe(2);
@@ -615,7 +622,10 @@ describe.each([false, true])(
 
     it("reports a cancelled child to its owner and removes the outstanding timer", async () => {
       const clock = createDeterministicRuntime();
-      const run = program.runManaged({ entryName: "cancel_child", clock });
+      const run = program.runManaged({
+        entryName: "cancel_child",
+        grants: [grant.time(clock)],
+      });
       await clock.runUntilIdle();
       await expect(run.outcome).resolves.toBe(1);
       expect(clock.pendingTimerCount()).toBe(0);
@@ -627,7 +637,7 @@ describe.each([false, true])(
         const child = program.runManaged({
           entryName: "self_action",
           args: [cancel],
-          clock,
+          grants: [grant.time(clock)],
         });
         await clock.runUntilIdle();
         return child.outcome;
@@ -663,14 +673,14 @@ describe.each([false, true])(
       );
       const result = await program.run({
         entryName: "adapter_failure",
-        adapters: [adapter],
-        handlers: {
-          "database.query": async (control, n) => {
+        grants: [
+          grant.adapter(adapter),
+          grant.handler("database.query", async (control, n) => {
             childSignal = control.signal;
             await Promise.resolve();
             return control.resume(n + 2);
-          },
-        },
+          }),
+        ],
       });
       expect(result).toBe(42);
       expect(childSignal).toBeDefined();
@@ -713,15 +723,16 @@ describe.each([false, true])(
       );
       expect(calls).toEqual([]);
       await expect(
-        program.run({ entryName, adapters: [adapter] }),
+        program.run({ entryName, grants: [grant.adapter(adapter)] }),
       ).rejects.toBeInstanceOf(UnhandledCapabilityError);
       expect(calls).not.toContain("remote");
       calls.length = 0;
       await expect(
         program.run({
           entryName,
-          adapters: [adapter],
-          capabilities: ["voyd.tests.database"],
+          grants: [
+            grant.adapter(adapter, { capabilities: ["voyd.tests.database"] }),
+          ],
         }),
       ).resolves.toBe(42);
       expect(calls).toEqual(["triple", "remote"]);
@@ -734,15 +745,17 @@ describe.each([false, true])(
       ) =>
         program.run({
           entryName: "via_adapter",
-          capabilities: ["voyd.tests.database"],
-          adapters: [
-            defineVoydPackageAdapter(
-              {
-                packageName: "tests-math",
-                abiVersion: 1,
-                functions: program.external.functions,
-              },
-              { "tests:runtime/math@1": { triple, remote } },
+          grants: [
+            grant.adapter(
+              defineVoydPackageAdapter(
+                {
+                  packageName: "tests-math",
+                  abiVersion: 1,
+                  functions: program.external.functions,
+                },
+                { "tests:runtime/math@1": { triple, remote } },
+              ),
+              { capabilities: ["voyd.tests.database"] },
             ),
           ],
         });
@@ -783,8 +796,13 @@ describe.each([false, true])(
       await expect(
         program.run({
           entryName: "via_adapter",
-          adapters,
-          capabilities: ["voyd.tests.database"],
+          grants: [
+            ...adapters.map((provider) =>
+              grant.adapter(provider, {
+                capabilities: ["voyd.tests.database"],
+              }),
+            ),
+          ],
         }),
       ).rejects.toThrow(/exactly one granted adapter/);
       expect(called).toBe(false);

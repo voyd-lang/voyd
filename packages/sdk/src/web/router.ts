@@ -117,7 +117,7 @@ export class Router {
     }
     for (const { dynamic } of this.#byDepth.values())
       dynamic.sort((a, b) => a.pattern.names.size - b.pattern.names.size);
-    if (this.options.exposeOpenApi !== false) {
+    if (this.options.exposeOpenApi) {
       this.#asset(docsPath, jsonReply(this.api.document));
     }
     if (this.options.client !== undefined) {

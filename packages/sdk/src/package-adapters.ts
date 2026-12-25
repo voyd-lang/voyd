@@ -12,7 +12,11 @@ import {
 } from "@voyd-lang/package-adapter";
 import { externalContracts, readArtifact } from "@voyd-lang/js-host";
 
-type Lookup = { interfaceIds: readonly string[]; startDir?: string };
+type Lookup = {
+  interfaceIds: readonly string[];
+  startDir?: string;
+  providers?: ReadonlyMap<string, string>;
+};
 type AdapterMetadata = {
   abi?: number;
   interfaces?: string[];
@@ -37,11 +41,34 @@ export type VoydNativePackageProvider = {
   file: string;
 };
 
+/** Metadata for a host planning a policy. No package entry point or build
+ * script runs. Omitted interfaces have no installed provider for this host. */
+export async function describeVoydPackageAdapters({
+  interfaceIds,
+  startDir = process.cwd(),
+  runtime,
+}: Lookup & { runtime: "node" | "native" }) {
+  const installed = await findProviders(interfaceIds, startDir, {
+    optional: true,
+  });
+  return installed.flatMap(({ name, grants, metadata }) => {
+    const platform =
+      metadata[runtime] ?? (runtime === "node" ? metadata.default : undefined);
+    if (platform === undefined && metadata.portable === undefined) return [];
+    return grants.map((interfaceId) => ({
+      interfaceId,
+      name,
+      portable: platform === undefined,
+    }));
+  });
+}
+
 /** Resolve data only. A native build may execute trusted Rust build scripts,
  * so do not include any interface that the caller has not selected. */
 export const findVoydNativePackageProviders = async ({
   interfaceIds,
   startDir = process.cwd(),
+  providers: expected,
   wasm,
 }: Lookup & { wasm: Uint8Array | WebAssembly.Module }): Promise<
   VoydNativePackageProvider[]
@@ -51,6 +78,7 @@ export const findVoydNativePackageProviders = async ({
   const providers = await findProviders(
     interfaceIds.filter((id) => required.has(id)),
     startDir,
+    { expected },
   );
   return Promise.all(
     providers.map(async (provider) => {
@@ -76,13 +104,14 @@ export const findVoydNativePackageProviders = async ({
 export const loadVoydPackageAdapters = async ({
   interfaceIds,
   startDir = process.cwd(),
+  providers: expected,
   wasm,
 }: Lookup & { wasm?: Uint8Array | WebAssembly.Module }): Promise<
   VoydPackageAdapter[]
 > => {
   const required = wasm && (await requiredInterfaces(wasm));
   const grants = interfaceIds.filter((id) => !required || required.has(id));
-  const providers = await findProviders(grants, startDir);
+  const providers = await findProviders(grants, startDir, { expected });
   return Promise.all(
     providers.map((provider) => loadAdapter(provider, startDir)),
   );
@@ -136,6 +165,10 @@ const requiredInterfaces = async (input: Uint8Array | WebAssembly.Module) => {
 const findProviders = async (
   ids: readonly string[],
   startDir: string,
+  {
+    expected,
+    optional,
+  }: { expected?: ReadonlyMap<string, string>; optional?: boolean } = {},
 ): Promise<Provider[]> => {
   if (ids.length === 0) return [];
   const requested = new Set(ids);
@@ -157,6 +190,9 @@ const findProviders = async (
       }
       const provider = { name, root, metadata, grants };
       for (const id of grants) {
+        const pin = expected?.get(id);
+        if (pin !== undefined && name !== pin)
+          throw new Error(`Expected provider ${pin} for ${id}, found ${name}`);
         const existing = byInterface.get(id);
         if (existing) {
           throw new Error(
@@ -168,7 +204,7 @@ const findProviders = async (
     }
   }
   const missing = ids.filter((id) => !byInterface.has(id));
-  if (missing.length)
+  if (missing.length && !optional)
     throw new Error(
       `Missing installed Voyd package adapters for interfaces: ${missing.join(", ")}`,
     );

@@ -3,12 +3,14 @@ import type { Artifact } from "../../semantics/codegen-view/index.js";
 import { iteration } from "./collections-iteration.js";
 import { elements } from "./collections-elements.js";
 import { storage } from "./collections-storage.js";
+import { edits } from "./collections-edit.js";
 
 export function collections(r: Names, types?: Artifact["types"]): string {
   return [
     storage,
     elements(r, types),
     sequences(r),
+    edits(r),
     slices(r),
     iteration(r),
   ].join("\n");
@@ -69,8 +71,9 @@ function sequences(r: Names): string {
       (ref.null eq))
 
     (func $array.checked (param $s i32) (param $place eqref) (param $index i32) (result eqref)
-      (local $source eqref)
-      (local.set $source (call $read (local.get $place)))
+      (call $array.checkIndex (local.get $s) (call $read (local.get $place)) (local.get $index)))
+
+    (func $array.checkIndex (param $s i32) (param $source eqref) (param $index i32) (result eqref)
       (if (i32.eqz (call $array.inBounds (local.get $source) (local.get $index)))
         (then (call $fail (local.get $s) (i32.const ${r.id("Array index out of bounds")}))))
       (local.get $source))
@@ -103,6 +106,18 @@ function sequences(r: Names): string {
 
     (func $op.deque_pop_front (param $s i32) (param $a eqref) (result eqref)
       (call $ring.pop (local.get $s) (call $at (local.get $a) (i32.const 0)) (i32.const 1)))
+
+    (func $op.deque_front (param $s i32) (param $a eqref) (result eqref)
+      (call $ring.peek (local.get $s) (call $at (local.get $a) (i32.const 0)) (i32.const 0)))
+
+    (func $op.deque_back (param $s i32) (param $a eqref) (result eqref)
+      (local $value eqref)
+      (local.set $value (call $at (local.get $a) (i32.const 0)))
+      (call $ring.peek (local.get $s) (local.get $value) (i32.sub (call $size (local.get $value)) (i32.const 1))))
+
+    (func $ring.peek (param $s i32) (param $value eqref) (param $i i32) (result eqref)
+      (if (i32.eqz (call $size (local.get $value))) (then (return (call $none))))
+      (call $some (local.get $s) (call $copy (call $item (local.get $value) (local.get $i)))))
   `;
 }
 
@@ -115,6 +130,7 @@ function slices(r: Names): string {
       (local.set $out (call $slots.allocate (local.get $items) (local.get $count)))
       (call $slots.copy (local.get $out) (i32.const 0) (local.get $items)
         (local.get $start) (local.get $count))
+      (call $slots.share (local.get $out) (i32.const 0) (local.get $count))
       (local.get $out))
 
     (func $op.array_slice (param $s i32) (param $a eqref) (result eqref)
@@ -153,14 +169,13 @@ function slices(r: Names): string {
         (i32.le_u (local.get $count) (i32.sub (local.get $length) (local.get $start)))))
 
     (func $op.fixed_copy (param $s i32) (param $a eqref) (result eqref)
-      (local $dst eqref) (local $selection eqref) (local $source eqref)
+      (local $dst eqref) (local $source eqref)
       (local $start i32) (local $to i32) (local $count i32) (local $out (ref array))
       (local.set $dst (call $at (local.get $a) (i32.const 0)))
-      (local.set $selection (call $at (local.get $a) (i32.const 1)))
-      (local.set $source (call $field (local.get $selection) (i32.const ${r.id("from")})))
-      (local.set $start (call $unbox.i32 (call $field (local.get $selection) (i32.const ${r.id("from_index")}))))
-      (local.set $to (call $unbox.i32 (call $field (local.get $selection) (i32.const ${r.id("to_index")}))))
-      (local.set $count (call $unbox.i32 (call $field (local.get $selection) (i32.const ${r.id("count")}))))
+      (local.set $source (call $at (local.get $a) (i32.const 1)))
+      (local.set $start (call $unbox.i32 (call $at (local.get $a) (i32.const 2))))
+      (local.set $to (call $unbox.i32 (call $at (local.get $a) (i32.const 3))))
+      (local.set $count (call $unbox.i32 (call $at (local.get $a) (i32.const 4))))
       (if (i32.eqz (i32.and
             (call $array.fits (local.get $source) (local.get $start) (local.get $count))
             (call $array.fits (local.get $dst) (local.get $to) (local.get $count))))
@@ -168,6 +183,7 @@ function slices(r: Names): string {
       (local.set $out (call $array.part (local.get $dst) (i32.const 0) (call $size (local.get $dst))))
       (call $slots.copy (local.get $out) (local.get $to)
         (struct.get $Ring $items (call $ring.ref (local.get $source))) (local.get $start) (local.get $count))
+      (call $slots.share (local.get $out) (local.get $to) (local.get $count))
       (call $array.wrap (call $siteType (local.get $s)) (local.get $out)))
   `;
 }

@@ -1,17 +1,23 @@
 //! Contracts used by operators, collections and iteration.
 
 /// Implementations must be deterministic and agree with Hash.
+/// For custom key equality, hash the fields used to compare keys.
+/// Relying on a constant derived hash can make table construction quadratic.
 pub trait Eq<T>
   fn eq(self, { other: T }) -> bool
 
 /// A sink for bytes of a stable key representation.
 @intrinsic(id: "hasher")
-pub object Hasher {}
+pub obj Hasher {}
 
 impl Hasher
-  /// Append bytes to the current hash.
+  /// Append packed bytes, including just the selected region of a slice.
+  @intrinsic(id: "hasher_bytes")
+  fn write(self, { bytes: Bytes }) -> void
+
+  /// Append byte values. Each must be in the range 0 through 255.
   @intrinsic(id: "hasher_write")
-  pub fn write(self, { bytes: Array<i32> }) -> void
+  fn write(self, { bytes: Array<i32> }) -> void
 
 /// Equal keys must feed the same byte sequence to a hasher.
 pub trait Hash<T>
@@ -21,14 +27,156 @@ pub trait Hash<T>
 pub trait Iterator<T>
   fn next(~self) -> Optional<T>
 
+  /// Consume the remaining items in order.
+  fn collect(~self) -> Array<T>
+    var result = Array<T>()
+    while true:
+      match self.Iterator<T>::next()
+        Some { value }: result.push(value)
+        None: break
+    result
+
+  /// Stop just after the first matching item, leaving later items unread.
+  fn find(~self, where: fn(T) -> bool): (open) -> Optional<T>
+    while true:
+      let value = self.Iterator<T>::next()?
+      if where(value):
+        return Some { value }
+
+  /// Count from the current position, stopping just after the first match.
+  fn position(~self, where: fn(T) -> bool): (open) -> Optional<i32>
+    var index = 0
+    while true:
+      let value = self.Iterator<T>::next()?
+      if where(value):
+        return Some { value: index }
+      index += 1
+
+  /// Consume through the first match. Empty input gives false.
+  fn any(~self, where: fn(T) -> bool): (open) -> bool
+    match self.Iterator<T>::find(where)
+      Some: true
+      None: false
+
+  /// Consume through the first failure. Empty input gives true.
+  fn all(~self, where: fn(T) -> bool): (open) -> bool
+    while true:
+      match self.Iterator<T>::next()
+        Some { value }:
+          if not where(value):
+            return false
+        None: return true
+
+  /// Keep present results in traversal order, skipping None.
+  fn filter_map<U>(~self, transform: fn(T) -> Optional<U>): (open) -> Array<U>
+    var result = Array<U>()
+    while true:
+      match self.Iterator<T>::next()
+        Some { value }:
+          match transform(value)
+            Some { value: mapped }: result.push(mapped)
+            None: void
+        None: break
+    result
+
+  /// Lend one writable copy of the seed across the remaining items.
+  fn reduce_into<U>(~self, initial: U, combine: fn(~U, T) -> void): (open) -> U
+    var result = initial
+    while true:
+      match self.Iterator<T>::next()
+        Some { value }: combine(~result, value)
+        None: break
+    result
+
 /// Start an independent traversal of the current value.
 pub trait Sequence<T>
   fn iter(self) -> Iterator<T>
 
-/// An iterator over the snapshot captured by a standard collection.
+  /// Materialize the current traversal in a new array.
+  fn collect(self) -> Array<T>
+    var cursor = self.Sequence<T>::iter()
+    cursor.collect()
+
+  /// Return the first match, or None. Later items are not visited.
+  fn find(self, where: fn(T) -> bool): (open) -> Optional<T>
+    var cursor = self.Sequence<T>::iter()
+    cursor.find(where)
+
+  /// Return the zero-based position of the first match, or None.
+  fn position(self, where: fn(T) -> bool): (open) -> Optional<i32>
+    var cursor = self.Sequence<T>::iter()
+    cursor.position(where)
+
+  /// Stop at the first match. Empty input gives false.
+  fn any(self, where: fn(T) -> bool): (open) -> bool
+    var cursor = self.Sequence<T>::iter()
+    cursor.any(where)
+
+  /// Stop at the first failure. Empty input gives true.
+  fn all(self, where: fn(T) -> bool): (open) -> bool
+    var cursor = self.Sequence<T>::iter()
+    cursor.all(where)
+
+  /// Collect only present results, preserving their order.
+  fn filter_map<U>(self, transform: fn(T) -> Optional<U>): (open) -> Array<U>
+    var cursor = self.Sequence<T>::iter()
+    cursor.filter_map<U>(transform)
+
+  /// Accumulate into a single writable copy, leaving the seed unchanged.
+  fn reduce_into<U>(self, initial: U, combine: fn(~U, T) -> void): (open) -> U
+    var cursor = self.Sequence<T>::iter()
+    cursor.reduce_into(initial, combine)
+
+// The concrete iterator stays private. Collection users receive Iterator<T>.
 @intrinsic(id: "cursor")
-pub object StdCursor<T> {}
+obj StdCursor<T> {}
 
 impl<T> Iterator<T> for StdCursor<T>
   @intrinsic(id: "next")
   fn next(~self) -> Optional<T>
+
+@intrinsic(id: "iter")
+fn array_cursor<T>(items: Array<T>) -> StdCursor<T>
+
+impl<T> Sequence<T> for Array<T>
+  fn iter(self) -> Iterator<T>
+    array_cursor(self)
+
+@intrinsic(id: "iter")
+fn dict_cursor<K: Eq<K> & Hash<K>, V>(items: Dict<K, V>) -> StdCursor<DictEntry<K, V>>
+
+impl<K: Eq<K> & Hash<K>, V> Sequence<DictEntry<K, V>> for Dict<K, V>
+  fn iter(self) -> Iterator<DictEntry<K, V>>
+    dict_cursor(self)
+
+@intrinsic(id: "iter")
+fn set_cursor<T: Eq<T> & Hash<T>>(items: Set<T>) -> StdCursor<T>
+
+impl<T: Eq<T> & Hash<T>> Sequence<T> for Set<T>
+  fn iter(self) -> Iterator<T>
+    set_cursor(self)
+
+@intrinsic(id: "iter")
+fn deque_cursor<T>(items: Deque<T>) -> StdCursor<T>
+
+impl<T> Sequence<T> for Deque<T>
+  fn iter(self) -> Iterator<T>
+    deque_cursor(self)
+
+@intrinsic(id: "iter")
+fn fixed_array_cursor<T>(items: FixedArray<T>) -> StdCursor<T>
+
+impl<T> Sequence<T> for FixedArray<T>
+  fn iter(self) -> Iterator<T>
+    fixed_array_cursor(self)
+
+@intrinsic(id: "iter")
+fn range_cursor<T>(bounds: Range<T>) -> StdCursor<T>
+
+impl Sequence<i32> for Range<i32>
+  fn iter(self) -> Iterator<i32>
+    range_cursor(self)
+
+impl Sequence<i64> for Range<i64>
+  fn iter(self) -> Iterator<i64>
+    range_cursor(self)

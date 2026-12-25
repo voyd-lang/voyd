@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createSdk, loadVoydPackageAdapters } from "@voyd-lang/sdk";
+import { createSdk, grant, loadVoydPackageAdapters } from "@voyd-lang/sdk";
 import { renderNodeToString } from "@voyd-lang/vx-dom";
 import { expect, it } from "vitest";
 
@@ -46,7 +46,12 @@ it("loads an installed Markdown provider only with a grant and renders its typed
       interfaceIds,
     });
     expect(adapters[0]?.contract.functions).toEqual(program.external.functions);
-    await expect(program.run({ ...call, adapters })).resolves.toBe(2);
+    await expect(
+      program.run({
+        ...call,
+        grants: [...adapters.map((provider) => grant.adapter(provider))],
+      }),
+    ).resolves.toBe(2);
     const invalid = {
       $variant: "Element",
       tag: "p",
@@ -61,7 +66,11 @@ it("loads an installed Markdown provider only with a grant and renders its typed
     });
     const render = async (source: string) =>
       renderNodeToString(
-        await program.run({ entryName: "view", args: [source], adapters }),
+        await program.run({
+          entryName: "view",
+          args: [source],
+          grants: [...adapters.map((provider) => grant.adapter(provider))],
+        }),
       );
     await expect(render("# A & B\n\n<script>hi</script>")).resolves.toBe(
       "<article><h1>A &amp; B</h1>&lt;script&gt;hi&lt;/script&gt;</article>",

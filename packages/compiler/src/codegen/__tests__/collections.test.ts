@@ -3,9 +3,7 @@ import { compile } from "../../pipeline.js";
 import type { Artifact } from "../../semantics/codegen-view/index.js";
 import type { RuntimeExports } from "@voyd-lang/lib/wasm-exports.js";
 
-const source = `use std::fixed_array::fns::all
-
-object Product { price: i32 }
+const source = `obj Product { price: i32 }
 
 fn catalog(items: Array<Product>, calls: Ref<i32>) -> Array<Product>
   calls.update() do(~n):
@@ -35,6 +33,19 @@ pub fn read(items: Array<i32>, i: i32) -> i32
 
 pub fn escape(items: Array<i32>, i: i32) -> Optional<i32>
   items.get(i)
+
+fn resize(~values: Array<i32>) -> i32
+  values.clear()
+  1
+
+pub fn ranges() -> i32
+  var clean = [1, 2, 3]
+  var dirty = [1, 2, 3]
+  let suffix = clean[1..]
+  let previous = dirty[resize(~dirty)..]
+  let rest = clean.split_off(at: 1)
+  assert(previous == suffix and previous == rest)
+  clean.len() * 10 + dirty.len()
 
 pub fn traverse(items: Array<i32>) -> i32
   var values = items
@@ -73,10 +84,21 @@ pub fn shift(items: Array<i32>) -> FixedArray<i32>
   values.push(7)
   values[0] = 8
   let stable = values[..].to_fixed_array()
-  stable.copy<i32>({ from: stable, from_index: 0, to_index: 1, count: 3 })
+  stable.copy_range(from: stable, from_index: 0, to_index: 1, count: 3)
 
 pub fn merge(items: FixedArray<i32>, replacement: FixedArray<i32>) -> FixedArray<i32>
-  items.copy<i32>({ from: replacement, from_index: 0, to_index: 1, count: 1 })
+  items.copy_range(from: replacement, from_index: 0, to_index: 1, count: 1)
+
+pub fn append_products() -> i32
+  var items = Array<Product>()
+  items.push(Product { price: 1 })
+  let saved = items
+  for i in 2..=17:
+    items.push(Product { price: i })
+  assert(saved.len() == 1 and items.len() == 17)
+  let first = saved[0] ?? panic("lost snapshot")
+  let last = items[16] ?? panic("lost append")
+  first.price * 100 + last.price
 
 pub fn wide() -> i64
   var values = [7000000001i64, 7000000002i64]
@@ -120,6 +142,35 @@ pub fn checked(index: i32) -> i32
   var values = [3]
   values[index] = 4
   values[0] ?? 0
+
+pub fn checked_read(index: i32) -> i32
+  let values = [3]
+  values.at(index)
+
+pub fn checked_product(index: i32) -> i32
+  let products = [Product { price: 42 }]
+  products.at(index).price
+
+obj Row { values: Array<i32> }
+
+pub fn checked_row() -> i32
+  var rows = [Row { values: [1] }]
+  rows.update(0) do(~row):
+    row.values.push(2)
+  let saved = rows.at(0)
+  rows.update(0) do(~row):
+    row.values.push(3)
+  saved.values.len() * 10 + rows.at(0).values.len()
+
+pub fn checked_insert(index: i32) -> i32
+  var values = [3]
+  values.insert(4, at: index)
+  values.len()
+
+pub fn checked_truncate(n: i32) -> i32
+  var values = [3]
+  values.truncate(to: n)
+  values.len()
 
 pub fn byte(value: i32) -> i32
   var buffer = ByteBuffer()
@@ -174,6 +225,15 @@ describe.each([false, true])("collection storage (optimize %s)", (optimize) => {
     expect(artifact.strings[w.$type(w.escape(values, 3))]).toBe("None");
   });
 
+  it("protects a slice receiver only when an endpoint can mutate it", () => {
+    const copies = artifact.sites
+      .filter((s) => s.op === "copy" && s.span.file === "src/collections.voyd")
+      .map(({ span }) => span.start);
+    expect(copies).toContain(source.indexOf("dirty[resize"));
+    expect(copies).not.toContain(source.indexOf("clean[1..]"));
+    expect(w.ranges()).toBe(10);
+  });
+
   it("fuses a consumed pop and preserves shared, empty and escaping values", () => {
     expect(artifact.sites.some((s) => s.op === "array_take_last")).toBe(
       optimize,
@@ -208,10 +268,18 @@ describe.each([false, true])("collection storage (optimize %s)", (optimize) => {
   });
 
   it("preserves snapshots and boxed host access through append, slice and overlap", () => {
-    for (const width of ["Ints", "Longs", "Floats", "Doubles"])
-      expect(wasmText.includes(`(array.new_fixed $${width} `), width).toBe(
-        optimize,
-      );
+    // Match the literal lengths. The hasher also allocates a one-element
+    // Ints scratch vector when array equality is present in a debug build.
+    for (const [width, length] of Object.entries({
+      Ints: 3,
+      Longs: 2,
+      Floats: 1,
+      Doubles: 1,
+    }))
+      expect(
+        wasmText.includes(`(array.new_fixed $${width} ${length}\n`),
+        width,
+      ).toBe(optimize);
     const values = input();
     expect(w.traverse(values)).toBe(46);
     // The low-level ABI also accepts an untyped vector of boxed values.
@@ -225,14 +293,36 @@ describe.each([false, true])("collection storage (optimize %s)", (optimize) => {
     expect(unpack(values)).toEqual([1, 2, 3]);
     expect(unpack(w.merge(shifted, input(0)))).toEqual([8, 1, 2, 3]);
     expect(unpack(w.merge(input(0), shifted))).toEqual([1, 8, 3]);
+    expect(w.append_products()).toBe(117);
     expect(w.wide()).toBe(2000000001n);
     expect(w.narrow(0.1)).toBe(Math.fround(0.1));
     expect(w.double(-0)).toBe(-0);
   });
 
-  it("retains source locations on failed array and byte writes", () => {
+  it("skips the checked read snapshot only for immutable elements", () => {
+    if (optimize) {
+      // Binaryen may inline the bounds check and the raw element load.
+      // Neither the snapshotting helper nor its copy should remain.
+      const product = wasmText
+        .split("\n (func ")
+        .find((body) => body.split("\n", 1)[0]!.includes("::checked_product "));
+      expect(product).toBeDefined();
+      expect(product).not.toMatch(/\(call \$(?:array\.at|copy)\s/);
+    }
+    expect(w.checked_product(0)).toBe(42);
+    expect(w.checked_row()).toBe(23);
+  });
+
+  it("retains source locations on failed array and byte operations", () => {
     for (const [run, line] of [
       [() => w.checked(1), "values[index]"],
+      [() => w.checked_read(-1), "values.at(index)"],
+      [() => w.checked_read(1), "values.at(index)"],
+      [() => w.checked_product(-1), "products.at(index)"],
+      [() => w.checked_product(1), "products.at(index)"],
+      [() => w.checked_insert(-1), "values.insert(4, at: index)"],
+      [() => w.checked_insert(2), "values.insert(4, at: index)"],
+      [() => w.checked_truncate(-1), "values.truncate(to: n)"],
       [() => w.byte(-1), "buffer.push(value)"],
     ] as const) {
       expect(run).toThrow(WebAssembly.RuntimeError);

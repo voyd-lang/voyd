@@ -1,34 +1,68 @@
 //! A collection of distinct values using the same key laws as Dict.
 
-use std::traits::StdCursor
-
-/// An unordered value collection with stable keys.
+/// An unordered collection with stable keys. As a Sequence<T> it can
+/// visit the members in any order. Full traversal can scan all capacity.
 @intrinsic(id: "set")
-pub object Set<T: Eq<T> & Hash<T>> {}
+pub obj Set<T: Eq<T> & Hash<T>> {}
 
 impl<T: Eq<T> & Hash<T>> Set<T>
   /// Construct an empty set.
   @intrinsic(id: "set_new")
-  pub fn init() -> Set<T>
+  fn init() -> Set<T>
 
   /// Count the distinct values.
   @intrinsic(id: "set_len")
-  pub fn len(self) -> i32
+  fn len(self) -> i32
+
+  /// Test whether there are no members.
+  fn is_empty(self) -> bool
+    self.len() == 0
 
   /// Check whether a value belongs to the set.
   @intrinsic(id: "set_contains")
-  pub fn contains(self, value: T) -> bool
+  fn contains(self, value: T) -> bool
 
   /// Insert a value. Return true only when the set grows.
   @intrinsic(id: "set_insert")
-  pub fn insert(~self, value: T) -> bool
+  fn insert(~self, value: T) -> bool
 
   /// Remove a value. Return true only when the set shrinks.
   @intrinsic(id: "set_remove")
-  pub fn remove(~self, value: T) -> bool
+  fn remove(~self, value: T) -> bool
 
-  /// Keep the values present in both sets.
-  pub fn intersection(self, other: Set<T>) -> Set<T>
+  /// Release all members, reusing unshared capacity.
+  @intrinsic(id: "table_clear")
+  fn clear(~self) -> void
+
+  /// Shrink excess capacity after deletions. This can change iteration order.
+  @intrinsic(id: "table_compact")
+  fn compact(~self) -> void
+
+  /// Include both sets, keeping the receiver's representative of equal values.
+  fn union(self, other: Set<T>) -> Set<T>
+    var result = self
+    for item in other:
+      result.insert(item)
+    result
+
+  /// Test whether every member also belongs to other.
+  fn is_subset(self, other: Set<T>) -> bool
+    if self.len() > other.len():
+      return false
+    for item in self:
+      if not other.contains(item):
+        return false
+    true
+
+  /// Stop at the first common value.
+  fn is_disjoint(self, other: Set<T>) -> bool
+    for item in self:
+      if other.contains(item):
+        return false
+    true
+
+  /// Keep the receiver's representative of each value present in both sets.
+  fn intersection(self, other: Set<T>) -> Set<T>
     var result = Set<T>()
     for item in self:
       if other.contains(item):
@@ -36,16 +70,9 @@ impl<T: Eq<T> & Hash<T>> Set<T>
     result
 
   /// Keep the values absent from the other set.
-  pub fn difference(self, other: Set<T>) -> Set<T>
+  fn difference(self, other: Set<T>) -> Set<T>
     var result = Set<T>()
     for item in self:
       if not other.contains(item):
         result.insert(item)
     result
-
-@intrinsic(id: "iter")
-fn cursor<T: Eq<T> & Hash<T>>(items: Set<T>) -> StdCursor<T>
-
-impl<T: Eq<T> & Hash<T>> Sequence<T> for Set<T>
-  fn iter(self) -> Iterator<T>
-    cursor(self)

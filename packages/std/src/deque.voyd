@@ -1,43 +1,43 @@
 //! A double-ended queue with independent value snapshots.
 
-use std::traits::StdCursor
-
-/// A sequence supporting insertion and removal at both ends.
+/// A Sequence<T> supporting insertion and removal at both ends.
+/// Iteration and equality follow logical order from front to back.
 @intrinsic(id: "deque")
-pub object Deque<T> {}
+pub obj Deque<T> {}
 
 impl<T> Deque<T>
   /// Construct an empty queue.
   @intrinsic(id: "deque_new")
-  pub fn init() -> Deque<T>
+  fn init() -> Deque<T>
 
   /// Count the stored values.
   @intrinsic(id: "deque_len")
-  pub fn len(self) -> i32
+  fn len(self) -> i32
 
   /// Check whether the queue has no elements.
-  pub fn is_empty(self) -> bool
+  fn is_empty(self) -> bool
     self.len() == 0
+
+  /// Read the first item without removing it, or None when empty.
+  @intrinsic(id: "deque_front")
+  fn front(self) -> Optional<T>
+
+  /// Read the last item without removing it, or None when empty.
+  @intrinsic(id: "deque_back")
+  fn back(self) -> Optional<T>
 
   /// Add an element before the previous front.
   @intrinsic(id: "deque_push_front")
-  pub fn push_front(~self, value: T) -> void
+  fn push_front(~self, value: T) -> void
 
   /// Add an element after the previous back.
   @intrinsic(id: "deque_push_back")
-  pub fn push_back(~self, value: T) -> void
+  fn push_back(~self, value: T) -> void
 
   /// Remove the first element, if present.
   @intrinsic(id: "deque_pop_front")
-  pub fn pop_front(~self) -> Optional<T>
+  fn pop_front(~self) -> Optional<T>
 
   /// Remove the last element, if present.
   @intrinsic(id: "deque_pop_back")
-  pub fn pop_back(~self) -> Optional<T>
-
-@intrinsic(id: "iter")
-fn cursor<T>(items: Deque<T>) -> StdCursor<T>
-
-impl<T> Sequence<T> for Deque<T>
-  fn iter(self) -> Iterator<T>
-    cursor(self)
+  fn pop_back(~self) -> Optional<T>

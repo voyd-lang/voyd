@@ -198,7 +198,7 @@ pub fn isolated(): task::TaskRuntime -> i32
 trait Count
   fn next(~self): Database -> i32
 
-object Counter { n: i32 }
+obj Counter { priv n: i32 }
 impl Count for Counter
   fn next(~self): Database -> i32
     self.n += 1

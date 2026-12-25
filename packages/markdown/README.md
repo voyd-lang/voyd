@@ -16,10 +16,10 @@ pub fn main() -> StaticHtml
 Grant the renderer explicitly when running the program.
 
 ```sh
-voyd --run --allow-adapter voyd:markdown/renderer@2 main.voyd
-voyd --run --runtime native --allow-adapter voyd:markdown/renderer@2 main.voyd
+voyd run main.voyd --grant external:voyd:markdown/renderer@2::to_static
+voyd run main.voyd --runtime native --grant external:voyd:markdown/renderer@2::to_static
 voyd build main.voyd --target native --aot --include-adapter voyd:markdown/renderer@2
-./build/main --allow-adapter voyd:markdown/renderer@2
+./build/main --grant external:voyd:markdown/renderer@2::to_static
 ```
 
 The result contains a `Text` node for “Hello” followed by an `Element` node for `h1`. Each element consumes the preceding `child_count` complete subtrees in order. This flat format allows multiple top-level nodes and prevents cycles.
@@ -39,7 +39,7 @@ pub fn view(source: String) -> Html<i32>
 In Node, provide the adapter when invoking the compiled view.
 
 ```js
-import { createSdk } from "@voyd-lang/sdk";
+import { createSdk, grant } from "@voyd-lang/sdk";
 import markdown from "@voyd-lang/markdown/adapter";
 import { renderNodeToString } from "@voyd-lang/vx-dom";
 
@@ -48,7 +48,7 @@ if (!program.success) throw new Error(JSON.stringify(program.diagnostics));
 const tree = await program.run({
   entryName: "view",
   args: ["# Hello"],
-  adapters: [markdown],
+  grants: [grant.adapter(markdown)],
 });
 console.log(renderNodeToString(tree));
 // <article><h1>Hello</h1></article>

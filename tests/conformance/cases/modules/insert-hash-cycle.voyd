@@ -1,0 +1,14 @@
+obj Key { id: i32 }
+
+impl Hash<Key> for Key
+  fn hash(self, { into: std::traits::Hasher }) -> void
+    value.hash(into: into)
+
+let value: i32 = build()
+
+fn build() -> i32
+  var items = Dict<Key, i32>()
+  items.try_insert(Key { id: 0 }, 42)
+  items.len()
+
+pub fn main() -> i32 = value

@@ -31,6 +31,7 @@ export const releaseTargets = {
     required: [
       "host/generated/contract.json",
       "host/generated/contract.ts",
+      "host/generated/grants.ts",
       "host/generated/interface.wit",
       "host/generated/voyd-adapter.ts",
       "host/generated/voyd_adapter.rs",
@@ -42,6 +43,7 @@ export const releaseTargets = {
       "host/portable/browser.js",
       "host/portable/THIRD-PARTY.txt",
       "dist/host/generated/contract.js",
+      "dist/host/generated/grants.js",
       "dist/host/generated/voyd-adapter.js",
     ],
   }),

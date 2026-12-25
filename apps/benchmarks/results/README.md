@@ -1,0 +1,12 @@
+# Benchmark results
+
+These reports record measurements on the named machine and revisions. Each report describes its workload, controls and limitations. Use the [benchmark runner](../README.md) to collect a new sample. Keep the original CSVs alongside the reports that interpret them.
+
+| Question | Reports |
+| --- | --- |
+| How did the HTTP prototype inform the release optimizer? | [Server investigation](server-performance.md), [release optimization](release-performance.md) |
+| How do asynchronous requests, rendering and artifact sizes compare? | [Application workloads](request-performance.md), [mixed HTTP](mixed-performance.md) |
+| How much does the engine or host change the result? | [Wasmtime and V8](wasmtime-performance.md), [native host](native-performance.md), [Go comparison](go-performance.md) |
+| What does crossing a package boundary cost? | [Portable components and prebuilt bindings](adapter-performance.md) |
+
+Run `python3 apps/benchmarks/adapters/report.py` from the repository root to validate the [adapter samples](adapters) and reproduce their summary. See the [adapter workload](../adapters/README.md) to repeat the measurements.

@@ -1,4 +1,4 @@
-object Box<T> { value: T }
+obj Box<T> { priv value: T }
 fn make<T>(value: T) -> Box<T>
   Box<T> { value }
 fn empty<T>() -> Array<T>
@@ -15,8 +15,22 @@ pub fn nested() -> i32
   let box: Box<Box<Array<String>>> = make(make(empty()))
   read(make(make(7))).value + box.value.value.len()
 
-object A { a: i32 }
-object B { b: i32 }
+fn sum_by<T>(source: Sequence<T>, convert: fn(T) -> i32) -> i32
+  var result = 0
+  for item in source:
+    result += convert(item)
+  result
+
+fn copy_items<T>(source: Array<T>) -> Array<T>
+  var out = Array<T>()
+  out.extend(source)
+  out
+
+pub fn sequence_argument() -> i32
+  sum_by(copy_items([19, 21]), (item) => item + 1)
+
+obj A { priv a: i32 }
+obj B { priv b: i32 }
 type Choice = A | B
 fn replace(~item: Choice) -> void
   item = B { b: 4 }
@@ -28,7 +42,7 @@ pub fn mutable_union() -> i32
     A: 0
     B { b }: b
 
-object Draft<T> { saved?: T }
+obj Draft<T> { priv saved?: T }
 
 fn map<T, U>(value: T, transform: fn(T) -> U) -> U
   transform(value)
@@ -96,7 +110,7 @@ pub fn inferred_bounds() -> i32
 trait Sensor<T>
   fn now(self) -> i32
 
-object Probe {}
+obj Probe {}
 impl<T> Sensor<T> for Probe
   fn now(self) -> i32 = 14
 

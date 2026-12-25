@@ -1,4 +1,4 @@
-object Item {}
+obj Item {}
 fn accept(item: Object) -> i32
   3
 

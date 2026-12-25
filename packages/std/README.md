@@ -1,0 +1,262 @@
+# Standard library
+
+[The prelude](src/prelude.voyd) lists automatic imports. Use
+`#!no_prelude` to select names explicitly. [The package
+root](src/pkg.voyd) indexes the specialized modules.
+All implementations use the same compiler as application code. Only the
+bundled sources can declare runtime primitives.
+
+## Try the library
+
+```voyd
+pub fn main(): output::Output -> void
+  let names = ["Ana", "Kaito", "Bea"]
+  let lengths = names.map((name) => name.rune_len())
+  let total = lengths.reduce(0, (sum, length) => sum + length)
+  print("Total letters: ${total}")
+```
+
+For source development, run these commands from the repository root.
+
+```sh
+node scripts/bundle-sources.mjs
+node apps/cli/bin/vt.js test packages/std/src/library.test.voyd --fail-empty-tests
+```
+
+The native checks compile together. They cover algorithms and API behavior.
+The acceptance suite separately owns the language-level value, lending,
+iteration, handling and lookup rules. Run the full repository suite after
+changes to the runtime ABI.
+
+## Typed JSON
+
+```voyd
+use std::json
+
+type Book = { title: String, pages: i32, author?: String }
+
+pub fn main() -> i32
+  let text = "{\"title\":\"The Tempest\",\"pages\":92}"
+  match json::decode<Book>(text)
+    Ok { value: book }: book.pages
+    Err: -1
+```
+
+[The JSON module](src/json.voyd) exposes two layers.
+`parse` and `stringify` work with `DataValue`. The reader retains all object
+fields in source order, including duplicates. This lets `decode<T>` report the
+path of a duplicate even when the field is nested in an array. The writer
+rejects duplicates. Both operations limit nesting to 128 levels. Integer
+tokens must fit signed 64-bit storage. Fractional and exponent tokens must
+produce finite f64 values.
+
+`encode<T>` and `decode<T>` use the same [typed data contract](../../docs/architecture/data-interop.md) as
+the host. The JSON spelling of i64 is a quoted decimal, Bytes is a padded
+Base64 string and a union has a `$variant` field. Floating-point output
+retains a decimal point or exponent, preserving the distinction between
+floating-point and integer tokens even when the number is a whole value.
+The typed decoder rejects unknown fields by default. A `JsonError` reports
+a UTF-8 byte index and a `DecodeError` reports a category and field path.
+
+### Dictionaries on the wire
+
+Convert a dictionary to entries to retain typed keys, including integers.
+The following example sorts the entries to make the encoded order predictable.
+
+```voyd
+use std::dict::{ DuplicateKey, DuplicatePolicy }
+use std::json
+
+type Failure = json::JsonFailure | DuplicateKey<i32>
+
+pub fn main() -> Result<bool, Failure>
+  let scores = Dict<i32, String>().set(7, "Ana").set(10, "Bo")
+  let entries = scores.collect().sorted(by: (a, b) => a.key < b.key)
+  let text = json::encode(entries)?
+  let decoded = json::decode<Array<DictEntry<i32, String>>>(text)?
+  let restored = Dict::from_entries(decoded, on_duplicate: DuplicatePolicy::Reject {})?
+  Ok { value: restored == scores }
+```
+
+`Reject` stops at the first repeated key and returns that key in `DuplicateKey`.
+`KeepFirst` keeps the first value. `KeepLast` uses the final value. Both retain
+the first key when equal keys have different fields. Use a record when the
+wire format calls for a JSON object with known fields.
+
+## Collections
+
+### Accumulating and editing values
+
+Use `reduce` for a value such as a sum. Use `reduce_into` to lend a single
+writable accumulator across iterations. The original seed stays unchanged.
+This groups words by length without extracting and replacing a growing array
+on every iteration.
+
+```voyd
+pub fn main() -> i32
+  let words = ["a", "by", "to"]
+  let groups = words.reduce_into(Dict<i32, Array<String>>()) do(~out, word):
+    out.update_or_insert(word.rune_len(), default: () => Array<String>()) do(~bucket):
+      bucket.push(word)
+  groups[2]?.len() ?? 0
+```
+
+| Operation | On a hit | On a miss |
+| --- | --- | --- |
+| `array.update(i, edit)` or `dict.update(key, edit)` | Edit once and return `true` | Skip the callback and return `false` |
+| `dict.update_or_insert(key, default: make, edit)` | Edit once | Call `make` once, edit and insert |
+| `dict.try_insert(key, value)` | Keep the entry and return `false` | Insert and return `true` |
+| `dict.try_insert_with(key, make)` | Skip `make` and return `false` | Call `make` once, insert and return `true` |
+
+Edits run with exclusive access to the receiver. Both the edit and the
+`update_or_insert` default have an empty effect row and must finish synchronously.
+Even a locally handled suspension is rejected. A panic can leave in-place
+changes to an existing value. Use a separate copy if you need rollback.
+`try_insert_with` allows effects while keeping the dictionary on loan. Its
+handler cannot mutate the same dictionary. Ordinary value copies retain their
+previous contents. Copies of `Ref` still share the referenced storage.
+
+### Traversal and allocation
+
+[Sequence](src/traits.voyd) starts a fresh traversal on each call.
+An `Iterator` consumes the remaining items. `find`, `position`, `any` and
+`all` stop as soon as the result is known. Iterator positions count from the
+start of that call. `collect` allocates an array, and `filter_map` collects
+only the present results. Both traits support `reduce_into`.
+
+| Eager operation | Lazy snapshot | Result |
+| --- | --- | --- |
+| `enumerate()` | `lazy_enumerate()` | Zero-based index and value pairs |
+| `zip(other)` | `lazy_zip(other)` | Pairs up to the shorter length |
+| `chunk(of: n)` | `lazy_chunk(of: n)` | Arrays of up to `n` items including a partial tail. `n` must be positive |
+| `keys()` and `values()` | `lazy_keys()` and `lazy_values()` | One column in dictionary traversal order |
+
+The eager methods allocate the result arrays immediately. Lazy methods
+return reusable sequences that retain their inputs and produce items on demand.
+Mutating an input with a live snapshot can require a copy on the next write.
+For both columns, iterate the dictionary directly to get `DictEntry<K, V>`
+values with public `key` and `value` fields.
+
+### Reserving space
+
+When the expected count is known, `Array<Token>(capacity: n)` and
+`Dict<String, Binding>(capacity: n)` start empty with space for at least
+`n` elements or distinct keys. They still grow on demand. Zero is valid.
+Negative counts and counts that overflow the dictionary's table size panic.
+The dictionary accounts for its load limit automatically. A large estimate
+uses extra memory and can make full dictionary scans more expensive.
+
+### Indexed collections
+
+- [Array](src/array.voyd) integer reads with `get` and brackets return
+  `Optional`. `at(i)` and indexed writes panic outside the array. A slice
+  copies its range. An inclusive end becomes exclusive by adding one before
+  checking bounds, so `items[0..=-1]` is empty. `extend` accepts any
+  sequence. An array argument uses a bulk append, including self-append.
+- `insert(value, at: i)` and `split_off(at: i)` accept zero through the
+  length and panic outside that interval. Splitting leaves the prefix and
+  returns the suffix. `remove(at: i)` returns an optional. Insertion and
+  removal shift the tail in order. `truncate(to: n)` drops the excess,
+  leaves shorter arrays alone and rejects negative lengths. `clear()`
+  releases all elements. Both reuse capacity on unshared storage.
+- `swap(i, j)` returns false for an invalid index. Equal valid positions
+  succeed without writing. `with_pair` returns false for equal or invalid
+  indices. It lends two local values and commits both on normal return.
+  `sorted(by: ...)` uses stable merge sort with O(n) extra storage. Supply
+  a strict ordering so ties retain their input order.
+- [Deque](src/deque.voyd) offers optional `front()` and `back()` reads in
+  constant time. Equality follows logical order, including after wrapping.
+- [FixedArray](src/fixed_array.voyd) provides optional reads with `get` and
+  brackets. `dst.copy_range(from: src, from_index: 0, to_index: 1, count: 2)`
+  copies the **whole destination**, then replaces the checked range from
+  the original source. Overlap is allowed. These methods replace the former
+  `std::fixed_array::fns` import and explicit method type arguments.
+
+### Hash tables
+
+[Dict](src/dict.voyd) and [Set](src/set.voyd) require stable equality and
+hashing for keys. Match custom `Eq` with a `Hash` implementation over the
+same identity fields. A derived constant hash is safe but can make building
+the table quadratic. `Hasher.write(bytes: ...)` accepts packed `Bytes` or a
+checked `Array<i32>`. See [key rules](../reference/docs/language.md#equality-and-hashing).
+
+`dict[key]` and `dict.get(key)` preserve the distinction between an absent
+key and a stored `None`. Use `dict[key] ?? fallback()` for a lazy default.
+`set` chains insertions and replacements. `remove` returns the previous
+value if present. `Set.union` and `Set.intersection` retain the receiver's
+representative of equal keys. `difference`, `is_subset` and `is_disjoint`
+also leave both operands intact.
+
+Lookups take expected constant time for well-distributed, constant-cost keys.
+Full traversal can scan the entire capacity. Order is unspecified, but
+`keys()` and `values()` align while the dictionary is unchanged. These eager
+projections copy only the selected column and require no iterator snapshot.
+Deletion retains capacity. `clear()` reuses unshared storage. Use `compact()`
+after many deletions to release excess capacity before repeated traversals.
+It may reorder entries. Sets compare by membership, dictionaries by keys and
+their corresponding values. Values must support equality.
+
+## Other contracts
+
+- [String and StringSlice](src/string.voyd) use UTF-8 byte
+  offsets for `find`, `byte_at`, parse errors and byte slices. A rune is a
+  Unicode scalar value. Slicing through the middle of a scalar panics.
+  `trimmed()` removes ASCII whitespace. `find` and `split` search in linear
+  time. An empty needle matches at zero. `split(on: ...)` keeps empty fields
+  and consumes non-overlapping separators. An empty separator leaves the
+  input whole. String and slice arrays support `join(separator: ...)`.
+  A slice and its `to_string()` view can retain the entire original input.
+  Use `to_owned()` to copy just the selected bytes for long-lived text.
+  Signed integer parsing checks the negative bound before multiplication
+  and subtraction so the minimum integer and overflow are distinct outcomes.
+- [Bytes](src/bytes.voyd) is an immutable sequence of
+  integers from 0 through 255. Appending to a `ByteBuffer` preserves every
+  snapshot previously returned by `as_bytes()`. `extend` accepts those snapshots
+  and their slices even across buffer growth. [ASCII](src/encoding/ascii.voyd)
+  validates all bytes and reports the first one outside 0 through 127.
+  [Hex](src/encoding/hex.voyd) and
+  [Base64](src/encoding/base64.voyd) accept binary input.
+  Hex emits lowercase digits. Base64 requires canonical padding, rejects
+  nonzero pad bits and emits no line breaks. Both decoders return
+  `Result<Bytes, EncodingError>`.
+- [Path](src/path.voyd) operates on slash-delimited text.
+  Normalization collapses dot segments and repeated slashes. An absolute
+  child in `join` replaces its base. These lexical operations cannot enforce
+  host access policy or resolve symlinks.
+- [Generator](src/random.voyd) is a deterministic
+  Park–Miller generator for simulations and reproducible tests. Copying the
+  generator copies its current state. Bounded samples use rejection and
+  `shuffle` uses Fisher–Yates. Keep secrets out of this API.
+- [Math](src/math.voyd) uses direct Wasm instructions for
+  f32 and f64 square root, magnitude, rounding, minimum and maximum.
+  `round_ties_even` selects the even integer at a midpoint. Floating minima
+  and maxima propagate NaN and order negative zero before positive zero.
+  `clamp` rejects inverted bounds and NaN bounds.
+- [Ref](src/ref.voyd) updates have a closed empty callback
+  row and an additional synchronous execution guard. A conflicting
+  `try_update` returns `Err<RefConflict>` before running its callback.
+- [Task](src/task.voyd) belongs to one run. Awaiting a
+  successful `Task<void>` returns `Ok<Unit>`. [Time](src/time.voyd)
+  is a trait. A local implementation can control elapsed time without a
+  real wait. A granted host clock supplies monotonic and wall time in
+  milliseconds and can suspend the current task.
+
+## Explicit capabilities
+
+| Module | Trait | Operation IDs |
+| --- | --- | --- |
+| `std::output` | `Output` | `voyd.std.output.write` |
+| `std::input` | `Input` | `voyd.std.input.read_line` |
+| `std::time` | `Time` | `voyd.std.time.sleep`, `voyd.std.time.monotonic_now`, `voyd.std.time.system_now` |
+| `std::fs` | `Fs` | `voyd.std.fs.read`, `voyd.std.fs.write` |
+| `std::env` | `Env` | `voyd.std.env.get` |
+| `std::log` | `Log` | `voyd.std.log.write` |
+
+`print` appends a line feed before calling `Output::write`. The host should
+write that exact text. An input line without content is `Some { value: "" }`.
+End of input is `None {}`. Environment, file and logging capabilities can
+be installed locally or granted individually through SDK handlers. A grant
+defines its own namespace and access limits. Importing a module grants no
+filesystem or environment access. See [the host representation](../../docs/architecture/data-interop.md)
+for typed arguments and outcomes and [runtime values](../../docs/architecture/runtime-values.md) for
+primitive storage and counters.

@@ -1,29 +1,31 @@
 import type { Operation } from "@voyd-lang/lib/abi.js";
-import type { VoydPackageAdapter } from "@voyd-lang/package-adapter";
+import type { ResolvedPolicy } from "../grants/policy.js";
+import type { SandboxOptions } from "../grants/types.js";
 import type { Primitives, Span } from "../contract.js";
-import type { Clock } from "./clock.js";
 
-export type RunOptions = RequestGrants & {
+export type InvocationOptions = LifecycleOptions & {
   entryName: string;
   args?: readonly unknown[];
   /** JSON uses decimal strings for i64 and canonical base64 for Bytes. */
   argsFormat?: "host" | "json";
 };
 
-export type WasmRunOptions = RunOptions & {
-  wasm: Uint8Array | WebAssembly.Module;
-};
-
-export type RequestGrants = {
-  handlers?: Readonly<Record<string, EffectHandler>>;
-  handlersByLabelSuffix?: Readonly<Record<string, EffectHandler>>;
-  adapters?: readonly VoydPackageAdapter[];
-  capabilities?: readonly string[];
-  primitives?: Primitives;
-  clock?: Clock;
+export type LifecycleOptions = {
   signal?: AbortSignal;
   onDetachedFailure?: (error: unknown) => void;
 };
+
+export type RunOptions = InvocationOptions & SandboxOptions;
+
+export type RequestGrants = LifecycleOptions & {
+  policy?: ResolvedPolicy;
+  primitives?: Primitives;
+};
+
+export type WasmRunOptions = RunOptions &
+  RequestGrants & {
+    wasm: Uint8Array | WebAssembly.Module;
+  };
 
 export type EffectHandler = (control: EffectControl, ...args: any[]) => unknown;
 export type EffectControl = {

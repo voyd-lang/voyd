@@ -130,7 +130,7 @@ function declarations({
         variant.fields.forEach((field) =>
           describe(field, "field", {
             owner: `${decl.name}::${variant.name}`,
-            exported,
+            exported: field.pub,
             type: section(field.type.span),
           }),
         );

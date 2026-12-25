@@ -1,12 +1,12 @@
 trait Code
   fn code() -> i32
-object A {}
-object B {}
+obj A {}
+obj B {}
 impl Code for A
   fn code() -> i32 = 1
 impl Code for B
   fn code() -> i32 = 2
-object Slot<T> { v: T }
+obj Slot<T> { priv v: T }
 trait First
 impl First for A
 trait Pick

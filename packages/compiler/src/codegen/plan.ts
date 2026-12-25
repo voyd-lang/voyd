@@ -85,6 +85,7 @@ export class Program implements Names {
         functions.map((fn) => [fn.id, signature(fn)]),
       ),
       exports: planExports(functions, signature),
+      requirements: view.requirements,
       tests: view.tests,
       instrument: this.instrument,
     };

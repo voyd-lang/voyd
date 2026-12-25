@@ -86,14 +86,25 @@ export function elements(r: Names, types: Types = {}): string {
         (ref.cast (ref $Vec) (local.get $dst)) (local.get $to)
         (ref.cast (ref $Vec) (local.get $src)) (local.get $from) (local.get $n)))
 
+    ;; Recover the concrete vector once on the common reference path.
+    ;; Packed numeric storage still needs width-specific boxing.
     (func $slots.load (param $items (ref array)) (param $i i32) (result eqref)
+      (block $packed
+        (return (array.get $Vec
+          (block $vector (result (ref $Vec))
+            (drop (br_on_cast $vector (ref array) (ref $Vec) (local.get $items)))
+            (br $packed))
+          (local.get $i))))
+      (call $slots.load.packed (local.get $items) (local.get $i)))
+
+    (func $slots.load.packed (param $items (ref array)) (param $i i32) (result eqref)
       ${each(
         ({ type, name }) => `
         (if (ref.test (ref $${name}) (local.get $items))
           (then (return (call $box.${type}
             (array.get $${name} (ref.cast (ref $${name}) (local.get $items)) (local.get $i))))))`,
       )}
-      (call $at (local.get $items) (local.get $i)))
+      unreachable)
 
     (func $slots.store (param $items (ref array)) (param $i i32) (param $value eqref)
       ${each(
@@ -109,7 +120,13 @@ export function elements(r: Names, types: Types = {}): string {
     ;; Unlike a deque an array always appends at its current length.
     (func $array.push.ref (param $place eqref) (param $value eqref)
       (local $ring (ref $Ring)) (local $i i32)
-      (local.set $ring (call $ring.writable (local.get $place) (call $read (local.get $place)) (i32.const 1)))
+      (local.set $ring (call $ring.ref (call $read (local.get $place))))
+      ;; Only shared or full arrays need the general detach/grow path.
+      (if (i32.or (struct.get $Ring $shared (local.get $ring))
+            (i32.eq (struct.get $Ring $length (local.get $ring))
+              (array.len (struct.get $Ring $items (local.get $ring)))))
+        (then (local.set $ring
+          (call $ring.writable (local.get $place) (local.get $ring) (i32.const 1)))))
       (local.set $i (struct.get $Ring $length (local.get $ring)))
       (call $put (struct.get $Ring $items (local.get $ring)) (local.get $i) (local.get $value))
       (struct.set $Ring $length (local.get $ring) (i32.add (local.get $i) (i32.const 1))))
@@ -135,6 +152,10 @@ const copyAcrossLayouts = `
  * into a reference array, so check the actual storage before the write. */
 function nativeAccess({ type, name }: Width): string {
   return `
+    (func $array.at.${type} (param $s i32) (param $source eqref) (param $i i32) (result ${type})
+      (call $array.item.${type}
+        (call $array.checkIndex (local.get $s) (local.get $source) (local.get $i)) (local.get $i)))
+
     (func $slots.unpack.${type} (param $items (ref $Vec)) (result (ref array))
       (local $out (ref $${name})) (local $i i32)
       (local.set $out (array.new_default $${name} (array.len (local.get $items))))

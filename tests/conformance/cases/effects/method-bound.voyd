@@ -4,7 +4,7 @@ trait Clock
 trait Stamp
   fn stamp(self): Clock -> i32
 
-object Shop {}
+obj Shop {}
 impl Stamp for Shop
   fn stamp(self): () -> i32 = Clock::now()
 

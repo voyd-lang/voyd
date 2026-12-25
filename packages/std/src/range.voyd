@@ -1,18 +1,6 @@
 //! Ranges carry typed endpoints. An omitted endpoint is useful for slicing.
 
-use std::traits::StdCursor
-
 /// Endpoint information created by the range operators.
+/// Bounded i32 and i64 ranges support the Sequence methods.
 @intrinsic(id: "range")
-pub object Range<T> {}
-
-@intrinsic(id: "iter")
-fn cursor<T>(bounds: Range<T>) -> StdCursor<T>
-
-impl Sequence<i32> for Range<i32>
-  fn iter(self) -> Iterator<i32>
-    cursor(self)
-
-impl Sequence<i64> for Range<i64>
-  fn iter(self) -> Iterator<i64>
-    cursor(self)
+pub obj Range<T> {}

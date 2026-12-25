@@ -206,6 +206,23 @@
       ]
     },
     {
+      "id": "effects.edit-factory",
+      "entry": "cases/effects/edit-factory.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.edit-factory.rejected",
+          "title": "an in-place edit cannot request an external effect in its default factory",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "effect",
+            "at": "default: () => Supply::number()",
+            "mentions": ["effect row"]
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.erased-callback",
       "entry": "cases/effects/erased-callback.voyd",
       "modes": ["debug", "optimized"],
@@ -495,6 +512,24 @@
       ]
     },
     {
+      "id": "effects.exported-alias",
+      "entry": "cases/effects/exported-alias.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.exported-alias.rejected",
+          "title": "a method inheriting visibility from an exported record alias must declare concrete effects",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "effect",
+            "at": "elapsed",
+            "exact": true,
+            "mentions": ["Clock"]
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.inferred-export",
       "entry": "cases/effects/inferred-export.voyd",
       "modes": ["debug", "optimized"],
@@ -506,6 +541,23 @@
             "kind": "diagnostic",
             "code": "effect",
             "at": "pub fn combine<T>(work: fn() -> T) -> (i32, T)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.insertion-loan",
+      "entry": "cases/effects/insertion-loan.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.insertion-loan.rejected",
+          "title": "a suspended entry factory keeps the dictionary on exclusive loan",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "access",
+            "at": "items[1] = 3",
+            "mentions": ["exclusive access", "items"]
           }
         }
       ]
@@ -1238,6 +1290,23 @@
       ]
     },
     {
+      "id": "modules.edit-cycle",
+      "entry": "cases/modules/edit-cycle.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "modules.edit-cycle.rejected",
+          "title": "a default factory cannot recursively initialize its own module constant",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "let value: i32 = compute()",
+            "mentions": ["Cyclic", "value"]
+          }
+        }
+      ]
+    },
+    {
       "id": "modules.forwarding",
       "entry": "cases/modules/forwarding/pkg.voyd",
       "modes": ["debug", "optimized"],
@@ -1249,6 +1318,15 @@
           "expect": {
             "kind": "equals",
             "value": 418
+          }
+        },
+        {
+          "id": "modules.forwarding.measure",
+          "title": "a private helper and a public trait implementation infer effects within the trait bound",
+          "entryName": "measure",
+          "expect": {
+            "kind": "equals",
+            "value": 42
           }
         }
       ]
@@ -1303,6 +1381,23 @@
       ]
     },
     {
+      "id": "modules.insert-hash-cycle",
+      "entry": "cases/modules/insert-hash-cycle.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "modules.insert-hash-cycle.rejected",
+          "title": "conditional insertion checks dependencies in a custom key hash",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "let value: i32 = build()",
+            "mentions": ["Cyclic", "value"]
+          }
+        }
+      ]
+    },
+    {
       "id": "modules.internal-path",
       "entry": "cases/modules/internal-path/main.voyd",
       "modes": ["debug", "optimized"],
@@ -1340,12 +1435,36 @@
       "modes": ["debug", "optimized"],
       "cases": [
         {
+          "id": "modules.packages.extension-scope",
+          "title": "a local extension cannot change a dependency's concrete or specialized method calls",
+          "entryName": "extension_scope",
+          "expect": { "kind": "equals", "value": 16 }
+        },
+        {
           "id": "modules.packages.construction",
           "title": "a re-exported generic receiver retains its public constructor and trait",
           "entryName": "construction",
           "expect": {
             "kind": "equals",
             "value": 10
+          }
+        },
+        {
+          "id": "modules.packages.members",
+          "title": "a public type exposes fields, static values and generic methods while keeping its helpers local",
+          "entryName": "members",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "modules.packages.overrides",
+          "title": "private types and traits can expose individual fields and methods on returned values",
+          "entryName": "overrides",
+          "expect": {
+            "kind": "equals",
+            "value": 42
           }
         },
         {
@@ -1398,6 +1517,90 @@
             "kind": "diagnostic",
             "code": "resolve",
             "at": "fn unwrap(value: Optional<i32>) -> i32"
+          }
+        }
+      ]
+    },
+    {
+      "id": "modules.private-parent-field",
+      "entry": "cases/modules/private-parent-field.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "modules.private-parent-field.rejected",
+          "title": "returning an unexported object does not expose its unmarked fields",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "access",
+            "at": "values::make().count",
+            "mentions": ["private", "count"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "modules.private-parent-method",
+      "entry": "cases/modules/private-parent-method.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "modules.private-parent-method.rejected",
+          "title": "an impl before its private target inherits module visibility",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "access",
+            "at": "values::make().count()",
+            "mentions": ["private", "count"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "modules.private-trait-method",
+      "entry": "cases/modules/private-trait-method.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "modules.private-trait-method.rejected",
+          "title": "a public receiver cannot expose an unmarked private trait implementation",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "access",
+            "at": "values::Item {}.code()",
+            "mentions": ["private", "Read"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "modules.private-variant-field",
+      "entry": "cases/modules/private-variant-field.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "modules.private-variant-field.rejected",
+          "title": "a public union keeps private variant fields out of external patterns",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "access",
+            "at": "Created { id }",
+            "mentions": ["id"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "modules.unexported-type",
+      "entry": "cases/modules/unexported-type.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "modules.unexported-type.rejected",
+          "title": "explicit public members do not export their enclosing type",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "use self::values::Item"
           }
         }
       ]
@@ -1716,6 +1919,15 @@
           }
         },
         {
+          "id": "runtime.inference.sequence-argument",
+          "title": "a concrete sequence supplies a callback input and retains exact method priority in a generic body",
+          "entryName": "sequence_argument",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
           "id": "runtime.inference.mutable-union",
           "title": "a narrowed read retains the declared writable slot",
           "entryName": "mutable_union",
@@ -1928,6 +2140,15 @@
           }
         },
         {
+          "id": "runtime.keys.collection-equality",
+          "title": "set and dictionary membership uses key equality, payloads and deque elements use value equality",
+          "entryName": "collection_equality",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
           "id": "runtime.keys.projections",
           "title": "the same declared view supplies equality in either direction across shapes, witnesses and unions",
           "entryName": "projections",
@@ -2122,6 +2343,24 @@
           }
         },
         {
+          "id": "runtime.storage.nested-edits",
+          "title": "exclusive edits preserve saved outer collections, repeated slots, captured values and range copies",
+          "entryName": "nested_edits",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.storage.lazy-insertion",
+          "title": "a missing key can wait for the factory while a present key skips it",
+          "entryName": "lazy_insertion",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
           "id": "runtime.storage.reserved-storage",
           "title": "capacity hints keep arrays and dictionaries empty and preserve growth and snapshots",
           "entryName": "reserved_storage",
@@ -2155,6 +2394,24 @@
           "expect": {
             "kind": "panic",
             "reason": "capacity"
+          }
+        },
+        {
+          "id": "runtime.storage.suspended-edit",
+          "title": "an exclusive element edit cannot suspend through a local handler",
+          "entryName": "suspended_edit",
+          "expect": {
+            "kind": "panic",
+            "reason": "cannot suspend"
+          }
+        },
+        {
+          "id": "runtime.storage.suspended-default",
+          "title": "the default factory of an exclusive edit cannot suspend either",
+          "entryName": "suspended_default",
+          "expect": {
+            "kind": "panic",
+            "reason": "cannot suspend"
           }
         },
         {
@@ -2378,7 +2635,7 @@
           "expect": {
             "kind": "diagnostic",
             "code": "parse",
-            "at": "object Child: Parent { n: i32 }"
+            "at": "obj Child: Parent { n: i32 }"
           }
         }
       ]
@@ -2416,6 +2673,40 @@
       ]
     },
     {
+      "id": "syntax.private-function",
+      "entry": "cases/syntax/private-function.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "syntax.private-function.rejected",
+          "title": "a module-level function cannot use the private member modifier",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "parse",
+            "at": "priv",
+            "exact": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "syntax.private-record",
+      "entry": "cases/syntax/private-record.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "syntax.private-record.rejected",
+          "title": "a structural record cannot declare a private field",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "parse",
+            "at": "priv",
+            "exact": true
+          }
+        }
+      ]
+    },
+    {
       "id": "syntax.unclosed-element",
       "entry": "cases/syntax/unclosed-element.voyd",
       "modes": ["debug", "optimized"],
@@ -2427,6 +2718,23 @@
             "kind": "diagnostic",
             "code": "parse",
             "at": "<section><h2>Title</section>"
+          }
+        }
+      ]
+    },
+    {
+      "id": "syntax.visibility-conflict",
+      "entry": "cases/syntax/visibility-conflict.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "syntax.visibility-conflict.rejected",
+          "title": "a member cannot have two visibility modifiers",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "parse",
+            "at": "priv",
+            "exact": true
           }
         }
       ]
@@ -2512,6 +2820,23 @@
             "at": "i32",
             "code": "trait",
             "mentions": ["item", "requirement", "U"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "traits.private-requirement",
+      "entry": "cases/traits/private-requirement.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "traits.private-requirement.rejected",
+          "title": "an implementation cannot narrow a public trait requirement",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "trait",
+            "at": "priv fn get(self) -> i32 = 7",
+            "mentions": ["private"]
           }
         }
       ]
@@ -2828,6 +3153,23 @@
             "code": "type",
             "at": "Dict<Read, i32>",
             "mentions": ["Eq", "Hash"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.dictionary-values",
+      "entry": "cases/typing/dictionary-values.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.dictionary-values.rejected",
+          "title": "dictionary equality requires comparable values even for empty tables",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "items == items",
+            "mentions": ["no equality", "Dict"]
           }
         }
       ]
@@ -3483,6 +3825,23 @@
             "at": "Service::load",
             "code": "access",
             "mentions": ["private"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.table-hash",
+      "entry": "cases/typing/table-hash.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.table-hash.rejected",
+          "title": "deriving equality for a dictionary does not confer a structural hash",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "Set<Dict<i32, i32>>",
+            "mentions": ["Hash"]
           }
         }
       ]

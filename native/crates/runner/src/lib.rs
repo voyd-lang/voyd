@@ -1,10 +1,11 @@
 //! Command support shared by the portable Wasm runner and embedded images.
 //! Embedders can supply their own capabilities and Tokio runtime directly.
+mod policy;
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use serde_json::Value;
 use std::path::PathBuf;
-pub use voyd_runtime::{Action, Adapter, Adapters, Grants, Registry, Runtime};
+pub use voyd_runtime::{Action, Adapter, AdapterGrant, Adapters, Grants, Registry, Runtime};
 #[cfg(feature = "components")]
 pub use voyd_wasmtime::Portable;
 pub use voyd_wasmtime::{Collection, Guest, Program};
@@ -20,50 +21,28 @@ pub struct Options {
     #[arg(long, default_value = "[]")]
     args: String,
     /// Report counters for an instrumented program.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "serve")]
     measure: bool,
-    /// Grant stdout to the entry.
+    /// Allow this invocation to register routes and bind one HTTP listener.
     #[arg(long)]
-    allow_output: bool,
-    /// Grant line input to the entry.
-    #[arg(long)]
-    allow_input: bool,
-    /// Grant the clock to the entry.
-    #[arg(long)]
-    allow_time: bool,
-    /// Grant a linked interface to the entry.
-    #[arg(long)]
-    allow_adapter: Vec<String>,
-    /// Permit an adapter capability at the entry.
-    #[arg(long)]
-    allow_capability: Vec<String>,
-    /// Grant a linked interface to HTTP handlers.
-    #[arg(long)]
-    request_adapter: Vec<String>,
-    /// Permit an adapter capability in HTTP handlers.
-    #[arg(long)]
-    request_capability: Vec<String>,
+    serve: bool,
+    #[command(flatten)]
+    permissions: policy::Permissions,
     /// Listen address for HTTP.
-    #[arg(long, default_value = "127.0.0.1")]
+    #[arg(long, requires = "serve", default_value = "127.0.0.1")]
     host: String,
     /// Override the app's port. Use 0 for a free port.
-    #[arg(long)]
+    #[arg(long, requires = "serve")]
     port: Option<u16>,
     /// Serve a browser module for VX hydration.
-    #[arg(long)]
+    #[arg(long, requires = "serve")]
     client: Option<PathBuf>,
-    /// Disable the OpenAPI endpoint.
-    #[arg(long)]
-    no_openapi: bool,
+    /// Publish the generated document at /openapi.json.
+    #[arg(long, requires = "serve")]
+    openapi: bool,
     /// HTTP request body limit in bytes.
-    #[arg(long,default_value_t=1024*1024)]
+    #[arg(long,requires="serve",default_value_t=1024*1024)]
     max_body_bytes: usize,
-    /// Grant stdout to request handlers.
-    #[arg(long)]
-    request_output: bool,
-    /// Grant the clock to request handlers.
-    #[arg(long)]
-    request_time: bool,
 }
 
 #[cfg(feature = "compiler")]
@@ -72,9 +51,6 @@ pub struct Options {
 struct FileOptions {
     /// A compiled .wasm file.
     file: PathBuf,
-    /// Allow the entry to register routes and start HTTP.
-    #[arg(long)]
-    serve: bool,
     /// Install one interface from an import-free provider. Grants are separate.
     #[arg(long, value_names = ["INTERFACE", "FILE"], num_args = 2)]
     #[cfg(feature = "components")]
@@ -88,7 +64,7 @@ pub fn file(install: impl FnOnce(&mut Registry) -> Result<()>) -> Result<()> {
     let wasm = std::fs::read(&opts.file)
         .with_context(|| format!("Cannot read {}", opts.file.display()))?;
     let program = Program::compile(&wasm, Collection::default())?;
-    execute_with(program, opts.options, opts.serve, |registry| {
+    execute_with(program, opts.options, |registry| {
         install(registry)?;
         #[cfg(feature = "components")]
         {
@@ -109,8 +85,7 @@ pub fn file(install: impl FnOnce(&mut Registry) -> Result<()>) -> Result<()> {
     })
 }
 
-/// Embedded programs with an HttpServer entry are themselves server
-/// executables. The general file runner requires an explicit listener grant.
+/// Embedded images accept the same explicit listener and grant options.
 pub fn embedded(load: impl FnOnce() -> Result<Program>) -> Result<()> {
     embedded_with(load, |_| Ok(()))
 }
@@ -120,24 +95,31 @@ pub fn embedded_with(
     install: impl FnOnce(&mut Registry) -> Result<()>,
 ) -> Result<()> {
     let opts = Options::parse();
-    let program = load()?;
-    let serve = program
-        .metadata()
-        .entry(&opts.entry)?
-        .effects
-        .iter()
-        .any(|id| id == "pkg::web::HttpServer");
-    execute_with(program, opts, serve, install)
+    execute_with(load()?, opts, install)
 }
 
-pub fn execute(program: Program, opts: Options, serve: bool) -> Result<()> {
-    execute_with(program, opts, serve, |_| Ok(()))
+/// Each CLI invocation owns this process. A separate watchdog thread can
+/// stop a non-yielding Wasm loop even while the Tokio thread is blocked.
+fn deadline(ms: usize) -> Result<std::sync::mpsc::Sender<()>> {
+    let (send, receive) = std::sync::mpsc::channel();
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(ms as u64);
+    std::thread::Builder::new()
+        .name("voyd-deadline".into())
+        .spawn(move || {
+            if matches!(
+                receive.recv_timeout(end.saturating_duration_since(std::time::Instant::now())),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            ) {
+                eprintln!("Voyd execution exceeded timeoutMs ({ms})");
+                std::process::exit(1);
+            }
+        })?;
+    Ok(send)
 }
 
 fn execute_with(
     program: Program,
     opts: Options,
-    serve: bool,
     install: impl FnOnce(&mut Registry) -> Result<()>,
 ) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -146,33 +128,22 @@ fn execute_with(
     runtime.block_on(async move {
         let mut registry = Registry::default();
         install(&mut registry)?;
+        let policy = opts
+            .permissions
+            .resolve(&registry, opts.serve, opts.measure)?;
         registry.check(program.metadata())?;
-        let mut grants = Grants::default();
-        grants.adapters = registry.grant(&opts.allow_adapter, &opts.allow_capability)?;
-        if opts.allow_output {
-            if opts.measure {
-                grants.write_to(std::io::stderr())?
-            } else {
-                grants.output()?
-            }
+        let grants = policy.run;
+        if opts.measure {
+            ensure!(
+                program.metadata().instrument,
+                "Expected an instrumented Voyd program"
+            );
         }
-        if opts.allow_input {
-            grants.input()?;
-        }
-        if opts.allow_time {
-            grants.clock()?;
-        }
+        let _watchdog = policy.deadline.map(deadline).transpose()?;
         let args: Vec<Value> =
             serde_json::from_str(&opts.args).context("--args expects a JSON array")?;
-        let web = if serve {
-            let mut request = Grants::default();
-            request.adapters = registry.grant(&opts.request_adapter, &opts.request_capability)?;
-            if opts.request_output {
-                request.output()?;
-            }
-            if opts.request_time {
-                request.clock()?;
-            }
+        let web = if opts.serve {
+            let request = policy.request;
             let client = opts.client.map(std::fs::read).transpose()?.map(Into::into);
             Some(Web::new(WebOptions {
                 host: opts.host,
@@ -180,19 +151,10 @@ fn execute_with(
                 client,
                 request,
                 max_body_bytes: opts.max_body_bytes,
-                expose_openapi: !opts.no_openapi,
+                expose_openapi: opts.openapi,
                 listening: Box::new(|addr| println!("Listening on http://{addr}")),
             }))
         } else {
-            ensure!(
-                opts.port.is_none()
-                    && opts.client.is_none()
-                    && opts.request_adapter.is_empty()
-                    && opts.request_capability.is_empty()
-                    && !opts.request_output
-                    && !opts.request_time,
-                "Listener options require an HTTP server"
-            );
             None
         };
         let app = Runtime::new(program.instantiate()?);

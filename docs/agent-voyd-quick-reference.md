@@ -1,31 +1,30 @@
 # Voyd quick reference
 
-Use the [language overview](../voyd-rewrite/voyd-language-overview.md) for semantics and the [native tests](../voyd-rewrite/language.voyd) for complete runnable examples. The compiler, SDK, editor and playground use the same language. Check the [testing guide](testing/README.md) before changing coverage.
+Each example runs as a standalone file with `node apps/cli/bin/vt.js run file.voyd`. Replace `run` with `test` or `check` as needed.
 
-## Start with a file
-
-Use two spaces for an indented block. Calls take parentheses. Blocks produce their last expression. Align clauses with their head and put a colon after each condition, pattern, test title or callback head.
+## Expressions and calls
 
 ```voyd
-fn distance(a: i32, b: i32) -> i32
-  if a > b then: a - b else: b - a
+fn greet({ name?: String }) -> String
+  let who = name ?? "world"
+  "Hello, ${who}"
 
-pub fn main() -> i32 = distance(8, 50)
+pub fn main() -> String = greet(name: "Ada")
 
-test "distance is symmetric":
-  assert(distance(4, 9) == distance(9, 4))
+test "omitted name":
+  assert(greet() == "Hello, world")
 ```
 
-Run a standalone file with `node apps/cli/bin/vt.js --run path/to/main.voyd`. Run its tests with `node apps/cli/bin/vt.js test path/to/main.voyd --fail-empty-tests`. Use `--opt` for release and `--check` to inspect a source error without running the program.
+- Indent two spaces. A block returns its last expression. Write `if n < 0 then: -n else: n` or use indented bodies after `if n < 0:` and `else:`. Use `and`, `or`, `not`.
+- Braces declare labels. `name?: String` binds an `Optional<String>`, while `name: String = "world"` binds a `String`. Evaluate supplied arguments in written order, then defaults in parameter order.
+- Literals default to `i32` or `f64`. Use `42i64` for a literal and `to_i64(n)` for a typed value. Integer overflow panics unless you use wrapping operations. `0..5` excludes 5 and `0..=5` includes it.
+- Dot calls try inherent methods, trait methods, then visible free functions. Expected results can fill missing type arguments after selection but cannot break ties.
+- Methods defined with a type travel with it. Import a separate module's extensions where you use them. Specializing a generic keeps the lookup scope of the original call.
 
-Whole numbers default to `i32`, fractional literals to `f64`. A suffix or expected type can select a width for a literal. Use `to_i64`, `to_i32`, `to_f32` and `to_f64` for explicit conversions. Integer overflow panics in both builds. Use `wrapping_add`, `wrapping_sub` or `wrapping_mul` for deliberate wraparound. Boolean expressions use `and`, `or` and `not`. A half-open range uses `..` and an inclusive range uses `..=`.
-
-## Values and permission
-
-An `object` introduces a nominal type. A `type` is a transparent alias. A structural parameter accepts a wider value whose required fields are visible. Generic constraints can combine records and traits with `&`. A writable parameter must preserve the actual storage type. A `~` immediately before the argument lends that storage exclusively for one call.
+## Values, loans and sharing
 
 ```voyd
-object Point { x: i32, y: i32 }
+obj Point { x: i32, y: i32 }
 type XY = { x: i32, y: i32 }
 
 fn reset<T: XY>(~point: T) -> void
@@ -36,14 +35,30 @@ pub fn main() -> i32
   var p = Point { x: 12, y: 30 }
   let saved = () => p.x + p.y
   reset(~p)
-  saved()
+  saved()  // 42
 ```
 
-Use `let` for an immutable binding, `var` for writable storage and `Ref(value)` for shared identity. Captures, ordinary arguments, field storage, iteration and returns preserve values. Read a shared cell with `get()` and call `update() do(~value):` for a synchronous edit. A callback inside an update may never suspend. The only implicit writable argument is the receiver in dot syntax. A method taking `~self` may declare `-> ~self` to keep a chain on that receiver.
+- `obj` means **object** and declares a nominal type. `type` aliases an existing type. Structural reads accept extra visible fields. Writable storage must match exactly. `T: XY` preserves the caller’s type.
+- `let` binds a value and `var` permits writes. Closures capture snapshots. Lend storage exclusively with `~` at declaration and call. Only a dot receiver gets an implicit `~`.
+- With `let cell = Ref(0)`, copies share storage. Read with `cell.get()`. The callback in `cell.update() do(~value):` must have an empty effect row and never suspend. A locally handled operation can still suspend.
 
-Use `Array<i32>(capacity: n)` or `Dict<String, i32>(capacity: n)` to reserve space for a known count. Both start empty.
+## Collections
 
-## Variants, absence and failure
+```voyd
+pub fn main() -> i32
+  let groups = (0..6).reduce_into(Dict<i32, Array<i32>>()) do(~acc, n):
+    acc.update_or_insert(n % 2, default: () => Array<i32>()) do(~row):
+      row.push(n)
+  groups[1]?.len() ?? 0  // 3
+```
+
+- Use `Array<i32>(capacity: n)` or `Dict<String, i32>(capacity: n)` to reserve space for a known count. Both start empty.
+- Array and dictionary `get` and integer or key subscripts return optionals. Use `items.at(i)` for a checked array read, `items.insert(x, at: i)`, `items.remove(at: i)` and `items.split_off(at: i)` to edit in order.
+- Use `update(key, edit)` to lend an existing element. It returns false on a miss. Edits and `update_or_insert` defaults must finish synchronously. `try_insert_with(key, make)` accepts an effectful factory that runs only on a miss.
+- Sequence methods start fresh. Iterator methods consume from the current position. Use `find`, `any`, `all`, `position`, `filter_map` and `collect` on either. A `Dict` yields `DictEntry` values. See [collections](../packages/std/README.md#collections) for costs and conversions.
+- Pair custom `Eq` with `Hash` on the same identity fields. `self.id.hash(into: into)` delegates to the field's hash. `Hasher.write(bytes: data)` accepts `Bytes` or checked byte integers.
+
+## Variants and failure
 
 ```voyd
 union Event
@@ -56,40 +71,35 @@ fn selection(event: Event) -> Optional<i32>
     Cancelled: None {}
 
 pub fn main() -> i32
-  let event: Event = Event::Selected { id: 42 }
-  selection(event) ?? 0
+  selection(Event::Selected { id: 42 }) ?? 0
 ```
 
-A union is identified by its set of nominal alternatives. Qualified members from two separately declared families are distinct. Match exhaustively, or add `else:`. An `is` test narrows a read. Use `?.` for optional fields or methods, `??` for a lazy fallback, and postfix `?` to return a compatible failure from the enclosing function. A `Result<T, E>` has `Ok { value }` and `Err { error }`. Reserve `panic` for unrecoverable failures.
+Use `type Pet = Cat | Dog` for existing nominal alternatives. `union` declares new ones. Match exhaustively or add `else:`. Use `is` to narrow a read, `?.` to chain through an optional and `??` for a lazy fallback. Postfix `?` unwraps `Some` or `Ok`. On `None` or `Err` it exits the innermost function or closure, whose return type must be compatible. Construct results with `Ok { value: x }` or `Err { error: e }`.
 
-## Calls and capabilities
+## Traits and effects
 
 ```voyd
 trait Clock
   fn now(self) -> i64
 
-object Fixed { time: i64 }
+obj Fixed { time: i64 }
 impl Clock for Fixed
   fn now(self) -> i64 = self.time
 
-fn read<T>(work: fn() -> T) -> T
-  work()
-
-fn later({ by seconds: i64 = 1i64 }): Clock -> i64
-  read(() => Clock::now()) + seconds
+fn read<T>(work: fn() -> T) -> T = work()
 
 pub fn main(): () -> i64
-  with Clock = Fixed { time: 40i64 }
-    later(by: 2i64)
+  with Clock = Fixed { time: 42i64 }
+    read(() => Clock::now())
 ```
 
-- Parameters in braces take labels. An optional label uses `?`. A default may read earlier arguments. Evaluate supplied arguments in written order and omitted defaults in parameter order.
-- Dot lookup checks inherent methods, trait methods, then visible free functions. The expected result can fill a missing type argument after selection. Function values use `fn(T) -> U`. A trailing `do(x):` supplies a callback.
-- A trait value dispatches through its stored implementation. `Clock::now()` requests the operation from the surrounding context. `with` installs a scoped copy. Ordinary bodies infer effects. A trait requirement without a row promises `: ()`. An exported function names each concrete capability it adds. An omitted callback row forwards the caller's requirements.
-- Under `try`, line up operation clauses with the `try` keyword. Each normal path of a tail clause ends in exactly one `tail(...)`. A `resume fn` clause may resume zero or one time. `try open` forwards uncovered operations outward. Both kinds can suspend.
+- `clock.now()` uses a receiver. `Clock::now()` requests an operation. `with` installs a scoped implementation.
+- Without an effect row, ordinary bodies infer effects and trait requirements promise `: ()`. A callback parameter like `fn() -> T` forwards the supplied callback’s requirements when called. Package exports must name concrete capabilities they add.
+- Align handler clauses with `try`. Each normal path in `Clock::now(tail):` ends in one `tail(...)`. A `resume fn` operation allows zero or one resumption. `try open` forwards unhandled operations.
 
-## Modules and tools
+## Modules and public APIs
 
-A file is a module. Export declarations and fields with `pub`. Use `pub use self::geometry::{ Point, origin }` in `pkg.voyd` to expose a package API. Import a dependency with `use pkg::name::item`. [The prelude](../packages/std/src/prelude.voyd) supplies the common names. Other modules use explicit imports, for example `use std::msgpack::{ encode, decode }`. An external operation requires its adapter grant. For output use the `output::Output` capability and the CLI's `--allow-output` flag.
-
-The [Reading Room application](../examples/reading-room/src/main.voyd) demonstrates typed routes and HTML. Standard HTML elements come from `use std::vx::all`. [The web guide](rewrite/web.md) covers registration and request effects. [The SDK guide](../packages/sdk/README.md) covers in-memory source, grants, data boundaries and cancellation.
+- Module declarations need `pub` to be exported. Fields and `impl` methods inherit the type’s visibility, including constructors and static methods. In `pub obj Person { priv id: i32, name: String }`, callers can read `name`. Only the declaring module can access `id`. Use `priv fn` for private methods. On a private type, `pub` exposes an individual field or method while keeping the type name private. See [visibility and exports](../packages/reference/docs/language.md#visibility-and-exports) for variants and traits.
+- `src::` starts at the source root, `self::` at the current module and `pkg::` at a dependency. Re-export with `pub use self::geometry::{ Point, origin }` in `pkg.voyd`. See the [prelude](../packages/std/src/prelude.voyd) for automatic imports.
+- Use `snake_case` for functions and operations and `UpperCamelCase` for types. Prefer labels for ambiguous arguments and calls with more than two non-receiver arguments. Pair public `StringSlice` parameters with forwarding `String` overloads.
+- Publish host contracts with `@capability(id: "owner.package.name")` on a public trait. Pin overloads with distinct `@operation` IDs. Switching from legacy `@effect` can change inferred IDs. See [host bindings](../packages/reference/docs/sdk.md#publishing-a-capability). For `print`, declare `output::Output` on the entry and grant `--grant output`.

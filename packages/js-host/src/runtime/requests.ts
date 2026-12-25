@@ -118,6 +118,7 @@ function service({ ctx, handle, site, index }: Request): unknown {
     throw new UnhandledCapabilityError(
       `No grant for Voyd primitive ${op}`,
       site.span,
+      { service: op },
     );
   const result = primitives[op](ctx, site, args);
   return waitFor(ctx, result) ?? result;

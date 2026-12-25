@@ -1,6 +1,16 @@
-import type { Artifact, Site, Span, TypeId } from "@voyd-lang/lib/abi.js";
+import type {
+  Artifact,
+  Operation,
+  Site,
+  Span,
+  TypeId,
+} from "@voyd-lang/lib/abi.js";
 export type { Artifact, Site, Span, TypeId };
-export { visitTargets, visitWitnesses } from "./references.js";
+export {
+  isRouteRegistration,
+  visitTargets,
+  visitWitnesses,
+} from "./references.js";
 /** Backend input. Types are canonical and every call has one resolved target.
  * Variables identify slots within a function. A writable place is an explicit
  * value of type "$place". Branches can terminate with type "never". */
@@ -28,8 +38,8 @@ export type FunctionView = {
   debugName?: string;
   /** Public entry names, including aliases of the same declaration. */
   exportNames: string[];
-  /** An adapter contract remains visible even in an overload family. */
-  exportedExternal?: boolean;
+  /** Qualified public adapter key, even in an overload family with no entry. */
+  exportedExternal?: string;
   span: Span;
   effects: string[];
   params: TypeId[];
@@ -41,4 +51,14 @@ export type ProgramCodegenView = {
   functions: FunctionView[];
   types: Artifact["types"];
   tests: Artifact["tests"];
+  /** Public declarations, including unused operations and marker traits.
+   * Bindings are generated from these declarations, never from call sites. */
+  capabilities?: PublicCapability[];
+  requirements?: Artifact["requirements"];
+};
+export type PublicCapability = {
+  name: string;
+  id: string;
+  operations: { name: string; arguments: string[]; operation: Operation }[];
+  unsupported: string[];
 };

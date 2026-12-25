@@ -40,9 +40,11 @@ describe("parser source contract", () => {
       "  ) -> void",
       "  /// Detached by a blank line",
       "",
-      "  pub object Parcel {",
+      "  pub obj Parcel {",
       "    /// A label",
-      "    pub name?: String",
+      "    name?: String",
+      "    /// Local tracking number",
+      "    priv number: i32",
       "  }",
     ].join("\r\n");
     const module = read(source);
@@ -64,7 +66,10 @@ describe("parser source contract", () => {
     });
     expect(parcel.doc).toBeUndefined();
     expect(parcel).toMatchObject({
-      fields: [{ optional: true, pub: true, name: "name", doc: "A label" }],
+      fields: [
+        { optional: true, pub: true, name: "name", doc: "A label" },
+        { pub: false, name: "number", doc: "Local tracking number" },
+      ],
     });
   });
 

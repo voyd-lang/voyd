@@ -1,13 +1,13 @@
 //! Fallible operations with a typed explanation of failure.
 
 /// A value-bearing representation of an empty result.
-pub object Unit {}
+pub obj Unit {}
 
 /// A successful outcome.
-pub object Ok<T> { pub value: T }
+pub obj Ok<T> { value: T }
 
 /// An unsuccessful outcome with its explanation.
-pub object Err<E> { pub error: E }
+pub obj Err<E> { error: E }
 
 /// Either a successful value or a recoverable error.
 pub type Result<T, E> = Ok<T> | Err<E>

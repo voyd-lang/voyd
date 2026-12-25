@@ -104,7 +104,7 @@ export function call(b: Body, e: Expression<"call">, expected?: Ty): Value {
       expected,
     );
     const groups = b.catalog
-      .methods(type, "init")
+      .methods(type, "init", { from: module })
       .map((g) => g.filter((c) => !instance(c)));
     if (groups.some((g) => g.length)) {
       // A user initializer may return an argument or a module constant.
@@ -184,6 +184,7 @@ export function methodCandidates(b: Body, receiver: Ty, site: MethodSite) {
   const name = site.method ?? site.name;
   const { inputs } = site;
   const groups = b.catalog.methods(receiver, name, {
+    from: b.scope.module,
     selected: site.trait ?? bound?.trait,
     filter: (trait) =>
       methodSearch(b, trait, {

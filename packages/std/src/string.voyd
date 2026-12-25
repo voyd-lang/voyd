@@ -2,10 +2,10 @@
 
 /// A stable span whose lifetime keeps its backing text alive.
 @intrinsic(id: "string_slice")
-pub object StringSlice {}
+pub obj StringSlice {}
 
 /// Invalid UTF-8 input.
-pub object Utf8Error { pub message: String }
+pub obj Utf8Error { message: String }
 
 /// Decode bytes strictly without replacing malformed sequences.
 @intrinsic(id: "string_from_utf8")
@@ -14,142 +14,182 @@ pub fn from_utf8(bytes: Bytes) -> Result<String, Utf8Error>
 impl String
   /// Count UTF-8 bytes.
   @intrinsic(id: "string_byte_len")
-  pub fn byte_len(self) -> i32
+  fn byte_len(self) -> i32
 
   /// Count Unicode scalar values.
   @intrinsic(id: "string_rune_len")
-  pub fn rune_len(self) -> i32
+  fn rune_len(self) -> i32
 
   /// Read one UTF-8 byte, including the interior bytes of a scalar.
   @intrinsic(id: "string_byte_at")
-  pub fn byte_at(self, index: i32) -> Optional<i32>
+  fn byte_at(self, index: i32) -> Optional<i32>
 
   /// Encode the text as UTF-8.
   @intrinsic(id: "string_to_bytes")
-  pub fn to_bytes(self) -> Bytes
+  fn to_bytes(self) -> Bytes
 
   /// View the complete string as a stable slice.
   @intrinsic(id: "string_as_slice")
-  pub fn as_slice(self) -> StringSlice
+  fn as_slice(self) -> StringSlice
 
   /// Select a span in Unicode scalar units.
   @intrinsic(id: "string_slice")
-  pub fn slice(self, { runes: i32, len: i32 }) -> StringSlice
+  fn slice(self, { runes: i32, len: i32 }) -> StringSlice
 
   /// Select a span in bytes. Both endpoints must be scalar boundaries.
   @intrinsic(id: "string_slice_bytes")
-  pub fn slice(self, { bytes: i32, len: i32 }) -> StringSlice
+  fn slice(self, { bytes: i32, len: i32 }) -> StringSlice
 
   /// Check for an empty string.
-  pub fn is_empty(self) -> bool
+  fn is_empty(self) -> bool
     self.byte_len() == 0
 
-  /// Check the initial bytes of a string.
-  pub fn starts_with(self, prefix: StringSlice) -> bool
+  /// Test the beginning of the text.
+  fn starts_with(self, prefix: StringSlice) -> bool
+    self.as_slice().starts_with(prefix)
+
+  fn starts_with(self, prefix: String) -> bool
+    self.as_slice().starts_with(prefix)
+
+  /// Test the end of the text.
+  fn ends_with(self, suffix: StringSlice) -> bool
+    self.as_slice().ends_with(suffix)
+
+  fn ends_with(self, suffix: String) -> bool
+    self.as_slice().ends_with(suffix)
+
+  /// Return the byte offset of the first match, or None.
+  fn find(self, substring: StringSlice) -> Optional<i32>
+    self.as_slice().find(substring)
+
+  fn find(self, substring: String) -> Optional<i32>
+    self.as_slice().find(substring)
+
+  /// Test whether the supplied text occurs anywhere.
+  fn contains(self, substring: StringSlice) -> bool
+    self.as_slice().contains(substring)
+
+  fn contains(self, substring: String) -> bool
+    self.as_slice().contains(substring)
+
+  /// Split on non-overlapping delimiters, preserving empty fields.
+  /// An empty delimiter leaves the input whole.
+  fn split(self, { on separator: StringSlice }) -> Array<StringSlice>
+    self.as_slice().split(on: separator)
+
+  fn split(self, { on separator: String }) -> Array<StringSlice>
+    self.as_slice().split(on: separator)
+
+  /// Trim leading and trailing ASCII whitespace without touching the interior.
+  fn trimmed(self) -> StringSlice
+    self.as_slice().trimmed()
+
+  /// Parse a signed 32-bit integer with optional leading + or -.
+  fn parse_i32(self, { radix: i32 = 10 }) -> Result<i32, ParseIntError>
+    self.as_slice().parse_i32(radix: radix)
+
+  /// Parse a signed 64-bit integer with optional leading + or -.
+  fn parse_i64(self, { radix: i32 = 10 }) -> Result<i64, ParseIntError>
+    self.as_slice().parse_i64(radix: radix)
+
+impl StringSlice
+  /// View the selected text as a String. This keeps the backing storage alive.
+  @intrinsic(id: "string_to_string")
+  fn to_string(self) -> String
+
+  /// Copy just this region, releasing any dependency on the larger input.
+  @intrinsic(id: "string_owned")
+  fn to_owned(self) -> String
+
+  /// Count UTF-8 bytes.
+  @intrinsic(id: "string_byte_len")
+  fn byte_len(self) -> i32
+
+  /// Count Unicode scalar values.
+  @intrinsic(id: "string_rune_len")
+  fn rune_len(self) -> i32
+
+  /// Read a UTF-8 byte relative to this slice.
+  @intrinsic(id: "string_byte_at")
+  fn byte_at(self, index: i32) -> Optional<i32>
+
+  /// Encode the slice as UTF-8.
+  @intrinsic(id: "string_to_bytes")
+  fn to_bytes(self) -> Bytes
+
+  /// Select a span in Unicode scalar units relative to this slice.
+  @intrinsic(id: "string_slice")
+  fn slice(self, { runes: i32, len: i32 }) -> StringSlice
+
+  /// Select a byte span relative to this slice.
+  @intrinsic(id: "string_slice_bytes")
+  fn slice(self, { bytes: i32, len: i32 }) -> StringSlice
+
+  /// Check for an empty slice.
+  fn is_empty(self) -> bool
+    self.byte_len() == 0
+
+  /// Check the prefix within the slice boundaries.
+  fn starts_with(self, prefix: StringSlice) -> bool
     matches(self.to_bytes(), at: 0, needle: prefix.to_bytes())
 
-  /// Check for a complete string prefix.
-  pub fn starts_with(self, prefix: String) -> bool
+  fn starts_with(self, prefix: String) -> bool
     self.starts_with(prefix.as_slice())
 
-  /// Test the final bytes of a string.
-  pub fn ends_with(self, suffix: StringSlice) -> bool
+  /// Check the suffix within the slice boundaries.
+  fn ends_with(self, suffix: StringSlice) -> bool
     let bytes = self.to_bytes()
     let tail = suffix.to_bytes()
     matches(bytes, at: bytes.len() - tail.len(), needle: tail)
 
-  /// Check for a complete string suffix.
-  pub fn ends_with(self, suffix: String) -> bool
+  fn ends_with(self, suffix: String) -> bool
     self.ends_with(suffix.as_slice())
 
-  /// Return the byte offset of the first matching substring.
-  pub fn find(self, substring: StringSlice) -> Optional<i32>
+  /// Find a relative UTF-8 byte offset. The empty string matches at zero.
+  fn find(self, substring: StringSlice) -> Optional<i32>
     let bytes = self.to_bytes()
     let needle = substring.to_bytes()
-    for i in 0..=bytes.len() - needle.len():
-      if matches(bytes, at: i, needle: needle):
-        return Some { value: i }
-    None {}
+    if needle.is_empty():
+      return Some { value: 0 }
+    if needle.len() > bytes.len():
+      return None {}
+    let index = find_from(bytes, start: 0, needle: needle, prefix: prefix_lengths(needle))
+    if index < 0 then: None {} else: Some { value: index }
 
-  /// Return the byte offset of the first matching substring.
-  pub fn find(self, substring: String) -> Optional<i32>
+  fn find(self, substring: String) -> Optional<i32>
     self.find(substring.as_slice())
 
-  /// Test whether any substring matches the supplied text.
-  pub fn contains(self, substring: StringSlice) -> bool
+  /// Check for a complete match within the slice.
+  fn contains(self, substring: StringSlice) -> bool
     self.find(substring) is Some<i32>
 
-  /// Test whether any substring matches the supplied text.
-  pub fn contains(self, substring: String) -> bool
+  fn contains(self, substring: String) -> bool
     self.contains(substring.as_slice())
 
-  /// Split on non-overlapping delimiters, preserving empty fields.
-  /// An empty delimiter leaves the input whole.
-  pub fn split(self, { on separator: StringSlice }) -> Array<StringSlice>
+  /// Return non-overlapping fields as views, including leading, trailing
+  /// and interior empty fields. An empty separator leaves the slice whole.
+  fn split(self, { on separator: StringSlice }) -> Array<StringSlice>
     let bytes = self.to_bytes()
     let needle = separator.to_bytes()
-    if needle.len() == 0:
-      return [self.as_slice()]
-    var result = Array<StringSlice>()
+    if needle.is_empty() or needle.len() > bytes.len():
+      return [self]
+    let prefix = prefix_lengths(needle)
+    var fields = Array<StringSlice>()
     var start = 0
-    var i = 0
-    while i <= bytes.len() - needle.len():
-      if matches(bytes, at: i, needle: needle):
-        result.push(self.slice(bytes: start, len: i - start))
-        i += needle.len()
-        start = i
-      else:
-        i += 1
-    result.push(self.slice(bytes: start, len: bytes.len() - start))
-    result
+    while start <= bytes.len() - needle.len():
+      let index = find_from(bytes, start: start, needle: needle, prefix: prefix)
+      if index < 0:
+        break
+      fields.push(self.slice(bytes: start, len: index - start))
+      start = index + needle.len()
+    fields.push(self.slice(bytes: start, len: bytes.len() - start))
+    fields
 
-  /// Split on non-overlapping delimiters.
-  pub fn split(self, { on separator: String }) -> Array<StringSlice>
+  fn split(self, { on separator: String }) -> Array<StringSlice>
     self.split(on: separator.as_slice())
 
-  /// Trim leading and trailing ASCII whitespace without touching the interior.
-  pub fn trimmed(self) -> StringSlice
-    self.as_slice().trimmed()
-
-  /// Parse a signed 32-bit integer with optional leading + or -.
-  pub fn parse_i32(self, { radix: i32 = 10 }) -> Result<i32, ParseIntError>
-    self.as_slice().parse_i32(radix: radix)
-
-  /// Parse a signed 64-bit integer with optional leading + or -.
-  pub fn parse_i64(self, { radix: i32 = 10 }) -> Result<i64, ParseIntError>
-    self.as_slice().parse_i64(radix: radix)
-
-impl StringSlice
-  /// Materialize the selected text.
-  @intrinsic(id: "string_to_string")
-  pub fn to_string(self) -> String
-
-  /// Count UTF-8 bytes.
-  @intrinsic(id: "string_byte_len")
-  pub fn byte_len(self) -> i32
-
-  /// Count Unicode scalar values.
-  @intrinsic(id: "string_rune_len")
-  pub fn rune_len(self) -> i32
-
-  /// Read a UTF-8 byte relative to this slice.
-  @intrinsic(id: "string_byte_at")
-  pub fn byte_at(self, index: i32) -> Optional<i32>
-
-  /// Encode the slice as UTF-8.
-  @intrinsic(id: "string_to_bytes")
-  pub fn to_bytes(self) -> Bytes
-
-  /// Select a span in Unicode scalar units relative to this slice.
-  @intrinsic(id: "string_slice")
-  pub fn slice(self, { runes: i32, len: i32 }) -> StringSlice
-
-  /// Select a byte span relative to this slice.
-  @intrinsic(id: "string_slice_bytes")
-  pub fn slice(self, { bytes: i32, len: i32 }) -> StringSlice
-
   /// Return the interior after removing ASCII whitespace at both ends.
-  pub fn trimmed(self) -> StringSlice
+  fn trimmed(self) -> StringSlice
     let bytes = self.to_bytes()
     var start = 0
     var end = bytes.len()
@@ -160,16 +200,73 @@ impl StringSlice
     self.slice(bytes: start, len: end - start)
 
   /// Parse a signed 32-bit integer. Invalid and out-of-range input is recoverable.
-  pub fn parse_i32(self, { radix: i32 = 10 }) -> Result<i32, ParseIntError>
+  fn parse_i32(self, { radix: i32 = 10 }) -> Result<i32, ParseIntError>
     let n = parse_signed(self.to_bytes(), radix: radix, max: 2147483647i64)?
     Ok { value: n.to_i32() }
 
   /// Parse a signed 64-bit integer. Invalid and out-of-range input is recoverable.
-  pub fn parse_i64(self, { radix: i32 = 10 }) -> Result<i64, ParseIntError>
+  fn parse_i64(self, { radix: i32 = 10 }) -> Result<i64, ParseIntError>
     parse_signed(self.to_bytes(), radix: radix, max: 9223372036854775807i64)
 
 /// A parsing failure and the corresponding UTF-8 byte position.
-pub object ParseIntError { pub message: String, pub index: i32 }
+pub obj ParseIntError { message: String, index: i32 }
+
+impl Array<String>
+  /// Join the elements of an Array<String> with a separator between items.
+  fn join(self, { separator: String }) -> String
+    join_text(self, separator.to_bytes(), (part) => part.to_bytes())
+
+impl Array<StringSlice>
+  /// Join an Array<StringSlice> without allocating a string per field.
+  fn join(self, { separator: String }) -> String
+    join_text(self, separator.to_bytes(), (part) => part.to_bytes())
+
+fn join_text<T>(parts: Array<T>, separator: Bytes, bytes_of: fn(T): () -> Bytes) -> String
+  var output = ByteBuffer()
+  for index in 0..parts.len():
+    if index > 0:
+      output.extend(separator)
+    output.extend(bytes_of(parts.at(index)))
+  match from_utf8(output.as_bytes())
+    Ok { value }: value
+    Err: panic("Invalid UTF-8 after joining text")
+
+// Knuth–Morris–Pratt failure links. Compute once per search or split.
+// For a one-byte separator the direct scan needs no table entries.
+fn prefix_lengths(needle: Bytes) -> Array<i32>
+  var prefix = Array<i32>()
+  if needle.len() < 2:
+    return prefix
+  prefix.push(0)
+  var length = 0
+  for index in 1..needle.len():
+    let byte = needle.at(index)
+    while length > 0 and byte != needle.at(length):
+      length = prefix.at(length - 1)
+    if byte == needle.at(length):
+      length += 1
+    prefix.push(length)
+  prefix
+
+// Valid UTF-8 needles begin at scalar boundaries. Each matched byte
+// advances the input once, and each fallback shortens the matched prefix.
+fn find_from(bytes: Bytes, { start: i32, needle: Bytes, prefix: Array<i32> }) -> i32
+  if needle.len() == 1:
+    let target = needle.at(0)
+    for index in start..bytes.len():
+      if bytes.at(index) == target:
+        return index
+    return -1
+  var length = 0
+  for index in start..bytes.len():
+    let byte = bytes.at(index)
+    while length > 0 and byte != needle.at(length):
+      length = prefix.at(length - 1)
+    if byte == needle.at(length):
+      length += 1
+      if length == needle.len():
+        return index + 1 - length
+  -1
 
 fn matches(bytes: Bytes, { at offset: i32, needle: Bytes }) -> bool
   if offset < 0 or offset > bytes.len() - needle.len():

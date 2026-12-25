@@ -1,64 +1,110 @@
 //! A resizable, ordered sequence. Reads are optional and writes check bounds.
 
-use std::traits::StdCursor
 use std::subscript::{ SubscriptRead, SubscriptWrite }
 
 /// A homogeneous value collection indexed from zero.
+/// As a Sequence<T> it also supports iter, collect, position, any, all
+/// and filter_map. Range subscripts allocate a copy of the selected items.
 @intrinsic(id: "array")
-pub object Array<T> {}
+pub obj Array<T> {}
 
 impl<T> Array<T>
   /// Start with no elements.
   @intrinsic(id: "array_new")
-  pub fn init() -> Array<T>
+  fn init() -> Array<T>
 
   /// Start empty with space for at least capacity elements.
   /// Negative capacities panic.
   @intrinsic(id: "array_capacity_new")
-  pub fn init({ capacity: i32 }) -> Array<T>
+  fn init({ capacity: i32 }) -> Array<T>
 
   /// Count the stored values.
   @intrinsic(id: "array_len")
-  pub fn len(self) -> i32
+  fn len(self) -> i32
 
   /// Test whether the sequence has no elements.
-  pub fn is_empty(self) -> bool
+  fn is_empty(self) -> bool
     self.len() == 0
 
   /// Look up a position. Negative indices and past-the-end reads give None.
   @intrinsic(id: "array_get")
-  pub fn get(self, index: i32) -> Optional<T>
+  fn get(self, index: i32) -> Optional<T>
+
+  /// Read a known position. Invalid indices panic at the call site.
+  @intrinsic(id: "array_at")
+  fn at(self, index: i32) -> T
 
   /// Append a value after the current last element.
   @intrinsic(id: "array_push")
-  pub fn push(~self, value: T) -> void
+  fn push(~self, value: T) -> void
 
   /// Remove the last element, returning None when empty.
   @intrinsic(id: "array_pop")
-  pub fn pop(~self) -> Optional<T>
+  fn pop(~self) -> Optional<T>
+
+  /// Shift the tail right once. Accept indices from zero through len().
+  @intrinsic(id: "array_insert")
+  fn insert(~self, value: T, { at index: i32 }) -> void
+
+  /// Remove in order. Invalid indices return None without changing storage.
+  @intrinsic(id: "array_remove")
+  fn remove(~self, { at index: i32 }) -> Optional<T>
+
+  /// Lend one element for a synchronous in-place edit. A missing index
+  /// returns false without calling edit. A panic does not roll back writes.
+  @intrinsic(id: "array_update")
+  fn update(~self, index: i32, edit: fn(~T): () -> void) -> bool
+
+  /// Copy the suffix, keeping the prefix. Zero and len() are valid cuts.
+  /// An invalid cut panics before the receiver changes.
+  fn split_off(~self, { at index: i32 }) -> Array<T>
+    let suffix = self[index..]
+    self.truncate(to: index)
+    suffix
+
+  /// Drop items past the requested length. Negative lengths panic.
+  /// A length at least as large as the current one changes nothing.
+  @intrinsic(id: "array_truncate")
+  fn truncate(~self, { to length: i32 }) -> void
+
+  /// Release the elements. Keep the allocation when it is unshared.
+  fn clear(~self) -> void
+    self.truncate(to: 0)
+
+  /// Exchange two valid positions. Invalid indices give false.
+  /// Equal valid indices succeed without a write.
+  fn swap(~self, first: i32, second: i32) -> bool
+    if first == second:
+      return first >= 0 and first < self.len()
+    self.with_pair(first, second) do(~left, ~right):
+      (left, right) = (right, left)
 
   /// Return the first element, if present.
-  pub fn first(self) -> Optional<T>
+  fn first(self) -> Optional<T>
     self.get(0)
 
   /// Return the last element, if present.
-  pub fn last(self) -> Optional<T>
+  fn last(self) -> Optional<T>
     self.get(self.len() - 1)
 
-  /// Append every element of a snapshot, even when the argument is self.
-  pub fn extend(~self, items: Array<T>) -> void
+  /// Append a snapshot, even when the argument is self. Grow at most once.
+  @intrinsic(id: "array_extend")
+  fn extend(~self, items: Array<T>) -> void
+
+  /// Append one traversal of a range, bytes or any other sequence.
+  fn extend(~self, items: Sequence<T>) -> void
     for item in items:
       self.push(item)
 
   /// Transform each element once in traversal order.
-  pub fn map<U>(self, transform: fn(T) -> U): (open) -> Array<U>
+  fn map<U>(self, transform: fn(T) -> U): (open) -> Array<U>
     var values = Array<U>()
     for item in self:
       values.push(transform(item))
     values
 
   /// Preserve the original order of elements satisfying a condition.
-  pub fn filter(self, keep: fn(T) -> bool): (open) -> Array<T>
+  fn filter(self, keep: fn(T) -> bool): (open) -> Array<T>
     var values = Array<T>()
     for item in self:
       if keep(item):
@@ -66,14 +112,21 @@ impl<T> Array<T>
     values
 
   /// Accumulate from left to right. Empty input returns the initial value.
-  pub fn reduce<U>(self, initial: U, combine: fn(U, T) -> U): (open) -> U
+  fn reduce<U>(self, initial: U, combine: fn(U, T) -> U): (open) -> U
     var result = initial
     for item in self:
       result = combine(result, item)
     result
 
+  /// Lend the same writable accumulator for each item. The seed is preserved.
+  fn reduce_into<U>(self, initial: U, combine: fn(~U, T) -> void): (open) -> U
+    var result = initial
+    for item in self:
+      combine(~result, item)
+    result
+
   /// Return the first matching element without visiting later elements.
-  pub fn find(self, where: fn(T) -> bool): (open) -> Optional<T>
+  fn find(self, where: fn(T) -> bool): (open) -> Optional<T>
     for item in self:
       if where(item):
         return Some { value: item }
@@ -81,7 +134,7 @@ impl<T> Array<T>
 
   /// Call edit only for distinct, in-bounds positions. Commit both values
   /// after a normal return from the callback.
-  pub fn with_pair(~self, first: i32, second: i32, edit: fn(~T, ~T): () -> void) -> bool
+  fn with_pair(~self, first: i32, second: i32, edit: fn(~T, ~T): () -> void) -> bool
     if first == second:
       return false
     match (self.get(first), self.get(second))
@@ -97,7 +150,7 @@ impl<T> Array<T>
 
   /// Copy the current elements into fixed-length storage.
   @intrinsic(id: "fixed_new")
-  pub fn to_fixed_array(self) -> FixedArray<T>
+  fn to_fixed_array(self) -> FixedArray<T>
 
 impl<T> SubscriptRead<i32, Optional<T>> for Array<T>
   fn subscript_get(self, index: i32) -> Optional<T>
@@ -111,16 +164,9 @@ impl<T> SubscriptWrite<i32, T> for Array<T>
   @intrinsic(id: "array_set")
   fn subscript_set(~self, index: i32, value: T) -> void
 
-@intrinsic(id: "iter")
-fn cursor<T>(items: Array<T>) -> StdCursor<T>
-
-impl<T> Sequence<T> for Array<T>
-  fn iter(self) -> Iterator<T>
-    cursor(self)
-
 impl<T: Eq<T>> Array<T>
   /// Test membership using the equality contract of the element type.
-  pub fn contains(self, value: T) -> bool
+  fn contains(self, value: T) -> bool
     for item in self:
       if item == value:
         return true
@@ -128,14 +174,14 @@ impl<T: Eq<T>> Array<T>
 
 impl<T> Array<T>
   /// Collect every produced sequence in order.
-  pub fn flat_map<U>(self, transform: fn(T) -> Array<U>): (open) -> Array<U>
+  fn flat_map<U>(self, transform: fn(T) -> Array<U>): (open) -> Array<U>
     var values = Array<U>()
     for item in self:
       values.extend(transform(item))
     values
 
-  /// Pair each element with its zero-based position.
-  pub fn enumerate(self) -> Array<(i32, T)>
+  /// Allocate one pair per element, including its zero-based position.
+  fn enumerate(self) -> Array<(i32, T)>
     var values = Array<(i32, T)>()
     var index = 0
     for item in self:
@@ -143,8 +189,8 @@ impl<T> Array<T>
       index += 1
     values
 
-  /// Pair elements at matching positions until either sequence ends.
-  pub fn zip<U>(self, other: Array<U>) -> Array<(T, U)>
+  /// Allocate pairs at matching positions until either sequence ends.
+  fn zip<U>(self, other: Array<U>) -> Array<(T, U)>
     var values = Array<(T, U)>()
     var cursor = other.iter()
     for item in self:
@@ -153,8 +199,8 @@ impl<T> Array<T>
         None: break
     values
 
-  /// Split into consecutive groups. A final partial group is retained.
-  pub fn chunk(self, { of size: i32 }) -> Array<Array<T>>
+  /// Copy consecutive groups into arrays. A final partial group is retained.
+  fn chunk(self, { of size: i32 }) -> Array<Array<T>>
     assert(size > 0, "Chunk size must be positive")
     var values = Array<Array<T>>()
     var start = 0
@@ -165,8 +211,21 @@ impl<T> Array<T>
       start += count
     values
 
+  /// Visit index and value pairs on demand from a snapshot.
+  fn lazy_enumerate(self) -> Sequence<(i32, T)>
+    IndexedItems { items: self, index: 0 }
+
+  /// Snapshot both inputs. Yield pairs on demand up to the shorter length.
+  fn lazy_zip<U>(self, other: Array<U>) -> Sequence<(T, U)>
+    PairedItems { left: self, right: other, index: 0 }
+
+  /// Snapshot now, copying each group only when requested.
+  fn lazy_chunk(self, { of size: i32 }) -> Sequence<Array<T>>
+    assert(size > 0, "Chunk size must be positive")
+    ChunkedItems { items: self, size, index: 0 }
+
   /// Partition without changing relative order in either output.
-  pub fn partition(self, keep: fn(T) -> bool): (open) -> (Array<T>, Array<T>)
+  fn partition(self, keep: fn(T) -> bool): (open) -> (Array<T>, Array<T>)
     var accepted = Array<T>()
     var rejected = Array<T>()
     for item in self:
@@ -176,28 +235,91 @@ impl<T> Array<T>
         rejected.push(item)
     (accepted, rejected)
 
-  /// Stable merge sort. The predicate must define a strict order.
-  pub fn sorted(self, { by before: fn(T, T): () -> bool }) -> Array<T>
+  /// Stable bottom-up merge sort with two reusable working arrays.
+  /// The predicate must define a strict order. Ties keep the left item.
+  fn sorted(self, { by before: fn(T, T): () -> bool }) -> Array<T>
     let count = self.len()
     if count < 2:
       return self
-    let middle = count / 2
-    let left = self[..middle].sorted(by: before)
-    let right = self[middle..].sorted(by: before)
-    var result = Array<T>()
-    var i = 0
-    var j = 0
-    while i < left.len() and j < right.len():
-      match (left[i], right[j])
-        (Some { value: a }, Some { value: b }):
-          if before(b, a):
-            result.push(b)
-            j += 1
-          else:
-            result.push(a)
-            i += 1
-        else:
-          panic("Invalid merge cursor")
-    result.extend(left[i..])
-    result.extend(right[j..])
-    result
+    var left = self[..]
+    var right = self[..]
+    var width = 1
+    var from_left = true
+    while width < count:
+      if from_left:
+        merge_pass(left, ~right, width: width, by: before)
+      else:
+        merge_pass(right, ~left, width: width, by: before)
+      from_left = not from_left
+      // Bound both the doubled width and the final, possibly short run.
+      width += std::math::min(width, count - width)
+    if from_left then: left else: right
+
+fn merge_pass<T>(source: Array<T>, ~dest: Array<T>, { width: i32, by before: fn(T, T): () -> bool }) -> void
+  let count = source.len()
+  var start = 0
+  while start < count:
+    let middle = start + std::math::min(width, count - start)
+    let end = middle + std::math::min(width, count - middle)
+    var left = start
+    var right = middle
+    var out = start
+    while left < middle and right < end:
+      let a = source.at(left)
+      let b = source.at(right)
+      if before(b, a):
+        dest[out] = b
+        right += 1
+      else:
+        dest[out] = a
+        left += 1
+      out += 1
+    while left < middle:
+      dest[out] = source.at(left)
+      left += 1
+      out += 1
+    while right < end:
+      dest[out] = source.at(right)
+      right += 1
+      out += 1
+    start = end
+
+// Each private view doubles as its cursor. Converting the value to Iterator
+// gives each traversal an independent position in the original snapshot.
+obj IndexedItems<T> { items: Array<T>, index: i32 }
+
+impl<T> Sequence<(i32, T)> for IndexedItems<T>
+  fn iter(self) -> Iterator<(i32, T)> = self
+
+impl<T> Iterator<(i32, T)> for IndexedItems<T>
+  fn next(~self) -> Optional<(i32, T)>
+    let index = self.index
+    let value = self.items.get(index)?
+    self.index += 1
+    Some { value: (index, value) }
+
+obj PairedItems<T, U> { left: Array<T>, right: Array<U>, index: i32 }
+
+impl<T, U> Sequence<(T, U)> for PairedItems<T, U>
+  fn iter(self) -> Iterator<(T, U)> = self
+
+impl<T, U> Iterator<(T, U)> for PairedItems<T, U>
+  fn next(~self) -> Optional<(T, U)>
+    let left = self.left.get(self.index)?
+    let right = self.right.get(self.index)?
+    self.index += 1
+    Some { value: (left, right) }
+
+obj ChunkedItems<T> { items: Array<T>, size: i32, index: i32 }
+
+impl<T> Sequence<Array<T>> for ChunkedItems<T>
+  fn iter(self) -> Iterator<Array<T>> = self
+
+impl<T> Iterator<Array<T>> for ChunkedItems<T>
+  fn next(~self) -> Optional<Array<T>>
+    let start = self.index
+    let remaining = self.items.len() - start
+    if remaining == 0:
+      return None {}
+    self.index += std::math::min(remaining, self.size)
+    Some { value: self.items[start..self.index] }

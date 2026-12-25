@@ -127,6 +127,24 @@ export class Cursor {
     return true;
   }
 
+  visibility(allowPrivate: boolean): "pub" | "priv" | undefined {
+    if (!this.at("pub") && !this.at("priv")) return;
+    const modifier = this.advance();
+    if (modifier.value === "priv" && !allowPrivate)
+      this.error(
+        "Only object fields, variant fields and impl methods can be marked 'priv'",
+        modifier,
+      );
+    if (this.newline)
+      this.error(
+        `Write the declaration on the same line as '${modifier.value}'`,
+        modifier,
+      );
+    if (this.at("pub") || this.at("priv"))
+      this.error("Use only one visibility modifier");
+    return modifier.value === "pub" ? "pub" : "priv";
+  }
+
   expectInline(value: string) {
     if (this.at(value)) this.sameLine();
     return this.expect(value);
@@ -186,13 +204,27 @@ export class Cursor {
 
   /** A comma-separated list, including an optional trailing comma. */
   list<T>(open: string, close: string, item: () => T): T[] {
+    return this.delimited({ open, close, item });
+  }
+
+  delimited<T>({
+    open,
+    close,
+    item,
+    allowNewlines,
+  }: {
+    open: string;
+    close: string;
+    item: () => T;
+    allowNewlines?: boolean;
+  }): T[] {
     const opening = this.expect(open);
     const items: T[] = [];
     while (!this.eof && !this.at(close)) {
       // In a type annotation, the close can touch a following '='.
       if (close === ">" && this.at(">=")) break;
       items.push(item());
-      if (!this.eat(",")) break;
+      if (!this.eat(",") && !(allowNewlines && this.newline)) break;
     }
     if (this.eof)
       this.error(`Unclosed '${open}'. Expected '${close}'`, opening, close);

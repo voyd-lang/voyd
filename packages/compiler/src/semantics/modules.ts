@@ -18,6 +18,8 @@ export type BoundModule = {
   source: string;
   symbols: Map<string, SymbolRef[]>;
   exports: Map<string, SymbolRef[]>;
+  /** Modules whose extensions are in scope at calls written in this module. */
+  extensions: Set<BoundModule>;
   /** Lookup a possibly qualified name. Return [] for unresolved names. */
   lookup(name: string, span?: Span): SymbolRef[];
 };

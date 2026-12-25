@@ -125,8 +125,24 @@ pub struct Artifact {
     pub sites: Vec<Site>,
     pub functions: HashMap<String, Signature>,
     pub exports: HashMap<String, Signature>,
+    pub requirements: Option<HashMap<String, EntryRequirements>>,
     pub tests: Vec<ArtifactTests>,
     pub instrument: bool,
+}
+#[derive(Debug, Clone, Deserialize)]
+pub struct EntryRequirements {
+    pub request: Option<RequestRequirements>,
+    pub capabilities: Vec<String>,
+    pub operations: Vec<String>,
+    pub externals: Vec<String>,
+    pub services: Vec<String>,
+}
+#[derive(Debug, Clone, Deserialize)]
+pub struct RequestRequirements {
+    pub capabilities: Vec<String>,
+    pub operations: Vec<String>,
+    pub externals: Vec<String>,
+    pub services: Vec<String>,
 }
 #[derive(Debug, Clone, Deserialize)]
 pub struct Metrics {

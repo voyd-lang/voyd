@@ -2,6 +2,7 @@
 // immutable catalog that the real server registers during web_serve.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { runManaged } from "@voyd-lang/sdk/js-host";
 import { createSdk } from "@voyd-lang/sdk";
 import { Router } from "../../../packages/sdk/dist/web/router.js";
 import { prepareRequest } from "../../../packages/sdk/dist/web/decoder.js";
@@ -22,7 +23,8 @@ export async function withRoutes(
   const router = new Router({ maxBodyBytes: 1024 * 1024 });
   const web = router.primitives();
   const routes = {};
-  const started = program.runManaged({
+  const started = runManaged({
+    wasm: program.wasm,
     entryName: "main",
     primitives: {
       ...web,

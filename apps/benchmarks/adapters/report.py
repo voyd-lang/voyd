@@ -7,7 +7,7 @@ from math import isfinite
 from pathlib import Path
 from statistics import median
 
-DEFAULT = Path(__file__).resolve().parents[3] / "docs/rewrite/adapters"
+DEFAULT = Path(__file__).resolve().parents[1] / "results/adapters"
 HOSTS = ("node", "aot", "jit")
 CASES = ("cold", "scalar", "bytes4096", "bytes65536", "rows32", "markdown")
 

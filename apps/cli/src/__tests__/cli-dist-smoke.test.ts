@@ -25,6 +25,9 @@ it("executes both installed bins with only package metadata, bin and dist", () =
     "Cargo.toml",
     "crates/image/build.rs",
     "crates/runner/src/main.rs",
+    "crates/runner/src/policy/wire.rs",
+    "crates/runtime/src/standard.generated.json",
+    "crates/runtime/src/grants/standard.rs",
     "revision",
   ]) {
     expect(existsSync(join(dir, "dist/native", file)), file).toBe(true);
@@ -48,7 +51,9 @@ it("executes both installed bins with only package metadata, bin and dist", () =
     expect(result.status, result.stderr).toBe(0);
     return result.stdout.trim();
   };
-  expect(run("voyd.js", "--run")).toBe("9");
+  const policy = join(dir, "grants.json");
+  writeFileSync(policy, '{"grants":["time.sleep"],"limits":{"maxTasks":0}}');
+  expect(run("voyd.js", "run", "--grants", policy)).toBe("9");
   expect(run("vt.js", "test", "--exact", "packaged")).toContain(
     "PASS packaged",
   );

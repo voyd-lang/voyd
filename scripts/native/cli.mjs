@@ -29,14 +29,38 @@ writeFileSync(
 use std::input
 use std::output
 use std::time
+use std::task
 pub fn main() -> i32 = 21 * 2
 pub fn plus(n: i32) -> i32 = n + 1
 pub fn negative(n: f64) -> bool = 1.0 / n < 0.0
 pub fn ratio(n: f64) -> { amount: f64 } = { amount: n }
+pub fn spin() -> void
+  while true:
+    void
+pub fn emit(): output::Output -> void
+  output::Output::write("é")
+pub fn child(): task::TaskRuntime -> i32
+  let work = task::spawn(() => 1)
+  work.await()
+  1
 pub fn server(): (HttpServer, output::Output) -> void
   serve(port: 3000) do:
     get("/health") do:
       "alive"
+    get("/small") do:
+      output::print("é")
+      "small"
+    get("/large") do:
+      output::print("éé")
+      "large"
+    get("/task") do:
+      json({ value: child() })
+    get("/delay") do:
+      time::sleep(1i64)
+      "done"
+    get("/clock") do:
+      assert(time::SystemTime::now().unix_millis() > 0i64)
+      "clock"
   output::print("stopped")
 pub fn console(): (input::Input, output::Output, time::Time) -> void
   let start = time::Instant::now()
@@ -48,8 +72,10 @@ pub fn console(): (input::Input, output::Output, time::Time) -> void
   output::print(input::read_line() ?? "eof")
 `,
 );
-assert.equal(cli("--runtime", "native", "--run", demo).trim(), "42");
-const measured = JSON.parse(cli("--runtime", "native", "--measure", demo));
+assert.equal(cli("run", demo, "--runtime", "native").trim(), "42");
+const measured = JSON.parse(
+  cli("run", demo, "--runtime", "native", "--measure"),
+);
 assert.equal(measured.value, 42);
 assert(measured.peakLiveFrames > 0);
 
@@ -57,7 +83,7 @@ const emitted = cli("build", demo, "--target", "wasm", "-o").trim();
 assert(WebAssembly.validate(readFileSync(emitted)));
 assert.equal(
   cli(
-    "--run-wasm",
+    "run",
     emitted,
     "--runtime",
     "native",
@@ -69,10 +95,130 @@ assert.equal(
   "9",
 );
 
+// Simulate a stale ABI declaration while retaining the standard operation ID.
+const stale = join(dir, "stale.wasm");
+const mismatch = readFileSync(emitted);
+const original = '"effect":"voyd.std.output"';
+let effect = mismatch.indexOf(original);
+assert(effect >= 0);
+while (effect >= 0) {
+  mismatch.write('"effect":"voyd.old.output"', effect);
+  effect = mismatch.indexOf(original, effect + original.length);
+}
+writeFileSync(stale, mismatch);
 for (const runtime of ["native", "node"]) {
+  assert.throws(
+    () =>
+      execFileSync(
+        process.execPath,
+        [
+          bin,
+          "run",
+          stale,
+          "--runtime",
+          runtime,
+          "--entry",
+          "emit",
+          "--grant",
+          "output",
+        ],
+        { cwd: dir, stdio: "pipe", timeout: 30000 },
+      ),
+    (error) =>
+      error.stdout.length === 0 && /contract mismatch/i.test(error.stderr),
+  );
+  const inspected = JSON.parse(
+    cli(
+      "inspect",
+      emitted,
+      "--entry",
+      "server",
+      "--json",
+      "--runtime",
+      runtime,
+      "--grant",
+      "time",
+      "--grant",
+      "output",
+      "--request-grant",
+      "time.sleep",
+    ),
+  );
+  assert.deepEqual(inspected.request.missing.map((item) => item.id).sort(), [
+    "voyd.std.output.write",
+    "voyd.std.time.system_now",
+  ]);
+  await check(
+    process.execPath,
+    [
+      bin,
+      "serve",
+      emitted,
+      "--runtime",
+      runtime,
+      "--entry",
+      "server",
+      "--grant",
+      "output",
+      "--grant",
+      "time",
+      "--request-grant",
+      "output",
+      "--request-grant",
+      "time.sleep",
+      "--request-max-output-bytes",
+      "3",
+      "--request-max-tasks",
+      "0",
+      "--openapi",
+    ],
+    process.env,
+    undefined,
+    async (get) => {
+      assert.equal((await get("/delay")).status, 200);
+      assert.equal((await get("/clock")).status, 500);
+      assert.equal((await get("/small")).status, 200);
+      assert.equal((await get("/large")).status, 500);
+      assert.equal((await get("/task")).status, 500);
+      assert.equal((await get("/small")).status, 200);
+    },
+  );
+  // Exercise the same instrument-free bytes on both engines. Put a hard
+  // bound on the test as well as the guest, including synchronous loops.
+  for (const [entry, flags, denied] of [
+    ["spin", ["--timeout-ms", "150"], /timeoutMs/],
+    ["child", ["--max-tasks", "0"], /maxTasks/],
+    [
+      "emit",
+      ["--grant", "output", "--max-output-bytes", "1"],
+      /maxOutputBytes/,
+    ],
+    ["console", ["--grant", "time.sleep"], /monotonic_now/],
+    ["server", [], /serve/],
+  ]) {
+    assert.throws(
+      () =>
+        execFileSync(
+          process.execPath,
+          [
+            bin,
+            "run",
+            emitted,
+            "--runtime",
+            runtime,
+            "--entry",
+            entry,
+            ...flags,
+          ],
+          { cwd: dir, stdio: "pipe", timeout: 30000 },
+        ),
+      (error) =>
+        error.stdout.length === 0 && denied.test(error.stderr.toString()),
+    );
+  }
   assert.equal(
     cli(
-      "--run-wasm",
+      "run",
       emitted,
       "--runtime",
       runtime,
@@ -109,7 +255,16 @@ assert.throws(
 assert.equal(
   execFileSync(
     standalone,
-    ["--entry", "console", "--allow-input", "--allow-output", "--allow-time"],
+    [
+      "--entry",
+      "console",
+      "--grant",
+      "input",
+      "--grant",
+      "output",
+      "--grant",
+      "time",
+    ],
     { env, input: "café\r\n\n", encoding: "utf8" },
   ),
   "café\n\neof\n",
@@ -117,13 +272,17 @@ assert.equal(
 
 await check(
   standalone,
-  ["--entry", "server", "--allow-output"],
+  ["--serve", "--entry", "server", "--grant", "output"],
   env,
   "stopped",
 );
 const http = join(dir, "http" + exe);
 cli("build", site, "--target", "native", "--aot", "-o", "--out", http);
-await check(http, [], env);
+assert.throws(
+  () => execFileSync(http, [], { env, stdio: "pipe", timeout: 5000 }),
+  /serve/,
+);
+await check(http, ["--serve"], env);
 for (const runtime of ["native", "node"]) {
   await check(
     process.execPath,
@@ -189,13 +348,27 @@ impl math::Adapter for Provider {
         Ok(n*2)
     }
 }
-pub fn adapter() -> math::Bindings { math::bind(Provider) }
+pub fn adapter() -> math::Bindings {
+    assert!(std::env::var_os("VOYD_TEST_UNUSED_ADAPTER").is_none(), "unused provider initialized");
+    math::bind(Provider)
+}
 `,
   );
-  const permission = ["--allow-adapter", id, "--allow-capability", capability];
+  const policy = (name, settings) => {
+    const path = join(dir, name + ".json");
+    writeFileSync(path, JSON.stringify(settings));
+    return ["--grants", path];
+  };
+  const adapter = {
+    kind: "adapter",
+    adapter: id,
+    provider: "test-adapter",
+    capabilities: [capability],
+  };
+  const permission = policy("math", { grants: [adapter] });
   assert.equal(
     cli(
-      "--run-wasm",
+      "run",
       join(dir, "adapter.optimized.wasm"),
       "--entry",
       "via_adapter",
@@ -212,7 +385,7 @@ pub fn adapter() -> math::Bindings { math::bind(Provider) }
     `use pkg::web::all
 use pkg::markdown::{ StaticHtml, to_static }
 
-@effect(id: "voyd.tests.database")
+@capability(id: "voyd.tests.database")
 trait Database
   @operation(id: "database.lookup")
   fn lookup(self, id: i32) -> i32
@@ -244,16 +417,16 @@ pub fn server(): HttpServer -> void
   const render = [
     "--entry",
     "render",
-    "--allow-adapter",
-    renderer,
+    "--grant",
+    "adapter:" + renderer,
     "--args",
     JSON.stringify([
       "# Hello 🐇\n\n[bad](javascript:alert(1)) **ok**\n\n3. [x] done",
     ]),
   ];
-  const expected = JSON.parse(cli("--run", source, ...render));
+  const expected = JSON.parse(cli("run", source, ...render));
   assert.deepEqual(
-    JSON.parse(cli("--run", source, "--runtime", "native", ...render)),
+    JSON.parse(cli("run", source, "--runtime", "native", ...render)),
     expected,
   );
   const image = join(dir, "linked" + exe);
@@ -273,31 +446,69 @@ pub fn server(): HttpServer -> void
   );
   const run = (...args) =>
     execFileSync(image, args, { env, stdio: "pipe", encoding: "utf8" }).trim();
-  assert.throws(() => run(), /Missing native package adapter/);
+  const withoutMath = (...args) =>
+    execFileSync(image, args, {
+      env: { ...env, VOYD_TEST_UNUSED_ADAPTER: "1" },
+      stdio: "pipe",
+      encoding: "utf8",
+    }).trim();
+  assert.throws(() => withoutMath(), /Missing native package adapter/);
   assert.throws(
-    () => run("--allow-adapter", id),
+    () => run("--grant", "adapter:" + id),
+    /External function denied/,
+  );
+  assert.throws(
+    () => run("--grant", "external:" + id + "::remote"),
     /Missing capability voyd.tests.database/,
   );
+  assert.throws(
+    () =>
+      withoutMath(
+        ...policy("wrong", {
+          grants: [{ ...adapter, provider: "wrong-package" }],
+        }),
+      ),
+    /Expected provider/,
+  );
+  assert.throws(
+    () =>
+      run(
+        ...policy("one", { grants: [{ ...adapter, functions: ["remote"] }] }),
+      ),
+    /denied.*triple/,
+  );
   assert.equal(run(...permission), "42");
-  assert.deepEqual(JSON.parse(run(...render)), expected);
+  assert.deepEqual(JSON.parse(withoutMath(...render)), expected);
+  // Keep one process-level check. Both parsers exercise the full shared corpus.
+  assert.throws(
+    () =>
+      withoutMath(
+        ...policy("invalid", { grants: [{ ...adapter, functions: null }] }),
+      ),
+    /Invalid grants file/,
+  );
   assert.throws(
     () => run("--entry", "combined", ...permission),
     /Missing native package adapter/,
   );
   assert.equal(
-    run("--entry", "combined", ...permission, "--allow-adapter", renderer),
+    run(
+      "--entry",
+      "combined",
+      ...policy("combined", { grants: [adapter, "adapter:" + renderer] }),
+    ),
     "42",
   );
 
   // A startup grant cannot be borrowed by a request. The successful
   // request calls the sync provider again after a real asynchronous wait.
-  const entry = ["--entry", "server"];
+  const entry = ["--serve", "--entry", "server"];
   await check(image, [...entry, ...permission], env, undefined, async (get) => {
     assert.equal((await get("/price/7")).status, 500);
   });
   await check(
     image,
-    [...entry, "--request-adapter", id, "--request-capability", capability],
+    [...entry, ...policy("request", { request: { grants: [adapter] } })],
     env,
     undefined,
     async (get) => {
@@ -313,7 +524,7 @@ pub fn server(): HttpServer -> void
 }
 
 async function check(cmd, args, environment, cleanup, verify) {
-  const proc = spawn(cmd, [...args, "--port", "0", "--no-openapi"], {
+  const proc = spawn(cmd, [...args, "--port", "0"], {
     env: environment,
     cwd: dir,
     stdio: ["ignore", "pipe", "inherit"],
@@ -329,7 +540,10 @@ async function check(cmd, args, environment, cleanup, verify) {
     const get = (path) =>
       fetch(url + path, { signal: AbortSignal.timeout(5000) });
     assert.equal(await (await get("/health")).text(), "alive");
-    assert.equal((await get("/openapi.json")).status, 404);
+    assert.equal(
+      (await get("/openapi.json")).status,
+      args.includes("--openapi") ? 200 : 404,
+    );
     if (cleanup) return;
     if (verify) {
       await verify(get);

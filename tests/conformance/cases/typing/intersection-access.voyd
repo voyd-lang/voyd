@@ -1,7 +1,7 @@
 trait Read
   fn read(self) -> i32
 
-object Point { x: i32, tag: i32 }
+obj Point { priv x: i32, priv tag: i32 }
 impl Read for Point
   fn read(self) -> i32
     self.x

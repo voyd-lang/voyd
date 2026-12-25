@@ -1,7 +1,7 @@
 use pkg::web::all
 use std::data::{ CustomDto, CustomDtoError }
 
-object Payload { sequence: i64, data: Bytes, previous?: Payload }
+obj Payload { priv sequence: i64, priv data: Bytes, priv previous?: Payload }
 type Wire = { sequence: i64, data: Bytes, previous?: Payload }
 
 impl CustomDto<Payload, Wire> for Payload

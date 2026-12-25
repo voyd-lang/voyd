@@ -24,8 +24,8 @@ it("keeps module and directory names case-sensitive across filesystems", async (
   try {
     await mkdir(directory);
     const version = path.join(directory, "version.voyd");
-    await writeFile(version, "pub object Version {}");
-    expect(read(version)).toBe("pub object Version {}");
+    await writeFile(version, "pub obj Version {}");
+    expect(read(version)).toBe("pub obj Version {}");
     expect(read(path.join(directory, "Version.voyd"))).toBeUndefined();
     expect(read(path.join(root, "Semver", "version.voyd"))).toBeUndefined();
     const later = path.join(directory, "pkg.voyd");

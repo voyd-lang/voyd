@@ -1,6 +1,6 @@
 use std::subscript::{ SubscriptRead, SubscriptWrite }
 
-object Cell { n: i32 }
+obj Cell { priv n: i32 }
 
 impl SubscriptRead<i32, i32> for Cell
   fn subscript_get(self, index: i32) -> i32

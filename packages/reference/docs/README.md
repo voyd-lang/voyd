@@ -8,7 +8,7 @@ Voyd compiles to WebAssembly. Start in the [playground](/playground) with the
 Save the following as `src/main.voyd`. Each block is indented by two spaces.
 
 ```voyd
-object Score { points: i32 }
+obj Score { priv points: i32 }
 
 fn award(~score: Score, points: i32) -> void
   score.points += points
@@ -24,6 +24,9 @@ test "adding points":
   assert(main() == 42)
 ```
 
+`obj` means **object**. Fields and methods inherit the type's visibility by
+default. Here `priv` makes the privacy of `points` explicit, so the field stays
+private even if you export `Score`. The `pub` on `main` exports the entry point.
 The `~` on `award` gives the function temporary write access to `score`.
 The copy in `saved` retains its original value.
 
@@ -35,7 +38,7 @@ GC and tail calls. The CLI supplies the host services granted to a run.
 
 ```bash
 npm ci
-node apps/cli/bin/vt.js --run src/main.voyd
+node apps/cli/bin/vt.js run src/main.voyd
 node apps/cli/bin/vt.js test src/main.voyd
 ```
 
@@ -45,7 +48,7 @@ line that checked the saved score.
 
 ## Next steps
 
-Use the language reference to explore value semantics, traits, effects,
-collections and HTML. Open the [wiki](/wiki) to edit a page, then follow its
-source link to see how VX turns input events into typed messages. The
+Use the [language reference](language.md) to explore value semantics, traits,
+effects, collections and HTML. Open the [wiki](/wiki) to edit a page, then
+follow its source link to see how VX turns input events into typed messages. The
 [SDK guide](sdk.md) shows how to call a Voyd function from JavaScript.

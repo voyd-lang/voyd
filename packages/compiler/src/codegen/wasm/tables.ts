@@ -1,5 +1,6 @@
 import type { Names } from "./contract.js";
 import { keyOperations } from "./tables-keys.js";
+import { edits } from "./tables-edit.js";
 import { storage } from "./tables-storage.js";
 
 /** Dictionaries and sets share probing, updates and iteration. The absence
@@ -11,6 +12,7 @@ export function tables(r: Names): string {
     constructors(r),
     lookups(r),
     mutations(),
+    edits,
     traversal(r),
   ].join("\n");
 }
@@ -54,7 +56,7 @@ function constructors(r: Names): string {
         (i32.const ${r.id("String")}) (i32.const 0) (i32.const 8))))
 
     (func $stringSetInsert (param $place eqref) (param $key eqref) (result i32)
-      (call $table.insert (local.get $place) (local.get $key) (ref.null eq)))
+      (call $table.insert (local.get $place) (local.get $key) (ref.null eq) (i32.const 0)))
   `;
 }
 
@@ -108,23 +110,34 @@ function lookups(r: Names): string {
 
 function mutations(): string {
   return `
-    (func $table.insert (param $place eqref) (param $key eqref) (param $value eqref) (result i32)
+    (func $table.insert (param $place eqref) (param $key eqref) (param $value eqref)
+        (param $replace i32) (result i32)
       (local $source eqref) (local $t (ref null $Table)) (local $i i32)
-      (local $hash i32) (local $grow i32) (local $size i32)
+      (local $hash i32)
       (local.set $source (call $read (local.get $place)))
       (local.set $t (call $table (local.get $source)))
       (local.set $hash (call $table.hash (local.get $t) (local.get $key)))
       (local.set $i (call $table.probe (local.get $t) (local.get $hash) (local.get $key) (i32.const 0)))
       (if (i32.ge_s (local.get $i) (i32.const 0))
         (then
-          ;; Replacing an existing key never grows the table. Inserting a
-          ;; duplicate into a set leaves even a shared table untouched.
-          (if (struct.get $Table $valueType (local.get $t))
+          ;; A duplicate set member or a failed try_insert leaves even
+          ;; a shared table untouched. Replacements never grow the table.
+          (if (local.get $replace)
             (then
               (local.set $t (call $table.writable (local.get $place) (local.get $source) (i32.const 0)))
               (call $table.store (struct.get $Table $values (local.get $t))
                 (local.get $i) (call $copy (local.get $value)))))
           (return (i32.const 0))))
+      (call $table.add (local.get $place) (local.get $source) (local.get $hash) (local.get $i)
+        (local.get $key) (call $copy (local.get $value)))
+      (i32.const 1))
+
+    ;; The original lookup supplied a vacant slot and an owned value.
+    ;; Only growth can invalidate that slot. Reuse the hash in that case.
+    (func $table.add (param $place eqref) (param $source eqref) (param $hash i32)
+        (param $i i32) (param $key eqref) (param $value eqref)
+      (local $t (ref $Table)) (local $size i32) (local $grow i32)
+      (local.set $t (call $table (local.get $source)))
       (local.set $size (struct.get $Table $count (local.get $t)))
       (local.set $grow (i32.ge_u (local.get $size)
         (call $table.limit (call $table.capacity (local.get $t)))))
@@ -138,18 +151,21 @@ function mutations(): string {
         (call $copy (local.get $key)))
       (if (struct.get $Table $valueType (local.get $t))
         (then (call $table.store (struct.get $Table $values (local.get $t))
-          (local.get $i) (call $copy (local.get $value)))))
-      (struct.set $Table $count (local.get $t) (i32.add (local.get $size) (i32.const 1)))
-      (i32.const 1))
+          (local.get $i) (local.get $value))))
+      (struct.set $Table $count (local.get $t) (i32.add (local.get $size) (i32.const 1))))
 
     (func $op.dict_set (param $s i32) (param $a eqref) (result eqref)
       (drop (call $table.insert (call $at (local.get $a) (i32.const 0))
-        (call $at (local.get $a) (i32.const 1)) (call $at (local.get $a) (i32.const 2))))
+        (call $at (local.get $a) (i32.const 1)) (call $at (local.get $a) (i32.const 2)) (i32.const 1)))
       (ref.null eq))
+
+    (func $op.dict_try_insert (param $s i32) (param $a eqref) (result eqref)
+      (call $box.bool (call $table.insert (call $at (local.get $a) (i32.const 0))
+        (call $at (local.get $a) (i32.const 1)) (call $at (local.get $a) (i32.const 2)) (i32.const 0))))
 
     (func $op.set_insert (param $s i32) (param $a eqref) (result eqref)
       (call $box.bool (call $table.insert (call $at (local.get $a) (i32.const 0))
-        (call $at (local.get $a) (i32.const 1)) (ref.null eq))))
+        (call $at (local.get $a) (i32.const 1)) (ref.null eq) (i32.const 0))))
 
     (func $table.remove (param $s i32) (param $a eqref) (param $set i32) (result eqref)
       (local $place eqref) (local $source eqref) (local $t (ref null $Table))
@@ -179,22 +195,70 @@ function mutations(): string {
 
 function traversal(r: Names): string {
   return `
+    (func $op.dict_keys (param $s i32) (param $a eqref) (result eqref)
+      (call $table.project (call $siteType (local.get $s))
+        (call $table (call $at (local.get $a) (i32.const 0))) (i32.const 0)))
+
+    (func $op.dict_values (param $s i32) (param $a eqref) (result eqref)
+      (call $table.project (call $siteType (local.get $s))
+        (call $table (call $at (local.get $a) (i32.const 0))) (i32.const 1)))
+
+    ;; One exact allocation and one column in cursor order. Share only
+    ;; extracted values. No cursor or table snapshot survives the scan.
+    (func $table.project (param $type i32) (param $t (ref $Table)) (param $values i32) (result eqref)
+      (local $column eqref) (local $out (ref array)) (local $count i32) (local $i i32) (local $slot i32)
+      (local.set $count (struct.get $Table $count (local.get $t)))
+      (local.set $column (select (result eqref) (struct.get $Table $values (local.get $t))
+        (struct.get $Table $keys (local.get $t)) (local.get $values)))
+      (local.set $out (call $slots.forType (local.get $type) (local.get $count)))
+      (block $done (loop $scan
+        (br_if $done (i32.eq (local.get $i) (local.get $count)))
+        (if (call $table.hashAt (local.get $t) (local.get $slot))
+          (then
+            (call $slots.store (local.get $out) (local.get $i)
+              (call $copy (call $table.load (local.get $column) (local.get $slot))))
+            (local.set $i (i32.add (local.get $i) (i32.const 1)))))
+        (local.set $slot (i32.add (local.get $slot) (i32.const 1)))
+        (br $scan)))
+      (call $array.wrap (local.get $type) (local.get $out)))
+
+    (func $table.nextSlot (param $t (ref $Table)) (param $slot i32) (result i32)
+      (local $limit i32)
+      (local.set $limit (call $table.capacity (local.get $t)))
+      (if (i32.eqz (struct.get $Table $count (local.get $t))) (then (return (local.get $limit))))
+      (loop $empty
+        (if (i32.ge_u (local.get $slot) (local.get $limit)) (then (return (local.get $limit))))
+        (if (call $table.hashAt (local.get $t) (local.get $slot)) (then (return (local.get $slot))))
+        (local.set $slot (i32.add (local.get $slot) (i32.const 1)))
+        (br $empty))
+      unreachable)
+
+    ${["key", "value"]
+      .map(
+        (column) => `
+    (func $op.dict_next_${column} (param $s i32) (param $a eqref) (result eqref)
+      (local $t (ref $Table)) (local $place eqref) (local $slot i32)
+      (local.set $t (call $table (call $at (local.get $a) (i32.const 0))))
+      (local.set $place (call $at (local.get $a) (i32.const 1)))
+      (local.set $slot (call $table.nextSlot (local.get $t) (call $read.i32 (local.get $place))))
+      (if (i32.eq (local.get $slot) (call $table.capacity (local.get $t)))
+        (then (call $write.i32 (local.get $place) (local.get $slot)) (return (call $none))))
+      (call $write.i32 (local.get $place) (i32.add (local.get $slot) (i32.const 1)))
+      (call $some (local.get $s) (call $copy (call $table.load
+        (struct.get $Table $${column}s (local.get $t)) (local.get $slot)))))`,
+      )
+      .join("")}
+
     (func $tableNext (param $entry i32) (param $source eqref)
         (param $place eqref) (param $slot i32) (param $s i32) (result eqref)
-      (local $t (ref null $Table)) (local $key eqref)
+      (local $t (ref $Table)) (local $key eqref)
       (local.set $t (call $table (local.get $source)))
-      (if (i32.eqz (struct.get $Table $count (local.get $t))) (then (return (call $none))))
-      (loop $empty
-        (if (i32.ge_u (local.get $slot) (call $table.capacity (local.get $t)))
-          (then
-            ;; A sparse table can have a long run of trailing empty slots.
-            ;; Subsequent calls on this cursor need not scan them again.
-            (call $advance (local.get $place) (call $box.i32 (local.get $slot)) (i32.const 1))
-            (return (call $none))))
-        (if (i32.eqz (call $table.hashAt (local.get $t) (local.get $slot)))
-          (then
-            (local.set $slot (i32.add (local.get $slot) (i32.const 1)))
-            (br $empty))))
+      (local.set $slot (call $table.nextSlot (local.get $t) (local.get $slot)))
+      (if (i32.eq (local.get $slot) (call $table.capacity (local.get $t)))
+        (then
+          ;; Do not rescan the empty tail of a sparse snapshot.
+          (call $advance (local.get $place) (call $box.i32 (local.get $slot)) (i32.const 1))
+          (return (call $none))))
       (call $advance (local.get $place)
         (call $box.i32 (i32.add (local.get $slot) (i32.const 1))) (i32.const 0))
       (local.set $key (call $copy (call $table.load

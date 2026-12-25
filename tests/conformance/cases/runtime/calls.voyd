@@ -1,11 +1,11 @@
-object Factory<A, B> {}
+obj Factory<A, B> {}
 
 impl<A, B> Factory<A, B>
-  fn rank(value: A) -> i32
+  priv fn rank(value: A) -> i32
     11
-  fn rank<T>(value: T) -> i32
+  priv fn rank<T>(value: T) -> i32
     3
-  fn convert<T>({ value: T, transform: fn(T) -> A }) -> A
+  priv fn convert<T>({ value: T, transform: fn(T) -> A }) -> A
     transform(value)
 
 type IntegerFactory<B> = Factory<i32, B>
@@ -44,13 +44,13 @@ pub fn evaluation_count() -> i32
 trait Project
   fn result(self, { x: i32, y: i32 }) -> i32
 
-object Sum {}
+obj Sum {}
 
 impl Project for Sum
   fn result(self, { x: i32, y: i32 }) -> i32
     x + y
 
-object Operation { operator: Project }
+obj Operation { priv operator: Project }
 
 pub fn dynamic_labels() -> i32
   let op = Operation { operator: Sum {} }
@@ -66,7 +66,7 @@ impl Score for Pair
     self.0 * 10 + self.1
 
 union Signal
-  Ready { value: i32 }
+  Ready { priv value: i32 }
   Waiting
 
 impl Score for Signal
@@ -105,10 +105,10 @@ pub fn fresh_values() -> i32
     n += 1
   same.get() * 10 + second.get()
 
-object Counter { value: i32 }
+obj Counter { priv value: i32 }
 
 impl Counter
-  fn pick(self, n: i32) -> i32
+  priv fn pick(self, n: i32) -> i32
     self.value + n
 
 fn pick(counter: Counter, enabled: bool) -> i32
@@ -173,7 +173,7 @@ pub fn nested_witness() -> i32
 trait Lookup
   fn get(self, n: i32, { other second: i32 = n * 2 }) -> i32
 
-object Table {}
+obj Table {}
 impl Lookup for Table
   fn get(self, first: i32, { other third: i32 }) -> i32
     first + third
@@ -196,7 +196,7 @@ pub fn function_choice() -> i32
   f(amount({ n: 14 }).to_i32())
 
 impl Table
-  fn select<T>(self, items: Array<T>) -> Array<T> = items
+  priv fn select<T>(self, items: Array<T>) -> Array<T> = items
 
 fn select(table: Table, items: Array<i32>) -> Array<i32> = [1]
 

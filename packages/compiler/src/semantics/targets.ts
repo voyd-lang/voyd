@@ -7,6 +7,10 @@ import type { IR } from "./codegen-view/index.js";
 import { substituteInput } from "./callback-inputs.js";
 import { forwardCallback } from "./callbacks.js";
 import { checkData, shapeId, supportsAdapterData } from "./data.js";
+import {
+  capabilityAttribute,
+  stableOperationId,
+} from "./declarations/attributes.js";
 import { runtime, type Value } from "./ir.js";
 import {
   labelKey,
@@ -54,6 +58,7 @@ export function emitCall(
   }
   if (sig.derived) {
     const type = sig.result!;
+    b.world.hashUses.record(sig.derived, sig.receiver, b.fn.userSite ?? span);
     return {
       type,
       ir: runtime(span, sig.derived, type.id, args, {
@@ -66,7 +71,7 @@ export function emitCall(
     b.require(sig.row?.types ?? [], span);
     return primitive(b, sig, args, span, intrinsic.args.id!);
   }
-  const f = b.world.function(sig, span);
+  const f = b.world.function(sig, b.fn.userSite ?? span);
   const result = b.world.recursion.result(f);
   // Reuse the checked body, while keeping a caller's structural field
   // declarations when its explicit result has the same checked type.
@@ -96,6 +101,7 @@ function primitive(
 ): Value {
   const type = sig.result!;
   const generics = [...sig.env.values()];
+  b.world.hashUses.record(op, generics[0], b.fn.userSite ?? span);
   const types = generics.map((t) => checkData(b.world, t, op, span) ?? t.id);
   if (
     [
@@ -168,13 +174,14 @@ function primitive(
       args,
       data: { types, name },
     },
-    fresh: op.endsWith("_new"),
+    fresh:
+      op.endsWith("_new") ||
+      ["array_slice", "fixed_copy", "dict_keys", "dict_values"].includes(op),
   };
 }
 
 export const effectId = (trait: Ty): string =>
-  trait.origin?.decl.attrs.find((a) => a.name === "effect")?.args.id ??
-  trait.id;
+  (trait.origin && capabilityAttribute(trait.origin.decl)?.args.id) ?? trait.id;
 export function operationInfo(world: World, sig: Signature): Operation {
   const { decl, result } = sig;
   const trait = sig.trait!;
@@ -196,7 +203,7 @@ export function operationInfo(world: World, sig: Signature): Operation {
   const effect = effectId(trait);
   const owner = effect === trait.id ? effect : typeKey(effect, trait.args);
   const method = typeKey(labelKey(decl.name), methodArgs);
-  const explicit = decl.attrs.find((a) => a.name === "operation")?.args.id;
+  const explicit = trait.origin && stableOperationId(trait.origin.decl, decl);
   const id = explicit
     ? typeKey(explicit, [...trait.args, ...methodArgs])
     : owner + "::" + method + "(" + signature.join(",") + ")";
@@ -247,7 +254,7 @@ export function foreign(
 }
 
 function adapterOperations(b: Body, sig: Signature): Operation[] {
-  // Only explicitly named operations are stable across package builds.
+  // Only stable operation IDs can participate in a portable contract.
   // Keep the operation table at the call site so a provider cannot choose
   // arbitrary host operation IDs under an otherwise valid grant.
   return (sig.row?.types ?? [])
@@ -258,7 +265,9 @@ function adapterOperations(b: Body, sig: Signature): Operation[] {
           decl.params[0]?.name !== "self" ||
           decl.params[0].mutable ||
           decl.generics.length ||
-          !decl.attrs.some((a) => a.name === "operation")
+          !trait.origin ||
+          (capabilityAttribute(trait.origin.decl)?.name !== "capability" &&
+            !stableOperationId(trait.origin.decl, decl))
         )
           return [];
         const method = b.catalog.signature(candidate);

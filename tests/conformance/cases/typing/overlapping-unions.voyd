@@ -1,4 +1,4 @@
-object Box<T> { value: T }
+obj Box<T> { priv value: T }
 type Choice<T, U> = Box<T> | Box<U>
 
 trait Read<T>

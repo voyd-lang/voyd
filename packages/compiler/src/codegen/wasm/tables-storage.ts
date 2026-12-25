@@ -112,7 +112,7 @@ export function storage(r: Names): string {
         (br $probe))
       unreachable)
 
-    (func $table.grow (param $dst (ref null $Table)) (param $src (ref null $Table))
+    (func $table.rehash (param $dst (ref null $Table)) (param $src (ref null $Table))
       (local $i i32) (local $h i32) (local $to i32)
       (loop $rehash
         (if (local.tee $h (call $table.hashAt (local.get $src) (local.get $i)))
@@ -128,25 +128,74 @@ export function storage(r: Names): string {
     ;; A detached table that also needs to grow copies live entries only once.
     (func $table.writable (param $place eqref) (param $value eqref) (param $grow i32)
         (result (ref $Table))
-      (local $old (ref null $Table)) (local $new (ref null $Table))
-      (local $copy eqref) (local $shared i32)
+      (local $old (ref $Table))
+      (local.set $old (call $table (local.get $value)))
+      (if (i32.eqz (i32.or (call $shared (local.get $value)) (local.get $grow)))
+        (then (return (local.get $old))))
+      (return_call $table.resize (local.get $place) (local.get $value)
+        (i32.shl (call $table.capacity (local.get $old)) (local.get $grow))))
+
+    (func $table.resize (param $place eqref) (param $value eqref) (param $capacity i32) (result (ref $Table))
+      (local $old (ref $Table)) (local $new (ref $Table)) (local $copy eqref) (local $shared i32)
       (local.set $old (call $table (local.get $value)))
       (local.set $shared (call $shared (local.get $value)))
-      (if (i32.eqz (i32.or (local.get $shared) (local.get $grow)))
-        (then (return (ref.as_non_null (local.get $old)))))
       (local.set $copy (call $table.allocate (call $type (local.get $value))
         (struct.get $Table $keyType (local.get $old))
         (struct.get $Table $valueType (local.get $old))
-        (i32.shl (call $table.capacity (local.get $old)) (local.get $grow))))
+        (local.get $capacity)))
       (local.set $new (call $table (local.get $copy)))
-      (if (local.get $grow)
-        (then (call $table.grow (local.get $new) (local.get $old)))
+      (if (i32.ne (local.get $capacity) (call $table.capacity (local.get $old)))
+        (then (call $table.rehash (local.get $new) (local.get $old)))
         (else (call $table.move (local.get $new) (i32.const 0) (local.get $old)
           (i32.const 0) (call $table.capacity (local.get $old)))))
+      ;; Only the value column permits in-place edits. A pure resize moves
+      ;; ownership. A detach duplicates it, including for untouched slots.
+      (if (local.get $shared)
+        (then (call $slots.share (struct.get $Table $values (local.get $new))
+          (i32.const 0) (local.get $capacity))))
       (struct.set $Table $count (local.get $new) (struct.get $Table $count (local.get $old)))
-      ${r.instrument ? "(call $table.replaced (local.get $old) (local.get $shared) (local.get $grow))" : ""}
+      ${r.instrument ? "(call $table.replaced (local.get $old) (local.get $shared) (i32.gt_u (local.get $capacity) (call $table.capacity (local.get $old))))" : ""}
       (call $write (local.get $place) (local.get $copy))
-      (ref.as_non_null (local.get $new)))
+      (local.get $new))
+
+    (func $op.table_compact (param $s i32) (param $a eqref) (result eqref)
+      (local $place eqref) (local $source eqref) (local $t (ref $Table)) (local $capacity i32)
+      (local.set $place (call $at (local.get $a) (i32.const 0)))
+      (local.set $source (call $read (local.get $place)))
+      (local.set $t (call $table (local.get $source)))
+      (local.set $capacity (i32.const 8))
+      (loop $choose
+        (if (i32.gt_u (struct.get $Table $count (local.get $t)) (call $table.limit (local.get $capacity)))
+          (then
+            (local.set $capacity (i32.shl (local.get $capacity) (i32.const 1)))
+            (br $choose))))
+      (if (i32.lt_u (local.get $capacity) (call $table.capacity (local.get $t)))
+        (then (drop (call $table.resize (local.get $place) (local.get $source) (local.get $capacity)))))
+      (ref.null eq))
+
+    (func $table.release (param $slots eqref)
+      (if (ref.test (ref $Vec) (local.get $slots))
+        (then (array.fill $Vec (ref.cast (ref $Vec) (local.get $slots))
+          (i32.const 0) (ref.null eq) (call $len (local.get $slots))))))
+
+    (func $op.table_clear (param $s i32) (param $a eqref) (result eqref)
+      (local $place eqref) (local $source eqref) (local $t (ref $Table))
+      (local.set $place (call $at (local.get $a) (i32.const 0)))
+      (local.set $source (call $read (local.get $place)))
+      (local.set $t (call $table (local.get $source)))
+      (if (i32.eqz (struct.get $Table $count (local.get $t))) (then (return (ref.null eq))))
+      (if (call $shared (local.get $source))
+        (then (call $write (local.get $place)
+          (call $table.allocate (call $type (local.get $source))
+            (struct.get $Table $keyType (local.get $t)) (struct.get $Table $valueType (local.get $t))
+            (i32.const 8))))
+        (else
+          (array.fill $Ints (struct.get $Table $hashes (local.get $t))
+            (i32.const 0) (i32.const 0) (call $table.capacity (local.get $t)))
+          (call $table.release (struct.get $Table $keys (local.get $t)))
+          (call $table.release (struct.get $Table $values (local.get $t)))
+          (struct.set $Table $count (local.get $t) (i32.const 0))))
+      (ref.null eq))
 
     ;; Fill the hole with each key whose probe path crosses it, including
     ;; around the last slot. Stop at the first empty slot in this cluster.

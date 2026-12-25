@@ -2,18 +2,18 @@
 
 use std::vx::all
 
-pub object Page { pub title: String, pub body: String }
+pub obj Page { title: String, body: String }
 
-pub object Model {
-  pub pages: Array<Page>,
-  pub selected: i32,
-  pub draft: Page,
-  pub search: String,
-  pub status: String
+pub obj Model {
+  pages: Array<Page>,
+  selected: i32,
+  draft: Page,
+  search: String,
+  status: String
 }
 
 pub union Msg
-  Select { pub index: i32 }
+  Select { index: i32 }
   Search
   New
   EditTitle

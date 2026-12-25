@@ -4,7 +4,7 @@ trait Query
 fn one() = Query::first()
 fn two() = Query::second()
 
-object Box<T> { value: T }
+obj Box<T> { priv value: T }
 fn wrap<T>(value: T) -> Box<T> = Box { value }
 
 pub fn main(): () -> i32

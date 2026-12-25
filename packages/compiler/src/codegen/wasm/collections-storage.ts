@@ -6,8 +6,8 @@ import { Kind } from "./contract.js";
  * A literal can adopt its argument vector even when its size isn't a power
  * of two. Indexed reads take logical positions in either representation.
  *
- * Slots can only be read by value. A shallow detach is sufficient because
- * each operation that hands a slot to Voyd snapshots it on the way out.
+ * Owned slots can be edited in place. When a detach creates a second
+ * owner, mark the nested storage shared before either copy can be edited.
  */
 export const storage = `
   (type $Ring (sub final $Obj (struct ${objectFields}
@@ -48,6 +48,17 @@ export const storage = `
     (call $slots.load (struct.get $Ring $items (local.get $ring))
       (call $ring.index (local.get $ring) (local.get $index))))
 
+  ;; A bulk copy of reference slots duplicates ownership, just like
+  ;; extracting each individual item. Packed numbers have no children.
+  (func $slots.share (param $items eqref) (param $i i32) (param $n i32)
+    (if (i32.eqz (ref.test (ref $Vec) (local.get $items))) (then (return)))
+    (local.set $n (i32.add (local.get $i) (local.get $n)))
+    (loop $next
+      (if (i32.ge_u (local.get $i) (local.get $n)) (then (return)))
+      (drop (call $copy (call $at (local.get $items) (local.get $i))))
+      (local.set $i (i32.add (local.get $i) (i32.const 1)))
+      (br $next)))
+
   ;; Copy in logical order. A wrapped full deque consists of two contiguous spans.
   (func $ring.repack (param $old (ref $Ring)) (param $capacity i32) (result (ref array))
     (local $items (ref array)) (local $out (ref array))
@@ -65,18 +76,23 @@ export const storage = `
       (then
         (call $slots.copy (local.get $out) (local.get $first)
           (local.get $items) (i32.const 0) (i32.sub (local.get $length) (local.get $first)))))
+    (if (struct.get $Ring $shared (local.get $old))
+      (then (call $slots.share (local.get $out) (i32.const 0) (local.get $length))))
     (local.get $out))
 
   ;; Keep the common unique, in-capacity path free of allocation work.
   (func $ring.writable (param $place eqref) (param $value eqref) (param $append i32) (result (ref $Ring))
-    (local $old (ref $Ring)) (local $capacity i32)
+    (local $old (ref $Ring)) (local $capacity i32) (local $needed i32)
     (local.set $old (call $ring.ref (local.get $value)))
     (local.set $capacity (array.len (struct.get $Ring $items (local.get $old))))
-    (if (i32.and (local.get $append)
-                 (i32.eq (struct.get $Ring $length (local.get $old)) (local.get $capacity)))
-      (then (return_call $ring.replace (local.get $place) (local.get $value) (local.get $old)
-        (select (i32.const 8) (i32.shl (local.get $capacity) (i32.const 1))
-          (i32.lt_u (local.get $capacity) (i32.const 4))))))
+    (local.set $needed (i32.add (struct.get $Ring $length (local.get $old)) (local.get $append)))
+    (if (i32.gt_u (local.get $needed) (local.get $capacity))
+      (then
+        (local.set $capacity (select (i32.const 8) (i32.shl (local.get $capacity) (i32.const 1))
+          (i32.lt_u (local.get $capacity) (i32.const 4))))
+        (return_call $ring.replace (local.get $place) (local.get $value) (local.get $old)
+          (select (local.get $needed) (local.get $capacity)
+            (i32.gt_u (local.get $needed) (local.get $capacity))))))
     (if (struct.get $Ring $shared (local.get $old))
       (then (return_call $ring.replace (local.get $place) (local.get $value)
         (local.get $old) (local.get $capacity))))

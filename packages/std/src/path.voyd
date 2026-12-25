@@ -26,14 +26,8 @@ pub fn normalize(path: String) -> String
     parts.push(part)
   if parts.is_empty():
     return if absolute then: "/" else: "."
-  var bytes = ByteBuffer()
-  for part in parts:
-    if absolute or bytes.len() > 0:
-      bytes.push(47)
-    bytes.extend(part.to_bytes())
-  match from_utf8(bytes.as_bytes())
-    Ok { value }: value
-    Err: panic("Invalid UTF-8 after joining path components")
+  let joined = parts.join(separator: "/")
+  if absolute then: "/" + joined else: joined
 
 /// Resolve the child against a base directory. An absolute child replaces
 /// the base. The result has the same normalization as normalize().

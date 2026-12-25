@@ -26,7 +26,7 @@ pub fn main() -> String
 ```
 
 This returns `Upgrade to 1.10.0`. Save it as `release.voyd` at the repository
-root and run `node apps/cli/bin/vt.js --run release.voyd`.
+root and run `node apps/cli/bin/vt.js run release.voyd`.
 
 ## API
 

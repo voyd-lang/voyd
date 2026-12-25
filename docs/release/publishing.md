@@ -18,9 +18,9 @@ The check cleans the build directories, forces a full build, runs
 `npm run check` and `npm run test:uncached`, packages the VSIX and inspects
 the resulting files. The built CLI regenerates package adapter bindings in a
 temporary directory for a byte-for-byte comparison. The full test suite covers the same compiler across
-consumers, including native tests, the frozen cases and CLI distribution
+consumers, including native tests, the acceptance suite and CLI distribution
 tests. The opt-in measurements run separately with
-`npm run test:rewrite:measure`. These commands leave package versions, tags
+`npm run test:acceptance:measure`. These commands leave package versions, tags
 and registries unchanged.
 
 For a quick audit of an existing build, use the standalone inspector.

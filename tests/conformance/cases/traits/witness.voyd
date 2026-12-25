@@ -30,7 +30,7 @@ trait Kind
   fn code(self) -> i32
 
 union Link
-  Start { id: i32 }
+  Start { priv id: i32 }
   End
 
 impl Kind for Link
@@ -55,7 +55,7 @@ trait Read
 trait Change
   fn bump(~self) -> void
 
-object Counter { value: i32 }
+obj Counter { priv value: i32 }
 
 impl Read for Counter
   fn read(self) -> i32 = self.value
@@ -90,7 +90,7 @@ pub fn nested() -> i32
   let next: Double = base
   next.double()
 
-object Box { item: Counter }
+obj Box { priv item: Counter }
 
 impl Change for Box
   fn bump(~self) -> void
@@ -106,7 +106,7 @@ pub fn projected() -> i32
 trait Tag
   fn mark(self) -> i32
 
-object Token { value: i32 }
+obj Token { priv value: i32 }
 
 impl Tag for Token
   fn mark(self) -> i32 = self.value
@@ -114,7 +114,7 @@ impl Tag for Token
 impl Read for Token & Tag
   fn read(self) -> i32 = self.mark()
 
-object Envelope { token: Token & Read }
+obj Envelope { priv token: Token & Read }
 
 impl Read for Envelope
   fn read(self) -> i32 = self.token.read()

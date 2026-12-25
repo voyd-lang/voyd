@@ -4,7 +4,7 @@ trait Base
 trait Detail: Base
   fn describe(self) -> i32
 
-object Item {}
+obj Item {}
 
 impl Base for Item
   fn read(self) -> i32

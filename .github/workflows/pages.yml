@@ -14,7 +14,6 @@ on:
       - "packages/lib/**"
       - "packages/js-host/**"
       - "packages/vx-dom/**"
-      - "voyd-rewrite/voyd-language-overview.md"
       - "package-lock.json"
       - ".github/workflows/pages.yml"
   workflow_dispatch:

@@ -1,7 +1,7 @@
-import { readFileSync } from "node:fs";
+import { readPolicy } from "./policy.js";
 import { resolve } from "node:path";
 import { createSdk, type Span } from "@voyd-lang/sdk";
-import type { Options, Shard } from "./commands.js";
+import type { ExecutionOptions, Shard } from "./commands.js";
 import {
   checkCompilation,
   locate,
@@ -9,7 +9,7 @@ import {
   runtimeSpan,
 } from "./diagnostics.js";
 import { json, discoverTests } from "./files.js";
-import { withGrants } from "./grants.js";
+import { planGrants, withGrants } from "./grants.js";
 
 type TestOptions = {
   reporter: "default" | "minimal" | "silent" | "json";
@@ -29,13 +29,13 @@ type Report = {
 
 export const test = async (
   path: string,
-  options: Options,
-  selection: TestOptions,
+  options: ExecutionOptions & TestOptions,
 ): Promise<void> => {
+  const policy = await readPolicy(options, "test");
   const sdk = createSdk({ compilerCache: "memory" });
   const reports: Report[] = [];
-  const files = await discoverTests(resolve(path), selection.shard);
-  const { exact, filter, list, reporter } = selection;
+  const files = await discoverTests(resolve(path), options.shard);
+  const { exact, filter, list, reporter } = options;
   const human = reporter === "default" || reporter === "minimal";
   const matches = ({ title }: { title: string }) =>
     (exact === undefined || title === exact) &&
@@ -55,7 +55,7 @@ export const test = async (
     const location = (span: Span) => {
       const { file, line, column } = locate(
         span,
-        result.analysis.sources?.[span.file] ?? readFileSync(span.file, "utf8"),
+        result.analysis.sources?.[span.file] ?? "",
       );
       return { file, line, column };
     };
@@ -70,26 +70,28 @@ export const test = async (
       }
       continue;
     }
+    const plan = await planGrants({
+      input: entryPath,
+      runtime: options.runtime,
+      artifact: result.artifact,
+      policy,
+      mode: "test",
+      tests: selected,
+    });
+    const context = {
+      input: entryPath,
+      plan,
+      wasm: result.wasm,
+      module: result.module,
+      debug: options.debug,
+      machineOutput: reporter === "json",
+      sources: result.analysis.sources,
+    };
     const run =
       options.runtime === "native"
-        ? await (
-            await import("./native.js")
-          ).testNative({
-            input: entryPath,
-            options,
-            wasm: result.wasm,
-            tests: selected,
-            machineOutput: reporter === "json",
-          })
-        : await withGrants(
-            entryPath,
-            {
-              ...options,
-              wasm: result.wasm,
-              machineOutput: reporter === "json",
-              sources: result.analysis.sources,
-            },
-            (grants) => result.runTests({ ...grants, filter: matches }),
+        ? await (await import("./native.js")).testNative(context, selected)
+        : await withGrants(context, (authority) =>
+            result.runTests({ ...authority, filter: matches }),
           );
     for (const { test: item, status, error } of run.results) {
       const title = item.title;
@@ -122,7 +124,7 @@ export const test = async (
   if (total === 0) {
     if (human)
       console.log(`[discovery] No tests found for target: ${resolve(path)}`);
-    if (selection.failEmptyTests || exact !== undefined || filter !== undefined)
+    if (options.failEmptyTests || exact !== undefined || filter !== undefined)
       process.exitCode = 1;
     return;
   }

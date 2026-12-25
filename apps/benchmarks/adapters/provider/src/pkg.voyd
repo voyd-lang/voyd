@@ -1,8 +1,8 @@
-pub object Row {
-  pub id: i64,
-  pub label: String,
-  pub cost?: i32,
-  pub active: bool
+pub obj Row {
+  id: i64,
+  label: String,
+  cost?: i32,
+  active: bool
 }
 
 @external(id: "bench:portable/values@1")

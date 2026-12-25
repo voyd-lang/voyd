@@ -118,7 +118,7 @@ function connectCallbacks(
 export const platformOperation = (op: string) =>
   op === "external" || op.startsWith("task_") || op.startsWith("web_");
 
-// Constants and Ref updates can run handlers internally. Their guarded
+// Constants, Ref updates and collection edits can run handlers internally. Their guarded
 // callbacks must complete on the current turn, so the enclosing function
 // never has to save its own locals for these operations.
 const control = new Set(["perform", "prompt", "resume", "with", "escape"]);

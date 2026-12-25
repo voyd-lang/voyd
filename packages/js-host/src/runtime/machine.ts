@@ -307,7 +307,7 @@ export class Invocation implements Context {
     return new Invocation(this.machine, {
       task,
       sync: true,
-      grants: { adapters: grants.adapters },
+      grants: { policy: grants.policy },
     });
   }
 

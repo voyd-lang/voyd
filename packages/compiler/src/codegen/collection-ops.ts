@@ -68,6 +68,24 @@ export function collectionOperation(
     }
     case "array_in_bounds":
       return mod.call("array.inBounds", [arg(0), arg(1)], binaryen.i32);
+    case "array_at": {
+      const at = native("at", node.type);
+      if (at)
+        return mod.call(
+          at,
+          [runtime.site(node), arg(0), arg(1)],
+          valueType(node.type),
+        );
+      // As with a fused optional read, only a closed immutable layout
+      // proves that the element has no writable storage to snapshot.
+      const read = runtime.program.layouts.immutable(node.type)
+        ? "array.at.ref"
+        : "array.at";
+      return runtime.unbox(
+        node.type,
+        mod.call(read, [runtime.site(node), arg(0), arg(1)], binaryen.eqref),
+      );
+    }
     case "array_item": {
       const item = native("item", node.type);
       if (item) return mod.call(item, [arg(0), arg(1)], valueType(node.type));
@@ -126,13 +144,23 @@ export function collectionOperation(
         mod.call("table.item", [arg(0), arg(1)], binaryen.eqref),
       );
     case "dict_set":
-      return mod.drop(
-        mod.call("table.insert", [arg(0), boxed(1), boxed(2)], binaryen.i32),
+    case "dict_try_insert": {
+      const result = mod.call(
+        "table.insert",
+        [
+          arg(0),
+          boxed(1),
+          boxed(2),
+          mod.i32.const(Number(node.op === "dict_set")),
+        ],
+        binaryen.i32,
       );
+      return node.op === "dict_set" ? mod.drop(result) : result;
+    }
     case "set_insert":
       return mod.call(
         "table.insert",
-        [arg(0), boxed(1), mod.ref.null(binaryen.eqref)],
+        [arg(0), boxed(1), mod.ref.null(binaryen.eqref), mod.i32.const(0)],
         binaryen.i32,
       );
     case "bytes_len":
@@ -184,5 +212,7 @@ export function collectionOperation(
         [runtime.site(node), arg(0), arg(1)],
         binaryen.none,
       );
+    case "byte_buffer_extend":
+      return mod.call("bytes.extend", [arg(0), arg(1)], binaryen.none);
   }
 }

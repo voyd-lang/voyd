@@ -11,7 +11,36 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::oneshot;
-use voyd_abi::{Operation, data};
+use voyd_abi::{Metadata, Operation, adapter::Port, data};
+
+#[derive(serde::Deserialize)]
+struct StandardOperation {
+    mode: String,
+    #[serde(flatten)]
+    port: Port,
+}
+
+#[derive(serde::Deserialize)]
+struct Standard {
+    operations: Vec<StandardOperation>,
+    grants: Vec<StandardGrant>,
+}
+
+mod standard;
+pub use standard::StandardGrant;
+
+// Generated from the SDK's typed operations and CLI grant declarations.
+static STANDARD: std::sync::LazyLock<Standard> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!("standard.generated.json"))
+        .expect("Invalid generated operations")
+});
+
+pub fn standard_grant(name: &str) -> Option<&'static StandardGrant> {
+    STANDARD
+        .grants
+        .iter()
+        .find(|grant| grant.names.iter().any(|alias| alias == name))
+}
 
 pub enum Action {
     Resume(Value),
@@ -28,6 +57,10 @@ pub(crate) enum Response {
 pub struct Grants {
     handlers: Rc<HashMap<String, Handler>>,
     pub adapters: crate::Adapters,
+    pub max_tasks: Option<usize>,
+    pub max_output_bytes: Option<usize>,
+    pub request_scope: bool,
+    pub delegated: bool,
 }
 impl Grants {
     /// A synchronous operation does not yield a scheduling turn.
@@ -73,11 +106,72 @@ impl Grants {
         Ok(())
     }
 
-    pub(crate) fn perform(&self, op: &Operation, args: Vec<Value>) -> Result<Response> {
-        let handler = self
+    pub fn has(&self, id: &str) -> bool {
+        self.handlers.contains_key(id)
+    }
+
+    /// Only host-owned descriptors can imply a capability. An adapter's
+    /// declaration cannot reassign a granted operation to another trait.
+    pub(crate) fn covers(&self, effect: &str) -> bool {
+        STANDARD
+            .operations
+            .iter()
+            .any(|op| op.port.effect == effect && self.has(&op.port.id))
+    }
+
+    /// Share the implementation, without sharing the authority of its owner.
+    pub fn grant_from(&mut self, source: &Grants, id: &str) -> Result<()> {
+        let handler = source
             .handlers
-            .get(&op.id)
-            .with_context(|| format!("No handler granted for {} ({})", op.label, op.id))?;
+            .get(id)
+            .with_context(|| format!("Unknown host grant {id}"))?;
+        self.install(id, handler.clone())
+    }
+
+    pub(crate) fn perform(
+        &self,
+        meta: &Metadata,
+        op: &Operation,
+        args: Vec<Value>,
+    ) -> Result<Response> {
+        let handler = self.handlers.get(&op.id).with_context(|| {
+            let prefix = if self.request_scope {
+                "--request-grant"
+            } else {
+                "--grant"
+            };
+            let alias = standard_grant(&op.id)
+                .filter(|grant| grant.id == op.id && (!self.request_scope || grant.request))
+                .and_then(|grant| grant.names.first());
+            let hint = match alias {
+                Some(name) if self.delegated => {
+                    format!(". Delegate {name} to this function in --grants")
+                }
+                Some(name) => format!(". Use {prefix} {name}"),
+                None => String::new(),
+            };
+            let scope = if self.request_scope {
+                "HTTP request"
+            } else {
+                "program"
+            };
+            format!(
+                "No handler granted for {} ({}) in {scope}{hint}",
+                op.label, op.id
+            )
+        })?;
+        if op.id.starts_with("voyd.std.")
+            && let Some(expected) = STANDARD
+                .operations
+                .iter()
+                .find(|entry| entry.port.id == op.id)
+        {
+            ensure!(
+                op.mode == expected.mode && Port::from_operation(meta, op)? == expected.port,
+                "Operation contract mismatch for {}",
+                op.id
+            );
+        }
         Ok(handler(args))
     }
 

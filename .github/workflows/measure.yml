@@ -16,7 +16,7 @@ jobs:
           node-version: "26.x"
           cache: npm
       - run: npm ci --include=optional
-      - run: npm run test:rewrite:measure
+      - run: npm run test:acceptance:measure
       - run: npm run test:perf
         env:
           VOYD_STORAGE_REPORT: storage.json

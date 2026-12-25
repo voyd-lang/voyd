@@ -112,8 +112,25 @@ export type Artifact = {
   /** Signatures indexed by the module-local function ids in the token table. */
   functions: Record<string, Signature>;
   exports: Record<string, Signature>;
+  /** Advisory, entry-specific host requests. Absent in older voyd.2 artifacts.
+   * Runtime authorization always checks the actual request. */
+  requirements?: Record<string, EntryRequirements>;
   tests: { title: string; entryName: string; span: Span }[];
   instrument: boolean;
+};
+export type EntryRequirements = {
+  /** HTTP callbacks run with a separate per-request policy. */
+  request?: RequestRequirements;
+  capabilities: string[];
+  operations: string[];
+  externals: string[];
+  services: string[];
+};
+export type RequestRequirements = {
+  capabilities: string[];
+  operations: string[];
+  externals: string[];
+  services: string[];
 };
 export type Metrics = {
   peakLiveFrames: number;

@@ -15,10 +15,24 @@ npm -w voyd.dev run dev
 ```
 
 Open the loopback URL printed by the development server. The reference
-watcher follows changes to the guide and language overview. After changing
-the standard library, regenerate the compiler source bundle with
+watcher follows the getting started guide, language reference and SDK guide.
+After changing the standard library, regenerate the compiler source bundle with
 `npm run bundle:sources` and refresh the API index with
 `npm -w voyd.dev run build:std`.
+
+## Edit the reference
+
+Edit the [getting started guide](../../packages/reference/docs/README.md),
+[language reference](../../packages/reference/docs/language.md) or
+[SDK guide](../../packages/reference/docs/sdk.md). The [reference builder](../../packages/reference/scripts/build.mjs)
+turns each second-level heading in the language reference into a chapter.
+Use a fragment such as `#mutable-parameters` to link within that file. The
+builder finds the target chapter and rewrites the link for the site.
+
+Run `npm test -w @voyd-lang/reference` to validate chapter links. Renaming
+a chapter changes its URL, so check links from the other guides and open
+the published route locally. Keep the [coverage checklist](../../docs/testing/language-coverage.md)
+in sync with changes to language behavior.
 
 ## Check and build
 

@@ -262,20 +262,28 @@ async fn adapters(p: &Program, contract: &[u8]) -> Result<()> {
     ensure!(registry.install(bind(false)?, &[ID]).is_err());
     registry.check(p.metadata())?;
     let mut grants = Grants::default();
-    grants.adapters = registry.grant(&[ID.into()], &[])?;
+    registry.grant(&mut grants.adapters, ID, Default::default())?;
     fails(
         run(p, "via_adapter", &[], grants.clone()).await,
-        "Missing capability voyd.tests.database",
+        "External function denied",
     );
     assert_eq!(calls.get(), 0);
-    grants.adapters = registry.grant(&[ID.into()], &["voyd.tests.database".into()])?;
+    registry.grant(
+        &mut grants.adapters,
+        ID,
+        voyd_runtime::AdapterGrant {
+            functions: Some(&["remote".into()]),
+            capabilities: &["voyd.tests.database".into()],
+            ..Default::default()
+        },
+    )?;
     assert_eq!(run(p, "via_adapter", &[], grants).await?, 42);
     assert_eq!(calls.get(), 1);
 
     let mut registry = Registry::default();
     registry.install(bind(true)?, &[ID])?;
     let mut grants = Grants::default();
-    grants.adapters = registry.grant(&[ID.into()], &[])?;
+    registry.grant(&mut grants.adapters, ID, Default::default())?;
     grants.grant("database.query", |_| async {
         tokio::task::yield_now().await;
         Ok(json!(42))
@@ -310,7 +318,16 @@ async fn cancel_adapter(p: &Program, contract: &[u8]) -> Result<()> {
     let mut registry = Registry::default();
     registry.install(adapter, &[ID])?;
     let mut grants = Grants::default();
-    grants.adapters = registry.grant(&[ID.into()], &["voyd.tests.database".into()])?;
+    registry.grant(&mut grants.adapters, ID, Default::default())?;
+    registry.grant(
+        &mut grants.adapters,
+        ID,
+        voyd_runtime::AdapterGrant {
+            functions: Some(&["remote".into()]),
+            capabilities: &["voyd.tests.database".into()],
+            ..Default::default()
+        },
+    )?;
     let app = Runtime::new(p.instantiate()?);
     let active = app.run("via_adapter", &[], grants, None);
     tokio::select! {

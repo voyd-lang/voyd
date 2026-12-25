@@ -17,10 +17,10 @@ pub fn parse(source: StringSlice) -> Result<DataValue, JsonError>
 pub fn parse(source: String) -> Result<DataValue, JsonError>
   parse(source.as_slice())
 
-object Reader { source: StringSlice, bytes: Bytes, index: i32 }
+obj Reader { priv source: StringSlice, priv bytes: Bytes, priv index: i32 }
 
 impl Reader
-  fn read_value(~self, depth: i32) -> Result<DataValue, JsonError>
+  priv fn read_value(~self, depth: i32) -> Result<DataValue, JsonError>
     self.skip_space()
     if depth > 128:
       return self.failure("JSON nesting limit exceeded")
@@ -37,7 +37,7 @@ impl Reader
       next == 110 and self.word("null"): Ok { value: DataNull {} }
       else: self.failure("Expected JSON value")
 
-  fn read_object(~self, depth: i32) -> Result<DataValue, JsonError>
+  priv fn read_object(~self, depth: i32) -> Result<DataValue, JsonError>
     self.index += 1
     self.skip_space()
     var fields = Array<DataField>()
@@ -57,7 +57,7 @@ impl Reader
           return self.failure("Expected comma or end of object")
     Ok { value: DataObject { fields } }
 
-  fn read_array(~self, depth: i32) -> Result<DataValue, JsonError>
+  priv fn read_array(~self, depth: i32) -> Result<DataValue, JsonError>
     self.index += 1
     self.skip_space()
     var values = Array<DataValue>()
@@ -71,7 +71,7 @@ impl Reader
           return self.failure("Expected comma or end of array")
     Ok { value: DataArray { values } }
 
-  fn read_string(~self) -> Result<String, JsonError>
+  priv fn read_string(~self) -> Result<String, JsonError>
     if not self.take(34):
       return self.failure("Expected a quoted string")
     var output = ByteBuffer()
@@ -89,22 +89,25 @@ impl Reader
       Ok { value }: Ok { value }
       Err: self.failure("Invalid UTF-8 in JSON string")
 
-  fn escape(~self) -> Result<i32, JsonError>
+  priv fn escape(~self) -> Result<i32, JsonError>
     let code = self.peek()
-    if code == -1:
-      return self.failure("Unterminated escape")
+    if code == 117:
+      self.index += 1
+      return self.unicode_escape()
+    let value =
+      if
+        code == 34 or code == 47 or code == 92: code
+        code == 98: 8
+        code == 102: 12
+        code == 110: 10
+        code == 114: 13
+        code == 116: 9
+        code == -1: return self.failure("Unterminated escape")
+        else: return self.failure("Unknown JSON escape")
     self.index += 1
-    if
-      code == 34 or code == 47 or code == 92: Ok { value: code }
-      code == 98: Ok { value: 8 }
-      code == 102: Ok { value: 12 }
-      code == 110: Ok { value: 10 }
-      code == 114: Ok { value: 13 }
-      code == 116: Ok { value: 9 }
-      code == 117: self.unicode_escape()
-      else: self.failure("Unknown JSON escape")
+    Ok { value }
 
-  fn unicode_escape(~self) -> Result<i32, JsonError>
+  priv fn unicode_escape(~self) -> Result<i32, JsonError>
     let first = self.hex4()?
     if first < 55296 or first > 57343:
       return Ok { value: first }
@@ -115,7 +118,7 @@ impl Reader
       return self.failure("Expected a Unicode low surrogate")
     Ok { value: 65536 + (first - 55296) * 1024 + second - 56320 }
 
-  fn hex4(~self) -> Result<i32, JsonError>
+  priv fn hex4(~self) -> Result<i32, JsonError>
     var value = 0
     for i in 0..4:
       let byte = self.peek()
@@ -131,7 +134,7 @@ impl Reader
       self.index += 1
     Ok { value }
 
-  fn read_number(~self) -> Result<DataValue, JsonError>
+  priv fn read_number(~self) -> Result<DataValue, JsonError>
     let start = self.index
     self.take(45)
     if self.take(48):
@@ -163,35 +166,35 @@ impl Reader
         else:
           Ok { value: DataI64 { value } }
 
-  fn digits(~self) -> bool
+  priv fn digits(~self) -> bool
     let start = self.index
     while digit(self.peek()):
       self.index += 1
     self.index > start
 
-  fn peek(self) -> i32
+  priv fn peek(self) -> i32
     self.bytes.get(self.index) ?? -1
 
-  fn take(~self, byte: i32) -> bool
+  priv fn take(~self, byte: i32) -> bool
     if self.peek() != byte:
       return false
     self.index += 1
     true
 
-  fn word(~self, text: String) -> bool
+  priv fn word(~self, text: String) -> bool
     for byte in text.to_bytes():
       if not self.take(byte):
         return false
     true
 
-  fn skip_space(~self) -> void
+  priv fn skip_space(~self) -> void
     while true:
       let n = self.peek()
       if n != 32 and n != 9 and n != 13 and n != 10:
         break
       self.index += 1
 
-  fn failure(self, message: String) -> Err<JsonError>
+  priv fn failure(self, message: String) -> Err<JsonError>
     Err { error: JsonError { index: self.index, message } }
 
 fn digit(n: i32) -> bool = n >= 48 and n <= 57

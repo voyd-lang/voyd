@@ -1,59 +1,59 @@
 //! Runtime descriptions of values supported by typed codecs and host calls.
 
 /// A graph rooted at the requested type. Keys are meaningful within this graph.
-pub object Shape {
-  pub root: ShapeNode,
-  pub definitions: Array<ShapeDefinition>
+pub obj Shape {
+  root: ShapeNode,
+  definitions: Array<ShapeDefinition>
 }
 
 /// One specialization referenced from a shape.
-pub object ShapeDefinition {
-  pub key: String,
-  pub name: String,
-  pub shape: ShapeNode,
-  pub documentation?: String
+pub obj ShapeDefinition {
+  key: String,
+  name: String,
+  shape: ShapeNode,
+  documentation?: String
 }
 
-pub object BoolShape {}
-pub object I32Shape {}
-pub object I64Shape {}
-pub object F32Shape {}
-pub object F64Shape {}
-pub object StringShape {}
-pub object BytesShape {}
-pub object UnitShape {}
+pub obj BoolShape {}
+pub obj I32Shape {}
+pub obj I64Shape {}
+pub obj F32Shape {}
+pub obj F64Shape {}
+pub obj StringShape {}
+pub obj BytesShape {}
+pub obj UnitShape {}
 
-pub object ArrayShape { pub element: ShapeNode }
-pub object TupleShape { pub items: Array<ShapeNode> }
+pub obj ArrayShape { element: ShapeNode }
+pub obj TupleShape { items: Array<ShapeNode> }
 
 /// A field in declaration order. An optional field may be omitted entirely.
-pub object ShapeField {
-  pub name: String,
-  pub shape: ShapeNode,
-  pub optional: bool,
-  pub documentation?: String
+pub obj ShapeField {
+  name: String,
+  shape: ShapeNode,
+  optional: bool,
+  documentation?: String
 }
 
-pub object RecordShape {
-  pub name: String,
-  pub documentation?: String,
-  pub fields: Array<ShapeField>
+pub obj RecordShape {
+  name: String,
+  documentation?: String,
+  fields: Array<ShapeField>
 }
 
-pub object ShapeVariant {
-  pub name: String,
-  pub documentation?: String,
-  pub fields: Array<ShapeField>
+pub obj ShapeVariant {
+  name: String,
+  documentation?: String,
+  fields: Array<ShapeField>
 }
 
-pub object UnionShape {
-  pub name: String,
-  pub documentation?: String,
-  pub variants: Array<ShapeVariant>
+pub obj UnionShape {
+  name: String,
+  documentation?: String,
+  variants: Array<ShapeVariant>
 }
 
 /// Follow this key in the containing Shape's definitions.
-pub object RefShape { pub key: String }
+pub obj RefShape { key: String }
 
 pub type ShapeNode = BoolShape | I32Shape | I64Shape | F32Shape | F64Shape | StringShape | BytesShape | UnitShape | ArrayShape | TupleShape | RecordShape | UnionShape | RefShape
 
@@ -67,7 +67,7 @@ pub fn try_shape_of<T>() -> Optional<Shape>
 
 impl Shape
   /// Resolves a reference in this graph.
-  pub fn resolve(self, key: String) -> Optional<ShapeDefinition>
+  fn resolve(self, key: String) -> Optional<ShapeDefinition>
     for definition in self.definitions:
       if definition.key == key:
         return Some { value: definition }

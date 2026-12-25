@@ -33,7 +33,7 @@ const library = [
   "  Waiting",
   "/// Double the initial count.",
   "pub fn twice(n: i32) -> i32 = n * 2",
-  "pub object Profile { pub nickname?: String, secret: i32 }",
+  "pub obj Profile { nickname?: String, priv secret: i32 }",
   "pub trait Clock",
   "  fn now(self) -> i64",
   "pub trait Supply<T>",
@@ -208,7 +208,7 @@ describe("Voyd editor analysis", () => {
   it("uses the receiver's instantiated type through nested calls, records and subscripts", () => {
     const start = [
       "use src::model::Profile",
-      "object Box<T> { item: T }",
+      "obj Box<T> { item: T }",
       "impl<T> Box<T>",
       "  fn get(self) -> T = self.item",
       "impl Box<i32>",
@@ -284,8 +284,8 @@ describe("Voyd editor analysis", () => {
 
   it("uses the receiver at the cursor in a valid document without leaking a caller specialization", () => {
     const source = [
-      "object Leaf { name: String }",
-      "object Bag<T> { item: T }",
+      "obj Leaf { name: String }",
+      "obj Bag<T> { item: T }",
       "fn use_leaf(b: Bag<Leaf>) -> String = get(b).name",
       "fn get<T>(b: Bag<T>) -> T = b.item",
     ].join("\n");
@@ -304,8 +304,8 @@ describe("Voyd editor analysis", () => {
 
   it("offers candidate inputs only while an overload remains unresolved", () => {
     const start = [
-      "object User { name: String }",
-      "object Team { size: i32 }",
+      "obj User { name: String }",
+      "obj Team { size: i32 }",
       "fn print(value: String) -> void = void",
       "fn print(value: i32) -> void = void",
       "fn visit(work: fn(User) -> void) -> void = void",
@@ -368,7 +368,7 @@ describe("Voyd editor analysis", () => {
 
   it("uses the complete quoted field token and inserts its source spelling", () => {
     const code = [
-      "object Book { 'book-title': String }",
+      "obj Book { 'book-title': String }",
       "fn title(book: Book) -> String = book.'book-title'",
     ].join("\n");
     const { analysis, at, doc } = project(code);
@@ -390,7 +390,7 @@ describe("Voyd editor analysis", () => {
 
   it("keeps grouped values linked to their bindings without inventing a field reference", () => {
     const code = [
-      "object Box { amount: i32 }",
+      "obj Box { amount: i32 }",
       "fn total({ amount: i32 }) -> i32 = amount",
       "fn read(source: Box) -> i32 = total(source) + source.amount",
     ].join("\n");
@@ -459,9 +459,10 @@ describe("Voyd editor analysis", () => {
     ].join("\n");
     const module = (area: string) =>
       [
-        "pub object Profile { pub " + area + ": i32 }",
+        "pub obj Profile { " + area + ": i32 }",
         "impl Profile",
-        "  pub fn " + area + "_code(self) -> i32 = self." + area,
+        "  priv fn hidden(self) -> i32 = 0",
+        "  fn " + area + "_code(self) -> i32 = self." + area,
       ].join("\n");
     const analysis = analyzeProject({
       entryPath,
@@ -477,6 +478,51 @@ describe("Voyd editor analysis", () => {
         .map((item) => item.label)
         .sort(),
     ).toEqual(["match", "south", "south_code"]);
+  });
+
+  it("scopes static completions to the declaring module and resolves renamed impl targets", () => {
+    const library = [
+      "mod model",
+      "  pub obj Account {}",
+      "  impl Account",
+      "    fn make() -> Account = Account {}",
+      "    priv fn secret() -> i32 = 7",
+    ].join("\n");
+    const labels = (tail: string) => {
+      const code = library + "\n" + tail;
+      return completionsAtPosition(project(code).at(code.length))
+        .map((item) => item.label)
+        .sort();
+    };
+    expect(labels("  fn use_local() = Account::")).toEqual(["make", "secret"]);
+    expect(
+      labels(
+        [
+          "use self::model::Account as User",
+          "impl User",
+          "  fn empty() -> User = User {}",
+          "fn use_import() = User::",
+        ].join("\n"),
+      ),
+    ).toEqual(["empty", "make"]);
+  });
+
+  it("offers only in-scope declarations and exports in nested modules", () => {
+    const declarations = [
+      "obj LocalOnly {}",
+      "mod outer",
+      "  mod inner",
+      "    pub obj Entry {}",
+      "    obj Hidden {}",
+    ];
+    const labels = (expression: string) => {
+      const code = [...declarations, "  fn test() = " + expression].join("\n");
+      return completionsAtPosition(project(code).at(code.length)).map(
+        (item) => item.label,
+      );
+    };
+    expect(labels("Local")).not.toContain("LocalOnly");
+    expect(labels("inner::")).toEqual(["Entry"]);
   });
 
   it("resolves an operation in both a call and an aliased generic handler clause", () => {
@@ -577,7 +623,7 @@ describe("Voyd editor analysis", () => {
       "union Action",
       "  Select",
       "  Close",
-      "object Book { title: String }",
+      "obj Book { title: String }",
       "fn page(book: Book) -> Html<Action>",
       "  <main>",
       "    ",

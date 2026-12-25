@@ -18,7 +18,7 @@ pub type Job = Work`,
 pub fn select(x: i32) = x`,
       "b.voyd": `pub use src::a::all
 pub fn select(x: String) = x
-pub object Work {}
+pub obj Work {}
 pub union State
   Ready
   Busy`,
@@ -39,9 +39,9 @@ pub union State
       "pkg.voyd":
         "pub use self::ui as components\npub use self::ui::Card as Box",
       "ui.voyd": `/// A compact view.
-pub object Card { pub title: String }
+pub obj Card { title: String }
 impl Card
-  pub fn empty() -> Card
+  fn empty() -> Card
     Card { title: "" }`,
     });
     const card = entry.lookup("Box")[0].decl;
@@ -109,11 +109,11 @@ fn display(input: Stage::Sent<i32>) -> i32
   it("keeps the defining variant and resolves forwarded parameters in the alias module", () => {
     const program = build({
       "pkg.voyd": `pub use self::api::{ Readings, Payload, Sample, Wrapped }
-object Box<T> { other: T }
+obj Box<T> { other: T }
 type Local<U> = Wrapped<U>
 use Readings::Empty as Missing`,
       "api.voyd": `use src::model::View
-object Box<T> { value: T }
+obj Box<T> { value: T }
 pub type Wrapped<T> = View<Box<T>>
 pub type Readings = View<i32>
 pub use Wrapped::Data as Payload
@@ -154,8 +154,8 @@ pub use Readings::Data as Sample`,
         source: `#!no_prelude
 trait Value
   fn read(self) -> i32
-object Direct {}
-object BackEdge {}
+obj Direct {}
+obj BackEdge {}
 impl Value for Direct
   fn read(self) -> i32
     1
@@ -245,7 +245,7 @@ type Second<A, T> = T
 pub type Forward<U> = Second<String, U>`,
       "model.voyd": `pub trait Read<T>
   fn read(self) -> T
-pub object Sensor {}`,
+pub obj Sensor {}`,
     });
     expect(entry.lookup("read")[0].owner).toBe(entry.lookup("NumberSource")[0]);
     expect(entry.lookup("hidden")).toEqual([]);
@@ -349,8 +349,8 @@ let original = relay()`;
         {
           "main.voyd": "use src::Version",
           "pkg.voyd": "pub use self::version::" + selected,
-          "version.voyd": "pub object Version {}",
-          "Version.voyd": "pub object Other {}",
+          "version.voyd": "pub obj Version {}",
+          "Version.voyd": "pub obj Other {}",
         },
         { entryPath: "main.voyd" },
       );
@@ -400,7 +400,7 @@ fn private_op(n: i32) -> i32`,
     expect(view.functions).toMatchObject([
       {
         debugName: "src::convert",
-        exportedExternal: true,
+        exportedExternal: "example:numbers/convert@1::convert",
         exportNames: [],
         params: ["i32"],
       },
@@ -448,7 +448,7 @@ pub fn main() -> i32
       source: `use std::traits::Hasher
 use std::data::{ CustomDto, CustomDtoError }
 /// A key exported without its private representation.
-pub object Key { id: i32 }
+pub obj Key { priv id: i32 }
 fn raw(key: Key) -> i32
   key.id
 impl Eq<Key> for Key

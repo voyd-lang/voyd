@@ -6,7 +6,6 @@ const cli = createCli();
 try {
   await cli.parseAsync(process.argv);
 } catch (error) {
-  const { debug, runWasm } = cli.opts();
-  reportError(error, { debug, showSource: !runWasm });
+  reportError(error, { debug: cli.opts().debug });
   process.exitCode = 1;
 }

@@ -193,7 +193,9 @@ function integralRange(
 }
 
 function standardMethod(b: Body, type: Ty, name: "iter" | "next") {
-  const [method, ...others] = b.catalog.methods(type, name).flat();
+  const [method, ...others] = b.catalog
+    .methods(type, name, { from: b.scope.module })
+    .flat();
   const trait = b.types.std.get(name === "iter" ? "Sequence" : "Iterator");
   if (
     others.length ||

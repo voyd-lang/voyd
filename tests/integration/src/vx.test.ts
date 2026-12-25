@@ -161,7 +161,7 @@ it("lowers a different element library through ordinary functions in source orde
   const program = await compile(
     `
 mod pieces
-  pub object Piece { pub label: String, pub action: i32 }
+  pub obj Piece { label: String, action: i32 }
 
   @text()
   pub fn phrase(value: String) -> Piece

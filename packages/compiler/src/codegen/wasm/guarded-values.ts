@@ -6,6 +6,15 @@ import { Kind, type Names } from "./contract.js";
 export function guardedValues(r: Names, count: number) {
   const conflict = r.id("Conflicting access during Ref.update");
   return `
+    ;; The caller exclusively owns the enclosing slot. Move its value into
+    ;; a local cell, never an address in resizable storage. Normal assignment
+    ;; and capture still snapshot any value that enters or leaves the cell.
+    (func $collection.edit (param $fn eqref) (param $value eqref) (result eqref)
+      (local $place eqref)
+      (local.set $place (call $cell (local.get $value)))
+      (drop (call $guardedEdit (local.get $fn) (array.new_fixed $Vec 1 (local.get $place))))
+      (call $read (local.get $place)))
+
     (type $Ref (struct (field $id i32) (field $place eqref) (field $locked (mut i32))))
     (global $identity.next (mut i32) (i32.const 0))
     (func $ref (param $v eqref) (result (ref $Ref))

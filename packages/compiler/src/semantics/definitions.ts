@@ -59,19 +59,25 @@ export class Definitions {
     this.analysis.definitions.push(definition);
   }
 
-  inferred(decl: FnDecl | Declaration<"const">, type: Ty) {
-    if (!this.#declarations) {
-      this.#declarations = new Map();
-      for (const [i, def] of this.analysis.definitions.entries()) {
-        if (
-          def.kind === "function" ||
-          def.kind === "method" ||
-          def.kind === "constant"
-        )
-          this.#declarations.set(def.span, i);
+  indexDeclarations(catalog: Catalog) {
+    this.#declarations = new Map();
+    for (const [i, def] of this.analysis.definitions.entries()) {
+      if (def.kind === "method") {
+        const exported = catalog.implVisibility(def);
+        if (exported !== undefined && exported !== def.exported)
+          this.analysis.definitions[i] = { ...def, exported };
       }
+      if (
+        def.kind === "function" ||
+        def.kind === "method" ||
+        def.kind === "constant"
+      )
+        this.#declarations.set(def.span, i);
     }
-    const i = this.#declarations.get(decl.nameSpan ?? decl.span);
+  }
+
+  inferred(decl: FnDecl | Declaration<"const">, type: Ty) {
+    const i = this.#declarations?.get(decl.nameSpan ?? decl.span);
     if (i === undefined) return;
     const def = this.analysis.definitions[i]!;
     if (def.type !== undefined) return;
@@ -125,11 +131,13 @@ export class MemberInspector {
           declaration: f.decl?.nameSpan ?? f.decl?.span,
         });
       }
-      for (const method of catalog.methods(type).flat()) {
+      for (const method of catalog
+        .methods(type, undefined, { from: scope.module })
+        .flat()) {
         const { decl } = method;
         if (
           decl.params[0]?.name !== "self" ||
-          visibilityError(method, scope.module)
+          visibilityError(method, scope.module, catalog)
         )
           continue;
         members.push({

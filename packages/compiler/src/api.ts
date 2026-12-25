@@ -53,6 +53,8 @@ export type Definition = {
   scope: Span;
   signature: string;
   doc?: string;
+  /** For members, the resolved visibility outside the declaring module.
+   * Module exports and re-exports are listed separately in Analysis.exports. */
   exported?: boolean;
 };
 export type ReceiverMember = {

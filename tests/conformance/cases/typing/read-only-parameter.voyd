@@ -1,4 +1,4 @@
-object Point { x: i32 }
+obj Point { priv x: i32 }
 
 fn reset(point: Point) -> i32
   point.x = 2

@@ -27,8 +27,10 @@ console.log((await result.measure(call)).peakLiveFrames); // 1
 
 Compilation failures return `success: false` with diagnostics and analysis.
 Spans carry the source file and half-open UTF-16 offsets. A successful
-result exposes the Wasm bytes, the ABI metadata in `artifact`, discovered
-`tests`, `effects.table.ops` and `external.functions`. Each invocation gets a
+result exposes the Wasm bytes, the reusable compiled `module`, ABI metadata in
+`artifact`, discovered `tests`, public `capabilities` and `external.declarations`.
+Use `inspect()` for
+possible runtime requests, including private dependencies. Each invocation gets a
 fresh instance. Use `optimize: true` for release builds, `emitWasmText: true`
 to inspect `wasmText` and `instrument: true` to enable `measure`.
 
@@ -55,7 +57,7 @@ try {
 }
 ```
 
-Use `vt --run --debug path/to/main.voyd` or `vt test --debug path/to/src`
+Use `vt run --debug path/to/main.voyd` or `vt test --debug path/to/src`
 for these locations and the JavaScript stack. The compiler supplies source
 maps in both modes. V8 can omit tail calls, inlined calls and frames across
 suspension. Frames without a mapping retain their original text. The CLI
@@ -84,7 +86,7 @@ to disable the parse cache.
 ## Browser and Deno
 
 Use the browser entry with an ESM bundler and supply all sources in memory.
-The browser bundle leaves Binaryen and MessagePack to the consumer's bundler.
+The browser bundle leaves Binaryen and the package adapter runtime to the consumer's bundler.
 For interactive editors, run compilation in a worker.
 
 ```js
@@ -107,55 +109,165 @@ disk builds. Deno's process permissions apply independently of Voyd grants.
 
 ## Host grants and isolation
 
-Ordinary execution grants no ambient I/O. The host chooses which operations
-to provide for each run. Prefer stable operation IDs.
+Node and browser runs start with **no external access**. A program can compute,
+handle operations locally and schedule its own tasks. Reading time, writing
+output, calling a package adapter and starting an HTTP listener each require
+an explicit host decision. Compiling a program or inspecting its requirements
+never loads an adapter.
 
-```js
-import { createSdk } from "@voyd-lang/sdk";
+```ts
+import { createSdk, grant } from "@voyd-lang/sdk/browser";
 
-const program = await createSdk().compile({
+const sdk = createSdk();
+const program = await sdk.compile({
   source: `pub fn main(): output::Output -> void
   print("hello")`,
 });
 if (!program.success) throw new Error(JSON.stringify(program.diagnostics));
-await program.run({
-  entryName: "main",
-  handlers: {
-    "voyd.std.output.write": (control, text) => {
-      process.stdout.write(text);
-      return control.tail();
-    },
-  },
+
+const call = { entryName: "main" };
+const lines: string[] = [];
+const grants = [grant.output(text => lines.push(text))];
+
+await program.run({ ...call, grants });          // one call
+await sdk.run({ ...call, wasm: program.wasm, grants });
+
+const sandbox = sdk.sandbox({ grants, limits: { maxOutputBytes: 4096 } });
+console.log((await sandbox.inspect(program, call)).missing); // []
+await sandbox.run(program, call);
+await sandbox.run(program.wasm, call);
+```
+
+A sandbox captures a fixed set of grants and limits. It accepts a successful
+compile result, Wasm bytes or a `WebAssembly.Module`. Each run gets a fresh
+instance, task group and budget. Only the host functions and any state they
+close over are shared. A call cannot add grants to the sandbox. `runManaged`,
+`measure` and `runTests` use the same policy. Test budgets apply per case.
+
+Use `program.inspect({ entryName })` or `await sdk.inspect(wasm, { entryName })`
+to read requirements without instantiating the module. The report includes
+capability IDs, operations, external functions and platform services. The
+optional `request` section lists HTTP callbacks separately. Startup grants
+never satisfy callback requests.
+`sandbox.inspect` compares requests to its grants. The `missing` list reports
+missing and incompatible bindings and names the external function for
+delegated operations. Omit the entry to inspect the module. Older artifacts
+report `scope: "module"` even when an entry is supplied. Inspection includes
+conditional paths. A run checks each actual call and can succeed without
+grants for unused branches. Treat module metadata as informational.
+
+### Choose a grant
+
+| Constructor | Authority given to Voyd |
+| --- | --- |
+| `grant.operation(Database.lookupByKey, read)` or `Database.lookupByKey(read)` | One operation and overload with a checked data contract |
+| `grant.capability(Database, handlers)` | Every operation listed in this version of the descriptor |
+| `grant.external(externals.find, pg, { capabilities: [DbRead] })` | One adapter method with an explicit capability approval |
+| `grant.adapter(pg, { functions: [externals.find], capabilities: [DbRead] })` | A selection of methods from one provider |
+
+Use `grant.handler(binding, (control, ...args) => control.resume(value))`
+for direct access to the continuation, source span and cancellation signal.
+`grant.handler("demo.database.by_key", handler)` uses an exact ID without a
+generated schema. Use typed bindings for reusable policies. A suffix or a
+display label never dispatches a request. Duplicate grants fail at setup.
+
+The SDK exports `Input`, `Output`, `Env`, `Fs`, `Log` and `Time` descriptors.
+They have no access to the host until bound. `grant.input(readLine)` treats
+`null` or `undefined` as end of input. `grant.time(systemClock)` supplies
+real time. Use `grant.time(createDeterministicRuntime())` for a host-driven
+clock. To supply only the wall clock, use `Time.systemNow(() => 123n)`.
+
+### Generate bindings from a Voyd contract
+
+Write the contract in a Voyd source file. A public trait can declare a
+capability without an adapter, a call site or a program entry point.
+
+```voyd
+@capability(id: "demo.database")
+pub trait Database
+  @operation(id: ".by_key")
+  fn lookup(self, key: String) -> String
+  @operation(id: ".by_id")
+  fn lookup(self, id: i64) -> String
+```
+
+Run `voyd generate bindings ./src --out generated/grants.ts`, or call
+`generateBindings(program)` to get the TypeScript source. Pass `--check`
+to verify existing files. `voyd generate adapter ./src` also writes
+`grants.ts` alongside the provider bindings. Keep the implementation in a
+separate file. Regenerate when the Voyd declarations change.
+
+```ts
+import { grant } from "@voyd-lang/sdk/grants";
+import { Database, type DatabaseHandlers } from "./generated/grants.js";
+
+const handlers: DatabaseHandlers = {
+  lookupByKey: key => key.toUpperCase(),
+  lookupById: async id => String(id),
+};
+const one = Database.lookupByKey(handlers.lookupByKey);
+const both = grant.capability(Database, handlers);
+```
+
+A unique method such as `read` gets the ID `demo.database.read`. A leading
+dot on an explicit operation ID appends it to the capability ID. An absolute
+ID remains unchanged. Pin overload IDs before publishing. Otherwise overloads
+use signature-derived IDs. Keep existing IDs during source renames.
+`@effect` remains accepted with its original ID rules. The generator supports
+concrete, immutable methods with data-only parameters and results. Generic,
+mutable and unsupported data shapes produce a generation error.
+
+### Adapter scope
+
+`grant.adapter(provider)` selects only methods with empty capability rows.
+With `capabilities` it also selects methods whose full row is approved. Use
+`functions` or `grant.external` to pin a smaller surface. A provider name
+such as Postgres confers no filesystem, network or database access on the
+program. Declare reads and writes separately and restrict the database client
+itself to the intended resources. Host JavaScript runs with the host's own
+privileges. Load only trusted providers.
+
+A portable component can request only operations declared by the selected
+function and supplied in its nested `grants`. Those handlers belong to that
+function. Top-level grants and sibling functions are independent.
+
+```ts
+const delayed = grant.external(externals.delayed, provider, {
+  grants: [Time.sleep(async milliseconds => advance(milliseconds))],
 });
 ```
 
-Use `loadVoydPackageAdapters({ interfaceIds, startDir, wasm })` from the Node
-entry to import explicitly approved providers, then pass the resulting
-`adapters` to `run`. With `wasm`, the loader also filters the grant list to
-interfaces used by the module. A Node provider can be a JavaScript module
-or an import-free portable Wasm component. Ship the component together with
-the prebuilt `.wasm.mjs` generated by `voyd build adapter`. Declare the files in
-`voyd.adapter.portable` and `voyd.adapter.bindings` respectively. The SDK checks
-the component digest and loads the trusted bindings without running Jco.
-Omitting `bindings` requests local generation on Node.
-`findVoydBrowserPackageProviders` and
-`findVoydNativePackageProviders` resolve provider metadata and paths without
-running the provider. `findVoydPackageAdapterSpecifiers` returns JavaScript
-module specifiers for browser bundlers. Restrict the imported adapters with
-`restrictVoydPackageAdapter`.
-Effectful externals additionally require the host to grant their declared
-capability IDs through `capabilities`. JavaScript and linked Rust providers
-run with the privileges of the host process. See the
+Node's `loadVoydPackageAdapters({ interfaceIds, startDir, wasm })` imports
+approved providers and restricts them to interfaces used by the module.
+A browser registry provides the same adapter objects. Select the functions
+explicitly when constructing grants. See the
 [adapter guide](https://github.com/voyd-lang/voyd/blob/main/docs/architecture/external-package-adapters.md)
-for package metadata, grants and authoring examples.
+for package layout, platform implementations and component bindings.
 
-Use `runManaged` for an `outcome` promise, `cancel(reason)`, task statistics
-and detached failures. Cancellation is cooperative. It cannot interrupt
-synchronous CPU loops. Hosts running untrusted programs must enforce time
-and memory limits in a separate worker or process, control all compiler
-inputs and grants, and execute only trusted Wasm artifacts. A Voyd panic
-rejects with `VoydPanic`. Missing capabilities, host exceptions and raw Wasm
-traps can also reject a run.
+### Cancellation and limits
+
+- `runManaged` returns an `outcome` promise, `cancel(reason)`, `stats()`
+  and detached failures. Local cancellation is cooperative.
+- `limits.maxTasks` counts child and detached task creations across the run.
+  `limits.maxOutputBytes` counts UTF-8 bytes passed to standard output. The
+  write that would exceed the limit never reaches the handler.
+- `limits.timeoutMs` starts a fresh worker and sets a wall-clock deadline
+  including startup. `isolation: "worker"` opts into a worker without a
+  deadline. Cancellation and deadlines can interrupt synchronous Wasm loops.
+  Limit breaches reject with `ExecutionLimitError`.
+- Worker arguments and results must be structured-cloneable. Browser policy
+  must allow blob workers. Synchronous adapter imports additionally require
+  shared memory, normally a cross-origin isolated page. Unsupported worker
+  execution fails closed. The HTTP listener runs in-process and rejects
+  worker settings and deadlines.
+- Host callbacks and providers execute in the owner's realm. They must honor
+  cancellation and enforce their own resource limits. A worker does not bound
+  total memory or isolate compilation. Control compiler inputs and run trusted
+  Voyd artifacts. Use process limits where you need a memory ceiling.
+
+### CLI correspondence
+
+The [CLI](https://github.com/voyd-lang/voyd/blob/main/apps/cli/README.md) uses the same grants and limits. `voyd run app.wasm --grant output` installs a standard output grant. `voyd inspect app.wasm --entry main --json` reports possible requests without running the application. An HTTP entry can have a separate `request` report for its route handlers. Pass startup and request grants separately when serving.
 
 ## Other entry points
 
@@ -163,6 +275,7 @@ traps can also reject a run.
   on an available port. A successful result exposes `url`, `routes`,
   `openapi`, the compiled `result` and an async `close()`. Supply startup
   grants under `run` and per-request grants separately under `request`.
+  The HTTP document at `/openapi.json` requires `exposeOpenApi: true`.
 - `import { serveWebModule } from "@voyd-lang/sdk/web"` loads only the Node
   serving path. Pass `{ wasm, port: 0, run, request }` to serve a precompiled
   artifact with the same grants and lifecycle. The return value is a

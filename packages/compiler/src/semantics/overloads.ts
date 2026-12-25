@@ -199,14 +199,14 @@ function match(
       }
       const source = field ? memberType(field, b.types) : v.type;
       const pattern = param.type;
-      inferArgument(param, source, { slots, contextual });
+      inferArgument(param, source, { body: b, slots, contextual });
       const want = substitute(b.types, pattern, slots);
       const ok =
         (!!source.fn && !!want.fn && sameFunctionShape(b, source, want)) ||
         b.relations.fits(source, want, b.scope.module) ||
         (param.decl.optional &&
           b.relations.fits(source, b.types.optional(want), b.scope.module));
-      if (!ok && !hasParam(want)) {
+      if (!ok && !b.unresolved(want)) {
         if (param.decl.mutable)
           fail(
             a.span,
@@ -224,9 +224,13 @@ function match(
           );
         b.relations.check(source, want, b.scope.module, a.span);
       }
-      if (!shapeHasParam(pattern))
+      // A type parameter belonging to the caller is fixed here. In a
+      // generic body, Array<T> still matches Array<T> more closely than
+      // a conversion to Sequence<T>.
+      if (!shapeHasParam(pattern) || !b.unresolved(pattern))
         score += argumentShape(source) === argumentShape(want) ? 6 : 3;
-      else if (pattern.kind !== "param") score += 2;
+      else if (pattern.kind !== "param")
+        score += argumentShape(source) === argumentShape(want) ? 2 : 1;
       if (
         a.value.kind === "lambda" &&
         want.fn &&

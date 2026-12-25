@@ -81,7 +81,7 @@ const manifest = (
       type: "module",
       scripts: {
         test: `${cli} test src --fail-empty-tests`,
-        check: `${cli} --check src`,
+        check: `${cli} check src`,
         ...templates[template].scripts(cli),
       },
       devDependencies: {

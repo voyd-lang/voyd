@@ -44,7 +44,7 @@ const code = [
   "//! A tiny view.",
   "use std::vx::all",
   "/// Button state.",
-  "pub object Button { busy: bool }",
+  "pub obj Button { priv busy: bool }",
   "union Msg",
   "  Save",
   "  Reset",
@@ -73,8 +73,9 @@ const tokens = tokenize(code);
 hasScope(tokens, "#!no_prelude", "meta.preprocessor");
 hasScope(tokens, "/// Button state.", "comment.line.documentation");
 hasScope(tokens, "@effect", "entity.other.attribute-name");
-for (const keyword of ["object", "trait", "union", "test"])
+for (const keyword of ["obj", "trait", "union", "test"])
   hasScope(tokens, keyword, "storage.type");
+hasScope(tokens, "priv", "storage.modifier");
 for (const keyword of ["match", "with", "resume"])
   hasScope(tokens, keyword, "keyword.control");
 for (const operator of ["?.", "??", "~", "..=", "::"])
@@ -98,7 +99,7 @@ assert.equal(
   1,
 );
 const fences = tokenize(
-  ["```voyd", "object Entry {}", "```"].join("\n"),
+  ["```voyd", "obj Entry {}", "```"].join("\n"),
   "fences",
 );
 hasScope(fences, "Entry", "entity.name.type");
@@ -113,6 +114,7 @@ const config = JSON.parse(
 const indents = new RegExp(config.indentationRules.increaseIndentPattern);
 for (const header of [
   "fn count() -> i32",
+  "  priv fn value(self) -> i32",
   "fn get(n: i32 = 0)",
   "union Msg",
   "impl Msg",

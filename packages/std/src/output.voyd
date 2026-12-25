@@ -1,7 +1,7 @@
 //! Text output requires a handler supplied by the application or host.
 
 /// A stream of UTF-8 text.
-@effect(id: "voyd.std.output")
+@capability(id: "voyd.std.output")
 pub trait Output
   @operation(id: "voyd.std.output.write")
   fn write(self, text: String) -> void

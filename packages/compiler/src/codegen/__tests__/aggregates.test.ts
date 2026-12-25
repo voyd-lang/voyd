@@ -4,13 +4,13 @@ import type { Artifact } from "../../semantics/codegen-view/index.js";
 
 // Exercise both sides of the same private calling convention in one module.
 // The initializer and public entry also need the ordinary, boxed constructor.
-const source = `object Pair { pub x: i32, pub y: i32 }
+const source = `obj Pair { pub x: i32, pub y: i32 }
 
 fn pair(x: i32, y: i32) -> Pair = Pair { x, y }
 let origin = pair(3, 7)
 let guarded = pair(42, 7 / 0)
 
-object Mixed { weight: f64, present: bool, count: i64 }
+obj Mixed { weight: f64, present: bool, count: i64 }
 let seed = Mixed { present: true, count: 9007199254740993i64, weight: -0.0 }
 
 fn increase(p: Mixed, n: i64) -> Mixed

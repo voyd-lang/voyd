@@ -1,0 +1,6 @@
+pub trait Read
+  fn get(self) -> i32
+
+obj Item {}
+impl Read for Item
+  priv fn get(self) -> i32 = 7

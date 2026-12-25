@@ -1,6 +1,6 @@
 import { fail, type Span } from "../source.js";
 import type { BoundModule } from "./modules.js";
-import type { Candidate } from "./catalog.js";
+import type { Candidate, Catalog } from "./catalog.js";
 import type { Body } from "./body.js";
 import type { Checked } from "./check.js";
 import type { Mask, Requirements } from "./requirements.js";
@@ -188,14 +188,20 @@ export function checkVisibility(
   sig: import("./catalog.js").Signature,
   span: Span,
 ) {
-  const problem = visibilityError(sig, b.scope.module);
+  const problem = visibilityError(sig, b.scope.module, b.catalog);
   if (problem) fail(span, problem, "access");
 }
 
-export function visibilityError(c: Candidate, from: BoundModule) {
+export function visibilityError(
+  c: Candidate,
+  from: BoundModule,
+  catalog: Catalog,
+) {
   const owner = c.trait?.origin;
-  if (owner && owner.module !== from && !owner.decl.pub)
+  const pub = catalog.implVisibility(c.decl) ?? owner?.decl.pub;
+  if (pub) return;
+  if (owner && owner.module !== from)
     return "Trait " + owner.decl.name + " is private to " + owner.module.name;
-  if (c.receiver && !c.trait && c.module !== from && !c.decl.pub)
+  if (c.receiver && !c.trait && c.module !== from)
     return "Method " + c.decl.name + " is private to " + c.module.name;
 }

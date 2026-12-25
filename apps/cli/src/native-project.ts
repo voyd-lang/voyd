@@ -141,8 +141,10 @@ function portableBinding(
     : `let module = host::Portable::compile(${bytes})?;`;
   return {
     dependency: "",
-    register: `    ${load}
-    registry.install(module.adapter()?, &[${provider.interfaces.map(quote).join(", ")}])?;`,
+    register: `    registry.link(${quote(provider.name)}, &[${provider.interfaces.map(quote).join(", ")}], || {
+        ${load}
+        module.adapter()
+    })?;`,
     build: aot
       ? `    let (image, contract) = voyd_wasmtime::Portable::precompile(${bytes})?;
     std::fs::write(out.join("${index}.cwasm"), image)?;
@@ -177,8 +179,9 @@ async function providerBinding(
   const interfaces = provider.interfaces.map(quote).join(", ");
   return {
     dependency: `${id} = { package = ${quote(pkg.name)}, path = ${quote(dirname(manifest))} }`,
-    register: `    let provider = ${id}::adapter();
-    let adapter = host::Adapter::new(provider.contract, provider.sync, provider.asynchronous)?;
-    registry.install(adapter, &[${interfaces}])?;`,
+    register: `    registry.link(${quote(provider.name)}, &[${interfaces}], || {
+        let provider = ${id}::adapter();
+        host::Adapter::new(provider.contract, provider.sync, provider.asynchronous)
+    })?;`,
   };
 }

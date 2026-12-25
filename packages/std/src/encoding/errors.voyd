@@ -1,4 +1,4 @@
 //! Encoding diagnostics shared by the text codecs.
 
 /// The first invalid byte offset and a description of the problem.
-pub object EncodingError { pub index: i32, pub message: String }
+pub obj EncodingError { index: i32, message: String }

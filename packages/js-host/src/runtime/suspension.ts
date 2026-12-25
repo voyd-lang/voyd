@@ -1,16 +1,18 @@
 import { subscribe, checkCancelled } from "./cancellation.js";
 import { CancelledRunError } from "./errors.js";
-import type { Invocation } from "./machine.js";
+import type { Cancellation } from "./cancellation.js";
+
+type WaitContext = { readonly cancellation: Cancellation };
 
 /** Synchronous values pass straight through the caller. When a host returns
  * a promise, detach both settlement paths on cancellation so even a promise
  * that never settles cannot retain its request or the Wasm instance. */
-export function waitFor<T>(ctx: Invocation, result: Promise<T>): Promise<T>;
+export function waitFor<T>(ctx: WaitContext, result: Promise<T>): Promise<T>;
 export function waitFor(
-  ctx: Invocation,
+  ctx: WaitContext,
   result: unknown,
 ): Promise<unknown> | undefined;
-export function waitFor<T>(ctx: Invocation, result: unknown) {
+export function waitFor<T>(ctx: WaitContext, result: unknown) {
   if (!candidate(result)) return;
   const { cancellation } = ctx;
   const pending = Promise.withResolvers<T>();

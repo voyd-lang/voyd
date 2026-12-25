@@ -14,10 +14,10 @@ pub fn stringify(value: DataValue) -> Result<String, JsonError>
     Ok { value }: Ok { value }
     Err: writer.failure("Invalid UTF-8 in JSON output")
 
-object Writer { bytes: ByteBuffer }
+obj Writer { priv bytes: ByteBuffer }
 
 impl Writer
-  fn write_value(~self, data: DataValue, depth: i32) -> Result<Unit, JsonError>
+  priv fn write_value(~self, data: DataValue, depth: i32) -> Result<Unit, JsonError>
     if depth > 128:
       return self.failure("JSON nesting limit exceeded")
     match data
@@ -44,7 +44,7 @@ impl Writer
         self.write_fields(fields, depth: depth, tag: name)?
     Ok { value: Unit {} }
 
-  fn write_fields(~self, fields: Array<DataField>, { depth: i32, tag?: String }) -> Result<Unit, JsonError>
+  priv fn write_fields(~self, fields: Array<DataField>, { depth: i32, tag?: String }) -> Result<Unit, JsonError>
     self.bytes.push(123)
     var names = Set<String>()
     match tag
@@ -65,7 +65,7 @@ impl Writer
     self.bytes.push(125)
     Ok { value: Unit {} }
 
-  fn write_float(~self, n: f64) -> Result<Unit, JsonError>
+  priv fn write_float(~self, n: f64) -> Result<Unit, JsonError>
     if not math::is_finite(n):
       return self.failure("Non-finite JSON number")
     // A token without a decimal point or exponent denotes an integer. Preserve
@@ -79,10 +79,10 @@ impl Writer
         self.text(".0")
     Ok { value: Unit {} }
 
-  fn text(~self, text: String) -> void
+  priv fn text(~self, text: String) -> void
     self.bytes.extend(text.to_bytes())
 
-  fn quoted(~self, value: String) -> void
+  priv fn quoted(~self, value: String) -> void
     self.bytes.push(34)
     let bytes = value.to_bytes()
     let digits = "0123456789abcdef".to_bytes()
@@ -100,5 +100,5 @@ impl Writer
           self.bytes.push(byte)
     self.bytes.push(34)
 
-  fn failure(self, message: String) -> Err<JsonError>
+  priv fn failure(self, message: String) -> Err<JsonError>
     Err { error: JsonError { index: self.bytes.len(), message } }

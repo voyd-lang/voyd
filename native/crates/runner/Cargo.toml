@@ -10,9 +10,12 @@ voyd-runtime.workspace = true
 voyd-wasmtime.workspace = true
 voyd-web.workspace = true
 anyhow.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 clap.workspace = true
+# Match Node 26's Unicode 17 general categories for policy identifiers.
+unicode-properties = { version = "=0.1.4", default-features = false, features = ["general-category"] }
 
 [features]
 components = ["voyd-wasmtime/components"]

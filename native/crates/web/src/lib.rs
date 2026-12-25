@@ -43,7 +43,7 @@ impl Default for Options {
             host: "127.0.0.1".into(),
             port: None,
             max_body_bytes: 1024 * 1024,
-            expose_openapi: true,
+            expose_openapi: false,
             client: None,
             request: Grants::default(),
             listening: Box::new(|_| {}),

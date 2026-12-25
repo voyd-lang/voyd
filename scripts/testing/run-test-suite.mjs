@@ -17,7 +17,7 @@ run("turbo", [
   "--output-logs=new-only",
 ]);
 run("npm", ["run", "test:tooling"]);
-run("npm", ["run", "test:rewrite"]);
+run("npm", ["run", "test:acceptance"]);
 run("npm", ["run", "test:e2e", "-w", "@voyd-lang/cli"], {
   VOYD_CLI_E2E_RUNTIME: "source",
 });

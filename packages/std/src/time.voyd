@@ -1,7 +1,7 @@
 //! Clock access is supplied explicitly. Monotonic and wall time have distinct types.
 
 /// Supply a clock for reading time and suspending the current task.
-@effect(id: "voyd.std.time")
+@capability(id: "voyd.std.time")
 pub trait Time
   @operation(id: "voyd.std.time.sleep")
   fn sleep(self, milliseconds: i64) -> void
@@ -13,51 +13,51 @@ pub trait Time
   fn system_now(self) -> i64
 
 /// A span in milliseconds.
-pub object Duration { millis: i64 }
+pub obj Duration { priv millis: i64 }
 
 impl Duration
   /// Construct an exact millisecond interval.
-  pub fn from_millis(ms: i64) -> Duration
+  fn from_millis(ms: i64) -> Duration
     Duration { millis: ms }
 
   /// Construct an interval from a whole number of seconds.
-  pub fn from_secs(seconds: i64) -> Duration
+  fn from_secs(seconds: i64) -> Duration
     Duration { millis: seconds * 1000i64 }
 
   /// Read the interval length.
-  pub fn as_millis(self) -> i64
+  fn as_millis(self) -> i64
     self.millis
 
   /// Truncate to whole seconds.
-  pub fn as_secs(self) -> i64
+  fn as_secs(self) -> i64
     self.millis / 1000i64
 
 /// A reading of the monotonic clock.
-pub object Instant { millis: i64 }
+pub obj Instant { priv millis: i64 }
 
 impl Instant
   /// Take a monotonic reading for measuring elapsed time.
-  pub fn now(): Time -> Instant
+  fn now(): Time -> Instant
     Instant { millis: Time::monotonic_now() }
 
   /// Measure the interval since this reading.
-  pub fn elapsed(self): Time -> Duration
+  fn elapsed(self): Time -> Duration
     Duration::from_millis(Time::monotonic_now() - self.millis)
 
 /// A point on the wall clock relative to the Unix epoch.
-pub object SystemTime { millis: i64 }
+pub obj SystemTime { priv millis: i64 }
 
 impl SystemTime
   /// Read the wall clock.
-  pub fn now(): Time -> SystemTime
+  fn now(): Time -> SystemTime
     SystemTime { millis: Time::system_now() }
 
   /// Construct from a signed Unix timestamp in milliseconds.
-  pub fn from_unix_millis(ms: i64) -> SystemTime
+  fn from_unix_millis(ms: i64) -> SystemTime
     SystemTime { millis: ms }
 
   /// Read a Unix timestamp in milliseconds.
-  pub fn unix_millis(self) -> i64
+  fn unix_millis(self) -> i64
     self.millis
 
 /// Suspend the current task without starting a child.

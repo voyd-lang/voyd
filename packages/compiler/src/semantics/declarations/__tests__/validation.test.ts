@@ -23,7 +23,7 @@ function linkedWorld(source: string, extra: Partial<CompileOptions> = {}) {
 
 describe("declaration validation", () => {
   it("solves receiver and trait arguments in a shared substitution", () => {
-    const world = linkedWorld(`object Pair<T, U> { a: T, b: U }
+    const world = linkedWorld(`obj Pair<T, U> { a: T, b: U }
 trait Read<T>
   fn read(self) -> i32
 impl<T> Read<T> for Pair<T, i32>
@@ -47,7 +47,7 @@ impl<U> Read<i32> for Pair<String, U>
   it.each(["Choice<i32, String>", "Box<String>"])(
     "follows permutations and coalescing of alternatives in %s",
     (target) => {
-      const world = linkedWorld(`object Box<T> { x: T }
+      const world = linkedWorld(`obj Box<T> { x: T }
 type Choice<T, U> = Box<T> | Box<U>
 trait Read<T>
   fn read(self) -> i32
@@ -68,7 +68,7 @@ impl Read<String> for ${target}
   );
 
   it("rejects a second substitution for one witness without poisoning unrelated methods", () => {
-    const world = linkedWorld(`object Slot<T> { value: T }
+    const world = linkedWorld(`obj Slot<T> { value: T }
 trait Pick
   fn pick(self) -> i32
 impl<T, U> Pick for Slot<T> | Slot<U>
@@ -93,7 +93,7 @@ type Pair = Slot<i32> | Slot<String>`);
   });
 
   it("keeps distinct trait arguments available and coalesces equal alternatives", () => {
-    const world = linkedWorld(`object Slot<T> { value: T }
+    const world = linkedWorld(`obj Slot<T> { value: T }
 trait Put<T,U>
   fn put(self, key:T, value:U) -> void
 impl<A,B,C> Put<A,B> for Slot<A> | Slot<B> | Slot<C>
@@ -124,13 +124,13 @@ type Family = Slot<i32> | Slot<String> | Slot<bool>`);
   it("filters a wide unordered family by bounds before combining alternatives", () => {
     const indices = Array.from({ length: 10 }, (_, i) => i);
     const target = indices.map((i) => `Slot<T${i}>`).join(" | ");
-    const world = linkedWorld(`object Slot<T> { value:T }
+    const world = linkedWorld(`obj Slot<T> { value:T }
 trait Select
 trait Limited
 trait Reject
 ${indices
   .map(
-    (i) => `object Item${i} {}
+    (i) => `obj Item${i} {}
 trait Tag${i}
 impl Tag${i} for Item${i}`,
   )
@@ -169,8 +169,8 @@ type Family = ${indices
     const args = parameters.join(", ");
     const methods = `  fn pick(self, key: (${args})) -> i32
   fn last(self, key: ${parameters.at(-1)}) -> i32`;
-    const world = linkedWorld(`object Slot<T> { item: T }
-${names.map((n) => "object " + n + " {}").join("\n")}
+    const world = linkedWorld(`obj Slot<T> { item: T }
+${names.map((n) => "obj " + n + " {}").join("\n")}
 trait Select<${args}>
 ${methods}
 impl<${args}> Select<${args}> for ${family(parameters)}
@@ -246,7 +246,7 @@ fn infer<V, S: Select<${names.slice(0, -1).join(", ")}, V>>(s: S) = 42`);
   });
 
   it("opens trait-only parameters for method arguments but requires evidence for a witness", () => {
-    const world = linkedWorld(`object Pass {}
+    const world = linkedWorld(`obj Pass {}
 trait Echo<A>
   fn echo(self, value:A) -> A
   fn fallback(self, value:A) -> A = value
@@ -301,7 +301,7 @@ impl<T: { key: String }> Read for T
     const world = linkedWorld(`trait Pick<Seed>
   fn pick<T>(self, seed: Seed, value: T) -> T
   fn pick(self, seed: Seed, value: i32) -> i32
-object Reader {}
+obj Reader {}
 impl Pick<String> for Reader
   fn pick(self, seed: String, value: i32) -> i32 = value + 1
   fn pick<U>(self, seed: String, number: U) -> U = number`);
@@ -361,7 +361,7 @@ impl<V> Echo<V> for Shape<V>
   });
 
   it("infers an implementation parameter supplied solely by the dependency", () => {
-    const world = linkedWorld(`object Item {}
+    const world = linkedWorld(`obj Item {}
 trait Produce<T>
   fn produce(self, item:T) -> T
 trait Derived: Produce<String>
@@ -383,7 +383,7 @@ trait Label
   fn label(self) -> i32
 impl<T: Marker & Dep<T>> Label for T
   fn label(self) -> i32 = 1
-object Book {}
+obj Book {}
 impl Label for Book
   fn label(self) -> i32 = 2`);
     validateDeclarations(world);
@@ -399,8 +399,8 @@ impl Label for Book
 
   it("checks visibility again before returning a cached nominal specialization", () => {
     const world = linkedWorld(`mod hidden
-  pub object Box<T: { x: i32 }> { value: T }
-  pub object Point { x: i32 }
+  pub obj Box<T: { x: i32 }> { priv value: T }
+  pub obj Point { priv x: i32 }
 use self::hidden::{ Box, Point }`);
     validateDeclarations(world);
     const { types, program } = world;
@@ -417,7 +417,7 @@ use self::hidden::{ Box, Point }`);
 
   it("revalidates an alias resolved while indexing an implementation", () => {
     const world = linkedWorld(`trait Marker
-object Limited<T: Marker> { pub x: T }
+obj Limited<T: Marker> { pub x: T }
 type Invalid = Limited<i32>
 impl Invalid
   fn identity(self) -> i32 = 0`);
@@ -428,7 +428,7 @@ impl Invalid
   });
 
   it("ties recursive nominal fields after a finite permutation", () => {
-    const world = linkedWorld("object List<T, U> { next: List<U, T> }");
+    const world = linkedWorld("obj List<T, U> { next: List<U, T> }");
     validateDeclarations(world);
     const { types, program } = world;
     const list = byName(program.entry, "List")!;
@@ -441,9 +441,9 @@ impl Invalid
   });
 
   it("stabilizes a growing set of alternatives after flattening the union", () => {
-    const world = linkedWorld(`object Leaf {}
-object End {}
-object List<T> { next: List<T | End> }`);
+    const world = linkedWorld(`obj Leaf {}
+obj End {}
+obj List<T> { next: List<T | End> }`);
     validateDeclarations(world);
     const { types, program } = world;
     const leaf = byName(program.entry, "Leaf")!;
@@ -457,7 +457,7 @@ object List<T> { next: List<T | End> }`);
 
   it("checks intersections after closing recursive fields and detecting expansion", () => {
     const world = linkedWorld(`trait Visit
-object Node { next: Node & Visit, tagged: Node & { tag: i32 } }`);
+obj Node { next: Node & Visit, tagged: Node & { tag: i32 } }`);
     validateDeclarations(world);
     const node = byName(world.program.entry, "Node")!;
     const type = world.types.instantiate(node, [], node.decl.span);
@@ -466,11 +466,11 @@ object Node { next: Node & Visit, tagged: Node & { tag: i32 } }`);
       type.fields[1]!.type.fields.some((field) => field.name === "tag"),
     ).toBe(true);
     const growing = linkedWorld(`trait Visit
-object Node<T> { next: Node<(T, T)> & Visit }`);
+obj Node<T> { next: Node<(T, T)> & Visit }`);
     expect(() => validateDeclarations(growing)).toThrow(
       /Unbounded recursive specialization/,
     );
-    const conflict = linkedWorld(`object Node { tag:i32 }
+    const conflict = linkedWorld(`obj Node { tag:i32 }
 type Bad = Node & { tag: String }`);
     expect(() => validateDeclarations(conflict)).toThrow(
       /Conflicting intersection field/,
@@ -512,8 +512,8 @@ type Single = { 'x:i32,y': i32 }`);
       );
     expect(resolve("Pair").id).not.toEqual(resolve("Single").id);
     expect(resolve("Single").fields.map((f) => f.name)).toEqual(["x:i32,y"]);
-    const clash = linkedWorld(`object Box<T> { value: T }
-object 'Box<i32>' { other: String }`);
+    const clash = linkedWorld(`obj Box<T> { value: T }
+obj 'Box<i32>' { other: String }`);
     expect(() => validateDeclarations(clash)).toThrow(/identifier/);
   });
 
@@ -552,10 +552,43 @@ object 'Box<i32>' { other: String }`);
     const operation = linkedWorld(`trait Clock
   @operation(id: "voyd.std.time.sleep")
   fn sleep(self) -> void`);
-    for (const world of [effect, operation]) {
+    const derived = linkedWorld(
+      '@capability(id: "voyd")\ntrait User\n  fn std(self) -> void',
+    );
+    const relative = linkedWorld(
+      '@capability(id: "voyd")\ntrait User\n  @operation(id: ".web.server")\n  fn start(self) -> void',
+    );
+    for (const world of [effect, operation, derived, relative]) {
       expect(world.program.modules).toHaveLength(1);
       expect(() => validateDeclarations(world)).toThrow(/reserved/);
     }
+  });
+
+  it("validates derived capability identities with explicit ones and supports the legacy spelling", () => {
+    const invalid = [
+      [
+        '@capability(id: "demo.db")\nfn read() -> i32 = 1',
+        /belongs on a trait/,
+      ],
+      [
+        '@capability(id: "demo.db")\n@effect(id: "old")\ntrait Db',
+        /Duplicate attribute/,
+      ],
+      [
+        '@capability(id: "demo.db")\ntrait Db\n  @operation(id: ".")\n  fn get(self) -> void',
+        /relative operation/,
+      ],
+      [
+        '@capability(id: "demo.db")\ntrait Db\n  fn get(self) -> void\n  @operation(id: ".get")\n  fn other(self) -> void',
+        /Duplicate operation identity demo.db.get/,
+      ],
+      [
+        '@capability(id: "demo.db")\ntrait Db\n  fn get(self) -> void\ntrait Other\n  @operation(id: "demo.db.get")\n  fn read(self) -> void',
+        /Duplicate operation identity demo.db.get/,
+      ],
+    ] as const;
+    for (const [source, expected] of invalid)
+      expect(() => validateDeclarations(linkedWorld(source))).toThrow(expected);
   });
 
   it("derives matching operation IDs from declarations and selected calls", () => {
@@ -566,6 +599,13 @@ trait Reader<T>
   @operation(id: "example.reader.convert")
   fn convert<U>(self, value: U) -> T
 trait Plain<T>
+  fn read(self) -> T
+@capability(id: "example.store")
+trait Store<T>
+  @operation(id: ".by_key")
+  fn lookup(self, key: String) -> T
+  @operation(id: "legacy.by_id")
+  fn lookup(self, id: i64) -> T
   fn read(self) -> T`);
     validateDeclarations(world);
     const { types, program, catalog } = world;
@@ -601,11 +641,16 @@ trait Plain<T>
       "example.reader.convert<String,bool>",
     );
     expect(ids("Plain", "i32")).toEqual(["src::main::Plain<i32>::read()"]);
+    expect(ids("Store", "String")).toEqual([
+      "example.store.by_key<String>",
+      "legacy.by_id<String>",
+      "example.store.read<String>",
+    ]);
   });
 
   it("requires concrete, finite adapter DTOs before emitting foreign calls", () => {
-    const prelude = `object Entry { pub n: i32 }
-object Recursive { pub next: Recursive }
+    const prelude = `obj Entry { pub n: i32 }
+obj Recursive { pub next: Recursive }
 @external(id: "example:adapter/entry@1")
 `;
     const ok = linkedWorld(prelude + "fn write(entry: Entry) -> void");

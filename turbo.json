@@ -7,7 +7,7 @@
     "scripts/bundle-sources.mjs",
     "packages/std/src/**/*.voyd",
     "packages/web/src/**/*.voyd",
-    "voyd-rewrite/voyd-language-overview.md"
+    "packages/reference/docs/language.md"
   ],
   "tasks": {
     "build": {

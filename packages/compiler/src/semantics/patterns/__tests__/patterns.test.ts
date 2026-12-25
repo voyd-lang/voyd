@@ -89,8 +89,8 @@ describe("pattern specialization", () => {
   });
 
   it("checks alias bounds when inferring a candidate from multiple specializations", () => {
-    const test = fixture(`object Parcel<T> { value: T }
-object Line { count: i32 }
+    const test = fixture(`obj Parcel<T> { value: T }
+obj Line { count: i32 }
 type Counted<T: { count: i32 }> = Parcel<T>
 fn inspect(value: Parcel<i32> | Parcel<Line>) -> i32
   match value
@@ -109,13 +109,13 @@ fn inspect(value: Parcel<i32> | Parcel<Line>) -> i32
 
   it("links contextual members to their own declaration even when a local type shares a name", () => {
     const input = `mod wire
-  pub object Ready { pub n: i32 }
-  pub object Waiting {}
-  pub object Closed {}
+  pub obj Ready { n: i32 }
+  pub obj Waiting {}
+  pub obj Closed {}
   type Internal = Ready | Waiting | Closed
   pub type State = Internal
 
-object Ready {}
+obj Ready {}
 use self::wire::State
 fn inspect(value: State) -> i32
   match value

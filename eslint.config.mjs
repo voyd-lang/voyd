@@ -10,6 +10,7 @@ export default [
       "**/public/**",
       "**/generated/**",
       "**/*.generated.ts",
+      "apps/benchmarks/out/**",
       "packages/markdown/host/portable/*.wasm.mjs",
       "**/.turbo/**",
     ],

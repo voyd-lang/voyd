@@ -44,14 +44,21 @@ export function places(r: Names): string {
     (func $payload (param $p eqref) (result eqref)
       (call $location (local.get $p) (i32.const 0)))
 
+    ;; Keep the common root read small enough to inline. Only projections
+    ;; need to follow the current parent value through another read.
     (func $read (param $p eqref) (result eqref)
-      (local $loc (ref null $Location)) (local $key i32) (local $parent eqref)
+      (local $loc (ref $Location))
       (local.set $loc (ref.cast (ref $Location) (local.get $p)))
+      (if (result eqref) (i32.eq (struct.get $Location $key (local.get $loc)) (i32.const -1))
+        (then (struct.get $Location $data (local.get $loc)))
+        (else (call $read.indirect (local.get $loc)))))
+
+    (func $read.indirect (param $loc (ref $Location)) (result eqref)
+      (local $parent eqref) (local $key i32)
       (local.set $key (struct.get $Location $key (local.get $loc)))
-      (local.set $parent (struct.get $Location $data (local.get $loc)))
-      (if (i32.eq (local.get $key) (i32.const -1)) (then (return (local.get $parent))))
       (if (i32.eq (local.get $key) (i32.const -2))
         (then (return (call $box.i32 (struct.get $Location $int (local.get $loc))))))
+      (local.set $parent (struct.get $Location $data (local.get $loc)))
       (if (i32.eqz (local.get $key))
         (then (return (call $trait.value (call $read (local.get $parent))))))
       (call $field (call $read (local.get $parent)) (local.get $key)))

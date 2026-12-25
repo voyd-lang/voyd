@@ -1,7 +1,7 @@
-import type { Declaration, FnDecl } from "../parser/ast.js";
-import { fail } from "../source.js";
+import type { Declaration, FnDecl, Named } from "../parser/ast.js";
+import { fail, type Span } from "../source.js";
 import { hasWitness } from "./witness.js";
-import type { Program, SymbolRef } from "./modules.js";
+import type { BoundModule, Program, SymbolRef } from "./modules.js";
 import {
   byName,
   distinct,
@@ -55,6 +55,12 @@ export class Catalog {
   readonly relations: Relations;
   readonly free = new Map<FnDecl, Candidate>();
   readonly traits: Ty[] = [];
+  /** Keyed by declaration token, like the editor's definitions. Never write
+   * resolved visibility back to a parse tree shared by several analyses. */
+  private readonly methodVisibility = new Map<
+    Span,
+    { pub: boolean; owner?: SymbolRef }
+  >();
   private active = new Set<string>();
   private readonly requirementLinks = new Map<FnDecl, FnDecl>();
 
@@ -73,7 +79,9 @@ export class Catalog {
           const trait = decl.trait && types.resolve(decl.trait, scope);
           if (trait && trait.kind !== "trait")
             fail(decl.span, "An implementation requires a trait", "trait");
-          this.impls.push({ ...scope, decl, target, trait });
+          const impl = { ...scope, decl, target, trait };
+          this.registerMethods(impl);
+          this.impls.push(impl);
         }
         if (decl.kind === "trait") {
           const ref = byName(module, decl.name)!;
@@ -83,6 +91,43 @@ export class Catalog {
           );
         }
       }
+  }
+
+  private registerMethods({
+    decl,
+    module,
+    env,
+    target,
+    trait,
+  }: Implementation) {
+    // A named alias has its own visibility, even when resolution erases the
+    // name (for example, an alias for a structural record or a primitive).
+    const owner =
+      trait?.origin ??
+      (decl.target.kind === "name" && !env.has(decl.target.name)
+        ? byName(module, decl.target.name)
+        : undefined);
+    const inherited = owner?.decl.pub ?? target.kind === "primitive";
+    for (const method of decl.methods) {
+      const pub = method.pub || (!method.priv && inherited);
+      this.methodVisibility.set(method.nameSpan ?? method.span, { pub, owner });
+    }
+  }
+
+  /** Trait requirements and free functions have no implementation entry. */
+  implVisibility({ nameSpan, span }: Named): boolean | undefined {
+    return this.methodVisibility.get(nameSpan ?? span)?.pub;
+  }
+
+  /** A public trait already publishes the effect bound of its requirements. */
+  isApiFunction({ decl, receiver, trait }: Candidate): boolean {
+    const { api } = this.program;
+    if (api.has(decl)) return true;
+    if (!receiver || trait?.origin?.decl.pub) return false;
+    const method = this.methodVisibility.get(decl.nameSpan ?? decl.span);
+    if (!method?.pub) return false;
+    if (method.owner && api.has(method.owner.decl)) return true;
+    return receiver.origin !== undefined && api.has(receiver.origin.decl);
   }
 
   signature(c: Candidate): Signature {
@@ -115,7 +160,7 @@ export class Catalog {
   methods(
     receiver: Ty,
     name?: string,
-    { selected, filter }: Selection = {},
+    { selected, filter, from }: Selection & { from?: BoundModule } = {},
   ): Candidate[][] {
     const wanted = (decl: FnDecl) => name === undefined || decl.name === name;
     const inherent: Candidate[] = [],
@@ -127,6 +172,21 @@ export class Catalog {
         contract.methods.some((d) => wanted(d) && d.body);
       if (!hasDefault && !impl.decl.methods.some(wanted)) continue;
       if (selected && selected.origin?.id !== impl.trait?.origin?.id) continue;
+      // Methods defined alongside a nominal type travel with that type.
+      // An extension on somebody else's type is lexical, even in a
+      // specialization requested by a caller from another module. A
+      // selected trait still resolves its coherent witness program-wide.
+      if (
+        from &&
+        !selected &&
+        impl.module !== from &&
+        impl.module !== receiver.origin?.module &&
+        !(impl.module.trusted && impl.module.package === "std") &&
+        impl.trait?.origin?.id !== "Eq" &&
+        impl.trait?.origin?.id !== "Hash" &&
+        !from.extensions.has(impl.module)
+      )
+        continue;
       let count = 0;
       for (const concrete of specializations(this, {
         impl,
@@ -325,9 +385,11 @@ export class Catalog {
       added.push(v.id);
       const supported =
         v.kind === "builtin"
-          ? ["StringSlice", "Bytes", "Array", "FixedArray", "Range"].includes(
+          ? (["StringSlice", "Bytes", "Array", "FixedArray", "Range"].includes(
               v.name,
-            ) && v.args.every(check)
+            ) ||
+              (kind === "Eq" && ["Dict", "Set", "Deque"].includes(v.name))) &&
+            v.args.every(check)
           : v.fields.every((f) => check(f.type)) && v.variants.every(check);
       if (!supported) {
         while (added.length > start) seen.delete(added.pop()!);

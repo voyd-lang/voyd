@@ -1,0 +1,9 @@
+mod values
+  trait Read
+    fn code(self) -> i32
+
+  pub obj Item {}
+  impl Read for Item
+    fn code(self) -> i32 = 42
+
+pub fn main() -> i32 = values::Item {}.code()

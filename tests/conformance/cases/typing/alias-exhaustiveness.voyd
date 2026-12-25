@@ -1,4 +1,4 @@
-object Value<T> { item: T }
+obj Value<T> { priv item: T }
 type NumberOrText = Value<i32> | Value<String>
 type TextOrNumber = Value<String> | Value<i32>
 

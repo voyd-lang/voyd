@@ -4,12 +4,12 @@ trait Clock
 fn read(): Clock -> i32
   Clock::now()
 
-object Fixed { time: i32 }
+obj Fixed { priv time: i32 }
 
 impl Clock for Fixed
   fn now(self) -> i32 = self.time
 
-object Holder { get: fn(): Clock -> i32 }
+obj Holder { priv get: fn(): Clock -> i32 }
 
 pub fn explicit(): () -> i32
   let h = Holder { get: read }

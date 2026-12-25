@@ -24,7 +24,7 @@ type Batch = {
   params: { id: i32 },
   body: { base: i32, rows: Array<{ data: { n: i32 }, active: bool }>, offsets: Array<i32> }
 }
-object Sample { pub last: i32, pub first: i32, pub enabled: bool, pub offset: i32 }
+obj Sample { pub last: i32, pub first: i32, pub enabled: bool, pub offset: i32 }
 
 fn users(): Routes -> void
   get("/users/:id") do(req: UserRequest):

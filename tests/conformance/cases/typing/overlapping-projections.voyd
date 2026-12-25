@@ -1,4 +1,4 @@
-object Point { x: i32 }
+obj Point { priv x: i32 }
 
 fn replace(~parent: Point, ~child: i32) -> void
   parent = Point { x: 7 }

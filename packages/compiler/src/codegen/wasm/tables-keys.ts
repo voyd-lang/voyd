@@ -44,11 +44,14 @@ function walk(): string {
       (field $right eqref)
       (field $length i32)
       (field $index (mut i32))
+      (field $slot (mut i32))
       (field $hash (mut i32))))
 
     (func $key.walk (param $type i32) (param $a eqref) (param $b eqref) (param $mode i32) (result i32)
       (local $hashing i32) (local $kind i32) (local $shape i32) (local $target i32)
       (local $length i32) (local $i i32) (local $answer i32) (local $frame (ref null $KeyWalk))
+      (local $leftTable (ref $Table)) (local $rightTable (ref $Table))
+      (local $slot i32) (local $match i32) (local $hash i32)
       (local.set $hashing (i32.eq (local.get $mode) (i32.const 2)))
       (loop $visit
         (block $leaf
@@ -103,7 +106,7 @@ function walk(): string {
             (then
               (local.set $frame (struct.new $KeyWalk (local.get $frame)
                 (local.get $shape) (local.get $a) (local.get $b)
-                (local.get $length) (i32.const 0) (local.get $answer))))))
+                (local.get $length) (i32.const 0) (i32.const 0) (local.get $answer))))))
 
         ;; Complete one child. On the first pass the new cursor has no child
         ;; result yet. Completed parent hashes fold into their own parent once.
@@ -124,6 +127,26 @@ function walk(): string {
           (struct.set $KeyWalk $index (local.get $frame) (i32.add (local.get $i) (i32.const 1)))
           (local.set $shape (struct.get $KeyWalk $shape (local.get $frame)))
           (local.set $a (struct.get $KeyWalk $left (local.get $frame)))
+          ;; Table equality ignores slot order and capacity. Probe with
+          ;; the stored hash and key equality (including matching NaNs).
+          ;; Dict payloads then use the ordinary iterative equality walk.
+          (if (i32.eq (call $kind (local.get $a)) (i32.const ${Kind.Table}))
+            (then
+              (local.set $leftTable (call $table (local.get $a)))
+              (local.set $rightTable (call $table (struct.get $KeyWalk $right (local.get $frame))))
+              (local.set $slot (call $table.nextSlot (local.get $leftTable)
+                (struct.get $KeyWalk $slot (local.get $frame))))
+              (local.set $hash (call $table.hashAt (local.get $leftTable) (local.get $slot)))
+              (struct.set $KeyWalk $slot (local.get $frame) (i32.add (local.get $slot) (i32.const 1)))
+              (local.set $match (call $table.probe (local.get $rightTable) (local.get $hash)
+                (call $table.load (struct.get $Table $keys (local.get $leftTable)) (local.get $slot))
+                (i32.const 0)))
+              (if (i32.lt_s (local.get $match) (i32.const 0)) (then (return (i32.const 0))))
+              (local.set $type (struct.get $Table $valueType (local.get $leftTable)))
+              (br_if $advanceKey (i32.eqz (local.get $type)))
+              (local.set $a (call $table.load (struct.get $Table $values (local.get $leftTable)) (local.get $slot)))
+              (local.set $b (call $table.load (struct.get $Table $values (local.get $rightTable)) (local.get $match)))
+              (br $visit)))
           (local.set $type (call $key.memberType (local.get $shape) (local.get $a) (local.get $i)))
           (local.set $a (call $key.member (local.get $shape) (local.get $a) (local.get $i)))
           (if (i32.eqz (local.get $hashing))
@@ -158,7 +181,9 @@ function members(r: Names): string {
     (func $key.count (param $t i32) (param $v eqref) (result i32)
       (local $kind i32)
       (local.set $kind (call $kind (local.get $v)))
-      (if (i32.eq (local.get $kind) (i32.const ${Kind.Array}))
+      (if (i32.eq (local.get $kind) (i32.const ${Kind.Table}))
+        (then (return (call $table.size (local.get $v)))))
+      (if (ref.test (ref $Ring) (local.get $v))
         (then (return (call $size (local.get $v)))))
       ;; Built-in ranges store bounds and inclusivity in the record payload.
       (if (i32.or (i32.eq (local.get $kind) (i32.const ${Kind.Tuple}))
@@ -170,7 +195,7 @@ function members(r: Names): string {
     (func $key.member (param $t i32) (param $v eqref) (param $i i32) (result eqref)
       (local $kind i32)
       (local.set $kind (call $kind (local.get $v)))
-      (if (i32.eq (local.get $kind) (i32.const ${Kind.Array}))
+      (if (ref.test (ref $Ring) (local.get $v))
         (then (return (call $item (local.get $v) (local.get $i)))))
       (if (i32.or (i32.eq (local.get $kind) (i32.const ${Kind.Tuple}))
             (i32.eq (call $typeKind (local.get $t)) (i32.const ${r.id("builtin")})))
@@ -178,7 +203,7 @@ function members(r: Names): string {
       (call $field (local.get $v) (call $fieldName (local.get $t) (local.get $i))))
 
     (func $key.memberType (param $t i32) (param $v eqref) (param $i i32) (result i32)
-      (if (i32.eq (call $kind (local.get $v)) (i32.const ${Kind.Array}))
+      (if (ref.test (ref $Ring) (local.get $v))
         (then (return (call $typeArg (local.get $t) (i32.const 0)))))
       (if (i32.eq (call $kind (local.get $v)) (i32.const ${Kind.Tuple}))
         (then (return (call $typeArg (local.get $t) (local.get $i)))))
@@ -215,6 +240,14 @@ function witnesses(r: Names): string {
         (call $at (local.get $a) (i32.const 0))))
       (array.set $Ints (local.get $sink) (i32.const 0)
         (call $key.mix (array.get $Ints (local.get $sink) (i32.const 0)) (local.get $hash)))
+      (ref.null eq))
+
+    (func $op.hasher_bytes (param $s i32) (param $a eqref) (result eqref)
+      (local $sink (ref $Ints))
+      (local.set $sink (call $key.sink (call $at (local.get $a) (i32.const 0))))
+      (array.set $Ints (local.get $sink) (i32.const 0)
+        (call $key.mixBytes (array.get $Ints (local.get $sink) (i32.const 0))
+          (call $at (local.get $a) (i32.const 1))))
       (ref.null eq))
 
     (func $op.hasher_write (param $s i32) (param $a eqref) (result eqref)
@@ -302,9 +335,11 @@ function textKeys(): string {
     ;; Text keys may be slices of a larger buffer. Check the length once
     ;; and walk precisely that range, including embedded zeros.
     (func $key.hashText (param $a eqref) (result i32)
+      (call $key.mixBytes (i32.const 0x811c9dc5) (local.get $a)))
+
+    (func $key.mixBytes (param $hash i32) (param $a eqref) (result i32)
       (local $span (ref $TextSpan)) (local $bytes (ref $Bytes))
-      (local $hash i32) (local $end i32) (local $i i32)
-      (local.set $hash (i32.const 0x811c9dc5))
+      (local $end i32) (local $i i32)
       (local.set $span (call $text.span (local.get $a)))
       (local.set $bytes (struct.get $TextSpan $bytes (local.get $span)))
       (local.set $i (struct.get $TextSpan $start (local.get $span)))

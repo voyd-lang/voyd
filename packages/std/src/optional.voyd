@@ -1,10 +1,10 @@
 //! Presence and absence. Use `??` for a fallback and `?` for early return.
 
 /// A value is present.
-pub object Some<T> { pub value: T }
+pub obj Some<T> { value: T }
 
 /// No value is present.
-pub object None {}
+pub obj None {}
 
 /// A choice between one value and no value.
 pub type Optional<T> = Some<T> | None

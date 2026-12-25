@@ -54,6 +54,18 @@
       "import": "./dist/web-module.js",
       "default": "./dist/web-module.js"
     },
+    "./bindings": {
+      "types": "./dist/bindings.d.ts",
+      "voyd-source": "./src/bindings.ts",
+      "import": "./dist/bindings.js",
+      "default": "./dist/bindings.js"
+    },
+    "./grants": {
+      "types": "./dist/grants.d.ts",
+      "voyd-source": "./src/grants.ts",
+      "import": "./dist/grants.js",
+      "default": "./dist/grants.js"
+    },
     "./js-host": {
       "types": "./dist/js-host.d.ts",
       "voyd-source": "./src/js-host.ts",

@@ -16,7 +16,7 @@ The compiler has one source pipeline. [Analysis](../../packages/compiler/src/ana
 
 [Code generation](../../packages/compiler/src/codegen/index.ts) consumes the view and source locations. The [program planner](../../packages/compiler/src/codegen/plan.ts) assigns function tokens, names and signatures. The reachability walk and dispatch tables share the [same indirect references](../../packages/compiler/src/semantics/codegen-view/references.ts). A closure, constant, codec, field projection or key witness must never refer to a discarded body.
 
-Binaryen assembles the module. The [linker](../../packages/compiler/src/codegen/wasm/link.ts) parses compiler-owned WasmGC helper definitions and passive data. User text enters data segments as escaped bytes. The emitter adds program bodies using Binaryen's typed expression API. Binaryen validates the linked module, removes unused helpers, validates again and optionally optimizes and revalidates. The [source map writer](../../packages/compiler/src/codegen/source-map.ts) emits the final binary from that module. The `voyd.2` custom section carries the [embedding contract](../rewrite/abi.md).
+Binaryen assembles the module. The [linker](../../packages/compiler/src/codegen/wasm/link.ts) parses compiler-owned WasmGC helper definitions and passive data. User text enters data segments as escaped bytes. The emitter adds program bodies using Binaryen's typed expression API. Binaryen validates the linked module, removes unused helpers, validates again and optionally optimizes and revalidates. The [source map writer](../../packages/compiler/src/codegen/source-map.ts) emits the final binary from that module. The `voyd.2` custom section carries the [embedding contract](wasm-abi.md).
 
 Only public application and test entries get Wasm exports. Internal symbols appear in debugging information. With source maps enabled, the optimizer preserves source functions so caller frames stay available when formatting a panic. Binaryen can still inline helpers. Tail calls deliberately release the caller.
 
@@ -30,7 +30,7 @@ The [layout planner](../../packages/compiler/src/codegen/wasm/record-layouts.ts)
 
 A [byte view](../../packages/compiler/src/codegen/byte-views.ts) can stay in three Wasm locals when one store defines it and every use reads its length or an indexed byte. Each store refreshes the backing array, offset and length, even inside a loop. Each indexed read evaluates the index once and checks the logical length at the original source site. An escaping value or a suspended function keeps the tagged reference.
 
-[Release optimization](../../packages/lib/src/lib/binaryen-optimize.ts) uses Binaryen level 1 with shrinking disabled and a bounded inlining pass. Small shared helpers have a tighter limit than functions with one caller. The compiler restores process-wide settings even on failure. No source annotations or host configuration are required.
+[Release optimization](../../packages/lib/src/lib/binaryen-optimize.ts) uses Binaryen level 1 with shrinking disabled and a bounded inlining pass. The general and flexible inlining limits are 32, with 48 for a single caller. The compiler keeps `ring.replace` out of line so array growth and snapshot detachment stay separate from common append operations. The compiler restores process-wide settings even on failure. No source annotations or host configuration are required.
 
 ## Replacing continuation storage
 
@@ -50,4 +50,4 @@ A future typed-stack implementation can prepare the original structured body, ho
 
 ## Checking the contract
 
-Use `node apps/cli/bin/vt.js --emit-ir-ast example.voyd` for the view, `--emit-abi` for the published contract and `--emit-wasm-text --opt` for optimized instructions. `npm run test:codegen` checks typed inputs, control flow, one-shot ownership and accessor signatures. [Conformance](../testing/conformance.md) verifies results through the SDK. [The native lane](../testing/README.md) drives the same ABI on Wasmtime.
+Use `node apps/cli/bin/vt.js inspect example.voyd --ir` for the view, `--abi` for the published contract and `--wat --opt` for optimized instructions. `npm run test:codegen` checks typed inputs, control flow, one-shot ownership and accessor signatures. [Conformance](../testing/conformance.md) verifies results through the SDK. [The native lane](../testing/README.md) drives the same ABI on Wasmtime.

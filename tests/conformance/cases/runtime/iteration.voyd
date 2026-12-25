@@ -1,5 +1,3 @@
-use std::fixed_array::fns::all
-
 fn accept_fractions(bounds: Range<f64>) -> i32
   9
 
@@ -44,7 +42,7 @@ pub fn shared_elements() -> i32
   assert(values.len() == 4 and cell.get() == 3)
   trace
 
-object Trace { calls: Ref<i32> }
+obj Trace { priv calls: Ref<i32> }
 
 impl Sequence<i32> for Trace
   fn iter(self): () -> Iterator<i32>
@@ -65,7 +63,7 @@ pub fn sequence_order() -> i32
   assert(calls.get() == 11)
   digits
 
-object Entry { n: i32 }
+obj Entry { priv n: i32 }
 
 fn read(items: FixedArray<Entry>) -> i32
   var sum = 0
@@ -75,9 +73,9 @@ fn read(items: FixedArray<Entry>) -> i32
 
 pub fn fixed_storage() -> i32
   let original = [Entry { n: 1 }, Entry { n: 2 }, Entry { n: 3 }].to_fixed_array()
-  let shifted = original.copy<Entry>({ from: original, from_index: 0, to_index: 1, count: 2 })
+  let shifted = original.copy_range(from: original, from_index: 0, to_index: 1, count: 2)
   assert(read(original) == 123)
-  assert((shifted.get<Entry>(2)?.n ?? -1) == 2)
+  assert((shifted.get(2)?.n ?? -1) == 2)
   read(shifted)
 
 fn always()

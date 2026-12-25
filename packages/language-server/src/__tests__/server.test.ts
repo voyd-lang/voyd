@@ -131,7 +131,7 @@ it("publishes versioned diagnostics, clears them on an incremental edit and answ
       },
     });
     const member = [
-      "object Ticket { title: String }",
+      "obj Ticket { title: String }",
       "fn id<T>(value:T) -> T = value",
       "fn first(item: Ticket) -> String = id(item).",
     ];
@@ -154,7 +154,12 @@ it("publishes versioned diagnostics, clears them on an incremental edit and answ
         textDocument: { uri },
         position: { line: 2, character: member[2]!.lastIndexOf("item") },
       }),
-    ).toMatchObject([{ uri, range: { start: { line: 0, character: 7 } } }]);
+    ).toMatchObject([
+      {
+        uri,
+        range: { start: { line: 0, character: member[0]!.indexOf("Ticket") } },
+      },
+    ]);
     const library = await client.sendRequest(
       "voyd/readLibrary",
       "voyd-library:/std/optional.voyd",

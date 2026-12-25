@@ -1,7 +1,7 @@
-object Slot<T> { v: T }
-object A {}
-object B {}
-object C {}
+obj Slot<T> { priv v: T }
+obj A {}
+obj B {}
+obj C {}
 
 trait Pick<T, U, V>
   fn pick(self, key: V) -> i32

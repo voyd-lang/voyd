@@ -1,0 +1,12 @@
+trait Supply
+  resume fn number(self) -> i32
+
+pub fn main() -> i32
+  var items = Dict<i32, i32>()
+  let inserted =
+    try
+      items.try_insert_with(1, () => Supply::number())
+    Supply::number(resume):
+      items[1] = 3
+      resume(42)
+  if inserted then: items.len() else: -1

@@ -1,8 +1,8 @@
 # Application benchmarks
 
-Compare Voyd, JavaScript, Rust, Swift, Java and Go on the same HTTP shopping service and a small reflective raytracer. A Node driver builds the selected targets first, runs one at a time, and checks all responses and rendered frames. Separate opt-in runs compare [effectful and JSON requests](#effectful-and-json-requests) against Node and measure [output sizes](#output-sizes). See [mixed HTTP performance](../../docs/rewrite/mixed-performance.md) and the [six-language timings and sizes](../../docs/rewrite/request-performance.md).
+Compare Voyd, JavaScript, Rust, Swift, Java and Go on the same HTTP shopping service and a small reflective raytracer. A Node driver builds the selected targets first, runs one at a time, and checks all responses and rendered frames. Separate opt-in runs compare [effectful and JSON requests](#effectful-and-json-requests) against Node and measure [output sizes](#output-sizes). See [mixed HTTP performance](results/mixed-performance.md) and the [six-language timings and sizes](results/request-performance.md).
 
-The [portable adapter benchmark](adapters/README.md) measures a different boundary. It exercises typed WIT calls, record and byte transfers, and the Markdown package on Node and Wasmtime. See the [Bunny transport comparison](../../docs/rewrite/adapter-performance.md).
+The [portable adapter benchmark](adapters/README.md) measures a different boundary. It exercises typed WIT calls, record and byte transfers, and the Markdown package on Node and Wasmtime. See the [Bunny transport comparison](results/adapter-performance.md).
 
 ## Run
 
@@ -62,7 +62,7 @@ For a longer comparison, `--workload ray --steady` runs 60 warmup frames and the
 
 ## Effectful and JSON requests
 
-`--workload requests` compares [Voyd](voyd/requests.voyd) and [JavaScript](javascript/requests.mjs) in isolation from the six-language suite. See the [optimized mixed workload and profiles](../../docs/rewrite/mixed-performance.md) and the [initial comparison, renderer and sizes](../../docs/rewrite/request-performance.md).
+`--workload requests` compares [Voyd](voyd/requests.voyd) and [JavaScript](javascript/requests.mjs) in isolation from the six-language suite. See the [optimized mixed workload and profiles](results/mixed-performance.md) and the [initial comparison, renderer and sizes](results/request-performance.md).
 
 ```sh
 npm run bench -- --workload requests --quick
@@ -101,7 +101,7 @@ npm run bench -- --workload sizes
 npm run bench -- --workload sizes --languages voyd,javascript
 ```
 
-`sizes` builds server and renderer separately and runs the quick correctness checks against both variants of every selected artifact. For Voyd and JS it also verifies the extended service using `mixed`. The report in `out/sizes/results.json` gives raw and gzip-9 bytes for each file and package, with Node launchers measured separately. Node artifacts go under the output directory’s `build/` subdirectory. The report also records Voyd ABI metadata and source map payload sizes. See [build flags and runtime boundaries](../../docs/rewrite/request-performance.md#output-sizes) before comparing languages. Native builds require `strip` for Swift and `codesign` on macOS. Java uses the JDK `jar` tool.
+`sizes` builds server and renderer separately and runs the quick correctness checks against both variants of every selected artifact. For Voyd and JS it also verifies the extended service using `mixed`. The report in `out/sizes/results.json` gives raw and gzip-9 bytes for each file and package, with Node launchers measured separately. Node artifacts go under the output directory’s `build/` subdirectory. The report also records Voyd ABI metadata and source map payload sizes. See [build flags and runtime boundaries](results/request-performance.md#output-sizes) before comparing languages. Native builds require `strip` for Swift and `codesign` on macOS. Java uses the JDK `jar` tool.
 
 ## Measured example
 
@@ -116,7 +116,7 @@ Two full runs on Bunny at `bdf5db9f` used the unchanged six programs, clients, s
 | Java | 73,268 | 70,597 | 0.1725 | 0.2017 | 12.617 | 12.829 |
 | Go | 94,123 | 98,046 | 0.1653 | 0.1665 | 5.309 | 5.365 |
 
-Voyd handled 87.5% and 88.4% of JavaScript throughput here with p95 within 5%. An independent [seven-round comparison](../../docs/rewrite/release-performance.md) measured 90.2% and 91.7% of JavaScript, and 99.0% and 101.7% of the original scalar prototype. The spread matters when interpreting small differences. Timing is outside the correctness suite.
+Voyd handled 87.5% and 88.4% of JavaScript throughput here with p95 within 5%. An independent [seven-round comparison](results/release-performance.md) measured 90.2% and 91.7% of JavaScript, and 99.0% and 101.7% of the original scalar prototype. The spread matters when interpreting small differences. Timing is outside the correctness suite.
 
 The optimized Voyd renderer ran about 2.1 times as fast as the JS renderer. To separate compiler changes from changes in machine conditions, I reran the identical Voyd source and ray driver on `d70e4a0c` and `bdf5db9f` in both orders. The previous compiler took 518.902 and 518.993 ms/frame. Release took 8.443 and 8.391 ms/frame, about 61–62 times faster with identical pixels. The renderer exercises small temporary vectors, calls, numeric fields and byte writes. This compares the entire release pipeline, so it does not isolate any one pass.
 
@@ -126,7 +126,7 @@ The optimized Voyd renderer ran about 2.1 times as fast as the JS renderer. To s
 node apps/benchmarks/profile/matched.mjs --parity
 ```
 
-This runs the production Voyd server, the prototype compiled with the same compiler and the ordinary JavaScript application in both directions. Use `--rounds N` to change the default of three and `--baseline /path/to/built/checkout` to also run the earlier SDK and its version of the prototype. The driver checks that the two checkouts use identical server sources, launchers and prototype code. Results go to `apps/benchmarks/out/profile/parity.json`. See the [profiling commands](../../docs/rewrite/release-performance.md#reproduce) for the full experiment.
+This runs the production Voyd server, the prototype compiled with the same compiler and the ordinary JavaScript application in both directions. Use `--rounds N` to change the default of three and `--baseline /path/to/built/checkout` to also run the earlier SDK and its version of the prototype. The driver checks that the two checkouts use identical server sources, launchers and prototype code. Results go to `apps/benchmarks/out/profile/parity.json`. See the [profiling commands](results/release-performance.md#reproduce) for the full experiment.
 
 ## Before release optimization
 
@@ -143,13 +143,13 @@ Two full runs at `ee84f991` on Bunny (Apple M5 Ultra) used Node 26.15.1 with V8 
 
 JavaScript served 2.42 times as many requests per second as Voyd in both orders. Voyd took 28.8 to 30.4 times as long to render each frame. These ratios describe two different workloads.
 
-The separate [server performance study](../../docs/rewrite/server-performance.md) profiles the HTTP path and compares experimental bindings against JavaScript with the same Node listener. Those experiments do not change the six application targets.
+The separate [server performance study](results/server-performance.md) profiles the HTTP path and compares experimental bindings against JavaScript with the same Node listener. Those experiments do not change the six application targets.
 
 A separate V8 CPU profile over four warm Voyd frames on that revision attributed about 41% of samples to the runtime field lookup helper and 14% to vector construction. That compiler boxed each numeric component. Release builds now use typed fields and replace many temporary vectors with scalar values.
 
 ## Native server target
 
-See [the Go comparison](../../docs/rewrite/go-performance.md), [native performance on Bunny](../../docs/rewrite/native-performance.md) and [how to build a native app](../../docs/rewrite/native.md). The `native` command builds the real Wasmtime host with [three explicit Rust grants](native/src/main.rs), compiles [the mixed Voyd app](voyd/requests.voyd) once and runs a verified comparison. It needs Node 26, the npm workspaces, Rust 1.97 or later, Cargo and a Unix host. Run from the repository root.
+See [the Go comparison](results/go-performance.md), [native performance on Bunny](results/native-performance.md) and [how to build a native app](../../native/README.md). The `native` command builds the real Wasmtime host with [three explicit Rust grants](native/src/main.rs), compiles [the mixed Voyd app](voyd/requests.voyd) once and runs a verified comparison. It needs Node 26, the npm workspaces, Rust 1.97 or later, Cargo and a Unix host. Run from the repository root.
 
 ```sh
 node apps/benchmarks/wasmtime/run.mjs native --quick
@@ -181,7 +181,7 @@ The Rust implementations share [the same account and resource code](requests/acc
 
 ## Wasmtime experiments
 
-See the [Bunny measurements](../../docs/rewrite/wasmtime-performance.md). The opt-in runner builds the same Voyd application Wasm for V8 and Wasmtime 51 with Cranelift. It requires Node 26, npm workspace dependencies and Cargo on a Unix host. The first build fetches locked dependencies. Run from the repository root and rebuild after editing the compiler, Voyd program, Rust host or adapter.
+See the [Bunny measurements](results/wasmtime-performance.md). The opt-in runner builds the same Voyd application Wasm for V8 and Wasmtime 51 with Cranelift. It requires Node 26, npm workspace dependencies and Cargo on a Unix host. The first build fetches locked dependencies. Run from the repository root and rebuild after editing the compiler, Voyd program, Rust host or adapter.
 
 ```sh
 node apps/benchmarks/wasmtime/run.mjs build

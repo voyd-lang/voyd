@@ -26,7 +26,7 @@ for (const suite of loadConformanceManifest().suites) {
   }
 }
 const native = [
-  "voyd-rewrite/language.voyd",
+  "tests/conformance/acceptance/language.voyd",
   ...globSync("packages/*/src/**/*.test.voyd").sort(),
 ];
 for (const entryPath of native) {

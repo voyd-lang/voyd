@@ -7,7 +7,11 @@ import {
   voydInterfaceFingerprint,
   type VoydPackageAdapterContract,
 } from "@voyd-lang/package-adapter";
-import { createSdk, findVoydBrowserPackageProviders } from "@voyd-lang/sdk";
+import {
+  createSdk,
+  findVoydBrowserPackageProviders,
+  generateBindings,
+} from "@voyd-lang/sdk";
 import { renderBindings, renderRegistry } from "./bindings/typescript.js";
 import {
   componentBindings,
@@ -28,7 +32,7 @@ export const generate = async ({
   portable,
   pkgDirs,
 }: {
-  kind: "adapter" | "registry";
+  kind: "adapter" | "bindings" | "registry";
   path: string;
   out?: string;
   check?: boolean;
@@ -37,11 +41,13 @@ export const generate = async ({
 }) => {
   if (portable && (kind !== "adapter" || !check))
     throw new Error("--portable requires generate adapter --check");
-  const entryPath = entryFile(path, kind === "adapter");
+  const entryPath = entryFile(path, kind !== "registry");
   const result = await createSdk().compile({ entryPath, pkgDirs });
   checkCompilation(result);
 
-  const functions = result.external.functions;
+  const external = result.external;
+  const functions =
+    kind === "registry" ? external.functions : external.declarations;
   const interfaceIds = [
     ...new Set(functions.map((fn) => fn.interfaceId)),
   ].sort();
@@ -81,11 +87,20 @@ export const generate = async ({
     return;
   }
 
-  if (functions.length === 0) {
+  const capabilities = result.capabilities;
+  if (!functions.length && !capabilities.length) {
     throw new Error(
-      `No @external declarations found in the public API of ${entryPath}`,
+      `No @external or @capability declarations found in the public API of ${entryPath}`,
     );
   }
+  if (kind === "bindings") {
+    const target = resolve(out ?? "generated/grants.ts");
+    await output(target, generateBindings({ capabilities, external }), check);
+    console.log(target);
+    return;
+  }
+  if (!functions.length && portable)
+    throw new Error("A portable adapter requires @external declarations");
   const pkg = await sourcePackage(entryPath);
   const contract: VoydPackageAdapterContract = {
     abiVersion: VOYD_PACKAGE_ADAPTER_ABI,
@@ -99,12 +114,14 @@ export const generate = async ({
     functions,
   };
 
-  const files = {
-    "contract.json": json(contract) + "\n",
-    ...renderBindings(contract),
-    ...renderWit(functions),
-    ...(await renderRust(contract)),
-  };
+  const files = functions.length
+    ? {
+        "contract.json": json(contract) + "\n",
+        ...renderBindings(contract, capabilities),
+        ...renderWit(functions),
+        ...(await renderRust(contract)),
+      }
+    : { "grants.ts": generateBindings({ capabilities, external }) };
   const target = resolve(out ?? join(pkg.root, "host", "generated"));
   await Promise.all(
     Object.entries(files).map(([name, content]) =>
@@ -114,8 +131,9 @@ export const generate = async ({
   if (check) {
     const obsolete = (await readdir(target)).filter(
       (name) =>
-        /^(?:interface(?:-\d+)?\.wit|voyd_portable\.rs)$/.test(name) &&
-        !Object.hasOwn(files, name),
+        /^(?:interface(?:-\d+)?\.wit|voyd_(?:adapter|wire|portable)\.rs|contract\.(?:ts|json)|voyd-adapter\.ts)$/.test(
+          name,
+        ) && !Object.hasOwn(files, name),
     );
     if (obsolete.length)
       throw new Error(

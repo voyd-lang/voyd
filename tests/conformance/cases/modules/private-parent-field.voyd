@@ -1,0 +1,5 @@
+mod values
+  obj Item { count: i32 }
+  pub fn make() -> Item = Item { count: 42 }
+
+pub fn main() -> i32 = values::make().count

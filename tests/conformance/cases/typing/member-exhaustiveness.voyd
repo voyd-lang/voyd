@@ -1,5 +1,5 @@
 union Status
-  Ready { value: i32 }
+  Ready { priv value: i32 }
   Waiting
 
 type Alias = Status::Waiting | Status::Ready

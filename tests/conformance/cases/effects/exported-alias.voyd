@@ -1,0 +1,6 @@
+pub trait Clock
+  fn now(self) -> i32
+
+pub type Timer = { start: i32 }
+impl Timer
+  fn elapsed(self) -> i32 = Clock::now() - self.start

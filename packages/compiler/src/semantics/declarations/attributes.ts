@@ -1,4 +1,4 @@
-import type { Attribute, Decl } from "../../parser/ast.js";
+import type { Attribute, Decl, FnDecl, Named } from "../../parser/ast.js";
 import { fail } from "../../source.js";
 import type { Signature } from "../catalog.js";
 import type { World } from "../check.js";
@@ -13,16 +13,25 @@ export class HostIdentities {
 
   register(module: BoundModule, decl: Decl) {
     this.attributes(module, decl);
-    if ("methods" in decl)
-      for (const method of decl.methods) this.attributes(module, method, decl);
+    if (!("methods" in decl)) return;
+    for (const method of decl.methods) {
+      this.attributes(module, method, decl);
+      const id = stableOperationId(decl, method);
+      if (!id) continue;
+      const source = method.attrs.find((a) => a.name === "operation") ?? {
+        name: "operation",
+        span: method.span,
+      };
+      this.reserve(this.operations, hostId(module, source, id), source);
+    }
   }
 
   private attributes(module: BoundModule, decl: Decl, parent?: Decl): void {
     const seen = new Set<string>();
     for (const attr of decl.attrs) {
-      if (seen.has(attr.name))
-        fail(attr.span, "Duplicate attribute @" + attr.name);
-      seen.add(attr.name);
+      const key = attr.name === "effect" ? "capability" : attr.name;
+      if (seen.has(key)) fail(attr.span, "Duplicate attribute @" + attr.name);
+      seen.add(key);
       switch (attr.name) {
         case "intrinsic":
           if (!module.trusted)
@@ -64,10 +73,15 @@ export class HostIdentities {
           this.reserve(this.external, id + "::" + decl.name, attr);
           break;
         }
-        case "effect":
+        case "effect": // Compatibility with packages published before @capability.
+        case "capability":
           if (decl.kind !== "trait")
-            fail(attr.span, "@effect belongs on a trait", "effect");
-          this.reserve(this.effects, hostId(module, attr), attr);
+            fail(attr.span, "@" + attr.name + " belongs on a trait", "effect");
+          this.reserve(
+            this.effects,
+            hostId(module, attr, attributeValue(attr, "id")),
+            attr,
+          );
           break;
         case "operation":
           if (
@@ -80,7 +94,7 @@ export class HostIdentities {
               "@operation requires an instance operation on a trait",
               "effect",
             );
-          this.reserve(this.operations, hostId(module, attr), attr);
+          attributeValue(attr, "id");
           break;
         case "text":
         case "element":
@@ -96,11 +110,45 @@ export class HostIdentities {
     }
   }
 
-  private reserve(seen: Set<string>, key: string, attr: Attribute) {
+  private reserve(seen: Set<string>, key: string, attr: Named) {
     if (seen.has(key))
       fail(attr.span, "Duplicate " + attr.name + " identity " + key, "effect");
     seen.add(key);
   }
+}
+
+export const capabilityAttribute = (decl: Decl) =>
+  decl.attrs.find((a) => a.name === "capability" || a.name === "effect");
+
+/** Explicit absolute IDs survive renames. A leading dot is relative only on
+ * @capability. Old @effect declarations retain their signature-derived IDs. */
+export function stableOperationId(
+  parent: Decl,
+  method: FnDecl,
+): string | undefined {
+  if (parent.kind !== "trait" || method.params[0]?.name !== "self") return;
+  const explicit = method.attrs.find((a) => a.name === "operation")?.args.id;
+  const capability = capabilityAttribute(parent);
+  if (capability?.name !== "capability") return explicit;
+  const owner = capability.args.id;
+  if (explicit !== undefined) {
+    if (!explicit.startsWith(".")) return explicit;
+    if (explicit === "." || explicit.startsWith(".."))
+      fail(
+        method.span,
+        "Expected a relative operation name after '.'",
+        "effect",
+      );
+    return owner + explicit;
+  }
+  if (
+    !/^[\p{ID_Start}_][\p{ID_Continue}_]*$/u.test(method.name) ||
+    parent.methods.some(
+      (other) => other !== method && other.name === method.name,
+    )
+  )
+    return;
+  return owner + "." + method.name;
 }
 
 /** The adapter ABI describes a concrete, nonrecursive DTO tree. Wait until
@@ -118,8 +166,7 @@ function attributeValue(attr: Attribute, key: string): string {
   return value;
 }
 
-function hostId(module: BoundModule, attr: Attribute): string {
-  const id = attributeValue(attr, "id");
+function hostId(module: BoundModule, attr: Named, id: string): string {
   if (!module.trusted && /^voyd\.(std|web)(\.|$)/.test(id))
     fail(
       attr.span,

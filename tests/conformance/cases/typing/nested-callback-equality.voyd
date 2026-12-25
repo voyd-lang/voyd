@@ -1,4 +1,4 @@
-object Runner { run: fn() -> i32 }
+obj Runner { priv run: fn() -> i32 }
 
 pub fn main() -> i32
   let runner = Runner { run: () => 42 }

@@ -1,7 +1,7 @@
 //! Line-oriented input. An empty line and the end of input are distinct.
 
 /// Read lines without their terminating line feeds.
-@effect(id: "voyd.std.input")
+@capability(id: "voyd.std.input")
 pub trait Input
   @operation(id: "voyd.std.input.read_line")
   fn read_line(self) -> Optional<String>

@@ -1,7 +1,7 @@
-object Counter {}
+obj Counter {}
 
 impl Counter
-  fn apply(self, work: fn(~i32) -> i32) -> i32 = 1
+  priv fn apply(self, work: fn(~i32) -> i32) -> i32 = 1
 
 fn apply(c: Counter, work: fn(i32) -> i32) -> i32 = work(42)
 

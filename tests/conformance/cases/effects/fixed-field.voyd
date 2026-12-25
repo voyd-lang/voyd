@@ -4,7 +4,7 @@ trait Clock
 fn read(): Clock -> i32
   Clock::now()
 
-object Holder { get: fn() -> i32 }
+obj Holder { priv get: fn() -> i32 }
 
 pub fn main(): () -> i32
   let item = Holder { get: read }

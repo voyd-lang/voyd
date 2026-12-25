@@ -4,7 +4,7 @@ Choose the owner by what would break. If another compiler must pass a case uncha
 
 | Location | Contract |
 | --- | --- |
-| `voyd-rewrite/language.voyd` and `language.test.ts` | The frozen language examples and acceptance harness. Keep this pair intact. |
+| `tests/conformance/acceptance/` | Native language examples and the Vitest harness that exercises them in both compiler modes. |
 | `tests/conformance` | New source programs, diagnostic locations, return values, panics, ordered host requests and required Wasm behavior. |
 | `packages/compiler` | Parser trees, symbol links, implementation selection, typed control flow, lowering, WasmGC storage and Wasm emission details. |
 | `packages/sdk` | Public options, virtual sources, build results, caching, documentation, test reports and adapter discovery. |

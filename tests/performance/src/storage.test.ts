@@ -128,6 +128,44 @@ describe.each([false, true])("Wasm counters (optimize=%s)", (optimize) => {
     expect(result.allocatedBytes).toBeGreaterThan(unique.allocatedBytes);
     expect(result.peakLiveBytes).toBeGreaterThan(unique.peakLiveBytes);
   });
+
+  it.each(["array_row", "dict_row", "new_row", "fold_array", "fold_range"])(
+    "bounds nested table copying during %s",
+    async (entryName) => {
+      for (const n of [128, 2048]) {
+        const result = await measure(entryName, n);
+        expect(result.value).toBe(n);
+        // A shared seed can detach once. Subsequent copying is geometric
+        // growth, never a copy of the whole prefix on each edit.
+        expect(result.fullTableCopies).toBeLessThanOrEqual(1);
+        expect(result.copiedEntries).toBeLessThan(2 * n);
+        expect(result.allocatedBytes).toBeLessThan(64 * n);
+      }
+    },
+  );
+
+  it("keeps eager projections, misses and rejected duplicates from detaching tables", async () => {
+    const result = await measure("observe", 2048);
+    expect(result.value).toBe(2048);
+    expect(result.fullTableCopies).toBe(0);
+    const original = await measure("plain_unique", 2048);
+    expect(result.allocatedBytes).toBe(original.allocatedBytes);
+  });
+
+  it("reuses cleared storage and counts only the survivors of a shrink", async () => {
+    const original = await measure("plain_unique", 128);
+    const cleared = await measure("refill", 128);
+    expect(cleared.value).toBe(128);
+    expect(cleared.allocatedBytes).toBe(original.allocatedBytes);
+    expect(cleared.growthEvents).toBe(original.growthEvents);
+
+    const compacted = await measure("shrink", 8);
+    expect(compacted.value).toBe(8);
+    expect(compacted.fullTableCopies).toBe(0);
+    expect(compacted.copiedEntries - original.copiedEntries).toBe(8);
+    expect(compacted.growthEvents).toBe(original.growthEvents);
+    expect(compacted.allocatedBytes).toBeGreaterThan(original.allocatedBytes);
+  });
 });
 
 it("compares warm release runs without instrumentation or timing thresholds", async () => {
@@ -269,7 +307,7 @@ pub fn count(n: i32) -> i32
 trait Step
   fn advance(self, n: i32) -> i32
 
-object Counter { total: i32 }
+obj Counter { total: i32 }
 
 impl Step for Counter
   fn advance(self, n: i32) -> i32
@@ -299,6 +337,66 @@ pub fn reserved(n: i32) -> i32
   for i in 0..n:
     values[i] = i
   values.len()
+
+pub fn array_row(n: i32) -> i32
+  var rows = [Dict<i32, i32>()]
+  for i in 0..n:
+    rows.update(0) do(~row):
+      row[i] = i
+  rows.at(0).len()
+
+pub fn dict_row(n: i32) -> i32
+  var rows = Dict<i32, Dict<i32, i32>>().set(0, Dict<i32, i32>())
+  for i in 0..n:
+    rows.update(0) do(~row):
+      row[i] = i
+  rows[0]?.len() ?? -1
+
+pub fn new_row(n: i32) -> i32
+  var rows = Dict<i32, Dict<i32, i32>>()
+  for i in 0..n:
+    rows.update_or_insert(0, default: () => Dict<i32, i32>()) do(~row):
+      row[i] = i
+  rows[0]?.len() ?? -1
+
+pub fn fold_array(n: i32) -> i32
+  let input = (0..n).collect()
+  let row = input.reduce_into(Dict<i32, i32>()) do(~acc, i):
+    acc[i] = i
+  row.len()
+
+pub fn fold_range(n: i32) -> i32
+  let row = (0..n).reduce_into(Dict<i32, i32>()) do(~acc, i):
+    acc[i] = i
+  row.len()
+
+pub fn observe(n: i32) -> i32
+  ${seed}
+  var total = 0
+  for i in 0..n:
+    total += d.keys().len() + d.values().len()
+    d[0] = i
+  let saved = d
+  assert(not d.try_insert(0, 0))
+  assert(not d.try_insert_with(0, () => panic("duplicate")))
+  assert(not d.update(-1, (~value) => value = 0))
+  assert(d == saved)
+  total / 256
+
+pub fn refill(n: i32) -> i32
+  ${seed}
+  d.clear()
+  for i in 0..n:
+    d.try_insert_with(i, () => i)
+  d.len()
+
+pub fn shrink(n: i32) -> i32
+  ${seed}
+  for i in n..128:
+    d.remove(i)
+  d.compact()
+  d.compact()
+  d.len()
 
 pub fn forks(n: i32) -> i32
   ${seed}

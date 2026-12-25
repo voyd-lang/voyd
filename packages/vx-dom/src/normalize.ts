@@ -1,4 +1,5 @@
 import {
+  attributeTypes,
   elements,
   voidTags,
   common,
@@ -113,12 +114,13 @@ function attributes(
     if (!common.has(name) && !additional.get(tag)?.includes(name)) {
       invalid(at, "unsupported attribute on " + tag);
     }
-    if (name === "disabled" || name === "checked") {
+    const type = attributeTypes.get(name);
+    if (type === "bool") {
       if (typeof value !== "boolean") return invalid(at, "expected bool");
       result[name] = value;
       continue;
     }
-    if (name === "start") {
+    if (type === "i32") {
       if (
         typeof value !== "number" ||
         !Number.isInteger(value) ||

@@ -1,9 +1,21 @@
-import { expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
   createSdk,
+  createDeterministicRuntime,
+  defineCapability,
+  defineOperation,
+  grant,
+  generateBindings,
+  ExecutionLimitError,
+  CancelledRunError,
+  Output,
+  Time,
+  UnhandledCapabilityError,
+  type CompileSuccessResult,
+  type Grant,
   formatVoydStack,
   type CompileResult,
   type TestEvent,
@@ -14,6 +26,40 @@ const success = (result: CompileResult) => {
   if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
   return result;
 };
+
+it("reports a constant structural hash once at the key use without blocking compilation", async () => {
+  const source = `obj Key { id: i32, label: String }
+impl Eq<Key> for Key
+  fn eq(self, { other: Key }) -> bool = self.id == other.id
+obj Wrap { keys: Array<Optional<Key>> }
+pub fn main() -> i32
+  let first = Key { id: 4, label: "first" }
+  let next = Key { id: 4, label: "next" }
+  assert(first == next)
+  var entries = Dict<Wrap, i32>()
+  entries[Wrap { keys: [Some { value: first }] }] = 42
+  entries[Wrap { keys: [Some { value: next }] }] ?? -1`;
+  const sdk = createSdk();
+  const result = success(await sdk.compile({ source }));
+  expect(result.diagnostics).toMatchObject([
+    {
+      severity: "warning",
+      code: "constant-hash",
+      message: expect.stringContaining("self.id.hash(into: into)"),
+      span: { start: source.indexOf("Dict<Wrap") },
+    },
+  ]);
+  await expect(result.run({ entryName: "main" })).resolves.toBe(42);
+  const withHash =
+    source +
+    `
+impl Hash<Key> for Key
+  fn hash(self, { into: std::traits::Hasher }) -> void
+    self.id.hash(into: into)`;
+  expect(success(await sdk.compile({ source: withHash })).diagnostics).toEqual(
+    [],
+  );
+});
 
 it("runs the same emitted module in a fresh host through both SDK entry points", async () => {
   const sdk = createSdk();
@@ -110,31 +156,6 @@ it.each([false, true])(
     expect(failure.stack).toBe(raw);
   },
 );
-
-it("resolves effect metadata using complete label segments and grants by stable ID", async () => {
-  const program = success(
-    await createSdk().compile({
-      source: `pub fn main(): output::Output -> void
-  print("hello")`,
-    }),
-  );
-  const { findUniqueOpByLabelSuffix } = program.effects;
-  const operation = findUniqueOpByLabelSuffix("write");
-  expect(operation.id).toBe("voyd.std.output.write");
-  expect(findUniqueOpByLabelSuffix("Output::write")).toBe(operation);
-  expect(() => findUniqueOpByLabelSuffix("rite")).toThrow(/found 0/);
-  const lines: string[] = [];
-  await program.run({
-    entryName: "main",
-    handlers: {
-      [operation.id](control, text) {
-        lines.push(text);
-        return control.tail();
-      },
-    },
-  });
-  expect(lines).toEqual(["hello\n"]);
-});
 
 it("retains failing assertion spans and reports filtered tests in order", async () => {
   const source = `use src::helper::is_valid
@@ -249,7 +270,7 @@ it("keeps cold and warm builds aligned after private body, public row and field 
       path.join(dep, "pkg.voyd"),
       "pub use self::catalog::{ Entry, Rates, read }",
     );
-    const catalog = `pub object Entry { pub price: i32 }
+    const catalog = `pub obj Entry { price: i32 }
 pub trait Rates
   fn current(self) -> i32
 fn amount() = 12
@@ -275,8 +296,385 @@ pub fn read() -> Entry = Entry { price: amount() }`;
         span: { file: entryPath.replaceAll("\\", "/") },
       },
     ]);
+    const privateField = await check(
+      catalog.replace("price: i32", "priv price: i32"),
+    );
+    expect(privateField.diagnostics).toMatchObject([
+      {
+        code: "access",
+        span: { file: entryPath.replaceAll("\\", "/") },
+      },
+    ]);
     await expect(check(catalog)).resolves.toMatchObject({ value: 12 });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+// One module covers authority selection, deadlines, and generated contracts.
+// The unused remove method is deliberate. It has no perform site in the app.
+describe("the SDK capability boundary", () => {
+  const sdk = createSdk();
+  let program: CompileSuccessResult;
+  beforeAll(async () => {
+    program = success(
+      await sdk.compile({
+        includeTests: true,
+        instrument: true,
+        source: `use std::time
+use std::task
+use std::input
+
+@capability(id: "demo.database")
+pub trait Database
+  @operation(id: ".by_key")
+  fn lookup(self, key: String) -> String
+  @operation(id: ".by_id")
+  fn lookup(self, id: i64) -> String
+  fn remove(self, id: i64) -> void
+
+@capability(id: "demo.write")
+pub trait Write
+
+pub fn by_key(): Database -> String
+  Database::lookup("name")
+
+pub fn by_id(): Database -> String
+  Database::lookup(12i64)
+
+pub fn handled() -> String
+  try
+    by_key()
+  Database::lookup(tail, key: String):
+    tail(key)
+  Database::lookup(tail, id: i64):
+    tail("other")
+  Database::remove(tail, id):
+    tail()
+
+pub fn current(): time::Time -> i64
+  time::Time::system_now()
+
+pub fn line(): input::Input -> String
+  input::read_line() ?? "eof"
+
+pub fn emit(): output::Output -> void
+  output::Output::write("é")
+  output::Output::write("X")
+
+pub fn children(): task::TaskRuntime -> i32
+  let a = task::spawn(() => 1)
+  a.await()
+  task::detach(() => 2)
+  3
+
+pub fn spin() -> void
+  while true:
+    void
+
+pub fn yield_once(): task::TaskRuntime -> void
+  task::yield_now()
+
+test "lookup":
+  assert(by_key() == "ok")`,
+      }),
+    );
+  });
+
+  it("denies ambient effects in both SDKs and inspects only escaping requests", async () => {
+    const request = { entryName: "by_key" };
+    const expected = program.inspect(request);
+    expect(expected).toMatchObject({
+      scope: "entry",
+      capabilities: ["demo.database"],
+      missing: [
+        { kind: "operation", id: "demo.database.by_key", reason: "missing" },
+      ],
+    });
+    expect(program.inspect({ entryName: "handled" }).requests).toEqual([]);
+    await expect(program.run({ entryName: "handled" })).resolves.toBe("name");
+    expect(program.inspect({ entryName: "children" }).missing).toEqual([]);
+    expect(() => program.inspect({ entryName: "absent" })).toThrow(/No public/);
+    for (const host of [sdk, createBrowserSdk()]) {
+      const module = await WebAssembly.compile(Uint8Array.from(program.wasm));
+      expect(await host.inspect(program.wasm, request)).toEqual(expected);
+      expect(await host.inspect(module, request)).toEqual(expected);
+      for (const entryName of ["emit", "line", "current", "by_key"]) {
+        await expect(
+          host.run({ wasm: module, entryName }),
+        ).rejects.toBeInstanceOf(UnhandledCapabilityError);
+      }
+    }
+  });
+
+  it("grants one overload or an exact typed implementation of the complete capability", async () => {
+    const source = generateBindings(program);
+    expect(source).toContain(
+      '["lookupByKey"]: defineOperation<[key: string], string>',
+    );
+    expect(source).toContain(
+      '["lookupById"]: defineOperation<[id: bigint], string>',
+    );
+    expect(source).toContain('["remove"]: defineOperation<[id: bigint], void>');
+    expect(source).toContain("export type DatabaseHandlers");
+    expect(source).toContain('defineCapability("demo.write", {');
+    const [key, id, remove] = program.capabilities[0]!.operations;
+    const Database = defineCapability("demo.database", {
+      lookupByKey: defineOperation<[string], string>(key!.contract),
+      lookupById: defineOperation<[bigint], string>(id!.contract),
+      remove: defineOperation<[bigint], void>(remove!.contract),
+    });
+    const one = grant.operation(Database.lookupByKey, (key) =>
+      key.toUpperCase(),
+    );
+    const sandbox = sdk.sandbox({ grants: [one] });
+    expect(
+      (await sandbox.inspect(program, { entryName: "by_key" })).missing,
+    ).toEqual([]);
+    await expect(sandbox.run(program, { entryName: "by_key" })).resolves.toBe(
+      "NAME",
+    );
+    await expect(
+      sandbox.run(program, { entryName: "by_id" }),
+    ).rejects.toMatchObject({ operation: { id: "demo.database.by_id" } });
+    const both = grant.capability(Database, {
+      lookupByKey: async (key) => (key === "name" ? "ok" : "unknown"),
+      lookupById: (id) => id.toString(),
+      remove: () => {},
+    });
+    await expect(
+      program.run({ entryName: "by_id", grants: [both] }),
+    ).resolves.toBe("12");
+    await expect(program.runTests({ grants: [both] })).resolves.toMatchObject({
+      passed: 1,
+    });
+    const missing = await sdk.sandbox().runTests(program);
+    expect(missing.results[0]?.error).toBeInstanceOf(UnhandledCapabilityError);
+    expect(() => sdk.sandbox({ grants: [both, one] })).toThrow(
+      /Duplicate operation/,
+    );
+    expect(() =>
+      grant.capability(
+        Database,
+        // @ts-expect-error Whole-capability grants cannot omit overloads.
+        { lookupByKey: () => "ok" },
+      ),
+    ).toThrow(/Missing implementation/);
+    expect(() =>
+      grant.capability(Database, {
+        lookupByKey: () => "ok",
+        lookupById: () => "ok",
+        remove: () => {},
+        // @ts-expect-error Unknown operations do not extend the public contract.
+        other: () => {},
+      }),
+    ).toThrow(/Unknown operation/);
+  });
+
+  it("shares no authority across runs and rejects forged invocation options and stale signatures", async () => {
+    const raw = {
+      ...Output.write.contract,
+      id: "demo.database.by_key",
+      effect: "demo.database",
+    };
+    const write = defineOperation<[string], void>(raw);
+    let called = false;
+    const sandbox = sdk.sandbox({
+      grants: [
+        write(() => {
+          called = true;
+        }),
+      ],
+    });
+    const request = { entryName: "by_key" };
+    expect((await sandbox.inspect(program, request)).missing).toEqual([
+      { kind: "operation", id: raw.id, reason: "contract" },
+    ]);
+    await expect(sandbox.run(program, request)).rejects.toThrow(
+      /contract mismatch/,
+    );
+    expect(called).toBe(false);
+    const override = {
+      ...request,
+      grants: [grant.handler(raw.id, (control) => control.tail("bypassed"))],
+    };
+    await expect(sandbox.run(program, override)).rejects.toThrow(
+      /fixed sandbox/,
+    );
+    await expect(
+      sandbox.measure(program, { ...request, ...{ limits: { maxTasks: 2 } } }),
+    ).rejects.toThrow(/fixed sandbox/);
+    for (const option of [
+      { policy: {} },
+      { primitives: {} },
+      { unexpected: {} },
+    ]) {
+      await expect(program.run({ ...request, ...option })).rejects.toThrow(
+        /Unsupported SDK option/,
+      );
+    }
+    await expect(program.run(request)).rejects.toBeInstanceOf(
+      UnhandledCapabilityError,
+    );
+  });
+
+  it("snapshots reusable authority and charges cumulative task and UTF-8 limits to each run", async () => {
+    const lines: string[] = [];
+    const grants: Grant[] = [grant.output((text) => lines.push(text))];
+    const limits = { maxTasks: 1, maxOutputBytes: 2 };
+    const sandbox = sdk.sandbox({ grants, limits });
+    grants.splice(
+      0,
+      1,
+      grant.input(() => "unexpected"),
+    );
+    limits.maxOutputBytes = 100;
+    await expect(
+      sandbox.run(program, { entryName: "line" }),
+    ).rejects.toBeInstanceOf(UnhandledCapabilityError);
+    for (const executable of [program, program.wasm]) {
+      await expect(
+        sandbox.run(executable, { entryName: "emit" }),
+      ).rejects.toMatchObject({ limit: "maxOutputBytes", maximum: 2 });
+      await expect(
+        sandbox.run(executable, { entryName: "children" }),
+      ).rejects.toMatchObject({ limit: "maxTasks", maximum: 1 });
+    }
+    expect(lines).toEqual(["é", "é"]);
+    const fresh = sdk.sandbox({
+      grants: [
+        grant.capability(Output, {
+          write(text) {
+            lines.push(text);
+          },
+        }),
+      ],
+      limits: { maxTasks: 2, maxOutputBytes: 3 },
+    });
+    await expect(
+      fresh.measure(program, { entryName: "children" }),
+    ).resolves.toMatchObject({ value: 3 });
+    await fresh.run(program, { entryName: "emit" });
+    expect(lines).toEqual(["é", "é", "é", "X"]);
+    for (const limits of [
+      { timeoutMs: 0 },
+      { timeoutMs: 2 ** 31 },
+      { maxTasks: -1 },
+      { maxOutputBytes: 1.5 },
+    ])
+      expect(() => sdk.sandbox({ limits })).toThrow(/Invalid execution limit/);
+  });
+
+  it("rejects run-only deadlines in both HTTP scopes before starting the program", async () => {
+    const wasm = program.module;
+    await expect(
+      sdk.serveWebModule({
+        wasm,
+        // @ts-expect-error A listener has no per-invocation timeout.
+        run: { limits: { timeoutMs: 100 } },
+      }),
+    ).rejects.toThrow(/timeoutMs.*HTTP/);
+    await expect(
+      sdk.serveWebModule({
+        wasm,
+        run: { limits: { maxTasks: 0, maxOutputBytes: 0 } },
+        // @ts-expect-error Request budgets also exclude the worker deadline.
+        request: { limits: { timeoutMs: 100 } },
+      }),
+    ).rejects.toThrow(/timeoutMs.*HTTP/);
+  });
+
+  it("provides input and time explicitly, including partial clocks", async () => {
+    const clock = createDeterministicRuntime({ startSystemMs: 123 });
+    const sandbox = sdk.sandbox({
+      grants: [grant.input(async () => "value"), grant.capability(Time, clock)],
+    });
+    await expect(sandbox.run(program, { entryName: "line" })).resolves.toBe(
+      "value",
+    );
+    await expect(sandbox.run(program, { entryName: "current" })).resolves.toBe(
+      123n,
+    );
+    await expect(
+      program.run({ entryName: "line", grants: [grant.input(() => null)] }),
+    ).resolves.toBe("eof");
+    await expect(
+      program.run({
+        entryName: "current",
+        grants: [grant.time({ sleepMillis: async () => {} })],
+      }),
+    ).rejects.toBeInstanceOf(UnhandledCapabilityError);
+  });
+
+  it("isolates Wasm without moving handlers, enforces hard deadlines and preserves failures", async () => {
+    const sandbox = sdk.sandbox({
+      isolation: "worker",
+      grants: [
+        grant.handler("demo.database.by_key", async (control, key) =>
+          control.tail(key.toUpperCase()),
+        ),
+      ],
+    });
+    await expect(sandbox.run(program, { entryName: "by_key" })).resolves.toBe(
+      "NAME",
+    );
+    await expect(
+      sandbox.run(program, { entryName: "emit" }),
+    ).rejects.toBeInstanceOf(UnhandledCapabilityError);
+    await expect(
+      sandbox.measure(program, { entryName: "children" }),
+    ).resolves.toMatchObject({ value: 3 });
+    await expect(
+      sdk.run({
+        wasm: program.wasm,
+        entryName: "spin",
+        limits: { timeoutMs: 150 },
+      }),
+    ).rejects.toBeInstanceOf(ExecutionLimitError);
+    await expect(
+      program.run({
+        entryName: "children",
+        isolation: "worker",
+        limits: { maxTasks: 0 },
+      }),
+    ).rejects.toMatchObject({ limit: "maxTasks" });
+    const entered = Promise.withResolvers<AbortSignal>();
+    const run = program.runManaged({
+      entryName: "by_id",
+      isolation: "worker",
+      grants: [
+        grant.handler("demo.database.by_id", (control) => {
+          entered.resolve(control.signal);
+          return new Promise<never>(() => {});
+        }),
+      ],
+    });
+    const signal = await entered.promise;
+    run.cancel("stop");
+    await expect(run.outcome).rejects.toBeInstanceOf(CancelledRunError);
+    expect(signal.aborted).toBe(true);
+    expect(signal.reason).toBe("stop");
+    expect(run.stats()).toEqual({
+      activeTasks: 0,
+      pendingContinuations: 0,
+      spawnedTasks: 0,
+    });
+  });
+
+  it("propagates clock scheduler failures through local and isolated measurement", async () => {
+    const clock = grant.time({
+      sleepMillis: async () => {},
+      scheduleTask() {
+        throw new Error("custom scheduler failed");
+      },
+    });
+    for (const isolation of [undefined, "worker"] as const)
+      await expect(
+        program.measure({
+          entryName: "yield_once",
+          isolation,
+          grants: [clock],
+        }),
+      ).rejects.toThrow("custom scheduler failed");
+  });
 });

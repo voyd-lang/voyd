@@ -1,4 +1,5 @@
-/** SSR and hydration must agree on the same allowed tags and attributes. */
+/** Shared by std::vx, SSR, hydration and the native renderer. Regenerate
+ * with npm run generate:vx and node scripts/native/abi.mjs after edits. */
 export const elements = new Set([
   "section",
   "article",
@@ -51,6 +52,19 @@ export const common = new Set([
   "aria_label",
   "data_id",
 ]);
+// Field and parameter order are also the order in the public Voyd API.
+export const attributeTypes = new Map<string, string>([
+  ...Array.from(common, (name): [string, string] => [name, "String"]),
+  ["href", "String"],
+  ["name", "String"],
+  ["type", "String"],
+  ["value", "String"],
+  ["placeholder", "String"],
+  ["start", "i32"],
+  ["align", "String"],
+  ["disabled", "bool"],
+  ["checked", "bool"],
+]);
 export const controlTypes = new Map([
   ["button", new Set(["button", "submit", "reset"])],
   [
@@ -77,9 +91,9 @@ export const additional = new Map<string, string[]>([
   ["ol", ["start"]],
   ["th", ["align"]],
   ["td", ["align"]],
-  ["input", ["type", "placeholder", "name", "value", "checked", "disabled"]],
-  ["textarea", ["placeholder", "name", "value", "disabled"]],
-  ["button", ["name", "type", "value", "disabled"]],
+  ["input", ["disabled", "type", "name", "value", "placeholder", "checked"]],
+  ["textarea", ["disabled", "name", "value", "placeholder"]],
+  ["button", ["disabled", "type", "name", "value"]],
   ["a", ["href"]],
 ]);
 // Avoid HTMLFormElement name collisions with DOM methods and collections.

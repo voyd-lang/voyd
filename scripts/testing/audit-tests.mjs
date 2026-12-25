@@ -9,8 +9,8 @@ import { relative, resolve, sep } from "node:path";
 
 const root = resolve(import.meta.dirname, "../..");
 const dispositionLedgerPath = resolve(root, "docs/testing/test-inventory.json");
-const frozenHarness = "voyd-rewrite/language.test.ts";
-const frozenExamples = "voyd-rewrite/language.voyd";
+const frozenHarness = "tests/conformance/acceptance/language.test.ts";
+const frozenExamples = "tests/conformance/acceptance/language.voyd";
 const manifestRunner = "tests/conformance/src/conformance.test.ts";
 const ignoredDirectories = new Set([
   ".git",
@@ -80,10 +80,7 @@ function walk(directory) {
 }
 
 function ownerFor(file) {
-  if (
-    file.startsWith("tests/conformance/") ||
-    file.startsWith("voyd-rewrite/")
-  ) {
+  if (file.startsWith("tests/conformance/")) {
     return "language-conformance";
   }
   if (file.startsWith("tests/integration/")) return "cross-package-integration";

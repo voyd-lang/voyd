@@ -1,0 +1,111 @@
+import { readFile } from "node:fs/promises";
+import type { ScopeInspection } from "@voyd-lang/sdk";
+import { inspectArtifact } from "@voyd-lang/sdk/js-host";
+import type { ExecutionOptions } from "./commands.js";
+import { entryFile, json, printValue } from "./files.js";
+import { loadProgram, compileSource } from "./execute.js";
+import { inspectionPolicy, key, planGrants } from "./grants.js";
+import { readPolicy } from "./policy.js";
+
+type InspectOptions = ExecutionOptions & {
+  entry?: string;
+  ast?: boolean;
+  ir?: boolean;
+  abi?: boolean;
+  wat?: boolean;
+  json?: boolean;
+};
+
+export async function inspect(path: string, options: InspectOptions) {
+  if (options.ast) {
+    const file = entryFile(path);
+    if (
+      file.endsWith(".wasm") ||
+      options.opt ||
+      options.optLevel ||
+      options.pkgDir.length
+    )
+      throw new Error(
+        "--ast expects a source file without compilation options",
+      );
+    const { parse } = await import("@voyd-lang/sdk/compiler");
+    return console.log(
+      json(parse({ file, source: await readFile(file, "utf8") })),
+    );
+  }
+  if (options.ir || options.wat) {
+    const program = await compileSource(entryFile(path), options, {
+      emitWasmText: options.wat,
+    });
+    if (options.ir) return console.log(json(program.analysis.view));
+    return printValue(program.wasmText);
+  }
+  const policy = await readPolicy(options, "inspect");
+  const { input, artifact } = await loadProgram(path, options);
+  if (options.abi) return console.log(json(artifact));
+  const selection = { entryName: options.entry };
+  const inspection = inspectArtifact(artifact, selection);
+  const plan = await planGrants({
+    input,
+    artifact,
+    inspection,
+    policy,
+    mode: "inspect",
+    runtime: options.runtime,
+  });
+  const report = inspectArtifact(artifact, selection, {
+    run: inspectionPolicy(plan.run),
+    request: inspectionPolicy(plan.request),
+  });
+  const providers = Object.fromEntries(plan.providers);
+  const unresolved = plan.unresolved;
+  if (options.json)
+    return console.log(
+      json({
+        ...report,
+        ...selection,
+        runtime: options.runtime,
+        providers,
+        unresolved,
+      }),
+    );
+  console.log(
+    `Scope   ${report.scope}\nEntries ${report.scope === "entry" ? options.entry : report.entries.join(", ") || "(none)"}\nHost    ${options.runtime}`,
+  );
+  describe(report.request ? "Startup" : "Program", report);
+  if (report.request) describe("HTTP requests", report.request);
+  for (const [id, name] of plan.providers)
+    console.log(`Provider  ${id}  ${name} (metadata only)`);
+  for (const id of unresolved) console.log("Missing provider  " + id);
+  console.log(
+    "\nPossible requests only. The host checks each call at runtime.",
+  );
+}
+
+function describe(label: string, scope: ScopeInspection) {
+  console.log("\n" + label);
+  console.log("  Capabilities  " + (scope.capabilities.join(", ") || "(none)"));
+  const status = (id: string, via?: string) => {
+    const failure = scope.missing.find(
+      (item) => item.id === id && item.via === via,
+    );
+    return !failure
+      ? "GRANTED"
+      : failure.reason === "contract"
+        ? "MISMATCH"
+        : "MISSING";
+  };
+  for (const op of scope.operations)
+    console.log(`  ${status(op.id)}  ${op.id}`);
+  for (const fn of scope.externals) {
+    const id = key(fn);
+    console.log(`  ${status(id)}  ${id}`);
+    if (fn.capabilities.length)
+      console.log("    requires " + fn.capabilities.join(", "));
+    for (const missing of scope.missing.filter((item) => item.via === id))
+      console.log(`    ${status(missing.id, id)}  ${missing.id} via ${id}`);
+  }
+  for (const service of scope.services)
+    console.log(`  SERVICE  ${service} (requires serve)`);
+  if (!scope.requests.length) console.log("  No external requests");
+}

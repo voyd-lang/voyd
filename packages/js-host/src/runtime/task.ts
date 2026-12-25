@@ -4,7 +4,7 @@ import {
   RequestCancellation,
   signalFor,
 } from "./cancellation.js";
-import { CancelledRunError } from "./errors.js";
+import { CancelledRunError, ExecutionLimitError } from "./errors.js";
 import type { Invocation } from "./machine.js";
 import type { RequestGrants, RunStats } from "./options.js";
 import { waitFor } from "./suspension.js";
@@ -17,12 +17,15 @@ export type TaskResult =
 // A scheduled join and publication are separate turns, even when no
 // children remain. Share the already resolved promise across these waits.
 const nextTurn = Promise.resolve();
+const encoder = new TextEncoder();
 
 /** A run owns detached work even after the task that spawned it finishes. */
 export class TaskGroup {
   readonly #controller?: AbortController;
   #ended?: { value: unknown };
   #done = false;
+  #outputBytes = 0;
+  #exceeded?: ExecutionLimitError;
   readonly cancellation: Cancellation;
   get signal() {
     return signalFor(this.cancellation);
@@ -37,14 +40,39 @@ export class TaskGroup {
     readonly grants: RequestGrants,
     request?: RequestCancellation,
   ) {
-    if (request) this.cancellation = request;
+    if (request && !Object.keys(grants.policy?.limits ?? {}).length)
+      this.cancellation = request;
     else {
       this.#controller = new AbortController();
       this.cancellation = combinedSignal(
         this.#controller.signal,
-        grants.signal,
+        request?.signal ?? grants.signal,
       );
     }
+  }
+
+  output(text: string) {
+    const maximum = this.grants.policy?.limits.maxOutputBytes;
+    if (maximum === undefined) return;
+    if (
+      text.length > maximum - this.#outputBytes ||
+      (this.#outputBytes += encoder.encode(text).byteLength) > maximum
+    )
+      this.#exceed("maxOutputBytes", maximum);
+  }
+
+  spawn() {
+    const maximum = this.grants.policy?.limits.maxTasks;
+    if (maximum !== undefined && this.spawnedTasks >= maximum)
+      this.#exceed("maxTasks", maximum);
+    this.spawnedTasks++;
+  }
+
+  // Exceeding a budget ends the whole run, even from an observed or detached task.
+  #exceed(limit: "maxTasks" | "maxOutputBytes", maximum: number): never {
+    this.#exceeded = new ExecutionLimitError(limit, maximum);
+    this.cancel(this.#exceeded);
+    throw this.#exceeded;
   }
 
   /** Counting suspended local clauses may require traversing the whole
@@ -86,6 +114,7 @@ export class TaskGroup {
       await Promise.all([...this.#detached].map((task) => task.result));
     }
     this.#done = true;
+    if (this.#exceeded) throw this.#exceeded;
     if (this.#ended) return this.#ended.value;
     checkCancelled(this.cancellation);
     if (result.kind === "error") throw result.error;
@@ -94,8 +123,8 @@ export class TaskGroup {
   }
 
   detach(work: (task: Task) => unknown) {
+    this.spawn();
     const child = new Task(this, this.signal);
-    this.spawnedTasks++;
     const detached = (this.#detached ??= new Set());
     detached.add(child);
     child.start(work);
@@ -150,8 +179,8 @@ export class Task {
   }
 
   child(work: (task: Task) => unknown) {
+    this.group.spawn();
     const child = new Task(this.group, this.signal);
-    this.group.spawnedTasks++;
     child.#owner = this;
     (this.#children ??= new Set()).add(child);
     return child.start(work);

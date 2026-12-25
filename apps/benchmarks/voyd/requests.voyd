@@ -19,7 +19,7 @@ type Receipt = {
   customer: i32, items: i32, subtotal: i32, discount: i32,
   tax: i32, shipping: i32, total: i32
 }
-object Product { pub price: i32, pub stock: i32 }
+obj Product { pub price: i32, pub stock: i32 }
 
 fn catalog() -> Array<Product>
   var products = Array<Product>()

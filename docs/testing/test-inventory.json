@@ -46,12 +46,14 @@
     "file": "packages/compiler/src/codegen/__tests__/collections.test.ts",
     "owner": "compiler-implementation",
     "disposition": "compiler-local-with-portable-signal",
-    "rationale": "Compiler tests distinguish typed backing stores, optional fusion and proved iterator rewrites from their generic fallbacks. Portable cases check snapshot and iteration behavior.",
-    "reviewed": "2026-12-23",
+    "rationale": "Compiler tests distinguish typed storage, optional fusion, slice borrowing and iterator rewrites from their generic fallbacks. Portable cases check snapshot, lookup and iteration behavior.",
+    "reviewed": "2026-12-25",
     "portableCaseIds": [
       "runtime.wide-values.array-growth",
       "runtime.iteration.shared-elements",
-      "runtime.iteration.fixed-storage"
+      "runtime.iteration.fixed-storage",
+      "runtime.storage.nested-edits",
+      "modules.packages.extension-scope"
     ]
   },
   {
@@ -78,9 +80,11 @@
     "owner": "compiler-implementation",
     "disposition": "compiler-local-with-portable-signal",
     "rationale": "WasmGC storage helpers own copy counters, probing across a wraparound cluster, growth, snapshots and cursor retention. Portable tests observe value isolation, custom keys and iteration.",
-    "reviewed": "2026-12-23",
+    "reviewed": "2026-12-25",
     "portableCaseIds": [
       "runtime.storage.siblings",
+      "runtime.storage.nested-edits",
+      "runtime.keys.collection-equality",
       "runtime.storage.trait-replacement",
       "runtime.keys.custom",
       "runtime.keys.projections",
@@ -91,10 +95,13 @@
     "file": "packages/compiler/src/parser/__tests__/parser.test.ts",
     "owner": "compiler-implementation",
     "disposition": "compiler-local-with-portable-signal",
-    "rationale": "The parser owns tree structure, token boundaries, documentation attachment, source offsets and nesting limits. Separate source cases check layout-sensitive syntax and invalid markup.",
-    "reviewed": "2026-12-23",
+    "rationale": "The parser owns tree structure, token boundaries, documentation attachment, source offsets and nesting limits. Separate source cases check visibility modifiers, layout-sensitive syntax and invalid markup.",
+    "reviewed": "2026-12-24",
     "portableCaseIds": [
       "syntax.individual-labels.rejected",
+      "syntax.private-function.rejected",
+      "syntax.private-record.rejected",
+      "syntax.visibility-conflict.rejected",
       "syntax.unclosed-element.rejected",
       "typing.initializer.rejected"
     ]
@@ -126,9 +133,15 @@
     "file": "packages/compiler/src/semantics/declarations/__tests__/validation.test.ts",
     "owner": "compiler-implementation",
     "disposition": "compiler-local-with-portable-signal",
-    "rationale": "The symbolic catalog checks substitutions, recursive bounds, cached specialization access and trusted origins before building function bodies. Portable cases exercise overlapping union implementations and intrinsic restrictions.",
-    "reviewed": "2026-12-23",
+    "rationale": "The symbolic catalog checks substitutions, recursive bounds, cached specialization access and trusted origins before building function bodies. Portable cases exercise inherited access, trait requirements, overlapping union implementations and intrinsic restrictions.",
+    "reviewed": "2026-12-24",
     "portableCaseIds": [
+      "modules.private-parent-field.rejected",
+      "modules.private-parent-method.rejected",
+      "modules.private-trait-method.rejected",
+      "effects.exported-alias.rejected",
+      "modules.forwarding.measure",
+      "traits.private-requirement.rejected",
       "typing.overlapping-unions.rejected",
       "typing.intrinsic.rejected"
     ]
@@ -137,10 +150,13 @@
     "file": "packages/compiler/src/semantics/linker/__tests__/linker.test.ts",
     "owner": "compiler-implementation",
     "disposition": "compiler-local-with-portable-signal",
-    "rationale": "The linker owns identity through cyclic exports, navigation spans and initialization edges. Portable cases observe imported generic constructors, operators and dependency cycles.",
-    "reviewed": "2026-12-23",
+    "rationale": "The linker owns identity through cyclic exports, navigation spans and initialization edges. Portable cases observe imported generic constructors, member visibility, operators and dependency cycles.",
+    "reviewed": "2026-12-24",
     "portableCaseIds": [
       "modules.packages.construction",
+      "modules.packages.members",
+      "modules.packages.overrides",
+      "modules.unexported-type.rejected",
       "modules.packages.operator",
       "modules.initialization-cycle.rejected",
       "modules.function-cycle.rejected"
@@ -151,8 +167,9 @@
     "owner": "compiler-implementation",
     "disposition": "compiler-local-with-portable-signal",
     "rationale": "Guard ordering, witness generation, specialized binder types and definition links are compiler contracts. Portable matches check exhaustiveness and contextual narrowing.",
-    "reviewed": "2026-12-23",
+    "reviewed": "2026-12-24",
     "portableCaseIds": [
+      "modules.private-variant-field.rejected",
       "runtime.unions.nested-patterns",
       "typing.family-exhaustiveness.rejected",
       "modules.packages.narrowing"
@@ -297,6 +314,24 @@
     "rationale": "An isolated repository verifies audit discovery, review retention, compiler coverage links and policy violations through the real inventory command."
   },
   {
+    "file": "scripts/testing/grant-bindings.test.mjs",
+    "owner": "ci-tooling",
+    "disposition": "tooling-local",
+    "rationale": "The grant generator must reject ambiguous aliases, unsafe limits and changes to a standard capability that broaden a policy without review."
+  },
+  {
+    "file": "tests/conformance/acceptance/language.test.ts",
+    "owner": "language-conformance",
+    "disposition": "portable-conformance",
+    "rationale": "The acceptance harness supplies isolated rejection, panic, host, package and Wasm observations and opt-in implementation budgets."
+  },
+  {
+    "file": "tests/conformance/acceptance/language.voyd",
+    "owner": "language-conformance",
+    "disposition": "portable-conformance",
+    "rationale": "The native examples run through test discovery and through the acceptance harness in both compiler modes."
+  },
+  {
     "file": "tests/conformance/src/adapter.test.ts",
     "owner": "language-conformance",
     "disposition": "portable-conformance",
@@ -355,17 +390,5 @@
     "owner": "performance",
     "disposition": "opt-in-performance",
     "rationale": "Instrumented frame and dictionary controls plus warm release timings run separately from deterministic language checks."
-  },
-  {
-    "file": "voyd-rewrite/language.test.ts",
-    "owner": "language-conformance",
-    "disposition": "portable-conformance",
-    "rationale": "The frozen harness supplies isolated rejection, panic, host, package and Wasm observations and opt-in implementation budgets."
-  },
-  {
-    "file": "voyd-rewrite/language.voyd",
-    "owner": "language-conformance",
-    "disposition": "portable-conformance",
-    "rationale": "The original native examples run through test discovery and through the frozen harness in both compiler modes."
   }
 ]

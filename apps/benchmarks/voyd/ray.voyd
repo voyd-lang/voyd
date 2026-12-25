@@ -1,7 +1,7 @@
 //! Four samples per pixel, three spheres, a tiled floor and two reflected rays.
 use std::math
 
-object Vec { x: f64, y: f64, z: f64 }
+obj Vec { priv x: f64, priv y: f64, priv z: f64 }
 
 fn vec(x: f64, y: f64, z: f64) -> Vec
   Vec { x, y, z }

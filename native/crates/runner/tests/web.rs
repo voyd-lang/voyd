@@ -28,6 +28,7 @@ async fn check(file: PathBuf, mismatch: bool) -> Result<()> {
     startup.grant("voyd.test.startup.read", |_| async { Ok(json!("private")) })?;
     let web = Web::new(WebOptions {
         port: Some(0),
+        expose_openapi: true,
         max_body_bytes: 256,
         client: Some("export {};".into()),
         listening: Box::new(move |addr| {

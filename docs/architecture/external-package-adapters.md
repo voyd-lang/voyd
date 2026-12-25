@@ -24,16 +24,16 @@ pub fn main() -> StaticHtml
 ```
 
 ```sh
-voyd --run main.voyd --allow-adapter voyd:markdown/renderer@2
-voyd --run main.voyd --runtime native --allow-adapter voyd:markdown/renderer@2
+voyd run main.voyd --grant adapter:voyd:markdown/renderer@2
+voyd run main.voyd --runtime native --grant adapter:voyd:markdown/renderer@2
 
 voyd build main.voyd -o --target native --aot --include-adapter voyd:markdown/renderer@2
-./build/main --allow-adapter voyd:markdown/renderer@2
+./build/main --grant adapter:voyd:markdown/renderer@2
 ```
 
-`--include-adapter` selects what may be linked into an executable. `--allow-adapter` authorizes calls from one invocation. Repeat each flag for additional interfaces. A portable application built with `--target wasm` keeps its external requirements and receives providers from the host running it.
+`--include-adapter` selects what may be linked into an executable. `--grant adapter:<interface>` authorizes methods with empty capability rows for one invocation. Use `--grant external:<interface>::<method>` to select just one such method. Repeat each flag for additional interfaces. A portable application built with `--target wasm` keeps its external requirements and receives providers from the host running it.
 
-Effectful methods also require `--allow-capability <id>` for each required capability. HTTP handlers use `--request-adapter` and `--request-capability` independently of startup grants. An ungranted method fails before the implementation runs. An unrelated entry can run without any adapter grant.
+For an effectful method, approve its capabilities on that method in an [explicit grants file](../../apps/cli/README.md#grants-files). For a request handler, put the selection in `request.grants` or use `--request-grant` for a method with an empty row. No authority flows from startup to requests or between methods. An ungranted method fails before the implementation runs.
 
 ## Authoring a contract
 
@@ -51,7 +51,9 @@ voyd generate adapter ./src
 voyd generate adapter ./src --check
 ```
 
-By default the first command writes to `host/generated` under the package root. The second checks the same files without writing. Use `--out` to override the directory. A package can provide any subset of these host implementations.
+The first command writes to `host/generated` under the package root. The second checks the same files without writing. Use `--out` to override the directory. Keep `src/pkg.voyd` and your implementation outside the generated directory. The generator reads public declarations, including re-exports, before any host code exists. You need only one pass. A package can provide any subset of the host implementations.
+
+For TypeScript grants alone, use `voyd generate bindings ./src --out generated/grants.ts`. The output is self-contained apart from `@voyd-lang/sdk/grants`. A package exporting only `@capability` traits also works with `generate adapter` and emits just `grants.ts`.
 
 ```text
 text/
@@ -72,6 +74,7 @@ Keep the prebuilt component and Jco module together, outside the TypeScript buil
 | File | Role |
 | --- | --- |
 | `contract.json` and `contract.ts` | ABI version, interface fingerprints, ordered data schemas and capability IDs |
+| `grants.ts` | Capability descriptors, handler types and selectors for individual external functions |
 | `voyd-adapter.ts` | Typed JavaScript implementation and registration helper |
 | `voyd_adapter.rs` | Shared Rust trait and owned data types |
 | `voyd_wire.rs` | Direct Rust host registration and codecs |
@@ -176,14 +179,31 @@ impl bindings::Adapter for Formatter {
 
 Publish the component and its prebuilt bindings under `portable` and `bindings`. This implementation runs on native through the component host. The optional `native` entry selects a separately linked crate with direct access to Rust libraries. Generated `bindings::host` operations are for the Wasm target.
 
-The application grants the interface, the capability and a clock handler. For an application calling `delayed`, run either command.
+Save the following policy as `delayed.json` for the portable implementation. Only `delayed` may sleep. Neither the calling program nor a sibling method receives the clock.
 
-```sh
-voyd --run main.voyd --allow-adapter example:text/format@1 --allow-capability voyd.std.time --allow-time
-voyd --run main.voyd --runtime native --allow-adapter example:text/format@1 --allow-capability voyd.std.time --allow-time
+```json
+{
+  "grants": [
+    {
+      "kind": "external",
+      "external": "example:text/format@1::delayed",
+      "grants": ["time.sleep"]
+    }
+  ]
+}
 ```
 
-For custom capabilities, give the trait a stable `@effect` ID and each operation a stable `@operation` ID. A concrete, immutable instance method with a data-only signature becomes an awaitable helper named for its operation ID in snake case. Generic methods, mutable parameters and non-data signatures are excluded. The application supplies handlers by exact operation ID using the normal SDK `handlers` or native `Grants` API. The provider cannot select a handler outside its declared row, request ambient WASI access or capture an application continuation. Keep host handlers scoped to the intended resources. An operation grant authorizes the provider to supply its own argument values.
+```sh
+voyd inspect main.voyd --grants delayed.json
+voyd run main.voyd --grants delayed.json
+voyd run main.voyd --runtime native --grants delayed.json
+```
+
+A linked platform implementation owns its own I/O. For that implementation, explicitly approve `"capabilities": ["voyd.std.time"]` on the method. A single delegated operation cannot authorize platform code to use the entire clock.
+
+For custom capabilities, give the trait a stable `@capability` ID. A concrete, immutable instance method with a data-only signature becomes an awaitable helper. Unique methods derive IDs from the trait ID and method name. Use explicit `@operation` IDs for overloads and published methods whose identities must survive renaming. A leading dot makes the operation ID relative to its capability. Generic methods, mutable parameters and non-data signatures are excluded from portable operation tables. Older `@effect` traits retain their original IDs and require explicit operation IDs for portable calls.
+
+The SDK supplies handlers in the selected function's nested `grants`. A portable provider can request only declared operations. Each operation can receive arguments chosen by the provider, so bind handlers to the intended resources. Native hosts use the native `Grants` API.
 
 The [working provider](../../tests/integration/fixtures/adapters/host/native/src/lib.rs) uses timers and relays Unicode text between input and output. Its [Voyd entrypoints](../../tests/integration/fixtures/adapters/src/pkg.voyd) also exercise sibling cancellation.
 
@@ -196,7 +216,7 @@ Rust methods receive owned values. Arrays become `Vec<T>`, bytes become `Vec<u8>
 A method with a declared effect row becomes an `async fn` in the Rust trait. For example, an author might declare a lookup as follows.
 
 ```voyd
-@effect(id: "example.catalog.read")
+@capability(id: "example.catalog.read")
 pub trait Catalog
   @operation(id: "catalog.lookup")
   fn lookup(self, id: i32) -> String
@@ -247,8 +267,8 @@ test "format preserves Unicode and trims the edges":
 ```
 
 ```sh
-voyd test src --runtime node --allow-adapter example:text/format@1 --fail-empty-tests
-voyd test src --runtime native --allow-adapter example:text/format@1 --fail-empty-tests
+voyd test src --runtime node --grant adapter:example:text/format@1 --fail-empty-tests
+voyd test src --runtime native --grant adapter:example:text/format@1 --fail-empty-tests
 ```
 
 The native test runner compiles and links once per file, then gives each selected test a fresh process. `--list` only performs discovery. The [cross-host fixture](../../tests/integration/fixtures/adapters) tests nested packets, scalar widths, variants, multi-page slices, void results and multiple interface versions through both portable hosts and a linked Rust provider. It also checks failed calls, mismatched WIT, partial grants and reuse of the native build cache.
@@ -266,7 +286,7 @@ The Node loader checks installed manifests from the starting directory outward. 
 For Node, this example restricts a provider to host-approved interfaces required by the compiled module.
 
 ```js
-import { createSdk, loadVoydPackageAdapters } from "@voyd-lang/sdk";
+import { createSdk, grant, loadVoydPackageAdapters } from "@voyd-lang/sdk";
 
 const result = await createSdk().compile({ entryPath: "./src/main.voyd" });
 if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
@@ -275,10 +295,36 @@ const adapters = await loadVoydPackageAdapters({
   interfaceIds: ["example:text/format@1"],
   wasm: result.wasm,
 });
-await result.run({ entryName: "main", adapters });
+await result.run({
+  entryName: "main",
+  grants: adapters.map(provider => grant.adapter(provider)),
+});
 ```
 
-Omitting `wasm` loads every explicitly named interface. Restriction filters both the contract and implementation table. For the browser, `voyd generate registry ./src --out ./generated/registry.ts` emits static imports. For a portable fallback it embeds the component as base64, copies declared prebuilt bindings after checking the digest and writes `.d.mts` declarations. It generates bindings at build time only if the package omits them. Keep these files together. Review the selected providers before bundling. Pass the exported `adapters` to the SDK run. `--check` also works with `generate registry`. The browser loads no Jco toolchain and needs no runtime JavaScript generation.
+Omitting `wasm` loads every explicitly named interface. Restriction filters both the contract and implementation table. For the browser, `voyd generate registry ./src --out ./generated/registry.ts` emits static imports. For a portable fallback it embeds the component as base64, copies declared prebuilt bindings after checking the digest and writes `.d.mts` declarations. It generates bindings at build time only if the package omits them. Keep these files together. Review the selected providers before bundling. Select the methods to grant from the exported `adapters`. `--check` also works with `generate registry`. The browser loads no Jco toolchain and needs no runtime JavaScript generation.
+
+### Limiting access to one method
+
+A platform provider that implements `product_name` can be granted just that function. The `Catalog` descriptor identifies the approved capability. The program receives no independent access to `Catalog.lookup` or to a write function on the same adapter.
+
+```ts
+import { grant } from "@voyd-lang/sdk/grants";
+import { Catalog, externals } from "./host/generated/grants.js";
+
+const lookup = grant.external(externals.productName, provider, {
+  capabilities: [Catalog],
+});
+```
+
+A portable component that needs to call the host's lookup operation must receive an implementation. The host can delegate a different implementation to each external function.
+
+```ts
+const delegated = grant.external(externals.productName, component, {
+  grants: [Catalog.lookup(id => products.get(id) ?? "unknown")],
+});
+```
+
+Use `grant.adapter(provider, { functions: [externals.productName], capabilities: [Catalog] })` for an explicit list. The shorthand `grant.adapter(provider)` includes only functions with empty rows. Supplying capability approvals without a function list additionally selects every fully approved row. Pin a function list when newly added methods should stay denied.
 
 Rust builds can run dependency build scripts. JavaScript and linked Rust execute with the host's permissions. Grant only reviewed providers. A grant limits which Voyd calls reach a provider. It cannot constrain the provider's own access to resources or state retention. Portable modules have no imports, but can still consume CPU and memory. Use external process or worker limits for hard budgets.
 
@@ -286,7 +332,7 @@ Rust builds can run dependency build scripts. JavaScript and linked Rust execute
 
 The compiled application carries call sites and type metadata in its `voyd.2` section. The hosts derive the expected signature from each site and verify it against the provider. The adapter contract has its own version, currently 1. Fingerprints cover all declared functions per interface, including sorted capability IDs, typed operation tables, ordered fields and variants. They detect stale metadata. They provide no authentication. A consumer can require just a subset of methods.
 
-Pure functions use the synchronous `voyd.external(site, args)` import. Effectful calls return [one-shot requests](../rewrite/abi.md) carrying the operation identity and required capability row. The native host scopes access to the invoking task for calls, resumptions, nested conversions and response encoding. Children inherit the current grants. The host rechecks the required capabilities before each call.
+Pure functions use the synchronous `voyd.external(site, args)` import. Effectful calls return [one-shot requests](wasm-abi.md) carrying the operation identity and required capability row. The native host scopes access to the invoking task for calls, resumptions, nested conversions and response encoding. Children inherit the current grants. The host rechecks the required capabilities before each call.
 
 Custom DTOs use their representation. External schemas support scalars, arrays, records and named unions of data. Use a named record for a tuple and indexed records for recursive structures. Mutable storage, task handles and raw Wasm references cannot cross this boundary. JavaScript receives `i64` as `bigint`, bytes as `Uint8Array` and union cases as records with a `$variant` discriminator.
 
@@ -333,4 +379,4 @@ The supported profile has one import-free core module and synchronous canonical 
 
 ### Migration
 
-Regenerate the bindings, update the Rust target dependencies, rebuild from the provider source and publish the resulting component. Retire old numbered WIT files and raw transport modules. The CLI rejects the earlier core-only format. Application imports, interface IDs, grants, generated provider trait and JS helper signatures stay the same. Hosts using the low-level JS factory now supply the component bytes and matching generated bindings together. See [the embedding example](../../packages/package-adapter/README.md) and [Bunny measurements](../rewrite/adapter-performance.md).
+Regenerate the bindings, update the Rust target dependencies, rebuild from the provider source and publish the resulting component. Retire old numbered WIT files and raw transport modules. The CLI rejects the earlier core-only format. Application imports, interface IDs, grants, generated provider trait and JS helper signatures stay the same. Hosts using the low-level JS factory now supply the component bytes and matching generated bindings together. See [the embedding example](../../packages/package-adapter/README.md) and [Bunny measurements](../../apps/benchmarks/results/adapter-performance.md).

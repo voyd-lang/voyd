@@ -1,10 +1,10 @@
 trait Query
   fn get(self) -> i32
 
-object Pair { x: i32 }
+obj Pair { priv x: i32 }
 
 impl Pair
-  fn read(self) -> i32 = self.x
+  priv fn read(self) -> i32 = self.x
 
 fn borrow(~n: i32): Query -> void
   n = Query::get()

@@ -1,3 +1,4 @@
+import { isRouteRegistration } from "./codegen-view/index.js";
 import { typeText } from "./type-text.js";
 import type { TypeInfo } from "@voyd-lang/lib/abi.js";
 import { fail, type Span } from "../source.js";
@@ -12,9 +13,10 @@ export function checkData(
   op: string,
   span: Span,
 ): string | undefined {
-  if (!requests.has(op) && !routes.has(op)) return;
+  if (!requests.has(op) && !isRouteRegistration(op)) return;
   if (hasParam(type)) return;
-  if (op === "try_shape_of" || routes.has(op)) return shapeId(world, type);
+  if (op === "try_shape_of" || isRouteRegistration(op))
+    return shapeId(world, type);
   if (
     type.id === "void" &&
     (op === "decode" || op === "decode_data" || op === "decode_json_data")
@@ -171,13 +173,6 @@ const requests = new Set([
   "decode_data",
   "encode_json_data",
   "decode_json_data",
-]);
-const routes = new Set([
-  "web_get",
-  "web_post",
-  "web_put",
-  "web_patch",
-  "web_delete",
 ]);
 const scalars = new Set([
   "bool",

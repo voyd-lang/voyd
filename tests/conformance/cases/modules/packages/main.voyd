@@ -1,7 +1,22 @@
 use src::geometry::{ Coordinate, make, Distance, '+' }
-use src::config::limit
+use src::config::{ limit, imported_get }
 use src::options::{ Selection, source }
-use src::records::hidden
+use src::records::{ hidden, open, head, total }
+
+impl Array<i32>
+  fn get(self, index: i32) -> Optional<i32> = Some { value: 9 }
+  fn iter(self) -> Iterator<i32> = [8].to_fixed_array().iter()
+
+pub fn extension_scope() -> i32
+  let items = [1, 2, 3]
+  assert(imported_get() == 7)
+  assert((items.get(0) ?? -1) == 9)
+  var local = 0
+  for item in items:
+    local += item
+  assert(local == 8 and (items[0] ?? -1) == 1)
+  assert(items.contains(2) and not items.contains(8))
+  (head(items) ?? -1) * 10 + total(items)
 
 fn distance<T: Distance>(item: T) -> i32
   item.distance()
@@ -11,6 +26,18 @@ pub fn construction() -> i32
   let next = make(5)
   assert(first.value == 5 and next.value == 5)
   distance(first) + distance(next)
+
+pub fn members() -> i32
+  let item = hidden()
+  let build = Coordinate<i32>::init
+  let point = build(value: 26)
+  point.coordinate() + item.id + item.total()
+
+pub fn overrides() -> i32
+  let handle = open()
+  assert(handle.valid())
+  assert(handle.read() == handle.value)
+  handle.value
 
 pub fn operator() -> i32
   let a = make(17)

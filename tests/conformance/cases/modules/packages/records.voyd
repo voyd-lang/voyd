@@ -1,4 +1,33 @@
-pub object Hidden { pub id: i32, secret: i32 }
+pub obj Hidden {
+  id: i32
+  priv secret: i32
+}
+
+impl Hidden
+  fn total(self) -> i32 = self.id + self.offset()
+  priv fn offset(self) -> i32 = self.secret
 
 pub fn hidden() -> Hidden
   Hidden { id: 7, secret: 1 }
+
+obj Handle { priv id: i32, pub value: i32 }
+
+impl Handle
+  pub fn valid(self) -> bool = self.id > 0
+
+trait Read
+  fn read(self) -> i32
+
+impl Read for Handle
+  pub fn read(self) -> i32 = self.value
+
+pub fn open() -> Handle = Handle { id: 1, value: 42 }
+
+pub fn head<T>(items: Array<T>) -> Optional<T>
+  items.get(0)
+
+pub fn total(items: Array<i32>) -> i32
+  var result = 0
+  for item in items:
+    result += item
+  result

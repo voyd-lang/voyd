@@ -1,6 +1,6 @@
 // Exercise the package-author workflow with one Rust source, one set of
 // Voyd tests and two providers. Keep the Wasm Rust target out of npm test.
-import { createSdk } from "@voyd-lang/sdk";
+import { createSdk, grant, Time } from "@voyd-lang/sdk";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
@@ -127,12 +127,17 @@ try {
   await checkSuspension(adapters);
 
   const args = ["test", source, "--reporter", "json", "--fail-empty-tests"];
-  const grants = [
-    ...interfaces.flatMap((id) => ["--allow-adapter", id]),
-    "--allow-capability",
-    "voyd.std.time",
-    "--allow-time",
-  ];
+  const grants = policy("wire", [
+    "adapter:" + interfaces[0],
+    {
+      kind: "adapter",
+      adapter: interfaces[1],
+      provider: "wire",
+      capabilities: ["voyd.std.time"],
+      grants: ["time.monotonic_now", "time.sleep"],
+    },
+    "adapter:" + interfaces[2],
+  ]);
   function check(runtime, flags = []) {
     const result = JSON.parse(
       cli([...args, "--runtime", runtime, ...grants, ...flags]).stdout,
@@ -145,28 +150,20 @@ try {
   for (const runtime of ["node", "native"]) {
     checkEffects(runtime, grants);
     const bad = cli(
-      ["--run", source, "--runtime", runtime, ...grants, "--entry", "bad_id"],
+      ["run", source, "--runtime", runtime, ...grants, "--entry", "bad_id"],
       1,
     );
     assert.match(bad.stderr, /CustomDtoFailure.*\$\[1\]/);
     assert.match(
       cli(
-        [
-          "--run",
-          source,
-          "--runtime",
-          runtime,
-          ...grants,
-          "--entry",
-          "rejected",
-        ],
+        ["run", source, "--runtime", runtime, ...grants, "--entry", "rejected"],
         1,
       ).stderr,
       /negative difference/,
     );
   }
   const restricted = cli(
-    [...args, "--runtime", "native", "--allow-adapter", interfaces[0]],
+    [...args, "--runtime", "native", "--grant", "adapter:" + interfaces[0]],
     1,
   );
   const report = JSON.parse(restricted.stdout);
@@ -206,7 +203,7 @@ try {
     ]);
     return execFileSync(
       image,
-      ids.flatMap((id) => ["--allow-adapter", id]),
+      ids.flatMap((id) => ["--grant", "adapter:" + id]),
       {
         encoding: "utf8",
         env: { ...process.env, PATH: dir },
@@ -222,18 +219,20 @@ try {
       [
         "--entry",
         "after_delay",
-        "--allow-adapter",
-        interfaces[1],
-        "--allow-time",
-        "--allow-capability",
-        "voyd.std.time",
+        ...policy("standalone", [
+          {
+            kind: "external",
+            external: interfaces[1] + "::delayed",
+            grants: ["time.monotonic_now", "time.sleep"],
+          },
+        ]),
       ],
       { encoding: "utf8", env: { ...process.env, PATH: dir } },
     ).trim(),
     "42",
   );
   const glue = portable + ".mjs";
-  const run = ["--run", source, ...grants];
+  const run = ["run", source, ...grants];
   const original = readFileSync(glue, "utf8");
   // A package may ship its prebuilt glue under a different filename.
   // Check its declared path rather than a good neighboring file.
@@ -292,7 +291,7 @@ try {
   // Linking a native implementation must then take priority over this file.
   cpSync(join(root, "packages/markdown/host/portable/renderer.wasm"), portable);
   assert.match(
-    cli(["--run", source, "--runtime", "native", ...grants], 1).stderr,
+    cli(["run", source, "--runtime", "native", ...grants], 1).stderr,
     /Missing provider interface/,
   );
   manifest({ native: "./host/native/Cargo.toml" });
@@ -312,32 +311,37 @@ async function checkSuspension(adapters) {
     optimize: true,
   });
   assert(app.success, JSON.stringify(app.diagnostics));
-  const options = {
+  const options = (...grants) => ({
     entryName: "after_delay",
-    adapters,
-    capabilities: ["voyd.std.time"],
-  };
+    grants: [grant.external("delayed", adapters[0], { grants })],
+  });
   const pending = Promise.withResolvers();
   const began = Promise.withResolvers();
   const abort = new AbortController();
   let reads = 0;
   const first = app.run({
-    ...options,
     signal: abort.signal,
-    clock: {
-      monotonicNowMillis: () => BigInt(++reads),
-      sleepMillis: (ms, signal) => {
-        assert.equal(ms, 1);
-        began.resolve(signal);
-        return pending.promise;
-      },
-    },
+    ...options(
+      grant.time({
+        monotonicNowMillis: () => BigInt(++reads),
+        sleepMillis: (ms, signal) => {
+          assert.equal(ms, 1);
+          began.resolve(signal);
+          return pending.promise;
+        },
+      }),
+    ),
   });
   const signal = await began.promise;
-  const other = () =>
+  const other = (isolation) =>
     app.run({
-      ...options,
-      clock: { monotonicNowMillis: () => 100n, sleepMillis: async () => {} },
+      ...options(
+        grant.time({
+          monotonicNowMillis: () => 100n,
+          sleepMillis: async () => {},
+        }),
+      ),
+      isolation,
     });
   assert.equal(await other(), 42);
   abort.abort();
@@ -345,24 +349,30 @@ async function checkSuspension(adapters) {
   assert(signal.aborted);
   pending.resolve();
   assert.equal(await other(), 42);
+  assert.equal(await other("worker"), 42);
   assert.equal(reads, 1);
   await assert.rejects(
-    app.run({
-      ...options,
-      handlers: {
-        "voyd.std.time.monotonic_now": (control) => control.tail("invalid"),
-      },
-    }),
+    app.run(
+      options(
+        grant.handler(Time.monotonicNow, (control) => control.tail("invalid")),
+      ),
+    ),
     /i64/,
   );
 
   if (process.env.VOYD_BROWSER_TEST === "1") await checkBrowser(app.wasm);
 }
 
+function policy(name, grants) {
+  const path = join(dir, name + ".json");
+  writeFileSync(path, JSON.stringify({ grants }));
+  return ["--grants", path];
+}
+
 function checkEffects(runtime, grants) {
   assert.equal(
     cli([
-      "--run",
+      "run",
       source,
       "--runtime",
       runtime,
@@ -373,38 +383,46 @@ function checkEffects(runtime, grants) {
     "true",
   );
   const delayed = [
-    "--run",
+    "run",
     source,
     "--runtime",
     runtime,
     "--entry",
     "after_delay",
-    "--allow-adapter",
-    interfaces[1],
   ];
+  const external = interfaces[1] + "::delayed";
   assert.match(
-    cli([...delayed, "--allow-time"], 1).stderr,
+    cli([...delayed, "--grant", "external:" + external, "--grant", "time"], 1)
+      .stderr,
     /Missing capability/,
   );
-  assert.match(
-    cli([...delayed, "--allow-capability", "voyd.std.time"], 1).stderr,
-    /No handler granted/,
-  );
+  // Direct time authority never becomes the portable method's authority.
+  for (const delegated of [[], ["time.monotonic_now"]]) {
+    const flags = policy("partial", [
+      "time",
+      {
+        kind: "external",
+        external,
+        capabilities: ["voyd.std.time"],
+        grants: delegated,
+      },
+    ]);
+    assert.match(cli([...delayed, ...flags], 1).stderr, /No handler granted/);
+  }
   const relay = [
-    "--run",
+    "run",
     source,
     "--runtime",
     runtime,
     "--entry",
     "relay",
-    "--allow-adapter",
-    interfaces[1],
-    "--allow-input",
-    "--allow-output",
-    "--allow-capability",
-    "voyd.std.input",
-    "--allow-capability",
-    "voyd.std.output",
+    ...policy("relay", [
+      {
+        kind: "external",
+        external: interfaces[1] + "::copy_line",
+        grants: ["input", "output"],
+      },
+    ]),
     "-o",
   ];
   assert.equal(cli(relay, 0, "hello 🐇\n").stdout.trim(), "hello 🐇\n42");
@@ -418,9 +436,10 @@ async function checkBrowser(wasm) {
   const { launchChromium } = await import("../testing/headless-chromium.mjs");
   const { outputFiles } = await build({
     stdin: {
-      contents: `import {runWasm,systemClock} from "@voyd-lang/js-host";
+      contents: `import {grant,runWasm,systemClock} from "@voyd-lang/js-host";
         import {adapters} from ${JSON.stringify(join(dir, "registry.ts"))};
-        globalThis.run = wasm => runWasm({wasm,adapters,clock:systemClock,capabilities:["voyd.std.time"],entryName:"after_delay"});`,
+        const grants = [grant.external("delayed", adapters[0], { grants: [grant.time(systemClock)] })];
+        globalThis.run = wasm => runWasm({wasm,grants,entryName:"after_delay"});`,
       resolveDir: root,
     },
     format: "iife",

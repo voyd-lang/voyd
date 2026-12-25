@@ -1,11 +1,11 @@
-object Sample { a: i32, b: i32, c: i32, d: i32, e: i32 }
-object Chunk<T> { item: T, tag: i32 }
+obj Sample { priv a: i32, priv b: i32, priv c: i32, priv d: i32, priv e: i32 }
+obj Chunk<T> { priv item: T, priv tag: i32 }
 
 fn sample(a: i32 = 1) -> Sample
   Sample { a, b: 2, c: 3, d: 4, e: 5 }
 
 impl Sample
-  fn sum(self) -> i32
+  priv fn sum(self) -> i32
     self.a + self.b + self.c + self.d + self.e
 
 fn pair<T>(item: T) -> (Chunk<T>, T)
@@ -87,7 +87,7 @@ trait Provider<T>
   fn pure(self) -> T
   fn next(self): Tick -> T
 
-object Source { value: Sample }
+obj Source { priv value: Sample }
 
 impl Provider<Sample> for Source
   fn pure(self) -> Sample

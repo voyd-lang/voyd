@@ -103,8 +103,8 @@ export const templates = {
   console: {
     files: { "src/main.voyd": consoleSource },
     scripts: (cli: string) => ({
-      dev: `${cli} --run --allow-output src`,
-      build: `${cli} --opt --emit-wasm src > app.wasm`,
+      dev: `${cli} run src --grant output`,
+      build: `${cli} build src --opt --out app.wasm`,
     }),
     instructions:
       "The dev command grants stdout. The build command writes app.wasm.",
@@ -113,7 +113,7 @@ export const templates = {
     files: { "src/main.voyd": webSource },
     scripts: (cli: string) => ({
       dev: `${cli} serve src`,
-      build: `${cli} --opt --emit-wasm src > app.wasm`,
+      build: `${cli} build src --opt --out app.wasm`,
     }),
     instructions:
       "Open http://127.0.0.1:3000/ or request /api/users/7. Change ports with npm run dev -- --port 3001.",
@@ -125,7 +125,7 @@ export const templates = {
       "index.html": index,
     },
     scripts: (cli: string) => ({
-      compile: `${cli} --emit-wasm --opt src > app.wasm`,
+      compile: `${cli} build src --opt --out app.wasm`,
       dev: "npm run compile && vite",
       build: "npm run compile && vite build",
       preview: "vite preview",

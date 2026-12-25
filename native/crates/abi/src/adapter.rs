@@ -1,6 +1,6 @@
 //! Package adapter ABI v1. Independent of the engine and the version of the
 //! guest metadata. Field order within DTOs is part of the contract.
-use crate::{Metadata, Site, data::MAX_DEPTH};
+use crate::{Metadata, Operation, Site, data::MAX_DEPTH};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{cmp::Ordering, collections::HashSet};
@@ -211,6 +211,32 @@ fn fingerprint(mut functions: Vec<&Function>) -> Result<String> {
     Ok(format!("{left:08x}{right:08x}"))
 }
 
+impl Port {
+    /// Materialize the operation's data contract independently of local type
+    /// names. Built-in handlers and portable ports use the same comparison.
+    pub fn from_operation(meta: &Metadata, op: &Operation) -> Result<Self> {
+        ensure!(
+            !op.mutable && op.external.is_none() && op.ports.is_empty(),
+            "Invalid host operation"
+        );
+        Ok(Self {
+            id: op.id.clone(),
+            effect: op.effect.clone(),
+            params: op
+                .params
+                .iter()
+                .map(|id| schema(meta, id))
+                .collect::<Result<_>>()?,
+            result: schema(meta, &op.result)?,
+        })
+    }
+}
+
+fn schema(meta: &Metadata, id: &str) -> Result<Schema> {
+    meta.check_data(id)?;
+    describe(meta, id, &mut HashSet::new())
+}
+
 impl Function {
     pub fn from_site(meta: &Metadata, site: &Site) -> Result<Self> {
         let op = site
@@ -226,10 +252,6 @@ impl Function {
             meta.canonical(&site.ty) == meta.canonical(&op.result) && !op.mutable,
             "Invalid adapter result or mutable parameter"
         );
-        let schema = |id: &String| {
-            meta.check_data(id)?;
-            describe(meta, id, &mut HashSet::new())
-        };
         Ok(Self {
             interface_id: op.external.clone().context("Missing external interface")?,
             function_name: site
@@ -246,23 +268,19 @@ impl Function {
                 .iter()
                 .map(|p| {
                     ensure!(
-                        !p.mutable
-                            && p.external.is_none()
-                            && p.ports.is_empty()
-                            && capabilities.contains(&p.effect),
+                        capabilities.contains(&p.effect),
                         "Invalid external host operation"
                     );
-                    Ok(Port {
-                        id: p.id.clone(),
-                        effect: p.effect.clone(),
-                        params: p.params.iter().map(schema).collect::<Result<_>>()?,
-                        result: schema(&p.result)?,
-                    })
+                    Port::from_operation(meta, p)
                 })
                 .collect::<Result<_>>()?,
             capabilities,
-            params: op.params.iter().map(schema).collect::<Result<_>>()?,
-            result: schema(&op.result)?,
+            params: op
+                .params
+                .iter()
+                .map(|id| schema(meta, id))
+                .collect::<Result<_>>()?,
+            result: schema(meta, &op.result)?,
         })
     }
 }

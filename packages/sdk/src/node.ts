@@ -1,3 +1,4 @@
+import { isolate } from "./worker/node.js";
 import {
   createCore,
   type CreateSdkOptions,
@@ -12,7 +13,7 @@ export type VoydSdk = Core & {
 };
 
 export const createSdk = (options: CreateSdkOptions = {}): VoydSdk => {
-  const core = createCore(loadNodeSources, options);
+  const core = createCore(loadNodeSources, options, isolate);
   return {
     ...core,
     serveWebModule,
@@ -40,6 +41,7 @@ export {
 } from "@voyd-lang/lib/resolve-package.js";
 export {
   collectNodeModulesDirs,
+  describeVoydPackageAdapters,
   findVoydPackageAdapterSpecifiers,
   findVoydNativePackageProviders,
   findVoydBrowserPackageProviders,
@@ -57,3 +59,6 @@ export { formatVoydStack } from "./debug.js";
 export { runTests as runTestCases } from "./tests.js";
 export type * from "./shared.js";
 export { VoydPanic, restrictVoydPackageAdapter } from "./shared.js";
+
+export * from "./grants.js";
+export { generateBindings } from "./bindings.js";

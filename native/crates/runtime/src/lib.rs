@@ -117,9 +117,9 @@ pub trait Machine: 'static {
 }
 
 pub mod adapters;
-pub use adapters::{Adapter, Adapters, Registry};
+pub use adapters::{Adapter, AdapterGrant, Adapters, Registry};
 mod driver;
 mod grants;
 mod tasks;
 pub use driver::{Context, InvalidInput, Primitives, Runtime};
-pub use grants::{Action, Grants};
+pub use grants::{Action, Grants, StandardGrant, standard_grant};

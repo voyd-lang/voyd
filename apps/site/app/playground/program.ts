@@ -1,7 +1,7 @@
 import {
   createSdk,
   type CompileSuccessResult,
-  type EffectHandler,
+  grant,
   type Span,
 } from "@voyd-lang/sdk/browser";
 import {
@@ -20,20 +20,23 @@ export function createSession() {
 
   return async (request: Request): Promise<Response> => {
     let output = "";
-    const write: EffectHandler = (control, text) => {
-      if (typeof text !== "string") throw new Error("Expected text output.");
-      if (output.length + text.length > outputLimit)
-        throw new Error("Text output limit reached.");
-      output += text;
-      return control.resume();
-    };
-    const handlers = { "voyd.std.output.write": write };
+    const sandbox = sdk.sandbox({
+      grants: [
+        grant.output((text) => {
+          // Native test cases have independent run budgets but share this response.
+          if (output.length + text.length > outputLimit)
+            throw new Error("Text output limit reached.");
+          output += text;
+        }),
+      ],
+      limits: { maxOutputBytes: outputLimit },
+    });
 
     try {
       if (request.action === "call") {
         if (!preview) throw new Error("Run the program to start a preview.");
         const { entryName, args } = request;
-        const value = await preview.run({ entryName, args, handlers });
+        const value = await sandbox.run(preview, { entryName, args });
         return { kind: "value", value, output };
       }
 
@@ -53,7 +56,7 @@ export function createSession() {
       }
 
       if (request.action === "test") {
-        const summary = await program.runTests({ handlers });
+        const summary = await sandbox.runTests(program);
         const cases = summary.results.map(({ test, status, error }) => ({
           title: test.title,
           failure: status === "failed" ? describe(error, source) : undefined,
@@ -63,11 +66,11 @@ export function createSession() {
 
       const entries = program.artifact.exports;
       if (entries.main) {
-        const value = await program.run({ entryName: "main", handlers });
+        const value = await sandbox.run(program, { entryName: "main" });
         return { kind: "value", value, output };
       }
       if (entries.init && entries.update && entries.view) {
-        const initialModel = await program.run({ entryName: "init", handlers });
+        const initialModel = await sandbox.run(program, { entryName: "init" });
         preview = program;
         return {
           kind: "view",

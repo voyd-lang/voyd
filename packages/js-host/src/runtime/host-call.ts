@@ -1,10 +1,11 @@
 import type { Operation } from "@voyd-lang/lib/abi.js";
 import type { Site } from "../contract.js";
 import { fromHost, toHost } from "../data.js";
-import type { Clock } from "./clock.js";
+import { checkOperation } from "../grants/contracts.js";
+import type { OperationTable } from "../grants/policy.js";
 import { UnhandledCapabilityError } from "./errors.js";
 import type { Invocation } from "./machine.js";
-import type { EffectControl, EffectHandler } from "./options.js";
+import type { EffectControl } from "./options.js";
 import { waitFor } from "./suspension.js";
 import {
   type Cancellation,
@@ -26,35 +27,59 @@ export function hostCall(
 
 /** The component codec already lifted owned arguments and checks the
  * returned DTO. Retain normal handler control, cancellation and scheduling. */
-export function performAdapterOperation(
-  ctx: Invocation,
-  site: Site,
-  args: unknown[],
-) {
+export function performAdapterOperation({
+  ctx,
+  site,
+  args,
+  operations,
+  via,
+}: {
+  ctx: Invocation;
+  site: Site;
+  args: unknown[];
+  operations: OperationTable;
+  via: string;
+}) {
   checkCancelled(ctx.cancellation);
-  return dispatch({ ctx, site, inputs: () => args, portable: true });
+  return dispatch({
+    ctx,
+    site,
+    inputs: () => args,
+    delegated: operations,
+    via,
+  });
 }
 
 function dispatch({
   ctx,
   site,
   inputs,
-  portable = false,
+  delegated,
+  via,
 }: {
   ctx: Invocation;
   site: Site;
   inputs: () => unknown[];
-  portable?: boolean;
+  delegated?: OperationTable;
+  via?: string;
 }) {
   const op = site.operation!;
-  const handler = resolveHandler(ctx, site, portable);
-  if (!handler)
+  const portable = delegated !== undefined;
+  const grant = (delegated ?? ctx.scope.grants.policy?.operations)?.get(op.id);
+  if (!grant)
     throw new UnhandledCapabilityError(
       `No handler granted for ${op.label} (${op.id})`,
       site.span,
-      { operation: op },
+      { operation: op, via },
     );
+  if (grant.contract) checkOperation(ctx.artifact, op, grant.contract);
+  const { handler } = grant;
   const values = inputs();
+  if (op.id === "voyd.std.output.write") {
+    if (typeof values[0] !== "string")
+      throw new TypeError("Output.write expects text");
+    ctx.scope.task.group.output(values[0]);
+  }
   const control = new Control(op, site.span, ctx.cancellation);
   try {
     const result = handler(control, ...values);
@@ -110,63 +135,10 @@ function complete({
   return portable ? value : fromHost(ctx, op.result, value);
 }
 
-function resolveHandler(
-  ctx: Invocation,
-  site: Site,
-  exact: boolean,
-): EffectHandler | undefined {
-  const op = site.operation!;
-  const { handlers, handlersByLabelSuffix, clock } = ctx.scope.grants;
-  if (handlers && Object.hasOwn(handlers, op.id)) return handlers[op.id];
-  if (!exact && handlersByLabelSuffix) {
-    const suffixes = Object.keys(handlersByLabelSuffix).filter((key) =>
-      matches(op, key),
-    );
-    for (const suffix of suffixes) {
-      const ambiguous = ctx.artifact.sites.some(
-        ({ operation }) =>
-          operation &&
-          !operation.external &&
-          operation.id !== op.id &&
-          matches(operation, suffix),
-      );
-      if (ambiguous || suffixes.length > 1) {
-        throw new TypeError(
-          `Ambiguous operation label ${suffix}. Grant individual operation IDs.`,
-        );
-      }
-      return handlersByLabelSuffix[suffix];
-    }
-  }
-  return clock && clockOperation(clock, site);
-}
-
-const matches = (op: Operation, suffix: string) =>
-  op.label === suffix || op.label.endsWith(`::${suffix}`);
-
-function clockOperation(clock: Clock, site: Site): EffectHandler | undefined {
-  const { id } = site.operation!;
-  if (id === "voyd.std.time.sleep") {
-    return async (control, value) => {
-      const ms = Number(value);
-      if (!Number.isSafeInteger(ms) || ms < 0)
-        throw new RangeError("Invalid sleep duration");
-      await clock.sleepMillis(ms, control.signal);
-      return control.resume();
-    };
-  }
-  if (id === "voyd.std.time.monotonic_now" && clock.monotonicNowMillis) {
-    return (control) => control.resume(clock.monotonicNowMillis!());
-  }
-  if (id === "voyd.std.time.system_now" && clock.systemNowMillis) {
-    return (control) => control.resume(clock.systemNowMillis!());
-  }
-}
-
 type Response = { ending: boolean; value: unknown };
 
 /** A response can only be consumed by the exact operation that created it. */
-class Control implements EffectControl {
+export class Control implements EffectControl {
   #response?: Response;
   #closed = false;
   readonly #cancellation: Cancellation;

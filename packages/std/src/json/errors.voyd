@@ -1,4 +1,4 @@
 //! Diagnostics for JSON text.
 
 /// UTF-8 byte offset in the source or the written prefix of the output.
-pub object JsonError { pub index: i32, pub message: String }
+pub obj JsonError { index: i32, message: String }

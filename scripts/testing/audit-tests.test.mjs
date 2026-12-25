@@ -14,8 +14,8 @@ import { afterAll, expect, it } from "vitest";
 const root = mkdtempSync(join(tmpdir(), "voyd-audit-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-const harness = "voyd-rewrite/language.test.ts";
-const native = "voyd-rewrite/language.voyd";
+const harness = "tests/conformance/acceptance/language.test.ts";
+const native = "tests/conformance/acceptance/language.voyd";
 const runner = "tests/conformance/src/conformance.test.ts";
 const manifest = "tests/conformance/manifest.json";
 const ledger = "docs/testing/test-inventory.json";
@@ -31,7 +31,7 @@ it("discovers both conformance inputs and keeps reviewed decisions on refresh", 
   const { run, read, write, remove } = project();
   expect(run("--write-inventory").status).toBe(0);
   const pending = read(ledger);
-  expect(pending.map((entry) => entry.file)).toEqual([runner, harness, native]);
+  expect(pending.map((entry) => entry.file)).toEqual([harness, native, runner]);
   for (const entry of pending) {
     expect(entry).toMatchObject({
       owner: "language-conformance",

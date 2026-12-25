@@ -1,6 +1,8 @@
 import {
   bundledSources,
   type Definition,
+  type Module,
+  type Span,
 } from "@voyd-lang/compiler/analysis.js";
 import {
   CompletionItemKind as Kind,
@@ -33,28 +35,27 @@ export function completionsAtPosition(
     (cursor.triggerCharacter === "<" || cursor.triggerCharacter === "/")
   )
     return [];
-  const { receiver, operator, prefix } = context;
+  const { analysis, file, offset, receiver, operator, prefix } = context;
+  const scope = moduleScope(analysis.modules[file], file, offset);
   const names =
-    operator === "." || operator === "?." ? [] : visibleBindings(context);
+    operator === "." || operator === "?."
+      ? []
+      : visibleBindings(context, scope);
   if (context.markup)
     return markupCompletions(
-      context.analysis,
+      analysis,
       names.map((item) => item.definition),
       context.markup,
     );
   const candidates = operator
-    ? memberCompletions(context, names)
+    ? memberCompletions(context, names, scope)
     : [...names.map(completion), ...keywords.map(keyword)];
   if (operator === ".") candidates.push(keyword("match"));
   if (
     operator === "::" &&
     (receiver === "src" || receiver === "self" || receiver === "super")
   ) {
-    for (const label of localModuleNames(
-      context.analysis,
-      context.file,
-      receiver,
-    )) {
+    for (const label of localModuleNames(analysis, file, receiver)) {
       candidates.push({ label, kind: Kind.Module });
     }
   }
@@ -77,21 +78,23 @@ export function completionsAtPosition(
   return [...unique.values()];
 }
 
-function visibleBindings({ analysis, file, offset }: Context): Binding[] {
+function visibleBindings(
+  { analysis, file, offset }: Context,
+  scope: Span | undefined,
+): Binding[] {
   const local = analysis.definitions
-    .filter(
-      (d) =>
-        !d.owner &&
-        covers(d.scope, file, offset) &&
-        ((d.kind !== "variable" && d.kind !== "parameter") ||
-          d.span.end <= offset),
-    )
+    .filter((d) => {
+      if (d.owner) return false;
+      if (d.kind === "variable" || d.kind === "parameter")
+        return covers(d.scope, file, offset) && d.span.end <= offset;
+      return d.scope === scope;
+    })
     .sort(
       (a, b) => b.scope.start - a.scope.start || b.span.start - a.span.start,
     )
     .map((definition) => ({ name: definition.name, definition }));
   const imported = (analysis.imports ?? []).flatMap((item) => {
-    if (!covers(item.scope, file, offset)) return [];
+    if (item.scope !== scope) return [];
     const definition = analysis.byDeclaration.get(spanKey(item.definition));
     return definition
       ? [{ name: item.name, definition, module: item.module }]
@@ -103,6 +106,7 @@ function visibleBindings({ analysis, file, offset }: Context): Binding[] {
 function memberCompletions(
   context: Context,
   names: Binding[],
+  scope: Span | undefined,
 ): CompletionItem[] {
   const { analysis, file, receiver, receiverOffset, operator } = context;
   if (operator !== "::")
@@ -138,22 +142,32 @@ function memberCompletions(
     return binding ? moduleMembers(analysis, binding).map(completion) : [];
   const owner = type.owner ? type.owner + "::" + type.name : type.name;
   const members = analysis.definitions.filter((item) => {
-    if (!item.owner || item.owner !== owner) return false;
-    if (item.span.file !== file && !item.exported) return false;
+    if (!item.owner || (!item.exported && item.scope !== scope)) return false;
+    const sameOwner = item.owner === owner && item.scope === type.scope;
+    if (item.kind === "type") return sameOwner;
     if (
-      spanKey(item.scope) !== spanKey(type.scope) &&
-      !extendsType(analysis, item, type)
+      item.kind !== "method" ||
+      (type.kind === "trait" ? item.static : !item.static)
     )
       return false;
-    if (item.kind === "type") return true;
-    return (
-      item.kind === "method" &&
-      (type.kind === "trait" ? !item.static : item.static)
-    );
+    return sameOwner || extendsType(analysis, item, type);
   });
   return members.map((definition) =>
     completion({ name: definition.name, definition }),
   );
+}
+
+// Inline modules share a file, but each has its own private members.
+function moduleScope(
+  module: Pick<Module, "span" | "declarations"> | undefined,
+  file: string,
+  offset: number,
+): Span | undefined {
+  if (!module) return;
+  for (const decl of module.declarations)
+    if (decl.kind === "mod" && covers(decl.span, file, offset))
+      return moduleScope(decl, file, offset);
+  return module.span;
 }
 
 function extendsType(
@@ -208,15 +222,10 @@ function moduleMembers(analysis: ProjectAnalysis, binding: Binding): Binding[] {
       },
     );
   }
-  const target = binding.definition.span;
-  const decl = analysis.modules[target.file]?.declarations.find(
-    (item) => item.kind === "mod" && item.nameSpan?.start === target.start,
-  );
-  if (!decl) return [];
+  const decl = declarationAt(analysis, binding.definition.span);
+  if (decl?.kind !== "mod") return [];
   return analysis.definitions.flatMap((definition) =>
-    definition.exported &&
-    !definition.owner &&
-    spanKey(definition.scope) === spanKey(decl.span)
+    definition.exported && !definition.owner && definition.scope === decl.span
       ? [{ name: definition.name, definition }]
       : [],
   );
@@ -253,13 +262,14 @@ function spelling(name: string) {
 }
 
 const keywords = [
-  "object",
+  "obj",
   "union",
   "trait",
   "type",
   "impl",
   "test",
   "pub",
+  "priv",
   "mod",
   "fn",
   "use",

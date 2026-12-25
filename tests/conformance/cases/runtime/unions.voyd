@@ -1,5 +1,5 @@
-object A { n: i32 }
-object B { n: i32 }
+obj A { priv n: i32 }
+obj B { priv n: i32 }
 type U = A | B
 type V = B | A
 
@@ -51,8 +51,8 @@ pub fn inferred_returns() -> i32
   read(choose(17)) + read(pick(5))
 
 union Shape
-  Circle { radius: i32 }
-  Square { side: i32 }
+  Circle { priv radius: i32 }
+  Square { priv side: i32 }
   Empty
 
 type Members = Shape::Empty | Shape::Square | Shape::Circle
@@ -77,8 +77,8 @@ pub fn named_family() -> i32
   assert(size(old) == 12 and size(named) == 0)
   size(first) * 10 + size(copy)
 
-object Entry<T> { value: T }
-object Missing {}
+obj Entry<T> { priv value: T }
+obj Missing {}
 type Slot<T> = Entry<T> | Missing
 type Maybe<T> = Missing | Entry<T>
 
@@ -100,11 +100,11 @@ pub fn generic_members() -> i32
   score(label) * 100 + score(count)
 
 union Client<T>
-  Ready { value: T }
+  Ready { priv value: T }
   Empty
 
 union Server<T>
-  Ready { value: T }
+  Ready { priv value: T }
   Empty
 
 type State = Client<i32> | Server<i32>
@@ -125,10 +125,10 @@ pub fn distinct_families() -> i32
   origin(first) + origin(second)
 
 union Location
-  Known { data: { x: i32, y: i32 } }
+  Known { priv data: { x: i32, y: i32 } }
   Unknown
 
-object Route { stop: Location }
+obj Route { priv stop: Location }
 
 pub fn structural_payload() -> i32
   let route = Route { stop: Location::Known { data: { x: 5, y: 41 } } }
@@ -137,7 +137,7 @@ pub fn structural_payload() -> i32
     Unknown: 0
 
 union List<T>
-  Link { value: T, rest: List<T> }
+  Link { priv value: T, priv rest: List<T> }
   End
 
 fn classify(left: List<i32>, right: List<i32>) -> i32

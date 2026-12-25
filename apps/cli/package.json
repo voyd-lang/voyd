@@ -17,13 +17,13 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && node bundle-native.mjs",
+    "build": "npm run clean && tsc -p tsconfig.build.json && node bundle-native.mjs",
     "clean": "rm -rf dist",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run --config ../../vitest.config.ts --testTimeout 60000 src/__tests__ --exclude src/__tests__/cli-e2e.test.ts --exclude src/__tests__/cli-dist-smoke.test.ts",
     "test:e2e": "vitest run --config ../../vitest.config.ts --testTimeout 60000 src/__tests__/cli-e2e.test.ts",
     "test:dist-smoke": "vitest run --config ../../vitest.config.ts --testTimeout 60000 src/__tests__/cli-dist-smoke.test.ts",
-    "prepack": "npm run clean && npm run build",
+    "prepack": "npm run build",
     "prepublishOnly": "node ../../scripts/release/enforce-workspace-release.mjs"
   },
   "dependencies": {

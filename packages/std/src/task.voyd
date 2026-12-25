@@ -4,15 +4,15 @@
 use std::async::types::Completion
 
 /// Access to the current run's scheduler.
-@effect(id: "voyd.std.task.runtime")
+@capability(id: "voyd.std.task.runtime")
 pub trait TaskRuntime
 
 /// A handle that is valid only in the run that created it.
 @intrinsic(id: "task")
-pub object Task<T> {}
+pub obj Task<T> {}
 
 /// A panic or runtime failure reported by a child.
-pub object TaskError { pub message: String }
+pub obj TaskError { message: String }
 
 /// Success, observed failure or cancellation of a task.
 pub type TaskOutcome<T> = Completion<T, TaskError>
@@ -36,9 +36,9 @@ pub fn yield_now(): TaskRuntime -> void
 impl Task<void>
   /// Observe a child that completes without a useful return value.
   @intrinsic(id: "task_await")
-  pub fn await(self): TaskRuntime -> TaskOutcome<Unit>
+  fn await(self): TaskRuntime -> TaskOutcome<Unit>
 
 impl<T> Task<T>
   /// Wait for completion and observe any failure.
   @intrinsic(id: "task_await")
-  pub fn await(self): TaskRuntime -> TaskOutcome<T>
+  fn await(self): TaskRuntime -> TaskOutcome<T>

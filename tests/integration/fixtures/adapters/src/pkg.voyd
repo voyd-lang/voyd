@@ -5,23 +5,23 @@ use std::input::Input
 use std::output::Output
 use std::data::{ CustomDto, CustomDtoError }
 
-pub object Sample {
-  pub id: i64,
-  pub payload: Bytes,
-  pub label?: String,
-  pub constructor?: String,
-  pub numbers: Array<f64>,
-  pub scale: f32,
-  pub active: bool
+pub obj Sample {
+  id: i64,
+  payload: Bytes,
+  label?: String,
+  constructor?: String,
+  numbers: Array<f64>,
+  scale: f32,
+  active: bool
 }
 
 pub union Packet
   Empty
-  Item { pub sample: Sample }
+  Item { sample: Sample }
 
-pub object Marker {}
+pub obj Marker {}
 
-pub object Identifier { pub raw: i32 }
+pub obj Identifier { raw: i32 }
 
 impl CustomDto<Identifier, i32> for Identifier
   fn write(value: Identifier) -> i32

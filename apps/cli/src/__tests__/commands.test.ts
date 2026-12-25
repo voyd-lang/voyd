@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrap } from "../bootstrap.js";
 import { createCli, parseShard } from "../commands.js";
+import { readPolicy } from "../policy.js";
 import { locate, reportError } from "../diagnostics.js";
 import { discoverTests, entryFile, json } from "../files.js";
 
@@ -24,42 +25,87 @@ describe("CLI command wiring", () => {
     await cli.parseAsync(["serve", "app.voyd", "-o", "--port", "0"], {
       from: "user",
     });
-    expect(cli.opts().opt).toBe(true);
     expect(action.mock.calls[0]!.slice(0, 2)).toMatchObject([
       "app.voyd",
-      { port: 0 },
+      { port: 0, opt: true },
     ]);
   });
 
-  it("preserves grants and package paths around the subcommand", async () => {
+  it("checks a bare path without executing it", async () => {
     const cli = createCli();
-    const action = vi.fn();
-    cli.commands.find((command) => command.name() === "test")!.action(action);
-    await cli.parseAsync(
-      [
-        "--pkg-dir",
-        "vendor",
-        "test",
+    const check = vi.fn();
+    cli.commands.find((command) => command.name() === "check")!.action(check);
+    await cli.parseAsync(["main.voyd"], { from: "user" });
+    expect(check.mock.calls[0]![0]).toBe("main.voyd");
+  });
+
+  it("uses the same grants and package paths on each executable command", async () => {
+    for (const name of ["run", "serve", "test", "inspect"]) {
+      const cli = createCli();
+      const action = vi.fn();
+      cli.commands.find((command) => command.name() === name)!.action(action);
+      await cli.parseAsync(
+        [
+          name,
+          "project",
+          "--pkg-dir",
+          "vendor",
+          "--pkg-dir",
+          "extras",
+          "--grant",
+          "time.sleep",
+          "--grant",
+          "output",
+          "--opt",
+        ],
+        { from: "user" },
+      );
+      expect(action.mock.calls[0]!.slice(0, 2)).toMatchObject([
         "project",
-        "--pkg-dir",
-        "extras",
-        "--allow-adapter",
-        "example:pkg/api@1",
-        "--exact",
-        "one",
-        "--opt",
-      ],
-      { from: "user" },
+        {
+          pkgDir: ["vendor", "extras"],
+          opt: true,
+          grant: ["time.sleep", "output"],
+        },
+      ]);
+    }
+  });
+
+  it("rejects conflicting or irrelevant flags before dispatch", async () => {
+    for (const args of [
+      ["check", "app", "--grant", "output"],
+      ["run", "app", "--grants", "one.json", "--grants", "two.json"],
+      ["serve", "app", "--request-max-tasks", "0", "--request-max-tasks", "2"],
+      ["serve", "app.wasm", "--check"],
+      ["serve", "app", "--timeout-ms", "50"],
+      ["build", "app", "--grant", "time"],
+      ["test", "app", "--entry", "private"],
+      ["test", "app", "--list", "--grant", "output"],
+      ["run", "app", "--grant", "time", "--grants", "access.json"],
+      ["inspect", "app", "--abi", "--ir"],
+      ["run", "app", "--request-grant", "output"],
+    ]) {
+      const cli = createCli();
+      const action = vi.fn();
+      for (const child of cli.commands)
+        child
+          .exitOverride()
+          .configureOutput({ writeErr: () => {} })
+          .action(action);
+      await expect(cli.parseAsync(args, { from: "user" })).rejects.toThrow(
+        /unknown option|cannot be used|only one grants file|only once/,
+      );
+      expect(action).not.toHaveBeenCalled();
+    }
+  });
+
+  it("normalizes inline grants separately for each scope", async () => {
+    const policy = await readPolicy(
+      { grant: ["voyd.std.output.write"], requestGrant: ["time.sleep"] },
+      "serve",
     );
-    expect(cli.opts()).toMatchObject({
-      pkgDir: ["vendor", "extras"],
-      allowAdapter: ["example:pkg/api@1"],
-      opt: true,
-    });
-    expect(action.mock.calls[0]!.slice(0, 2)).toMatchObject([
-      "project",
-      { exact: "one" },
-    ]);
+    expect(policy.operations).toEqual(["voyd.std.output.write"]);
+    expect(policy.request.operations).toEqual(["voyd.std.time.sleep"]);
   });
 
   it("rejects invalid shard boundaries before discovery", () => {
@@ -82,8 +128,8 @@ describe("CLI command wiring", () => {
     ).toMatchObject({ line: 2, column: 4, text: "😃 error", width: 5 });
   });
 
-  it("shows virtual sources from this compilation and treats raw Wasm spans as metadata only", () => {
-    const file = "std::math";
+  it("shows source snapshots from this compilation and treats raw Wasm spans as metadata only", () => {
+    const file = import.meta.filename;
     const error = Object.assign(new Error("panic"), {
       span: { file, start: 6, end: 11 },
     });
@@ -94,16 +140,14 @@ describe("CLI command wiring", () => {
     try {
       reportError(error, { sources });
       expect(stderr).toHaveBeenCalledWith(
-        expect.stringContaining("std::math:2:4 Error: panic"),
+        expect.stringContaining(file + ":2:4 Error: panic"),
       );
       expect(stderr).toHaveBeenCalledWith(
         expect.stringContaining("   panic()"),
       );
       stderr.mockClear();
-      reportError(error, { sources, showSource: false });
-      expect(stderr).toHaveBeenCalledExactlyOnceWith(
-        "std::math@6 Error: panic",
-      );
+      reportError(error);
+      expect(stderr).toHaveBeenCalledExactlyOnceWith(file + "@6 Error: panic");
     } finally {
       stderr.mockRestore();
     }
@@ -127,6 +171,34 @@ describe("CLI filesystem contracts", () => {
   afterEach(async () => {
     vi.restoreAllMocks();
     await rm(root, { recursive: true, force: true });
+  });
+
+  it("reads a policy only when explicitly selected", async () => {
+    const grants = join(root, "grants.json");
+    await writeFile(grants, '{"grants":["output"]}');
+    expect((await readPolicy({ grant: [] }, "run")).operations).toEqual([]);
+    expect((await readPolicy({ grant: [], grants }, "run")).operations).toEqual(
+      ["voyd.std.output.write"],
+    );
+  });
+
+  it("validates the shared standalone policy fixtures", async () => {
+    const file = new URL("../../fixtures/grant-policies.json", import.meta.url);
+    const cases: {
+      name: string;
+      serve?: boolean;
+      source?: string;
+      policy?: unknown;
+      expected: unknown;
+    }[] = JSON.parse(await readFile(file, "utf8"));
+    expect(cases.length).toBeGreaterThan(0);
+    const grants = join(root, "grants.json");
+    for (const { name, serve, source, policy, expected } of cases) {
+      await writeFile(grants, source ?? JSON.stringify(policy));
+      const actual = readPolicy({ grant: [], grants }, serve ? "serve" : "run");
+      if (expected === null) await expect(actual, name).rejects.toThrow();
+      else expect(await actual, name).toEqual(expected);
+    }
   });
 
   it("shards candidate files once, skips dependencies and honors companion file paths", async () => {

@@ -1,5 +1,5 @@
-object Value<T> { item: T }
-object Missing {}
+obj Value<T> { priv item: T }
+obj Missing {}
 type Slot<T> = Value<T> | Missing
 type Reordered<T> = Missing | Value<T>
 

@@ -1,7 +1,7 @@
 trait Read<T>
   fn read(self) -> T
 trait Source: Read<i32>
-object Device { read: fn() -> i32 }
+obj Device { priv read: fn() -> i32 }
 impl Read<i32> for Device
   fn read(self) -> i32 = 42
 impl Read<String> for Device
@@ -30,7 +30,7 @@ pub fn static_value() -> i32 = build<Device>()
 
 trait Convert<K, V>
   fn get(self, key: K) -> V
-object Store {}
+obj Store {}
 impl Convert<i32, i32> for Store
   fn get(self, key: i32) -> i32 = key
 impl Convert<String, String> for Store
@@ -46,7 +46,7 @@ pub fn known_key() -> i32
   let b = lookup(both, 2)
   a + b
 
-object Pass {}
+obj Pass {}
 impl<K> Convert<K, K> for Pass
   fn get(self, key: K) -> K = key
 
@@ -60,7 +60,7 @@ trait Exact
   fn score(self) -> i32
 trait General
   fn score(self) -> i32
-object Pair<A, B> { first: A, second: B }
+obj Pair<A, B> { priv first: A, priv second: B }
 impl<A, B> Exact for Pair<A, B>
   fn score(self) -> i32 = 42
 impl<T: Exact> General for T
@@ -70,7 +70,7 @@ pub fn receiver() -> i32 = Pair { first: 1, second: true }.score()
 
 trait Wrap<T>
   fn wrap<U>(self, value: T, tag: U) = (value, tag)
-object Adapter {}
+obj Adapter {}
 impl<T> Wrap<T> for Adapter
 
 pub fn inferred_result() -> i32

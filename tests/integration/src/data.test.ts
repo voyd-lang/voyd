@@ -1,5 +1,6 @@
 import {
   createSdk,
+  grant,
   type CompileSuccessResult,
   type EffectHandler,
 } from "@voyd-lang/sdk";
@@ -18,10 +19,10 @@ use std::msgpack::{ encode, decode }
 use std::json
 
 /// A chain element.
-pub object Node<T> {
+pub obj Node<T> {
   /// Original value.
-  pub item: T,
-  pub next?: Node<T>
+  item: T,
+  next?: Node<T>
 }
 
 type Roots = { numbers: Node<i32>, texts: Node<String> }
@@ -75,7 +76,7 @@ pub fn layouts() -> Array<Shape>
     inspect<{ a: Node<Forward>, b: Node<Reverse> }>()
   ]
 
-pub object Identifier { raw: i32 }
+pub obj Identifier { priv raw: i32 }
 
 impl CustomDto<Identifier, i32> for Identifier
   fn write(value: Identifier) -> i32
@@ -99,7 +100,7 @@ pub fn choose(rows: Array<Reverse>, action: Action) -> Reverse
 @external(id: "tests:data/counter@1")
 pub fn increment(value: i32) -> i32
 
-object Counter { n: i32 }
+obj Counter { n: i32 }
 
 impl CustomDto<Counter, i32> for Counter
   fn write(value: Counter) -> i32
@@ -112,10 +113,10 @@ pub fn convert_counter(value: Counter) -> Result<Counter, json::JsonFailure>
   let text = json::encode<Counter>(value)?
   json::decode<Counter>(text)
 
-pub object Packet {
-  pub sequence: i64,
-  pub body: Bytes,
-  pub items: Array<Action>
+pub obj Packet {
+  sequence: i64,
+  body: Bytes,
+  items: Array<Action>
 }
 
 @effect(id: "voyd.tests.data")
@@ -164,7 +165,7 @@ pub fn stored_shape() -> Shape
 pub fn stored_data() -> Result<DataValue, DecodeError>
   encode_data<Identifier>(stored())
 
-object Private { secret: i32 }
+obj Private { priv secret: i32 }
 type Hidden = Private | Action::Stop
 
 pub fn hidden() -> Optional<Shape>
@@ -214,7 +215,7 @@ pub fn read_payload(bytes: Bytes, ignore: bool) -> Result<Payload, DecodeError>
   else:
     decode<Payload>(bytes)
 
-pub object Branch { children: Array<Branch> }
+pub obj Branch { priv children: Array<Branch> }
 
 impl CustomDto<Branch, Array<Branch>> for Branch
   fn write(value: Branch) -> Array<Branch>
@@ -313,7 +314,7 @@ describe.each([false, true])("data through Wasm (optimize=%s)", (optimize) => {
       await program.run({
         entryName: "choose",
         args: [rows, { $variant: "Store", id: 1 }],
-        adapters: [adapter],
+        grants: [grant.adapter(adapter)],
       }),
     ).toEqual(rows[1]);
   });
@@ -348,7 +349,7 @@ describe.each([false, true])("data through Wasm (optimize=%s)", (optimize) => {
     const result = await program.run({
       entryName: "convert_counter",
       args: [2],
-      adapters: [adapter],
+      grants: [grant.adapter(adapter)],
     });
     // Host read, JSON write, JSON read, host write.
     expect(calls).toEqual([2, 3, 4, 5]);
@@ -408,7 +409,7 @@ describe.each([false, true])("data through Wasm (optimize=%s)", (optimize) => {
       program.run({
         entryName: "via_host",
         args: [arg],
-        handlers: { "voyd.tests.data.exchange": exchange },
+        grants: [grant.handler("voyd.tests.data.exchange", exchange)],
       });
     const bad = {
       ...packet,

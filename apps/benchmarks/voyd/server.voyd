@@ -1,7 +1,7 @@
 use pkg::web::all
 
-object Product { pub id: i32, pub price: i32, pub stock: i32 }
-object Quote {
+obj Product { pub id: i32, pub price: i32, pub stock: i32 }
+obj Quote {
   pub items: i32,
   pub subtotal: i32,
   pub discount: i32,

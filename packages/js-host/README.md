@@ -15,11 +15,11 @@ instance, including its constants and task group.
 
 ```ts
 import { createSdk } from "@voyd-lang/sdk";
-import { runWasm } from "@voyd-lang/js-host";
+import { grant, runWasm } from "@voyd-lang/js-host";
 
 const program = await createSdk().compile({
   source: `
-@effect(id: "example.lookup")
+@capability(id: "example.lookup")
 pub trait Lookup
   @operation(id: "example.lookup.read")
   fn read(self, key: i32) -> i32
@@ -34,9 +34,9 @@ const answer = await runWasm({
   wasm: program.wasm,
   entryName: "main",
   args: [40],
-  handlers: {
-    "example.lookup.read": async (control, key) => control.resume(key + 1),
-  },
+  grants: [
+    grant.handler("example.lookup.read", async (control, key) => control.resume(key + 1)),
+  ],
 });
 console.log(answer); // 42
 ```
@@ -50,26 +50,32 @@ to serialize a host result with the same conventions.
 
 ## Grant host operations
 
-- Each handler key is the stable operation ID. The optional
-  `handlersByLabelSuffix` map accepts unambiguous qualified label suffixes.
-  The first handler argument supplies `operation`, `span`, `signal` and
-  one-shot response methods. Subsequent arguments are validated host values.
+- Use `grant.operation(binding, fn)` to receive the operation's arguments
+  and return a value or a promise.
+- Bind a continuation handler to a stable operation ID or a generated
+  operation with `grant.handler`. Its first argument supplies `operation`,
+  `span`, `signal` and one-shot response methods. Subsequent arguments are
+  the operation's validated host values.
 - Return the exact token from `control.resume(value)` to continue. Tail
   operations also accept `control.tail(value)`. Use `control.end(result)`
   to complete the public entry and cancel remaining work in its run. A handler
   may return a promise for its token. Pass `control.signal` to cancellable I/O.
-- Pass `clock: systemClock` to grant standard time operations. For tests, pass
-  `createDeterministicRuntime()` and drive its clock with `advanceBy(ms)`,
+- Pass `grant.time(systemClock)` to grant standard time operations. For tests,
+  bind `grant.time(clock)` to a clock created with `createDeterministicRuntime()`.
+  Advance it with `advanceBy(ms)`,
   `advanceTo(ms)` or `runUntilIdle()`. Equal deadlines wake in FIFO order.
-- For a package external, pass one matching adapter in `adapters` and list
-  every declared capability ID in `capabilities`. Inspect required interfaces
-  with `externalContracts(readArtifact(module))`. Low-level host extensions can
+- Use `grant.external(selector, provider, { capabilities, grants })` for one
+  external or `grant.adapter(provider, { functions, capabilities, grants })`
+  for a group. Portable providers only receive their delegated handlers.
+  Use `inspectArtifact(readArtifact(module))` to see possible requests.
+  Low-level host extensions can
   supply trusted `primitives` to handle platform requests such as web routing.
 
 The host grants no ambient I/O. Treat adapters, handlers, extension code and
 compiled Wasm as trusted. Run untrusted workloads in a separate worker or
 process with resource limits. Cooperative cancellation cannot interrupt a
-CPU-bound Wasm loop or force third-party JavaScript to stop.
+CPU-bound Wasm loop or force third-party JavaScript to stop. The SDK provides
+worker execution and deadlines. This in-process host rejects those options.
 
 ## Prepare a closed callback
 
@@ -85,7 +91,7 @@ schema before choosing this entry. Pass one number per input slot, using
 `0` and `1` for booleans. `prepared.scalar.invoke(numbers)` returns one list
 of result numbers, even for a single scalar. The instance keeps the captures.
 Do not retry a failed call through another entry. A callback can update a
-shared reference before raising a panic. See the [ABI](../../docs/rewrite/abi.md)
+shared reference before raising a panic. See the [ABI](../../docs/architecture/wasm-abi.md)
 for the versioned contract.
 
 ## Observe a run

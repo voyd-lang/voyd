@@ -83,6 +83,11 @@ async function checkReference(page) {
   await page
     .getByRole("heading", { name: "Mutable parameters", exact: true })
     .waitFor();
+  await page.goto("docs/?p=language");
+  const article = page.getByRole("article");
+  await article.getByRole("link", { name: "Standard library" }).click();
+  await article.getByRole("link", { name: "host grant" }).click();
+  await article.getByRole("heading", { name: "Host access" }).waitFor();
   await page.getByRole("link", { name: "Std Docs" }).click();
   await page.getByText("std::vx", { exact: true }).first().waitFor();
 }

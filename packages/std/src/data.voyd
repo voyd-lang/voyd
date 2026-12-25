@@ -1,59 +1,59 @@
 //! Provider-independent data values, validation, and custom representations.
 
-pub object DataNull {}
-pub object DataBool { pub value: bool }
-pub object DataI32 { pub value: i32 }
-pub object DataI64 { pub value: i64 }
-pub object DataF32 { pub value: f32 }
-pub object DataF64 { pub value: f64 }
-pub object DataString { pub value: String }
-pub object DataBytes { pub value: Bytes }
+pub obj DataNull {}
+pub obj DataBool { value: bool }
+pub obj DataI32 { value: i32 }
+pub obj DataI64 { value: i64 }
+pub obj DataF32 { value: f32 }
+pub obj DataF64 { value: f64 }
+pub obj DataString { value: String }
+pub obj DataBytes { value: Bytes }
 
 /// A dynamic field. Keeping the list in order lets decoders detect duplicate names.
-pub object DataField { pub name: String, pub value: DataValue }
-pub object DataArray { pub values: Array<DataValue> }
-pub object DataObject { pub fields: Array<DataField> }
-pub object DataVariant { pub name: String, pub fields: Array<DataField> }
+pub obj DataField { name: String, value: DataValue }
+pub obj DataArray { values: Array<DataValue> }
+pub obj DataObject { fields: Array<DataField> }
+pub obj DataVariant { name: String, fields: Array<DataField> }
 
 pub type DataValue = DataNull | DataBool | DataI32 | DataI64 | DataF32 | DataF64 | DataString | DataBytes | DataArray | DataObject | DataVariant
 
 /// Application-defined reason for rejecting an otherwise valid representation.
-pub object CustomDtoError { pub code: String, pub message: String }
+pub obj CustomDtoError { code: String, message: String }
 
 /// One representation shared by shape inspection, typed codecs and the host.
 pub trait CustomDto<T, Representation>
   fn write(value: T) -> Representation
   fn read(value: Representation) -> Result<T, CustomDtoError>
 
-pub object IgnoreUnknownFields {}
-pub object RejectUnknownFields {}
+pub obj IgnoreUnknownFields {}
+pub obj RejectUnknownFields {}
 pub type UnknownFieldPolicy = IgnoreUnknownFields | RejectUnknownFields
-pub object DecodeOptions { pub unknown_fields: UnknownFieldPolicy }
+pub obj DecodeOptions { unknown_fields: UnknownFieldPolicy }
 
 /// Reject extra input fields unless the caller explicitly allows them.
 pub fn default_decode_options() -> DecodeOptions
   DecodeOptions { unknown_fields: RejectUnknownFields {} }
 
-pub object MissingField {}
-pub object UnknownField {}
-pub object TypeMismatch {}
-pub object DuplicateField {}
-pub object InvalidVariant {}
-pub object InvalidShapeReference {}
-pub object InvalidEncoding {}
-pub object LimitExceeded {}
-pub object CustomDtoFailure { pub cause: CustomDtoError }
+pub obj MissingField {}
+pub obj UnknownField {}
+pub obj TypeMismatch {}
+pub obj DuplicateField {}
+pub obj InvalidVariant {}
+pub obj InvalidShapeReference {}
+pub obj InvalidEncoding {}
+pub obj LimitExceeded {}
+pub obj CustomDtoFailure { cause: CustomDtoError }
 
 pub type DecodeErrorKind = MissingField | UnknownField | TypeMismatch | DuplicateField | InvalidVariant | InvalidShapeReference | InvalidEncoding | LimitExceeded | CustomDtoFailure
 
 /// A structural or codec failure. Paths start at $ and include fields and indices.
-pub object DecodeError {
-  pub kind: DecodeErrorKind,
-  pub category: String,
-  pub path: String,
-  pub expected: String,
-  pub actual: String,
-  pub message: String
+pub obj DecodeError {
+  kind: DecodeErrorKind,
+  category: String,
+  path: String,
+  expected: String,
+  actual: String,
+  message: String
 }
 
 /// Convert a typed value to its dynamic representation.

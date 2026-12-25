@@ -27,6 +27,12 @@
     }
   },
   "exports": {
+    "./grants": {
+      "types": "./dist/host/generated/grants.d.ts",
+      "voyd-source": "./host/generated/grants.ts",
+      "import": "./dist/host/generated/grants.js",
+      "default": "./dist/host/generated/grants.js"
+    },
     "./adapter": {
       "types": "./dist/host/node/adapter.d.ts",
       "voyd-source": "./host/node/adapter.ts",

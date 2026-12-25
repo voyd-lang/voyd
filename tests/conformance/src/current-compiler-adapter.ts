@@ -1,4 +1,9 @@
-import { createSdk, VoydPanic, type EffectHandler } from "@voyd-lang/sdk";
+import {
+  createSdk,
+  grant,
+  VoydPanic,
+  type EffectHandler,
+} from "@voyd-lang/sdk";
 import type {
   ConformanceCompileResult,
   ConformanceCompilerAdapter,
@@ -39,20 +44,26 @@ export const createCurrentCompilerAdapter = (): ConformanceCompilerAdapter => {
         program: {
           async run({ entryName, host }) {
             const interactions: ConformanceHostInteraction[] = [];
-            const handlersByLabelSuffix = Object.fromEntries(
-              Object.entries(host?.effects ?? {}).map(([label, response]) => [
-                label,
-                createEffectHandler({ label, response, interactions }),
-              ]),
-            );
-
             try {
-              const value = await result.run({
-                entryName,
-                ...(Object.keys(handlersByLabelSuffix).length > 0
-                  ? { handlersByLabelSuffix }
-                  : {}),
-              });
+              const grants = Object.entries(host?.effects ?? {}).map(
+                ([label, response]) => {
+                  // Portable fixtures name a trait and member. Resolve this
+                  // pair only inside the selected entry, then grant the ID.
+                  const matches = result
+                    .inspect({ entryName })
+                    .operations.filter(
+                      (op) =>
+                        op.label.split("::").slice(-2).join("::") === label,
+                    );
+                  if (matches.length !== 1)
+                    throw new Error("Expected one operation for " + label);
+                  return grant.handler(
+                    matches[0]!.id,
+                    createEffectHandler({ label, response, interactions }),
+                  );
+                },
+              );
+              const value = await result.run({ entryName, grants });
               return { success: true, value, interactions };
             } catch (error) {
               return {

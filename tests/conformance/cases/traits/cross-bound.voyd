@@ -1,6 +1,6 @@
 trait Accept<T>
 impl Accept<String> for i32
-object Pass<V> { v: V }
+obj Pass<V> { priv v: V }
 trait Echo<A>
   fn echo(self, value:A) -> A
 impl<T,V: Accept<T>> Echo<T> for Pass<V>

@@ -5,7 +5,7 @@ Run on a quiet machine with Node 26, built workspaces, Python 3, Rust 1.99.1 and
 ```sh
 node apps/benchmarks/adapters/build.mjs
 python3 apps/benchmarks/adapters/run.py > observations.csv
-python3 apps/benchmarks/adapters/run.py --match docs/rewrite/adapters/json.csv > matched.csv
+python3 apps/benchmarks/adapters/run.py --match apps/benchmarks/results/adapters/json.csv > matched.csv
 python3 apps/benchmarks/adapters/run.py --startup > startup.csv
 python3 apps/benchmarks/adapters/run.py --sizes > sizes.csv
 node apps/benchmarks/adapters/allocations.mjs > allocations.csv
@@ -17,4 +17,4 @@ Use `--match` for equal-work CPU and memory comparisons. Very short matched loop
 
 The separate allocation probe counts calls and requested bytes including reallocations in the Rust providers, excluding warmup. It exercises the same operations through the JavaScript host. These counters cover neither host heaps nor Voyd GC. Instrumentation stays out of timed binaries.
 
-Run `python3 apps/benchmarks/adapters/report.py` to check the committed data and reproduce the medians in the [Bunny report](../../../docs/rewrite/adapter-performance.md). Pass a different results directory as the first argument to compare a fresh set of six-round runs. The original transport and baseline driver are preserved in commit `936f5b74`.
+Run `python3 apps/benchmarks/adapters/report.py` to check the committed data and reproduce the medians in the [Bunny report](../results/adapter-performance.md). Pass a different results directory as the first argument to compare a fresh set of six-round runs. The original transport and baseline driver are preserved in commit `936f5b74`.

@@ -1,4 +1,8 @@
-import type { RunOptions } from "@voyd-lang/js-host";
+import type {
+  RunOptions,
+  SandboxOptions,
+  LifecycleOptions,
+} from "@voyd-lang/js-host";
 import type { Artifact } from "@voyd-lang/lib/abi.js";
 
 export type TestCase = Artifact["tests"][number];
@@ -23,10 +27,11 @@ export type TestEvent =
 export type TestReporter = {
   onEvent(event: TestEvent): void | Promise<void>;
 };
-export type TestRunOptions = Omit<RunOptions, "args" | "entryName"> & {
-  filter?: (test: TestCase) => boolean;
-  reporter?: TestReporter;
-};
+export type TestRunOptions = SandboxOptions &
+  LifecycleOptions & {
+    filter?: (test: TestCase) => boolean;
+    reporter?: TestReporter;
+  };
 
 export const runTests = async (
   cases: readonly TestCase[],

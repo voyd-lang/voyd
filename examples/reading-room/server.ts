@@ -34,6 +34,7 @@ export async function serveReadingRoom(
     ...options,
     entryPath: join(root, "src/main.voyd"),
     client: client.code,
+    exposeOpenApi: true,
     onRequestError: (error, { method, path }) =>
       console.error(method, path, error),
   });

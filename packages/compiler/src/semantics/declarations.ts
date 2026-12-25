@@ -142,7 +142,11 @@ function checkImplementation(
     const constraints = [...env.values()].map((t) => t.bound?.id ?? "");
     const owner = normalize(JSON.stringify([target.id, constraints]), env);
     for (const method of methods)
-      checkOverload(overloads, "impl " + owner, signature(world, method));
+      checkOverload(
+        overloads,
+        module.name + " impl " + owner,
+        signature(world, method),
+      );
     return;
   }
   const localTarget =
@@ -165,6 +169,13 @@ function checkImplementation(
         "trait",
       );
   }
+  const hidden = decl.methods.find((method) => method.priv);
+  if (hidden && trait.origin?.decl.pub)
+    fail(
+      hidden.span,
+      "An implementation cannot make a public trait requirement private",
+      "trait",
+    );
   const provided = checkMethods(world, methods);
   const missing = new Map(provided.map((s) => [methodKey(s), s]));
   for (const req of catalog.requirements(trait)) {

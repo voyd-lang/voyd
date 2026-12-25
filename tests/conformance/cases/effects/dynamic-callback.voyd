@@ -7,7 +7,7 @@ fn read(): Clock -> i32
 trait Action
   fn apply(self, x: i32, work: fn(i32) -> i32) -> i32
 
-object Worker {}
+obj Worker {}
 
 impl Action for Worker
   fn apply(self, x: i32, work: fn(i32) -> i32) -> i32

@@ -2,19 +2,19 @@
 
 /// Presentation fields recognized by the Markdown renderer.
 /// A present checked field represents a disabled task-list checkbox.
-pub object StaticAttrs {
-  pub title?: String,
-  pub href?: String,
-  pub class?: String,
-  pub start?: i32,
-  pub align?: String,
-  pub checked?: bool
+pub obj StaticAttrs {
+  title?: String,
+  href?: String,
+  class?: String,
+  start?: i32,
+  align?: String,
+  checked?: bool
 }
 
 /// Each element consumes the last child_count complete subtrees, in order.
 pub union StaticHtmlNode
-  Text { pub value: String }
-  Element { pub tag: String, pub attrs: StaticAttrs, pub child_count: i32 }
+  Text { value: String }
+  Element { tag: String, attrs: StaticAttrs, child_count: i32 }
 
 /// A forest in postorder. Empty input produces an empty array.
 pub type StaticHtml = Array<StaticHtmlNode>

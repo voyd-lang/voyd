@@ -92,7 +92,7 @@ for (const optimize of [false, true]) {
       const result = compile({
         entryPath: "src/main.voyd",
         optimize,
-        source: `object Pair { x: i32, y: i32 }
+        source: `obj Pair { x: i32, y: i32 }
 pub fn rotate(n: i32) -> i32
   var p = Pair { x: 1, y: 2 }
   for i in 0..<n:
@@ -205,7 +205,7 @@ pub fn nested() -> i32
 trait Total
   fn total(self) -> i32
   fn bump(~self) -> void
-object Holder { n: i32 }
+obj Holder { n: i32 }
 impl Total for Holder
   fn total(self) -> i32 = self.n
   fn bump(~self) -> void

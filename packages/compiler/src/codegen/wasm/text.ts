@@ -45,6 +45,12 @@ export function text(r: Names): string {
     (func $text.cast (param $type i32) (param $x eqref) (result eqref)
       (call $text.view (local.get $type) (local.get $x) (i32.const 0) (call $byteLen (local.get $x))))
 
+    (func $op.string_owned (param $s i32) (param $a eqref) (result eqref)
+      (local $source eqref)
+      (local.set $source (call $at (local.get $a) (i32.const 0)))
+      (call $text (call $siteType (local.get $s)) (call $byteSnapshot (local.get $source))
+        (i32.const 0) (call $byteLen (local.get $source))))
+
     ${viewOps
       .map(
         (op) => `
@@ -144,23 +150,40 @@ function append(r: Names): string {
         (call $unbox.i32 (call $at (local.get $a) (i32.const 1))))
       (ref.null eq))
 
+    (func $op.byte_buffer_extend (param $s i32) (param $a eqref) (result eqref)
+      (call $bytes.extend (call $at (local.get $a) (i32.const 0)) (call $at (local.get $a) (i32.const 1)))
+      (ref.null eq))
+
+    (func $bytes.extend (param $place eqref) (param $bytes eqref)
+      (local $v (ref $TextSpan)) (local $n i32) (local $count i32)
+      (local.set $count (call $byteLen (local.get $bytes)))
+      (if (i32.eqz (local.get $count)) (then (return)))
+      (local.set $v (call $text.span (call $read (local.get $place))))
+      (local.set $n (struct.get $TextSpan $length (local.get $v)))
+      (local.set $v (call $bytes.resize (local.get $place) (local.get $v)
+        (i32.add (local.get $n) (local.get $count))))
+      (call $copyBytes (struct.get $TextSpan $bytes (local.get $v)) (local.get $n)
+        (local.get $bytes) (i32.const 0) (local.get $count)))
+
     (func $bytes.push (param $s i32) (param $place eqref) (param $b i32)
-      (local $v (ref $TextSpan)) (local $n i32) (local $replace i32)
+      (local $v (ref $TextSpan)) (local $n i32)
       (if (i32.gt_u (local.get $b) (i32.const 255))
         (then (call $fail (local.get $s) (i32.const ${r.id("Byte is out of range")}))))
       (local.set $v (call $text.span (call $read (local.get $place))))
       (local.set $n (struct.get $TextSpan $length (local.get $v)))
-      (local.set $replace
-        (i32.or (struct.get $TextSpan $shared (local.get $v))
-          (i32.or (i32.eqz (struct.get $TextSpan $tail (local.get $v)))
-            (i32.eq (local.get $n) (array.len (struct.get $TextSpan $bytes (local.get $v)))))))
-      (if (local.get $replace)
-        (then (local.set $v (call $text.extend (struct.get $TextSpan $type (local.get $v))
-          (local.get $v) (i32.add (local.get $n) (i32.const 1)))))
-        (else (struct.set $TextSpan $length (local.get $v) (i32.add (local.get $n) (i32.const 1)))))
-      (array.set $Bytes (struct.get $TextSpan $bytes (local.get $v)) (local.get $n) (local.get $b))
-      (if (local.get $replace)
-        (then (call $write (local.get $place) (local.get $v)))))
+      (local.set $v (call $bytes.resize (local.get $place) (local.get $v) (i32.add (local.get $n) (i32.const 1))))
+      (array.set $Bytes (struct.get $TextSpan $bytes (local.get $v)) (local.get $n) (local.get $b)))
+
+    (func $bytes.resize (param $place eqref) (param $v (ref $TextSpan)) (param $n i32) (result (ref $TextSpan))
+      (if (i32.or (struct.get $TextSpan $shared (local.get $v))
+            (i32.or (i32.eqz (struct.get $TextSpan $tail (local.get $v)))
+              (i32.gt_u (local.get $n) (array.len (struct.get $TextSpan $bytes (local.get $v))))))
+        (then
+          (local.set $v (call $text.extend (struct.get $TextSpan $type (local.get $v))
+            (local.get $v) (local.get $n)))
+          (call $write (local.get $place) (local.get $v)))
+        (else (struct.set $TextSpan $length (local.get $v) (local.get $n))))
+      (local.get $v))
   `;
 }
 

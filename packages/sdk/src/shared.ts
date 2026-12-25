@@ -6,14 +6,32 @@ import {
 } from "@voyd-lang/compiler";
 import {
   externalContracts,
-  measureWasm,
-  runManaged,
-  runWasm,
+  type ManagedRun,
+  type Metrics,
+  type SandboxOptions,
+  type Inspection,
+  type InspectOptions,
+  inspectArtifact,
+  readArtifact,
   type RunOptions,
 } from "@voyd-lang/js-host";
-import type { Operation } from "@voyd-lang/lib/abi.js";
-import { runTests, type TestRunOptions, type TestRunSummary } from "./tests.js";
+import { type TestRunOptions, type TestRunSummary } from "./tests.js";
+import {
+  createSandbox,
+  direct,
+  invocation,
+  type Executable,
+  type RunIsolated,
+  type Sandbox,
+} from "./sandbox.js";
+export type { Sandbox, Executable, SandboxTestOptions } from "./sandbox.js";
 import { SourceError, type SourceLoader } from "./sources.js";
+import {
+  capabilityDeclarations,
+  publicExternals,
+  type CapabilityDeclaration,
+} from "./bindings.js";
+export type { CapabilityDeclaration } from "./bindings.js";
 
 export type { Analysis, Artifact, Diagnostic, Span } from "@voyd-lang/compiler";
 export type { EffectHandler, RunOptions } from "@voyd-lang/js-host";
@@ -58,16 +76,27 @@ export type CompileSuccessResult = Extract<
   { success: true }
 > & {
   tests: Artifact["tests"];
-  effects: EffectsInfo;
-  external: { functions: ReturnType<typeof externalContracts> };
+  /** Compiled instructions shared across fresh instances. */
+  readonly module: WebAssembly.Module;
+  /** Public, concrete host contracts for generation, including unused members. */
+  readonly capabilities: CapabilityDeclaration[];
+  external: {
+    /** Every external site, including private calls and dependencies. */
+    functions: ReturnType<typeof externalContracts>;
+    /** Only the interfaces exported by this package. */
+    declarations: ReturnType<typeof externalContracts>;
+  };
   run<T = unknown>(options: RunOptions): Promise<T>;
-  runManaged(options: RunOptions): ReturnType<typeof runManaged>;
-  measure(options: RunOptions): ReturnType<typeof measureWasm>;
+  runManaged(options: RunOptions): ManagedRun;
+  inspect(options?: InspectOptions): Inspection;
+  measure(options: RunOptions): Promise<Metrics & { value: unknown }>;
   runTests(options?: TestRunOptions): Promise<TestRunSummary>;
 };
 export type CompileFailureResult = Extract<CompilerResult, { success: false }>;
 export type CompileResult = CompileSuccessResult | CompileFailureResult;
 export type VoydSdk = {
+  sandbox(options?: SandboxOptions): Sandbox;
+  inspect(program: Executable, options?: InspectOptions): Promise<Inspection>;
   compile(options: CompileOptions): Promise<CompileResult>;
   run<T = unknown>(
     options: RunOptions & { wasm: Uint8Array | WebAssembly.Module },
@@ -77,6 +106,7 @@ export type VoydSdk = {
 export const createCore = (
   load: SourceLoader,
   options: CreateSdkOptions,
+  isolate: RunIsolated,
 ): VoydSdk => {
   if (
     options.compilerCache !== undefined &&
@@ -91,6 +121,9 @@ export const createCore = (
   const parseCache: CompilerOptions["parseCache"] =
     options.compilerCache === "none" ? undefined : new Map();
   return {
+    sandbox: (options = {}) => createSandbox(options, isolate),
+    inspect: (program, selection) =>
+      createSandbox({}, isolate).inspect(program, selection),
     async compile(request) {
       try {
         const inputs = load(request);
@@ -102,14 +135,20 @@ export const createCore = (
             else parseCache.delete(file);
           }
         }
-        return result.success ? executable(result) : result;
+        return result.success ? executable(result, isolate) : result;
       } catch (error) {
         if (error instanceof SourceError) return failure(error);
         throw error;
       }
     },
-    run: <T>(request: Parameters<typeof runWasm>[0]) =>
-      runWasm(request) as Promise<T>,
+    async run<T>(
+      request: RunOptions & { wasm: Uint8Array | WebAssembly.Module },
+    ) {
+      return direct(request, isolate, "wasm").run<T>(
+        request.wasm,
+        invocation(request),
+      );
+    },
   };
 };
 
@@ -132,51 +171,43 @@ const failure = (error: SourceError): CompileFailureResult => {
 
 const executable = async (
   result: Extract<CompilerResult, { success: true }>,
+  isolate: RunIsolated,
 ): Promise<CompileSuccessResult> => {
   const { artifact, wasm } = result;
   // Share compiled instructions across invocations. Each host gets a fresh
   // instance, including each native test in the same compilation.
   const module = await WebAssembly.compile(wasm as Uint8Array<ArrayBuffer>);
-  const run = <T>(options: RunOptions): Promise<T> =>
-    runWasm({ ...options, wasm: module }) as Promise<T>;
   return {
     ...result,
     tests: artifact.tests,
-    effects: describeEffects(artifact),
-    get external() {
-      return { functions: externalContracts(artifact) };
+    module,
+    get capabilities() {
+      return capabilityDeclarations(result);
     },
-    run,
-    runManaged: (options) => runManaged({ ...options, wasm: module }),
-    measure: (options) => measureWasm({ ...options, wasm: module }),
-    runTests: (options) => runTests(artifact.tests, run, options),
-  };
-};
-
-export type EffectsInfo = {
-  table: { ops: Operation[] };
-  findUniqueOpByLabelSuffix(label: string): Operation;
-};
-
-const describeEffects = (artifact: Artifact): EffectsInfo => {
-  const operations = new Map<string, Operation>();
-  for (const { operation } of artifact.sites) {
-    if (operation && !operation.external)
-      operations.set(operation.id, operation);
-  }
-  const ops = [...operations.values()];
-  return {
-    table: { ops },
-    findUniqueOpByLabelSuffix(label) {
-      const matches = ops.filter(
-        (op) => op.label === label || op.label.endsWith(`::${label}`),
-      );
-      if (matches.length !== 1) {
-        throw new Error(
-          `Expected one operation matching ${label}, found ${matches.length}`,
-        );
-      }
-      return matches[0]!;
+    get external() {
+      const functions = externalContracts(artifact);
+      return {
+        functions,
+        declarations: publicExternals(result.analysis, functions),
+      };
+    },
+    inspect: (options) => inspectArtifact(readArtifact(module), options),
+    async run<T>(options: RunOptions) {
+      return direct(options, isolate).run<T>(module, invocation(options));
+    },
+    runManaged: (options) =>
+      direct(options, isolate).runManaged(module, invocation(options)),
+    async measure(options) {
+      return direct(options, isolate).measure(module, invocation(options));
+    },
+    async runTests(options = {}) {
+      const { filter, reporter, signal, onDetachedFailure } = options;
+      return direct(options, isolate, "test").runTests(module, {
+        filter,
+        reporter,
+        signal,
+        onDetachedFailure,
+      });
     },
   };
 };

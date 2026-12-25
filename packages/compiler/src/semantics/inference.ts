@@ -67,7 +67,7 @@ export function inferHints(
       try {
         const type = known ?? probeType(b, node, target);
         if (type.id !== "never" && !b.unresolved(type))
-          inferArgument(parameter, type, { slots: hints, contextual });
+          inferArgument(parameter, type, { body: b, slots: hints, contextual });
         return false;
       } catch (error) {
         if (!(error instanceof CompileError)) throw error;
@@ -93,7 +93,11 @@ function probeType(b: Body, node: Expr, target: Ty) {
 export function inferArgument(
   p: Parameter,
   source: Ty,
-  { slots, contextual }: { slots: Slots; contextual?: boolean },
+  {
+    body,
+    slots,
+    contextual,
+  }: { body: Body; slots: Slots; contextual?: boolean },
 ) {
   if (p.decl.optional && source.id === "None") return;
   const payload = p.decl.optional
@@ -101,7 +105,18 @@ export function inferArgument(
       (source.origin?.id === "Some" ? source.args[0] : undefined))
     : undefined;
   const match = contextual ? infer : inferShape;
-  match(p.type, payload ?? source, slots);
+  const actual = payload ?? source;
+  match(p.type, actual, slots);
+  // A conversion to a trait parameter can supply the element type for a
+  // later callback even when the argument has a different nominal type.
+  // Only a unique witness can contribute evidence.
+  if (p.type.kind === "trait" && !body.unresolved(actual)) {
+    const target = substitute(body.types, p.type, slots);
+    if (body.unresolved(target)) {
+      const witness = inferWitness(body, actual, target);
+      if (witness) match(target, witness, slots);
+    }
+  }
 }
 
 /** A grouped literal is checked field-by-field against the same label types
