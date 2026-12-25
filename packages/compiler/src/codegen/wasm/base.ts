@@ -10,11 +10,12 @@ export function base(r: Names): string {
     (type $Ints (array (mut i32)))
     (type $Bytes (array (mut i8)))
     (type $Obj (sub (struct ${objectFields})))
+    (type $Payload (sub final $Obj (struct ${objectFields} (field $data (mut eqref)))))
     (type $Scalar (struct (field $type i32) (field $bits i64)))
     (type $Foreign (struct (field $value externref)))
 
     (func $obj (param $kind i32) (param $type i32) (param $data eqref) (result eqref)
-      (struct.new $Obj (local.get $kind) (local.get $type) (local.get $data) (i32.const 0)))
+      (struct.new $Payload (local.get $kind) (local.get $type) (i32.const 0) (local.get $data)))
     (func $kind (param $v eqref) (result i32)
       (if (ref.is_null (local.get $v)) (then (return (i32.const ${Kind.Void}))))
       (if (ref.test (ref $Scalar) (local.get $v)) (then (return (i32.const ${Kind.Scalar}))))
@@ -25,9 +26,9 @@ export function base(r: Names): string {
         (then (return (struct.get $Scalar $type (ref.cast (ref $Scalar) (local.get $v))))))
       (struct.get $Obj $type (ref.cast (ref $Obj) (local.get $v))))
     (func $data (param $v eqref) (result eqref)
-      (struct.get $Obj $data (ref.cast (ref $Obj) (local.get $v))))
+      (struct.get $Payload $data (ref.cast (ref $Payload) (local.get $v))))
     (func $setData (param $v eqref) (param $data eqref)
-      (struct.set $Obj $data (ref.cast (ref $Obj) (local.get $v)) (local.get $data)))
+      (struct.set $Payload $data (ref.cast (ref $Payload) (local.get $v)) (local.get $data)))
     (func $shared (param $v eqref) (result i32)
       (struct.get $Obj $shared (ref.cast (ref $Obj) (local.get $v))))
     (func $mark (param $v eqref)
@@ -56,7 +57,7 @@ export function base(r: Names): string {
 // snapshot operations still use the same header without an outer wrapper.
 export const objectFields = `
   (field $kind i32) (field $type i32)
-  (field $data (mut eqref)) (field $shared (mut i32))`;
+  (field $shared (mut i32))`;
 
 function scalarAccessors(r: Names) {
   const bits =

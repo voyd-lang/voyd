@@ -19,6 +19,9 @@ export function storage(r: Names): string {
     (func $table.capacity (param $t (ref null $Table)) (result i32)
       (array.len (struct.get $Table $hashes (local.get $t))))
 
+    (func $table.limit (param $capacity i32) (result i32)
+      (i32.mul (i32.shr_u (local.get $capacity) (i32.const 2)) (i32.const 3)))
+
     (func $table.slots (param $type i32) (param $n i32) (result eqref)
       (if (i32.eqz (local.get $type)) (then (return (ref.null eq))))
       (if (result eqref) (i32.eq (local.get $type) (i32.const ${r.id("i32")}))

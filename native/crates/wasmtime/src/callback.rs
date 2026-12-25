@@ -12,7 +12,7 @@ use std::rc::Rc;
 use voyd_abi::{
     Signature,
     data::{self, failure, field_path, mismatch},
-    scalar::{Layout, Shape},
+    scalar::{Input, Lane, Layout, Shape},
 };
 use voyd_runtime::{Closure, Outcome};
 use wasmtime::{Func, Val};
@@ -25,9 +25,9 @@ pub struct Callback {
 }
 
 pub(super) struct Entry {
-    layout: Layout,
+    pub(super) layout: Layout,
     start: Func,
-    writers: Vec<Func>,
+    writers: Vec<Writer>,
     project: Option<Func>,
     suspending: bool,
 }
@@ -100,10 +100,21 @@ impl Entry {
         };
         let start = export(name)?;
         let project = request.map(|r| export(&r.project)).transpose()?;
+        let batches = request.map(|r| r.writers4.as_slice()).unwrap_or_default();
+        ensure!(
+            batches.is_empty() || batches.len() == layout.vectors,
+            "Invalid batch writer count"
+        );
         let writers = request
             .into_iter()
             .flat_map(|r| &r.writers)
-            .map(export)
+            .enumerate()
+            .map(|(i, key)| {
+                Ok(Writer {
+                    single: export(key)?,
+                    batch: batches.get(i).map(&mut export).transpose()?,
+                })
+            })
             .collect::<Result<Vec<_>>>()?;
         ensure!(
             writers.len() == layout.vectors,
@@ -138,11 +149,41 @@ impl Entry {
             )?,
             _ => bail!("Invalid callback arity"),
         }
+        self.invoke(t, &params)
+    }
+    pub fn start_scalars(
+        &self,
+        t: &mut Turn<'_>,
+        capture: &Handle,
+        input: &Input,
+    ) -> Result<Outcome<Handle>> {
+        ensure!(
+            input.scalars.len() == self.layout.inputs && input.vectors.len() == self.writers.len(),
+            "Invalid callback layout"
+        );
+        let mut params = Vec::with_capacity(1 + self.layout.inputs + self.layout.vectors);
+        params.push(as_val(t.local(capture)?));
+        params.extend(input.scalars.iter().map(lane));
+        for (index, rows) in input.vectors.iter().enumerate() {
+            let width = self.layout.widths[index];
+            ensure!(rows.len() % width == 0, "Incomplete callback row");
+            let count = rows.len() / width;
+            let vector = self.writers[index].write(t, count, width, |_, i, target| {
+                for (to, value) in target.iter_mut().zip(&rows[i * width..]) {
+                    *to = lane(value);
+                }
+                Ok(())
+            })?;
+            params.push(vector);
+        }
+        self.invoke(t, &params)
+    }
+    fn invoke(&self, t: &mut Turn<'_>, params: &[Val]) -> Result<Outcome<Handle>> {
         if self.project.is_none() {
-            return Ok(Outcome::Done(self.results(t, self.start, &params)?));
+            return Ok(Outcome::Done(self.results(t, self.start, params)?));
         }
         let mut result = [Val::I32(0)];
-        self.start.call(&mut t.roots, &params, &mut result)?;
+        self.start.call(&mut t.roots, params, &mut result)?;
         let Val::AnyRef(v) = result[0] else {
             bail!("Expected a request result")
         };
@@ -160,6 +201,53 @@ impl Entry {
         let mut results = vec![Val::I32(0); self.layout.results];
         function.call(&mut t.roots, args, &mut results)?;
         Ok(Handle::scalar(output(&self.layout.output, &results)?))
+    }
+}
+
+struct Writer {
+    single: Func,
+    batch: Option<Func>,
+}
+
+impl Writer {
+    fn write(
+        &self,
+        t: &mut Turn<'_>,
+        count: usize,
+        width: usize,
+        mut read: impl FnMut(&mut Turn<'_>, usize, &mut [Val]) -> Result<()>,
+    ) -> Result<Val> {
+        let vector = as_val(t.vec(count.try_into()?)?);
+        let capacity = if self.batch.is_some() && count >= 4 {
+            4
+        } else {
+            1
+        };
+        let mut args = vec![Val::I32(0); 2 + width * capacity];
+        args[0] = vector;
+        let mut i = 0;
+        while i < count {
+            let (store, size) = match self.batch {
+                Some(batch) if count - i >= 4 => (batch, 4),
+                _ => (self.single, 1),
+            };
+            let args = &mut args[..2 + width * size];
+            args[1] = Val::I32(i as i32);
+            for row in args[2..].chunks_exact_mut(width) {
+                read(t, i, row)?;
+                i += 1;
+            }
+            store.call(&mut t.roots, args, &mut [])?;
+        }
+        Ok(vector)
+    }
+}
+
+fn lane(value: &Lane) -> Val {
+    match value {
+        Lane::I32(n) => Val::I32(*n),
+        Lane::F32(n) => Val::F32(n.to_bits()),
+        Lane::F64(n) => Val::F64(n.to_bits()),
     }
 }
 
@@ -181,7 +269,7 @@ fn fill(
     value: &Value,
     lanes: &mut [Val],
     vectors: usize,
-    writers: &[Func],
+    writers: &[Writer],
 ) -> Result<()> {
     match shape {
         Shape::Scalar { ty, index } => {
@@ -208,15 +296,9 @@ fn fill(
             width,
         } => {
             let items = value.as_array().ok_or_else(|| mismatch("$"))?;
-            let vector = as_val(t.vec(items.len().try_into()?)?);
-            let mut args = vec![Val::I32(0); 2 + *width];
-            args[0] = vector;
-            for (i, item) in items.iter().enumerate() {
-                args[1] = Val::I32(i as i32);
-                fill(t, element, item, &mut args[2..], 0, &[])
-                    .map_err(|e| at(e, format!("$[{i}]")))?;
-                writers[*index].call(&mut t.roots, &args, &mut [])?;
-            }
+            let vector = writers[*index].write(t, items.len(), *width, |t, i, target| {
+                fill(t, element, &items[i], target, 0, &[]).map_err(|e| at(e, format!("$[{i}]")))
+            })?;
             lanes[vectors + *index] = vector;
         }
     }

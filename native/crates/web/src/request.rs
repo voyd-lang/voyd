@@ -14,6 +14,11 @@ use hyper::{
 use serde_json::{Map, Value, json};
 use voyd_abi::{FieldInfo, Metadata, data};
 
+pub enum Arguments {
+    Values(Vec<Value>),
+    Scalars(voyd_abi::scalar::Input),
+}
+
 pub struct Request {
     pub shape: Option<String>,
     groups: Vec<Group>,
@@ -133,9 +138,10 @@ impl Request {
         headers: &HeaderMap,
         body: Incoming,
         limit: usize,
-    ) -> Result<Vec<Value>> {
+        layout: Option<&voyd_abi::scalar::Layout>,
+    ) -> Result<Arguments> {
         if self.shape.is_none() {
-            return Ok(vec![]);
+            return Ok(Arguments::Values(vec![]));
         }
         let mut record = Map::new();
         for group in &self.groups {
@@ -173,9 +179,17 @@ impl Request {
         if let Some(optional) = self.optional_body
             && let Some(value) = read_body(headers, body, limit, optional).await?
         {
-            record.insert("body".into(), value);
+            // No guest code runs during speculative decoding. The regular
+            // parser retains error precedence and paths on every mismatch.
+            if self.groups.is_empty()
+                && let Some(layout) = layout
+                && let Some(input) = crate::json::scalar::decode(layout, &value)
+            {
+                return Ok(Arguments::Scalars(input));
+            }
+            record.insert("body".into(), crate::json::parse(&value)?);
         }
-        Ok(vec![Value::Object(record)])
+        Ok(Arguments::Values(vec![Value::Object(record)]))
     }
 }
 
@@ -262,7 +276,7 @@ async fn read_body(
     body: Incoming,
     limit: usize,
     optional: bool,
-) -> Result<Option<Value>> {
+) -> Result<Option<bytes::Bytes>> {
     let large = || reject(413, "Request body exceeds the configured limit");
     if headers
         .get(CONTENT_LENGTH)
@@ -297,5 +311,5 @@ async fn read_body(
     if media != "application/json" && !media.ends_with("+json") {
         return Err(reject(415, "Expected a JSON request body"));
     }
-    Ok(Some(crate::json::parse(&data)?))
+    Ok(Some(data))
 }

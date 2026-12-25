@@ -1,7 +1,7 @@
 use crate::{
     Options,
     path::{self, Pattern, Target},
-    request::Request,
+    request::{Arguments, Request},
     response::{self, Output, Reply, bad},
     schema::Document,
 };
@@ -188,11 +188,23 @@ impl<V> Router<V> {
         };
         let args = route
             .input
-            .decode(&target, &parts.headers, body, options.max_body_bytes)
+            .decode(
+                &target,
+                &parts.headers,
+                body,
+                options.max_body_bytes,
+                M::scalar_layout(&route.callback),
+            )
             .await?;
-        let result = runtime
-            .request(&route.callback, &args, options.request.clone())
-            .await?;
+        let grants = options.request.clone();
+        let result = match args {
+            Arguments::Scalars(input) => {
+                runtime
+                    .request_scalars(&route.callback, &input, grants)
+                    .await?
+            }
+            Arguments::Values(values) => runtime.request(&route.callback, &values, grants).await?,
+        };
         runtime
             .scoped(&options.request)
             .turn(|m| route.output.encode(m, result, options.client.is_some()))

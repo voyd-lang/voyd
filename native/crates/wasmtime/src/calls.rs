@@ -53,6 +53,18 @@ impl Machine for Guest {
             None => self.apply(&callback.closure, args, callback.input.as_deref()),
         }
     }
+    fn scalar_layout(callback: &Callback) -> Option<&voyd_abi::scalar::Layout> {
+        Some(&callback.entry.as_ref()?.layout)
+    }
+    fn begin_scalars(
+        &mut self,
+        callback: &Callback,
+        input: &voyd_abi::scalar::Input,
+    ) -> Result<Outcome<Handle>> {
+        callback.check(&self.link.owner)?;
+        let entry = callback.entry.as_ref().context("Missing scalar entry")?;
+        self.turn(|t| entry.start_scalars(t, &callback.closure.captures, input))
+    }
     fn project(&mut self, callback: &Callback, value: Handle) -> Result<Handle> {
         callback.check(&self.link.owner)?;
         match &callback.entry {

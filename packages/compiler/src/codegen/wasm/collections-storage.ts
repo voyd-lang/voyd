@@ -17,7 +17,7 @@ export const storage = `
 
   (func $ring.new (param $kind i32) (param $type i32) (param $items eqref) (param $length i32)
       (result eqref)
-    (struct.new $Ring (local.get $kind) (local.get $type) (ref.null eq) (i32.const 0)
+    (struct.new $Ring (local.get $kind) (local.get $type) (i32.const 0)
       (ref.cast (ref array) (local.get $items)) (i32.const 0) (local.get $length)))
 
   (func $array (param $type i32) (param $items eqref) (result eqref)

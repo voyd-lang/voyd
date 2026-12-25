@@ -3,7 +3,7 @@
 use anyhow::Result;
 use serde_json::Value;
 use std::rc::Rc;
-use voyd_abi::Metadata;
+use voyd_abi::{Metadata, scalar};
 
 #[derive(Clone)]
 pub struct Closure<V> {
@@ -61,6 +61,17 @@ pub trait Machine: 'static {
     ) -> Result<Self::Callback>;
     fn begin(&mut self, callback: &Self::Callback, args: &[Value])
     -> Result<Outcome<Self::Handle>>;
+    /// Engines that publish a scalar layout accept validated lane inputs.
+    fn scalar_layout(_callback: &Self::Callback) -> Option<&scalar::Layout> {
+        None
+    }
+    fn begin_scalars(
+        &mut self,
+        _callback: &Self::Callback,
+        _input: &scalar::Input,
+    ) -> Result<Outcome<Self::Handle>> {
+        anyhow::bail!("No scalar callback entry")
+    }
     fn project(&mut self, callback: &Self::Callback, value: Self::Handle) -> Result<Self::Handle>;
     fn metadata(&self) -> Rc<Metadata>;
     fn begin_adapter(

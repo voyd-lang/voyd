@@ -82,6 +82,8 @@ pub struct RequestEntry {
     pub project: String,
     #[serde(default)]
     pub writers: Vec<String>,
+    #[serde(default)]
+    pub writers4: Vec<String>,
 }
 #[derive(Debug, Clone, Deserialize)]
 pub struct Signature {

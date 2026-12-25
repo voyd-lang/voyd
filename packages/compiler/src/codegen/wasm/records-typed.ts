@@ -102,7 +102,7 @@ function definition(r: Names, layout: RecordLayout) {
       ${fields.map((f, i) => `(field $f${i} ${f.native})`).join(" ")})))
     (func $${layout.make} (param ${fields.map((f) => f.native).join(" ")}) (result eqref)
       (struct.new ${name} (i32.const ${Kind.Record}) (i32.const ${r.id(type)})
-        (ref.null eq) (i32.const ${Number(shared)}) (i32.const ${index})
+        (i32.const ${Number(shared)}) (i32.const ${index})
         ${fields.map((_, i) => `(local.get ${i})`).join(" ")}))
     ${fields.map((f) => f.read).join("")}
     ${r.layouts.hasLenses ? replacement(layout, updates) : ""}

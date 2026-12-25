@@ -1,5 +1,6 @@
 //! Strict JSON for request bodies. A map's decoded key must be unique,
 //! including escaped spellings. Never let a permissive parser erase this.
+pub mod scalar;
 use crate::response::bad;
 use anyhow::Result;
 use serde::de::{DeserializeSeed, Deserializer, Error, MapAccess, SeqAccess, Visitor};

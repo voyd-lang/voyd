@@ -194,7 +194,7 @@ export const textAccess = `
 
     (func $text.new (param $type i32) (param $bytes (ref $Bytes))
         (param $start i32) (param $n i32) (param $tail i32) (result (ref $TextSpan))
-      (struct.new $TextSpan (i32.const ${Kind.Text}) (local.get $type) (ref.null eq) (i32.const 0)
+      (struct.new $TextSpan (i32.const ${Kind.Text}) (local.get $type) (i32.const 0)
         (local.get $bytes) (local.get $start) (local.get $n) (local.get $tail)))
 
     (func $text (param $type i32) (param $bytes eqref) (param $start i32) (param $n i32) (result eqref)

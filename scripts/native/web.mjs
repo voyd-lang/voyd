@@ -129,6 +129,26 @@ try {
     await compare("/health", { method: "HEAD" });
     await compare("/api/users/import", { method: "POST" });
     await compare("/readings/5/8", { method: "POST" });
+    // Exercise the body-only layout, two full batches and a partial tail.
+    // Compare errors as well as successful reordered and escaped inputs.
+    const scores =
+      '{"rows":[{"n":1,"active":true},{"active":false,"n":2},{"n":3,"active":true},{"n":4,"active":true},{"n":5,"active":true}],"offsets":[1,2,3,4,5,6,7,8,9],"scale":1.25}';
+    for (const body of [
+      scores,
+      "\ufeff" + scores,
+      scores.replace('"n":1', '"\\u006e":1'),
+      scores.replace('"n":1', '"n":1,"\\u006e":2'),
+      scores.replace('"n":1', '"n":1,"n":2'),
+      scores.replace('"n":1', '"n":1.0'),
+      scores.replace('"n":5', '"n":2147483648'),
+      scores.replace('"n":5', '"other":5'),
+      scores.replace('"n":5,', ""),
+      scores.replace("1.25", "1e100"),
+      scores.replace("true", "1"),
+      scores + "[]",
+      '{"scale":0,"rows":[],"offsets":[]}',
+    ])
+      await post("/scores", body);
     const data =
       '{"offsets":[-2,5],"rows":[{"active":true,"data":{"n":7}},{"data":{"n":90},"active":false}],"base":1}';
     for (const body of [

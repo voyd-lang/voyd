@@ -12,6 +12,11 @@ impl<T> Array<T>
   @intrinsic(id: "array_new")
   pub fn init() -> Array<T>
 
+  /// Start empty with space for at least capacity elements.
+  /// Negative capacities panic.
+  @intrinsic(id: "array_capacity_new")
+  pub fn init({ capacity: i32 }) -> Array<T>
+
   /// Count the stored values.
   @intrinsic(id: "array_len")
   pub fn len(self) -> i32

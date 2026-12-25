@@ -15,6 +15,11 @@ impl<K: Eq<K> & Hash<K>, V> Dict<K, V>
   @intrinsic(id: "dict_new")
   pub fn init() -> Dict<K, V>
 
+  /// Start empty with space for at least capacity distinct keys.
+  /// Negative capacities panic.
+  @intrinsic(id: "dict_capacity_new")
+  pub fn init({ capacity: i32 }) -> Dict<K, V>
+
   /// Count the keys currently stored.
   @intrinsic(id: "dict_len")
   pub fn len(self) -> i32

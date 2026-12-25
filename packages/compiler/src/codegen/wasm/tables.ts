@@ -28,6 +28,22 @@ function constructors(r: Names): string {
         (call $table.arg (local.get $s) (i32.const 0))
         (call $table.arg (local.get $s) (i32.const 1)) (i32.const 8)))
 
+    ;; Round entry count up to the smallest table that satisfies its load
+    ;; limit. Reject negative counts and shifts past the last positive power.
+    (func $op.dict_capacity_new (param $s i32) (param $a eqref) (result eqref)
+      (local $n i32) (local $slots i32)
+      (local.set $n (call $unbox.i32 (call $at (local.get $a) (i32.const 0))))
+      (if (i32.gt_u (local.get $n) (call $table.limit (i32.const 0x40000000)))
+        (then (call $fail (local.get $s) (i32.const ${r.id("Dict capacity out of range")}))))
+      (local.set $slots (i32.const 8))
+      (loop $grow
+        (if (i32.gt_u (local.get $n) (call $table.limit (local.get $slots)))
+          (then (local.set $slots (i32.shl (local.get $slots) (i32.const 1)))
+            (br $grow))))
+      (call $table.allocate (call $siteType (local.get $s))
+        (call $table.arg (local.get $s) (i32.const 0))
+        (call $table.arg (local.get $s) (i32.const 1)) (local.get $slots)))
+
     (func $op.set_new (param $s i32) (param $a eqref) (result eqref)
       (call $table.allocate (call $siteType (local.get $s))
         (call $table.arg (local.get $s) (i32.const 0)) (i32.const 0) (i32.const 8)))
@@ -111,7 +127,7 @@ function mutations(): string {
           (return (i32.const 0))))
       (local.set $size (struct.get $Table $count (local.get $t)))
       (local.set $grow (i32.ge_u (local.get $size)
-        (i32.mul (i32.shr_u (call $table.capacity (local.get $t)) (i32.const 2)) (i32.const 3))))
+        (call $table.limit (call $table.capacity (local.get $t)))))
       (local.set $t (call $table.writable (local.get $place) (local.get $source) (local.get $grow)))
       (if (local.get $grow)
         (then (local.set $i (call $table.probe (local.get $t)

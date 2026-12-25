@@ -22,6 +22,15 @@ function sequences(r: Names): string {
     (func $op.array_new (param $s i32) (param $a eqref) (result eqref)
       (call $op.array (local.get $s) (local.get $a)))
 
+    (func $op.array_capacity_new (param $s i32) (param $a eqref) (result eqref)
+      (local $n i32) (local $type i32)
+      (local.set $n (call $unbox.i32 (call $at (local.get $a) (i32.const 0))))
+      (if (i32.lt_s (local.get $n) (i32.const 0))
+        (then (call $fail (local.get $s) (i32.const ${r.id("Array capacity cannot be negative")}))))
+      (local.set $type (call $siteType (local.get $s)))
+      (call $ring.new (i32.const ${Kind.Array}) (local.get $type)
+        (call $slots.forType (local.get $type) (local.get $n)) (i32.const 0)))
+
     (func $op.deque_new (param $s i32) (param $a eqref) (result eqref)
       (call $ring.new (i32.const ${Kind.Deque}) (call $siteType (local.get $s))
         (call $vec (i32.const 8)) (i32.const 0)))

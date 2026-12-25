@@ -178,6 +178,7 @@ describe("host isolation", () => {
   });
 
   it("checks complete rows before writing each typed element to its own input vector", () => {
+    const batches: number[] = [];
     const write = prepareArrayWriter(
       {
         path: ["body"],
@@ -186,10 +187,18 @@ describe("host isolation", () => {
           { type: "bool", path: ["active"] },
         ],
       },
-      (rows: number[][], index: number, ...values: number[]) => {
-        rows[index] = values;
+      {
+        store(rows: number[][], index: number, ...values: number[]) {
+          rows[index] = values;
+        },
+        batch(rows: number[][], index: number, ...values: number[]) {
+          batches.push(index);
+          expect(values).toHaveLength(8);
+          for (let i = 0; i < 4; i++)
+            rows[index + i] = values.slice(i * 2, i * 2 + 2);
+        },
+        allocate: (size) => new Array(size),
       },
-      (size) => new Array(size),
     );
     const values = [1, 1, 2, 0];
     let reads = 0;
@@ -201,8 +210,25 @@ describe("host isolation", () => {
       [1, 1],
       [2, 0],
     ]);
+    const several = Array.from({ length: 9 }, (_, i) => [i, i % 2]);
+    expect(write(several.flat())).toEqual(several);
+    expect(() => write([1, 0, 2, 0, 3, 0, 4, 9])).toThrow(/row 3, field 1/);
+    expect(batches).toEqual([0, 4]);
     for (const malformed of [[1], [2, 1, 3, 2], [-2147483649, 0]])
       expect(() => write(malformed)).toThrow(TypeError);
+  });
+
+  it("uses only single writes when the module has no batch export", () => {
+    const write = prepareArrayWriter(
+      { path: [], fields: [{ path: [], type: "i32" }] },
+      {
+        store(rows: number[], index: number, value: number) {
+          rows[index] = value;
+        },
+        allocate: (size) => new Array(size),
+      },
+    );
+    expect(write([1, 2, 3, 4, 5])).toEqual([1, 2, 3, 4, 5]);
   });
 
   it("rejects raw modules missing Voyd metadata", () => {

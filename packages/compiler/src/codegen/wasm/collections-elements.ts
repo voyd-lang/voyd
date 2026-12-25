@@ -49,6 +49,19 @@ export function elements(r: Names, types: Types = {}): string {
       )}
       (local.get $items))
 
+    (func $slots.forType (param $type i32) (param $n i32) (result (ref array))
+      ${each((width) =>
+        layouts
+          .get(width)!
+          .map(
+            (id) => `
+        (if (i32.eq (local.get $type) (i32.const ${id}))
+          (then (return (array.new_default $${width.name} (local.get $n)))))`,
+          )
+          .join("\n"),
+      )}
+      (array.new_default $Vec (local.get $n)))
+
     (func $slots.allocate (param $items (ref array)) (param $n i32) (result (ref array))
       ${each(
         ({ name }) => `

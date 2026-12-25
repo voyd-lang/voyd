@@ -208,3 +208,28 @@ pub fn chain_target() -> i32
   value.step(~count).n += 2
   assert(count == 1)
   value.n
+
+pub fn reserved_storage() -> i32
+  var values = Array<i32>(capacity: 3)
+  var names = Array<String>(capacity: 0)
+  var table = Dict<i32, Array<i32>>(capacity: 7)
+  assert(values.is_empty() and names.is_empty() and table.is_empty())
+  names.push("first")
+  for n in 0..10:
+    values.push(n)
+    table[n] = values
+  values[0] = 42
+  assert((names[0] ?? "") == "first" and (values[0] ?? -1) == 42)
+  let first = table[0] ?? panic("missing first")
+  let last = table[9] ?? panic("missing last")
+  assert(first.len() == 1 and last.len() == 10 and (last[0] ?? -1) == 0)
+  table.len() + (last[9] ?? -1)
+
+pub fn negative_array_capacity() -> i32
+  Array<i32>(capacity: -1).len()
+
+pub fn negative_dict_capacity() -> i32
+  Dict<String, i32>(capacity: -1).len()
+
+pub fn excessive_dict_capacity() -> i32
+  Dict<i32, i32>(capacity: 2147483647).len()

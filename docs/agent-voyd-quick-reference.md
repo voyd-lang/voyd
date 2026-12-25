@@ -41,6 +41,8 @@ pub fn main() -> i32
 
 Use `let` for an immutable binding, `var` for writable storage and `Ref(value)` for shared identity. Captures, ordinary arguments, field storage, iteration and returns preserve values. Read a shared cell with `get()` and call `update() do(~value):` for a synchronous edit. A callback inside an update may never suspend. The only implicit writable argument is the receiver in dot syntax. A method taking `~self` may declare `-> ~self` to keep a chain on that receiver.
 
+Use `Array<i32>(capacity: n)` or `Dict<String, i32>(capacity: n)` to reserve space for a known count. Both start empty.
+
 ## Variants, absence and failure
 
 ```voyd

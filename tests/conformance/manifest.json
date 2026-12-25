@@ -2122,6 +2122,42 @@
           }
         },
         {
+          "id": "runtime.storage.reserved-storage",
+          "title": "capacity hints keep arrays and dictionaries empty and preserve growth and snapshots",
+          "entryName": "reserved_storage",
+          "expect": {
+            "kind": "equals",
+            "value": 19
+          }
+        },
+        {
+          "id": "runtime.storage.negative-array-capacity",
+          "title": "a negative array capacity panics",
+          "entryName": "negative_array_capacity",
+          "expect": {
+            "kind": "panic",
+            "reason": "capacity"
+          }
+        },
+        {
+          "id": "runtime.storage.negative-dict-capacity",
+          "title": "a negative dictionary capacity panics",
+          "entryName": "negative_dict_capacity",
+          "expect": {
+            "kind": "panic",
+            "reason": "capacity"
+          }
+        },
+        {
+          "id": "runtime.storage.excessive-dict-capacity",
+          "title": "an unrepresentable dictionary capacity panics before rounding overflows",
+          "entryName": "excessive_dict_capacity",
+          "expect": {
+            "kind": "panic",
+            "reason": "capacity"
+          }
+        },
+        {
           "id": "runtime.storage.chain-target",
           "title": "compound assignment evaluates a chain receiver and its arguments once",
           "entryName": "chain_target",

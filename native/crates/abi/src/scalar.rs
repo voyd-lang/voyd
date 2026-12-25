@@ -4,12 +4,26 @@
 use crate::{Metadata, Signature};
 use anyhow::{Context, Result, ensure};
 
+/// Unboxed inputs in the canonical lane order assigned by Layout. Arrays
+/// contain consecutive rows. A row cannot itself contain a vector.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Lane {
+    I32(i32),
+    F32(f32),
+    F64(f64),
+}
+pub struct Input {
+    pub scalars: Vec<Lane>,
+    pub vectors: Vec<Vec<Lane>>,
+}
+
 pub struct Layout {
     pub input: Option<Shape>,
     pub output: Shape,
     pub inputs: usize,
     pub results: usize,
     pub vectors: usize,
+    pub widths: Vec<usize>,
 }
 
 pub enum Shape {
@@ -45,14 +59,15 @@ impl Layout {
             output,
             inputs: params.width,
             results: returns.width,
-            vectors: params.vectors,
+            vectors: params.widths.len(),
+            widths: params.widths,
         })
     }
 }
 struct Tree<'a> {
     meta: &'a Metadata,
     width: usize,
-    vectors: usize,
+    widths: Vec<usize>,
     remaining: usize,
     allow_array: bool,
 }
@@ -61,7 +76,7 @@ impl<'a> Tree<'a> {
         Self {
             meta,
             width: 0,
-            vectors: 0,
+            widths: vec![],
             remaining: 64,
             allow_array,
         }
@@ -99,8 +114,8 @@ impl<'a> Tree<'a> {
             child.remaining = self.remaining;
             let element = Box::new(child.visit(&alias.args[0], 0)?);
             self.remaining = child.remaining;
-            let index = self.vectors;
-            self.vectors += 1;
+            let index = self.widths.len();
+            self.widths.push(child.width);
             return Ok(Shape::Array {
                 index,
                 element,

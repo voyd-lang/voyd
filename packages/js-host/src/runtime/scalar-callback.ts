@@ -71,8 +71,15 @@ export function prepareArguments(
  * or untrusted element value is exposed to other host code. */
 export function prepareArrayWriter(
   slot: ArraySlot,
-  store: CallableFunction,
-  allocate: (length: number) => unknown,
+  {
+    store,
+    batch,
+    allocate,
+  }: {
+    store: CallableFunction;
+    batch?: CallableFunction;
+    allocate: (length: number) => unknown;
+  },
 ) {
   const types = slot.fields.map((field) => field.type);
   const width = types.length;
@@ -81,17 +88,23 @@ export function prepareArrayWriter(
     if (!Number.isInteger(count) || count < 0 || count > 0x7fffffff)
       throw new TypeError(`Expected complete rows of ${width} scalar fields`);
     const vector = allocate(count);
-    const args = new Array<unknown>(width + 2);
+    const args = new Array<unknown>(2 + width * (batch && count >= 4 ? 4 : 1));
     args[0] = vector;
-    for (let i = 0, offset = 0; i < count; i++) {
+    for (let i = 0, offset = 0; i < count; ) {
+      const four = batch && count - i >= 4;
+      const end = i + (four ? 4 : 1);
       args[1] = i;
-      for (let j = 0; j < width; j++) {
-        const value = values[offset++];
-        if (!valid(types[j], value))
-          throw new TypeError(`Expected ${types[j]} at row ${i}, field ${j}`);
-        args[j + 2] = value;
+      let next = 2;
+      for (; i < end; i++) {
+        for (let j = 0; j < width; j++) {
+          const value = values[offset++]!;
+          if (!valid(types[j]!, value))
+            throw new TypeError(`Expected ${types[j]} at row ${i}, field ${j}`);
+          args[next++] = value;
+        }
       }
-      Reflect.apply(store, undefined, args);
+      args.length = next;
+      Reflect.apply(four ? batch : store, undefined, args);
     }
     return vector;
   };

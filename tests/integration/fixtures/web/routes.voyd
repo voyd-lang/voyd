@@ -76,6 +76,14 @@ pub fn main(): HttpServer -> void
         panic("reading failed")
       let second = Reader::read(first + offset)
       json({ second, first }, status: 202)
+    post("/scores") do(req: { body: { scale: f32, rows: Array<{ active: bool, n: i32 }>, offsets: Array<i32> } }):
+      var total = 0
+      for row in req.body.rows:
+        if row.active:
+          total += row.n
+      for delta in req.body.offsets:
+        total += delta
+      json({ scale: req.body.scale, total })
     post("/batch/:id") do(req: Batch):
       let id = Reader::read(req.params.id)
       var total = req.body.base

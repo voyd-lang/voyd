@@ -76,7 +76,8 @@ it.each([false, true])(
     const get = (path: string) => fetch(app.url + path);
     try {
       await app.ready;
-      expect(app.stats.decoderPreparations).toBe(6);
+      const typedRoutes = 7;
+      expect(app.stats.decoderPreparations).toBe(typedRoutes);
       const health = await observeResponse(app, "/health", optimize);
       expect(await health.text()).toBe("alive");
       await checkPipelinedRequests(app.port);
@@ -109,7 +110,7 @@ it.each([false, true])(
       expect(reads).toEqual([42, 7, -1]);
       expect(app.stats).toEqual({
         callbacks: before,
-        decoderPreparations: 6,
+        decoderPreparations: typedRoutes,
         rejections: 4,
       });
 

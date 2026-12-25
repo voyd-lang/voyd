@@ -11,15 +11,15 @@ export function places(r: Names): string {
     ;; hold a generic value (-1) or an unboxed integer (-2). Generic writes
     ;; switch it back to a reference, including through a widened view.
     ;; The mutable $data slot holds the root value or a projection's parent.
-    (type $Location (sub final $Obj (struct ${objectFields} (field $key (mut i32)) (field $int (mut i32)))))
+    (type $Location (sub final $Obj (struct ${objectFields} (field $data (mut eqref)) (field $key (mut i32)) (field $int (mut i32)))))
 
     (func $location (param $parent eqref) (param $key i32) (result eqref)
       (struct.new $Location (i32.const ${Kind.Place}) (i32.const ${r.id("$place")})
-        (local.get $parent) (i32.const 0) (local.get $key) (i32.const 0)))
+        (i32.const 0) (local.get $parent) (local.get $key) (i32.const 0)))
 
     (func $cell.i32 (param $v i32) (result eqref)
       (struct.new $Location (i32.const ${Kind.Place}) (i32.const ${r.id("$place")})
-        (ref.null eq) (i32.const 0) (i32.const -2) (local.get $v)))
+        (i32.const 0) (ref.null eq) (i32.const -2) (local.get $v)))
 
     (func $read.i32 (param $p eqref) (result i32)
       (local $loc (ref $Location))

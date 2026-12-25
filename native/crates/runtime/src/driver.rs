@@ -96,14 +96,33 @@ impl<M: Machine> Runtime<M> {
         args: &[Value],
         grants: Grants,
     ) -> Result<M::Handle> {
+        self.request_with(handler, grants, |m| m.begin(handler, args))
+            .await
+    }
+
+    pub async fn request_scalars(
+        &self,
+        handler: &M::Callback,
+        input: &voyd_abi::scalar::Input,
+        grants: Grants,
+    ) -> Result<M::Handle> {
+        self.request_with(handler, grants, |m| m.begin_scalars(handler, input))
+            .await
+    }
+
+    async fn request_with(
+        &self,
+        handler: &M::Callback,
+        grants: Grants,
+        begin: impl FnOnce(&mut M) -> Result<Outcome<M::Handle>>,
+    ) -> Result<M::Handle> {
         let runtime = self.scoped(&grants);
-        let first =
-            runtime
-                .turn(|m| m.begin(handler, args))
-                .map_err(|err| match err.downcast::<voyd_abi::data::DataError>() {
-                    Ok(input) => InvalidInput(input).into(),
-                    Err(e) => e,
-                })?;
+        let first = runtime.turn(begin).map_err(|err| {
+            match err.downcast::<voyd_abi::data::DataError>() {
+                Ok(input) => InvalidInput(input).into(),
+                Err(e) => e,
+            }
+        })?;
         match runtime.complete(first, grants, None).await? {
             Exit::Done(v) => runtime.turn(|m| m.project(handler, v)),
             Exit::Ended(_) => bail!("Only a public entry can supply a host termination result"),

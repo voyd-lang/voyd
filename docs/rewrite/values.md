@@ -6,6 +6,8 @@ A record has an ordered key vector, field values and a concrete type token. Copy
 
 A closure pairs a function token with its capture vector. Dynamic calls put captures before arguments. A constant site identifies a closed initializer. Its first read stores a pending marker and publishes a value on success. A recursive dependency panics. Unwinding clears the marker, allowing a later attempt in the same instance. The initializer can use its own local handlers and explicitly granted synchronous adapters.
 
+The common Wasm object header contains the kind, type and sharing state. Only objects with an indirect payload carry a separate payload reference. Records with inline fields, collection rings and text spans omit it. A text span stores a backing byte array, byte offset and length. A separate flag controls ownership of the writable tail.
+
 ## Internal operations
 
 Inputs are listed in pack order. A tilde means that argument must be a storage place, including for implicit receivers. Chain methods write through that place and return void. The compiler reads the original place after the final call, as needed.
@@ -30,6 +32,7 @@ Inputs are listed in pack order. A tilde means that argument must be a storage p
 | `bytes_len`, `bytes_at`, `bytes_slice`, `byte_buffer_len` | bytes / bytes, index / bytes, start, count / buffer | i32 / i32 / Bytes / i32 |
 | `ref_new`, `ref_get` | initial / ref | Ref / contained value snapshot |
 | `ref_update`, `ref_try_update` | ref, callback | callback result / Result of callback result or conflict. Exclusive and synchronous |
+| `array_capacity_new`, `dict_capacity_new` | requested element or distinct key count | Empty Array / Dict. Negative counts panic. A table rounds up to a power of two satisfying its load limit and rejects overflow before allocation |
 | `array_new`, `array_len`, `array_get`, `array_slice` | none / array / array, index / array, range | Array / i32 / Optional / Array |
 | `array_set`, `array_push`, `array_pop` | ~array, index, value / ~array, value / ~array | void / void / Optional |
 | `fixed_new`, `fixed_copy`, `fixed_get` | array / dst, {from, to_index, from_index, count} / array, index | FixedArray / FixedArray / Optional |

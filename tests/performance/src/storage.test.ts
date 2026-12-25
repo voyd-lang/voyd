@@ -84,6 +84,16 @@ describe.each([false, true])("Wasm counters (optimize=%s)", (optimize) => {
     expect(result.peakLiveFrames).toBeGreaterThanOrEqual(2 * (n + 1));
   });
 
+  it("reserves distinct keys across load-factor boundaries without rehashing", async () => {
+    for (const n of [0, 6, 7, 12, 13, 4096]) {
+      const result = await measure("reserved", n);
+      expect(result.value).toBe(n);
+      expect(result.growthEvents).toBe(0);
+      expect(result.copiedEntries).toBe(0);
+      expect(result.fullTableCopies).toBe(0);
+    }
+  });
+
   it("keeps replacement storage constant for separate and chained writes", async () => {
     for (const snapshot of [false, true]) {
       const selected = workloads.filter((work) => work.snapshot === snapshot);
@@ -283,6 +293,12 @@ fn apply_next(n: i32, total: i32) -> i32
 
 pub fn via_callback(n: i32) -> i32
   apply_next(n, 0)
+
+pub fn reserved(n: i32) -> i32
+  var values = Dict<i32, i32>(capacity: n)
+  for i in 0..n:
+    values[i] = i
+  values.len()
 
 pub fn forks(n: i32) -> i32
   ${seed}
