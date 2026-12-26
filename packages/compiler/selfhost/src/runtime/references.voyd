@@ -1,0 +1,158 @@
+//! Reference identities, exclusive edits and lazily initialized constants.
+use src::runtime_symbols::{
+  rt_at, rt_cell, rt_copy, rt_fail, rt_len, rt_operation, rt_put, rt_read, rt_vec
+}
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+use src::runtime_schema::all
+use src::runtime::layout::all
+
+pub fn define_references(~m: Module) -> void
+  define(~m, "collection.edit",
+    params: [slot("fn", "eqref"), slot("value", "eqref")],
+    results: ["eqref"],
+    locals: [slot("place", "eqref")],
+    body: [
+      assign("place", call(rt_cell(), [local("value")])),
+      discard(call("guardedEdit", [local("fn"), fixed(vector_type(), [local("place")])])),
+      call(rt_read(), [local("place")])
+    ]
+  )
+
+  structure(~m, "Ref",
+    fields: [slot("id", "i32"), slot("place", "eqref"), slot("locked", "i32", mutable: true)]
+  )
+  variable(~m, "identity.next", ty: "i32", init: num(0))
+  define(~m, "ref",
+    params: [slot("v", "eqref")],
+    results: ["Ref"],
+    body: [cast("Ref", call("data", [local("v")]))]
+  )
+
+  define(~m, "identity",
+    params: [slot("v", "eqref")],
+    results: ["i32"],
+    body: [field("Ref", "id", of: call("ref", [local("v")]))]
+  )
+
+  define(~m, rt_operation("ref_new"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    body: [
+      set_global("identity.next", i32_add(global("identity.next"), num(1))),
+      call("obj",
+        [
+          num(kind_ref),
+          call("siteType", [local("s")]),
+          construct("Ref",
+            [
+              global("identity.next"),
+              call(rt_cell(), [call(rt_copy(), [call(rt_at(), [local("a"), num(0)])])]),
+              num(0)
+            ]
+          )
+        ]
+      )
+    ]
+  )
+
+  define(~m, rt_operation("ref_get"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [slot("r", "?Ref")],
+    body: [
+      assign("r", call("ref", [call(rt_at(), [local("a"), num(0)])])),
+      when_true(
+        field("Ref", "locked", of: local("r")),
+        [call(rt_fail(), [local("s"), token("Conflicting access during Ref.update")])]
+      ),
+      call(rt_copy(), [call(rt_read(), [field("Ref", "place", of: local("r"))])])
+    ]
+  )
+
+  define(~m, "tryUpdate",
+    params: [slot("s", "i32")],
+    results: ["i32"],
+    body: [i32_eq(call("siteOperation", [local("s")]), token("ref_try_update"))]
+  )
+
+  define(~m, rt_operation("ref_try_update"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    body: [tail_call(rt_operation("ref_update"), [local("s"), local("a")])]
+  )
+
+  define(~m, rt_operation("ref_update"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [slot("r", "?Ref")],
+    body: [
+      assign("r", call("ref", [call(rt_at(), [local("a"), num(0)])])),
+      when_true(
+        field("Ref", "locked", of: local("r")),
+        [
+          when_true(
+            call("tryUpdate", [local("s")]),
+            [give(call("err", [local("s"), call("unit", [token("RefConflict")])]))]
+          ),
+          call(rt_fail(), [local("s"), token("Conflicting access during Ref.update")])
+        ]
+      ),
+      set_field("Ref", "locked", of: local("r"), value: num(1)),
+      tail_call("guardedUpdate",
+        [local("s"), local("r"), call(rt_at(), [local("a"), num(1)]), field("Ref", "place", of: local("r"))]
+      )
+    ]
+  )
+
+  define(~m, "unlock",
+    params: [slot("r", "eqref")],
+    body: [set_field("Ref", "locked", of: cast("Ref", local("r")), value: num(0))]
+  )
+
+  define(~m, "finishUpdate",
+    params: [slot("s", "i32"), slot("r", "eqref"), slot("v", "eqref")],
+    results: ["eqref"],
+    body: [
+      call("unlock", [local("r")]),
+      when_true(call("tryUpdate", [local("s")]), [give(call("ok", [local("s"), local("v")]))]),
+      local("v")
+    ]
+  )
+
+  variable(~m, "constants", ty: "eqref", init: null_ref("eq"))
+  define(~m, rt_operation("constant"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [slot("id", "i32"), slot("state", "eqref")],
+    body: [
+      when_true(
+        is_null(global("constants")),
+        [set_global("constants", call(rt_vec(), [table_size(target_table())]))]
+      ),
+      assign("id", call("siteName", [local("s")])),
+      assign("state", call(rt_at(), [global("constants"), local("id")])),
+      when_true(
+        is_null(local("state")),
+        [
+          call(rt_put(), [global("constants"), local("id"), call(rt_vec(), [num(0)])]),
+          tail_call("guardedInitializer", [local("id"), local("a")])
+        ]
+      ),
+      when_true(
+        i32_eqz(call(rt_len(), [local("state")])),
+        [call(rt_fail(), [local("s"), token("Recursive constant initializer")])]
+      ),
+      call(rt_at(), [local("state"), num(0)])
+    ]
+  )
+
+  define(~m, "publishConstant",
+    params: [slot("id", "i32"), slot("v", "eqref")],
+    body: [call(rt_put(), [global("constants"), local("id"), fixed(vector_type(), [local("v")])])]
+  )
+
+  define(~m, "discardConstant",
+    params: [slot("id", "i32")],
+    body: [call(rt_put(), [global("constants"), local("id"), null_ref("eq")])]
+  )

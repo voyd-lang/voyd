@@ -387,6 +387,14 @@ fn run<T>(work: fn() -> T) -> T
 pub fn main(): () -> i32
   run(() => Clock::now()) // error`)
 
+  reject("an unused generic must honor a concrete callee's inferred effects", /effect|Clock|row/i, clock + `
+fn read() -> i32
+  Clock::now()
+fn probe<T>(value: T): () -> i32
+  read() // error
+pub fn main() -> i32
+  0`)
+
   reject("Ref updates cannot call outward operations", /effect|Clock|update/i, clock + `
 pub fn main(): Clock -> i32
   let cell = Ref(0)

@@ -1,0 +1,238 @@
+//! Fork task state by taking snapshots of inherited handler captures.
+use src::runtime_symbols::{
+  rt_at, rt_canonical, rt_cell, rt_concat, rt_copy, rt_fail, rt_len, rt_literal, rt_push_frame,
+  rt_put, rt_read, rt_request, rt_vec
+}
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+use src::runtime_schema::all
+
+pub fn define_inheritance(~m: Module) -> void
+  structure(~m, "Binding", fields: [slot("source", "eqref"), slot("local", "eqref"), slot("next", "eqref")])
+  define(~m, "snapshotPlace",
+    params: [slot("map", "eqref"), slot("source", "eqref")],
+    results: ["eqref"],
+    locals: [slot("head", "eqref"), slot("p", "eqref"), slot("value", "eqref")],
+    body: [
+      assign("head", call(rt_at(), [local("map"), num(0)])),
+      assign("p", local("head")),
+      block("new",
+        [
+          repeat("lookup",
+            [
+              jump_if("new", is_null(local("p"))),
+              when_true(
+                same_ref(field("Binding", "source", of: cast("Binding", local("p"))), local("source")),
+                [give(field("Binding", "local", of: cast("Binding", local("p"))))]
+              ),
+              assign("p", field("Binding", "next", of: cast("Binding", local("p")))),
+              jump("lookup")
+            ]
+          )
+        ]
+      ),
+      assign("value", call(rt_cell(), [call(rt_copy(), [call(rt_read(), [local("source")])])])),
+      call(rt_put(),
+        [local("map"), num(0), construct("Binding", [local("source"), local("value"), local("head")])]
+      ),
+      local("value")
+    ]
+  )
+
+  define(~m, "snapshotClause",
+    params: [slot("fn", "eqref"), slot("map", "eqref")],
+    results: ["eqref"],
+    locals: [
+      slot("target", "i32"),
+      slot("source", "eqref"),
+      slot("out", "eqref"),
+      slot("v", "eqref"),
+      slot("i", "i32")
+    ],
+    body: [
+      assign("target", call("target", [local("fn")])),
+      assign("source", call("captures", [local("fn")])),
+      assign("out", call(rt_vec(), [call(rt_len(), [local("source")])])),
+      block("done",
+        [
+          repeat("copy",
+            [
+              jump_if("done", i32_ge_u(local("i"), call(rt_len(), [local("source")]))),
+              assign("v", call(rt_at(), [local("source"), local("i")])),
+              when_true(
+                i32_eq(call("param", [local("target"), local("i")]), token("$place")),
+                [assign("v", call("snapshotPlace", [local("map"), local("v")]))]
+              ),
+              call(rt_put(), [local("out"), local("i"), local("v")]),
+              assign("i", i32_add(local("i"), num(1))),
+              jump("copy")
+            ]
+          )
+        ]
+      ),
+      call("closure", [local("target"), local("out")])
+    ]
+  )
+
+  define(~m, "inheritCallbacks",
+    params: [slot("p", "eqref"), slot("map", "eqref")],
+    results: ["eqref"],
+    locals: [slot("a", "eqref"), slot("out", "eqref"), slot("i", "i32"), slot("fn", "eqref")],
+    body: [
+      assign("a", call("callbacks", [local("p")])),
+      assign("out", call(rt_vec(), [call(rt_len(), [local("a")])])),
+      call(rt_put(),
+        [
+          local("out"),
+          num(0),
+          call("closure", [call("target", [call(rt_at(), [local("a"), num(0)])]), call(rt_vec(), [num(0)])])
+        ]
+      ),
+      assign("i", num(1)),
+      block("done",
+        [
+          repeat("next",
+            [
+              jump_if("done", i32_ge_u(local("i"), call(rt_len(), [local("a")]))),
+              assign("fn", call(rt_at(), [local("a"), local("i")])),
+              when_true(
+                i32_eq(call("code", [local("p")]), num(-1)),
+                [assign("fn", call("snapshotClause", [local("fn"), local("map")]))]
+              ),
+              call(rt_put(), [local("out"), local("i"), local("fn")]),
+              assign("i", i32_add(local("i"), num(1))),
+              jump("next")
+            ]
+          )
+        ]
+      ),
+      local("out")
+    ]
+  )
+
+  define(~m, "inherit",
+    params: [slot("p", "eqref"), slot("result", "i32")],
+    results: ["eqref"],
+    locals: [slot("list", "eqref"), slot("k", "eqref"), slot("map", "eqref")],
+    body: [
+      when_true(is_null(local("p")), [give(null_ref("eq"))]),
+      assign("map", call(rt_vec(), [num(1)])),
+      repeat("reverse",
+        [
+          assign("list", fixed(vector_type(), [local("p"), local("list")])),
+          assign("p", call("outer", [local("p")])),
+          jump_if("reverse", i32_eqz(is_null(local("p"))))
+        ]
+      ),
+      repeat("push",
+        [
+          assign("p", call(rt_at(), [local("list"), num(0)])),
+          assign("k",
+            call(rt_push_frame(),
+              [
+                local("k"),
+                call("code", [local("p")]),
+                call("pc", [local("p")]),
+                construct("Delimiter",
+                  [
+                    call("inheritCallbacks", [local("p"), local("map")]),
+                    local("k"),
+                    local("result"),
+                    field("Delimiter", "access", of: call("delimiter", [local("p")]))
+                  ]
+                )
+              ]
+            )
+          ),
+          assign("list", call(rt_at(), [local("list"), num(1)])),
+          jump_if("push", i32_eqz(is_null(local("list"))))
+        ]
+      ),
+      local("k")
+    ]
+  )
+
+  define(~m, "checkAnswer",
+    params: [slot("s", "i32"), slot("p", "eqref")],
+    locals: [slot("child", "i32"), slot("expected", "i32"), slot("msg", "eqref")],
+    body: [
+      assign("child", field("Delimiter", "child", of: call("delimiter", [local("p")]))),
+      when_true(i32_eqz(local("child")), [finish()]),
+      assign("expected",
+        call("result", [call("target", [call(rt_at(), [call("callbacks", [local("p")]), num(0)])])])
+      ),
+      when_true(
+        i32_eq(call(rt_canonical(), [local("child")]), call(rt_canonical(), [local("expected")])),
+        [finish()]
+      ),
+      assign("msg",
+        call(rt_concat(),
+          [
+            call(rt_literal(), [token("Inherited handler for ")]),
+            call(rt_literal(), [call("siteLabel", [local("s")])])
+          ]
+        )
+      ),
+      assign("msg", call(rt_concat(), [local("msg"), call(rt_literal(), [token(" expects ")])])),
+      assign("msg", call(rt_concat(), [local("msg"), call(rt_literal(), [local("expected")])])),
+      assign("msg", call(rt_concat(), [local("msg"), call(rt_literal(), [token(", but the child returns ")])])),
+      assign("msg", call(rt_concat(), [local("msg"), call(rt_literal(), [local("child")])])),
+      call("panic",
+        [
+          local("s"),
+          call(rt_concat(),
+            [local("msg"), call(rt_literal(), [token(". Install the handler inside the child.")])]
+          )
+        ]
+      )
+    ]
+  )
+
+  define(~m, rt_request(),
+    params: [slot("s", "i32"), slot("a", "eqref"), slot("k", "eqref")],
+    results: ["eqref"],
+    body: [
+      when_true(
+        call("scope", [local("k")]),
+        [call(rt_fail(), [local("s"), token("Cannot suspend within a synchronous callback")])]
+      ),
+      set_global("active", null_ref("eq")),
+      tail_call("makeRequest", [local("s"), local("a"), local("k")])
+    ]
+  )
+
+  define(~m, "cancelState",
+    params: [slot("k", "eqref")],
+    body: [call("unwind", [local("k"), null_ref("eq")])]
+  )
+
+  define(~m, "pendingClauses",
+    params: [slot("k", "eqref")],
+    results: ["i32"],
+    locals: [slot("n", "i32")],
+    body: [
+      repeat("count",
+        [
+          when_true(is_null(local("k")), [give(local("n"))]),
+          assign("n", i32_add(local("n"), i32_eq(call("code", [local("k")]), num(-3)))),
+          assign("k", call("parent", [local("k")])),
+          jump("count")
+        ]
+      ),
+      trap()
+    ]
+  )
+
+  define(~m, "forkState",
+    params: [slot("k", "eqref"), slot("fn", "eqref")],
+    results: ["eqref"],
+    body: [
+      tail_call("invoke",
+        [
+          local("fn"),
+          call(rt_vec(), [num(0)]),
+          call("inherit", [call("handlers", [local("k")]), call("result", [call("target", [local("fn")])])])
+        ]
+      )
+    ]
+  )

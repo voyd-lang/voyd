@@ -1,4 +1,5 @@
 //! Wasm encoding shared by expression, control-flow and module emission.
+use src::runtime_symbols::{ rt_box, rt_fail, rt_unbox }
 use src::binary::{ Runtime, signed, unsigned }
 use src::metadata::{ Metadata, intern, panic_site }
 use src::names::scalar
@@ -51,14 +52,14 @@ pub fn helper(~out: ByteBuffer, runtime: Runtime, { name: String }) -> void
 
 pub fn boxed(~out: ByteBuffer, rt: Runtime, { ty: String }) -> void
   if scalar(ty):
-    helper(~out, rt, name: "box." + ty)
+    helper(~out, rt, name: rt_box(ty))
   if ty == "void":
     out.push(208)
     out.push(109)
 
 pub fn unbox(~out: ByteBuffer, rt: Runtime, { ty: String }) -> void
   if scalar(ty):
-    helper(~out, rt, name: "unbox." + ty)
+    helper(~out, rt, name: rt_unbox(ty))
   if ty == "void":
     out.push(26)
   if ty == "never":
@@ -81,6 +82,6 @@ pub fn checked(~em: Emitter, ~out: ByteBuffer, { site: i32, span: Span, message:
   constant(~out, site)
   constant(~out, token)
   mark(~em.locations, out.len(), span: span)
-  helper(~out, em.runtime, name: "fail")
+  helper(~out, em.runtime, name: rt_fail())
   out.push(0)
   out.push(11)

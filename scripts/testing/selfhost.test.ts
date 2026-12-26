@@ -42,6 +42,12 @@ it("reaches an import-free fixed point and can rebuild without the seed", async 
       ]),
     );
 
+    // The previous compiler only needs its matching ordinary runtime.
+    // Both objects must be regenerated from source without the seed.
+    const normal = readFileSync(join(dir, "runtime.wasm"));
+    const measured = readFileSync(join(dir, "runtime-instrumented.wasm"));
+    expect(normal.equals(measured)).toBe(false);
+    rmSync(join(dir, "runtime-instrumented.wasm"));
     const other = join(dir, "rebuilt");
     run(
       "--import",
@@ -54,6 +60,10 @@ it("reaches an import-free fixed point and can rebuild without the seed", async 
     );
     const rebuilt = join(other, "stage3.wasm");
     expect(bytes.equals(readFileSync(rebuilt))).toBe(true);
+    expect(normal.equals(readFileSync(join(other, "runtime.wasm")))).toBe(true);
+    expect(
+      measured.equals(readFileSync(join(other, "runtime-instrumented.wasm"))),
+    ).toBe(true);
 
     // A changed input must be rechecked even when the module is reused.
     const compiler = await loadSelfHostedCompiler(rebuilt);
@@ -159,14 +169,13 @@ pub fn bounds(n: i32) -> i32
     }
 
     // A bad input must not replace the last good stage in the target.
-    const instrumented = readFileSync(join(dir, "runtime-instrumented.wasm"));
     expect(() =>
-      createSelfHostedCompiler({ compiler: module, runtime: instrumented }),
+      createSelfHostedCompiler({ compiler: module, runtime: measured }),
     ).toThrow(/runtime instrumentation/);
     expect(() =>
       createSelfHostedCompiler({
         compiler: program.module,
-        runtime: instrumented,
+        runtime: measured,
       }),
     ).toThrow(/Missing compiler entry/);
     // A copied object might have no build.json. Reject a different linker
@@ -199,7 +208,7 @@ pub fn bounds(n: i32) -> i32
         ],
       }),
     ).rejects.toThrow(/runtime object version/);
-    writeFileSync(join(dir, "runtime.wasm"), instrumented);
+    writeFileSync(join(dir, "runtime.wasm"), measured);
     await expect(loadSelfHostedCompiler(file)).rejects.toThrow(
       /runtime has changed/,
     );

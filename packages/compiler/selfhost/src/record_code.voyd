@@ -1,6 +1,9 @@
 //! Each concrete type extends the runtime's TypedRecord with native
 //! fields in source order. Layout IDs distinguish canonical-equivalent
 //! Wasm structs with different field names, orders or scalar tags.
+use src::runtime_symbols::{ rt_field }
+use src::runtime_schema::{ record_parent, record_header, record_width, mutable_word, kind_record,
+  project_keys, project_values, project_references }
 use src::binary::{ Runtime, blob, leb, section, signed, unsigned }
 use src::emit::vector
 use src::metadata::intern
@@ -9,16 +12,16 @@ use src::storage::{ Layout, Reader, Storage }
 use src::wasm::{ Emitter, boxed, constant, helper, local, opcode, store, unbox, wasm_type }
 
 pub fn definitions(~out: ByteBuffer, runtime: Runtime, { plan: Storage }) -> void
-  let parent = runtime.gc["TypedRecord"] ?? panic("Missing TypedRecord")
+  let parent = runtime.gc[record_parent()] ?? panic("Missing TypedRecord")
   for layout in plan.layouts:
     out.push(79) // sub final
     out.push(1)
     unsigned(~out, parent)
     out.push(95) // struct
-    unsigned(~out, 4 + layout.lanes.len())
-    for i in 0..<4:
+    unsigned(~out, record_width() + layout.lanes.len())
+    for name in record_header():
       out.push(127)
-      out.push(if i == 2 then: 1 else: 0)
+      out.push(if mutable_word(name) then: 1 else: 0)
     for lane in layout.lanes:
       out.push(wasm_type(lane))
       out.push(0)
@@ -35,13 +38,13 @@ pub fn record_names(~debug: ByteBuffer, runtime: Runtime, { plan: Storage }) -> 
     let heap = plan.first_heap + layout.id
     label(~types, heap, name: "Record." + decimal(layout.id))
     unsigned(~fields, heap)
-    unsigned(~fields, 4 + layout.lanes.len())
-    label(~fields, 0, name: "kind")
-    label(~fields, 1, name: "type")
-    label(~fields, 2, name: "shared")
-    label(~fields, 3, name: "layout")
+    unsigned(~fields, record_width() + layout.lanes.len())
+    var slot = 0
+    for name in record_header():
+      label(~fields, slot, name: name)
+      slot += 1
     for i in 0..<layout.lanes.len():
-      label(~fields, i + 4, name: "f" + decimal(i))
+      label(~fields, i + slot, name: "f" + decimal(i))
   section(~debug, id: 4, payload: types.as_bytes())
   if not plan.layouts.is_empty():
     section(~debug, id: 10, payload: fields.as_bytes())
@@ -51,7 +54,7 @@ fn label(~out: ByteBuffer, index: i32, { name: String }) -> void
   blob(~out, name.to_bytes())
 
 pub fn header(~em: Emitter, ~out: ByteBuffer, { layout: Layout }) -> void
-  constant(~out, 2) // Kind.Record
+  constant(~out, kind_record)
   constant(~out, intern(~em.meta, layout.ty))
   constant(~out, if layout.shared then: 1 else: 0)
   constant(~out, layout.id)
@@ -70,7 +73,7 @@ fn get(~out: ByteBuffer, heap: i32, { index: i32, slot: i32 = 0 }) -> void
   out.push(251)
   out.push(2) // struct.get
   unsigned(~out, heap)
-  unsigned(~out, index + 4)
+  unsigned(~out, index + record_width())
 
 // A hit consumes a single checked reference. Generic host values and
 // different initialization orders go through ordinary field projection.
@@ -109,7 +112,7 @@ pub fn read_body(~em: Emitter, reader: Reader) -> Bytes
   out.push(11)
   local(~out, 0)
   constant(~out, intern(~em.meta, layout.keys.at(reader.index)))
-  helper(~out, em.runtime, name: "field")
+  helper(~out, em.runtime, name: rt_field())
   unbox(~out, em.runtime, ty: reader.lane)
   out.push(11)
   out.as_bytes()
@@ -127,15 +130,15 @@ pub fn project_body(~em: Emitter, layout: Layout) -> Bytes
   let heap = em.storage.first_heap + layout.id
   var out = ByteBuffer()
   out.push(0)
-  for mode in [-1, -2, -3]:
+  for mode in [project_keys, project_values, project_references]:
     test(~out, mode)
     var size = 0
     var i = -1
     for lane in layout.lanes:
       i += 1
-      if mode == -3 and lane != "$ref":
+      if mode == project_references and lane != "$ref":
         continue
-      if mode == -1:
+      if mode == project_keys:
         constant(~out, intern(~em.meta, layout.keys.at(i)))
         boxed(~out, em.runtime, ty: "i32")
       else:

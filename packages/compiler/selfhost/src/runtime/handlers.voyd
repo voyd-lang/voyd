@@ -1,0 +1,347 @@
+//! Install effect delimiters and route requests and resumptions across frames.
+use src::runtime_symbols::{
+  rt_at, rt_box, rt_control, rt_fail, rt_len, rt_operation, rt_push_frame, rt_request,
+  rt_resume_state, rt_type, rt_vec
+}
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+use src::runtime_schema::all
+use src::runtime::layout::all
+
+pub fn define_handlers(~m: Module) -> void
+  structure(~m, "Delimiter",
+    fields: [
+      slot("callbacks", "eqref"),
+      slot("exit", "eqref"),
+      slot("child", "i32"),
+      slot("access", "Ints")
+    ]
+  )
+  define(~m, "delimiter",
+    params: [slot("p", "eqref")],
+    results: ["Delimiter"],
+    body: [cast("Delimiter", call("env", [local("p")]))]
+  )
+
+  define(~m, "callbacks",
+    params: [slot("p", "eqref")],
+    results: ["eqref"],
+    body: [field("Delimiter", "callbacks", of: call("delimiter", [local("p")]))]
+  )
+
+  define(~m, rt_control("prompt"),
+    params: [slot("s", "i32"), slot("a", "eqref"), slot("k", "eqref")],
+    results: ["eqref"],
+    body: [tail_call("startBody", [local("s"), local("a"), local("k"), num(-1)])]
+  )
+
+  define(~m, rt_control("with"),
+    params: [slot("s", "i32"), slot("a", "eqref"), slot("k", "eqref")],
+    results: ["eqref"],
+    body: [tail_call("startBody", [local("s"), local("a"), local("k"), num(-2)])]
+  )
+
+  define(~m, "startBody",
+    params: [slot("s", "i32"), slot("a", "eqref"), slot("k", "eqref"), slot("code", "i32")],
+    results: ["eqref"],
+    body: [
+      tail_call("invoke",
+        [
+          call(rt_at(), [local("a"), num(0)]),
+          call(rt_vec(), [num(0)]),
+          call(rt_push_frame(),
+            [
+              local("k"),
+              local("code"),
+              local("s"),
+              construct("Delimiter", [local("a"), local("k"), num(0), allocate("Ints", num(1))])
+            ]
+          )
+        ]
+      )
+    ]
+  )
+
+  define(~m, rt_control("perform"),
+    params: [slot("s", "i32"), slot("a", "eqref"), slot("k", "eqref")],
+    results: ["eqref"],
+    locals: [
+      slot("op", "i32"),
+      slot("p", "eqref"),
+      slot("site", "i32"),
+      slot("i", "i32"),
+      slot("fn", "eqref")
+    ],
+    body: [
+      assign("op", call("siteOp", [local("s")])),
+      assign("p", call("handlers", [local("k")])),
+      block("found",
+        [
+          repeat("lookup",
+            [
+              when_true(is_null(local("p")), [tail_call(rt_request(), [local("s"), local("a"), local("k")])]),
+              assign("site", call("pc", [local("p")])),
+              assign("i", num(0)),
+              block("miss",
+                [
+                  repeat("scan",
+                    [
+                      jump_if("miss", i32_ge_u(local("i"), call("siteCount", [local("site")]))),
+                      jump_if("found", i32_eq(local("op"), call("siteField", [local("site"), local("i")]))),
+                      assign("i", i32_add(local("i"), num(1))),
+                      jump("scan")
+                    ]
+                  )
+                ]
+              ),
+              assign("p", call("outer", [local("p")])),
+              jump("lookup")
+            ]
+          )
+        ]
+      ),
+      assign("fn", call(rt_at(), [call("callbacks", [local("p")]), i32_add(local("i"), num(1))])),
+      when_true(
+        i32_eq(call("code", [local("p")]), num(-2)),
+        [tail_call("installed", [local("s"), local("a"), local("k"), local("p"), local("fn")])]
+      ),
+      tail_call("clause", [local("s"), local("a"), local("k"), local("p"), local("fn")])
+    ]
+  )
+
+  define(~m, "installed",
+    params: [
+      slot("s", "i32"),
+      slot("a", "eqref"),
+      slot("k", "eqref"),
+      slot("p", "eqref"),
+      slot("fn", "eqref")
+    ],
+    results: ["eqref"],
+    locals: [slot("access", "?Ints"), slot("count", "i32"), slot("delta", "i32")],
+    body: [
+      assign("access", field("Delimiter", "access", of: call("delimiter", [local("p")]))),
+      assign("count", item("Ints", local("access"), index: num(0))),
+      when_true(
+        i32_or(
+          i32_lt_s(local("count"), num(0)),
+          i32_and(i32_ne(local("count"), num(0)), call("siteMutable", [local("s")]))
+        ),
+        [call(rt_fail(), [local("s"), token("Conflicting access to an installed receiver")])]
+      ),
+      assign("delta", choose(num(-1), num(1), condition: call("siteMutable", [local("s")]))),
+      put_item("Ints", local("access"), index: num(0), value: i32_add(local("count"), local("delta"))),
+      tail_call("invoke",
+        [local("fn"), local("a"), call(rt_push_frame(), [local("k"), num(-5), local("delta"), local("access")])]
+      )
+    ]
+  )
+
+  define(~m, "release",
+    params: [slot("k", "eqref")],
+    locals: [slot("access", "?Ints")],
+    body: [
+      assign("access", cast("Ints", call("env", [local("k")]))),
+      put_item("Ints",
+        local("access"),
+        index: num(0),
+        value: i32_sub(item("Ints", local("access"), index: num(0)), call("pc", [local("k")]))
+      )
+    ]
+  )
+
+  structure(~m, "Token",
+    fields: [
+      slot("prompt", "eqref", mutable: true),
+      slot("owner", "eqref", mutable: true),
+      slot("used", "i32", mutable: true)
+    ]
+  )
+  define(~m, "token",
+    params: [slot("v", "eqref")],
+    results: ["Token"],
+    body: [cast("Token", call("data", [local("v")]))]
+  )
+
+  define(~m, "clause",
+    params: [
+      slot("s", "i32"),
+      slot("a", "eqref"),
+      slot("k", "eqref"),
+      slot("p", "eqref"),
+      slot("fn", "eqref")
+    ],
+    results: ["eqref"],
+    locals: [slot("handle", "eqref"), slot("frame", "eqref"), slot("kind", "i32")],
+    body: [
+      assign("kind", num(-4)),
+      when_true(
+        call("siteResume", [local("s")]),
+        [
+          call("checkAnswer", [local("s"), local("p")]),
+          assign("kind", num(-3)),
+          assign("handle",
+            call("obj",
+              [
+                num(kind_continuation),
+                token("$continuation"),
+                construct("Token", [local("p"), null_ref("eq"), num(0)])
+              ]
+            )
+          )
+        ]
+      ),
+      assign("frame",
+        construct("Frame",
+          [
+            local("k"),
+            local("kind"),
+            local("s"),
+            local("handle"),
+            call("outer", [local("p")]),
+            call("scope", [local("k")])
+          ]
+        )
+      ),
+      when_true(
+        is_null(local("handle")),
+        [],
+        otherwise: [
+          set_field("Token", "owner", of: call("token", [local("handle")]), value: local("frame"))
+        ]
+      ),
+      tail_call("invoke",
+        [
+          local("fn"),
+          call("join", [fixed(vector_type(), [local("handle")]), local("a"), num(0)]),
+          local("frame")
+        ]
+      )
+    ]
+  )
+
+  define(~m, rt_control("resume"),
+    params: [slot("s", "i32"), slot("a", "eqref"), slot("k", "eqref")],
+    results: ["eqref"],
+    locals: [
+      slot("token", "?Token"),
+      slot("frame", "eqref"),
+      slot("p", "eqref"),
+      slot("body", "eqref"),
+      slot("answer", "eqref")
+    ],
+    body: [
+      assign("token", call("token", [call(rt_at(), [local("a"), num(0)])])),
+      assign("frame", field("Token", "owner", of: local("token"))),
+      when_true(
+        i32_or(is_null(local("frame")), field("Token", "used", of: local("token"))),
+        [call(rt_fail(), [local("s"), token("Continuation is no longer active")])]
+      ),
+      when_true(
+        i32_and(call("scope", [local("k")]), num(4)),
+        [call(rt_fail(), [local("s"), token("Cannot suspend within an exclusive collection update")])]
+      ),
+      when_true(
+        i32_and(call("scope", [local("k")]), num(2)),
+        [call(rt_fail(), [local("s"), token("Cannot suspend within an exclusive shared update")])]
+      ),
+      when_true(
+        i32_gt_u(call(rt_len(), [local("a")]), num(1)),
+        [assign("answer", call(rt_at(), [local("a"), num(1)]))]
+      ),
+      set_field("Token", "used", of: local("token"), value: num(1)),
+      assign("p", field("Token", "prompt", of: local("token"))),
+      call("abandonClause", [local("frame")]),
+      assign("body", call("parent", [local("frame")])),
+      when_true(
+        same_ref(local("frame"), local("k")),
+        [tail_call(rt_resume_state(), [local("body"), local("answer")])]
+      ),
+      call("connect", [local("frame"), call("parent", [local("p")])]),
+      call("connect", [local("p"), local("k")]),
+      tail_call(rt_resume_state(), [local("body"), local("answer")])
+    ]
+  )
+
+  define(~m, "abandonClause",
+    params: [slot("k", "eqref")],
+    locals: [slot("token", "?Token")],
+    body: [
+      assign("token", call("token", [call("env", [local("k")])])),
+      set_field("Token", "owner", of: local("token"), value: null_ref("eq")),
+      set_field("Token", "prompt", of: local("token"), value: null_ref("eq"))
+    ]
+  )
+
+  define(~m, "finishClause",
+    params: [slot("k", "eqref")],
+    results: ["eqref"],
+    locals: [slot("token", "?Token"), slot("next", "eqref")],
+    body: [
+      assign("token", call("token", [call("env", [local("k")])])),
+      when_true(field("Token", "used", of: local("token")), [give(call("parent", [local("k")]))]),
+      assign("next", call("parent", [field("Token", "prompt", of: local("token"))])),
+      call("abandonClause", [local("k")]),
+      call("unwind", [call("parent", [local("k")]), local("next")]),
+      local("next")
+    ]
+  )
+
+  define(~m, rt_control("escape"),
+    params: [slot("s", "i32"), slot("a", "eqref"), slot("k", "eqref")],
+    results: ["eqref"],
+    locals: [slot("p", "eqref"), slot("next", "eqref"), slot("value", "eqref")],
+    body: [
+      assign("p", call("handlers", [local("k")])),
+      block("found",
+        [
+          repeat("lookup",
+            [
+              when_true(is_null(local("p")), [trap()]),
+              jump_if("found", i32_eq(call("siteName", [call("pc", [local("p")])]), token("delimited"))),
+              assign("p", call("outer", [local("p")])),
+              jump("lookup")
+            ]
+          )
+        ]
+      ),
+      assign("next", field("Delimiter", "exit", of: call("delimiter", [local("p")]))),
+      call("unwind", [local("k"), local("next")]),
+      when_true(call(rt_len(), [local("a")]), [assign("value", call(rt_at(), [local("a"), num(0)]))]),
+      tail_call(rt_resume_state(),
+        [local("next"), call("obj", [num(kind_escape), call("siteName", [local("s")]), local("value")])]
+      )
+    ]
+  )
+
+  define(~m, rt_operation("is_escape"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [slot("v", "eqref")],
+    body: [
+      assign("v", call(rt_at(), [local("a"), num(0)])),
+      call(rt_box("bool"),
+        [
+          i32_and(
+            i32_eq(call("kind", [local("v")]), num(kind_escape)),
+            i32_eq(call(rt_type(), [local("v")]), call("siteName", [local("s")]))
+          )
+        ]
+      )
+    ]
+  )
+
+  define(~m, rt_operation("escape_value"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [slot("v", "eqref")],
+    body: [
+      assign("v", call(rt_at(), [local("a"), num(0)])),
+      when_true(
+        i32_eq(call("kind", [local("v")]), num(kind_escape)),
+        [call("data", [local("v")])],
+        otherwise: [local("v")],
+        result: "eqref"
+      )
+    ]
+  )

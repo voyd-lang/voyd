@@ -1,0 +1,543 @@
+//! Format structured values using the reflection image and a shared output buffer.
+use src::runtime_symbols::{
+  rt_at, rt_byte_len, rt_concat, rt_field, rt_field_type, rt_item, rt_len, rt_literal,
+  rt_operation, rt_size, rt_text_cast, rt_type, rt_type_name, rt_unbox, rt_values
+}
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+use src::runtime_schema::all
+use src::runtime::layout::all
+
+pub fn define_display(~m: Module) -> void
+  structure(~m, "Display",
+    fields: [
+      slot("bytes", "Bytes", mutable: true),
+      slot("used", "i32", mutable: true),
+      slot("remaining", "i32", mutable: true),
+      slot("last", "i32", mutable: true)
+    ]
+  )
+  define(~m, "fmt.new",
+    params: [slot("limit", "i32")],
+    results: ["Display"],
+    body: [construct("Display", [allocate(bytes_type(), num(64)), num(0), local("limit"), num(0)])]
+  )
+
+  define(~m, "fmt.finish",
+    params: [slot("out", "Display")],
+    results: ["eqref"],
+    body: [
+      call("text",
+        [
+          token("String"),
+          field("Display", "bytes", of: local("out")),
+          num(0),
+          field("Display", "used", of: local("out"))
+        ]
+      )
+    ]
+  )
+
+  define(~m, "fmt.reserve",
+    params: [slot("out", "Display"), slot("need", "i32")],
+    locals: [slot("old", "Bytes"), slot("next", "Bytes"), slot("size", "i32")],
+    body: [
+      assign("old", field("Display", "bytes", of: local("out"))),
+      assign("size", length(local("old"))),
+      when_true(i32_le_u(local("need"), local("size")), [finish()]),
+      assign("size", i32_shl(local("size"), num(1))),
+      assign("next",
+        allocate(bytes_type(),
+          choose(local("need"), local("size"), condition: i32_gt_u(local("need"), local("size")))
+        )
+      ),
+      copy_items(bytes_type(),
+        local("next"),
+        to: num(0),
+        source: local("old"),
+        start: num(0),
+        count: field("Display", "used", of: local("out"))
+      ),
+      set_field("Display", "bytes", of: local("out"), value: local("next"))
+    ]
+  )
+
+  define(~m, "fmt.full",
+    params: [slot("out", "Display")],
+    results: ["i32"],
+    body: [i32_eq(field("Display", "remaining", of: local("out")), num(-2))]
+  )
+
+  define(~m, "fmt.truncate",
+    params: [slot("out", "Display"), slot("pos", "i32")],
+    locals: [slot("suffix", "eqref"), slot("end", "i32")],
+    body: [
+      assign("suffix", call(rt_literal(), [token("…")])),
+      assign("end", i32_add(local("pos"), call(rt_byte_len(), [local("suffix")]))),
+      call("fmt.reserve", [local("out"), local("end")]),
+      call("copyBytes",
+        [
+          field("Display", "bytes", of: local("out")),
+          local("pos"),
+          local("suffix"),
+          num(0),
+          call(rt_byte_len(), [local("suffix")])
+        ]
+      ),
+      set_field("Display", "used", of: local("out"), value: local("end")),
+      set_field("Display", "remaining", of: local("out"), value: num(-2))
+    ]
+  )
+
+  define(~m, "fmt.byte",
+    params: [slot("out", "Display"), slot("b", "i32")],
+    locals: [slot("pos", "i32"), slot("left", "i32"), slot("cost", "i32")],
+    body: [
+      when_true(call("fmt.full", [local("out")]), [finish()]),
+      assign("pos", field("Display", "used", of: local("out"))),
+      assign("left", field("Display", "remaining", of: local("out"))),
+      when_true(
+        i32_and(i32_ge_s(local("left"), num(0)), i32_ne(i32_and(local("b"), num(192)), num(128))),
+        [
+          assign("cost", i32_add(num(1), i32_ge_u(local("b"), num(240)))),
+          when_true(
+            i32_lt_u(local("left"), local("cost")),
+            [
+              call("fmt.truncate",
+                [
+                  local("out"),
+                  choose(local("pos"), field("Display", "last", of: local("out")), condition: local("left"))
+                ]
+              ),
+              finish()
+            ]
+          ),
+          set_field("Display", "last", of: local("out"), value: local("pos")),
+          set_field("Display", "remaining", of: local("out"), value: i32_sub(local("left"), local("cost")))
+        ]
+      ),
+      call("fmt.reserve", [local("out"), i32_add(local("pos"), num(1))]),
+      put_item(bytes_type(),
+        field("Display", "bytes", of: local("out")),
+        index: local("pos"),
+        value: local("b")
+      ),
+      set_field("Display", "used", of: local("out"), value: i32_add(local("pos"), num(1)))
+    ]
+  )
+
+  define(~m, "fmt.append",
+    params: [slot("out", "Display"), slot("v", "eqref")],
+    locals: [slot("n", "i32"), slot("i", "i32")],
+    body: [
+      assign("n", call(rt_byte_len(), [local("v")])),
+      repeat("more",
+        [
+          when_true(i32_or(call("fmt.full", [local("out")]), i32_ge_u(local("i"), local("n"))), [finish()]),
+          call("fmt.byte", [local("out"), call("byte", [local("v"), local("i")])]),
+          assign("i", i32_add(local("i"), num(1))),
+          jump("more")
+        ]
+      )
+    ]
+  )
+
+  define(~m, "fmt.scalar",
+    params: [slot("v", "eqref"), slot("type", "i32")],
+    results: ["eqref"],
+    body: [
+      when_true(is_null(local("v")), [give(call(rt_literal(), [token("void")]))]),
+      when_true(
+        i32_eq(local("type"), token("bool")),
+        [
+          give(
+            call(rt_literal(), [choose(token("true"), token("false"), condition: call(rt_unbox("bool"), [local("v")]))])
+          )
+        ]
+      ),
+      when_true(
+        i32_eq(local("type"), token("i32")),
+        [give(call("formatInt", [i64_extend_i32_s(call(rt_unbox("i32"), [local("v")]))]))]
+      ),
+      when_true(
+        i32_eq(local("type"), token("i64")),
+        [give(call("formatInt", [call(rt_unbox("i64"), [local("v")])]))]
+      ),
+      when_true(
+        i32_eq(local("type"), token("f32")),
+        [give(call("formatFloat", [f64_promote_f32(call(rt_unbox("f32"), [local("v")]))]))]
+      ),
+      call("formatFloat", [call(rt_unbox("f64"), [local("v")])])
+    ]
+  )
+
+  define(~m, "formatInt",
+    params: [slot("n", "i64")],
+    results: ["eqref"],
+    locals: [slot("digits", "Bytes"), slot("i", "i32"), slot("negative", "i32")],
+    body: [
+      assign("digits", allocate(bytes_type(), num(20))),
+      assign("i", num(20)),
+      when_true(
+        tee("negative", i64_lt_s(local("n"), wide(0i64))),
+        [assign("n", i64_sub(wide(0i64), local("n")))]
+      ),
+      repeat("more",
+        [
+          assign("i", i32_sub(local("i"), num(1))),
+          put_item(bytes_type(),
+            local("digits"),
+            index: local("i"),
+            value: i32_add(num(48), i32_wrap_i64(i64_rem_u(local("n"), wide(10i64))))
+          ),
+          assign("n", i64_div_u(local("n"), wide(10i64))),
+          jump_if("more", i64_ne(local("n"), wide(0i64)))
+        ]
+      ),
+      when_true(
+        local("negative"),
+        [
+          assign("i", i32_sub(local("i"), num(1))),
+          put_item(bytes_type(), local("digits"), index: local("i"), value: num(45))
+        ]
+      ),
+      call("text", [token("String"), local("digits"), local("i"), i32_sub(num(20), local("i"))])
+    ]
+  )
+
+  define(~m, "quote",
+    params: [slot("v", "eqref")],
+    results: ["eqref"],
+    locals: [slot("out", "Display")],
+    body: [
+      assign("out", call("fmt.new", [num(-1)])),
+      call("fmt.quote", [local("out"), local("v"), num(-1)]),
+      call("fmt.finish", [local("out")])
+    ]
+  )
+
+  define(~m, "fmt.quote",
+    params: [slot("out", "Display"), slot("v", "eqref"), slot("limit", "i32")],
+    locals: [slot("n", "i32"), slot("i", "i32"), slot("b", "i32"), slot("trim", "i32")],
+    body: [
+      assign("n", call(rt_byte_len(), [local("v")])),
+      when_true(
+        tee("trim", i32_gt_u(local("n"), local("limit"))),
+        [
+          assign("n", local("limit")),
+          repeat("boundary",
+            [
+              when_true(
+                i32_eq(i32_and(call("byte", [local("v"), local("n")]), num(192)), num(128)),
+                [assign("n", i32_sub(local("n"), num(1))), jump("boundary")]
+              )
+            ]
+          )
+        ]
+      ),
+      call("fmt.byte", [local("out"), num(34)]),
+      block("end",
+        [
+          repeat("more",
+            [
+              jump_if("end", i32_or(call("fmt.full", [local("out")]), i32_ge_u(local("i"), local("n")))),
+              assign("b", call("byte", [local("v"), local("i")])),
+              when_true(
+                i32_lt_u(local("b"), num(32)),
+                [call("fmt.control", [local("out"), local("b")])],
+                otherwise: [
+                  when_true(
+                    i32_or(i32_eq(local("b"), num(34)), i32_eq(local("b"), num(92))),
+                    [call("fmt.byte", [local("out"), num(92)])]
+                  ),
+                  call("fmt.byte", [local("out"), local("b")])
+                ]
+              ),
+              assign("i", i32_add(local("i"), num(1))),
+              jump("more")
+            ]
+          )
+        ]
+      ),
+      when_true(local("trim"), [call("fmt.append", [local("out"), call(rt_literal(), [token("…")])])]),
+      call("fmt.byte", [local("out"), num(34)])
+    ]
+  )
+
+  define(~m, "fmt.control",
+    params: [slot("out", "Display"), slot("b", "i32")],
+    locals: [slot("low", "i32")],
+    body: [
+      call("fmt.byte", [local("out"), num(92)]),
+      when_true(i32_eq(local("b"), num(8)), [call("fmt.byte", [local("out"), num(98)]), finish()]),
+      when_true(i32_eq(local("b"), num(9)), [call("fmt.byte", [local("out"), num(116)]), finish()]),
+      when_true(i32_eq(local("b"), num(10)), [call("fmt.byte", [local("out"), num(110)]), finish()]),
+      when_true(i32_eq(local("b"), num(12)), [call("fmt.byte", [local("out"), num(102)]), finish()]),
+      when_true(i32_eq(local("b"), num(13)), [call("fmt.byte", [local("out"), num(114)]), finish()]),
+      call("fmt.byte", [local("out"), num(117)]),
+      call("fmt.byte", [local("out"), num(48)]),
+      call("fmt.byte", [local("out"), num(48)]),
+      call("fmt.byte", [local("out"), i32_add(num(48), i32_shr_u(local("b"), num(4)))]),
+      assign("low", i32_and(local("b"), num(15))),
+      call("fmt.byte",
+        [
+          local("out"),
+          i32_add(local("low"), choose(num(48), num(87), condition: i32_lt_u(local("low"), num(10))))
+        ]
+      )
+    ]
+  )
+
+  define(~m, rt_operation("text"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [slot("i", "i32"), slot("n", "i32"), slot("result", "eqref")],
+    body: [
+      assign("n", call(rt_len(), [local("a")])),
+      when_true(i32_eqz(local("n")), [give(call(rt_literal(), [num(0)]))]),
+      assign("result", call("fmt.part", [local("s"), local("a"), num(0)])),
+      repeat("more",
+        [
+          assign("i", i32_add(local("i"), num(1))),
+          when_true(i32_ge_u(local("i"), local("n")), [give(local("result"))]),
+          assign("result",
+            call(rt_concat(), [local("result"), call("fmt.part", [local("s"), local("a"), local("i")])])
+          ),
+          jump("more")
+        ]
+      ),
+      trap()
+    ]
+  )
+
+  define(~m, "fmt.part",
+    params: [slot("s", "i32"), slot("a", "eqref"), slot("i", "i32")],
+    results: ["eqref"],
+    locals: [slot("out", "Display"), slot("t", "i32"), slot("v", "eqref"), slot("actual", "i32")],
+    body: [
+      assign("v", call(rt_at(), [local("a"), local("i")])),
+      assign("actual", call(rt_type(), [local("v")])),
+      when_true(i32_eq(local("actual"), token("String")), [give(local("v"))]),
+      when_true(
+        i32_eq(local("actual"), token("StringSlice")),
+        [give(call(rt_text_cast(), [token("String"), local("v")]))]
+      ),
+      when_true(
+        call("fmt.isScalar", [local("v")]),
+        [give(call("fmt.scalar", [local("v"), local("actual")]))]
+      ),
+      assign("t", call("siteArg", [local("s"), local("i")])),
+      when_true(i32_eqz(local("t")), [assign("t", call("siteInput", [local("s"), local("i")]))]),
+      assign("out", call("fmt.new", [num(4096)])),
+      call("fmt.write", [local("out"), local("v"), local("t"), num(0)]),
+      call("fmt.finish", [local("out")])
+    ]
+  )
+
+  define(~m, "fmt.isScalar",
+    params: [slot("v", "eqref")],
+    results: ["i32"],
+    body: [i32_or(is_null(local("v")), i32_eq(call("kind", [local("v")]), num(kind_scalar)))]
+  )
+
+  define(~m, "fmt.write",
+    params: [slot("out", "Display"), slot("v", "eqref"), slot("t", "i32"), slot("depth", "i32")],
+    locals: [slot("actual", "i32"), slot("kind", "i32"), slot("name", "i32")],
+    body: [
+      assign("actual", call(rt_type(), [local("v")])),
+      when_true(
+        call("fmt.isScalar", [local("v")]),
+        [call("fmt.append", [local("out"), call("fmt.scalar", [local("v"), local("actual")])]), finish()]
+      ),
+      when_true(
+        i32_eq(local("actual"), token("String")),
+        [call("fmt.quote", [local("out"), local("v"), num(-1)]), finish()]
+      ),
+      when_true(
+        i32_eq(local("depth"), num(6)),
+        [call("fmt.append", [local("out"), call(rt_literal(), [token("…")])]), finish()]
+      ),
+      when_true(
+        i32_eq(local("actual"), token("StringSlice")),
+        [call("fmt.quote", [local("out"), local("v"), num(4096)]), finish()]
+      ),
+      when_true(i32_eq(call("typeKind", [local("t")]), token("union")), [assign("t", local("actual"))]),
+      assign("kind", call("typeKind", [local("t")])),
+      assign("name", call(rt_type_name(), [local("t")])),
+      when_true(
+        i32_eqz(local("name")),
+        [call("fmt.append", [local("out"), call(rt_literal(), [token("<value>")])]), finish()]
+      ),
+      when_true(
+        i32_eq(local("kind"), token("fn")),
+        [call("fmt.append", [local("out"), call(rt_literal(), [token("<function>")])]), finish()]
+      ),
+      assign("depth", i32_add(local("depth"), num(1))),
+      when_true(
+        i32_or(i32_eq(local("kind"), token("object")), i32_eq(local("kind"), token("record"))),
+        [
+          when_true(
+            i32_eq(local("kind"), token("object")),
+            [
+              call("fmt.append", [local("out"), call(rt_literal(), [local("name")])]),
+              call("fmt.byte", [local("out"), num(32)])
+            ]
+          ),
+          call("fmt.fields", [local("out"), local("v"), local("t"), local("depth")]),
+          finish()
+        ]
+      ),
+      when_true(
+        i32_or(
+          i32_eq(local("kind"), token("tuple")),
+          i32_and(
+            i32_eq(local("kind"), token("builtin")),
+            i32_or(
+              i32_eq(local("name"), token("Array")),
+              i32_or(i32_eq(local("name"), token("FixedArray")), i32_eq(local("name"), token("Bytes")))
+            )
+          )
+        ),
+        [call("fmt.sequence", [local("out"), local("v"), local("t"), local("depth")]), finish()]
+      ),
+      call("fmt.byte", [local("out"), num(60)]),
+      call("fmt.append", [local("out"), call(rt_literal(), [local("name")])]),
+      call("fmt.byte", [local("out"), num(62)])
+    ]
+  )
+
+  define(~m, "fmt.fields",
+    params: [slot("out", "Display"), slot("v", "eqref"), slot("t", "i32"), slot("depth", "i32")],
+    locals: [slot("i", "i32"), slot("seen", "i32"), slot("key", "i32"), slot("child", "eqref")],
+    body: [
+      call("fmt.byte", [local("out"), num(123)]),
+      block("end",
+        [
+          repeat("more",
+            [
+              jump_if("end", i32_ge_u(local("i"), call("fieldCount", [local("t")]))),
+              when_true(call("fmt.full", [local("out")]), [finish()]),
+              when_true(
+                i32_eqz(call("fieldPrivate", [local("t"), local("i")])),
+                [
+                  when_true(
+                    i32_eq(local("seen"), num(32)),
+                    [call("fmt.append", [local("out"), call(rt_literal(), [token(", …")])]), jump("end")]
+                  ),
+                  when_true(
+                    local("seen"),
+                    [call("fmt.append", [local("out"), call(rt_literal(), [token(", ")])])],
+                    otherwise: [call("fmt.byte", [local("out"), num(32)])]
+                  ),
+                  assign("key", call("fieldName", [local("t"), local("i")])),
+                  call("fmt.append", [local("out"), call(rt_literal(), [local("key")])]),
+                  call("fmt.append", [local("out"), call(rt_literal(), [token(": ")])]),
+                  assign("child", call(rt_field(), [local("v"), local("key")])),
+                  call("fmt.write",
+                    [
+                      local("out"),
+                      local("child"),
+                      choose(
+                        call(rt_type(), [local("child")]),
+                        call(rt_field_type(), [local("t"), local("i")]),
+                        condition: call("fieldOptional", [local("t"), local("i")])
+                      ),
+                      local("depth")
+                    ]
+                  ),
+                  assign("seen", i32_add(local("seen"), num(1)))
+                ]
+              ),
+              assign("i", i32_add(local("i"), num(1))),
+              jump("more")
+            ]
+          )
+        ]
+      ),
+      when_true(
+        local("seen"),
+        [call("fmt.append", [local("out"), call(rt_literal(), [token(" }")])])],
+        otherwise: [call("fmt.byte", [local("out"), num(125)])]
+      )
+    ]
+  )
+
+  define(~m, "fmt.sequence",
+    params: [slot("out", "Display"), slot("v", "eqref"), slot("t", "i32"), slot("depth", "i32")],
+    locals: [slot("tuple", "i32"), slot("bytes", "i32"), slot("n", "i32"), slot("i", "i32")],
+    body: [
+      assign("tuple", i32_eq(call("kind", [local("v")]), num(kind_tuple))),
+      assign("bytes", i32_eq(call("kind", [local("v")]), num(kind_text))),
+      when_true(
+        local("tuple"),
+        [
+          call("fmt.byte", [local("out"), num(40)]),
+          assign("v", call(rt_values(), [local("v")])),
+          assign("n", call(rt_len(), [local("v")]))
+        ],
+        otherwise: [
+          when_true(
+            i32_ne(call(rt_type_name(), [local("t")]), token("Array")),
+            [call("fmt.append", [local("out"), call(rt_literal(), [call(rt_type_name(), [local("t")])])])]
+          ),
+          call("fmt.byte", [local("out"), num(91)]),
+          assign("n",
+            when_true(
+              local("bytes"),
+              [call(rt_byte_len(), [local("v")])],
+              otherwise: [call(rt_size(), [local("v")])],
+              result: "i32"
+            )
+          )
+        ]
+      ),
+      block("end",
+        [
+          repeat("more",
+            [
+              jump_if("end", i32_ge_u(local("i"), local("n"))),
+              when_true(call("fmt.full", [local("out")]), [finish()]),
+              when_true(
+                i32_eq(local("i"), num(32)),
+                [call("fmt.append", [local("out"), call(rt_literal(), [token(", …")])]), jump("end")]
+              ),
+              when_true(local("i"), [call("fmt.append", [local("out"), call(rt_literal(), [token(", ")])])]),
+              when_true(
+                local("bytes"),
+                [
+                  call("fmt.append",
+                    [
+                      local("out"),
+                      call("formatInt", [i64_extend_i32_u(call("byte", [local("v"), local("i")]))])
+                    ]
+                  )
+                ],
+                otherwise: [
+                  call("fmt.write",
+                    [
+                      local("out"),
+                      when_true(
+                        local("tuple"),
+                        [call(rt_at(), [local("v"), local("i")])],
+                        otherwise: [call(rt_item(), [local("v"), local("i")])],
+                        result: "eqref"
+                      ),
+                      call("typeArg", [local("t"), choose(local("i"), num(0), condition: local("tuple"))]),
+                      local("depth")
+                    ]
+                  )
+                ]
+              ),
+              assign("i", i32_add(local("i"), num(1))),
+              jump("more")
+            ]
+          )
+        ]
+      ),
+      when_true(
+        local("tuple"),
+        [call("fmt.byte", [local("out"), num(41)])],
+        otherwise: [call("fmt.byte", [local("out"), num(93)])]
+      )
+    ]
+  )

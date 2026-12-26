@@ -1,0 +1,332 @@
+//! Checked array edits, including mutable element loans and fixed-size copies.
+use src::runtime_symbols::{
+  rt_array_at_ref, rt_array_in_bounds, rt_array_op, rt_array_wrap, rt_at, rt_box, rt_copy,
+  rt_fail, rt_field, rt_none, rt_operation, rt_read, rt_size, rt_type, rt_unbox, rt_write
+}
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+use src::runtime_schema::all
+
+pub fn define_edits(~m: Module) -> void
+  define(~m, rt_array_at_ref(),
+    params: [slot("s", "i32"), slot("source", "eqref"), slot("i", "i32")],
+    results: ["eqref"],
+    body: [
+      call(rt_array_op("item"), [call("array.checkIndex", [local("s"), local("source"), local("i")]), local("i")])
+    ]
+  )
+
+  define(~m, rt_operation("array_update"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [slot("place", "eqref"), slot("source", "eqref"), slot("i", "i32"), slot("items", "array")],
+    body: [
+      assign("place", call(rt_at(), [local("a"), num(0)])),
+      assign("i", call(rt_unbox("i32"), [call(rt_at(), [local("a"), num(1)])])),
+      assign("source", call(rt_read(), [local("place")])),
+      when_true(
+        i32_eqz(call(rt_array_in_bounds(), [local("source"), local("i")])),
+        [give(call(rt_box("bool"), [num(0)]))]
+      ),
+      assign("items",
+        field("Ring", "items", of: call("ring.writable", [local("place"), local("source"), num(0)]))
+      ),
+      call("slots.store",
+        [
+          local("items"),
+          local("i"),
+          call("collection.edit",
+            [call(rt_at(), [local("a"), num(2)]), call("slots.load", [local("items"), local("i")])]
+          )
+        ]
+      ),
+      call(rt_box("bool"), [num(1)])
+    ]
+  )
+
+  define(~m, rt_operation("array_extend"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [
+      slot("place", "eqref"),
+      slot("src", "Ring"),
+      slot("dst", "Ring"),
+      slot("count", "i32"),
+      slot("to", "i32"),
+      slot("items", "array")
+    ],
+    body: [
+      assign("place", call(rt_at(), [local("a"), num(0)])),
+      assign("src", call("ring.ref", [call(rt_at(), [local("a"), num(1)])])),
+      assign("count", field("Ring", "length", of: local("src"))),
+      when_true(i32_eqz(local("count")), [give(null_ref("eq"))]),
+      assign("dst", call("ring.writable", [local("place"), call(rt_read(), [local("place")]), local("count")])),
+      assign("to", field("Ring", "length", of: local("dst"))),
+      assign("items", field("Ring", "items", of: local("dst"))),
+      call("slots.copy",
+        [local("items"), local("to"), field("Ring", "items", of: local("src")), num(0), local("count")]
+      ),
+      call("slots.share", [local("items"), local("to"), local("count")]),
+      set_field("Ring", "length", of: local("dst"), value: i32_add(local("to"), local("count"))),
+      null_ref("eq")
+    ]
+  )
+
+  define(~m, rt_operation("array_insert"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [
+      slot("place", "eqref"),
+      slot("source", "eqref"),
+      slot("ring", "Ring"),
+      slot("items", "array"),
+      slot("index", "i32"),
+      slot("n", "i32")
+    ],
+    body: [
+      assign("place", call(rt_at(), [local("a"), num(0)])),
+      assign("index", call(rt_unbox("i32"), [call(rt_at(), [local("a"), num(2)])])),
+      assign("source", call(rt_read(), [local("place")])),
+      assign("n", call(rt_size(), [local("source")])),
+      when_true(
+        i32_gt_u(local("index"), local("n")),
+        [call(rt_fail(), [local("s"), token("Array insertion index out of bounds")])]
+      ),
+      assign("ring", call("ring.writable", [local("place"), local("source"), num(1)])),
+      assign("items", field("Ring", "items", of: local("ring"))),
+      call("slots.copy",
+        [
+          local("items"),
+          i32_add(local("index"), num(1)),
+          local("items"),
+          local("index"),
+          i32_sub(local("n"), local("index"))
+        ]
+      ),
+      call("slots.store",
+        [local("items"), local("index"), call(rt_copy(), [call(rt_at(), [local("a"), num(1)])])]
+      ),
+      set_field("Ring", "length", of: local("ring"), value: i32_add(local("n"), num(1))),
+      null_ref("eq")
+    ]
+  )
+
+  define(~m, rt_operation("array_remove"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [
+      slot("place", "eqref"),
+      slot("source", "eqref"),
+      slot("ring", "Ring"),
+      slot("item", "eqref"),
+      slot("items", "array"),
+      slot("index", "i32"),
+      slot("last", "i32")
+    ],
+    body: [
+      assign("place", call(rt_at(), [local("a"), num(0)])),
+      assign("index", call(rt_unbox("i32"), [call(rt_at(), [local("a"), num(1)])])),
+      assign("source", call(rt_read(), [local("place")])),
+      when_true(
+        i32_eqz(call(rt_array_in_bounds(), [local("source"), local("index")])),
+        [give(call(rt_none(), []))]
+      ),
+      assign("ring", call("ring.writable", [local("place"), local("source"), num(0)])),
+      assign("last", i32_sub(field("Ring", "length", of: local("ring")), num(1))),
+      assign("items", field("Ring", "items", of: local("ring"))),
+      assign("item", call("slots.load", [local("items"), local("index")])),
+      call("slots.copy",
+        [
+          local("items"),
+          local("index"),
+          local("items"),
+          i32_add(local("index"), num(1)),
+          i32_sub(local("last"), local("index"))
+        ]
+      ),
+      call("array.shorten", [local("ring"), local("last")]),
+      call("some", [local("s"), local("item")])
+    ]
+  )
+
+  define(~m, "array.shorten",
+    params: [slot("ring", "Ring"), slot("n", "i32")],
+    locals: [slot("items", "array")],
+    body: [
+      assign("items", field("Ring", "items", of: local("ring"))),
+      when_true(
+        test_ref(vector_type(), local("items")),
+        [
+          fill(vector_type(),
+            cast(vector_type(), local("items")),
+            index: local("n"),
+            value: null_ref("eq"),
+            count: i32_sub(field("Ring", "length", of: local("ring")), local("n"))
+          )
+        ]
+      ),
+      set_field("Ring", "length", of: local("ring"), value: local("n"))
+    ]
+  )
+
+  define(~m, rt_operation("array_truncate"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [slot("place", "eqref"), slot("ring", "Ring"), slot("n", "i32")],
+    body: [
+      assign("place", call(rt_at(), [local("a"), num(0)])),
+      assign("n", call(rt_unbox("i32"), [call(rt_at(), [local("a"), num(1)])])),
+      when_true(
+        i32_lt_s(local("n"), num(0)),
+        [call(rt_fail(), [local("s"), token("Array length cannot be negative")])]
+      ),
+      assign("ring", call("ring.ref", [call(rt_read(), [local("place")])])),
+      when_true(
+        i32_lt_u(local("n"), field("Ring", "length", of: local("ring"))),
+        [
+          when_true(
+            field("Ring", "shared", of: local("ring")),
+            [
+              call(rt_write(),
+                [
+                  local("place"),
+                  call(rt_array_wrap(),
+                    [call(rt_type(), [local("ring")]), call("array.part", [local("ring"), num(0), local("n")])]
+                  )
+                ]
+              )
+            ],
+            otherwise: [call("array.shorten", [local("ring"), local("n")])]
+          )
+        ]
+      ),
+      null_ref("eq")
+    ]
+  )
+
+  define(~m, "array.part",
+    params: [slot("source", "eqref"), slot("start", "i32"), slot("count", "i32")],
+    results: ["array"],
+    locals: [slot("items", "array"), slot("out", "array")],
+    body: [
+      assign("items", field("Ring", "items", of: call("ring.ref", [local("source")]))),
+      assign("out", call("slots.allocate", [local("items"), local("count")])),
+      call("slots.copy", [local("out"), num(0), local("items"), local("start"), local("count")]),
+      call("slots.share", [local("out"), num(0), local("count")]),
+      local("out")
+    ]
+  )
+
+  define(~m, rt_operation("array_slice"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [
+      slot("source", "eqref"),
+      slot("range", "eqref"),
+      slot("bound", "eqref"),
+      slot("start", "i32"),
+      slot("end", "i32")
+    ],
+    body: [
+      assign("source", call(rt_at(), [local("a"), num(0)])),
+      assign("range", call(rt_at(), [local("a"), num(1)])),
+      assign("bound", call(rt_field(), [local("range"), token("start")])),
+      when_true(i32_eqz(is_null(local("bound"))), [assign("start", call(rt_unbox("i32"), [local("bound")]))]),
+      assign("bound", call(rt_field(), [local("range"), token("end")])),
+      assign("end",
+        when_true(
+          is_null(local("bound")),
+          [call(rt_size(), [local("source")])],
+          otherwise: [
+            i32_add(
+              call(rt_unbox("i32"), [local("bound")]),
+              call(rt_unbox("bool"), [call(rt_field(), [local("range"), token("inclusive")])])
+            )
+          ],
+          result: "i32"
+        )
+      ),
+      when_true(
+        i32_or(
+          i32_gt_u(local("start"), local("end")),
+          i32_gt_u(local("end"), call(rt_size(), [local("source")]))
+        ),
+        [call(rt_fail(), [local("s"), token("Array slice out of bounds")])]
+      ),
+      call(rt_array_wrap(),
+        [
+          call("siteType", [local("s")]),
+          call("array.part", [local("source"), local("start"), i32_sub(local("end"), local("start"))])
+        ]
+      )
+    ]
+  )
+
+  define(~m, rt_operation("fixed_new"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [slot("source", "eqref")],
+    body: [
+      assign("source", call(rt_at(), [local("a"), num(0)])),
+      call(rt_array_wrap(),
+        [
+          call("siteType", [local("s")]),
+          call("array.part", [local("source"), num(0), call(rt_size(), [local("source")])])
+        ]
+      )
+    ]
+  )
+
+  define(~m, "array.fits",
+    params: [slot("value", "eqref"), slot("start", "i32"), slot("count", "i32")],
+    results: ["i32"],
+    locals: [slot("length", "i32")],
+    body: [
+      assign("length", call(rt_size(), [local("value")])),
+      i32_and(
+        i32_le_u(local("start"), local("length")),
+        i32_le_u(local("count"), i32_sub(local("length"), local("start")))
+      )
+    ]
+  )
+
+  define(~m, rt_operation("fixed_copy"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [
+      slot("dst", "eqref"),
+      slot("source", "eqref"),
+      slot("start", "i32"),
+      slot("to", "i32"),
+      slot("count", "i32"),
+      slot("out", "array")
+    ],
+    body: [
+      assign("dst", call(rt_at(), [local("a"), num(0)])),
+      assign("source", call(rt_at(), [local("a"), num(1)])),
+      assign("start", call(rt_unbox("i32"), [call(rt_at(), [local("a"), num(2)])])),
+      assign("to", call(rt_unbox("i32"), [call(rt_at(), [local("a"), num(3)])])),
+      assign("count", call(rt_unbox("i32"), [call(rt_at(), [local("a"), num(4)])])),
+      when_true(
+        i32_eqz(
+          i32_and(
+            call("array.fits", [local("source"), local("start"), local("count")]),
+            call("array.fits", [local("dst"), local("to"), local("count")])
+          )
+        ),
+        [call(rt_fail(), [local("s"), token("FixedArray copy range out of bounds")])]
+      ),
+      assign("out", call("array.part", [local("dst"), num(0), call(rt_size(), [local("dst")])])),
+      call("slots.copy",
+        [
+          local("out"),
+          local("to"),
+          field("Ring", "items", of: call("ring.ref", [local("source")])),
+          local("start"),
+          local("count")
+        ]
+      ),
+      call("slots.share", [local("out"), local("to"), local("count")]),
+      call(rt_array_wrap(), [call("siteType", [local("s")]), local("out")])
+    ]
+  )

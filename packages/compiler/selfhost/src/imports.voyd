@@ -133,7 +133,7 @@ fn wildcard(~g: Graph, d: Decl, { scope: String }) -> i32
   if owner == "" or not module and type_index(g, owner) < 0:
     return -1
   if module:
-    g.extensions[d.module + " " + scope] = true
+    g.extensions.try_insert(d.module + " " + scope, true)
   var changes = 0
   for name in g.names[owner] ?? Array<String>():
     let target = if module then: exported_member(g, scope, name: name) else: scope + "::" + name
@@ -186,7 +186,7 @@ fn bind(~g: Graph, d: Decl, { name: String, target: String, wildcard_module: boo
   if group:
     for id in ids:
       let function = g.declarations.at(id)
-      g.extensions[d.module + " " + function.module] = true
+      g.extensions.try_insert(d.module + " " + function.module, true)
       if insert(~g.symbols, key, id: id):
         g.imported[d.module + " " + decimal(id)] = name
         changed = true
@@ -194,7 +194,7 @@ fn bind(~g: Graph, d: Decl, { name: String, target: String, wildcard_module: boo
         changed = true
   if not group and paths.len() == 0:
     let extension = if g.modules.contains(target) then: target else: parent(target)
-    g.extensions[d.module + " " + extension] = true
+    g.extensions.try_insert(d.module + " " + extension, true)
     if target != key and g.aliases.try_insert(key, target):
       changed = true
   if d.visible and expose(~g, d.module, name: name):

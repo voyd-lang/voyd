@@ -1,5 +1,8 @@
 //! Link a checked program and its reachable runtime into a WasmGC module.
 //! Provisional function indices become final once all calls are known.
+use src::runtime_symbols::{ rt_at, rt_resume_state }
+use src::runtime_schema::{ external_stub, project_signature, update_signature, dispatch_tables,
+  target_table, resume_table, project_table, update_table, table_offset }
 use src::aggregates::native_functions
 use src::artifact::artifact
 use src::binary::{ Runtime, blob, leb, section, unsigned }
@@ -128,14 +131,14 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
   var updates = Array<i32>()
   for layout in records.layouts:
     projects.push(layout.id)
-    unsigned(~indices, runtime.gc["record.project"] ?? panic("Missing projection signature"))
+    unsigned(~indices, runtime.gc[project_signature()] ?? panic("Missing projection signature"))
     blob(~code, project_body(~em, layout))
     total += 1
   let first_update = base + total
   if records.lenses:
     for layout in records.layouts:
       updates.push(layout.id)
-      unsigned(~indices, runtime.gc["record.update"] ?? panic("Missing lens signature"))
+      unsigned(~indices, runtime.gc[update_signature()] ?? panic("Missing lens signature"))
       blob(~code, update_body(~em, layout))
       total += 1
   let sections = runtime.sections
@@ -147,21 +150,28 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
   out.extend("\0asm\x01\0\0\0".to_bytes())
   section(~out, id: 1, payload: extend_vector(sections.at(1), types, count: type_count))
   if external:
-    assert((runtime.symbols["op.external"] ?? -1) == 0)
+    assert((runtime.symbols[external_stub()] ?? -1) == 0)
     section(~out, id: 2, payload: external_import(sections.at(3)))
   section(~out, id: 3, payload: extend_vector(linked.functions, indices, count: total))
-  section(~out, id: 4, payload: tables(table_start, surface.indirect, resumed: resumed, projects: projects, updates: updates))
+  var tables = Dict<String, Table>()
+  tables[target_table()] = Table { slots: surface.indirect, first: first_adapter }
+  tables[resume_table()] = Table { slots: resumed, first: first_resume }
+  tables[project_table()] = Table { slots: projects, first: first_project }
+  tables[update_table()] = Table { slots: updates, first: first_update }
+  section(~out, id: 4, payload: table_section(tables, table_start))
   section(~out, id: 6, payload: sections.at(6))
   section(~out, id: 7, payload: named_functions(exports, linked.layout, public: true))
   if not lazy:
     section(~out, id: 8, payload: linked.start)
   if not surface.indirect.is_empty() or not projects.is_empty():
     var elements = ByteBuffer()
-    let runs = install(~elements, surface.indirect, table: 0, offset: table_start, first: mapped(linked.layout, first_adapter))
-    let frames = install(~elements, resumed, table: 1, offset: table_start, first: mapped(linked.layout, first_resume))
-    let reads = install(~elements, projects, table: 2, offset: 0, first: mapped(linked.layout, first_project))
-    let writes = install(~elements, updates, table: 3, offset: 0, first: mapped(linked.layout, first_update))
-    section(~out, id: 9, payload: counted(elements, runs + frames + reads + writes))
+    var runs = 0
+    var index = 0
+    for name in dispatch_tables():
+      let t = tables[name] ?? panic("Undefined runtime table " + name)
+      runs += install(~elements, t.slots, table: index, offset: table_offset(name, table_start), first: mapped(linked.layout, t.first))
+      index += 1
+    section(~out, id: 9, payload: counted(elements, runs))
   var segments = ByteBuffer()
   unsigned(~segments, linked.segments)
   if linked.segments > 0:
@@ -269,7 +279,7 @@ fn adapter(rt: Runtime, f: FunctionView, { index: i32 }) -> Bytes
   for ty in f.params:
     local(~out, 0)
     constant(~out, i)
-    helper(~out, rt, name: "at")
+    helper(~out, rt, name: rt_at())
     // Keep the null reference in a unit parameter's slot.
     if ty != "void":
       unbox(~out, rt, ty: ty)
@@ -279,20 +289,22 @@ fn adapter(rt: Runtime, f: FunctionView, { index: i32 }) -> Bytes
     out.push(0)
   else:
     boxed(~out, rt, ty: f.result)
-    let resume = rt.symbols["resumeState"] ?? panic("Missing runtime resumer")
+    let resume = rt.symbols[rt_resume_state()] ?? panic("Missing runtime resumer")
     opcode(~out, 18, operand: resume)
   out.push(11)
   out.as_bytes()
 
-fn tables(offset: i32, indirect: Array<i32>, { resumed: Array<i32>, projects: Array<i32>, updates: Array<i32> }) -> Bytes
+obj Table { slots: Array<i32>, first: i32 }
+
+fn table_section(tables: Dict<String, Table>, offset: i32) -> Bytes
   var bytes = ByteBuffer()
-  bytes.push(4)
-  var table = 0
-  for slots in [indirect, resumed, projects, updates]:
+  unsigned(~bytes, dispatch_tables().len())
+  for name in dispatch_tables():
+    let t = tables[name] ?? panic("Undefined runtime table " + name)
+    let slots = t.slots
     bytes.push(112)
     bytes.push(0)
-    let start = if table < 2 then: offset else: 0
-    table += 1
+    let start = table_offset(name, offset)
     let size = if slots.is_empty() then: 0 else: start + slots.at(slots.len() - 1) + 1
     unsigned(~bytes, size)
   bytes.as_bytes()

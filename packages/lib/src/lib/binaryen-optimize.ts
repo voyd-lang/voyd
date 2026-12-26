@@ -5,6 +5,7 @@ import binaryen from "binaryen";
 export function optimizeBinaryenModule(
   module: binaryen.Module,
   options: {
+    linked?: boolean;
     preserveFrames?: string;
     keepOutOfLine?: string | readonly string[];
   } = {},
@@ -41,7 +42,12 @@ export function optimizeBinaryenModule(
       binaryen.setPassArgument("no-inline", pattern);
       module.runPasses(["no-inline"]);
     }
-    module.optimize();
+    // The Voyd linker has already pruned the module, specialized storage
+    // and folded the IR. Clean up lowered control flow and locals before
+    // inlining, without repeating the general-purpose -O1 pipeline.
+    if (options.linked)
+      module.runPasses(["dce", "simplify-locals-nostructure", "vacuum"]);
+    else module.optimize();
     // Clean up the introduced locals without reoptimizing entire callers.
     module.runPasses(["inlining", "simplify-locals-nostructure", "vacuum"]);
   } finally {

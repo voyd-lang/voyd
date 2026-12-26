@@ -1,5 +1,6 @@
 //! Reflection tables for the shared WasmGC runtime. Each address is a word
 //! offset to a length-prefixed row. Row zero is the empty vector.
+use src::runtime_schema::{ field_columns, header_size, kind_scalar, kind_text, kind_void, roots, signature_columns, site_columns, type_columns }
 use src::binary::{ Runtime, blob, leb, read_blob, unsigned, word }
 use src::names::{ after, base_name, scalar }
 use src::numbers::integer
@@ -16,13 +17,13 @@ pub obj Metadata {
   strings: Array<String>, indices: Dict<String, i32>, sites: Array<Site>,
   functions: Array<String>, rows: ByteBuffer, addresses: Dict<Array<i32>, i32>,
   tables: Array<DispatchTable>, operations: Array<Operation>,
-  literals: Dict<i32, i32>, packed: Dict<String, String>, optimize: bool
+  header: i32, literals: Dict<i32, i32>, packed: Dict<String, String>, optimize: bool
 }
 
 pub fn metadata(runtime: Runtime, view: ProgramCodegenView, { optimize: bool }) -> Metadata
   var m = Metadata {
     strings: [], indices: Dict<String, i32>(), sites: [], functions: [], rows: ByteBuffer(),
-    literals: Dict<i32, i32>(), packed: Dict<String, String>(), optimize,
+    header: header_size(), literals: Dict<i32, i32>(), packed: Dict<String, String>(), optimize,
     addresses: Dict<Array<i32>, i32>(), tables: view.tables, operations: view.operations
   }
   if optimize:
@@ -94,7 +95,7 @@ fn row(~m: Metadata, values: Array<i32>) -> i32
   let existing = m.addresses[values] ?? 0
   if existing > 0:
     return existing
-  let address = 9 + m.rows.len() / 4
+  let address = m.header + m.rows.len() / 4
   m.addresses[values] = address
   word(~m.rows, values.len())
   for value in values:
@@ -138,21 +139,27 @@ fn site_table(~m: Metadata) -> i32
   let sites = m.sites
   for s in sites:
     let reply = if
-      s.ty == "void": 1
-      scalar(s.ty): 2
-      s.ty == "String" or s.ty == "Bytes": 8
+      s.ty == "void": kind_void + 1
+      scalar(s.ty): kind_scalar + 1
+      s.ty == "String" or s.ty == "Bytes": kind_text + 1
       else: 0
-    var columns = [
-      intern(~m, s.ty), reply, intern(~m, s.name), tokens(~m, s.inputs),
-      intern(~m, s.op), tokens(~m, s.types), tokens(~m, s.names), tokens(~m, s.targets),
-      projections(~m, s, marker: "read:"), projections(~m, s, marker: "write:")
-    ]
+    var id = ""
+    var label = ""
+    var mutable = 0
+    var resumes = 0
     if s.request >= 0:
       let op = m.operations.at(s.request)
-      columns.push(intern(~m, op.id))
-      columns.push(intern(~m, op.label))
-      columns.push(flag(op.mutable))
-      columns.push(flag(op.mode == "resume"))
+      id = op.id
+      label = op.label
+      mutable = flag(op.mutable)
+      resumes = flag(op.mode == "resume")
+    let columns = site_columns<i32>(
+      ty: intern(~m, s.ty), reply: reply, name: intern(~m, s.name), inputs: tokens(~m, s.inputs),
+      operation: intern(~m, s.op), args: tokens(~m, s.types), fields: tokens(~m, s.names),
+      targets: tokens(~m, s.targets), reads: projections(~m, s, marker: "read:"),
+      writes: projections(~m, s, marker: "write:"), id: intern(~m, id), label: intern(~m, label),
+      mutable: mutable, resumes: resumes
+    )
     records.push(sparse(~m, columns))
   row(~m, records)
 
@@ -183,14 +190,16 @@ fn type_table(~m: Metadata, types: Array<TypeInfo>) -> i32
       // Some<T>, for example an entry that forwards a record unchanged.
       if field.optional:
         intern(~m, "Some<" + field.ty + ">")
-      let values = [intern(~m, field.name), intern(~m, field.ty), flag(field.optional), flag(not field.visible)]
+      let values = field_columns<i32>(name: intern(~m, field.name), ty: intern(~m, field.ty),
+        optional: flag(field.optional), hidden: flag(not field.visible))
       fields.push(sparse(~m, values))
     let equality = if info.equality < 0 then: 0 else: m.indices[m.functions.at(info.equality)] ?? 0
     let hash = if info.hash < 0 then: 0 else: m.indices[m.functions.at(info.hash)] ?? 0
-    let values = [
-      intern(~m, info.name), intern(~m, info.kind), tokens(~m, info.args),
-      row(~m, fields), variants(~m, info), intern(~m, info.canonical), equality, hash, intern(~m, m.packed[info.id] ?? "")
-    ]
+    let values = type_columns<i32>(
+      name: intern(~m, info.name), kind: intern(~m, info.kind), args: tokens(~m, info.args),
+      fields: row(~m, fields), variants: variants(~m, info), canonical: intern(~m, info.canonical),
+      equality: equality, hash: hash, element: intern(~m, m.packed[info.id] ?? "")
+    )
     indexed(~entries, key: key, value: sparse(~m, values))
   row(~m, entries)
 
@@ -198,7 +207,7 @@ fn function_table(~m: Metadata, functions: Array<FunctionView>) -> i32
   var entries = Array<i32>()
   for f in functions:
     let id = intern(~m, f.id)
-    let values = [intern(~m, f.result), tokens(~m, f.params)]
+    let values = signature_columns<i32>(result: intern(~m, f.result), params: tokens(~m, f.params))
     indexed(~entries, key: id, value: sparse(~m, values))
   row(~m, entries)
 
@@ -223,11 +232,10 @@ pub fn image(~m: Metadata, view: ProgramCodegenView) -> Image
     i += 1
   let indices = row(~m, positions)
   let strings = row(~m, offsets)
-  // Keep roots 1..7 in sync with MetadataImage.address and meta.init.
-  // Word 8 sizes the source literal pool independently of all other tokens.
-  let roots = [0, strings, sites, types, functions, indices, 9 + m.rows.len() / 4, data.len(), m.literals.len()]
+  let header = roots<i32>(empty: 0, strings: strings, sites: sites, types: types, functions: functions,
+    positions: indices, words: m.header + m.rows.len() / 4, bytes: data.len(), literals: m.literals.len())
   var table = ByteBuffer()
-  for value in roots:
+  for value in header:
     word(~table, value)
   table.extend(m.rows.as_bytes())
   let rows = table.as_bytes()

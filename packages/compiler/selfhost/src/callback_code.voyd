@@ -1,5 +1,6 @@
 //! Emit the auxiliary callback ABI using the same WasmGC accessors as
 //! ordinary functions. A request owns its vectors and its continuation.
+use src::runtime_symbols::{ rt_array, rt_at, rt_put, rt_record, rt_record_field }
 use src::callback_shape::{ Column, Layout, Shape }
 use src::emit::{ encode_body, vector }
 use src::metadata::intern
@@ -25,7 +26,7 @@ pub fn start_entry(~em: Emitter, f: FunctionView, {
     let ty = f.params.at(i)
     local(~out, 0)
     constant(~out, i)
-    helper(~out, em.runtime, name: "at")
+    helper(~out, em.runtime, name: rt_at())
     if ty != "void":
       unbox(~out, em.runtime, ty: ty)
   for input in layout.arguments:
@@ -58,7 +59,7 @@ pub fn writer_entry(~em: Emitter, column: Column, { name: String }) -> Auxiliary
   local(~out, 1)
   construct_argument(~em, ~out, shape: column.element, first: 2, vectors: -1)
   boxed(~out, em.runtime, ty: column.element.ty)
-  helper(~out, em.runtime, name: "put")
+  helper(~out, em.runtime, name: rt_put())
   out.push(11)
   Auxiliary { name, params, results: [], body: encode_body([], out.as_bytes()) }
 
@@ -70,7 +71,7 @@ fn construct_argument(~em: Emitter, ~out: ByteBuffer, { shape: Shape, first: i32
     constant(~out, intern(~em.meta, shape.ty))
     assert(vectors >= 0)
     local(~out, vectors + shape.vector)
-    helper(~out, em.runtime, name: "array")
+    helper(~out, em.runtime, name: rt_array())
     return
   let id = register(~em.storage, shape.ty, keys: shape.names)
   if id >= 0:
@@ -88,7 +89,7 @@ fn construct_argument(~em: Emitter, ~out: ByteBuffer, { shape: Shape, first: i32
     construct_argument(~em, ~out, shape: field, first: first, vectors: vectors)
     boxed(~out, em.runtime, ty: field.ty)
   vector(~out, shape.fields.len())
-  helper(~out, em.runtime, name: "record")
+  helper(~out, em.runtime, name: rt_record())
 
 // Consume the top stack value once. Keep each parent record in a local
 // while emitting its children, leaving scalar results in traversal order.
@@ -109,6 +110,6 @@ fn project(~em: Emitter, ~out: ByteBuffer, ~locals: Array<String>, { shape: Shap
       opcode(~out, 16, operand: target)
     else:
       constant(~out, intern(~em.meta, key))
-      helper(~out, em.runtime, name: "recordField")
+      helper(~out, em.runtime, name: rt_record_field())
     project(~em, ~out, ~locals, shape: child, first: first, raw: target >= 0)
     i += 1

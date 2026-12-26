@@ -1,0 +1,217 @@
+//! Type tests, witness dispatch and projection of fields through erased values.
+use src::runtime_symbols::{
+  rt_at, rt_box, rt_canonical, rt_copy, rt_fail, rt_field, rt_is_type, rt_len, rt_operation,
+  rt_put, rt_sync, rt_trait_receiver, rt_tuple, rt_type, rt_unbox, rt_values, rt_vec
+}
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+use src::runtime_schema::all
+use src::runtime::layout::all
+
+pub fn define_traits(~m: Module) -> void
+  define(~m, rt_operation("is"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    body: [
+      call(rt_box("bool"), [call(rt_is_type(), [call(rt_at(), [local("a"), num(0)]), call("siteName", [local("s")])])])
+    ]
+  )
+
+  define(~m, rt_is_type(),
+    params: [slot("v", "eqref"), slot("expected", "i32")],
+    results: ["i32"],
+    locals: [slot("actual", "i32")],
+    body: [
+      assign("actual", call(rt_canonical(), [call(rt_type(), [local("v")])])),
+      assign("expected", call(rt_canonical(), [local("expected")])),
+      when_true(i32_eq(local("actual"), local("expected")), [give(num(1))]),
+      when_true(
+        i32_or(
+          i32_eq(local("actual"), token("Some")),
+          i32_or(i32_eq(local("actual"), token("Ok")), i32_eq(local("actual"), token("Err")))
+        ),
+        [give(i32_eq(call("variant", [local("expected"), local("actual")]), local("expected")))]
+      ),
+      num(0)
+    ]
+  )
+
+  define(~m, rt_operation("trait"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [slot("witness", "i32")],
+    body: [
+      assign("witness", call("siteArg", [local("s"), num(0)])),
+      when_true(i32_eqz(local("witness")), [assign("witness", call("siteInput", [local("s"), num(0)]))]),
+      call("obj",
+        [
+          num(kind_trait),
+          token("$trait"),
+          fixed(vector_type(),
+            [
+              call(rt_box("i32"), [local("witness")]),
+              call(rt_copy(), [call(rt_at(), [local("a"), num(0)])]),
+              call(rt_box("i32"), [local("s")])
+            ]
+          )
+        ]
+      )
+    ]
+  )
+
+  define(~m, "trait.value",
+    params: [slot("v", "eqref")],
+    results: ["eqref"],
+    body: [call(rt_at(), [call("data", [local("v")]), num(1)])]
+  )
+
+  define(~m, rt_trait_receiver(),
+    params: [slot("s", "i32"), slot("v", "eqref"), slot("key", "i32")],
+    results: ["eqref"],
+    body: [
+      when_true(i32_eqz(local("key")), [tail_call("trait.value", [local("v")])]),
+      repeat("witness",
+        [
+          when_true(
+            i32_ne(call("kind", [local("v")]), num(kind_trait)),
+            [call(rt_fail(), [local("s"), token("Missing trait implementation")])]
+          ),
+          when_true(
+            i32_eq(local("key"), call(rt_unbox("i32"), [call(rt_at(), [call("data", [local("v")]), num(0)])])),
+            [tail_call("trait.value", [local("v")])]
+          ),
+          assign("v", call("trait.value", [local("v")])),
+          jump("witness")
+        ]
+      ),
+      trap()
+    ]
+  )
+
+  define(~m, "trait.site",
+    params: [slot("v", "eqref")],
+    results: ["i32"],
+    body: [call(rt_unbox("i32"), [call(rt_at(), [call("data", [local("v")]), num(2)])])]
+  )
+
+  define(~m, "trait.replace",
+    params: [slot("v", "eqref"), slot("item", "eqref")],
+    results: ["eqref"],
+    body: [
+      call("obj",
+        [
+          num(kind_trait),
+          call(rt_type(), [local("v")]),
+          fixed(vector_type(),
+            [
+              call(rt_at(), [call("data", [local("v")]), num(0)]),
+              local("item"),
+              call(rt_at(), [call("data", [local("v")]), num(2)])
+            ]
+          )
+        ]
+      )
+    ]
+  )
+
+  define(~m, rt_operation("trait_payload"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [slot("v", "eqref")],
+    body: [
+      assign("v", call(rt_at(), [local("a"), num(0)])),
+      repeat("unwrap",
+        [
+          when_true(i32_ne(call("kind", [local("v")]), num(kind_trait)), [give(local("v"))]),
+          assign("v", call("trait.value", [local("v")])),
+          jump("unwrap")
+        ]
+      ),
+      trap()
+    ]
+  )
+
+  define(~m, rt_field(),
+    params: [slot("v", "eqref"), slot("name", "i32")],
+    results: ["eqref"],
+    locals: [slot("project", "i32")],
+    body: [
+      block("concrete",
+        [
+          repeat("witness",
+            [
+              jump_if("concrete", i32_ne(call("kind", [local("v")]), num(kind_trait))),
+              assign("project",
+                call("projection", [call("trait.site", [local("v")]), local("name"), num(0)])
+              ),
+              assign("v", call("trait.value", [local("v")])),
+              when_true(
+                local("project"),
+                [tail_call(rt_sync(), [local("project"), fixed(vector_type(), [local("v")])])]
+              ),
+              jump("witness")
+            ]
+          )
+        ]
+      ),
+      when_true(
+        test_ref(record_parent(), local("v")),
+        [
+          dispatch(project_table(), project_signature(),
+            args: [local("v"), local("name"), call("record.layout", [local("v")])]
+          )
+        ]
+      ),
+      call(rt_at(), [call(rt_values(), [local("v")]), call("record.index", [local("v"), local("name")])])
+    ]
+  )
+
+  define(~m, rt_operation("trait_rebind"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    body: [call("trait.rebind", [call(rt_at(), [local("a"), num(0)]), call(rt_at(), [local("a"), num(1)])])]
+  )
+
+  define(~m, "trait.rebind",
+    params: [slot("old", "eqref"), slot("v", "eqref")],
+    results: ["eqref"],
+    locals: [slot("items", "eqref"), slot("i", "i32")],
+    body: [
+      when_true(
+        i32_eq(call("kind", [local("old")]), num(kind_trait)),
+        [
+          give(
+            call("trait.replace",
+              [local("old"), call("trait.rebind", [call("trait.value", [local("old")]), local("v")])]
+            )
+          )
+        ]
+      ),
+      when_true(i32_ne(call("kind", [local("old")]), num(kind_tuple)), [give(local("v"))]),
+      assign("items", call(rt_vec(), [call(rt_len(), [call(rt_values(), [local("old")])])])),
+      block("done",
+        [
+          repeat("pair",
+            [
+              jump_if("done", i32_ge_u(local("i"), call(rt_len(), [local("items")]))),
+              call(rt_put(),
+                [
+                  local("items"),
+                  local("i"),
+                  call("trait.rebind",
+                    [
+                      call(rt_at(), [call(rt_values(), [local("old")]), local("i")]),
+                      call(rt_at(), [call(rt_values(), [local("v")]), local("i")])
+                    ]
+                  )
+                ]
+              ),
+              assign("i", i32_add(local("i"), num(1))),
+              jump("pair")
+            ]
+          )
+        ]
+      ),
+      call(rt_tuple(), [call(rt_type(), [local("old")]), local("items")])
+    ]
+  )

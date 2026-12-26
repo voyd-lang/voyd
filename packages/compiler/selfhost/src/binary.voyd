@@ -1,5 +1,6 @@
 //! WebAssembly byte streams. Counts and indices are unsigned LEB128.
 //! Constants use signed LEB128, including values on a sign boundary.
+use src::runtime_schema::{ object_version, record_parent, vector_type }
 use src::source::{ SourceFile, decoded }
 
 pub fn unsigned(~out: ByteBuffer, n: i32) -> void
@@ -85,7 +86,7 @@ pub fn read_runtime(bytes: Bytes) -> Runtime
       if key == "voyd.runtime":
         // Keep this check in the guest so native hosts can supply an
         // object directly. See runtimeObjectVersion in compiler-assets.ts.
-        if offset >= payload.len() or payload.at(offset) != 2:
+        if offset >= payload.len() or payload.at(offset) != object_version():
           panic("Unsupported Voyd runtime object version")
         strings = split_table(payload, offset + 1)
       if key == "name":
@@ -141,7 +142,7 @@ pub fn read_runtime(bytes: Bytes) -> Runtime
   cursor = 0
   let function_count = leb(sections.at(3), ~cursor)
   // The boxed vector opcode is also used in resumption frames.
-  assert((gc["Vec"] ?? -1) == 0 and gc.contains("TypedRecord"))
+  assert((gc[vector_type()] ?? -1) == 0 and gc.contains(record_parent()))
   Runtime { sections, strings, library, symbols, gc, type_names, function_names, exports, instrument: symbols.contains("metric.liveFrames"), type_count, function_count }
 
 fn split_table(bytes: Bytes, offset: i32) -> Array<String>

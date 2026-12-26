@@ -1,0 +1,45 @@
+//! Only the measurement object exposes counters. Ordinary entry and exit hooks are empty.
+use src::runtime_symbols::{ rt_enter, rt_leave }
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+
+pub fn define_metrics(~m: Module) -> void
+  if not m.instrument:
+    define(~m, rt_enter(), body: [])
+    define(~m, rt_leave(), body: [])
+    return
+  variable(~m, "live", ty: "i32", init: num(0))
+  variable(~m, "paused", ty: "i32", init: num(0))
+  variable(~m, "peak", ty: "i32", init: num(0))
+  define(~m, rt_enter(),
+    body: [
+      set_global("live", i32_add(global("live"), num(1))),
+      when_true(i32_gt_u(global("live"), global("peak")), [set_global("peak", global("live"))])
+    ]
+  )
+
+  define(~m, rt_leave(),
+    body: [
+      when_true(i32_eqz(global("live")), [trap()]),
+      set_global("live", i32_sub(global("live"), num(1)))
+    ]
+  )
+
+  define(~m, "metric.peakLiveFrames", results: ["i32"], body: [global("peak")])
+
+  define(~m, "metric.liveFrames", results: ["i32"], body: [global("live")])
+
+  variable(~m, "table.allocatedBytes", ty: "i32", init: num(0))
+  define(~m, "metric.allocatedBytes", results: ["i32"], body: [global("table.allocatedBytes")])
+
+  variable(~m, "table.peakLiveBytes", ty: "i32", init: num(0))
+  define(~m, "metric.peakLiveBytes", results: ["i32"], body: [global("table.peakLiveBytes")])
+
+  variable(~m, "table.copiedEntries", ty: "i32", init: num(0))
+  define(~m, "metric.copiedEntries", results: ["i32"], body: [global("table.copiedEntries")])
+
+  variable(~m, "table.growthEvents", ty: "i32", init: num(0))
+  define(~m, "metric.growthEvents", results: ["i32"], body: [global("table.growthEvents")])
+
+  variable(~m, "table.fullTableCopies", ty: "i32", init: num(0))
+  define(~m, "metric.fullTableCopies", results: ["i32"], body: [global("table.fullTableCopies")])

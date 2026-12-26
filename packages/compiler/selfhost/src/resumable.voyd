@@ -1,6 +1,10 @@
 //! A resumption function takes (parent, pc, environment, answer). The
 //! entry environment contains the arguments. Later environments contain
 //! only the live slots of the destination segment, in its recorded order.
+use src::runtime_symbols::{
+  rt_apply, rt_at, rt_call, rt_control, rt_enter, rt_leave, rt_push_frame, rt_request,
+  rt_resume_state
+}
 use src::binary::{ Runtime, unsigned }
 use src::emit::{ emit, encode_body, pack, vector }
 use src::metadata::site
@@ -21,7 +25,7 @@ pub fn entry(rt: Runtime, f: FunctionView, { token: i32 }) -> Bytes
     boxed(~out, rt, ty: ty)
     i += 1
   vector(~out, f.params.len())
-  forward(~out, rt, name: "apply")
+  forward(~out, rt, name: rt_apply())
   out.push(11)
   out.as_bytes()
 
@@ -71,7 +75,7 @@ pub fn resumable(~em: Emitter, f: FunctionView, { graph: Transfers, token: i32 }
     // A suspension keeps its frame live. Only a fresh invocation enters.
     if i == 0:
       if em.runtime.instrument:
-        helper(~out, em.runtime, name: "enter")
+        helper(~out, em.runtime, name: rt_enter())
       var j = 0
       for ty in f.params:
         restore(~out, em.runtime, ty: ty, index: j, slot: j + 4)
@@ -106,7 +110,7 @@ fn restore(~out: ByteBuffer, rt: Runtime, { ty: String, index: i32, slot: i32 })
   if has_value(ty):
     local(~out, 2)
     constant(~out, index)
-    helper(~out, rt, name: "at")
+    helper(~out, rt, name: rt_at())
     unbox(~out, rt, ty: ty)
     store(~out, slot)
 
@@ -131,16 +135,16 @@ fn transfer(~em: Emitter, ~out: ByteBuffer, { p: Flow, part: Segment, depth: i32
     else:
       boxed(~out, rt, ty: value.ty)
       if rt.instrument:
-        helper(~out, rt, name: "leave")
-      forward(~out, rt, name: "resumeState")
+        helper(~out, rt, name: rt_leave())
+      forward(~out, rt, name: rt_resume_state())
     return
-  var name = "call"
+  var name = rt_call()
   if value.kind == "call":
     constant(~out, rt.strings.len() + value.slot)
   else:
     let id = site(~em.meta, value)
     constant(~out, id)
-    name = if platform(value.name) then: "request" else: "control." + value.name
+    name = if platform(value.name) then: rt_request() else: rt_control(value.name)
   pack(~em, ~out, args: value.args, depth: 0)
   local(~out, 0)
   if exit == "suspend":
@@ -153,8 +157,8 @@ fn transfer(~em: Emitter, ~out: ByteBuffer, { p: Flow, part: Segment, depth: i32
         local(~out, slot)
       boxed(~out, rt, ty: ty)
     vector(~out, live.len())
-    helper(~out, rt, name: "pushFrame")
+    helper(~out, rt, name: rt_push_frame())
   if rt.instrument and exit == "tail":
-    helper(~out, rt, name: "leave")
+    helper(~out, rt, name: rt_leave())
   mark(~em.locations, out.len(), span: value.span)
   forward(~out, rt, name: name)

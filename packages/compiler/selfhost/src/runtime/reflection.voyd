@@ -1,0 +1,215 @@
+//! Load the reflection image from passive segments. The linker selects 16- or 32-bit words.
+use src::runtime_symbols::{ rt_canonical, rt_literal }
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+use src::runtime_schema::all
+use src::runtime::layout::all
+
+pub fn define_reflection(~m: Module) -> void
+  vector(~m, "Meta16", element: "i16")
+  segment(~m, "meta.rows", bytes: empty_image())
+  segment(~m, "meta.strings", bytes: "".to_bytes())
+  variable(~m, "meta.words", ty: "?Ints", init: null_ref("Ints"))
+  variable(~m, "meta.bytes", ty: "?Bytes", init: null_ref(bytes_type()))
+  define(~m, metadata_start(),
+    body: [
+      set_global("meta.words",
+        from_data("Ints", "meta.rows",
+          offset: num(0),
+          count: item("Ints",
+            from_data("Ints", "meta.rows", offset: num(root(m, "words") * 4), count: num(1)),
+            index: num(0)
+          )
+        )
+      ),
+      set_global("meta.bytes",
+        from_data(bytes_type(), "meta.strings", offset: num(0), count: root_value(m, "bytes"))
+      ),
+      drop_data("meta.rows"),
+      drop_data("meta.strings")
+    ]
+  )
+
+  variable(~m, "meta.short", ty: "?Meta16", init: null_ref("Meta16"))
+  define(~m, narrow(metadata_start()),
+    body: [
+      set_global("meta.short",
+        from_data("Meta16", "meta.rows",
+          offset: num(0),
+          count: unsigned_item("Meta16",
+            from_data("Meta16", "meta.rows", offset: num(root(m, "words") * 2), count: num(1)),
+            index: num(0)
+          )
+        )
+      ),
+      set_global("meta.bytes",
+        from_data(bytes_type(), "meta.strings", offset: num(0), count: root_value(m, "bytes"))
+      ),
+      drop_data("meta.rows"),
+      drop_data("meta.strings")
+    ]
+  )
+
+  define(~m, narrow(metadata_word()),
+    params: [slot("0", "i32")],
+    results: ["i32"],
+    body: [unsigned_item("Meta16", global("meta.short"), index: local("0"))]
+  )
+
+  define(~m, metadata_word(),
+    params: [slot("0", "i32")],
+    results: ["i32"],
+    body: [item("Ints", global("meta.words"), index: local("0"))]
+  )
+
+  define(~m, "meta.get",
+    params: [slot("row", "i32"), slot("index", "i32")],
+    results: ["i32"],
+    body: [
+      when_true(
+        i32_lt_u(local("index"), call(metadata_word(), [local("row")])),
+        [call(metadata_word(), [i32_add(i32_add(local("row"), local("index")), num(1))])],
+        otherwise: [num(0)],
+        result: "i32"
+      )
+    ]
+  )
+
+  define(~m, "meta.find",
+    params: [slot("row", "i32"), slot("key", "i32")],
+    results: ["i32"],
+    locals: [slot("i", "i32")],
+    body: [
+      assign("i", call(metadata_word(), [local("row")])),
+      repeat("search",
+        [
+          when_true(i32_eqz(local("i")), [give(num(0))]),
+          assign("i", i32_sub(local("i"), num(2))),
+          when_true(
+            i32_eq(call("meta.get", [local("row"), local("i")]), local("key")),
+            [give(call("meta.get", [local("row"), i32_add(local("i"), num(1))]))]
+          ),
+          jump("search")
+        ]
+      ),
+      trap()
+    ]
+  )
+
+  define(~m, rt_literal(),
+    params: [slot("token", "i32")],
+    results: ["eqref"],
+    locals: [slot("offset", "i32")],
+    body: [
+      when_true(is_null(global("meta.bytes")), [call(metadata_start(), [])]),
+      when_true(
+        i32_ge_u(local("token"), i32_sub(call(metadata_word(), [root_value(m, "strings")]), num(1))),
+        [assign("token", num(0))]
+      ),
+      assign("offset", call("meta.get", [root_value(m, "strings"), local("token")])),
+      call("text",
+        [
+          token("String"),
+          global("meta.bytes"),
+          local("offset"),
+          i32_sub(
+            call("meta.get", [root_value(m, "strings"), i32_add(local("token"), num(1))]),
+            local("offset")
+          )
+        ]
+      )
+    ]
+  )
+
+  accessors(~m)
+  define(~m, "siteInput",
+    params: [slot("0", "i32"), slot("1", "i32")],
+    results: ["i32"],
+    body: [call("meta.get", [call("meta.inputs", [local("0")]), local("1")])]
+  )
+
+  define(~m, "siteArg",
+    params: [slot("0", "i32"), slot("1", "i32")],
+    results: ["i32"],
+    body: [call("meta.get", [call("meta.args", [local("0")]), local("1")])]
+  )
+
+  define(~m, "siteField",
+    params: [slot("0", "i32"), slot("1", "i32")],
+    results: ["i32"],
+    body: [call("meta.get", [call("meta.names", [local("0")]), local("1")])]
+  )
+
+  define(~m, "typeArg",
+    params: [slot("0", "i32"), slot("1", "i32")],
+    results: ["i32"],
+    body: [call("meta.get", [call("meta.typeArgs", [local("0")]), local("1")])]
+  )
+
+  define(~m, "param",
+    params: [slot("0", "i32"), slot("1", "i32")],
+    results: ["i32"],
+    body: [call("meta.get", [call("meta.params", [local("0")]), local("1")])]
+  )
+
+  define(~m, "siteCount",
+    params: [slot("0", "i32")],
+    results: ["i32"],
+    body: [call(metadata_word(), [call("meta.names", [local("0")])])]
+  )
+
+  define(~m, "fieldCount",
+    params: [slot("0", "i32")],
+    results: ["i32"],
+    body: [call(metadata_word(), [call("meta.fields", [local("0")])])]
+  )
+
+  define(~m, "tupleIndex",
+    params: [slot("0", "i32")],
+    results: ["i32"],
+    body: [call("meta.get", [root_value(m, "positions"), local("0")])]
+  )
+
+  define(~m, "siteTarget",
+    params: [slot("0", "i32"), slot("1", "i32")],
+    results: ["i32"],
+    body: [call("meta.find", [call("meta.targets", [local("0")]), local("1")])]
+  )
+
+  define(~m, "projection",
+    params: [slot("0", "i32"), slot("1", "i32"), slot("2", "i32")],
+    results: ["i32"],
+    body: [
+      call("meta.find",
+        [
+          when_true(
+            local("2"),
+            [call("meta.write", [local("0")])],
+            otherwise: [call("meta.read", [local("0")])],
+            result: "i32"
+          ),
+          local("1")
+        ]
+      )
+    ]
+  )
+
+  define(~m, rt_canonical(),
+    params: [slot("0", "i32")],
+    results: ["i32"],
+    locals: [slot("id", "i32")],
+    body: [
+      assign("id", call("meta.canonical", [local("0")])),
+      choose(local("id"), local("0"), condition: local("id"))
+    ]
+  )
+
+  define(~m, "variant",
+    params: [slot("0", "i32"), slot("1", "i32")],
+    results: ["i32"],
+    locals: [slot("id", "i32")],
+    body: [
+      assign("id", call("meta.find", [call("meta.variants", [local("0")]), local("1")])),
+      choose(local("id"), local("1"), condition: local("id"))
+    ]
+  )

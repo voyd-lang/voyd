@@ -1,0 +1,95 @@
+//! Assemble the runtime from declarations. No program or compiler state is needed.
+use src::source::SourceFile
+use src::runtime::declarations::Module
+use src::runtime::layout::root_indices
+use src::runtime::unicode::classes
+use src::runtime::assembly::assemble
+use src::runtime::values::define_values
+use src::runtime::metrics::define_metrics
+use src::runtime::spans::define_spans
+use src::runtime::panics::define_panics
+use src::runtime::closures::define_closures
+use src::runtime::references::define_references
+use src::runtime::requests::define_requests
+use src::runtime::transfers::define_transfers
+use src::runtime::frames::define_frames
+use src::runtime::handlers::define_handlers
+use src::runtime::inheritance::define_inheritance
+use src::runtime::records::define_records
+use src::runtime::traits::define_traits
+use src::runtime::places::define_places
+use src::runtime::snapshots::define_snapshots
+use src::runtime::rings::define_rings
+use src::runtime::elements::define_elements
+use src::runtime::packed::define_packed
+use src::runtime::sequences::define_sequences
+use src::runtime::edits::define_edits
+use src::runtime::iteration::define_iteration
+use src::runtime::tables::define_tables
+use src::runtime::counters::define_counters
+use src::runtime::keys::define_keys
+use src::runtime::dictionaries::define_dictionaries
+use src::runtime::text::define_text
+use src::runtime::utf8::define_utf8
+use src::runtime::limbs::define_limbs
+use src::runtime::decimals::define_decimals
+use src::runtime::printing::define_printing
+use src::runtime::display::define_display
+use src::runtime::reflection::define_reflection
+use src::runtime::codec_errors::define_codec_errors
+use src::runtime::paths::define_paths
+use src::runtime::codec_records::define_codec_records
+use src::runtime::codec_numbers::define_codec_numbers
+use src::runtime::writer::define_writer
+use src::runtime::reader::define_reader
+use src::runtime::codec::define_codec
+use src::runtime::conversions::define_conversions
+
+fn populate(~m: Module) -> void
+  define_values(~m)
+  define_metrics(~m)
+  define_spans(~m)
+  define_panics(~m)
+  define_closures(~m)
+  define_references(~m)
+  define_requests(~m)
+  define_transfers(~m)
+  define_frames(~m)
+  define_handlers(~m)
+  define_inheritance(~m)
+  define_records(~m)
+  define_traits(~m)
+  define_places(~m)
+  define_snapshots(~m)
+  define_rings(~m)
+  define_elements(~m)
+  define_packed(~m)
+  define_sequences(~m)
+  define_edits(~m)
+  define_iteration(~m)
+  define_tables(~m)
+  define_counters(~m)
+  define_keys(~m)
+  define_dictionaries(~m)
+  define_text(~m)
+  define_utf8(~m)
+  define_limbs(~m)
+  define_decimals(~m)
+  define_printing(~m)
+  define_display(~m)
+  define_reflection(~m)
+  define_codec_errors(~m)
+  define_paths(~m)
+  define_codec_records(~m)
+  define_codec_numbers(~m)
+  define_writer(~m)
+  define_reader(~m)
+  define_codec(~m)
+  define_conversions(~m)
+
+pub fn runtime(library: Array<SourceFile>, instrument: bool) -> Bytes
+  var m = Module {
+    instrument, shapes: [], globals: [], functions: [], data: [], classes: classes(), roots: root_indices()
+  }
+  populate(~m)
+  assemble(m, library)

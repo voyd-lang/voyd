@@ -14,17 +14,17 @@ export function developmentCompiler() {
   let from;
   for (const path of [stage, shipped]) {
     const build = readBuild(path);
-    if (build.inputs !== inputs || !matches(path, build.compiler)) continue;
+    if (!matches(path, build.compiler)) continue;
     const sibling = (name) => join(dirname(path), name);
     if (
       !matches(sibling("runtime.wasm"), build.runtime) ||
       !matches(sibling("runtime-instrumented.wasm"), build.instrumented)
     )
       continue;
-    if (build.sources === sources) return path;
+    if (build.inputs === inputs && build.sources === sources) return path;
     from ??= path;
   }
-  // Only a cold start or a changed runtime requires the TypeScript seed.
+  // A matching older pair can rebuild both the compiler and the runtime.
   // Keep stdout binary-safe for "build --out -".
   execFileSync(
     process.execPath,

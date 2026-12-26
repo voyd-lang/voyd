@@ -1,0 +1,232 @@
+//! Heap continuations for suspending calls. Unwinding also releases outstanding loans.
+use src::runtime_symbols::{ rt_call, rt_leave, rt_push_frame, rt_resume_state, rt_sync }
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+use src::runtime_schema::all
+
+pub fn define_frames(~m: Module) -> void
+  signature(~m, "Resume", inputs: ["eqref", "i32", "eqref", "eqref"], results: ["eqref"])
+  structure(~m, "Frame",
+    fields: [
+      slot("parent", "eqref", mutable: true),
+      slot("code", "i32"),
+      slot("pc", "i32"),
+      slot("env", "eqref"),
+      slot("handlers", "eqref"),
+      slot("scope", "i32")
+    ]
+  )
+  variable(~m, "active", ty: "eqref", init: null_ref("eq"))
+  define(~m, "abortActive",
+    body: [call("unwind", [global("active"), null_ref("eq")]), set_global("active", null_ref("eq"))]
+  )
+
+  define(~m, "parent",
+    params: [slot("k", "eqref")],
+    results: ["eqref"],
+    body: [field("Frame", "parent", of: cast("Frame", local("k")))]
+  )
+
+  define(~m, "connect",
+    params: [slot("k", "eqref"), slot("parent", "eqref")],
+    body: [set_field("Frame", "parent", of: cast("Frame", local("k")), value: local("parent"))]
+  )
+
+  define(~m, "code",
+    params: [slot("k", "eqref")],
+    results: ["i32"],
+    body: [field("Frame", "code", of: cast("Frame", local("k")))]
+  )
+
+  define(~m, "pc",
+    params: [slot("k", "eqref")],
+    results: ["i32"],
+    body: [field("Frame", "pc", of: cast("Frame", local("k")))]
+  )
+
+  define(~m, "env",
+    params: [slot("k", "eqref")],
+    results: ["eqref"],
+    body: [field("Frame", "env", of: cast("Frame", local("k")))]
+  )
+
+  define(~m, "outer",
+    params: [slot("k", "eqref")],
+    results: ["eqref"],
+    body: [field("Frame", "handlers", of: cast("Frame", local("k")))]
+  )
+
+  define(~m, "scope",
+    params: [slot("k", "eqref")],
+    results: ["i32"],
+    body: [
+      when_true(is_null(local("k")), [give(num(0))]),
+      field("Frame", "scope", of: cast("Frame", local("k")))
+    ]
+  )
+
+  define(~m, "handlers",
+    params: [slot("k", "eqref")],
+    results: ["eqref"],
+    body: [
+      when_true(is_null(local("k")), [give(null_ref("eq"))]),
+      when_true(
+        i32_or(i32_eq(call("code", [local("k")]), num(-1)), i32_eq(call("code", [local("k")]), num(-2))),
+        [give(local("k"))]
+      ),
+      call("outer", [local("k")])
+    ]
+  )
+
+  define(~m, rt_push_frame(),
+    params: [slot("k", "eqref"), slot("code", "i32"), slot("pc", "i32"), slot("env", "eqref")],
+    results: ["eqref"],
+    body: [
+      construct("Frame",
+        [
+          local("k"),
+          local("code"),
+          local("pc"),
+          local("env"),
+          call("handlers", [local("k")]),
+          call("scope", [local("k")])
+        ]
+      )
+    ]
+  )
+
+  define(~m, rt_resume_state(),
+    params: [slot("k", "eqref"), slot("v", "eqref")],
+    results: ["eqref"],
+    locals: [slot("code", "i32"), slot("next", "eqref")],
+    body: [
+      repeat("pop",
+        [
+          set_global("active", local("k")),
+          when_true(is_null(local("k")), [give(local("v"))]),
+          assign("code", call("code", [local("k")])),
+          assign("next", call("parent", [local("k")])),
+          when_true(
+            i32_gt_s(local("code"), num(0)),
+            [
+              set_global("active", local("next")),
+              dispatch(resume_table(), "Resume",
+                args: [
+                  local("next"),
+                  call("pc", [local("k")]),
+                  call("env", [local("k")]),
+                  local("v"),
+                  local("code")
+                ]
+              )
+            ]
+          ),
+          when_true(i32_eq(local("code"), num(-8)), [set_global("active", local("next")), give(local("v"))]),
+          when_true(i32_eq(local("code"), num(-3)), [assign("next", call("finishClause", [local("k")]))]),
+          when_true(i32_eq(local("code"), num(-5)), [call("release", [local("k")])]),
+          when_true(
+            i32_eq(local("code"), num(-6)),
+            [
+              assign("v",
+                call("finishUpdate", [call("pc", [local("k")]), call("env", [local("k")]), local("v")])
+              ),
+              set_global("active", local("next")),
+              give(local("v"))
+            ]
+          ),
+          when_true(
+            i32_eq(local("code"), num(-7)),
+            [
+              call("publishConstant", [call("pc", [local("k")]), local("v")]),
+              set_global("active", local("next")),
+              give(local("v"))
+            ]
+          ),
+          assign("k", local("next")),
+          jump("pop")
+        ]
+      ),
+      trap()
+    ]
+  )
+
+  define(~m, "unwind",
+    params: [slot("k", "eqref"), slot("stop", "eqref")],
+    locals: [slot("code", "i32")],
+    body: [
+      repeat("drop",
+        [
+          when_true(same_ref(local("k"), local("stop")), [finish()]),
+          assign("code", call("code", [local("k")])),
+          measured(m.instrument, when_true(i32_gt_s(local("code"), num(0)), [call(rt_leave(), [])])),
+          when_true(i32_eq(local("code"), num(-3)), [call("abandonClause", [local("k")])]),
+          when_true(i32_eq(local("code"), num(-5)), [call("release", [local("k")])]),
+          when_true(i32_eq(local("code"), num(-6)), [call("unlock", [call("env", [local("k")])])]),
+          when_true(i32_eq(local("code"), num(-7)), [call("discardConstant", [call("pc", [local("k")])])]),
+          assign("k", call("parent", [local("k")])),
+          jump("drop")
+        ]
+      )
+    ]
+  )
+
+  define(~m, "guard",
+    params: [slot("code", "i32"), slot("pc", "i32"), slot("env", "eqref"), slot("scopeBit", "i32")],
+    results: ["eqref"],
+    body: [
+      construct("Frame",
+        [
+          global("active"),
+          local("code"),
+          local("pc"),
+          local("env"),
+          null_ref("eq"),
+          i32_or(call("scope", [global("active")]), local("scopeBit"))
+        ]
+      )
+    ]
+  )
+
+  define(~m, rt_sync(),
+    params: [slot("id", "i32"), slot("args", "eqref")],
+    results: ["eqref"],
+    body: [
+      tail_call(rt_call(),
+        [local("id"), local("args"), call("guard", [num(-8), num(0), null_ref("eq"), num(1)])]
+      )
+    ]
+  )
+
+  define(~m, "guardedUpdate",
+    params: [slot("s", "i32"), slot("r", "eqref"), slot("fn", "eqref"), slot("place", "eqref")],
+    results: ["eqref"],
+    body: [
+      tail_call("invoke",
+        [
+          local("fn"),
+          fixed(vector_type(), [local("place")]),
+          call("guard", [num(-6), local("s"), local("r"), num(2)])
+        ]
+      )
+    ]
+  )
+
+  define(~m, "guardedEdit",
+    params: [slot("fn", "eqref"), slot("args", "eqref")],
+    results: ["eqref"],
+    body: [
+      tail_call("invoke",
+        [local("fn"), local("args"), call("guard", [num(-8), num(0), null_ref("eq"), num(4)])]
+      )
+    ]
+  )
+
+  define(~m, "guardedInitializer",
+    params: [slot("id", "i32"), slot("args", "eqref")],
+    results: ["eqref"],
+    body: [
+      tail_call(rt_call(),
+        [local("id"), local("args"), call("guard", [num(-7), local("id"), null_ref("eq"), num(1)])]
+      )
+    ]
+  )

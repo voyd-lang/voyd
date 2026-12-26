@@ -1,0 +1,66 @@
+//! Account for allocated table storage and distinguish growth from snapshot copies.
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+
+pub fn define_counters(~m: Module) -> void
+  if not m.instrument:
+    return
+  variable(~m, "table.liveBytes", ty: "i32", init: num(0))
+  define(~m, "table.width",
+    params: [slot("slots", "eqref")],
+    results: ["i32"],
+    body: [
+      when_true(is_null(local("slots")), [give(num(0))]),
+      choose(num(4), num(8), condition: test_ref("Ints", local("slots")))
+    ]
+  )
+
+  define(~m, "table.bytes",
+    params: [slot("t", "?Table")],
+    results: ["i32"],
+    body: [
+      i32_mul(
+        call("table.capacity", [local("t")]),
+        i32_add(
+          num(4),
+          i32_add(
+            call("table.width", [field("Table", "keys", of: local("t"))]),
+            call("table.width", [field("Table", "values", of: local("t"))])
+          )
+        )
+      )
+    ]
+  )
+
+  define(~m, "table.allocated",
+    params: [slot("t", "?Table")],
+    locals: [slot("bytes", "i32")],
+    body: [
+      assign("bytes", call("table.bytes", [local("t")])),
+      set_global("table.allocatedBytes", i32_add(global("table.allocatedBytes"), local("bytes"))),
+      set_global("table.liveBytes", i32_add(global("table.liveBytes"), local("bytes"))),
+      when_true(
+        i32_gt_u(global("table.liveBytes"), global("table.peakLiveBytes")),
+        [set_global("table.peakLiveBytes", global("table.liveBytes"))]
+      )
+    ]
+  )
+
+  define(~m, "table.replaced",
+    params: [slot("t", "?Table"), slot("shared", "i32"), slot("grow", "i32")],
+    body: [
+      set_global("table.copiedEntries",
+        i32_add(global("table.copiedEntries"), field("Table", "count", of: local("t")))
+      ),
+      set_global("table.growthEvents", i32_add(global("table.growthEvents"), local("grow"))),
+      set_global("table.fullTableCopies", i32_add(global("table.fullTableCopies"), local("shared"))),
+      when_true(
+        i32_eqz(local("shared")),
+        [
+          set_global("table.liveBytes",
+            i32_sub(global("table.liveBytes"), call("table.bytes", [local("t")]))
+          )
+        ]
+      )
+    ]
+  )

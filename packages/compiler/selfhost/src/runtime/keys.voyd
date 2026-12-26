@@ -1,0 +1,637 @@
+//! Hash and compare the same structural leaves, honoring custom equality and hashing.
+use src::runtime_symbols::{
+  rt_at, rt_box, rt_canonical, rt_fail, rt_field, rt_field_type, rt_item, rt_key_same_text,
+  rt_len, rt_operation, rt_size, rt_sync, rt_table_size, rt_type, rt_unbox, rt_values
+}
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+use src::runtime_schema::all
+use src::runtime::layout::all
+
+pub fn define_keys(~m: Module) -> void
+  define(~m, "equals",
+    params: [slot("t", "i32"), slot("a", "eqref"), slot("b", "eqref"), slot("key", "i32")],
+    results: ["i32"],
+    body: [call("key.walk", [local("t"), local("a"), local("b"), local("key")])]
+  )
+
+  define(~m, "hashKey",
+    params: [slot("t", "i32"), slot("a", "eqref")],
+    results: ["i32"],
+    body: [call("key.walk", [local("t"), local("a"), null_ref("eq"), num(2)])]
+  )
+
+  define(~m, "key.declared",
+    params: [slot("s", "i32")],
+    results: ["i32"],
+    locals: [slot("t", "i32")],
+    body: [
+      when_true(tee("t", call("siteArg", [local("s"), num(0)])), [give(local("t"))]),
+      call("siteInput", [local("s"), num(0)])
+    ]
+  )
+
+  define(~m, rt_operation("equal"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    body: [
+      call(rt_box("bool"),
+        [
+          call("equals",
+            [
+              call("key.declared", [local("s")]),
+              call(rt_at(), [local("a"), num(0)]),
+              call(rt_at(), [local("a"), num(1)]),
+              num(0)
+            ]
+          )
+        ]
+      )
+    ]
+  )
+
+  structure(~m, "KeyWalk",
+    fields: [
+      slot("parent", "eqref"),
+      slot("shape", "i32"),
+      slot("left", "eqref"),
+      slot("right", "eqref"),
+      slot("length", "i32"),
+      slot("index", "i32", mutable: true),
+      slot("slot", "i32", mutable: true),
+      slot("hash", "i32", mutable: true)
+    ]
+  )
+  define(~m, "key.walk",
+    params: [slot("type", "i32"), slot("a", "eqref"), slot("b", "eqref"), slot("mode", "i32")],
+    results: ["i32"],
+    locals: [
+      slot("hashing", "i32"),
+      slot("kind", "i32"),
+      slot("shape", "i32"),
+      slot("target", "i32"),
+      slot("length", "i32"),
+      slot("i", "i32"),
+      slot("answer", "i32"),
+      slot("frame", "?KeyWalk"),
+      slot("leftTable", "Table"),
+      slot("rightTable", "Table"),
+      slot("slot", "i32"),
+      slot("match", "i32"),
+      slot("hash", "i32")
+    ],
+    body: [
+      assign("hashing", i32_eq(local("mode"), num(2))),
+      repeat("visit",
+        [
+          block("leaf",
+            [
+              when_true(is_null(local("a")), [assign("answer", is_null(local("b"))), jump("leaf")]),
+              when_true(i32_and(i32_eqz(local("hashing")), is_null(local("b"))), [give(num(0))]),
+              assign("kind", call("kind", [local("a")])),
+              when_true(
+                i32_eq(local("kind"), num(kind_scalar)),
+                [
+                  assign("answer", call("key.scalar", [local("a"), local("b"), local("mode")])),
+                  jump("leaf")
+                ]
+              ),
+              when_true(
+                i32_eq(local("kind"), num(kind_ref)),
+                [
+                  assign("answer",
+                    when_true(
+                      local("hashing"),
+                      [call("identity", [local("a")])],
+                      otherwise: [same_ref(local("a"), local("b"))],
+                      result: "i32"
+                    )
+                  ),
+                  jump("leaf")
+                ]
+              ),
+              when_true(
+                i32_eq(local("kind"), num(kind_text)),
+                [
+                  assign("answer",
+                    when_true(
+                      local("hashing"),
+                      [call("key.hashText", [local("a")])],
+                      otherwise: [call(rt_key_same_text(), [local("a"), local("b")])],
+                      result: "i32"
+                    )
+                  ),
+                  jump("leaf")
+                ]
+              ),
+              assign("shape", call("key.shape", [local("type"), local("a")])),
+              assign("length", call("key.count", [local("shape"), local("a")])),
+              when_true(
+                local("hashing"),
+                [
+                  when_true(
+                    tee("target", call("hash", [local("shape")])),
+                    [assign("answer", call("key.customHash", [local("target"), local("a")])), jump("leaf")]
+                  ),
+                  assign("answer", local("shape")),
+                  jump_if("leaf", call("equality", [local("shape")]))
+                ],
+                otherwise: [
+                  when_true(
+                    i32_ne(local("shape"), call("key.shape", [local("type"), local("b")])),
+                    [give(num(0))]
+                  ),
+                  when_true(
+                    tee("target", call("equality", [local("shape")])),
+                    [
+                      assign("answer",
+                        call(rt_unbox("bool"),
+                          [call(rt_sync(), [local("target"), fixed(vector_type(), [local("a"), local("b")])])]
+                        )
+                      ),
+                      jump("leaf")
+                    ]
+                  ),
+                  when_true(
+                    i32_ne(local("length"), call("key.count", [local("shape"), local("b")])),
+                    [give(num(0))]
+                  ),
+                  assign("answer", num(1))
+                ]
+              ),
+              when_true(
+                local("length"),
+                [
+                  assign("frame",
+                    construct("KeyWalk",
+                      [
+                        local("frame"),
+                        local("shape"),
+                        local("a"),
+                        local("b"),
+                        local("length"),
+                        num(0),
+                        num(0),
+                        local("answer")
+                      ]
+                    )
+                  )
+                ]
+              )
+            ]
+          ),
+          repeat("advanceKey",
+            [
+              when_true(i32_eqz(i32_or(local("hashing"), local("answer"))), [give(num(0))]),
+              when_true(is_null(local("frame")), [give(local("answer"))]),
+              assign("i", field("KeyWalk", "index", of: local("frame"))),
+              when_true(
+                i32_and(local("hashing"), i32_ne(local("i"), num(0))),
+                [
+                  set_field("KeyWalk", "hash",
+                    of: local("frame"),
+                    value: call("key.mix", [field("KeyWalk", "hash", of: local("frame")), local("answer")])
+                  )
+                ]
+              ),
+              when_true(
+                i32_eq(local("i"), field("KeyWalk", "length", of: local("frame"))),
+                [
+                  assign("answer", field("KeyWalk", "hash", of: local("frame"))),
+                  assign("frame", cast_nullable("KeyWalk", field("KeyWalk", "parent", of: local("frame")))),
+                  jump("advanceKey")
+                ]
+              ),
+              set_field("KeyWalk", "index", of: local("frame"), value: i32_add(local("i"), num(1))),
+              assign("shape", field("KeyWalk", "shape", of: local("frame"))),
+              assign("a", field("KeyWalk", "left", of: local("frame"))),
+              when_true(
+                i32_eq(call("kind", [local("a")]), num(kind_table)),
+                [
+                  assign("leftTable", call("table", [local("a")])),
+                  assign("rightTable", call("table", [field("KeyWalk", "right", of: local("frame"))])),
+                  assign("slot",
+                    call("table.nextSlot",
+                      [local("leftTable"), field("KeyWalk", "slot", of: local("frame"))]
+                    )
+                  ),
+                  assign("hash", call("table.hashAt", [local("leftTable"), local("slot")])),
+                  set_field("KeyWalk", "slot", of: local("frame"), value: i32_add(local("slot"), num(1))),
+                  assign("match",
+                    call("table.probe",
+                      [
+                        local("rightTable"),
+                        local("hash"),
+                        call("table.load", [field("Table", "keys", of: local("leftTable")), local("slot")]),
+                        num(0)
+                      ]
+                    )
+                  ),
+                  when_true(i32_lt_s(local("match"), num(0)), [give(num(0))]),
+                  assign("type", field("Table", "valueType", of: local("leftTable"))),
+                  jump_if("advanceKey", i32_eqz(local("type"))),
+                  assign("a",
+                    call("table.load", [field("Table", "values", of: local("leftTable")), local("slot")])
+                  ),
+                  assign("b",
+                    call("table.load", [field("Table", "values", of: local("rightTable")), local("match")])
+                  ),
+                  jump("visit")
+                ]
+              ),
+              assign("type", call("key.memberType", [local("shape"), local("a"), local("i")])),
+              assign("a", call("key.member", [local("shape"), local("a"), local("i")])),
+              when_true(
+                i32_eqz(local("hashing")),
+                [
+                  assign("b",
+                    call("key.member",
+                      [local("shape"), field("KeyWalk", "right", of: local("frame")), local("i")]
+                    )
+                  )
+                ]
+              ),
+              when_true(
+                call("fieldOptional", [local("shape"), local("i")]),
+                [
+                  when_true(
+                    i32_eqz(local("hashing")),
+                    [
+                      when_true(
+                        i32_ne(call("key.absent", [local("a")]), call("key.absent", [local("b")])),
+                        [give(num(0))]
+                      ),
+                      assign("b", call("key.payload", [local("b")]))
+                    ]
+                  ),
+                  assign("a", call("key.payload", [local("a")]))
+                ]
+              ),
+              jump("visit")
+            ]
+          )
+        ]
+      ),
+      trap()
+    ]
+  )
+
+  define(~m, "key.shape",
+    params: [slot("t", "i32"), slot("v", "eqref")],
+    results: ["i32"],
+    locals: [slot("tag", "i32")],
+    body: [
+      assign("tag", call("typeKind", [local("t")])),
+      when_true(
+        i32_or(i32_eqz(local("tag")), i32_eq(local("tag"), token("union"))),
+        [give(call(rt_canonical(), [call(rt_type(), [local("v")])]))]
+      ),
+      call(rt_canonical(), [local("t")])
+    ]
+  )
+
+  define(~m, "key.count",
+    params: [slot("t", "i32"), slot("v", "eqref")],
+    results: ["i32"],
+    locals: [slot("kind", "i32")],
+    body: [
+      assign("kind", call("kind", [local("v")])),
+      when_true(i32_eq(local("kind"), num(kind_table)), [give(call(rt_table_size(), [local("v")]))]),
+      when_true(test_ref("Ring", local("v")), [give(call(rt_size(), [local("v")]))]),
+      when_true(
+        i32_or(
+          i32_eq(local("kind"), num(kind_tuple)),
+          i32_and(
+            i32_eq(local("kind"), num(kind_record)),
+            i32_eq(call("typeKind", [local("t")]), token("builtin"))
+          )
+        ),
+        [give(call(rt_len(), [call(rt_values(), [local("v")])]))]
+      ),
+      call("fieldCount", [local("t")])
+    ]
+  )
+
+  define(~m, "key.member",
+    params: [slot("t", "i32"), slot("v", "eqref"), slot("i", "i32")],
+    results: ["eqref"],
+    locals: [slot("kind", "i32")],
+    body: [
+      assign("kind", call("kind", [local("v")])),
+      when_true(test_ref("Ring", local("v")), [give(call(rt_item(), [local("v"), local("i")]))]),
+      when_true(
+        i32_or(
+          i32_eq(local("kind"), num(kind_tuple)),
+          i32_eq(call("typeKind", [local("t")]), token("builtin"))
+        ),
+        [give(call(rt_at(), [call(rt_values(), [local("v")]), local("i")]))]
+      ),
+      call(rt_field(), [local("v"), call("fieldName", [local("t"), local("i")])])
+    ]
+  )
+
+  define(~m, "key.memberType",
+    params: [slot("t", "i32"), slot("v", "eqref"), slot("i", "i32")],
+    results: ["i32"],
+    body: [
+      when_true(test_ref("Ring", local("v")), [give(call("typeArg", [local("t"), num(0)]))]),
+      when_true(
+        i32_eq(call("kind", [local("v")]), num(kind_tuple)),
+        [give(call("typeArg", [local("t"), local("i")]))]
+      ),
+      call(rt_field_type(), [local("t"), local("i")])
+    ]
+  )
+
+  define(~m, "key.absent",
+    params: [slot("v", "eqref")],
+    results: ["i32"],
+    body: [i32_eq(call(rt_type(), [local("v")]), token("None"))]
+  )
+
+  define(~m, "key.payload",
+    params: [slot("v", "eqref")],
+    results: ["eqref"],
+    body: [
+      when_true(call("key.absent", [local("v")]), [give(null_ref("eq"))]),
+      call(rt_field(), [local("v"), token("value")])
+    ]
+  )
+
+  define(~m, "key.mix",
+    params: [slot("state", "i32"), slot("value", "i32")],
+    results: ["i32"],
+    body: [i32_mul(i32_xor(local("state"), local("value")), num(0x01000193))]
+  )
+
+  define(~m, "key.sink",
+    params: [slot("v", "eqref")],
+    results: ["Ints"],
+    body: [cast("Ints", call("data", [local("v")]))]
+  )
+
+  define(~m, "key.customHash",
+    params: [slot("target", "i32"), slot("value", "eqref")],
+    results: ["i32"],
+    locals: [slot("sink", "eqref")],
+    body: [
+      assign("sink", call("obj", [num(kind_hasher), token("Hasher"), fixed("Ints", [num(-2128831035)])])),
+      discard(call(rt_sync(), [local("target"), fixed(vector_type(), [local("value"), local("sink")])])),
+      item("Ints", call("key.sink", [local("sink")]), index: num(0))
+    ]
+  )
+
+  define(~m, rt_operation("hash_value"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [slot("sink", "?Ints"), slot("hash", "i32")],
+    body: [
+      assign("sink", call("key.sink", [call(rt_at(), [local("a"), num(1)])])),
+      assign("hash",
+        call("hashKey", [call("key.declared", [local("s")]), call(rt_at(), [local("a"), num(0)])])
+      ),
+      put_item("Ints",
+        local("sink"),
+        index: num(0),
+        value: call("key.mix", [item("Ints", local("sink"), index: num(0)), local("hash")])
+      ),
+      null_ref("eq")
+    ]
+  )
+
+  define(~m, rt_operation("hasher_bytes"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [slot("sink", "Ints")],
+    body: [
+      assign("sink", call("key.sink", [call(rt_at(), [local("a"), num(0)])])),
+      put_item("Ints",
+        local("sink"),
+        index: num(0),
+        value: call("key.mixBytes",
+          [item("Ints", local("sink"), index: num(0)), call(rt_at(), [local("a"), num(1)])]
+        )
+      ),
+      null_ref("eq")
+    ]
+  )
+
+  define(~m, rt_operation("hasher_write"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [
+      slot("sink", "?Ints"),
+      slot("hash", "i32"),
+      slot("bytes", "eqref"),
+      slot("i", "i32"),
+      slot("byte", "i32")
+    ],
+    body: [
+      assign("sink", call("key.sink", [call(rt_at(), [local("a"), num(0)])])),
+      assign("hash", item("Ints", local("sink"), index: num(0))),
+      assign("bytes", call(rt_at(), [local("a"), num(1)])),
+      block("done",
+        [
+          repeat("write",
+            [
+              jump_if("done", i32_ge_u(local("i"), call(rt_size(), [local("bytes")]))),
+              assign("byte", call(rt_unbox("i32"), [call(rt_item(), [local("bytes"), local("i")])])),
+              when_true(
+                i32_gt_u(local("byte"), num(255)),
+                [call(rt_fail(), [local("s"), token("Hasher byte is out of range")])]
+              ),
+              assign("hash", call("key.mix", [local("hash"), local("byte")])),
+              assign("i", i32_add(local("i"), num(1))),
+              jump("write")
+            ]
+          )
+        ]
+      ),
+      put_item("Ints", local("sink"), index: num(0), value: local("hash")),
+      null_ref("eq")
+    ]
+  )
+
+  define(~m, "key.integer",
+    params: [slot("x", "i32")],
+    results: ["i32"],
+    body: [
+      assign("x", i32_mul(i32_xor(local("x"), i32_shr_u(local("x"), num(16))), num(-1640531535))),
+      i32_xor(local("x"), i32_shr_u(local("x"), num(16)))
+    ]
+  )
+
+  define(~m, "key.wide",
+    params: [slot("x", "i64")],
+    results: ["i32"],
+    body: [
+      call("key.integer",
+        [i32_xor(i32_wrap_i64(local("x")), i32_wrap_i64(i64_shr_u(local("x"), wide(32i64))))]
+      )
+    ]
+  )
+
+  define(~m, "key.scalar",
+    params: [slot("a", "eqref"), slot("b", "eqref"), slot("mode", "i32")],
+    results: ["i32"],
+    locals: [
+      slot("t", "i32"),
+      slot("hashing", "i32"),
+      slot("n", "i32"),
+      slot("x32", "f32"),
+      slot("y32", "f32"),
+      slot("x64", "f64"),
+      slot("y64", "f64")
+    ],
+    body: [
+      assign("t", call(rt_type(), [local("a")])),
+      assign("hashing", i32_eq(local("mode"), num(2))),
+      when_true(
+        i32_eqz(local("hashing")),
+        [when_true(i32_ne(local("t"), call(rt_type(), [local("b")])), [give(num(0))])]
+      ),
+      when_true(
+        i32_eq(local("t"), token("i32")),
+        [
+          assign("n", call(rt_unbox("i32"), [local("a")])),
+          when_true(local("hashing"), [give(call("key.integer", [local("n")]))]),
+          give(i32_eq(local("n"), call(rt_unbox("i32"), [local("b")])))
+        ]
+      ),
+      when_true(
+        i32_eq(local("t"), token("bool")),
+        [
+          assign("n", call(rt_unbox("bool"), [local("a")])),
+          when_true(local("hashing"), [give(call("key.integer", [local("n")]))]),
+          give(i32_eq(local("n"), call(rt_unbox("bool"), [local("b")])))
+        ]
+      ),
+      when_true(
+        i32_eq(local("t"), token("i64")),
+        [
+          when_true(local("hashing"), [give(call("key.wide", [call(rt_unbox("i64"), [local("a")])]))]),
+          give(i64_eq(call(rt_unbox("i64"), [local("a")]), call(rt_unbox("i64"), [local("b")])))
+        ]
+      ),
+      when_true(
+        i32_eq(local("t"), token("f32")),
+        [
+          assign("x32", call(rt_unbox("f32"), [local("a")])),
+          when_true(
+            local("hashing"),
+            [
+              when_true(f32_eq(local("x32"), real("0", single: true)), [give(num(0))]),
+              when_true(f32_ne(local("x32"), local("x32")), [give(num(0x7fc00000))]),
+              give(call("key.integer", [i32_reinterpret_f32(local("x32"))]))
+            ]
+          ),
+          assign("y32", call(rt_unbox("f32"), [local("b")])),
+          give(
+            i32_or(
+              f32_eq(local("x32"), local("y32")),
+              i32_and(
+                local("mode"),
+                i32_and(f32_ne(local("x32"), local("x32")), f32_ne(local("y32"), local("y32")))
+              )
+            )
+          )
+        ]
+      ),
+      when_true(
+        i32_eq(local("t"), token("f64")),
+        [
+          assign("x64", call(rt_unbox("f64"), [local("a")])),
+          when_true(
+            local("hashing"),
+            [
+              when_true(f64_eq(local("x64"), real("0")), [give(num(0))]),
+              when_true(f64_ne(local("x64"), local("x64")), [give(num(0x7fc00000))]),
+              give(call("key.wide", [i64_reinterpret_f64(local("x64"))]))
+            ]
+          ),
+          assign("y64", call(rt_unbox("f64"), [local("b")])),
+          give(
+            i32_or(
+              f64_eq(local("x64"), local("y64")),
+              i32_and(
+                local("mode"),
+                i32_and(f64_ne(local("x64"), local("x64")), f64_ne(local("y64"), local("y64")))
+              )
+            )
+          )
+        ]
+      ),
+      trap()
+    ]
+  )
+
+  define(~m, "key.hashText",
+    params: [slot("a", "eqref")],
+    results: ["i32"],
+    body: [call("key.mixBytes", [num(-2128831035), local("a")])]
+  )
+
+  define(~m, "key.mixBytes",
+    params: [slot("hash", "i32"), slot("a", "eqref")],
+    results: ["i32"],
+    locals: [slot("span", "TextSpan"), slot("bytes", "Bytes"), slot("end", "i32"), slot("i", "i32")],
+    body: [
+      assign("span", call("text.span", [local("a")])),
+      assign("bytes", field("TextSpan", "bytes", of: local("span"))),
+      assign("i", field("TextSpan", "start", of: local("span"))),
+      assign("end", i32_add(local("i"), field("TextSpan", "length", of: local("span")))),
+      repeat("next",
+        [
+          when_true(i32_ge_u(local("i"), local("end")), [give(local("hash"))]),
+          assign("hash",
+            call("key.mix", [local("hash"), unsigned_item(bytes_type(), local("bytes"), index: local("i"))])
+          ),
+          assign("i", i32_add(local("i"), num(1))),
+          jump("next")
+        ]
+      ),
+      trap()
+    ]
+  )
+
+  define(~m, rt_key_same_text(),
+    params: [slot("a", "eqref"), slot("b", "eqref")],
+    results: ["i32"],
+    locals: [
+      slot("x", "TextSpan"),
+      slot("y", "TextSpan"),
+      slot("left", "Bytes"),
+      slot("right", "Bytes"),
+      slot("n", "i32"),
+      slot("i", "i32"),
+      slot("j", "i32")
+    ],
+    body: [
+      when_true(same_ref(local("a"), local("b")), [give(num(1))]),
+      assign("x", call("text.span", [local("a")])),
+      assign("y", call("text.span", [local("b")])),
+      assign("n", field("TextSpan", "length", of: local("x"))),
+      when_true(i32_ne(local("n"), field("TextSpan", "length", of: local("y"))), [give(num(0))]),
+      assign("left", field("TextSpan", "bytes", of: local("x"))),
+      assign("right", field("TextSpan", "bytes", of: local("y"))),
+      assign("i", field("TextSpan", "start", of: local("x"))),
+      assign("j", field("TextSpan", "start", of: local("y"))),
+      repeat("next",
+        [
+          when_true(i32_eqz(local("n")), [give(num(1))]),
+          when_true(
+            i32_ne(
+              unsigned_item(bytes_type(), local("left"), index: local("i")),
+              unsigned_item(bytes_type(), local("right"), index: local("j"))
+            ),
+            [give(num(0))]
+          ),
+          assign("i", i32_add(local("i"), num(1))),
+          assign("j", i32_add(local("j"), num(1))),
+          assign("n", i32_sub(local("n"), num(1))),
+          jump("next")
+        ]
+      ),
+      trap()
+    ]
+  )

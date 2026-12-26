@@ -26,14 +26,16 @@ const {
 });
 const stage = join(buildRoot, "stage3.wasm");
 const compiler = await loadSelfHostedCompiler(stage);
+const seedSdk = createSdk({ compilerCache: "none" });
 const variants = [
   {
     name: "TypeScript release",
-    sdk: createSdk({ compilerCache: "none" }),
+    sdk: seedSdk,
     optimizationLevel: "release",
   },
   { name: "Voyd", sdk: compiler, optimizationLevel: "voyd" },
   { name: "Voyd + Binaryen", sdk: compiler, optimizationLevel: "release" },
+  { name: "TypeScript Voyd", sdk: seedSdk, optimizationLevel: "voyd" },
 ];
 const request = compilerSources();
 const seed = readFileSync(join(buildRoot, "stage1.wasm"));
@@ -53,6 +55,11 @@ const report = {
   quick,
   compiler: fingerprint(canonical),
   source: fingerprint(JSON.stringify(request)),
+  runtime: fingerprint(runtime),
+  instrumented: fingerprint(
+    readFileSync(join(buildRoot, "runtime-instrumented.wasm")),
+  ),
+  compilerCache: "none",
   bindings: groups * 4,
   width,
   height,
@@ -175,23 +182,31 @@ async function build(variant, options, instrument = false) {
 }
 
 async function benchmark({ workload, options, prepare, warmup, samples }) {
-  const rows = variants.map(({ name }) => ({
+  const rows = variants.map(({ name, optimizationLevel }) => ({
     workload,
     name,
+    optimizationLevel,
+    buildWarmupMs: [],
     buildMs: [],
     warmupMs: [],
     samplesMs: [],
   }));
   const builds = [];
   const targets = [];
-  // Exclude the first build (module loading and JIT) from build medians.
-  for (let round = -1; round < (quick ? 1 : 3); round++) {
-    for (const i of order(round + 1)) {
+  // Rotate every backend through every position, including the warmups.
+  const warmups = quick ? 1 : variants.length;
+  for (
+    let round = -warmups;
+    round < (quick ? 1 : variants.length * 2);
+    round++
+  ) {
+    for (const i of order(round + warmups)) {
       const t = performance.now();
       const program = await build(variants[i], options);
       const elapsed = performance.now() - t;
       const row = rows[i];
-      if (round < 0) {
+      (round < 0 ? row.buildWarmupMs : row.buildMs).push(elapsed);
+      if (round === -warmups) {
         builds[i] = program;
         row.bytes = program.wasm.length;
         row.codeBytes = codeSize(program.wasm);
@@ -204,7 +219,6 @@ async function benchmark({ workload, options, prepare, warmup, samples }) {
         targets[i] = prepare(program);
         targets[i].preflight?.();
       } else {
-        row.buildMs.push(elapsed);
         assert.equal(
           fingerprint(program.wasm),
           row.sha256,
@@ -214,6 +228,7 @@ async function benchmark({ workload, options, prepare, warmup, samples }) {
     }
   }
   assert.deepEqual(builds[1].artifact, builds[2].artifact);
+  assert.deepEqual(builds[0].artifact, builds[3].artifact);
   for (let n = 0; n < warmup + samples; n++) {
     for (const i of order(n)) {
       const target = targets[i];
@@ -229,16 +244,9 @@ async function benchmark({ workload, options, prepare, warmup, samples }) {
     const measured = await build(variant, options, true);
     rows[i].counts = await prepare(measured).counters();
   }
-  assert.deepEqual(
-    rows[1].counts,
-    rows[0].counts,
-    "Seed and guest counters differ",
-  );
-  assert.deepEqual(
-    rows[1].counts,
-    rows[2].counts,
-    "Binaryen changed observable counters",
-  );
+  for (const row of rows.slice(1)) {
+    assert.deepEqual(row.counts, rows[0].counts, row.name + " counters differ");
+  }
   for (const row of rows) {
     row.medianBuildMs = median(row.buildMs);
     row.medianMs = median(row.samplesMs);

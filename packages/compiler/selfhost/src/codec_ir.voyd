@@ -1,5 +1,8 @@
 //! Operations used by generated codec functions. Only these helpers know
 //! the representation of the private runtime cursor and conversion context.
+use src::runtime_symbols::{
+  rt_codec_context, rt_codec_cursor, rt_codec_failed, rt_codec_problem, rt_field
+}
 use src::context::{ Body, save }
 use src::source::{ Span, decimal }
 use src::view::{ IR, get_slot, ir, select, unit }
@@ -19,11 +22,11 @@ pub fn nil(span: Span) -> IR = box(unit(span))
 
 pub fn vector(span: Span, args: Array<IR>) -> IR = ir("vector", span, ty: "$value", args: args)
 
-pub fn context(raw: IR) -> IR = helper("codec.context", [raw])
+pub fn context(raw: IR) -> IR = helper(rt_codec_context(), [raw])
 
-pub fn cursor(raw: IR) -> IR = helper("codec.cursor", [raw])
+pub fn cursor(raw: IR) -> IR = helper(rt_codec_cursor(), [raw])
 
-pub fn field(value: IR, key: String) -> IR = helper("field", [value, token(value.span, key)])
+pub fn field(value: IR, key: String) -> IR = helper(rt_field(), [value, token(value.span, key)])
 
 pub fn compare(a: IR, b: IR, { op: String = "==" }) -> IR
   ir("binary", a.span, name: op, ty: "bool", args: [a, b])
@@ -38,7 +41,7 @@ pub fn exit_if(test: IR, value: IR) -> IR
   when(test, ir("return", test.span, ty: "never", args: [value]))
 
 pub fn failed(state: IR) -> IR
-  helper("codec.failed", [context(state)], ty: "bool")
+  helper(rt_codec_failed(), [context(state)], ty: "bool")
 
 pub fn checked_value(~body: Body, ~steps: Array<IR>, { value: IR }) -> IR
   let result = save(~body, ~steps, value: value)
@@ -58,4 +61,4 @@ pub fn edge(p: Projection, id: i32, {
 pub fn problem(p: Projection, kind: String, { path: IR, expected: String, actual: IR }) -> IR
   let span = p.input.span
   let args = [context(p.state), token(span, kind), cursor(path), text(span, expected), actual]
-  helper("codec.problem", args)
+  helper(rt_codec_problem(), args)

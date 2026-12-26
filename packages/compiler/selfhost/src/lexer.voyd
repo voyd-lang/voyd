@@ -55,13 +55,14 @@ fn invalid(~s: Scanner, { start: i32, message: String, width: i32 = -1 }) -> voi
 
 fn emit(~s: Scanner, { kind: String, text: String, start: i32 }) -> void
   let doc = if s.doc_line + 1 == s.line then: s.doc else: ""
-  let module_doc = join_text(s.module_docs, "\n")
+  let module_doc = if s.module_docs.is_empty() then: "" else: join_text(s.module_docs, "\n")
   let token = Token { kind, text, span: location(s, start), line: s.line, indent: s.indent, doc, module_doc }
   if not s.module_docs.is_empty():
     s.module_docs.clear()
   s.tokens.push(token)
-  s.doc = ""
-  s.doc_line = -1
+  if s.doc_line >= 0:
+    s.doc = ""
+    s.doc_line = -1
 
 fn digit(c: i32) -> bool = c >= 48 and c <= 57
 

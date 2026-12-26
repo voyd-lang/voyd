@@ -1,6 +1,12 @@
 //! Build typed format entry points and ordinary IR functions for a closed
 //! graph of wire conversions. Reserve each function before following edges.
 //! All values passing between projections use the boxed runtime ABI.
+use src::runtime_symbols::{
+  rt_array, rt_at, rt_codec_child, rt_codec_custom, rt_codec_error, rt_codec_limit,
+  rt_codec_mismatch, rt_codec_open, rt_conversion, rt_field_type, rt_is_type, rt_item, rt_len,
+  rt_mp_decode, rt_mp_encode, rt_put, rt_record1, rt_size, rt_sync, rt_tuple, rt_type,
+  rt_type_name, rt_values, rt_vec
+}
 use src::codec_ir::{
   Projection, box, checked_value, compare, context, cursor, edge, exit_if, failed, field, helper,
   next, nil, num, problem, text, token, vector
@@ -34,31 +40,31 @@ pub fn codec(~w: World, op: String, { ty: String, result: String, span: Span, ar
   if decode:
     let options = get_slot(span, 1, ty: "DecodeOptions")
     let policy = field(options, "unknown_fields")
-    ignore = helper("isType", [policy, token(span, "IgnoreUnknownFields")], ty: "bool")
-  let state = save(~body, ~steps, value: helper("codec.open", [token(span, format), ignore]))
+    ignore = helper(rt_is_type(), [policy, token(span, "IgnoreUnknownFields")], ty: "bool")
+  let state = save(~body, ~steps, value: helper(rt_codec_open(), [token(span, format), ignore]))
   let variants = describe(w.types, result).variants
   let ok = variants.at(0)
   let err = variants.at(1)
   var value = box(get_slot(span, 0, ty: params.at(0)))
   if message and decode:
-    value = transport(~body, ~steps, op: "mpDecode", input: value, err: err)
+    value = transport(~body, ~steps, op: rt_mp_decode(), input: value, err: err)
   let inputs = [state, value, nil(span), num(span, 0), num(span, 0)]
   value = save(~body, ~steps, value: ir("call", span, ty: "$value", slot: target, args: inputs))
-  let error = helper("codec.error", [context(state)])
+  let error = helper(rt_codec_error(), [context(state)])
   steps.push(exit_if(failed(state), reply(err, "error", value: error)))
   if message and not decode:
-    value = transport(~body, ~steps, op: "mpEncode", input: value, err: err)
+    value = transport(~body, ~steps, op: rt_mp_encode(), input: value, err: err)
   steps.push(reply(ok, "value", value: value))
   finish(~w, id, body: body, result: sequence(steps, span))
   ir("call", span, ty: result, slot: id, args: args)
 
 fn reply(ty: String, key: String, { value: IR }) -> IR
   let span = value.span
-  helper("record1", [token(span, ty), token(span, key), value], ty: ty)
+  helper(rt_record1(), [token(span, ty), token(span, key), value], ty: ty)
 
 fn transport(~body: Body, ~steps: Array<IR>, { op: String, input: IR, err: String }) -> IR
   let wire = save(~body, ~steps, value: helper(op, [input]))
-  let failed = helper("isType", [wire, token(input.span, "DecodeError")], ty: "bool")
+  let failed = helper(rt_is_type(), [wire, token(input.span, "DecodeError")], ty: "bool")
   steps.push(exit_if(failed, reply(err, "error", value: wire)))
   wire
 
@@ -76,12 +82,12 @@ pub fn projection(~w: World, ty: String, { decode: bool, span: Span, wrap: bool 
     path: get_slot(span, 2, ty: "$path"), depth: get_slot(span, 3, ty: "i32"),
     tag: get_slot(span, 4, ty: "i32"), decode
   }
-  let limit = helper("codec.limit", [context(p.state), cursor(p.path), p.depth])
+  let limit = helper(rt_codec_limit(), [context(p.state), cursor(p.path), p.depth])
   let guard = exit_if(compare(p.depth, num(span, 128), op: ">"), limit)
   let info = describe(w.types, ty)
   let conversion = if
     primitive_data(ty):
-      helper("codec." + dir + "." + ty, [context(p.state), p.input, cursor(p.path)])
+      helper(rt_conversion(dir, ty), [context(p.state), p.input, cursor(p.path)])
     info.representation != "" and not wrap:
       custom_body(~w, ~body, p: p, info: info)
     info.kind == "union":
@@ -99,17 +105,17 @@ fn custom_body(~w: World, ~b: Body, { p: Projection, info: TypeInfo }) -> IR
   let writer = token(span, w.functions.at(info.writer).id)
   let reader = token(span, w.functions.at(info.reader).id)
   if not p.decode:
-    let input = helper("sync", [writer, vector(span, [p.input])])
+    let input = helper(rt_sync(), [writer, vector(span, [p.input])])
     return edge(p, target, value: input, path: p.path, deeper: false)
   var steps = Array<IR>()
   let decoded = edge(p, target, value: p.input, path: p.path, deeper: false)
   let input = checked_value(~b, ~steps, value: decoded)
-  let result = save(~b, ~steps, value: helper("sync", [reader, vector(span, [input])]))
-  let tag = helper("typeName", [helper("type", [result], ty: "i32")], ty: "i32")
+  let result = save(~b, ~steps, value: helper(rt_sync(), [reader, vector(span, [input])]))
+  let tag = helper(rt_type_name(), [helper(rt_type(), [result], ty: "i32")], ty: "i32")
   steps.push(exit_if(compare(tag, token(span, "Ok")), field(result, "value")))
   let expected = text(span, info.name)
   let actual = text(span, describe(w.types, info.representation).name)
-  steps.push(helper("codec.custom", [context(p.state), cursor(p.path), expected, actual, field(result, "error")]))
+  steps.push(helper(rt_codec_custom(), [context(p.state), cursor(p.path), expected, actual, field(result, "error")]))
   sequence(steps, span)
 
 fn elements(~w: World, ~b: Body, { p: Projection, info: TypeInfo }) -> IR
@@ -118,28 +124,28 @@ fn elements(~w: World, ~b: Body, { p: Projection, info: TypeInfo }) -> IR
   let raw = tuple and not p.decode
   var steps = Array<IR>()
   if p.decode:
-    let actual = helper("type", [p.input], ty: "i32")
+    let actual = helper(rt_type(), [p.input], ty: "i32")
     let want = token(span, "DataArray")
-    let mismatch = helper("codec.mismatch", [context(p.state), cursor(p.path), p.input, want, token(span, info.name)])
+    let mismatch = helper(rt_codec_mismatch(), [context(p.state), cursor(p.path), p.input, want, token(span, info.name)])
     steps.push(exit_if(compare(actual, want, op: "!="), mismatch))
-  let source = if p.decode then: field(p.input, "values") else: if raw then: helper("values", [p.input]) else: p.input
+  let source = if p.decode then: field(p.input, "values") else: if raw then: helper(rt_values(), [p.input]) else: p.input
   let input = save(~b, ~steps, value: source)
-  let length = helper(if raw then: "len" else: "size", [input], ty: "i32")
+  let length = helper(if raw then: rt_len() else: rt_size(), [input], ty: "i32")
   let count = save(~b, ~steps, value: length)
   if tuple and p.decode:
     let expected = "tuple of length " + decimal(info.args.len())
     let error = problem(p, "TypeMismatch", path: p.path, expected: expected, actual: text(span, "array"))
     steps.push(exit_if(compare(count, num(span, info.args.len()), op: "!="), error))
-  let out = save(~b, ~steps, value: helper("vec", [count]))
+  let out = save(~b, ~steps, value: helper(rt_vec(), [count]))
   let index = save(~b, ~steps, value: num(span, 0))
   var contents = Array<IR>()
   for member in info.args:
     let id = projection(~w, member, decode: p.decode, span: span)
-    let item = helper(if raw then: "at" else: "item", [input, index])
-    let path = helper("codec.child", [cursor(p.path), nil(span), index])
+    let item = helper(if raw then: rt_at() else: rt_item(), [input, index])
+    let path = helper(rt_codec_child(), [cursor(p.path), nil(span), index])
     let child = edge(p, id, value: item, path: path)
     let value = checked_value(~b, ~contents, value: child)
-    contents.push(helper("put", [out, index, value], ty: "void"))
+    contents.push(helper(rt_put(), [out, index, value], ty: "void"))
     contents.push(set_slot(index.slot, next(index)))
   if tuple:
     steps.extend(contents)
@@ -147,8 +153,8 @@ fn elements(~w: World, ~b: Body, { p: Projection, info: TypeInfo }) -> IR
     let test = compare(index, count, op: "<")
     steps.push(ir("while", span, args: [test, sequence(contents, span)]))
   if p.decode:
-    steps.push(helper(if tuple then: "tuple" else: "array", [token(span, info.id), out]))
+    steps.push(helper(if tuple then: rt_tuple() else: rt_array(), [token(span, info.id), out]))
   else:
-    let array_ty = helper("fieldType", [token(span, "DataArray"), num(span, 0)], ty: "i32")
-    steps.push(reply("DataArray", "values", value: helper("array", [array_ty, out])))
+    let array_ty = helper(rt_field_type(), [token(span, "DataArray"), num(span, 0)], ty: "i32")
+    steps.push(reply("DataArray", "values", value: helper(rt_array(), [array_ty, out])))
   sequence(steps, span)

@@ -1,0 +1,84 @@
+//! Common object headers, roots and tag values.
+use src::runtime_symbols::{ rt_field_type, rt_type_name }
+use src::binary::word
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+use src::runtime_schema::all
+
+pub let kind_tuple = 3
+pub let kind_array = 4
+pub let kind_deque = 5
+pub let kind_table = 6
+pub let kind_closure = 8
+pub let kind_trait = 9
+pub let kind_place = 10
+pub let kind_ref = 11
+pub let kind_opaque = 12
+pub let kind_cursor = 13
+pub let kind_hasher = 14
+pub let kind_continuation = 15
+pub let kind_escape = 16
+
+pub fn object_fields(extra: Array<Slot>) -> Array<Slot>
+  var fields = header_fields(object_header())
+  fields.extend(extra)
+  fields
+
+pub fn typed_fields() -> Array<Slot> = header_fields(record_header())
+
+fn header_fields(names: Array<String>) -> Array<Slot>
+  var fields = Array<Slot>()
+  for name in names:
+    fields.push(slot(name, "i32", mutable: mutable_word(name)))
+  fields
+
+pub fn root_indices() -> Dict<String, i32>
+  let names = roots<String>(empty: "empty", strings: "strings", sites: "sites", types: "types",
+    functions: "functions", positions: "positions", words: "words", bytes: "bytes", literals: "literals")
+  var indices = Dict<String, i32>()
+  var i = 0
+  for name in names:
+    indices[name] = i
+    i += 1
+  indices
+
+pub fn root_value(m: Module, name: String) -> Inst
+  call(metadata_word(), [num(root(m, name))])
+
+// The unlinked object is also a valid module with an empty reflection image.
+pub fn empty_image() -> Bytes
+  let cells = roots<i32>(empty: 0, strings: 0, sites: 0, types: 0, functions: 0, positions: 0,
+    words: header_size(), bytes: 0, literals: 0)
+  var out = ByteBuffer()
+  for value in cells:
+    word(~out, value)
+  out.as_bytes()
+
+pub fn accessors(~m: Module) -> void
+  columns(~m, "sites", names: site_columns<String>(
+    ty: "siteType", reply: "siteReplyKind", name: "siteName", inputs: "meta.inputs",
+    operation: "siteOperation", args: "meta.args", fields: "meta.names", targets: "meta.targets",
+    reads: "meta.read", writes: "meta.write", id: "siteOp", label: "siteLabel",
+    mutable: "siteMutable", resumes: "siteResume"
+  ))
+  columns(~m, "types", names: type_columns<String>(
+    name: rt_type_name(), kind: "typeKind", args: "meta.typeArgs", fields: "meta.fields",
+    variants: "meta.variants", canonical: "meta.canonical", equality: "equality", hash: "hash", element: "meta.element"
+  ))
+  columns(~m, "functions", names: signature_columns<String>(result: "result", params: "meta.params"))
+  columns(~m, "fields", names: field_columns<String>(
+    name: "fieldName", ty: rt_field_type(), optional: "fieldOptional", hidden: "fieldPrivate"
+  ))
+
+fn columns(~m: Module, table: String, { names: Array<String> }) -> void
+  var params = [slot("id", "i32")]
+  var row = if table == "fields":
+    call("meta.get", [call("meta.fields", [local("id")]), local("index")])
+  else:
+    call("meta.get", [root_value(m, table), local("id")])
+  if table == "fields":
+    params.push(slot("index", "i32"))
+  var index = 0
+  for name in names:
+    define(~m, name, params: params, results: ["i32"], body: [call("meta.get", [row, num(index)])])
+    index += 1

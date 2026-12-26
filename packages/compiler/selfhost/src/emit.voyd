@@ -1,5 +1,12 @@
 //! Structured Wasm instruction selection. Values stay in native lanes until
 //! a polymorphic runtime operation or a dynamic callback needs a boxed vector.
+use src::runtime_symbols::{
+  rt_cell, rt_read, rt_copy, rt_write, rt_concat,
+  rt_bytes_view, rt_cell_i32, rt_enter, rt_field, rt_field_lens, rt_is_type, rt_key_same_text,
+  rt_leave, rt_operation, rt_read_i32, rt_source_literal, rt_trait_receiver, rt_type,
+  rt_write_i32
+}
+use src::runtime_schema::{ bytes_type }
 use src::binary::{ signed, unsigned }
 use src::byte_views::cache_views
 use src::collection_ops::{ collection, fixed }
@@ -22,14 +29,14 @@ pub fn function_body(~em: Emitter, input: FunctionView, { index: i32 }) -> Bytes
   em.params = f.params.len()
   var out = ByteBuffer()
   if em.runtime.instrument:
-    helper(~out, em.runtime, name: "enter")
+    helper(~out, em.runtime, name: rt_enter())
   if recursive(f.body, index, tail: true):
     em.recur = index
     out.push(3)
     out.push(64)
   emit(~em, ~out, value: f.body, depth: 0, tail: true)
   if em.runtime.instrument:
-    helper(~out, em.runtime, name: "leave")
+    helper(~out, em.runtime, name: rt_leave())
   if f.body.ty == "never":
     out.push(0)
   if em.recur >= 0:
@@ -40,7 +47,7 @@ pub fn function_body(~em: Emitter, input: FunctionView, { index: i32 }) -> Bytes
   out.push(11)
   em.locations.size = out.len()
   let locals = em.locals
-  encode_body(locals, out.as_bytes(), bytes: em.runtime.gc["Bytes"] ?? -1)
+  encode_body(locals, out.as_bytes(), bytes: em.runtime.gc[bytes_type()] ?? -1)
 
 // The loop targets only tail calls to this exact specialization.
 // Other tail calls still use return_call, including mutual recursion.
@@ -158,7 +165,7 @@ pub fn emit(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool 
     return
   if kind == "byte_view":
     emit(~em, ~out, value: args.at(0), depth: depth)
-    helper(~out, em.runtime, name: "bytes.view")
+    helper(~out, em.runtime, name: rt_bytes_view())
     let offset = to_i32(value.bits)
     store(~out, offset + 1)
     store(~out, offset)
@@ -222,7 +229,7 @@ pub fn emit(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool 
   if kind == "return":
     emit(~em, ~out, value: args.at(0), depth: depth, tail: true)
     if em.runtime.instrument:
-      helper(~out, em.runtime, name: "leave")
+      helper(~out, em.runtime, name: rt_leave())
     out.push(15)
     return
   if kind == "unreachable":
@@ -246,7 +253,7 @@ pub fn emit(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool 
       opcode(~out, 12, operand: em.nesting + depth)
       return
     if call == 18 and em.runtime.instrument:
-      helper(~out, em.runtime, name: "leave")
+      helper(~out, em.runtime, name: rt_leave())
     mark(~em.locations, out.len(), span: value.span)
     opcode(~out, call, operand: em.runtime.function_count + value.slot)
     if ty == "never":
@@ -307,7 +314,7 @@ fn literal(~em: Emitter, ~out: ByteBuffer, { value: IR }) -> void
     let slot = em.meta.literals[id] ?? em.meta.literals.len()
     em.meta.literals[id] = slot
     constant(~out, slot)
-    helper(~out, em.runtime, name: "sourceLiteral")
+    helper(~out, em.runtime, name: rt_source_literal())
     return
   if ty == "f32" or ty == "f64":
     out.push(if ty == "f32" then: 67 else: 68)
@@ -357,14 +364,14 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
   if op == "equal" and args.at(0).ty == "String" and args.at(1).ty == "String":
     emit(~em, ~out, value: args.at(0), depth: depth)
     emit(~em, ~out, value: args.at(1), depth: depth)
-    helper(~out, rt, name: "key.sameText")
+    helper(~out, rt, name: rt_key_same_text())
     return
   if op == "trait_receiver":
     constant(~out, site(~em.meta, value))
     emit(~em, ~out, value: args.at(0), depth: depth)
     constant(~out, if value.types.is_empty() then: 0 else: intern(~em.meta, value.types.at(0)))
     mark(~em.locations, out.len(), span: value.span)
-    helper(~out, rt, name: "trait.receiver")
+    helper(~out, rt, name: rt_trait_receiver())
     unbox(~out, rt, ty: ty)
     return
   if op == "read" or op == "copy" or op == "cell":
@@ -378,23 +385,23 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
       site(~em.meta, value)
     emit(~em, ~out, value: first, depth: depth)
     if op == "cell" and first.ty == "i32":
-      helper(~out, rt, name: "cell.i32")
+      helper(~out, rt, name: rt_cell_i32())
       return
     if op == "read" and ty == "i32":
-      helper(~out, rt, name: "read.i32")
+      helper(~out, rt, name: rt_read_i32())
       return
     boxed(~out, rt, ty: first.ty)
-    helper(~out, rt, name: op)
+    helper(~out, rt, name: if op == "cell" then: rt_cell() else: if op == "read" then: rt_read() else: rt_copy())
     unbox(~out, rt, ty: ty)
     return
   if op == "write" or op == "concat":
     emit(~em, ~out, value: args.at(0), depth: depth)
     emit(~em, ~out, value: args.at(1), depth: depth)
     if op == "write" and args.at(1).ty == "i32":
-      helper(~out, rt, name: "write.i32")
+      helper(~out, rt, name: rt_write_i32())
       return
     boxed(~out, rt, ty: args.at(1).ty)
-    helper(~out, rt, name: op)
+    helper(~out, rt, name: if op == "write" then: rt_write() else: rt_concat())
     return
   if op == "field" or op == "lens" or op == "is":
     emit(~em, ~out, value: args.at(0), depth: depth)
@@ -416,19 +423,19 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
           local(~out, saved)
         let id = intern(~em.meta, member)
         if direct_tag(em.storage, args.at(0).ty, member: member):
-          helper(~out, rt, name: "type")
+          helper(~out, rt, name: rt_type())
           constant(~out, id)
           out.push(70)
         else:
           constant(~out, id)
-          helper(~out, rt, name: "isType")
+          helper(~out, rt, name: rt_is_type())
         if not first:
           out.push(114)
         first = false
     else:
       let id = intern(~em.meta, value.labels.at(0))
       constant(~out, id)
-      helper(~out, rt, name: if op == "lens" then: "fieldLens" else: "field")
+      helper(~out, rt, name: if op == "lens" then: rt_field_lens() else: rt_field())
       unbox(~out, rt, ty: ty)
     return
   if collection(~em, ~out, value: value, depth: depth):
@@ -440,7 +447,7 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
     return
   pack(~em, ~out, args: args, depth: depth)
   mark(~em.locations, out.len(), span: value.span)
-  helper(~out, rt, name: "op." + op)
+  helper(~out, rt, name: rt_operation(op))
   unbox(~out, rt, ty: ty)
 
 // Load the tag once along an uninterrupted sequence of tests on the
@@ -467,7 +474,7 @@ fn tag_chain(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool
     return false
   let tag = temporary(~em, "i32")
   local(~out, slot)
-  helper(~out, em.runtime, name: "type")
+  helper(~out, em.runtime, name: rt_type())
   store(~out, tag)
   var level = depth
   for branch in cases:

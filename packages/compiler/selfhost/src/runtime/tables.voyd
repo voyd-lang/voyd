@@ -1,0 +1,449 @@
+//! Open addressing with cached hashes, separate key and value columns and linear probing.
+use src::runtime_symbols::{
+  rt_at, rt_box, rt_key_same_text, rt_len, rt_operation, rt_put, rt_read, rt_type, rt_unbox,
+  rt_vec, rt_write
+}
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+use src::runtime_schema::all
+use src::runtime::layout::all
+
+pub fn define_tables(~m: Module) -> void
+  structure(~m, "Table",
+    fields: [
+      slot("keyType", "i32"),
+      slot("valueType", "i32"),
+      slot("count", "i32", mutable: true),
+      slot("hashes", "Ints"),
+      slot("keys", "eqref"),
+      slot("values", "eqref")
+    ]
+  )
+  define(~m, "table",
+    params: [slot("v", "eqref")],
+    results: ["Table"],
+    body: [cast("Table", call("data", [local("v")]))]
+  )
+
+  define(~m, "table.capacity",
+    params: [slot("t", "?Table")],
+    results: ["i32"],
+    body: [length(field("Table", "hashes", of: local("t")))]
+  )
+
+  define(~m, "table.limit",
+    params: [slot("capacity", "i32")],
+    results: ["i32"],
+    body: [i32_mul(i32_shr_u(local("capacity"), num(2)), num(3))]
+  )
+
+  define(~m, "table.slots",
+    params: [slot("type", "i32"), slot("n", "i32")],
+    results: ["eqref"],
+    body: [
+      when_true(i32_eqz(local("type")), [give(null_ref("eq"))]),
+      when_true(
+        i32_eq(local("type"), token("i32")),
+        [allocate("Ints", local("n"))],
+        otherwise: [call(rt_vec(), [local("n")])],
+        result: "eqref"
+      )
+    ]
+  )
+
+  define(~m, "table.allocate",
+    params: [slot("type", "i32"), slot("key", "i32"), slot("value", "i32"), slot("n", "i32")],
+    results: ["eqref"],
+    locals: [slot("t", "?Table")],
+    body: [
+      assign("t",
+        construct("Table",
+          [
+            local("key"),
+            local("value"),
+            num(0),
+            allocate("Ints", local("n")),
+            call("table.slots", [local("key"), local("n")]),
+            call("table.slots", [local("value"), local("n")])
+          ]
+        )
+      ),
+      measured(m.instrument, call("table.allocated", [local("t")])),
+      call("obj", [num(kind_table), local("type"), local("t")])
+    ]
+  )
+
+  define(~m, "table.load",
+    params: [slot("slots", "eqref"), slot("i", "i32")],
+    results: ["eqref"],
+    body: [
+      when_true(
+        test_ref("Ints", local("slots")),
+        [call(rt_box("i32"), [item("Ints", cast("Ints", local("slots")), index: local("i"))])],
+        otherwise: [call(rt_at(), [local("slots"), local("i")])],
+        result: "eqref"
+      )
+    ]
+  )
+
+  define(~m, "table.store",
+    params: [slot("slots", "eqref"), slot("i", "i32"), slot("value", "eqref")],
+    body: [
+      when_true(
+        test_ref("Ints", local("slots")),
+        [
+          put_item("Ints",
+            cast("Ints", local("slots")),
+            index: local("i"),
+            value: call(rt_unbox("i32"), [local("value")])
+          )
+        ],
+        otherwise: [call(rt_put(), [local("slots"), local("i"), local("value")])]
+      )
+    ]
+  )
+
+  define(~m, "table.clear",
+    params: [slot("slots", "eqref"), slot("i", "i32")],
+    body: [
+      when_true(
+        test_ref(vector_type(), local("slots")),
+        [call(rt_put(), [local("slots"), local("i"), null_ref("eq")])]
+      )
+    ]
+  )
+
+  define(~m, "table.copyColumn",
+    params: [
+      slot("dst", "eqref"),
+      slot("to", "i32"),
+      slot("src", "eqref"),
+      slot("from", "i32"),
+      slot("n", "i32")
+    ],
+    body: [
+      when_true(is_null(local("src")), [finish()]),
+      when_true(
+        test_ref("Ints", local("src")),
+        [
+          copy_items("Ints",
+            cast("Ints", local("dst")),
+            to: local("to"),
+            source: cast("Ints", local("src")),
+            start: local("from"),
+            count: local("n")
+          )
+        ],
+        otherwise: [
+          copy_items(vector_type(),
+            cast(vector_type(), local("dst")),
+            to: local("to"),
+            source: cast(vector_type(), local("src")),
+            start: local("from"),
+            count: local("n")
+          )
+        ]
+      )
+    ]
+  )
+
+  define(~m, "table.move",
+    params: [
+      slot("dst", "?Table"),
+      slot("to", "i32"),
+      slot("src", "?Table"),
+      slot("from", "i32"),
+      slot("n", "i32")
+    ],
+    body: [
+      call("table.copyColumn",
+        [
+          field("Table", "hashes", of: local("dst")),
+          local("to"),
+          field("Table", "hashes", of: local("src")),
+          local("from"),
+          local("n")
+        ]
+      ),
+      call("table.copyColumn",
+        [
+          field("Table", "keys", of: local("dst")),
+          local("to"),
+          field("Table", "keys", of: local("src")),
+          local("from"),
+          local("n")
+        ]
+      ),
+      call("table.copyColumn",
+        [
+          field("Table", "values", of: local("dst")),
+          local("to"),
+          field("Table", "values", of: local("src")),
+          local("from"),
+          local("n")
+        ]
+      )
+    ]
+  )
+
+  define(~m, "table.hashAt",
+    params: [slot("t", "?Table"), slot("i", "i32")],
+    results: ["i32"],
+    body: [item("Ints", field("Table", "hashes", of: local("t")), index: local("i"))]
+  )
+
+  define(~m, "table.matches",
+    params: [slot("t", "?Table"), slot("i", "i32"), slot("key", "eqref")],
+    results: ["i32"],
+    locals: [slot("keys", "eqref")],
+    body: [
+      assign("keys", field("Table", "keys", of: local("t"))),
+      when_true(
+        test_ref("Ints", local("keys")),
+        [
+          give(
+            i32_eq(
+              item("Ints", cast("Ints", local("keys")), index: local("i")),
+              call(rt_unbox("i32"), [local("key")])
+            )
+          )
+        ]
+      ),
+      when_true(
+        i32_eq(field("Table", "keyType", of: local("t")), token("String")),
+        [give(call(rt_key_same_text(), [call(rt_at(), [local("keys"), local("i")]), local("key")]))]
+      ),
+      call("equals",
+        [
+          field("Table", "keyType", of: local("t")),
+          call(rt_at(), [local("keys"), local("i")]),
+          local("key"),
+          num(1)
+        ]
+      )
+    ]
+  )
+
+  define(~m, "table.probe",
+    params: [slot("t", "?Table"), slot("hash", "i32"), slot("key", "eqref"), slot("rehash", "i32")],
+    results: ["i32"],
+    locals: [slot("mask", "i32"), slot("i", "i32"), slot("h", "i32")],
+    body: [
+      assign("mask", i32_sub(call("table.capacity", [local("t")]), num(1))),
+      assign("i", i32_and(local("hash"), local("mask"))),
+      repeat("probe",
+        [
+          assign("h", call("table.hashAt", [local("t"), local("i")])),
+          when_true(i32_eqz(local("h")), [give(i32_xor(local("i"), num(-1)))]),
+          when_true(
+            i32_and(i32_eq(local("h"), local("hash")), i32_eqz(local("rehash"))),
+            [when_true(call("table.matches", [local("t"), local("i"), local("key")]), [give(local("i"))])]
+          ),
+          assign("i", i32_and(i32_add(local("i"), num(1)), local("mask"))),
+          jump("probe")
+        ]
+      ),
+      trap()
+    ]
+  )
+
+  define(~m, "table.rehash",
+    params: [slot("dst", "?Table"), slot("src", "?Table")],
+    locals: [slot("i", "i32"), slot("h", "i32"), slot("to", "i32")],
+    body: [
+      repeat("rehash",
+        [
+          when_true(
+            tee("h", call("table.hashAt", [local("src"), local("i")])),
+            [
+              assign("to",
+                i32_xor(num(-1), call("table.probe", [local("dst"), local("h"), null_ref("eq"), num(1)]))
+              ),
+              call("table.move", [local("dst"), local("to"), local("src"), local("i"), num(1)])
+            ]
+          ),
+          jump_if("rehash",
+            i32_lt_u(tee("i", i32_add(local("i"), num(1))), call("table.capacity", [local("src")]))
+          )
+        ]
+      )
+    ]
+  )
+
+  define(~m, "table.writable",
+    params: [slot("place", "eqref"), slot("value", "eqref"), slot("grow", "i32")],
+    results: ["Table"],
+    locals: [slot("old", "Table")],
+    body: [
+      assign("old", call("table", [local("value")])),
+      when_true(i32_eqz(i32_or(call("shared", [local("value")]), local("grow"))), [give(local("old"))]),
+      tail_call("table.resize",
+        [local("place"), local("value"), i32_shl(call("table.capacity", [local("old")]), local("grow"))]
+      )
+    ]
+  )
+
+  define(~m, "table.resize",
+    params: [slot("place", "eqref"), slot("value", "eqref"), slot("capacity", "i32")],
+    results: ["Table"],
+    locals: [slot("old", "Table"), slot("new", "Table"), slot("copy", "eqref"), slot("shared", "i32")],
+    body: [
+      assign("old", call("table", [local("value")])),
+      assign("shared", call("shared", [local("value")])),
+      assign("copy",
+        call("table.allocate",
+          [
+            call(rt_type(), [local("value")]),
+            field("Table", "keyType", of: local("old")),
+            field("Table", "valueType", of: local("old")),
+            local("capacity")
+          ]
+        )
+      ),
+      assign("new", call("table", [local("copy")])),
+      when_true(
+        i32_ne(local("capacity"), call("table.capacity", [local("old")])),
+        [call("table.rehash", [local("new"), local("old")])],
+        otherwise: [
+          call("table.move",
+            [local("new"), num(0), local("old"), num(0), call("table.capacity", [local("old")])]
+          )
+        ]
+      ),
+      when_true(
+        local("shared"),
+        [call("slots.share", [field("Table", "values", of: local("new")), num(0), local("capacity")])]
+      ),
+      set_field("Table", "count", of: local("new"), value: field("Table", "count", of: local("old"))),
+      measured(m.instrument, call("table.replaced",
+        [
+          local("old"),
+          local("shared"),
+          i32_gt_u(local("capacity"), call("table.capacity", [local("old")]))
+        ]
+      )),
+      call(rt_write(), [local("place"), local("copy")]),
+      local("new")
+    ]
+  )
+
+  define(~m, rt_operation("table_compact"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [slot("place", "eqref"), slot("source", "eqref"), slot("t", "Table"), slot("capacity", "i32")],
+    body: [
+      assign("place", call(rt_at(), [local("a"), num(0)])),
+      assign("source", call(rt_read(), [local("place")])),
+      assign("t", call("table", [local("source")])),
+      assign("capacity", num(8)),
+      repeat("choose",
+        [
+          when_true(
+            i32_gt_u(field("Table", "count", of: local("t")), call("table.limit", [local("capacity")])),
+            [assign("capacity", i32_shl(local("capacity"), num(1))), jump("choose")]
+          )
+        ]
+      ),
+      when_true(
+        i32_lt_u(local("capacity"), call("table.capacity", [local("t")])),
+        [discard(call("table.resize", [local("place"), local("source"), local("capacity")]))]
+      ),
+      null_ref("eq")
+    ]
+  )
+
+  define(~m, "table.release",
+    params: [slot("slots", "eqref")],
+    body: [
+      when_true(
+        test_ref(vector_type(), local("slots")),
+        [
+          fill(vector_type(),
+            cast(vector_type(), local("slots")),
+            index: num(0),
+            value: null_ref("eq"),
+            count: call(rt_len(), [local("slots")])
+          )
+        ]
+      )
+    ]
+  )
+
+  define(~m, rt_operation("table_clear"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [slot("place", "eqref"), slot("source", "eqref"), slot("t", "Table")],
+    body: [
+      assign("place", call(rt_at(), [local("a"), num(0)])),
+      assign("source", call(rt_read(), [local("place")])),
+      assign("t", call("table", [local("source")])),
+      when_true(i32_eqz(field("Table", "count", of: local("t"))), [give(null_ref("eq"))]),
+      when_true(
+        call("shared", [local("source")]),
+        [
+          call(rt_write(),
+            [
+              local("place"),
+              call("table.allocate",
+                [
+                  call(rt_type(), [local("source")]),
+                  field("Table", "keyType", of: local("t")),
+                  field("Table", "valueType", of: local("t")),
+                  num(8)
+                ]
+              )
+            ]
+          )
+        ],
+        otherwise: [
+          fill("Ints",
+            field("Table", "hashes", of: local("t")),
+            index: num(0),
+            value: num(0),
+            count: call("table.capacity", [local("t")])
+          ),
+          call("table.release", [field("Table", "keys", of: local("t"))]),
+          call("table.release", [field("Table", "values", of: local("t"))]),
+          set_field("Table", "count", of: local("t"), value: num(0))
+        ]
+      ),
+      null_ref("eq")
+    ]
+  )
+
+  define(~m, "table.delete",
+    params: [slot("t", "?Table"), slot("hole", "i32")],
+    locals: [slot("mask", "i32"), slot("i", "i32"), slot("hash", "i32")],
+    body: [
+      assign("mask", i32_sub(call("table.capacity", [local("t")]), num(1))),
+      assign("i", local("hole")),
+      block("done",
+        [
+          repeat("cluster",
+            [
+              assign("i", i32_and(i32_add(local("i"), num(1)), local("mask"))),
+              jump_if("done", i32_eqz(tee("hash", call("table.hashAt", [local("t"), local("i")])))),
+              when_true(
+                i32_lt_u(
+                  i32_and(i32_sub(local("hole"), local("hash")), local("mask")),
+                  i32_and(i32_sub(local("i"), local("hash")), local("mask"))
+                ),
+                [
+                  call("table.move", [local("t"), local("hole"), local("t"), local("i"), num(1)]),
+                  assign("hole", local("i"))
+                ]
+              ),
+              jump("cluster")
+            ]
+          )
+        ]
+      ),
+      put_item("Ints", field("Table", "hashes", of: local("t")), index: local("hole"), value: num(0)),
+      call("table.clear", [field("Table", "keys", of: local("t")), local("hole")]),
+      call("table.clear", [field("Table", "values", of: local("t")), local("hole")]),
+      set_field("Table", "count",
+        of: local("t"),
+        value: i32_sub(field("Table", "count", of: local("t")), num(1))
+      )
+    ]
+  )

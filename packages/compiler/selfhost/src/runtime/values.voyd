@@ -1,0 +1,177 @@
+//! Base GC types, erased payloads and bit-preserving scalar boxes.
+use src::runtime_symbols::{ rt_at, rt_box, rt_len, rt_put, rt_type, rt_unbox, rt_vec }
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+use src::runtime_schema::all
+use src::runtime::layout::all
+
+pub fn define_values(~m: Module) -> void
+  define(~m, external_stub(),
+    params: [slot("0", "i32"), slot("1", "eqref")],
+    results: ["eqref"],
+    body: [trap()]
+  )
+
+  vector(~m, vector_type(), element: "eqref")
+  vector(~m, packed_type("i32"), element: "i32")
+  vector(~m, bytes_type(), element: "i8")
+  structure(~m, "Obj", fields: object_fields([]), open: true)
+  structure(~m, "Payload", fields: object_fields([slot("data", "eqref", mutable: true)]), parent: "Obj")
+  structure(~m, "Scalar", fields: [slot("type", "i32"), slot("bits", "i64")])
+  structure(~m, "Foreign", fields: [slot("value", "externref")])
+  define(~m, "obj",
+    params: [slot("kind", "i32"), slot("type", "i32"), slot("data", "eqref")],
+    results: ["eqref"],
+    body: [construct("Payload", [local("kind"), local("type"), num(0), local("data")])]
+  )
+
+  define(~m, "kind",
+    params: [slot("v", "eqref")],
+    results: ["i32"],
+    body: [
+      when_true(is_null(local("v")), [give(num(kind_void))]),
+      when_true(test_ref("Scalar", local("v")), [give(num(kind_scalar))]),
+      field("Obj", "kind", of: cast("Obj", local("v")))
+    ]
+  )
+
+  define(~m, rt_type(),
+    params: [slot("v", "eqref")],
+    results: ["i32"],
+    body: [
+      when_true(is_null(local("v")), [give(token("void"))]),
+      when_true(
+        test_ref("Scalar", local("v")),
+        [give(field("Scalar", "type", of: cast("Scalar", local("v"))))]
+      ),
+      field("Obj", "type", of: cast("Obj", local("v")))
+    ]
+  )
+
+  define(~m, "data",
+    params: [slot("v", "eqref")],
+    results: ["eqref"],
+    body: [field("Payload", "data", of: cast("Payload", local("v")))]
+  )
+
+  define(~m, "setData",
+    params: [slot("v", "eqref"), slot("data", "eqref")],
+    body: [set_field("Payload", "data", of: cast("Payload", local("v")), value: local("data"))]
+  )
+
+  define(~m, "shared",
+    params: [slot("v", "eqref")],
+    results: ["i32"],
+    body: [field("Obj", "shared", of: cast("Obj", local("v")))]
+  )
+
+  define(~m, "mark",
+    params: [slot("v", "eqref")],
+    body: [set_field("Obj", "shared", of: cast("Obj", local("v")), value: num(1))]
+  )
+
+  define(~m, "opaque",
+    params: [slot("id", "i32"), slot("ref", "externref")],
+    results: ["eqref"],
+    body: [call("obj", [num(kind_opaque), local("id"), construct("Foreign", [local("ref")])])]
+  )
+
+  define(~m, "host",
+    params: [slot("v", "eqref")],
+    results: ["externref"],
+    body: [field("Foreign", "value", of: cast("Foreign", call("data", [local("v")])))]
+  )
+
+  define(~m, rt_vec(),
+    params: [slot("n", "i32")],
+    results: ["eqref"],
+    body: [allocate(vector_type(), local("n"))]
+  )
+
+  define(~m, rt_at(),
+    params: [slot("v", "eqref"), slot("i", "i32")],
+    results: ["eqref"],
+    body: [item(vector_type(), cast(vector_type(), local("v")), index: local("i"))]
+  )
+
+  define(~m, rt_put(),
+    params: [slot("v", "eqref"), slot("i", "i32"), slot("x", "eqref")],
+    body: [put_item(vector_type(), cast(vector_type(), local("v")), index: local("i"), value: local("x"))]
+  )
+
+  define(~m, rt_len(),
+    params: [slot("v", "eqref")],
+    results: ["i32"],
+    body: [length(cast(vector_type(), local("v")))]
+  )
+
+  define(~m, "bytes",
+    params: [slot("n", "i32")],
+    results: ["eqref"],
+    body: [allocate(bytes_type(), local("n"))]
+  )
+
+  define(~m, "storeByte",
+    params: [slot("v", "eqref"), slot("index", "i32"), slot("x", "i32")],
+    body: [put_item(bytes_type(), cast(bytes_type(), local("v")), index: local("index"), value: local("x"))]
+  )
+
+  define(~m, rt_box("bool"),
+    params: [slot("v", "i32")],
+    results: ["eqref"],
+    body: [construct("Scalar", [token("bool"), i64_extend_i32_u(local("v"))])]
+  )
+
+  define(~m, rt_unbox("bool"),
+    params: [slot("v", "eqref")],
+    results: ["i32"],
+    body: [i32_wrap_i64(field("Scalar", "bits", of: cast("Scalar", local("v"))))]
+  )
+
+  define(~m, rt_box("i32"),
+    params: [slot("v", "i32")],
+    results: ["eqref"],
+    body: [construct("Scalar", [token("i32"), i64_extend_i32_s(local("v"))])]
+  )
+
+  define(~m, rt_unbox("i32"),
+    params: [slot("v", "eqref")],
+    results: ["i32"],
+    body: [i32_wrap_i64(field("Scalar", "bits", of: cast("Scalar", local("v"))))]
+  )
+
+  define(~m, rt_box("i64"),
+    params: [slot("v", "i64")],
+    results: ["eqref"],
+    body: [construct("Scalar", [token("i64"), local("v")])]
+  )
+
+  define(~m, rt_unbox("i64"),
+    params: [slot("v", "eqref")],
+    results: ["i64"],
+    body: [field("Scalar", "bits", of: cast("Scalar", local("v")))]
+  )
+
+  define(~m, rt_box("f32"),
+    params: [slot("v", "f32")],
+    results: ["eqref"],
+    body: [construct("Scalar", [token("f32"), i64_extend_i32_u(i32_reinterpret_f32(local("v")))])]
+  )
+
+  define(~m, rt_unbox("f32"),
+    params: [slot("v", "eqref")],
+    results: ["f32"],
+    body: [f32_reinterpret_i32(i32_wrap_i64(field("Scalar", "bits", of: cast("Scalar", local("v")))))]
+  )
+
+  define(~m, rt_box("f64"),
+    params: [slot("v", "f64")],
+    results: ["eqref"],
+    body: [construct("Scalar", [token("f64"), i64_reinterpret_f64(local("v"))])]
+  )
+
+  define(~m, rt_unbox("f64"),
+    params: [slot("v", "eqref")],
+    results: ["f64"],
+    body: [f64_reinterpret_i64(field("Scalar", "bits", of: cast("Scalar", local("v"))))]
+  )

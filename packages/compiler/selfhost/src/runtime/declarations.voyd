@@ -1,0 +1,44 @@
+//! Ordered module declarations. A leading ? marks a nullable GC reference.
+use src::runtime::instructions::Inst
+
+pub obj Slot { name: String, ty: String, mutable: bool }
+pub obj Shape {
+  name: String, element: String, fields: Array<Slot>, parent: String, open: bool,
+  callable: bool, inputs: Array<String>, results: Array<String>
+}
+pub obj Routine {
+  name: String, params: Array<Slot>, locals: Array<Slot>, results: Array<String>, body: Array<Inst>
+}
+pub obj Global { name: String, ty: String, init: Inst }
+pub obj Segment { name: String, bytes: Bytes }
+pub obj Module {
+  instrument: bool, shapes: Array<Shape>, globals: Array<Global>, functions: Array<Routine>,
+  data: Array<Segment>, classes: Bytes, roots: Dict<String, i32>
+}
+
+pub fn slot(name: String, ty: String, { mutable: bool = false }) -> Slot
+  Slot { name, ty, mutable }
+
+pub fn structure(~m: Module, name: String, { fields: Array<Slot>, parent: String = "", open: bool = false }) -> void
+  m.shapes.push(Shape { name, element: "", fields, parent, open, callable: false, inputs: [], results: [] })
+
+pub fn vector(~m: Module, name: String, { element: String }) -> void
+  m.shapes.push(Shape {
+    name, element, fields: [], parent: "", open: false, callable: false, inputs: [], results: []
+  })
+
+pub fn signature(~m: Module, name: String, { inputs: Array<String>, results: Array<String> }) -> void
+  m.shapes.push(Shape { name, element: "", fields: [], parent: "", open: false, callable: true, inputs, results })
+
+pub fn define(~m: Module, name: String, {
+  params: Array<Slot> = [], results: Array<String> = [], locals: Array<Slot> = [], body: Array<Inst>
+}) -> void
+  m.functions.push(Routine { name, params, results, locals, body })
+
+pub fn variable(~m: Module, name: String, { ty: String, init: Inst }) -> void
+  m.globals.push(Global { name, ty, init })
+
+pub fn segment(~m: Module, name: String, { bytes: Bytes }) -> void
+  m.data.push(Segment { name, bytes })
+
+pub fn root(m: Module, key: String) -> i32 = m.roots[key] ?? panic("Unknown reflection root " + key)

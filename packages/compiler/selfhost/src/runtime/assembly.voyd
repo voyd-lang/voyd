@@ -1,0 +1,130 @@
+//! Write a relocatable WasmGC object. The linker consumes function exports
+//! as symbols and the type-name subsection as a map of concrete heap types.
+use src::binary::{ blob, section, unsigned }
+use src::runtime::declarations::Module
+use src::runtime::encode::{ Pool, body, encode, scope }
+use src::runtime::indices::{ Index, index_of, indices, signature_bytes, signature_index, types, value_type }
+use src::runtime_schema::{ dispatch_tables, table_offset, metadata_start, object_version }
+use src::source::{ SourceFile, has_name, prefix }
+
+pub fn assemble(m: Module, library: Array<SourceFile>) -> Bytes
+  let index = indices(m)
+  var pool = Pool { names: [""], ids: Dict<String, i32>() }
+  pool.ids[""] = 0
+  var shapes = types(m, index)
+  var declarations = ByteBuffer()
+  var code = ByteBuffer()
+  var exports = ByteBuffer()
+  var functions = ByteBuffer()
+  let count = m.functions.len()
+  unsigned(~declarations, count)
+  unsigned(~code, count)
+  unsigned(~exports, count)
+  unsigned(~functions, count)
+  var i = 0
+  for f in m.functions:
+    var inputs = Array<String>()
+    for p in f.params:
+      inputs.push(p.ty)
+    let sig = signature_bytes(inputs, f.results, index: index)
+    unsigned(~declarations, signature_index(~shapes, sig))
+    blob(~code, body(~pool, f, index: index))
+    blob(~exports, symbol(f.name).to_bytes())
+    exports.push(0)
+    unsigned(~exports, i)
+    unsigned(~functions, i)
+    blob(~functions, f.name.to_bytes())
+    i += 1
+  var type_data = ByteBuffer()
+  unsigned(~type_data, shapes.count)
+  type_data.extend(shapes.data.as_bytes())
+  var out = ByteBuffer()
+  out.extend("\0asm\x01\0\0\0".to_bytes())
+  section(~out, id: 1, payload: type_data.as_bytes())
+  section(~out, id: 3, payload: declarations.as_bytes())
+  section(~out, id: 4, payload: tables())
+  section(~out, id: 6, payload: globals(~pool, m, index: index))
+  section(~out, id: 7, payload: exports.as_bytes())
+  var start = ByteBuffer()
+  unsigned(~start, index_of(index.functions, metadata_start()))
+  section(~out, id: 8, payload: start.as_bytes())
+  var data = ByteBuffer()
+  unsigned(~data, m.data.len())
+  section(~out, id: 12, payload: data.as_bytes())
+  section(~out, id: 10, payload: code.as_bytes())
+  for segment in m.data:
+    data.push(1)
+    blob(~data, segment.bytes)
+  section(~out, id: 11, payload: data.as_bytes())
+  var debug = ByteBuffer()
+  blob(~debug, "name".to_bytes())
+  section(~debug, id: 1, payload: functions.as_bytes())
+  var names = ByteBuffer()
+  unsigned(~names, m.shapes.len())
+  for shape in m.shapes:
+    unsigned(~names, index_of(index.heaps, shape.name))
+    blob(~names, shape.name.to_bytes())
+  section(~debug, id: 4, payload: names.as_bytes())
+  section(~out, id: 0, payload: debug.as_bytes())
+  var strings = ByteBuffer()
+  blob(~strings, "voyd.runtime".to_bytes())
+  strings.push(object_version())
+  strings.extend(pool.names.join(separator: "\0").to_bytes())
+  section(~out, id: 0, payload: strings.as_bytes())
+  section(~out, id: 0, payload: bundled(library))
+  out.as_bytes()
+
+fn tables() -> Bytes
+  var out = ByteBuffer()
+  let names = dispatch_tables()
+  unsigned(~out, names.len())
+  for name in names:
+    out.push(112)
+    out.push(0)
+    unsigned(~out, table_offset(name, 1))
+  out.as_bytes()
+
+fn globals(~pool: Pool, m: Module, { index: Index }) -> Bytes
+  var out = ByteBuffer()
+  unsigned(~out, m.globals.len())
+  for g in m.globals:
+    value_type(~out, g.ty, index: index)
+    out.push(1)
+    encode(~out, ~pool, ins: g.init, context: scope(index))
+    out.push(11)
+  out.as_bytes()
+
+fn bundled(files: Array<SourceFile>) -> Bytes
+  var out = ByteBuffer()
+  blob(~out, "voyd.library".to_bytes())
+  var first = true
+  for file in files:
+    if file.file.contains("\0") or file.source.contains("\0"):
+      panic("Unexpected NUL in bundled sources")
+    if not first:
+      out.push(0)
+    first = false
+    out.extend(file.file.to_bytes())
+    out.push(0)
+    out.extend(file.source.to_bytes())
+  out.as_bytes()
+
+// The SDK checks the public groups against the published host contract.
+fn symbol(name: String) -> String
+  if prefix(name, "metric.") or has_name(["panicSite", "panicMessage", "resetPanic", "kind", "type", "byteLen", "byte"], name):
+    return "$" + name
+  if has_name(["recordField", "unit", "record1"], name):
+    return "$" + name + ":adapters"
+  if has_name(["apply", "sync"], name):
+    return "$" + name + ":callbacks"
+  if has_name(["status", "site", "args", "pending", "resume", "cancel", "fork", "taskResult"], name):
+    return "$" + name + ":outcomes"
+  if has_name([
+    "box.bool", "box.i32", "box.i64", "box.f32", "box.f64",
+    "unbox.bool", "unbox.i32", "unbox.i64", "unbox.f32", "unbox.f64",
+    "vec", "len", "put", "at", "array", "size", "item", "tuple", "record", "keys", "values",
+    "bytes", "byteSnapshot", "storeByte", "text", "opaque", "host", "target", "captures",
+    "closure", "cell", "read", "write", "copy"
+  ], name):
+    return "$" + name + ":values"
+  "@" + name

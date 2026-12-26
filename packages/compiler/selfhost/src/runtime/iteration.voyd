@@ -1,0 +1,163 @@
+//! Advance sequence and range cursors while preserving the input snapshot.
+use src::runtime_symbols::{
+  rt_at, rt_box, rt_copy, rt_fail, rt_field, rt_item, rt_none, rt_operation, rt_read, rt_size,
+  rt_type, rt_unbox, rt_write
+}
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+use src::runtime_schema::all
+use src::runtime::layout::all
+
+pub fn define_iteration(~m: Module) -> void
+  structure(~m, "SequenceCursor",
+    fields: [slot("source", "eqref"), slot("index", "eqref"), slot("done", "i32")]
+  )
+  define(~m, "cursor.ref",
+    params: [slot("cursor", "eqref")],
+    results: ["SequenceCursor"],
+    body: [cast("SequenceCursor", call("data", [local("cursor")]))]
+  )
+
+  define(~m, rt_operation("iter"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [slot("source", "eqref"), slot("index", "eqref")],
+    body: [
+      assign("source", call(rt_copy(), [call(rt_at(), [local("a"), num(0)])])),
+      when_true(
+        i32_eq(call("kind", [local("source")]), num(kind_record)),
+        [
+          assign("index", call(rt_field(), [local("source"), token("start")])),
+          when_true(
+            i32_or(is_null(local("index")), is_null(call(rt_field(), [local("source"), token("end")]))),
+            [call(rt_fail(), [local("s"), token("Iteration requires both range bounds")])]
+          )
+        ],
+        otherwise: [assign("index", call(rt_box("i32"), [num(0)]))]
+      ),
+      call("obj",
+        [
+          num(kind_cursor),
+          call("siteType", [local("s")]),
+          construct("SequenceCursor", [local("source"), local("index"), num(0)])
+        ]
+      )
+    ]
+  )
+
+  define(~m, "advance",
+    params: [slot("place", "eqref"), slot("index", "eqref"), slot("done", "i32")],
+    locals: [slot("cursor", "eqref"), slot("source", "eqref")],
+    body: [
+      assign("cursor", call(rt_read(), [local("place")])),
+      assign("source", field("SequenceCursor", "source", of: call("cursor.ref", [local("cursor")]))),
+      call(rt_write(),
+        [
+          local("place"),
+          call("obj",
+            [
+              num(kind_cursor),
+              call(rt_type(), [local("cursor")]),
+              construct("SequenceCursor", [local("source"), local("index"), local("done")])
+            ]
+          )
+        ]
+      )
+    ]
+  )
+
+  define(~m, rt_operation("next"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [
+      slot("place", "eqref"),
+      slot("cursor", "eqref"),
+      slot("state", "SequenceCursor"),
+      slot("source", "eqref"),
+      slot("index", "eqref"),
+      slot("slot", "i32")
+    ],
+    body: [
+      assign("place", call(rt_at(), [local("a"), num(0)])),
+      assign("cursor", call(rt_read(), [local("place")])),
+      assign("state", call("cursor.ref", [local("cursor")])),
+      when_true(field("SequenceCursor", "done", of: local("state")), [give(call(rt_none(), []))]),
+      assign("source", field("SequenceCursor", "source", of: local("state"))),
+      assign("index", field("SequenceCursor", "index", of: local("state"))),
+      when_true(
+        i32_eq(call("kind", [local("source")]), num(kind_record)),
+        [give(call("cursor.range", [local("s"), local("place"), local("source"), local("index")]))]
+      ),
+      assign("slot", call(rt_unbox("i32"), [local("index")])),
+      when_true(
+        i32_eq(call("kind", [local("source")]), num(kind_table)),
+        [
+          give(
+            call("tableNext",
+              [
+                call("typeArg", [call(rt_type(), [local("cursor")]), num(0)]),
+                local("source"),
+                local("place"),
+                local("slot"),
+                local("s")
+              ]
+            )
+          )
+        ]
+      ),
+      when_true(i32_ge_u(local("slot"), call(rt_size(), [local("source")])), [give(call(rt_none(), []))]),
+      call("advance", [local("place"), call(rt_box("i32"), [i32_add(local("slot"), num(1))]), num(0)]),
+      call("some", [local("s"), call(rt_copy(), [call(rt_item(), [local("source"), local("slot")])])])
+    ]
+  )
+
+  define(~m, "cursor.bound",
+    params: [slot("value", "eqref"), slot("wide", "i32")],
+    results: ["i64"],
+    body: [
+      when_true(
+        local("wide"),
+        [call(rt_unbox("i64"), [local("value")])],
+        otherwise: [i64_extend_i32_s(call(rt_unbox("i32"), [local("value")]))],
+        result: "i64"
+      )
+    ]
+  )
+
+  define(~m, "cursor.range",
+    params: [slot("s", "i32"), slot("place", "eqref"), slot("range", "eqref"), slot("index", "eqref")],
+    results: ["eqref"],
+    locals: [slot("wide", "i32"), slot("n", "i64"), slot("end", "i64")],
+    body: [
+      assign("wide", i32_eq(call(rt_type(), [local("index")]), token("i64"))),
+      assign("n", call("cursor.bound", [local("index"), local("wide")])),
+      assign("end", call("cursor.bound", [call(rt_field(), [local("range"), token("end")]), local("wide")])),
+      when_true(i64_gt_s(local("n"), local("end")), [give(call(rt_none(), []))]),
+      when_true(
+        i64_eq(local("n"), local("end")),
+        [
+          when_true(
+            i32_eqz(call(rt_unbox("bool"), [call(rt_field(), [local("range"), token("inclusive")])])),
+            [give(call(rt_none(), []))]
+          ),
+          call("advance", [local("place"), local("index"), num(1)])
+        ],
+        otherwise: [
+          assign("n", i64_add(local("n"), wide(1i64))),
+          call("advance",
+            [
+              local("place"),
+              when_true(
+                local("wide"),
+                [call(rt_box("i64"), [local("n")])],
+                otherwise: [call(rt_box("i32"), [i32_wrap_i64(local("n"))])],
+                result: "eqref"
+              ),
+              num(0)
+            ]
+          )
+        ]
+      ),
+      call("some", [local("s"), local("index")])
+    ]
+  )

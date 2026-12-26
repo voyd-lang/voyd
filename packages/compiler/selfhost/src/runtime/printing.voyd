@@ -1,0 +1,264 @@
+//! Find the shortest round-tripping decimal and render the sign, digits and exponent.
+use src::runtime_symbols::{ rt_byte_len, rt_literal }
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+use src::runtime_schema::all
+
+pub fn define_printing(~m: Module) -> void
+  define(~m, "formatFloat",
+    params: [slot("value", "f64")],
+    results: ["eqref"],
+    locals: [slot("negative", "i32"), slot("bits", "i64"), slot("biased", "i32"), slot("m", "i64")],
+    body: [
+      when_true(f64_ne(local("value"), local("value")), [give(call(rt_literal(), [token("NaN")]))]),
+      assign("negative", f64_lt(local("value"), real("0"))),
+      when_true(
+        f64_eq(f64_abs(local("value")), real("inf")),
+        [give(call(rt_literal(), [choose(token("-Infinity"), token("Infinity"), condition: local("negative"))]))]
+      ),
+      when_true(
+        i32_and(
+          f64_lt(f64_abs(local("value")), real("9007199254740992")),
+          f64_eq(f64_trunc(local("value")), local("value"))
+        ),
+        [give(call("formatInt", [i64_trunc_f64_s(local("value"))]))]
+      ),
+      assign("bits", i64_reinterpret_f64(f64_abs(local("value")))),
+      assign("biased", i32_wrap_i64(i64_shr_u(local("bits"), wide(52i64)))),
+      assign("m", i64_and(local("bits"), wide(4503599627370495i64))),
+      when_true(
+        local("biased"),
+        [assign("m", i64_or(local("m"), wide(4503599627370496i64)))],
+        otherwise: [assign("biased", num(1))]
+      ),
+      call("fp.shortest", [local("m"), i32_sub(local("biased"), num(1075)), local("negative")])
+    ]
+  )
+
+  define(~m, "fp.shortest",
+    params: [slot("m", "i64"), slot("e", "i32"), slot("negative", "i32")],
+    results: ["eqref"],
+    locals: [
+      slot("n", "?Ints"),
+      slot("d", "?Ints"),
+      slot("lower", "?Ints"),
+      slot("upper", "?Ints"),
+      slot("gap", "?Ints"),
+      slot("scale", "i32"),
+      slot("q", "i64"),
+      slot("capacity", "i32"),
+      slot("even", "i32"),
+      slot("down", "i32"),
+      slot("up", "i32"),
+      slot("cmp", "i32")
+    ],
+    body: [
+      assign("capacity", call("fp.capacity", [local("e"), num(5)])),
+      assign("n", call("fp.new", [i64_shl(local("m"), wide(2i64)), local("capacity")])),
+      assign("d", call("fp.new", [wide(1i64), local("capacity")])),
+      assign("lower",
+        call("fp.new",
+          [
+            choose(
+              wide(1i64),
+              wide(2i64),
+              condition: i32_and(i32_gt_s(local("e"), num(-1074)), i64_eq(local("m"), wide(4503599627370496i64)))
+            ),
+            local("capacity")
+          ]
+        )
+      ),
+      assign("upper", call("fp.new", [wide(2i64), local("capacity")])),
+      assign("gap", call("fp.new", [wide(0i64), local("capacity")])),
+      assign("even", i64_eqz(i64_and(local("m"), wide(1i64)))),
+      assign("scale",
+        i32_add(
+          num(1),
+          i32_shr_s(
+            i32_mul(num(78913), i32_add(local("e"), i32_sub(num(63), i32_wrap_i64(i64_clz(local("m")))))),
+            num(18)
+          )
+        )
+      ),
+      assign("e", i32_sub(local("e"), num(2))),
+      call("fp.scale", [local("d"), wide(2i64), i32_sub(num(0), local("e"))]),
+      call("fp.scale", [local("d"), wide(10i64), local("scale")]),
+      call("fp.scaleMargins", [local("n"), local("lower"), local("upper"), wide(2i64), local("e")]),
+      call("fp.scaleMargins",
+        [local("n"), local("lower"), local("upper"), wide(10i64), i32_sub(num(0), local("scale"))]
+      ),
+      block("ready",
+        [
+          repeat("normalize",
+            [
+              jump_if("ready", i32_ge_s(call("fp.compare", [local("n"), local("d")]), num(0))),
+              call("fp.nextDigit", [local("n"), local("lower"), local("upper")]),
+              assign("scale", i32_sub(local("scale"), num(1))),
+              jump("normalize")
+            ]
+          )
+        ]
+      ),
+      block("finish",
+        [
+          repeat("digits",
+            [
+              assign("q", i64_mul(local("q"), wide(10i64))),
+              block("digit",
+                [
+                  repeat("divide",
+                    [
+                      jump_if("digit", i32_lt_s(call("fp.compare", [local("n"), local("d")]), num(0))),
+                      call("fp.subtract", [local("n"), local("n"), local("d")]),
+                      assign("q", i64_add(local("q"), wide(1i64))),
+                      jump("divide")
+                    ]
+                  )
+                ]
+              ),
+              call("fp.subtract", [local("gap"), local("d"), local("n")]),
+              assign("down", i32_lt_s(call("fp.compare", [local("n"), local("lower")]), local("even"))),
+              assign("up", i32_lt_s(call("fp.compare", [local("gap"), local("upper")]), local("even"))),
+              jump_if("finish", i32_or(local("down"), local("up"))),
+              call("fp.nextDigit", [local("n"), local("lower"), local("upper")]),
+              assign("scale", i32_sub(local("scale"), num(1))),
+              jump("digits")
+            ]
+          )
+        ]
+      ),
+      assign("cmp", call("fp.compare", [local("n"), local("gap")])),
+      when_true(
+        i32_and(
+          local("up"),
+          i32_or(
+            i32_eqz(local("down")),
+            i32_or(i32_gt_s(local("cmp"), num(0)), i32_and(i32_eqz(local("cmp")), i32_wrap_i64(local("q"))))
+          )
+        ),
+        [
+          assign("q", i64_add(local("q"), wide(1i64))),
+          repeat("carry",
+            [
+              when_true(
+                i64_eqz(i64_rem_u(local("q"), wide(10i64))),
+                [
+                  assign("q", i64_div_u(local("q"), wide(10i64))),
+                  assign("scale", i32_add(local("scale"), num(1))),
+                  jump("carry")
+                ]
+              )
+            ]
+          )
+        ]
+      ),
+      call("fp.render", [call("formatInt", [local("q")]), local("scale"), local("negative")])
+    ]
+  )
+
+  define(~m, "fp.scaleMargins",
+    params: [
+      slot("n", "?Ints"),
+      slot("lo", "?Ints"),
+      slot("hi", "?Ints"),
+      slot("base", "i64"),
+      slot("power", "i32")
+    ],
+    body: [
+      call("fp.scale", [local("n"), local("base"), local("power")]),
+      call("fp.scale", [local("lo"), local("base"), local("power")]),
+      call("fp.scale", [local("hi"), local("base"), local("power")])
+    ]
+  )
+
+  define(~m, "fp.nextDigit",
+    params: [slot("n", "?Ints"), slot("lo", "?Ints"), slot("hi", "?Ints")],
+    body: [
+      call("fp.multiply", [local("n"), wide(10i64), wide(0i64)]),
+      call("fp.multiply", [local("lo"), wide(10i64), wide(0i64)]),
+      call("fp.multiply", [local("hi"), wide(10i64), wide(0i64)])
+    ]
+  )
+
+  define(~m, "fp.render",
+    params: [slot("digits", "eqref"), slot("scale", "i32"), slot("negative", "i32")],
+    results: ["eqref"],
+    locals: [
+      slot("n", "i32"),
+      slot("point", "i32"),
+      slot("i", "i32"),
+      slot("pos", "i32"),
+      slot("buffer", "?Bytes"),
+      slot("exp", "i32"),
+      slot("suffix", "eqref")
+    ],
+    body: [
+      assign("n", call(rt_byte_len(), [local("digits")])),
+      assign("point", i32_add(local("n"), local("scale"))),
+      when_true(
+        i32_or(i32_le_s(local("point"), num(-6)), i32_gt_s(local("point"), num(21))),
+        [assign("exp", i32_sub(local("point"), num(1))), assign("point", num(1))]
+      ),
+      assign("buffer", filled(bytes_type(), num(48), count: num(25))),
+      when_true(
+        local("negative"),
+        [put_item(bytes_type(), local("buffer"), index: num(0), value: num(45)), assign("pos", num(1))]
+      ),
+      when_true(i32_le_s(local("point"), num(0)), [assign("i", i32_sub(local("point"), num(1)))]),
+      repeat("mantissa",
+        [
+          when_true(
+            i32_eq(local("i"), local("point")),
+            [
+              put_item(bytes_type(), local("buffer"), index: local("pos"), value: num(46)),
+              assign("pos", i32_add(local("pos"), num(1)))
+            ]
+          ),
+          when_true(
+            i32_lt_u(local("i"), local("n")),
+            [
+              put_item(bytes_type(),
+                local("buffer"),
+                index: local("pos"),
+                value: call("byte", [local("digits"), local("i")])
+              )
+            ]
+          ),
+          assign("pos", i32_add(local("pos"), num(1))),
+          assign("i", i32_add(local("i"), num(1))),
+          jump_if("mantissa",
+            i32_or(i32_lt_s(local("i"), local("n")), i32_lt_s(local("i"), local("point")))
+          )
+        ]
+      ),
+      when_true(
+        local("exp"),
+        [
+          put_item(bytes_type(), local("buffer"), index: local("pos"), value: num(101)),
+          assign("pos", i32_add(local("pos"), num(1))),
+          when_true(
+            i32_gt_s(local("exp"), num(0)),
+            [
+              put_item(bytes_type(), local("buffer"), index: local("pos"), value: num(43)),
+              assign("pos", i32_add(local("pos"), num(1)))
+            ]
+          ),
+          assign("suffix", call("formatInt", [i64_extend_i32_s(local("exp"))])),
+          assign("i", num(0)),
+          repeat("exponent",
+            [
+              put_item(bytes_type(),
+                local("buffer"),
+                index: local("pos"),
+                value: call("byte", [local("suffix"), local("i")])
+              ),
+              assign("pos", i32_add(local("pos"), num(1))),
+              assign("i", i32_add(local("i"), num(1))),
+              jump_if("exponent", i32_lt_u(local("i"), call(rt_byte_len(), [local("suffix")])))
+            ]
+          )
+        ]
+      ),
+      call("text", [token("String"), local("buffer"), num(0), local("pos")])
+    ]
+  )

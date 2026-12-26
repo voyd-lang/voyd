@@ -2,11 +2,8 @@
 // Wasm host and the same virtual source tree as the initial seed.
 import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { sourceRoot } from "./inputs.mjs";
 
-const sourceRoot = resolve(
-  import.meta.dirname,
-  "../../packages/compiler/selfhost/src",
-);
 export const buildRoot = resolve(import.meta.dirname, "../../build/selfhost");
 
 export function compilerSources() {
@@ -14,8 +11,9 @@ export function compilerSources() {
   // embed a local checkout path or use filesystem iteration order.
   const root = "/src";
   const files = readdirSync(sourceRoot, { recursive: true })
-    .filter((name) => name.endsWith(".voyd"))
     .map((name) => name.replaceAll("\\", "/"))
+    // The standalone runtime builder has its own entry and source bundle.
+    .filter((name) => name.endsWith(".voyd") && !name.startsWith("runtime/"))
     .sort()
     .map((name) => ({
       file: root + "/" + name,

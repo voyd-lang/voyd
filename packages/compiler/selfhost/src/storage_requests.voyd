@@ -5,7 +5,7 @@ use src::closures::references
 use src::context::{ Body, Clause, RequestSpec, World, binding }
 use src::dispatch::finish_tables
 use src::effect_flow::{ Expression, summarize }
-use src::effects::solve
+use src::effects::solve_reachable
 use src::flow::{ Protection, merge_paths, tracked }
 use src::handlers::clause
 use src::operations::{ declared_row, describe_operation }
@@ -84,7 +84,7 @@ pub fn track_requests(~w: World, ~b: Body, { value: IR }) -> void
     if not collect(~w, ~ids, value: source):
       unknown(~b)
       return
-  let study = solve(w, ids)
+  let study = solve_reachable(w, ids)
   if study is None:
     unknown(~b)
     return

@@ -10,11 +10,26 @@ export function fingerprint(contents) {
   return createHash("sha256").update(contents).digest("hex");
 }
 
+export const sourceRoot = join(root, "packages/compiler/selfhost/src");
+
+export function runtimeFiles() {
+  return globSync(
+    [
+      "runtime/**/*.voyd",
+      "{source,binary,float_literal,runtime_schema,runtime_symbols}.voyd",
+    ],
+    { cwd: sourceRoot },
+  )
+    .map((file) => file.replaceAll("\\", "/"))
+    .sort();
+}
+
 export function runtimeInputs() {
   const patterns = [
-    "packages/compiler/src/codegen/{wasm,continuations}/*.ts",
-    "packages/compiler/src/library.generated.ts",
-    "packages/lib/src/lib/{binaryen-features,compiler-assets,wasm-exports}.ts",
+    ...runtimeFiles().map((name) => "packages/compiler/selfhost/src/" + name),
+    "scripts/library-sources.mjs",
+    "packages/{std,web}/src/**/*.voyd",
+    "packages/lib/src/lib/{compiler-assets,wasm-exports}.ts",
     "scripts/selfhost/{bootstrap,driver,inputs,runtime}.mjs",
   ];
   const files = globSync(patterns, { cwd: root })
@@ -24,14 +39,7 @@ export function runtimeInputs() {
     file,
     fingerprint(readFileSync(join(root, file))),
   ]);
-  // The assembler version is part of the object format. Read the lock
-  // without loading the assembler on the warm path.
-  const lock = JSON.parse(
-    readFileSync(join(root, "package-lock.json"), "utf8"),
-  );
-  return fingerprint(
-    JSON.stringify([lock.packages["node_modules/binaryen"]?.version, hashes]),
-  );
+  return fingerprint(JSON.stringify(hashes));
 }
 
 export function readBuild(path) {

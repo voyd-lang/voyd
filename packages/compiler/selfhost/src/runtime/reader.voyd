@@ -1,0 +1,389 @@
+//! Decode MessagePack from a bounded byte cursor, retaining the first failure.
+use src::runtime_symbols::{
+  rt_array, rt_box, rt_byte_len, rt_cell, rt_concat, rt_field, rt_literal, rt_mp_decode,
+  rt_push, rt_read, rt_record, rt_record1, rt_type, rt_vec
+}
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+use src::runtime_schema::all
+
+pub fn define_reader(~m: Module) -> void
+  structure(~m, "MpReader", fields: [slot("source", "eqref"), slot("pos", "i32", mutable: true)])
+  define(~m, rt_mp_decode(),
+    params: [slot("bytes", "eqref")],
+    results: ["eqref"],
+    locals: [slot("reader", "?MpReader"), slot("value", "eqref")],
+    body: [
+      assign("reader", construct("MpReader", [local("bytes"), num(0)])),
+      assign("value", call("mp.read", [local("reader"), null_ref("CodecPath"), num(0)])),
+      when_true(call("mp.failed", [local("value")]), [give(local("value"))]),
+      when_true(
+        call("mp.remaining", [local("reader")]),
+        [tail_call("mp.invalid", [call(rt_literal(), [token("$")]), token("trailing bytes")])]
+      ),
+      local("value")
+    ]
+  )
+
+  define(~m, "mp.failed",
+    params: [slot("value", "eqref")],
+    results: ["i32"],
+    body: [i32_eq(call(rt_type(), [local("value")]), token("DecodeError"))]
+  )
+
+  define(~m, "mp.scalar",
+    params: [slot("type", "i32"), slot("value", "eqref")],
+    results: ["eqref"],
+    body: [call(rt_record1(), [local("type"), token("value"), local("value")])]
+  )
+
+  define(~m, "mp.i32",
+    params: [slot("n", "i32")],
+    results: ["eqref"],
+    body: [call("mp.scalar", [token("DataI32"), call(rt_box("i32"), [local("n")])])]
+  )
+
+  define(~m, "mp.truncated",
+    params: [slot("path", "?CodecPath")],
+    results: ["eqref"],
+    body: [call("mp.invalid", [call("codec.path", [local("path")]), token("truncated input")])]
+  )
+
+  define(~m, "mp.read",
+    params: [slot("reader", "?MpReader"), slot("path", "?CodecPath"), slot("depth", "i32")],
+    results: ["eqref"],
+    locals: [slot("tag", "i32"), slot("width", "i32"), slot("bits", "i64")],
+    body: [
+      when_true(
+        i32_gt_u(local("depth"), num(128)),
+        [tail_call("codec.depthError", [call("codec.path", [local("path")]), local("depth")])]
+      ),
+      when_true(
+        i32_eqz(call("mp.remaining", [local("reader")])),
+        [tail_call("mp.truncated", [local("path")])]
+      ),
+      assign("tag", call("mp.octet", [local("reader")])),
+      when_true(i32_lt_u(local("tag"), num(0x80)), [tail_call("mp.i32", [local("tag")])]),
+      when_true(i32_ge_u(local("tag"), num(0xe0)), [tail_call("mp.i32", [i32_extend8_s(local("tag"))])]),
+      when_true(
+        i32_lt_u(local("tag"), num(0xa0)),
+        [
+          tail_call("mp.readSequence",
+            [
+              local("reader"),
+              local("path"),
+              local("depth"),
+              i32_and(local("tag"), num(15)),
+              i32_lt_u(local("tag"), num(0x90))
+            ]
+          )
+        ]
+      ),
+      when_true(
+        i32_lt_u(local("tag"), num(0xc0)),
+        [tail_call("mp.readBlob", [local("reader"), local("path"), i32_and(local("tag"), num(31)), num(1)])]
+      ),
+      when_true(i32_eq(local("tag"), num(0xc0)), [tail_call("unit", [token("DataNull")])]),
+      when_true(
+        i32_eq(i32_and(local("tag"), num(0xfe)), num(0xc2)),
+        [tail_call("mp.scalar", [token("DataBool"), call(rt_box("bool"), [i32_and(local("tag"), num(1))])])]
+      ),
+      assign("width", call("mp.width", [local("tag")])),
+      when_true(i32_eqz(local("width")), [tail_call("mp.unsupported", [local("path"), local("tag")])]),
+      when_true(
+        i32_gt_u(local("width"), call("mp.remaining", [local("reader")])),
+        [tail_call("mp.truncated", [local("path")])]
+      ),
+      repeat("octets",
+        [
+          assign("bits",
+            i64_or(
+              i64_shl(local("bits"), wide(8i64)),
+              i64_extend_i32_u(call("mp.octet", [local("reader")]))
+            )
+          ),
+          jump_if("octets", tee("width", i32_sub(local("width"), num(1))))
+        ]
+      ),
+      when_true(
+        i32_ge_u(local("tag"), num(0xdc)),
+        [
+          tail_call("mp.readSequence",
+            [
+              local("reader"),
+              local("path"),
+              local("depth"),
+              i32_wrap_i64(local("bits")),
+              i32_ge_u(local("tag"), num(0xde))
+            ]
+          )
+        ]
+      ),
+      when_true(
+        i32_or(i32_ge_u(local("tag"), num(0xd9)), i32_le_u(local("tag"), num(0xc6))),
+        [
+          tail_call("mp.readBlob",
+            [local("reader"), local("path"), i32_wrap_i64(local("bits")), i32_ge_u(local("tag"), num(0xd9))]
+          )
+        ]
+      ),
+      call("mp.readNumber", [local("tag"), local("bits")])
+    ]
+  )
+
+  define(~m, "mp.unsupported",
+    params: [slot("path", "?CodecPath"), slot("tag", "i32")],
+    results: ["eqref"],
+    locals: [slot("hex", "eqref")],
+    body: [
+      assign("hex", call(rt_literal(), [token("0123456789abcdef")])),
+      call("codecError",
+        [
+          token("InvalidEncoding"),
+          call("codec.path", [local("path")]),
+          call(rt_literal(), [token("one MessagePack value")]),
+          call(rt_concat(),
+            [
+              call(rt_concat(),
+                [
+                  call(rt_literal(), [token("unsupported tag 0x")]),
+                  call("text.view",
+                    [token("String"), local("hex"), i32_shr_u(local("tag"), num(4)), num(1)]
+                  )
+                ]
+              ),
+              call("text.view", [token("String"), local("hex"), i32_and(local("tag"), num(15)), num(1)])
+            ]
+          )
+        ]
+      )
+    ]
+  )
+
+  define(~m, "mp.readNumber",
+    params: [slot("tag", "i32"), slot("bits", "i64")],
+    results: ["eqref"],
+    locals: [slot("n", "i32")],
+    body: [
+      assign("n", i32_wrap_i64(local("bits"))),
+      when_true(
+        i32_eq(local("tag"), num(0xca)),
+        [tail_call("mp.scalar", [token("DataF32"), call(rt_box("f32"), [f32_reinterpret_i32(local("n"))])])]
+      ),
+      when_true(
+        i32_eq(local("tag"), num(0xcb)),
+        [tail_call("mp.scalar", [token("DataF64"), call(rt_box("f64"), [f64_reinterpret_i64(local("bits"))])])]
+      ),
+      when_true(
+        i32_or(i32_eq(local("tag"), num(0xcf)), i32_eq(local("tag"), num(0xd3))),
+        [
+          tail_call("mp.scalar",
+            [
+              choose(
+                token("DataU64"),
+                token("DataI64"),
+                condition: i32_and(i32_eq(local("tag"), num(0xcf)), i64_lt_s(local("bits"), wide(0i64)))
+              ),
+              call(rt_box("i64"), [local("bits")])
+            ]
+          )
+        ]
+      ),
+      when_true(
+        i32_and(i32_eq(local("tag"), num(0xce)), i32_lt_s(local("n"), num(0))),
+        [tail_call("mp.scalar", [token("DataF64"), call(rt_box("f64"), [f64_convert_i32_u(local("n"))])])]
+      ),
+      when_true(i32_eq(local("tag"), num(0xd0)), [tail_call("mp.i32", [i32_extend8_s(local("n"))])]),
+      when_true(i32_eq(local("tag"), num(0xd1)), [tail_call("mp.i32", [i32_extend16_s(local("n"))])]),
+      call("mp.i32", [local("n")])
+    ]
+  )
+
+  define(~m, "mp.readBlob",
+    params: [
+      slot("reader", "?MpReader"),
+      slot("path", "?CodecPath"),
+      slot("n", "i32"),
+      slot("string", "i32")
+    ],
+    results: ["eqref"],
+    locals: [slot("p", "i32"), slot("value", "eqref")],
+    body: [
+      when_true(
+        i32_gt_u(local("n"), call("mp.remaining", [local("reader")])),
+        [tail_call("mp.truncated", [local("path")])]
+      ),
+      assign("p", field("MpReader", "pos", of: local("reader"))),
+      set_field("MpReader", "pos", of: local("reader"), value: i32_add(local("p"), local("n"))),
+      assign("value",
+        call("text.view",
+          [
+            choose(token("String"), token("Bytes"), condition: local("string")),
+            field("MpReader", "source", of: local("reader")),
+            local("p"),
+            local("n")
+          ]
+        )
+      ),
+      when_true(i32_eqz(local("string")), [tail_call("mp.scalar", [token("DataBytes"), local("value")])]),
+      when_true(
+        i32_eqz(call("utf8.valid", [local("value")])),
+        [tail_call("mp.invalid", [call("codec.path", [local("path")]), token("invalid UTF-8")])]
+      ),
+      call("mp.scalar", [token("DataString"), local("value")])
+    ]
+  )
+
+  define(~m, "mp.readSequence",
+    params: [
+      slot("reader", "?MpReader"),
+      slot("path", "?CodecPath"),
+      slot("depth", "i32"),
+      slot("n", "i32"),
+      slot("map", "i32")
+    ],
+    results: ["eqref"],
+    locals: [
+      slot("i", "i32"),
+      slot("items", "eqref"),
+      slot("seen", "eqref"),
+      slot("key", "eqref"),
+      slot("at", "?CodecPath"),
+      slot("child", "eqref")
+    ],
+    body: [
+      assign("at", construct("CodecPath", [local("path"), null_ref("eq"), num(0)])),
+      assign("items",
+        call(rt_cell(),
+          [
+            call(rt_array(),
+              [
+                choose(token("Array<DataField>"), token("Array<DataValue>"), condition: local("map")),
+                call(rt_vec(), [num(0)])
+              ]
+            )
+          ]
+        )
+      ),
+      assign("depth", i32_add(local("depth"), num(1))),
+      when_true(
+        i32_and(local("map"), i32_gt_u(local("n"), num(1))),
+        [assign("seen", call("stringSet", []))]
+      ),
+      block("done",
+        [
+          repeat("each",
+            [
+              jump_if("done", i32_eq(local("i"), local("n"))),
+              when_true(
+                local("map"),
+                [
+                  assign("key", call("mp.read", [local("reader"), local("path"), local("depth")])),
+                  when_true(call("mp.failed", [local("key")]), [give(local("key"))]),
+                  when_true(
+                    i32_ne(call(rt_type(), [local("key")]), token("DataString")),
+                    [
+                      tail_call("mp.invalid",
+                        [call("codec.path", [local("path")]), token("map key must be a string")]
+                      )
+                    ]
+                  ),
+                  assign("key", call(rt_field(), [local("key"), token("value")])),
+                  set_field("CodecPath", "key", of: local("at"), value: local("key")),
+                  when_true(
+                    i32_eqz(is_null(local("seen"))),
+                    [
+                      when_true(
+                        i32_eqz(call("stringSetInsert", [local("seen"), local("key")])),
+                        [
+                          tail_call("codecError",
+                            [
+                              token("DuplicateField"),
+                              call("codec.path", [local("at")]),
+                              call(rt_literal(), [token("a unique field")]),
+                              local("key")
+                            ]
+                          )
+                        ]
+                      )
+                    ]
+                  )
+                ],
+                otherwise: [set_field("CodecPath", "index", of: local("at"), value: local("i"))]
+              ),
+              assign("child", call("mp.read", [local("reader"), local("at"), local("depth")])),
+              when_true(call("mp.failed", [local("child")]), [give(local("child"))]),
+              when_true(
+                local("map"),
+                [
+                  assign("child",
+                    call(rt_record(),
+                      [
+                        token("DataField"),
+                        fixed(vector_type(),
+                          [call(rt_box("i32"), [token("name")]), call(rt_box("i32"), [token("value")])]
+                        ),
+                        fixed(vector_type(), [local("key"), local("child")])
+                      ]
+                    )
+                  )
+                ]
+              ),
+              call(rt_push(), [local("items"), local("child")]),
+              assign("i", i32_add(local("i"), num(1))),
+              jump("each")
+            ]
+          )
+        ]
+      ),
+      call(rt_record1(),
+        [
+          choose(token("DataObject"), token("DataArray"), condition: local("map")),
+          choose(token("fields"), token("values"), condition: local("map")),
+          call(rt_read(), [local("items")])
+        ]
+      )
+    ]
+  )
+
+  define(~m, "mp.remaining",
+    params: [slot("reader", "?MpReader")],
+    results: ["i32"],
+    body: [
+      i32_sub(
+        call(rt_byte_len(), [field("MpReader", "source", of: local("reader"))]),
+        field("MpReader", "pos", of: local("reader"))
+      )
+    ]
+  )
+
+  define(~m, "mp.octet",
+    params: [slot("reader", "?MpReader")],
+    results: ["i32"],
+    locals: [slot("p", "i32")],
+    body: [
+      assign("p", field("MpReader", "pos", of: local("reader"))),
+      set_field("MpReader", "pos", of: local("reader"), value: i32_add(local("p"), num(1))),
+      call("byte", [field("MpReader", "source", of: local("reader")), local("p")])
+    ]
+  )
+
+  define(~m, "mp.width",
+    params: [slot("tag", "i32")],
+    results: ["i32"],
+    body: [
+      when_true(i32_ge_u(local("tag"), num(0xdc)), [give(i32_shl(num(2), i32_and(local("tag"), num(1))))]),
+      when_true(
+        i32_ge_u(local("tag"), num(0xd9)),
+        [give(i32_shl(num(1), i32_sub(local("tag"), num(0xd9))))]
+      ),
+      when_true(i32_ge_u(local("tag"), num(0xd4)), [give(num(0))]),
+      when_true(i32_ge_u(local("tag"), num(0xcc)), [give(i32_shl(num(1), i32_and(local("tag"), num(3))))]),
+      when_true(i32_ge_u(local("tag"), num(0xca)), [give(i32_shl(num(4), i32_and(local("tag"), num(1))))]),
+      when_true(
+        i32_le_u(i32_sub(local("tag"), num(0xc4)), num(2)),
+        [give(i32_shl(num(1), i32_sub(local("tag"), num(0xc4))))]
+      ),
+      num(0)
+    ]
+  )

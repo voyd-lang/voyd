@@ -11,6 +11,7 @@ export function postLink(wasm: Uint8Array, emitWasmText = false) {
     const { mod, emit } = readLinkedModule(wasm);
     try {
       optimizeBinaryenModule(mod, {
+        linked: true,
         preserveFrames: "fn.*",
         // Inlining a checked helper can erase the only instruction with
         // the caller's location. Keep its span on the call. Unchecked

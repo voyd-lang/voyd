@@ -1,6 +1,8 @@
 //! Solve the interprocedural effect and access equations before checking
 //! row promises. A recursive call can discover a request after its caller
 //! has finished type checking. The same summaries supply the public ABI.
+use src::call_graph::{ Edge, solve }
+use src::view::IR
 use src::context::{ Target, World }
 use src::contracts::requirement_scope
 use src::effect_calls::Study
@@ -15,45 +17,93 @@ use src::syntax::{ Decl, has_attribute }
 use src::type_text::type_text
 use src::types::{ Types, describe, fail }
 
-pub fn verify_effects(~w: World) -> void
+pub fn verify_effects(~w: World, verified: Array<Summary>) -> Array<Summary>
   if not needs_analysis(w):
-    return
+    return []
+  let callbacks = callback_types(w.types)
+  // A template trial appends bodies to the already verified world. Direct
+  // targets in the prefix are fixed. New witnesses or expanded handlers can
+  // change previous calls, so recompute the full program in those cases.
+  let scoped = w.prompts.len() > 0 or w.installations.len() > 0 or w.dispatches.len() > 0
+  let prior = if scoped then: Array<Summary>() else: verified
+  let active = if scoped or prior.len() > 0 then: Array<bool>() else: contributors(w, callbacks)
   var ids = Array<i32>()
   var index = w.functions.len() - 1
-  while index >= 0:
-    ids.push(index)
+  while index >= prior.len():
+    if active.is_empty() or active.at(index):
+      ids.push(index)
     index -= 1
-  let solved = solve(w, ids)
+  let solved = infer(w, ids, callbacks: callbacks, prior: prior)
   if solved is None:
     let span = w.functions.at(ids.at(0)).span
     fail(~w.types, span, code: "effect", message: "Recursive effect inference did not converge")
-    return
+    return []
   var study = solved ?? panic("Expected solved effects")
   if w.prompts.len() > 0 and expand_handlers(~w, study.summaries):
-    return
-  var i = w.functions.len() - 1
-  while i >= 0 and w.types.diagnostics.len() == 0:
+    return []
+  for i in ids:
     let result = summarize(study, i, checking: true)
     if result.issues.len() > 0:
       w.types.diagnostics.push(result.issues.at(0))
-      return
+      return []
     study.summaries[i] = result
-    i -= 1
-  i = 0
-  while i < w.functions.len() and w.types.diagnostics.len() == 0:
+  var cursor = ids.len()
+  while cursor > 0 and w.types.diagnostics.len() == 0:
+    cursor -= 1
+    let i = ids.at(cursor)
     let result = study.summaries.at(i)
     let target = w.targets.at(i)
     var fn_view = w.functions.at(i)
     fn_view.effects = checked_row(~w.types, target, summary: result)
     w.functions[i] = fn_view
-    i += 1
+  study.summaries
+
+// A direct call imports events, requirements and callable results. Its
+// callee's private access paths are only observed through closures or by
+// a handler. Keep all targets in scoped programs and in partial queries.
+// Otherwise, functions outside the reverse reachability of a potential
+// source have empty observable summaries, even in a recursive component.
+obj Sources { edges: Array<Edge>, seeds: Array<i32> }
+
+fn contributors(w: World, callbacks: Set<String>) -> Array<bool>
+  let n = w.functions.len()
+  var graph = Sources { edges: [], seeds: [] }
+  for i in 0..<n:
+    let target = w.targets.at(i)
+    if target.decl.row.len() > 0:
+      graph.seeds.push(i)
+    for ty in target.params:
+      if callbacks.contains(ty):
+        graph.seeds.push(i)
+        break
+    visit(~graph, w.functions.at(i).body, caller: i)
+  solve(graph.edges, graph.seeds, functions: n, size: n)
+
+fn visit(~graph: Sources, value: IR, { caller: i32 }) -> void
+  let runtime = value.kind == "runtime"
+  let op = value.name
+  if value.kind == "call" or (runtime and op == "constant"):
+    graph.edges.push(Edge { caller, target: value.slot, indirect: false })
+  if value.row.len() > 0 or value.limit != "":
+    graph.seeds.push(caller)
+  if runtime:
+    if op == "closure":
+      graph.seeds.push(value.slot)
+      graph.seeds.push(caller)
+    if op == "invoke" or op == "perform" or op == "resume":
+      graph.seeds.push(caller)
+  for arg in value.args:
+    visit(~graph, arg, caller: caller)
 
 // A lexical scope with a mutable union can need the requests of a call
 // before the surrounding function is complete. Solve the same equations
 // over that callee's reachable targets, then over the full graph at the end.
-pub fn solve(w: World, ids: Array<i32>) -> Optional<Study>
-  var study = Study { world: w, summaries: [], callbacks: callback_types(w.types) }
-  for f in w.functions:
+pub fn solve_reachable(w: World, ids: Array<i32>) -> Optional<Study>
+  infer(w, ids, callbacks: callback_types(w.types))
+
+fn infer(w: World, ids: Array<i32>, { callbacks: Set<String>, prior: Array<Summary> = [] }) -> Optional<Study>
+  var study = Study { world: w, summaries: prior, callbacks }
+  while study.summaries.len() < w.functions.len():
     study.summaries.push(empty_summary())
   var pass = 0
   while true:

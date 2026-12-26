@@ -1,5 +1,10 @@
 //! Record slots are gathered before conversion so duplicate and unknown
 //! fields are diagnosed even if a later value would fail validation.
+use src::runtime_symbols::{
+  rt_at, rt_canonical, rt_codec_absent, rt_codec_append, rt_codec_begin, rt_codec_child,
+  rt_codec_equal_name, rt_codec_fields, rt_codec_finish, rt_codec_invalid_tag, rt_codec_unique,
+  rt_literal, rt_none, rt_put, rt_read, rt_record, rt_record1, rt_type
+}
 use src::codec::projection
 use src::codec_ir::{
   Projection, checked_value, compare, context, cursor, edge, exit_if, field, helper, num, problem,
@@ -19,23 +24,23 @@ pub fn record_body(~w: World, ~b: Body, { p: Projection, info: TypeInfo, wrap: b
     return read_record(~w, ~b, p: p, info: info, members: members, wrap: wrap)
   let span = p.input.span
   var steps = Array<IR>()
-  let out = save(~b, ~steps, value: helper("codec.begin", [context(p.state), p.tag]))
+  let out = save(~b, ~steps, value: helper(rt_codec_begin(), [context(p.state), p.tag]))
   for member in members:
     let child = projection(~w, member.ty, decode: false, span: span)
     let source = if wrap then: p.input else: field(p.input, member.name)
     let raw = save(~b, ~steps, value: source)
     let value = if member.optional then: field(raw, "value") else: raw
-    let path = helper("codec.child", [cursor(p.path), text(span, member.name), num(span, 0)])
+    let path = helper(rt_codec_child(), [cursor(p.path), text(span, member.name), num(span, 0)])
     let projected = edge(p, child, value: value, path: path)
     var write = Array<IR>()
     let converted = checked_value(~b, ~write, value: projected)
-    write.push(helper("codec.append", [out, token(span, member.name), converted], ty: "void"))
+    write.push(helper(rt_codec_append(), [out, token(span, member.name), converted], ty: "void"))
     if member.optional:
-      let tag = helper("type", [raw], ty: "i32")
+      let tag = helper(rt_type(), [raw], ty: "i32")
       steps.push(when(compare(tag, token(span, "None"), op: "!="), sequence(write, span)))
     else:
       steps.extend(write)
-  steps.push(helper("codec.finish", [context(p.state), p.tag, helper("read", [out])]))
+  steps.push(helper(rt_codec_finish(), [context(p.state), p.tag, helper(rt_read(), [out])]))
   sequence(steps, span)
 
 fn read_record(~w: World, ~b: Body, {
@@ -48,32 +53,32 @@ fn read_record(~w: World, ~b: Body, {
     labels.push(token(span, member.name))
   let keys = save(~b, ~steps, value: vector(span, labels))
   let args = [context(p.state), cursor(p.path), p.input, p.tag, keys, token(span, info.name)]
-  let fields = checked_value(~b, ~steps, value: helper("codec.fields", args))
+  let fields = checked_value(~b, ~steps, value: helper(rt_codec_fields(), args))
   var i = 0
   for member in members:
     let child = projection(~w, member.ty, decode: true, span: span)
-    let raw = save(~b, ~steps, value: helper("at", [fields, num(span, i)]))
-    let absent = helper("codec.absent", [raw], ty: "bool")
-    let path = helper("codec.child", [cursor(p.path), text(span, member.name), num(span, 0)])
+    let raw = save(~b, ~steps, value: helper(rt_at(), [fields, num(span, i)]))
+    let absent = helper(rt_codec_absent(), [raw], ty: "bool")
+    let path = helper(rt_codec_child(), [cursor(p.path), text(span, member.name), num(span, 0)])
     var read = Array<IR>()
     let value = checked_value(~b, ~read, value: edge(p, child, value: raw, path: path))
     var converted = value
     if member.optional:
       let wrapped = token(span, "Some<" + member.ty + ">")
-      read.push(helper("record1", [wrapped, token(span, "value"), value]))
-      let none = ir("helper", span, ty: "$value", name: "none")
+      read.push(helper(rt_record1(), [wrapped, token(span, "value"), value]))
+      let none = ir("helper", span, ty: "$value", name: rt_none())
       converted = select(absent, span, yes: none, no: sequence(read, span), ty: "$value")
     else:
       let name = describe(w.types, member.ty).name
       let error = problem(p, "MissingField", path: path, expected: name, actual: text(span, "absent"))
       steps.push(exit_if(absent, error))
       steps.extend(read)
-    steps.push(helper("put", [fields, num(span, i), converted], ty: "void"))
+    steps.push(helper(rt_put(), [fields, num(span, i), converted], ty: "void"))
     i += 1
   if wrap:
-    steps.push(helper("at", [fields, num(span, 0)]))
+    steps.push(helper(rt_at(), [fields, num(span, 0)]))
   else:
-    steps.push(helper("record", [token(span, info.id), keys, fields]))
+    steps.push(helper(rt_record(), [token(span, info.id), keys, fields]))
   sequence(steps, span)
 
 pub fn union_body(~w: World, ~b: Body, { p: Projection, info: TypeInfo }) -> IR
@@ -82,15 +87,15 @@ pub fn union_body(~w: World, ~b: Body, { p: Projection, info: TypeInfo }) -> IR
   var tag = unit(span)
   if p.decode:
     let args = [context(p.state), cursor(p.path), p.input, num(span, 1)]
-    tag = checked_value(~b, ~steps, value: helper("codec.unique", args))
-    let actual = helper("type", [tag], ty: "i32")
+    tag = checked_value(~b, ~steps, value: helper(rt_codec_unique(), args))
+    let actual = helper(rt_type(), [tag], ty: "i32")
     let valid = compare(actual, token(span, "String"))
-    let invalid = helper("codec.invalidTag", [context(p.state), tag])
+    let invalid = helper(rt_codec_invalid_tag(), [context(p.state), tag])
     let error = problem(p, "InvalidVariant", path: p.path, expected: info.name, actual: invalid)
     steps.push(exit_if(ir("unary", span, ty: "bool", name: "not", args: [valid]), error))
   else:
-    let actual = helper("type", [p.input], ty: "i32")
-    tag = save(~b, ~steps, value: helper("canonical", [actual], ty: "i32"))
+    let actual = helper(rt_type(), [p.input], ty: "i32")
+    tag = save(~b, ~steps, value: helper(rt_canonical(), [actual], ty: "i32"))
   var tags = Array<String>()
   for id in info.variants:
     let member = describe(w.types, id)
@@ -98,10 +103,10 @@ pub fn union_body(~w: World, ~b: Body, { p: Projection, info: TypeInfo }) -> IR
     tags.push(label)
     let target = projection(~w, id, decode: p.decode, span: span, wrap: wrapped(member))
     let test = if
-      p.decode: helper("codec.equalName", [tag, token(span, label)], ty: "bool")
+      p.decode: helper(rt_codec_equal_name(), [tag, token(span, label)], ty: "bool")
       else: compare(tag, token(span, id))
     let child = edge(p, target, value: p.input, path: p.path, tag: label, deeper: false)
     steps.push(exit_if(test, child))
-  let actual = if p.decode then: tag else: helper("literal", [tag])
+  let actual = if p.decode then: tag else: helper(rt_literal(), [tag])
   steps.push(problem(p, "InvalidVariant", path: p.path, expected: join_text(tags, " | "), actual: actual))
   sequence(steps, span)

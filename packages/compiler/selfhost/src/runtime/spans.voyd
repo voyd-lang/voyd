@@ -1,0 +1,92 @@
+//! Byte-backed text views and the per-instance pool of immutable source literals.
+use src::runtime_symbols::{ rt_byte_len, rt_literal, rt_source_literal }
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+use src::runtime_schema::all
+use src::runtime::layout::all
+
+pub fn define_spans(~m: Module) -> void
+  structure(~m, "TextSpan",
+    fields: object_fields(
+      [
+        slot("bytes", "Bytes"),
+        slot("start", "i32"),
+        slot("length", "i32", mutable: true),
+        slot("tail", "i32", mutable: true)
+      ]
+    ),
+    parent: "Obj"
+  )
+  define(~m, "text.new",
+    params: [
+      slot("type", "i32"),
+      slot("bytes", "Bytes"),
+      slot("start", "i32"),
+      slot("n", "i32"),
+      slot("tail", "i32")
+    ],
+    results: ["TextSpan"],
+    body: [
+      construct("TextSpan",
+        [num(7), local("type"), num(0), local("bytes"), local("start"), local("n"), local("tail")]
+      )
+    ]
+  )
+
+  define(~m, "text",
+    params: [slot("type", "i32"), slot("bytes", "eqref"), slot("start", "i32"), slot("n", "i32")],
+    results: ["eqref"],
+    body: [
+      call("text.new",
+        [local("type"), cast(bytes_type(), local("bytes")), local("start"), local("n"), num(0)]
+      )
+    ]
+  )
+
+  define(~m, "text.span",
+    params: [slot("x", "eqref")],
+    results: ["TextSpan"],
+    body: [cast("TextSpan", local("x"))]
+  )
+
+  define(~m, rt_byte_len(),
+    params: [slot("x", "eqref")],
+    results: ["i32"],
+    body: [field("TextSpan", "length", of: call("text.span", [local("x")]))]
+  )
+
+  define(~m, "byte",
+    params: [slot("x", "eqref"), slot("i", "i32")],
+    results: ["i32"],
+    locals: [slot("v", "TextSpan")],
+    body: [
+      assign("v", call("text.span", [local("x")])),
+      when_true(i32_ge_u(local("i"), field("TextSpan", "length", of: local("v"))), [give(num(-1))]),
+      unsigned_item(bytes_type(),
+        field("TextSpan", "bytes", of: local("v")),
+        index: i32_add(field("TextSpan", "start", of: local("v")), local("i"))
+      )
+    ]
+  )
+
+  variable(~m, "sourceLiterals", ty: "?Vec", init: null_ref(vector_type()))
+  define(~m, rt_source_literal(),
+    params: [slot("token", "i32"), slot("slot", "i32")],
+    results: ["eqref"],
+    locals: [slot("v", "eqref")],
+    body: [
+      when_true(
+        is_null(global("sourceLiterals")),
+        [set_global("sourceLiterals", allocate(vector_type(), root_value(m, "literals")))]
+      ),
+      assign("v", item(vector_type(), global("sourceLiterals"), index: local("slot"))),
+      when_true(
+        is_null(local("v")),
+        [
+          assign("v", call(rt_literal(), [local("token")])),
+          put_item(vector_type(), global("sourceLiterals"), index: local("slot"), value: local("v"))
+        ]
+      ),
+      local("v")
+    ]
+  )

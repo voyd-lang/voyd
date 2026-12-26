@@ -2,6 +2,7 @@
 //! selected host exports. Only the application contributes table elements.
 //! Reference indices in the program's call tables are adjusted by the
 //! same amount as the direct calls, without changing dispatch tokens.
+use src::runtime_schema::{ metadata_word, metadata_start, narrow }
 use src::binary::{ Runtime, blob, leb, read_blob, unsigned }
 use src::relocations::{ References, references }
 
@@ -29,9 +30,9 @@ pub fn link_runtime(rt: Runtime, { program: Bytes, exports: Array<NamedFunction>
   // Both implementations have identical signatures. Choose the pair
   // before closing the call graph, with no run-time width branch.
   if compact:
-    for symbol in ["meta.word", "meta.init"]:
+    for symbol in [metadata_word(), metadata_start()]:
       let wide = rt.symbols[symbol] ?? panic("Missing metadata accessor")
-      let narrow = rt.symbols[symbol + "16"] ?? panic("Missing compact accessor")
+      let narrow = rt.symbols[narrow(symbol)] ?? panic("Missing compact accessor")
       bodies[wide] = bodies.at(narrow)
   var pos = 0
   let initial = leb(rt.sections.at(8), ~pos)

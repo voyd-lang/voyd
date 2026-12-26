@@ -73,7 +73,7 @@ python3 -m venv /tmp/voyd-engine
 PATH="/tmp/voyd-engine/bin:$PATH" npm run test:portable
 ```
 
-The acceptance suite has 277 default checks and three opt-in measurements. Its runner clears cumulative prefix, adapter and measurement overrides. The CLI tests separately exercise native test discovery and run a deliberate assertion failure in a temporary copy.
+The acceptance suite has 278 default checks and three opt-in measurements. Its runner clears cumulative prefix, adapter and measurement overrides. The CLI tests separately exercise native test discovery and run a deliberate assertion failure in a temporary copy.
 
 ## Focused checks
 
