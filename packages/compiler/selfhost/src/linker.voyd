@@ -1,16 +1,19 @@
 //! Link a checked program and its reachable runtime into a WasmGC module.
 //! Provisional function indices become final once all calls are known.
+use src::aggregates::native_functions
 use src::artifact::artifact
 use src::binary::{ Runtime, blob, leb, section, unsigned }
 use src::callbacks::prepare_callbacks
 use src::embedding::{ embedding, export_names }
 use src::emit::function_body
-use src::metadata::{ data_segments, metadata }
+use src::metadata::{ Metadata, data_segments, image, metadata }
 use src::optimize::optimize_functions
+use src::record_code::{ definitions, project_body, read_body, record_names, update_body }
 use src::resumable::{ enter, entry, resumable }
 use src::runtime_link::{ Layout, NamedFunction, link_runtime, mapped }
 use src::source::{ Compilation, Diagnostic, SourceFile, decimal }
 use src::source_map::{ locations, relocate, source_map }
+use src::storage::storage
 use src::suspension::analyze_suspension
 use src::view::{ FunctionView, ProgramCodegenView }
 use src::wasm::{ Emitter, boxed, constant, has_value, helper, local, opcode, unbox, wasm_type }
@@ -21,15 +24,26 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
   let aliases = export_names(~diagnostics, runtime, functions: view.functions)
   if not diagnostics.is_empty():
     return Compilation { success: false, wasm: "".to_bytes(), diagnostics }
-  let graph = analyze_suspension(~view)
   optimize_functions(~view, optimize: optimize)
+  let graph = analyze_suspension(~view)
+  let native = native_functions(view, optimize: optimize, instrument: runtime.instrument, first: runtime.type_count + view.functions.len() + 2)
+  var lowered = view
+  lowered.functions = native.functions
   var em = Emitter {
-    runtime, meta: metadata(runtime, view), diagnostics: [], locals: [], params: 0, locations: locations()
+    runtime, meta: metadata(runtime, view, optimize: optimize), storage: storage(lowered, optimize: optimize),
+    diagnostics: [], locals: [], params: 0, locations: locations(), recur: -1, nesting: 0
   }
   let functions = view.functions
   let count = functions.len()
   let type_index = runtime.type_count
   let base = runtime.function_count
+  // Concrete GC types follow the function and trampoline signatures.
+  // Direct field readers follow the user functions and resumption bodies.
+  em.storage.first_heap = type_index + count + 2 + native.blocks.len()
+  em.storage.first_reader = base + count
+  for f in functions:
+    if f.suspending:
+      em.storage.first_reader += 1
   var types = ByteBuffer()
   var indices = ByteBuffer()
   var code = ByteBuffer()
@@ -37,10 +51,10 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
   var exports = Array<NamedFunction>()
   let table_start = runtime.strings.len()
   var i = 0
-  for f in functions:
-    signature(~types, f.params, result: if f.suspending then: "$outcome" else: f.result)
+  for f in native.functions:
+    native_signature(~types, f.params, results: native.results.at(i))
     unsigned(~indices, type_index + i)
-    let body = if f.suspending then: entry(runtime, f, token: table_start + i) else: function_body(~em, f)
+    let body = if f.suspending then: entry(runtime, f, token: table_start + i) else: function_body(~em, f, index: i)
     if em.diagnostics.len() > 0:
       return Compilation { success: false, wasm: "".to_bytes(), diagnostics: em.diagnostics }
     blob(~code, body)
@@ -54,6 +68,8 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
   // continuation). One shared signature serves every generated adapter.
   signature(~types, ["$vec", "$continuation"], result: "$outcome")
   signature(~types, ["$continuation", "i32", "$vec", "$answer"], result: "$outcome")
+  for results in native.blocks:
+    native_signature(~types, [], results: results)
   var resumed = Array<i32>()
   let first_resume = base + count
   i = 0
@@ -75,7 +91,20 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
     if surface.groups[symbol.group] ?? false:
       let id = runtime.symbols[symbol.name] ?? panic("Missing runtime export")
       exports.push(NamedFunction { name: "$" + symbol.name, index: id })
-  let first_adapter = first_resume + resumed.len()
+  let prepared = prepare_callbacks(~em, view, optimize: optimize)
+  let records = em.storage
+  definitions(~types, runtime, plan: records)
+  var type_count = count + 2 + native.blocks.len() + records.layouts.len()
+  var total = count + resumed.len()
+  for reader in records.readers:
+    let name = "record.get." + decimal(reader.layout) + "." + decimal(reader.index)
+    names.push(NamedFunction { name, index: base + total })
+    signature(~types, ["$ref"], result: reader.lane)
+    unsigned(~indices, type_index + type_count)
+    blob(~code, read_body(~em, reader))
+    type_count += 1
+    total += 1
+  let first_adapter = base + total
   i = 0
   for index in surface.indirect:
     let f = functions.at(index)
@@ -86,9 +115,7 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
       i += 1
     else:
       blob(~code, adapter(runtime, f, index: base + index))
-  let prepared = prepare_callbacks(~em, view, optimize: optimize)
-  var total = count + resumed.len() + surface.indirect.len()
-  var type_count = count + 2
+  total += surface.indirect.len()
   for aux in prepared.entries:
     exports.push(NamedFunction { name: aux.name, index: base + total })
     native_signature(~types, aux.params, results: aux.results)
@@ -96,10 +123,26 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
     blob(~code, aux.body)
     type_count += 1
     total += 1
+  let first_project = base + total
+  var projects = Array<i32>()
+  var updates = Array<i32>()
+  for layout in records.layouts:
+    projects.push(layout.id)
+    unsigned(~indices, runtime.gc["record.project"] ?? panic("Missing projection signature"))
+    blob(~code, project_body(~em, layout))
+    total += 1
+  let first_update = base + total
+  if records.lenses:
+    for layout in records.layouts:
+      updates.push(layout.id)
+      unsigned(~indices, runtime.gc["record.update"] ?? panic("Missing lens signature"))
+      blob(~code, update_body(~em, layout))
+      total += 1
   let sections = runtime.sections
   let external = surface.groups.contains("adapters")
-  let linked = link_runtime(runtime, program: code.as_bytes(), exports: exports, external: external)
-  let payload = data_segments(~em.meta, view, previous: sections.at(11), count: linked.segments)
+  let data = image(~em.meta, view)
+  let lazy = surface.indirect.is_empty() and not (surface.groups["values"] ?? false) and scalar_only(em.meta, native.functions)
+  let linked = link_runtime(runtime, program: code.as_bytes(), exports: exports, external: external, compact: data.compact, lazy: lazy)
   var out = ByteBuffer()
   out.extend("\0asm\x01\0\0\0".to_bytes())
   section(~out, id: 1, payload: extend_vector(sections.at(1), types, count: type_count))
@@ -107,29 +150,62 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
     assert((runtime.symbols["op.external"] ?? -1) == 0)
     section(~out, id: 2, payload: external_import(sections.at(3)))
   section(~out, id: 3, payload: extend_vector(linked.functions, indices, count: total))
-  section(~out, id: 4, payload: tables(table_start, surface.indirect, resumed: resumed))
+  section(~out, id: 4, payload: tables(table_start, surface.indirect, resumed: resumed, projects: projects, updates: updates))
   section(~out, id: 6, payload: sections.at(6))
   section(~out, id: 7, payload: named_functions(exports, linked.layout, public: true))
-  section(~out, id: 8, payload: linked.start)
-  if not surface.indirect.is_empty():
+  if not lazy:
+    section(~out, id: 8, payload: linked.start)
+  if not surface.indirect.is_empty() or not projects.is_empty():
     var elements = ByteBuffer()
     let runs = install(~elements, surface.indirect, table: 0, offset: table_start, first: mapped(linked.layout, first_adapter))
     let frames = install(~elements, resumed, table: 1, offset: table_start, first: mapped(linked.layout, first_resume))
-    section(~out, id: 9, payload: counted(elements, runs + frames))
+    let reads = install(~elements, projects, table: 2, offset: 0, first: mapped(linked.layout, first_project))
+    let writes = install(~elements, updates, table: 3, offset: 0, first: mapped(linked.layout, first_update))
+    section(~out, id: 9, payload: counted(elements, runs + frames + reads + writes))
   var segments = ByteBuffer()
   unsigned(~segments, linked.segments)
-  section(~out, id: 12, payload: segments.as_bytes())
+  if linked.segments > 0:
+    section(~out, id: 12, payload: segments.as_bytes())
   section(~out, id: 10, payload: extend_vector(linked.code, linked.program, count: total))
   let code_start = out.len() - code.len()
-  section(~out, id: 11, payload: payload)
+  if linked.segments > 0:
+    section(~out, id: 11, payload: data_segments(data, previous: sections.at(11), count: linked.segments))
   section(~out, id: 0, payload: artifact(em.meta, view, instrument: runtime.instrument, aliases: aliases, bindings: prepared.bindings))
   var debug = ByteBuffer()
   blob(~debug, "name".to_bytes())
-  section(~debug, id: 1, payload: named_functions(names, linked.layout, public: false))
+  var symbols = Array<NamedFunction>()
+  var symbol_id = 0
+  for name in runtime.function_names:
+    if linked.layout.indices.at(symbol_id) >= 0 and name != "":
+      symbols.push(NamedFunction { name, index: symbol_id })
+    symbol_id += 1
+  symbols.extend(names)
+  section(~debug, id: 1, payload: named_functions(symbols, linked.layout, public: false))
+  record_names(~debug, runtime, plan: records)
   section(~out, id: 0, payload: debug.as_bytes())
   if not em.locations.code.is_empty():
     section(~out, id: 0, payload: source_map(em.locations, sources, base: code_start))
   Compilation { success: true, wasm: out.as_bytes(), diagnostics: [] }
+
+// In a scalar-only graph the first possible metadata read is the
+// message of a failed arithmetic check. The literal helper initializes
+// the passive image on that path alone.
+fn scalar_only(m: Metadata, functions: Array<FunctionView>) -> bool
+  if not m.literals.is_empty():
+    return false
+  for site in m.sites:
+    if site.op != "panic":
+      return false
+  for f in functions:
+    if wasm_type(f.result) == 109:
+      return false
+    for ty in f.params:
+      if wasm_type(ty) == 109:
+        return false
+    for ty in f.locals:
+      if wasm_type(ty) == 109:
+        return false
+  true
 
 fn external_import(functions: Bytes) -> Bytes
   var pos = 0
@@ -208,13 +284,16 @@ fn adapter(rt: Runtime, f: FunctionView, { index: i32 }) -> Bytes
   out.push(11)
   out.as_bytes()
 
-fn tables(offset: i32, indirect: Array<i32>, { resumed: Array<i32> }) -> Bytes
+fn tables(offset: i32, indirect: Array<i32>, { resumed: Array<i32>, projects: Array<i32>, updates: Array<i32> }) -> Bytes
   var bytes = ByteBuffer()
-  bytes.push(2)
-  for slots in [indirect, resumed]:
+  bytes.push(4)
+  var table = 0
+  for slots in [indirect, resumed, projects, updates]:
     bytes.push(112)
     bytes.push(0)
-    let size = if slots.is_empty() then: 0 else: offset + slots.at(slots.len() - 1) + 1
+    let start = if table < 2 then: offset else: 0
+    table += 1
+    let size = if slots.is_empty() then: 0 else: start + slots.at(slots.len() - 1) + 1
     unsigned(~bytes, size)
   bytes.as_bytes()
 

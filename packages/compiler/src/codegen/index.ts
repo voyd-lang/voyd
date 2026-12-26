@@ -16,6 +16,7 @@ import { specializeTraits } from "./specialize-traits.js";
 
 export type EmitOptions = {
   optimize?: boolean;
+  optimizeWasm?: boolean;
   instrument?: boolean;
   emitWasmText?: boolean;
   sources?: ReadonlyMap<string, string>;
@@ -41,7 +42,7 @@ export function emit(
     validate(mod);
     mod.runPasses(["remove-unused-module-elements"]);
     validate(mod);
-    if (options.optimize) {
+    if (options.optimize && options.optimizeWasm !== false) {
       // Source maps describe concrete Wasm frames. Preserve the program's
       // call sites while still allowing runtime helpers to inline.
       optimizeBinaryenModule(mod, {

@@ -36,7 +36,7 @@ export function validateRuntimeObjects(
 // The first byte of voyd.runtime identifies the private linker format.
 // Bump alongside the object reader in compiler/selfhost/src/binary.voyd
 // when changing symbol conventions or the layout of the reflection image.
-export const runtimeObjectVersion = 1;
+export const runtimeObjectVersion = 2;
 
 function standalone(input: Uint8Array | WebAssembly.Module, name: string) {
   const module =

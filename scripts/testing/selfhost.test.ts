@@ -3,6 +3,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
+import { ABI_SECTION } from "@voyd-lang/lib/abi.js";
+import { formatVoydStack } from "@voyd-lang/sdk";
 import {
   createSelfHostedCompiler,
   loadSelfHostedCompiler,
@@ -105,6 +107,56 @@ it("reaches an import-free fixed point and can rebuild without the seed", async 
     expect(invalid.success).toBe(false);
     expect(invalid.diagnostics[0]?.span.file).toMatch(/\/util\.voyd$/);
     await expect(program.run({ entryName: "main" })).resolves.toBe(42);
+
+    // Release and the legacy optimize flag use the same post-link step.
+    // Give the reader multiple mapped calls with the same target.
+    const sourceProgram = {
+      source: `fn inc(n: i32) -> i32 = n + 1
+pub fn main(n: i32) -> i32
+  let value = inc(inc(n))
+  value
+pub fn bounds(n: i32) -> i32
+  "a".to_bytes().at(n)`,
+      emitWasmText: true,
+      instrument: true,
+    };
+    const [linked, release, legacy] = await Promise.all([
+      compiler.compile({ ...sourceProgram, optimizationLevel: "voyd" }),
+      compiler.compile({ ...sourceProgram, optimizationLevel: "release" }),
+      compiler.compile({ ...sourceProgram, optimize: true }),
+    ]);
+    if (!linked.success || !release.success || !legacy.success)
+      throw new Error("Failed to build the post-link fixture");
+    expect(release.wasm).toEqual(legacy.wasm);
+    expect(release.wasm).not.toEqual(linked.wasm);
+    expect(release.wasmText).toContain("::main ");
+    expect(release.wasmText).not.toBe(linked.wasmText);
+    expect(WebAssembly.Module.imports(release.module)).toEqual([]);
+    const sections = (mod: WebAssembly.Module, name: string) =>
+      WebAssembly.Module.customSections(mod, name).map(
+        (s) => new Uint8Array(s),
+      );
+    expect(sections(release.module, ABI_SECTION)).toEqual(
+      sections(linked.module, ABI_SECTION),
+    );
+    expect(sections(release.module, "sourceMappingURL")).toHaveLength(1);
+    const call = { entryName: "main", args: [40] };
+    const measurement = await release.measure(call);
+    expect(measurement.value).toBe(42);
+    expect(measurement).toEqual(await linked.measure(call));
+    for (const [entryName, argument, location] of [
+      ["main", 2147483647, "3:19"],
+      ["main", 2147483646, "3:15"],
+      ["bounds", 2, "6:3"],
+    ] as const) {
+      const error = await release
+        .run({ entryName, args: [argument] })
+        .catch((e: Error) => e);
+      expect(error).toBeInstanceOf(Error);
+      expect(formatVoydStack(error as Error, release.wasm)).toContain(
+        "main.voyd:" + location + ")",
+      );
+    }
 
     // A bad input must not replace the last good stage in the target.
     const instrumented = readFileSync(join(dir, "runtime-instrumented.wasm"));

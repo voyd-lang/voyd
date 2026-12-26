@@ -57,7 +57,17 @@ if (!program.success) throw new Error(JSON.stringify(program.diagnostics));
 console.log(await program.run({ entryName: "main" })); // 42
 ```
 
-To reproduce the installed compiler in Node, import the exact virtual source tree as SDK compile options. This input is separate from the Wasm assets and loads only when requested.
+Both SDKs accept `optimizationLevel`. An explicit level takes precedence over the legacy `optimize` flag.
+
+| Level | CLI equivalent | Result |
+| --- | --- | --- |
+| `"none"` (default) | `--opt-level none` | Ordinary compilation, reachability and linking |
+| `"voyd"` | `--opt-level voyd` | Language-specific optimizations and linking |
+| `"release"` or `optimize: true` | `--opt` or `--opt-level release` | The same optimized program followed by Binaryen |
+
+In the self-hosted SDK, Node and browser builds load [Binaryen on demand](src/selfhost/post-link.ts) for release builds or Wasm text inspection. The optimizer works on the fully linked module. It preserves the public ABI and rebuilds source locations for the final instruction offsets. `wasm`, `wasmText`, `module`, `run` and `measure` all refer to that final build. The TypeScript seed also uses Binaryen to assemble its modules at every level.
+
+To reproduce the installed compiler in Node, import the exact virtual source tree as SDK compile options. This input selects `"voyd"` so the rebuild uses only the compiler and its matching runtime. It is separate from the Wasm assets and loads only when requested.
 
 ```js
 import assert from "node:assert/strict";

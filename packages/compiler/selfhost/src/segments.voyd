@@ -1,6 +1,7 @@
 //! Split structured expressions at control transfers. Each open segment
 //! owns its statements and exactly one exit. Operands evaluated before a
 //! suspension get slots so no value is left on the Wasm operand stack.
+use src::definitions::definitions
 use src::source::Span
 use src::suspension::{ Transfers, transfers }
 use src::view::{ FunctionView, IR, dead, get_slot, set_slot, unit }
@@ -12,14 +13,20 @@ pub obj Segment {
 }
 
 pub obj Flow {
-  graph: Transfers, blocks: Array<Segment>, locals: Array<String>,
+  graph: Transfers, changing: Set<i32>, blocks: Array<Segment>, locals: Array<String>,
   current: i32, again: i32, done: i32
 }
 
 pub fn plan(f: FunctionView, graph: Transfers) -> Flow
   var locals = f.params
   locals.extend(f.locals)
-  var flow = Flow { graph, blocks: [], locals, current: 0, again: -1, done: -1 }
+  // Promoted cells are ordinary locals. If a later operand writes one,
+  // capture the earlier read before lowering that operand or suspension.
+  var changing = Set<i32>()
+  for init in definitions(f.body):
+    if init.value.kind == "unreachable":
+      changing.insert(4 + init.key)
+  var flow = Flow { graph, changing, blocks: [], locals, current: 0, again: -1, done: -1 }
   block(~flow, f.span)
   let result = lower(~flow, f.body, tail: true)
   finish(~flow, "return", value: result)
@@ -71,7 +78,7 @@ fn load(value: IR, slot: i32) -> IR
 
 fn operand(~p: Flow, arg: IR) -> IR
   let value = lower(~p, arg, tail: false)
-  if value.kind == "get" or value.kind == "literal" or p.current < 0:
+  if (value.kind == "get" and not p.changing.contains(value.slot)) or value.kind == "literal" or p.current < 0:
     return value
   let slot = allocate(~p, value.ty)
   store(~p, value, slot: slot)

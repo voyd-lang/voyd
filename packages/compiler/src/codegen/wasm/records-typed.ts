@@ -7,7 +7,7 @@ import type { RecordLayout } from "./record-layouts.js";
  * distinguishes records with different field names or scalar tags. */
 export function typedRecords(r: Names): string {
   const layouts = r.layouts.all;
-  if (!layouts.length) return "";
+  if (!layouts.length && !r.relocatable) return "";
   return `
     (type $TypedRecord (sub $Obj (struct ${header})))
     (func $record.layout (param $v eqref) (result i32)
@@ -16,7 +16,7 @@ export function typedRecords(r: Names): string {
         (else (i32.const -1))))
 
     ${dispatch(layouts, "project", "eqref i32")}
-    ${r.layouts.hasLenses ? dispatch(layouts, "update", "eqref i32 eqref") : ""}
+    ${r.relocatable || r.layouts.hasLenses ? dispatch(layouts, "update", "eqref i32 eqref") : ""}
     ${layouts.map((layout) => definition(r, layout)).join("")}
   `;
 }
@@ -26,11 +26,14 @@ function dispatch(
   operation: "project" | "update",
   params: string,
 ) {
+  const entries = layouts.length
+    ? `(elem (table $record.${operation}s) (i32.const 0) func
+      ${layouts.map(({ index }) => `$record.${operation}.${index}`).join(" ")})`
+    : "";
   return `
     (type $record.${operation} (func (param ${params}) (result eqref)))
     (table $record.${operation}s ${layouts.length} funcref)
-    (elem (table $record.${operation}s) (i32.const 0) func
-      ${layouts.map(({ index }) => `$record.${operation}.${index}`).join(" ")})`;
+    ${entries}`;
 }
 
 // Positive tokens project individual fields. Only generic ABI readers and
@@ -39,7 +42,7 @@ const vectors = { keys: -1, values: -2, references: -3 };
 const header = `${objectFields} (field $layout i32)`;
 
 export function projectRecord(r: Names, mode: keyof typeof vectors | "field") {
-  if (!r.layouts.all.length) return "";
+  if (!r.relocatable && !r.layouts.all.length) return "";
   const selector =
     mode === "field" ? "(local.get $name)" : `(i32.const ${vectors[mode]})`;
   return `
@@ -49,7 +52,8 @@ export function projectRecord(r: Names, mode: keyof typeof vectors | "field") {
 }
 
 export function updateRecord(r: Names) {
-  if (!r.layouts.hasLenses || !r.layouts.all.length) return "";
+  if (!r.relocatable && (!r.layouts.hasLenses || !r.layouts.all.length))
+    return "";
   return `
     (if (ref.test (ref $TypedRecord) (local.get $old))
       (then (return_call_indirect $record.updates (type $record.update)

@@ -17,14 +17,14 @@ use src::modules::declarations
 use src::names::{ base_name, numeric, row_spec, type_args }
 use src::numbers::number_parts
 use src::operations::perform
-use src::places::{ Place, borrowed, check_field_store, live_place, overlaps }
+use src::places::{ Place, borrowed, check_field_store, live_place, overlaps, protect_arguments }
 use src::relations::infer_bounds
 use src::selection::Candidate
 use src::semantics::{ check, checked_field }
 use src::shapes::shape
 use src::source::{ Span, has_name }
 use src::storage_requests::track_requests
-use src::syntax::{ Decl, Expr, attribute, has_attribute }
+use src::syntax::{ Decl, Expr, attribute }
 use src::type_identity::same_type
 use src::type_text::type_text
 use src::types::{ fail, has_parameter, library_type, resolve_row, type_for }
@@ -169,8 +169,6 @@ pub fn apply(~w: World, ~b: Body, {
       let unbounded = base_name(expected) == "#fn" and row_spec(expected) == "" and has_name(generics, param.ty)
       if unbounded and has_name(["Array", "FixedArray", "Dict", "Ref"], base_name(d.owner)):
         value.limit = "#row"
-      if not has_attribute(d, "intrinsic") and as_place(value).ty == "$place":
-        value = snapshot(value)
     if reorder or (i == 0 and d.result == "~self"):
       value = save(~b, ~setup, value: value)
     inputs.push(value)
@@ -191,6 +189,10 @@ pub fn apply(~w: World, ~b: Body, {
   check_bounds(~w.types, d, span: span, bindings: bindings)
   if w.types.diagnostics.len() > 0:
     return dead(span)
+  if reorder:
+    protect_arguments(~setup, b, loans: loans, staged: true)
+  else:
+    protect_arguments(~inputs, b, loans: loans)
   var args = Array<IR>()
   let start = b.vars.len()
   let module = b.module
@@ -209,7 +211,7 @@ pub fn apply(~w: World, ~b: Body, {
         let ty = parameter_type(~w.types, param, decl: d, bindings: bindings)
         b.module = d.module
         b.bindings = bindings
-        value = check(~w, ~b, e: param.initial, want: ty)
+        value = snapshot(check(~w, ~b, e: param.initial, want: ty))
       value = save(~b, ~setup, value: value)
     if reorder:
       let ty = if param.mutable then: parameter_type(~w.types, param, decl: d, bindings: bindings) else: value.ty

@@ -58,6 +58,7 @@ pub obj Accessor { name: String, group: String }
 
 pub obj Runtime {
   sections: Array<Bytes>, strings: Array<String>, library: Array<SourceFile>,
+  gc: Dict<String, i32>, type_names: Bytes, function_names: Array<String>,
   symbols: Dict<String, i32>, exports: Array<Accessor>, instrument: bool, type_count: i32, function_count: i32
 }
 
@@ -70,6 +71,9 @@ pub fn read_runtime(bytes: Bytes) -> Runtime
     sections.push("".to_bytes())
   var strings = Array<String>()
   var library = Array<SourceFile>()
+  var gc = Dict<String, i32>()
+  var type_names = "".to_bytes()
+  var function_names = Array<String>()
   var pos = 8
   while pos < bytes.len():
     let id = bytes.at(pos)
@@ -81,9 +85,21 @@ pub fn read_runtime(bytes: Bytes) -> Runtime
       if key == "voyd.runtime":
         // Keep this check in the guest so native hosts can supply an
         // object directly. See runtimeObjectVersion in compiler-assets.ts.
-        if offset >= payload.len() or payload.at(offset) != 1:
+        if offset >= payload.len() or payload.at(offset) != 2:
           panic("Unsupported Voyd runtime object version")
         strings = split_table(payload, offset + 1)
+      if key == "name":
+        while offset < payload.len():
+          let group = leb(payload, ~offset)
+          let data = read_blob(payload, ~offset)
+          if group == 4:
+            type_names = data
+            var p = 0
+            var remaining = leb(data, ~p)
+            while remaining > 0:
+              let index = leb(data, ~p)
+              gc[decoded(read_blob(data, ~p))] = index
+              remaining -= 1
       if key == "voyd.library":
         let parts = split_table(payload, offset)
         if parts.len() % 2 != 0:
@@ -115,13 +131,18 @@ pub fn read_runtime(bytes: Bytes) -> Runtime
     cursor += 1
     let index = leb(names, ~cursor)
     symbols[symbol] = index
+    while function_names.len() <= index:
+      function_names.push("")
+    function_names[index] = symbol
     n += 1
   cursor = 0
   // All runtime types are nonrecursive, each in a singleton group.
   let type_count = leb(sections.at(1), ~cursor)
   cursor = 0
   let function_count = leb(sections.at(3), ~cursor)
-  Runtime { sections, strings, library, symbols, exports, instrument: symbols.contains("metric.liveFrames"), type_count, function_count }
+  // The boxed vector opcode is also used in resumption frames.
+  assert((gc["Vec"] ?? -1) == 0 and gc.contains("TypedRecord"))
+  Runtime { sections, strings, library, symbols, gc, type_names, function_names, exports, instrument: symbols.contains("metric.liveFrames"), type_count, function_count }
 
 fn split_table(bytes: Bytes, offset: i32) -> Array<String>
   var values = Array<String>()

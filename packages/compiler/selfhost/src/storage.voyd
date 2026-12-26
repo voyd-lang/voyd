@@ -1,0 +1,187 @@
+//! Only closed value layouts prove that a copy has no mutable storage to
+//! mark shared. Structural views can hide extra fields. A recursive edge
+//! is provisionally mutable until its entire shape has been inspected.
+use src::source::has_name
+use src::names::scalar
+use src::types::{ TypeInfo, field_index }
+use src::view::{ IR, ProgramCodegenView }
+
+pub obj Layout {
+  id: i32, ty: String, keys: Array<String>, lanes: Array<String>,
+  canonical: bool, shared: bool, count: i32
+}
+
+pub obj Reader { layout: i32, index: i32, lane: String }
+
+pub obj Storage {
+  types: Dict<String, TypeInfo>, immutable: Dict<String, bool>, tags: Dict<String, Array<String>>,
+  layouts: Array<Layout>, families: Dict<String, Array<i32>>, lenses: bool,
+  readers: Array<Reader>, accesses: Dict<Array<i32>, i32>, first_heap: i32, first_reader: i32
+}
+
+pub fn storage(view: ProgramCodegenView, { optimize: bool }) -> Storage
+  var plan = Storage {
+    types: Dict<String, TypeInfo>(), immutable: Dict<String, bool>(), tags: Dict<String, Array<String>>(),
+    layouts: [], families: Dict<String, Array<i32>>(), lenses: false, readers: [],
+    accesses: Dict<Array<i32>, i32>(), first_heap: 0, first_reader: 0
+  }
+  if optimize:
+    var aliases = Set<String>()
+    for info in view.types:
+      if info.canonical != "":
+        aliases.insert(info.canonical)
+      plan.types[info.id] = info
+    for info in view.types:
+      closed(~plan, info.id)
+      if info.kind == "union" and info.args.is_empty() and info.canonical == "" and nominal(plan, aliases, members: info.variants):
+        plan.tags[info.id] = info.variants
+    for f in view.functions:
+      inspect(~plan, f.body)
+  plan
+
+fn closed(~plan: Storage, id: String) -> bool
+  if plan.immutable.contains(id):
+    return plan.immutable[id] ?? false
+  plan.immutable[id] = false
+  match plan.types[id]
+    None: false
+    Some { value }:
+      let safe = immutable(~plan, value)
+      plan.immutable[id] = safe
+      safe
+
+fn immutable(~plan: Storage, info: TypeInfo) -> bool
+  if info.kind == "object":
+    for field in info.fields:
+      if not closed(~plan, field.ty):
+        return false
+    return true
+  if info.kind == "union":
+    for member in info.variants:
+      if not closed(~plan, member):
+        return false
+    return true
+  if info.kind == "builtin":
+    return has_name(["Bytes", "StringSlice", "Ref"], info.name)
+  info.kind == "primitive" or info.kind == "fn"
+
+// Erased generic constructors, codecs and reflected aliases allow more
+// than one run-time token for a member and require canonical lookup.
+fn nominal(plan: Storage, aliases: Set<String>, { members: Array<String> }) -> bool
+  for id in members:
+    match plan.types[id]
+      None: return false
+      Some { value }:
+        if value.kind != "object" or not value.args.is_empty() or value.representation != "" or value.canonical != "" or aliases.contains(id):
+          return false
+  true
+
+pub fn direct_tag(plan: Storage, ty: String, { member: String }) -> bool
+  match plan.tags[ty]
+    None: false
+    Some { value }: has_name(value, member)
+
+fn inspect(~plan: Storage, node: IR) -> void
+  if node.kind == "runtime":
+    if node.name == "lens":
+      plan.lenses = true
+    if node.name == "record":
+      register(~plan, node.ty, keys: node.labels)
+  for child in node.args:
+    inspect(~plan, child)
+
+// Keep one layout per written order. The declaration order is the best
+// candidate for a direct read, followed by the most common other order.
+pub fn register(~plan: Storage, ty: String, { keys: Array<String> }) -> i32
+  if keys.is_empty() or keys.len() > 1000 or has_name(keys, ""):
+    return -1
+  var family = plan.families[ty] ?? Array<i32>()
+  var id = layout_id(plan, ty, keys: keys)
+  if id >= 0:
+    var layout = plan.layouts.at(id)
+    layout.count += 1
+    plan.layouts[id] = layout
+  else:
+    let info = match plan.types[ty]
+      Some { value }: value
+      None: return -1
+    if (info.kind != "object" and info.kind != "record") or keys.len() != info.fields.len():
+      return -1
+    var lanes = Array<String>()
+    var canonical = true
+    var shared = true
+    var seen = Set<String>()
+    for key in keys:
+      let index = field_index(info, key)
+      if index < 0 or not seen.insert(key):
+        return -1
+      if index != lanes.len():
+        canonical = false
+      let field = info.fields.at(index)
+      let lane = if field.optional or not scalar(field.ty) then: "$ref" else: field.ty
+      if lane == "$ref":
+        shared = false
+      lanes.push(lane)
+    id = plan.layouts.len()
+    shared = shared or (plan.immutable[ty] ?? false)
+    plan.layouts.push(Layout { id, ty, keys, lanes, canonical, shared, count: 1 })
+    family.push(id)
+    plan.families[ty] = family
+  if family.at(0) != id:
+    let first = plan.layouts.at(family.at(0))
+    let order = plan.layouts.at(id)
+    if not first.canonical and (order.canonical or order.count > first.count):
+      var i = 1
+      while family.at(i) != id:
+        i += 1
+      family[i] = first.id
+      family[0] = id
+      plan.families[ty] = family
+  id
+
+pub fn layout_id(plan: Storage, ty: String, { keys: Array<String> }) -> i32
+  for index in (plan.families[ty] ?? Array<i32>()):
+    if plan.layouts.at(index).keys == keys:
+      return index
+  -1
+
+pub fn constructor(plan: Storage, value: IR) -> i32
+  let id = layout_id(plan, value.ty, keys: value.labels)
+  if id < 0:
+    return -1
+  let layout = plan.layouts.at(id)
+  var i = 0
+  for arg in value.args:
+    let lane = if scalar(arg.ty) then: arg.ty else: "$ref"
+    if layout.lanes.at(i) != lane:
+      return -1
+    i += 1
+  id
+
+// Allocate a reader only when it is used. Its checked cast can fail for
+// another field order, a different variant or a generic host record.
+pub fn reader(~plan: Storage, ty: String, { key: String, result: String }) -> i32
+  if result == "never" or result == "void":
+    return -1
+  let info = match plan.types[ty]
+    Some { value }: value
+    None: return -1
+  let variants = if info.kind == "union" then: info.variants else: [ty]
+  let lane = if scalar(result) then: result else: "$ref"
+  for variant in variants:
+    let family = plan.families[variant] ?? Array<i32>()
+    if family.is_empty():
+      continue
+    let id = family.at(0)
+    let layout = plan.layouts.at(id)
+    var i = -1
+    for name in layout.keys:
+      i += 1
+      if name != key or layout.lanes.at(i) != lane:
+        continue
+      let entry = [id, i]
+      if not plan.accesses.contains(entry):
+        plan.accesses[entry] = plan.first_reader + plan.readers.len()
+        plan.readers.push(Reader { layout: id, index: i, lane })
+      return plan.accesses[entry] ?? -1
+  -1

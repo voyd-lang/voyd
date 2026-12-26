@@ -101,6 +101,7 @@
   },
   "dependencies": {
     "@bytecodealliance/jco-transpile": "0.26.0",
+    "@jridgewell/sourcemap-codec": "^1.5.5",
     "@voyd-lang/compiler": "^0.3.1",
     "@voyd-lang/js-host": "^0.3.1",
     "@voyd-lang/lib": "^0.3.1",

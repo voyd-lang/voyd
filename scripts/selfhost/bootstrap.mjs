@@ -42,7 +42,12 @@ if (!values.install) {
 } else {
   // Consumers can feed this file straight to sdk.compile. Keep it out
   // of the compiler binary and off the normal browser execution path.
-  persist("sources", JSON.stringify(compilerOptions()), ".json");
+  // Rebuilds use the compiler's own output as the canonical fixed point.
+  persist(
+    "sources",
+    JSON.stringify({ ...compilerOptions(), optimizationLevel: "voyd" }),
+    ".json",
+  );
 }
 persist("runtime", runtime);
 if (instrumented) persist("runtime-instrumented", instrumented);

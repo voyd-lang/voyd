@@ -54,6 +54,8 @@ fn site_json(s: Site, operations: Array<Operation>) -> String
 
 fn description(info: TypeInfo, functions: Array<FunctionView>) -> String
   var result = "{\"name\":" + quoted(info.name) + ",\"kind\":" + quoted(info.kind)
+  if info.canonical != "":
+    result += ",\"canonical\":" + quoted(info.canonical)
   if info.doc != "":
     result += ",\"doc\":" + quoted(info.doc)
   if info.equality >= 0:

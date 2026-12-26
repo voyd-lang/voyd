@@ -1,6 +1,7 @@
 //! Reachable concrete functions are checked in a work queue. A function
 //! with an explicit return type can refer to itself before its body closes.
 use src::application::builtin
+use src::shapes::link_shapes
 use src::branches::{ bind_pattern, branches, loop_over, optional_access, propagate }
 use src::calls::call
 use src::closures::lambda
@@ -82,6 +83,7 @@ pub fn analyze(graph: Graph, { include_tests: bool, all_tests: bool = false }) -
   var types = Array<TypeInfo>()
   for id in w.types.order:
     types.push(describe(w.types, id))
+  link_shapes(w.types, ~types)
   var tables = Array<DispatchTable>()
   for dispatch in w.dispatches:
     tables.push(dispatch.table)

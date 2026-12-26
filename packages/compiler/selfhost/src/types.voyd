@@ -17,17 +17,17 @@ pub obj TypeInfo {
   id: String, kind: String, name: String, origin: i32, doc: String,
   args: Array<String>, fields: Array<Field>, variants: Array<String>,
   parents: Array<String>, equality: i32, hash: i32,
-  representation: String, reader: i32, writer: i32
+  canonical: String, representation: String, reader: i32, writer: i32
 }
 
 pub obj Types {
   graph: Graph, order: Array<String>, table: Dict<String, TypeInfo>,
-  aliases: Dict<String, String>, requirements: Dict<i32, i32>, diagnostics: Array<Diagnostic>, depth: i32
+  shapes: Array<String>, aliases: Dict<String, String>, requirements: Dict<i32, i32>, diagnostics: Array<Diagnostic>, depth: i32
 }
 
 pub fn types_for(graph: Graph) -> Types
   var types = Types {
-    graph, order: [], table: Dict<String, TypeInfo>(), aliases: Dict<String, String>(),
+    graph, order: [], shapes: [], table: Dict<String, TypeInfo>(), aliases: Dict<String, String>(),
     requirements: Dict<i32, i32>(), diagnostics: graph.diagnostics, depth: 0
   }
   for id in ["void", "bool", "i32", "i64", "f32", "f64", "String", "never"]:
@@ -38,7 +38,7 @@ pub fn types_for(graph: Graph) -> Types
 pub fn descriptor(id: String, { kind: String, name: String, origin: i32 = -1, args: Array<String> = [] }) -> TypeInfo
   TypeInfo {
     id, kind, name, origin, doc: "", args, fields: [], variants: [], parents: [],
-    equality: -1, hash: -1, representation: "", reader: -1, writer: -1
+    equality: -1, hash: -1, canonical: "", representation: "", reader: -1, writer: -1
   }
 
 pub fn put_type(~types: Types, info: TypeInfo) -> void

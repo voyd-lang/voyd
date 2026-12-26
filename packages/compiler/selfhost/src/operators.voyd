@@ -44,7 +44,7 @@ pub fn assign(~w: World, ~b: Body, { e: Expr }) -> IR
   if left.kind == "index" and e.name == "=":
     let member = node("field", left.span, name: "subscript_set", items: [left.items.at(0)])
     let args = [member, left.items.at(1), right]
-    let access = node("call", e.span, items: args, labels: ["", ""])
+    let access = node("call", left.span, items: args, labels: ["", ""])
     return call(~w, ~b, e: access, want: "void")
   let current = check(~w, ~b, e: left)
   var place = as_place(current)

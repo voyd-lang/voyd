@@ -73,13 +73,14 @@ export const loadSources = ({
   } = options;
   if (
     optimizationLevel !== undefined &&
-    !["none", "release"].includes(optimizationLevel)
+    !["none", "voyd", "release"].includes(optimizationLevel)
   ) {
     throw new SourceError(
       entryPath,
       `Unknown optimization level ${optimizationLevel}`,
     );
   }
+  const level = optimizationLevel ?? (optimize ? "release" : "none");
   const files = new Map<string, string>();
   for (const [path, source] of Object.entries(options.files ?? {})) {
     files.set(normalizePath(withExtension(path), sourceRoot), source);
@@ -108,10 +109,8 @@ export const loadSources = ({
         }
       }
     },
-    optimize:
-      optimizationLevel === undefined
-        ? optimize
-        : optimizationLevel === "release",
+    optimize: level !== "none",
+    optimizeWasm: level === "release",
     includeTests,
     testScope,
     instrument,

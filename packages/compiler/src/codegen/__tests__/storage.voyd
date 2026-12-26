@@ -69,6 +69,29 @@ fn replace_key(~d: Dict<i32, i32>) -> Lookup
   d.set(0, 2)
   Lookup { key: 0 }
 
+fn relay(d: Dict<i32, i32>, n: i32) -> Dict<i32, i32>
+  if n > 0:
+    return relay(d, n - 1)
+  d
+
+pub fn retain_result(n: i32) -> i32
+  var d = Dict<i32, i32>()
+  d.set(0, 9)
+  let saved = relay(d, n)
+  d.set(0, 1)
+  (saved[0] ?? -1) * 10 + (d[0] ?? -1)
+
+fn lookup_or(d: Dict<i32, i32>, { key: i32 = 0, fallback: i32 = -1 }) -> i32
+  d[key] ?? fallback
+
+pub fn defaults() -> i32
+  var d = Dict<i32, i32>()
+  d.set(0, 9)
+  let initial = lookup_or(d)
+  d.set(0, 1)
+  let before = lookup_or(d, fallback: replace_key(~d).key)
+  initial * 100 + before * 10 + (d[0] ?? -1)
+
 fn change(before: Dict<i32, i32>, ~d: Dict<i32, i32>) -> i32
   d.set(0, 3)
   before[0] ?? -1

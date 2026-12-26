@@ -11,7 +11,7 @@ pub obj Linked {
   layout: Layout, functions: Bytes, code: Bytes, program: ByteBuffer, start: Bytes, segments: i32
 }
 
-pub fn link_runtime(rt: Runtime, { program: Bytes, exports: Array<NamedFunction>, external: bool }) -> Linked
+pub fn link_runtime(rt: Runtime, { program: Bytes, exports: Array<NamedFunction>, external: bool, compact: bool, lazy: bool }) -> Linked
   let code = rt.sections.at(10)
   let declarations = rt.sections.at(3)
   var cursor = 0
@@ -26,10 +26,18 @@ pub fn link_runtime(rt: Runtime, { program: Bytes, exports: Array<NamedFunction>
     links.push(References { calls: [], segments: 0 })
     live.push(false)
 
+  // Both implementations have identical signatures. Choose the pair
+  // before closing the call graph, with no run-time width branch.
+  if compact:
+    for symbol in ["meta.word", "meta.init"]:
+      let wide = rt.symbols[symbol] ?? panic("Missing metadata accessor")
+      let narrow = rt.symbols[symbol + "16"] ?? panic("Missing compact accessor")
+      bodies[wide] = bodies.at(narrow)
   var pos = 0
   let initial = leb(rt.sections.at(8), ~pos)
   var pending = Array<i32>()
-  enqueue(~pending, ~live, index: initial)
+  if not lazy:
+    enqueue(~pending, ~live, index: initial)
   if external:
     // The reserved stub becomes an import at function index zero.
     enqueue(~pending, ~live, index: 0)
@@ -37,7 +45,7 @@ pub fn link_runtime(rt: Runtime, { program: Bytes, exports: Array<NamedFunction>
     enqueue(~pending, ~live, index: entry.index)
   let user = references(program, program: true)
   follow(~pending, ~live, bytes: program, calls: user.calls)
-  var segments = 2
+  var segments = 0
   var next = 0
   while next < pending.len():
     let index = pending.at(next)
@@ -68,7 +76,8 @@ pub fn link_runtime(rt: Runtime, { program: Bytes, exports: Array<NamedFunction>
       blob(~functions, body.as_bytes())
     i += 1
   var start = ByteBuffer()
-  unsigned(~start, mapped(layout, initial))
+  if not lazy:
+    unsigned(~start, mapped(layout, initial))
   Linked {
     layout, functions: types.as_bytes(), code: functions.as_bytes(), start: start.as_bytes(),
     program: relocate(program, layout, calls: user.calls), segments

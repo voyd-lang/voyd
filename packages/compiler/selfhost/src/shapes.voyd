@@ -17,6 +17,7 @@ obj Graph {
 pub fn shape(~w: World, ~b: Body, { ty: String, span: Span, probe: bool }) -> IR
   if probe and not check_data(~w, ty, op: "try_shape_of", span: span):
     return none_value(~w.types, span)
+  w.types.shapes.push(ty)
   var graph = Graph { span, body: b, definitions: [], indices: Dict<String, i32>(), steps: [] }
   let root = visit(~graph, w.types, ty: ty)
   var entries = Array<IR>()
@@ -117,3 +118,50 @@ fn fields(~g: Graph, types: Types, { info: TypeInfo, variant: bool }) -> IR
     items.push(record(span, "ShapeField", labels: ["name", "shape", "optional", "documentation"], args: values))
   let owner = if variant then: "ShapeVariant" else: "RecordShape"
   array(types, span, owner: owner, field: "fields", items: items)
+// Reflection descriptors can cross the host boundary as type tokens.
+// Keep the alias graph separate from semantic lookup and canonicalize
+// each spelling when the runtime inspects a variant tag.
+obj Aliases { names: Dict<String, String>, pending: Array<String> }
+
+fn register(~a: Aliases, id: String) -> String
+  if primitive_data(id):
+    return id
+  if not a.names.contains(id):
+    a.names[id] = "#shape" + decimal(a.pending.len())
+    a.pending.push(id)
+  a.names[id] ?? ""
+
+pub fn link_shapes(types: Types, ~result: Array<TypeInfo>) -> void
+  var aliases = Aliases { names: Dict<String, String>(), pending: [] }
+  for id in types.shapes:
+    register(~aliases, id)
+  var i = 0
+  while i < aliases.pending.len():
+    let id = aliases.pending.at(i)
+    i += 1
+    var info = describe(types, id)
+    if info.kind == "unknown":
+      continue
+    info.canonical = id
+    info.id = aliases.names[id] ?? ""
+    if info.representation != "":
+      info.representation = register(~aliases, info.representation)
+    else:
+      if info.kind == "union":
+        var variants = Array<String>()
+        for member in info.variants:
+          variants.push(register(~aliases, member))
+        info.variants = variants
+      if info.kind == "tuple" or (info.kind == "builtin" and info.name == "Array"):
+        var args = Array<String>()
+        for ty in info.args:
+          args.push(register(~aliases, ty))
+        info.args = args
+      if info.kind == "object" or info.kind == "record":
+        var fields = Array<Field>()
+        for field in info.fields:
+          var next = field
+          next.ty = register(~aliases, field.ty)
+          fields.push(next)
+        info.fields = fields
+    result.push(info)

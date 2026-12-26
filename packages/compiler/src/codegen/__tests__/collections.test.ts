@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { compile } from "../../pipeline.js";
+import { compile, levels } from "./fixture.js";
 import type { Artifact } from "../../semantics/codegen-view/index.js";
 import type { RuntimeExports } from "@voyd-lang/lib/wasm-exports.js";
 
@@ -30,6 +30,15 @@ pub fn read(items: Array<i32>, i: i32) -> i32
   match items[i]
     Some { value }: value
     None: -1
+
+pub fn combined(key: i32) -> i32
+  var prices = Dict<i32, i32>()
+  prices[0] = 40
+  let extras = [2].to_fixed_array()
+  let price = match prices[key]
+    None: 10
+    Some { value }: value
+  price + (extras[key] ?? 3)
 
 pub fn escape(items: Array<i32>, i: i32) -> Optional<i32>
   items.get(i)
@@ -179,16 +188,18 @@ pub fn byte(value: i32) -> i32
 
 type Exports = RuntimeExports & Record<string, (...args: unknown[]) => unknown>;
 
-describe.each([false, true])("collection storage (optimize %s)", (optimize) => {
+describe.each(levels)("collection storage (%s)", (level) => {
+  const optimize = level !== "none";
   let w: Exports;
   let artifact: Artifact;
   let wasmText: string;
 
-  beforeAll(() => {
-    const result = compile({
+  beforeAll(async () => {
+    const result = await compile({
       source,
       entryPath: "src/collections.voyd",
-      optimize,
+      level,
+      instrument: true,
       emitWasmText: true,
     });
     if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
@@ -225,9 +236,34 @@ describe.each([false, true])("collection storage (optimize %s)", (optimize) => {
     expect(artifact.strings[w.$type(w.escape(values, 3))]).toBe("None");
   });
 
+  it("fuses dictionary and fixed-array lookups, including a missing-first match", () => {
+    const lookups = artifact.sites.filter(
+      (s) =>
+        s.span.file.endsWith("src/collections.voyd") &&
+        ["prices[key]", "extras[key]"].includes(
+          source.slice(s.span.start, s.span.end),
+        ),
+    );
+    for (const op of [
+      "dict_index",
+      "dict_item",
+      "array_in_bounds",
+      "array_item",
+    ]) {
+      expect(
+        lookups.filter((s) => s.op === op),
+        op,
+      ).toHaveLength(optimize ? 1 : 0);
+    }
+    expect(w.combined(0)).toBe(42);
+    expect(w.combined(1)).toBe(13);
+  });
+
   it("protects a slice receiver only when an endpoint can mutate it", () => {
     const copies = artifact.sites
-      .filter((s) => s.op === "copy" && s.span.file === "src/collections.voyd")
+      .filter(
+        (s) => s.op === "copy" && s.span.file.endsWith("src/collections.voyd"),
+      )
       .map(({ span }) => span.start);
     expect(copies).toContain(source.indexOf("dirty[resize"));
     expect(copies).not.toContain(source.indexOf("clean[1..]"));

@@ -6,6 +6,8 @@ import type { RecordLayouts } from "./record-layouts.js";
 export interface Names {
   id(value: string): number;
   readonly layouts: RecordLayouts;
+  /** Type tokens and concrete storage layouts are supplied by the Voyd linker. */
+  readonly relocatable?: boolean;
   readonly instrument: boolean;
   readonly strings: readonly string[];
 }

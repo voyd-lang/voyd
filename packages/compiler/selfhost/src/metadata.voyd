@@ -15,14 +15,22 @@ pub obj Site {
 pub obj Metadata {
   strings: Array<String>, indices: Dict<String, i32>, sites: Array<Site>,
   functions: Array<String>, rows: ByteBuffer, addresses: Dict<Array<i32>, i32>,
-  tables: Array<DispatchTable>, operations: Array<Operation>
+  tables: Array<DispatchTable>, operations: Array<Operation>,
+  literals: Dict<i32, i32>, packed: Dict<String, String>, optimize: bool
 }
 
-pub fn metadata(runtime: Runtime, view: ProgramCodegenView) -> Metadata
+pub fn metadata(runtime: Runtime, view: ProgramCodegenView, { optimize: bool }) -> Metadata
   var m = Metadata {
     strings: [], indices: Dict<String, i32>(), sites: [], functions: [], rows: ByteBuffer(),
+    literals: Dict<i32, i32>(), packed: Dict<String, String>(), optimize,
     addresses: Dict<Array<i32>, i32>(), tables: view.tables, operations: view.operations
   }
+  if optimize:
+    for t in view.types:
+      if t.kind == "builtin" and (t.name == "Array" or t.name == "FixedArray") and t.args.len() == 1:
+        let element = t.args.at(0)
+        if scalar(element) and element != "bool":
+          m.packed[t.id] = element
   for value in runtime.strings:
     intern(~m, value)
   // Contiguous tokens allow a single active element segment for dispatch.
@@ -86,7 +94,7 @@ fn row(~m: Metadata, values: Array<i32>) -> i32
   let existing = m.addresses[values] ?? 0
   if existing > 0:
     return existing
-  let address = 8 + m.rows.len() / 4
+  let address = 9 + m.rows.len() / 4
   m.addresses[values] = address
   word(~m.rows, values.len())
   for value in values:
@@ -181,7 +189,7 @@ fn type_table(~m: Metadata, types: Array<TypeInfo>) -> i32
     let hash = if info.hash < 0 then: 0 else: m.indices[m.functions.at(info.hash)] ?? 0
     let values = [
       intern(~m, info.name), intern(~m, info.kind), tokens(~m, info.args),
-      row(~m, fields), variants(~m, info), 0, equality, hash
+      row(~m, fields), variants(~m, info), intern(~m, info.canonical), equality, hash, intern(~m, m.packed[info.id] ?? "")
     ]
     indexed(~entries, key: key, value: sparse(~m, values))
   row(~m, entries)
@@ -194,7 +202,9 @@ fn function_table(~m: Metadata, functions: Array<FunctionView>) -> i32
     indexed(~entries, key: id, value: sparse(~m, values))
   row(~m, entries)
 
-pub fn data_segments(~m: Metadata, view: ProgramCodegenView, { previous: Bytes, count: i32 }) -> Bytes
+pub obj Image { rows: Bytes, data: Bytes, compact: bool }
+
+pub fn image(~m: Metadata, view: ProgramCodegenView) -> Image
   let sites = site_table(~m)
   let types = type_table(~m, view.types)
   let functions = function_table(~m, view.functions)
@@ -213,12 +223,29 @@ pub fn data_segments(~m: Metadata, view: ProgramCodegenView, { previous: Bytes, 
     i += 1
   let indices = row(~m, positions)
   let strings = row(~m, offsets)
-  // Keep these eight words in sync with MetadataImage.address and meta.init.
-  let roots = [0, strings, sites, types, functions, indices, 8 + m.rows.len() / 4, data.len()]
+  // Keep roots 1..7 in sync with MetadataImage.address and meta.init.
+  // Word 8 sizes the source literal pool independently of all other tokens.
+  let roots = [0, strings, sites, types, functions, indices, 9 + m.rows.len() / 4, data.len(), m.literals.len()]
   var table = ByteBuffer()
   for value in roots:
     word(~table, value)
   table.extend(m.rows.as_bytes())
+  let rows = table.as_bytes()
+  let bytes = data.as_bytes()
+  if rows.len() <= 65535 * 4 and bytes.len() <= 65535:
+    var small = ByteBuffer()
+    var offset = 0
+    while offset < rows.len():
+      if rows.at(offset + 2) != 0 or rows.at(offset + 3) != 0:
+        break
+      small.push(rows.at(offset))
+      small.push(rows.at(offset + 1))
+      offset += 4
+    if offset == rows.len():
+      return Image { rows: small.as_bytes(), data: bytes, compact: true }
+  Image { rows, data: bytes, compact: false }
+
+pub fn data_segments(image: Image, { previous: Bytes, count: i32 }) -> Bytes
   var payload = ByteBuffer()
   // Keep the Unicode ranges only when a live codec formats data paths.
   var offset = 0
@@ -231,9 +258,9 @@ pub fn data_segments(~m: Metadata, view: ProgramCodegenView, { previous: Bytes, 
     read_blob(previous, ~offset)
     n += 1
   payload.push(1)
-  blob(~payload, table.as_bytes())
+  blob(~payload, image.rows)
   payload.push(1)
-  blob(~payload, data.as_bytes())
+  blob(~payload, image.data)
   while n < count:
     assert(leb(previous, ~offset) == 1)
     payload.push(1)

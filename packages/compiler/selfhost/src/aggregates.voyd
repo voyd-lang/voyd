@@ -1,0 +1,160 @@
+//! Flatten proven record flows into native parameters, locals and Wasm
+//! multi-value results. Keep the original checked signatures in reflection.
+use src::aggregate_flow::{ Bindings, Flow, analyze, expanded }
+use src::aggregate_sources::source
+use src::types::{ TypeInfo, field_index }
+use src::view::{ FunctionView, IR, ProgramCodegenView, get_slot, ir, project, sequence, set_slot }
+
+pub obj Native {
+  functions: Array<FunctionView>, results: Array<Array<String>>, blocks: Array<Array<String>>
+}
+
+obj Cursor { next: i32, blocks: Array<Array<String>>, first: i32, indices: Dict<String, i32> }
+obj Scope { bindings: Bindings, slots: Array<i32>, params: Array<String>, locals: Array<String> }
+
+pub fn native_functions(view: ProgramCodegenView, { optimize: bool, instrument: bool, first: i32 }) -> Native
+  var native = Native { functions: [], results: [], blocks: [] }
+  if not optimize:
+    for f in view.functions:
+      native.results.push(result(f))
+    native.functions = view.functions
+    return native
+  let flow = analyze(view, instrument: instrument)
+  var cursor = Cursor { next: flow.first, blocks: [], first, indices: Dict<String, i32>() }
+  var index = 0
+  for f in view.functions:
+    let own = flow.bindings.at(index)
+    index += 1
+    if f.suspending:
+      native.functions.push(f)
+      native.results.push(result(f))
+      continue
+    var scope = Scope { bindings: own, slots: [], params: [], locals: [] }
+    for ty in f.params:
+      allocate(~scope, flow, ty: ty, param: true)
+    for ty in f.locals:
+      allocate(~scope, flow, ty: ty, param: false)
+    var next = f
+    next.body = rewrite(~cursor, ~scope, flow: flow, node: f.body)
+    next.params = scope.params
+    next.locals = scope.locals
+    native.functions.push(next)
+    native.results.push(if expanded(flow, own.result) then: lanes(flow, f.result) else: result(f))
+  assert(cursor.next == flow.regions.len())
+  native.blocks = cursor.blocks
+  native
+
+fn result(f: FunctionView) -> Array<String>
+  if f.suspending:
+    return ["$outcome"]
+  if f.result == "void" or f.result == "never":
+    return []
+  [f.result]
+
+fn shape(flow: Flow, ty: String) -> TypeInfo
+  flow.input.shapes[ty] ?? panic("Missing scalar shape")
+
+fn lanes(flow: Flow, ty: String) -> Array<String>
+  var result = Array<String>()
+  for field in shape(flow, ty).fields:
+    result.push(field.ty)
+  result
+
+fn allocate(~s: Scope, flow: Flow, { ty: String, param: bool }) -> void
+  let part = s.bindings.slots.at(s.slots.len())
+  let values = if expanded(flow, part) then: lanes(flow, ty) else: [ty]
+  s.slots.push(s.params.len() + s.locals.len())
+  if param:
+    s.params.extend(values)
+  else:
+    s.locals.extend(values)
+
+fn save(~s: Scope, ~steps: Array<IR>, { value: IR }) -> IR
+  let slot = s.params.len() + s.locals.len()
+  s.locals.push(value.ty)
+  steps.push(set_slot(slot, value))
+  get_slot(value.span, slot, ty: value.ty)
+
+fn rewrite(~cursor: Cursor, ~s: Scope, { flow: Flow, node: IR }) -> IR
+  var live = false
+  if flow.input.shapes.contains(node.ty):
+    live = expanded(flow, cursor.next)
+    cursor.next += 1
+  let projection = node.kind == "runtime" and node.name == "field" and flow.input.shapes.contains(node.args.at(0).ty) and expanded(flow, cursor.next)
+  var value = node
+  var args = Array<IR>()
+  for arg in node.args:
+    args.push(rewrite(~cursor, ~s, flow: flow, node: arg))
+  value.args = args
+  if node.kind == "get" or node.kind == "set":
+    value.slot = s.slots.at(node.slot)
+    if node.kind == "get" and live:
+      var fields = Array<IR>()
+      for field in shape(flow, node.ty).fields:
+        fields.push(get_slot(node.span, value.slot + fields.len(), ty: field.ty))
+      return ir("lanes", node.span, ty: node.ty, name: "local", args: fields)
+    if node.kind == "set" and expanded(flow, s.bindings.slots.at(node.slot)):
+      value.kind = "store_lanes"
+      value.types = lanes(flow, args.at(0).ty)
+    return value
+  if projection:
+    let owner = args.at(0)
+    let info = shape(flow, owner.ty)
+    let index = field_index(info, node.labels.at(0))
+    if owner.kind == "lanes" and owner.name == "local":
+      return owner.args.at(index)
+    return ir("extract", node.span, ty: node.ty, args: [owner], slot: index, types: lanes(flow, owner.ty))
+  if node.kind == "runtime" and node.name == "constant":
+    let init = source(flow.input, value)
+    if init.kind == "literal":
+      return init
+    if live and init.name == "constant":
+      return unpack(~s, value, info: shape(flow, node.ty))
+  if not live:
+    return value
+  if node.kind == "runtime" and node.name == "copy":
+    return args.at(0)
+  if node.kind == "if":
+    let types = lanes(flow, value.ty)
+    value.kind = "select_lanes"
+    value.types = types
+    if types.len() > 1:
+      if not cursor.indices.contains(value.ty):
+        cursor.indices[value.ty] = cursor.first + cursor.blocks.len()
+        cursor.blocks.push(types)
+      value.slot = cursor.indices[value.ty] ?? -1
+    return value
+  let init = source(flow.input, value)
+  if init.kind == "runtime" and init.name == "record":
+    return construct(~s, init, info: shape(flow, node.ty))
+  value
+
+// Evaluating a reordered constructor directly in declaration order could
+// reorder traps and writes. Stage every initializer in written order first.
+fn construct(~s: Scope, node: IR, { info: TypeInfo }) -> IR
+  var ordered = true
+  for i in 0..<info.fields.len():
+    if info.fields.at(i).name != node.labels.at(i):
+      ordered = false
+  if ordered:
+    return ir("lanes", node.span, ty: node.ty, args: node.args)
+  var steps = Array<IR>()
+  var saved = Dict<String, IR>()
+  var i = 0
+  for arg in node.args:
+    saved[node.labels.at(i)] = save(~s, ~steps, value: arg)
+    i += 1
+  var fields = Array<IR>()
+  for field in info.fields:
+    fields.push(saved[field.name] ?? panic("Missing initializer"))
+  steps.push(ir("lanes", node.span, ty: node.ty, args: fields))
+  sequence(steps, node.span)
+
+fn unpack(~s: Scope, node: IR, { info: TypeInfo }) -> IR
+  var steps = Array<IR>()
+  let owner = save(~s, ~steps, value: node)
+  var fields = Array<IR>()
+  for field in info.fields:
+    fields.push(project(owner, field.name, ty: field.ty, span: node.span))
+  steps.push(ir("lanes", node.span, ty: node.ty, args: fields))
+  sequence(steps, node.span)

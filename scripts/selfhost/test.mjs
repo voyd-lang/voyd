@@ -28,6 +28,9 @@ run(
     "tests/conformance/src/conformance.test.ts",
     "tests/conformance/acceptance/language.test.ts",
     "tests/integration/src",
+    ...["aggregates", "collections", "storage", "emit"].map(
+      (suite) => `packages/compiler/src/codegen/__tests__/${suite}.test.ts`,
+    ),
     "apps/site/app/playground/program.test.ts",
     "--testTimeout",
     "60000",
@@ -37,7 +40,18 @@ run(
   env,
 );
 
-for (const mode of ["none", "release"]) {
+run(
+  [
+    "node_modules/vitest/vitest.mjs",
+    "run",
+    "packages/sdk/src/__tests__/sdk.test.ts",
+    "-t",
+    "maps a panic and its callers",
+  ],
+  env,
+);
+
+for (const mode of ["none", "voyd", "release"]) {
   run([
     "apps/cli/bin/vt.js",
     "test",

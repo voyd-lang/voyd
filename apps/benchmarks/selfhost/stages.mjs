@@ -7,10 +7,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import { root, revision } from "../runner/build.mjs";
 import { median } from "../runner/stats.mjs";
-import { commands, prepare } from "./build.mjs";
+import { commands, prepare, compilerFor } from "./build.mjs";
 import { generate } from "./corpus.mjs";
 
 // Each SDK resolves its matching compiler and Binaryen settings via local
@@ -57,13 +56,12 @@ export function compileTimes(name, quick) {
   return { ...timing, aot: { ...aot, medianMs: median(aot.times.slice(1)) } };
 }
 
-async function save(name) {
+async function save(name, backend = "seed") {
   const folder = directory(name);
-  const { counters } = await prepare(false);
+  const { counters } = await prepare(false, { backend, snapshot: folder });
   const [metrics] = await counters([
     { bindings: 4096, inputs: [generate(1024, 73)] },
   ]);
-  cpSync(join(root, "build/selfhost/baseline"), folder, { recursive: true });
   cpSync(
     join(import.meta.dirname, "compiler.voyd"),
     join(folder, "compiler.voyd"),
@@ -75,7 +73,7 @@ async function save(name) {
     for (const path of ["dist", "package.json"])
       cpSync(join(from, path), join(to, path), { recursive: true });
   }
-  const stage = { revision: revision(), metrics };
+  const stage = { revision: revision(), backend, metrics };
   writeFileSync(
     join(folder, "stage.json"),
     JSON.stringify(stage, null, 2) + "\n",
@@ -87,10 +85,13 @@ async function save(name) {
 // Binaryen and WebAssembly.compile. Import and filesystem I/O stay outside.
 async function compile(name, quick) {
   const folder = directory(name);
-  const { createSdk } = await import(
-    pathToFileURL(join(folder, "node_modules/@voyd-lang/sdk/dist/node.js"))
+  const { backend } = JSON.parse(
+    readFileSync(join(folder, "stage.json"), "utf8"),
   );
-  const sdk = createSdk({ compilerCache: "none" });
+  const buildProgram = await compilerFor(
+    backend,
+    join(folder, "node_modules/@voyd-lang/sdk/dist"),
+  );
   const entryPath = join(import.meta.dirname, "compiler.voyd");
   // Legacy builds can still be timed if the working copy reproduces them.
   const source = stageSource(folder) ?? readFileSync(entryPath, "utf8");
@@ -100,12 +101,7 @@ async function compile(name, quick) {
   const samples = quick ? 2 : 10;
   for (let i = 0; i < warmups + samples; ++i) {
     const start = performance.now();
-    const result = await sdk.compile({
-      entryPath,
-      source,
-      optimize: true,
-      instrument: false,
-    });
+    const result = await buildProgram({ entryPath, source, instrument: false });
     times.push(performance.now() - start);
     if (!result.success) throw Error(JSON.stringify(result.diagnostics));
     if (!expected.equals(result.wasm))
@@ -124,7 +120,7 @@ async function compile(name, quick) {
 
 if (process.argv[1] === import.meta.filename) {
   const [, , command, name, mode] = process.argv;
-  if (command === "save" && name) await save(name);
+  if (command === "save" && name) await save(name, mode);
   else if (command === "compile" && name) await compile(name, mode === "quick");
-  else throw Error("Expected save NAME or compile NAME");
+  else throw Error("Expected save NAME [seed|voyd|release] or compile NAME");
 }

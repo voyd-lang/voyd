@@ -39,6 +39,7 @@ import { tables } from "../../packages/compiler/src/codegen/wasm/tables.js";
 import {
   text,
   textAccess,
+  literalPool,
 } from "../../packages/compiler/src/codegen/wasm/text.js";
 import { frames } from "../../packages/compiler/src/codegen/continuations/frames.js";
 import { guards } from "../../packages/compiler/src/codegen/continuations/guards.js";
@@ -54,6 +55,7 @@ export function assembleRuntime({ instrument = false } = {}) {
     strings,
     layouts: new RecordLayouts(artifact, false),
     instrument,
+    relocatable: true,
     id(value) {
       const index = strings.indexOf(value);
       if (value.includes("\0")) throw new Error("Invalid runtime symbol");
@@ -67,6 +69,7 @@ export function assembleRuntime({ instrument = false } = {}) {
     base(names),
     instrument ? tableCounters() : "",
     textAccess,
+    literalPool("relocatable"),
     panics(names, true),
     calls(names),
     assertions(names),
@@ -114,7 +117,15 @@ export function assembleRuntime({ instrument = false } = {}) {
       new TextEncoder().encode(files.join("\0")),
     );
     if (!module.validate()) throw new Error("Invalid runtime object");
-    return module.emitBinary();
+    // The guest links concrete GC operations by type name. Binaryen can
+    // reorder type indices during serialization, so retain the name map.
+    const debug = binaryen.getDebugInfo();
+    try {
+      binaryen.setDebugInfo(true);
+      return module.emitBinary();
+    } finally {
+      binaryen.setDebugInfo(debug);
+    }
   } finally {
     module.dispose();
   }

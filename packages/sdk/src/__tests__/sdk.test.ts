@@ -20,6 +20,7 @@ import {
   type CompileResult,
   type TestEvent,
 } from "@voyd-lang/sdk";
+import { loadSelfHostedCompiler } from "@voyd-lang/sdk/selfhost";
 import { createSdk as createBrowserSdk } from "@voyd-lang/sdk/browser";
 
 const success = (result: CompileResult) => {
@@ -125,20 +126,21 @@ pub fn '$metric.liveFrames'() -> i32 = 42`,
   },
 );
 
-it.each([false, true])(
-  "maps a panic and its callers to the compiled source graph (optimize %s)",
-  async (optimize) => {
-    const result = success(
-      await createSdk().compile({
-        optimize,
-        files: {
-          "main.voyd":
-            "use src::inner::load\npub fn main() -> i32\n  let amount = load(43)\n  amount + 1",
-          "inner.voyd":
-            "fn invert(v: i32) -> i32\r\n  128 / v\r\npub fn load(n: i32) -> i32\r\n  invert(n - 43) + 1",
-        },
-      }),
-    );
+it.each(["none", "voyd", "release"] as const)(
+  "maps a panic and its callers to the compiled source graph (%s)",
+  async (optimizationLevel) => {
+    const stage = process.env.VOYD_SELFHOST_COMPILER;
+    const sdk = stage ? await loadSelfHostedCompiler(stage) : createSdk();
+    const result = await sdk.compile({
+      optimizationLevel,
+      files: {
+        "main.voyd":
+          "use src::inner::load\npub fn main() -> i32\n  let amount = load(43)\n  amount + 1",
+        "inner.voyd":
+          "fn invert(v: i32) -> i32\r\n  128 / v\r\npub fn load(n: i32) -> i32\r\n  invert(n - 43) + 1",
+      },
+    });
+    if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
     const error = await result
       .run({ entryName: "main" })
       .catch((cause: Error) => cause);

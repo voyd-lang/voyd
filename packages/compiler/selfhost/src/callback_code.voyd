@@ -3,6 +3,8 @@
 use src::callback_shape::{ Column, Layout, Shape }
 use src::emit::{ encode_body, vector }
 use src::metadata::intern
+use src::record_code::{ construct, header }
+use src::storage::{ register, reader }
 use src::view::FunctionView
 use src::wasm::{ Emitter, boxed, constant, helper, local, opcode, store, unbox }
 
@@ -27,7 +29,7 @@ pub fn start_entry(~em: Emitter, f: FunctionView, {
     if ty != "void":
       unbox(~out, em.runtime, ty: ty)
   for input in layout.arguments:
-    construct(~em, ~out, shape: input, first: 1, vectors: vectors)
+    construct_argument(~em, ~out, shape: input, first: 1, vectors: vectors)
   opcode(~out, 16, operand: em.runtime.function_count + index)
   var locals = Array<String>()
   var results = ["$outcome"]
@@ -54,28 +56,36 @@ pub fn writer_entry(~em: Emitter, column: Column, { name: String }) -> Auxiliary
   var out = ByteBuffer()
   local(~out, 0)
   local(~out, 1)
-  construct(~em, ~out, shape: column.element, first: 2, vectors: -1)
+  construct_argument(~em, ~out, shape: column.element, first: 2, vectors: -1)
   boxed(~out, em.runtime, ty: column.element.ty)
   helper(~out, em.runtime, name: "put")
   out.push(11)
   Auxiliary { name, params, results: [], body: encode_body([], out.as_bytes()) }
 
-fn construct(~em: Emitter, ~out: ByteBuffer, { shape: Shape, first: i32, vectors: i32 }) -> void
+fn construct_argument(~em: Emitter, ~out: ByteBuffer, { shape: Shape, first: i32, vectors: i32 }) -> void
   if shape.slot >= 0:
     local(~out, first + shape.slot)
     return
-  constant(~out, intern(~em.meta, shape.ty))
   if shape.vector >= 0:
+    constant(~out, intern(~em.meta, shape.ty))
     assert(vectors >= 0)
     local(~out, vectors + shape.vector)
     helper(~out, em.runtime, name: "array")
     return
+  let id = register(~em.storage, shape.ty, keys: shape.names)
+  if id >= 0:
+    header(~em, ~out, layout: em.storage.layouts.at(id))
+    for field in shape.fields:
+      construct_argument(~em, ~out, shape: field, first: first, vectors: vectors)
+    construct(~out, em.storage.first_heap + id)
+    return
+  constant(~out, intern(~em.meta, shape.ty))
   for key in shape.names:
     constant(~out, intern(~em.meta, key))
     boxed(~out, em.runtime, ty: "i32")
   vector(~out, shape.names.len())
   for field in shape.fields:
-    construct(~em, ~out, shape: field, first: first, vectors: vectors)
+    construct_argument(~em, ~out, shape: field, first: first, vectors: vectors)
     boxed(~out, em.runtime, ty: field.ty)
   vector(~out, shape.fields.len())
   helper(~out, em.runtime, name: "record")
@@ -93,7 +103,12 @@ fn project(~em: Emitter, ~out: ByteBuffer, ~locals: Array<String>, { shape: Shap
   var i = 0
   for child in shape.fields:
     local(~out, slot)
-    constant(~out, intern(~em.meta, shape.names.at(i)))
-    helper(~out, em.runtime, name: "recordField")
-    project(~em, ~out, ~locals, shape: child, first: first, raw: false)
+    let key = shape.names.at(i)
+    let target = reader(~em.storage, shape.ty, key: key, result: child.ty)
+    if target >= 0:
+      opcode(~out, 16, operand: target)
+    else:
+      constant(~out, intern(~em.meta, key))
+      helper(~out, em.runtime, name: "recordField")
+    project(~em, ~out, ~locals, shape: child, first: first, raw: target >= 0)
     i += 1

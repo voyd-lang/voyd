@@ -1,4 +1,5 @@
 import { SourceMap } from "node:module";
+import { inlineSourceMap } from "@voyd-lang/lib/wasm-sections.js";
 
 /** Show V8 frames from this Voyd module at their original call sites.
  * Preserve unmapped frames and the original error. Do not read any files
@@ -57,21 +58,9 @@ function sourceMap(wasm: Uint8Array | WebAssembly.Module) {
     "sourceMappingURL",
   );
   if (!section) return;
-  const data = new Uint8Array(section);
-  // The URL is prefixed by its length as a u32 in unsigned LEB128.
-  let length = 0;
-  for (let i = 0; i < Math.min(5, data.length); i++) {
-    const byte = data[i]!;
-    length += (byte & 0x7f) * 2 ** (7 * i);
-    if (byte & 0x80) continue;
-    if (length !== data.length - i - 1) return;
-    const url = new TextDecoder().decode(data.subarray(i + 1));
-    const prefix = "data:application/json;charset=utf-8,";
-    if (!url.startsWith(prefix)) return;
-    const map = new SourceMap(
-      JSON.parse(decodeURIComponent(url.slice(prefix.length))),
-    );
-    maps.set(module, map);
-    return map;
-  }
+  const map = new SourceMap(
+    JSON.parse(inlineSourceMap(new Uint8Array(section))),
+  );
+  maps.set(module, map);
+  return map;
 }

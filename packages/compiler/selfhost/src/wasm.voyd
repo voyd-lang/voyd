@@ -2,12 +2,13 @@
 use src::binary::{ Runtime, signed, unsigned }
 use src::metadata::{ Metadata, intern, panic_site }
 use src::names::scalar
+use src::storage::Storage
 use src::source::{ Diagnostic, Span, error }
-use src::source_map::Locations
+use src::source_map::{ Locations, mark }
 
 pub obj Emitter {
-  runtime: Runtime, meta: Metadata, diagnostics: Array<Diagnostic>,
-  locals: Array<String>, params: i32, locations: Locations
+  runtime: Runtime, meta: Metadata, storage: Storage, diagnostics: Array<Diagnostic>,
+  locals: Array<String>, params: i32, locations: Locations, recur: i32, nesting: i32
 }
 
 pub fn wasm_type(ty: String) -> i32
@@ -67,15 +68,19 @@ pub fn failed(~em: Emitter, span: Span, { message: String }) -> void
   if em.diagnostics.len() == 0:
     em.diagnostics.push(error(span, code: "emit", message: message))
 
-// Consume a boolean. An arithmetic fault must set a language panic marker
-// before trapping so that the hosts can distinguish it from an engine trap.
 pub fn guard(~em: Emitter, ~out: ByteBuffer, { span: Span, message: String = "Integer overflow" }) -> void
   let site = panic_site(~em.meta, span, message: message)
+  checked(~em, ~out, site: site, span: span, message: message)
+
+// Consume a boolean. Set a language panic marker before trapping so
+// that the hosts can distinguish a checked failure from an engine trap.
+pub fn checked(~em: Emitter, ~out: ByteBuffer, { site: i32, span: Span, message: String }) -> void
   let token = intern(~em.meta, message)
   out.push(4)
   out.push(64)
   constant(~out, site)
   constant(~out, token)
+  mark(~em.locations, out.len(), span: span)
   helper(~out, em.runtime, name: "fail")
   out.push(0)
   out.push(11)

@@ -9,7 +9,7 @@ type EntryArguments = { json: string; values: unknown[] };
 export type SourceOptions = {
   compiler?: string;
   opt?: boolean;
-  optLevel?: "none" | "release";
+  optLevel?: "none" | "voyd" | "release";
   pkgDir: string[];
 };
 export type PolicyOptions = ExecutionLimits & {
@@ -248,10 +248,10 @@ function source(command: Command) {
       ),
     )
     .addOption(
-      new Option("--opt-level <level>", "optimization level").choices([
-        "none",
-        "release",
-      ]),
+      new Option(
+        "--opt-level <level>",
+        "optimization level (release includes Binaryen)",
+      ).choices(["none", "voyd", "release"]),
     );
 }
 function authority(command: Command) {

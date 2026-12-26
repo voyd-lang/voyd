@@ -22,6 +22,20 @@ it("normalizes virtual paths and applies options consistently in Node and the br
       "dependency",
     );
     expect(input.optimize).toBe(false);
+    expect(input.optimizeWasm).toBe(false);
+    expect(load({ ...options, optimizationLevel: "voyd" })).toMatchObject({
+      optimize: true,
+      optimizeWasm: false,
+    });
+    for (const release of [
+      { optimizationLevel: "release" as const, optimize: false },
+      { optimize: true },
+    ]) {
+      expect(load({ source: "", ...release })).toMatchObject({
+        optimize: true,
+        optimizeWasm: true,
+      });
+    }
     expect(() => load({ ...options, roots: { std: "/foreign" } })).toThrow(
       /trusted/,
     );

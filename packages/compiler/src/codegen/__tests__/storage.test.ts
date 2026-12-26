@@ -1,7 +1,7 @@
 import { gcContinuations } from "../continuations/gc.js";
 import { readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
-import { compile } from "../../pipeline.js";
+import { compile, levels } from "./fixture.js";
 import { Program } from "../plan.js";
 import { runtimeExports } from "@voyd-lang/lib/wasm-exports.js";
 import binaryen from "binaryen";
@@ -10,19 +10,20 @@ import { link } from "../wasm/link.js";
 const source = readFileSync(new URL("./storage.voyd", import.meta.url), "utf8");
 type Functions = Record<string, (...args: unknown[]) => unknown>;
 
-describe.each([false, true])("WasmGC storage (optimize %s)", (optimize) => {
+describe.each(levels)("WasmGC storage (%s)", (level) => {
+  const optimize = level !== "none";
   let module: WebAssembly.Module;
   let tokens: readonly string[];
   let wasmText: string;
   let hereShape: number;
   let byteSite: number;
 
-  beforeAll(() => {
-    const result = compile({
+  beforeAll(async () => {
+    const result = await compile({
       source,
       entryPath: "src/storage.voyd",
       instrument: true,
-      optimize,
+      level,
       emitWasmText: true,
     });
     if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
@@ -44,6 +45,30 @@ describe.each([false, true])("WasmGC storage (optimize %s)", (optimize) => {
   // Fresh instances isolate measurement and panic state. The tests use the
   // module's own accessors, without the JavaScript adapter or a scheduler.
   const instance = () => new WebAssembly.Instance(module).exports as Functions;
+
+  if (level === "voyd") {
+    it("shares tags only for the same closed subject and caches byte view lanes", () => {
+      // Binaryen can inline these helpers. Inspect the linked module before that step.
+      const functions = wasmText.split("\n (func ");
+      const body = (name: string) => {
+        const fn = functions.find((f) =>
+          f.split("\n", 1)[0]!.includes(`::${name} `),
+        );
+        expect(fn, name).toBeDefined();
+        return fn!;
+      };
+      expect(body("classify").match(/\(call \$type\s/g)).toHaveLength(1);
+      expect(body("classify_pair").match(/\(call \$type\s/g)).toHaveLength(2);
+      expect(body("is_here")).toMatch(/\(call \$isType\s/);
+      expect(body("view_byte")).toMatch(/\(call \$bytes\.view\s/);
+      expect(body("view_byte")).toMatch(
+        /\((?:call \$bytes\.read|array\.get_u \$Bytes)\s/,
+      );
+      expect(body("view_byte")).not.toMatch(/\(call \$(?:bytes\.at|byteLen)\s/);
+      expect(body("relay")).toMatch(/\(loop\s/);
+      expect(body("relay")).not.toMatch(/\bcall [^\s]+::relay\s/);
+    });
+  }
 
   it("accounts for packed i32 columns, growth and two snapshot detachments", () => {
     const w = instance();
@@ -76,6 +101,19 @@ describe.each([false, true])("WasmGC storage (optimize %s)", (optimize) => {
     const retained = instance();
     expect(retained.retain()).toBe(98);
     expect(retained["$metric.fullTableCopies"]()).toBe(1);
+  });
+
+  it("reuses the tail frame and snapshots a returned table at its destination", () => {
+    const w = instance();
+    expect(w.retain_result(100_000)).toBe(91);
+    expect(w["$metric.fullTableCopies"]()).toBe(1);
+    expect(Number(w["$metric.peakLiveFrames"]())).toBeLessThan(10);
+  });
+
+  it("borrows across pure defaults and snapshots before an effectful labeled input", () => {
+    const w = instance();
+    expect(w.defaults()).toBe(912);
+    expect(w["$metric.fullTableCopies"]()).toBe(1);
   });
 
   it("snapshots before a write in a field receiver or an overlapping loan", () => {

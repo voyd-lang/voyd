@@ -38,7 +38,9 @@ export type {
   TestRunSummary,
 } from "./tests.js";
 
-export type OptimizationLevel = "none" | "release";
+/** "voyd" stops after language-specific lowering and linking.
+ * "release" also runs Binaryen over the linked module. */
+export type OptimizationLevel = "none" | "voyd" | "release";
 export type ModuleRoots = {
   src?: string;
   std?: string;

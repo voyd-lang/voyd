@@ -1,0 +1,225 @@
+//! Fixed-arity helpers consume native lanes. Keep erased inputs legal:
+//! the numeric helpers also accept an ordinary boxed host vector.
+use src::binary::{ signed, unsigned }
+use src::emit::emit
+use src::metadata::{ intern, site }
+use src::names::scalar
+use src::source::has_name
+use src::source_map::mark
+use src::view::IR
+use src::wasm::{ Emitter, boxed, checked, constant, helper, local, opcode, store, temporary, unbox }
+
+pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> bool
+  let op = value.name
+  let ty = value.ty
+  let args = value.args
+  let rt = em.runtime
+  if op == "array" or op == "array_new":
+    let width = em.meta.packed[ty] ?? ""
+    if width == "":
+      return false
+    for arg in args:
+      if arg.ty != width:
+        return false
+    let name = if
+      width == "i32": "Ints"
+      width == "i64": "Longs"
+      width == "f32": "Floats"
+      else: "Doubles"
+    let heap = rt.gc[name] ?? panic("Missing array heap type")
+    constant(~out, intern(~em.meta, ty))
+    fixed(~em, ~out, args: args, depth: depth, heap: heap)
+    helper(~out, rt, name: "array.wrap")
+    return true
+  if op == "array_len" or op == "deque_len" or op == "array_nonempty":
+    emit(~em, ~out, value: args.at(0), depth: depth)
+    helper(~out, rt, name: "size")
+    if op == "array_nonempty":
+      constant(~out, 0)
+      out.push(71)
+    return true
+  if op == "array_item" or op == "array_take_last" or op == "array_at":
+    if op == "array_at":
+      constant(~out, site(~em.meta, value))
+    else:
+      if rt.instrument:
+        site(~em.meta, value)
+    emit(~em, ~out, value: args.at(0), depth: depth)
+    emit(~em, ~out, value: args.at(1), depth: depth)
+    let action = if
+      op == "array_take_last": "take"
+      op == "array_at": "at"
+      else: "item"
+    mark(~em.locations, out.len(), span: value.span)
+    if numeric(em, ty):
+      helper(~out, rt, name: "array." + action + "." + ty)
+      return true
+    if op == "array_take_last":
+      constant(~out, 0)
+      helper(~out, rt, name: "ring.take")
+    else:
+      let safe = op == "array_at" and (em.storage.immutable[ty] ?? false)
+      helper(~out, rt, name: if safe then: "array.at.ref" else: "array." + action)
+    unbox(~out, rt, ty: ty)
+    return true
+  if op == "array_in_bounds" or op == "array_get" or op == "fixed_get":
+    if op != "array_in_bounds":
+      constant(~out, site(~em.meta, value))
+    else:
+      if rt.instrument:
+        site(~em.meta, value)
+    emit(~em, ~out, value: args.at(0), depth: depth)
+    emit(~em, ~out, value: args.at(1), depth: depth)
+    helper(~out, rt, name: if op == "array_in_bounds" then: "array.inBounds" else: "array.get")
+    return true
+  if op == "array_set" or op == "array_push" or op == "deque_push_back":
+    let item = args.at(args.len() - 1)
+    let native = op != "deque_push_back" and numeric(em, item.ty)
+    if op == "array_set":
+      constant(~out, site(~em.meta, value))
+    for arg in args:
+      emit(~em, ~out, value: arg, depth: depth)
+    if not native:
+      boxed(~out, rt, ty: item.ty)
+    mark(~em.locations, out.len(), span: value.span)
+    if op == "array_set":
+      helper(~out, rt, name: if native then: "array.set." + item.ty else: "array.set")
+    else:
+      let safe = op == "array_push" and not scalar(item.ty) and (em.storage.immutable[item.ty] ?? false)
+      let push = if
+        native: "array.push." + item.ty
+        safe: "array.push.ref"
+        else: "push"
+      helper(~out, rt, name: push)
+    return true
+  if op == "dict_len" or op == "set_len":
+    emit(~em, ~out, value: args.at(0), depth: depth)
+    helper(~out, rt, name: "table.size")
+    return true
+  if op == "dict_index" or op == "dict_contains" or op == "set_contains" or op == "dict_item":
+    if rt.instrument and (op == "dict_index" or op == "dict_item"):
+      site(~em.meta, value)
+    emit(~em, ~out, value: args.at(0), depth: depth)
+    emit(~em, ~out, value: args.at(1), depth: depth)
+    if op == "dict_item":
+      helper(~out, rt, name: "table.item")
+      unbox(~out, rt, ty: ty)
+    else:
+      boxed(~out, rt, ty: args.at(1).ty)
+      helper(~out, rt, name: "table.index")
+      if op != "dict_index":
+        constant(~out, 0)
+        out.push(78)
+    return true
+  if op == "dict_set" or op == "dict_try_insert" or op == "set_insert":
+    for arg in args:
+      emit(~em, ~out, value: arg, depth: depth)
+      boxed(~out, rt, ty: arg.ty)
+    if op == "set_insert":
+      boxed(~out, rt, ty: "void")
+    constant(~out, if op == "dict_set" then: 1 else: 0)
+    helper(~out, rt, name: "table.insert")
+    if op == "dict_set":
+      out.push(26)
+    return true
+  if op == "bytes_len" or op == "byte_buffer_len" or op == "string_byte_len":
+    emit(~em, ~out, value: args.at(0), depth: depth)
+    helper(~out, rt, name: "byteLen")
+    return true
+  if op == "bytes_at" and value.slot >= 0:
+    // A cached view has typed storage and its own logical length. Check
+    // that length at the original source site before adding the offset.
+    let access = site(~em.meta, value)
+    let index = temporary(~em, "i32")
+    emit(~em, ~out, value: args.at(1), depth: depth)
+    opcode(~out, 34, operand: index) // local.tee
+    local(~out, value.slot + 1)
+    out.push(79) // i32.ge_u catches negative indices too
+    checked(~em, ~out, site: access, span: value.span, message: "Bytes index out of bounds")
+    local(~out, args.at(0).slot)
+    local(~out, value.slot)
+    local(~out, index)
+    out.push(106) // i32.add
+    out.push(251)
+    opcode(~out, 13, operand: rt.gc["Bytes"] ?? panic("Missing byte storage")) // array.get_u
+    return true
+  if op == "bytes_at" or op == "byte_buffer_push" or op == "byte_buffer_extend":
+    if op != "byte_buffer_extend":
+      constant(~out, site(~em.meta, value))
+    for arg in args:
+      emit(~em, ~out, value: arg, depth: depth)
+    mark(~em.locations, out.len(), span: value.span)
+    let action = if
+      op == "bytes_at": "bytes.at"
+      op == "byte_buffer_push": "bytes.push"
+      else: "bytes.extend"
+    helper(~out, rt, name: action)
+    return true
+  if has_name(["string_to_string", "string_as_slice", "string_to_bytes", "string_slice_bytes", "bytes_slice", "byte_buffer_as_bytes"], op):
+    let slice = if slice_op(value) then: value else: args.at(0)
+    if slice_op(slice):
+      constant(~out, site(~em.meta, slice))
+      constant(~out, intern(~em.meta, ty))
+      for arg in slice.args:
+        emit(~em, ~out, value: arg, depth: depth)
+      constant(~out, if slice.name == "string_slice_bytes" then: 1 else: 0)
+      mark(~em.locations, out.len(), span: slice.span)
+      helper(~out, rt, name: "text.byteRange")
+    else:
+      constant(~out, intern(~em.meta, ty))
+      emit(~em, ~out, value: args.at(0), depth: depth)
+      helper(~out, rt, name: "text.cast")
+    return true
+  false
+
+fn slice_op(node: IR) -> bool
+  node.kind == "runtime" and (node.name == "string_slice_bytes" or node.name == "bytes_slice")
+
+fn numeric(em: Emitter, ty: String) -> bool
+  em.meta.optimize and ty != "bool" and scalar(ty)
+
+// Engines limit array.new_fixed to 10,000 operands. A longer literal
+// evaluates each chunk in order into an independent temporary.
+pub fn fixed(~em: Emitter, ~out: ByteBuffer, { args: Array<IR>, depth: i32, heap: i32 }) -> void
+  var slot = -1
+  if args.len() > 10000:
+    slot = temporary(~em, "$ref")
+    constant(~out, args.len())
+    out.push(251)
+    out.push(7)
+    unsigned(~out, heap)
+    store(~out, slot)
+  var start = 0
+  while true:
+    var end = args.len()
+    if slot >= 0:
+      local(~out, slot)
+      out.push(251)
+      out.push(22)
+      signed(~out, to_i64(heap))
+      constant(~out, start)
+      if end - start > 10000:
+        end = start + 10000
+    var i = start
+    while i < end:
+      let arg = args.at(i)
+      emit(~em, ~out, value: arg, depth: depth)
+      if heap == 0:
+        boxed(~out, em.runtime, ty: arg.ty)
+      i += 1
+    out.push(251)
+    out.push(8)
+    unsigned(~out, heap)
+    unsigned(~out, end - start)
+    if slot < 0:
+      return
+    constant(~out, 0)
+    constant(~out, end - start)
+    out.push(251)
+    out.push(17)
+    unsigned(~out, heap)
+    unsigned(~out, heap)
+    if end == args.len():
+      local(~out, slot)
+      return
+    start = end

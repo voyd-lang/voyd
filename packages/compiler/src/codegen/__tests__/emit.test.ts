@@ -1,7 +1,7 @@
 import { SourceMap } from "node:module";
 import { describe, expect, it } from "vitest";
 import { ABI_SECTION } from "@voyd-lang/lib/abi.js";
-import { compile } from "../../pipeline.js";
+import { compile, levels } from "./fixture.js";
 import type {
   FunctionView,
   IR,
@@ -86,12 +86,60 @@ function panic(w: Instance, run: () => unknown, expected: RegExp) {
   return site;
 }
 
-for (const optimize of [false, true]) {
-  describe(optimize ? "optimized" : "unoptimized", () => {
-    it("keeps constants, guarded updates and closed callbacks on the direct ABI", () => {
-      const result = compile({
+for (const level of levels) {
+  const optimize = level !== "none";
+  describe(level, () => {
+    if (optimize) {
+      it("pools source literals and widens the reflection image for large UTF-8 offsets", async () => {
+        for (const [text, array] of [
+          ["small", "Meta16"],
+          ["λ".repeat(32_768), "Ints"],
+        ] as const) {
+          const result = await compile({
+            entryPath: "src/main.voyd",
+            level,
+            emitWasmText: true,
+            source: `pub fn text() -> String = "${text}"`,
+          });
+          if (!result.success)
+            throw new Error(JSON.stringify(result.diagnostics));
+          expect(result.wasmText).toContain("(array.new_data $" + array + " ");
+          const w = instantiate(
+            new WebAssembly.Module(Uint8Array.from(result.wasm)),
+          );
+          const literal = w.text();
+          expect(w.text()).toBe(literal);
+          expect(w.$byteLen(literal)).toBe(Buffer.byteLength(text));
+          expect(w.$byte(literal, Buffer.byteLength(text) - 1)).toBe(
+            Buffer.from(text).at(-1),
+          );
+        }
+      });
+
+      it("initializes scalar diagnostics lazily and reuses them after reset", async () => {
+        const result = await compile({
+          entryPath: "src/main.voyd",
+          level,
+          emitWasmText: true,
+          source: "pub fn part(n: i32) -> i32 = 42 / n",
+        });
+        if (!result.success)
+          throw new Error(JSON.stringify(result.diagnostics));
+        expect(result.wasmText).not.toContain("(start ");
+        const w = instantiate(
+          new WebAssembly.Module(Uint8Array.from(result.wasm)),
+        );
+        for (let i = 0; i < 2; i++) {
+          expect(w.part(1)).toBe(42);
+          panic(w, () => w.part(0), /division by zero/i);
+        }
+      });
+    }
+
+    it("keeps constants, guarded updates and closed callbacks on the direct ABI", async () => {
+      const result = await compile({
         entryPath: "src/main.voyd",
-        optimize,
+        level,
         source: `obj Pair { x: i32, y: i32 }
 pub fn rotate(n: i32) -> i32
   var p = Pair { x: 1, y: 2 }
@@ -120,10 +168,10 @@ pub fn main() -> i32
       expect(w.rotate(2)).toBe(13);
     });
 
-    it("retains the generic callback ABI alongside a scalar entry for a host effect", () => {
-      const result = compile({
+    it("retains the generic callback ABI alongside a scalar entry for a host effect", async () => {
+      const result = await compile({
         entryPath: "src/main.voyd",
-        optimize,
+        level,
         source: `@effect(id: "test.job")
 trait Job
   @operation(id: "test.job.run")
@@ -182,7 +230,7 @@ pub fn main(offset: i32): Job -> i32
       }
     });
 
-    it("specializes value witnesses before planning direct and resumable calls", () => {
+    it("specializes value witnesses before planning direct and resumable calls", async () => {
       const source = `trait Score
   fn points(self) -> i32
 impl Score for i32
@@ -235,7 +283,11 @@ impl Hop for i32
     if self == 0 then: 42 else: go(self - 1)
 fn go(value: Hop) -> i32 = value.next()
 pub fn tail(n: i32) -> i32 = go(n)`;
-      const result = compile({ entryPath: "src/main.voyd", source, optimize });
+      const result = await compile({
+        entryPath: "src/main.voyd",
+        source,
+        level,
+      });
       if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
       const { artifact, wasm } = result;
       const w = instantiate(new WebAssembly.Module(Uint8Array.from(wasm)));
@@ -292,6 +344,62 @@ pub fn tail(n: i32) -> i32 = go(n)`;
       expect(source.slice(start, end)).toBe("value.compute(Wait::answer(1))");
     });
 
+    it("keeps bounded integer ranges in Wasm while respecting a selected iter override", async () => {
+      const build = async (source: string) => {
+        const result = await compile({
+          entryPath: "src/main.voyd",
+          source,
+          level,
+        });
+        if (!result.success)
+          throw new Error(JSON.stringify(result.diagnostics));
+        return new WebAssembly.Module(Uint8Array.from(result.wasm));
+      };
+      const sum = `pub fn sum(start: i32, end: i32) -> i32
+  var total = 0
+  for i in start..<end:
+    total += i
+  total`;
+      const native = await build(
+        sum +
+          `
+
+pub fn count(start: i64, end: i64) -> i32
+  var n = 0
+  for i in start..=end:
+    n += 1
+    if n > 3:
+      break
+    if i == end:
+      continue
+  n`,
+      );
+      // Neither width needs range allocation, boxing, nor iterator imports.
+      const exports = instantiate(native);
+      expect(exports).not.toHaveProperty("$resume");
+      expect(exports).not.toHaveProperty("$apply");
+      expect(exports).not.toHaveProperty("$vec");
+      expect(exports.sum!(-3, 1)).toBe(-6);
+      const max = (1n << 63n) - 1n;
+      expect(exports.count!(max - 1n, max)).toBe(2);
+      expect(exports.count!(max, max - 1n)).toBe(0);
+
+      const custom = await build(
+        sum +
+          `
+
+impl Range<i32>
+  fn iter(self) -> Iterator<i32>
+    [42].iter()`,
+      );
+      expect(instantiate(custom).sum!(3, 7)).toBe(42);
+    });
+  });
+}
+
+// These tests build TypeScript IR directly.
+for (const optimize of [false, true]) {
+  describe(optimize ? "optimized" : "unoptimized", () => {
     it("stores native arguments in WasmGC collections without runtime imports", () => {
       const types = ["i32", "bool", "i64", "f32", "f64", "String"];
       const functions = types.map((type) =>
@@ -327,57 +435,6 @@ pub fn tail(n: i32) -> i32 = go(n)`;
           values[i],
         );
       }
-    });
-
-    it("keeps bounded integer ranges in Wasm while respecting a selected iter override", () => {
-      const build = (source: string) => {
-        const result = compile({
-          entryPath: "src/main.voyd",
-          source,
-          optimize,
-        });
-        if (!result.success)
-          throw new Error(JSON.stringify(result.diagnostics));
-        return new WebAssembly.Module(Uint8Array.from(result.wasm));
-      };
-      const sum = `pub fn sum(start: i32, end: i32) -> i32
-  var total = 0
-  for i in start..<end:
-    total += i
-  total`;
-      const native = build(
-        sum +
-          `
-
-pub fn count(start: i64, end: i64) -> i32
-  var n = 0
-  for i in start..=end:
-    n += 1
-    if n > 3:
-      break
-    if i == end:
-      continue
-  n`,
-      );
-      // Neither width needs range allocation, boxing, nor iterator imports.
-      const exports = instantiate(native);
-      expect(exports).not.toHaveProperty("$resume");
-      expect(exports).not.toHaveProperty("$apply");
-      expect(exports).not.toHaveProperty("$vec");
-      expect(exports.sum!(-3, 1)).toBe(-6);
-      const max = (1n << 63n) - 1n;
-      expect(exports.count!(max - 1n, max)).toBe(2);
-      expect(exports.count!(max, max - 1n)).toBe(0);
-
-      const custom = build(
-        sum +
-          `
-
-impl Range<i32>
-  fn iter(self) -> Iterator<i32>
-    [42].iter()`,
-      );
-      expect(instantiate(custom).sum!(3, 7)).toBe(42);
     });
 
     it("promotes a local cell while preserving effects inside a nested assignment", () => {

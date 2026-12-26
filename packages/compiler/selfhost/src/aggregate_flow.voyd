@@ -1,0 +1,164 @@
+//! Connect each record expression to its producers and consumers.
+//! All members of a connected component must agree on one representation,
+//! including loop back edges, branch joins and mutually recursive calls.
+use src::aggregate_sources::{ Sources, constructor, sources }
+use src::types::field_index
+use src::view::{ IR, ProgramCodegenView }
+
+pub obj Region { ty: String, parent: i32, size: i32, boxed: bool, fresh: bool }
+pub obj Bindings { params: i32, slots: Array<i32>, result: i32 }
+pub obj Flow {
+  input: Sources, regions: Array<Region>, bindings: Array<Bindings>, first: i32
+}
+
+pub fn analyze(view: ProgramCodegenView, { instrument: bool }) -> Flow
+  let input = sources(view, instrument: instrument)
+  // Zero is the boxed boundary. A projection uses sink -1 because it
+  // consumes just one scalar and never retains the record itself.
+  let boxed = Region { ty: "", parent: 0, size: 0, boxed: true, fresh: false }
+  var flow = Flow { input, regions: [boxed], bindings: [], first: 0 }
+  var index = 0
+  for f in view.functions:
+    let fixed = input.fixed.contains(index)
+    var arity = f.params.len()
+    for ty in f.params:
+      match input.shapes[ty]
+        Some { value }: arity += value.fields.len() - 1
+        None: void
+    var slots = Array<i32>()
+    for ty in f.params:
+      slots.push(if fixed or arity > 1000 then: 0 else: region(~flow, ty))
+    for ty in f.locals:
+      slots.push(if f.suspending then: 0 else: region(~flow, ty))
+    let result = if fixed or input.constructors.contains(index) then: 0 else: region(~flow, f.result)
+    flow.bindings.push(Bindings { params: f.params.len(), slots, result })
+    index += 1
+  // Expression regions follow all slot regions, in preorder. The lowering
+  // walk consumes them in that same order without annotating the input IR.
+  flow.first = flow.regions.len()
+  index = 0
+  for f in view.functions:
+    if not f.suspending:
+      let own = flow.bindings.at(index)
+      visit(~flow, f.body, own: own, sink: own.result)
+    index += 1
+  flow
+
+fn region(~flow: Flow, ty: String) -> i32
+  if not flow.input.shapes.contains(ty):
+    return 0
+  let id = flow.regions.len()
+  flow.regions.push(Region { ty, parent: id, size: 1, boxed: false, fresh: false })
+  id
+
+fn root(flow: Flow, id: i32) -> i32
+  var result = id
+  while flow.regions.at(result).parent != result:
+    result = flow.regions.at(result).parent
+  result
+
+pub fn expanded(flow: Flow, id: i32) -> bool
+  if id <= 0:
+    return false
+  let value = flow.regions.at(root(flow, id))
+  value.fresh and not value.boxed
+
+fn mark(~flow: Flow, id: i32, { fresh: bool = false }) -> void
+  if id <= 0:
+    return
+  let index = root(flow, id)
+  var part = flow.regions.at(index)
+  if fresh:
+    part.fresh = true
+  else:
+    part.boxed = true
+  flow.regions[index] = part
+
+fn join(~flow: Flow, a: i32, { b: i32 }) -> void
+  if a == b:
+    return
+  if a == 0 or b == 0 or flow.regions.at(a).ty != flow.regions.at(b).ty:
+    mark(~flow, a)
+    mark(~flow, b)
+    return
+  let x = root(flow, a)
+  let y = root(flow, b)
+  if x == y:
+    return
+  let larger = flow.regions.at(x).size >= flow.regions.at(y).size
+  let parent = if larger then: x else: y
+  let child = if larger then: y else: x
+  var group = flow.regions.at(parent)
+  var other = flow.regions.at(child)
+  other.parent = parent
+  group.size += other.size
+  group.boxed = group.boxed or other.boxed
+  group.fresh = group.fresh or other.fresh
+  flow.regions[parent] = group
+  flow.regions[child] = other
+
+fn visit(~flow: Flow, node: IR, { own: Bindings, sink: i32 }) -> i32
+  let id = region(~flow, node.ty)
+  if sink >= 0 and node.ty != "never":
+    join(~flow, id, b: sink)
+  let args = node.args
+  if node.kind == "get":
+    join(~flow, id, b: own.slots.at(node.slot))
+    return id
+  if node.kind == "set":
+    let slot = own.slots.at(node.slot)
+    if node.slot < own.params or node.ty != "void":
+      mark(~flow, slot)
+      mark(~flow, id)
+    visit(~flow, args.at(0), own: own, sink: slot)
+    return id
+  if node.kind == "block" or node.kind == "if":
+    var i = 0
+    for arg in args:
+      let live = if node.kind == "block" then: i == args.len() - 1 else: i > 0
+      visit(~flow, arg, own: own, sink: if live then: id else: 0)
+      i += 1
+    return id
+  if node.kind == "return":
+    visit(~flow, args.at(0), own: own, sink: own.result)
+    return id
+  if node.kind == "call":
+    let target = flow.bindings.at(node.slot)
+    var i = 0
+    for arg in args:
+      let param = target.slots.at(i)
+      if arg.ty == "never":
+        mark(~flow, param)
+      visit(~flow, arg, own: own, sink: param)
+      i += 1
+    if id > 0 and constructor(flow.input, node):
+      mark(~flow, id, fresh: true)
+    else:
+      join(~flow, id, b: target.result)
+    return id
+  if node.kind == "runtime" and node.name == "field" and args.len() == 1:
+    let owner = args.at(0)
+    let part = visit(~flow, owner, own: own, sink: -1)
+    if part > 0:
+      let shape = flow.input.shapes[owner.ty] ?? panic("Missing scalar fields")
+      let index = field_index(shape, node.labels.at(0))
+      if index < 0 or shape.fields.at(index).ty != node.ty:
+        mark(~flow, part)
+    mark(~flow, id)
+    return id
+  if id > 0 and node.kind == "runtime":
+    if node.name == "copy" and args.len() == 1:
+      visit(~flow, args.at(0), own: own, sink: id)
+      return id
+    if constructor(flow.input, node):
+      mark(~flow, id, fresh: true)
+    else:
+      // A nominal constant can be unpacked after its guarded read.
+      let shape = flow.input.shapes[node.ty] ?? panic("Missing record type")
+      if node.name != "constant" or not args.is_empty() or shape.kind != "object":
+        mark(~flow, id)
+  else:
+    mark(~flow, id)
+  for arg in args:
+    visit(~flow, arg, own: own, sink: 0)
+  id

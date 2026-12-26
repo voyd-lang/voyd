@@ -1,7 +1,7 @@
 //! Select a result type after seeing every alternative. Two unrelated
 //! values can both fit a third value's structural or trait type, so a
 //! pairwise join would reject some valid programs or depend on order.
-use src::context::{ Body, World, snapshot }
+use src::context::{ Body, World }
 use src::dispatch::convert_value
 use src::names::base_name
 use src::source::{ Span, has_name }
@@ -84,7 +84,7 @@ fn convert_returns(~w: World, ~b: Body, { value: IR, expected: String }) -> IR
   while i < item.args.len():
     let child = convert_returns(~w, ~b, value: item.args.at(i), expected: expected)
     if (item.kind == "return" or escaping) and child.ty != expected:
-      item.args[i] = snapshot(convert_value(~w, ~b, value: child, expected: expected))
+      item.args[i] = convert_value(~w, ~b, value: child, expected: expected)
     else:
       item.args[i] = child
     i += 1

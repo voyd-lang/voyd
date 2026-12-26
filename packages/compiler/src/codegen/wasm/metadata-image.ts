@@ -101,7 +101,7 @@ export class MetadataImage {
       ? `(i32.sub (call $meta.word ${offsetsRow}) (i32.const 1))`
       : `(i32.const ${strings.length})`;
     return `
-      ${narrow ? "(type $Meta16 (array (mut i16)))" : ""}
+      ${narrow || this.relocatable ? "(type $Meta16 (array (mut i16)))" : ""}
       (data $meta.rows "${escapedBytes(bytes)}")
       (data $meta.strings "${this.relocatable ? "" : chunks.join("")}")
       (global $meta.words (mut (ref null ${array})) (ref.null ${array}))
@@ -113,6 +113,7 @@ export class MetadataImage {
           (array.new_data $Bytes $meta.strings (i32.const 0) ${this.address(offsets.at(-1)!, 7)}))
         (data.drop $meta.rows)
         (data.drop $meta.strings))
+      ${this.relocatable ? compactAccessors : ""}
       ${lazy ? "" : "(start $meta.init)"}
       (func $meta.word (param i32) (result i32)
         (${load} ${array} (global.get $meta.words) (local.get 0)))
@@ -134,7 +135,7 @@ export class MetadataImage {
           (br $search))
         unreachable)
       (func $literal (param $token i32) (result eqref) (local $offset i32)
-        ${lazy ? "(if (ref.is_null (global.get $meta.words)) (then (call $meta.init)))" : ""}
+        ${lazy || this.relocatable ? "(if (ref.is_null (global.get $meta.bytes)) (then (call $meta.init)))" : ""}
         (if (i32.ge_u (local.get $token) ${stringCount})
           (then (local.set $token (i32.const 0))))
         (local.set $offset (call $meta.get ${offsetsRow} (local.get $token)))
@@ -145,6 +146,25 @@ export class MetadataImage {
     `;
   }
 }
+
+// In a shared object the image width is known only at final link. The
+// linker selects these two bodies together and prunes the unused pair.
+// Root 6 is the number of words, root 7 the number of UTF-8 bytes.
+const compactAccessors = `
+  (global $meta.short (mut (ref null $Meta16)) (ref.null $Meta16))
+  (func $meta.init16
+    (global.set $meta.short
+      (array.new_data $Meta16 $meta.rows (i32.const 0)
+        (array.get_u $Meta16
+          (array.new_data $Meta16 $meta.rows (i32.const 12) (i32.const 1))
+          (i32.const 0))))
+    (global.set $meta.bytes
+      (array.new_data $Bytes $meta.strings (i32.const 0)
+        (call $meta.word (i32.const 7))))
+    (data.drop $meta.rows)
+    (data.drop $meta.strings))
+  (func $meta.word16 (param i32) (result i32)
+    (array.get_u $Meta16 (global.get $meta.short) (local.get 0)))`;
 
 function littleEndian(words: readonly number[], narrow: boolean) {
   const width = narrow ? 2 : 4;

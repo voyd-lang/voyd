@@ -1,4 +1,10 @@
 import binaryen from "binaryen";
+import {
+  customSection,
+  debugFile,
+  emitWithSections,
+  utf8,
+} from "@voyd-lang/lib/wasm-sections.js";
 import { ABI_SECTION, type Artifact, type Span } from "@voyd-lang/lib/abi.js";
 
 /** Source spans use JS offsets. Binaryen takes a one-based line and a
@@ -36,18 +42,8 @@ export class SourceLocations {
   }
 
   emitBinary(artifact: Artifact): Uint8Array {
-    const sections = [section(ABI_SECTION, utf8(JSON.stringify(artifact)))];
-    if (this.files.size) {
-      // Source-map offsets describe the code section. Appending custom
-      // sections leaves those offsets unchanged. Never embed source contents.
-      const { sourceMap } = this.mod.emitBinary("voyd.map");
-      if (!sourceMap) throw new Error("Missing Binaryen source map");
-      const url = utf8(
-        `data:application/json;charset=utf-8,${encodeURIComponent(sourceMap)}`,
-      );
-      sections.push(section("sourceMappingURL", lengthPrefixed(url)));
-    }
-    return concat([this.mod.emitBinary(), ...sections]);
+    const abi = customSection(ABI_SECTION, utf8(JSON.stringify(artifact)));
+    return emitWithSections(this.mod, [abi], this.files.size > 0);
   }
 
   private file(path: string) {
@@ -59,10 +55,7 @@ export class SourceLocations {
     for (let i = 0; i < source.length; i++) {
       if (source.charCodeAt(i) === 10) starts.push(i + 1);
     }
-    // Binaryen 125 writes source names directly into a quoted JSON string.
-    const index = this.mod.addDebugInfoFileName(
-      JSON.stringify(path).slice(1, -1),
-    );
+    const index = debugFile(this.mod, path);
     const file = { index, starts };
     this.files.set(path, file);
     return file;
@@ -78,45 +71,4 @@ function findLine(starts: number[], offset: number): number {
     else lo = mid;
   }
   return lo;
-}
-
-// Binaryen's JS custom-section API temporarily places the entire payload on
-// its fixed-size native stack. Append directly to support large debug data.
-function section(name: string, payload: Uint8Array): Uint8Array {
-  const label = lengthPrefixed(utf8(name));
-  return concat([
-    new Uint8Array([0]),
-    leb128(label.length + payload.length),
-    label,
-    payload,
-  ]);
-}
-
-function lengthPrefixed(data: Uint8Array): Uint8Array {
-  return concat([leb128(data.length), data]);
-}
-
-function leb128(value: number): Uint8Array {
-  const bytes: number[] = [];
-  while (value >= 128) {
-    bytes.push(0x80 | (value & 0x7f));
-    value >>>= 7;
-  }
-  return Uint8Array.from([...bytes, value]);
-}
-
-function utf8(text: string): Uint8Array {
-  return new TextEncoder().encode(text);
-}
-
-function concat(parts: Uint8Array[]): Uint8Array {
-  const bytes = new Uint8Array(
-    parts.reduce((total, part) => total + part.length, 0),
-  );
-  let offset = 0;
-  for (const part of parts) {
-    bytes.set(part, offset);
-    offset += part.length;
-  }
-  return bytes;
 }

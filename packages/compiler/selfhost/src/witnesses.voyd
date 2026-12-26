@@ -1,0 +1,113 @@
+//! Resolve a proven value witness before classifying call cycles. Keep
+//! mutable receivers behind their lens so replacements rebind every layer.
+use src::definitions::definitions
+use src::view::{ FunctionView, IR, ProgramCodegenView, get_slot, ir, operation, sequence, set_slot }
+
+obj Method {
+  params: i32, locals: Array<String>, definitions: Dict<i32, IR>, witnesses: Dict<i32, String>
+}
+
+pub fn specialize_traits(~view: ProgramCodegenView) -> void
+  if view.tables.is_empty():
+    return
+  var functions = Array<FunctionView>()
+  for f in view.functions:
+    var next = f
+    if dispatches(f.body):
+      var method = Method {
+        params: f.params.len(), locals: f.locals,
+        definitions: definitions(f.body), witnesses: Dict<i32, String>()
+      }
+      next.body = rewrite(~method, view, node: f.body)
+      next.locals = method.locals
+    functions.push(next)
+  view.functions = functions
+
+fn dispatches(node: IR) -> bool
+  if node.kind == "runtime" and node.name == "dispatch" and node.labels.at(0) != "mutable":
+    return true
+  for child in node.args:
+    if dispatches(child):
+      return true
+  false
+
+fn rewrite(~method: Method, view: ProgramCodegenView, { node: IR }) -> IR
+  if node.args.is_empty():
+    return node
+  var value = node
+  var args = Array<IR>()
+  for arg in node.args:
+    args.push(rewrite(~method, view, node: arg))
+  value.args = args
+  if node.kind != "runtime" or node.name != "dispatch" or node.labels.at(0) == "mutable":
+    return value
+  if args.at(0).ty == "$place":
+    return value
+  let table = view.tables.at(node.slot)
+  let known = outer(~method, args.at(0))
+  var index = 0
+  while index < table.witnesses.len() and table.witnesses.at(index) != known:
+    index += 1
+  let search = index == table.witnesses.len()
+  if search:
+    if table.witnesses.len() != 1:
+      return value
+    index = 0
+  let witness = table.witnesses.at(index)
+  let target = table.targets.at(index)
+  let f = view.functions.at(target)
+  if f.result != node.ty or f.params.len() != args.len() or f.params.at(0) != witness:
+    return value
+  var stage = false
+  var i = 1
+  while i < args.len():
+    let arg = args.at(i)
+    if arg.ty != f.params.at(i):
+      return value
+    if search and arg.kind != "get" and arg.kind != "literal":
+      stage = true
+    i += 1
+
+  // A raw entry can receive a malformed wrapper. Its failed lookup still
+  // follows every argument, including arguments that can suspend.
+  var items = Array<IR>()
+  if stage:
+    i = 0
+    while i < args.len():
+      let arg = args.at(i)
+      let slot = method.params + method.locals.len()
+      method.locals.push(arg.ty)
+      items.push(set_slot(slot, arg))
+      args[i] = get_slot(arg.span, slot, ty: arg.ty)
+      i += 1
+  var types = Array<String>()
+  if search:
+    types.push(witness)
+  args[0] = operation("trait_receiver", node.span, ty: witness, args: [args.at(0)], types: types)
+  items.push(ir("call", node.span, ty: node.ty, slot: target, args: args))
+  sequence(items, node.span)
+
+// A singleton table fixes the implementation, but the matching wrapper
+// may be nested. Only an exact outer witness skips the run-time search.
+fn outer(~method: Method, node: IR) -> String
+  if node.kind == "get" and node.slot >= method.params:
+    if not method.witnesses.contains(node.slot):
+      method.witnesses[node.slot] = ""
+      match method.definitions[node.slot]
+        Some { value }:
+          let name = outer(~method, value)
+          method.witnesses[node.slot] = name
+        None: void
+    return method.witnesses[node.slot] ?? ""
+  if node.kind == "block" and not node.args.is_empty():
+    return outer(~method, node.args.at(node.args.len() - 1))
+  if node.kind == "if":
+    let yes = outer(~method, node.args.at(1))
+    if yes != "" and yes == outer(~method, node.args.at(2)):
+      return yes
+  if node.kind == "runtime":
+    if node.name == "copy":
+      return outer(~method, node.args.at(0))
+    if node.name == "trait":
+      return node.types[0] ?? node.args.at(0).ty
+  ""

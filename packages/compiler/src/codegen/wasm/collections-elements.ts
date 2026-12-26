@@ -29,6 +29,13 @@ export function elements(r: Names, types: Types = {}): string {
     const width = packedElement(info);
     if (width) layouts.set(width, [...(layouts.get(width) ?? []), r.id(id)]);
   }
+  // A shared runtime includes every numeric width. Its caller supplies
+  // an element token only for exact built-in arrays with packed storage.
+  if (r.relocatable)
+    for (const width of widths) layouts.set(width, [r.id(width.type)]);
+  const resolveType = r.relocatable
+    ? "(local.set $type (call $meta.element (local.get $type)))"
+    : "";
   const each = (emit: (width: Width) => string) =>
     [...layouts.keys()].map(emit).join("\n");
   return `
@@ -37,6 +44,7 @@ export function elements(r: Names, types: Types = {}): string {
     ;; The public constructor and codecs supply a vector of boxed values.
     ;; Convert only exact built-in arrays and leave open or erased values alone.
     (func $slots.adopt (param $type i32) (param $items (ref $Vec)) (result (ref array))
+      ${resolveType}
       ${each((width) =>
         layouts
           .get(width)!
@@ -50,6 +58,7 @@ export function elements(r: Names, types: Types = {}): string {
       (local.get $items))
 
     (func $slots.forType (param $type i32) (param $n i32) (result (ref array))
+      ${resolveType}
       ${each((width) =>
         layouts
           .get(width)!

@@ -63,6 +63,7 @@ export function metadata(
     "meta.canonical": (t) => token(t.canonical),
     equality: (t) => token(t.equality),
     hash: (t) => token(t.hash),
+    ...(relocatable ? { "meta.element": () => 0 } : {}),
   });
   const functions = image.layout<Signature, string>({
     result: (f) => token(f.result),

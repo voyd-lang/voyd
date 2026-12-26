@@ -190,14 +190,14 @@ function append(r: Names): string {
 /** Each source literal is an immutable span over the module's byte pool.
  * Cache only the strings in the program, excluding reflection metadata.
  * A literal never owns the writable tail used by concatenation. */
-export function literalPool(count: number): string {
+export function literalPool(count: number | "relocatable"): string {
   if (!count) return "";
   return `
     (global $sourceLiterals (mut (ref null $Vec)) (ref.null $Vec))
     (func $sourceLiteral (param $token i32) (param $slot i32) (result eqref)
       (local $v eqref)
       (if (ref.is_null (global.get $sourceLiterals))
-        (then (global.set $sourceLiterals (array.new_default $Vec (i32.const ${count})))))
+        (then (global.set $sourceLiterals (array.new_default $Vec ${count === "relocatable" ? "(call $meta.word (i32.const 8))" : `(i32.const ${count})`}))))
       (local.set $v (array.get $Vec (global.get $sourceLiterals) (local.get $slot)))
       (if (ref.is_null (local.get $v))
         (then

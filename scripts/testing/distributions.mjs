@@ -231,8 +231,15 @@ const read = async (url: string) => new Uint8Array(await (await fetch(url)).arra
 export async function rebuild() {
   const [compiler, runtime] = await Promise.all([read(compilerUrl), read(runtimeUrl)]);
   const sdk = createSelfHostedCompiler({ compiler, runtime });
-  const result = await sdk.compile(sources);
+  const result = await sdk.compile({ ...sources, optimizationLevel: "voyd" });
   if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
+  const program = await sdk.compile({
+    source: "pub fn main(n: i32) -> i32 = [n, 2].at(0) + 2",
+    optimizationLevel: "release",
+  });
+  if (!program.success) throw new Error(JSON.stringify(program.diagnostics));
+  if (await program.run({ entryName: "main", args: [40] }) !== 42)
+    throw new Error("Wrong result from browser post-link output");
   return result.wasm.length === compiler.length && result.wasm.every((byte,i) => compiler[i] === byte);
 }
 `,
@@ -320,6 +327,17 @@ function checkConsumers() {
     );
   const output = run("run", "main.voyd", "--grant", "adapter:" + renderer);
   assert.equal(output.trim(), "2");
+  assert.equal(
+    run(
+      "run",
+      "main.voyd",
+      "--opt-level",
+      "voyd",
+      "--grant",
+      "adapter:" + renderer,
+    ).trim(),
+    "2",
+  );
   run("doc", "main.voyd", "--format", "json", "--out", "api.json");
   const api = JSON.parse(readFileSync(join(root, "api.json"), "utf8"));
   assert(api.modules[0].items.some((item) => item.name === "main"));

@@ -24,6 +24,8 @@ export type CompileOptions = {
   /** Compiler-owned trusted modules, by logical name (std::prelude etc.). */
   std?: Record<string, string>;
   optimize?: boolean;
+  /** Skip the final Binaryen passes when inspecting optimized Voyd lowering. */
+  optimizeWasm?: boolean;
   instrument?: boolean;
   emitWasmText?: boolean;
   includeTests?: boolean;

@@ -1,12 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { build, root } from "../runner/build.mjs";
 
-export async function prepare(profile) {
+export async function prepare(profile, { backend = "seed", snapshot } = {}) {
   build("voyd");
-  const { createSdk } = await import("@voyd-lang/sdk");
-  const sdk = createSdk();
+  const buildProgram = await compilerFor(backend);
   const entryPath = join(import.meta.dirname, "compiler.voyd");
   const source = readFileSync(entryPath, "utf8");
   const variants = { baseline: source };
@@ -15,18 +15,13 @@ export async function prepare(profile) {
     variants.combined = control(source, true, true, true);
   }
   async function compile(source, instrument = false) {
-    const result = await sdk.compile({
-      entryPath,
-      source,
-      optimize: true,
-      instrument,
-    });
+    const result = await buildProgram({ entryPath, source, instrument });
     if (!result.success) throw Error(JSON.stringify(result.diagnostics));
     return result;
   }
   const builds = {};
   for (const [name, text] of Object.entries(variants)) {
-    const folder = join(root, "build/selfhost", name);
+    const folder = snapshot ?? join(root, "build/selfhost", name);
     mkdirSync(folder, { recursive: true });
     const { wasm } = await compile(text);
     const file = join(folder, "compiler.wasm");
@@ -62,6 +57,25 @@ pub fn measure(source: String) -> i32
     return results;
   }
   return { builds, counters };
+}
+
+// Reload the exact same SDK and optimization mode for snapshot timing.
+export async function compilerFor(backend = "seed", sdkPath) {
+  if (!["seed", "voyd", "release"].includes(backend))
+    throw Error("Expected seed, voyd or release");
+  const seed = backend === "seed";
+  const specifier = sdkPath
+    ? pathToFileURL(join(sdkPath, seed ? "node.js" : "selfhost.js"))
+    : seed
+      ? "@voyd-lang/sdk"
+      : "@voyd-lang/sdk/selfhost";
+  const api = await import(specifier);
+  if (seed) {
+    const sdk = api.createSdk({ compilerCache: "none" });
+    return (options) => sdk.compile({ ...options, optimize: true });
+  }
+  const sdk = await api.loadSelfHostedCompiler();
+  return (options) => sdk.compile({ ...options, optimizationLevel: backend });
 }
 
 export function linkHosts(folder) {

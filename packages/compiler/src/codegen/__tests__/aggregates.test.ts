@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { compile } from "../../pipeline.js";
+import { compile, levels } from "./fixture.js";
 import type { Artifact } from "../../semantics/codegen-view/index.js";
 
 // Exercise both sides of the same private calling convention in one module.
@@ -67,69 +67,65 @@ pub fn wait(n: i32): Fetch -> i32
 
 type Exports = Record<string, (...args: unknown[]) => unknown>;
 
-describe.each([false, true])(
-  "record scalar replacement (optimize %s)",
-  (optimize) => {
-    let module: WebAssembly.Module;
-    let artifact: Artifact;
-    let text: string;
-    const instance = () => new WebAssembly.Instance(module).exports as Exports;
+describe.each(levels)("record scalar replacement (%s)", (level) => {
+  const optimize = level !== "none";
+  let module: WebAssembly.Module;
+  let artifact: Artifact;
+  let text: string;
+  const instance = () => new WebAssembly.Instance(module).exports as Exports;
 
-    beforeAll(() => {
-      const result = compile({
-        source,
-        entryPath: "src/aggregates.voyd",
-        optimize,
-        emitWasmText: true,
-      });
-      if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
-      module = new WebAssembly.Module(Uint8Array.from(result.wasm));
-      artifact = result.artifact;
-      text = result.wasmText!;
+  beforeAll(async () => {
+    const result = await compile({
+      source,
+      entryPath: "src/aggregates.voyd",
+      level,
+      emitWasmText: true,
     });
+    if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
+    module = new WebAssembly.Module(Uint8Array.from(result.wasm));
+    artifact = result.artifact;
+    text = result.wasmText!;
+  });
 
-    it("uses a private multivalue result and stages fields before replacing recursive parameters", () => {
-      const header = text
-        .split("\n")
-        .find((line) => line.includes("::rotate "));
-      expect(header).toBeDefined();
-      expect(header!.includes("(result i32 i32)")).toBe(optimize);
-      const w = instance();
-      expect(w.run(0)).toBe(-4);
-      expect(w.run(100_001)).toBe(-99_999);
-    });
+  it("uses a private multivalue result and stages fields before replacing recursive parameters", () => {
+    const header = text.split("\n").find((line) => line.includes("::rotate "));
+    expect(header).toBeDefined();
+    expect(header!.includes("(result i32 i32)")).toBe(optimize);
+    const w = instance();
+    expect(w.run(0)).toBe(-4);
+    expect(w.run(100_001)).toBe(-99_999);
+  });
 
-    it("preserves mixed scalar widths, signed zero and guarded initialization", () => {
-      const w = instance();
-      expect(w.mixed(2n)).toBe(-0);
-      expect(w.mixed(1n)).toBe(1);
-      expect(w.lazy(0)).toBe(3);
-      expect(() => w.lazy(1)).toThrow(WebAssembly.RuntimeError);
-      const { span } = artifact.sites[Number(w.$panicSite())]!;
-      expect(source.slice(span.start, span.end)).toBe("7 / 0");
-    });
+  it("preserves mixed scalar widths, signed zero and guarded initialization", () => {
+    const w = instance();
+    expect(w.mixed(2n)).toBe(-0);
+    expect(w.mixed(1n)).toBe(1);
+    expect(w.lazy(0)).toBe(3);
+    expect(() => w.lazy(1)).toThrow(WebAssembly.RuntimeError);
+    const { span } = artifact.sites[Number(w.$panicSite())]!;
+    expect(source.slice(span.start, span.end)).toBe("7 / 0");
+  });
 
-    it("retains initializer order and defaults, including traps in unread fields", () => {
-      const w = instance();
-      expect(w.ordered()).toBe(3403);
-      expect(w.trap(1)).toBe(42);
-      expect(() => w.trap(0)).toThrow(WebAssembly.RuntimeError);
-      const { span } = artifact.sites[Number(w.$panicSite())]!;
-      expect(source.slice(span.start, span.end)).toBe("1 / n");
-    });
+  it("retains initializer order and defaults, including traps in unread fields", () => {
+    const w = instance();
+    expect(w.ordered()).toBe(3403);
+    expect(w.trap(1)).toBe(42);
+    expect(() => w.trap(0)).toThrow(WebAssembly.RuntimeError);
+    const { span } = artifact.sites[Number(w.$panicSite())]!;
+    expect(source.slice(span.start, span.end)).toBe("1 / n");
+  });
 
-    it("keeps records boxed across exports, captures and a suspended argument", () => {
-      const w = instance();
-      const p = w.escaped(40);
-      expect(artifact.strings[Number(w.$type(p))]).toBe(
-        artifact.exports.escaped!.result,
-      );
-      expect(w.observe(p)).toBe(42);
-      expect(w.capture(41)).toBe(42);
-      const pending = w.wait(39);
-      expect(w.$status(pending)).toBe(1);
-      const result = w.$resume(pending, w["$box.i32"](2));
-      expect(w["$unbox.i32"](result)).toBe(42);
-    });
-  },
-);
+  it("keeps records boxed across exports, captures and a suspended argument", () => {
+    const w = instance();
+    const p = w.escaped(40);
+    expect(artifact.strings[Number(w.$type(p))]).toBe(
+      artifact.exports.escaped!.result,
+    );
+    expect(w.observe(p)).toBe(42);
+    expect(w.capture(41)).toBe(42);
+    const pending = w.wait(39);
+    expect(w.$status(pending)).toBe(1);
+    const result = w.$resume(pending, w["$box.i32"](2));
+    expect(w["$unbox.i32"](result)).toBe(42);
+  });
+});

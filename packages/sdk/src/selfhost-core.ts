@@ -159,13 +159,25 @@ export function createSelfHostedCore(
         const { diagnostics } = result;
         const analysis = analysisOf(compiled, diagnostics);
         if (!result.success) return { success: false, diagnostics, analysis };
+        const { wasm, wasmText } =
+          inputs.optimize && inputs.optimizeWasm !== false
+            ? (await import("./selfhost/post-link.js")).postLink(
+                result.wasm,
+                inputs.emitWasmText,
+              )
+            : {
+                wasm: result.wasm,
+                wasmText: inputs.emitWasmText
+                  ? await disassemble(result.wasm)
+                  : undefined,
+              };
         const module = await WebAssembly.compile(
-          result.wasm as Uint8Array<ArrayBuffer>,
+          wasm as Uint8Array<ArrayBuffer>,
         );
         const artifact = readArtifact(module);
         return {
           success: true,
-          wasm: result.wasm,
+          wasm,
           diagnostics,
           analysis,
           artifact,
@@ -181,9 +193,7 @@ export function createSelfHostedCore(
             );
             return { functions, declarations };
           },
-          ...(inputs.emitWasmText && {
-            wasmText: await disassemble(result.wasm),
-          }),
+          ...(wasmText !== undefined && { wasmText }),
           ...program(module, isolate),
         };
       } catch (error) {

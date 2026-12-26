@@ -1,11 +1,11 @@
 //! A mutable path is rooted in a particular slot. Field components make
 //! disjoint borrows of one object independent, including nested fields.
-use src::context::{ Body, World, binding }
+use src::context::{ Body, World, binding, snapshot }
 use src::flow::declared
 use src::relations::parents
 use src::source::{ Span, has_name, prefix }
 use src::types::{ Types, describe, fail, field_index }
-use src::view::IR
+use src::view::{ IR, set_slot }
 
 pub obj Place { slot: i32, name: String, field: String, span: Span, narrowed: bool }
 
@@ -51,3 +51,46 @@ pub fn check_field_store(~w: World, value: IR) -> void
     let pos = field_index(info, field)
     if pos >= 0 and not has_name(parents(w.types, info.fields.at(pos).ty), value.ty):
       fail(~w.types, value.span, code: "access", message: "The concrete field " + field + " can have a narrower type")
+
+// Parameters are read-only unless explicitly lent. An argument can use
+// the original value when subsequent evaluation cannot mutate its storage
+// and no handler or overlapping loan can reach it while the call runs.
+pub fn protect_arguments(~inputs: Array<IR>, b: Body, { loans: Array<Place>, staged: bool = false }) -> void
+  // A staged call evaluates supplied operands into slots in source order.
+  // Defaults can refer to those slots, including any writable parameters.
+  // Keep snapshots at the original evaluation sites when a write is possible.
+  var hazard = b.boundary.borrowed or (staged and not loans.is_empty())
+  var i = inputs.len()
+  while i > 0:
+    i -= 1
+    let item = inputs.at(i)
+    let input = if staged then: item.args.at(0) else: item
+    if input.ty != "$place" and (hazard or not independent(input, loans)):
+      let saved = snapshot(input)
+      inputs[i] = if staged then: set_slot(item.slot, saved) else: saved
+    hazard = hazard or not read_only(input)
+
+fn read_only(value: IR) -> bool
+  if value.kind == "get" or value.kind == "literal":
+    return true
+  if value.kind == "runtime":
+    if not has_name(["read", "field", "lens", "range"], value.name):
+      return false
+  else:
+    if value.kind != "unary" and value.kind != "binary":
+      return false
+  for arg in value.args:
+    if not read_only(arg):
+      return false
+  true
+
+fn independent(input: IR, loans: Array<Place>) -> bool
+  if loans.is_empty():
+    return true
+  let path = location(input)
+  if path.slot < 0:
+    return false
+  for loan in loans:
+    if loan.slot < 0 or overlaps(path, loan):
+      return false
+  true

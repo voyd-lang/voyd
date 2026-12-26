@@ -1,0 +1,134 @@
+//! Track the consumers of every slot and snapshot across direct calls.
+//! Vertex zero represents retention. A path to it means that the copy
+//! must survive. Read-only recursive components need no depth limit.
+use src::call_graph::{ Edge, solve }
+use src::definitions::definitions
+use src::names::primitive
+use src::source::has_name
+use src::view::{ FunctionView, IR, ProgramCodegenView }
+
+obj Graph {
+  edges: Array<Edge>, bases: Array<i32>, next: i32
+}
+obj Scope {
+  base: i32, params: i32, definitions: Dict<i32, IR>, stable: Dict<i32, bool>
+}
+obj Copies { id: i32, retained: Array<bool> }
+
+pub fn elide_snapshots(~view: ProgramCodegenView) -> void
+  var graph = Graph { edges: [], bases: [], next: 1 }
+  for f in view.functions:
+    graph.bases.push(graph.next)
+    graph.next += f.params.len() + f.locals.len()
+  let first = graph.next
+  var index = 0
+  for f in view.functions:
+    var scope = Scope {
+      base: graph.bases.at(index), params: f.params.len(),
+      definitions: definitions(f.body), stable: Dict<i32, bool>()
+    }
+    visit(~graph, ~scope, node: f.body, sink: 0)
+    index += 1
+  let retained = solve(graph.edges, [0], functions: graph.next, size: graph.next)
+  var copies = Copies { id: first, retained }
+  var updated = Array<FunctionView>()
+  for f in view.functions:
+    var next = f
+    next.body = rewrite(~copies, f.body)
+    updated.push(next)
+  view.functions = updated
+
+fn connect(~graph: Graph, input: i32, { sink: i32 }) -> void
+  if sink >= 0:
+    graph.edges.push(Edge { caller: input, target: sink, indirect: false })
+
+fn candidate(node: IR) -> bool
+  node.kind == "runtime" and node.name == "copy" and node.ty == node.args.at(0).ty
+
+// A sink of -1 observes its input without retaining it. Optional getters
+// have their own snapshot at the extraction boundary.
+fn visit(~graph: Graph, ~scope: Scope, { node: IR, sink: i32 }) -> void
+  if node.kind == "get":
+    connect(~graph, scope.base + node.slot, sink: sink)
+    return
+  if node.args.is_empty():
+    return
+  var receiver = 0
+  if candidate(node):
+    let id = graph.next
+    graph.next += 1
+    connect(~graph, id, sink: if immutable(~scope, node.args.at(0)) then: sink else: 0)
+    receiver = id
+  else:
+    if node.kind == "runtime":
+      if node.name == "field":
+        receiver = if primitive(node.ty) then: -1 else: sink
+      else:
+        if observer(node.name):
+          receiver = -1
+  var i = -1
+  for arg in node.args:
+    i += 1
+    var dest = 0
+    if node.kind == "call":
+      dest = graph.bases.at(node.slot) + i
+    if node.kind == "set":
+      dest = scope.base + node.slot
+    if node.kind == "block":
+      dest = if i == node.args.len() - 1 then: sink else: -1
+    if node.kind == "if":
+      dest = if i == 0 then: -1 else: sink
+    if node.kind == "runtime" and i == 0:
+      dest = receiver
+    visit(~graph, ~scope, node: arg, sink: dest)
+
+// A parameter is protected by its caller. Never borrow a writable place
+// even when all its consumers only read, since a later argument can write.
+fn immutable(~scope: Scope, node: IR) -> bool
+  if node.ty == "never":
+    return true
+  if node.kind == "if":
+    return immutable(~scope, node.args.at(1)) and immutable(~scope, node.args.at(2))
+  if node.kind == "block" and not node.args.is_empty():
+    return immutable(~scope, node.args.at(node.args.len() - 1))
+  if node.kind == "get":
+    if node.ty == "$place":
+      return false
+    if node.slot < scope.params:
+      return true
+    if not scope.stable.contains(node.slot):
+      scope.stable[node.slot] = false
+      match scope.definitions[node.slot]
+        Some { value }:
+          if value.kind != "unreachable":
+            let stable = immutable(~scope, value)
+            scope.stable[node.slot] = stable
+        None: void
+    return scope.stable[node.slot] ?? false
+  if node.kind != "runtime":
+    return false
+  node.name == "copy" or ((node.name == "field" or node.name == "array_item") and immutable(~scope, node.args.at(0)))
+
+fn rewrite(~copies: Copies, node: IR) -> IR
+  if node.args.is_empty():
+    return node
+  if candidate(node):
+    let keep = copies.retained.at(copies.id)
+    copies.id += 1
+    if not keep:
+      return rewrite(~copies, node.args.at(0))
+  var items = Array<IR>()
+  for arg in node.args:
+    items.push(rewrite(~copies, arg))
+  var result = node
+  result.args = items
+  result
+
+pub fn observer(name: String) -> bool
+  has_name([
+    "is", "array_len", "array_get", "array_at", "array_slice", "array_item",
+    "array_in_bounds", "fixed_new", "fixed_copy", "fixed_get", "dict_len",
+    "dict_get", "dict_keys", "dict_values", "dict_vacant", "dict_contains",
+    "set_len", "set_contains", "deque_len", "deque_front", "deque_back",
+    "bytes_len", "bytes_at", "byte_buffer_len", "string_byte_len"
+  ], name)
