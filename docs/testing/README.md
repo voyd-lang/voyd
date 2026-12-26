@@ -31,7 +31,8 @@ cargo test --manifest-path native/Cargo.toml --locked -p voyd-runner --lib
 | `npm test` | All deterministic workspace checks, root tooling, acceptance suite, source and built CLI, packaged bin layout, standalone server and VS Code server protocol |
 | `npm run test:uncached` | The same checks with forced workspace test execution |
 | `npm run test:affected` | Turbo's affected workspace test graph plus the mandatory root and distribution checks |
-| `npm run test:selfhost` | [Bootstrap the Voyd compiler](../../packages/compiler/selfhost/README.md), check byte equality, run conformance and measured acceptance, exercise SDK integration, then run package tests in both build modes |
+| `npm run test:selfhost` | [Bootstrap the Voyd compiler](../../packages/compiler/selfhost/README.md), check byte equality, compare optimized conformance and measured acceptance before and after Binaryen, exercise SDK and codegen, and run package tests at all three levels |
+| `npm run bench:selfhost` | [Compare optimized output](../../apps/benchmarks/README.md#compiler-optimization-parity) from the seed and the self-hosted compiler, including the cost of the SDK post-link step |
 | `npm run test:acceptance` | The language acceptance suite with the production SDK adapter |
 | `npm run test:native` | Build the Rust Wasmtime host, run cross-host conformance, effects, HTTP, CLI and standalone image checks |
 | `npm run test:adapters` | Generate and compile a provider, then run one Voyd test suite on Node and native with portable and linked implementations |

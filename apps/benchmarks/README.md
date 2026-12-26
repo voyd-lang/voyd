@@ -41,6 +41,24 @@ The default output is `apps/benchmarks/out/full` or `apps/benchmarks/out/quick`.
 
 Install toolchains for the selected languages and place them on PATH. The first Rust and Swift builds fetch their pinned dependencies. The suite was exercised with Rust 1.99, Swift 6.4, OpenJDK 21 and Go 1.27. On macOS, the runner looks for Homebrew's keg-only `openjdk@21` if `JAVA_HOME` is unset. Set `JAVA_HOME` explicitly to override discovery.
 
+## Compiler optimization parity
+
+`npm run bench:selfhost` builds the full compiler, the bytecode workload and the raytracer with the TypeScript seed and with the self-hosted compiler before and after Binaryen. It checks results and instrumented counters separately from timing. Use `npm run bench:selfhost -- --quick` for a smoke test. Raw samples go to `apps/benchmarks/out/selfhost-parity/`.
+
+For the V8 and Wasmtime comparison, install the [native prerequisites](../../native/README.md) and run these commands after the parity benchmark.
+
+```sh
+node apps/benchmarks/selfhost/stages.mjs save parity-seed seed
+node apps/benchmarks/selfhost/stages.mjs save parity-voyd voyd
+node apps/benchmarks/selfhost/stages.mjs save parity-release release
+node apps/benchmarks/selfhost/run.mjs --compare parity-seed,parity-voyd,parity-release --rounds 6 --out apps/benchmarks/out/selfhost-parity/engines
+node apps/benchmarks/selfhost/run.mjs --compare parity-seed,parity-voyd,parity-release --rounds 6 --through compile --out apps/benchmarks/out/selfhost-parity/through-compile
+```
+
+Run `node apps/benchmarks/selfhost/requests.mjs` to compare typed HTTP callbacks on Node and native Wasmtime. It needs loopback sockets and the native prerequisites. It checks the generated callback entries, runs the same [mixed workload](#effectful-and-json-requests) on each build, and verifies every response and customer lookup. Use `--quick` for smoke checks.
+
+The [parity report](results/selfhost-parity.md) separates SDK build cost, artifact sizes and the execution time of each resulting program.
+
 ## Self-hosting
 
 Run from the repository root with the Node workspace installed and the Rust toolchain used by the [native host](../../native/README.md). Cargo builds the locked release binaries. The first build may need to fetch dependencies.

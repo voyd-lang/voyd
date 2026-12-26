@@ -18,7 +18,11 @@ The checked program is the full language input to the backend. See `ProgramCodeg
 
 [Semantic analysis](../../packages/compiler/selfhost/src/semantics.voyd) closes the work queue and selects concrete implementations. [Reachability](../../packages/compiler/selfhost/src/reachable.voyd) retains targets and computes per-entry operations. The [Voyd linker](../../packages/compiler/selfhost/src/linker.voyd) accepts the checked view, source locations, build settings and an independently assembled runtime. It plans Wasm sections, numeric function indices and callback tables.
 
+With optimization enabled, [checked-view rewrites](../../packages/compiler/selfhost/src/optimize.voyd) specialize known witnesses and collection operations before following snapshot escapes across the call graph. The compiler then chooses calling conventions. [Aggregate analysis](../../packages/compiler/selfhost/src/aggregate_flow.voyd) can split a record into native lanes only if all producers and consumers agree. The original signatures remain available for reflection. [Storage planning](../../packages/compiler/selfhost/src/storage.voyd) chooses concrete layouts and fast field readers for boxed values.
+
 [Instruction selection](../../packages/compiler/selfhost/src/emit.voyd) writes Wasm binary instructions directly. [Suspension analysis](../../packages/compiler/selfhost/src/suspension.voyd) chooses which functions need a [control-flow graph](../../packages/compiler/selfhost/src/segments.voyd) and a [resumer](../../packages/compiler/selfhost/src/resumable.voyd). Both paths call the same runtime operations. The [runtime linker](../../packages/compiler/selfhost/src/runtime_link.voyd) removes unused helpers and adjusts calls, exports, start and element indices. The final binary includes its own [source map](../../packages/compiler/selfhost/src/source_map.voyd) and [artifact metadata](../../packages/compiler/selfhost/src/artifact.voyd).
+
+The guest returns a complete, executable module. For [release builds](../../packages/sdk/README.md#self-hosted-compiler), the SDK loads [Binaryen](../../packages/sdk/src/selfhost/post-link.ts) after linking and before compiling the returned module for the host. It preserves custom sections such as `voyd.2` and rebuilds the [source map](../../packages/sdk/src/selfhost/link-map.ts) at the new byte offsets. The CLI selects the level through the SDK. Bootstrap uses the guest's linked output so the same compiler can reproduce itself on Wasmtime.
 
 ## TypeScript seed backend
 
@@ -38,7 +42,7 @@ The [layout planner](../../packages/compiler/src/codegen/wasm/record-layouts.ts)
 
 A [byte view](../../packages/compiler/src/codegen/byte-views.ts) can stay in three Wasm locals when one store defines it and every use reads its length or an indexed byte. Each store refreshes the backing array, offset and length, even inside a loop. Each indexed read evaluates the index once and checks the logical length at the original source site. An escaping value or a suspended function keeps the tagged reference.
 
-[Release optimization](../../packages/lib/src/lib/binaryen-optimize.ts) uses Binaryen level 1 with shrinking disabled and a bounded inlining pass. The general and flexible inlining limits are 32, with 48 for a single caller. The compiler keeps `ring.replace` out of line so array growth and snapshot detachment stay separate from common append operations. The compiler restores process-wide settings even on failure. No source annotations or host configuration are required.
+[Release optimization](../../packages/lib/src/lib/binaryen-optimize.ts) uses Binaryen level 1 with shrinking disabled and a bounded inlining pass. The general and flexible inlining limits are 32, with 48 for a single caller. Both backends keep `ring.replace` out of line so array growth and snapshot detachment stay separate from common append operations. The SDK also keeps literal pool initialization in a shared helper and preserves checked calls that carry the only location of a potential failure. The optimizer restores process-wide settings even on failure. No source annotations or host configuration are required.
 
 ## Replacing continuation storage
 

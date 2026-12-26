@@ -4,6 +4,7 @@ These reports record measurements on the named machine and revisions. Each repor
 
 | Question | Reports |
 | --- | --- |
+| How closely does optimized self-hosted output match the TypeScript seed? | [Compiler optimization parity](selfhost-parity.md) |
 | How does Voyd perform as a compiler implementation language? | [Self-hosting workload and profiles](selfhost-performance.md), [seven compiler changes](selfhost-optimizations.md) |
 | How did the five experiments affect runtime and optimized compile time? | [Compiler and HTTP measurements](compiler-and-http.md), [mixed HTTP follow-up](mixed-followup.md) |
 | Why did we remove four-row writes? | [HTTP batching comparison](batching.md) |

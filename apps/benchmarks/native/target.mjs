@@ -5,8 +5,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { build, goBinary, goSchedulers, root } from "../runner/build.mjs";
 
-const folder = join(root, "build/native");
-const artifact = join(folder, "requests.wasm");
+const defaultFolder = join(root, "build/native");
 export const defaults = [
   "javascript",
   "node-wasm",
@@ -26,14 +25,20 @@ export async function prepareNative(names) {
   if (names.every((name) => goTargets.includes(name) || name === "javascript"))
     return;
   build("voyd");
-  mkdirSync(folder, { recursive: true });
   const { createSdk } = await import("@voyd-lang/sdk");
   const result = await createSdk().compile({
     entryPath: join(root, "voyd/requests.voyd"),
     optimize: true,
   });
   if (!result.success) throw Error(JSON.stringify(result.diagnostics));
-  writeFileSync(artifact, result.wasm);
+  linkRequests(names, result.wasm);
+}
+
+// Keep each compiler's Wasm and the native executable linked from it together.
+export function linkRequests(names, wasm, folder = defaultFolder) {
+  mkdirSync(folder, { recursive: true });
+  const artifact = join(folder, "requests.wasm");
+  writeFileSync(artifact, wasm);
   const cargo = (project, args = []) =>
     execFileSync(
       "cargo",
@@ -62,7 +67,10 @@ export async function prepareNative(names) {
         ? []
         : ["--no-default-features", "--features", "compiler"],
     );
-    copyFileSync(join(folder, "release/voyd-native-bench"), join(folder, name));
+    copyFileSync(
+      join(defaultFolder, "release/voyd-native-bench"),
+      join(folder, name),
+    );
   }
 }
 
@@ -80,13 +88,13 @@ async function snapshot(child) {
   }
 }
 
-export function nativeTarget(name, service) {
+export function nativeTarget(name, service, folder = defaultFolder) {
   if (name === "node-wasm")
     return {
       name,
       command: process.execPath,
       nodeResources: true,
-      args: ["native/node.mjs", service, artifact],
+      args: ["native/node.mjs", service, join(folder, "requests.wasm")],
     };
   return {
     name,

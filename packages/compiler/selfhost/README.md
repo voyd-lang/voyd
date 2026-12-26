@@ -75,6 +75,8 @@ A [request](src/modules.voyd) contains `entry`, `root`, an array of source files
 
 The [relocation reader](src/relocations.voyd) reads the instruction subset emitted by the compiler and the runtime assembler. Keep it in sync when introducing new opcodes. The runtime reserves the function tables for the application. Its globals contain no function references. The linker renumbers functions in their original order and preserves the encoded width of call operands. This keeps the offsets within each function valid for source maps.
 
+The version 2 runtime includes the GC type names and typed collection and record helpers. Use the matching runtime objects when replacing a compiler. The public `voyd.2` host ABI is unchanged.
+
 The private `voyd.runtime` section starts with a format version byte followed by the NUL-separated string table. Index zero holds the empty string. `voyd.library` contains alternating module names and source texts, also separated by NUL. If a change affects the layout of the reflection image or the meaning of runtime symbols, update the format in [compiler-assets.ts](../../lib/src/lib/compiler-assets.ts) and the Voyd object reader together. Both the SDK and the compiler reject incompatible versions even when the runtime was copied without its build manifest.
 
 ## Follow a compilation
@@ -87,9 +89,26 @@ The private `voyd.runtime` section starts with a format version byte followed by
 
 The [identifier tables](src/unicode_ranges.voyd) are frozen data. Regenerate them with `node scripts/selfhost/unicode.mjs` when updating the language's Unicode version.
 
+## Optimize a program
+
+The compiler's `optimize` flag enables the Voyd passes. These passes use the [checked view](src/view.voyd) to make decisions about representation, ownership, dispatch and control flow.
+
+| Decision | Implementation |
+| --- | --- |
+| Resolve known witnesses, fuse consumed lookups and pops, and lower cursors and ranges | [Witnesses](src/witnesses.voyd), [collections](src/collections.voyd) |
+| Drop unnecessary snapshots across calls and promote unaliased places | [Escape graph](src/snapshots.voyd), [local rewrites](src/optimize.voyd) |
+| Flatten private record flows through branches, loops, calls and multiple results | [Producers](src/aggregate_sources.voyd), [flow](src/aggregate_flow.voyd), [rewriting](src/aggregates.voyd) |
+| Choose native field layouts, guarded projections, lens updates and closed union tags | [Storage](src/storage.voyd), [record code](src/record_code.voyd) |
+| Specialize packed arrays, cache byte views and emit checked operations and tail loops | [Collection operations](src/collection_ops.voyd), [byte views](src/byte_views.voyd), [emission](src/emit.voyd) |
+| Specialize callback entry points, compact the reflection image and defer scalar initialization | [Callbacks](src/callback_code.voyd), [metadata](src/metadata.voyd), [linker](src/linker.voyd) |
+
+The [SDK](../../sdk/README.md#self-hosted-compiler) selects the final step. `--opt-level voyd` produces the guest's linked bytes. Bootstrap and the standalone Wasmtime compiler use this path. `--opt` and `--opt-level release` also run [Binaryen](../../sdk/src/selfhost/post-link.ts) on those bytes in the host. The guest can always rebuild itself without a host optimizer.
+
 ## Verify a change
 
 `npm run test:selfhost` builds the three stages and runs the existing conformance manifest, measured acceptance, SDK integration, browser worker examples and package tests. Integration includes local HTTP listeners. The [tooling regression](../../../scripts/testing/selfhost.test.ts) also rebuilds in a new process with imports of the seed and Binaryen blocked.
+
+The same code generation fixtures exercise the TypeScript seed under `npm test` and the Voyd compiler under `npm run test:selfhost`. Source-based checks exercise ordinary, Voyd-optimized and release builds. For optimized language cases, the [test adapter](../../../scripts/selfhost/conformance.ts) compares results, host interactions, failures and measured counters before and after Binaryen. `npm run bench:selfhost` checks the fixed point, bytecode workload and renderer against the seed. See [measurements and reproduction steps](../../../apps/benchmarks/results/selfhost-parity.md).
 
 The [additional suites](../../../docs/testing/README.md) have separate host prerequisites. To compile their fixtures with a particular stage, run
 
