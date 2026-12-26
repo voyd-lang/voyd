@@ -43,6 +43,8 @@ Install toolchains for the selected languages and place them on PATH. The first 
 
 ## Compiler optimization parity
 
+The [runtime port report](results/selfhost-runtime.md) compares matched SDK builds, cold and warm defaults, execution speed and CPU profiles.
+
 `npm run bench:selfhost` builds the full compiler, the bytecode workload and the raytracer through both SDKs at the `voyd` and `release` levels. It disables the seed parse cache, rotates the build order, excludes four warmups, and measures eight builds per combination. It checks results and instrumented counters separately from timing. Use `npm run bench:selfhost -- --quick` for a smoke test. Raw samples go to `apps/benchmarks/out/selfhost-parity/`.
 
 For the V8 and Wasmtime comparison, install the [native prerequisites](../../native/README.md) and run these commands after the parity benchmark.

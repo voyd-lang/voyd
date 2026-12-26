@@ -1,0 +1,413 @@
+{
+  "node": "v26.15.1",
+  "level": "voyd",
+  "compiler": "56074c1b1bbbbc8b4260085f86871f09ccd691e67d133dcbb05c3fa9819bbae9",
+  "source": "eae2ae871245d7e785a718badc1ef96208a87517f759adbe92a2046d94ad07a3",
+  "runs": 4,
+  "intervalMicros": 150,
+  "samples": 13096,
+  "self": [
+    {
+      "name": "record.share",
+      "self": 1280,
+      "inclusive": 1330
+    },
+    {
+      "name": "key.sameText",
+      "self": 1247,
+      "inclusive": 1247
+    },
+    {
+      "name": "(garbage collector)",
+      "self": 1213,
+      "inclusive": 1213
+    },
+    {
+      "name": "copy",
+      "self": 766,
+      "inclusive": 1841
+    },
+    {
+      "name": "sourceLiteral",
+      "self": 568,
+      "inclusive": 568
+    },
+    {
+      "name": "write",
+      "self": 327,
+      "inclusive": 752
+    },
+    {
+      "name": "key.mixBytes",
+      "self": 264,
+      "inclusive": 264
+    },
+    {
+      "name": "read",
+      "self": 255,
+      "inclusive": 454
+    },
+    {
+      "name": "meta.get",
+      "self": 242,
+      "inclusive": 242
+    },
+    {
+      "name": "cursor::look",
+      "self": 230,
+      "inclusive": 265
+    },
+    {
+      "name": "wasm-function[2287]",
+      "self": 225,
+      "inclusive": 225
+    },
+    {
+      "name": "table.probe",
+      "self": 185,
+      "inclusive": 413
+    },
+    {
+      "name": "field",
+      "self": 180,
+      "inclusive": 186
+    },
+    {
+      "name": "ring.repack",
+      "self": 167,
+      "inclusive": 489
+    },
+    {
+      "name": "text.extend",
+      "self": 141,
+      "inclusive": 141
+    },
+    {
+      "name": "decodeArtifact",
+      "self": 135,
+      "inclusive": 149
+    },
+    {
+      "name": "(anonymous)",
+      "self": 124,
+      "inclusive": 10370
+    },
+    {
+      "name": "slots.share",
+      "self": 116,
+      "inclusive": 796
+    },
+    {
+      "name": "record.get.42.0",
+      "self": 108,
+      "inclusive": 108
+    },
+    {
+      "name": "fields",
+      "self": 98,
+      "inclusive": 181
+    },
+    {
+      "name": "slots.adopt",
+      "self": 92,
+      "inclusive": 124
+    },
+    {
+      "name": "record.get.78.1",
+      "self": 83,
+      "inclusive": 83
+    },
+    {
+      "name": "table.slots",
+      "self": 81,
+      "inclusive": 81
+    },
+    {
+      "name": "read.indirect",
+      "self": 74,
+      "inclusive": 292
+    },
+    {
+      "name": "table.copyColumn",
+      "self": 74,
+      "inclusive": 74
+    },
+    {
+      "name": "ring.writable",
+      "self": 72,
+      "inclusive": 610
+    },
+    {
+      "name": "slots.load",
+      "self": 72,
+      "inclusive": 72
+    },
+    {
+      "name": "record.get.80.0",
+      "self": 71,
+      "inclusive": 71
+    },
+    {
+      "name": "slots.copy",
+      "self": 71,
+      "inclusive": 71
+    },
+    {
+      "name": "concat",
+      "self": 69,
+      "inclusive": 177
+    },
+    {
+      "name": "names::separator",
+      "self": 68,
+      "inclusive": 68
+    },
+    {
+      "name": "wasm-function[2251]",
+      "self": 68,
+      "inclusive": 68
+    },
+    {
+      "name": "lexer::step",
+      "self": 67,
+      "inclusive": 559
+    },
+    {
+      "name": "record.layout",
+      "self": 66,
+      "inclusive": 66
+    },
+    {
+      "name": "snapshots::rewrite",
+      "self": 66,
+      "inclusive": 226
+    },
+    {
+      "name": "names::base_name",
+      "self": 65,
+      "inclusive": 65
+    },
+    {
+      "name": "wasm-function[2112]",
+      "self": 63,
+      "inclusive": 63
+    },
+    {
+      "name": "record.get.42.5",
+      "self": 63,
+      "inclusive": 63
+    },
+    {
+      "name": "cursor::done",
+      "self": 61,
+      "inclusive": 148
+    },
+    {
+      "name": "definitions::collect",
+      "self": 58,
+      "inclusive": 93
+    }
+  ],
+  "inclusive": [
+    {
+      "name": "(root)",
+      "self": 0,
+      "inclusive": 13096
+    },
+    {
+      "name": "(anonymous)",
+      "self": 124,
+      "inclusive": 10370
+    },
+    {
+      "name": "execute",
+      "self": 0,
+      "inclusive": 10356
+    },
+    {
+      "name": "drive",
+      "self": 0,
+      "inclusive": 10178
+    },
+    {
+      "name": "advance",
+      "self": 0,
+      "inclusive": 9957
+    },
+    {
+      "name": "js-to-wasm::i",
+      "self": 1,
+      "inclusive": 9866
+    },
+    {
+      "name": "resume",
+      "self": 0,
+      "inclusive": 9850
+    },
+    {
+      "name": "compiler::compile_project",
+      "self": 0,
+      "inclusive": 6171
+    },
+    {
+      "name": "loader::load",
+      "self": 0,
+      "inclusive": 3683
+    },
+    {
+      "name": "semantics::analyze",
+      "self": 3,
+      "inclusive": 3483
+    },
+    {
+      "name": "semantics::check_program",
+      "self": 2,
+      "inclusive": 3033
+    },
+    {
+      "name": "linker::assemble",
+      "self": 2,
+      "inclusive": 2682
+    },
+    {
+      "name": "compiler::build",
+      "self": 0,
+      "inclusive": 2682
+    },
+    {
+      "name": "modules::advance",
+      "self": 1,
+      "inclusive": 2555
+    },
+    {
+      "name": "parser::parse",
+      "self": 0,
+      "inclusive": 2412
+    },
+    {
+      "name": "semantics::check_target",
+      "self": 2,
+      "inclusive": 2234
+    },
+    {
+      "name": "semantics::check",
+      "self": 29,
+      "inclusive": 2114
+    },
+    {
+      "name": "semantics::check_block",
+      "self": 4,
+      "inclusive": 2104
+    },
+    {
+      "name": "copy",
+      "self": 766,
+      "inclusive": 1841
+    },
+    {
+      "name": "calls::call",
+      "self": 22,
+      "inclusive": 1535
+    },
+    {
+      "name": "record.share",
+      "self": 1280,
+      "inclusive": 1330
+    },
+    {
+      "name": "key.sameText",
+      "self": 1247,
+      "inclusive": 1247
+    },
+    {
+      "name": "lexer::lex",
+      "self": 1,
+      "inclusive": 1244
+    },
+    {
+      "name": "lexer::scan",
+      "self": 52,
+      "inclusive": 1230
+    },
+    {
+      "name": "(garbage collector)",
+      "self": 1213,
+      "inclusive": 1213
+    },
+    {
+      "name": "branches::branches",
+      "self": 1,
+      "inclusive": 1194
+    },
+    {
+      "name": "parser::declaration",
+      "self": 0,
+      "inclusive": 1166
+    },
+    {
+      "name": "table.insert",
+      "self": 5,
+      "inclusive": 1144
+    },
+    {
+      "name": "parser::function_decl",
+      "self": 0,
+      "inclusive": 1099
+    },
+    {
+      "name": "imports::bind_imports",
+      "self": 0,
+      "inclusive": 1086
+    },
+    {
+      "name": "modules::finish",
+      "self": 0,
+      "inclusive": 1086
+    },
+    {
+      "name": "optimize::optimize_functions",
+      "self": 0,
+      "inclusive": 1058
+    },
+    {
+      "name": "semantics::lower",
+      "self": 23,
+      "inclusive": 1052
+    },
+    {
+      "name": "expressions::block",
+      "self": 2,
+      "inclusive": 1027
+    },
+    {
+      "name": "expressions::infix",
+      "self": 5,
+      "inclusive": 1017
+    },
+    {
+      "name": "imports::bind",
+      "self": 3,
+      "inclusive": 1013
+    },
+    {
+      "name": "table.add",
+      "self": 6,
+      "inclusive": 989
+    },
+    {
+      "name": "table.resize",
+      "self": 11,
+      "inclusive": 980
+    },
+    {
+      "name": "expressions::primary",
+      "self": 6,
+      "inclusive": 827
+    },
+    {
+      "name": "slots.share",
+      "self": 116,
+      "inclusive": 796
+    }
+  ]
+}
