@@ -8,7 +8,7 @@ import { assign, binary } from "./operators.js";
 import { parameterInput, mergedInput } from "./callback-inputs.js";
 import { retainRows } from "./callbacks.js";
 import type { Forwarding, Mask } from "./requirements.js";
-import { lexicalExit, type ExitKind } from "./exits.js";
+import { finishReturns, lexicalExit, type ExitKind } from "./exits.js";
 import { handle, type Continuation } from "./effects.js";
 import { lambda, functionValue } from "./functions.js";
 import { construct } from "./construction.js";
@@ -148,6 +148,7 @@ export class Body {
   enclosing?: Body;
   exits = new Map<ExitKind, Ty>();
   returns: Pick<Value, "type" | "input">[] = [];
+  inferredReturns: { value: Value; exit: IR }[] = [];
   get owner(): Body {
     return this.enclosing?.owner ?? this;
   }
@@ -221,6 +222,7 @@ export class Body {
             v.ir.span,
           )
         : v.type;
+    finishReturns(this, fn.result);
     if (fn.result.id !== "void") {
       fn.resultInput = mergedInput([...this.returns, v]);
       v = this.coerce(v, fn.result, v.ir.span);

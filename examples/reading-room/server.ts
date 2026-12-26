@@ -1,4 +1,5 @@
-import { createSdk } from "@voyd-lang/sdk";
+import type { VoydSdk } from "@voyd-lang/sdk";
+import { loadSelfHostedCompiler } from "@voyd-lang/sdk/selfhost";
 import { build } from "vite";
 import { join } from "node:path";
 
@@ -10,6 +11,7 @@ const packageMode =
 /** Bundle only the browser code. The SDK compiles and runs the Voyd application. */
 export async function serveReadingRoom(
   options: { port?: number; optimize?: boolean } = {},
+  sdk?: Pick<VoydSdk<unknown>, "serveWebApp">,
 ) {
   const root = import.meta.dirname;
   const bundle = await build({
@@ -30,7 +32,8 @@ export async function serveReadingRoom(
   );
   if (client?.type !== "chunk") throw new Error("Missing browser entry");
 
-  const server = await createSdk().serveWebApp({
+  const compiler = sdk ?? (await loadSelfHostedCompiler());
+  const server = await compiler.serveWebApp({
     ...options,
     entryPath: join(root, "src/main.voyd"),
     client: client.code,

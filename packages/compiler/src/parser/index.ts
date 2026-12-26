@@ -110,10 +110,19 @@ const declaration = (p: Cursor): Decl[] => {
   if (p.head("let")) {
     const name = p.name();
     const type = annotation(p);
+    const header = p.from(start);
     p.expectInline("=");
     const value = lineOrBlock(p, start);
     return [
-      { ...name, ...base, kind: "const", type, value, span: p.from(start) },
+      {
+        ...name,
+        ...base,
+        kind: "const",
+        type,
+        value,
+        header,
+        span: p.from(start),
+      },
     ];
   }
   if (p.at("var"))
@@ -180,21 +189,24 @@ const typeDeclaration = (p: Cursor, { start, ...base }: Modifiers): Decl => {
   }
   if (declarationKind === "trait") {
     const dependency = annotation(p);
+    const header = p.from(start);
     const methods = parseMethods(p, start, true);
     return {
       ...common,
       kind: "trait",
       dependency,
+      header,
       methods,
       span: p.from(start),
     };
   }
+  const header = p.from(start);
   const variants = p.indented(start, () => {
     const name = p.name();
     const fields = p.follows("{") ? parseFields(p, base.pub) : [];
     return { ...name, fields, span: p.from(name) };
   });
-  return { ...common, kind: "union", variants, span: p.from(start) };
+  return { ...common, kind: "union", variants, header, span: p.from(start) };
 };
 
 const parseMethods = (p: Cursor, start: Token, trait: boolean): FnDecl[] =>
@@ -223,6 +235,7 @@ const fn = (p: Cursor, info: Modifiers, trait: boolean): FnDecl => {
     base.attrs.some(
       (attr) => attr.name === "external" || attr.name === "intrinsic",
     );
+  const header = p.from(start);
   const body = functionBody(p, start, noBody);
   return {
     ...name,
@@ -232,6 +245,7 @@ const fn = (p: Cursor, info: Modifiers, trait: boolean): FnDecl => {
     generics: typeParams,
     row,
     result,
+    header,
     body,
     resume,
     span: p.from(start),

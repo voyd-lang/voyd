@@ -18,17 +18,40 @@ export function lexicalExit(
   if (kind !== "return" && b.loops) return { kind, type: "never", span };
   if (!b.enclosing) {
     if (kind !== "return") fail(span, kind + " requires a loop");
-    return { kind, type: "never", span, value: value!.ir };
+    const exit: IR = { kind, type: "never", span, value: value!.ir };
+    if (!b.fn.result) b.inferredReturns.push({ value: value!, exit });
+    return exit;
   }
-  const prior = b.exits.get(kind);
-  const actual = value?.type ?? b.types.get("void");
-  b.exits.set(
-    kind,
-    prior ? b.relations.join([prior, actual], b.scope.module, span) : actual,
-  );
   const payload = value && value.type.id !== "void" ? [value.ir] : [];
   const exit = runtime(span, "escape", "never", payload, { name: kind });
+  if (value && !b.owner.fn.result) {
+    b.inferredReturns.push({ value, exit });
+  } else {
+    b.exits.set(kind, value?.type ?? b.types.get("void"));
+  }
   return value?.type.id === "void" ? block([value.ir, exit], span) : exit;
+}
+
+/** Inference sees all the returns together. Convert their payloads only
+ * once we know the common representation. A lifted handler carries its own
+ * return payload through the delimiter, separate from its normal result. */
+export function finishReturns(b: Body, result: Ty) {
+  const sites = b.inferredReturns;
+  if (!sites.length) return;
+  const target = b.enclosing
+    ? b.relations.join(
+        sites.map(({ value }) => value.type),
+        b.scope.module,
+        b.extent,
+      )
+    : result;
+  if (b.enclosing) b.exits.set("return", target);
+  for (const { exit, value } of sites) {
+    if (value.type.id === target.id) continue;
+    const payload = b.coerce(value, target, value.ir.span).ir;
+    if (exit.kind === "return") exit.value = payload;
+    if (exit.kind === "runtime") exit.args[0] = payload;
+  }
 }
 
 type ScopeResult = { raw: IR; type: Ty; exits: Map<ExitKind, Ty> };

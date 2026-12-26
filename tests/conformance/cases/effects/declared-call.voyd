@@ -1,0 +1,6 @@
+trait Clock
+  fn now(self) -> i32
+
+fn stamp(n: i32): Clock -> i32 = n
+
+pub fn main(): () -> i32 = stamp(42)

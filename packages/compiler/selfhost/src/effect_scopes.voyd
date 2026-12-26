@@ -1,0 +1,90 @@
+//! A scope discharges only the operations it handles. Clause effects
+//! themselves escape to the surrounding scope. While a request is live,
+//! the clause cannot access a path borrowed by the suspended computation.
+use src::effect_calls::{ Study, forward, instantiated }
+use src::effect_values::{
+  Access, Event, Frame, Need, Value, include, issue, observe, record_need, select_field, temporary
+}
+use src::places::overlaps
+use src::source::{ decimal, has_name }
+use src::view::IR
+
+pub fn scoped(~frame: Frame, study: Study, {
+  value: IR, captures: Array<Array<Value>>
+}) -> Value
+  let body = instantiated(study.summaries.at(value.args.at(0).slot), captures.at(0))
+  let open = has_name(value.types, "open")
+  let install = value.name == "with"
+  var result = temporary(value.span)
+  result.sources = body.outputs
+  var mask = value.labels
+  for need in body.needs:
+    record_need(~frame, need)
+  if install:
+    mask.push(study.world.installations.at(value.slot).trait_id)
+  else:
+    let prompt = study.world.prompts.at(value.slot)
+    mask.extend(prompt.complete)
+    for event in body.events:
+      if event.effect.input >= 0 or event.effect.operation != "":
+        record_need(~frame, Need { prompt: value.slot, effect: event.effect })
+  for access in body.accesses:
+    observe(~frame, access.place, write: access.write)
+  for event in body.events:
+    let what = event.effect
+    var chosen = -1
+    var i = 0
+    for label in value.labels:
+      if label == what.operation:
+        chosen = i
+        break
+      i += 1
+    if chosen < 0 and has_name(mask, what.trait_id):
+      if what.operation != "" and not open and not install:
+        issue(~frame, value.span, message: "Incomplete handler, missing specialization of " + what.operation)
+      continue
+    if chosen < 0:
+      var rest = event
+      if what.input >= 0:
+        for key in mask:
+          if not has_name(rest.effect.mask, key):
+            rest.effect.mask.push(key)
+      let span = if install then: event.span else: value.span
+      forward(~frame, rest, span: span)
+      continue
+    let callback = value.args.at(chosen + 1)
+    let target = study.world.targets.at(callback.slot)
+    var inputs = captures.at(chosen + 1)
+    if not install:
+      inputs.push(temporary(callback.span))
+    var j = 0
+    while inputs.len() < target.params.len():
+      var arg = temporary(callback.span)
+      arg.sources = select_field(event.sent, "." + decimal(j))
+      inputs.push(arg)
+      j += 1
+    let handler = instantiated(study.summaries.at(callback.slot), inputs)
+    for need in handler.needs:
+      record_need(~frame, need)
+    if target.decl.name == "$resume":
+      include(~result.sources, handler.outputs)
+    for access in handler.accesses:
+      if access.pending:
+        conflicts(~frame, event, access: access)
+      observe(~frame, access.place, write: access.write)
+    for raised in handler.events:
+      forward(~frame, raised, span: raised.span, held: event.loans)
+  if not body.pending:
+    frame.pending = false
+  result
+
+fn conflicts(~frame: Frame, event: Event, { access: Access }) -> void
+  let used = access.place
+  for loan in event.loans:
+    if not overlaps(loan, used):
+      continue
+    if loan.field != "" and used.field == "" and access.write and loan.narrowed:
+      issue(~frame, loan.span, code: "access", message: "The borrowed variant of " + loan.name + " can change before the call")
+    else:
+      let label = if loan.name == "" then: used.name else: loan.name
+      issue(~frame, used.span, code: "access", message: "The suspended request holds exclusive access to " + label + loan.field)

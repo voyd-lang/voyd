@@ -1,13 +1,7 @@
 import { standardGrant } from "./policy.js";
 import { UnhandledCapabilityError } from "@voyd-lang/sdk/js-host";
 import { formatVoydStack } from "@voyd-lang/sdk";
-import type {
-  Analysis,
-  CompileResult,
-  CompileSuccessResult,
-  Diagnostic,
-  Span,
-} from "@voyd-lang/sdk";
+import type { Analysis, Diagnostic, Span } from "@voyd-lang/sdk";
 
 type Sources = Analysis["sources"];
 
@@ -31,9 +25,13 @@ export class CompilationFailure extends Error {
   }
 }
 
-export function checkCompilation(
-  result: CompileResult,
-): asserts result is CompileSuccessResult {
+export function checkCompilation<
+  T extends {
+    success: boolean;
+    diagnostics: Diagnostic[];
+    analysis: { sources?: Sources };
+  },
+>(result: T): asserts result is T & { success: true } {
   const {
     diagnostics,
     analysis: { sources },

@@ -19,6 +19,9 @@ export default defineConfig({
       fileName: () => "browser/index.js",
     },
     rollupOptions: {
+      // Keep the browser entry self-contained when the Node SDK loads
+      // the bootstrap compiler lazily.
+      output: { inlineDynamicImports: true },
       // Share the adapter identity registry with packages in the application.
       external: [
         "binaryen",

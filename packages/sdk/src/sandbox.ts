@@ -17,7 +17,10 @@ import type { Metrics } from "@voyd-lang/lib/abi.js";
 import type { CompileSuccessResult } from "./shared.js";
 import { runTests, type TestRunOptions, type TestRunSummary } from "./tests.js";
 
-export type Executable = CompileSuccessResult | Uint8Array | WebAssembly.Module;
+export type Executable =
+  | Pick<CompileSuccessResult, "module">
+  | Uint8Array
+  | WebAssembly.Module;
 export type SandboxTestOptions = Pick<
   TestRunOptions,
   "filter" | "reporter" | "signal" | "onDetachedFailure"

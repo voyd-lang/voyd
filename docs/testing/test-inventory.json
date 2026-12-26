@@ -61,10 +61,15 @@
     "owner": "compiler-implementation",
     "disposition": "compiler-local-with-portable-signal",
     "rationale": "Direct emission from typed instructions checks WasmGC argument layout, one-shot requests and cancellation, source maps, guard locations and live frames. Portable programs observe exports and effect resumption.",
-    "reviewed": "2026-12-23",
+    "reviewed": "2026-12-26",
     "portableCaseIds": [
       "wasm.entry.exports",
+      "wasm.callback.direct",
+      "wasm.callback.captures",
       "runtime.arithmetic.wide-division-overflow",
+      "runtime.arithmetic.literal-rounding",
+      "runtime.calls.indirect-labels",
+      "runtime.calls.mixed-group",
       "effects.suspension.nested-loops"
     ]
   },
@@ -114,6 +119,7 @@
     "reviewed": "2026-12-23",
     "portableCaseIds": [
       "effects.forwarded-inputs.nested",
+      "effects.generic-operation.callback",
       "effects.independent-request.rejected"
     ]
   },
@@ -141,8 +147,13 @@
       "modules.private-trait-method.rejected",
       "effects.exported-alias.rejected",
       "modules.forwarding.measure",
+      "modules.operation-alias.shared",
       "traits.private-requirement.rejected",
+      "typing.collapsed-unions.rejected",
       "typing.overlapping-unions.rejected",
+      "traits.unordered.wide",
+      "traits.witness.joined-returns",
+      "traits.witness.joined-values",
       "typing.intrinsic.rejected"
     ]
   },
@@ -318,6 +329,12 @@
     "owner": "ci-tooling",
     "disposition": "tooling-local",
     "rationale": "The grant generator must reject ambiguous aliases, unsafe limits and changes to a standard capability that broaden a policy without review."
+  },
+  {
+    "file": "scripts/testing/selfhost.test.ts",
+    "owner": "ci-tooling",
+    "disposition": "tooling-local",
+    "rationale": "The bootstrap must produce an import-free fixed point, rebuild without the seed compiler, and compile fresh SDK inputs from the rebuilt module."
   },
   {
     "file": "tests/conformance/acceptance/language.test.ts",

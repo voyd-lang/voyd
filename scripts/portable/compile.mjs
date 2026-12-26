@@ -1,15 +1,15 @@
 // Compile with the same SDK as the other conformance lanes. Never instantiate
 // or run a Voyd export here. The native driver consumes only files on disk.
 import { globSync, writeFileSync } from "node:fs";
+import { fixtureCompiler } from "../selfhost/fixture-compiler.mjs";
 import { join } from "node:path";
-import { createSdk } from "@voyd-lang/sdk";
 import {
   loadConformanceManifest,
   resolveConformanceEntry,
 } from "../../tests/conformance/src/manifest.js";
 
 const dir = process.argv[2];
-const sdk = createSdk();
+const sdk = await fixtureCompiler();
 const builds = [];
 for (const suite of loadConformanceManifest().suites) {
   const cases = suite.cases.filter(({ expect }) =>

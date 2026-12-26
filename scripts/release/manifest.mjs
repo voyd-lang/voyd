@@ -53,7 +53,16 @@ export const releaseTargets = {
     required: ["dist/library.generated.js"],
   }),
   "@voyd-lang/js-host": npm("packages/js-host"),
-  "@voyd-lang/sdk": npm("packages/sdk", { bundle: "dist/browser/" }),
+  "@voyd-lang/sdk": npm("packages/sdk", {
+    bundle: "dist/browser/",
+    required: [
+      "dist/selfhost/build.json",
+      "dist/selfhost/compiler.wasm",
+      "dist/selfhost/sources.json",
+      "dist/selfhost/runtime.wasm",
+      "dist/selfhost/runtime-instrumented.wasm",
+    ],
+  }),
   "@voyd-lang/language-server": npm("packages/language-server"),
   "@voyd-lang/reference": npm("packages/reference", {
     tsRoot: null,

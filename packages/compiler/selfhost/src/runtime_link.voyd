@@ -1,0 +1,115 @@
+//! Close the runtime call graph from the application, start function and
+//! selected host exports. Only the application contributes table elements.
+//! Reference indices in the program's call tables are adjusted by the
+//! same amount as the direct calls, without changing dispatch tokens.
+use src::binary::{ Runtime, blob, leb, read_blob, unsigned }
+use src::relocations::{ References, references }
+
+pub obj NamedFunction { name: String, index: i32 }
+pub obj Layout { indices: Array<i32>, base: i32 }
+pub obj Linked {
+  layout: Layout, functions: Bytes, code: Bytes, program: ByteBuffer, start: Bytes, segments: i32
+}
+
+pub fn link_runtime(rt: Runtime, { program: Bytes, exports: Array<NamedFunction>, external: bool }) -> Linked
+  let code = rt.sections.at(10)
+  let declarations = rt.sections.at(3)
+  var cursor = 0
+  var type_pos = 0
+  let count = leb(code, ~cursor)
+  assert(leb(declarations, ~type_pos) == count and rt.function_count == count)
+  var bodies = Array<Bytes>()
+  var links = Array<References>()
+  var live = Array<bool>()
+  while bodies.len() < count:
+    bodies.push(read_blob(code, ~cursor))
+    links.push(References { calls: [], segments: 0 })
+    live.push(false)
+
+  var pos = 0
+  let initial = leb(rt.sections.at(8), ~pos)
+  var pending = Array<i32>()
+  enqueue(~pending, ~live, index: initial)
+  if external:
+    // The reserved stub becomes an import at function index zero.
+    enqueue(~pending, ~live, index: 0)
+  for entry in exports:
+    enqueue(~pending, ~live, index: entry.index)
+  let user = references(program, program: true)
+  follow(~pending, ~live, bytes: program, calls: user.calls)
+  var segments = 2
+  var next = 0
+  while next < pending.len():
+    let index = pending.at(next)
+    next += 1
+    let body = bodies.at(index)
+    let refs = references(body, program: false)
+    links[index] = refs
+    if refs.segments > segments:
+      segments = refs.segments
+    follow(~pending, ~live, bytes: body, calls: refs.calls)
+
+  var layout = Layout { indices: [], base: 0 }
+  for needed in live:
+    layout.indices.push(if needed then: layout.base else: -1)
+    if needed:
+      layout.base += 1
+  let definitions = if external then: layout.base - 1 else: layout.base
+  var types = ByteBuffer()
+  var functions = ByteBuffer()
+  unsigned(~types, definitions)
+  unsigned(~functions, definitions)
+  var i = 0
+  while i < count:
+    let signature = leb(declarations, ~type_pos)
+    if live.at(i) and (not external or i != 0):
+      unsigned(~types, signature)
+      let body = relocate(bodies.at(i), layout, calls: links.at(i).calls)
+      blob(~functions, body.as_bytes())
+    i += 1
+  var start = ByteBuffer()
+  unsigned(~start, mapped(layout, initial))
+  Linked {
+    layout, functions: types.as_bytes(), code: functions.as_bytes(), start: start.as_bytes(),
+    program: relocate(program, layout, calls: user.calls), segments
+  }
+
+// Schedule each helper at most once, even for very large applications.
+fn enqueue(~pending: Array<i32>, ~live: Array<bool>, { index: i32 }) -> void
+  if index < live.len() and not live.at(index):
+    live[index] = true
+    pending.push(index)
+
+fn follow(~pending: Array<i32>, ~live: Array<bool>, { bytes: Bytes, calls: Array<i32> }) -> void
+  for at in calls:
+    var pos = at
+    let index = leb(bytes, ~pos)
+    enqueue(~pending, ~live, index: index)
+
+pub fn mapped(layout: Layout, index: i32) -> i32
+  if index >= layout.indices.len():
+    return index - layout.indices.len() + layout.base
+  let target = layout.indices.at(index)
+  assert(target >= 0)
+  target
+
+fn relocate(bytes: Bytes, layout: Layout, { calls: Array<i32> }) -> ByteBuffer
+  var out = ByteBuffer()
+  var start = 0
+  for offset in calls:
+    var end = offset
+    let index = leb(bytes, ~end)
+    var target = mapped(layout, index)
+    if target == index:
+      continue
+    out.extend(bytes.slice(from: start, len: offset - start))
+    // Removing definitions can only lower indices. Preserve the original
+    // LEB width, so body lengths and all source-map offsets remain valid.
+    while out.len() + 1 < end:
+      out.push(target % 128 + 128)
+      target = target / 128
+    assert(target < 128)
+    out.push(target)
+    start = end
+  out.extend(bytes.slice(from: start, len: bytes.len() - start))
+  out

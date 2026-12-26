@@ -31,17 +31,18 @@ cargo test --manifest-path native/Cargo.toml --locked -p voyd-runner --lib
 | `npm test` | All deterministic workspace checks, root tooling, acceptance suite, source and built CLI, packaged bin layout, standalone server and VS Code server protocol |
 | `npm run test:uncached` | The same checks with forced workspace test execution |
 | `npm run test:affected` | Turbo's affected workspace test graph plus the mandatory root and distribution checks |
+| `npm run test:selfhost` | [Bootstrap the Voyd compiler](../../packages/compiler/selfhost/README.md), check byte equality, run conformance and measured acceptance, exercise SDK integration, then run package tests in both build modes |
 | `npm run test:acceptance` | The language acceptance suite with the production SDK adapter |
 | `npm run test:native` | Build the Rust Wasmtime host, run cross-host conformance, effects, HTTP, CLI and standalone image checks |
 | `npm run test:adapters` | Generate and compile a provider, then run one Voyd test suite on Node and native with portable and linked implementations |
 | `npm run test:portable` | Run production modules in Wasmtime with stack switching disabled, including native tests, executable conformance cases and an external adapter |
 | `npm run test:codegen` | Backend unit cases, also included in compiler tests |
-| `npm run build` | Build JavaScript, declarations, site and editor bundles |
+| `npm run build` | Build the Voyd compiler, JavaScript, declarations, site and editor bundles |
 | `npm run test:dist` | Rebuild CLI and editor dependencies and exercise both compiled products |
 | `npm run test:distributions` | Install local npm archives into an isolated consumer and verify CLI, SDK and Vite resolution without a registry |
 | `npm run test:browser` | Build and exercise the site, Reading Room and VX in desktop Chrome |
 
-The [pull request workflow](../../.github/workflows/pr.yml) runs the deterministic gates. Tests use temporary directories and loopback servers. The browser lane needs Chrome installed, or set `VOYD_BROWSER` to a Chromium executable. Add `VOYD_BROWSER_TEST=1` to the distribution command to also run the packaged browser SDK in Chrome.
+The [pull request workflow](../../.github/workflows/pr.yml) runs the deterministic gates. Tests use temporary directories and loopback servers. The browser lane needs Chrome installed, or set `VOYD_BROWSER` to a Chromium executable. Add `VOYD_BROWSER_TEST=1` to the distribution command to also run the packaged browser SDK and verify that the compiler reproduces itself in Chrome.
 
 The [native target](../../native/README.md) has a separate CI lane. Install Rust 1.97 or newer with Cargo, rustfmt, Clippy and a linker. The first run downloads and compiles the locked crates. `npm run test:native` checks generated ABI and VX bindings, compiles portable programs with the SDK, runs Cargo tests and exercises CLI builds. It uses a temporary directory and loopback ports. The HTTP checks reuse the Node integration programs in `tests/integration/fixtures/web`. The final CI smoke command runs the mixed workload through the standalone image with explicit Rust account grants.
 

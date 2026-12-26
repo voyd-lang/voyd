@@ -7,6 +7,7 @@ import type { ExecutionLimits } from "@voyd-lang/sdk/grants";
 type EntryArguments = { json: string; values: unknown[] };
 
 export type SourceOptions = {
+  compiler?: string;
   opt?: boolean;
   optLevel?: "none" | "release";
   pkgDir: string[];
@@ -180,7 +181,7 @@ export function createCli(): Command {
     });
 
   addBuildCommand(cli);
-  packages(cli.command("doc"))
+  compiler(packages(cli.command("doc")))
     .description("Generate API documentation.")
     .argument("[path]", "source file or directory", "./src")
     .addOption(
@@ -195,7 +196,7 @@ export function createCli(): Command {
       await document(path, options);
     });
 
-  packages(cli.command("generate"))
+  compiler(packages(cli.command("generate")))
     .description(
       "Generate typed package bindings or a static adapter registry.",
     )
@@ -209,9 +210,17 @@ export function createCli(): Command {
       "--portable <file>",
       "also verify a portable module's contract with adapter --check",
     )
-    .action(async (kind, path, { out, check, portable, pkgDir }) => {
+    .action(async (kind, path, { out, check, portable, pkgDir, compiler }) => {
       const { generate } = await import("./generate.js");
-      await generate({ kind, path, out, check, portable, pkgDirs: pkgDir });
+      await generate({
+        kind,
+        path,
+        out,
+        check,
+        portable,
+        pkgDirs: pkgDir,
+        compiler,
+      });
     });
   addBootstrapCommand(cli);
   return cli;
@@ -225,8 +234,14 @@ function packages(command: Command) {
     [],
   );
 }
+function compiler(command: Command) {
+  return command.option(
+    "--compiler <compiler>",
+    "select a trusted compiler .wasm with adjacent runtime.wasm, or 'bootstrap' for the TypeScript seed",
+  );
+}
 function source(command: Command) {
-  return packages(command)
+  return compiler(packages(command))
     .addOption(
       new Option("-o, --opt", "enable release optimization").conflicts(
         "optLevel",
@@ -352,6 +367,7 @@ function addBuildCommand(cli: Command) {
     .action(async (input, options) => {
       for (const key of [
         "target",
+        "compiler",
         "opt",
         "optLevel",
         "aot",

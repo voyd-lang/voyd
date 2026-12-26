@@ -2,6 +2,8 @@ import { readFile } from "node:fs/promises";
 import type { ScopeInspection } from "@voyd-lang/sdk";
 import { inspectArtifact } from "@voyd-lang/sdk/js-host";
 import type { ExecutionOptions } from "./commands.js";
+import { compilerFor } from "./compiler.js";
+import { checkDiagnostics } from "./diagnostics.js";
 import { entryFile, json, printValue } from "./files.js";
 import { loadProgram, compileSource } from "./execute.js";
 import { inspectionPolicy, key, planGrants } from "./grants.js";
@@ -28,16 +30,32 @@ export async function inspect(path: string, options: InspectOptions) {
       throw new Error(
         "--ast expects a source file without compilation options",
       );
+    const input = { file, source: await readFile(file, "utf8") };
+    const compiler = await compilerFor(options.compiler);
+    if ("parse" in compiler) {
+      const tree = await compiler.parse(input);
+      checkDiagnostics(tree.diagnostics, { [file]: input.source });
+      return console.log(json(tree));
+    }
     const { parse } = await import("@voyd-lang/sdk/compiler");
-    return console.log(
-      json(parse({ file, source: await readFile(file, "utf8") })),
-    );
+    return console.log(json(parse(input)));
   }
-  if (options.ir || options.wat) {
+  if (options.ir) {
+    const file = entryFile(path);
+    if (file.endsWith(".wasm")) throw new Error("--ir requires Voyd source");
+    const compiler = await compilerFor(options.compiler);
+    const inputs = { entryPath: file, pkgDirs: options.pkgDir };
+    const analysis =
+      "analyze" in compiler
+        ? await compiler.analyze(inputs)
+        : (await compiler.compile(inputs)).analysis;
+    checkDiagnostics(analysis.diagnostics, analysis.sources);
+    return console.log(json(analysis.view));
+  }
+  if (options.wat) {
     const program = await compileSource(entryFile(path), options, {
       emitWasmText: options.wat,
     });
-    if (options.ir) return console.log(json(program.analysis.view));
     return printValue(program.wasmText);
   }
   const policy = await readPolicy(options, "inspect");

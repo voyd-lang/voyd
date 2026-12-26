@@ -1,4 +1,7 @@
+import { readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { createSdk } from "@voyd-lang/sdk/browser";
+import { createSelfHostedCompiler } from "@voyd-lang/sdk/selfhost/browser";
 import { expect, it } from "vitest";
 import clock from "../../examples/clock.voyd?raw";
 import counter from "../../examples/counter.voyd?raw";
@@ -9,10 +12,18 @@ import wiki from "../../examples/wiki/wiki.voyd?raw";
 import { createSession } from "./program";
 import type { Request } from "./protocol";
 
+const stage = process.env.VOYD_SELFHOST_COMPILER;
+const sdk = stage
+  ? createSelfHostedCompiler({
+      compiler: await readFile(stage),
+      runtime: await readFile(join(dirname(stage), "runtime.wasm")),
+    })
+  : createSdk();
+
 // Mirror the worker message boundary. No application may depend on state that
 // is invisible to structured clone, such as a prototype or a symbol property.
 function worker() {
-  const send = createSession();
+  const send = createSession(sdk);
   return async (request: Request) =>
     structuredClone(await send(structuredClone(request)));
 }
@@ -110,7 +121,7 @@ it("round-trips the wiki model and typed input through the preview protocol", as
 });
 
 it("compiles the homepage route without granting a server capability", async () => {
-  const result = await createSdk().compile({ source: server });
+  const result = await sdk.compile({ source: server });
   expect(result.diagnostics).toEqual([]);
   expect(result.success).toBe(true);
 });

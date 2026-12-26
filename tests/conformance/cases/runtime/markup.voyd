@@ -1,0 +1,30 @@
+obj Piece { label: String }
+
+@text()
+fn text(label: String) -> Piece = Piece { label: "[" + label + "]" }
+
+@element(name: "box")
+fn box({ children: Array<Piece> }) -> Piece
+  var label = ""
+  for child in children:
+    label += child.label
+  Piece { label }
+
+@element(name: "words")
+fn words({ children: Array<String> }) -> String
+  children.join(separator: "|")
+
+fn next(~n: i32) -> i32
+  n += 1
+  n
+
+pub fn markup_children() -> bool
+  var n = 0
+  let result = <box>Count {next(~n) + 1}{Piece { label: "!" }}</box>
+  assert(n == 1)
+  result.label == "[Count ][2]!"
+
+pub fn direct_children() -> bool
+  let word = "B"
+  let result = <words>A&#000000000000000000065;{word}&#9;C</words>
+  result == "AA|B|\tC"

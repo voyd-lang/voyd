@@ -9,8 +9,12 @@ type Signature = Artifact["functions"][string];
 /** Link the reflection tables after the runtime has interned its own names.
  * Code references fixed accessors, so adding sites, types or strings only
  * affects the passive data segments. All keys share the artifact's tokens. */
-export function metadata(r: Names, artifact: Artifact): string {
-  const image = new MetadataImage();
+export function metadata(
+  r: Names,
+  artifact: Artifact,
+  relocatable = false,
+): string {
+  const image = new MetadataImage(relocatable);
   const token = (value?: string) => (value ? r.id(value) : 0);
   const tokens = (values?: string[]) => image.row(values?.map(token) ?? []);
   const targets = (site: Site, prefix = "") =>
@@ -80,9 +84,9 @@ export function metadata(r: Names, artifact: Artifact): string {
   );
   return `
     ${image.emit(r.strings, string)}
-    ${sites.accessors(siteTable)}
-    ${types.accessors(typeTable)}
-    ${functions.accessors(functionTable)}
+    ${sites.accessors({ address: image.address(siteTable, 2) })}
+    ${types.accessors({ address: image.address(typeTable, 3) })}
+    ${functions.accessors({ address: image.address(functionTable, 4) })}
     ${fields.accessors("meta.fields")}
     ${element("siteInput", "meta.inputs")}
     ${element("siteArg", "meta.args")}
@@ -92,7 +96,7 @@ export function metadata(r: Names, artifact: Artifact): string {
     ${count("siteCount", "meta.names")}
     ${count("fieldCount", "meta.fields")}
     (func $tupleIndex (param i32) (result i32)
-      (call $meta.get (i32.const ${tupleIndices}) (local.get 0)))
+      (call $meta.get ${image.address(tupleIndices, 5)} (local.get 0)))
     (func $siteTarget (param i32 i32) (result i32)
       (call $meta.find (call $meta.targets (local.get 0)) (local.get 1)))
     (func $projection (param i32 i32 i32) (result i32)

@@ -1,0 +1,147 @@
+//! Reserve identities at declaration time, even for unused providers.
+//! @effect predates relative names and keeps its old signature-derived IDs.
+use src::json::quoted
+use src::modules::{ Graph, declarations, type_index }
+use src::source::{ Span, has_name, prefix }
+use src::syntax::{ Attribute, Decl, arg_value, attribute, find_attribute, has_attribute }
+use src::types::{ Types, fail }
+
+pub fn validate_attributes(~types: Types) -> void
+  let graph = types.graph
+  var capabilities = Dict<String, bool>()
+  var methods = Dict<String, bool>()
+  var adapters = Dict<String, bool>()
+  for d in graph.declarations:
+    if types.diagnostics.len() > 0:
+      return
+    let trusted = graph.trusted.contains(d.module)
+    for attr in d.attributes:
+      let name = attr.name
+      let id = arg_value(attr, "id")
+      let span = attr.span
+      if has_name(["capability", "effect", "operation", "external"], name) and not argument(attr, "id"):
+        fail(~types, span, message: "@" + name + " requires a nonempty id")
+        return
+      if
+        name == "intrinsic":
+          if not trusted:
+            fail(~types, span, code: "access", message: "Raw intrinsics are reserved for the trusted standard library")
+        name == "capability" or name == "effect":
+          if d.kind != "trait":
+            fail(~types, span, code: "effect", message: "@" + name + " belongs on a trait")
+          host_id(~types, span, id: id, trusted: trusted)
+          if not capabilities.try_insert(id, true):
+            fail(~types, span, code: "effect", message: "Duplicate " + name + " identity " + id)
+        name == "operation":
+          if not instance(d):
+            fail(~types, span, code: "effect", message: "@operation requires an instance operation on a trait")
+        name == "external":
+          external(~types, d, attr: attr, id: id)
+          if not adapters.try_insert(id + "::" + d.name, true):
+            fail(~types, span, code: "effect", message: "Duplicate external identity " + id + "::" + d.name)
+        name == "element" or name == "text":
+          if d.kind != "fn" or d.owner != "" or d.body.kind == "missing":
+            fail(~types, span, message: "@" + name + " requires a function body")
+          if name == "element" and not argument(attr, "name"):
+            fail(~types, span, message: "@element requires a nonempty name")
+          if name == "text" and not attr.args.is_empty():
+            fail(~types, span, message: "@text takes no arguments")
+        else:
+          fail(~types, span, code: "resolve", message: "Unknown attribute @" + name)
+    if not instance(d):
+      continue
+    let index = type_index(graph, d.module + "::" + d.owner)
+    if index < 0:
+      continue
+    let owner = graph.declarations.at(index)
+    let raw = attribute(d, "operation")
+    if has_attribute(owner, "capability") and (raw == "." or prefix(raw, "..")):
+      fail(~types, d.span, code: "effect", message: "Expected a relative operation name after '.'")
+    let stable = stable_id(graph, owner, method: d)
+    if stable == "":
+      continue
+    let site = match find_attribute(d, "operation")
+      Some { value }: value.span
+      None: d.span
+    host_id(~types, site, id: stable, trusted: trusted)
+    if not methods.try_insert(stable, true):
+      fail(~types, site, code: "effect", message: "Duplicate operation identity " + stable)
+
+fn instance(d: Decl) -> bool
+  d.kind == "requirement" and not d.params.is_empty() and d.params.at(0).name == "self"
+
+fn argument(attr: Attribute, key: String) -> bool
+  let value = arg_value(attr, key)
+  if value == "" or attr.args.len() != 1:
+    return false
+  let data = value.to_bytes()
+  var i = 0
+  while i < data.len():
+    let c = data.at(i)
+    if c == 32 or (c >= 9 and c <= 13):
+      return false
+    i += 1
+  true
+
+fn host_id(~types: Types, span: Span, { id: String, trusted: bool }) -> void
+  if not trusted and (id == "voyd.std" or id == "voyd.web" or prefix(id, "voyd.std.") or prefix(id, "voyd.web.")):
+    fail(~types, span, code: "access", message: "The host identity " + id + " is reserved for a trusted module")
+  if id.contains("::") or id.contains("<") or id.contains(">") or id.contains("(") or id.contains(")"):
+    fail(~types, span, code: "effect", message: "Host identities cannot contain compiler-generated path or signature delimiters")
+
+fn external(~types: Types, d: Decl, { attr: Attribute, id: String }) -> void
+  if d.kind != "fn" or d.owner != "" or d.body.kind != "missing":
+    fail(~types, attr.span, message: "An external must be a function declaration without a body")
+  for p in d.params:
+    if p.mutable:
+      fail(~types, attr.span, code: "access", message: "An external declaration cannot lend mutable storage to its adapter")
+  if not d.generics.names.is_empty():
+    fail(~types, d.span, message: "An external adapter function must have one concrete signature")
+  if has_name(d.row, "#open"):
+    fail(~types, d.span, code: "effect", message: "An external adapter must list its capabilities explicitly")
+  if not versioned(id):
+    fail(~types, attr.span, message: "An external interface ID must include its major version, for example example:pkg/api@1")
+  if d.result == "":
+    fail(~types, d.span, message: "External functions require an explicit result")
+
+fn versioned(id: String) -> bool
+  let data = id.to_bytes()
+  var i = 0
+  while i < data.len() and data.at(i) != 64:
+    i += 1
+  if i == 0 or i + 1 >= data.len():
+    return false
+  i += 1
+  if data.at(i) == 48 and i + 1 < data.len():
+    return false
+  while i < data.len():
+    if data.at(i) < 48 or data.at(i) > 57:
+      return false
+    i += 1
+  true
+
+pub fn stable_id(graph: Graph, owner: Decl, { method: Decl }) -> String
+  let raw = attribute(method, "operation")
+  if not has_attribute(owner, "capability"):
+    return raw
+  let id = attribute(owner, "capability")
+  if raw != "":
+    return if prefix(raw, ".") then: id + raw else: raw
+  let key = owner.module + "::" + owner.name + "::" + method.name
+  if not identifier(method.name) or declarations(graph, key).len() != 1:
+    return ""
+  id + "." + method.name
+
+pub fn label_key(name: String) -> String
+  if identifier(name) then: name else: quoted(name)
+
+fn identifier(name: String) -> bool
+  let data = name.to_bytes()
+  var i = 0
+  while i < data.len():
+    let c = data.at(i)
+    let letter = c == 95 or c >= 128 or (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
+    if not letter and (i == 0 or c < 48 or c > 57):
+      return false
+    i += 1
+  i > 0

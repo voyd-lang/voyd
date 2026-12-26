@@ -1,0 +1,38 @@
+//! Declaration matching ignores field and union order, but preserves
+//! parameter positions, labels, permissions and effect rows. Keep these
+//! canonical keys separate from the source order used by documentation.
+use src::names::{ after, applied, base_name, encode_label, field_key, row_spec, type_args }
+use src::source::{ before, has_name, prefix }
+use src::types::{ Types, describe }
+
+pub fn same_type(types: Types, a: String, { other: String }) -> bool
+  a == other or identity(types, a) == identity(types, other)
+
+fn identity(types: Types, ty: String) -> String
+  if prefix(ty, "~"):
+    return "~" + identity(types, after(ty, 1))
+  if prefix(ty, "?"):
+    return "?" + identity(types, after(ty, 1))
+  let base = base_name(ty)
+  let info = describe(types, ty)
+  var items = Array<String>()
+  if info.kind == "union" and not info.variants.is_empty():
+    return applied("#union", info.variants.sorted(by: before))
+  if info.kind == "record" and base != "#record":
+    for field in info.fields:
+      let marker = if field.optional then: "?:" else: ":"
+      items.push(encode_label(field.name) + marker + identity(types, field.ty))
+    return applied("#record", items.sorted(by: before))
+  let row = row_spec(ty)
+  if row != "":
+    items.push(identity(types, row))
+  for arg in type_args(ty):
+    let label = field_key(arg)
+    if label == "":
+      items.push(identity(types, arg))
+    else:
+      let value = after(arg, label.byte_len() + 1)
+      items.push(label + ":" + identity(types, value))
+  if has_name(["#record", "#union", "#intersection", "#row"], base):
+    return applied(base, items.sorted(by: before))
+  applied(base, items)

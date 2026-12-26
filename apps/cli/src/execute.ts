@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, extname, resolve } from "node:path";
-import { createSdk, type CompileSuccessResult } from "@voyd-lang/sdk";
+import { createSdk } from "@voyd-lang/sdk";
+import { compilerFor } from "./compiler.js";
 import { inspectArtifact, readArtifact } from "@voyd-lang/sdk/js-host";
 import type { InvocationOptions, SourceOptions } from "./commands.js";
 import {
@@ -93,7 +94,8 @@ export async function loadProgram(
   const raw = extname(input) === ".wasm";
   if (
     raw &&
-    (options.opt ||
+    (options.compiler ||
+      options.opt ||
       options.optLevel ||
       options.pkgDir.length ||
       emit.emitWasmText)
@@ -118,10 +120,11 @@ export async function compileSource(
   input: string,
   options: SourceOptions,
   emit: EmitOptions = {},
-): Promise<CompileSuccessResult> {
+) {
   if (extname(input) === ".wasm")
     throw new Error("Expected Voyd source. Use inspect for compiled Wasm.");
-  const result = await createSdk().compile({
+  const compiler = await compilerFor(options.compiler);
+  const result = await compiler.compile({
     entryPath: input,
     pkgDirs: options.pkgDir,
     optimizationLevel: options.opt ? "release" : options.optLevel,
@@ -144,7 +147,9 @@ export async function document(
     format,
     out,
     namespace,
+    compiler,
   }: {
+    compiler?: string;
     pkgDir: string[];
     format: "json" | "html";
     out?: string;
@@ -158,6 +163,7 @@ export async function document(
     pkgDirs: pkgDir,
     format,
     namespace,
+    compiler,
   });
   checkDiagnostics(diagnostics);
   const target = resolve(out ?? `docs.${format}`);

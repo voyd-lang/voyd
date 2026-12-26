@@ -2,7 +2,8 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createSdk, grant, loadVoydPackageAdapters } from "@voyd-lang/sdk";
+import { sdk } from "../../sdk.js";
+import { grant, loadVoydPackageAdapters } from "@voyd-lang/sdk";
 import { renderNodeToString } from "@voyd-lang/vx-dom";
 import { expect, it } from "vitest";
 
@@ -32,7 +33,7 @@ it("loads an installed Markdown provider only with a grant and renders its typed
     );
     const entryPath = join(startDir, "app.voyd");
     await writeFile(entryPath, source);
-    const program = await createSdk().compile({ entryPath, optimize: true });
+    const program = await sdk.compile({ entryPath, optimize: true });
     if (!program.success) throw new Error(JSON.stringify(program.diagnostics));
     const interfaceIds = ["voyd:markdown/renderer@2"];
     const { wasm } = program;

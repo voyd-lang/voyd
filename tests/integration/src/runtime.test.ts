@@ -1,9 +1,9 @@
+import { sdk } from "../../sdk.js";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
-  createSdk,
   grant,
   type CompileSuccessResult,
   type EffectHandler,
@@ -43,8 +43,6 @@ pub fn main() -> i32
     n = checkpoint()
   cell.get()
 `;
-
-const sdk = createSdk();
 
 it.each([false, true])(
   "checks the capability IDs of independently compiled adapter signatures (optimize=%s)",
@@ -105,7 +103,10 @@ pub fn send(value: String): (${row}) -> String
         },
       },
     );
-    const run = async (program: CompileSuccessResult, capabilities: string[]) =>
+    const run = async (
+      program: CompileSuccessResult<unknown>,
+      capabilities: string[],
+    ) =>
       program.run({
         entryName: "send",
         args: ["message"],
@@ -147,7 +148,7 @@ pub fn send(value: String): (${row}) -> String
 describe.each([false, true])(
   "runtime across Wasm (optimize=%s)",
   (optimize) => {
-    let program: CompileSuccessResult;
+    let program: CompileSuccessResult<unknown>;
     beforeAll(async () => {
       const result = await sdk.compile({
         entryPath,

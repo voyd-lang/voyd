@@ -1,0 +1,115 @@
+//! A handled request may still save a continuation. Propagate that fact
+//! across direct calls, witness tables, and first-class function calls
+//! before assigning the concrete Wasm calling conventions.
+use src::call_graph::{ Edge, solve }
+use src::source::{ decimal, has_name, prefix }
+use src::view::{ DispatchTable, IR, ProgramCodegenView }
+
+pub obj Transfers {
+  functions: Array<bool>, tables: Array<DispatchTable>,
+  family: Dict<String, i32>, erased: Dict<i32, bool>, callbacks: Dict<i32, bool>
+}
+
+obj Callback { ty: String, arity: i32, caller: i32, target: i32 }
+obj Graph { edges: Array<Edge>, callbacks: Array<Callback>, active: Array<i32> }
+
+pub fn analyze_suspension(~view: ProgramCodegenView) -> Transfers
+  var result = Transfers {
+    functions: [], tables: view.tables, family: Dict<String, i32>(),
+    erased: Dict<i32, bool>(), callbacks: Dict<i32, bool>()
+  }
+  var graph = Graph { edges: [], callbacks: [], active: [] }
+  for f in view.functions:
+    visit(~graph, f.body, caller: result.functions.len(), view: view)
+    result.functions.push(false)
+
+  // Inputs are invariant, but the result and the row can widen. Group
+  // closures by inputs alone. Even one erased signature forces all sites
+  // of that arity into the same conservative group.
+  var groups = Dict<String, i32>()
+  var arities = Dict<String, i32>()
+  for info in view.types:
+    if info.kind != "fn" or info.args.is_empty():
+      continue
+    var key = ""
+    var i = 0
+    while i + 1 < info.args.len():
+      let arg = info.args.at(i)
+      key += decimal(arg.byte_len()) + ":" + arg
+      i += 1
+    let group = groups[key] ?? (-1 - groups.len())
+    groups[key] = group
+    result.family[info.id] = group
+    arities[info.id] = i
+  for edge in graph.callbacks:
+    if (arities[edge.ty] ?? -1) != edge.arity:
+      result.erased[edge.arity] = true
+  let count = view.functions.len()
+  var vertices = Dict<i32, i32>()
+  for edge in graph.callbacks:
+    let key = family(result, edge.ty, arity: edge.arity)
+    let vertex = vertices[key] ?? (count + vertices.len())
+    vertices[key] = vertex
+    if edge.target >= 0:
+      graph.edges.push(Edge { caller: vertex, target: edge.target, indirect: false })
+    else:
+      graph.edges.push(Edge { caller: edge.caller, target: vertex, indirect: true })
+  let active = solve(graph.edges, graph.active, functions: count, size: count + vertices.len())
+  for vertex in vertices:
+    if active.at(vertex.value):
+      result.callbacks[vertex.key] = true
+  var i = 0
+  while i < view.functions.len():
+    if active.at(i):
+      result.functions[i] = true
+      var f = view.functions.at(i)
+      f.suspending = true
+      view.functions[i] = f
+    i += 1
+  result
+
+fn family(graph: Transfers, ty: String, { arity: i32 }) -> i32
+  if graph.erased.contains(arity) then: arity else: graph.family[ty] ?? arity
+
+fn visit(~graph: Graph, value: IR, { caller: i32, view: ProgramCodegenView }) -> void
+  if value.kind == "call":
+    graph.edges.push(Edge { caller, target: value.slot, indirect: false })
+  if value.kind == "runtime":
+    let op = value.name
+    if
+      op == "dispatch":
+        for target in view.tables.at(value.slot).targets:
+          graph.edges.push(Edge { caller, target, indirect: true })
+      op == "closure":
+        let arity = view.functions.at(value.slot).params.len() - value.args.len()
+        graph.callbacks.push(Callback { ty: value.ty, arity, caller: -1, target: value.slot })
+      op == "invoke":
+        graph.callbacks.push(Callback { ty: value.args.at(0).ty, arity: value.args.len() - 1, caller, target: -1 })
+      control(value): graph.active.push(caller)
+  for arg in value.args:
+    visit(~graph, arg, caller: caller, view: view)
+
+pub fn platform(op: String) -> bool
+  op == "external" or prefix(op, "task_") or prefix(op, "web_")
+
+fn control(value: IR) -> bool
+  let op = value.name
+  if op == "external":
+    return value.row.len() > 0
+  platform(op) or has_name(["perform", "prompt", "with", "resume", "escape"], op)
+
+pub fn transfers(graph: Transfers, value: IR) -> bool
+  if value.kind == "call":
+    return graph.functions.at(value.slot)
+  if value.kind != "runtime":
+    return false
+  let op = value.name
+  if op == "invoke":
+    let key = family(graph, value.args.at(0).ty, arity: value.args.len() - 1)
+    return graph.callbacks.contains(key)
+  if op == "dispatch":
+    for target in graph.tables.at(value.slot).targets:
+      if graph.functions.at(target):
+        return true
+    return false
+  control(value)

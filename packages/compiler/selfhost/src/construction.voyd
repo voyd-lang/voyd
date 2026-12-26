@@ -1,0 +1,162 @@
+use src::context::{ Body, World, snapshot }
+use src::conversions::optional_conversion
+use src::dispatch::convert_value
+use src::initializers::{ constructor, field_hint, include_field, specialize }
+use src::joins::join_values
+use src::literals::numeric_hint
+use src::names::{ base_name, row_spec }
+use src::semantics::check
+use src::source::{ Span, has_name }
+use src::syntax::Expr
+use src::types::{
+  Field, TypeInfo, Types, compound, describe, fail, field_index, library_type, structural
+}
+use src::view::{ IR, dead, operation }
+
+pub fn array_literal(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
+  let context = describe(w.types, want)
+  var ty = ""
+  if context.kind == "builtin" and context.name == "Array" and context.args.len() == 1:
+    ty = context.args.at(0)
+  if ty == "":
+    ty = numeric_hint(w, b, items: e.items)
+  var values = Array<IR>()
+  for item in e.items:
+    values.push(check(~w, ~b, e: item, want: ty))
+  if ty == "":
+    if values.is_empty():
+      fail(~w.types, e.span, message: "An empty array needs an element type")
+      return dead(e.span)
+    ty = join_values(~w, ~b, ~values, span: e.span)
+  var i = 0
+  while i < values.len():
+    values[i] = snapshot(values.at(i))
+    i += 1
+  let result = library_type(~w.types, "Array", args: [ty], span: e.span)
+  operation("array", e.span, ty: result, args: values)
+
+pub fn tuple_literal(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
+  let context = describe(w.types, want)
+  var values = Array<IR>()
+  var args = Array<String>()
+  var i = 0
+  for item in e.items:
+    let expected = if context.kind == "tuple" then: context.args[i] ?? "" else: ""
+    let value = check(~w, ~b, e: item, want: expected)
+    values.push(snapshot(value))
+    args.push(if expected == "" then: value.ty else: expected)
+    i += 1
+  let ty = compound(~w.types, "#tuple", args: args)
+  operation("tuple", e.span, ty: ty, args: values)
+
+pub fn wrap_some(~types: Types, value: IR, { ty: String }) -> IR
+  let id = library_type(~types, "Some", args: [ty], span: value.span)
+  operation("record", value.span, ty: id, args: [snapshot(value)], labels: ["value"])
+
+pub fn none_value(~types: Types, span: Span) -> IR
+  let id = library_type(~types, "None", args: [], span: span)
+  operation("record", span, ty: id)
+
+pub fn construct(~w: World, ~b: Body, {
+  e: Expr, want: String, field_hints: Dict<String, String> = Dict<String, String>()
+}) -> IR
+  var plan = constructor(~w.types, e, module: b.module, bindings: b.bindings, want: want)
+  let object = e.name != ""
+  if object and plan.shape.kind != "object":
+    fail(~w.types, e.span, code: "access", message: "Only nominal object fields may be constructed directly")
+    return dead(e.span)
+  // Check each initializer once. Keep even an overridden value in the IR
+  // because its evaluation may perform work visible to later initializers.
+  var values = Array<IR>()
+  var last = Dict<String, i32>()
+  var named = Array<String>()
+  var i = -1
+  for item in e.items:
+    i += 1
+    let key = e.labels.at(i)
+    let index = field_index(plan.shape, key)
+    var hint = field_hints[key] ?? ""
+    if key != "":
+      if has_name(named, key):
+        fail(~w.types, item.span, message: "Duplicate field " + key)
+      named.push(key)
+      if index >= 0:
+        hint = field_hint(~w.types, plan, index: index, span: item.span, module: b.module)
+      else:
+        if object:
+          fail(~w.types, item.span, message: "Unknown field " + key + " on " + plan.shape.name)
+    let value = check(~w, ~b, e: item, want: hint, hint_only: not field_hints.contains(key))
+    if not w.types.diagnostics.is_empty():
+      return dead(e.span)
+    values.push(value)
+    if key != "":
+      last[key] = i
+      include_field(~plan, w.types, name: key, actual: value.ty)
+    else:
+      let spread = describe(w.types, value.ty)
+      if spread.kind != "record" and spread.kind != "object" and spread.name != "#intersection":
+        fail(~w.types, item.span, message: "Spread requires object fields")
+        return dead(e.span)
+      for member in spread.fields:
+        visible(~w.types, spread, field: member, module: b.module, span: item.span)
+        last[member.name] = i
+        include_field(~plan, w.types, name: member.name, actual: member.ty)
+  let target = specialize(~w.types, plan, span: e.span)
+  if not w.types.diagnostics.is_empty():
+    return dead(e.span)
+
+  // Only the last writer of a field contributes to its representation.
+  // A spread gets an explicit projection, including nested conversions.
+  var layout = Array<Field>()
+  var args = Array<IR>()
+  var labels = e.labels
+  i = -1
+  for input in values:
+    i += 1
+    let key = labels.at(i)
+    var value = input
+    if key == "":
+      var fields = Array<Field>()
+      for member in describe(w.types, input.ty).fields:
+        if (last[member.name] ?? -1) != i:
+          continue
+        let pos = field_index(target, member.name)
+        if pos < 0 and object:
+          continue
+        let stored = if pos < 0 then: member else: target.fields.at(pos)
+        visible(~w.types, target, field: stored, module: b.module, span: input.span)
+        fields.push(stored)
+        layout.push(stored)
+      let view = structural(~w.types, fields)
+      value = convert_value(~w, ~b, value: input, expected: view)
+    else:
+      if (last[key] ?? -1) == i:
+        let pos = field_index(target, key)
+        if pos >= 0:
+          let member = target.fields.at(pos)
+          visible(~w.types, target, field: member, module: b.module, span: input.span)
+          if member.optional:
+            value = optional_conversion(~w, ~b, value: input, element: member.ty)
+          else:
+            value = convert_value(~w, ~b, value: input, expected: member.ty)
+          if object and target.origin >= 0 and base_name(member.ty) == "#fn" and row_spec(member.ty) == "":
+            if base_name(w.types.graph.declarations.at(target.origin).params.at(pos).ty) == "#fn":
+              value.limit = "#row"
+          layout.push(member)
+        else:
+          layout.push(Field { name: key, ty: input.ty, optional: false, visible: true, doc: "" })
+    args.push(snapshot(value))
+  for field in target.fields:
+    if not last.contains(field.name):
+      if not field.optional:
+        fail(~w.types, e.span, message: "Missing required field " + field.name)
+        return dead(e.span)
+      labels.push(field.name)
+      args.push(none_value(~w.types, e.span))
+      layout.push(field)
+  let ty = if object then: target.id else: structural(~w.types, layout)
+  operation("record", e.span, ty: ty, args: args, labels: labels)
+
+fn visible(~types: Types, owner: TypeInfo, { field: Field, module: String, span: Span }) -> void
+  if not field.visible and owner.origin >= 0 and types.graph.declarations.at(owner.origin).module != module:
+    fail(~types, span, code: "access", message: "Field " + field.name + " is private")

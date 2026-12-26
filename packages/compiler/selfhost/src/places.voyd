@@ -1,0 +1,53 @@
+//! A mutable path is rooted in a particular slot. Field components make
+//! disjoint borrows of one object independent, including nested fields.
+use src::context::{ Body, World, binding }
+use src::flow::declared
+use src::relations::parents
+use src::source::{ Span, has_name, prefix }
+use src::types::{ Types, describe, fail, field_index }
+use src::view::IR
+
+pub obj Place { slot: i32, name: String, field: String, span: Span, narrowed: bool }
+
+pub fn location(value: IR) -> Place
+  if value.kind == "get":
+    return Place { slot: value.slot, name: value.name, field: "", span: value.span, narrowed: false }
+  if value.kind == "runtime" and has_name(["lens", "field", "read", "copy"], value.name):
+    var place = location(value.args.at(0))
+    if value.name == "lens" or value.name == "field":
+      place.field += "." + value.labels.at(0)
+    place.span = value.span
+    return place
+  Place { slot: -1, name: "", field: "", span: value.span, narrowed: false }
+
+pub fn overlaps(a: Place, b: Place) -> bool
+  if a.slot < 0 or a.slot != b.slot:
+    return false
+  a.field == b.field or prefix(a.field, b.field + ".") or prefix(b.field, a.field + ".")
+
+pub fn borrowed(b: Body, value: IR) -> Place
+  var path = location(value)
+  let i = binding(b, path.name)
+  if i >= 0 and path.field != "":
+    let local = b.vars.at(i)
+    path.narrowed = local.ty != declared(b, local)
+  path
+
+pub fn live_place(~types: Types, b: Body, { path: Place }) -> void
+  if path.narrowed:
+    let i = binding(b, path.name)
+    if i >= 0 and b.vars.at(i).ty == declared(b, b.vars.at(i)):
+      fail(~types, path.span, code: "access", message: "The variant of " + path.name + " may have changed during evaluation")
+
+pub fn check_field_store(~w: World, value: IR) -> void
+  if value.kind != "runtime" or value.name != "field":
+    return
+  let owner = value.args.at(0).ty
+  if describe(w.types, owner).kind != "trait":
+    return
+  let field = value.labels.at(0)
+  for witness in w.witnesses:
+    let info = describe(w.types, witness)
+    let pos = field_index(info, field)
+    if pos >= 0 and not has_name(parents(w.types, info.fields.at(pos).ty), value.ty):
+      fail(~w.types, value.span, code: "access", message: "The concrete field " + field + " can have a narrower type")

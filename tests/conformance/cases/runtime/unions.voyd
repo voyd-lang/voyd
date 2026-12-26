@@ -171,3 +171,34 @@ pub fn specialized_aliases() -> i32
   assert(specialized_score(Count::Empty {}) == -1)
   assert(specialized_score(Name::Empty {}) == -2)
   specialized_score(a) + specialized_score(b)
+
+type Tagged = Slot<i32> | A
+
+fn next_tag(~calls: i32) -> Tagged
+  calls += 1
+  Entry { value: 40 }
+
+fn total_tag(item: Tagged) -> i32
+  if item is Slot:
+    if item is Entry then: item.value else: 0
+  else:
+    item.n
+
+pub fn subunion_test() -> i32
+  var calls = 0
+  assert(next_tag(~calls) is A | Entry<i32>)
+  let n = total_tag(next_tag(~calls))
+  assert(total_tag(A { n: 9 }) == 9 and total_tag(Missing {}) == 0)
+  n + calls
+
+union Greek
+  Άλφα { value: i32 }
+  Ω
+
+fn greek_number(item: Greek) -> i32
+  match item
+    Ω: 0
+    υπόλοιπο: υπόλοιπο.value
+
+pub fn unicode_binding() -> i32
+  greek_number(Greek::Άλφα { value: 42 }) + greek_number(Greek::Ω {})

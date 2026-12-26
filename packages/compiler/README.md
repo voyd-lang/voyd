@@ -2,6 +2,8 @@
 
 Use [the SDK](../sdk/README.md) to compile, run, test or serve an application. The SDK manages disk or in-memory module loading, program lifetimes, data conversion and grants. The CLI and browser playground both use the SDK.
 
+The CLI uses the [compiler written in Voyd](selfhost/README.md). Its Wasm entry points are available through [the self-hosted SDK](../sdk/README.md#self-hosted-compiler). This package also provides the TypeScript compiler used to seed the first stage and support editor analysis.
+
 For tooling, [the compiler API](src/api.ts) separates analysis from emission. Import `parse` and `analyze` from `@voyd-lang/compiler/analysis.js` in clients that need no backend. Import `compile` from `@voyd-lang/compiler` to produce the module. The caller supplies an entry path and source text or a file reader. Missing files return `undefined`. Paths use forward slashes. `resolvePackage` maps a package name to its source directory. Trusted library text comes only from the compiler's own bundle.
 
 ```js

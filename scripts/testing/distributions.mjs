@@ -219,12 +219,45 @@ export async function render(source: string, files: Record<string, string>) {
 }
 `,
   );
+  // Vite resolves these published assets without any workspace aliases.
+  writeFileSync(
+    join(root, "selfhost.mts"),
+    `import { createSelfHostedCompiler } from "@voyd-lang/sdk/selfhost/browser";
+import compilerUrl from "@voyd-lang/sdk/selfhost/compiler.wasm?url";
+import runtimeUrl from "@voyd-lang/sdk/selfhost/runtime.wasm?url";
+import sources from "@voyd-lang/sdk/selfhost/sources.json";
+
+const read = async (url: string) => new Uint8Array(await (await fetch(url)).arrayBuffer());
+export async function rebuild() {
+  const [compiler, runtime] = await Promise.all([read(compilerUrl), read(runtimeUrl)]);
+  const sdk = createSelfHostedCompiler({ compiler, runtime });
+  const result = await sdk.compile(sources);
+  if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
+  return result.wasm.length === compiler.length && result.wasm.every((byte,i) => compiler[i] === byte);
+}
+`,
+  );
+  writeFileSync(
+    join(root, "rebuild.mjs"),
+    `import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { loadSelfHostedCompiler } from "@voyd-lang/sdk/selfhost";
+import sources from "@voyd-lang/sdk/selfhost/sources.json" with { type: "json" };
+
+const compiler = await loadSelfHostedCompiler();
+const result = await compiler.compile(sources);
+if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
+const file = new URL(import.meta.resolve("@voyd-lang/sdk/selfhost/compiler.wasm"));
+assert(readFileSync(file).equals(result.wasm), "Installed SDK produced a different compiler");
+`,
+  );
   writeFileSync(
     join(root, "consumer.mts"),
     `import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createSdk, grant, loadVoydPackageAdapters } from "@voyd-lang/sdk";
 import { Lookup } from "./lookup.ts";
+import { loadSelfHostedCompiler } from "@voyd-lang/sdk/selfhost";
 import { generateBindings } from "@voyd-lang/sdk/bindings";
 import { parse } from "@voyd-lang/sdk/compiler";
 import { createSdk as createDeno } from "@voyd-lang/sdk/deno";
@@ -242,6 +275,10 @@ const wasm = result.wasm;
 const adapters = await loadVoydPackageAdapters({ wasm, interfaceIds: ["${renderer}"] });
 const grants = adapters.map(adapter=>grant.adapter(adapter));
 assert.equal(await runWasm({ entryName: "main", wasm, grants }), 2);
+const guest = await loadSelfHostedCompiler();
+const compiled = await guest.compile({ entryPath, optimize: true, instrument: true });
+if (!compiled.success) throw new Error(JSON.stringify(compiled.diagnostics));
+assert.equal((await compiled.measure({ entryName: "main", grants })).value, 2);
 assert.equal(await createDeno().run({ entryName: "main", wasm, grants }), 2);
 assert.equal(await createSdk().run({entryName:"main",wasm,grants,limits:{timeoutMs:5000}}),2);
 const lookup = await createSdk().compile({entryPath:"lookup.voyd"});
@@ -269,26 +306,38 @@ function checkConsumers() {
     "node_modules",
     process.platform === "win32" ? "@voyd-lang/cli/bin/voyd.js" : ".bin/voyd",
   );
-  const output = execFileSync(
-    process.execPath,
-    [
-      "--import",
-      "./prebuilt.mjs",
-      cli,
-      "run",
-      "main.voyd",
-      "--grant",
-      "adapter:" + renderer,
-    ],
-    {
-      cwd: root,
-      encoding: "utf8",
-    },
-  );
+  const run = (...args) =>
+    execFileSync(
+      process.execPath,
+      [
+        ...(args[0] === "run" ? ["--import", "./prebuilt.mjs"] : []),
+        "--import",
+        join(repoRoot, "scripts/testing/selfhost-only.mjs"),
+        cli,
+        ...args,
+      ],
+      { cwd: root, encoding: "utf8" },
+    );
+  const output = run("run", "main.voyd", "--grant", "adapter:" + renderer);
   assert.equal(output.trim(), "2");
+  run("doc", "main.voyd", "--format", "json", "--out", "api.json");
+  const api = JSON.parse(readFileSync(join(root, "api.json"), "utf8"));
+  assert(api.modules[0].items.some((item) => item.name === "main"));
   const typescript = join(repoRoot, "node_modules/typescript/bin/tsc");
   const typeRoots = join(repoRoot, "node_modules/@types");
   const options = { cwd: root, stdio: "inherit" };
+  execFileSync(
+    process.execPath,
+    [
+      "--import",
+      join(repoRoot, "scripts/testing/selfhost-only.mjs"),
+      "rebuild.mjs",
+    ],
+    options,
+  );
+  console.log(
+    "Rebuilt the installed SDK compiler from its packaged Voyd sources.",
+  );
   execFileSync(
     process.execPath,
     [
@@ -342,7 +391,13 @@ async function checkBrowser() {
       target: "esnext",
       minify: false,
       write: false,
-      lib: { entry: join(root, "browser.mts"), formats: ["es"] },
+      lib: {
+        entry: {
+          browser: join(root, "browser.mts"),
+          selfhost: join(root, "selfhost.mts"),
+        },
+        formats: ["es"],
+      },
     },
   });
   const outputs = Array.isArray(bundle) ? bundle : [bundle];
@@ -356,10 +411,15 @@ async function checkBrowser() {
   const modules = chunks.flatMap((chunk) => Object.keys(chunk.modules));
   assert(modules.some((m) => m.endsWith("/host/portable/renderer.wasm.mjs")));
   assert(!modules.some((m) => m.includes("/@bytecodealliance/")));
-  if (process.env.VOYD_BROWSER_TEST === "1") await checkChromium(entry, chunks);
+  const selfhost = chunks.find(
+    (chunk) => chunk.isEntry && chunk.exports.includes("rebuild"),
+  );
+  assert(selfhost, "Missing self-hosted compiler entry");
+  if (process.env.VOYD_BROWSER_TEST === "1")
+    await checkChromium(entry, chunks, selfhost);
 }
 
-async function checkChromium(entry, chunks) {
+async function checkChromium(entry, chunks, selfhost) {
   const { launchChromium } = await import("./headless-chromium.mjs");
   const browser = await launchChromium();
   try {
@@ -407,8 +467,13 @@ async function checkChromium(entry, chunks) {
       );
       assert.equal(value, 2);
     }
+    const identical = await page.evaluate(
+      async (url) => (await import(url)).rebuild(),
+      origin + selfhost.fileName,
+    );
+    assert(identical, "Chromium produced a different compiler");
     console.log(
-      "Ran the installed browser SDK and Markdown adapter in Chromium.",
+      "Verified the browser SDK, Markdown adapter and compiler fixed point in Chromium.",
     );
   } finally {
     await browser.close();

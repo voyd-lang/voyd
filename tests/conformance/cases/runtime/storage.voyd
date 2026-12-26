@@ -299,3 +299,18 @@ pub fn negative_dict_capacity() -> i32
 
 pub fn excessive_dict_capacity() -> i32
   Dict<i32, i32>(capacity: 2147483647).len()
+
+fn element(values: Array<i32>, index: i32) -> i32 = values.at(index)
+fn payload(box: Box) -> Array<i32> = box.values
+
+fn replace_first(~values: Array<i32>) -> i32
+  values[0] = 2
+  0
+
+pub fn observer_snapshot() -> i32
+  var box = Box { point: Point { x: 1, y: 2 }, values: [40] }
+  let first = element(box.values, replace_first(~box.values))
+  let saved = payload(box)
+  while not box.values.is_empty():
+    box.values.pop()
+  first + saved.at(0)

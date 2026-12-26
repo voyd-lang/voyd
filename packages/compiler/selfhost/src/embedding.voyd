@@ -1,0 +1,88 @@
+//! Select public entry names and accessor groups. Internal function IDs
+//! stay in the artifact, even when they need no dynamic table entry.
+use src::binary::Runtime
+use src::metadata::Metadata
+use src::names::scalar
+use src::source::{ Diagnostic, decimal, error, prefix }
+use src::view::{ FunctionView, ProgramCodegenView }
+use src::wasm::has_value
+
+// A quoted identifier can coincide with a runtime export. Reserve every
+// accessor, independent of the build mode and the selected groups.
+pub fn export_names(~diagnostics: Array<Diagnostic>, runtime: Runtime, { functions: Array<FunctionView> }) -> Dict<String, String>
+  var used = Dict<String, bool>()
+  var aliases = Dict<String, String>()
+  for f in functions:
+    for name in f.exports:
+      if name == "" or name.contains("\0"):
+        diagnostics.push(error(f.span, code: "emit.export", message: "Invalid Wasm export name"))
+        return aliases
+      if not used.try_insert(name, true):
+        diagnostics.push(error(f.span, code: "emit.export", message: "Duplicate Wasm export name " + name))
+        return aliases
+  var reserved = Dict<String, bool>()
+  for symbol in runtime.exports:
+    reserved["$" + symbol.name] = true
+  var serial = 0
+  for f in functions:
+    for name in f.exports:
+      if reserved.contains(name) or prefix(name, "$metric."):
+        var fresh = "$entry." + decimal(serial)
+        while used.contains(fresh) or reserved.contains(fresh):
+          serial += 1
+          fresh = "$entry." + decimal(serial)
+        aliases[name] = fresh
+        serial += 1
+  aliases
+
+pub obj Surface { groups: Dict<String, bool>, indirect: Array<i32> }
+
+pub fn embedding(m: Metadata, view: ProgramCodegenView) -> Surface
+  var groups = Dict<String, bool>()
+  var targets = Dict<String, bool>()
+  var callbacks = false
+  var values = false
+  var outcomes = false
+  for info in view.types:
+    for slot in [info.reader, info.writer, info.equality, info.hash]:
+      if slot >= 0:
+        targets[view.functions.at(slot).id] = true
+    if info.reader >= 0 or info.writer >= 0:
+      callbacks = true
+  for site in m.sites:
+    if site.op == "external":
+      values = true
+      if view.operations.at(site.request).effects.is_empty():
+        groups["adapters"] = true
+    if site.op == "constant" or site.op == "closure":
+      targets[site.name] = true
+      if site.op == "closure":
+        callbacks = true
+    var i = 1
+    while i < site.targets.len():
+      targets[site.targets.at(i)] = true
+      i += 2
+  var indirect = Array<i32>()
+  var index = 0
+  for f in view.functions:
+    let dynamic = targets.contains(f.id)
+    // The entry trampoline of a resumable function uses the same table
+    // as boxed calls. Direct-only functions have no boxed adapter.
+    if f.suspending or dynamic:
+      indirect.push(index)
+    if not f.exports.is_empty():
+      if reference(f.result):
+        values = true
+      for param in f.params:
+        if reference(param):
+          values = true
+    if f.suspending and (not f.exports.is_empty() or (callbacks and dynamic)):
+      outcomes = true
+    index += 1
+  groups[""] = true
+  groups["values"] = values or callbacks or outcomes
+  groups["callbacks"] = callbacks
+  groups["outcomes"] = outcomes
+  Surface { groups, indirect }
+
+fn reference(ty: String) -> bool = has_value(ty) and not scalar(ty)

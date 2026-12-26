@@ -1,0 +1,242 @@
+//! Reflection tables for the shared WasmGC runtime. Each address is a word
+//! offset to a length-prefixed row. Row zero is the empty vector.
+use src::binary::{ Runtime, blob, leb, read_blob, unsigned, word }
+use src::names::{ after, base_name, scalar }
+use src::numbers::integer
+use src::source::{ Span, prefix }
+use src::types::TypeInfo
+use src::view::{ DispatchTable, FunctionView, IR, Operation, ProgramCodegenView }
+
+pub obj Site {
+  op: String, span: Span, ty: String, inputs: Array<String>,
+  name: String, names: Array<String>, types: Array<String>, targets: Array<String>, request: i32
+}
+
+pub obj Metadata {
+  strings: Array<String>, indices: Dict<String, i32>, sites: Array<Site>,
+  functions: Array<String>, rows: ByteBuffer, addresses: Dict<Array<i32>, i32>,
+  tables: Array<DispatchTable>, operations: Array<Operation>
+}
+
+pub fn metadata(runtime: Runtime, view: ProgramCodegenView) -> Metadata
+  var m = Metadata {
+    strings: [], indices: Dict<String, i32>(), sites: [], functions: [], rows: ByteBuffer(),
+    addresses: Dict<Array<i32>, i32>(), tables: view.tables, operations: view.operations
+  }
+  for value in runtime.strings:
+    intern(~m, value)
+  // Contiguous tokens allow a single active element segment for dispatch.
+  for f in view.functions:
+    intern(~m, f.id)
+    m.functions.push(f.id)
+  m
+
+pub fn intern(~m: Metadata, text: String) -> i32
+  let found = m.indices[text] ?? -1
+  if found >= 0:
+    return found
+  let id = m.strings.len()
+  m.strings.push(text)
+  m.indices[text] = id
+  id
+
+pub fn site(~m: Metadata, value: IR) -> i32
+  var inputs = Array<String>()
+  for arg in value.args:
+    inputs.push(arg.ty)
+  var name = ""
+  var names = Array<String>()
+  if value.slot >= 0 and (value.name == "constant" or value.name == "closure"):
+    name = m.functions.at(value.slot)
+  else:
+    if value.name == "record" or value.name == "prompt" or value.name == "with":
+      names = value.labels
+      if value.name != "record" and value.types.len() > 0:
+        name = value.types.at(0)
+    else:
+      name = value.labels[0] ?? ""
+  var targets = Array<String>()
+  if value.name == "trait":
+    targets = value.labels
+    name = ""
+  if value.name == "dispatch":
+    let table = m.tables.at(value.slot)
+    var i = 0
+    for key in table.witnesses:
+      targets.push(key)
+      targets.push(m.functions.at(table.targets.at(i)))
+      i += 1
+  let id = m.sites.len()
+  m.sites.push(Site {
+    op: value.name, span: value.span, ty: value.ty, inputs, name, names, types: value.types, targets,
+    request: if value.name == "perform" or value.name == "external" then: value.slot else: -1
+  })
+  id
+
+pub fn panic_site(~m: Metadata, span: Span, { message: String }) -> i32
+  let id = m.sites.len()
+  m.sites.push(Site { op: "panic", span, ty: "never", inputs: [], name: message, names: [], types: [], targets: [], request: -1 })
+  id
+
+fn row(~m: Metadata, values: Array<i32>) -> i32
+  if values.len() == 0:
+    return 0
+  // Source spans stay in the public artifact. The private image can share
+  // one immutable row across sites that have the same runtime behavior.
+  let existing = m.addresses[values] ?? 0
+  if existing > 0:
+    return existing
+  let address = 8 + m.rows.len() / 4
+  m.addresses[values] = address
+  word(~m.rows, values.len())
+  for value in values:
+    word(~m.rows, value)
+  address
+
+// Fixed-layout rows are read through meta.get, which supplies zero for
+// missing columns. Sequences such as field lists retain their exact length.
+fn sparse(~m: Metadata, values: Array<i32>) -> i32
+  var columns = values
+  while not columns.is_empty() and columns.at(columns.len() - 1) == 0:
+    columns.pop()
+  row(~m, columns)
+
+fn tokens(~m: Metadata, values: Array<String>) -> i32
+  var ids = Array<i32>()
+  for value in values:
+    ids.push(intern(~m, value))
+  row(~m, ids)
+
+fn indexed(~entries: Array<i32>, { key: i32, value: i32 }) -> void
+  while entries.len() <= key:
+    entries.push(0)
+  entries[key] = value
+
+fn flag(value: bool) -> i32 = if value then: 1 else: 0
+
+fn projections(~m: Metadata, s: Site, { marker: String }) -> i32
+  var pairs = Array<String>()
+  var i = 0
+  while i < s.targets.len():
+    let label = s.targets.at(i)
+    if prefix(label, marker):
+      pairs.push(after(label, marker.byte_len()))
+      pairs.push(s.targets.at(i + 1))
+    i += 2
+  tokens(~m, pairs)
+
+fn site_table(~m: Metadata) -> i32
+  var records = Array<i32>()
+  let sites = m.sites
+  for s in sites:
+    let reply = if
+      s.ty == "void": 1
+      scalar(s.ty): 2
+      s.ty == "String" or s.ty == "Bytes": 8
+      else: 0
+    var columns = [
+      intern(~m, s.ty), reply, intern(~m, s.name), tokens(~m, s.inputs),
+      intern(~m, s.op), tokens(~m, s.types), tokens(~m, s.names), tokens(~m, s.targets),
+      projections(~m, s, marker: "read:"), projections(~m, s, marker: "write:")
+    ]
+    if s.request >= 0:
+      let op = m.operations.at(s.request)
+      columns.push(intern(~m, op.id))
+      columns.push(intern(~m, op.label))
+      columns.push(flag(op.mutable))
+      columns.push(flag(op.mode == "resume"))
+    records.push(sparse(~m, columns))
+  row(~m, records)
+
+fn variants(~m: Metadata, info: TypeInfo) -> i32
+  var members = info.variants
+  if info.kind == "object":
+    members = [info.id]
+  var pairs = Array<i32>()
+  for name in members:
+    let key = base_name(name)
+    if key != name:
+      var unique = true
+      for other in members:
+        if other != name and base_name(other) == key:
+          unique = false
+      if unique:
+        pairs.push(intern(~m, key))
+        pairs.push(intern(~m, name))
+  row(~m, pairs)
+
+fn type_table(~m: Metadata, types: Array<TypeInfo>) -> i32
+  var entries = Array<i32>()
+  for info in types:
+    let key = intern(~m, info.id)
+    var fields = Array<i32>()
+    for field in info.fields:
+      // Hosts wrap supplied fields even when no expression constructs
+      // Some<T>, for example an entry that forwards a record unchanged.
+      if field.optional:
+        intern(~m, "Some<" + field.ty + ">")
+      let values = [intern(~m, field.name), intern(~m, field.ty), flag(field.optional), flag(not field.visible)]
+      fields.push(sparse(~m, values))
+    let equality = if info.equality < 0 then: 0 else: m.indices[m.functions.at(info.equality)] ?? 0
+    let hash = if info.hash < 0 then: 0 else: m.indices[m.functions.at(info.hash)] ?? 0
+    let values = [
+      intern(~m, info.name), intern(~m, info.kind), tokens(~m, info.args),
+      row(~m, fields), variants(~m, info), 0, equality, hash
+    ]
+    indexed(~entries, key: key, value: sparse(~m, values))
+  row(~m, entries)
+
+fn function_table(~m: Metadata, functions: Array<FunctionView>) -> i32
+  var entries = Array<i32>()
+  for f in functions:
+    let id = intern(~m, f.id)
+    let values = [intern(~m, f.result), tokens(~m, f.params)]
+    indexed(~entries, key: id, value: sparse(~m, values))
+  row(~m, entries)
+
+pub fn data_segments(~m: Metadata, view: ProgramCodegenView, { previous: Bytes, count: i32 }) -> Bytes
+  let sites = site_table(~m)
+  let types = type_table(~m, view.types)
+  let functions = function_table(~m, view.functions)
+  var positions = Array<i32>()
+  var offsets = [0]
+  var data = ByteBuffer()
+  var i = 0
+  for text in m.strings:
+    // Only canonical decimal field labels identify tuple positions.
+    if text.byte_len() > 0 and text.byte_len() < 11 and text.to_bytes().at(0) != 48:
+      let index = integer(text)
+      if index.ok and index.value > 0i64 and index.value <= 2147483647i64:
+        indexed(~positions, key: i, value: to_i32(index.value))
+    data.extend(text.to_bytes())
+    offsets.push(data.len())
+    i += 1
+  let indices = row(~m, positions)
+  let strings = row(~m, offsets)
+  // Keep these eight words in sync with MetadataImage.address and meta.init.
+  let roots = [0, strings, sites, types, functions, indices, 8 + m.rows.len() / 4, data.len()]
+  var table = ByteBuffer()
+  for value in roots:
+    word(~table, value)
+  table.extend(m.rows.as_bytes())
+  var payload = ByteBuffer()
+  // Keep the Unicode ranges only when a live codec formats data paths.
+  var offset = 0
+  let available = leb(previous, ~offset)
+  assert(count >= 2 and count <= available)
+  unsigned(~payload, count)
+  var n = 0
+  while n < 2:
+    assert(leb(previous, ~offset) == 1)
+    read_blob(previous, ~offset)
+    n += 1
+  payload.push(1)
+  blob(~payload, table.as_bytes())
+  payload.push(1)
+  blob(~payload, data.as_bytes())
+  while n < count:
+    assert(leb(previous, ~offset) == 1)
+    payload.push(1)
+    blob(~payload, read_blob(previous, ~offset))
+    n += 1
+  payload.as_bytes()

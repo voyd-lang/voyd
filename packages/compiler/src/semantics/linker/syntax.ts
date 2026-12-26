@@ -177,7 +177,7 @@ const header = (decl: Decl, source: string) =>
 
 const signature = (fn: FnDecl, source: string) =>
   source
-    .slice(fn.span.start, fn.body?.span.start ?? fn.span.end)
+    .slice(fn.span.start, fn.header?.end ?? fn.body?.span.start ?? fn.span.end)
     .replace(/^(@[^\n]*\n\s*)+/, "")
     .replace(/\s+/g, " ")
     .replace(/\s*=\s*$/, "")

@@ -1,0 +1,99 @@
+//! Emit the auxiliary callback ABI using the same WasmGC accessors as
+//! ordinary functions. A request owns its vectors and its continuation.
+use src::callback_shape::{ Column, Layout, Shape }
+use src::emit::{ encode_body, vector }
+use src::metadata::intern
+use src::view::FunctionView
+use src::wasm::{ Emitter, boxed, constant, helper, local, opcode, store, unbox }
+
+pub obj Auxiliary { name: String, params: Array<String>, results: Array<String>, body: Bytes }
+
+// A direct scalar entry returns all native lanes. A request entry leaves
+// its result boxed until the host has completed the suspension protocol.
+pub fn start_entry(~em: Emitter, f: FunctionView, {
+  name: String, index: i32, captures: i32, layout: Layout, direct: bool
+}) -> Auxiliary
+  var params = ["$captures"]
+  params.extend(layout.inputs)
+  let vectors = params.len()
+  for column in layout.arrays:
+    params.push("$vec")
+  var out = ByteBuffer()
+  for i in 0..<captures:
+    let ty = f.params.at(i)
+    local(~out, 0)
+    constant(~out, i)
+    helper(~out, em.runtime, name: "at")
+    if ty != "void":
+      unbox(~out, em.runtime, ty: ty)
+  for input in layout.arguments:
+    construct(~em, ~out, shape: input, first: 1, vectors: vectors)
+  opcode(~out, 16, operand: em.runtime.function_count + index)
+  var locals = Array<String>()
+  var results = ["$outcome"]
+  if direct:
+    results = layout.results
+    project(~em, ~out, ~locals, shape: layout.output, first: params.len(), raw: true)
+  else:
+    if not f.suspending:
+      boxed(~out, em.runtime, ty: f.result)
+  out.push(11)
+  Auxiliary { name, params, results, body: encode_body(locals, out.as_bytes()) }
+
+pub fn project_entry(~em: Emitter, layout: Layout, { name: String }) -> Auxiliary
+  var out = ByteBuffer()
+  var locals = Array<String>()
+  local(~out, 0)
+  project(~em, ~out, ~locals, shape: layout.output, first: 1, raw: false)
+  out.push(11)
+  Auxiliary { name, params: ["$answer"], results: layout.results, body: encode_body(locals, out.as_bytes()) }
+
+pub fn writer_entry(~em: Emitter, column: Column, { name: String }) -> Auxiliary
+  var params = ["$vec", "i32"]
+  params.extend(column.lanes)
+  var out = ByteBuffer()
+  local(~out, 0)
+  local(~out, 1)
+  construct(~em, ~out, shape: column.element, first: 2, vectors: -1)
+  boxed(~out, em.runtime, ty: column.element.ty)
+  helper(~out, em.runtime, name: "put")
+  out.push(11)
+  Auxiliary { name, params, results: [], body: encode_body([], out.as_bytes()) }
+
+fn construct(~em: Emitter, ~out: ByteBuffer, { shape: Shape, first: i32, vectors: i32 }) -> void
+  if shape.slot >= 0:
+    local(~out, first + shape.slot)
+    return
+  constant(~out, intern(~em.meta, shape.ty))
+  if shape.vector >= 0:
+    assert(vectors >= 0)
+    local(~out, vectors + shape.vector)
+    helper(~out, em.runtime, name: "array")
+    return
+  for key in shape.names:
+    constant(~out, intern(~em.meta, key))
+    boxed(~out, em.runtime, ty: "i32")
+  vector(~out, shape.names.len())
+  for field in shape.fields:
+    construct(~em, ~out, shape: field, first: first, vectors: vectors)
+    boxed(~out, em.runtime, ty: field.ty)
+  vector(~out, shape.fields.len())
+  helper(~out, em.runtime, name: "record")
+
+// Consume the top stack value once. Keep each parent record in a local
+// while emitting its children, leaving scalar results in traversal order.
+fn project(~em: Emitter, ~out: ByteBuffer, ~locals: Array<String>, { shape: Shape, first: i32, raw: bool }) -> void
+  if shape.slot >= 0:
+    if not raw:
+      unbox(~out, em.runtime, ty: shape.ty)
+    return
+  let slot = first + locals.len()
+  locals.push(shape.ty)
+  store(~out, slot)
+  var i = 0
+  for child in shape.fields:
+    local(~out, slot)
+    constant(~out, intern(~em.meta, shape.names.at(i)))
+    helper(~out, em.runtime, name: "recordField")
+    project(~em, ~out, ~locals, shape: child, first: first, raw: false)
+    i += 1

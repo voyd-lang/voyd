@@ -3,7 +3,7 @@ import { Kind, type Names } from "./contract.js";
 /** Mutable state belongs to the instance. The continuation backend scopes
  * a synchronous call and reports its completion or unwind. Only this module
  * knows the layouts of the lock, value slot and initializer cache. */
-export function guardedValues(r: Names, count: number) {
+export function guardedValues(r: Names, count?: number) {
   const conflict = r.id("Conflicting access during Ref.update");
   return `
     ;; The caller exclusively owns the enclosing slot. Move its value into
@@ -63,7 +63,7 @@ export function guardedValues(r: Names, count: number) {
     (func $op.constant (param $s i32) (param $a eqref) (result eqref)
       (local $id i32) (local $state eqref)
       (if (ref.is_null (global.get $constants))
-        (then (global.set $constants (call $vec (i32.const ${count + 1})))))
+        (then (global.set $constants (call $vec ${count === undefined ? "(table.size $targets)" : `(i32.const ${count + 1})`}))))
       (local.set $id (call $siteName (local.get $s)))
       (local.set $state (call $at (global.get $constants) (local.get $id)))
       (if (ref.is_null (local.get $state))

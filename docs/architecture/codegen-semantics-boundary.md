@@ -1,10 +1,12 @@
 # The typed Wasm boundary
 
-The compiler has one source pipeline. [Analysis](../../packages/compiler/src/analysis.ts) reads source through a file resolver, loads trusted library sources from the generated bundle and links modules. The language server consumes this same analysis without loading Binaryen. The [pipeline](../../packages/compiler/src/pipeline.ts) only emits after a successful check.
+The [self-hosted compiler](../../packages/compiler/selfhost/README.md) and the TypeScript seed enforce the same separation between semantic decisions and Wasm emission. Both emit the [same host ABI](wasm-abi.md). Their in-memory representations of the checked program are specific to each implementation.
+
+The seed also provides tooling. [Analysis](../../packages/compiler/src/analysis.ts) reads source through a file resolver, loads trusted library sources from the generated bundle and links modules. The language server consumes this same analysis without loading Binaryen. The [pipeline](../../packages/compiler/src/pipeline.ts) only emits after a successful check.
 
 ## Obligations of semantics
 
-[ProgramCodegenView](../../packages/compiler/src/semantics/codegen-view/index.ts) is the full input to the backend.
+The checked program is the full language input to the backend. See `ProgramCodegenView` in [Voyd](../../packages/compiler/selfhost/src/view.voyd) and [TypeScript](../../packages/compiler/src/semantics/codegen-view/index.ts).
 
 - Resolve names and visibility, check generic constraints, prove exhaustiveness, select overloads and prepare arguments in written order. Explicit defaults apply at the call site.
 - Infer effect requirements through recursive calls and check them against exported signatures. Resolve trait dispatch, scoped handlers and continuations. Each operation carries a stable identity and signature.
@@ -12,7 +14,13 @@ The compiler has one source pipeline. [Analysis](../../packages/compiler/src/ana
 - Emit concrete function bodies, typed parameters, slots, spans, results, effect requirements, dynamic target tables and test entries. Only symbolic validation uses abstract generic bodies.
 - Provide the runtime type table, custom codec and key witnesses. References between functions and types are stable within the artifact.
 
-## Obligations of the backend
+## Self-hosted backend
+
+[Semantic analysis](../../packages/compiler/selfhost/src/semantics.voyd) closes the work queue and selects concrete implementations. [Reachability](../../packages/compiler/selfhost/src/reachable.voyd) retains targets and computes per-entry operations. The [Voyd linker](../../packages/compiler/selfhost/src/linker.voyd) accepts the checked view, source locations, build settings and an independently assembled runtime. It plans Wasm sections, numeric function indices and callback tables.
+
+[Instruction selection](../../packages/compiler/selfhost/src/emit.voyd) writes Wasm binary instructions directly. [Suspension analysis](../../packages/compiler/selfhost/src/suspension.voyd) chooses which functions need a [control-flow graph](../../packages/compiler/selfhost/src/segments.voyd) and a [resumer](../../packages/compiler/selfhost/src/resumable.voyd). Both paths call the same runtime operations. The [runtime linker](../../packages/compiler/selfhost/src/runtime_link.voyd) removes unused helpers and adjusts calls, exports, start and element indices. The final binary includes its own [source map](../../packages/compiler/selfhost/src/source_map.voyd) and [artifact metadata](../../packages/compiler/selfhost/src/artifact.voyd).
+
+## TypeScript seed backend
 
 [Code generation](../../packages/compiler/src/codegen/index.ts) consumes the view and source locations. The [program planner](../../packages/compiler/src/codegen/plan.ts) assigns function tokens, names and signatures. The reachability walk and dispatch tables share the [same indirect references](../../packages/compiler/src/semantics/codegen-view/references.ts). A closure, constant, codec, field projection or key witness must never refer to a discarded body.
 

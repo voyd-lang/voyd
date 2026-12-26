@@ -1,0 +1,225 @@
+//! Each callable leaf keeps its provenance through projection, storage and
+//! returns. A symbolic leaf refers to one input path. Substitution at a
+//! call site replaces just that leaf and retains operation-level masks.
+use src::names::{ after, base_name, primitive, row_spec, type_args }
+use src::places::Place
+use src::source::{ Diagnostic, Span, decimal, error, has_name, prefix }
+use src::types::{ TypeInfo, Types, describe }
+
+pub obj Origin {
+  field: String, input: i32, member: String, trait_id: String,
+  operation: String, mask: Array<String>
+}
+
+pub obj Value { sources: Array<Origin>, place: Place }
+pub obj Event {
+  effect: Origin, span: Span, loans: Array<Place>, sent: Array<Origin>,
+  pending: bool
+}
+pub obj Access { place: Place, write: bool, pending: bool }
+// An unresolved callback argument can reveal a concrete handler
+// specialization only when the function itself is called.
+pub obj Need { prompt: i32, effect: Origin }
+
+pub obj Summary {
+  needs: Array<Need>,
+  events: Array<Event>, outputs: Array<Origin>, accesses: Array<Access>,
+  issues: Array<Diagnostic>, pending: bool
+}
+pub obj Frame {
+  slots: Array<Value>, result: Summary, pending: bool, checking: bool, prepared: Array<Place>,
+  inputs: i32, seen: Set<Access>
+}
+
+pub fn empty_summary() -> Summary
+  Summary { needs: [], events: [], outputs: [], accesses: [], issues: [], pending: true }
+
+pub fn record_need(~frame: Frame, need: Need) -> void
+  if not frame.result.needs.contains(need):
+    frame.result.needs.push(need)
+
+pub fn temporary(span: Span) -> Value
+  let place = Place { slot: -1, name: "", field: "", span, narrowed: false }
+  Value { sources: [], place }
+
+pub fn concrete(trait_id: String, { operation: String = "" }) -> Origin
+  Origin { field: "", input: -1, member: "", trait_id, operation, mask: [] }
+
+pub fn issue(~frame: Frame, span: Span, { message: String, code: String = "effect" }) -> void
+  if frame.checking and frame.result.issues.len() == 0:
+    frame.result.issues.push(error(span, code: code, message: message))
+
+pub fn include(~into: Array<Origin>, items: Array<Origin>, { at: String = "" }) -> void
+  for item in items:
+    var next = item
+    next.field = at + item.field
+    if not into.contains(next):
+      into.push(next)
+
+// A returned or merged function has a row but no unique implementation.
+// Retain concrete operations for specialization and add the whole-trait
+// requirement so a partial handler cannot discharge an unknown call.
+pub fn erase_target(~sources: Array<Origin>) -> void
+  let original = sources
+  for item in original:
+    if item.operation != "" and item.trait_id != "":
+      var abstract = item
+      abstract.operation = ""
+      if not sources.contains(abstract):
+        sources.push(abstract)
+
+pub fn select_field(items: Array<Origin>, path: String) -> Array<Origin>
+  var result = Array<Origin>()
+  for item in items:
+    if item.field == path or prefix(item.field, path + "."):
+      var selected = item
+      selected.field = after(item.field, path.byte_len())
+      result.push(selected)
+  result
+
+// Find every container that can carry a callback, including through
+// recursive types. A tree of repeated plain fields can have exponentially
+// many paths but only a few types. Traverse those edges once per study.
+pub fn callback_types(types: Types) -> Set<String>
+  var parents = Dict<String, Array<String>>()
+  var work = Array<String>()
+  for ty in types.order:
+    let info = describe(types, ty)
+    if info.kind == "fn" or base_name(ty) == "#fn":
+      work.push(ty)
+      continue
+    for field in info.fields:
+      edge(~parents, ty, child: field.ty)
+    for variant in info.variants:
+      edge(~parents, ty, child: variant)
+    if array_type(info):
+      edge(~parents, ty, child: info.args.at(0))
+  var active = Set<String>()
+  var i = 0
+  while i < work.len():
+    let ty = work.at(i)
+    if active.insert(ty):
+      work.extend(parents[ty] ?? Array<String>())
+    i += 1
+  active
+
+fn array_type(info: TypeInfo) -> bool
+  info.kind == "builtin" and (info.name == "Array" or info.name == "FixedArray")
+
+fn edge(~parents: Dict<String, Array<String>>, parent: String, { child: String }) -> void
+  if not primitive(child):
+    parents.update_or_insert(child, default: () => Array<String>()) do(~items):
+      items.push(parent)
+
+pub fn parameters(types: Types, ty: String, {
+  active: Set<String>, input: i32, path: String = "", seen: Array<String> = []
+}) -> Array<Origin>
+  var result = Array<Origin>()
+  if not active.contains(ty) or has_name(seen, ty):
+    return result
+  let info = describe(types, ty)
+  if info.kind == "fn" or base_name(ty) == "#fn":
+    let row = row_spec(ty)
+    let bounds = type_args(row)
+    if row == "" or has_name(bounds, "open"):
+      result.push(Origin { field: path, input, member: path, trait_id: "", operation: "", mask: [] })
+    for bound in bounds:
+      if bound != "open":
+        result.push(Origin { field: path, input, member: path, trait_id: bound, operation: "", mask: [] })
+    return result
+  var ancestors = seen
+  ancestors.push(ty)
+  for field in info.fields:
+    let suffix = if field.optional then: ".value" else: ""
+    result.extend(parameters(types, field.ty, active: active, input: input, path: path + "." + field.name + suffix, seen: ancestors))
+  for variant in info.variants:
+    include(~result, parameters(types, variant, active: active, input: input, path: path, seen: ancestors))
+  if array_type(info):
+    result.extend(parameters(types, info.args.at(0), active: active, input: input, path: path + ".value", seen: ancestors))
+  result
+
+pub fn blocked(mask: Array<String>, item: Origin) -> bool
+  (item.trait_id != "" and has_name(mask, item.trait_id)) or (item.operation != "" and has_name(mask, item.operation))
+
+pub fn specialize(item: Origin, inputs: Array<Value>) -> Array<Origin>
+  if item.input < 0:
+    return [item]
+  if item.input >= inputs.len():
+    return []
+  var result = Array<Origin>()
+  var matched = false
+  for source in inputs.at(item.input).sources:
+    if source.field != item.member or (item.trait_id != "" and item.trait_id != source.trait_id):
+      continue
+    matched = true
+    if blocked(item.mask, source):
+      continue
+    var effect = source
+    effect.field = item.field
+    if effect.input >= 0:
+      for mask in item.mask:
+        if not has_name(effect.mask, mask):
+          effect.mask.push(mask)
+    result.push(effect)
+  // An explicit prefix such as (Clock, open) still demands Clock when
+  // the supplied callback itself makes no requests.
+  if not matched and item.trait_id != "":
+    var fallback = item
+    fallback.input = -1
+    fallback.member = ""
+    result.push(fallback)
+  result
+
+pub fn substitute_sources(items: Array<Origin>, inputs: Array<Value>) -> Array<Origin>
+  var result = Array<Origin>()
+  for item in items:
+    include(~result, specialize(item, inputs))
+  result
+
+pub fn mapped(place: Place, inputs: Array<Value>) -> Place
+  var result = place
+  result.slot = -1
+  if place.slot >= 0 and place.slot < inputs.len():
+    let root = inputs.at(place.slot).place
+    result.slot = root.slot
+    result.name = root.name
+    result.field = root.field + place.field
+    result.narrowed = place.narrowed or root.narrowed
+  result
+
+pub fn add_place(~items: Array<Place>, place: Place) -> void
+  if place.slot < 0:
+    return
+  for other in items:
+    if other.slot == place.slot and other.field == place.field:
+      return
+  items.push(place)
+
+pub fn observe(~frame: Frame, place: Place, { write: bool }) -> void
+  // A caller can only substitute input paths, including closure
+  // captures. Local slots never leave this frame. Suspension loans are
+  // tracked independently for conflict checks within the same scope.
+  if place.slot < 0 or place.slot >= frame.inputs:
+    return
+  let access = Access { place, write, pending: frame.pending }
+  if frame.seen.insert(access):
+    frame.result.accesses.push(access)
+
+pub fn demand(~frame: Frame, effect: Origin, {
+  span: Span, loans: Array<Place> = [], sent: Array<Origin> = [],
+  pending: bool = true
+}) -> void
+  var held = loans
+  for place in frame.prepared:
+    add_place(~held, place)
+  let event = Event { effect, span, loans: held, sent, pending: frame.pending and pending }
+  if not frame.result.events.contains(event):
+    frame.result.events.push(event)
+
+pub fn pack(inputs: Array<Value>) -> Array<Origin>
+  var result = Array<Origin>()
+  var i = 0
+  for arg in inputs:
+    include(~result, arg.sources, at: "." + decimal(i))
+    i += 1
+  result

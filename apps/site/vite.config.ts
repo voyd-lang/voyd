@@ -1,6 +1,7 @@
 import { reactRouter } from "@react-router/dev/vite";
 import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
 import { defineConfig } from "vite";
 import compression from "vite-plugin-compression";
 
@@ -8,6 +9,7 @@ const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
 const reference = fileURLToPath(
   new URL("../../packages/reference/dist/index.js", import.meta.url),
 );
+const compiler = process.env.VOYD_DEV_COMPILER;
 const baseDir = process.env.GITHUB_PAGES_BASE_PATH?.trim().replace(
   /^\/|\/$/g,
   "",
@@ -40,7 +42,14 @@ export default defineConfig({
   ],
   // Watch the generated reference bundle as a local module in dev.
   resolve: {
-    alias: { "@voyd-lang/reference": reference },
+    alias: {
+      "@voyd-lang/reference": reference,
+      ...(compiler && {
+        "@voyd-lang/sdk/selfhost/compiler.wasm?url": compiler + "?url",
+        "@voyd-lang/sdk/selfhost/runtime.wasm?url":
+          join(dirname(compiler), "runtime.wasm") + "?url",
+      }),
+    },
     conditions: [
       "module",
       "browser",

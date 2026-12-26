@@ -1,0 +1,135 @@
+//! WebAssembly byte streams. Counts and indices are unsigned LEB128.
+//! Constants use signed LEB128, including values on a sign boundary.
+use src::source::{ SourceFile, decoded }
+
+pub fn unsigned(~out: ByteBuffer, n: i32) -> void
+  var v = n
+  while v >= 128:
+    out.push(128 + v % 128)
+    v = v / 128
+  out.push(v)
+
+pub fn signed(~out: ByteBuffer, n: i64) -> void
+  var v = n
+  while true:
+    var rest = v / 128i64
+    var low = to_i32(v % 128i64)
+    if low < 0:
+      low += 128
+      rest -= 1i64
+    if (rest == 0i64 and low < 64) or (rest == -1i64 and low >= 64):
+      out.push(low)
+      return
+    out.push(128 + low)
+    v = rest
+
+pub fn word(~out: ByteBuffer, n: i32) -> void
+  out.push(n % 256)
+  out.push(n / 256 % 256)
+  out.push(n / 65536 % 256)
+  out.push(n / 16777216 % 256)
+
+pub fn blob(~out: ByteBuffer, value: Bytes) -> void
+  unsigned(~out, value.len())
+  out.extend(value)
+
+pub fn section(~out: ByteBuffer, { id: i32, payload: Bytes }) -> void
+  out.push(id)
+  blob(~out, payload)
+
+pub fn leb(input: Bytes, ~pos: i32) -> i32
+  var n = 0
+  var base = 1
+  while true:
+    let c = input.at(pos)
+    pos += 1
+    n += (c % 128) * base
+    if c < 128:
+      return n
+    base *= 128
+
+pub fn read_blob(input: Bytes, ~pos: i32) -> Bytes
+  let count = leb(input, ~pos)
+  let value = input.slice(from: pos, len: count)
+  pos += count
+  value
+
+pub obj Accessor { name: String, group: String }
+
+pub obj Runtime {
+  sections: Array<Bytes>, strings: Array<String>, library: Array<SourceFile>,
+  symbols: Dict<String, i32>, exports: Array<Accessor>, instrument: bool, type_count: i32, function_count: i32
+}
+
+// The runtime is a trusted, source-independent object. Its functions
+// keep provisional indices through code generation. The linker then prunes
+// unused functions and relocates references to the surviving definitions.
+pub fn read_runtime(bytes: Bytes) -> Runtime
+  var sections = Array<Bytes>()
+  while sections.len() < 13:
+    sections.push("".to_bytes())
+  var strings = Array<String>()
+  var library = Array<SourceFile>()
+  var pos = 8
+  while pos < bytes.len():
+    let id = bytes.at(pos)
+    pos += 1
+    let payload = read_blob(bytes, ~pos)
+    if id == 0:
+      var offset = 0
+      let key = decoded(read_blob(payload, ~offset))
+      if key == "voyd.runtime":
+        // Keep this check in the guest so native hosts can supply an
+        // object directly. See runtimeObjectVersion in compiler-assets.ts.
+        if offset >= payload.len() or payload.at(offset) != 1:
+          panic("Unsupported Voyd runtime object version")
+        strings = split_table(payload, offset + 1)
+      if key == "voyd.library":
+        let parts = split_table(payload, offset)
+        if parts.len() % 2 != 0:
+          panic("Invalid Voyd runtime library")
+        var i = 0
+        while i < parts.len():
+          library.push(SourceFile { file: parts.at(i), source: parts.at(i + 1) })
+          i += 2
+    else:
+      sections[id] = payload
+  if strings.is_empty() or strings.at(0) != "" or library.is_empty():
+    panic("Invalid Voyd runtime object")
+  var symbols = Dict<String, i32>()
+  var exports = Array<Accessor>()
+  let names = sections.at(7)
+  var cursor = 0
+  let size = leb(names, ~cursor)
+  var n = 0
+  while n < size:
+    let name = decoded(read_blob(names, ~cursor))
+    let public = name.to_bytes().at(0) == 36
+    var symbol = name.slice(bytes: 1, len: name.byte_len() - 1).to_string()
+    if public:
+      let parts = symbol.split(on: ":")
+      symbol = parts.at(0).to_string()
+      let group = if parts.len() > 1 then: parts.at(1).to_string() else: ""
+      exports.push(Accessor { name: symbol, group })
+    assert(names.at(cursor) == 0)
+    cursor += 1
+    let index = leb(names, ~cursor)
+    symbols[symbol] = index
+    n += 1
+  cursor = 0
+  // All runtime types are nonrecursive, each in a singleton group.
+  let type_count = leb(sections.at(1), ~cursor)
+  cursor = 0
+  let function_count = leb(sections.at(3), ~cursor)
+  Runtime { sections, strings, library, symbols, exports, instrument: symbols.contains("metric.liveFrames"), type_count, function_count }
+
+fn split_table(bytes: Bytes, offset: i32) -> Array<String>
+  var values = Array<String>()
+  var start = offset
+  var i = start
+  while i <= bytes.len():
+    if i == bytes.len() or bytes.at(i) == 0:
+      values.push(decoded(bytes.slice(from: start, len: i - start)))
+      start = i + 1
+    i += 1
+  values

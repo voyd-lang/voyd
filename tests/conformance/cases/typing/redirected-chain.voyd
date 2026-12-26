@@ -1,0 +1,6 @@
+obj Amount { n: i32 }
+
+impl Amount
+  fn reset(~self) -> ~self = Amount { n: 77 }
+
+pub fn main() -> i32 = 0

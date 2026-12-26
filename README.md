@@ -2,7 +2,7 @@
 
 Voyd is a statically typed language for WebAssembly. Functions, closures and data use value semantics. You can lend storage for an update, share identity with a `Ref`, and give a program explicit capabilities for its interactions with the host.
 
-The compiler uses Binaryen to build WasmGC modules. Ordinary functions use native Wasm calls. A suspended computation returns an opaque request that a host can resume or cancel. The Node and [native Wasmtime hosts](native/README.md) use the same [Wasm ABI](docs/architecture/wasm-abi.md). A standalone native executable runs without Node.
+The [compiler is written in Voyd](packages/compiler/selfhost/README.md) and emits WasmGC modules. Ordinary functions use native Wasm calls. A suspended computation returns an opaque request that a host can resume or cancel. The Node and [native Wasmtime hosts](native/README.md) use the same [Wasm ABI](docs/architecture/wasm-abi.md). A standalone native executable runs without Node.
 
 ## Run a program
 
@@ -15,7 +15,7 @@ node apps/cli/bin/vt.js run example.voyd
 
 The [CLI guide](apps/cli/README.md) covers commands and grants. A bare path checks source. Use `run` to execute a function and `serve` to permit an HTTP listener. Both accept Voyd source or compiled Wasm. Commands start with no grants to host operations or adapters.
 
-The [example](example.voyd) returns `42`. The source CLI runs the TypeScript compiler directly. After `npm run build`, `node apps/cli/bin/voyd.js` uses the compiled distribution.
+The [example](example.voyd) returns `42`. On its first run the source CLI builds the compiler if needed. `npm run bootstrap:selfhost` verifies that the compiler rebuilds itself byte for byte. After `npm run build`, `node apps/cli/bin/voyd.js` uses the packaged compiler.
 
 To install this checkout globally after `npm ci`, run
 

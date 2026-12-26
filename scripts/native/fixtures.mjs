@@ -1,10 +1,10 @@
 // Share the programs from the web and application integration suites.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createSdk } from "@voyd-lang/sdk";
+import { fixtureCompiler } from "../selfhost/fixture-compiler.mjs";
 
 const dir = process.argv[2];
-const sdk = createSdk();
+const sdk = await fixtureCompiler();
 const fixture = (name) =>
   readFileSync("tests/integration/fixtures/web/" + name + ".voyd", "utf8");
 const routes = fixture("routes");

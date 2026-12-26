@@ -8,3 +8,18 @@ pub fn main() -> i32
     tail(20)
   Numbers::read(tail, offset: i32):
     tail(offset + 1)
+
+trait Flag
+  fn check(self, enabled: bool) -> i32
+
+use Flag::check as fetch
+
+fn fetch({ amount: i32 }) -> i32 = amount
+
+pub fn shared_alias() -> i32
+  try
+    fetch() + fetch(true) + fetch(amount: 2)
+  Numbers::read(tail): tail(20)
+  Numbers::read(tail, offset: i32): tail(offset)
+  Flag::check(tail, enabled: bool):
+    tail(if enabled then: 20 else: 0)

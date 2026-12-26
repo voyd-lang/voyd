@@ -1,0 +1,163 @@
+//! A tag is resolved against visible @element declarations by semantics.
+//! The parser preserves attributes and embedded expressions in source order.
+use src::cursor::{
+  Cursor, advance, at, current, done, eat, enter, expect, extent, identifier, look, report
+}
+use src::expressions::{ expression, string_literal }
+use src::lexer::encode_scalar
+use src::source::{ Span, decoded, digit_value, has_name, part, scalar_at }
+use src::syntax::{ Expr, node }
+
+pub fn element(~p: Cursor) -> Expr
+  let start = current(p).span
+  if not enter(~p):
+    return node("missing", start)
+  expect(~p, "<")
+  let name = markup_name(~p)
+  var attrs = Array<String>()
+  var spans = Array<Span>()
+  var items = Array<Expr>()
+  while not done(p) and not at(p, ">") and not at(p, "/"):
+    let span = current(p).span
+    let key = markup_name(~p)
+    spans.push(extent(p, span))
+    if has_name(attrs, key):
+      report(~p, span, message: "Duplicate attribute " + key)
+    attrs.push(key)
+    if eat(~p, "="):
+      if at(p, "\""):
+        items.push(string_literal(~p))
+      else:
+        expect(~p, "{")
+        items.push(expression(~p))
+        expect(~p, "}")
+    else:
+      items.push(node("bool", span, name: "true"))
+  if done(p):
+    report(~p, start, message: "Unclosed opening tag <" + name + ">", expected_end: "/>")
+  var closed = eat(~p, "/")
+  expect(~p, ">")
+  while not closed and not done(p):
+    let t = current(p)
+    if t.kind == "markup":
+      advance(~p)
+      let value = text(t.text)
+      if value != "":
+        items.push(node("child", t.span, items: [node("string", t.span, name: value)]))
+      continue
+    let next = look(p, 1)
+    if at(p, "<") and next.kind == "syntax" and next.text == "/" and t.span.end == next.span.start:
+      advance(~p)
+      advance(~p)
+      let label = current(p).span
+      let close = markup_name(~p)
+      if close != name:
+        let span = extent(p, label)
+        report(~p, span, message: "Expected closing tag </" + name + ">, found </" + close + ">")
+      expect(~p, ">")
+      closed = true
+      break
+    if at(p, "<"):
+      items.push(element(~p))
+    else:
+      expect(~p, "{")
+      let value = expression(~p)
+      expect(~p, "}")
+      items.push(node("child", value.span, items: [value]))
+  if not closed:
+    let suffix = "</" + name + ">"
+    report(~p, start, message: "Expected closing tag " + suffix, expected_end: suffix)
+  p.depth -= 1
+  node("element", extent(p, start), name: name, items: items, labels: attrs, label_spans: spans)
+
+fn markup_name(~p: Cursor) -> String
+  var name = identifier(~p)
+  while at(p, "-") or at(p, ":") or at(p, "::"):
+    let sep = advance(~p).text
+    name += sep
+    name += identifier(~p)
+  name
+
+// Preserve the interior of each line, including its tabs. Only trim the
+// edges adjacent to a line break, then separate nonempty lines by a space.
+// Decode entities last so an explicit nonbreaking space always survives.
+fn text(raw: String) -> String
+  let data = raw.to_bytes()
+  var lines = Array<String>()
+  var i = 0
+  var start = 0
+  var end = 0
+  while i < data.len():
+    let pos = i
+    let lead = data.at(i)
+    i += 1
+    let c = scalar_at(data, ~i, lead: lead)
+    if
+      c == 10 or c == 13:
+        if end > start:
+          lines.push(part(raw, start: start, end: end))
+        start = i
+        end = i
+      whitespace(c):
+        if start > 0 and start == pos:
+          start = i
+      else:
+        end = i
+  if start < data.len():
+    lines.push(part(raw, start: start, end: data.len()))
+  entities(lines.join(separator: " "))
+
+fn whitespace(c: i32) -> bool
+  c == 32 or (c >= 9 and c <= 13) or c == 160 or c == 5760 or
+    (c >= 8192 and c <= 8202) or c == 8232 or c == 8233 or c == 8239 or
+    c == 8287 or c == 12288 or c == 65279
+
+fn entities(raw: String) -> String
+  if not raw.contains("&"):
+    return raw
+  let data = raw.to_bytes()
+  var out = ByteBuffer()
+  var i = 0
+  while i < data.len():
+    let c = data.at(i)
+    if c == 38:
+      var end = i + 1
+      while end < data.len() and data.at(end) != 59 and data.at(end) != 38:
+        end += 1
+      if end < data.len() and data.at(end) == 59:
+        let name = part(raw, start: i + 1, end: end)
+        let scalar = entity(name)
+        if scalar >= 0:
+          encode_scalar(~out, scalar)
+          i = end + 1
+          continue
+    out.push(c)
+    i += 1
+  decoded(out.as_bytes())
+
+fn entity(name: String) -> i32
+  if
+    name == "amp": return 38
+    name == "lt": return 60
+    name == "gt": return 62
+    name == "quot": return 34
+    name == "apos": return 39
+    name == "nbsp": return 160
+  let data = name.to_bytes()
+  if data.len() < 2 or data.at(0) != 35:
+    return -1
+  let hex = data.at(1) == 120
+  let base = if hex then: 16 else: 10
+  var i = if hex then: 2 else: 1
+  var scalar = 0
+  if i == data.len():
+    return -1
+  while i < data.len():
+    let digit = digit_value(data.at(i))
+    if digit < 0 or digit >= base:
+      return -1
+    scalar = scalar * base + digit
+    if scalar > 1114111:
+      return -1
+    i += 1
+  if scalar >= 55296 and scalar <= 57343 then: -1 else: scalar

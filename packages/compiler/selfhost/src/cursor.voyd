@@ -1,0 +1,127 @@
+use src::lexer::Token
+use src::source::{ Diagnostic, Span, error, through }
+
+pub obj Cursor { tokens: Array<Token>, pos: i32, split: i32, diagnostics: Array<Diagnostic>, depth: i32 }
+
+pub fn look(p: Cursor, by: i32) -> Token
+  let index = p.pos + by
+  if index < 0:
+    return p.tokens.at(0)
+  if index >= p.tokens.len():
+    return p.tokens.at(p.tokens.len() - 1)
+  if index == p.split:
+    var token = p.tokens.at(index)
+    token.text = "="
+    token.span.start += 1
+    return token
+  p.tokens.at(index)
+
+pub fn current(p: Cursor) -> Token = look(p, 0)
+
+pub fn done(p: Cursor) -> bool
+  p.diagnostics.len() > 0 or p.pos >= p.tokens.len() - 1
+
+pub fn at(p: Cursor, value: String) -> bool
+  let item = current(p)
+  not done(p) and item.kind != "piece" and item.kind != "quoted" and item.text == value
+
+pub fn newline(p: Cursor) -> bool
+  p.pos == 0 or current(p).line > look(p, -1).line
+
+pub fn follows(p: Cursor, value: String) -> bool
+  not newline(p) and at(p, value)
+
+pub fn report(~p: Cursor, span: Span, { message: String, code: String = "parse", expected_end?: String }) -> void
+  if p.diagnostics.len() == 0:
+    p.diagnostics.push(error(span, code: code, message: message, expected_end: expected_end))
+
+pub fn unexpected(~p: Cursor, message: String) -> void
+  let span = current(p).span
+  report(~p, span, message: message)
+
+pub fn advance(~p: Cursor) -> Token
+  let item = current(p)
+  if done(p):
+    unexpected(~p, "Unexpected end of file")
+  else:
+    p.pos += 1
+  item
+
+pub fn eat(~p: Cursor, value: String) -> bool
+  if not at(p, value):
+    return false
+  p.pos += 1
+  true
+
+pub fn expect(~p: Cursor, value: String) -> void
+  if not eat(~p, value):
+    let token = current(p)
+    if done(p) and (value == ")" or value == "}" or value == "]" or value == ">"):
+      report(~p, token.span, message: "Expected '" + value + "', found end of file", expected_end: value)
+    else:
+      unexpected(~p, "Expected '" + value + "', found '" + token.text + "'")
+
+// At EOF the opener is more useful than an empty span. The editor can
+// append the delimiter and reparse without guessing at the grammar.
+pub fn end_list(~p: Cursor, opening: Token, { close: String }) -> void
+  if done(p):
+    report(~p, opening.span, message: "Unclosed '" + opening.text + "'. Expected '" + close + "'", expected_end: close)
+  else:
+    expect(~p, close)
+
+pub fn same_line(~p: Cursor) -> void
+  if not done(p) and newline(p):
+    let item = current(p)
+    report(~p, item.span, message: "Unexpected line break before '" + item.text + "'")
+
+pub fn take_head(~p: Cursor, keyword: String) -> bool
+  if not eat(~p, keyword):
+    return false
+  same_line(~p)
+  true
+
+pub fn expect_inline(~p: Cursor, value: String) -> void
+  if at(p, value):
+    same_line(~p)
+  expect(~p, value)
+
+pub fn continuation(~p: Cursor, operator: Token, { indent: i32 = operator.indent }) -> void
+  if done(p):
+    report(~p, operator.span, message: "Expected an operand after '" + operator.text + "'")
+    return
+  if newline(p) and current(p).indent != indent + 2:
+    unexpected(~p, "Indent a continued expression by two spaces")
+
+pub fn identifier(~p: Cursor) -> String
+  let t = current(p)
+  if t.kind != "word" and t.kind != "quoted":
+    unexpected(~p, "Expected a name")
+    return ""
+  if t.kind == "quoted" and t.text.contains("::"):
+    unexpected(~p, "An individual name cannot contain a path separator")
+    return ""
+  advance(~p).text
+
+pub fn extent(p: Cursor, first: Span) -> Span
+  if p.pos == p.split:
+    return Span { file: first.file, start: first.start, end: current(p).span.start }
+  through(first, look(p, -1).span)
+
+pub fn line_end(~p: Cursor) -> void
+  if not done(p) and not newline(p):
+    unexpected(~p, "Expected end of line. Calls require parentheses")
+
+pub fn indented(~p: Cursor, indent: i32) -> void
+  if done(p) or not newline(p) or current(p).indent != indent + 2:
+    unexpected(~p, "Expected a block indented by two spaces")
+
+pub fn enter(~p: Cursor) -> bool
+  if done(p):
+    unexpected(~p, "Expected an expression or type")
+    return false
+  if p.depth >= 256:
+    let span = current(p).span
+    report(~p, span, code: "parse.depth", message: "Syntax nesting exceeds 256 levels")
+    return false
+  p.depth += 1
+  true

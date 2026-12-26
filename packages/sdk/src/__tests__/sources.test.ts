@@ -28,13 +28,18 @@ it("normalizes virtual paths and applies options consistently in Node and the br
   }
 });
 
-it("locates the source root for an absolute virtual entry nested under src", () => {
-  const entryPath = "/workspace/src/tools/main.voyd";
-  const files = { "tools/main.voyd": "entry", "helper.voyd": "helper" };
-  const input = loadMemorySources({ entryPath, files });
-  expect(input.sourceRoot).toBe("/workspace/src");
-  expect(input.source).toBe("entry");
-  expect(input.readFile!("/workspace/src/helper.voyd")).toBe("helper");
+it("keeps absolute virtual source trees independent of the host filesystem", () => {
+  for (const root of ["/src", "/workspace/src", "C:/workspace/src"]) {
+    const entryPath = `${root}/tools/main.voyd`;
+    const files = { [entryPath]: "entry", "helper.voyd": "helper" };
+    for (const load of [loadMemorySources, loadNodeSources]) {
+      const input = load({ entryPath, files });
+      expect(input.entryPath).toBe(entryPath);
+      expect(input.sourceRoot).toBe(root);
+      expect(input.source).toBe("entry");
+      expect(input.readFile!(`${root}/helper.voyd`)).toBe("helper");
+    }
+  }
 });
 
 it("isolates in-memory source from files and installed packages until the caller grants access", async () => {

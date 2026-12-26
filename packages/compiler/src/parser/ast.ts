@@ -21,7 +21,12 @@ export type Param = Named & {
 export type Generic = Named & { constraint?: TypeNode };
 export type Row = Node & { types: TypeNode[]; open: boolean };
 export type Attribute = Named & { args: Record<string, string> };
-export type DeclBase = Named & { pub: boolean; attrs: Attribute[] };
+export type DeclBase = Named & {
+  pub: boolean;
+  attrs: Attribute[];
+  /** Ends before any body, initializer or comments that introduce it. */
+  header?: Span;
+};
 export type FnDecl = DeclBase & {
   kind: "fn";
   /** An unmarked impl method inherits visibility after resolving its owner. */

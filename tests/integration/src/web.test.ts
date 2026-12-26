@@ -1,3 +1,4 @@
+import { sdk } from "../../sdk.js";
 import { readFileSync } from "node:fs";
 import { channel } from "node:diagnostics_channel";
 import {
@@ -7,7 +8,6 @@ import {
 } from "node:http";
 import { createConnection } from "node:net";
 import {
-  createSdk,
   grant,
   type ServeWebAppOptions,
   type ServeWebAppSuccessResult,
@@ -24,7 +24,6 @@ const fixture = (name: string) =>
 // callbacks and decoder for the entire sequence of independent requests.
 const source = fixture("routes");
 
-const sdk = createSdk();
 async function start(options: ServeWebAppOptions) {
   const result = await sdk.serveWebApp({ ...options, port: 0 });
   if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
@@ -267,7 +266,7 @@ function onFirstChunk(port: number, path: string, callback: () => void) {
   return () => requests.unsubscribe(observe);
 }
 
-async function partialUpload(app: ServeWebAppSuccessResult) {
+async function partialUpload(app: ServeWebAppSuccessResult<unknown>) {
   const started = Promise.withResolvers<void>();
   const closed = Promise.withResolvers<void>();
   const socket = createConnection(app.port, "127.0.0.1");
@@ -287,7 +286,7 @@ async function partialUpload(app: ServeWebAppSuccessResult) {
   return { closed: closed.promise, responseCompleted: () => responseCompleted };
 }
 
-async function checkBatch(app: ServeWebAppSuccessResult) {
+async function checkBatch(app: ServeWebAppSuccessResult<unknown>) {
   const post = (body: string) =>
     fetch(app.url + "/batch/42", {
       method: "POST",
@@ -374,7 +373,7 @@ async function pipeline(port: number, first: string) {
 }
 
 async function observeResponse(
-  app: ServeWebAppSuccessResult,
+  app: ServeWebAppSuccessResult<unknown>,
   path: string,
   optimize: boolean,
 ) {
@@ -401,7 +400,7 @@ async function observeResponse(
 }
 
 async function checkScalarRoutes(
-  app: ServeWebAppSuccessResult,
+  app: ServeWebAppSuccessResult<unknown>,
   optimize: boolean,
   errors: unknown[],
 ) {

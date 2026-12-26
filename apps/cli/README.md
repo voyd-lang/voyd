@@ -27,6 +27,12 @@ A bare path checks the source. By default Voyd code has no access to host operat
 
 Use `--runtime node` (the default) or `--runtime native` with run, serve, test and inspection. Select the entry and pass a JSON array with `--entry plus --args '[8]'`. Encode i64 values as decimal strings and bytes as base64. Use `--opt` or `-o` for release optimization when compiling source. A Wasm file already has its compilation settings. For counters, use `run --measure` on source or on a module built with `--instrument`. Program writes go to stderr when stdout carries a measurement or JSON test report.
 
+## Select a compiler
+
+Source commands use the self-hosted Voyd compiler. In a checkout, `node apps/cli/bin/vt.js` rebuilds it when needed. Installed commands use the version packaged with the SDK. `--runtime` selects the host that runs the resulting program.
+
+Use `--compiler build/selfhost/stage3.wasm` to select a trusted compiler with its matching `runtime.wasm` and `runtime-instrumented.wasm` in the same directory. Use `--compiler bootstrap` for the TypeScript seed. `doc` also uses the selected compiler for public signatures and comments.
+
 ## Choosing grants
 
 Start with `voyd inspect app.wasm --entry main`. The report separates startup from request handlers and compares possible calls to the supplied grants. It includes conditional paths that may never run. Inspection reads metadata without instantiating the guest, importing JS providers or building native providers. The host checks actual calls and provider contracts at runtime. Use `--abi` to inspect the Wasm interface, or `--ast`, `--ir` and `--wat` on source to inspect the compiler.

@@ -1,0 +1,247 @@
+//! Match implementations against canonical receiver types. Speculative
+//! matching uses only local substitutions, never the caller's diagnostics.
+use src::keys::derives
+use src::modules::{ Graph, resolve, type_index }
+use src::names::{
+  after, applied, base_name, bind_names, decode_label, field_key, includes_type, primitive,
+  row_spec, substitute, type_args
+}
+use src::source::{ has_name, prefix }
+use src::syntax::Decl
+use src::types::{ Types, describe, field_index, nominal_key }
+use src::unification::{ Equation, Search, settled, solutions }
+
+pub type Bindings = Dict<String, String>
+
+pub fn pattern(g: Graph, d: Decl, { raw: String, depth: i32 = 0 }) -> String
+  if raw == "#open":
+    return "open"
+  if raw == "" or primitive(raw) or depth > 32 or has_name(d.generics.names, raw):
+    return raw
+  if prefix(raw, "~") or prefix(raw, "?"):
+    let marker = if prefix(raw, "~") then: "~" else: "?"
+    return marker + pattern(g, d, raw: after(raw, 1), depth: depth + 1)
+  let name = base_name(raw)
+  var args = Array<String>()
+  let row = row_spec(raw)
+  if row != "":
+    args.push(pattern(g, d, raw: row, depth: depth + 1))
+  for arg in type_args(raw):
+    let label = field_key(arg)
+    if label == "":
+      args.push(pattern(g, d, raw: arg, depth: depth + 1))
+    else:
+      args.push(label + ":" + pattern(g, d, raw: after(arg, label.byte_len() + 1), depth: depth + 1))
+  if prefix(name, "#"):
+    return applied(name, args)
+  let index = type_index(g, resolve(g, d.module, name: name))
+  if index < 0:
+    return applied(name, args)
+  let decl = g.declarations.at(index)
+  let key = nominal_key(g, index)
+  if decl.kind == "type" and key != "Optional" and key != "Result":
+    let rhs = pattern(g, decl, raw: decl.result, depth: depth + 1)
+    return substitute(rhs, bind_names(decl.generics.names, args))
+  applied(key, args)
+
+pub fn matches(types: Types, formal: String, {
+  actual: String, generics: Array<String>, bindings: Bindings
+}) -> Array<Bindings>
+  let search = Search { generics, bounds: [], evidence: [], keys: [], limit: 0, depth: 0 }
+  solutions(types, search, equations: [Equation { formal, actual }], bindings: bindings)
+
+pub fn receivers(types: Types, d: Decl, {
+  actual: String, required: String = "", depth: i32 = 0,
+  given: Bindings = Dict<String, String>(), evidence: Array<Equation> = [],
+  keys: Array<String> = [], limit: i32 = 2, constrain: bool = true
+}) -> Array<Bindings>
+  let owner = pattern(types.graph, d, raw: d.owner)
+  var equations = [Equation { formal: owner, actual }]
+  if required != "":
+    let trait = pattern(types.graph, d, raw: d.trait_name)
+    equations.push(Equation { formal: trait, actual: required })
+  let generics = d.generics.names
+  var bounds = Array<Equation>()
+  if constrain and (owner.contains("#union") or owner.contains("#intersection")):
+    var i = 0
+    for raw in d.generics.bounds:
+      if raw != "":
+        let bound = pattern(types.graph, d, raw: raw)
+        bounds.push(Equation { formal: generics.at(i), actual: bound })
+      i += 1
+  let search = Search { generics, bounds, evidence, keys, limit, depth }
+  solutions(types, search, equations: equations, bindings: given)
+
+pub fn parents(types: Types, id: String) -> Array<String>
+  var queue = [id]
+  var i = 0
+  while i < queue.len():
+    let info = describe(types, queue.at(i))
+    i += 1
+    for parent in info.parents:
+      if not has_name(queue, parent):
+        queue.push(parent)
+  queue
+
+pub fn supported(types: Types, actual: String, { required: String, depth: i32 = 0 }) -> bool
+  if required == "" or actual == required or actual == "never":
+    return true
+  if depth > 24:
+    return false
+  let name = base_name(required)
+  if name == "#intersection":
+    for part in type_args(required):
+      if not supported(types, actual, required: part, depth: depth + 1):
+        return false
+    return true
+  if name == "#fn" and base_name(actual) == "#fn":
+    let source = type_args(actual)
+    let target = type_args(required)
+    if source.is_empty() or source.len() != target.len():
+      return false
+    var i = 0
+    while i + 1 < target.len():
+      if source.at(i) != target.at(i):
+        return false
+      i += 1
+    let limit = row_spec(required)
+    if limit != "" and not has_name(type_args(limit), "open"):
+      let row = row_spec(actual)
+      if row == "":
+        return false
+      for bound in type_args(row):
+        if not has_name(type_args(limit), bound):
+          return false
+    return supported(types, source.at(i), required: target.at(i), depth: depth + 1)
+  if name == "#record" or describe(types, required).kind == "record":
+    let source = describe(types, actual)
+    let target = describe(types, required)
+    if target.kind == "record":
+      for field in target.fields:
+        let i = field_index(source, field.name)
+        if i < 0 or not supported(types, source.fields.at(i).ty, required: field.ty, depth: depth + 1):
+          return false
+      return true
+    for member in type_args(required):
+      let key = field_key(member)
+      let i = field_index(source, decode_label(key))
+      if i < 0 or not supported(types, source.fields.at(i).ty, required: after(member, key.byte_len() + 1), depth: depth + 1):
+        return false
+    return true
+  if has_name(parents(types, actual), required):
+    return true
+  if name == "Eq" or name == "Hash":
+    let inner = type_args(required)
+    if inner.len() == 1 and inner.at(0) == actual:
+      return derives(types, actual, trait: name, depth: depth + 1)
+  for index in types.graph.implementations:
+    let d = types.graph.declarations.at(index)
+    if d.trait_name == "":
+      continue
+    let trait = pattern(types.graph, d, raw: d.trait_name)
+    if base_name(trait) != name:
+      continue
+    for bindings in receivers(types, d, actual: actual, required: required, depth: depth, limit: 1):
+      if bounded(types, d, bindings: bindings, depth: depth + 1):
+        return true
+  false
+
+pub fn bounded(types: Types, d: Decl, { bindings: Bindings, depth: i32 = 0 }) -> bool
+  var i = 0
+  for raw in d.generics.bounds:
+    let actual = bindings[d.generics.names.at(i)] ?? ""
+    i += 1
+    if raw != "" and actual != "":
+      let bound = substitute(pattern(types.graph, d, raw: raw), bindings)
+      if not supported(types, actual, required: bound, depth: depth + 1):
+        return false
+  true
+
+// A bound can determine another type parameter. Keep only substitutions
+// common to all remaining witnesses, allowing later arguments to disambiguate.
+pub fn infer_bounds(types: Types, d: Decl, { bindings: Bindings }) -> Bindings
+  var current = bindings
+  var changed = true
+  while changed:
+    let before = current.len()
+    var i = 0
+    for raw in d.generics.bounds:
+      let actual = current[d.generics.names.at(i)] ?? ""
+      i += 1
+      if actual == "" or raw == "":
+        continue
+      let bound = pattern(types.graph, d, raw: raw)
+      let parts = if base_name(bound) == "#intersection" then: type_args(bound) else: [bound]
+      for part in parts:
+        infer_requirement(~current, types, d: d, actual: actual, bound: part)
+    changed = before != current.len()
+  current
+
+pub fn infer_requirement(~bindings: Bindings, types: Types, { d: Decl, actual: String, bound: String }) -> void
+  let options = infer_witness(types, d, actual: actual, bound: bound, bindings: bindings)
+  if options.is_empty():
+    return
+  for name in d.generics.names:
+    if bindings.contains(name):
+      continue
+    var ty = options.at(0)[name] ?? ""
+    for option in options:
+      if ty != (option[name] ?? ""):
+        ty = ""
+        break
+    if ty != "":
+      bindings[name] = ty
+
+fn infer_witness(types: Types, d: Decl, {
+  actual: String, bound: String, bindings: Bindings
+}) -> Array<Bindings>
+  var result = Array<Bindings>()
+  if base_name(bound) == "#record":
+    let source = describe(types, actual)
+    var equations = Array<Equation>()
+    for field in type_args(bound):
+      let key = field_key(field)
+      let i = field_index(source, decode_label(key))
+      if i < 0:
+        return []
+      let formal = after(field, key.byte_len() + 1)
+      equations.push(Equation { formal, actual: source.fields.at(i).ty })
+    let search = Search { generics: d.generics.names, bounds: [], evidence: [], keys: [], limit: 0, depth: 0 }
+    return solutions(types, search, equations: equations, bindings: bindings)
+  for value in parents(types, actual):
+    result.extend(matches(types, bound, actual: value, generics: d.generics.names, bindings: bindings))
+  for index in types.graph.implementations:
+    let impl = types.graph.declarations.at(index)
+    if impl.trait_name == "":
+      continue
+    let trait = pattern(types.graph, impl, raw: impl.trait_name)
+    if base_name(trait) != base_name(bound):
+      continue
+    // Trait arguments are invariant. Solve the known ones before searching
+    // the receiver, leaving only the unknown positions for inference.
+    let args = type_args(trait)
+    if args.len() != type_args(bound).len():
+      continue
+    var equations = Array<Equation>()
+    var i = 0
+    for param in type_args(bound):
+      if settled(param, d.generics.names, bindings: bindings):
+        equations.push(Equation { formal: args.at(i), actual: substitute(param, bindings) })
+      i += 1
+    let search = Search { generics: impl.generics.names, bounds: [], evidence: [], keys: [], limit: 0, depth: 0 }
+    for known in solutions(types, search, equations: equations, bindings: Dict<String, String>()):
+      // Inference needs only the bindings common to all witnesses. Vary
+      // each unresolved trait input in turn to expose any disagreement.
+      var dimensions = Array<String>()
+      for name in impl.generics.names:
+        if not known.contains(name) and includes_type(trait, name):
+          dimensions.push(name)
+      if dimensions.is_empty():
+        dimensions.push("")
+      for name in dimensions:
+        let keys = if name == "" then: Array<String>() else: [name]
+        for local in receivers(types, impl, actual: actual, given: known, keys: keys, limit: 1):
+          if local.len() == impl.generics.names.len() and bounded(types, impl, bindings: local):
+            let concrete = substitute(trait, local)
+            result.extend(matches(types, bound, actual: concrete, generics: d.generics.names, bindings: bindings))
+  result

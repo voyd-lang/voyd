@@ -1,0 +1,54 @@
+//! Initializations may call functions, use witnesses, or execute callbacks.
+//! Follow those edges after the dispatch and key tables have been completed.
+//! A cycle in ordinary functions is fine unless it re-enters a constant.
+use src::context::World
+use src::source::{ has_name, prefix }
+use src::types::{ describe, fail }
+use src::view::IR
+
+pub fn check_initializers(~w: World) -> void
+  var i = 0
+  for target in w.targets:
+    if target.decl.kind == "let" and cyclic(w, i):
+      fail(~w.types, target.decl.span, code: "resolve", message: "Cyclic initialization of " + target.decl.name)
+      return
+    i += 1
+
+fn cyclic(w: World, root: i32) -> bool
+  var todo = [root]
+  var seen = Dict<i32, bool>()
+  var i = 0
+  while i < todo.len():
+    let id = todo.at(i)
+    i += 1
+    if i > 1 and id == root:
+      return true
+    if not seen.try_insert(id, true):
+      continue
+    dependencies(w, ~todo, value: w.functions.at(id).body, invoke: false)
+  false
+
+fn dependencies(w: World, ~todo: Array<i32>, { value: IR, invoke: bool }) -> void
+  var consume = value.kind == "call"
+  if value.kind == "call":
+    todo.push(value.slot)
+  if value.kind == "runtime":
+    let name = value.name
+    if name == "constant" or (name == "closure" and invoke):
+      todo.push(value.slot)
+    if name == "dispatch":
+      todo.extend(w.dispatches.at(value.slot).table.targets)
+    consume = has_name(["invoke", "prompt", "with", "dispatch", "dict_update", "dict_update_or_insert", "ref_update"], name)
+    if (prefix(name, "dict_") or prefix(name, "set_")) and value.args.len() > 1:
+      let key = describe(w.types, value.args.at(1).ty)
+      if key.equality >= 0:
+        todo.push(key.equality)
+      if key.hash >= 0:
+        todo.push(key.hash)
+    if name == "equal" or name == "hash_value":
+      let key = describe(w.types, value.types[0] ?? "")
+      let id = if name == "equal" then: key.equality else: key.hash
+      if id >= 0:
+        todo.push(id)
+  for arg in value.args:
+    dependencies(w, ~todo, value: arg, invoke: consume or (invoke and value.name == "copy"))

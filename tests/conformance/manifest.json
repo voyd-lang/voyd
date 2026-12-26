@@ -155,6 +155,23 @@
       ]
     },
     {
+      "id": "effects.declared-call",
+      "entry": "cases/effects/declared-call.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.declared-call.rejected",
+          "title": "A function call requires the advertised effect even when the implementation is pure",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "stamp(42)",
+            "code": "effect",
+            "mentions": ["Clock"]
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.dependency",
       "entry": "cases/effects/dependency.voyd",
       "modes": ["debug", "optimized"],
@@ -182,6 +199,23 @@
           "expect": {
             "kind": "diagnostic",
             "at": "task.apply(1, (n) => n + read())",
+            "code": "effect",
+            "mentions": ["Clock"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.dynamic-contract",
+      "entry": "cases/effects/dynamic-contract.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.dynamic-contract.rejected",
+          "title": "An open callback can escape through a trait even when the known implementation ignores it",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "task.run(() => Clock::now())",
             "code": "effect",
             "mentions": ["Clock"]
           }
@@ -358,6 +392,15 @@
           "id": "effects.generic-operation.specialized",
           "title": "one generic specialization can be handled while another forwards to an installed value",
           "entryName": "specialized",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.generic-operation.callback",
+          "title": "a handler covers both specializations of a generic operation behind a callback",
+          "entryName": "callback",
           "expect": {
             "kind": "equals",
             "value": 42
@@ -1426,6 +1469,15 @@
             "kind": "equals",
             "value": 42
           }
+        },
+        {
+          "id": "modules.operation-alias.shared",
+          "title": "two operations and a free function compete on the same visible name",
+          "entryName": "shared_alias",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
         }
       ]
     },
@@ -1590,6 +1642,43 @@
       ]
     },
     {
+      "id": "modules.shadowed-optional",
+      "entry": "cases/modules/shadowed-optional.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "modules.shadowed-optional.rejected",
+          "title": "the fallback operator requires the standard Optional type",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "item ?? 42",
+            "exact": true,
+            "mentions": ["Optional"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "modules.shadowed-types",
+      "entry": "cases/modules/shadowed-types.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "modules.shadowed-types.record",
+          "title": "a user object named Array keeps its record shape through JSON",
+          "entryName": "main",
+          "expect": { "kind": "equals", "value": 42 }
+        },
+        {
+          "id": "modules.shadowed-types.callback",
+          "title": "a user object named FixedArray can carry a callback with effects",
+          "entryName": "callback",
+          "expect": { "kind": "equals", "value": 42 }
+        }
+      ]
+    },
+    {
       "id": "modules.unexported-type",
       "entry": "cases/modules/unexported-type.voyd",
       "modes": ["debug", "optimized"],
@@ -1695,6 +1784,33 @@
           "id": "runtime.arithmetic.literal-context",
           "title": "unsuffixed literals use the type of a peer without evaluating a range endpoint twice",
           "entryName": "literal_context",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.arithmetic.literal-rounding",
+          "title": "decimal literals round midpoint ties to even and retain subnormal values",
+          "entryName": "literal_rounding",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.arithmetic.operator-calls",
+          "title": "prefix and compound operators choose methods and free functions using the checked receiver",
+          "entryName": "operator_calls",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.arithmetic.adjacent-angles",
+          "title": "generic closers can touch an equals sign without changing adjacent comparisons",
+          "entryName": "adjacent_angles",
           "expect": {
             "kind": "equals",
             "value": 42
@@ -1816,6 +1932,33 @@
           }
         },
         {
+          "id": "runtime.calls.indirect-labels",
+          "title": "an indirect call evaluates labels in source order and permits an omitted optional",
+          "entryName": "indirect_labels",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.calls.mixed-group",
+          "title": "a final argument group evaluates all fields after earlier positional and labeled arguments",
+          "entryName": "mixed_group",
+          "expect": {
+            "kind": "equals",
+            "value": 1324
+          }
+        },
+        {
+          "id": "runtime.calls.callback-shape",
+          "title": "the callback result can exclude a method before checking permissions",
+          "entryName": "callback_shape",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
           "id": "runtime.calls.nested-witness",
           "title": "structural coercions, spreads and returned functions preserve the dynamic witness",
           "entryName": "nested_witness",
@@ -1846,6 +1989,33 @@
           "id": "runtime.calls.empty-arg",
           "title": "an empty array does not displace an applicable generic method with a free function",
           "entryName": "empty_arg",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.calls.unit-arguments",
+          "title": "unit arguments preserve evaluation order across generic calls and closures",
+          "entryName": "unit_arguments",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.calls.multiline-callback",
+          "title": "a continued tuple result and mixed arithmetic preserve the initial indentation",
+          "entryName": "multiline_callback",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.calls.copied-default",
+          "title": "A saved function retains its own default after the original is reassigned",
+          "entryName": "copied_default",
           "expect": {
             "kind": "equals",
             "value": 42
@@ -1940,6 +2110,15 @@
           "id": "runtime.inference.optional-payload",
           "title": "symbolic callback parameters and generic optional fields acquire concrete payload types",
           "entryName": "optional_payload",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.inference.inferred-fields",
+          "title": "generic aliases and nested variants infer fields from a single evaluation of a spread",
+          "entryName": "inferred_fields",
           "expect": {
             "kind": "equals",
             "value": 42
@@ -2156,6 +2335,49 @@
             "kind": "equals",
             "value": true
           }
+        },
+        {
+          "id": "runtime.keys.identity-key",
+          "title": "reference keys use identity even when their payload is a function",
+          "entryName": "identity_key",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.keys.common-view",
+          "title": "record and union operands compare using the common declared view",
+          "entryName": "common_view",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "runtime.markup",
+      "entry": "cases/runtime/markup.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "runtime.markup.converted",
+          "title": "embedded expressions are evaluated once before the text constructor is applied",
+          "entryName": "markup_children",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "runtime.markup.direct",
+          "title": "text and string children retain their contents when the element accepts strings",
+          "entryName": "direct_children",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
         }
       ]
     },
@@ -2231,6 +2453,24 @@
           "id": "runtime.refinements.shadowed-clause",
           "title": "the nearest handler controls the effect on captured storage",
           "entryName": "shadowed_clause",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.refinements.handler-paths",
+          "title": "a request on a separate or exiting path leaves a guarded read valid",
+          "entryName": "handler_paths",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.refinements.last-iteration",
+          "title": "a write before break cannot reach the loop head",
+          "entryName": "last_iteration",
           "expect": {
             "kind": "equals",
             "value": 42
@@ -2346,6 +2586,15 @@
           "id": "runtime.storage.nested-edits",
           "title": "exclusive edits preserve saved outer collections, repeated slots, captured values and range copies",
           "entryName": "nested_edits",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.storage.observer-snapshot",
+          "title": "a later argument can change the source of an earlier read, and a returned field retains its old contents",
+          "entryName": "observer_snapshot",
           "expect": {
             "kind": "equals",
             "value": 42
@@ -2544,6 +2793,24 @@
             "kind": "equals",
             "value": 42
           }
+        },
+        {
+          "id": "runtime.unions.subunion-test",
+          "title": "testing a subset of a union narrows both branches and evaluates the source once",
+          "entryName": "subunion_test",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.unions.unicode-binding",
+          "title": "Unicode uppercase variants are distinct from non-uppercase binding names",
+          "entryName": "unicode_binding",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
         }
       ]
     },
@@ -2673,6 +2940,23 @@
       ]
     },
     {
+      "id": "syntax.mutable-optional",
+      "entry": "cases/syntax/mutable-optional.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "syntax.mutable-optional.rejected",
+          "title": "a function type cannot promise optional writable storage",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "~value?: i32",
+            "code": "parse",
+            "mentions": ["cannot be optional"]
+          }
+        }
+      ]
+    },
+    {
       "id": "syntax.private-function",
       "entry": "cases/syntax/private-function.voyd",
       "modes": ["debug", "optimized"],
@@ -2702,6 +2986,23 @@
             "code": "parse",
             "at": "priv",
             "exact": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "syntax.split-signature",
+      "entry": "cases/syntax/split-signature.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "syntax.split-signature.rejected",
+          "title": "a declaration cannot attach the next line as its parameter list",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "() -> i32",
+            "code": "parse",
+            "mentions": ["line break"]
           }
         }
       ]
@@ -2933,6 +3234,15 @@
             "kind": "equals",
             "value": 42
           }
+        },
+        {
+          "id": "traits.unordered.wide",
+          "title": "tuple inputs and a trait conversion select the same witness from a wide union in reverse order",
+          "entryName": "wide",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
         }
       ]
     },
@@ -3020,6 +3330,24 @@
             "kind": "equals",
             "value": 42
           }
+        },
+        {
+          "id": "traits.witness.joined-returns",
+          "title": "inferred return types convert early exits inside and outside a handler",
+          "entryName": "joined_returns",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "traits.witness.joined-values",
+          "title": "arrays and tuples carry the witnesses selected by their common type",
+          "entryName": "joined_values",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
         }
       ]
     },
@@ -3036,6 +3364,23 @@
             "code": "match",
             "at": "match item",
             "mentions": ["String"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.bare-open",
+      "entry": "cases/typing/bare-open.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.bare-open.rejected",
+          "title": "A bare effect annotation requires a declared type even when named open",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "open",
+            "code": "resolve",
+            "mentions": ["Unknown type"]
           }
         }
       ]
@@ -3461,6 +3806,23 @@
       ]
     },
     {
+      "id": "typing.mutable-callback-row",
+      "entry": "cases/typing/mutable-callback-row.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.mutable-callback-row.rejected",
+          "title": "A callback loan requires the exact stored effect row",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "replace(~current)",
+            "code": "access",
+            "mentions": ["Mutable storage"]
+          }
+        }
+      ]
+    },
+    {
       "id": "typing.narrowed-lend",
       "entry": "cases/typing/narrowed-lend.voyd",
       "modes": ["debug", "optimized"],
@@ -3543,6 +3905,23 @@
       ]
     },
     {
+      "id": "typing.collapsed-unions",
+      "entry": "cases/typing/collapsed-unions.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.collapsed-unions.rejected",
+          "title": "coherence detects alternatives that collapse under reordered record constraints",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "trait",
+            "at": "Slot<X> | Slot<Y> | Slot<i32>",
+            "mentions": ["Overlapping"]
+          }
+        }
+      ]
+    },
+    {
       "id": "typing.overlapping-unions",
       "entry": "cases/typing/overlapping-unions.voyd",
       "modes": ["debug", "optimized"],
@@ -3608,6 +3987,23 @@
       ]
     },
     {
+      "id": "typing.redirected-chain",
+      "entry": "cases/typing/redirected-chain.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.redirected-chain.rejected",
+          "title": "An implicit result cannot redirect a mutable receiver chain",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "Amount { n: 77 }",
+            "code": "access",
+            "mentions": ["chain"]
+          }
+        }
+      ]
+    },
+    {
       "id": "typing.replaced-callback",
       "entry": "cases/typing/replaced-callback.voyd",
       "modes": ["debug", "optimized"],
@@ -3638,6 +4034,57 @@
             "code": "type",
             "mentions": ["i32", "bool"],
             "exact": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.opaque-key",
+      "entry": "cases/typing/opaque-key.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.opaque-key.rejected",
+          "title": "an opaque hasher has no derived key witnesses",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "Dict<Hasher, i32>()",
+            "code": "type",
+            "mentions": ["Hasher"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.record-equality",
+      "entry": "cases/typing/record-equality.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.record-equality.rejected",
+          "title": "equality cannot discard incompatible fields in both operands",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "a == b",
+            "code": "type",
+            "mentions": ["compare"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.stale-callback",
+      "entry": "cases/typing/stale-callback.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.stale-callback.rejected",
+          "title": "a stored callback can invalidate a whole value through its handler",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "let saved: Number = x",
+            "code": "type",
+            "mentions": ["Number"]
           }
         }
       ]
@@ -3896,6 +4343,57 @@
       ]
     },
     {
+      "id": "typing.unselected-test",
+      "entry": "cases/typing/unselected-test.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.unselected-test.rejected",
+          "title": "unselected test bodies must still type check",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "let valid: bool = 1",
+            "code": "type",
+            "mentions": ["bool"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.unrelated-test",
+      "entry": "cases/typing/unrelated-test.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.unrelated-test.rejected",
+          "title": "a type test must select an alternative of its input",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "state is Absent",
+            "code": "match",
+            "mentions": ["Absent"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.union-kind",
+      "entry": "cases/typing/union-kind.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.union-kind.rejected",
+          "title": "a generic trait cannot appear as a nominal union member",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "Item | Read<T>",
+            "code": "type",
+            "mentions": ["nominal"]
+          }
+        }
+      ]
+    },
+    {
       "id": "typing.unknown-label",
       "entry": "cases/typing/unknown-label.voyd",
       "modes": ["debug", "optimized"],
@@ -3963,16 +4461,41 @@
       ]
     },
     {
+      "id": "wasm.callback",
+      "entry": "cases/wasm/callback.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "wasm.callback.direct",
+          "title": "an acyclic callback with no effects does not require request exports",
+          "expect": {
+            "kind": "wasm",
+            "functions": ["main"],
+            "forbiddenFunctions": ["$status", "$resume", "$cancel"],
+            "forbiddenExports": ["memory"],
+            "forbiddenImports": ["wasi_snapshot_preview1", "wasi_unstable"]
+          }
+        },
+        {
+          "id": "wasm.callback.captures",
+          "title": "a direct callback can read its captured environment",
+          "entryName": "main",
+          "expect": { "kind": "equals", "value": 42 }
+        }
+      ]
+    },
+    {
       "id": "wasm.entry",
       "entry": "cases/wasm/entry.voyd",
       "modes": ["debug", "optimized"],
       "cases": [
         {
           "id": "wasm.entry.exports",
-          "title": "named procedures are callable and default builds expose no memory or ambient WASI imports",
+          "title": "direct scalar programs expose their entries without request, callback or aggregate helpers",
           "expect": {
             "kind": "wasm",
             "functions": ["main", "successor"],
+            "forbiddenFunctions": ["$resume", "$apply", "$vec", "$recordField"],
             "forbiddenExports": ["memory"],
             "forbiddenImports": ["wasi_snapshot_preview1", "wasi_unstable"]
           }

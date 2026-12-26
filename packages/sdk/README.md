@@ -41,6 +41,56 @@ to select by title. A failed assertion appears in `summary.results` with the
 original error, including its source span. A reporter's `onEvent` can observe
 discovery, individual starts and results, and the final summary.
 
+## Self-hosted compiler
+
+The SDK ships a compiler written in Voyd and two matching Wasm runtime objects. The CLI and browser playground use these by default. Load the compiler once, then use it for as many independent builds as you need.
+
+```js
+import { loadSelfHostedCompiler } from "@voyd-lang/sdk/selfhost";
+
+const sdk = await loadSelfHostedCompiler();
+const program = await sdk.compile({
+  source: "pub fn main() -> i32 = 6 * 7",
+  optimize: true,
+});
+if (!program.success) throw new Error(JSON.stringify(program.diagnostics));
+console.log(await program.run({ entryName: "main" })); // 42
+```
+
+To reproduce the installed compiler in Node, import the exact virtual source tree as SDK compile options. This input is separate from the Wasm assets and loads only when requested.
+
+```js
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { loadSelfHostedCompiler } from "@voyd-lang/sdk/selfhost";
+import sources from "@voyd-lang/sdk/selfhost/sources.json" with { type: "json" };
+
+const sdk = await loadSelfHostedCompiler();
+const result = await sdk.compile(sources);
+if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
+const url = new URL(import.meta.resolve("@voyd-lang/sdk/selfhost/compiler.wasm"));
+assert(readFileSync(url).equals(result.wasm));
+```
+
+For a trusted local stage, pass its Wasm path to `loadSelfHostedCompiler(path)`. The loader reads the runtime files beside it. Each compilation starts a fresh compiler instance and checks the reachable sources again. The compiler receives one read-only source grant. It cannot run the project's package adapters.
+
+Compilation, execution, inspection, sandbox, test and web server options match the SDK examples. The compiler-specific analysis data differs. A build returns a declaration index, sources and diagnostics. Use `await sdk.parse({ file, source })` for syntax, `await sdk.analyze(options)` for the checked program and `await sdk.document(options)` for public declarations and comments. The original `createSdk()` API retains the TypeScript compiler, its parse cache and editor analysis.
+
+For in-memory builds in a browser or worker, use the browser loader. With Vite, import the published Wasm assets as URLs.
+
+```js
+import { loadSelfHostedCompiler } from "@voyd-lang/sdk/selfhost/browser";
+import compilerUrl from "@voyd-lang/sdk/selfhost/compiler.wasm?url";
+import runtimeUrl from "@voyd-lang/sdk/selfhost/runtime.wasm?url";
+
+const sdk = await loadSelfHostedCompiler({ compilerUrl, runtimeUrl });
+const program = await sdk.compile({ source: "pub fn main() -> i32 = 42" });
+if (!program.success) throw new Error(JSON.stringify(program.diagnostics));
+console.log(await program.run({ entryName: "main" })); // 42
+```
+
+For measured builds, also supply `instrumentedRuntimeUrl` for `@voyd-lang/sdk/selfhost/runtime-instrumented.wasm`. When the bytes are already loaded, both SDK entries accept `createSelfHostedCompiler({ compiler, runtime, instrumentedRuntime })`. The browser uses only the supplied sources and omits the Node HTTP listener. Requesting `emitWasmText` loads Binaryen to disassemble the output.
+
 ## Debug a run
 
 The Node entry exports `formatVoydStack`. Pass the bytes or compiled module
@@ -285,6 +335,8 @@ The [CLI](https://github.com/voyd-lang/voyd/blob/main/apps/cli/README.md) uses t
   `{ entryPath, format: "html" }` or `{ entryPath, format: "json" }` and
   inspect `diagnostics` before publishing `content`. A directory entry
   selects `pkg.voyd` or `main.voyd` in that directory or its `src` child.
+  It uses the self-hosted compiler. Set `compiler` to a trusted Wasm stage
+  path or `"bootstrap"` to select the TypeScript seed.
 - `@voyd-lang/sdk/compiler` exposes the compiler's parser, analyzer and emitter.
   `@voyd-lang/sdk/js-host` exposes the Wasm host, clock implementations and
   package adapter constructors.

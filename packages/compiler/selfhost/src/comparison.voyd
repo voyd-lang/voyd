@@ -1,0 +1,87 @@
+//! Equality needs a witness for one of the two operand types. Choosing a
+//! new common subset would silently discard fields from both operands.
+use src::context::{ Body, World, snapshot }
+use src::dispatch::convert_value
+use src::keys::derives
+use src::names::{ primitive, scalar }
+use src::semantics::check
+use src::source::{ Span, has_name }
+use src::syntax::Expr
+use src::type_identity::same_type
+use src::type_text::type_text
+use src::types::{ describe, fail }
+use src::view::{ IR, dead, ir, operation, sequence }
+
+pub fn equality(~w: World, ~b: Body, { left: IR, right: Expr, op: String, span: Span }) -> IR
+  let hint = comparison_hint(w, b, lhs: left, expr: right)
+  let other = check(~w, ~b, e: right, want: hint, hint_only: true)
+  if other.ty == "never":
+    return sequence([left, other], span)
+  let common = comparison_type(~w, b, lhs: left, rhs: other, span: span)
+  if not w.types.diagnostics.is_empty():
+    return dead(span)
+  let a = convert_value(~w, ~b, value: left, expected: common)
+  let c = convert_value(~w, ~b, value: other, expected: common)
+  if scalar(common):
+    return ir("binary", span, name: op, ty: "bool", args: [a, c])
+  if not derives(w.types, common, trait: "Eq"):
+    fail(~w.types, span, message: "There is no equality implementation for " + common)
+    return dead(span)
+  let test = operation("equal", span, ty: "bool", args: [snapshot(a), c], types: [common])
+  if op == "!=":
+    return ir("unary", span, name: "not", ty: "bool", args: [test])
+  test
+
+// Preserve contextual literals unless the right side itself supplies the
+// only view that can represent both operands.
+fn comparison_hint(w: World, b: Body, { lhs: IR, expr: Expr }) -> String
+  if primitive(lhs.ty) or w.hinting or not has_name(["if", "match", "tuple", "record"], expr.kind):
+    return lhs.ty
+  if expr.kind == "record" and expr.name != "":
+    return lhs.ty
+  var trial = w
+  var scope = b
+  trial.hinting = true
+  let rhs = check(~trial, ~scope, e: expr)
+  if trial.types.diagnostics.is_empty() and not fits(trial, scope, value: rhs, target: lhs.ty):
+    if fits(trial, scope, value: lhs, target: rhs.ty):
+      return ""
+  lhs.ty
+
+fn fits(w: World, b: Body, { value: IR, target: String }) -> bool
+  var trial = w
+  var scope = b
+  convert_value(~trial, ~scope, value: value, expected: target)
+  trial.types.diagnostics.is_empty()
+
+fn comparison_type(~w: World, b: Body, { lhs: IR, rhs: IR, span: Span }) -> String
+  if same_type(w.types, lhs.ty, other: rhs.ty):
+    return lhs.ty
+  let to_left = fits(w, b, value: rhs, target: lhs.ty)
+  let to_right = fits(w, b, value: lhs, target: rhs.ty)
+  if not to_left and not to_right:
+    fail(~w.types, span, message: "Cannot compare " + type_text(lhs.ty) + " with " + type_text(rhs.ty))
+    return "never"
+  if not to_left:
+    return rhs.ty
+  if not to_right:
+    return lhs.ty
+  let first = derives(w.types, lhs.ty, trait: "Eq")
+  let second = derives(w.types, rhs.ty, trait: "Eq")
+  if first != second:
+    return if first then: lhs.ty else: rhs.ty
+  if not first:
+    fail(~w.types, span, message: "Neither " + type_text(lhs.ty) + " nor " + type_text(rhs.ty) + " supports equality")
+    return "never"
+  let a = describe(w.types, lhs.ty)
+  let c = describe(w.types, rhs.ty)
+  if a.kind == "union" and c.kind == "object":
+    return lhs.ty
+  if c.kind == "union" and a.kind == "object":
+    return rhs.ty
+  if a.name == "#intersection" and c.name != "#intersection":
+    return rhs.ty
+  if c.name == "#intersection" and a.name != "#intersection":
+    return lhs.ty
+  fail(~w.types, span, message: "Ambiguous equality. Give both operands the same declared type")
+  "never"

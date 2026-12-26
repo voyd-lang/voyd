@@ -1,5 +1,5 @@
+import { sdk } from "../../sdk.js";
 import {
-  createSdk,
   grant,
   type CompileSuccessResult,
   type EffectHandler,
@@ -24,6 +24,8 @@ pub obj Node<T> {
   item: T,
   next?: Node<T>
 }
+
+pub fn forward(chain: Node<i64>) -> Node<i64> = chain
 
 type Roots = { numbers: Node<i32>, texts: Node<String> }
 
@@ -247,13 +249,20 @@ type ShapeNode = {
 const hex = (bytes: string) =>
   Uint8Array.from(Buffer.from(bytes.replaceAll(" ", ""), "hex"));
 const utf8 = (text: string) => new TextEncoder().encode(text);
-const sdk = createSdk();
+
 describe.each([false, true])("data through Wasm (optimize=%s)", (optimize) => {
-  let program: CompileSuccessResult;
+  let program: CompileSuccessResult<unknown>;
   beforeAll(async () => {
     const result = await sdk.compile({ source, optimize });
     if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
     program = result;
+  });
+
+  it("round-trips optional fields used only by the host", async () => {
+    const chain = { item: 41n, next: { item: 42n } };
+    await expect(
+      program.run({ entryName: "forward", args: [chain] }),
+    ).resolves.toStrictEqual(chain);
   });
 
   it("preserves an adapter contract when equivalent aliases appear in another order", async () => {

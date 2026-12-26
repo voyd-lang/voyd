@@ -1,8 +1,8 @@
-import {
-  compile,
-  type Artifact,
-  type CompileOptions as CompilerOptions,
-  type CompileResult as CompilerResult,
+import type {
+  Analysis,
+  Artifact,
+  CompileOptions as CompilerOptions,
+  CompileResult as CompilerResult,
 } from "@voyd-lang/compiler";
 import {
   externalContracts,
@@ -11,20 +11,12 @@ import {
   type SandboxOptions,
   type Inspection,
   type InspectOptions,
-  inspectArtifact,
-  readArtifact,
   type RunOptions,
 } from "@voyd-lang/js-host";
 import { type TestRunOptions, type TestRunSummary } from "./tests.js";
-import {
-  createSandbox,
-  direct,
-  invocation,
-  type Executable,
-  type RunIsolated,
-  type Sandbox,
-} from "./sandbox.js";
+import { type Executable, type RunIsolated, type Sandbox } from "./sandbox.js";
 export type { Sandbox, Executable, SandboxTestOptions } from "./sandbox.js";
+import { host, program } from "./program.js";
 import { SourceError, type SourceLoader } from "./sources.js";
 import {
   capabilityDeclarations,
@@ -71,10 +63,11 @@ export type CompileOptions = Pick<
   optimizationLevel?: OptimizationLevel;
 };
 export type CreateSdkOptions = { compilerCache?: "memory" | "none" };
-export type CompileSuccessResult = Extract<
-  CompilerResult,
-  { success: true }
+export type CompileSuccessResult<A = Analysis> = Omit<
+  Extract<CompilerResult, { success: true }>,
+  "analysis"
 > & {
+  analysis: A;
   tests: Artifact["tests"];
   /** Compiled instructions shared across fresh instances. */
   readonly module: WebAssembly.Module;
@@ -92,12 +85,17 @@ export type CompileSuccessResult = Extract<
   measure(options: RunOptions): Promise<Metrics & { value: unknown }>;
   runTests(options?: TestRunOptions): Promise<TestRunSummary>;
 };
-export type CompileFailureResult = Extract<CompilerResult, { success: false }>;
-export type CompileResult = CompileSuccessResult | CompileFailureResult;
-export type VoydSdk = {
+export type CompileFailureResult<A = Analysis> = Omit<
+  Extract<CompilerResult, { success: false }>,
+  "analysis"
+> & { analysis: A };
+export type CompileResult<A = Analysis> =
+  | CompileSuccessResult<A>
+  | CompileFailureResult<A>;
+export type VoydSdk<A = Analysis> = {
   sandbox(options?: SandboxOptions): Sandbox;
   inspect(program: Executable, options?: InspectOptions): Promise<Inspection>;
-  compile(options: CompileOptions): Promise<CompileResult>;
+  compile(options: CompileOptions): Promise<CompileResult<A>>;
   run<T = unknown>(
     options: RunOptions & { wasm: Uint8Array | WebAssembly.Module },
   ): Promise<T>;
@@ -121,12 +119,11 @@ export const createCore = (
   const parseCache: CompilerOptions["parseCache"] =
     options.compilerCache === "none" ? undefined : new Map();
   return {
-    sandbox: (options = {}) => createSandbox(options, isolate),
-    inspect: (program, selection) =>
-      createSandbox({}, isolate).inspect(program, selection),
+    ...host(isolate),
     async compile(request) {
       try {
         const inputs = load(request);
+        const { compile } = await import("@voyd-lang/compiler");
         const result = compile({ ...inputs, parseCache });
         if (parseCache) {
           for (const [file, { module }] of parseCache) {
@@ -140,14 +137,6 @@ export const createCore = (
         if (error instanceof SourceError) return failure(error);
         throw error;
       }
-    },
-    async run<T>(
-      request: RunOptions & { wasm: Uint8Array | WebAssembly.Module },
-    ) {
-      return direct(request, isolate, "wasm").run<T>(
-        request.wasm,
-        invocation(request),
-      );
     },
   };
 };
@@ -174,13 +163,11 @@ const executable = async (
   isolate: RunIsolated,
 ): Promise<CompileSuccessResult> => {
   const { artifact, wasm } = result;
-  // Share compiled instructions across invocations. Each host gets a fresh
-  // instance, including each native test in the same compilation.
   const module = await WebAssembly.compile(wasm as Uint8Array<ArrayBuffer>);
   return {
     ...result,
     tests: artifact.tests,
-    module,
+    ...program(module, isolate),
     get capabilities() {
       return capabilityDeclarations(result);
     },
@@ -190,24 +177,6 @@ const executable = async (
         functions,
         declarations: publicExternals(result.analysis, functions),
       };
-    },
-    inspect: (options) => inspectArtifact(readArtifact(module), options),
-    async run<T>(options: RunOptions) {
-      return direct(options, isolate).run<T>(module, invocation(options));
-    },
-    runManaged: (options) =>
-      direct(options, isolate).runManaged(module, invocation(options)),
-    async measure(options) {
-      return direct(options, isolate).measure(module, invocation(options));
-    },
-    async runTests(options = {}) {
-      const { filter, reporter, signal, onDetachedFailure } = options;
-      return direct(options, isolate, "test").runTests(module, {
-        filter,
-        reporter,
-        signal,
-        onDetachedFailure,
-      });
     },
   };
 };

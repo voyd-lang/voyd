@@ -36,3 +36,19 @@ impl<T, U, V> Convert<T, U, V> for Slot<T> | Slot<U> | Slot<V>
 pub fn conversions() -> i32
   let slot: Slot<B> | Slot<i64> | Slot<Code> = Slot { v: B {} }
   slot.accept((A {}, 1, B {}))
+
+obj C {}
+
+trait Head<T, U, V, W, X, Y, Z>
+  fn head(self, key: (T, U, V, W, X, Y, Z)) -> T
+
+impl<T, U, V, W, X, Y, Z> Head<T, U, V, W, X, Y, Z> for Slot<T> | Slot<U> | Slot<V> | Slot<W> | Slot<X> | Slot<Y> | Slot<Z>
+  fn head(self, key: (T, U, V, W, X, Y, Z)) -> T = key.0
+
+type Family = Slot<C> | Slot<String> | Slot<i64> | Slot<bool> | Slot<B> | Slot<A> | Slot<i32>
+
+pub fn wide() -> i32
+  let slot: Family = Slot { v: A {} }
+  let key = (21i32, A {}, B {}, true, 4i64, "five", C {})
+  let view: Head<i32, A, B, bool, i64, String, C> = slot
+  slot.head(key) + view.head(key)

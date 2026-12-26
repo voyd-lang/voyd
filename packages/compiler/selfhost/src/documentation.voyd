@@ -1,0 +1,188 @@
+//! Extract a public API from the same declarations and bindings as the
+//! compiler. A dependency contributes only its exported names reached from
+//! the entry. Neither function bodies nor constant values are part of a header.
+use src::modules::{ Graph, declarations, exported_member, resolve, type_index }
+use src::names::{ base_name, primitive }
+use src::source::{ Diagnostic, Span, join_text, part, prefix }
+use src::syntax::Decl
+
+pub obj Documentation { entry: String, modules: Array<Section>, diagnostics: Array<Diagnostic> }
+pub obj Section { id: String, doc: String, items: Array<Item> }
+pub obj Item { declaration: Member, members: Array<Member> }
+pub obj Member { kind: String, name: String, signature: String, doc: String, params: Array<Note> }
+pub obj Note { name: String, documentation: String }
+
+pub fn document(graph: Graph, { namespace: String, diagnostics: Array<Diagnostic> }) -> Documentation
+  let entry = if namespace == "" then: graph.entry else: namespace
+  if not graph.diagnostics.is_empty():
+    return Documentation { entry, modules: [], diagnostics }
+  var index = Index {
+    graph, files: Dict<String, Text>(), methods: Dict<i32, Array<Member>>(),
+    standalone: Dict<String, Array<Item>>()
+  }
+  for file in graph.sources:
+    index.files[file.file] = text_index(file.source)
+  for id in graph.implementations:
+    extension(~index, id)
+  var api = Api { modules: [], visited: Dict<String, bool>() }
+  visit(~api, index, module: graph.entry, id: entry)
+  Documentation { entry, modules: api.modules, diagnostics }
+
+obj Index {
+  graph: Graph, files: Dict<String, Text>,
+  methods: Dict<i32, Array<Member>>, standalone: Dict<String, Array<Item>>
+}
+obj Api { modules: Array<Section>, visited: Dict<String, bool> }
+
+fn visit(~api: Api, index: Index, { module: String, id: String }) -> void
+  if not api.visited.try_insert(module, true):
+    return
+  let g = index.graph
+  let names = g.names[module] ?? Array<String>()
+  var items = Array<Item>()
+  for name in names:
+    let key = exported_member(g, module, name: name)
+    if g.modules.contains(key):
+      let data = member("mod", name, signature: "pub mod " + name, doc: g.docs[key] ?? "")
+      items.push(Item { declaration: data, members: [] })
+    else:
+      for target in declarations(g, key):
+        items.push(describe(index, target, name: name))
+      for operation in g.operations[key] ?? Array<String>():
+        for target in declarations(g, operation):
+          items.push(describe(index, target, name: name))
+  items.extend(index.standalone[module] ?? Array<Item>())
+  api.modules.push(Section { id, doc: g.docs[module] ?? "", items })
+  for name in names:
+    let key = exported_member(g, module, name: name)
+    if g.modules.contains(key):
+      visit(~api, index, module: key, id: id + "::" + name)
+
+fn member(kind: String, name: String, { signature: String, doc: String }) -> Member
+  Member { kind, name, signature, doc, params: [] }
+
+fn describe(index: Index, target: i32, { name: String }) -> Item
+  let g = index.graph
+  let d = g.declarations.at(target)
+  let data = declaration(index, d, name: name)
+  var members = Array<Member>()
+  if data.kind == "object":
+    for field in d.params:
+      if field.visible:
+        members.push(member("field", field.name, signature: clean(source(index, field.span)), doc: field.doc))
+  if d.kind == "union":
+    let owner = d.module + "::" + d.name
+    for label in d.body.labels:
+      let id = type_index(g, owner + "::" + label)
+      if id >= 0:
+        members.push(variant(index, g.declarations.at(id)))
+  if d.kind == "trait":
+    var i = target + 1
+    while i < g.declarations.len():
+      let method = g.declarations.at(i)
+      if method.kind != "requirement":
+        break
+      members.push(declaration(index, method, name: method.name))
+      i += 1
+  members.extend(index.methods[target] ?? Array<Member>())
+  Item { declaration: data, members }
+
+fn variant(index: Index, d: Decl) -> Member
+  var fields = Array<String>()
+  for field in d.params:
+    if field.visible:
+      fields.push(clean(source(index, field.span)))
+  if fields.len() < d.params.len():
+    fields.push("...")
+  var signature = source(index, d.name_span)
+  if not fields.is_empty():
+    signature += " { " + join_text(fields, ", ") + " }"
+  member("variant", d.name, signature: signature, doc: d.doc)
+
+// Inherited requirements appear on the trait. Explicit public overrides
+// and inherent methods belong to the receiver, including a renamed one.
+fn extension(~index: Index, id: i32) -> void
+  let g = index.graph
+  let d = g.declarations.at(id)
+  let name = base_name(d.owner)
+  if prefix(name, "#"):
+    return
+  let owner = type_index(g, resolve(g, d.module, name: name))
+  let visible = if owner >= 0 then: g.declarations.at(owner).visible else: primitive(name)
+  var methods = Array<Member>()
+  var i = id + 1
+  while i < g.declarations.len():
+    let method = g.declarations.at(i)
+    if method.kind != "fn" or method.owner == "":
+      break
+    if method.visible or (visible and not method.hidden and d.trait_name == ""):
+      methods.push(declaration(index, method, name: method.name))
+    i += 1
+  if methods.is_empty():
+    return
+  if owner >= 0:
+    var entries = index.methods[owner] ?? Array<Member>()
+    entries.extend(methods)
+    index.methods[owner] = entries
+  else:
+    let data = member("impl", name, signature: "impl " + clean(source(index, d.name_span)), doc: d.doc)
+    var items = index.standalone[d.module] ?? Array<Item>()
+    items.push(Item { declaration: data, members: methods })
+    index.standalone[d.module] = items
+
+fn declaration(index: Index, d: Decl, { name: String }) -> Member
+  if d.kind == "obj" or d.kind == "variant":
+    var signature = "pub obj " + name
+    var params = Array<String>()
+    for span in d.generics.spans:
+      params.push(source(index, span))
+    if not params.is_empty():
+      signature += "<" + join_text(params, ", ") + ">"
+    return member("object", name, signature: signature, doc: d.doc)
+  var kind = d.kind
+  if kind == "type":
+    kind = "alias"
+  if kind == "let":
+    kind = "const"
+  if kind == "requirement":
+    kind = "fn"
+  var header = source(index, d.header)
+  if name != d.name:
+    let start = Span { file: d.span.file, start: d.header.start, end: d.name_span.start }
+    let end = Span { file: d.span.file, start: d.name_span.end, end: d.header.end }
+    header = source(index, start) + name + source(index, end)
+  var data = member(kind, name, signature: clean(header), doc: d.doc)
+  if kind == "fn":
+    for param in d.params:
+      if param.doc != "":
+        data.params.push(Note { name: param.name, documentation: param.doc })
+  data
+
+fn clean(text: String) -> String
+  var lines = Array<String>()
+  for raw in text.split(on: "\n"):
+    let line = raw.trimmed().to_string()
+    if line != "" and not prefix(line, "///") and not prefix(line, "@intrinsic"):
+      lines.push(line)
+  join_text(lines, " ")
+
+// Parser spans count UTF-16 units. String slices use UTF-8 byte offsets.
+obj Text { text: String, offsets: Array<i32> }
+
+fn text_index(text: String) -> Text
+  let bytes = text.to_bytes()
+  var offsets = Array<i32>(capacity: bytes.len() + 1)
+  var i = 0
+  while i < bytes.len():
+    let c = bytes.at(i)
+    if c < 128 or c >= 192:
+      offsets.push(i)
+    if c >= 240:
+      offsets.push(i)
+    i += 1
+  offsets.push(i)
+  Text { text, offsets }
+
+fn source(index: Index, span: Span) -> String
+  let file = index.files[span.file] ?? panic("Missing source file")
+  part(file.text, start: file.offsets.at(span.start), end: file.offsets.at(span.end))

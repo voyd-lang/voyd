@@ -138,3 +138,25 @@ fn next<T>() -> fn(i32) -> i32 = recursive<T>
 pub fn recursive_rows(): () -> i32
   with Sensor<Array<i32>> = Probe {}
     next<i32>()(2)
+
+obj Packet<A, B> { first: A, second: B }
+type Reordered<A, B> = Packet<B, A>
+obj Envelope<T, E> { response: Result<T, E>, fallback: E }
+
+fn unpack<T>(source: { first: T }) -> T = source.first
+
+fn packet_source(~evaluations: i32) -> { first: i32, second: bool }
+  evaluations += 1
+  { first: 20, second: true }
+
+pub fn inferred_fields() -> i32
+  var evaluations = 0
+  let pair = Reordered { ...packet_source(~evaluations) }
+  let updated = Packet<i32, i32> { ...pair, second: 21 }
+  let object = Envelope { response: Ok { value: updated }, fallback: "missing" }
+  let data = object.response
+  match data
+    Ok:
+      let n = unpack(data.value)
+      n + data.value.second + evaluations
+    Err: 0

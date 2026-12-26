@@ -150,3 +150,20 @@ pub fn projections() -> bool
   x == a and a == x and x == wider and wider == x and
     x == named and named == x and x.eq(other: named) and
     a == union_value and union_value == a
+
+pub fn identity_key() -> i32
+  let key = Ref<fn() -> i32>(() => 1)
+  let other = Ref(key.get())
+  let values = Dict<Ref<fn() -> i32>, i32>().set(key, 42)
+  assert(not values.contains(other))
+  let same = key
+  key.update((~f) => f = () => 2)
+  assert(same.get()() == 2)
+  values[same] ?? 0
+
+pub fn common_view() -> bool
+  let left = Person { id: 42, count: 7 }
+  let right = { id: 42, count: 8 }
+  let view: View = left
+  let mixed: Person | User = left
+  left == { id: 42 } and right == { id: 42 } and mixed == view and view == mixed

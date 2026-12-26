@@ -1,0 +1,151 @@
+//! Solve the interprocedural effect and access equations before checking
+//! row promises. A recursive call can discover a request after its caller
+//! has finished type checking. The same summaries supply the public ABI.
+use src::context::{ Target, World }
+use src::contracts::requirement_scope
+use src::effect_calls::Study
+use src::effect_flow::summarize
+use src::effect_values::{ Summary, callback_types, empty_summary }
+use src::handlers::expand_handlers
+use src::modules::{ Graph, resolve, type_index }
+use src::names::{ base_name, row_spec, type_args }
+use src::operations::{ declared_row, effect_id }
+use src::source::{ has_name, prefix }
+use src::syntax::{ Decl, has_attribute }
+use src::type_text::type_text
+use src::types::{ Types, describe, fail }
+
+pub fn verify_effects(~w: World) -> void
+  if not needs_analysis(w):
+    return
+  var ids = Array<i32>()
+  var index = w.functions.len() - 1
+  while index >= 0:
+    ids.push(index)
+    index -= 1
+  let solved = solve(w, ids)
+  if solved is None:
+    let span = w.functions.at(ids.at(0)).span
+    fail(~w.types, span, code: "effect", message: "Recursive effect inference did not converge")
+    return
+  var study = solved ?? panic("Expected solved effects")
+  if w.prompts.len() > 0 and expand_handlers(~w, study.summaries):
+    return
+  var i = w.functions.len() - 1
+  while i >= 0 and w.types.diagnostics.len() == 0:
+    let result = summarize(study, i, checking: true)
+    if result.issues.len() > 0:
+      w.types.diagnostics.push(result.issues.at(0))
+      return
+    study.summaries[i] = result
+    i -= 1
+  i = 0
+  while i < w.functions.len() and w.types.diagnostics.len() == 0:
+    let result = study.summaries.at(i)
+    let target = w.targets.at(i)
+    var fn_view = w.functions.at(i)
+    fn_view.effects = checked_row(~w.types, target, summary: result)
+    w.functions[i] = fn_view
+    i += 1
+
+// A lexical scope with a mutable union can need the requests of a call
+// before the surrounding function is complete. Solve the same equations
+// over that callee's reachable targets, then over the full graph at the end.
+pub fn solve(w: World, ids: Array<i32>) -> Optional<Study>
+  var study = Study { world: w, summaries: [], callbacks: callback_types(w.types) }
+  for f in w.functions:
+    study.summaries.push(empty_summary())
+  var pass = 0
+  while true:
+    var changed = false
+    for i in ids:
+      let summary = summarize(study, i, checking: false)
+      if summary != study.summaries.at(i):
+        study.summaries[i] = summary
+        changed = true
+    if not changed:
+      return Some { value: study }
+    pass += 1
+    if pass > ids.len() * 3 + 16:
+      return None {}
+
+fn needs_analysis(w: World) -> bool
+  if w.requests.len() > 0 or w.prompts.len() > 0:
+    return true
+  for target in w.targets:
+    let row = target.decl.row
+    if not row.is_empty() and row.at(0) != "#open":
+      return true
+  for site in w.dispatches:
+    if not w.types.graph.declarations.at(site.requirement).row.is_empty():
+      return true
+  for ty in w.types.order:
+    let row = row_spec(ty)
+    if row != "" and type_args(row).len() > 0:
+      return true
+    let info = describe(w.types, ty)
+    if info.kind == "trait" and info.origin >= 0:
+      let d = w.types.graph.declarations.at(info.origin)
+      if has_attribute(d, "capability") or has_attribute(d, "effect"):
+        return true
+  false
+
+fn checked_row(~types: Types, target: Target, { summary: Summary }) -> Array<String>
+  let g = types.graph
+  let d = target.decl
+  let row = declared_row(g, d, bindings: target.bindings)
+  let limit = d.explicit_row or d.kind == "requirement"
+  let api = exported(g, d, public: target.exports.len() > 0)
+  let requirement = trait_row(types, target)
+  var result = Array<String>()
+  for event in summary.events:
+    let id = event.effect.trait_id
+    if id == "":
+      continue
+    let external = effect_id(types, id)
+    if not has_name(result, external):
+      result.push(external)
+    let inferred = not has_name(row, id)
+    if (limit and inferred and not has_name(row, "open")) or (not has_name(requirement, id) and not has_name(requirement, "open")):
+      fail(~types, event.span, code: "effect", message: "Effect " + type_text(id) + " is outside the declared effect row of " + d.name)
+      return result
+    if api and inferred and event.effect.input < 0:
+      fail(~types, d.name_span, code: "effect", message: "Exported function " + d.name + " must declare effect " + type_text(id))
+      return result
+  result
+
+fn trait_row(types: Types, target: Target) -> Array<String>
+  let index = types.requirements[target.origin] ?? -1
+  if index < 0:
+    return ["open"]
+  let req = types.graph.declarations.at(index)
+  let scope = requirement_scope(types.graph, target, req: req)
+  declared_row(types.graph, req, bindings: scope)
+
+fn exported(g: Graph, d: Decl, { public: bool }) -> bool
+  if d.kind != "fn" or prefix(d.name, "$") or g.trusted.contains(d.module):
+    return false
+  if public:
+    return true
+  if d.owner == "":
+    return d.visible and d.module == g.entry
+  if d.hidden:
+    return false
+  let owner = type_index(g, resolve(g, d.module, name: base_name(d.owner)))
+  if owner < 0 or not g.declarations.at(owner).visible:
+    return false
+  if d.module != g.entry:
+    var exposed = false
+    for member in g.declarations:
+      if member.kind == "use" and member.visible and member.module == g.entry:
+        let key = resolve(g, member.module, name: member.name)
+        if type_index(g, key) == owner:
+          exposed = true
+          break
+    if not exposed:
+      return false
+  if d.trait_name != "":
+    let trait = type_index(g, resolve(g, d.module, name: base_name(d.trait_name)))
+    if trait >= 0 and g.declarations.at(trait).visible:
+      return false
+  true

@@ -1,0 +1,63 @@
+//! Version 1 of the optional scalar and request callback conventions.
+//! Keep the traversal and limits aligned with lib/scalar-entry.ts. The
+//! same closure always retains its general argument-vector entry.
+use src::source::has_name
+use src::types::TypeInfo
+use src::view::FunctionView
+
+pub obj Shape {
+  ty: String, slot: i32, vector: i32, names: Array<String>, fields: Array<Shape>
+}
+
+pub obj Column { ty: String, element: Shape, lanes: Array<String> }
+pub obj Layout {
+  arguments: Array<Shape>, inputs: Array<String>, arrays: Array<Column>,
+  output: Shape, results: Array<String>
+}
+
+obj Traversal { types: Dict<String, TypeInfo>, arrays: Array<Column>, remaining: i32 }
+
+pub fn layout(types: Dict<String, TypeInfo>, f: FunctionView, { captures: i32 }) -> Optional<Layout>
+  let arity = f.params.len() - captures
+  if arity < 0 or arity > 1:
+    return None {}
+  var state = Traversal { types, arrays: [], remaining: 64 }
+  var inputs = Array<String>()
+  var arguments = Array<Shape>()
+  if arity == 1:
+    let value = visit(~state, ~inputs, ty: f.params.at(captures), depth: 0, arrays: true)?
+    arguments.push(value)
+  state.remaining = 64
+  var results = Array<String>()
+  let output = visit(~state, ~results, ty: f.result, depth: 0, arrays: false)?
+  Some { value: Layout { arguments, inputs, arrays: state.arrays, output, results } }
+
+fn visit(~state: Traversal, ~lanes: Array<String>, { ty: String, depth: i32, arrays: bool }) -> Optional<Shape>
+  if state.remaining == 0 or depth > 8:
+    return None {}
+  state.remaining -= 1
+  var result = Shape { ty, slot: -1, vector: -1, names: [], fields: [] }
+  if has_name(["bool", "i32", "f32", "f64"], ty):
+    result.slot = lanes.len()
+    lanes.push(ty)
+    return Some { value: result }
+  let info = state.types[ty]?
+  if info.reader >= 0 or info.writer >= 0:
+    return None {}
+  // Arrays may occur in the input tree. Their rows are fixed shapes
+  // sharing the input's node budget, each with its own set of lanes.
+  if arrays and info.kind == "builtin" and info.name == "Array" and info.args.len() == 1:
+    var fields = Array<String>()
+    let element = visit(~state, ~fields, ty: info.args.at(0), depth: 0, arrays: false)?
+    result.vector = state.arrays.len()
+    state.arrays.push(Column { ty, element, lanes: fields })
+    return Some { value: result }
+  if (info.kind != "object" and info.kind != "record") or info.fields.is_empty():
+    return None {}
+  for field in info.fields:
+    if not field.visible or field.optional:
+      return None {}
+    let child = visit(~state, ~lanes, ty: field.ty, depth: depth + 1, arrays: arrays)?
+    result.names.push(field.name)
+    result.fields.push(child)
+  Some { value: result }

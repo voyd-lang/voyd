@@ -1,0 +1,125 @@
+//! Select one declaration per clause. A typed argument can fix a subset
+//! of its method parameters. Other parameters specialize at each request.
+use src::context::{ Body, Clause, World }
+use src::inference::{ has_unknown, infer_from }
+use src::names::{ base_name, bind_names, leaf, parent }
+use src::relations::bounded
+use src::source::{ Span, has_name }
+use src::syntax::{ Decl, Expr }
+use src::types::{ Types, describe, fail, type_for }
+
+pub fn select_clauses(~w: World, b: Body, { e: Expr }) -> Array<Clause>
+  var arms = Array<Clause>()
+  var i = 1
+  while i < e.items.len() and w.types.diagnostics.len() == 0:
+    let arm = e.items.at(i)
+    let choices = clause_options(~w, b, arm: arm)
+    if choices.len() == 0:
+      fail(~w.types, arm.span, code: "effect", message: "No matching operation for handler " + arm.name)
+      return []
+    if choices.len() > 1:
+      fail(~w.types, arm.span, code: "effect", message: "Ambiguous handler for " + arm.name + ". Add parameter types")
+      return []
+    let choice = choices.at(0)
+    let decl = w.types.graph.declarations.at(choice.index)
+    for previous in arms:
+      if overlaps(previous, choice, decl: decl):
+        fail(~w.types, arm.span, code: "effect", message: "Duplicate handler for " + arm.name)
+        return []
+    arms.push(choice)
+    i += 1
+  arms
+
+fn overlaps(left: Clause, right: Clause, { decl: Decl }) -> bool
+  if left.index != right.index or left.trait_id != right.trait_id:
+    return false
+  for name in decl.generics.names:
+    if left.bindings.contains(name) and right.bindings.contains(name) and left.bindings[name] != right.bindings[name]:
+      return false
+  true
+
+fn clause_options(~w: World, b: Body, { arm: Expr }) -> Array<Clause>
+  let name = arm.name
+  let id = type_for(~w.types, parent(name), module: b.module, span: arm.span, bindings: b.bindings)
+  let info = describe(w.types, id)
+  if info.kind != "trait" or info.origin < 0:
+    return []
+  let graph = w.types.graph
+  let owner = graph.declarations.at(info.origin)
+  let options = graph.methods[base_name(leaf(name))] ?? Array<i32>()
+  var selected = Array<Clause>()
+  var exact = Array<Clause>()
+  var count = 0
+  for index in options:
+    let decl = graph.declarations.at(index)
+    if decl.kind != "requirement" or decl.module != owner.module or decl.owner != owner.name:
+      continue
+    if decl.params.len() == 0 or decl.params.at(0).name != "self":
+      continue
+    count += 1
+    if decl.params.len() + 1 != arm.items.len():
+      continue
+    var bindings = bind_names(owner.generics.names, info.args)
+    bindings["$self"] = id
+    var valid = true
+    var i = 1
+    while i < decl.params.len():
+      let input = arm.items.at(i)
+      let param = decl.params.at(i)
+      if input.annotation != "":
+        let supplied = type_for(~w.types, input.annotation, module: b.module, span: input.span, bindings: b.bindings)
+        infer_from(~bindings, w.types, decl: decl, raw: param.ty, actual: supplied)
+        if not has_unknown(param.ty, decl.generics.names, bindings: bindings):
+          let declared = type_for(~w.types, param.ty, module: decl.module, span: param.span, bindings: bindings)
+          if declared != supplied:
+            valid = false
+            break
+      i += 1
+    if valid and bounded(w.types, decl, bindings: bindings):
+      let family = bindings.len() <= decl.generics.names.len()
+      let choice = Clause { arm, index, trait_id: id, bindings, family }
+      selected.push(choice)
+      if decl.generics.names.len() == owner.generics.names.len():
+        exact.push(choice)
+  if count > 1:
+    var i = 1
+    while i + 1 < arm.items.len():
+      if arm.items.at(i).annotation == "":
+        fail(~w.types, arm.span, code: "effect", message: "Overloaded handler arguments need explicit type annotations")
+        return []
+      i += 1
+  if exact.len() > 0 then: exact else: selected
+
+// Closed handlers must cover every declared instance operation. Open
+// handlers can also mask an entire trait if no operation is forwarded.
+pub fn coverage(~types: Types, arms: Array<Clause>, { open: bool, span: Span }) -> Array<String>
+  var complete = Array<String>()
+  var checked = Array<String>()
+  for choice in arms:
+    let ty = choice.trait_id
+    if has_name(checked, ty):
+      continue
+    checked.push(ty)
+    let owner = describe(types, ty)
+    var all = true
+    var index = owner.origin + 1
+    while index < types.graph.declarations.len():
+      let method = types.graph.declarations.at(index)
+      if method.kind != "requirement":
+        break
+      if method.params.len() > 0 and method.params.at(0).name == "self":
+        var found = false
+        for item in arms:
+          if item.index == index and item.trait_id == ty:
+            found = true
+            if open and method.generics.names.len() > owner.args.len() and item.bindings.len() > owner.args.len() + 1:
+              all = false
+        if not found:
+          if not open:
+            fail(~types, span, code: "effect", message: "Incomplete handler, missing operation " + method.name)
+            return []
+          all = false
+      index += 1
+    if all:
+      complete.push(ty)
+  complete

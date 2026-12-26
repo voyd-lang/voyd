@@ -1,0 +1,7 @@
+obj Item {}
+trait Read<T>
+  fn read(self) -> T
+
+type Choice<T> = Item | Read<T>
+
+pub fn main() -> i32 = 0

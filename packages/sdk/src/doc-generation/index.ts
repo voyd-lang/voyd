@@ -1,6 +1,6 @@
 import { statSync } from "node:fs";
 import path from "node:path";
-import { analyze } from "@voyd-lang/compiler/analysis.js";
+import { loadSelfHostedCompiler } from "../selfhost.js";
 import { loadNodeSources } from "../node-sources.js";
 import { SourceError } from "../sources.js";
 import type { CompileOptions, Diagnostic } from "../shared.js";
@@ -12,6 +12,7 @@ export type DocumentationOptions = Omit<CompileOptions, "entryPath"> & {
   entryPath: string;
   format?: DocumentationOutputFormat;
   namespace?: string;
+  compiler?: string;
 };
 
 export const generateDocumentation = async ({
@@ -25,7 +26,7 @@ export const generateDocumentation = async ({
   model: DocumentationModel;
   format: DocumentationOutputFormat;
 }> => {
-  const { model, diagnostics } = documentEntry({
+  const { model, diagnostics } = await documentEntry({
     ...options,
     entryPath,
     namespace,
@@ -41,8 +42,9 @@ export const generateDocumentation = async ({
   };
 };
 
-const documentEntry = ({
+const documentEntry = async ({
   entryPath,
+  compiler,
   namespace,
   ...options
 }: DocumentationOptions) => {
@@ -51,6 +53,11 @@ const documentEntry = ({
       options.source !== undefined || options.files
         ? entryPath
         : documentationEntry(entryPath);
+    if (compiler !== "bootstrap") {
+      const sdk = await loadSelfHostedCompiler(compiler);
+      return sdk.document({ ...options, entryPath: entry, namespace });
+    }
+    const { analyze } = await import("@voyd-lang/compiler/analysis.js");
     const inputs = loadNodeSources({ ...options, entryPath: entry });
     const analysis = analyze(inputs);
     const model = createDocumentationModel({

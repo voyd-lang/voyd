@@ -22,6 +22,15 @@
         "GITHUB_PAGES_BASE_PATH"
       ]
     },
+    "@voyd-lang/sdk#build": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/selfhost/**",
+        "$TURBO_ROOT$/packages/compiler/selfhost/src/**"
+      ],
+      "outputs": ["dist/**"]
+    },
     "@voyd-lang/cli#build": {
       "dependsOn": ["^build"],
       "inputs": [

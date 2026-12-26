@@ -140,3 +140,31 @@ pub fn installed() -> i32
   with Advance = Counter { value: 41 }
     let result = Advance::step()
     Advance::read()
+
+fn choose(flag: i32)
+  let initial = Counter { value: 20 }
+  let erased: Read = Counter { value: 22 }
+  if flag == 0:
+    return initial
+  let ignored =
+    with Advance = initial
+      if Advance::read() == 20 and flag == 1:
+        return initial
+      if flag == 2:
+        return erased
+      0
+  erased
+
+pub fn joined_returns() -> i32
+  let both = [choose(0), choose(1), choose(2), choose(3)]
+  assert(both.at(0).read() == 20 and both.at(3).read() == 22)
+  both.at(1).read() + both.at(2).read()
+
+pub fn joined_values() -> i32
+  let a = Counter { value: 20 }
+  let b: Read = Counter { value: 22 }
+  let choice = if true then: a else: b
+  let items = [a, choice, b]
+  let pair = (items.at(0), Counter { value: 22 })
+  let viewed: (Read, Read) = pair
+  viewed.0.read() + viewed.1.read()

@@ -1,5 +1,6 @@
+import { sdk } from "../../sdk.js";
 import { join } from "node:path";
-import { createSdk, type CompileSuccessResult } from "@voyd-lang/sdk";
+import { type CompileSuccessResult } from "@voyd-lang/sdk";
 import {
   createVoydVxAppRuntime,
   hydrateVxApp,
@@ -45,18 +46,17 @@ pub fn toggle(model: Model, message: Msg, input: VxInput) -> Model
 
 const model = { title: "<edit> & </script>", saving: false };
 
-const sdk = createSdk();
 async function compile(
   source: string,
   optimize: boolean,
-): Promise<CompileSuccessResult> {
+): Promise<CompileSuccessResult<unknown>> {
   const result = await sdk.compile({ source, optimize });
   if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
   return result;
 }
 
 async function serverPage(
-  program: CompileSuccessResult,
+  program: CompileSuccessResult<unknown>,
   entryName = "view",
 ): Promise<string> {
   const tree = await program.run({ entryName, args: [model] });

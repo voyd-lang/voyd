@@ -1,0 +1,302 @@
+//! Structured Wasm instruction selection. Values stay in native lanes until
+//! a polymorphic runtime operation or a dynamic callback needs a boxed vector.
+use src::binary::{ signed, unsigned }
+use src::metadata::{ intern, site }
+use src::scalar::{ arithmetic, convert }
+use src::source::prefix
+use src::source_map::mark
+use src::view::{ FunctionView, IR }
+use src::wasm::{
+  Emitter, boxed, constant, failed, has_value, helper, local, long, opcode, store, temporary,
+  unbox, wasm_type
+}
+
+pub fn function_body(~em: Emitter, f: FunctionView) -> Bytes
+  em.locals = f.locals
+  em.params = f.params.len()
+  var out = ByteBuffer()
+  if em.runtime.instrument:
+    helper(~out, em.runtime, name: "enter")
+  emit(~em, ~out, value: f.body, depth: 0, tail: true)
+  if em.runtime.instrument:
+    helper(~out, em.runtime, name: "leave")
+  if f.body.ty == "never":
+    out.push(0)
+  out.push(11)
+  em.locations.size = out.len()
+  let locals = em.locals
+  encode_body(locals, out.as_bytes())
+
+pub fn encode_body(locals: Array<String>, code: Bytes) -> Bytes
+  var groups = ByteBuffer()
+  var count = 0
+  var i = 0
+  while i < locals.len():
+    let ty = wasm_type(locals.at(i))
+    let start = i
+    i += 1
+    while i < locals.len() and wasm_type(locals.at(i)) == ty:
+      i += 1
+    unsigned(~groups, i - start)
+    // A void slot can occur in a staged list of default arguments.
+    groups.push(if ty == 64 then: 109 else: ty)
+    count += 1
+  var body = ByteBuffer()
+  unsigned(~body, count)
+  body.extend(groups.as_bytes())
+  body.extend(code)
+  body.as_bytes()
+
+pub fn emit(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool = false }) -> void
+  if em.diagnostics.len() > 0:
+    return
+  let kind = value.kind
+  let ty = value.ty
+  let args = value.args
+  if kind == "token":
+    let token = intern(~em.meta, value.name)
+    constant(~out, token)
+    return
+  if kind == "helper":
+    for arg in args:
+      emit(~em, ~out, value: arg, depth: depth)
+    mark(~em.locations, out.len(), span: value.span)
+    helper(~out, em.runtime, name: value.name)
+    return
+  if kind == "vector":
+    pack(~em, ~out, args: args, depth: depth)
+    return
+  if kind == "box":
+    emit(~em, ~out, value: args.at(0), depth: depth)
+    boxed(~out, em.runtime, ty: args.at(0).ty)
+    return
+  if kind == "literal":
+    literal(~em, ~out, value: value)
+    return
+  if kind == "get":
+    if has_value(ty):
+      local(~out, value.slot)
+    return
+  if kind == "set":
+    let input = args.at(0)
+    emit(~em, ~out, value: input, depth: depth)
+    if has_value(input.ty):
+      store(~out, value.slot)
+    return
+  if kind == "block":
+    var i = 0
+    for arg in args:
+      i += 1
+      let last = i == args.len()
+      emit(~em, ~out, value: arg, depth: depth, tail: last and tail)
+      if not last and has_value(arg.ty):
+        out.push(26)
+    return
+  if kind == "if":
+    emit(~em, ~out, value: args.at(0), depth: depth)
+    out.push(4)
+    out.push(wasm_type(ty))
+    emit(~em, ~out, value: args.at(1), depth: depth + 1, tail: tail)
+    out.push(5)
+    emit(~em, ~out, value: args.at(2), depth: depth + 1, tail: tail)
+    out.push(11)
+    if ty == "never":
+      out.push(0)
+    return
+  if kind == "while":
+    out.push(2)
+    out.push(64)
+    out.push(3)
+    out.push(64)
+    emit(~em, ~out, value: args.at(0), depth: depth + 2)
+    out.push(69)
+    opcode(~out, 13, operand: 1)
+    emit(~em, ~out, value: args.at(1), depth: 0)
+    if has_value(args.at(1).ty):
+      out.push(26)
+    opcode(~out, 12, operand: 0)
+    out.push(11)
+    out.push(11)
+    if ty == "never":
+      out.push(0)
+    return
+  if kind == "continue" or kind == "break":
+    let label = if kind == "break" then: depth + 1 else: depth
+    opcode(~out, 12, operand: label)
+    return
+  if kind == "return":
+    emit(~em, ~out, value: args.at(0), depth: depth, tail: true)
+    if em.runtime.instrument:
+      helper(~out, em.runtime, name: "leave")
+    out.push(15)
+    return
+  if kind == "unreachable":
+    out.push(0)
+    return
+  if kind == "call":
+    for arg in args:
+      emit(~em, ~out, value: arg, depth: depth)
+      // Unit expressions have effects but leave the stack empty. A
+      // parameter still occupies a position in the function signature.
+      if arg.ty == "void":
+        boxed(~out, em.runtime, ty: arg.ty)
+    let call = if tail and ty != "never" then: 18 else: 16
+    if call == 18 and em.runtime.instrument:
+      helper(~out, em.runtime, name: "leave")
+    mark(~em.locations, out.len(), span: value.span)
+    opcode(~out, call, operand: em.runtime.function_count + value.slot)
+    if ty == "never":
+      out.push(0)
+    return
+  if kind == "runtime":
+    runtime_call(~em, ~out, value: value, depth: depth)
+    return
+  if kind == "binary":
+    emit(~em, ~out, value: args.at(0), depth: depth)
+    emit(~em, ~out, value: args.at(1), depth: depth)
+    mark(~em.locations, out.len(), span: value.span)
+    arithmetic(~em, ~out, value: value, ty: args.at(0).ty)
+    return
+  if kind == "convert":
+    emit(~em, ~out, value: args.at(0), depth: depth)
+    mark(~em.locations, out.len(), span: value.span)
+    convert(~em, ~out, from: args.at(0).ty, to: ty, span: value.span)
+    return
+  if kind == "unary":
+    let negate = value.name == "-"
+    if negate and ty == "i32":
+      constant(~out, 0)
+    if negate and ty == "i64":
+      long(~out, 0i64)
+    emit(~em, ~out, value: args.at(0), depth: depth)
+    if value.name == "not":
+      out.push(69)
+    if ty == "f32" or ty == "f64":
+      let offset = if
+        value.name == "abs": 0
+        negate: 1
+        value.name == "ceil": 2
+        value.name == "floor": 3
+        value.name == "trunc": 4
+        value.name == "nearest": 5
+        else: 6
+      out.push((if ty == "f32" then: 139 else: 153) + offset)
+    if negate and (ty == "i32" or ty == "i64"):
+      arithmetic(~em, ~out, value: value, ty: ty)
+    return
+  failed(~em, value.span, message: "Unknown instruction " + kind)
+
+fn literal(~em: Emitter, ~out: ByteBuffer, { value: IR }) -> void
+  let ty = value.ty
+  if ty == "void":
+    return
+  if ty == "bool":
+    constant(~out, if value.name == "true" then: 1 else: 0)
+    return
+  if ty == "i32" or ty == "i64":
+    out.push(if ty == "i32" then: 65 else: 66)
+    signed(~out, value.bits)
+    return
+  if ty == "String":
+    let id = intern(~em.meta, value.name)
+    constant(~out, id)
+    helper(~out, em.runtime, name: "literal")
+    return
+  if ty == "f32" or ty == "f64":
+    out.push(if ty == "f32" then: 67 else: 68)
+    var width = if ty == "f32" then: 4 else: 8
+    var bits = value.bits
+    while width > 1:
+      out.push(to_i32(bits % 256i64))
+      bits = bits / 256i64
+      width -= 1
+    let sign = if prefix(value.name, "-") then: 128 else: 0
+    out.push(to_i32(bits) + sign)
+    return
+  failed(~em, value.span, message: "Unknown literal type " + ty)
+
+// The first type in the shared object is the mutable eqref vector.
+pub fn vector(~out: ByteBuffer, size: i32) -> void
+  out.push(251)
+  out.push(8)
+  out.push(0)
+  unsigned(~out, size)
+
+pub fn pack(~em: Emitter, ~out: ByteBuffer, { args: Array<IR>, depth: i32 }) -> void
+  for arg in args:
+    emit(~em, ~out, value: arg, depth: depth)
+    boxed(~out, em.runtime, ty: arg.ty)
+  vector(~out, args.len())
+
+fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> void
+  let op = value.name
+  let rt = em.runtime
+  let args = value.args
+  let ty = value.ty
+  if op == "read" or op == "copy" or op == "cell":
+    let first = args.at(0)
+    emit(~em, ~out, value: first, depth: depth)
+    if op == "cell" and first.ty == "i32":
+      helper(~out, rt, name: "cell.i32")
+      return
+    if op == "read" and ty == "i32":
+      helper(~out, rt, name: "read.i32")
+      return
+    boxed(~out, rt, ty: first.ty)
+    helper(~out, rt, name: op)
+    unbox(~out, rt, ty: ty)
+    return
+  if op == "write" or op == "concat" or op == "array_push":
+    emit(~em, ~out, value: args.at(0), depth: depth)
+    emit(~em, ~out, value: args.at(1), depth: depth)
+    boxed(~out, rt, ty: args.at(1).ty)
+    helper(~out, rt, name: if op == "array_push" then: "push" else: op)
+    return
+  if op == "field" or op == "lens" or op == "is":
+    emit(~em, ~out, value: args.at(0), depth: depth)
+    boxed(~out, rt, ty: args.at(0).ty)
+    if op == "is":
+      // One evaluation of the source supplies every tag in a subunion.
+      var saved = -1
+      if value.labels.len() > 1:
+        saved = temporary(~em, "$ref")
+        opcode(~out, 34, operand: saved)
+      var first = true
+      for member in value.labels:
+        if not first:
+          local(~out, saved)
+        let id = intern(~em.meta, member)
+        constant(~out, id)
+        helper(~out, rt, name: "isType")
+        if not first:
+          out.push(114)
+        first = false
+    else:
+      let id = intern(~em.meta, value.labels.at(0))
+      constant(~out, id)
+      helper(~out, rt, name: if op == "lens" then: "fieldLens" else: "field")
+      unbox(~out, rt, ty: ty)
+    return
+  if op == "array_len" or op == "bytes_len" or op == "byte_buffer_len" or op == "string_byte_len":
+    emit(~em, ~out, value: args.at(0), depth: depth)
+    helper(~out, rt, name: if op == "array_len" then: "size" else: "byteLen")
+    return
+  let index = site(~em.meta, value)
+  constant(~out, index)
+  if op == "array_at" or op == "bytes_at":
+    emit(~em, ~out, value: args.at(0), depth: depth)
+    emit(~em, ~out, value: args.at(1), depth: depth)
+    mark(~em.locations, out.len(), span: value.span)
+    if op == "array_at":
+      helper(~out, rt, name: "array.at")
+      unbox(~out, rt, ty: ty)
+    else:
+      helper(~out, rt, name: "bytes.at")
+    return
+  if not rt.symbols.contains("op." + op):
+    failed(~em, value.span, message: "Unsupported runtime operation " + op)
+    return
+  pack(~em, ~out, args: args, depth: depth)
+  mark(~em.locations, out.len(), span: value.span)
+  helper(~out, rt, name: "op." + op)
+  unbox(~out, rt, ty: ty)

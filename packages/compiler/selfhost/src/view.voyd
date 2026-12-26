@@ -1,0 +1,78 @@
+//! The checked program is the only language input to the Wasm emitter.
+//! Slots and call targets are resolved, including mutable places. A runtime
+//! operation carries its specialization and field tokens explicitly.
+use src::source::Span
+use src::types::TypeInfo
+
+pub obj IR {
+  kind: String, ty: String, span: Span, name: String, slot: i32,
+  args: Array<IR>, labels: Array<String>, types: Array<String>,
+  row: Array<String>, limit: String, bits: i64
+}
+
+pub fn ir(kind: String, span: Span, {
+  ty: String = "void", name: String = "", slot: i32 = -1, bits: i64 = 0i64,
+  args: Array<IR> = [], labels: Array<String> = [], types: Array<String> = []
+}) -> IR
+  IR { kind, ty, span, name, slot, args, labels, types, bits, row: [], limit: "" }
+
+pub fn unit(span: Span) -> IR = ir("literal", span)
+
+pub fn dead(span: Span) -> IR = ir("unreachable", span, ty: "never")
+
+pub fn operation(op: String, span: Span, {
+  ty: String, args: Array<IR> = [], labels: Array<String> = [],
+  types: Array<String> = [], target: i32 = -1
+}) -> IR
+  ir("runtime", span, ty: ty, name: op, args: args, labels: labels, types: types, slot: target)
+
+pub fn sequence(items: Array<IR>, span: Span) -> IR
+  if items.len() == 0:
+    return unit(span)
+  if items.len() == 1:
+    return items.at(0)
+  ir("block", span, ty: items.at(items.len() - 1).ty, args: items)
+
+pub fn get_slot(span: Span, slot: i32, { ty: String }) -> IR
+  ir("get", span, ty: ty, slot: slot)
+
+pub fn set_slot(slot: i32, value: IR) -> IR
+  ir("set", value.span, slot: slot, args: [value])
+
+pub fn read_place(place: IR, ty: String) -> IR
+  operation("read", place.span, ty: ty, args: [place])
+
+pub fn project(value: IR, field: String, { ty: String, span: Span }) -> IR
+  operation("field", span, ty: ty, args: [value], labels: [field])
+
+pub fn select(condition: IR, span: Span, { yes: IR, no: IR, ty: String }) -> IR
+  ir("if", span, ty: ty, args: [condition, yes, no])
+
+pub obj FunctionView {
+  id: String, name: String, exports: Array<String>, span: Span,
+  params: Array<String>, locals: Array<String>, result: String,
+  effects: Array<String>, suspending: bool, body: IR
+}
+
+pub obj TestInfo { title: String, entry: String, span: Span }
+
+pub obj Operation {
+  id: String, label: String, effect: String, params: Array<String>,
+  result: String, mutable: bool, mode: String,
+  external: String, effects: Array<String>, ports: Array<Operation>
+}
+
+pub obj DispatchTable { witnesses: Array<String>, targets: Array<i32> }
+
+pub obj Requirements {
+  capabilities: Array<String>, operations: Array<String>, externals: Array<String>, services: Array<String>
+}
+
+pub obj EntryRequirements {
+  entries: Array<String>, run: Requirements, requests: Array<Requirements>
+}
+
+pub obj ProgramCodegenView {
+  functions: Array<FunctionView>, types: Array<TypeInfo>, tests: Array<TestInfo>, tables: Array<DispatchTable>, operations: Array<Operation>,
+  requirements: Array<EntryRequirements>
+}

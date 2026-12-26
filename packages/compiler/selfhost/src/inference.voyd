@@ -1,0 +1,114 @@
+//! Local evidence for a generic call or object literal. Only bind an
+//! unresolved input. The selected signature still checks each conversion.
+use src::modules::{ resolve, type_index }
+use src::names::{
+  after, base_name, bind_names, decode_label, field_key, includes_type, parent, row_spec,
+  substitute, type_args
+}
+use src::relations::{ Bindings, infer_requirement, pattern }
+use src::source::{ has_name, part, prefix }
+use src::syntax::Decl
+use src::types::{ Types, describe, field_index }
+
+pub fn infer_from(~bindings: Bindings, types: Types, {
+  decl: Decl, raw: String, actual: String
+}) -> void
+  let generics = decl.generics.names
+  if has_unknown(raw, generics, bindings: bindings):
+    let formal = pattern(types.graph, decl, raw: raw)
+    infer(~bindings, types, formal: formal, actual: actual, generics: generics)
+    if has_unknown(formal, generics, bindings: bindings) and not has_name(generics, formal):
+      // A concrete argument can supply a trait's type arguments through
+      // its implementation, even when its own arguments have other types.
+      let key = resolve(types.graph, decl.module, name: base_name(formal))
+      let index = type_index(types.graph, key)
+      if index >= 0 and types.graph.declarations.at(index).kind == "trait":
+        infer_requirement(~bindings, types, d: decl, actual: actual, bound: formal)
+
+pub fn has_unknown(formal: String, generics: Array<String>, { bindings: Bindings }) -> bool
+  for name in generics:
+    if not bindings.contains(name) and includes_type(formal, name):
+      return true
+  false
+
+pub fn infer(~bindings: Bindings, types: Types, {
+  formal: String, actual: String, generics: Array<String>
+}) -> void
+  if generics.is_empty() or formal == "" or actual == "" or actual == "#infer" or actual == "never":
+    return
+  if has_name(generics, formal):
+    if not bindings.contains(formal) and formal != actual:
+      bindings[formal] = actual
+    return
+  if formal == actual:
+    return
+  let label = field_key(formal)
+  if label != "":
+    let other = field_key(actual)
+    if other == label:
+      let offset = label.byte_len() + 1
+      infer(~bindings, types, formal: after(formal, offset), actual: after(actual, offset), generics: generics)
+    return
+  if prefix(formal, "~") or prefix(formal, "?"):
+    if prefix(actual, part(formal, start: 0, end: 1)):
+      infer(~bindings, types, formal: after(formal, 1), actual: after(actual, 1), generics: generics)
+    return
+  let name = base_name(formal)
+  let args = type_args(formal)
+  if name == "#record":
+    let source = describe(types, actual)
+    for item in args:
+      let label = field_key(item)
+      let key = if label.ends_with("?") then: part(label, start: 0, end: label.byte_len() - 1) else: label
+      let index = field_index(source, decode_label(key))
+      if index >= 0:
+        let raw = after(item, label.byte_len() + 1)
+        infer(~bindings, types, formal: raw, actual: source.fields.at(index).ty, generics: generics)
+    return
+  if name == "#intersection":
+    for item in args:
+      if base_name(item) == "#record":
+        infer(~bindings, types, formal: item, actual: actual, generics: generics)
+    return
+  if name == "#union":
+    let source = describe(types, actual)
+    let choices = if source.kind == "union" then: source.variants else: [actual]
+    for item in args:
+      infer_unique(~bindings, types, formal: item, choices: choices, generics: generics)
+    return
+  if name != base_name(actual):
+    // Optional and Result retain their family names for lowering. Match
+    // against their declared variants just like an ordinary union alias.
+    if name == "Optional" or name == "Result":
+      let index = type_index(types.graph, resolve(types.graph, "std::prelude", name: name))
+      if index >= 0:
+        let d = types.graph.declarations.at(index)
+        let family = substitute(pattern(types.graph, d, raw: d.result), bind_names(d.generics.names, args))
+        infer(~bindings, types, formal: family, actual: actual, generics: generics)
+      return
+    if parent(actual) != name:
+      return
+  let row = row_spec(formal)
+  if row != "":
+    let effects = type_args(row_spec(actual))
+    for effect in type_args(row):
+      infer_unique(~bindings, types, formal: effect, choices: effects, generics: generics)
+  let inputs = type_args(actual)
+  if args.len() != inputs.len():
+    return
+  var i = 0
+  for item in args:
+    infer(~bindings, types, formal: item, actual: inputs.at(i), generics: generics)
+    i += 1
+
+fn infer_unique(~bindings: Bindings, types: Types, {
+  formal: String, choices: Array<String>, generics: Array<String>
+}) -> void
+  var found = ""
+  for value in choices:
+    if base_name(formal) == base_name(value):
+      if found != "":
+        return
+      found = value
+  if found != "":
+    infer(~bindings, types, formal: formal, actual: found, generics: generics)

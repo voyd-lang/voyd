@@ -1,0 +1,348 @@
+use src::cursor::{
+  Cursor, advance, at, continuation, current, done, eat, end_list, enter, expect, expect_inline,
+  extent, follows, identifier, indented, line_end, look, newline, report, same_line, take_head,
+  unexpected
+}
+use src::expressions::{ block, expression, line_or_block }
+use src::lexer::{ Token, lex }
+use src::names::{ leaf, parent }
+use src::source::{ SourceFile, Span, has_name }
+use src::syntax::{
+  Attribute, AttributeArgument, Decl, Generics, Parameter, Parsed, has_attribute, node
+}
+use src::type_syntax::{ annotation, generics, parse_fields, parse_row, parse_type, record_alias }
+
+pub fn parse(input: SourceFile, { module: String }) -> Parsed
+  let result = lex(input)
+  var p = Cursor { tokens: result.tokens, pos: 0, split: -1, diagnostics: result.diagnostics, depth: 0 }
+  var declarations = Array<Decl>()
+  var doc = current(p).module_doc
+  let no_prelude = eat(~p, "#")
+  if no_prelude:
+    let start = look(p, -1)
+    expect(~p, "!")
+    expect(~p, "no_prelude")
+    if start.indent != 0 or look(p, -1).span.end != start.span.start + 12:
+      report(~p, start.span, message: "Expected '#!no_prelude' at the start of the file")
+    line_end(~p)
+    if doc == "":
+      doc = current(p).module_doc
+  while not done(p):
+    if current(p).indent != 0:
+      unexpected(~p, "Top-level declarations start in column one")
+      break
+    declaration(~p, ~declarations, module: module)
+    line_end(~p)
+  Parsed { doc, declarations, diagnostics: p.diagnostics, no_prelude }
+
+pub fn empty_decl(module: String, span: Span) -> Decl
+  Decl {
+    kind: "", name: "", span, name_span: span, header: span, module, doc: "", visible: false, hidden: false, owner: "", trait_name: "",
+    generics: Generics { names: [], bounds: [], spans: [] }, params: [], result: "", row: [], explicit_row: false,
+    resume: false, body: node("missing", span), attributes: []
+  }
+
+fn constant_string(~p: Cursor) -> String
+  expect(~p, "\"")
+  let part = advance(~p)
+  if part.kind != "piece" or not at(p, "\""):
+    unexpected(~p, "Expected a constant string")
+    return ""
+  advance(~p)
+  part.text
+
+fn modifiers(~p: Cursor, module: String, { method: bool }) -> Decl
+  let head = current(p)
+  var info = empty_decl(module, head.span)
+  info.doc = head.doc
+  while take_head(~p, "@"):
+    let start = look(p, -1).span
+    let name = identifier(~p)
+    var args = Array<AttributeArgument>()
+    if follows(p, "("):
+      let opening = advance(~p)
+      while not done(p) and not at(p, ")"):
+        let site = current(p).span
+        let key = identifier(~p)
+        expect(~p, ":")
+        let value = constant_string(~p)
+        for arg in args:
+          if arg.key == key:
+            report(~p, site, message: "Duplicate attribute argument '" + key + "'")
+        args.push(AttributeArgument { key, value })
+        if not eat(~p, ","):
+          break
+      end_list(~p, opening, close: ")")
+    let span = extent(p, start)
+    let duplicate = (name == "effect" and has_attribute(info, "capability")) or (name == "capability" and has_attribute(info, "effect"))
+    if duplicate or has_attribute(info, name):
+      report(~p, span, code: "type", message: "Duplicate attribute @" + name)
+    info.attributes.push(Attribute { name, span, args })
+    if newline(p) and current(p).indent != head.indent:
+      unexpected(~p, "Align the attribute with its declaration")
+  if at(p, "pub") or at(p, "priv"):
+    let modifier = advance(~p)
+    info.visible = modifier.text == "pub"
+    info.hidden = modifier.text == "priv"
+    if info.hidden and not method:
+      report(~p, modifier.span, message: "Only object fields, variant fields and impl methods can be marked 'priv'")
+    if newline(p):
+      report(~p, modifier.span, message: "Write the declaration on the same line as the visibility modifier")
+    if at(p, "pub") or at(p, "priv"):
+      unexpected(~p, "Use only one visibility modifier")
+  info
+
+fn declaration(~p: Cursor, ~out: Array<Decl>, { module: String }) -> void
+  let first = current(p)
+  let info = modifiers(~p, module, method: false)
+  var decl = info
+  if at(p, "fn") or at(p, "resume"):
+    let fn_decl = function_decl(~p, info, requirement: false)
+    out.push(fn_decl)
+    return
+  if take_head(~p, "use"):
+    imports(~p, ~out, info: info, prefix: "")
+    return
+  if take_head(~p, "test"):
+    decl.kind = "test"
+    decl.name = constant_string(~p)
+    expect_inline(~p, ":")
+    decl.body = block(~p, first)
+    decl.result = "void"
+    decl.span = extent(p, first.span)
+    out.push(decl)
+    return
+  if take_head(~p, "impl"):
+    decl.kind = "impl"
+    decl.generics = generics(~p)
+    same_line(~p)
+    var target = current(p).span
+    let ty = parse_type(~p)
+    if follows(p, "for"):
+      advance(~p)
+      same_line(~p)
+      decl.trait_name = ty
+      target = current(p).span
+      decl.owner = parse_type(~p)
+    else:
+      decl.owner = ty
+    decl.name = decl.owner
+    decl.name_span = extent(p, target)
+    decl.span = extent(p, first.span)
+    out.push(decl)
+    methods(~p, ~out, first: first, owner: decl)
+    return
+  if at(p, "var"):
+    unexpected(~p, "Module-level variables are not permitted. Use 'let' for a constant")
+    return
+  let kind = advance(~p)
+  if not has_name(["mod", "let", "obj", "type", "trait", "union"], kind.text):
+    report(~p, kind.span, message: "Unexpected '" + kind.text + "'. Expected a declaration")
+    return
+  same_line(~p)
+  decl.kind = kind.text
+  decl.name_span = current(p).span
+  decl.name = identifier(~p)
+  if decl.kind == "mod":
+    if current(p).module_doc != "":
+      decl.doc = current(p).module_doc
+    decl.header = extent(p, first.span)
+    out.push(decl)
+    indented(~p, first.indent)
+    while not done(p) and newline(p) and current(p).indent == first.indent + 2:
+      if not enter(~p):
+        return
+      declaration(~p, ~out, module: info.module + "::" + decl.name)
+      p.depth -= 1
+      line_end(~p)
+    return
+  if decl.kind == "let":
+    decl.result = annotation(~p)
+    decl.header = extent(p, first.span)
+    expect_inline(~p, "=")
+    decl.body = line_or_block(~p, first)
+  else:
+    decl.generics = generics(~p)
+    decl.header = extent(p, first.span)
+    if decl.kind == "type":
+      expect_inline(~p, "=")
+      let sign = look(p, -1)
+      continuation(~p, sign)
+      if at(p, "{"):
+        let indent = current(p).indent
+        decl.params = parse_fields(~p, public: true, structural: true)
+        decl.result = record_alias(~p, decl.params, indent: indent)
+      else:
+        decl.result = parse_type(~p)
+      decl.header = extent(p, first.span)
+    if decl.kind == "obj":
+      decl.params = parse_fields(~p, public: info.visible, structural: false)
+    if decl.kind == "trait":
+      decl.result = annotation(~p)
+      decl.owner = decl.name
+      decl.span = extent(p, first.span)
+      decl.header = decl.span
+      out.push(decl)
+      methods(~p, ~out, first: first, owner: decl)
+      return
+    if decl.kind == "union":
+      indented(~p, first.indent)
+      var names = Array<String>()
+      while not done(p) and newline(p) and current(p).indent == first.indent + 2:
+        var variant = empty_decl(info.module, current(p).span)
+        variant.kind = "variant"
+        variant.doc = current(p).doc
+        variant.owner = decl.name
+        variant.name = identifier(~p)
+        variant.visible = info.visible
+        variant.generics = decl.generics
+        if follows(p, "{"):
+          variant.params = parse_fields(~p, public: info.visible, structural: false)
+        names.push(variant.name)
+        out.push(variant)
+        line_end(~p)
+      decl.body = node("variants", extent(p, first.span), labels: names)
+  decl.span = extent(p, first.span)
+  out.push(decl)
+
+fn methods(~p: Cursor, ~out: Array<Decl>, { first: Token, owner: Decl }) -> void
+  if done(p) or current(p).indent <= first.indent:
+    return
+  let trait = owner.kind == "trait"
+  indented(~p, first.indent)
+  while not done(p) and newline(p) and current(p).indent == first.indent + 2:
+    var info = modifiers(~p, owner.module, method: not trait)
+    info.owner = owner.owner
+    info.trait_name = owner.trait_name
+    info.generics = owner.generics
+    let method = function_decl(~p, info, requirement: trait)
+    out.push(method)
+    line_end(~p)
+
+fn function_decl(~p: Cursor, info: Decl, { requirement: bool }) -> Decl
+  let first = current(p)
+  var decl = info
+  decl.kind = if requirement then: "requirement" else: "fn"
+  if take_head(~p, "resume"):
+    if not requirement:
+      report(~p, first.span, message: "Only a trait operation can be declared 'resume fn'")
+    decl.resume = true
+  expect(~p, "fn")
+  same_line(~p)
+  decl.name_span = current(p).span
+  decl.name = identifier(~p)
+  let params = generics(~p)
+  decl.generics.names.extend(params.names)
+  decl.generics.bounds.extend(params.bounds)
+  decl.generics.spans.extend(params.spans)
+  same_line(~p)
+  decl.params = parameters(~p)
+  decl.explicit_row = follows(p, ":")
+  decl.row = parse_row(~p)
+  if follows(p, "->"):
+    let arrow = advance(~p)
+    continuation(~p, arrow)
+    if eat(~p, "~"):
+      expect_inline(~p, "self")
+      decl.result = "~self"
+    else:
+      decl.result = parse_type(~p)
+  decl.header = extent(p, info.span)
+  if follows(p, "="):
+    let sign = advance(~p)
+    if newline(p) or done(p):
+      report(~p, sign.span, message: "A short '=' body requires an expression on the same line")
+    decl.body = expression(~p)
+  else:
+    let may_omit = requirement or has_attribute(info, "intrinsic") or has_attribute(info, "external")
+    if not may_omit or (not done(p) and current(p).indent > first.indent):
+      decl.body = block(~p, first)
+  decl.span = extent(p, info.span)
+  decl
+
+fn parameters(~p: Cursor) -> Array<Parameter>
+  var params = Array<Parameter>()
+  let opening = current(p)
+  expect(~p, "(")
+  while not done(p) and not at(p, ")"):
+    if eat(~p, "{"):
+      let group = look(p, -1)
+      let doc = group.doc
+      let start = params.len()
+      if at(p, "}"):
+        report(~p, group.span, message: "Expected a labeled parameter")
+      while not done(p) and not at(p, "}"):
+        params.push(parameter(~p, labeled: true))
+        if not eat(~p, ","):
+          break
+      end_list(~p, group, close: "}")
+      if doc != "" and params.len() == start + 1 and params.at(start).doc == "":
+        var param = params.at(start)
+        param.doc = doc
+        params[start] = param
+    else:
+      params.push(parameter(~p, labeled: false))
+    if not eat(~p, ","):
+      break
+  end_list(~p, opening, close: ")")
+  params
+
+fn parameter(~p: Cursor, { labeled: bool }) -> Parameter
+  let start = current(p).span
+  let doc = current(p).doc
+  let mutable = eat(~p, "~")
+  var name = identifier(~p)
+  let label = if labeled then: name else: ""
+  if labeled and current(p).kind == "word":
+    name = advance(~p).text
+  let optional = eat(~p, "?")
+  if mutable and optional:
+    report(~p, start, message: "A mutable parameter cannot be optional")
+  let ty = if eat(~p, ":") then: parse_type(~p) else: ""
+  if ty == "" and name != "self":
+    report(~p, start, message: "Expected a type for parameter '" + name + "'")
+  var initial = node("missing", start)
+  if eat(~p, "="):
+    initial = expression(~p)
+    if optional:
+      report(~p, start, message: "An optional parameter cannot also have a default")
+    if mutable:
+      report(~p, start, message: "A mutable parameter needs caller storage and cannot have a default")
+  Parameter { name, label, ty, span: extent(p, start), mutable, optional, visible: true, initial, doc }
+
+fn imports(~p: Cursor, ~out: Array<Decl>, { info: Decl, prefix: String }) -> void
+  if not enter(~p):
+    return
+  if eat(~p, "{"):
+    let group = look(p, -1)
+    if at(p, "}"):
+      report(~p, group.span, message: "Expected an imported name")
+    while not done(p) and not at(p, "}"):
+      imports(~p, ~out, info: info, prefix: prefix)
+      if not eat(~p, ","):
+        break
+    end_list(~p, group, close: "}")
+  else:
+    let token = current(p)
+    let start = token.span
+    let name = identifier(~p)
+    let full = prefix + name
+    if follows(p, "::"):
+      if token.kind == "quoted":
+        report(~p, start, message: "Only the final imported name may be quoted")
+      let separator = advance(~p)
+      continuation(~p, separator)
+      imports(~p, ~out, info: info, prefix: full + "::")
+    else:
+      var decl = info
+      decl.kind = "use"
+      let grouped = name == "self" and prefix != ""
+      let renamed = follows(p, "as") and take_head(~p, "as")
+      decl.name_span = if renamed then: current(p).span else: start
+      decl.name = if renamed then: identifier(~p) else: if grouped then: leaf(parent(full)) else: name
+      decl.result = full
+      decl.span = extent(p, info.span)
+      if renamed and name == "all":
+        report(~p, decl.span, code: "resolve", message: "A wildcard import cannot have one alias")
+      out.push(decl)
+  p.depth -= 1

@@ -1,0 +1,174 @@
+//! Native scalar instructions consume their operands exactly once.
+use src::source::{ Span, has_name }
+use src::view::IR
+use src::wasm::{ Emitter, constant, failed, guard, local, long, opcode, store, temporary }
+
+pub fn arithmetic(~em: Emitter, ~out: ByteBuffer, { value: IR, ty: String }) -> void
+  let op = value.name
+  let wide = ty == "i64"
+  let floating = ty == "f32" or ty == "f64"
+  if floating and (op == "min" or op == "max"):
+    let first = if ty == "f32" then: 150 else: 164
+    out.push(if op == "min" then: first else: first + 1)
+    return
+  let comparison = compare_op(op, floating: floating)
+  if comparison >= 0:
+    let first = if
+      ty == "f64": 97
+      ty == "f32": 91
+      wide: 81
+      else: 70
+    out.push(first + comparison)
+    return
+  let offset = if
+    op == "+" or op == "wrapping_add": 0
+    op == "-" or op == "wrapping_sub": 1
+    op == "*" or op == "wrapping_mul": 2
+    op == "/": 3
+    op == "%": 5
+    else: -1
+  if offset < 0 or (floating and offset == 5):
+    failed(~em, value.span, message: "Unknown scalar operator " + op)
+    return
+  if floating:
+    out.push((if ty == "f32" then: 146 else: 160) + offset)
+    return
+  let instr = (if wide then: 124 else: 106) + offset
+  if has_name(["wrapping_add", "wrapping_sub", "wrapping_mul"], op):
+    out.push(instr)
+    return
+  let right = temporary(~em, ty)
+  store(~out, right)
+  if not wide and offset < 3:
+    // Widen before the operation. Even a full i32 product fits in i64.
+    out.push(172)
+    local(~out, right)
+    out.push(172)
+    out.push(124 + offset)
+    narrow(~em, ~out, span: value.span)
+    return
+  let left = temporary(~em, ty)
+  store(~out, left)
+  if offset >= 3:
+    local(~out, right)
+    out.push(if wide then: 80 else: 69)
+    guard(~em, ~out, span: value.span, message: "Integer division by zero")
+    if offset == 3:
+      check_min(~em, ~out, left: left, right: right, wide: wide, span: value.span)
+    local(~out, left)
+    local(~out, right)
+    out.push(instr)
+    return
+  let result = temporary(~em, "i64")
+  local(~out, left)
+  local(~out, right)
+  out.push(instr)
+  store(~out, result)
+  if offset == 2:
+    // A zero divisor is trivial. The one unrepresentable quotient also
+    // needs a guard before the inverse division.
+    local(~out, right)
+    out.push(80)
+    out.push(69)
+    out.push(4)
+    out.push(64)
+    check_min(~em, ~out, left: left, right: right, wide: true, span: value.span)
+    local(~out, result)
+    local(~out, right)
+    out.push(127)
+    local(~out, left)
+    out.push(82)
+    guard(~em, ~out, span: value.span)
+    out.push(11)
+  else:
+    // Addition overflows when both signs differ from the result.
+    // Subtraction overflows when the input signs differ and the result
+    // differs in sign from the minuend.
+    local(~out, left)
+    local(~out, result)
+    out.push(133)
+    local(~out, right)
+    local(~out, if offset == 0 then: result else: left)
+    out.push(133)
+    out.push(131)
+    long(~out, 0i64)
+    out.push(83)
+    guard(~em, ~out, span: value.span)
+  local(~out, result)
+
+fn compare_op(op: String, { floating: bool }) -> i32
+  if
+    op == "==": 0
+    op == "!=": 1
+    op == "<": 2
+    op == ">": if floating then: 3 else: 4
+    op == "<=": if floating then: 4 else: 6
+    op == ">=": if floating then: 5 else: 8
+    else: -1
+
+fn check_min(~em: Emitter, ~out: ByteBuffer, { left: i32, right: i32, wide: bool, span: Span }) -> void
+  local(~out, left)
+  if wide:
+    long(~out, -9223372036854775808i64)
+    out.push(81)
+    local(~out, right)
+    long(~out, -1i64)
+    out.push(81)
+  else:
+    constant(~out, -2147483648)
+    out.push(70)
+    local(~out, right)
+    constant(~out, -1)
+    out.push(70)
+  out.push(113)
+  guard(~em, ~out, span: span)
+
+fn narrow(~em: Emitter, ~out: ByteBuffer, { span: Span }) -> void
+  let saved = temporary(~em, "i64")
+  opcode(~out, 34, operand: saved)
+  out.push(167)
+  out.push(172)
+  local(~out, saved)
+  out.push(82)
+  guard(~em, ~out, span: span)
+  local(~out, saved)
+  out.push(167)
+
+pub fn convert(~em: Emitter, ~out: ByteBuffer, { from: String, to: String, span: Span }) -> void
+  if from == to:
+    return
+  if to == "i32" and from == "i64":
+    narrow(~em, ~out, span: span)
+    return
+  if to == "i64" and from == "i32":
+    out.push(172)
+    return
+  if to == "f32":
+    let op = if from == "i32" then: 178 else: if from == "i64" then: 180 else: 182
+    out.push(op)
+    return
+  if to == "f64":
+    let op = if from == "i32" then: 183 else: if from == "i64" then: 185 else: 187
+    out.push(op)
+    return
+  // Truncate before checking the half-open interval. NaNs fail both
+  // comparisons. Powers of two are representable at either precision.
+  let single = from == "f32"
+  let saved = temporary(~em, from)
+  out.push(if single then: 143 else: 157)
+  opcode(~out, 34, operand: saved)
+  let minimum = if to == "i32" then: -2147483648i64 else: -9223372036854775808i64
+  long(~out, minimum)
+  out.push(if single then: 180 else: 185)
+  out.push(if single then: 96 else: 102)
+  local(~out, saved)
+  long(~out, minimum)
+  out.push(if single then: 180 else: 185)
+  out.push(if single then: 140 else: 154)
+  out.push(if single then: 93 else: 99)
+  out.push(113)
+  out.push(69)
+  guard(~em, ~out, span: span)
+  local(~out, saved)
+  let op = if to == "i32" then: 168 else: 174
+  out.push(if single then: op else: op + 2)

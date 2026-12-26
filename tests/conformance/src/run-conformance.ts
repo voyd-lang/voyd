@@ -81,6 +81,9 @@ const checkCase = async (
     for (const name of expectation.functions) {
       expect(exports).toContainEqual({ name, kind: "function" });
     }
+    for (const name of expectation.forbiddenFunctions ?? []) {
+      expect(exports).not.toContainEqual({ name, kind: "function" });
+    }
     for (const kind of expectation.forbiddenExports) {
       expect(exports.map((item) => item.kind)).not.toContain(kind);
     }

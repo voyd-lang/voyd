@@ -1,0 +1,160 @@
+//! A trait value carries the type of the chosen witness independently
+//! of the payload's run-time tag. Populate each finite dispatch table as
+//! new calls and witness conversions are discovered in reachable code.
+use src::context::{ Body, Dispatch, World, parameter_type, register }
+use src::conversions::{ aggregate_view, function_adapter, projection_targets, union_view }
+use src::data::custom
+use src::keys::key_method
+use src::names::{ base_name, row_spec, substitute, type_args }
+use src::relations::{ Bindings, bounded, parents, pattern, receivers, supported }
+use src::semantics::check_target
+use src::source::{ Span, has_name }
+use src::type_text::type_text
+use src::types::{ assignable, describe, fail, put_type, type_for }
+use src::view::{ DispatchTable, IR, dead, operation }
+
+pub fn convert_value(~w: World, ~b: Body, { value: IR, expected: String }) -> IR
+  let actual = value.ty
+  // An inferred row can still grow when a recursive callee is checked.
+  // Preserve an explicit bound even if both current type keys are equal.
+  if expected == "" or actual == "never" or (actual == expected and row_spec(expected) == ""):
+    return value
+  let target = describe(w.types, expected)
+  let source = describe(w.types, actual)
+  if target.kind == "fn" and source.kind == "fn":
+    if target.args == source.args:
+      var result = value
+      if row_spec(expected) != "":
+        result.limit = row_spec(expected)
+      return result
+    return function_adapter(~w, value, expected: expected)
+  if target.kind == "trait":
+    if has_name(parents(w.types, actual), expected):
+      var forwarded = value
+      forwarded.ty = expected
+      return forwarded
+    if supported(w.types, actual, required: expected):
+      if not has_name(w.witnesses, actual):
+        w.witnesses.push(actual)
+      let targets = projection_targets(~w, value, expected: expected)
+      return operation("trait", value.span, ty: expected, args: [value], types: [actual], labels: targets)
+    fail(~w.types, value.span, code: "trait", message: "Missing implementation of " + type_text(expected) + " for " + type_text(actual))
+    return dead(value.span)
+  if source.kind == "trait" and has_name(source.parents, expected):
+    return operation("trait_payload", value.span, ty: expected, args: [value])
+  if target.kind == "record" and source.kind == "union":
+    return union_view(~w, ~b, value: value, expected: expected)
+  if target.kind == "record" and has_name(["record", "object", "trait"], source.kind):
+    return aggregate_view(~w, ~b, value: value, expected: expected)
+  if target.kind == "tuple" and source.kind == "tuple":
+    return aggregate_view(~w, ~b, value: value, expected: expected)
+  if assignable(w.types, actual, expected: expected):
+    return value
+  fail(~w.types, value.span, message: "Expected " + type_text(expected) + ", found " + type_text(actual))
+  dead(value.span)
+
+pub fn dispatch(~w: World, index: i32, {
+  trait_id: String, bindings: Bindings, span: Span, args: Array<IR>
+}) -> IR
+  let d = w.types.graph.declarations.at(index)
+  if d.params.len() == 0 or d.params.at(0).name != "self":
+    fail(~w.types, span, code: "resolve", message: "Static requirement " + d.name + " needs a concrete receiver type")
+    return dead(span)
+  var result = type_for(~w.types, d.result, module: d.module, span: span, bindings: bindings)
+  if result == "":
+    if d.body.kind == "missing":
+      fail(~w.types, span, code: "trait", message: "Missing result type for " + d.name)
+      return dead(span)
+    let target = register(~w, index, bindings: bindings)
+    if w.targets.at(target).state == 1:
+      fail(~w.types, span, code: "trait", message: "Recursive default method " + d.name + " needs a result type")
+      return dead(span)
+    result = check_target(~w, target)
+  let ty = if result == "~self" then: "void" else: result
+  let id = w.dispatches.len()
+  let table = DispatchTable { witnesses: [], targets: [] }
+  // A call through a trait can forward any open callback, even when
+  // none of the witnesses discovered so far invokes that parameter.
+  var params = Array<String>()
+  var i = 1
+  while i < d.params.len():
+    let param = d.params.at(i)
+    let input = parameter_type(~w.types, param, decl: d, bindings: bindings)
+    params.push(if param.mutable then: "~" + input else: input)
+    i += 1
+  w.dispatches.push(Dispatch { trait_id, requirement: index, bindings, span, params, table, checked: 0 })
+  let mode = if d.params.at(0).mutable then: "mutable" else: ""
+  operation("dispatch", span, ty: ty, args: args, labels: [mode], types: [trait_id], target: id)
+
+pub fn finish_tables(~w: World) -> void
+  while w.checked_keys < w.types.order.len():
+    let key = w.types.order.at(w.checked_keys)
+    w.checked_keys += 1
+    var info = custom(~w, key)
+    if info.kind != "trait":
+      let eq = key_target(~w, key, trait: "Eq")
+      let hash = key_target(~w, key, trait: "Hash")
+      if eq >= 0 or hash >= 0:
+        info.equality = eq
+        info.hash = hash
+        put_type(~w.types, info)
+  var i = 0
+  while i < w.dispatches.len():
+    var site = w.dispatches.at(i)
+    while site.checked < w.witnesses.len():
+      let receiver = w.witnesses.at(site.checked)
+      site.checked += 1
+      if not supported(w.types, receiver, required: site.trait_id):
+        continue
+      let id = lookup(~w, site, receiver: receiver)
+      if id >= 0:
+        site.table.witnesses.push(receiver)
+        site.table.targets.push(id)
+    w.dispatches[i] = site
+    i += 1
+
+fn key_target(~w: World, ty: String, { trait: String }) -> i32
+  let method = key_method(w.types, ty, trait: trait)
+  if method is Some:
+    let selected = method.value
+    return register(~w, selected.index, bindings: selected.bindings)
+  -1
+
+fn lookup(~w: World, site: Dispatch, { receiver: String }) -> i32
+  let graph = w.types.graph
+  let req = graph.declarations.at(site.requirement)
+  let methods = graph.methods[req.name] ?? Array<i32>()
+  for index in methods:
+    let d = graph.declarations.at(index)
+    if d.kind != "fn" or d.trait_name == "" or d.params.len() != req.params.len():
+      continue
+    let linked = w.types.requirements[index] ?? -1
+    if linked >= 0 and linked != site.requirement:
+      continue
+    let trait = pattern(graph, d, raw: d.trait_name)
+    if base_name(trait) != base_name(site.trait_id):
+      continue
+    for solution in receivers(w.types, d, actual: receiver, required: site.trait_id):
+      var resolved = solution
+      var j = req.generics.names.len() - 1
+      var k = d.generics.names.len() - 1
+      while j >= type_args(site.trait_id).len() and k >= 0:
+        resolved[d.generics.names.at(k)] = site.bindings[req.generics.names.at(j)] ?? ""
+        j -= 1
+        k -= 1
+      var valid = true
+      var p = 1
+      while linked < 0 and p < req.params.len():
+        let a = req.params.at(p)
+        let b = d.params.at(p)
+        if a.label != b.label or substitute(pattern(graph, req, raw: a.ty), site.bindings) != substitute(pattern(graph, d, raw: b.ty), resolved):
+          valid = false
+          break
+        p += 1
+      if valid and bounded(w.types, d, bindings: resolved):
+        return register(~w, index, bindings: resolved)
+  if req.body.kind != "missing" or base_name(site.trait_id) == "Eq" or base_name(site.trait_id) == "Hash":
+    var bindings = site.bindings
+    bindings["$self"] = receiver
+    return register(~w, site.requirement, bindings: bindings)
+  -1

@@ -1,35 +1,25 @@
 import { isolate } from "./worker/node.js";
 import {
   createCore,
+  type Analysis,
   type CreateSdkOptions,
   type VoydSdk as Core,
 } from "./shared.js";
+import { serveWebModule, webHost } from "./node-host.js";
 import { loadNodeSources } from "./node-sources.js";
 import type { ServeWebAppOptions, ServeWebAppResult } from "./web.js";
 
-export type VoydSdk = Core & {
+export type VoydSdk<A = Analysis> = Core<A> & {
   serveWebModule: typeof serveWebModule;
-  serveWebApp(options: ServeWebAppOptions): Promise<ServeWebAppResult>;
+  serveWebApp(options: ServeWebAppOptions): Promise<ServeWebAppResult<A>>;
 };
 
 export const createSdk = (options: CreateSdkOptions = {}): VoydSdk => {
   const core = createCore(loadNodeSources, options, isolate);
-  return {
-    ...core,
-    serveWebModule,
-    async serveWebApp(request) {
-      const { serveWebApp } = await import("./web.js");
-      return serveWebApp(request, core.compile);
-    },
-  };
+  return { ...core, ...webHost(core.compile) };
 };
 
-export const serveWebModule = async (
-  options: import("./web.js").ServeWebModuleOptions,
-) => {
-  const { serveWebModule } = await import("./web.js");
-  return serveWebModule(options);
-};
+export { serveWebModule };
 
 export const serveWebApp = (
   options: ServeWebAppOptions,

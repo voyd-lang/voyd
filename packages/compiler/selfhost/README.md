@@ -1,0 +1,104 @@
+# The Voyd compiler in Voyd
+
+[compiler.voyd](src/compiler.voyd) is the entry point used by the CLI and the browser playground. It reads Voyd source and writes a complete WasmGC module, including the host ABI, reflection data and source map. The compiler itself is a Voyd program with the same ABI. It has no Wasm imports.
+
+## Reproduce the compiler
+
+Use Node 26 and npm 11 from the repository root. After `npm ci`, run
+
+```sh
+npm run bootstrap:selfhost
+node apps/cli/bin/vt.js run example.voyd
+```
+
+The example returns `42`. The [bootstrap driver](../../../scripts/selfhost/bootstrap.mjs) prints the size and SHA-256 of each stage and places the verified artifacts in `build/selfhost/`.
+
+| Stage | Compiler used | Input | Output |
+| --- | --- | --- | --- |
+| 1 | TypeScript seed through the SDK | [Voyd sources](src/) | `stage1.wasm` |
+| 2 | `stage1.wasm` | Same sources and `runtime.wasm` | `stage2.wasm` |
+| 3 | `stage2.wasm` | Same sources and `runtime.wasm` | `stage3.wasm` |
+
+Every stage must be valid Wasm, expose `compile` and have no imports. Stages 2 and 3 must be byte-identical. The seed uses a different backend so its output can differ. The [driver](../../../scripts/selfhost/driver.mjs) sorts the files and assigns paths under `/src` because file paths occur in the emitted source locations. Compiling from a physical checkout path produces different locations.
+
+After `npm run build`, this rebuild uses plain Node, the SDK host and a previously built compiler. It does not load the TypeScript compiler, tsx or Binaryen.
+
+```sh
+node scripts/selfhost/bootstrap.mjs --from build/selfhost/stage3.wasm --out build/rebuilt
+cmp build/selfhost/stage3.wasm build/rebuilt/stage3.wasm
+```
+
+To perform the same check with a second engine and no JavaScript, run the [Wasmtime example](../../../native/crates/runner/examples/selfhost.rs) with the [native prerequisites](../../../native/README.md).
+
+```sh
+cargo run --locked --release --manifest-path native/Cargo.toml -p voyd-runner --example selfhost
+```
+
+The same example can compile a project directly, with no JavaScript process. The installed Rust binary needs a compiler stage and its companion `runtime.wasm`. This builds and runs [example.voyd](../../../example.voyd) using the default stage.
+
+```sh
+cargo run --locked --release --manifest-path native/Cargo.toml -p voyd-runner --example selfhost -- \
+  --entry example.voyd --out build/example.wasm --opt
+cargo run --locked --release --manifest-path native/Cargo.toml -p voyd-runner --bin voyd-native -- build/example.wasm
+```
+
+Use a new output path. Supply `--root` when the source root differs from the entry's directory. Repeat `--package NAME=PATH` to grant reads in specific package source directories. The example maps these directories to virtual paths, reads the modules requested by the compiler and rejects paths that escape a root. With `--entry packages/compiler/selfhost/src/compiler.voyd --opt`, this mode also reproduces stage 3.
+
+## Use a stage
+
+The source CLI checks the compiler sources and runtime inputs against the last verified build. It uses that compiler to rebuild after a Voyd edit. A cold checkout or a runtime change requires the seed. After editing std or web, run `npm run bundle:sources` first. Use `npm run bootstrap:selfhost` to force a fresh seed build.
+
+The installed CLI uses the compiler packaged with the SDK. [Rebuilding from the npm package](../../sdk/README.md#self-hosted-compiler) uses its separate `sources.json` input. This contains the full Voyd source tree with the same virtual paths used by the bootstrap. To compare a particular stage with the seed, run
+
+```sh
+node apps/cli/bin/vt.js check example.voyd --compiler build/selfhost/stage3.wasm
+node apps/cli/bin/vt.js check example.voyd --compiler bootstrap
+```
+
+Use only trusted compiler and runtime files. Pass the compiler path with `runtime.wasm` beside it. Measured builds also need `runtime-instrumented.wasm`. The [SDK guide](../../sdk/README.md#self-hosted-compiler) covers disk and in-memory compilation. The existing [analysis API](../README.md) remains available to tools that need editor navigation or the original TypeScript syntax tree.
+
+## Compiler boundary
+
+The guest exposes five entry points. Call them through the [Voyd host ABI](../../../docs/architecture/wasm-abi.md).
+
+| Entry | Inputs | Result |
+| --- | --- | --- |
+| `parse_file` | One `SourceFile` with `file` and `source` | Parsed declarations and diagnostics |
+| `compile` | A closed `Request` and runtime bytes | Success flag, Wasm bytes and diagnostics |
+| `compile_project` | Request, runtime bytes and the all-tests flag | Compilation, public host contracts, declarations and sources |
+| `inspect_project` | Same as `compile_project` | Checked program, diagnostics and public contracts |
+| `document_project` | Request, runtime bytes and a namespace string | Public [signatures and comments](src/documentation.voyd) by module, with diagnostics |
+
+A [request](src/modules.voyd) contains `entry`, `root`, an array of source files, package roots as `{ name, root }`, `include_tests` and `optimize`. All three project entries can request batches of missing files via [`voyd.compiler.sources.read`](src/loader.voyd). The SDK supplies a path-checked reader scoped to the configured roots. Parsing, type checking, code generation and the closed bootstrap require no host operation. User code receives its own grants only when run.
+
+[Runtime assembly](../../../scripts/selfhost/runtime.mjs) uses Binaryen once per runtime configuration to assemble the shared WasmGC helpers and bundle trusted std and web sources. These objects contain no information about the program being compiled. The [object reader](src/binary.voyd) uses their private exports as a symbol table. After emission, the [runtime linker](src/runtime_link.voyd) follows calls from the application, start function and selected host exports. It drops unreachable helpers and unused trailing data segments. The [module writer](src/linker.voyd) installs direct functions and callback tables, relocates reflection data and publishes the ABI. An application using a synchronous adapter can require an external import. The compiler never calls an adapter.
+
+The [relocation reader](src/relocations.voyd) reads the instruction subset emitted by the compiler and the runtime assembler. Keep it in sync when introducing new opcodes. The runtime reserves the function tables for the application. Its globals contain no function references. The linker renumbers functions in their original order and preserves the encoded width of call operands. This keeps the offsets within each function valid for source maps.
+
+The private `voyd.runtime` section starts with a format version byte followed by the NUL-separated string table. Index zero holds the empty string. `voyd.library` contains alternating module names and source texts, also separated by NUL. If a change affects the layout of the reflection image or the meaning of runtime symbols, update the format in [compiler-assets.ts](../../lib/src/lib/compiler-assets.ts) and the Voyd object reader together. Both the SDK and the compiler reject incompatible versions even when the runtime was copied without its build manifest.
+
+## Follow a compilation
+
+1. [Lexing](src/lexer.voyd) tracks UTF-16 offsets while scanning UTF-8. [Parsing](src/parser.voyd) handles layout, declarations, expressions and markup. [Module resolution](src/modules.voyd) loads the reachable graph.
+2. [Declaration checks](src/contracts.voyd) validate the signatures and bounds used by [overload resolution](src/resolution.voyd) and [generic inference](src/inference.voyd). The [semantic pass](src/semantics.voyd) specializes function bodies, checks access and infers [effects](src/effects.voyd).
+3. [Flow analysis](src/flow.voyd) tracks [variant tests](src/variants.voyd), writes in [loops](src/loops.voyd) and [handler access to storage](src/storage_requests.voyd). [Joins](src/joins.voyd) determine a common result type for branches and returns. [Reachability](src/reachable.voyd) computes requirements separately for each exported entry.
+4. [ProgramCodegenView](src/view.voyd) carries the checked program across the backend boundary. [Optimization](src/optimize.voyd) and [suspension analysis](src/suspension.voyd) operate on that view. The [call graph](src/call_graph.voyd) identifies recursive calls through dynamic dispatch. The [emitter](src/emit.voyd) generates direct Wasm instructions. [Resumable functions](src/resumable.voyd) save live slots across suspension.
+5. The linker writes [metadata](src/metadata.voyd), the [artifact](src/artifact.voyd) and [source maps](src/source_map.voyd). [Export planning](src/embedding.voyd) selects the required ABI helpers. Release builds can add [prepared callback entries](src/callbacks.voyd) for operations crossing the host boundary. Node, browser and native hosts use the same output.
+
+The [identifier tables](src/unicode_ranges.voyd) are frozen data. Regenerate them with `node scripts/selfhost/unicode.mjs` when updating the language's Unicode version.
+
+## Verify a change
+
+`npm run test:selfhost` builds the three stages and runs the existing conformance manifest, measured acceptance, SDK integration, browser worker examples and package tests. Integration includes local HTTP listeners. The [tooling regression](../../../scripts/testing/selfhost.test.ts) also rebuilds in a new process with imports of the seed and Binaryen blocked.
+
+The [additional suites](../../../docs/testing/README.md) have separate host prerequisites. To compile their fixtures with a particular stage, run
+
+```sh
+VOYD_SELFHOST_COMPILER="$PWD/build/selfhost/stage3.wasm" npm run test:perf
+VOYD_SELFHOST_COMPILER="$PWD/build/selfhost/stage3.wasm" npm run test:portable
+VOYD_SELFHOST_COMPILER="$PWD/build/selfhost/stage3.wasm" npm run test:native
+VOYD_SELFHOST_COMPILER="$PWD/build/selfhost/stage3.wasm" npm run test:adapters
+VOYD_BROWSER_TEST=1 npm run test:distributions
+```
+
+The distribution check installs the npm archives into a temporary consumer and rebuilds the compiler from the published sources with seed imports blocked. With Chrome enabled it repeats the build in the browser and compares every byte.

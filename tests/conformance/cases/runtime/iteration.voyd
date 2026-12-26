@@ -4,7 +4,11 @@ fn accept_fractions(bounds: Range<f64>) -> i32
 pub fn inferred_bounds() -> i32
   let bound = 1.5
   let fractions = (bound - 0.5)..(-0.5)
-  let integers = 3i64..<5i64
+  let lower: Range<i64> = 1..
+  let upper: Range<i64> = ..=5
+  let integers: Range<i64> = 3..<
+    5
+  assert(accept_fractions(1..2.5) == 9)
   var sum = 0i64
   for n in integers:
     sum += n

@@ -1,6 +1,7 @@
 import { readPolicy } from "./policy.js";
 import { resolve } from "node:path";
-import { createSdk, type Span } from "@voyd-lang/sdk";
+import type { Span } from "@voyd-lang/sdk";
+import { compilerFor } from "./compiler.js";
 import type { ExecutionOptions, Shard } from "./commands.js";
 import {
   checkCompilation,
@@ -32,7 +33,7 @@ export const test = async (
   options: ExecutionOptions & TestOptions,
 ): Promise<void> => {
   const policy = await readPolicy(options, "test");
-  const sdk = createSdk({ compilerCache: "memory" });
+  const sdk = await compilerFor(options.compiler);
   const reports: Report[] = [];
   const files = await discoverTests(resolve(path), options.shard);
   const { exact, filter, list, reporter } = options;

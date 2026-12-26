@@ -1,0 +1,147 @@
+//! Local rewrites over the checked view. No rewriting depends on a source
+//! name. Keep loans, callbacks and frame captures as real shared places.
+use src::names::scalar
+use src::source::has_name
+use src::view::{ FunctionView, IR, ProgramCodegenView, get_slot, set_slot }
+use src::wasm::has_value
+
+pub fn optimize_functions(~view: ProgramCodegenView, { optimize: bool }) -> void
+  let functions = view.functions
+  var updated = Array<FunctionView>()
+  for f in functions:
+    var cells = Dict<i32, String>()
+    // Segment construction can delay loads across a suspension. Do not
+    // promote an address to a changing local across such a boundary.
+    if optimize and not f.suspending:
+      var slot = f.params.len()
+      for ty in f.locals:
+        if ty == "$place":
+          cells[slot] = ""
+        slot += 1
+      if not cells.is_empty():
+        inspect(~cells, f.body)
+    var next = f
+    for entry in cells:
+      if entry.value != "":
+        next.locals[entry.key - f.params.len()] = entry.value
+    let plan = Plan { cells, functions, optimize }
+    next.body = rewrite(f.body, plan)
+    updated.push(next)
+  view.functions = updated
+
+fn inspect(~cells: Dict<i32, String>, node: IR) -> void
+  if node.kind == "get":
+    cells.remove(node.slot)
+    return
+  if node.kind == "set" and cells.contains(node.slot):
+    let init = node.args.at(0)
+    inspect(~cells, init)
+    if init.kind == "runtime" and init.name == "cell" and (cells[node.slot] ?? "-") == "":
+      let ty = init.args.at(0).ty
+      if ty != "$place" and has_value(ty):
+        cells[node.slot] = ty
+        return
+    cells.remove(node.slot)
+    return
+  if node.kind == "runtime" and (node.name == "read" or node.name == "write"):
+    let slot = node.args.at(0)
+    if slot.kind == "get":
+      let ty = cells[slot.slot] ?? ""
+      if node.name == "read" and node.ty == ty:
+        return
+      if node.name == "write" and node.args.at(1).ty == ty:
+        inspect(~cells, node.args.at(1))
+        return
+  // A lens, capture, alias or any other address use disqualifies a cell.
+  for arg in node.args:
+    inspect(~cells, arg)
+
+obj Plan { cells: Dict<i32, String>, functions: Array<FunctionView>, optimize: bool }
+
+fn rewrite(value: IR, plan: Plan) -> IR
+  if value.args.len() == 0:
+    return value
+  if value.kind == "set" and (plan.cells[value.slot] ?? "") != "":
+    return set_slot(value.slot, rewrite(value.args.at(0).args.at(0), plan))
+  if value.kind == "runtime" and (value.name == "read" or value.name == "write"):
+    let slot = value.args.at(0)
+    if slot.kind == "get" and (plan.cells[slot.slot] ?? "") != "":
+      if value.name == "read":
+        return get_slot(value.span, slot.slot, ty: value.ty)
+      return set_slot(slot.slot, rewrite(value.args.at(1), plan))
+  var node = value
+  // Forwarding an observer's loan is independent of inlining. Debug
+  // builds keep the call and the source frame without retaining the table.
+  if plan.optimize and value.kind == "call":
+    let body = plan.functions.at(value.slot).body
+    if body.ty == value.ty and forwards(body, value):
+      node = body
+  var args = Array<IR>()
+  for item in value.args:
+    args.push(rewrite(item, plan))
+  if can_borrow(args):
+    let wrapper = value.kind == "call" and observes(plan.functions.at(value.slot).body, value)
+    if wrapper or observer(node):
+      args[0] = args.at(0).args.at(0)
+  node.args = args
+  node
+
+// These operations inspect their receiver and never retain it. Collection
+// getters snapshot the element separately at the extraction boundary.
+fn observer(node: IR) -> bool
+  node.kind == "runtime" and has_name([
+    "array_len", "array_at", "array_get", "array_in_bounds", "fixed_get",
+    "dict_len", "dict_get", "dict_contains", "dict_vacant", "set_len", "set_contains",
+    "deque_len", "deque_front", "deque_back", "byte_buffer_len", "is"
+  ], node.name)
+
+// Prove that every read of the first parameter ends at an immutable
+// projection or a known observer. Reject paths through other calls, loans
+// or stores. A retained field of collection type still needs its snapshot.
+fn observes(body: IR, call: IR) -> bool
+  if body.kind == "literal":
+    return true
+  if body.kind == "get":
+    return body.slot != 0 and body.ty != "$place"
+  if body.kind == "runtime":
+    if body.name == "field":
+      if not scalar(body.ty) and body.ty != "String" and body.ty != "Bytes":
+        return false
+      var owner = body.args.at(0)
+      while owner.kind == "runtime" and owner.name == "field":
+        owner = owner.args.at(0)
+      return owner.kind == "get" and owner.ty != "$place"
+    if not has_name(["record", "bytes_len", "bytes_at", "string_byte_len"], body.name):
+      return forwards(body, call)
+  else:
+    if not has_name(["if", "block", "set", "unary", "binary", "return"], body.kind):
+      return false
+  for item in body.args:
+    if (body.kind == "unary" or body.kind == "binary") and not scalar(item.ty):
+      return false
+    if not observes(item, call):
+      return false
+  true
+
+fn forwards(body: IR, call: IR) -> bool
+  if not observer(body) or body.args.len() != call.args.len():
+    return false
+  var slot = 0
+  for arg in body.args:
+    if arg.kind != "get" or arg.slot != slot or arg.ty != call.args.at(slot).ty:
+      return false
+    slot += 1
+  true
+
+fn can_borrow(args: Array<IR>) -> bool
+  let receiver = args.at(0)
+  if receiver.kind != "runtime" or receiver.name != "copy":
+    return false
+  // Do not delay a snapshot across evaluation of a possible writer.
+  var i = 1
+  while i < args.len():
+    let arg = args.at(i)
+    if arg.kind != "literal" and arg.kind != "get":
+      return false
+    i += 1
+  true

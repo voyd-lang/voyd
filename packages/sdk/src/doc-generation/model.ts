@@ -249,7 +249,7 @@ const signature = (
           : decl.kind === "union"
             ? decl.variants[0]?.span.start
             : undefined;
-  const span = { ...decl.span, end: end ?? decl.span.end };
+  const span = decl.header ?? { ...decl.span, end: end ?? decl.span.end };
   const name = decl.nameSpan;
   const text = clean(
     name && decl.name !== exportedName

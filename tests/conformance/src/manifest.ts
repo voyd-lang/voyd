@@ -69,6 +69,7 @@ type Expectation =
   | {
       kind: "wasm";
       functions: string[];
+      forbiddenFunctions?: string[];
       forbiddenExports: WebAssembly.ImportExportKind[];
       forbiddenImports: string[];
     };

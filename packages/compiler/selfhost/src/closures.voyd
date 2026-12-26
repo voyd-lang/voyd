@@ -1,0 +1,163 @@
+//! First-class functions have an ordinary checked target. Captures precede
+//! explicit parameters in the target's signature, exactly as in $apply.
+use src::context::{
+  Body, Boundary, Target, World, as_place, enqueue, local_scope, local_value, return_type,
+  snapshot
+}
+use src::flow::{ changed_by, declared, empty_flow, invalidate }
+use src::names::{ after, base_name, field_key, type_args }
+use src::parser::empty_decl
+use src::semantics::check_target
+use src::source::{ Span, has_name, prefix }
+use src::syntax::{ Expr, Parameter, node }
+use src::types::{ compound, fail, library_type, resolve_row, type_for, value_row }
+use src::view::{ IR, dead, operation }
+
+pub fn parameter(name: String, span: Span, { ty: String, mutable: bool = false }) -> Parameter
+  Parameter { name, label: "", span, ty, mutable, optional: false, visible: true, initial: node("missing", span), doc: "" }
+
+pub fn references(expr: Expr, key: String) -> bool
+  if expr.kind == "name":
+    return expr.name == key
+  if expr.kind == "block":
+    for item in expr.items:
+      if references(item, key):
+        return true
+      if (item.kind == "let" or item.kind == "var") and item.items.at(0).name == key:
+        return false
+    return false
+  for child in expr.items:
+    if references(child, key):
+      return true
+  false
+
+pub fn lambda(~w: World, ~b: Body, { e: Expr, want: String, selecting: bool = false }) -> IR
+  let n = e.items.len() - 1
+  var expected = type_args(want)
+  if base_name(want) != "#fn":
+    expected = Array<String>()
+  if expected.len() > 0 and n >= expected.len():
+    fail(~w.types, e.span, code: "overload", message: "Too many callback parameters")
+    return dead(e.span)
+  var result = if expected.len() == 0 then: "" else: expected.at(expected.len() - 1)
+  if result == "#infer":
+    result = ""
+  if e.annotation != "":
+    result = type_for(~w.types, e.annotation, module: b.module, span: e.span, bindings: b.bindings)
+  var params = Array<Parameter>()
+  var signature = Array<String>()
+  var i = 0
+  while i < n or i + 1 < expected.len():
+    var raw = expected[i] ?? ""
+    let label = field_key(raw)
+    if label != "" and not prefix(after(raw, label.byte_len() + 1), ":"):
+      raw = after(raw, label.byte_len() + 1)
+    let by_ref = prefix(raw, "~")
+    let omitted = prefix(raw, "?")
+    let slot = if i < n then: e.items.at(i) else: node("let", e.span, name: "_")
+    let mutable = if i < n then: slot.kind == "var" else: by_ref
+    let optional = if i < n then: slot.labels.len() > 0 else: omitted
+    if expected.len() > 0 and ((not selecting and mutable != by_ref) or optional != omitted):
+      fail(~w.types, e.span, code: "access", message: "Callback parameter permissions do not match")
+      return dead(e.span)
+    var ty = if by_ref or omitted then: after(raw, 1) else: raw
+    if slot.annotation != "":
+      ty = type_for(~w.types, slot.annotation, module: b.module, span: slot.span, bindings: b.bindings)
+    if ty == "" or ty == "#infer":
+      fail(~w.types, slot.span, message: "Cannot infer callback parameter " + slot.name)
+      return dead(e.span)
+    // During selection the body must still fit the result, but a mutable
+    // permission mismatch is diagnosed only for the winning signature.
+    let permission = if selecting and expected.len() > 0 then: by_ref else: mutable
+    let marker = if permission then: "~" else: if optional then: "?" else: ""
+    signature.push(marker + ty)
+    if optional:
+      ty = library_type(~w.types, "Optional", args: [ty], span: slot.span)
+    params.push(parameter(slot.name, slot.span, ty: ty, mutable: mutable))
+    i += 1
+  let expr = e.items.at(n)
+  let closure = close(~w, ~b, expr: expr, params: params, result: result, borrow: false, name: "$lambda")
+  var target = w.targets.at(closure.slot)
+  var row = ""
+  if e.labels.len() > 0:
+    target.decl.explicit_row = true
+    target.decl.span = e.span
+    for effect in e.labels:
+      if effect != "#row":
+        target.decl.row.push(effect)
+    row = resolve_row(~w.types, target.decl.row, explicit: true, module: b.module, span: e.span, bindings: b.bindings)
+    w.targets[closure.slot] = target
+  let actual = target.result
+  signature.push(actual)
+  let inferred = value_row(row, w.functions.at(closure.slot).effects)
+  let ty = compound(~w.types, "#fn", args: signature, row: inferred)
+  var value = operation("closure", e.span, ty: ty, target: closure.slot, args: closure.args)
+  value.limit = row
+  value
+
+pub fn close(~w: World, ~b: Body, {
+  expr: Expr, params: Array<Parameter>, result: String, borrow: bool, name: String, delimited: bool = false
+}) -> IR
+  var decl = empty_decl(b.module, expr.span)
+  decl.kind = "fn"
+  decl.name = name
+  decl.body = expr
+  decl.result = result
+  var seen = Array<String>()
+  for param in params:
+    seen.push(param.name)
+  var captures = Array<IR>()
+  var types = Array<String>()
+  var flow = empty_flow()
+  if borrow:
+    flow.preview = b.flow.preview
+    flow.handlers = b.flow.handlers
+  if delimited:
+    flow.loops = b.flow.loops
+    flow.writes = b.flow.writes
+  var i = b.vars.len() - 1
+  while i >= 0:
+    let local = b.vars.at(i)
+    i -= 1
+    if has_name(seen, local.name) or not references(expr, local.name):
+      continue
+    seen.push(local.name)
+    if not borrow and local.mutable and local.slot < b.params and w.current >= 0 and w.targets.at(w.current).origin >= 0:
+      fail(~w.types, expr.span, code: "access", message: "A closure cannot capture mutable access to " + local.name)
+    let mutable = local.mutable and borrow
+    let value = local_value(local, expr.span)
+    var capture = if mutable then: as_place(value) else: snapshot(value)
+    if mutable and local.ty != declared(b, local):
+      capture.types = [declared(b, local)]
+    captures.push(capture)
+    if b.flow.callables.contains(local.slot):
+      flow.callables[types.len()] = b.flow.callables[local.slot] ?? -1
+    if borrow and b.flow.sources.contains(local.slot):
+      let source = b.flow.sources[local.slot] ?? capture
+      if source.kind == "runtime" and source.name == "closure":
+        // The target survives lifting. Its capture slots belong to the outer frame.
+        flow.sources[types.len()] = operation("closure", source.span, ty: source.ty, target: source.slot)
+    let ty = if mutable then: declared(b, local) else: local.ty
+    if ty != local.ty and (delimited or not changed_by(expr, local.name)):
+      var refined = local
+      refined.slot = types.len()
+      flow.refined.push(refined)
+    types.push(ty)
+    decl.params.push(parameter(local.name, local.span, ty: ty, mutable: mutable))
+  for param in params:
+    decl.params.push(param)
+    types.push(param.ty)
+  var boundary = local_scope()
+  if delimited:
+    boundary = Boundary { active: true, result: return_type(b), loop: b.loops > 0 or b.boundary.loop }
+  let target = Target { origin: -1, boundary, decl, bindings: b.bindings, params: types, result, exports: [], state: 0, flow }
+  let id = enqueue(~w, target)
+  check_target(~w, id)
+  if delimited:
+    let child = w.targets.at(id).flow
+    b.flow.loops = child.loops
+    var pos = b.flow.writes.len()
+    while pos < child.writes.len():
+      invalidate(~b, child.writes.at(pos))
+      pos += 1
+  operation("closure", expr.span, ty: "#fn", target: id, args: captures)

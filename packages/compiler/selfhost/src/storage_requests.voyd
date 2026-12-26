@@ -1,0 +1,175 @@
+//! A handler can rebind a captured union slot before a call returns.
+//! Plan the clause writes before typing the protected expression. Each
+//! request then invalidates just the storage its nearest clause may write.
+use src::closures::references
+use src::context::{ Body, Clause, RequestSpec, World, binding }
+use src::dispatch::finish_tables
+use src::effect_flow::{ Expression, summarize }
+use src::effects::solve
+use src::flow::{ Protection, merge_paths, tracked }
+use src::handlers::clause
+use src::operations::{ declared_row, describe_operation }
+use src::semantics::check_target
+use src::source::{ Span, has_name }
+use src::view::{ IR, set_slot }
+
+pub fn protect(w: World, ~b: Body, { arms: Array<Clause>, trait_id: String, answer: String }) -> void
+  let prior = b.flow.handlers.len()
+  if trait_id != "":
+    if prior > 0:
+      let bindings = Dict<String, String>()
+      b.flow.handlers.push(Protection { trait_id, index: -1, bindings, writes: [] })
+    return
+  var active = prior > 0
+  let lexical = b
+  for choice in arms:
+    let writes = replacements(w, lexical, choice: choice, answer: answer)
+    active = active or not writes.is_empty()
+    b.flow.handlers.push(Protection {
+      trait_id: choice.trait_id, index: choice.index, bindings: choice.bindings, writes
+    })
+  // Even an empty write set masks an outer handler for this operation.
+  if not active:
+    b.flow.handlers.truncate(to: prior)
+
+fn replacements(w: World, b: Body, { choice: Clause, answer: String }) -> Array<Span>
+  let arm = choice.arm
+  let expr = arm.items.at(arm.items.len() - 1)
+  var possible = Array<Span>()
+  for plan in b.flow.handlers:
+    possible.extend(plan.writes)
+  var i = -1
+  for local in b.vars:
+    i += 1
+    if not local.mutable or binding(b, local.name) != i:
+      continue
+    if tracked(w.types, b, local: local) and references(expr, local.name):
+      possible.push(local.span)
+  if possible.is_empty() or b.flow.preview or choice.family:
+    return possible
+  // A receiver expression can select a read-only or mutable overload.
+  // Probe the actual clause, including loans, without publishing targets.
+  var trial = w
+  var scope = b
+  scope.flow.preview = true
+  let op = describe_operation(~trial, choice.index, trait_id: choice.trait_id, bindings: choice.bindings, span: arm.span)
+  let spec = RequestSpec { operation: op, index: choice.index, trait_id: choice.trait_id, bindings: choice.bindings }
+  let result = if answer == "" then: op.result else: answer
+  let value = clause(~trial, ~scope, arm: arm, spec: spec, answer: result)
+  if trial.types.diagnostics.len() > 0:
+    return possible
+  let observed = trial.targets.at(value.slot).flow.observed
+  var writes = Array<Span>()
+  for span in possible:
+    if observed.contains(span):
+      writes.push(span)
+  writes
+
+pub fn track_requests(~w: World, ~b: Body, { value: IR }) -> void
+  if value.kind == "runtime" and value.name == "perform":
+    apply_request(w, ~b, spec: w.requests.at(value.slot))
+    return
+  if value.kind != "call" and (value.kind != "runtime" or not has_name(["dispatch", "invoke"], value.name)):
+    return
+  var ids = Array<i32>()
+  // An edge back to the function under construction can introduce new
+  // requests. Its full row is unavailable until the fixed point is solved.
+  if not collect(~w, ~ids, value: value):
+    unknown(~b)
+    return
+  var inputs = Array<IR>()
+  var seen = Array<i32>()
+  dependencies(b, ~inputs, ~seen, value: value)
+  for source in inputs:
+    if not collect(~w, ~ids, value: source):
+      unknown(~b)
+      return
+  let study = solve(w, ids)
+  if study is None:
+    unknown(~b)
+    return
+  let call = Expression { value, locals: b.locals, inputs }
+  let result = summarize(study ?? panic("Missing call effects"), w.current, checking: false, expression: call)
+  for event in result.events:
+    let origin = event.effect
+    if origin.operation == "":
+      row(~b, origin.trait_id, before: b.flow.handlers.len())
+      continue
+    for spec in w.requests:
+      if spec.operation.id == origin.operation:
+        apply_request(w, ~b, spec: spec)
+        break
+
+// A call can read a previously bound callback or a temporary introduced
+// for reordered arguments. Replay only the referenced initializers.
+fn dependencies(b: Body, ~inputs: Array<IR>, ~seen: Array<i32>, { value: IR }) -> void
+  if value.kind == "get" and not seen.contains(value.slot) and b.flow.sources.contains(value.slot):
+    seen.push(value.slot)
+    let source = b.flow.sources[value.slot] ?? panic("Missing saved input")
+    dependencies(b, ~inputs, ~seen, value: source)
+    inputs.push(set_slot(value.slot, source))
+  for child in value.args:
+    dependencies(b, ~inputs, ~seen, value: child)
+
+fn collect(~w: World, ~ids: Array<i32>, { value: IR }) -> bool
+  var called = Array<i32>()
+  if value.kind == "call" or (value.kind == "runtime" and (value.name == "constant" or value.name == "closure")):
+    called.push(value.slot)
+  if value.kind == "runtime" and value.name == "dispatch":
+    finish_tables(~w)
+    called.extend(w.dispatches.at(value.slot).table.targets)
+  for id in called:
+    if ids.contains(id):
+      continue
+    if w.targets.at(id).state == 1:
+      return false
+    if w.targets.at(id).state == 0:
+      check_target(~w, id)
+    if w.types.diagnostics.len() > 0:
+      return false
+    ids.push(id)
+    if not collect(~w, ~ids, value: w.functions.at(id).body):
+      return false
+  for child in value.args:
+    if not collect(~w, ~ids, value: child):
+      return false
+  true
+
+fn apply_request(w: World, ~b: Body, { spec: RequestSpec }) -> void
+  let d = w.types.graph.declarations.at(spec.index)
+  var i = b.flow.handlers.len()
+  while i > 0:
+    i -= 1
+    let plan = b.flow.handlers.at(i)
+    if plan.trait_id != spec.trait_id:
+      continue
+    if plan.index < 0:
+      // A with receiver handles its own operation and forwards the
+      // method's declared effects to the enclosing scopes.
+      for ty in declared_row(w.types.graph, d, bindings: spec.bindings):
+        row(~b, ty, before: i)
+      return
+    if plan.index != spec.index:
+      continue
+    var matches = true
+    for name in d.generics.names:
+      if plan.bindings.contains(name) and plan.bindings[name] != spec.bindings[name]:
+        matches = false
+        break
+    if matches:
+      merge_paths(~b, plan.writes)
+      return
+
+fn row(~b: Body, ty: String, { before: i32 }) -> void
+  var i = before
+  while i > 0:
+    i -= 1
+    let plan = b.flow.handlers.at(i)
+    if plan.trait_id == ty or ty == "open":
+      if plan.index < 0 and plan.trait_id == ty:
+        row(~b, "open", before: i)
+        return
+      merge_paths(~b, plan.writes)
+
+fn unknown(~b: Body) -> void
+  row(~b, "open", before: b.flow.handlers.len())

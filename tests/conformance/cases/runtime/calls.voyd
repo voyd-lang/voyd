@@ -221,3 +221,60 @@ pub fn short_exit() -> i32
   assert(true or panic("skipped"))
   assert(not (false and panic("skipped")))
   early(true) + early(false)
+
+fn digits({ left: i32, right?: i32 }) -> i32
+  left * 10 + (right ?? 0)
+
+fn indirect(work: fn({ left: i32, right?: i32 }) -> i32) -> i32
+  var n = 0
+  let pair = work(right: mark(~n), left: mark(~n))
+  assert(pair == 21 and n == 2)
+  pair + work(left: n) + 1
+
+pub fn indirect_labels() -> i32 = indirect(digits)
+
+fn three(base: i32, { a: i32, b: i32 }) -> i32
+  base * 100 + a * 10 + b
+
+pub fn mixed_group() -> i32
+  var n = 0
+  let value = three(mark(~n), b: mark(~n), { a: mark(~n), extra: mark(~n) })
+  value * 10 + n
+
+impl Table
+  priv fn transform(self, op: fn(~i32) -> String) -> i32 = 0
+
+fn transform(table: Table, op: fn(i32) -> i32) -> i32 = op(41)
+
+pub fn callback_shape() -> i32
+  Table {}.transform((x) => x + 1)
+
+fn observe_unit(~count: i32) -> void
+  count += 1
+
+fn use_unit<T>(before: i32, unused: T, after: i32) -> i32
+  before * 10 + after
+
+pub fn unit_arguments() -> i32
+  var count = 0
+  let first = use_unit(4, observe_unit(~count), count)
+  let add = (item: void, n: i32) => first + n
+  add(observe_unit(~count), count - 1)
+
+pub fn multiline_callback() -> i32
+  let pair = (n: i32) ->
+    (i32, i32) => (n, 8)
+  let (x, y) = pair(5)
+  2 +
+    x *
+    y
+
+fn with_default(n: i32 = 41) -> i32 = n
+fn increment_copy(n: i32) -> i32 = n + 1
+
+pub fn copied_default() -> i32
+  var callback = with_default
+  let copy = callback
+  let saved = () => copy()
+  callback = increment_copy
+  callback(saved())

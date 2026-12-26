@@ -1,0 +1,202 @@
+//! Bind local and exported names to their original declarations. A pass
+//! through the imports can add members to a cyclic group of re-exports.
+//! Repeat until both the public and private overload sets stop growing.
+use src::modules::{ Graph, declarations, exported_member, resolve, type_index }
+use src::names::{ base_name, leaf, parent }
+use src::relations::pattern
+use src::source::{ Span, decimal, error, has_name }
+use src::syntax::Decl
+
+pub fn publish(~g: Graph, d: Decl, { index: i32 }) -> void
+  if d.kind == "impl":
+    g.implementations.push(index)
+    return
+  if d.kind == "test":
+    return
+  if d.kind == "requirement" or (d.kind == "fn" and d.owner != ""):
+    insert(~g.methods, d.name, id: index)
+    if d.kind != "requirement":
+      return
+  let member = d.kind == "variant" or d.kind == "requirement"
+  if not member and reserved(d.name):
+    root_error(~g, d.name, span: d.name_span)
+    return
+  let scope = if member then: d.module + "::" + d.owner else: d.module
+  let key = scope + "::" + d.name
+  if d.kind == "mod":
+    g.modules[key] = true
+  if g.symbols.contains(key):
+    let first = g.declarations.at(declarations(g, key).at(0))
+    if d.kind != first.kind or (d.kind != "fn" and d.kind != "requirement"):
+      g.diagnostics.push(error(d.span, code: "resolve", message: "Duplicate declaration of " + d.name))
+      return
+  insert(~g.symbols, key, id: index)
+  if member:
+    if d.kind == "variant" or has_receiver(d):
+      expose(~g, scope, name: d.name)
+  else:
+    if d.visible:
+      expose(~g, scope, name: d.name)
+      if d.kind == "fn":
+        insert(~g.symbols, "$" + key, id: index)
+
+fn has_receiver(d: Decl) -> bool
+  d.params.len() > 0 and d.params.at(0).name == "self"
+
+fn reserved(name: String) -> bool
+  has_name(["src", "std", "pkg", "self", "super"], name)
+
+fn root_error(~g: Graph, name: String, { span: Span }) -> void
+  g.diagnostics.push(error(span, code: "resolve", message: "'" + name + "' is reserved as a module path root"))
+
+fn insert(~index: Dict<String, Array<i32>>, key: String, { id: i32 }) -> bool
+  var ids = index[key] ?? Array<i32>()
+  if ids.contains(id):
+    return false
+  ids.push(id)
+  index[key] = ids
+  true
+
+fn expose(~g: Graph, scope: String, { name: String }) -> bool
+  if not g.exported.try_insert(scope + "::" + name, true):
+    return false
+  var names = g.names[scope] ?? Array<String>()
+  names.push(name)
+  g.names[scope] = names
+  true
+
+pub fn bind_imports(~g: Graph, { complete: bool = true }) -> void
+  var imports = Array<i32>()
+  var i = -1
+  for d in g.declarations:
+    i += 1
+    if d.kind == "use":
+      imports.push(i)
+  var changed = true
+  var missing = -1
+  while changed and g.diagnostics.len() == 0:
+    changed = false
+    missing = -1
+    for index in imports:
+      let d = g.declarations.at(index)
+      let change = bind_use(~g, d)
+      if change < 0 and missing < 0:
+        missing = index
+      if change > 0:
+        changed = true
+      if g.diagnostics.len() > 0:
+        return
+  if complete and missing >= 0:
+    let d = g.declarations.at(missing)
+    let message = "Cannot resolve '" + d.result + "'. Check the module path and that the name is exported from its package"
+    g.diagnostics.push(error(d.span, code: "resolve", message: message))
+
+// Negative means that a later pass may still discover the selection.
+// A successful wildcard can have an empty set of public names.
+fn bind_use(~g: Graph, d: Decl) -> i32
+  let scope = parent(d.result)
+  if scope == "":
+    return -1
+  let name = leaf(d.result)
+  let grouped = name == "all" or name == "self"
+  let target = resolve(g, d.module, name: if grouped then: scope else: d.result)
+  if target == "":
+    return -1
+  if name == "all":
+    return wildcard(~g, d, scope: target)
+  if not g.modules.contains(target) and not g.symbols.contains(target) and not g.operations.contains(target):
+    if not has_member(g, target):
+      return -1
+  bind(~g, d, name: d.name, target: target)
+
+fn namespace(g: Graph, scope: String) -> String
+  base_name(qualified_owner(g, scope))
+
+fn qualified_owner(g: Graph, scope: String) -> String
+  let owner = type_index(g, scope)
+  if owner < 0:
+    return ""
+  let alias = g.declarations.at(owner)
+  if alias.kind == "type":
+    return pattern(g, alias, raw: alias.result)
+  if alias.kind == "trait" or alias.kind == "union":
+    return scope
+  ""
+
+fn has_member(g: Graph, target: String) -> bool
+  let owner = namespace(g, parent(target))
+  owner != "" and g.exported.contains(owner + "::" + leaf(target))
+
+fn wildcard(~g: Graph, d: Decl, { scope: String }) -> i32
+  let module = g.modules.contains(scope)
+  let owner = if module then: scope else: namespace(g, scope)
+  if owner == "" or not module and type_index(g, owner) < 0:
+    return -1
+  if module:
+    g.extensions[d.module + " " + scope] = true
+  var changes = 0
+  for name in g.names[owner] ?? Array<String>():
+    let target = if module then: exported_member(g, scope, name: name) else: scope + "::" + name
+    // Module wildcards do not put individual trait operations in scope.
+    if module and g.operations.contains(target) and declarations(g, target).len() == 0:
+      continue
+    changes += bind(~g, d, name: name, target: target, wildcard_module: module)
+  changes
+
+fn operation_alias(~g: Graph, key: String, { path: String }) -> bool
+  var entries = g.operations[key] ?? Array<String>()
+  for entry in entries:
+    if entry == path or (leaf(entry) == leaf(path) and qualified_owner(g, parent(entry)) == qualified_owner(g, parent(path))):
+      return false
+  entries.push(path)
+  g.operations[key] = entries
+  true
+
+fn operation(g: Graph, target: String) -> bool
+  let path = parent(target)
+  if type_index(g, path) < 0:
+    return false
+  let index = type_index(g, namespace(g, path))
+  index >= 0 and g.declarations.at(index).kind == "trait"
+
+fn bind(~g: Graph, d: Decl, { name: String, target: String, wildcard_module: bool = false }) -> i32
+  if reserved(name):
+    root_error(~g, name, span: d.name_span)
+    return 0
+  let key = d.module + "::" + name
+  let ids = declarations(g, target)
+  let group = ids.len() > 0 and g.declarations.at(ids.at(0)).kind == "fn"
+  let existing = declarations(g, key)
+  let previous = g.aliases[key] ?? ""
+  let free = existing.len() == 0
+  let merge = group and (free or g.declarations.at(existing.at(0)).kind == "fn")
+  var paths = if wildcard_module then: Array<String>() else: g.operations[target] ?? Array<String>()
+  if not wildcard_module and operation(g, target):
+    paths = [target]
+  let methods = paths.len() > 0 and (free or g.declarations.at(existing.at(0)).kind == "fn")
+  if (previous != "" and previous != target) or (not free and target != key and not merge and not methods):
+    g.diagnostics.push(error(d.span, code: "resolve", message: "Duplicate binding '" + name + "' in module scope"))
+    return 0
+  var changed = false
+  for path in paths:
+    if operation_alias(~g, key, path: path):
+      changed = true
+    if d.visible and operation_alias(~g, "$" + key, path: path):
+      changed = true
+  if group:
+    for id in ids:
+      let function = g.declarations.at(id)
+      g.extensions[d.module + " " + function.module] = true
+      if insert(~g.symbols, key, id: id):
+        g.imported[d.module + " " + decimal(id)] = name
+        changed = true
+      if d.visible and insert(~g.symbols, "$" + key, id: id):
+        changed = true
+  if not group and paths.len() == 0:
+    let extension = if g.modules.contains(target) then: target else: parent(target)
+    g.extensions[d.module + " " + extension] = true
+    if target != key and g.aliases.try_insert(key, target):
+      changed = true
+  if d.visible and expose(~g, d.module, name: name):
+    changed = true
+  if changed then: 1 else: 0

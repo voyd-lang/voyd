@@ -1,0 +1,91 @@
+//! Select a result type after seeing every alternative. Two unrelated
+//! values can both fit a third value's structural or trait type, so a
+//! pairwise join would reject some valid programs or depend on order.
+use src::context::{ Body, World, snapshot }
+use src::dispatch::convert_value
+use src::names::base_name
+use src::source::{ Span, has_name }
+use src::type_text::type_list
+use src::types::{ compound, describe, fail, library_type }
+use src::view::{ IR, get_slot }
+
+pub fn join_values(~w: World, ~b: Body, ~values: Array<IR>, { span: Span }) -> String
+  var choices = Array<String>()
+  for value in values:
+    add(~choices, value.ty)
+  let ty = common_type(~w, b, choices: choices, span: span)
+  if w.types.diagnostics.is_empty() and choices.len() > 1:
+    var i = 0
+    while i < values.len():
+      values[i] = convert_value(~w, ~b, value: values.at(i), expected: ty)
+      i += 1
+  ty
+
+pub fn join_returns(~w: World, ~b: Body, ~value: IR, { span: Span }) -> String
+  if b.returned.is_empty():
+    return value.ty
+  var choices = Array<String>()
+  for ty in b.returned:
+    add(~choices, ty)
+  if not b.boundary.active:
+    add(~choices, value.ty)
+  let result = common_type(~w, b, choices: choices, span: span)
+  if w.types.diagnostics.is_empty() and choices.len() > 1:
+    let body = convert_returns(~w, ~b, value: value, expected: result)
+    value = if b.boundary.active then: body else: convert_value(~w, ~b, value: body, expected: result)
+  result
+
+fn add(~choices: Array<String>, ty: String) -> void
+  if ty != "never" and not has_name(choices, ty):
+    choices.push(ty)
+
+fn common_type(~w: World, b: Body, { choices: Array<String>, span: Span }) -> String
+  if choices.is_empty():
+    return "never"
+  if choices.len() == 1:
+    return choices.at(0)
+  var objects = true
+  for target in choices:
+    let kind = describe(w.types, target).kind
+    if kind != "object" and kind != "union":
+      objects = false
+    // An unsuccessful conversion may allocate temporary slots, witnesses
+    // or function adapters. Publish those only for the chosen result.
+    var trial = w
+    var scope = b
+    for actual in choices:
+      if actual != target:
+        let input = get_slot(span, 0, ty: actual)
+        convert_value(~trial, ~scope, value: input, expected: target)
+        if not trial.types.diagnostics.is_empty():
+          break
+    if trial.types.diagnostics.is_empty():
+      return target
+  if objects:
+    if choices.len() == 2:
+      let a = describe(w.types, choices.at(0))
+      let b = describe(w.types, choices.at(1))
+      if base_name(a.id) == "Some" and b.id == "None" and a.args.len() == 1:
+        return library_type(~w.types, "Optional", args: a.args, span: span)
+      if base_name(b.id) == "Some" and a.id == "None" and b.args.len() == 1:
+        return library_type(~w.types, "Optional", args: b.args, span: span)
+    return compound(~w.types, "#union", args: choices)
+  fail(~w.types, span, message: "Incompatible branch types " + type_list(choices, separator: " and "))
+  "never"
+
+// A return in a nested closure belongs to that closure's own checked
+// function. This walk sees only returns from the current function.
+fn convert_returns(~w: World, ~b: Body, { value: IR, expected: String }) -> IR
+  var item = value
+  let escaping = item.kind == "runtime" and item.name == "escape" and item.labels.at(0) == "return"
+  if escaping:
+    item.types = [expected]
+  var i = 0
+  while i < item.args.len():
+    let child = convert_returns(~w, ~b, value: item.args.at(i), expected: expected)
+    if (item.kind == "return" or escaping) and child.ty != expected:
+      item.args[i] = snapshot(convert_value(~w, ~b, value: child, expected: expected))
+    else:
+      item.args[i] = child
+    i += 1
+  item

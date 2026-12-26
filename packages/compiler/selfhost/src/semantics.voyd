@@ -1,0 +1,437 @@
+//! Reachable concrete functions are checked in a work queue. A function
+//! with an explicit return type can refer to itself before its body closes.
+use src::application::builtin
+use src::branches::{ bind_pattern, branches, loop_over, optional_access, propagate }
+use src::calls::call
+use src::closures::lambda
+use src::constants::check_initializers
+use src::construction::{ array_literal, construct, tuple_literal }
+use src::context::{
+  Body, Target, World, binding, body_for, enqueue, local_value, register, return_type, returning,
+  snapshot
+}
+use src::contracts::{ requirement_scope, validate }
+use src::declarations::{ abstract_scope, validate_types }
+use src::dispatch::{ convert_value, finish_tables }
+use src::effects::verify_effects
+use src::elements::markup_call
+use src::external::foreign
+use src::flow::declared
+use src::function_values::function_value
+use src::handlers::{ finish_installations, handle, install_targets }
+use src::inference::has_unknown
+use src::interfaces::{ Interfaces, public_api }
+use src::joins::join_returns
+use src::keys::key_warnings
+use src::loops::{ loop_body, loop_exit }
+use src::modules::{ Graph, declarations, type_index }
+use src::names::{ base_name, numeric, row_spec, type_args }
+use src::numbers::number_value
+use src::operations::declared_row
+use src::operators::{ assign, binary }
+use src::patterns::match_cases
+use src::reachable::reachable
+use src::source::{ Diagnostic, Span, decimal }
+use src::syntax::{ Expr, attribute, has_attribute, node }
+use src::type_identity::same_type
+use src::type_text::type_text
+use src::types::{
+  TypeInfo, Types, compound, describe, fail, field_index, instantiate, library_type, type_for,
+  types_for, value_row
+}
+use src::variants::type_test
+use src::view::{
+  DispatchTable, IR, Operation, ProgramCodegenView, TestInfo, dead, get_slot, ir, operation,
+  project, sequence, unit
+}
+
+pub obj Analysis { view: ProgramCodegenView, diagnostics: Array<Diagnostic>, api: Interfaces }
+
+pub fn analyze(graph: Graph, { include_tests: bool, all_tests: bool = false }) -> Analysis
+  var w = World {
+    types: types_for(graph), targets: [], indices: Dict<String, i32>(), parents: [],
+    current: -1, hinting: false, functions: [], tests: [], witnesses: [], dispatches: [],
+    checked_keys: 0, requests: [], installations: [], prompts: []
+  }
+  validate(~w)
+  if w.types.diagnostics.len() == 0:
+    validate_types(~w.types)
+  var i = 0
+  for d in graph.declarations:
+    if w.types.diagnostics.len() > 0:
+      break
+    if d.kind == "fn" and d.generics.names.len() == 0 and not graph.trusted.contains(d.module):
+      register(~w, i, bindings: Dict<String, String>())
+    if d.kind == "let" and not graph.trusted.contains(d.module):
+      register(~w, i, bindings: Dict<String, String>())
+    if d.kind == "test" and not graph.trusted.contains(d.module):
+      // Test selection only controls which entries survive reachability.
+      // A regular check must still diagnose errors in unselected bodies.
+      var exports = Array<String>()
+      if include_tests and (d.module == graph.entry or all_tests):
+        let entry = "$test." + decimal(w.tests.len())
+        w.tests.push(TestInfo { title: d.name, entry, span: d.span })
+        exports.push(entry)
+      register(~w, i, bindings: Dict<String, String>(), exports: exports)
+
+    i += 1
+  let api = public_api(~w)
+  check_program(~w)
+  if w.types.diagnostics.len() == 0:
+    check_templates(~w)
+  var types = Array<TypeInfo>()
+  for id in w.types.order:
+    types.push(describe(w.types, id))
+  var tables = Array<DispatchTable>()
+  for dispatch in w.dispatches:
+    tables.push(dispatch.table)
+  var operations = Array<Operation>()
+  for spec in w.requests:
+    operations.push(spec.operation)
+  var view = ProgramCodegenView { functions: w.functions, types, tests: w.tests, tables, operations, requirements: [] }
+  if w.types.diagnostics.len() == 0:
+    w.types.diagnostics = key_warnings(w.types, w.functions)
+    reachable(~view, externals: api.externals)
+  Analysis { view, diagnostics: w.types.diagnostics, api }
+
+fn check_program(~w: World) -> void
+  var i = 0
+  while w.types.diagnostics.len() == 0:
+    while i < w.targets.len() and w.types.diagnostics.len() == 0:
+      check_target(~w, i)
+      i += 1
+    if w.types.diagnostics.len() > 0:
+      break
+    finish_installations(~w)
+    finish_tables(~w)
+    if i < w.targets.len():
+      continue
+    if w.installations.len() > 0 or w.prompts.len() > 0:
+      var index = 0
+      while index < w.functions.len():
+        var f = w.functions.at(index)
+        f.body = install_targets(f.body, w.installations, prompts: w.prompts)
+        w.functions[index] = f
+        index += 1
+    if w.types.diagnostics.len() == 0:
+      check_initializers(~w)
+    if w.types.diagnostics.len() == 0:
+      verify_effects(~w)
+    if i == w.targets.len():
+      break
+
+// Verify generic bodies with fresh abstract inputs even if all observed
+// specializations happen to support an operation. The probe gets
+// its own queue so no abstract witness or signature reaches Wasm codegen.
+fn check_templates(~w: World) -> void
+  let g = w.types.graph
+  var index = -1
+  for d in g.declarations:
+    index += 1
+    let generic = d.kind == "fn" and d.generics.names.len() > 0
+    if g.trusted.contains(d.module) or (not generic and d.kind != "requirement"):
+      continue
+    var trial = w
+    var scope = abstract_scope(~trial.types, d, index: index)
+    if d.kind == "requirement":
+      // The implementation type is unknown. Only the declaring trait and
+      // its dependencies are available to a requirement's default body.
+      let owner = type_index(g, d.module + "::" + d.owner)
+      var args = Array<String>()
+      for name in g.declarations.at(owner).generics.names:
+        args.push(scope[name] ?? "never")
+      let trait_id = instantiate(~trial.types, owner, args: args, span: d.span)
+      scope["$self"] = trait_id
+      scope["$probe"] = trait_id
+    register(~trial, index, bindings: scope)
+    check_program(~trial)
+    if trial.types.diagnostics.len() > 0:
+      w.types.diagnostics = trial.types.diagnostics
+      return
+
+pub fn check_target(~w: World, index: i32) -> String
+  var target = w.targets.at(index)
+  let d = target.decl
+  if target.state == 2:
+    return target.result
+  if target.state == 1:
+    if target.result == "" or d.kind == "let":
+      let constant = d.kind == "let"
+      let message = if constant then: "Cyclic initializer for " else: "Recursive inferred result type in "
+      fail(~w.types, d.span, code: if constant then: "resolve" else: "type", message: message + d.name)
+      return "never"
+    return target.result
+  target.state = 1
+  let caller = w.current
+  w.current = index
+  w.targets[index] = target
+  let requirement = w.types.requirements[target.origin] ?? -1
+  if requirement >= 0:
+    target.result = method_result(~w, target, requirement: requirement)
+    w.targets[index] = target
+  var body = body_for(target)
+  if target.origin >= 0 and not w.types.graph.trusted.contains(d.module):
+    check_defaults(~w, target)
+  var value = unit(d.span)
+  if d.body.kind == "missing":
+    var args = Array<IR>()
+    let params = w.functions.at(index).params
+    for ty in params:
+      args.push(get_slot(d.span, args.len(), ty: ty))
+    if
+      has_attribute(d, "external"):
+        value = foreign(~w, target, args: args)
+      has_attribute(d, "intrinsic"):
+        value = builtin(attribute(d, "intrinsic"), d.span, ty: target.result, args: args)
+      d.kind == "requirement" and (target.bindings.contains("$probe") or describe(w.types, target.bindings["$self"] ?? "").kind == "parameter"):
+        value = operation("abstract", d.span, ty: target.result, args: args)
+        value.row = declared_row(w.types.graph, d, bindings: target.bindings)
+      d.kind == "requirement" and (d.name == "eq" or d.name == "hash"):
+        let op = if d.name == "eq" then: "equal" else: "hash_value"
+        value = operation(op, d.span, ty: target.result, args: args, types: [target.params.at(0)])
+      else:
+        fail(~w.types, d.span, message: "Missing body for " + d.name)
+  else:
+    let chain = d.result == "~self"
+    value = check(~w, ~body, e: d.body, want: target.result, discard: target.result == "void", hint_only: chain)
+    if chain and value.ty != "void" and value.ty != "never":
+      if d.body.kind != "name" or d.body.name != "self":
+        fail(~w.types, value.span, code: "access", message: "A chain must finish like a void method and cannot return a different receiver")
+      value = sequence([value, unit(value.span)], value.span)
+  if target.boundary.active and not body.returned.is_empty():
+    join_returns(~w, ~body, ~value, span: d.span)
+  if target.result == "" or has_unknown(target.result, ["#infer"], bindings: Dict<String, String>()):
+    target.result = if target.boundary.active then: value.ty else: join_returns(~w, ~body, ~value, span: d.span)
+  var fn_view = w.functions.at(index)
+  fn_view.body = value
+  fn_view.result = target.result
+  fn_view.locals = body.locals
+  fn_view.effects = body.effects
+  w.functions[index] = fn_view
+  if target.origin < 0:
+    target.flow = body.flow
+  target.state = 2
+  w.current = caller
+  w.targets[index] = target
+  target.result
+
+// Check the default body under this specialization when the trait omitted
+// its result. A failed or unused default must not publish a call target.
+fn method_result(~w: World, target: Target, { requirement: i32 }) -> String
+  let d = target.decl
+  let req = w.types.graph.declarations.at(requirement)
+  var scope = requirement_scope(w.types.graph, target, req: req)
+  var expected = type_for(~w.types, req.result, module: req.module, span: req.span, bindings: scope)
+  if expected == "":
+    var trial = w
+    scope["$self"] = type_for(~trial.types, d.owner, module: d.module, span: d.span, bindings: target.bindings)
+    let probe = register(~trial, requirement, bindings: scope)
+    expected = check_target(~trial, probe)
+    w.types = trial.types
+  if expected == "~self":
+    expected = "void"
+  if target.result != "" and not same_type(w.types, target.result, other: expected):
+    fail(~w.types, d.span, code: "trait", message: "Result of " + d.name + " must match its trait requirement of " + type_text(expected))
+  expected
+
+pub fn check(~w: World, ~b: Body, {
+  e: Expr, want: String = "", discard: bool = false, hint_only: bool = false
+}) -> IR
+  if w.types.diagnostics.len() > 0:
+    return dead(e.span)
+  let expected = if discard then: "" else: want
+  let value = lower(~w, ~b, e: e, want: expected, discard: discard)
+  // A chain used as a statement commits the call without reading back
+  // the final receiver. Other results keep their type until checked.
+  if discard and e.kind == "call" and value.kind == "runtime" and value.name == "read":
+    return sequence([value.args.at(0), unit(e.span)], e.span)
+  if hint_only or value.ty == "never" or w.types.diagnostics.len() > 0:
+    return value
+  if discard:
+    if value.ty == "void":
+      return value
+    return sequence([value, unit(e.span)], e.span)
+  if base_name(want) == "#fn" and has_unknown(want, ["#infer"], bindings: Dict<String, String>()):
+    return value
+  convert_value(~w, ~b, value: value, expected: want)
+
+fn lower(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -> IR
+  let span = e.span
+  let kind = e.kind
+  if kind == "element" or kind == "child":
+    return markup_call(~w, ~b, e: e, want: want)
+  if kind == "number":
+    return number_value(~w.types, e.name, span: span, want: want)
+  if kind == "void":
+    return unit(span)
+  if kind == "bool" or kind == "string":
+    let ty = if kind == "string" then: "String" else: "bool"
+    return ir("literal", span, ty: ty, name: e.name)
+  if kind == "text":
+    var args = Array<IR>()
+    for part_value in e.items:
+      args.push(snapshot(check(~w, ~b, e: part_value)))
+    return operation("text", span, ty: "String", args: args)
+  if kind == "name":
+    let index = binding(b, e.name)
+    if index >= 0:
+      let local = b.vars.at(index)
+      var value = local_value(local, span)
+      if local.mutable and declared(b, local) != local.ty:
+        var storage = value.args.at(0)
+        storage.types = [declared(b, local)]
+        value.args[0] = storage
+      return value
+    return function_value(~w, ~b, e: e, want: want)
+  if kind == "block":
+    return check_block(~w, ~b, e: e, want: want, discard: discard)
+  if kind == "let" or kind == "var":
+    let ty = type_for(~w.types, e.annotation, module: b.module, span: span, bindings: b.bindings)
+    var initial = check(~w, ~b, e: e.items.at(1), want: ty)
+    if row_spec(ty) != "":
+      initial.limit = row_spec(ty)
+    if initial.ty == "never":
+      return initial
+    var declared = if ty == "" then: initial.ty else: ty
+    if base_name(ty) == "#fn" and base_name(initial.ty) == "#fn":
+      let bound = row_spec(ty)
+      let actual = row_spec(initial.ty)
+      if bound == "" or (actual != "" and bound == "#row<open>"):
+        declared = initial.ty
+      else:
+        let row = value_row(bound, type_args(actual))
+        declared = compound(~w.types, "#fn", args: type_args(ty), row: row)
+    let pattern = e.items.at(0)
+    return bind_pattern(~w, ~b, pattern: pattern, value: initial, ty: declared, mutable: kind == "var")
+  if kind == "assign":
+    return assign(~w, ~b, e: e)
+  if kind == "call":
+    if e.items.at(0).kind == "optional":
+      return optional_access(~w, ~b, e: e, want: want)
+    return call(~w, ~b, e: e, want: want)
+  if kind == "lambda":
+    return lambda(~w, ~b, e: e, want: want)
+  if kind == "index":
+    let member = node("field", span, name: "subscript_get", items: [e.items.at(0)])
+    let access = node("call", span, items: [member, e.items.at(1)], labels: [""])
+    return call(~w, ~b, e: access, want: want)
+  if kind == "field":
+    let source = check(~w, ~b, e: e.items.at(0))
+    return checked_field(~w.types, source, name: e.name, span: span, module: b.module)
+  if kind == "optional":
+    return optional_access(~w, ~b, e: e, want: want)
+  if kind == "try" or kind == "with":
+    return handle(~w, ~b, e: e, want: want)
+  if kind == "propagate":
+    return propagate(~w, ~b, e: e)
+  if kind == "record":
+    return construct(~w, ~b, e: e, want: want)
+  if kind == "array":
+    return array_literal(~w, ~b, e: e, want: want)
+  if kind == "tuple":
+    return tuple_literal(~w, ~b, e: e, want: want)
+  if kind == "if":
+    return branches(~w, ~b, e: e, want: want, discard: discard)
+  if kind == "match":
+    return match_cases(~w, ~b, e: e, want: want, discard: discard)
+  if kind == "is":
+    let source = check(~w, ~b, e: e.items.at(0))
+    return type_test(~w.types, b, source: source, expr: e)
+  if kind == "unary":
+    let item = e.items.at(0)
+    if item.kind == "number" and e.name != "not":
+      let text = if e.name == "-" then: "-" + item.name else: item.name
+      return number_value(~w.types, text, span: span, want: want)
+    let hint_type = if e.name == "not" then: "bool" else: want
+    let arg = check(~w, ~b, e: item, want: hint_type, hint_only: true)
+    if arg.ty == "never":
+      return arg
+    if e.name != "not" and not numeric(arg.ty):
+      let member = node("field", span, name: e.name, items: [item])
+      return call(~w, ~b, e: node("call", span, items: [member]), want: want, receiver_value: arg)
+    if e.name == "not" and arg.ty != "bool":
+      fail(~w.types, span, message: "Expected a boolean")
+    if e.name == "+":
+      return arg
+    return ir("unary", span, ty: arg.ty, name: e.name, args: [arg])
+  if kind == "binary":
+    return binary(~w, ~b, e: e, want: want)
+  if kind == "while":
+    let loop = loop_body(~w, ~b, expr: e.items.at(1), condition: e.items.at(0))
+    let condition = loop.test
+    let endless = condition.ty == "never" or (condition.kind == "literal" and condition.name == "true")
+    let ty = if endless and not loop.edges.can_break then: "never" else: "void"
+    return ir("while", span, ty: ty, args: [condition, loop.body])
+  if kind == "for":
+    return loop_over(~w, ~b, e: e)
+  if kind == "continue" or kind == "break":
+    loop_exit(~b, kind)
+    if b.loops == 0:
+      if b.boundary.loop:
+        return operation("escape", span, ty: "never", labels: [kind])
+      fail(~w.types, span, message: kind + " outside a loop")
+    return ir(kind, span, ty: "never")
+  if kind == "return":
+    let result = return_type(b)
+    let value = check(~w, ~b, e: e.items.at(0), want: result)
+    if result == "":
+      b.returned.push(value.ty)
+    return returning(b, value, span: span)
+  fail(~w.types, span, message: "Unsupported expression " + kind)
+  dead(span)
+
+fn check_block(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -> IR
+  let parent = b.scope
+  b.scope = b.vars.len()
+  var items = Array<IR>()
+  var i = 0
+  for expr in e.items:
+    i += 1
+    let ignore = discard or i < e.items.len()
+    let value = check(~w, ~b, e: expr, want: want, discard: ignore, hint_only: discard and i == e.items.len())
+    items.push(value)
+    if value.ty == "never":
+      break
+  let count = b.scope
+  b.vars.truncate(to: count)
+  b.scope = parent
+  sequence(items, e.span)
+
+pub fn checked_field(~types: Types, value: IR, { name: String, span: Span, module: String }) -> IR
+  let info = describe(types, value.ty)
+  let index = field_index(info, name)
+  if index < 0:
+    fail(~types, span, message: "No field " + name + " on " + type_text(value.ty))
+    return dead(span)
+  let field = info.fields.at(index)
+  if not field.visible and info.origin >= 0 and types.graph.declarations.at(info.origin).module != module:
+    fail(~types, span, code: "access", message: "Field " + name + " is private")
+  var ty = field.ty
+  if field.optional:
+    ty = library_type(~types, "Optional", args: [ty], span: span)
+  project(value, name, ty: ty, span: span)
+
+// Defaults have the module and row of the declaration. Checking them
+// independently keeps even an unused default from reading a later argument
+// or a binding in a caller's block.
+fn check_defaults(~w: World, target: Target) -> void
+  let d = target.decl
+  var i = 0
+  for param in d.params:
+    if param.initial.kind != "missing":
+      var decl = d
+      decl.name = "$default"
+      decl.span = param.span
+      decl.body = param.initial
+      decl.params.truncate(to: i)
+      var params = target.params
+      params.truncate(to: i)
+      var item = target
+      item.origin = -1
+      item.params = params
+      item.decl = decl
+      item.exports = []
+      item.state = 0
+      item.result = target.params.at(i)
+      enqueue(~w, item)
+    i += 1

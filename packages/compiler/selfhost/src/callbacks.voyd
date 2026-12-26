@@ -1,0 +1,93 @@
+//! Select callback entries only for closure types that can reach the host.
+//! The ordinary callback and request protocols remain available in parallel.
+use src::callback_code::{ Auxiliary, project_entry, start_entry, writer_entry }
+use src::callback_shape::{ Layout, layout }
+use src::source::decimal
+use src::suspension::platform
+use src::types::TypeInfo
+use src::view::{ FunctionView, ProgramCodegenView }
+use src::wasm::Emitter
+
+pub obj Binding {
+  captures: i32, immediate: bool, scalar: String, start: String, project: String, writers: Array<String>
+}
+pub obj Prepared { entries: Array<Auxiliary>, bindings: Dict<String, Binding> }
+
+obj Builder {
+  prepared: Prepared, serial: i32, reserved: Dict<String, bool>,
+  projections: Dict<String, String>, writers: Dict<String, String>
+}
+
+pub fn prepare_callbacks(~em: Emitter, view: ProgramCodegenView, { optimize: bool }) -> Prepared
+  let empty = Prepared { entries: [], bindings: Dict<String, Binding>() }
+  if not optimize:
+    return empty
+  var exposed = Dict<String, bool>()
+  let sites = em.meta.sites
+  for site in sites:
+    // Even a pure external import can observe task-local state.
+    if site.op == "external" and view.operations.at(site.request).effects.is_empty():
+      return empty
+    if platform(site.op) or site.op == "perform":
+      for ty in site.inputs:
+        exposed[ty] = true
+  if exposed.is_empty():
+    return empty
+  var b = Builder {
+    prepared: empty, serial: 0, reserved: Dict<String, bool>(),
+    projections: Dict<String, String>(), writers: Dict<String, String>()
+  }
+  var functions = Dict<String, i32>()
+  var types = Dict<String, TypeInfo>()
+  for f in view.functions:
+    functions[f.id] = functions.len()
+    for name in f.exports:
+      b.reserved[name] = true
+  for info in view.types:
+    types[info.id] = info
+  for site in sites:
+    if site.op != "closure" or not exposed.contains(site.ty) or b.prepared.bindings.contains(site.name):
+      continue
+    let index = functions[site.name] ?? panic("Missing callback")
+    let f = view.functions.at(index)
+    if not f.suspending and not f.effects.is_empty():
+      continue
+    let captures = site.inputs.len()
+    var binding = Binding { captures, immediate: not f.suspending, scalar: "", start: "", project: "", writers: [] }
+    match layout(types, f, captures: captures)
+      Some { value }:
+        emit_entries(~b, ~em, ~binding, f: f, index: index, layout: value)
+      None: void
+    if binding.immediate or binding.start != "":
+      b.prepared.bindings[site.name] = binding
+  b.prepared
+
+fn fresh(~b: Builder) -> String
+  while true:
+    let name = "$scalar." + decimal(b.serial)
+    b.serial += 1
+    if not b.reserved.contains(name):
+      return name
+
+fn emit_entries(~b: Builder, ~em: Emitter, ~binding: Binding, {
+  f: FunctionView, index: i32, layout: Layout
+}) -> void
+  let direct = binding.immediate and layout.arrays.is_empty()
+  if not direct:
+    if not b.projections.contains(f.result):
+      let name = fresh(~b)
+      b.projections[f.result] = name
+      b.prepared.entries.push(project_entry(~em, layout, name: name))
+    binding.project = b.projections[f.result] ?? panic("Missing result projection")
+    for column in layout.arrays:
+      if not b.writers.contains(column.ty):
+        let name = fresh(~b)
+        b.writers[column.ty] = name
+        b.prepared.entries.push(writer_entry(~em, column, name: name))
+      binding.writers.push(b.writers[column.ty] ?? panic("Missing array writer"))
+  let name = fresh(~b)
+  b.prepared.entries.push(start_entry(~em, f, name: name, index: index, captures: binding.captures, layout: layout, direct: direct))
+  if direct:
+    binding.scalar = name
+  else:
+    binding.start = name

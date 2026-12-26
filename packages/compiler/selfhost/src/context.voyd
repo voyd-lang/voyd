@@ -1,0 +1,265 @@
+use src::flow::{ Flow, empty_flow }
+use src::names::{ base_name, includes_type, scalar, type_args }
+use src::source::{ Span, decimal, has_name, join_text }
+use src::syntax::{ Decl, Expr, Parameter }
+use src::types::{ Types, fail, library_type, resolve_row, type_for }
+use src::view::{
+  DispatchTable, FunctionView, IR, Operation, TestInfo, get_slot, ir, operation, read_place,
+  set_slot, unit
+}
+
+pub obj Boundary { active: bool, result: String, loop: bool }
+
+pub fn local_scope() -> Boundary = Boundary { active: false, result: "", loop: false }
+
+pub fn return_type(b: Body) -> String = if b.boundary.active then: b.boundary.result else: b.result
+
+pub fn returning(b: Body, value: IR, { span: Span }) -> IR
+  if b.boundary.active:
+    return operation("escape", span, ty: "never", args: [snapshot(value)], labels: ["return"])
+  ir("return", span, ty: "never", args: [snapshot(value)])
+
+pub obj Target {
+  origin: i32, decl: Decl, boundary: Boundary, bindings: Dict<String, String>, params: Array<String>,
+  result: String, exports: Array<String>, state: i32, flow: Flow
+}
+
+pub obj Dispatch {
+  trait_id: String, requirement: i32, bindings: Dict<String, String>, span: Span,
+  params: Array<String>,
+  table: DispatchTable, checked: i32
+}
+
+pub obj RequestSpec { operation: Operation, index: i32, trait_id: String, bindings: Dict<String, String> }
+pub obj Installation {
+  trait_id: String, receiver: IR, callbacks: Array<IR>, ids: Array<String>, checked: i32
+}
+
+pub obj Clause {
+  arm: Expr, index: i32, trait_id: String, bindings: Dict<String, String>, family: bool
+}
+
+pub obj Prompt {
+  caller: i32, lexical: Body, answer: String, arms: Array<Clause>, complete: Array<String>,
+  callbacks: Array<IR>, ids: Array<String>, expanded: Array<i32>, open: bool, span: Span
+}
+
+pub obj World {
+  types: Types, targets: Array<Target>, indices: Dict<String, i32>,
+  parents: Array<i32>, current: i32, hinting: bool,
+  functions: Array<FunctionView>, tests: Array<TestInfo>,
+  witnesses: Array<String>, dispatches: Array<Dispatch>, checked_keys: i32,
+  requests: Array<RequestSpec>, installations: Array<Installation>, prompts: Array<Prompt>
+}
+
+pub obj Local { name: String, ty: String, slot: i32, mutable: bool, span: Span }
+
+pub obj Body {
+  module: String, bindings: Dict<String, String>, vars: Array<Local>, boundary: Boundary,
+  locals: Array<String>, params: i32, scope: i32, loops: i32,
+  result: String, returned: Array<String>, effects: Array<String>, flow: Flow
+}
+
+pub fn body_for(target: Target) -> Body
+  var body = Body {
+    module: target.decl.module, boundary: target.boundary, bindings: target.bindings, vars: [], locals: [],
+    params: target.params.len(), scope: 0, loops: 0, result: target.result, returned: [], effects: [], flow: target.flow
+  }
+  var i = 0
+  for param in target.decl.params:
+    let binding = Local { name: param.name, ty: target.params.at(i), slot: i, mutable: param.mutable, span: param.span }
+    body.vars.push(binding)
+    i += 1
+  body.vars.extend(body.flow.refined)
+  body
+
+pub fn binding(body: Body, name: String) -> i32
+  var i = body.vars.len() - 1
+  while i >= 0:
+    if body.vars.at(i).name == name:
+      return i
+    i -= 1
+  -1
+
+pub fn local_value(local: Local, span: Span) -> IR
+  let ty = if local.mutable then: "$place" else: local.ty
+  let slot = ir("get", span, ty: ty, slot: local.slot, name: local.name)
+  if local.mutable:
+    return read_place(slot, local.ty)
+  slot
+
+pub fn allocate(~body: Body, ty: String) -> i32
+  let slot = body.params + body.locals.len()
+  body.locals.push(ty)
+  slot
+
+pub fn save(~body: Body, ~items: Array<IR>, { value: IR }) -> IR
+  let index = allocate(~body, value.ty)
+  if not body.flow.handlers.is_empty():
+    body.flow.sources[index] = value
+  items.push(set_slot(index, value))
+  get_slot(value.span, index, ty: value.ty)
+
+pub fn snapshot(value: IR) -> IR
+  if scalar(value.ty) or value.ty == "void" or value.ty == "never" or value.ty == "$place" or value.ty == "String" or value.ty == "Bytes":
+    return value
+  if value.kind == "runtime":
+    if has_name(["array", "array_new", "array_capacity_new", "dict_new", "dict_capacity_new",
+      "set_new", "deque_new", "byte_buffer_new", "fixed_new", "copy", "array_at"], value.name):
+      return value
+    if value.name == "read" and temporary_place(value.args.at(0)):
+      return value
+  operation("copy", value.span, ty: value.ty, args: [value])
+
+// A chain on a fresh receiver can move its result into the destination.
+// Following a borrowed place through the same chain still needs a copy.
+fn temporary_place(value: IR) -> bool
+  if value.kind == "runtime" and value.name == "cell":
+    return true
+  if value.kind != "block" or value.args.is_empty():
+    return false
+  let last = value.args.at(value.args.len() - 1)
+  if last.kind != "get":
+    return false
+  for item in value.args:
+    if item.kind == "set" and item.slot == last.slot:
+      return temporary_place(item.args.at(0))
+  false
+
+pub fn as_place(value: IR) -> IR
+  if value.kind == "runtime" and value.name == "read":
+    return value.args.at(0)
+  if value.kind == "runtime" and value.name == "field":
+    let parent = as_place(value.args.at(0))
+    if parent.ty == "$place":
+      return operation("lens", value.span, ty: "$place", args: [parent], labels: value.labels)
+  unit(value.span)
+
+// Defaults belong to a declaration. They survive copying a known
+// function or moving it out of a block, but a closed annotation erases
+// the identity. Field projections and returns carry only the function type.
+pub fn callable(body: Body, value: IR) -> i32
+  if value.limit != "" and not has_name(type_args(value.limit), "open"):
+    return -1
+  if value.kind == "get":
+    return body.flow.callables[value.slot] ?? -1
+  if value.kind == "block" and not value.args.is_empty():
+    return callable(body, value.args.at(value.args.len() - 1))
+  if value.kind == "runtime":
+    if value.name == "closure" and value.args.is_empty():
+      return value.slot
+    if value.name == "read":
+      return callable(body, value.args.at(0))
+  -1
+
+pub fn declare_local(~w: World, ~body: Body, {
+  name: String, ty: String, span: Span, value: IR, mutable: bool
+}) -> IR
+  if name != "_" and binding(body, name) >= body.scope:
+    fail(~w.types, span, message: "Duplicate local binding " + name)
+  let input = snapshot(value)
+  let initial = if mutable then: operation("cell", span, ty: "$place", args: [input]) else: input
+  let slot = allocate(~body, initial.ty)
+  let closure = not mutable and value.kind == "runtime" and value.name == "closure"
+  if base_name(ty) == "#fn":
+    let id = callable(body, value)
+    if id >= 0 and w.targets.at(id).origin >= 0:
+      for param in w.targets.at(id).decl.params:
+        if param.initial.kind != "missing":
+          body.flow.callables[slot] = id
+          break
+  if closure or not body.flow.handlers.is_empty():
+    body.flow.sources[slot] = initial
+  body.vars.push(Local { name, ty, slot, mutable, span })
+  set_slot(slot, initial)
+
+pub fn parameter_type(~types: Types, param: Parameter, {
+  decl: Decl, bindings: Dict<String, String>
+}) -> String
+  var raw = param.ty
+  if raw == "" and param.name == "self":
+    if bindings.contains("$self"):
+      return bindings["$self"] ?? "never"
+    raw = decl.owner
+  if raw == "":
+    fail(~types, param.span, message: "Expected a type for parameter " + param.name)
+    return "never"
+  let ty = type_for(~types, raw, module: decl.module, span: param.span, bindings: bindings)
+  if param.optional:
+    return library_type(~types, "Optional", args: [ty], span: param.span)
+  ty
+
+pub fn register(~w: World, index: i32, { bindings: Dict<String, String>, exports: Array<String> = [] }) -> i32
+  let decl = w.types.graph.declarations.at(index)
+  var args = Array<String>()
+  for name in decl.generics.names:
+    let arg = bindings[name] ?? ""
+    if arg == "":
+      fail(~w.types, decl.span, message: "Cannot infer type argument " + name)
+    args.push(arg)
+  if bindings.contains("$self"):
+    args.push(bindings["$self"] ?? "")
+  let key = decimal(index) + ":" + join_text(args, ",")
+  if w.indices.contains(key):
+    return w.indices[key] ?? -1
+  // A recursive edge may change specialization. Stop a growing chain
+  // before constructing an unbounded family of ever deeper types.
+  if decl.generics.names.len() > 0:
+    var cursor = w.current
+    var growth = 0
+    while cursor >= 0:
+      let prior = w.targets.at(cursor)
+      if prior.origin == index:
+        for name in decl.generics.names:
+          let actual = bindings[name] ?? ""
+          let before = prior.bindings[name] ?? ""
+          if actual != before and includes_type(actual, before):
+            growth += 1
+            break
+        if growth >= 5:
+          fail(~w.types, decl.span, message: "Unbounded recursive specialization of " + decl.name)
+          return cursor
+      cursor = w.parents.at(cursor)
+  var params = Array<String>()
+  for param in decl.params:
+    let ty = parameter_type(~w.types, param, decl: decl, bindings: bindings)
+    params.push(ty)
+  if decl.explicit_row:
+    resolve_row(~w.types, decl.row, explicit: true, module: decl.module, span: decl.span, bindings: bindings)
+  let result = type_for(~w.types, decl.result, module: decl.module, span: decl.span, bindings: bindings)
+  let output = if result == "~self" then: "void" else: result
+  var scope = bindings
+  var i = 0
+  for raw in decl.generics.bounds:
+    if raw != "":
+      let bound = type_for(~w.types, raw, module: decl.module, span: decl.span, bindings: bindings)
+      scope["$bound:" + args.at(i)] = bound
+    i += 1
+  let target = Target { origin: index, boundary: local_scope(), decl, bindings: scope, params, result: output, exports, state: 0, flow: empty_flow() }
+  let id = enqueue(~w, target)
+  w.indices[key] = id
+  id
+
+pub fn enqueue(~w: World, target: Target) -> i32
+  let index = w.targets.len()
+  let d = target.decl
+  let id = "$fn." + decimal(index) + "." + d.name
+  var params = Array<String>()
+  var i = 0
+  while i < target.params.len():
+    let ty = if d.params.at(i).mutable then: "$place" else: target.params.at(i)
+    params.push(ty)
+    i += 1
+  w.parents.push(w.current)
+  w.targets.push(target)
+  w.functions.push(FunctionView {
+    id, name: debug_name(d), exports: target.exports, span: d.span, params, locals: [],
+    result: target.result, effects: [], suspending: false, body: unit(d.span)
+  })
+  index
+
+fn debug_name(d: Decl) -> String
+  var name = d.module
+  if d.owner != "":
+    name += "::" + d.owner
+  if name == "" then: d.name else: name + "::" + d.name

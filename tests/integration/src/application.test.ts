@@ -1,3 +1,4 @@
+import { sdk } from "../../sdk.js";
 import { Window } from "happy-dom";
 import { expect, it } from "vitest";
 import { hydrateReadingRoom } from "../../../examples/reading-room/client.js";
@@ -6,7 +7,7 @@ import { serveReadingRoom } from "../../../examples/reading-room/server.js";
 // Compile the full application once. The API, HTML and event all share a live
 // listener and exercise the same route registrations the example starts.
 it("runs the Reading Room API and hydrates its live loan preview", async () => {
-  const server = await serveReadingRoom({ port: 0, optimize: true });
+  const server = await serveReadingRoom({ port: 0, optimize: true }, sdk);
   const get = (path: string) => fetch(new URL(path, server.url));
   try {
     expect(await (await get("/api/books/2")).json()).toEqual({

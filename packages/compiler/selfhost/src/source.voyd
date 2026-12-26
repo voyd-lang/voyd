@@ -1,0 +1,99 @@
+//! The compiler's public input and diagnostic types. All offsets are UTF-16.
+pub obj SourceFile { file: String, source: String }
+pub obj Span { file: String, start: i32, end: i32 }
+pub obj Diagnostic { code: String, phase: String, severity: String, message: String, span: Span, expectedEnd?: String }
+pub obj Compilation { success: bool, wasm: Bytes, diagnostics: Array<Diagnostic> }
+
+pub fn origin(file: String) -> Span = Span { file, start: 0, end: 0 }
+
+pub fn through(first: Span, last: Span) -> Span
+  Span { file: first.file, start: first.start, end: last.end }
+
+pub fn error(span: Span, { code: String, message: String, expected_end?: String }) -> Diagnostic
+  var phase = "type"
+  if code == "parse" or prefix(code, "parse."):
+    phase = "parse"
+  if code == "resolve" or prefix(code, "resolve."):
+    phase = "resolve"
+  if code == "emit" or prefix(code, "emit."):
+    phase = "emit"
+  Diagnostic { code, phase, message, span, severity: "error", expectedEnd: expected_end }
+
+pub fn prefix(text: String, head: String) -> bool
+  if text.byte_len() < head.byte_len():
+    return false
+  let a = text.to_bytes()
+  let b = head.to_bytes()
+  var i = 0
+  while i < b.len():
+    if a.at(i) != b.at(i):
+      return false
+    i += 1
+  true
+
+pub fn part(text: String, { start: i32, end: i32 }) -> String
+  text.slice(bytes: start, len: end - start).to_string()
+
+// Source text is valid UTF-8. The caller supplies the initial byte and
+// leaves the cursor at the next byte, ready to consume any continuation.
+pub fn scalar_at(bytes: Bytes, ~i: i32, { lead: i32 }) -> i32
+  if lead < 128:
+    return lead
+  var code = if lead >= 240 then: lead % 8 else: if lead >= 224 then: lead % 16 else: lead % 32
+  while i < bytes.len() and bytes.at(i) >= 128 and bytes.at(i) < 192:
+    code = code * 64 + bytes.at(i) % 64
+    i += 1
+  code
+
+pub fn decoded(bytes: Bytes) -> String
+  match from_utf8(bytes)
+    Ok { value }: value
+    Err: panic("Invalid compiler UTF-8")
+
+pub fn decimal(n: i32) -> String
+  if n == 0:
+    return "0"
+  var v = n
+  var digits = ""
+  while v != 0:
+    var digit = v % 10
+    if digit < 0:
+      digit = -digit
+    digits = part("0123456789", start: digit, end: digit + 1) + digits
+    v = v / 10
+  if n < 0 then: "-" + digits else: digits
+
+pub fn digit_value(c: i32) -> i32
+  if c >= 48 and c <= 57:
+    return c - 48
+  if c >= 65 and c <= 70:
+    return c - 55
+  if c >= 97 and c <= 102:
+    return c - 87
+  -1
+
+pub fn has_name(names: Array<String>, name: String) -> bool
+  for item in names:
+    if item == name:
+      return true
+  false
+
+pub fn join_text(parts: Array<String>, separator: String) -> String
+  var text = ""
+  var i = 0
+  while i < parts.len():
+    if i > 0:
+      text += separator
+    text += parts.at(i)
+    i += 1
+  text
+
+pub fn before(left: String, right: String) -> bool
+  let a = left.to_bytes()
+  let b = right.to_bytes()
+  var i = 0
+  while i < a.len() and i < b.len():
+    if a.at(i) != b.at(i):
+      return a.at(i) < b.at(i)
+    i += 1
+  a.len() < b.len()

@@ -1,0 +1,31 @@
+#!no_prelude
+use std::json
+use std::meta::{ RecordShape, shape_of }
+use std::result::{ Ok, Err }
+
+pub obj Array { n: i32 }
+
+trait Event
+  fn tick(self) -> i32
+
+obj 'fn'<T> { read: fn(): Event -> T }
+obj FixedArray { action: 'fn'<i32> }
+
+fn invoke(packet: FixedArray): Event -> i32 = packet.action.read()
+
+pub fn callback() -> i32
+  let packet = FixedArray { action: 'fn'<i32> { read: () => Event::tick() } }
+  try
+    invoke(packet)
+  Event::tick(tail):
+    tail(42)
+
+pub fn main() -> i32
+  if not (shape_of<Array>().root is RecordShape):
+    return -1
+  match json::encode<Array>(Array { n: 42 })
+    Err: -2
+    Ok { value }:
+      match json::decode<Array>(value)
+        Err: -3
+        Ok { value }: value.n

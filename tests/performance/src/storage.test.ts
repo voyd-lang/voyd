@@ -1,12 +1,8 @@
 import { writeFile } from "node:fs/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import {
-  createSdk,
-  type CompileSuccessResult,
-  type Metrics,
-} from "@voyd-lang/sdk";
+import type { CompileSuccessResult, Metrics } from "@voyd-lang/sdk";
+import { sdk } from "../../sdk.js";
 
-const sdk = createSdk();
 const sizes = [128, 8192];
 const workloads = [false, true].flatMap((snapshot) =>
   [false, true].map((chain) => ({
@@ -30,7 +26,7 @@ const timings: {
 }[] = [];
 
 describe.each([false, true])("Wasm counters (optimize=%s)", (optimize) => {
-  let program: CompileSuccessResult;
+  let program: CompileSuccessResult<unknown>;
   beforeAll(async () => {
     program = await build({
       source: workloadsSource(),

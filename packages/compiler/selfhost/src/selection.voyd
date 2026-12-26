@@ -1,0 +1,390 @@
+//! Overload search is speculative. Do not allocate locals or publish a
+//! specialization until the labels, receiver and known arguments agree.
+use src::context::{ Body, binding }
+use src::inference::infer_from
+use src::keys::derives
+use src::modules::{ declarations, resolve, type_index }
+use src::names::{
+  after, applied, base_name, bind_names, field_key, includes_type, numeric, primitive, substitute,
+  type_args
+}
+use src::numbers::number_parts
+use src::relations::{ Bindings, bounded, parents, pattern, receivers }
+use src::source::{ has_name, prefix }
+use src::syntax::{ Decl, Expr }
+use src::types::{ Types, describe, field_index, nominal_key }
+use src::unification::Equation
+
+pub obj Candidate {
+  index: i32, score: i32, trait_id: String, ambiguous: bool, positions: Array<i32>, bindings: Dict<String, String>
+}
+
+pub fn missing_candidate() -> Candidate
+  Candidate { index: -1, score: -1, trait_id: "", ambiguous: false, positions: [], bindings: Dict<String, String>() }
+
+pub fn hint(body: Body, value: Expr) -> String
+  if value.kind == "loan" or (value.kind == "block" and value.items.len() == 1) or value.kind == "unary":
+    return hint(body, value.items.at(0))
+  if value.kind == "name":
+    let index = binding(body, value.name)
+    if index >= 0:
+      return body.vars.at(index).ty
+  if value.kind == "number":
+    return number_parts(value.name).ty
+  if value.kind == "string" or value.kind == "text":
+    return "String"
+  if value.kind == "bool":
+    return "bool"
+  if value.kind == "void":
+    return "void"
+  ""
+
+pub fn argument_hint(types: Types, body: Body, { value: Expr }) -> String
+  if value.kind == "binary" and has_name(["..", "..=", "..<"], value.name):
+    let a = argument_hint(types, body, value: value.items.at(0))
+    let b = argument_hint(types, body, value: value.items.at(1))
+    let ty = if a != "" then: a else: if b != "" then: b else: "i32"
+    return applied("Range", [ty])
+  if value.kind == "binary" and has_name(["+", "-", "*", "/", "%"], value.name):
+    let left = argument_hint(types, body, value: value.items.at(0))
+    if left != "":
+      return left
+    return argument_hint(types, body, value: value.items.at(1))
+  if value.kind == "tuple":
+    var args = Array<String>()
+    for part in value.items:
+      var ty = argument_hint(types, body, value: part)
+      if ty == "" and part.kind == "number":
+        ty = if number_parts(part.name).whole then: "i32" else: "f64"
+      if ty == "":
+        return ""
+      args.push(ty)
+    return applied("#tuple", args)
+  if value.kind == "record" and value.name != "":
+    let key = resolve(types.graph, body.module, name: base_name(value.name))
+    let index = type_index(types.graph, key)
+    if index >= 0 and types.graph.declarations.at(index).generics.names.len() == 0:
+      return nominal_key(types.graph, index)
+  if value.kind == "field":
+    let receiver = argument_hint(types, body, value: value.items.at(0))
+    let info = describe(types, receiver)
+    let index = field_index(info, value.name)
+    if index >= 0:
+      return info.fields.at(index).ty
+  if value.kind == "call" and value.items.at(0).kind == "name":
+    let name = value.items.at(0).name
+    let key = resolve(types.graph, body.module, name: name)
+    let ids = declarations(types.graph, key)
+    if ids.len() > 0:
+      let result = types.graph.declarations.at(ids.at(0)).result
+      if primitive(result) or (type_args(result).len() > 0 and types.graph.declarations.at(ids.at(0)).generics.names.len() == 0):
+        for id in ids:
+          if types.graph.declarations.at(id).result != result:
+            return ""
+        return pattern(types.graph, types.graph.declarations.at(ids.at(0)), raw: result)
+  hint(body, value)
+
+pub fn bind_arguments(d: Decl, labels: Array<String>) -> Array<i32>
+  var positions = Array<i32>()
+  var i = 0
+  while i < d.params.len():
+    positions.push(-1)
+    i += 1
+  var written = 0
+  for label in labels:
+    var found = false
+    var j = 0
+    while j < d.params.len():
+      if positions.at(j) < 0 and d.params.at(j).label == label:
+        positions[j] = written
+        found = true
+        break
+      j += 1
+    if not found:
+      return [-2]
+    written += 1
+  i = 0
+  while i < positions.len():
+    let param = d.params.at(i)
+    if positions.at(i) < 0 and not param.optional and param.initial.kind == "missing":
+      return [-2]
+    i += 1
+  positions
+
+pub obj Receiver { bindings: Bindings, rank: i32, trait_id: String }
+
+pub fn potential(types: Types, decl: Decl, {
+  receiver: String, static: bool, module: String, qualifier: String,
+  positions: Array<i32> = [], hints: Array<String> = [], written: Array<Expr> = [],
+  expected: Array<String> = []
+}) -> Array<Receiver>
+  let empty = Dict<String, String>()
+  if decl.owner == "":
+    if static or qualifier != "":
+      return []
+    return [Receiver { bindings: empty, rank: 1, trait_id: "" }]
+  let self = decl.params.len() > 0 and decl.params.at(0).name == "self"
+  if self == static or receiver == "":
+    return []
+  let graph = types.graph
+  var choices = Array<Receiver>()
+  if decl.kind == "requirement":
+    // An abstract receiver obtains static requirements directly from
+    // its bounds. Only instance methods need a dynamic dispatch table.
+    if not self and describe(types, receiver).kind != "parameter":
+      return []
+    let owner = decl.module + "::" + decl.owner
+    let index = type_index(graph, owner)
+    if index < 0:
+      return []
+    let id = nominal_key(graph, index)
+    let formal = graph.declarations.at(index).generics.names
+    for parent in parents(types, receiver):
+      if base_name(parent) == id and (qualifier == "" or parent == qualifier):
+        var bindings = bind_names(formal, type_args(parent))
+        bindings["$self"] = if self then: parent else: receiver
+        choices.push(Receiver { bindings, rank: 110, trait_id: parent })
+    // Derived Eq and Hash go through the requirement's real labels,
+    // argument types and permissions, just like an explicit implementation.
+    if choices.is_empty() and decl.module == "std::traits" and (id == "Eq" or id == "Hash"):
+      let trait_id = applied(id, [receiver])
+      if (qualifier == "" or qualifier == trait_id) and derives(types, receiver, trait: id):
+        var bindings = bind_names(formal, [receiver])
+        bindings["$self"] = receiver
+        choices.push(Receiver { bindings, rank: 20, trait_id })
+    // A concrete conformer can inherit a default body. Preserve the
+    // concrete self type while specializing the trait's type parameters.
+    if choices.len() == 0 and decl.body.kind != "missing":
+      for impl_id in graph.implementations:
+        let implementation = graph.declarations.at(impl_id)
+        if implementation.trait_name == "":
+          continue
+        let trait = pattern(graph, implementation, raw: implementation.trait_name)
+        if base_name(trait) != id:
+          continue
+        for solution in receivers(types, implementation, actual: receiver, required: qualifier):
+          let instance = substitute(trait, solution)
+          if (qualifier == "" or qualifier == instance) and bounded(types, implementation, bindings: solution):
+            var bindings = bind_names(formal, type_args(instance))
+            bindings["$self"] = receiver
+            choices.push(Receiver { bindings, rank: 30, trait_id: instance })
+    return choices
+  let actual = base_name(receiver)
+  let root = base_name(decl.owner)
+  let blanket = has_name(decl.generics.names, root)
+  if primitive(root) and actual != root:
+    return []
+  if not primitive(root) and not blanket and not prefix(root, "#"):
+    let index = type_index(graph, resolve(graph, decl.module, name: root))
+    if index < 0:
+      return []
+    if graph.declarations.at(index).kind != "type" and nominal_key(graph, index) != actual:
+      return []
+    let origin = graph.declarations.at(index).module
+    if decl.module != module and decl.module != origin and not graph.trusted.contains(decl.module) and qualifier == "":
+      if not graph.extensions.contains(module + " " + decl.module) and not has_name(["Eq", "Hash"], base_name(decl.trait_name)):
+        return []
+  var evidence = Array<Equation>()
+  var keys = Array<String>()
+  if receiver.contains("#union") or receiver.contains("#intersection") or decl.owner.contains("#union"):
+    let owner = pattern(graph, decl, raw: decl.owner)
+    var i = -1
+    for param in decl.params:
+      i += 1
+      if param.name == "self":
+        continue
+      let formal = pattern(graph, decl, raw: param.ty)
+      for name in decl.generics.names:
+        if includes_type(formal, name) and includes_type(owner, name) and not has_name(keys, name):
+          keys.push(name)
+      let pos = positions[i] ?? -1
+      if pos >= 0 and not param.mutable and not param.optional:
+        collect_evidence(~evidence, formal, actual: hints.at(pos), arg: written.at(pos))
+      if i + 1 < expected.len():
+        var ty = expected.at(i)
+        let label = field_key(ty)
+        if label != "":
+          ty = after(ty, label.byte_len() + 1)
+        if prefix(ty, "~") or prefix(ty, "?"):
+          ty = after(ty, 1)
+        if ty != "#infer":
+          evidence.push(Equation { formal, actual: ty })
+  var options = receivers(types, decl, actual: receiver, required: qualifier, evidence: evidence, keys: keys)
+  if options.len() == 0 and static and type_args(receiver).len() == 0 and type_args(decl.owner).len() > 0:
+    options.push(empty)
+  for bindings in options:
+    var rank = if decl.trait_name == "" then: 100 else: if blanket then: 40 else: 70
+    if decl.module == module:
+      rank += 20
+    if not graph.trusted.contains(decl.module):
+      rank += 5
+    let id = substitute(pattern(graph, decl, raw: decl.trait_name), bindings)
+    if qualifier == "" or id == qualifier:
+      choices.push(Receiver { bindings, rank, trait_id: id })
+  choices
+
+// Tuple members can disambiguate independently. A literal needing a
+// contextual type cannot rule out, for example, an i64 alternative.
+fn collect_evidence(~evidence: Array<Equation>, formal: String, { actual: String, arg: Expr }) -> void
+  if actual == "" or actual == "never" or formal == "" or arg.kind == "lambda":
+    return
+  if base_name(formal) == "#tuple" and base_name(actual) == "#tuple":
+    let inputs = type_args(formal)
+    let values = type_args(actual)
+    if inputs.len() == values.len() and (arg.kind != "tuple" or inputs.len() == arg.items.len()):
+      var i = 0
+      for input in inputs:
+        let item = if arg.kind == "tuple" then: arg.items.at(i) else: arg
+        collect_evidence(~evidence, input, actual: values.at(i), arg: item)
+        i += 1
+    return
+  if arg.kind == "number" and number_parts(arg.name).ty == "":
+    return
+  if has_name(["name", "record", "string", "bool", "void", "number"], arg.kind):
+    evidence.push(Equation { formal, actual })
+
+pub fn named(types: Types, body: Body, { name: String, receiver: String, static: bool }) -> Array<i32>
+  let graph = types.graph
+  var choices = Array<i32>()
+  if receiver != "":
+    choices = graph.methods[name] ?? Array<i32>()
+  if not static:
+    let key = resolve(graph, body.module, name: name)
+    for index in declarations(graph, key):
+      if not choices.contains(index):
+        choices.push(index)
+  choices
+
+pub fn choose(types: Types, body: Body, {
+  name: String, receiver: String, static: bool, qualifier: String = "",
+  hints: Array<String>, labels: Array<String>, written: Array<Expr>, explicit: Array<String>
+}) -> Candidate
+  let choices = named(types, body, name: name, receiver: receiver, static: static)
+  let options = candidates(types, body, choices: choices, receiver: receiver, static: static, qualifier: qualifier,
+    hints: hints, labels: labels, written: written, explicit: explicit)
+  var best = missing_candidate()
+  for trial in options:
+    if trial.score == best.score:
+      best.ambiguous = true
+    if trial.score > best.score:
+      best = trial
+  best
+
+pub fn candidates(types: Types, body: Body, {
+  choices: Array<i32>, receiver: String, static: bool, qualifier: String,
+  hints: Array<String>, labels: Array<String>, written: Array<Expr>, explicit: Array<String>, request: bool = false
+}) -> Array<Candidate>
+  let graph = types.graph
+  var result = Array<Candidate>()
+  for index in choices:
+    let decl = graph.declarations.at(index)
+    if decl.kind != "requirement" and (request or decl.kind != "fn"):
+      continue
+    let positions = bind_arguments(decl, labels)
+    if positions.len() > 0 and positions.at(0) == -2:
+      continue
+    let options = potential(types, decl, receiver: receiver, static: static, module: body.module,
+      qualifier: qualifier, positions: positions, hints: hints, written: written)
+    for option in options:
+      var receiver_option = option
+      if request:
+        // The synthetic receiver of a request has no overload priority.
+        receiver_option.rank = 1
+      var trial = score(types, decl, index: index, option: receiver_option, hints: hints, positions: positions,
+        written: written, explicit: explicit, receiver: receiver, static: static)
+      if trial.index < 0:
+        continue
+      let bound = body.bindings["$bound:" + receiver] ?? ""
+      if bound != "" and trial.trait_id != "" and has_name(parents(types, bound), trial.trait_id):
+        trial.score += 100
+      result.push(trial)
+  result
+
+fn score(types: Types, decl: Decl, {
+  index: i32, option: Receiver, receiver: String, static: bool,
+  hints: Array<String>, positions: Array<i32>, written: Array<Expr>, explicit: Array<String>
+}) -> Candidate
+  let generics = decl.generics.names
+  var rank = option.rank
+  var bindings = option.bindings
+  let method = decl.owner != ""
+  if explicit.len() > 0:
+    var unbound = Array<String>()
+    for name in generics:
+      if not bindings.contains(name):
+        unbound.push(name)
+    if explicit.len() != unbound.len():
+      return missing_candidate()
+    var i = 0
+    while i < explicit.len():
+      bindings[unbound.at(i)] = explicit.at(i)
+      i += 1
+  var i = 0
+  while i < positions.len():
+    let pos = positions.at(i)
+    let param = decl.params.at(i)
+    i += 1
+    if pos < 0:
+      continue
+    let arg = written.at(pos)
+    if param.mutable != (arg.kind == "loan") and not (pos == 0 and receiver != "" and not static):
+      return missing_candidate()
+    var ty = hints.at(pos)
+    if param.optional and (base_name(ty) == "Optional" or base_name(ty) == "Some"):
+      ty = type_args(ty)[0] ?? ""
+    let formal = param.ty
+    if formal == "":
+      continue
+    var known = bindings[formal] ?? formal
+    if ty != "" and known == formal and not primitive(formal) and not has_name(generics, formal):
+      known = substitute(pattern(types.graph, decl, raw: formal), bindings)
+    if arg.kind == "lambda" and base_name(known) == "#fn":
+      let arity = type_args(known).len()
+      if arg.items.len() > arity:
+        return missing_candidate()
+      if arg.items.len() == arity:
+        rank += 2
+    if ty != "" and ty != "never":
+      if base_name(ty) == "#fn" and base_name(known) == "#fn":
+        if type_args(ty).len() != type_args(known).len():
+          return missing_candidate()
+        rank += 2
+      if primitive(known) and known != ty and not param.optional:
+        return missing_candidate()
+      if known == ty:
+        rank += 4
+      if base_name(formal) == "#tuple" and base_name(ty) == "#tuple":
+        let normalized = substitute(pattern(types.graph, decl, raw: formal), bindings)
+        let desired = type_args(normalized)
+        let actual = type_args(ty)
+        if desired.len() == actual.len():
+          var k = 0
+          while k < desired.len():
+            if desired.at(k) == actual.at(k):
+              rank += 4
+            if numeric(desired.at(k)) and numeric(actual.at(k)):
+              rank += 2
+            if primitive(desired.at(k)) and not primitive(actual.at(k)):
+              return missing_candidate()
+            k += 1
+      if bindings.contains(formal) and known != ty and not param.optional and
+        describe(types, known).kind == "object" and describe(types, ty).kind == "object":
+        return missing_candidate()
+      if base_name(known) == base_name(ty):
+        rank += 2
+      if not bindings.contains(formal):
+        infer_from(~bindings, types, decl: decl, raw: formal, actual: ty)
+    let literal = if arg.kind == "unary" and arg.name == "-" then: arg.items.at(0) else: arg
+    if literal.kind == "number" and ty == "":
+      let parts = number_parts(literal.name)
+      if not parts.whole and (known == "i32" or known == "i64"):
+        return missing_candidate()
+      if known == (if parts.whole then: "i32" else: "f64"):
+        rank += 3
+      if numeric(known):
+        rank += 1
+    if not has_name(generics, formal) or bindings.contains(formal) and method and has_name(type_args(decl.owner), formal):
+      rank += 1
+  if method and not prefix(decl.module, "std::") and not bounded(types, decl, bindings: bindings):
+    return missing_candidate()
+  Candidate { index, score: rank, trait_id: option.trait_id, positions, bindings, ambiguous: false }

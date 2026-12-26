@@ -109,6 +109,13 @@ export function publicExternals(
   for (const fn of analysis.view?.functions ?? []) {
     if (fn.exportedExternal) ids.add(fn.exportedExternal);
   }
+  return selectExternals(ids, functions);
+}
+
+export function selectExternals(
+  ids: ReadonlySet<string>,
+  functions: VoydExternalFunctionContract[],
+) {
   return functions.filter((fn) =>
     ids.has(externalFunctionKey(fn.interfaceId, fn.functionName)),
   );
@@ -123,29 +130,38 @@ export function capabilityDeclarations({
   CompileSuccessResult,
   "analysis" | "artifact"
 >): CapabilityDeclaration[] {
-  return (analysis.view?.capabilities ?? []).map(
-    ({ name, id, unsupported, operations }) => {
-      if (unsupported.length)
-        throw new TypeError(
-          `Cannot generate ${name}. Expected concrete, immutable operations with declared results for ${unsupported.join(", ")}`,
-        );
-      return {
-        name,
-        id,
-        operations: operations.map((member) => {
-          try {
-            const contract = operationContract(artifact, member.operation);
-            return { name: member.name, arguments: member.arguments, contract };
-          } catch (error) {
-            throw new TypeError(
-              `Cannot generate ${name}.${member.name}. ${String(error)}`,
-              { cause: error },
-            );
-          }
-        }),
-      };
-    },
-  );
+  return bindCapabilities(analysis.view?.capabilities ?? [], artifact);
+}
+
+export type PublicCapabilities = NonNullable<
+  NonNullable<CompileSuccessResult["analysis"]["view"]>["capabilities"]
+>;
+
+export function bindCapabilities(
+  capabilities: PublicCapabilities,
+  artifact: CompileSuccessResult["artifact"],
+): CapabilityDeclaration[] {
+  return capabilities.map(({ name, id, unsupported, operations }) => {
+    if (unsupported.length)
+      throw new TypeError(
+        `Cannot generate ${name}. Expected concrete, immutable operations with declared results for ${unsupported.join(", ")}`,
+      );
+    return {
+      name,
+      id,
+      operations: operations.map((member) => {
+        try {
+          const contract = operationContract(artifact, member.operation);
+          return { name: member.name, arguments: member.arguments, contract };
+        } catch (error) {
+          throw new TypeError(
+            `Cannot generate ${name}.${member.name}. ${String(error)}`,
+            { cause: error },
+          );
+        }
+      }),
+    };
+  });
 }
 
 /** Standalone TypeScript for consumers that do not build an adapter. */

@@ -1,0 +1,5 @@
+#!no_prelude
+obj Optional<T> { value: T }
+
+pub fn read(item: Optional<i32>) -> i32
+  item ?? 42

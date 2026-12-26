@@ -1,0 +1,377 @@
+//! Layout stays on the following token. Delimiters and blocks can therefore
+//! apply different newline rules without inserting synthetic indentation.
+use src::identifiers::is_identifier
+use src::source::{
+  Diagnostic, SourceFile, Span, decoded, digit_value, error, has_name, join_text, part
+}
+
+pub obj Token { kind: String, text: String, span: Span, line: i32, indent: i32, doc: String, module_doc: String }
+pub obj Lexed { tokens: Array<Token>, diagnostics: Array<Diagnostic> }
+
+pub fn lex(input: SourceFile) -> Lexed
+  let data = input.source.to_bytes()
+  var s = Scanner {
+    input, data, doc: "", module_docs: [], doc_line: -1, pos: 0, units: 0, line: 1, indent: 0, margin: true, line_start: 0, tabbed: false,
+    tokens: Array<Token>(capacity: data.len() / 4), diagnostics: Array<Diagnostic>()
+  }
+  if peek(s, 0) == 239 and peek(s, 1) == 187 and peek(s, 2) == 191:
+    s.pos = 3
+    s.units = 1
+    s.line_start = 1
+  scan(~s, depth: 0)
+  let end = s.units
+  emit(~s, kind: "eof", text: "", start: end)
+  Lexed { tokens: s.tokens, diagnostics: s.diagnostics }
+
+obj Scanner {
+  input: SourceFile, data: Bytes, doc: String, module_docs: Array<String>, doc_line: i32, pos: i32, units: i32, line: i32, indent: i32,
+  margin: bool, line_start: i32, tabbed: bool, tokens: Array<Token>, diagnostics: Array<Diagnostic>
+}
+
+fn peek(s: Scanner, offset: i32) -> i32
+  let i = s.pos + offset
+  if i >= s.data.len() then: -1 else: s.data.at(i)
+
+fn step(~s: Scanner) -> i32
+  let c = peek(s, 0)
+  if c >= 0:
+    s.pos += 1
+    if c < 128 or c >= 192:
+      s.units += 1
+    if c >= 240:
+      s.units += 1
+  c
+
+fn location(s: Scanner, start: i32) -> Span
+  Span { file: s.input.file, start, end: s.units }
+
+fn invalid(~s: Scanner, { start: i32, message: String, width: i32 = -1 }) -> void
+  if s.diagnostics.len() == 0:
+    var span = location(s, start)
+    if width >= 0:
+      span.end = start + width
+    let d = error(span, code: "parse", message: message)
+    s.diagnostics.push(d)
+
+fn emit(~s: Scanner, { kind: String, text: String, start: i32 }) -> void
+  let doc = if s.doc_line + 1 == s.line then: s.doc else: ""
+  let module_doc = join_text(s.module_docs, "\n")
+  let token = Token { kind, text, span: location(s, start), line: s.line, indent: s.indent, doc, module_doc }
+  if not s.module_docs.is_empty():
+    s.module_docs.clear()
+  s.tokens.push(token)
+  s.doc = ""
+  s.doc_line = -1
+
+fn digit(c: i32) -> bool = c >= 48 and c <= 57
+
+fn letter(c: i32) -> bool
+  c == 95 or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c >= 128
+
+fn scan(~s: Scanner, { depth: i32, tag: bool = false }) -> bool
+  var braces = 0
+  while s.pos < s.data.len() and s.diagnostics.len() == 0:
+    let from = s.pos
+    let start = s.units
+    let c = step(~s)
+    if c == 10 or c == 13:
+      if c == 13 and peek(s, 0) == 10:
+        step(~s)
+      new_line(~s)
+      continue
+    if c == 32 or c == 9:
+      if s.margin:
+        if c == 9:
+          s.tabbed = true
+        s.indent += 1
+      continue
+    if c == 47 and peek(s, 0) == 47:
+      let documentation = peek(s, 1) == 47
+      let module_comment = peek(s, 1) == 33
+      while s.pos < s.data.len() and peek(s, 0) != 10 and peek(s, 0) != 13:
+        step(~s)
+      if documentation or module_comment:
+        var begin = from + 3
+        if begin < s.pos and s.data.at(begin) == 32:
+          begin += 1
+        let line = part(s.input.source, start: begin, end: s.pos)
+        if module_comment:
+          s.module_docs.push(line)
+        else:
+          s.doc = if s.doc_line + 1 == s.line then: s.doc + "\n" + line else: line
+          s.doc_line = s.line
+      continue
+    if s.tabbed or s.indent % 2 != 0:
+      let span = Span { file: s.input.file, start: s.line_start, end: s.line_start + s.indent }
+      s.diagnostics.push(error(span, code: "parse", message: "Indentation must use two spaces per block"))
+      return false
+    s.margin = false
+    var kind = "syntax"
+    if c == 60 and peek(s, 0) != 61 and starts_markup(s):
+      markup(~s, depth: depth, start: start)
+      continue
+    if c == 34:
+      if depth >= 128:
+        invalid(~s, start: start, message: "String interpolation nesting limit exceeded")
+        return false
+      literal(~s, start: start, depth: depth)
+      continue
+    if c == 39:
+      while s.pos < s.data.len() and peek(s, 0) != 39 and peek(s, 0) != 10 and peek(s, 0) != 13:
+        step(~s)
+      if peek(s, 0) != 39:
+        invalid(~s, start: start, width: 1, message: "Unterminated quoted name")
+        return false
+      if s.pos == from + 1:
+        invalid(~s, start: start, width: 2, message: "A quoted name cannot be empty")
+        return false
+      let name = part(s.input.source, start: from + 1, end: s.pos)
+      step(~s)
+      emit(~s, kind: "quoted", text: name, start: start)
+      continue
+    if letter(c):
+      kind = "word"
+      while letter(peek(s, 0)) or digit(peek(s, 0)):
+        step(~s)
+    else:
+      if digit(c):
+        kind = "number"
+        let last = s.tokens.len() - 1
+        let projection = last >= 0 and (s.tokens.at(last).text == "." or s.tokens.at(last).text == "?.")
+        number(~s, first: c, projection: projection, start: start)
+      else:
+        if c == 123:
+          braces += 1
+        if c == 125:
+          braces -= 1
+        let n = peek(s, 0)
+        if c == 46 and n == 46:
+          step(~s)
+          if peek(s, 0) == 46 or peek(s, 0) == 60 or peek(s, 0) == 61:
+            step(~s)
+        else:
+          let eq = c == 43 or c == 45 or c == 42 or c == 47 or c == 37 or c == 61 or c == 33 or c == 60 or c == 62
+          if (n == 61 and eq) or (c == 58 and n == 58) or ((c == 45 or c == 61) and n == 62) or (c == 63 and (n == 63 or n == 46)):
+            step(~s)
+    let text = part(s.input.source, start: from, end: s.pos)
+    if kind == "word" and s.units - start < s.pos - from and not is_identifier(text):
+      invalid(~s, start: start, message: "Invalid identifier " + text)
+      return false
+    emit(~s, kind: kind, text: text, start: start)
+    if tag and c == 62 and braces == 0:
+      return true
+    if depth > 0 and braces < 0:
+      return true
+  false
+
+fn number(~s: Scanner, { first: i32, projection: bool, start: i32 }) -> void
+  var valid = true
+  if projection:
+    while digit(peek(s, 0)):
+      step(~s)
+  else:
+    let lead = peek(s, 0)
+    let hex = first == 48 and (lead == 120 or lead == 88)
+    let based = hex or (first == 48 and (lead == 98 or lead == 66))
+    if based:
+      step(~s)
+      valid = digits(~s, radix: if hex then: 16 else: 2)
+    else:
+      digits(~s, radix: 10, started: true)
+      if peek(s, 0) == 46 and digit(peek(s, 1)):
+        step(~s)
+        digits(~s, radix: 10)
+      if peek(s, 0) == 101 or peek(s, 0) == 69:
+        step(~s)
+        if peek(s, 0) == 45 or peek(s, 0) == 43:
+          step(~s)
+        valid = digits(~s, radix: 10)
+    if peek(s, 0) == 105 or (not based and peek(s, 0) == 102):
+      let a = peek(s, 1)
+      let b = peek(s, 2)
+      if (a == 51 and b == 50) or (a == 54 and b == 52):
+        step(~s)
+        step(~s)
+        step(~s)
+  if not valid or letter(peek(s, 0)) or digit(peek(s, 0)):
+    while letter(peek(s, 0)) or digit(peek(s, 0)):
+      step(~s)
+    let message = if projection then: "Invalid tuple position" else: "Invalid numeric literal or missing separator"
+    invalid(~s, start: start, message: message)
+
+fn digits(~s: Scanner, { radix: i32, started: bool = false }) -> bool
+  var seen = started
+  while true:
+    let gap = seen and peek(s, 0) == 95
+    let value = digit_value(peek(s, if gap then: 1 else: 0))
+    if value < 0 or value >= radix:
+      return seen
+    if gap:
+      step(~s)
+    step(~s)
+    seen = true
+
+fn literal(~s: Scanner, { start: i32, depth: i32 }) -> void
+  emit(~s, kind: "syntax", text: "\"", start: start)
+  var bytes = ByteBuffer()
+  var first = s.units
+  while s.pos < s.data.len() and s.diagnostics.len() == 0:
+    let before = s.units
+    let c = peek(s, 0)
+    if c == 10 or c == 13:
+      break
+    if c == 34 or (c == 36 and peek(s, 1) == 123):
+      let text = decoded(bytes.as_bytes())
+      emit(~s, kind: "piece", text: text, start: first)
+      step(~s)
+      if c == 34:
+        emit(~s, kind: "syntax", text: "\"", start: before)
+        return
+      step(~s)
+      emit(~s, kind: "syntax", text: "$" + "{", start: before)
+      // Leave incomplete interpolations to the parser. A nested call
+      // or index expression may have a more specific missing delimiter.
+      if not scan(~s, depth: depth + 1):
+        return
+      first = s.units
+      bytes = ByteBuffer()
+    else:
+      step(~s)
+      if c == 92:
+        escape_byte(~s, ~bytes, start: before)
+      else:
+        bytes.push(c)
+  invalid(~s, start: start, width: 1, message: "Unterminated string literal")
+
+fn escape_byte(~s: Scanner, ~bytes: ByteBuffer, { start: i32 }) -> void
+  let c = step(~s)
+  if c < 0 or c == 10 or c == 13:
+    invalid(~s, start: start, width: 1, message: "Incomplete escape sequence")
+    return
+  if c == 120 or c == 117:
+    let braced = c == 117 and peek(s, 0) == 123
+    if braced:
+      step(~s)
+    var count = if c == 120 then: 2 else: 4
+    if braced:
+      count = 6
+    var scalar = 0
+    var i = 0
+    while i < count:
+      if braced and peek(s, 0) == 125 and i > 0:
+        break
+      let n = digit_value(step(~s))
+      if n < 0:
+        invalid(~s, start: start, width: 2, message: "Invalid character escape")
+        return
+      scalar = 16 * scalar + n
+      i += 1
+    if braced and step(~s) != 125:
+      invalid(~s, start: start, width: 2, message: "Invalid character escape")
+      return
+    if scalar > 1114111 or (scalar >= 55296 and scalar <= 57343):
+      invalid(~s, start: start, width: 2, message: "Expected a Unicode scalar")
+      return
+    encode_scalar(~bytes, scalar)
+    return
+  if
+    c == 110: bytes.push(10)
+    c == 114: bytes.push(13)
+    c == 116: bytes.push(9)
+    c == 98: bytes.push(8)
+    c == 102: bytes.push(12)
+    c == 48: bytes.push(0)
+    c == 34 or c == 92 or c == 47 or c == 36: bytes.push(c)
+    else: invalid(~s, start: start, width: 2, message: "Unknown escape sequence")
+
+pub fn encode_scalar(~bytes: ByteBuffer, scalar: i32) -> void
+  if scalar < 128:
+    bytes.push(scalar)
+    return
+  if scalar < 2048:
+    bytes.push(192 + scalar / 64)
+  else:
+    if scalar < 65536:
+      bytes.push(224 + scalar / 4096)
+    else:
+      bytes.push(240 + scalar / 262144)
+      bytes.push(128 + scalar / 4096 % 64)
+    bytes.push(128 + scalar / 64 % 64)
+  bytes.push(128 + scalar % 64)
+
+fn starts_markup(s: Scanner) -> bool
+  if s.tokens.len() == 0:
+    return true
+  let last = s.tokens.at(s.tokens.len() - 1)
+  if last.line != s.line:
+    return true
+  if last.kind == "word":
+    return has_name(["return", "if", "match", "while", "in", "not", "and", "or"], last.text)
+  last.kind == "syntax" and has_name([
+    "(", "[", "{", ",", ":", "=>", "=", "+=", "-=", "*=", "/=", "%=",
+    "+", "-", "*", "/", "%", "??", "==", "!=", "<", ">", "<=", ">=", "..", "..<", "..="
+  ], last.text)
+
+fn new_line(~s: Scanner) -> void
+  s.line += 1
+  s.line_start = s.units
+  s.indent = 0
+  s.tabbed = false
+  s.margin = true
+
+fn raw_step(~s: Scanner) -> void
+  let c = step(~s)
+  if c == 10 or c == 13:
+    if c == 13 and peek(s, 0) == 10:
+      step(~s)
+    new_line(~s)
+  else:
+    if (c == 32 or c == 9) and s.margin:
+      if c == 9:
+        s.tabbed = true
+      s.indent += 1
+    else:
+      s.margin = false
+
+// In markup, quotes, slashes, and spaces are text until an embedded
+// expression or a tag opens a nested lexical context.
+fn markup(~s: Scanner, { depth: i32, start: i32 }) -> void
+  if depth >= 128:
+    invalid(~s, start: start, message: "Markup nesting limit exceeded")
+    return
+  emit(~s, kind: "syntax", text: "<", start: start)
+  scan(~s, depth: depth + 1, tag: true)
+  if s.tokens.len() >= 2 and s.tokens.at(s.tokens.len() - 2).text == "/":
+    return
+  while s.pos < s.data.len() and s.diagnostics.len() == 0:
+    let mark = s.units
+    if peek(s, 0) == 60:
+      s.margin = false
+      step(~s)
+      if peek(s, 0) == 47:
+        emit(~s, kind: "syntax", text: "<", start: mark)
+        scan(~s, depth: depth + 1, tag: true)
+        return
+      if peek(s, 0) == 33 and peek(s, 1) == 45 and peek(s, 2) == 45:
+        while s.pos < s.data.len() and not (peek(s, 0) == 45 and peek(s, 1) == 45 and peek(s, 2) == 62):
+          raw_step(~s)
+        if s.pos == s.data.len():
+          invalid(~s, start: start, width: 1, message: "Unterminated HTML comment")
+          return
+        step(~s)
+        step(~s)
+        step(~s)
+      else:
+        markup(~s, start: mark, depth: depth + 1)
+      continue
+    if peek(s, 0) == 123:
+      s.margin = false
+      step(~s)
+      emit(~s, kind: "syntax", text: "{", start: mark)
+      scan(~s, depth: depth + 1)
+      continue
+    let from = s.pos
+    while s.pos < s.data.len() and peek(s, 0) != 60 and peek(s, 0) != 123:
+      raw_step(~s)
+    let text = part(s.input.source, start: from, end: s.pos)
+    emit(~s, kind: "markup", text: text, start: mark)

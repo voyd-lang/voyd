@@ -1,0 +1,128 @@
+//! Refinements attach to a binding, not its spelling. A write through a
+//! wider loan ends the refinement. An exiting arm cannot affect its siblings.
+use src::context::{ Body, Local, binding }
+use src::source::{ Span, has_name }
+use src::syntax::Expr
+use src::types::{ Types, compound, describe }
+use src::view::IR
+
+// A declaration span survives lifting into a prompt even though its slot
+// number changes. The log contains only writes on the current path.
+// Observers also see writes on paths that have already returned.
+pub obj Flow {
+  writes: Array<Span>, observed: Array<Span>, refined: Array<Local>, sources: Dict<i32, IR>,
+  callables: Dict<i32, i32>,
+  handlers: Array<Protection>, preview: bool, guards: Array<Guard>, loops: Array<Iteration>
+}
+pub obj Protection {
+  trait_id: String, index: i32, bindings: Dict<String, String>, writes: Array<Span>
+}
+pub obj Iteration { start: i32, repeats: Array<Span>, exits: Array<Span>, can_break: bool }
+pub obj Guard { span: Span, replaced: Array<Span> }
+pub obj Path { vars: Array<Local>, mark: i32, callables: Dict<i32, i32> }
+
+pub fn empty_flow() -> Flow
+  Flow { writes: [], observed: [], refined: [], sources: Dict<i32, IR>(), callables: Dict<i32, i32>(), handlers: [], preview: false, guards: [], loops: [] }
+
+pub fn checkpoint(b: Body) -> Path = Path { vars: b.vars, mark: b.flow.writes.len(), callables: b.flow.callables }
+
+pub fn restore(~b: Body, saved: Path) -> void
+  b.vars = saved.vars
+  b.flow.callables = saved.callables
+  b.flow.writes.truncate(to: saved.mark)
+
+pub fn changed(~out: Array<Span>, b: Body, { after: i32 }) -> void
+  var i = after
+  while i < b.flow.writes.len():
+    let span = b.flow.writes.at(i)
+    if not out.contains(span):
+      out.push(span)
+    i += 1
+
+pub fn merge_paths(~b: Body, writes: Array<Span>) -> void
+  for span in writes:
+    invalidate(~b, span)
+
+pub fn invalidate(~b: Body, span: Span) -> void
+  b.flow.writes.push(span)
+  if not b.flow.observed.contains(span):
+    b.flow.observed.push(span)
+  var first = ""
+  var i = -1
+  let vars = b.vars
+  for local in vars:
+    i += 1
+    if not local.mutable or local.span != span:
+      continue
+    b.flow.callables.remove(local.slot)
+    if first == "":
+      first = local.ty
+    if first != local.ty:
+      var next = local
+      next.ty = first
+      b.vars[i] = next
+
+pub fn declared(b: Body, local: Local) -> String
+  for source in b.vars:
+    if source.slot == local.slot:
+      return source.ty
+  local.ty
+
+pub fn tracked(types: Types, b: Body, { local: Local }) -> bool
+  // Keep recording writes on a loop's second pass, even when a back
+  // edge already erased the initial callback or variant.
+  let kind = describe(types, declared(b, local)).kind
+  kind == "fn" or kind == "union"
+
+pub fn forget(~b: Body, types: Types, { index: i32 }) -> void
+  if index >= 0 and tracked(types, b, local: b.vars.at(index)):
+    invalidate(~b, b.vars.at(index).span)
+
+pub fn changed_by(e: Expr, name: String) -> bool
+  if e.kind == "loan" or e.kind == "assign":
+    let dest = e.items.at(0)
+    if dest.kind == "name" and dest.name == name:
+      return true
+  for item in e.items:
+    if changed_by(item, name):
+      return true
+  false
+
+pub fn narrow_test(~types: Types, ~b: Body, { condition: Expr, test: IR, truth: bool = true }) -> void
+  if condition.kind != "is" and condition.kind != "unary" and condition.kind != "binary":
+    return
+  let vars = b.vars
+  var i = 0
+  for local in vars:
+    let index = i
+    i += 1
+    if binding(b, local.name) != index:
+      continue
+    let info = describe(types, local.ty)
+    if info.kind != "union":
+      continue
+    var remaining = Array<String>()
+    for id in info.variants:
+      if possible(condition, test, local: local, id: id, truth: truth, guards: b.flow.guards):
+        remaining.push(id)
+    if remaining.len() == 0 or remaining.len() == info.variants.len():
+      continue
+    var narrowed = local
+    narrowed.ty = if remaining.len() == 1 then: remaining.at(0) else: compound(~types, "#union", args: remaining)
+    b.vars.push(narrowed)
+
+fn possible(condition: Expr, test: IR, { local: Local, id: String, truth: bool, guards: Array<Guard> }) -> bool
+  if condition.kind == "is" and condition.items.at(0).kind == "name" and condition.items.at(0).name == local.name:
+    return test.labels.len() == 0 or has_name(test.labels, id) == truth
+  if condition.kind == "unary" and condition.name == "not" and test.args.len() > 0:
+    return possible(condition.items.at(0), test.args.at(0), local: local, id: id, truth: not truth, guards: guards)
+  if condition.kind == "binary" and (condition.name == "and" or condition.name == "or") and test.kind == "if":
+    let both = condition.name == "and"
+    var left = possible(condition.items.at(0), test.args.at(0), local: local, id: id, truth: truth, guards: guards)
+    for guard in guards:
+      if guard.span == condition.span and guard.replaced.contains(local.span):
+        left = true
+    let branch = test.args.at(if both then: 1 else: 2)
+    let right = possible(condition.items.at(1), branch, local: local, id: id, truth: truth, guards: guards)
+    return if truth == both then: left and right else: left or right
+  true

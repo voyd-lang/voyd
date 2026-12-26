@@ -114,6 +114,7 @@ export function validateArchive({ name, version, files }) {
     }
     if (
       !target.tsRoot ||
+      (file.startsWith("dist/selfhost/") && target.required.includes(file)) ||
       !file.startsWith("dist/") ||
       (target.bundle && file.startsWith(target.bundle))
     )

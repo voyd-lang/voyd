@@ -1,0 +1,119 @@
+//! Reify a closed type into ordinary Shape records. Allocate a graph key
+//! before descending. Repeated edges refer to one saved value and a
+//! definition, including a back edge through an array or optional field.
+use src::construction::{ none_value, wrap_some }
+use src::context::{ Body, World, save, snapshot }
+use src::data::{ check_data, primitive_data, variant_tag, wrapped }
+use src::source::{ Span, decimal }
+use src::types::{ Field, TypeInfo, Types, describe, field_index }
+use src::view::{ IR, ir, operation, sequence, unit }
+
+obj Definition { ty: String, key: String, used: bool, value: IR }
+obj Graph {
+  span: Span, body: Body, definitions: Array<Definition>,
+  indices: Dict<String, i32>, steps: Array<IR>
+}
+
+pub fn shape(~w: World, ~b: Body, { ty: String, span: Span, probe: bool }) -> IR
+  if probe and not check_data(~w, ty, op: "try_shape_of", span: span):
+    return none_value(~w.types, span)
+  var graph = Graph { span, body: b, definitions: [], indices: Dict<String, i32>(), steps: [] }
+  let root = visit(~graph, w.types, ty: ty)
+  var entries = Array<IR>()
+  for def in graph.definitions:
+    if def.used:
+      let info = describe(w.types, def.ty)
+      let args = [text(span, def.key), text(span, info.name), snapshot(def.value), documentation(span, info.doc)]
+      entries.push(record(span, "ShapeDefinition", labels: ["key", "name", "shape", "documentation"], args: args))
+  let table = array(w.types, span, owner: "Shape", field: "definitions", items: entries)
+  var value = record(span, "Shape", labels: ["root", "definitions"], args: [root, table])
+  if probe:
+    value = wrap_some(~w.types, value, ty: "Shape")
+  b = graph.body
+  graph.steps.push(value)
+  sequence(graph.steps, span)
+
+fn text(span: Span, value: String) -> IR = ir("literal", span, ty: "String", name: value)
+
+fn record(span: Span, ty: String, { labels: Array<String>, args: Array<IR> }) -> IR
+  operation("record", span, ty: ty, labels: labels, args: args)
+
+fn array(types: Types, span: Span, { owner: String, field: String, items: Array<IR> }) -> IR
+  let info = describe(types, owner)
+  let ty = info.fields.at(field_index(info, field)).ty
+  operation("array", span, ty: ty, args: items)
+
+fn documentation(span: Span, doc: String) -> IR
+  if doc == "":
+    return operation("record", span, ty: "None")
+  record(span, "Some<String>", labels: ["value"], args: [text(span, doc)])
+
+fn visit(~g: Graph, types: Types, { ty: String }) -> IR
+  let span = g.span
+  if primitive_data(ty):
+    let name = if
+      ty == "bool": "Bool"
+      ty == "i32": "I32"
+      ty == "i64": "I64"
+      ty == "f32": "F32"
+      ty == "f64": "F64"
+      ty == "void": "Unit"
+      else: ty
+    return operation("record", span, ty: name + "Shape")
+  let info = describe(types, ty)
+  if info.representation != "":
+    return visit(~g, types, ty: info.representation)
+  if g.indices.contains(ty):
+    let i = g.indices[ty] ?? -1
+    var def = g.definitions.at(i)
+    def.used = true
+    g.definitions[i] = def
+    return record(span, "RefShape", labels: ["key"], args: [text(span, def.key)])
+  let index = g.definitions.len()
+  g.indices[ty] = index
+  g.definitions.push(Definition { ty, key: "d" + decimal(index), used: false, value: unit(span) })
+  let node = build(~g, types, info: info)
+  let value = save(~g.body, ~g.steps, value: node)
+  var entry = g.definitions.at(index)
+  entry.value = value
+  g.definitions[index] = entry
+  value
+
+fn build(~g: Graph, types: Types, { info: TypeInfo }) -> IR
+  let span = g.span
+  if info.kind == "builtin" and info.name == "Array":
+    let child = visit(~g, types, ty: info.args.at(0))
+    return record(span, "ArrayShape", labels: ["element"], args: [child])
+  if info.kind == "tuple":
+    var items = Array<IR>()
+    for ty in info.args:
+      items.push(visit(~g, types, ty: ty))
+    let tuple = array(types, span, owner: "TupleShape", field: "items", items: items)
+    return record(span, "TupleShape", labels: ["items"], args: [tuple])
+  var args = [text(span, info.name), documentation(span, info.doc)]
+  if info.kind == "union":
+    var variants = Array<IR>()
+    for id in info.variants:
+      let member = describe(types, id)
+      let tag = variant_tag(types, info, variant: member)
+      let parts = fields(~g, types, info: member, variant: true)
+      let values = [text(span, tag), documentation(span, member.doc), parts]
+      variants.push(record(span, "ShapeVariant", labels: ["name", "documentation", "fields"], args: values))
+    args.push(array(types, span, owner: "UnionShape", field: "variants", items: variants))
+    return record(span, "UnionShape", labels: ["name", "documentation", "variants"], args: args)
+  args.push(fields(~g, types, info: info, variant: false))
+  record(span, "RecordShape", labels: ["name", "documentation", "fields"], args: args)
+
+fn fields(~g: Graph, types: Types, { info: TypeInfo, variant: bool }) -> IR
+  let span = g.span
+  var members = info.fields
+  if variant and wrapped(info):
+    members = [Field { name: "value", ty: info.id, doc: "", optional: false, visible: true }]
+  var items = Array<IR>()
+  for member in members:
+    let node = visit(~g, types, ty: member.ty)
+    let flag = ir("literal", span, ty: "bool", name: if member.optional then: "true" else: "false")
+    let values = [text(span, member.name), node, flag, documentation(span, member.doc)]
+    items.push(record(span, "ShapeField", labels: ["name", "shape", "optional", "documentation"], args: values))
+  let owner = if variant then: "ShapeVariant" else: "RecordShape"
+  array(types, span, owner: owner, field: "fields", items: items)

@@ -1,0 +1,204 @@
+//! Trace references after all witness tables and callback bodies are known.
+//! An HTTP handler starts a new capability scope. The expressions computing
+//! its captures still execute in the registering scope.
+use src::source::{ has_name, prefix }
+use src::view::{
+  DispatchTable, EntryRequirements, FunctionView, IR, ProgramCodegenView, Requirements
+}
+
+obj Links {
+  calls: Array<i32>, routes: Array<i32>, indirect: Array<String>,
+  requests: Array<i32>, services: Array<String>, closures: Array<Closure>
+}
+
+obj Closure { ty: String, target: i32 }
+obj Edges { links: Array<Links>, ids: Dict<String, i32>, tables: Array<DispatchTable> }
+
+pub fn reachable(~view: ProgramCodegenView, { externals: Array<String> }) -> void
+  var edges = Edges { links: [], ids: Dict<String, i32>(), tables: view.tables }
+  var pending = Array<i32>()
+  var i = 0
+  for f in view.functions:
+    edges.ids[f.id] = i
+    if not f.exports.is_empty():
+      pending.push(i)
+    if f.body.kind == "runtime" and f.body.name == "external" and has_name(externals, view.operations.at(f.body.slot).id):
+      pending.push(i)
+    i += 1
+  for info in view.types:
+    for id in [info.reader, info.writer, info.equality, info.hash]:
+      if id >= 0:
+        pending.push(id)
+  for f in view.functions:
+    var links = Links { calls: [], routes: [], indirect: [], requests: [], services: [], closures: [] }
+    trace(~links, f.body, edges: edges)
+    edges.links.push(links)
+  var live = Dict<i32, bool>()
+  var callbacks = Dict<String, Array<i32>>()
+  i = 0
+  while i < pending.len():
+    let target = pending.at(i)
+    i += 1
+    if not live.try_insert(target, true):
+      continue
+    let links = edges.links.at(target)
+    pending.extend(links.calls)
+    pending.extend(links.routes)
+    for closure in links.closures:
+      var options = callbacks[closure.ty] ?? Array<i32>()
+      options.push(closure.target)
+      callbacks[closure.ty] = options
+  var entries = Array<EntryRequirements>()
+  i = 0
+  for f in view.functions:
+    if f.exports.len() > 0:
+      let row = entry(view, edges, root: i, callbacks: callbacks)
+      if not empty(row.run) or not row.requests.is_empty():
+        entries.push(row)
+    i += 1
+  view.requirements = entries
+  if live.len() < view.functions.len():
+    compact(~view, live)
+
+fn trace(~links: Links, value: IR, { edges: Edges }) -> void
+  if value.kind == "call":
+    links.calls.push(value.slot)
+  if value.kind == "runtime":
+    let op = value.name
+    if op == "perform" or op == "external":
+      links.requests.push(value.slot)
+    if op == "constant" or op == "closure":
+      links.calls.push(value.slot)
+      if op == "closure":
+        links.closures.push(Closure { ty: value.ty, target: value.slot })
+    if op == "dispatch":
+      links.calls.extend(edges.tables.at(value.slot).targets)
+    if op == "trait":
+      var i = 1
+      while i < value.labels.len():
+        let target = edges.ids[value.labels.at(i)] ?? -1
+        if target >= 0:
+          links.calls.push(target)
+        i += 2
+    if prefix(op, "web_"):
+      links.services.push(op)
+      if has_name(["web_get", "web_post", "web_put", "web_delete", "web_patch"], op):
+        let handler = value.args.at(1)
+        if handler.kind == "runtime" and handler.name == "closure":
+          links.routes.push(handler.slot)
+          links.closures.push(Closure { ty: handler.ty, target: handler.slot })
+          trace(~links, value.args.at(0), edges: edges)
+          for capture in handler.args:
+            trace(~links, capture, edges: edges)
+          return
+        links.indirect.push(handler.ty)
+  for arg in value.args:
+    trace(~links, arg, edges: edges)
+
+fn empty(row: Requirements) -> bool
+  row.capabilities.is_empty() and row.operations.is_empty() and row.externals.is_empty() and row.services.is_empty()
+
+fn include(~items: Array<String>, name: String) -> void
+  if not has_name(items, name):
+    items.push(name)
+
+fn requirements() -> Requirements
+  Requirements { capabilities: [], operations: [], externals: [], services: [] }
+
+fn entry(view: ProgramCodegenView, edges: Edges, {
+  root: i32, callbacks: Dict<String, Array<i32>>
+}) -> EntryRequirements
+  var run = requirements()
+  var request = requirements()
+  var roots = [root]
+  var resolved = Dict<i32, bool>()
+  var i = 0
+  while i < roots.len():
+    let id = roots.at(i)
+    i += 1
+    if i > 1 and not resolved.try_insert(id, true):
+      continue
+    var row = if i == 1 then: run else: request
+    let effects = view.functions.at(id).effects
+    for effect in effects:
+      include(~row.capabilities, effect)
+    var seen = Dict<i32, bool>()
+    var pending = [id]
+    var j = 0
+    while j < pending.len():
+      let target = pending.at(j)
+      j += 1
+      if not seen.try_insert(target, true):
+        continue
+      let links = edges.links.at(target)
+      for index in links.requests:
+        let op = view.operations.at(index)
+        if op.external != "":
+          include(~row.externals, op.id)
+        else:
+          if has_name(effects, op.effect):
+            include(~row.operations, op.id)
+      for service in links.services:
+        include(~row.services, service)
+      pending.extend(links.calls)
+      roots.extend(links.routes)
+      for ty in links.indirect:
+        roots.extend(callbacks[ty] ?? Array<i32>())
+    if i == 1:
+      run = row
+    else:
+      request = row
+  let requests = if roots.len() > 1 then: [request] else: Array<Requirements>()
+  EntryRequirements { entries: view.functions.at(root).exports, run, requests }
+
+// Keep the original symbolic names. Only dense indices change. Indirect
+// references in projection metadata already use the symbolic names.
+fn compact(~view: ProgramCodegenView, live: Dict<i32, bool>) -> void
+  var map = Array<i32>()
+  var kept = Array<FunctionView>()
+  for f in view.functions:
+    if live.contains(map.len()):
+      map.push(kept.len())
+      kept.push(f)
+    else:
+      map.push(-1)
+  var i = 0
+  while i < kept.len():
+    var f = kept.at(i)
+    f.body = remap(f.body, map)
+    kept[i] = f
+    i += 1
+  view.functions = kept
+  i = 0
+  while i < view.types.len():
+    var info = view.types.at(i)
+    if info.equality >= 0:
+      info.equality = map.at(info.equality)
+    if info.hash >= 0:
+      info.hash = map.at(info.hash)
+    if info.reader >= 0:
+      info.reader = map.at(info.reader)
+    if info.writer >= 0:
+      info.writer = map.at(info.writer)
+    view.types[i] = info
+    i += 1
+  i = 0
+  while i < view.tables.len():
+    var table = view.tables.at(i)
+    var targets = Array<i32>()
+    for target in table.targets:
+      targets.push(map.at(target))
+    table.targets = targets
+    view.tables[i] = table
+    i += 1
+
+fn remap(value: IR, map: Array<i32>) -> IR
+  var node = value
+  if value.kind == "call" or value.kind == "runtime" and (value.name == "constant" or value.name == "closure"):
+    node.slot = map.at(value.slot)
+  if not value.args.is_empty():
+    var args = Array<IR>()
+    for child in value.args:
+      args.push(remap(child, map))
+    node.args = args
+  node

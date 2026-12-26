@@ -1,0 +1,65 @@
+//! The compiler chooses the module candidates. The embedding SDK only
+//! locates a package root and reads the requested relative source files.
+use src::modules::{
+  Graph, Reference, Request, Resolver, add_file, advance, enqueue_paths, finish, resolver
+}
+use src::names::base_name
+use src::source::{ SourceFile, prefix }
+
+pub obj Lookup { module: String, package_name: String, path: String }
+pub obj Loaded { module: String, file: String, source: String }
+
+@capability(id: "voyd.compiler.sources")
+
+pub trait Sources
+  fn read(self, files: Array<Lookup>) -> Array<Loaded>
+
+pub fn load(request: Request, library: Array<SourceFile>): Sources -> Graph
+  var state = resolver(request, library)
+  var seen = Dict<String, bool>()
+  var paths = [Reference { module: state.graph.entry, path: state.graph.entry }]
+  while true:
+    var pending = Array<Lookup>()
+    for path in paths:
+      candidates(~pending, ~seen, path: path.path, state: state)
+    if pending.len() > 0:
+      let found = Sources::read(pending)
+      for input in found:
+        let file = SourceFile { file: input.file, source: input.source }
+        add_file(~state, input.module, file: file)
+    // The initial queue already contains the entry. Its ancestors are
+    // probed for ambiguity and ownership, and loaded only by a reference.
+    if state.queue.is_empty():
+      enqueue_paths(~state, paths)
+    if state.queue.is_empty():
+      break
+    paths = advance(~state)
+  finish(~state)
+
+fn candidates(~pending: Array<Lookup>, ~seen: Dict<String, bool>, {
+  path: String, state: Resolver
+}) -> void
+  let key = base_name(path)
+  if key != "src" and not prefix(key, "src::") and not prefix(key, "pkg::"):
+    return
+  let parts = key.split(on: "::")
+  let package = prefix(key, "pkg::")
+  let name = if package then: parts.at(1).to_string() else: ""
+  var module = if package then: "pkg::" + name else: "src"
+  if state.graph.trusted.contains(module):
+    return
+  if seen.try_insert(module, true):
+    pending.push(Lookup { module, package_name: name, path: "pkg.voyd" })
+  var i = if package then: 2 else: 1
+  var file = ""
+  while i < parts.len():
+    let part = parts.at(i).to_string()
+    if part == "pkg":
+      return
+    module += "::" + part
+    file += part
+    if seen.try_insert(module, true):
+      pending.push(Lookup { module, package_name: name, path: file + ".voyd" })
+      pending.push(Lookup { module, package_name: name, path: file + "/pkg.voyd" })
+    file += "/"
+    i += 1

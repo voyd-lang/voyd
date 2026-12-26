@@ -1,9 +1,9 @@
-import {
-  createSdk,
-  type CompileSuccessResult,
-  grant,
-  type Span,
+import type {
+  CompileSuccessResult,
+  Span,
+  VoydSdk,
 } from "@voyd-lang/sdk/browser";
+import { grant } from "@voyd-lang/sdk/grants";
 import {
   entryPath,
   outputLimit,
@@ -13,9 +13,10 @@ import {
 } from "./protocol";
 
 /** One browser compiler per worker. Only a running VX preview retains its program. */
-export function createSession() {
-  const sdk = createSdk({ compilerCache: "memory" });
-  let preview: CompileSuccessResult | undefined;
+export function createSession(
+  sdk: Pick<VoydSdk<unknown>, "compile" | "sandbox">,
+) {
+  let preview: CompileSuccessResult<unknown> | undefined;
   let source = "";
 
   return async (request: Request): Promise<Response> => {

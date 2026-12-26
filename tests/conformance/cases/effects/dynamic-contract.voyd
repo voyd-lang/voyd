@@ -1,0 +1,13 @@
+trait Clock
+  fn now(self) -> i32
+
+trait Task
+  fn run(self, work: fn() -> i32) -> i32
+
+obj Ignore {}
+impl Task for Ignore
+  fn run(self, work: fn() -> i32) -> i32 = 42
+
+pub fn main(): () -> i32
+  let task: Task = Ignore {}
+  task.run(() => Clock::now())

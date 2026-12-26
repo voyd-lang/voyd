@@ -1,0 +1,12 @@
+obj Slot<T> {}
+trait Mark<T>
+
+type Left<T, U> = { left: (T, U), right: (String, String), apply: fn(~T) -> void }
+type Right<X, Y> = { apply: fn(~i32) -> void, right: (X, Y), left: (i32, i32) }
+
+// Matching the records forces T = U = i32 and X = Y = String. The
+// receivers then reduce to the same two alternatives in opposite orders.
+impl<T, U> Mark<Left<T, U>> for Slot<T> | Slot<U> | Slot<String>
+impl<X, Y> Mark<Right<X, Y>> for Slot<X> | Slot<Y> | Slot<i32>
+
+pub fn main() -> i32 = 0

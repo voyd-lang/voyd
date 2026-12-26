@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { developmentCompiler } from "../../../scripts/selfhost/development.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -12,6 +13,9 @@ const reactRouterCmd = path.resolve(
   "node_modules/.bin",
   process.platform === "win32" ? "react-router.cmd" : "react-router",
 );
+
+// The source SDK can run from a fresh checkout without dist/ assets.
+process.env.VOYD_DEV_COMPILER = developmentCompiler();
 
 const children = [
   spawnProcess({

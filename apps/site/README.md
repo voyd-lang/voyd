@@ -16,9 +16,8 @@ npm -w voyd.dev run dev
 
 Open the loopback URL printed by the development server. The reference
 watcher follows the getting started guide, language reference and SDK guide.
-After changing the standard library, regenerate the compiler source bundle with
-`npm run bundle:sources` and refresh the API index with
-`npm -w voyd.dev run build:std`.
+After changing the standard library, run `npm run bundle:sources` and restart the
+development server to refresh the compiler and API index.
 
 ## Edit the reference
 
@@ -66,8 +65,10 @@ to `update` for text and checkbox events. The wiki at `/wiki` shows typed
 messages and editable pages.
 
 Use a browser with WebAssembly GC and tail calls. Effects yield ordinary
-requests to the host. The compiler and Wasm run inside a
-dedicated worker. The only host grant is local text output. Each operation
+requests to the host. The playground runs the [compiler written in Voyd](../../packages/compiler/selfhost/README.md)
+and the generated Wasm in a dedicated worker. The development server checks
+the compiler sources at startup. Production builds use the SDK's packaged
+Wasm. The only grant available to playground programs is local text output. Each operation
 has a 30-second timeout and a 100,000-character output limit. The Stop
 button terminates the worker. VX renders through the DOM library inside a
 shadow root with link and form navigation disabled.

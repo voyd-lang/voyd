@@ -10,8 +10,9 @@ import {
   type WasmRunOptions,
 } from "@voyd-lang/js-host";
 import type {
+  Analysis,
   CompileOptions,
-  CompileResult,
+  CompileFailureResult,
   CompileSuccessResult,
   RunOptions,
   VoydSdk,
@@ -47,8 +48,8 @@ type ServerOptions = {
 export type ServeWebAppOptions = CompileOptions & ServerOptions;
 export type ServeWebModuleOptions = ServerOptions &
   Pick<WasmRunOptions, "wasm">;
-export type ServeWebAppSuccessResult = WebServer & {
-  result: CompileSuccessResult;
+export type ServeWebAppSuccessResult<A = Analysis> = WebServer & {
+  result: CompileSuccessResult<A>;
 };
 export type WebServer = {
   success: true;
@@ -62,15 +63,15 @@ export type WebServer = {
   routes: readonly WebRoute[];
   stats: Readonly<WebStats>;
 };
-export type ServeWebAppResult =
-  | ServeWebAppSuccessResult
-  | Extract<CompileResult, { success: false }>;
+export type ServeWebAppResult<A = Analysis> =
+  | ServeWebAppSuccessResult<A>
+  | CompileFailureResult<A>;
 
 /** Compile an ordinary Voyd entry and explicitly grant its HTTP listener. */
-export async function serveWebApp(
+export async function serveWebApp<A>(
   options: ServeWebAppOptions,
-  compile: VoydSdk["compile"],
-): Promise<ServeWebAppResult> {
+  compile: VoydSdk<A>["compile"],
+): Promise<ServeWebAppResult<A>> {
   const grants = serverGrants(options);
   const result = await compile(options);
   if (!result.success) return result;

@@ -8,7 +8,6 @@ import {
   type VoydPackageAdapterContract,
 } from "@voyd-lang/package-adapter";
 import {
-  createSdk,
   findVoydBrowserPackageProviders,
   generateBindings,
 } from "@voyd-lang/sdk";
@@ -21,6 +20,7 @@ import {
   type ProviderFiles,
 } from "@voyd-lang/sdk/component";
 import { renderRust } from "./bindings/rust.js";
+import { compilerFor } from "./compiler.js";
 import { checkCompilation } from "./diagnostics.js";
 import { entryFile, json } from "./files.js";
 
@@ -31,7 +31,9 @@ export const generate = async ({
   check,
   portable,
   pkgDirs,
+  compiler,
 }: {
+  compiler?: string;
   kind: "adapter" | "bindings" | "registry";
   path: string;
   out?: string;
@@ -42,7 +44,8 @@ export const generate = async ({
   if (portable && (kind !== "adapter" || !check))
     throw new Error("--portable requires generate adapter --check");
   const entryPath = entryFile(path, kind !== "registry");
-  const result = await createSdk().compile({ entryPath, pkgDirs });
+  const sdk = await compilerFor(compiler);
+  const result = await sdk.compile({ entryPath, pkgDirs });
   checkCompilation(result);
 
   const external = result.external;

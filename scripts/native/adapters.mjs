@@ -1,6 +1,7 @@
 // Exercise the package-author workflow with one Rust source, one set of
 // Voyd tests and two providers. Keep the Wasm Rust target out of npm test.
-import { createSdk, grant, Time } from "@voyd-lang/sdk";
+import { grant, Time } from "@voyd-lang/sdk";
+import { fixtureCompiler } from "../selfhost/fixture-compiler.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
@@ -306,7 +307,8 @@ try {
 async function checkSuspension(adapters) {
   // Same prebuilt registry, overlapping calls with different clocks. A
   // cancelled call must release its provider even if the handler resolves late.
-  const app = await createSdk().compile({
+  const sdk = await fixtureCompiler();
+  const app = await sdk.compile({
     entryPath: join(source, "pkg.voyd"),
     optimize: true,
   });

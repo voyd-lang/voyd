@@ -1,0 +1,4 @@
+pub fn main() -> bool
+  let a = { x: 1, y: 2 }
+  let b = { x: 1, y: true }
+  a == b

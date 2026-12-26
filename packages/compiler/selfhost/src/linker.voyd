@@ -1,0 +1,244 @@
+//! Link a checked program and its reachable runtime into a WasmGC module.
+//! Provisional function indices become final once all calls are known.
+use src::artifact::artifact
+use src::binary::{ Runtime, blob, leb, section, unsigned }
+use src::callbacks::prepare_callbacks
+use src::embedding::{ embedding, export_names }
+use src::emit::function_body
+use src::metadata::{ data_segments, metadata }
+use src::optimize::optimize_functions
+use src::resumable::{ enter, entry, resumable }
+use src::runtime_link::{ Layout, NamedFunction, link_runtime, mapped }
+use src::source::{ Compilation, Diagnostic, SourceFile, decimal }
+use src::source_map::{ locations, relocate, source_map }
+use src::suspension::analyze_suspension
+use src::view::{ FunctionView, ProgramCodegenView }
+use src::wasm::{ Emitter, boxed, constant, has_value, helper, local, opcode, unbox, wasm_type }
+
+pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool, sources: Array<SourceFile> }) -> Compilation
+  var view = program
+  var diagnostics = Array<Diagnostic>()
+  let aliases = export_names(~diagnostics, runtime, functions: view.functions)
+  if not diagnostics.is_empty():
+    return Compilation { success: false, wasm: "".to_bytes(), diagnostics }
+  let graph = analyze_suspension(~view)
+  optimize_functions(~view, optimize: optimize)
+  var em = Emitter {
+    runtime, meta: metadata(runtime, view), diagnostics: [], locals: [], params: 0, locations: locations()
+  }
+  let functions = view.functions
+  let count = functions.len()
+  let type_index = runtime.type_count
+  let base = runtime.function_count
+  var types = ByteBuffer()
+  var indices = ByteBuffer()
+  var code = ByteBuffer()
+  var names = Array<NamedFunction>()
+  var exports = Array<NamedFunction>()
+  let table_start = runtime.strings.len()
+  var i = 0
+  for f in functions:
+    signature(~types, f.params, result: if f.suspending then: "$outcome" else: f.result)
+    unsigned(~indices, type_index + i)
+    let body = if f.suspending then: entry(runtime, f, token: table_start + i) else: function_body(~em, f)
+    if em.diagnostics.len() > 0:
+      return Compilation { success: false, wasm: "".to_bytes(), diagnostics: em.diagnostics }
+    blob(~code, body)
+    relocate(~em.locations, code.len())
+    let name = "fn." + decimal(i) + "." + f.name
+    names.push(NamedFunction { name: if f.suspending then: "entry." + name else: name, index: base + i })
+    for entry in f.exports:
+      exports.push(NamedFunction { name: aliases[entry] ?? entry, index: base + i })
+    i += 1
+  // The opaque callback ABI has two references (argument vector and
+  // continuation). One shared signature serves every generated adapter.
+  signature(~types, ["$vec", "$continuation"], result: "$outcome")
+  signature(~types, ["$continuation", "i32", "$vec", "$answer"], result: "$outcome")
+  var resumed = Array<i32>()
+  let first_resume = base + count
+  i = 0
+  for f in functions:
+    if f.suspending:
+      names.push(NamedFunction { name: "fn." + decimal(i) + "." + f.name, index: first_resume + resumed.len() })
+      resumed.push(i)
+      unsigned(~indices, type_index + count + 1)
+      let body = resumable(~em, f, graph: graph, token: table_start + i)
+      if em.diagnostics.len() > 0:
+        return Compilation { success: false, wasm: "".to_bytes(), diagnostics: em.diagnostics }
+      blob(~code, body)
+      relocate(~em.locations, code.len())
+    i += 1
+
+  // Both direct and resumption bodies have now registered their sites.
+  let surface = embedding(em.meta, view)
+  for symbol in runtime.exports:
+    if surface.groups[symbol.group] ?? false:
+      let id = runtime.symbols[symbol.name] ?? panic("Missing runtime export")
+      exports.push(NamedFunction { name: "$" + symbol.name, index: id })
+  let first_adapter = first_resume + resumed.len()
+  i = 0
+  for index in surface.indirect:
+    let f = functions.at(index)
+    unsigned(~indices, type_index + count)
+    if f.suspending:
+      assert(resumed.at(i) == index)
+      blob(~code, enter(first_resume + i))
+      i += 1
+    else:
+      blob(~code, adapter(runtime, f, index: base + index))
+  let prepared = prepare_callbacks(~em, view, optimize: optimize)
+  var total = count + resumed.len() + surface.indirect.len()
+  var type_count = count + 2
+  for aux in prepared.entries:
+    exports.push(NamedFunction { name: aux.name, index: base + total })
+    native_signature(~types, aux.params, results: aux.results)
+    unsigned(~indices, type_index + type_count)
+    blob(~code, aux.body)
+    type_count += 1
+    total += 1
+  let sections = runtime.sections
+  let external = surface.groups.contains("adapters")
+  let linked = link_runtime(runtime, program: code.as_bytes(), exports: exports, external: external)
+  let payload = data_segments(~em.meta, view, previous: sections.at(11), count: linked.segments)
+  var out = ByteBuffer()
+  out.extend("\0asm\x01\0\0\0".to_bytes())
+  section(~out, id: 1, payload: extend_vector(sections.at(1), types, count: type_count))
+  if external:
+    assert((runtime.symbols["op.external"] ?? -1) == 0)
+    section(~out, id: 2, payload: external_import(sections.at(3)))
+  section(~out, id: 3, payload: extend_vector(linked.functions, indices, count: total))
+  section(~out, id: 4, payload: tables(table_start, surface.indirect, resumed: resumed))
+  section(~out, id: 6, payload: sections.at(6))
+  section(~out, id: 7, payload: named_functions(exports, linked.layout, public: true))
+  section(~out, id: 8, payload: linked.start)
+  if not surface.indirect.is_empty():
+    var elements = ByteBuffer()
+    let runs = install(~elements, surface.indirect, table: 0, offset: table_start, first: mapped(linked.layout, first_adapter))
+    let frames = install(~elements, resumed, table: 1, offset: table_start, first: mapped(linked.layout, first_resume))
+    section(~out, id: 9, payload: counted(elements, runs + frames))
+  var segments = ByteBuffer()
+  unsigned(~segments, linked.segments)
+  section(~out, id: 12, payload: segments.as_bytes())
+  section(~out, id: 10, payload: extend_vector(linked.code, linked.program, count: total))
+  let code_start = out.len() - code.len()
+  section(~out, id: 11, payload: payload)
+  section(~out, id: 0, payload: artifact(em.meta, view, instrument: runtime.instrument, aliases: aliases, bindings: prepared.bindings))
+  var debug = ByteBuffer()
+  blob(~debug, "name".to_bytes())
+  section(~debug, id: 1, payload: named_functions(names, linked.layout, public: false))
+  section(~out, id: 0, payload: debug.as_bytes())
+  if not em.locations.code.is_empty():
+    section(~out, id: 0, payload: source_map(em.locations, sources, base: code_start))
+  Compilation { success: true, wasm: out.as_bytes(), diagnostics: [] }
+
+fn external_import(functions: Bytes) -> Bytes
+  var pos = 0
+  leb(functions, ~pos)
+  var out = ByteBuffer()
+  unsigned(~out, 1)
+  blob(~out, "voyd".to_bytes())
+  named_index(~out, name: "external", index: leb(functions, ~pos))
+  out.as_bytes()
+
+fn named_functions(entries: Array<NamedFunction>, layout: Layout, { public: bool }) -> Bytes
+  var out = ByteBuffer()
+  unsigned(~out, entries.len())
+  for item in entries:
+    let id = mapped(layout, item.index)
+    if public:
+      named_index(~out, name: item.name, index: id)
+    else:
+      unsigned(~out, id)
+      blob(~out, item.name.to_bytes())
+  out.as_bytes()
+
+fn extend_vector(previous: Bytes, additions: ByteBuffer, { count: i32 }) -> Bytes
+  var pos = 0
+  let n = leb(previous, ~pos)
+  var bytes = ByteBuffer()
+  unsigned(~bytes, n + count)
+  bytes.extend(previous.slice(from: pos, len: previous.len() - pos))
+  bytes.extend(additions.as_bytes())
+  bytes.as_bytes()
+
+fn counted(data: ByteBuffer, size: i32) -> Bytes
+  var bytes = ByteBuffer()
+  unsigned(~bytes, size)
+  bytes.extend(data.as_bytes())
+  bytes.as_bytes()
+
+fn named_index(~out: ByteBuffer, { name: String, index: i32 }) -> void
+  blob(~out, name.to_bytes())
+  out.push(0)
+  unsigned(~out, index)
+
+fn signature(~out: ByteBuffer, params: Array<String>, { result: String }) -> void
+  let results = if has_value(result) then: [result] else: Array<String>()
+  native_signature(~out, params, results: results)
+
+fn native_signature(~out: ByteBuffer, params: Array<String>, { results: Array<String> }) -> void
+  out.push(96)
+  unsigned(~out, params.len())
+  for param in params:
+    out.push(if has_value(param) then: wasm_type(param) else: 109)
+  unsigned(~out, results.len())
+  for result in results:
+    out.push(wasm_type(result))
+
+fn adapter(rt: Runtime, f: FunctionView, { index: i32 }) -> Bytes
+  var out = ByteBuffer()
+  out.push(0)
+  local(~out, 1)
+  var i = 0
+  for ty in f.params:
+    local(~out, 0)
+    constant(~out, i)
+    helper(~out, rt, name: "at")
+    // Keep the null reference in a unit parameter's slot.
+    if ty != "void":
+      unbox(~out, rt, ty: ty)
+    i += 1
+  opcode(~out, 16, operand: index)
+  if f.result == "never":
+    out.push(0)
+  else:
+    boxed(~out, rt, ty: f.result)
+    let resume = rt.symbols["resumeState"] ?? panic("Missing runtime resumer")
+    opcode(~out, 18, operand: resume)
+  out.push(11)
+  out.as_bytes()
+
+fn tables(offset: i32, indirect: Array<i32>, { resumed: Array<i32> }) -> Bytes
+  var bytes = ByteBuffer()
+  bytes.push(2)
+  for slots in [indirect, resumed]:
+    bytes.push(112)
+    bytes.push(0)
+    let size = if slots.is_empty() then: 0 else: offset + slots.at(slots.len() - 1) + 1
+    unsigned(~bytes, size)
+  bytes.as_bytes()
+
+// Consecutive function tokens share a single active element segment.
+// The gaps hold null references and cannot dispatch to a direct function.
+fn install(~out: ByteBuffer, slots: Array<i32>, { table: i32, offset: i32, first: i32 }) -> i32
+  var runs = 0
+  var i = 0
+  while i < slots.len():
+    let start = i
+    i += 1
+    while i < slots.len() and slots.at(i) == slots.at(i - 1) + 1:
+      i += 1
+    if table == 0:
+      out.push(0)
+    else:
+      out.push(2)
+      unsigned(~out, table)
+    constant(~out, offset + slots.at(start))
+    out.push(11)
+    if table != 0:
+      out.push(0)
+    unsigned(~out, i - start)
+    for pos in start..<i:
+      unsigned(~out, first + pos)
+    runs += 1
+  runs

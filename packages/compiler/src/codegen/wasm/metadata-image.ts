@@ -5,6 +5,16 @@ export class MetadataImage {
   private readonly words = [0];
   private readonly rows = new Map<string, number>();
 
+  constructor(private readonly relocatable = false) {}
+
+  // A separately assembled runtime reads its roots from the beginning
+  // of the image. A whole-program build can bake the same addresses in.
+  address(value: number, root: number): string {
+    return this.relocatable
+      ? `(call $meta.word (i32.const ${root}))`
+      : `(i32.const ${value})`;
+  }
+
   row(items: readonly number[]): number {
     if (!items.length) return 0;
     const key = items.join(",");
@@ -48,10 +58,10 @@ export class MetadataImage {
     return {
       encode: (item: T, key: K): number =>
         this.sparse(encoders.map((encode) => encode(item, key))),
-      accessors(source: number | string): string {
+      accessors(source: { address: string } | string): string {
         const [params, address] =
-          typeof source === "number"
-            ? ["i32", `(call $meta.get (i32.const ${source}) (local.get 0))`]
+          typeof source === "object"
+            ? ["i32", `(call $meta.get ${source.address} (local.get 0))`]
             : [
                 "i32 i32",
                 `(call $meta.get (call $${source} (local.get 0)) (local.get 1))`,
@@ -75,22 +85,32 @@ export class MetadataImage {
       offsets.push(offsets.at(-1)! + bytes.length);
       return escapedBytes(bytes);
     });
-    const offsetsRow = this.row(offsets);
-    const narrow = this.words.every((word) => word <= 65535);
-    const bytes = littleEndian(this.words, narrow);
+    const offsetsRow = this.address(this.row(offsets), 1);
+    const narrow =
+      !this.relocatable && this.words.every((word) => word <= 65535);
+    const bytes = littleEndian(
+      this.relocatable ? [0, 0, 0, 0, 0, 0, 8, 0] : this.words,
+      narrow,
+    );
     const array = narrow ? "$Meta16" : "$Ints";
     const load = narrow ? "array.get_u" : "array.get";
+    const wordCount = this.relocatable
+      ? "(array.get $Ints (array.new_data $Ints $meta.rows (i32.const 24) (i32.const 1)) (i32.const 0))"
+      : `(i32.const ${this.words.length})`;
+    const stringCount = this.relocatable
+      ? `(i32.sub (call $meta.word ${offsetsRow}) (i32.const 1))`
+      : `(i32.const ${strings.length})`;
     return `
       ${narrow ? "(type $Meta16 (array (mut i16)))" : ""}
       (data $meta.rows "${escapedBytes(bytes)}")
-      (data $meta.strings "${chunks.join("")}")
+      (data $meta.strings "${this.relocatable ? "" : chunks.join("")}")
       (global $meta.words (mut (ref null ${array})) (ref.null ${array}))
       (global $meta.bytes (mut (ref null $Bytes)) (ref.null $Bytes))
       (func $meta.init
         (global.set $meta.words
-          (array.new_data ${array} $meta.rows (i32.const 0) (i32.const ${this.words.length})))
+          (array.new_data ${array} $meta.rows (i32.const 0) ${wordCount}))
         (global.set $meta.bytes
-          (array.new_data $Bytes $meta.strings (i32.const 0) (i32.const ${offsets.at(-1)})))
+          (array.new_data $Bytes $meta.strings (i32.const 0) ${this.address(offsets.at(-1)!, 7)}))
         (data.drop $meta.rows)
         (data.drop $meta.strings))
       ${lazy ? "" : "(start $meta.init)"}
@@ -115,12 +135,12 @@ export class MetadataImage {
         unreachable)
       (func $literal (param $token i32) (result eqref) (local $offset i32)
         ${lazy ? "(if (ref.is_null (global.get $meta.words)) (then (call $meta.init)))" : ""}
-        (if (i32.ge_u (local.get $token) (i32.const ${strings.length}))
+        (if (i32.ge_u (local.get $token) ${stringCount})
           (then (local.set $token (i32.const 0))))
-        (local.set $offset (call $meta.get (i32.const ${offsetsRow}) (local.get $token)))
+        (local.set $offset (call $meta.get ${offsetsRow} (local.get $token)))
         (call $text (i32.const ${stringType}) (global.get $meta.bytes) (local.get $offset)
           (i32.sub
-            (call $meta.get (i32.const ${offsetsRow}) (i32.add (local.get $token) (i32.const 1)))
+            (call $meta.get ${offsetsRow} (i32.add (local.get $token) (i32.const 1)))
             (local.get $offset))))
     `;
   }

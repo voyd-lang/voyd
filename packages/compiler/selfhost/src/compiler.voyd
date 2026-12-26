@@ -1,0 +1,64 @@
+//! Compile a complete virtual source tree with the supplied runtime object.
+//! Compilation owns parsing, resolution, checking, lowering and Wasm emission.
+//! The caller supplies source text and a trusted, source-independent runtime.
+use src::binary::{ Runtime, read_runtime }
+use src::documentation::{ Documentation, document }
+use src::interfaces::{ Declaration, Interfaces, index_declarations }
+use src::linker::assemble
+use src::loader::{ Sources, load }
+use src::modules::{ Request, link }
+use src::parser::parse
+use src::semantics::{ Analysis, analyze }
+use src::source::{ Compilation, Diagnostic, SourceFile }
+use src::syntax::Parsed
+use src::view::ProgramCodegenView
+
+pub fn parse_file(input: SourceFile) -> Parsed
+  parse(input, module: "src")
+
+pub fn compile(request: Request, runtime: Bytes) -> Compilation
+  let rt = read_runtime(runtime)
+  let graph = link(request, rt.library)
+  let analysis = analyze(graph, include_tests: request.include_tests)
+  build(request, rt, analysis: analysis, sources: graph.sources)
+
+pub obj Project {
+  output: Compilation, api: Interfaces, declarations: Array<Declaration>, sources: Array<SourceFile>
+}
+
+pub obj Inspection {
+  view: ProgramCodegenView, api: Interfaces, diagnostics: Array<Diagnostic>,
+  declarations: Array<Declaration>, sources: Array<SourceFile>
+}
+
+/// Resolve dependencies on demand using a caller-provided file reader.
+pub fn compile_project(request: Request, runtime: Bytes, all_tests: bool): Sources -> Project
+  let rt = read_runtime(runtime)
+  let graph = load(request, rt.library)
+  let analysis = analyze(graph, include_tests: request.include_tests, all_tests: all_tests)
+  let output = build(request, rt, analysis: analysis, sources: graph.sources)
+  Project { output, api: analysis.api, declarations: index_declarations(graph), sources: graph.sources }
+
+/// Inspect checked code with the same resolver and semantics as compilation.
+pub fn inspect_project(request: Request, runtime: Bytes, all_tests: bool): Sources -> Inspection
+  let rt = read_runtime(runtime)
+  let graph = load(request, rt.library)
+  let analysis = analyze(graph, include_tests: request.include_tests, all_tests: all_tests)
+  Inspection {
+    view: analysis.view, api: analysis.api, diagnostics: analysis.diagnostics,
+    declarations: index_declarations(graph), sources: graph.sources
+  }
+
+/// Collect public signatures and documentation without emitting Wasm.
+pub fn document_project(request: Request, runtime: Bytes, namespace: String): Sources -> Documentation
+  let rt = read_runtime(runtime)
+  let graph = load(request, rt.library)
+  let analysis = analyze(graph, include_tests: request.include_tests)
+  document(graph, namespace: namespace, diagnostics: analysis.diagnostics)
+
+fn build(request: Request, rt: Runtime, { analysis: Analysis, sources: Array<SourceFile> }) -> Compilation
+  if analysis.diagnostics.len() > 0 and analysis.diagnostics.at(0).severity == "error":
+    return Compilation { success: false, wasm: "".to_bytes(), diagnostics: analysis.diagnostics }
+  var result = assemble(analysis.view, rt, optimize: request.optimize, sources: sources)
+  result.diagnostics.extend(analysis.diagnostics)
+  result

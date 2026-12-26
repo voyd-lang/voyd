@@ -1,0 +1,7 @@
+#!no_prelude
+fn invoke(value: i32, callback: fn(i32) -> i32) -> i32
+  callback(value)
+
+pub fn main() -> i32
+  let offset = 2
+  invoke(40, (n: i32) => n + offset)

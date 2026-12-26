@@ -1,0 +1,61 @@
+//! Operations used by generated codec functions. Only these helpers know
+//! the representation of the private runtime cursor and conversion context.
+use src::context::{ Body, save }
+use src::source::{ Span, decimal }
+use src::view::{ IR, get_slot, ir, select, unit }
+
+pub fn helper(name: String, args: Array<IR>, { ty: String = "$value" }) -> IR
+  ir("helper", args.at(0).span, ty: ty, name: name, args: args)
+
+pub fn token(span: Span, id: String) -> IR = ir("token", span, name: id, ty: "i32")
+
+pub fn text(span: Span, text: String) -> IR = ir("literal", span, name: text, ty: "String")
+
+pub fn num(span: Span, n: i32) -> IR = ir("literal", span, name: decimal(n), ty: "i32", bits: to_i64(n))
+
+pub fn box(value: IR) -> IR = ir("box", value.span, ty: "$value", args: [value])
+
+pub fn nil(span: Span) -> IR = box(unit(span))
+
+pub fn vector(span: Span, args: Array<IR>) -> IR = ir("vector", span, ty: "$value", args: args)
+
+pub fn context(raw: IR) -> IR = helper("codec.context", [raw])
+
+pub fn cursor(raw: IR) -> IR = helper("codec.cursor", [raw])
+
+pub fn field(value: IR, key: String) -> IR = helper("field", [value, token(value.span, key)])
+
+pub fn compare(a: IR, b: IR, { op: String = "==" }) -> IR
+  ir("binary", a.span, name: op, ty: "bool", args: [a, b])
+
+pub fn next(n: IR) -> IR
+  ir("binary", n.span, name: "+", ty: "i32", args: [n, num(n.span, 1)])
+
+pub fn when(test: IR, value: IR) -> IR
+  select(test, test.span, yes: value, no: unit(test.span), ty: "void")
+
+pub fn exit_if(test: IR, value: IR) -> IR
+  when(test, ir("return", test.span, ty: "never", args: [value]))
+
+pub fn failed(state: IR) -> IR
+  helper("codec.failed", [context(state)], ty: "bool")
+
+pub fn checked_value(~body: Body, ~steps: Array<IR>, { value: IR }) -> IR
+  let result = save(~body, ~steps, value: value)
+  let state = get_slot(value.span, 0, ty: "$state")
+  steps.push(exit_if(failed(state), nil(value.span)))
+  result
+
+pub obj Projection { state: IR, input: IR, path: IR, depth: IR, tag: IR, decode: bool }
+
+pub fn edge(p: Projection, id: i32, {
+  value: IR, path: IR, tag: String = "", deeper: bool = true
+}) -> IR
+  let depth = if deeper then: next(p.depth) else: p.depth
+  let args = [p.state, value, path, depth, token(value.span, tag)]
+  ir("call", value.span, ty: "$value", slot: id, args: args)
+
+pub fn problem(p: Projection, kind: String, { path: IR, expected: String, actual: IR }) -> IR
+  let span = p.input.span
+  let args = [context(p.state), token(span, kind), cursor(path), text(span, expected), actual]
+  helper("codec.problem", args)

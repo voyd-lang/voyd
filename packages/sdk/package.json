@@ -66,6 +66,22 @@
       "import": "./dist/grants.js",
       "default": "./dist/grants.js"
     },
+    "./selfhost": {
+      "types": "./dist/selfhost.d.ts",
+      "voyd-source": "./src/selfhost.ts",
+      "import": "./dist/selfhost.js",
+      "default": "./dist/selfhost.js"
+    },
+    "./selfhost/browser": {
+      "types": "./dist/selfhost/browser.d.ts",
+      "voyd-source": "./src/selfhost/browser.ts",
+      "import": "./dist/selfhost/browser.js",
+      "default": "./dist/selfhost/browser.js"
+    },
+    "./selfhost/compiler.wasm": "./dist/selfhost/compiler.wasm",
+    "./selfhost/sources.json": "./dist/selfhost/sources.json",
+    "./selfhost/runtime.wasm": "./dist/selfhost/runtime.wasm",
+    "./selfhost/runtime-instrumented.wasm": "./dist/selfhost/runtime-instrumented.wasm",
     "./js-host": {
       "types": "./dist/js-host.d.ts",
       "voyd-source": "./src/js-host.ts",
@@ -75,7 +91,7 @@
     "./package.json": "./package.json"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && vite build -c ../../vite.config.ts",
+    "build": "tsc -p tsconfig.build.json && vite build -c ../../vite.config.ts && node --conditions=voyd-source --import tsx ../../scripts/selfhost/bootstrap.mjs --install --out dist/selfhost",
     "clean": "rm -rf dist",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run --config ../../vitest.config.ts src",

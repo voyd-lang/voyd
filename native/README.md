@@ -26,6 +26,17 @@ voyd build server.voyd -o --target native --aot --out build/orders
 ./build/orders --serve --request-grant time.sleep
 ```
 
+## Compile sources in Wasmtime
+
+After [bootstrapping the compiler](../packages/compiler/selfhost/README.md#reproduce-the-compiler), use the [Rust compiler host](crates/runner/examples/selfhost.rs) directly from the repository root. Running it without flags verifies a closed self-build with no grants. For a project, pass a source file and a new output path.
+
+```sh
+cargo run --locked --release --manifest-path native/Cargo.toml -p voyd-runner --example selfhost -- \
+  --entry examples/reading-room/src/main.voyd --out build/reading-room.wasm --opt
+```
+
+The example runs the Voyd compiler inside Wasmtime. It defaults to `build/selfhost/stage3.wasm` and reads `runtime.wasm` beside it. It grants access to requested sources under the entry directory or `--root` and any explicit `--package NAME=PATH` mappings. Neither compilation nor execution needs Node after bootstrap.
+
 ## Choosing an artifact
 
 | Command | Artifact or execution | Runtime requirements |

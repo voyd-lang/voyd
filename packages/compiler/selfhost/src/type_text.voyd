@@ -1,0 +1,90 @@
+//! Render type keys for source diagnostics. Never expose internal record
+//! encodings, specialization indices or synthetic row parameters.
+use src::names::{ after, base_name, decode_label, field_key, row_spec, type_args }
+use src::source::{ has_name, join_text, part, prefix }
+
+pub fn type_text(ty: String) -> String
+  if ty == "" or ty == "#infer":
+    return "_"
+  if ty == "#open":
+    return "open"
+  if prefix(ty, "~") or prefix(ty, "?"):
+    return parameter(ty)
+  let name = base_name(ty)
+  let args = type_args(ty)
+  if name == "#fn" and not args.is_empty():
+    var inputs = Array<String>()
+    var i = 0
+    while i + 1 < args.len():
+      inputs.push(parameter(args.at(i)))
+      i += 1
+    let row = effect_row(row_spec(ty))
+    return "fn(" + join_text(inputs, ", ") + ")" + row + " -> " + type_text(args.at(i))
+  if name == "#record":
+    if args.is_empty():
+      return "{}"
+    var fields = Array<String>()
+    for field in args:
+      let key = field_key(field)
+      if key == "":
+        continue
+      var label = key
+      if key.to_bytes().at(key.byte_len() - 1) == 63:
+        label = quoted(part(key, start: 0, end: key.byte_len() - 1)) + "?"
+      else:
+        label = quoted(key)
+      fields.push(label + ": " + type_text(after(field, key.byte_len() + 1)))
+    return "{ " + join_text(fields, ", ") + " }"
+  if name == "#intersection" or name == "#union":
+    var items = Array<String>()
+    for arg in args:
+      let text = type_text(arg)
+      let parens = (name == "#intersection" and base_name(arg) == "#union") or base_name(arg) == "#fn"
+      items.push(if parens then: "(" + text + ")" else: text)
+    return join_text(items, if name == "#intersection" then: " & " else: " | ")
+  if name == "#tuple":
+    return "(" + type_list(args) + ")"
+  if prefix(name, "$"):
+    let bytes = name.to_bytes()
+    var i = 1
+    while i < bytes.len():
+      if bytes.at(i) == 46:
+        return after(name, i + 1)
+      i += 1
+  if args.is_empty():
+    return name
+  name + "<" + type_list(args) + ">"
+
+pub fn type_list(types: Array<String>, { separator: String = ", " }) -> String
+  var parts = Array<String>()
+  for ty in types:
+    parts.push(type_text(ty))
+  join_text(parts, separator)
+
+fn parameter(raw: String) -> String
+  let label = field_key(raw)
+  let arg = if label == "" then: raw else: after(raw, label.byte_len() + 1)
+  let mutable = prefix(arg, "~")
+  let optional = prefix(arg, "?")
+  let ty = if mutable or optional then: after(arg, 1) else: arg
+  let value = type_text(ty)
+  let marker = if mutable then: "~" else: ""
+  if label != "":
+    let suffix = if optional then: "?: " else: ": "
+    return "{ " + marker + quoted(label) + suffix + value + " }"
+  if optional:
+    return "_?: " + value
+  let text = if base_name(ty) == "#record" then: "(" + value + ")" else: value
+  marker + text
+
+fn quoted(label: String) -> String
+  if prefix(label, "$") then: "'" + decode_label(label) + "'" else: label
+
+fn effect_row(row: String) -> String
+  if row == "":
+    return ""
+  let effects = type_args(row)
+  let text = type_list(effects)
+  if effects.len() == 1 and not has_name(["open", "#open"], effects.at(0)):
+    return ": " + text
+  ": (" + text + ")"
