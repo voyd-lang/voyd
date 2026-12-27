@@ -8,6 +8,7 @@ These reports record measurements on the named machine and revisions. Each repor
 | What does interning save in the type checker? | [Lookup, substitution and specialization](identities/README.md) |
 | Did the compiler or its generated programs regress? | [Pinned workload and regression policy](selfhost-regression/README.md) |
 | What does synchronous or suspended cleanup cost? | [Cleanup measurements](cleanup/README.md) |
+| How much of a checked program survives an edit? | [Check-only and executable builds](semantic-edits/README.md) |
 | How quickly can each SDK rebuild after edits, and how fast is the resulting code? | [Incremental compilation and full application comparisons](selfhost-incremental.md), [earlier runtime port](selfhost-runtime.md) |
 | How closely does optimized self-hosted output match the TypeScript seed? | [Compiler optimization parity](selfhost-parity.md) |
 | How does Voyd perform as a compiler implementation language? | [Self-hosting workload and profiles](selfhost-performance.md), [seven compiler changes](selfhost-optimizations.md) |

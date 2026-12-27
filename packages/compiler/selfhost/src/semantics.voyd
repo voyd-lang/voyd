@@ -16,6 +16,7 @@ use src::context::{
 }
 use src::contracts::{ requirement_scope, validate }
 use src::declarations::{ abstract_scope, validate_types }
+use src::dependencies::reuse
 use src::dispatch::{ convert_value, finish_tables }
 use src::effects::verify_effects
 use src::effect_values::Summary
@@ -46,7 +47,7 @@ use src::types::{
   types_for, value_row
 }
 use src::variants::type_test
-use src::program::{ IR, Operation, ProgramCodegenView, dead, get_slot, ir, operation, project, sequence, unit }
+use src::program::{ IR, Operation, ProgramCodegenView, Replacement, dead, get_slot, ir, operation, project, sequence, unit }
 use src::view::{ DispatchTable, TestInfo }
 
 pub obj Analysis { view: ProgramCodegenView, diagnostics: Array<Issue>, api: Interfaces }
@@ -63,6 +64,13 @@ pub fn analyze(graph: Graph, {
   include_tests: bool, all_tests: bool = false, fold_literals: bool = false
 }) -> Analysis
   var w = world_for(graph)
+  let api = signatures(~w, include_tests: include_tests, all_tests: all_tests)
+  checked_analysis(~w, api, fold_literals: fold_literals)
+
+// Close all declaration-level inputs before starting the body queue.
+// Incremental and closed builds share this exact order of registration.
+pub fn signatures(~w: World, { include_tests: bool, all_tests: bool }) -> Interfaces
+  let graph = w.types.graph
   validate(~w)
   if w.types.diagnostics.len() == 0:
     validate_types(~w.types)
@@ -85,8 +93,10 @@ pub fn analyze(graph: Graph, {
       register(~w, declaration_id(i), bindings: Dict<String, String>(), exports: exports)
 
     i += 1
-  let api = public_api(~w)
-  let verified = check_program(~w, [])
+  public_api(~w)
+
+pub fn checked_analysis(~w: World, api: Interfaces, { fold_literals: bool, replay: Array<Replacement> = [] }) -> Analysis
+  let verified = check_program(~w, [], replay: replay)
   if w.types.diagnostics.len() == 0:
     check_templates(~w, verified)
   var types = w.types.order
@@ -103,11 +113,18 @@ pub fn analyze(graph: Graph, {
     reachable(~view, externals: api.externals, fold_literals: fold_literals)
   Analysis { view, diagnostics: w.types.diagnostics, api }
 
-fn check_program(~w: World, verified: Array<Summary>) -> Array<Summary>
+fn check_program(~w: World, verified: Array<Summary>, { replay: Array<Replacement> = [] }) -> Array<Summary>
+  var cursor = 0
   var result = Array<Summary>()
   var i = verified.len()
   while w.types.diagnostics.len() == 0:
     while i < w.targets.len() and w.types.diagnostics.len() == 0:
+      // Replay in queue order. A failed inspection exposes the original
+      // unvisited suffix, including its empty bodies and declaration spans.
+      if cursor < replay.len() and replay.at(cursor).index == i:
+        if w.targets.at(i).state == 0:
+          reuse(~w, i, checked: replay.at(cursor).previous)
+        cursor += 1
       check_target(~w, function_id(i))
       i += 1
     if w.types.diagnostics.len() > 0:

@@ -86,7 +86,9 @@ assert(readFileSync(url).equals(result.wasm));
 
 For a trusted local stage, pass its Wasm path to `loadSelfHostedCompiler(path)`. The loader reads the runtime files beside it. The SDK can send a small, closed virtual file tree in one batch. Builds that need source lookups get a fresh read-only grant for the current project. The compiler cannot run the project's package adapters.
 
-Keep a compiler around to reuse parsed modules and the decoded runtime. Each build still reads the current sources, resolves imports, type checks and emits fresh code. The parser can reuse unchanged top-level declarations before and after an edit when their positions and documentation still match. A syntax error leaves the previous valid parse available for the next edit. Consecutive successful builds can also share frozen declaration indexes for unchanged files and frozen declaration entries outside the edited region.
+Use `await sdk.check(options)` to get the declaration index, sources and diagnostics without generating Wasm or transferring the recursive program view. Use `await sdk.analyze(options)` when you need the checked instructions and public host contracts. On older compilers the SDK uses the inspection entry for checks.
+
+Keep one SDK instance to reuse the decoded runtime, parsed declarations, resolved signatures and independent checked bodies. Each call uses the current sources and probes disk-backed candidates again. The [compiler session](../compiler/selfhost/README.md#incremental-projects) can also reuse a closed workspace's bindings and relink an isolated edit. A failed check evicts its semantic state. A syntax error leaves the previous valid parse available for repair. Consecutive successful builds can share frozen declaration indexes for unchanged files and frozen declaration entries outside the edited region.
 
 In release mode the SDK keeps one previous Binaryen input and output. A byte-for-byte match of the entire newly linked module, including its metadata and source map, lets the SDK return a fresh copy of the optimized bytes. A request for Wasm text always runs Binaryen.
 
@@ -94,7 +96,9 @@ Concurrent calls use separate instances. The session keeps at most one idle comp
 
 After a project call, `await sdk.parseCacheStats()` reports `parsed` and `reused` module counts including bundled libraries. `reusedDeclarations` counts declarations reused inside changed modules. It returns `undefined` when the cache is disabled, no compiler is idle or the selected stage predates these counters. Standalone `parse` calls have a separate one-file cache.
 
-Compilation, execution, inspection, sandbox, test and web server options match the SDK examples. The compiler-specific analysis data differs. A build returns a declaration index, sources and diagnostics. Use `await sdk.parse({ file, source })` for syntax, `await sdk.analyze(options)` for the checked program and `await sdk.document(options)` for public declarations and comments. The original `createSdk()` API retains the TypeScript compiler, its parse cache and editor analysis.
+`await sdk.semanticCacheStats()` reports the latest session's `signatures`, `reusedSignatures`, `checkedBodies`, `reusedBodies`, `invalidatedBodies`, `emitted` and `reusedEmission`. A body outside the invalidated group can still require checking if it allocates specializations or contributes other state. Emission counts refer to reachable program functions before Binaryen. Check-only calls report zero for both emission counts. Availability follows the same rules as parse statistics.
+
+Compilation, execution, inspection, sandbox, test and web server options match the SDK examples. The compiler-specific analysis data differs. A build returns a declaration index, sources and diagnostics. Use `await sdk.parse({ file, source })` for syntax and `await sdk.document(options)` for public declarations and comments. The original `createSdk()` API retains the TypeScript compiler, its parse cache and editor analysis.
 
 For in-memory builds in a browser or worker, use the browser loader. With Vite, import the published Wasm assets as URLs.
 

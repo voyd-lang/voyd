@@ -70,6 +70,7 @@ Call the guest through the [Voyd host ABI](../../../docs/architecture/wasm-abi.m
 | Entry | Inputs | Result |
 | --- | --- | --- |
 | `parse_cache_stats` | None | Module parses and hits, plus declarations reused inside edited modules by the last project load |
+| `semantic_cache_stats` | None | Reused signatures and bodies, invalidations and emission counts from the latest session build |
 | `parse_file` | One `SourceFile` with `file` and `source` | Parsed declarations and diagnostics |
 | `compile` | A closed `Request` and runtime bytes | Success flag, Wasm bytes and diagnostics |
 | `compile_project` | Request, runtime bytes and the all-tests flag | Compilation, public host contracts, declarations and sources |
@@ -77,22 +78,38 @@ Call the guest through the [Voyd host ABI](../../../docs/architecture/wasm-abi.m
 | `compile_edits` | Same as `compile_project` | Changes with the declaration counts to retain at both ends of each edited file |
 | `compile_explained` | Same as `compile_project`, plus a flag selecting a closed workspace | Full project and the optional compiler cost report, collected after aggregate lowering |
 | `compile_workspace` | Same as `compile_project`, plus a flag indicating whether the caller has the previous index | Same result as `compile_edits` for a closed source tree, with a full index when the flag is false |
+| `compile_session` | Request, runtime bytes and [session options](src/compiler.voyd) | Project and index edits, optionally skipping code generation |
+| `inspect_session` | Same as `compile_session` | Inspection with the session's checked graph |
 | `inspect_project` | Same as `compile_project` | Checked program, diagnostics and public contracts |
 | `document_project` | Request, runtime bytes and a namespace string | Public [signatures and comments](src/documentation.voyd) by module, with diagnostics |
 
 A [request](src/modules.voyd) contains `entry`, `root`, an array of source files, package roots as `{ name, root }`, `include_tests` and `optimize`. The project entries can request batches of missing files via [`voyd.compiler.sources.read`](src/loader.voyd). The SDK supplies a path-checked reader scoped to the configured roots. Parsing, type checking, code generation and the closed bootstrap require no host operation. User code receives its own grants only when run.
 
-### Incremental parsing
+### Incremental projects
 
-The [loader](src/loader.voyd) retains [syntax and unresolved references](src/module_syntax.voyd) from one completed traversal per compiler instance. A hit requires the module name, package root, path and source text to match exactly. All source requests, facade selection, import binding, semantic analysis and code generation run again. No host reader or resolved path is cached. A syntax failure leaves the last successful traversal intact. The next complete traversal evicts modules that are no longer reachable. The closed `compile` entry always starts from the supplied files.
+The [loader](src/loader.voyd) retains [syntax and unresolved references](src/module_syntax.voyd) from one completed traversal per compiler instance. A hit requires the module name, package root, path and source text to match exactly. The host-backed path always probes the current source grant again. No reader or grant survives the request. A syntax failure leaves the last successful traversal intact. The next complete traversal evicts modules that are no longer reachable. The closed `compile` entry always starts from the supplied files.
 
 For an edit, the [parser](src/parser.voyd) restarts the [lexer](src/lexer.voyd) at the last unchanged top-level head, including its documentation and UTF-16 position. It reuses earlier declarations. In a byte-identical suffix with unchanged UTF-16 offsets, the lexer can stop after two declarations of lookahead. The parser must reach a saved boundary with the same token, line and comments before it can reuse the remaining declarations. A missed boundary or lexical error triggers a full parse. Shifted spans are parsed again.
 
 The loader also reuses the unresolved paths of each retained declaration. Keeping checkpoints from one original prefix and suffix bounds each edited file to two source buffers even when lexemes are slices. A separate single-document slot serves `parse_file`.
 
-The [SDK](../../sdk/src/selfhost-core.ts) transfers small, closed virtual projects in one call to `compile_workspace`. The resolver visits the same reachable files as the file reader. Disk access, packages, non-module paths and large virtual trees use batched candidate lookups. Each such call gets a new source grant.
+The [SDK](../../sdk/src/selfhost-core.ts) transfers closed virtual projects in one call up to a budget of 4,194,304 UTF-16 units for paths and sources beyond the entry. The [workspace](src/workspace.voyd) can retain a bound graph when the entry, root, complete candidate path list, runtime library, references, prelude flags and declaration headers still agree. Adding even an unused file can change facade selection, so it forces fresh discovery. The resolver visits the same reachable files as the file reader. Disk access, packages, non-module paths and large virtual trees use batched candidate lookups. Each such call gets a new source grant.
 
-Only a complete index from the immediately preceding successful compile can receive edits. The compiler supplies the counts of unchanged declarations at the start and end of each changed file. The SDK keeps those frozen entries, inserts the new middle and drops removed files. Several modules mapping to one file force a full index. Older compilers with `compile_changes` support reuse of whole modules. Parallel builds lease independent instances. Pass `compilerCache: "none"` to disable the session, or use `npm run bench:incremental` after building to compare fresh, unchanged and edited projects.
+Only a complete index from the immediately preceding successful compile or check can receive edits. The compiler supplies the counts of unchanged declarations at the start and end of each changed file. The SDK keeps those frozen entries, inserts the new middle and drops removed files. Several modules mapping to one file force a full index. Older compilers with `compile_changes` support reuse of whole modules. Parallel builds lease independent instances. Pass `compilerCache: "none"` to disable the session, or use `npm run bench:incremental` after building to compare fresh, unchanged and edited projects.
+
+#### Semantic dependencies
+
+Each compiler session owns one successful [checked snapshot](src/incremental.voyd). Its initial world contains the registered signatures before body checking. [Declaration keys](src/revisions.voyd) use the logical module, declaration kind, owner, trait, name and ordinal within the overload group. The entire binding environment guards lookups, including absent overloads, imports and implementations. A change to membership, signatures or declaration order rebuilds the binding snapshot. When an earlier edit only moves an ordinary primitive function without attributes or defaults, the checker can reuse its signature and refresh its positions. Only exact, lookup-free primitive bodies can be replayed across that boundary.
+
+Within a compatible environment the [dependency graph](src/dependencies.voyd) starts from the changed declarations and follows reverse edges through specializations, direct callers, competing candidates, constants, closures and dispatch targets. The checker replays independent bodies in normal queue order, preserving the unvisited suffix after a diagnostic. It regenerates derived targets, validates generic templates and solves recursive effect summaries again. A failed check drops the semantic snapshot. The parser can still reuse valid syntax.
+
+A [local edit](src/local_edits.voyd) can preserve the rest of the checked graph. The compiler checks the edited function and compares both syntax and typed instructions. Only matching spans, types and dependencies with restricted literal, operator or local read changes qualify. Folded literal functions with potential users take the ordinary dependency path.
+
+#### Executable reuse
+
+The [incremental linker](src/relink.voyd) retains one successful pre-Binaryen module with function offsets, site numbers, tokens and the runtime relocation table. For an isolated value edit it emits the old and new checked functions, verifies the old relocated bytes against the module, and requires identical widths, runtime references, locations, sites, locals and source line starts. Any mismatch triggers a complete link. Inspection, check-only calls, failed builds and changes of runtime or build settings prevent reuse of the previous image. Cost reports use the full pipeline.
+
+See the [edit measurements](../../../apps/benchmarks/results/semantic-edits/README.md) for the limits of these paths and check-only versus executable timings.
 
 ## Runtime assembly and linking
 

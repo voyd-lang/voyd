@@ -16,7 +16,7 @@ pub obj Site {
 }
 
 pub obj Metadata {
-  strings: Array<String>, offsets: Array<i32>, indices: Dict<String, i32>, sites: Array<Site>,
+  strings: Array<String>, offsets: Array<i32>, indices: Dict<String, i32>, sites: Array<Site>, site_base: i32,
   functions: Array<String>, first_function: i32, rows: ByteBuffer, addresses: Dict<Array<i32>, i32>,
   tables: Array<DispatchTable>, operations: Array<Operation>,
   header: i32, literals: Dict<i32, i32>, packed: Dict<String, String>, optimize: bool
@@ -24,7 +24,7 @@ pub obj Metadata {
 
 pub fn metadata(runtime: Runtime, view: ProgramCodegenView, { optimize: bool }) -> Metadata
   var m = Metadata {
-    strings: [], offsets: [0], indices: Dict<String, i32>(), sites: [], functions: [], first_function: 0, rows: ByteBuffer(),
+    strings: [], offsets: [0], indices: Dict<String, i32>(), sites: [], site_base: 0, functions: [], first_function: 0, rows: ByteBuffer(),
     header: header_size(), literals: Dict<i32, i32>(), packed: Dict<String, String>(), optimize,
     addresses: Dict<Array<i32>, i32>(), tables: view.tables, operations: view.operations
   }
@@ -97,7 +97,7 @@ pub fn site(~m: Metadata, value: IR) -> i32
       targets.push(key)
       targets.push(m.functions.at(table.targets.at(i)))
       i += 1
-  let id = m.sites.len()
+  let id = m.site_base + m.sites.len()
   m.sites.push(Site {
     op: value.name, span: value.span, ty: value.ty, inputs, name, names, types: value.types, targets,
     request: if value.name == "perform" or value.name == "external" then: value.slot else: -1
@@ -105,7 +105,7 @@ pub fn site(~m: Metadata, value: IR) -> i32
   id
 
 pub fn panic_site(~m: Metadata, span: Span, { message: String }) -> i32
-  let id = m.sites.len()
+  let id = m.site_base + m.sites.len()
   m.sites.push(Site { op: "panic", span, ty: "never", inputs: [], name: message, names: [], types: [], targets: [], request: -1 })
   id
 

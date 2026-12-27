@@ -1,0 +1,89 @@
+//! A local value edit can keep the entire dependency graph. Prove that
+//! the edited syntax changes only values in an already checked body.
+//! Match spans on both trees so an erased use, annotation or name lookup
+//! cannot hide a new dependency behind an otherwise identical instruction.
+use src::kinds::{ ExprKind, InstructionKind }
+use src::names::{ numeric, primitive, scalar }
+use src::program::{ FunctionView, IR }
+use src::source::{ Span, has_name }
+use src::tree::Expr
+
+pub fn local_edit(old: FunctionView, next: FunctionView, { before: Expr, after: Expr }) -> bool
+  var signature = old
+  signature.body = next.body
+  if signature != next or not old.effects.is_empty() or old.suspending:
+    return false
+  var edits = Array<Edit>()
+  if not differences(~edits, before, after: after):
+    return false
+  var cursor = 0
+  equivalent(~cursor, old.body, next: next.body, edits: edits) and cursor == edits.len()
+
+obj Edit { span: Span, kind: ExprKind, before: String, after: String }
+
+fn differences(~edits: Array<Edit>, old: Expr, { after: Expr }) -> bool
+  if old.kind != after.kind or old.span != after.span or old.annotation != after.annotation or
+    old.labels != after.labels or old.label_spans != after.label_spans or old.items.len() != after.items.len():
+    return false
+  if old.name != after.name:
+    if not (old.kind is ExprKind::Name | ExprKind::Binary | ExprKind::Boolean | ExprKind::Number):
+      return false
+    edits.push(Edit { span: old.span, kind: old.kind, before: old.name, after: after.name })
+  var i = 0
+  for child in old.items:
+    if not differences(~edits, child, after: after.items.at(i)):
+      return false
+    i += 1
+  true
+
+fn equivalent(~cursor: i32, old: IR, { next: IR, edits: Array<Edit> }) -> bool
+  let kind = old.kind
+  if kind != next.kind or old.span != next.span or old.ty != next.ty or old.args.len() != next.args.len() or
+    old.labels != next.labels or old.types != next.types or old.row != next.row or old.limit != next.limit:
+    return false
+  // The complete body must be independent of the function queue and of
+  // nominal layouts. A call to a literal function can disappear in the
+  // reachable view, so this comparison uses the original checked body.
+  if not primitive(old.ty) and old.ty != "Bytes" and old.ty != "$place":
+    return false
+  if kind is InstructionKind::Runtime:
+    if not has_name(["cell", "read", "write", "copy", "string_to_bytes", "bytes_at", "bytes_len", "string_byte_len"], old.name):
+      return false
+  else:
+    if not (kind is InstructionKind::Literal | InstructionKind::Load | InstructionKind::Store | InstructionKind::Binary |
+      InstructionKind::Unary | InstructionKind::If | InstructionKind::Block | InstructionKind::While |
+      InstructionKind::Break | InstructionKind::Continue | InstructionKind::Return | InstructionKind::Unreachable):
+      return false
+  if old.slot != next.slot or old.bits != next.bits or old.name != next.name:
+    if cursor >= edits.len():
+      return false
+    let edit = edits.at(cursor)
+    if edit.span != old.span:
+      return false
+    if kind is InstructionKind::Load:
+      if not (edit.kind is ExprKind::Name) or old.ty == "$place":
+        return false
+    else:
+      if old.slot != next.slot:
+        return false
+      if kind is InstructionKind::Literal:
+        if not scalar(old.ty) or not (edit.kind is ExprKind::Boolean | ExprKind::Number):
+          return false
+      else:
+        if not (kind is InstructionKind::Binary) or not (edit.kind is ExprKind::Binary) or
+          not numeric(old.args.at(0).ty) or not interchangeable(old.name, next.name):
+          return false
+    if not (kind is InstructionKind::Literal) and (edit.before != old.name or edit.after != next.name):
+      return false
+    cursor += 1
+  var i = 0
+  for child in old.args:
+    if not equivalent(~cursor, child, next: next.args.at(i), edits: edits):
+      return false
+    i += 1
+  true
+
+fn interchangeable(a: String, b: String) -> bool
+  let comparisons = ["==", "!=", "<", ">", "<=", ">="]
+  let arithmetic = ["+", "-", "*"]
+  (has_name(comparisons, a) and has_name(comparisons, b)) or (has_name(arithmetic, a) and has_name(arithmetic, b))

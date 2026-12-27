@@ -1,6 +1,7 @@
 // Public SDK wall times. Start each cold sample in a new process. In a
 // warm process, alternate both compilers and verify every edit against a
-// fresh parse. Keep verification and the statistics query off the clock.
+// fresh build. Keep verification and statistics queries off the clock.
+// Measure check-only separately, without creating or validating a module.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -24,7 +25,7 @@ const { values } = parseArgs({
   },
 });
 const request = compilerSources();
-const compilers = ["TypeScript", "Voyd"];
+const compilers = ["Seed", "Voyd"];
 const projects = ["tiny", "compiler", "workspace", "declarations", "shifted"];
 if (values.project && !projects.includes(values.project))
   throw Error("Expected --project " + projects.join(", "));
@@ -79,9 +80,17 @@ async function load(compiler, compilerCache) {
     const { loadSelfHostedCompiler } = await import("@voyd-lang/sdk/selfhost");
     return loadSelfHostedCompiler(undefined, { compilerCache });
   }
-  assert.equal(compiler, "TypeScript");
-  const { createSdk } = await import("@voyd-lang/sdk");
-  return createSdk({ compilerCache });
+  // The earlier TypeScript compiler cannot parse unsigned literals in
+  // the current project. Use the exact verified producer from bootstrap.
+  assert.equal(compiler, "Seed");
+  const { readSeed } = await import("./seed.mjs");
+  const { createSelfHostedCompiler } = await import("@voyd-lang/sdk/selfhost");
+  const seed = await readSeed();
+  return createSelfHostedCompiler({
+    compiler: seed.compiler,
+    runtime: seed.runtime,
+    compilerCache,
+  });
 }
 
 function digest(result) {
@@ -120,6 +129,7 @@ assert(
     build.inputs === runtimeInputs(),
   "Run npm run build to refresh the packaged compiler",
 );
+const { readSeed } = await import("./seed.mjs");
 const report = {
   revision: revision(),
   node: process.version,
@@ -127,9 +137,11 @@ const report = {
   cpu: cpus()[0].model,
   os: process.platform + " " + release(),
   compiler: fingerprint(canonical),
+  seed: (await readSeed()).hash,
   source: fingerprint(JSON.stringify(request)),
   quick: !!values.quick,
   cold: [],
+  check: [],
   warm: [],
 };
 mkdirSync(values.out, { recursive: true });
@@ -146,6 +158,85 @@ function order(rows, round) {
   const start = Math.floor(round / 2) % rows.length;
   const pair = [...rows.slice(start), ...rows.slice(0, start)];
   return round % 2 ? pair.reverse() : pair;
+}
+
+async function observe(row, version) {
+  if (!row.sdk.parseCacheStats || row.mode === "uncached") return;
+  const counts = await row.sdk.parseCacheStats();
+  assert.equal(counts.parsed, row.mode === "edit" ? 1 : 0);
+  assert(counts.reused > 0);
+  if (counts.parsed) {
+    const expected = { workspace: 0, declarations: 1_000, shifted: 500 }[
+      row.project
+    ];
+    if (expected !== undefined)
+      assert.equal(counts.reusedDeclarations, expected);
+    else assert(counts.reusedDeclarations > 0);
+  }
+  row.cache ??= counts;
+  assert.deepEqual(counts, row.cache);
+  const stats = await row.sdk.semanticCacheStats();
+  if (row.compiler === "Seed" && !stats) return;
+  assert(stats);
+  row.semantics ??= [];
+  row.semantics[version] ??= stats;
+  assert.deepEqual(stats, row.semantics[version]);
+  if (row.mode === "unchanged") assert.equal(stats.checkedBodies, 0);
+  if (row.kind === "check") assert.equal(stats.emitted, 0);
+}
+
+async function checkProject(project, versions) {
+  const level = "voyd";
+  const inputs = versions.map((options) => ({
+    ...options,
+    optimizationLevel: level,
+  }));
+  const reference = await load("Voyd", "none");
+  const checked = [];
+  for (const input of inputs) checked.push(await reference.check(input));
+  const rows = [];
+  for (const mode of ["uncached", "unchanged", "edit"]) {
+    const sdk = await load("Voyd", mode === "uncached" ? "none" : "memory");
+    rows.push({
+      kind: "check",
+      project,
+      level,
+      compiler: "Voyd",
+      mode,
+      sdk,
+      warmup: [],
+      runs: [],
+    });
+  }
+  const warmup = values.quick ? 2 : project === "tiny" ? 24 : 6;
+  const samples = values.quick ? 2 : project === "tiny" ? 60 : 18;
+  for (let i = 0; i < warmup + samples; i++) {
+    for (const row of order(rows, i)) {
+      const version = row.mode === "unchanged" ? 0 : i % 2;
+      const start = performance.now();
+      const analysis = await row.sdk.check(inputs[version]);
+      const ms = performance.now() - start;
+      (i < warmup ? row.warmup : row.runs).push(ms);
+      assert.deepEqual(analysis, checked[version]);
+      if (i >= warmup) await observe(row, version);
+    }
+  }
+  for (const row of rows) {
+    delete row.sdk;
+    row.medianMs = median(row.runs);
+  }
+  report.check.push(...rows);
+  save();
+  console.table(
+    rows.map(({ kind, mode, medianMs, semantics }) => ({
+      project,
+      kind,
+      mode,
+      ms: medianMs.toFixed(2),
+      checkedBodies: semantics?.[0]?.checkedBodies,
+    })),
+  );
+  return checked;
 }
 
 for (const project of values.project ? [values.project] : projects) {
@@ -172,6 +263,7 @@ for (const project of values.project ? [values.project] : projects) {
       firstMs: median(runs.map((r) => r.totalMs)).toFixed(2),
     })),
   );
+  const checked = await checkProject(project, versions);
   for (const level of ["none", "voyd", "release"]) {
     const rows = [];
     for (const mode of ["uncached", "unchanged", "edit"]) {
@@ -226,23 +318,9 @@ for (const project of values.project ? [values.project] : projects) {
             hash,
             cold.find((r) => r.compiler === row.compiler).hash,
           );
-        if (i >= warmup && row.sdk.parseCacheStats && row.mode !== "uncached") {
-          const counts = await row.sdk.parseCacheStats();
-          assert.equal(counts.parsed, row.mode === "edit" ? 1 : 0);
-          assert(counts.reused > 0);
-          if (counts.parsed) {
-            const expected = {
-              workspace: 0,
-              declarations: 1_000,
-              shifted: 500,
-            }[project];
-            if (expected !== undefined)
-              assert.equal(counts.reusedDeclarations, expected);
-            else assert(counts.reusedDeclarations > 0);
-          }
-          row.cache ??= counts;
-          assert.deepEqual(counts, row.cache);
-        }
+        if (row.compiler === "Voyd")
+          assert.deepEqual(result.analysis, checked[version]);
+        if (i >= warmup) await observe(row, version);
       }
     }
     for (const row of rows) {

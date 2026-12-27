@@ -1,0 +1,594 @@
+{
+  "compiler": "f94d3d13962f551aef5342650106ff143b01597f321cafad2c72614f028d181d",
+  "node": "v26.15.1",
+  "server": [
+    {
+      "modules": 501,
+      "functionsPerLeaf": 1,
+      "edits": 5,
+      "initialMs": 51.658874999999995,
+      "medianCleanMs": 27.326833000000022,
+      "medianPostEditMs": 15.694499999999977,
+      "medianHoverMs": 0.9244579999999587,
+      "speedup": 1.7411725763802646,
+      "peakRssMiB": 243.640625
+    },
+    {
+      "modules": 501,
+      "functionsPerLeaf": 85,
+      "edits": 5,
+      "initialMs": 401.516958,
+      "medianCleanMs": 346.77154100000007,
+      "medianPostEditMs": 170.77700000000004,
+      "medianHoverMs": 2.9031660000000556,
+      "speedup": 2.030551778049737,
+      "peakRssMiB": 1094.203125
+    },
+    {
+      "modules": 1101,
+      "functionsPerLeaf": 90,
+      "edits": 5,
+      "initialMs": 864.1291659999999,
+      "medianCleanMs": 824.7003750000001,
+      "medianPostEditMs": 456.94391700000006,
+      "medianHoverMs": 6.786291999999776,
+      "speedup": 1.8048174936093964,
+      "peakRssMiB": 2630.25
+    }
+  ],
+  "checks": [
+    {
+      "count": 500,
+      "functionsPerLeaf": 1,
+      "initialMs": 51.763792,
+      "medianCheckMs": 2.4472080000000034,
+      "medianCleanMs": 20.697791999999993,
+      "cached": [
+        3.535833999999994,
+        2.4472080000000034,
+        2.6152499999999748,
+        2.3548330000000135,
+        2.32891699999999
+      ],
+      "clean": [
+        24.656125000000003,
+        20.697791999999993,
+        20.64224999999999,
+        18.793750000000017,
+        21.06691600000002
+      ],
+      "stats": [
+        {
+          "parsed": 1,
+          "reused": 518,
+          "reusedDeclarations": 0,
+          "signatures": 501,
+          "reusedSignatures": 501,
+          "checkedBodies": 1,
+          "reusedBodies": 500,
+          "invalidatedBodies": 1,
+          "emitted": 0,
+          "reusedEmission": 0
+        },
+        {
+          "parsed": 1,
+          "reused": 518,
+          "reusedDeclarations": 0,
+          "signatures": 501,
+          "reusedSignatures": 501,
+          "checkedBodies": 1,
+          "reusedBodies": 500,
+          "invalidatedBodies": 1,
+          "emitted": 0,
+          "reusedEmission": 0
+        },
+        {
+          "parsed": 1,
+          "reused": 518,
+          "reusedDeclarations": 0,
+          "signatures": 501,
+          "reusedSignatures": 501,
+          "checkedBodies": 1,
+          "reusedBodies": 500,
+          "invalidatedBodies": 1,
+          "emitted": 0,
+          "reusedEmission": 0
+        },
+        {
+          "parsed": 1,
+          "reused": 518,
+          "reusedDeclarations": 0,
+          "signatures": 501,
+          "reusedSignatures": 501,
+          "checkedBodies": 1,
+          "reusedBodies": 500,
+          "invalidatedBodies": 1,
+          "emitted": 0,
+          "reusedEmission": 0
+        },
+        {
+          "parsed": 1,
+          "reused": 518,
+          "reusedDeclarations": 0,
+          "signatures": 501,
+          "reusedSignatures": 501,
+          "checkedBodies": 1,
+          "reusedBodies": 500,
+          "invalidatedBodies": 1,
+          "emitted": 0,
+          "reusedEmission": 0
+        }
+      ],
+      "peakRssMiB": 202.921875
+    },
+    {
+      "count": 500,
+      "functionsPerLeaf": 85,
+      "initialMs": 424.68174999999997,
+      "medianCheckMs": 5.806166999999959,
+      "medianCleanMs": 297.17004199999997,
+      "cached": [
+        7.154333000000008,
+        5.806166999999959,
+        5.592666000000008,
+        5.692250000000058,
+        5.866790999999921
+      ],
+      "clean": [
+        299.534417,
+        296.814083,
+        296.6015829999999,
+        325.50920900000006,
+        297.17004199999997
+      ],
+      "stats": [
+        {
+          "parsed": 1,
+          "reused": 518,
+          "reusedDeclarations": 84,
+          "signatures": 42501,
+          "reusedSignatures": 42501,
+          "checkedBodies": 1,
+          "reusedBodies": 42500,
+          "invalidatedBodies": 1,
+          "emitted": 0,
+          "reusedEmission": 0
+        },
+        {
+          "parsed": 1,
+          "reused": 518,
+          "reusedDeclarations": 84,
+          "signatures": 42501,
+          "reusedSignatures": 42501,
+          "checkedBodies": 1,
+          "reusedBodies": 42500,
+          "invalidatedBodies": 1,
+          "emitted": 0,
+          "reusedEmission": 0
+        },
+        {
+          "parsed": 1,
+          "reused": 518,
+          "reusedDeclarations": 84,
+          "signatures": 42501,
+          "reusedSignatures": 42501,
+          "checkedBodies": 1,
+          "reusedBodies": 42500,
+          "invalidatedBodies": 1,
+          "emitted": 0,
+          "reusedEmission": 0
+        },
+        {
+          "parsed": 1,
+          "reused": 518,
+          "reusedDeclarations": 84,
+          "signatures": 42501,
+          "reusedSignatures": 42501,
+          "checkedBodies": 1,
+          "reusedBodies": 42500,
+          "invalidatedBodies": 1,
+          "emitted": 0,
+          "reusedEmission": 0
+        },
+        {
+          "parsed": 1,
+          "reused": 518,
+          "reusedDeclarations": 84,
+          "signatures": 42501,
+          "reusedSignatures": 42501,
+          "checkedBodies": 1,
+          "reusedBodies": 42500,
+          "invalidatedBodies": 1,
+          "emitted": 0,
+          "reusedEmission": 0
+        }
+      ],
+      "peakRssMiB": 1082.71875
+    },
+    {
+      "count": 1100,
+      "functionsPerLeaf": 90,
+      "initialMs": 875.551667,
+      "medianCheckMs": 13.469916999999896,
+      "medianCleanMs": 734.7784999999999,
+      "cached": [
+        14.760667000000012,
+        13.499916999999868,
+        13.11737499999981,
+        13.469916999999896,
+        12.967208999999912
+      ],
+      "clean": [
+        741.745291,
+        697.974917,
+        720.8544579999998,
+        734.7784999999999,
+        770.1340419999997
+      ],
+      "stats": [
+        {
+          "parsed": 1,
+          "reused": 1118,
+          "reusedDeclarations": 89,
+          "signatures": 99001,
+          "reusedSignatures": 99001,
+          "checkedBodies": 1,
+          "reusedBodies": 99000,
+          "invalidatedBodies": 1,
+          "emitted": 0,
+          "reusedEmission": 0
+        },
+        {
+          "parsed": 1,
+          "reused": 1118,
+          "reusedDeclarations": 89,
+          "signatures": 99001,
+          "reusedSignatures": 99001,
+          "checkedBodies": 1,
+          "reusedBodies": 99000,
+          "invalidatedBodies": 1,
+          "emitted": 0,
+          "reusedEmission": 0
+        },
+        {
+          "parsed": 1,
+          "reused": 1118,
+          "reusedDeclarations": 89,
+          "signatures": 99001,
+          "reusedSignatures": 99001,
+          "checkedBodies": 1,
+          "reusedBodies": 99000,
+          "invalidatedBodies": 1,
+          "emitted": 0,
+          "reusedEmission": 0
+        },
+        {
+          "parsed": 1,
+          "reused": 1118,
+          "reusedDeclarations": 89,
+          "signatures": 99001,
+          "reusedSignatures": 99001,
+          "checkedBodies": 1,
+          "reusedBodies": 99000,
+          "invalidatedBodies": 1,
+          "emitted": 0,
+          "reusedEmission": 0
+        },
+        {
+          "parsed": 1,
+          "reused": 1118,
+          "reusedDeclarations": 89,
+          "signatures": 99001,
+          "reusedSignatures": 99001,
+          "checkedBodies": 1,
+          "reusedBodies": 99000,
+          "invalidatedBodies": 1,
+          "emitted": 0,
+          "reusedEmission": 0
+        }
+      ],
+      "peakRssMiB": 2756.765625
+    }
+  ],
+  "novel": {
+    "check": {
+      "median": 2.521395499999926,
+      "p95": 3.054791999998997,
+      "max": 3.161457999999584
+    },
+    "compile": {
+      "median": 8.499624999999469,
+      "p95": 9.352499999999964,
+      "max": 9.468916999999692
+    },
+    "sampleCount": 42
+  },
+  "lexer": [
+    {
+      "value": 11,
+      "hash": "37b71da7c3e63fa626abd9326e9041ed0fb797cde50869fe844440df6329b460",
+      "check": 294.154459,
+      "compile": 364.539083
+    },
+    {
+      "value": 12,
+      "hash": "af3a3bc52d62013dd53f2111e367576eb6b52427b3c4be1c69cb44003903a9b4",
+      "check": 2.8716669999998885,
+      "compile": 10.6412499999999
+    },
+    {
+      "value": 13,
+      "hash": "1b7a5bb6db2687e455546955c8a98c325b9538a7af5f0aa32762b2c77c21085f",
+      "check": 2.7342080000000806,
+      "compile": 9.469958000000133
+    },
+    {
+      "value": 14,
+      "hash": "62eacd6ae10bb55617a657be80e76cb06962244c9560c9cc944bd7dd593f42ee",
+      "check": 2.545208999999886,
+      "compile": 9.668249999999944
+    },
+    {
+      "value": 15,
+      "hash": "d836b6a102c7d0e12b13f2805a21f692d8a1f8e8ee047d69e299d7bd97d6a7e4",
+      "check": 2.5931249999998727,
+      "compile": 8.505957999999964
+    },
+    {
+      "value": 16,
+      "hash": "3dfdaa88d22e4af5feca58339646d24e0bc62308352f581ff5033d9153770197",
+      "check": 2.547125000000051,
+      "compile": 9.390249999999924
+    },
+    {
+      "value": 17,
+      "hash": "aedb84e5bcddca2270a263b5daf6a4bd2dac47cf4bc54d917a3892d792408d36",
+      "check": 2.5565419999998085,
+      "compile": 9.468916999999692
+    },
+    {
+      "value": 18,
+      "hash": "e7ac31c2c0e6c23decb7e03c8651de37a188dedaf5b306fb4acbb6e25245f117",
+      "check": 2.4477499999998145,
+      "compile": 8.66037499999993
+    },
+    {
+      "value": 19,
+      "hash": "11c2f92fe9a8ff949d2dfdce10e16ff39403ceb411c86546aaedcaf612ae00d2",
+      "check": 2.550499999999829,
+      "compile": 8.256750000000011
+    },
+    {
+      "value": 20,
+      "hash": "4cc5b0025029f3681ced1b0c1b56b99184ba6af38430a40d33865cfc83d10f86",
+      "check": 2.4026670000002923,
+      "compile": 8.744125000000167
+    },
+    {
+      "value": 21,
+      "hash": "cea287525471c0c13265ef2a5ba904ceabb0be886b11b04eb88cbb0d1944b9c5",
+      "check": 2.808332999999948,
+      "compile": 8.112374999999702
+    },
+    {
+      "value": 22,
+      "hash": "20ff3f4eb444703ea76f42131d140520bbe7472b5094c2f0a5b27fe3b527378f",
+      "check": 2.696791999999732,
+      "compile": 9.352499999999964
+    },
+    {
+      "value": 23,
+      "hash": "2955b141bf9ff04f75e8e609690835ac498f67eb0990cb77161915f41ebe2f3d",
+      "check": 2.557625000000371,
+      "compile": 8.954916000000594
+    },
+    {
+      "value": 24,
+      "hash": "298fc3740eabb9836b8d00e8a9ec0581aebc236880502a794b4794299d6529e9",
+      "check": 2.463166999999885,
+      "compile": 8.809665999999197
+    },
+    {
+      "value": 25,
+      "hash": "3fe2da3a9680e938d0f4c7528d00a52a5ae88a61a9667ad3dec4fd93809bd61c",
+      "check": 2.5487920000005033,
+      "compile": 8.227374999999483
+    },
+    {
+      "value": 26,
+      "hash": "6d9355facbfd83957ad5f9dd7116ce4cee6737a20dee0fda9ffd0caa3e165a64",
+      "check": 2.3955830000004426,
+      "compile": 8.482665999999881
+    },
+    {
+      "value": 27,
+      "hash": "4856e82ecacffeacbf54424b4eeaa39bbe92a352797aae10f45bc407cd0eb8b7",
+      "check": 2.504167000000052,
+      "compile": 8.623999999999796
+    },
+    {
+      "value": 28,
+      "hash": "426e7f848a9bedf07f763a9f04cf1386dfc47a138286d461317775409dc31505",
+      "check": 2.540584000000308,
+      "compile": 8.944416999999703
+    },
+    {
+      "value": 29,
+      "hash": "329654455c26466f06bfb4c0e6679350528a2097cef55cee01e399dea6ef3561",
+      "check": 2.4798749999999927,
+      "compile": 8.14666600000055
+    },
+    {
+      "value": 30,
+      "hash": "311f5092586e93b71f345632b081f98440f0a76791e9a30ce7e642edf995486d",
+      "check": 3.161457999999584,
+      "compile": 8.323499999999513
+    },
+    {
+      "value": 31,
+      "hash": "627f0d6056f437eae2a593656b6c8572416eed987e4447b035f0a1772744d397",
+      "check": 2.7300420000001395,
+      "compile": 8.134917000000314
+    },
+    {
+      "value": 32,
+      "hash": "7211f412f8851724c04560029022e714307b7c430c65fa78b6aa1aa827d2ae52",
+      "check": 2.467250000000604,
+      "compile": 8.32116600000063
+    },
+    {
+      "value": 33,
+      "hash": "5f9520854c80dad09ec63434d3730faf1df9d96769ed757a00f88bede1dc167c",
+      "check": 2.6341249999995853,
+      "compile": 8.792916999999761
+    },
+    {
+      "value": 34,
+      "hash": "5ef1323b0d951d1f8fe54786d87318437c34427b71996802743759d1c728c04b",
+      "check": 2.3718339999995806,
+      "compile": 9.195999999999913
+    },
+    {
+      "value": 35,
+      "hash": "62875891d552d8ae3498e486e066c26cdba9bddd3c0531b75ae85c481fcb5d6c",
+      "check": 2.5854159999998956,
+      "compile": 8.031582999999955
+    },
+    {
+      "value": 36,
+      "hash": "be0b4a97880dbd014fc28c3b6feb7ee73bcaf07b86d0d1f5a0cea69bd34de7dc",
+      "check": 2.365542000001369,
+      "compile": 8.274375000000873
+    },
+    {
+      "value": 37,
+      "hash": "1d94f39567440a17c02dfa89b516e7fe05cec96753bf89d50224e955b609f640",
+      "check": 2.516958000000159,
+      "compile": 8.715541999999914
+    },
+    {
+      "value": 38,
+      "hash": "233c1165ab26bc9098563ce1068fe0020f3ec42e5b8a8e01f51d06712962e6db",
+      "check": 2.4614590000001044,
+      "compile": 8.767165999999634
+    },
+    {
+      "value": 39,
+      "hash": "abdfbade8d3486c6631d5129fd168074cd3b82769d5fc8491a81c554313d75e1",
+      "check": 2.4461670000000595,
+      "compile": 8.138375000000451
+    },
+    {
+      "value": 40,
+      "hash": "a40225e344e2bf7dc826f54c17d5d63ad95dbdf87f8ba066659b70d41b74d4db",
+      "check": 3.054791999998997,
+      "compile": 8.372124999999869
+    },
+    {
+      "value": 41,
+      "hash": "c97a149e057290bdbe8033a95c041b4c60addbfa62dfbfe3b69e7ceca76d0ab8",
+      "check": 2.6675000000013824,
+      "compile": 8.084749999999985
+    },
+    {
+      "value": 42,
+      "hash": "143084c02e50a0afe9da2ea29d13753d9a5e66c6cb0ca17afb7841106a40b913",
+      "check": 2.388708000000406,
+      "compile": 8.236249999999927
+    },
+    {
+      "value": 43,
+      "hash": "ca2ace8602bc9afa3a3461fc399cbba466dddc21515a70f184d50a5a9772a688",
+      "check": 2.525832999999693,
+      "compile": 8.611290999999255
+    },
+    {
+      "value": 44,
+      "hash": "a685fec4dd7b14b310a52364eab4481b6128ed46b1d00a4b14bcfa3c8efbb5fc",
+      "check": 2.4272079999991547,
+      "compile": 8.665624999999636
+    },
+    {
+      "value": 45,
+      "hash": "c17bca09fe9f77b2bd52d89b57882cd8b28bb27a9cb01edd75178108e6162f5c",
+      "check": 2.560250000000451,
+      "compile": 8.006165999999212
+    },
+    {
+      "value": 46,
+      "hash": "d8d6fc45573f6ecf635f92c8f9d5f1c7eee08f558b427ade5e582b6351e662b4",
+      "check": 2.450874999998632,
+      "compile": 8.516583999999057
+    },
+    {
+      "value": 47,
+      "hash": "6b760f6b28f4ea887cfceaaa2af166b7462a0b4312a3072e5580491d1db17a47",
+      "check": 2.544459000000643,
+      "compile": 8.720624999999927
+    },
+    {
+      "value": 48,
+      "hash": "f94d3d13962f551aef5342650106ff143b01597f321cafad2c72614f028d181d",
+      "check": 2.456333000000086,
+      "compile": 8.828458999998475
+    },
+    {
+      "value": 49,
+      "hash": "ec8f3f2491af4c8060524e58fbe0cf2f5cb37906b9a4cb398a25a0e2a3aa157f",
+      "check": 2.5499170000002778,
+      "compile": 7.9977080000007845
+    },
+    {
+      "value": 50,
+      "hash": "e2fb170d2c667c9938a1b922ada17e1811dc8dddc4ac321d3b07ceeb54874fbe",
+      "check": 2.4399580000008427,
+      "compile": 8.817584000000352
+    },
+    {
+      "value": 51,
+      "hash": "5bbbf6f7570db8bfa53780dbfca13d14f20f3981394150727b4ccb8d2d2d359b",
+      "check": 2.7308329999996204,
+      "compile": 8.093582999999853
+    },
+    {
+      "value": 52,
+      "hash": "06d8057e279cb804e43c6d2648d5b00f6c23394f1a2e9ffc637cff6a4b5fba91",
+      "check": 2.418999999999869,
+      "compile": 8.357749999999214
+    }
+  ],
+  "memory": [
+    {
+      "value": 20,
+      "rss": 1061453824,
+      "heapTotal": 288391168,
+      "heapUsed": 180103040,
+      "external": 27626720,
+      "arrayBuffers": 5460889
+    },
+    {
+      "value": 30,
+      "rss": 1076232192,
+      "heapTotal": 293896192,
+      "heapUsed": 180107456,
+      "external": 42948034,
+      "arrayBuffers": 5460889
+    },
+    {
+      "value": 40,
+      "rss": 1076838400,
+      "heapTotal": 304906240,
+      "heapUsed": 179084448,
+      "external": 42942372,
+      "arrayBuffers": 5460889
+    },
+    {
+      "value": 50,
+      "rss": 1060012032,
+      "heapTotal": 307789824,
+      "heapUsed": 179035736,
+      "external": 36631072,
+      "arrayBuffers": 5460889
+    }
+  ]
+}

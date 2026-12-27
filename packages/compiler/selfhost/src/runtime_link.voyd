@@ -142,7 +142,7 @@ pub fn mapped(layout: Layout, index: i32) -> i32
   assert(target >= 0)
   target
 
-fn relocate(bytes: Bytes, layout: Layout, { calls: Array<i32> }) -> ByteBuffer
+pub fn relocate(bytes: Bytes, layout: Layout, { calls: Array<i32> }) -> ByteBuffer
   var out = ByteBuffer()
   var start = 0
   for offset in calls:

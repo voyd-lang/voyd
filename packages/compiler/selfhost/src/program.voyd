@@ -57,6 +57,9 @@ pub obj FunctionView {
   effects: Array<String>, suspending: bool, body: IR
 }
 
+// Re-emission uses the previous checked function at a stable live slot.
+pub obj Replacement { index: i32, previous: FunctionView }
+
 pub obj Operation {
   id: String, label: String, effect: String, params: Array<String>,
   result: String, mutable: bool, mode: ContinuationMode,

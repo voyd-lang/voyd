@@ -15,6 +15,7 @@ use src::emit::function_body
 use src::metadata::{ Metadata, data_segments, metadata }
 use src::optimize::optimize_functions
 use src::record_code::{ definitions, project_body, access_body, record_names, update_body }
+use src::relink::Image
 use src::resumable::{ enter, entry, resumable }
 use src::runtime_link::{ Layout, NamedFunction, link_runtime, mapped }
 use src::source::{ Compilation, SourceFile, decimal }
@@ -24,7 +25,9 @@ use src::suspension::analyze_suspension
 use src::program::{ FunctionView, ProgramCodegenView }
 use src::wasm::{ Emitter, boxed, constant, has_value, helper, local, opcode, unbox, wasm_type }
 
-pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool, sources: Array<SourceFile>, report?: Ref<Array<Cost>> }) -> Compilation
+pub fn assemble(program: ProgramCodegenView, runtime: Runtime, {
+  optimize: bool, sources: Array<SourceFile>, report?: Ref<Array<Cost>>, cache?: Ref<Optional<Image>>
+}) -> Compilation
   var view = program
   var diagnostics = Array<Issue>()
   let aliases = export_names(~diagnostics, runtime, functions: view.functions)
@@ -75,9 +78,15 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
   var code = ByteBuffer()
   var names = Array<NamedFunction>()
   var exports = Array<NamedFunction>()
+  let record = cache is Some
+  var starts = Array<i32>()
+  var sites = Array<i32>()
   let table_start = em.meta.first_function
   var i = 0
   for f in native.functions:
+    if record:
+      starts.push(code.len())
+      sites.push(em.meta.sites.len())
     native_signature(~types, f.params, results: native.results.at(i))
     unsigned(~indices, type_index + i)
     // Scalar variants are added after building the graph. Check their
@@ -103,6 +112,8 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
     for entry in f.exports:
       exports.push(NamedFunction { name: aliases[entry] ?? entry, index: base + i })
     i += 1
+  if record:
+    starts.push(code.len())
   // The opaque callback ABI has two references (argument vector and
   // continuation). One shared signature serves every generated adapter.
   signature(~types, ["$vec", "$continuation"], result: "$outcome")
@@ -238,7 +249,13 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
   section(~out, id: 0, payload: debug.as_bytes())
   if not em.locations.code.is_empty():
     section(~out, id: 0, payload: source_map(em.locations, sources, base: WasmOffset { index: code_start }))
-  Compilation { success: true, wasm: out.as_bytes(), diagnostics: [] }
+  let wasm = out.as_bytes()
+  match cache
+    Some { value }:
+      value.update() do(~slot):
+        slot = Some { value: Image { wasm, sources, optimize, layout: linked.layout, tokens: em.meta.indices, base: code_start, starts, sites } }
+    None: void
+  Compilation { success: true, wasm, diagnostics: [] }
 
 // In a scalar-only graph the first possible metadata read is the
 // message of a failed arithmetic check. The literal helper initializes

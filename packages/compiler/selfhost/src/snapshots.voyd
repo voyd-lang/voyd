@@ -63,7 +63,7 @@ fn candidate(node: IR) -> bool
 
 // A sink of -1 observes its input without retaining it. Optional getters
 // have their own snapshot at the extraction boundary.
-fn visit(~graph: Graph, ~scope: Scope, { node: IR, sink: i32 }) -> void
+fn visit(~graph: Graph, ~scope: Scope, { node: IR, sink: i32, immediate: bool = false }) -> void
   let kind = node.kind
   if kind == InstructionKind::Load {}:
     connect(~graph, scope.base + node.slot, sink: sink)
@@ -74,7 +74,7 @@ fn visit(~graph: Graph, ~scope: Scope, { node: IR, sink: i32 }) -> void
   if candidate(node):
     let id = graph.next
     graph.next += 1
-    connect(~graph, id, sink: if immutable(~scope, node.args.at(0)) then: sink else: 0)
+    connect(~graph, id, sink: if immediate or immutable(~scope, node.args.at(0)) then: sink else: 0)
     receiver = id
   else:
     if kind == InstructionKind::Runtime {}:
@@ -97,7 +97,20 @@ fn visit(~graph: Graph, ~scope: Scope, { node: IR, sink: i32 }) -> void
       dest = if i == 0 then: -1 else: sink
     if kind == InstructionKind::Runtime {} and i == 0:
       dest = receiver
-    visit(~graph, ~scope, node: arg, sink: dest)
+    let ready = i == 0 and dest < 0 and kind is InstructionKind::Runtime and immediate_read(node)
+    visit(~graph, ~scope, node: arg, sink: dest, immediate: ready)
+
+// A captured writable array normally needs a snapshot, even in a
+// finalizer. A direct indexed read with an already available index
+// cannot run user code between observing the receiver and copying the
+// element. Keep the snapshot for computed indices and indirect calls.
+fn immediate_read(node: IR) -> bool
+  if node.name == "array_len":
+    return true
+  if node.name != "array_at" and node.name != "array_get" and node.name != "array_in_bounds":
+    return false
+  let index = node.args.at(1)
+  index.ty == "i32" and (index.kind is InstructionKind::Literal | InstructionKind::Load)
 
 // A parameter is protected by its caller. Never borrow a writable place
 // even when all its consumers only read, since a later argument can write.

@@ -68,7 +68,7 @@ pub fn source_map(map: Locations, sources: Array<SourceFile>, { base: WasmOffset
   blob(~out, inline_url(json.to_bytes()))
   out.as_bytes()
 
-fn line_starts(source: String) -> Array<i32>
+pub fn line_starts(source: String) -> Array<i32>
   let data = source.to_bytes()
   var starts = [0]
   var units = 0

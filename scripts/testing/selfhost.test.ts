@@ -85,6 +85,9 @@ it("reaches an import-free fixed point from the pinned seed and a verified local
       "compile_project",
       "compile_explained",
       "compile_workspace",
+      "compile_session",
+      "inspect_session",
+      "semantic_cache_stats",
       "compile_changes",
       "compile_edits",
       "inspect_project",
@@ -1028,6 +1031,222 @@ pub fn main(): HttpServer -> void
 
 // Exercise the same verified artifact for edits, cold builds and overlapping
 // requests. Parse counts come from inside the compiler, never elapsed time.
+it("reuses checked bodies, invalidates lookups and links only proven local edits", async () => {
+  const inputs = {
+    compiler: stage.module,
+    runtime: stage.normal,
+    instrumentedRuntime: stage.measured,
+  };
+  const warm = createSelfHostedCompiler(inputs);
+  const checker = createSelfHostedCompiler(inputs);
+  const inspector = createSelfHostedCompiler(inputs);
+  const clean = createSelfHostedCompiler({ ...inputs, compilerCache: "none" });
+  type Options = Parameters<typeof warm.compile>[0];
+  const compare = async (input: Options, success = true) => {
+    const reference = await clean.compile(input);
+    const actual = await warm.compile(input);
+    expect(actual.success, JSON.stringify(actual.diagnostics)).toBe(success);
+    expect(actual.success).toBe(reference.success);
+    expect(actual.diagnostics).toEqual(reference.diagnostics);
+    expect(actual.analysis).toEqual(reference.analysis);
+    if (actual.success && reference.success)
+      expect(Buffer.from(actual.wasm).equals(reference.wasm)).toBe(true);
+    expect(await checker.check(input)).toEqual(reference.analysis);
+    const inspected = await inspector.analyze(input);
+    expect(inspected).toEqual(await clean.analyze(input));
+    return { actual, inspected, stats: await warm.semanticCacheStats() };
+  };
+
+  // Novel values in several functions, including changed slots, runtime
+  // helper calls and comparisons. A caller can mutate the returned bytes.
+  const local = (left: number, right: number, reverse = false) => ({
+    source: [
+      "fn adjust(x: i32) -> i32 = x + " + left,
+      "fn other(x: i32) -> i32 = x + " + right,
+      "pub fn main() -> i32 = adjust(40) + other(1)",
+      "pub fn compare(a: String, b: String) -> bool",
+      "  let x = a.to_bytes()",
+      "  let y = b.to_bytes()",
+      reverse ? "  y.len() > x.len()" : "  x.len() < y.len()",
+    ].join("\n"),
+    optimizationLevel: "voyd" as const,
+  });
+  const first = await compare(local(1, 2));
+  expect(first.stats?.reusedSignatures).toBe(0);
+  if (first.actual.success) first.actual.wasm.fill(0);
+  for (const n of [2, 3, 4, 5]) {
+    const { actual, stats } = await compare(local(n, n + 2, n % 2 === 0));
+    expect(stats).toMatchObject({
+      reusedSignatures: 4,
+      checkedBodies: 3,
+      reusedBodies: 1,
+      emitted: 3,
+      reusedEmission: 1,
+    });
+    if (actual.success)
+      expect(await actual.run({ entryName: "main" })).toBe(43 + 2 * n);
+  }
+  // Only the most recent image survives.
+  const same = await compare(local(5, 7));
+  expect(same.stats).toMatchObject({
+    checkedBodies: 0,
+    reusedBodies: 4,
+    emitted: 0,
+    reusedEmission: 4,
+  });
+  expect(await checker.semanticCacheStats()).toMatchObject({
+    emitted: 0,
+    reusedEmission: 0,
+  });
+  expect(await clean.semanticCacheStats()).toBeUndefined();
+  // An instruction that grows past a signed LEB boundary needs a full
+  // link. A line break with the same UTF-16 width can change a source map.
+  const width = (n: number) => ({
+    source:
+      "fn one(n: i32) -> i32 = n + " + n + "\npub fn main() -> i32 = one(1)",
+  });
+  await compare(width(63));
+  expect((await compare(width(64))).stats).toMatchObject({
+    checkedBodies: 1,
+    reusedEmission: 0,
+  });
+  await compare({ source: "//x\n" + width(64).source });
+  await compare({ source: "//\n\n" + width(64).source });
+  await compare({ ...local(5, 7), instrument: true });
+  await compare({ ...local(5, 8), instrument: true });
+  await compare({ ...local(5, 8), optimizationLevel: "none" });
+
+  // Inferred results, generated targets and the first unvisited body
+  // on failure must be the same as a new queue, including shifted spans.
+  const inferred = (body: string) => ({
+    source: [
+      "fn convert(x: i32) = " + body.padEnd(6),
+      "fn unedited(x: i32) -> i32 = x + 1",
+      "fn id<T>(x: T) -> T = x",
+      "pub fn main() -> i32 = id(convert(42))",
+      "fn later(n: i32) -> i32 = 42 / n",
+    ].join("\n"),
+  });
+  await compare(inferred("x"));
+  expect((await compare(inferred("x + 1"))).stats).toMatchObject({
+    reusedSignatures: 4,
+    reusedBodies: 2,
+  });
+  await compare(inferred("true"), false);
+  expect((await compare(inferred("x"))).stats?.reusedSignatures).toBe(0);
+  await compare(inferred("absent"), false);
+  await compare({ source: "// 🍎\r\n" + inferred("absent").source }, false);
+  await compare(inferred("("), false);
+  await compare(inferred("x"));
+
+  // Include rejected candidates and invalidate negative lookups when
+  // the import, overload group or set of implementations changes.
+  const overloaded = (body: string) => ({
+    source: [
+      "fn choose(x: bool) -> i32 = " + body.padEnd(10),
+      "fn choose(x: i32) -> i32 = x",
+      "fn stable() -> i32 = 1",
+      "pub fn main() -> i32 = choose(1)",
+    ].join("\n"),
+  });
+  await compare(overloaded("1"));
+  expect((await compare(overloaded("2 + 3"))).stats).toMatchObject({
+    reusedSignatures: 4,
+    invalidatedBodies: 2,
+    reusedBodies: 2,
+  });
+  const missing = overloaded("1").source.replace(
+    "fn choose(x: i32) -> i32 = x",
+    "",
+  );
+  await compare({ source: missing }, false);
+  await compare(overloaded("1"));
+  const source = "use src::values::answer\npub fn main() -> i32 = answer()";
+  for (const file of [
+    undefined,
+    "pub fn other() -> i32 = 1",
+    "pub fn answer() -> i32 = 2",
+    undefined,
+    "pub fn answer() -> i32 = 3",
+  ]) {
+    await compare(
+      { source, files: file ? { values: file } : {} },
+      !!file?.includes("answer"),
+    );
+  }
+  // The same filenames can arrive through different grants. A valid
+  // closed lookup cannot make a deleted disk file visible or vice versa.
+  const folder = mkdtempSync(join(dir, "session-"));
+  const disk = { source, roots: { src: folder } };
+  const file = join(folder, "values.voyd");
+  writeFileSync(file, "pub fn answer() -> i32 = 2");
+  await compare(disk);
+  rmSync(file);
+  await compare(disk, false);
+  writeFileSync(file, "pub fn answer() -> i32 = 3");
+  await compare(disk);
+  const stable = "fn direct(n: i32) -> i32 = n + 2\n";
+  await compare({ source: stable + "pub fn main() -> i32 = direct(1)" });
+  const shifted = await compare({
+    source: stable + "fn more() -> i32 = 4\npub fn main() -> i32 = direct(2)",
+  });
+  expect(shifted.stats).toMatchObject({ reusedSignatures: 0, reusedBodies: 1 });
+
+  const trait = (impl: string) => ({
+    source: [
+      "trait Read",
+      "  fn data(self) -> i32",
+      "obj Data {}",
+      impl,
+      "fn read(item: Read) -> i32 = item.data()",
+      "pub fn main() -> i32 = read(Data {})",
+    ].join("\n"),
+  });
+  await compare(trait(""), false);
+  await compare(trait("impl Read for Data\n  fn data(self) -> i32 = 42"));
+  await compare(trait(""), false);
+
+  const cycle = (value: string, pure = false) => ({
+    source: [
+      "pub trait Clock",
+      "  fn now(self) -> i32",
+      "fn first(n: i32) -> i32",
+      "  if n > 0:",
+      "    return again(n - 1)",
+      "  " + value.padEnd(12),
+      "fn again(n: i32) -> i32 = first(n)",
+      "pub fn main(): " + (pure ? "()" : "Clock") + " -> i32 = again(0)",
+    ].join("\n"),
+  });
+  for (const value of ["42", "Clock::now()", "43"]) {
+    const { inspected } = await compare(cycle(value));
+    const effects = inspected.view?.functions.find((f) =>
+      f.name.endsWith("::main"),
+    )?.effects;
+    expect(effects).toEqual(
+      value.includes("Clock") ? ["src::main::Clock"] : [],
+    );
+  }
+  await compare(cycle("42", true));
+  await compare(cycle("Clock::now()", true), false);
+
+  // The most recent request owns the instance and index even across
+  // mixed entry points. A check between builds invalidates the old image.
+  await compare(local(0, 1));
+  await warm.check(local(2, 3, true));
+  await compare(local(3, 3, true));
+  const [check, view, build] = await Promise.all([
+    warm.check(inferred("invalid")),
+    warm.analyze(cycle("42")),
+    warm.compile(local(7, 8)),
+  ]);
+  expect(check).toEqual(await clean.check(inferred("invalid")));
+  expect(view).toEqual(await clean.analyze(cycle("42")));
+  if (!build.success) throw Error(JSON.stringify(build.diagnostics));
+  expect(await build.run({ entryName: "main" })).toBe(56);
+  await compare(local(7, 9));
+});
+
 async function incrementalBuilds(stage: string) {
   const warm = await loadSelfHostedCompiler(stage);
   const cold = await loadSelfHostedCompiler(stage, { compilerCache: "none" });
@@ -1327,7 +1546,24 @@ async function borrowChecks(stage: string) {
     instrument: true,
     optimizationLevel: "voyd",
     emitWasmText: true,
-    source: `fn read(d: Dict<i32, i32>, key: i32) -> i32 = d[key] ?? -1
+    explainCosts: true,
+    source: `fn mutate(~items: Array<i32>) -> i32
+  items[0] = 9
+  0
+
+pub fn probe(index: i32, change: bool) -> i32
+  var items = [42]
+  var result = 0
+  try
+    void
+  finally:
+    if change:
+      result = items.at(mutate(~items))
+    else:
+      result = items.at(index)
+  result + items.at(0)
+
+fn read(d: Dict<i32, i32>, key: i32) -> i32 = d[key] ?? -1
 fn change(~d: Dict<i32, i32>) -> i32
   d.set(0, 8)
   0
@@ -1486,6 +1722,16 @@ pub fn packed(source: Array<i32>) -> bool
 `,
   });
   if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
+  // The captured array can be observed directly only when the index
+  // calculation cannot mutate it. The other read sees the old element.
+  expect(
+    result.costs
+      ?.filter((c) => c.owner.endsWith("::$finally") && c.kind === "snapshot")
+      .map((c) => c.certainty)
+      .sort(),
+  ).toEqual(["avoided", "emitted"]);
+  expect(await result.run({ entryName: "probe", args: [0, false] })).toBe(84);
+  expect(await result.run({ entryName: "probe", args: [0, true] })).toBe(51);
   expect(result.wasmText).toContain("call $array.appendField.i32");
   expect(result.wasmText).toContain("call $array.appendField.eqref");
   expect(result.wasmText).toContain("call $concat.three");

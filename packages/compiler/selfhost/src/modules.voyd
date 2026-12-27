@@ -1,5 +1,5 @@
 //! Build the reachable graph before binding imports. A cycle of function
-//! declarations is legal. Only syntax is reusable between builds.
+//! declarations is legal. Closed workspace reuse is guarded in workspace.
 use src::diagnostics::{ DiagnosticCode, Issue, error }
 use src::ids::{ ModuleId, SymbolId }
 use src::imports::{ bind_imports, publish }

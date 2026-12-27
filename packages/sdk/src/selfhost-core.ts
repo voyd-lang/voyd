@@ -49,8 +49,8 @@ export type SelfHostedInputs = CreateSdkOptions & {
 
 /** Run the Voyd compiler as a guest. Both the compiler and the matching
  * relocatable runtime are trusted build inputs. Each build gets a fresh
- * read-only capability scoped to its source roots. Parsed modules can be
- * reused only within this compiler. */
+ * read-only capability scoped to its source roots. Cached analysis belongs
+ * only to this compiler. */
 export function createSelfHostedCore(
   inputs: SelfHostedInputs,
   load: SourceLoader,
@@ -80,7 +80,11 @@ export function createSelfHostedCore(
     namespace = "",
     explainCosts = false,
   }: {
-    entryName: "compile_project" | "inspect_project" | "document_project";
+    entryName:
+      | "compile_project"
+      | "inspect_project"
+      | "document_project"
+      | "check_project";
     inputs: Inputs;
     sources: Record<string, string>;
     namespace?: string;
@@ -96,8 +100,20 @@ export function createSelfHostedCore(
     const entry = inputs.entryPath;
     const root = inputs.sourceRoot!;
     sources[entry] = inputs.source!;
+    const checkOnly = entryName === "check_project";
+    const compile = entryName === "compile_project" || checkOnly;
+    const cachedEntry =
+      !explainCosts &&
+      compile &&
+      entries.compile_session &&
+      (session || checkOnly)
+        ? ("compile_session" as const)
+        : entryName === "inspect_project" && entries.inspect_session && session
+          ? ("inspect_session" as const)
+          : undefined;
     const workspace =
-      entryName === "compile_project" && entries.compile_workspace
+      cachedEntry ||
+      (entryName === "compile_project" && entries.compile_workspace)
         ? workspaceFiles(inputs)
         : undefined;
     const request = {
@@ -113,39 +129,67 @@ export function createSelfHostedCore(
     // with a full transfer. The guest alone decides which files match.
     const current = ++generation;
     const previous =
-      !explainCosts && entryName === "compile_project" ? lastIndex : undefined;
+      !explainCosts && compile && (!checkOnly || cachedEntry)
+        ? lastIndex
+        : undefined;
     lastIndex = undefined;
-    const invocation = explainCosts
+    const invocation = cachedEntry
       ? {
-          entryName: "compile_explained" as const,
-          args: [request, object, inputs.testScope === "all", !!workspace],
+          entryName: cachedEntry,
+          args: [
+            request,
+            object,
+            {
+              workspace: !!workspace,
+              all_tests: inputs.testScope === "all",
+              changes: !!previous,
+              check_only: checkOnly,
+              cache: !!session,
+            },
+          ],
           grants: [reader(inputs, sources)],
         }
-      : workspace
+      : explainCosts
         ? {
-            entryName: "compile_workspace" as const,
-            args: [request, object, inputs.testScope === "all", !!previous],
-          }
-        : {
-            entryName: previous ? update : entryName,
-            args: [
-              request,
-              object,
-              entryName === "document_project"
-                ? namespace
-                : inputs.testScope === "all",
-            ],
+            entryName: "compile_explained" as const,
+            args: [request, object, inputs.testScope === "all", !!workspace],
             grants: [reader(inputs, sources)],
-          };
+          }
+        : workspace
+          ? {
+              entryName: "compile_workspace" as const,
+              args: [request, object, inputs.testScope === "all", !!previous],
+            }
+          : {
+              entryName: previous
+                ? update
+                : entryName === "check_project"
+                  ? ("inspect_project" as const)
+                  : entryName,
+              args: [
+                request,
+                object,
+                entryName === "document_project"
+                  ? namespace
+                  : inputs.testScope === "all",
+              ],
+              grants: [reader(inputs, sources)],
+            };
     const raw = session
       ? await session(invocation)
       : await runWasm({ ...invocation, wasm });
-    if (entryName !== "compile_project") return raw;
+    if (!compile) return raw;
+    if (checkOnly && !cachedEntry) {
+      const inspected = raw as Checked;
+      return { analysis: analysisOf(inspected, inspected.diagnostics) };
+    }
     const explained = explainCosts
       ? (raw as { project: Project; costs: PerformanceCost[] })
       : undefined;
     const changes =
-      !explained && (previous || workspace) ? (raw as Changes) : undefined;
+      !explained && (cachedEntry || previous || workspace)
+        ? (raw as Changes)
+        : undefined;
     const project = explained?.project ?? changes?.project ?? (raw as Project);
     const { output, api } = project;
     const analysis = analysisOf(
@@ -177,6 +221,30 @@ export function createSelfHostedCore(
           reusedDeclarations: stats.reused_declarations,
         };
     },
+    /** Work performed by the last session check or compilation. */
+    async semanticCacheStats() {
+      const stats = (await session?.({ entryName: "semantic_cache_stats" })) as
+        | {
+            signatures: number;
+            reused_signatures: number;
+            checked_bodies: number;
+            reused_bodies: number;
+            invalidated_bodies: number;
+            emitted: number;
+            reused_emission: number;
+          }
+        | undefined;
+      if (stats)
+        return {
+          signatures: stats.signatures,
+          reusedSignatures: stats.reused_signatures,
+          checkedBodies: stats.checked_bodies,
+          reusedBodies: stats.reused_bodies,
+          invalidatedBodies: stats.invalidated_bodies,
+          emitted: stats.emitted,
+          reusedEmission: stats.reused_emission,
+        };
+    },
     /** Parse one file without resolving any dependencies. */
     async parse(input: SourceFile): Promise<SelfHostedSyntax> {
       const invocation = { entryName: "parse_file", args: [input] } as const;
@@ -204,6 +272,22 @@ export function createSelfHostedCore(
           modules: [],
           diagnostics: [error.diagnostic],
         });
+      }
+    },
+    /** Check the project and return its declaration index and diagnostics.
+     * Skip code generation and the recursive inspection projection. */
+    async check(options: CompileOptions): Promise<SelfHostedAnalysis> {
+      const sources: Record<string, string> = Object.create(null);
+      try {
+        const result = (await project({
+          entryName: "check_project",
+          inputs: load(options),
+          sources,
+        })) as { analysis: SelfHostedAnalysis };
+        return result.analysis;
+      } catch (error) {
+        if (!(error instanceof SourceError)) throw error;
+        return { diagnostics: [error.diagnostic], sources, modules: {} };
       }
     },
     /** Inspect the resolved program before code generation. */
@@ -390,7 +474,9 @@ function workspaceFiles(inputs: Inputs): SourceFile[] | undefined {
   const root = inputs.sourceRoot!;
   const prefix = root.endsWith("/") ? root : root + "/";
   const files = [{ file: inputs.entryPath, source: inputs.source! }];
-  let budget = 1024 * 1024;
+  // The editor stress project has 99,001 functions in about four
+  // million UTF-16 code units. Count every extra path and source.
+  let budget = 4 * 1024 * 1024;
   for (const [file, source] of inputs.workspace) {
     if (file === inputs.entryPath) continue;
     // An unused editor buffer must not introduce a host encoding error.

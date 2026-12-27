@@ -91,7 +91,7 @@ export function runManaged(request: WasmRunOptions): ManagedRun {
   };
 }
 
-/** A trusted compiler may retain syntax across calls. Lease its instance
+/** A trusted compiler may retain analysis across calls. Lease its instance
  * exclusively, with fresh tasks and grants for every project. Concurrent
  * requests use independent instances. Only the latest successful run can
  * return its instance to the session. Never reuse a trapped machine. */
@@ -103,6 +103,9 @@ export function createCompilerSession(input: WebAssembly.Module) {
     request: Pick<WasmRunOptions, "args" | "grants"> & {
       entryName:
         | "compile_project"
+        | "compile_session"
+        | "inspect_session"
+        | "semantic_cache_stats"
         | "compile_explained"
         | "compile_workspace"
         | "compile_changes"
@@ -116,8 +119,9 @@ export function createCompilerSession(input: WebAssembly.Module) {
     // A stats query must never displace a running compilation or create a
     // second, empty cache. Earlier bootstrap stages lack this export.
     if (
-      request.entryName === "parse_cache_stats" &&
-      !idle?.artifact.exports.parse_cache_stats
+      (request.entryName === "parse_cache_stats" ||
+        request.entryName === "semantic_cache_stats") &&
+      !idle?.artifact.exports[request.entryName]
     )
       return;
     const options = prepare({ ...request, wasm });
