@@ -62,7 +62,9 @@ if (cpu) {
   }
   profile = {
     calls,
-    samples: raw.samples.length,
+    // The inspector timeline can contain extra entries between CPU hits.
+    samples: [...hits.values()].reduce((sum, count) => sum + count, 0),
+    timelineEntries: raw.samples.length,
     hits: Object.fromEntries(
       [...hits].filter(([, n]) => n).sort((a, b) => b[1] - a[1]),
     ),

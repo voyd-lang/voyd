@@ -63,16 +63,19 @@ for (const wasm of outputs)
 mkdirSync(out, { recursive: true });
 writeFileSync(join(out, name + ".cpuprofile"), JSON.stringify(profile));
 
-// Combine occurrences under different callers. Count each function once
-// per sample in the inclusive column, including on recursive call paths.
+// V8 can add thousands of closely spaced entries to the timeline without
+// taking another periodic CPU sample. Use each leaf's hit count, as in
+// the bytecode benchmark. Count a recursive frame just once per hit.
 const nodes = new Map(profile.nodes.map((n) => [n.id, n]));
 const parents = new Map();
 for (const node of profile.nodes) {
   for (const id of node.children ?? []) parents.set(id, node.id);
 }
 const counts = new Map();
-const samples = profile.samples.length;
-for (const id of profile.samples) {
+let samples = 0;
+for (const { id, hitCount } of profile.nodes) {
+  if (!hitCount) continue;
+  samples += hitCount;
   const seen = new Set();
   for (
     let current = id;
@@ -86,12 +89,17 @@ for (const id of profile.samples) {
     if (seen.has(name)) continue;
     seen.add(name);
     const row = counts.get(name) ?? { name, self: 0, inclusive: 0 };
-    if (current === id) row.self++;
-    row.inclusive++;
+    if (current === id) row.self += hitCount;
+    row.inclusive += hitCount;
     counts.set(name, row);
   }
 }
 const rows = [...counts.values()];
+assert(samples > 0, "V8 did not report CPU samples");
+assert.equal(
+  rows.reduce((n, row) => n + row.self, 0),
+  samples,
+);
 const top = (column) =>
   rows.toSorted((a, b) => b[column] - a[column]).slice(0, 40);
 const summary = {
@@ -104,6 +112,8 @@ const summary = {
   runs,
   intervalMicros: interval,
   samples,
+  timelineEntries: profile.samples.length,
+  elapsedMicros: profile.endTime - profile.startTime,
   self: top("self"),
   inclusive: top("inclusive"),
 };
