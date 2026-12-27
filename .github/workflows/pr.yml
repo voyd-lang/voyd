@@ -21,6 +21,20 @@ jobs:
           node-version: "26.x"
           cache: npm
       - run: npm ci --include=optional
+      - name: Rebuild the portable Markdown renderer
+        id: renderer
+        env:
+          RUSTUP_TOOLCHAIN: 1.99.1
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --target wasm32-unknown-unknown
+          npm run build:renderer -w @voyd-lang/markdown -- --check
+      - name: Save the Wasm input for byte comparison on failure
+        if: failure() && steps.renderer.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: markdown-renderer-core
+          path: packages/markdown/host/native/target/wasm32-unknown-unknown/release/voyd_markdown.wasm
+          retention-days: 1
       - name: Check the native workspace
         working-directory: native
         run: |
@@ -34,14 +48,11 @@ jobs:
         env:
           VOYD_SELFHOST_COMPILER: ${{ github.workspace }}/build/selfhost/stage3.wasm
         run: npm run test:native
-      - name: Rebuild the portable renderer and exercise the provider author workflow
+      - name: Exercise the provider author workflow
         env:
           RUSTUP_TOOLCHAIN: 1.99.1
           VOYD_SELFHOST_COMPILER: ${{ github.workspace }}/build/selfhost/stage3.wasm
-        run: |
-          rustup toolchain install 1.99.1 --profile minimal --target wasm32-unknown-unknown
-          npm run build:renderer -w @voyd-lang/markdown -- --check
-          npm run test:adapters
+        run: npm run test:adapters
       - name: Verify the mixed workload on the native host
         run: node apps/benchmarks/wasmtime/run.mjs native --quick --targets native
   correctness:
