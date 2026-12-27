@@ -71,6 +71,7 @@ it("reaches an import-free fixed point and can rebuild without the seed", async 
 
     await incrementalBuilds(rebuilt);
     await borrowChecks(rebuilt);
+    await callbackRecords(rebuilt);
 
     // A changed input must be rechecked even when the module is reused.
     const compiler = await loadSelfHostedCompiler(rebuilt);
@@ -239,6 +240,38 @@ pub fn assign(n: i32) -> String
     rmSync(dir, { recursive: true, force: true });
   }
 }, 120_000);
+
+// Only the host adapter constructs Lookup and its nested record. A public
+// reader must handle both those layouts and a generic record from the SDK.
+async function callbackRecords(stage: string) {
+  const compiler = await loadSelfHostedCompiler(stage);
+  const linked = await compiler.compile({
+    source: `use pkg::web::all
+pub type Lookup = { params: { id: i32 } }
+
+pub fn key(input: Lookup) -> i32
+  input.params.id
+
+pub fn main(): HttpServer -> void
+  serve(port: 3000) do:
+    get("/item/:id") do(input: Lookup):
+      json(key(input))`,
+    optimizationLevel: "voyd",
+    emitWasmText: true,
+  });
+  if (!linked.success) throw new Error(JSON.stringify(linked.diagnostics));
+  const reader = linked.wasmText?.match(
+    /\n \(func [^\n]*::key [\s\S]*?\n \)/,
+  )?.[0];
+  expect(reader?.match(/call \$record\.get\./g)).toHaveLength(2);
+  const wasm = new WebAssembly.Instance(linked.module).exports;
+  const scalar = wasm["$scalar.0"] as CallableFunction;
+  const vector = wasm.$vec as CallableFunction;
+  expect(scalar(vector(0), 42)).toEqual([42, 200]);
+  await expect(
+    linked.run({ entryName: "key", args: [{ params: { id: 41 } }] }),
+  ).resolves.toBe(41);
+}
 
 // Exercise the same verified artifact for edits, cold builds and overlapping
 // requests. Parse counts come from inside the compiler, never elapsed time.

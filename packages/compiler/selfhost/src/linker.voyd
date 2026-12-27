@@ -48,6 +48,10 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
   for f in functions:
     if f.suspending:
       em.storage.first_accessor += 1
+  // Callback adapters construct records that have no constructor in the
+  // user program. Register their layouts before emitting field reads in
+  // direct and resumable bodies. Append the adapter code after accessors.
+  let prepared = prepare_callbacks(~em, view, targets: graph.host, optimize: optimize)
   var types = ByteBuffer()
   var indices = ByteBuffer()
   var code = ByteBuffer()
@@ -105,7 +109,6 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
     if (surface.groups[symbol.group] ?? false) or (surface.project_records and symbol.name == rt_record_field()):
       let id = runtime.symbols[symbol.name] ?? panic("Missing runtime export")
       exports.push(NamedFunction { name: "$" + symbol.name, index: id })
-  let prepared = prepare_callbacks(~em, view, optimize: optimize)
   let records = em.storage
   definitions(~types, runtime, plan: records)
   var type_count = count + 2 + native.blocks.len() + records.layouts.len()

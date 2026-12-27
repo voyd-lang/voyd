@@ -7,18 +7,23 @@ use src::view::{ DispatchTable, IR, ProgramCodegenView }
 
 pub obj Transfers {
   functions: Array<bool>, tables: Array<DispatchTable>,
-  family: Dict<String, i32>, erased: Dict<i32, bool>, callbacks: Dict<i32, bool>
+  family: Dict<String, i32>, erased: Dict<i32, bool>, callbacks: Dict<i32, bool>,
+  host: Array<HostCallback>
 }
 
+pub obj HostCallback { index: i32, captures: i32 }
 obj Callback { ty: String, arity: i32, caller: i32, target: i32 }
-obj Graph { edges: Array<Edge>, callbacks: Array<Callback>, active: Array<i32> }
+obj Graph {
+  edges: Array<Edge>, callbacks: Array<Callback>, active: Array<i32>,
+  exposed: Set<String>, pure_external: bool
+}
 
 pub fn analyze_suspension(~view: ProgramCodegenView) -> Transfers
   var result = Transfers {
     functions: [], tables: view.tables, family: Dict<String, i32>(),
-    erased: Dict<i32, bool>(), callbacks: Dict<i32, bool>()
+    erased: Dict<i32, bool>(), callbacks: Dict<i32, bool>(), host: []
   }
-  var graph = Graph { edges: [], callbacks: [], active: [] }
+  var graph = Graph { edges: [], callbacks: [], active: [], exposed: Set<String>(), pure_external: false }
   for f in view.functions:
     visit(~graph, f.body, caller: result.functions.len(), view: view)
     result.functions.push(false)
@@ -52,6 +57,11 @@ pub fn analyze_suspension(~view: ProgramCodegenView) -> Transfers
     vertices[key] = vertex
     if edge.target >= 0:
       graph.edges.push(Edge { caller: vertex, target: edge.target, indirect: false })
+      // Retain the concrete signature for the host ABI. The larger
+      // suspension family can include closures with different results.
+      if not graph.pure_external and graph.exposed.contains(edge.ty):
+        let captures = view.functions.at(edge.target).params.len() - edge.arity
+        result.host.push(HostCallback { index: edge.target, captures })
     else:
       graph.edges.push(Edge { caller: edge.caller, target: vertex, indirect: true })
   let active = solve(graph.edges, graph.active, functions: count, size: count + vertices.len())
@@ -85,7 +95,15 @@ fn visit(~graph: Graph, value: IR, { caller: i32, view: ProgramCodegenView }) ->
         graph.callbacks.push(Callback { ty: value.ty, arity, caller: -1, target: value.slot })
       op == "invoke":
         graph.callbacks.push(Callback { ty: value.args.at(0).ty, arity: value.args.len() - 1, caller, target: -1 })
-      control(value): graph.active.push(caller)
+      else:
+        // Even a pure external import can observe task-local state.
+        if op == "external" and view.operations.at(value.slot).effects.is_empty():
+          graph.pure_external = true
+        if control(value):
+          graph.active.push(caller)
+          if op == "perform" or platform(op):
+            for arg in value.args:
+              graph.exposed.insert(arg.ty)
   for arg in value.args:
     visit(~graph, arg, caller: caller, view: view)
 
