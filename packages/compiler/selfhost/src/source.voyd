@@ -56,9 +56,13 @@ pub fn part(text: String, { start: i32, end: i32 }) -> String
 pub fn scalar_at(bytes: Bytes, ~i: i32, { lead: i32 }) -> i32
   if lead < 128:
     return lead
-  var code = if lead >= 240 then: lead % 8 else: if lead >= 224 then: lead % 16 else: lead % 32
-  while i < bytes.len() and bytes.at(i) >= 128 and bytes.at(i) < 192:
-    code = code * 64 + bytes.at(i) % 64
+  let mask = if lead >= 0xf0 then: 0x07 else: if lead >= 0xe0 then: 0x0f else: 0x1f
+  var code = bit_and(lead, mask)
+  while i < bytes.len():
+    let byte = bytes.at(i)
+    if bit_and(byte, 0xc0) != 0x80:
+      break
+    code = bit_or(shift_left(code, 6), bit_and(byte, 0x3f))
     i += 1
   code
 

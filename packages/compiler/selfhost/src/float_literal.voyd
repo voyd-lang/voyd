@@ -8,21 +8,24 @@ pub fn float_bits(text: String, { narrow: bool }) -> i64
   if bits <= 0i64 or not narrow:
     return bits
   // The language first rounds to f64, then demotes to f32.
-  let significand = bits % 4503599627370496i64 + 4503599627370496i64
-  var power = to_i32(bits / 4503599627370496i64) - 1023
+  let power = to_i32(shift_right_logical(bits, 52)) - 1023
   if power > 127:
     return -1i64
   if power < -150:
     return 0i64
-  var unit = 536870912i64
-  while power < -126:
-    unit *= 2i64
-    power += 1
-  var value = to_i64(power + 126) * 8388608i64 + significand / unit
-  let remainder = significand % unit
-  if remainder > unit / 2i64 or (remainder == unit / 2i64 and value % 2i64 == 1i64):
+  // Keep 23 fraction bits, discarding more for a subnormal. Addition
+  // carries the implicit leading bit (and any rounding) into the exponent.
+  let hidden = shift_left(1i64, 52)
+  let significand = bit_or(hidden, bit_and(bits, hidden - 1i64))
+  let extra = if power < -126 then: -126 - power else: 0
+  let shift = 52 - 23 + extra
+  let exponent = if power < -126 then: 0 else: power + 126
+  var value = shift_left(to_i64(exponent), 23) + shift_right_logical(significand, shift)
+  let remainder = bit_and(significand, shift_left(1i64, shift) - 1i64)
+  let half = shift_left(1i64, shift - 1)
+  if remainder > half or (remainder == half and bit_and(value, 1i64) == 1i64):
     value += 1i64
-  if value >= 2139095040i64 then: -1i64 else: value
+  if value >= 0x7f800000i64 then: -1i64 else: value
 
 fn binary64(text: String) -> i64
   let data = text.to_bytes()
@@ -116,11 +119,11 @@ fn rounded(~n: Array<i32>, ~d: Array<i32>, { sticky: bool }) -> i64
     multiply(~n, 2)
     i += 1
   let comparison = compare(n, d)
-  if comparison > 0 or (comparison == 0 and (sticky or value % 2i64 == 1i64)):
+  if comparison > 0 or (comparison == 0 and (sticky or bit_and(value, 1i64) == 1i64)):
     value += 1i64
   // The leading bit contributes one to the biased exponent.
-  let bits = to_i64(power + 1022) * 4503599627370496i64 + value
-  if bits >= 9218868437227405312i64 then: -1i64 else: bits
+  let bits = shift_left(to_i64(power + 1022), 52) + value
+  if bits >= 0x7ff0000000000000i64 then: -1i64 else: bits
 
 // Little-endian base 2^26 leaves room for a multiply by sixteen in i32.
 fn multiply(~limbs: Array<i32>, factor: i32, { add: i32 = 0 }) -> void
@@ -128,8 +131,8 @@ fn multiply(~limbs: Array<i32>, factor: i32, { add: i32 = 0 }) -> void
   var i = 0
   while i < limbs.len():
     let n = limbs.at(i) * factor + carry
-    limbs[i] = n % 67108864
-    carry = n / 67108864
+    limbs[i] = bit_and(n, 0x3ffffff)
+    carry = shift_right_logical(n, 26)
     i += 1
   if carry != 0:
     limbs.push(carry)
@@ -150,7 +153,7 @@ fn subtract(~a: Array<i32>, b: Array<i32>) -> void
   while i < a.len():
     let n = a.at(i) - (b[i] ?? 0) - borrow
     borrow = if n < 0 then: 1 else: 0
-    a[i] = n + borrow * 67108864
+    a[i] = bit_and(n, 0x3ffffff)
     i += 1
   while a.len() > 1 and a.at(a.len() - 1) == 0:
     a.pop()

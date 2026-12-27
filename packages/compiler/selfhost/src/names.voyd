@@ -94,8 +94,8 @@ pub fn encode_label(name: String) -> String
   var i = 0
   while i < bytes.len():
     let b = bytes.at(i)
-    out.push(hex.at(b / 16))
-    out.push(hex.at(b % 16))
+    out.push(hex.at(shift_right_logical(b, 4)))
+    out.push(hex.at(bit_and(b, 0xf)))
     i += 1
   decoded(out.as_bytes())
 
@@ -110,7 +110,7 @@ pub fn decode_label(key: String) -> String
     let b = digit_value(bytes.at(i + 1))
     if a < 0 or b < 0:
       return key
-    out.push(a * 16 + b)
+    out.push(bit_or(shift_left(a, 4), b))
     i += 2
   decoded(out.as_bytes())
 

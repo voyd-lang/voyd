@@ -56,25 +56,24 @@ pub fn integer(raw: String, { unsigned_width: i32 = 0 }) -> Integer
   if unsigned_width > 0:
     if negative:
       return bad
-    // Two base-2^32 digits keep every intermediate in the bootstrap
-    // language's signed i64 range, including decimal 18446744073709551615.
-    let radix = 4294967296i64
-    var high = 0i64
-    var low = 0i64
+    let radix = to_u64(base)
+    let limit = if unsigned_width == 32 then: 0xffffffffu64 else: 0xffffffffffffffffu64
+    let cutoff = limit / radix
+    let last = limit % radix
+    var value = 0u64
     while pos < data.len():
-      let digit = to_i64(digit_value(data.at(pos)))
-      if digit < 0i64 or digit >= base:
+      let digit = digit_value(data.at(pos))
+      if digit < 0:
         return bad
-      low = low * base + digit
-      high = high * base + low / radix
-      low = low % radix
-      if high >= radix or (unsigned_width == 32 and high != 0i64):
+      let next = to_u64(digit)
+      if next >= radix or value > cutoff or (value == cutoff and next > last):
         return bad
+      value = value * radix + next
       pos += 1
-    // Wasm constant immediates always use signed LEB128.
-    if unsigned_width == 32 and low > 2147483647i64:
-      low -= radix
-    return Integer { value: wrapping_add(wrapping_mul(high, radix), low), ok: true }
+    // Wasm constant immediates always use signed LEB128. Sign-extend
+    // a 32-bit word before placing it in the common i64 literal slot.
+    let bits = if unsigned_width == 32 then: to_i64(bits_i32(to_u32(value))) else: bits_i64(value)
+    return Integer { value: bits, ok: true }
   let limit = if negative then: -9223372036854775808i64 else: -9223372036854775807i64
   var value = 0i64
   while pos < data.len():

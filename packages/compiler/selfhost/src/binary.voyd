@@ -4,31 +4,30 @@ use src::runtime_schema::{ object_version, record_parent, token_section, vector_
 use src::source::{ SourceFile, decoded }
 
 pub fn unsigned(~out: ByteBuffer, n: i32) -> void
-  var v = n
-  while v >= 128:
-    out.push(128 + v % 128)
-    v = v / 128
-  out.push(v)
+  // Indices are nonnegative. Check once before the logical shifts.
+  var value = to_u32(n)
+  while value >= 0x80u32:
+    out.push(bits_i32(bit_or(0x80u32, bit_and(value, 0x7fu32))))
+    value = shift_right_logical(value, 7)
+  out.push(bits_i32(value))
 
 pub fn signed(~out: ByteBuffer, n: i64) -> void
-  var v = n
+  var value = n
   while true:
-    var rest = v / 128i64
-    var low = to_i32(v % 128i64)
-    if low < 0:
-      low += 128
-      rest -= 1i64
-    if (rest == 0i64 and low < 64) or (rest == -1i64 and low >= 64):
+    let low = to_i32(bit_and(value, 0x7fi64))
+    value = shift_right_arithmetic(value, 7)
+    // The last payload bit must sign-extend to all remaining bits.
+    if (value == 0i64 and low < 0x40) or (value == -1i64 and low >= 0x40):
       out.push(low)
       return
-    out.push(128 + low)
-    v = rest
+    out.push(bit_or(0x80, low))
 
 pub fn word(~out: ByteBuffer, n: i32) -> void
-  out.push(n % 256)
-  out.push(n / 256 % 256)
-  out.push(n / 65536 % 256)
-  out.push(n / 16777216 % 256)
+  let value = to_u32(n)
+  out.push(bits_i32(bit_and(value, 0xffu32)))
+  out.push(bits_i32(bit_and(shift_right_logical(value, 8), 0xffu32)))
+  out.push(bits_i32(bit_and(shift_right_logical(value, 16), 0xffu32)))
+  out.push(bits_i32(shift_right_logical(value, 24)))
 
 pub fn blob(~out: ByteBuffer, value: Bytes) -> void
   unsigned(~out, value.len())
@@ -38,22 +37,38 @@ pub fn section(~out: ByteBuffer, { id: i32, payload: Bytes }) -> void
   out.push(id)
   blob(~out, payload)
 
+// Lengths and indices must fit the compiler's nonnegative i32 domain.
+// Allow padded operands (relocations), but never shift by 32 or more.
 pub fn leb(input: Bytes, ~pos: i32) -> i32
-  var n = 0
-  var base = 1
+  var value = 0
+  var shift = 0
   while true:
-    let c = input.at(pos)
+    let byte = input.at(pos)
     pos += 1
-    n += (c % 128) * base
-    if c < 128:
-      return n
-    base *= 128
+    if shift == 28 and byte > 7:
+      panic("LEB128 index out of range")
+    value = bit_or(value, shift_left(bit_and(byte, 0x7f), shift))
+    if byte < 0x80:
+      return value
+    shift += 7
 
 pub fn read_blob(input: Bytes, ~pos: i32) -> Bytes
   let count = leb(input, ~pos)
   let value = input.slice(from: pos, len: count)
   pos += count
   value
+
+// Both emitters round the magnitude first. Apply the sign separately
+// so that negative zero survives even when a literal underflows.
+pub fn float_bytes(~out: ByteBuffer, magnitude: i64, { single: bool, negative: bool }) -> void
+  var bits = to_u64(magnitude)
+  if negative:
+    let sign = if single then: 31 else: 63
+    bits = bit_or(bits, shift_left(1u64, sign))
+  let width = if single then: 4 else: 8
+  for i in 0..<width:
+    out.push(to_i32(bit_and(bits, 0xffu64)))
+    bits = shift_right_logical(bits, 8)
 
 pub obj Accessor { name: String, group: String }
 

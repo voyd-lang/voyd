@@ -236,6 +236,122 @@ pub fn main(): Clock -> i32 = Clock::read() + Clock::stop()`;
   });
 });
 
+it("checks LEB widths, relocations and little-endian constant bytes", async () => {
+  const compiler = await loadSelfHostedCompiler(stage.rebuilt);
+  const files = compilerFiles(
+    "source",
+    "binary",
+    "runtime_schema",
+    "relocations",
+    "float_literal",
+  );
+  const source = `use src::binary::{ float_bytes, leb, read_blob, signed, unsigned, word }
+use src::float_literal::float_bits
+use src::relocations::references
+
+pub fn index(bytes: Bytes) -> i32
+  var pos = 0
+  let value = leb(bytes, ~pos)
+  assert(pos == bytes.len())
+  value
+
+pub fn blob(bytes: Bytes) -> Bytes
+  var pos = 0
+  read_blob(bytes, ~pos)
+
+pub fn indices(n: i32) -> Bytes
+  var out = ByteBuffer()
+  unsigned(~out, n)
+  word(~out, n)
+  out.as_bytes()
+
+pub fn immediate(n: i64) -> Bytes
+  var out = ByteBuffer()
+  signed(~out, n)
+  out.as_bytes()
+
+pub fn floating(text: String, single: bool, negative: bool) -> Bytes
+  let magnitude = float_bits(text, narrow: single)
+  var out = ByteBuffer()
+  if magnitude >= 0i64:
+    float_bytes(~out, magnitude, single: single, negative: negative)
+  out.as_bytes()
+
+pub fn offset(bytes: Bytes) -> i32
+  let refs = references(bytes, program: false)
+  assert(refs.calls.len() == 1)
+  refs.calls.at(0)
+`;
+  const bytes = (...items: number[]) => Uint8Array.from(items);
+  for (const optimizationLevel of ["none", "voyd"] as const) {
+    const result = await compiler.compile({ source, files, optimizationLevel });
+    if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
+    const run = (entryName: string, ...args: unknown[]) =>
+      result.run({ entryName, args });
+    await expect(run("indices", 128)).resolves.toEqual(
+      bytes(0x80, 1, 0x80, 0, 0, 0),
+    );
+    await expect(run("indices", 0x7fffffff)).resolves.toEqual(
+      bytes(0xff, 0xff, 0xff, 0xff, 7, 0xff, 0xff, 0xff, 0x7f),
+    );
+    await expect(run("indices", -1)).rejects.toThrow(/overflow/);
+    await expect(run("index", bytes(0xff, 0xff, 0xff, 0xff, 7))).resolves.toBe(
+      0x7fffffff,
+    );
+    // A relocated function index can keep its old width. An extra sixth
+    // byte and a fifth byte with out-of-domain bits both have to fail.
+    await expect(run("index", bytes(0x81, 0x80, 0x80, 0x80, 0))).resolves.toBe(
+      1,
+    );
+    for (const tail of [[8], [0x80, 0]]) {
+      await expect(
+        run("index", bytes(0x80, 0x80, 0x80, 0x80, ...tail)),
+      ).rejects.toThrow(/LEB128 index/);
+    }
+    await expect(run("index", bytes(0x80))).rejects.toThrow(/bounds/);
+    await expect(run("blob", bytes(3, 1))).rejects.toThrow(/bounds/);
+    for (const [n, expected] of [
+      [63n, bytes(63)],
+      [64n, bytes(0xc0, 0)],
+      [-64n, bytes(64)],
+      [-65n, bytes(0xbf, 0x7f)],
+    ] as const) {
+      await expect(run("immediate", n)).resolves.toEqual(expected);
+    }
+    const min = bytes(...Array(9).fill(0x80), 0x7f);
+    await expect(run("immediate", -(1n << 63n))).resolves.toEqual(min);
+    // No locals, i64.const, call with a padded index, end.
+    await expect(
+      run("offset", bytes(0, 0x42, ...min, 0x10, 0x81, 0, 0x0b)),
+    ).resolves.toBe(13);
+    for (const text of [
+      "-0.0",
+      "-1e-500",
+      "5e-324",
+      "1.401298464324817e-45",
+      "1.000000059604644775390625",
+      "1.000000178813934326171875",
+      "3.4028235677973366e38",
+      "1.7976931348623157e308",
+      "1e309",
+    ]) {
+      for (const single of [true, false]) {
+        const n = single ? Math.fround(Number(text)) : Number(text);
+        const expected = Buffer.alloc(
+          Number.isFinite(n) ? (single ? 4 : 8) : 0,
+        );
+        if (expected.length) {
+          if (single) expected.writeFloatLE(n);
+          else expected.writeDoubleLE(n);
+        }
+        await expect(
+          run("floating", text, single, text.startsWith("-")),
+        ).resolves.toEqual(Uint8Array.from(expected));
+      }
+    }
+  }
+});
+
 it("keeps compiler IDs, graph vertices and source coordinates distinct", async () => {
   const compiler = await loadSelfHostedCompiler(stage.rebuilt);
   const files = compilerFiles("ids", "call_graph", "source");

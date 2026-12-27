@@ -155,9 +155,9 @@ fn relocate(bytes: Bytes, layout: Layout, { calls: Array<i32> }) -> ByteBuffer
     // Removing definitions can only lower indices. Preserve the original
     // LEB width, so body lengths and all source-map offsets remain valid.
     while out.len() + 1 < end:
-      out.push(target % 128 + 128)
-      target = target / 128
-    assert(target < 128)
+      out.push(bit_or(0x80, bit_and(target, 0x7f)))
+      target = shift_right_logical(target, 7)
+    assert(target >= 0 and target < 0x80)
     out.push(target)
     start = end
   out.extend(bytes.slice(from: start, len: bytes.len() - start))

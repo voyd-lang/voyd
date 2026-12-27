@@ -94,10 +94,12 @@ fn find_line(starts: Array<i32>, offset: Utf16Offset) -> i32
 
 fn vlq(~out: ByteBuffer, delta: i32) -> void
   let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".to_bytes()
+  // Keep the checked sign and magnitude conversion. Each base64 digit
+  // carries five payload bits and a continuation bit.
   var value = if delta < 0 then: 1 - delta * 2 else: delta * 2
   while value >= 32:
-    out.push(alphabet.at(value % 32 + 32))
-    value = value / 32
+    out.push(alphabet.at(bit_or(32, bit_and(value, 31))))
+    value = shift_right_logical(value, 5)
   out.push(alphabet.at(value))
 
 fn inline_url(json: Bytes) -> Bytes
@@ -111,7 +113,7 @@ fn inline_url(json: Bytes) -> Bytes
       out.push(c)
     else:
       out.push(37)
-      out.push(hex.at(c / 16))
-      out.push(hex.at(c % 16))
+      out.push(hex.at(shift_right_logical(c, 4)))
+      out.push(hex.at(bit_and(c, 0xf)))
     i += 1
   out.as_bytes()

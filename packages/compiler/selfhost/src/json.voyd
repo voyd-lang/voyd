@@ -16,8 +16,8 @@ pub fn quoted(text: String) -> String
         out.extend(data.slice(from: start, len: pos - start))
       if c < 32:
         out.extend("\\u00".to_bytes())
-        out.push(hex(c / 16))
-        out.push(hex(c % 16))
+        out.push(hex(shift_right_logical(c, 4)))
+        out.push(hex(bit_and(c, 0xf)))
       else:
         out.push(92)
         out.push(c)

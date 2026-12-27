@@ -8,7 +8,7 @@ use src::runtime_symbols::{
   rt_unique_record, rt_write_field, rt_write_i32
 }
 use src::runtime_schema::{ bytes_type }
-use src::binary::{ signed, unsigned }
+use src::binary::{ float_bytes, signed, unsigned }
 use src::byte_views::{ cache_views, span_owner }
 use src::collection_ops::{ collection, fixed }
 use src::metadata::{ intern, literal_slot, site }
@@ -309,14 +309,7 @@ fn literal(~em: Emitter, ~out: ByteBuffer, { value: IR }) -> void
     return
   if ty == "f32" or ty == "f64":
     out.push(if ty == "f32" then: 67 else: 68)
-    var width = if ty == "f32" then: 4 else: 8
-    var bits = value.bits
-    while width > 1:
-      out.push(to_i32(bits % 256i64))
-      bits = bits / 256i64
-      width -= 1
-    let sign = if prefix(value.name, "-") then: 128 else: 0
-    out.push(to_i32(bits) + sign)
+    float_bytes(~out, value.bits, single: ty == "f32", negative: prefix(value.name, "-"))
     return
   failed(~em, value.span, message: "Unknown literal type " + ty)
 

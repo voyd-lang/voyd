@@ -1,5 +1,5 @@
-// Build the candidate in memory. Until the bootstrap seed is pinned the
-// compiler and the runtime builder must still use the previous subset.
+// Swap only the three integer emitters in memory. Both producers use the
+// same frontend, runtime and optimization passes from this checkout.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -18,34 +18,40 @@ const sdk = await loadSelfHostedCompiler(join(buildRoot, "stage3.wasm"));
 const original = compilerSources().files.find(
   (f) => f.file === "/src/binary.voyd",
 ).source;
-const previous = original.slice(
+const current = original.slice(
   original.indexOf("pub fn unsigned("),
   original.indexOf("pub fn blob("),
 );
-assert.match(previous, /pub fn word\(/);
-const candidate = `pub fn unsigned(~out: ByteBuffer, n: i32) -> void
-  var v = to_u32(n)
+assert.match(current, /pub fn word\(/);
+assert.match(current, /shift_right_arithmetic/);
+// Division-based implementation from e4709629, kept here so a shallow
+// checkout can reproduce the comparison without the old compiler.
+const previous = `pub fn unsigned(~out: ByteBuffer, n: i32) -> void
+  var v = n
   while v >= 128:
-    out.push(to_i32(bit_or(bit_and(v, 127u32), 128u32)))
-    v = shift_right_logical(v, 7)
-  out.push(to_i32(v))
+    out.push(128 + v % 128)
+    v = v / 128
+  out.push(v)
 
 pub fn signed(~out: ByteBuffer, n: i64) -> void
   var v = n
   while true:
-    let low = to_i32(bit_and(v, 127i64))
-    v = shift_right_arithmetic(v, 7)
-    if (v == 0i64 and low < 64) or (v == -1i64 and low >= 64):
+    var rest = v / 128i64
+    var low = to_i32(v % 128i64)
+    if low < 0:
+      low += 128
+      rest -= 1i64
+    if (rest == 0i64 and low < 64) or (rest == -1i64 and low >= 64):
       out.push(low)
       return
-    out.push(bit_or(128, low))
+    out.push(128 + low)
+    v = rest
 
 pub fn word(~out: ByteBuffer, n: i32) -> void
-  let v = to_u32(n)
-  out.push(to_i32(bit_and(v, 255u32)))
-  out.push(to_i32(bit_and(shift_right_logical(v, 8), 255u32)))
-  out.push(to_i32(bit_and(shift_right_logical(v, 16), 255u32)))
-  out.push(to_i32(shift_right_logical(v, 24)))
+  out.push(n % 256)
+  out.push(n / 256 % 256)
+  out.push(n / 65536 % 256)
+  out.push(n / 16777216 % 256)
 
 `;
 const probe = `pub fn leb_signed(n: i64) -> Bytes
@@ -59,14 +65,17 @@ pub fn positive(n: i32) -> Bytes
   word(~out, n)
   out.as_bytes()
 
-pub fn encode(n: i32) -> i32
+pub fn batch(n: i32) -> Bytes
   var out = ByteBuffer()
   for i in 0..n:
     let x = i * 524287
     unsigned(~out, x)
     signed(~out, to_i64(x) * 65537i64 - 70368744177664i64)
     word(~out, x)
-  let bytes = out.as_bytes()
+  out.as_bytes()
+
+pub fn encode(n: i32) -> i32
+  let bytes = batch(n)
   bytes.len() + bytes.at(bytes.len() - 1)
 `;
 
@@ -74,7 +83,7 @@ const build = async (driver, request, replacement) => {
   if (replacement) {
     const file = request.files.find((f) => f.file === "/src/binary.voyd");
     assert.equal(file.source, original);
-    file.source = original.replace(previous, replacement);
+    file.source = original.replace(current, replacement);
   }
   const result = await compile({ compiler: driver, runtime, request });
   assert(result.success, diagnostics(request, result));
@@ -84,20 +93,23 @@ const build = async (driver, request, replacement) => {
   );
   return Buffer.from(result.wasm);
 };
-const stage2 = await build(compiler, compilerSources(), candidate);
-const stage3 = await build(stage2, compilerSources(), candidate);
-assert(stage2.equals(stage3), "Trial compiler did not reproduce itself");
+const before = await build(compiler, compilerSources(), previous);
+const again = await build(before, compilerSources(), previous);
 assert(
-  compiler.equals(await build(stage3, compilerSources())),
-  "Trial changed bytes of the original compiler",
+  before.equals(again),
+  "Division-based producer did not reproduce itself",
+);
+assert(
+  compiler.equals(await build(before, compilerSources())),
+  "The two producers emitted different compiler bytes",
 );
 const rebuilt = await assembleRuntime(
-  await build(stage3, runtimeSources(), candidate),
+  await build(before, runtimeSources(), previous),
 );
-assert(runtime.equals(rebuilt.runtime), "Trial changed runtime bytes");
+assert(runtime.equals(rebuilt.runtime), "Runtime bytes differ");
 assert(
   instrumented.equals(rebuilt.instrumented),
-  "Trial changed instrumented runtime bytes",
+  "Instrumented runtime bytes differ",
 );
 
 const signed = new Set(),
@@ -131,9 +143,9 @@ const report = {
   signed: signed.size,
   positive: positive.size,
   compiler: fingerprint(compiler),
-  trial: fingerprint(stage3),
+  previousCompiler: fingerprint(before),
   compilerBytes: compiler.length,
-  trialBytes: stage3.length,
+  previousCompilerBytes: before.length,
   runtime: fingerprint(runtime),
   instrumented: fingerprint(instrumented),
   programs: {},
@@ -159,8 +171,21 @@ const median = (times) =>
       .sort((a, b) => a - b)
       [Math.floor(samples / 2)].toFixed(2),
   );
-let expected;
-for (const [name, body] of Object.entries({ previous, candidate })) {
+const batch = [];
+for (let i = 0; i < n; i++) {
+  const value = BigInt(i * 524287);
+  const word = Buffer.alloc(4);
+  word.writeUInt32LE(Number(value));
+  batch.push(
+    ...leb(value, false),
+    ...leb(value * 65537n - 70368744177664n, true),
+    ...word,
+  );
+}
+const payload = Buffer.from(batch);
+report.payload = fingerprint(payload);
+const expected = payload.length + payload.at(-1);
+for (const [name, body] of Object.entries({ previous, current })) {
   const result = await sdk.compile({
     source: body.replaceAll("pub fn", "fn") + probe,
     optimizationLevel: "voyd",
@@ -188,7 +213,8 @@ for (const [name, body] of Object.entries({ previous, candidate })) {
   writeFileSync(file, result.wasm);
   const encode = new WebAssembly.Instance(new WebAssembly.Module(result.wasm))
     .exports.encode;
-  expected ??= encode(n);
+  const bytes = await result.run({ entryName: "batch", args: [n] });
+  assert(payload.equals(bytes), name + " emitted different batch bytes");
   const times = [];
   for (let i = 0; i < warmup + samples; i++) {
     const start = performance.now();

@@ -391,19 +391,21 @@ fn escape_byte(~s: Scanner, ~bytes: ByteBuffer, { start: Utf16Offset }) -> void
     else: invalid(~s, start: start, width: 2, message: "Unknown escape sequence")
 
 pub fn encode_scalar(~bytes: ByteBuffer, scalar: i32) -> void
-  if scalar < 128:
+  if scalar < 0x80:
     bytes.push(scalar)
     return
-  if scalar < 2048:
-    bytes.push(192 + scalar / 64)
+  if scalar < 0x800:
+    bytes.push(bit_or(0xc0, shift_right_logical(scalar, 6)))
   else:
-    if scalar < 65536:
-      bytes.push(224 + scalar / 4096)
+    if scalar < 0x10000:
+      bytes.push(bit_or(0xe0, shift_right_logical(scalar, 12)))
     else:
-      bytes.push(240 + scalar / 262144)
-      bytes.push(128 + scalar / 4096 % 64)
-    bytes.push(128 + scalar / 64 % 64)
-  bytes.push(128 + scalar % 64)
+      bytes.push(bit_or(0xf0, shift_right_logical(scalar, 18)))
+      bytes.push(continuation(shift_right_logical(scalar, 12)))
+    bytes.push(continuation(shift_right_logical(scalar, 6)))
+  bytes.push(continuation(scalar))
+
+fn continuation(bits: i32) -> i32 = bit_or(0x80, bit_and(bits, 0x3f))
 
 fn starts_markup(s: Scanner) -> bool
   if s.tokens.len() == 0:
