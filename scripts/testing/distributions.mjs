@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -67,14 +68,30 @@ function checkGlobalCli() {
   // Run before populating the consumer. A missing bundled dependency must
   // never be resolved by walking up to the consumer's node_modules.
   const prefix = join(root, "global");
-  installGlobalCli({ prefix });
-  const cli = (name, args) =>
+  const checkout = join(root, "checkout");
+  const git = (...args) => execFileSync("git", ["-C", checkout, ...args]);
+  mkdirSync(checkout);
+  git("init", "--quiet");
+  git(
+    "-c",
+    "user.name=Voyd",
+    "-c",
+    "user.email=test@example.com",
+    "commit",
+    "--quiet",
+    "--no-gpg-sign",
+    "--allow-empty",
+    "-m",
+    "fixture",
+  );
+  installGlobalCli({ prefix, checkout });
+  const cli = (name, args, cwd = root) =>
     execFileSync(
       process.platform === "win32"
         ? join(prefix, name + ".cmd")
         : join(prefix, "bin", name),
       args,
-      { cwd: root, shell: process.platform === "win32" },
+      { cwd, shell: process.platform === "win32" },
     );
   writeFileSync(
     join(root, "global.voyd"),
@@ -84,6 +101,27 @@ function checkGlobalCli() {
   assert(WebAssembly.validate(wasm));
   writeFileSync(join(root, "global.wasm"), wasm);
   assert.equal(cli("vt", ["run", "global.wasm"]).toString().trim(), "42");
+  // Add a worktree after installation. Give each launcher a distinct result
+  // so matching versions can't hide accidental use of a different tree.
+  const linked = join(root, "linked tree");
+  const unrelated = join(root, "checkout-copy");
+  git("worktree", "add", "--quiet", "--detach", linked, "HEAD");
+  git("init", "--quiet", unrelated);
+  for (const [tree, expected] of [
+    [checkout, "main"],
+    [linked, "linked"],
+    [unrelated, "42"],
+  ]) {
+    const bin = join(tree, "apps/cli/bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(
+      join(bin, "vt.js"),
+      `console.log("${tree === checkout ? "main" : "linked"}");`,
+    );
+    const args = ["run", join(root, "global.wasm")];
+    assert.equal(cli("vt", args, bin).toString().trim(), expected);
+    assert.equal(cli("voyd", args, bin).toString().trim(), "42");
+  }
   // Generating bindings must also work in the standalone CLI. Its Rust
   // templates cannot come from the checkout or the consuming application.
   writeFileSync(

@@ -92,8 +92,9 @@ node apps/cli/bin/vt.js run score.voyd
 node apps/cli/bin/vt.js test score.voyd
 ```
 
-These commands use your checkout. If you installed a snapshot with
-`npm run install:global`, `voyd run score.voyd` uses that snapshot.
+These commands use your checkout. After `npm run install:global`, you can
+use `vt run score.voyd` from this checkout or any of its Git worktrees.
+`voyd run score.voyd` always uses the installed snapshot.
 
 ## Start a project
 

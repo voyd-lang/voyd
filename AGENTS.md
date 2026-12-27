@@ -1,6 +1,6 @@
 # Working on Voyd
 
-Use Node 26 and npm 11. Run commands from the repository root. On a fresh checkout run `npm ci`, then `npm run build` before the full test suite. Use `node apps/cli/bin/vt.js` to run current sources. A globally installed CLI uses its own snapshot.
+Use Node 26 and npm 11. Run commands from the repository root. On a fresh checkout run `npm ci`, then `npm run build` before the full test suite. Use `node apps/cli/bin/vt.js` to run current sources. After `npm run install:global`, `vt` follows this checkout and its Git worktrees. `voyd` uses the installed snapshot.
 
 ## Preserve these contracts
 

@@ -25,7 +25,10 @@ voyd --version
 vt run example.voyd
 ```
 
-Both commands use the same bundled compiler, host and standard library. The install is independent of the checkout. Rerun it to pick up changes. To select a writable npm prefix, use `npm run install:global -- --prefix "$HOME/.local"` and include `$HOME/.local/bin` on your PATH. On POSIX, add `--pin-node` to bind the commands to the current Node executable if Node 26 is unavailable on the destination PATH. Reinstall if you move that executable. Remove the CLI with `npm uninstall -g @voyd-lang/cli`, passing the same `--prefix` if specified.
+- `voyd` always uses the installed snapshot. Rerun `npm run install:global` to refresh it.
+- `vt` uses the current sources when your working directory is in this checkout or one of its Git worktrees. Run `npm ci` once in each new worktree. The first command that needs the compiler rebuilds it if its inputs changed. Elsewhere, `vt` uses the installed snapshot.
+
+To select a writable npm prefix, use `npm run install:global -- --prefix "$HOME/.local"` and include `$HOME/.local/bin` on your PATH. On POSIX, add `--pin-node` to bind the commands to the current Node executable if Node 26 is unavailable on the destination PATH. Reinstall if you move that executable. Remove the CLI with `npm uninstall -g @voyd-lang/cli`, passing the same `--prefix` if specified.
 
 ```voyd
 fn distance(a: i32, b: i32) -> i32
