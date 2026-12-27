@@ -16,6 +16,6 @@
     "@voyd-lang/sdk": "file:../../packages/sdk",
     "@voyd-lang/vx-dom": "file:../../packages/vx-dom",
     "tsx": "^4.23.16",
-    "vite": "^7.3.5"
+    "vite": "^7.3.8"
   }
 }

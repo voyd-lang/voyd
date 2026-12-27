@@ -89,7 +89,7 @@ const manifest = (
         ...((template === "vx-spa" || template === "vx-static") && {
           "@voyd-lang/sdk": spec("packages/sdk"),
           "@voyd-lang/vx-dom": spec("packages/vx-dom"),
-          vite: "^7.3.5",
+          vite: "^7.3.8",
         }),
         ...(template === "vx-static" && checkout && { tsx: "^4.20.4" }),
       },

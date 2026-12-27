@@ -1,6 +1,6 @@
 # Release checks and publishing
 
-Use Node 26, npm 11.5.2 and the repository root. The extension audit also uses
+Use Node 26, npm 11.21.3 and the repository root. The extension audit also uses
 `unzip`. All package and VS Code extension names come from the
 [release manifest](../../scripts/release/manifest.mjs).
 

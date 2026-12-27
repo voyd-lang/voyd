@@ -53,6 +53,6 @@
     "prepublishOnly": "node ../../scripts/release/enforce-workspace-release.mjs"
   },
   "devDependencies": {
-    "happy-dom": "^20.10.1"
+    "happy-dom": "^21.0.4"
   }
 }

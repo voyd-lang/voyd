@@ -412,12 +412,22 @@ it.each(["none", "voyd", "release"] as const)(
       },
     });
     if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
-    const error = await result
-      .run({ entryName: "main" })
-      .catch((cause: Error) => cause);
-    expect(error).toBeInstanceOf(Error);
-    const failure = error as Error;
-    const raw = failure.stack;
+    // Vite subtracts its JS wrapper length from first-line columns, including
+    // Wasm byte offsets. Capture the panic with Node's native stack formatter.
+    const formatter = Error.prepareStackTrace;
+    let failure: Error;
+    let raw: string | undefined;
+    try {
+      Reflect.deleteProperty(Error, "prepareStackTrace");
+      const error = await result
+        .run({ entryName: "main" })
+        .catch((cause: Error) => cause);
+      expect(error).toBeInstanceOf(Error);
+      failure = error as Error;
+      raw = failure.stack;
+    } finally {
+      Error.prepareStackTrace = formatter;
+    }
     const stack = formatVoydStack(failure, result.wasm);
     expect(stack).toContain("Integer division by zero");
     expect(stack).toMatch(/at src::inner::invert \(.*inner\.voyd:2:3\)/);

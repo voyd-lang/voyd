@@ -15,6 +15,6 @@
     "voyd_semver": "0.1.0"
   },
   "devDependencies": {
-    "happy-dom": "^20.10.1"
+    "happy-dom": "^21.0.4"
   }
 }
