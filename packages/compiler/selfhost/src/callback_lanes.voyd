@@ -162,6 +162,10 @@ fn rewrite(~v: Variants, ~budget: Budget, ~s: Scope, {
 // A forwarding constructor may mark a reference shared. Each result
 // here is consumed immediately as scalar fields, so no reference escapes.
 fn constructor(node: IR, functions: Array<FunctionView>, { shape: Shape }) -> bool
+  // A helper can compute extra fields or ignore arguments. Only a
+  // one-to-one forwarding constructor can be unpacked at the call site.
+  if node.args.len() != shape.fields.len():
+    return false
   var body = node
   if node.kind == "call":
     let f = functions.at(node.slot)

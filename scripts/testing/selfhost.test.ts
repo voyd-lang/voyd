@@ -301,6 +301,9 @@ pub fn key(input: Lookup) -> i32
 pub type RequestData = { params: { id: i32 }, query: { delta: i32 } }
 pub obj Reply { pub id: i32, pub ok: bool }
 
+pub fn accepted(id: i32) -> Reply
+  Reply { id, ok: true }
+
 pub fn respond(input: RequestData) -> Json<Reply>
   let id = input.params.id + input.query.delta
   if id < 0:
@@ -315,7 +318,9 @@ pub fn main(): HttpServer -> void
     get("/item/:id") do(input: Lookup):
       json(key(input))
     get("/reply/:id") do(input: RequestData):
-      respond(input)`,
+      respond(input)
+    get("/accepted/:id") do(input: Lookup):
+      accepted(input.params.id)`,
     optimizationLevel: "voyd",
     emitWasmText: true,
   });
@@ -339,6 +344,10 @@ pub fn main(): HttpServer -> void
   expect(reply(vector(0), 40, 2)).toEqual([42, 1, 200]);
   expect(reply(vector(0), 1, -1)).toEqual([0, 0, 404]);
   expect(reply(vector(0), 1, -2)).toEqual([-1, 0, 400]);
+  // A helper with fewer parameters than result fields must supply the
+  // computed field instead of projecting a nonexistent second argument.
+  const accepted = wasm["$scalar.2"] as CallableFunction;
+  expect(accepted(vector(0), 42)).toEqual([42, 1]);
   await expect(
     linked.run({
       entryName: "respond",
