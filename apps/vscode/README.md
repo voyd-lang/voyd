@@ -34,6 +34,16 @@ fn tick(): (Clock) -> i64
 Syntax highlighting also works in Markdown fences marked `voyd`. The editor
 uses two spaces per indentation level.
 
+## When the CLI and editor disagree
+
+The extension ships its own analyzer. Updating the global CLI leaves the
+installed extension unchanged. For example, version 0.3.0 can report that
+`links` and `site` are immutable in a valid `vx-static` starter.
+
+Check the installed Voyd Language version in **Extensions**. Update it to
+match your CLI, then run **Developer: Reload Window**. For a local checkout,
+use the steps below to install the analyzer from the same revision.
+
 ## Build from source
 
 From the repository root, run `npm ci` and
