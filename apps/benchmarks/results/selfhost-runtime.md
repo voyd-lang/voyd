@@ -77,7 +77,7 @@ Both SDKs produce a module through V8. The seed's independent Binaryen validatio
 
 ## CPU profiles and next steps
 
-The initial profile after introducing generic schema definitions attributed about 52% of samples to effect verification, including callees. Checking each template repeated the fixed-point calculation for earlier bodies. The [solver](../../../packages/compiler/src/effects.voyd) now tracks the callers of potential effect sources and reuses verified summaries for an unchanged prefix. Handler expansion, installations and dynamic dispatch retain full analysis. The [SDK](../../../packages/sdk/src/selfhost/post-link.ts) keeps frame protections, dead code removal, bounded inlining, local cleanup, source maps and validation.
+The initial profile after introducing generic schema definitions attributed about 52% of samples to effect verification, including callees. Checking each template repeated the fixed-point calculation for earlier bodies. The [solver](../../../packages/compiler/selfhost/src/effects.voyd) now tracks the callers of potential effect sources and reuses verified summaries for an unchanged prefix. Handler expansion, installations and dynamic dispatch retain full analysis. The [SDK](../../../packages/sdk/src/selfhost/post-link.ts) keeps frame protections, dead code removal, bounded inlining, local cleanup, source maps and validation.
 
 The [Voyd-only profile](selfhost-runtime/voyd-profile.json) and [release profile](selfhost-runtime/release-profile.json) each sample four full SDK builds after three warmups at a requested interval of 150 microseconds. Inclusive percentages overlap.
 
@@ -95,4 +95,4 @@ node --conditions=voyd-source --import tsx scripts/selfhost/profile.mjs
 node --conditions=voyd-source --import tsx scripts/selfhost/profile.mjs --level release
 ```
 
-See the [compiler guide](../../../packages/compiler/IMPLEMENTATION.md) for the seed-free rebuild and independent execution checks.
+See the [compiler guide](../../../packages/compiler/selfhost/README.md) for the seed-free rebuild and independent execution checks.

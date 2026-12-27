@@ -1,4 +1,4 @@
 {
   "extends": "../../tsconfig.dev.json",
-  "include": ["__tests__/**/*.ts"]
+  "include": ["selfhost/__tests__/**/*.ts"]
 }

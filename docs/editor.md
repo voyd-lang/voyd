@@ -78,7 +78,7 @@ fn first_title(items: Array<Ticket>) -> Optional<String>
 ## Decisions and limits
 
 - The server opens a synchronous [SDK analysis session](../packages/sdk/README.md#editor-analysis).
-  The [Voyd analyzer](../packages/compiler/src/analysis.voyd) checks open
+  The [Voyd analyzer](../packages/compiler/selfhost/src/analysis.voyd) checks open
   text ahead of disk contents through the SDK source reader and package resolver.
   The installed extension ships the verified analyzer and standard library.
   Queries never emit Wasm, start Binaryen, execute the program or load a host adapter.
@@ -115,7 +115,7 @@ fn first_title(items: Array<Ticket>) -> Optional<String>
   enter the diagnostic stream or a rename.
 - An editor change, close or file watcher event invalidates project results.
   Each query after a change validates source reads, including missing files.
-  The [incremental checker](../packages/compiler/IMPLEMENTATION.md#semantic-dependencies)
+  The [incremental checker](../packages/compiler/selfhost/README.md#semantic-dependencies)
   reuses compatible signatures and independent bodies. An edit that moves a
   token requires new locations. Inferred signatures use the declaration's own
   generic parameters. Closing the last document releases the analysis session.

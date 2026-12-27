@@ -2,7 +2,7 @@
 
 Voyd is a statically typed language for WebAssembly. Functions, closures and data use value semantics. You can lend storage for an update, share identity with a `Ref`, and give a program explicit capabilities for its interactions with the host.
 
-The [compiler is written in Voyd](packages/compiler/IMPLEMENTATION.md) and emits WasmGC modules. Ordinary functions use native Wasm calls. A suspended computation returns an opaque request that a host can resume or cancel. The Node and [native Wasmtime hosts](native/README.md) use the same [Wasm ABI](docs/architecture/wasm-abi.md). A standalone native executable runs without Node.
+The [compiler is written in Voyd](packages/compiler/selfhost/README.md) and emits WasmGC modules. Ordinary functions use native Wasm calls. A suspended computation returns an opaque request that a host can resume or cancel. The Node and [native Wasmtime hosts](native/README.md) use the same [Wasm ABI](docs/architecture/wasm-abi.md). A standalone native executable runs without Node.
 
 ## Run a program
 

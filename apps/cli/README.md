@@ -41,7 +41,7 @@ Source commands use the self-hosted Voyd compiler. In a checkout, `node apps/cli
 
 After `npm run install:global`, use `voyd` for the installed snapshot and `vt` to test local edits. With Git on your PATH, `vt` selects the checkout or linked worktree containing your working directory, even if the source file you pass is elsewhere. Run `npm ci` in each new worktree first. Outside the installing repository, both commands use the snapshot. To switch to a separate clone, rerun the installer there.
 
-Use `--compiler build/selfhost/stage3.wasm` to select a trusted compiler with its matching `runtime.wasm` and `runtime-instrumented.wasm` in the same directory. The former `--compiler bootstrap` option has been retired. To test the pinned seed in a checkout, use `--compiler packages/compiler/seed/v1/compiler.wasm`. `doc` also uses the selected compiler for public signatures and comments.
+Use `--compiler build/selfhost/stage3.wasm` to select a trusted compiler with its matching `runtime.wasm` and `runtime-instrumented.wasm` in the same directory. The former `--compiler bootstrap` option has been retired. To test the pinned seed in a checkout, use `--compiler packages/compiler/selfhost/seed/v1/compiler.wasm`. `doc` also uses the selected compiler for public signatures and comments.
 
 ## Build a static site
 

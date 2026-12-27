@@ -7,7 +7,7 @@ Start with the [language reference](../packages/reference/docs/language.md), [qu
 | Editor and playground | [Language server and VS Code](editor.md), [site](../apps/site/README.md) |
 | Standard library and applications | [Library](../packages/std/README.md), [web](../packages/web/README.md), [VX](../packages/vx-dom/README.md), [Markdown](../packages/markdown/README.md) |
 | Package boundaries | [SDK](../packages/sdk/README.md), [data and codecs](architecture/data-interop.md), [package adapters](architecture/external-package-adapters.md) |
-| Implementation | [Self-hosted compiler](../packages/compiler/IMPLEMENTATION.md), [compiler interface](../packages/compiler/README.md), [typed backend boundary](architecture/codegen-semantics-boundary.md), [host ABI](architecture/wasm-abi.md), [storage and measurements](architecture/runtime-values.md) |
+| Implementation | [Self-hosted compiler](../packages/compiler/selfhost/README.md), [compiler interface](../packages/compiler/README.md), [typed backend boundary](architecture/codegen-semantics-boundary.md), [host ABI](architecture/wasm-abi.md), [storage and measurements](architecture/runtime-values.md) |
 | Hosts and execution | [CLI and grants](../apps/cli/README.md), [JavaScript](../packages/js-host/README.md), [native Wasmtime](../native/README.md), [grants and isolation](../packages/sdk/README.md#host-grants-and-isolation) |
 | Engineering | [Decisions](architecture/decisions/README.md), [benchmarks](../apps/benchmarks/README.md), [recorded results](../apps/benchmarks/results/README.md) |
 | Verification | [Tests](testing/README.md), [reference coverage](testing/language-coverage.md), [release checks](release/publishing.md) |

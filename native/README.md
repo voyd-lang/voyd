@@ -28,7 +28,7 @@ voyd build server.voyd -o --target native --aot --out build/orders
 
 ## Compile sources in Wasmtime
 
-After [bootstrapping the compiler](../packages/compiler/IMPLEMENTATION.md#reproduce-the-compiler), use the [Rust compiler host](crates/runner/examples/selfhost.rs) directly from the repository root. Running it without flags verifies a closed self-build with no grants. For a project, pass a source file and a new output path.
+After [bootstrapping the compiler](../packages/compiler/selfhost/README.md#reproduce-the-compiler), use the [Rust compiler host](crates/runner/examples/selfhost.rs) directly from the repository root. Running it without flags verifies a closed self-build with no grants. For a project, pass a source file and a new output path.
 
 ```sh
 cargo run --locked --release --manifest-path native/Cargo.toml -p voyd-runner --example selfhost -- \

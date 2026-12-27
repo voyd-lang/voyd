@@ -35,7 +35,7 @@ The timing runners check hashes and compiler output, with counters and profiles 
 
 ## Isolating syntax reuse
 
-The [parser comparison](parse-control.json) changes one decision at a time in temporary copies of [module_syntax.voyd](../../../../packages/compiler/src/module_syntax.voyd). It rebuilds the control compilers from the same stage 3 and keeps the SDK session and runtime constant. The unmodified compiler must reproduce its own bytes. All three compilers must produce the same bytes for each edit. Each version of an edited program must produce a different result hash.
+The [parser comparison](parse-control.json) changes one decision at a time in temporary copies of [module_syntax.voyd](../../../../packages/compiler/selfhost/src/module_syntax.voyd). It rebuilds the control compilers from the same stage 3 and keeps the SDK session and runtime constant. The unmodified compiler must reproduce its own bytes. All three compilers must produce the same bytes for each edit. Each version of an edited program must produce a different result hash.
 
 <details>
 <summary>Repeat the control at this revision</summary>

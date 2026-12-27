@@ -11,7 +11,7 @@ npm run bootstrap:selfhost
 node apps/cli/bin/vt.js run example.voyd
 ```
 
-The example returns `42`. The [bootstrap driver](../../scripts/selfhost/bootstrap.mjs) prints the size and SHA-256 of each stage and places the verified artifacts in `build/selfhost/`.
+The example returns `42`. The [bootstrap driver](../../../scripts/selfhost/bootstrap.mjs) prints the size and SHA-256 of each stage and places the verified artifacts in `build/selfhost/`.
 
 | Stage | Compiler used | Input | Output |
 | --- | --- | --- | --- |
@@ -19,9 +19,9 @@ The example returns `42`. The [bootstrap driver](../../scripts/selfhost/bootstra
 | 2 | `stage1.wasm` | Same sources and `runtime.wasm` | `stage2.wasm` |
 | 3 | `stage2.wasm` | Same sources and `runtime.wasm` | `stage3.wasm` |
 
-Every stage must be valid Wasm, expose `compile` and have no imports. Stages 2 and 3 must be byte-identical. Stage 3 must also recompile the runtime builder and reproduce both runtime objects byte-for-byte before the driver publishes the build. Stage 1 may differ when the current compiler changes how code is generated. The [driver](../../scripts/selfhost/driver.mjs) sorts the files and assigns paths under `/src` because file paths occur in the emitted source locations. Compiling from a physical checkout path produces different locations.
+Every stage must be valid Wasm, expose `compile` and have no imports. Stages 2 and 3 must be byte-identical. Stage 3 must also recompile the runtime builder and reproduce both runtime objects byte-for-byte before the driver publishes the build. Stage 1 may differ when the current compiler changes how code is generated. The [driver](../../../scripts/selfhost/driver.mjs) sorts the files and assigns paths under `/src` because file paths occur in the emitted source locations. Compiling from a physical checkout path produces different locations.
 
-The [seed guide](seed/README.md) records the origin, hashes, update procedure and recovery steps. The cold path reads the checked-in seed, independently translates both projects and checks all bundled source files. The source host uses `tsx` to load its JavaScript tooling. The [import guard](../../scripts/testing/selfhost-only.mjs) rejects a dependency on the TypeScript Voyd compiler or Binaryen.
+The [seed guide](seed/README.md) records the origin, hashes, update procedure and recovery steps. The cold path reads the checked-in seed, independently translates both projects and checks all bundled source files. The source host uses `tsx` to load its JavaScript tooling. The [import guard](../../../scripts/testing/selfhost-only.mjs) rejects a dependency on the TypeScript Voyd compiler or Binaryen.
 
 After `npm run build`, this rebuild uses plain Node, the SDK host and a previously built compiler. It does not load the TypeScript compiler, tsx or Binaryen.
 
@@ -33,7 +33,7 @@ cmp build/selfhost/runtime.wasm build/rebuilt/runtime.wasm
 cmp build/selfhost/runtime-instrumented.wasm build/rebuilt/runtime-instrumented.wasm
 ```
 
-To perform the same check with a second engine and no JavaScript, run the [Wasmtime example](../../native/crates/runner/examples/selfhost.rs) with the [native prerequisites](../../native/README.md).
+To perform the same check with a second engine and no JavaScript, run the [Wasmtime example](../../../native/crates/runner/examples/selfhost.rs) with the [native prerequisites](../../../native/README.md).
 
 ```sh
 cargo run --locked --release --manifest-path native/Cargo.toml -p voyd-runner --example selfhost
@@ -41,7 +41,7 @@ cargo run --locked --release --manifest-path native/Cargo.toml -p voyd-runner --
 
 For a closed rebuild this example starts Wasmtime's copying collector with a 256 MiB heap. Full builds keep the entire syntax and semantic graph live. Starting near its working size avoids repeated collections during heap growth. Pass `-- --heap-mib 0` to measure Wasmtime's default instead. Ordinary projects use the engine default unless you pass `--heap-mib`.
 
-The same example can compile a project directly, with no JavaScript process. The installed Rust binary needs a compiler stage and its companion `runtime.wasm`. This builds and runs [example.voyd](../../example.voyd) using the default stage.
+The same example can compile a project directly, with no JavaScript process. The installed Rust binary needs a compiler stage and its companion `runtime.wasm`. This builds and runs [example.voyd](../../../example.voyd) using the default stage.
 
 ```sh
 cargo run --locked --release --manifest-path native/Cargo.toml -p voyd-runner --example selfhost -- \
@@ -49,24 +49,24 @@ cargo run --locked --release --manifest-path native/Cargo.toml -p voyd-runner --
 cargo run --locked --release --manifest-path native/Cargo.toml -p voyd-runner --bin voyd-native -- build/example.wasm
 ```
 
-Use a new output path. Supply `--root` when the source root differs from the entry's directory. Repeat `--package NAME=PATH` to grant reads in specific package source directories. The example maps these directories to virtual paths, reads the modules requested by the compiler and rejects paths that escape a root. With `--entry packages/compiler/src/compiler.voyd --opt`, this mode also reproduces stage 3.
+Use a new output path. Supply `--root` when the source root differs from the entry's directory. Repeat `--package NAME=PATH` to grant reads in specific package source directories. The example maps these directories to virtual paths, reads the modules requested by the compiler and rejects paths that escape a root. With `--entry packages/compiler/selfhost/src/compiler.voyd --opt`, this mode also reproduces stage 3.
 
 ## Use a stage
 
 The source CLI checks both the compiler sources and the runtime inputs against the last verified build. A cold or stale checkout rebuilds from the pinned seed. After editing std or web, run `npm run bundle:sources` first. Use `npm run bootstrap:selfhost` to force a complete rebuild. An explicit `--from` requires the compiler, both runtime objects and `build.json` from one verified build.
 
-The installed CLI uses the compiler packaged with the SDK. [Rebuilding from the npm package](../sdk/README.md#self-hosted-compiler) uses its separate `sources.json` input. This contains the compiler sources with the same virtual paths used by the bootstrap. The separate runtime builder lives in the repository. Installed compilers link the shipped runtime objects. To compare a particular stage with the pinned compiler, run
+The installed CLI uses the compiler packaged with the SDK. [Rebuilding from the npm package](../../sdk/README.md#self-hosted-compiler) uses its separate `sources.json` input. This contains the compiler sources with the same virtual paths used by the bootstrap. The separate runtime builder lives in the repository. Installed compilers link the shipped runtime objects. To compare a particular stage with the pinned compiler, run
 
 ```sh
 node apps/cli/bin/vt.js check example.voyd --compiler build/selfhost/stage3.wasm
-node apps/cli/bin/vt.js check example.voyd --compiler packages/compiler/seed/v1/compiler.wasm
+node apps/cli/bin/vt.js check example.voyd --compiler packages/compiler/selfhost/seed/v1/compiler.wasm
 ```
 
-Use only trusted compiler and runtime files. Pass the compiler path with `runtime.wasm` beside it. Measured builds also need `runtime-instrumented.wasm`. The [SDK guide](../sdk/README.md#self-hosted-compiler) covers disk and in-memory compilation. Tools needing editor navigation can use the [SDK analysis API](../sdk/README.md#editor-analysis).
+Use only trusted compiler and runtime files. Pass the compiler path with `runtime.wasm` beside it. Measured builds also need `runtime-instrumented.wasm`. The [SDK guide](../../sdk/README.md#self-hosted-compiler) covers disk and in-memory compilation. Tools needing editor navigation can use the [SDK analysis API](../../sdk/README.md#editor-analysis).
 
 ## Compiler boundary
 
-Call the guest through the [Voyd host ABI](../../docs/architecture/wasm-abi.md).
+Call the guest through the [Voyd host ABI](../../../docs/architecture/wasm-abi.md).
 
 | Entry | Inputs | Result |
 | --- | --- | --- |
@@ -94,7 +94,7 @@ For an edit, the [parser](src/parser.voyd) restarts the [lexer](src/lexer.voyd) 
 
 The loader also reuses the unresolved paths of each retained declaration. Keeping checkpoints from one original prefix and suffix bounds each edited file to two source buffers even when lexemes are slices. A separate single-document slot serves `parse_file`.
 
-The [SDK](../sdk/src/selfhost-core.ts) transfers closed virtual projects in one call up to a budget of 4,194,304 UTF-16 units for paths and sources beyond the entry. The [workspace](src/workspace.voyd) can retain a bound graph when the entry, root, complete candidate path list, runtime library, references, prelude flags and declaration headers still agree. Adding even an unused file can change facade selection, so it forces fresh discovery. The resolver visits the same reachable files as the file reader. Disk access, packages, non-module paths and large virtual trees use batched candidate lookups. Each such call gets a new source grant.
+The [SDK](../../sdk/src/selfhost-core.ts) transfers closed virtual projects in one call up to a budget of 4,194,304 UTF-16 units for paths and sources beyond the entry. The [workspace](src/workspace.voyd) can retain a bound graph when the entry, root, complete candidate path list, runtime library, references, prelude flags and declaration headers still agree. Adding even an unused file can change facade selection, so it forces fresh discovery. The resolver visits the same reachable files as the file reader. Disk access, packages, non-module paths and large virtual trees use batched candidate lookups. Each such call gets a new source grant.
 
 Only a complete index from the immediately preceding successful compile or check can receive edits. The compiler supplies the counts of unchanged declarations at the start and end of each changed file. The SDK keeps those frozen entries, inserts the new middle and drops removed files. Several modules mapping to one file force a full index. Older compilers with `compile_changes` support reuse of whole modules. Parallel builds lease independent instances. Pass `compilerCache: "none"` to disable the session, or use `npm run bench:incremental` after building to compare fresh, unchanged and edited projects.
 
@@ -110,7 +110,7 @@ A [local edit](src/local_edits.voyd) can preserve the rest of the checked graph.
 
 The [incremental linker](src/relink.voyd) retains one successful pre-Binaryen module with function offsets, site numbers, tokens and the runtime relocation table. For an isolated value edit it emits the old and new checked functions, verifies the old relocated bytes against the module, and requires identical widths, runtime references, locations, sites, locals and source line starts. Any mismatch triggers a complete link. Inspection, check-only calls, failed builds and changes of runtime or build settings prevent reuse of the previous image. Cost reports use the full pipeline.
 
-See the [edit measurements](../../apps/benchmarks/results/semantic-edits/README.md) for the limits of these paths and check-only versus executable timings.
+See the [edit measurements](../../../apps/benchmarks/results/semantic-edits/README.md) for the limits of these paths and check-only versus executable timings.
 
 ### Editor analysis
 
@@ -129,12 +129,12 @@ navigation uses committed choices. [The index](src/editor_index.voyd) resolves
 token ranges, aliases and structural field origins. The SDK can retain unchanged
 file outlines. It reuses all previous body locations only for a local edit whose
 binding names and token ranges still agree. An error discards the successful
-semantic snapshot. [The SDK](../sdk/src/analysis/model.ts) exposes immutable
+semantic snapshot. [The SDK](../../sdk/src/analysis/model.ts) exposes immutable
 source facts without depending on compiler-private IDs or checked IR.
 
 ## Runtime assembly and linking
 
-The [runtime builder](src/runtime/builder.voyd) is a second Voyd program. The [bootstrap host](../../scripts/selfhost/runtime.mjs) supplies the standard library and web sources, calls its `runtime` entry with measurement disabled and enabled, then validates both modules against the published host exports. The compiler and builder share the same byte encoders, [layout](src/runtime_schema.voyd) and [helper names](src/runtime_symbols.voyd).
+The [runtime builder](src/runtime/builder.voyd) is a second Voyd program. The [bootstrap host](../../../scripts/selfhost/runtime.mjs) supplies the standard library and web sources, calls its `runtime` entry with measurement disabled and enabled, then validates both modules against the published host exports. The compiler and builder share the same byte encoders, [layout](src/runtime_schema.voyd) and [helper names](src/runtime_symbols.voyd).
 
 - Define the runtime once using [Wasm instructions](src/runtime/instructions.voyd) and [module declarations](src/runtime/declarations.voyd). The [assembler](src/runtime/assembly.voyd) resolves names, interns signatures and strings, and writes WasmGC sections directly. Each object is an import-free Wasm module independent of the application.
 - For a reflection change, edit the shared column order once. The [compiler](src/metadata.voyd) passes the row values by name. The [runtime](src/runtime/layout.voyd) passes the corresponding accessor names through the same functions.
@@ -146,7 +146,7 @@ The [relocation reader](src/relocations.voyd) reads the instruction subset emitt
 
 The version 2 runtime includes the GC type names and typed collection and record helpers. Use the matching runtime objects when replacing a compiler. The public `voyd.2` host ABI is unchanged.
 
-The private `voyd.runtime` section starts with a format version byte followed by the NUL-separated string table. Index zero holds the empty string. `voyd.library` contains alternating module names and source texts, also separated by NUL. If a change affects the layout of the reflection image or the meaning of runtime symbols, update the format in [compiler-assets.ts](../lib/src/lib/compiler-assets.ts) and the [Voyd schema](src/runtime_schema.voyd) together. Both the SDK and the compiler reject incompatible versions even when the runtime was copied without its build manifest.
+The private `voyd.runtime` section starts with a format version byte followed by the NUL-separated string table. Index zero holds the empty string. `voyd.library` contains alternating module names and source texts, also separated by NUL. If a change affects the layout of the reflection image or the meaning of runtime symbols, update the format in [compiler-assets.ts](../../lib/src/lib/compiler-assets.ts) and the [Voyd schema](src/runtime_schema.voyd) together. Both the SDK and the compiler reject incompatible versions even when the runtime was copied without its build manifest.
 
 The optional `voyd.tokens` section records a length-prefixed list of string operand offsets per runtime function. The [linker](src/runtime_link.voyd) interns strings from reachable functions and rewrites those operands before scanning for calls, since the encoded integers can change width. Application literal offsets stay fixed. Older objects without that section retain all their strings. The runtime object remains executable in both cases.
 
@@ -166,7 +166,7 @@ The lexer, [syntax tree](src/tree.voyd) and checked program use [closed categori
 
 The linked graph interns nominal spellings by declaration. After binding imports, [method symbols](src/method_symbols.voyd) resolve each owner and trait pattern in the declaring scope. Candidate groups preserve declaration order. A [specialization](src/specializations.voyd) uses its declaration, ordered argument handles and any concrete receiver. The first handle only selects a bucket. Check the declaration, arity and remaining arguments before using its result. A signature registered before a type is available retains the ordered names for lookup.
 
-All dense IDs are local to a checked graph, including speculative copies of its tables. Never put them in cached syntax or compare them across independent analyses. An edit that changes binding, a declaration, its dependencies or a type argument requires fresh resolution of the affected identities. Use qualified names, ordered type arguments and the published effect and operation IDs at persistent boundaries. Emit from the ordered descriptors and functions, never the lookup dictionaries. See the [cross-engine measurements](../../apps/benchmarks/results/identities/README.md).
+All dense IDs are local to a checked graph, including speculative copies of its tables. Never put them in cached syntax or compare them across independent analyses. An edit that changes binding, a declaration, its dependencies or a type argument requires fresh resolution of the affected identities. Use qualified names, ordered type arguments and the published effect and operation IDs at persistent boundaries. Emit from the ordered descriptors and functions, never the lookup dictionaries. See the [cross-engine measurements](../../../apps/benchmarks/results/identities/README.md).
 
 [Source positions](src/source.voyd) use `ByteOffset` for UTF-8 slices and `Utf16Offset` for spans. A restart checks that the byte offset lies at a scalar boundary and maps to the cached position. A mismatch discards the restart. Public span fields remain UTF-16 integers. Generated columns in source maps use a separate byte offset into the Wasm module.
 
@@ -194,9 +194,9 @@ Scalar callback specialization retains the general entry for callers using the o
 
 Direct assignments can use a native field store on an unshared record in a direct cell. The runtime checks ownership after evaluating the right-hand side. Closed records skipped by snapshot traversal, indirect lenses, shared records, other field orders and generic host values use the ordinary update path.
 
-When an exported result might contain records, the [linker](src/linker.voyd) also exposes the runtime's existing `$recordField` accessor. For a matching record type with required fields the [JavaScript host](../js-host/src/runtime/bridge.ts) reads each field by token, avoiding temporary key and value vectors. Other records, custom conversions and older modules without this accessor still go through the graph reader.
+When an exported result might contain records, the [linker](src/linker.voyd) also exposes the runtime's existing `$recordField` accessor. For a matching record type with required fields the [JavaScript host](../../js-host/src/runtime/bridge.ts) reads each field by token, avoiding temporary key and value vectors. Other records, custom conversions and older modules without this accessor still go through the graph reader.
 
-The [SDK](../sdk/README.md#self-hosted-compiler) selects the final step. `--opt-level voyd` produces the guest's linked bytes. Bootstrap and the standalone Wasmtime compiler use this path. `--opt` and `--opt-level release` also run [Binaryen](../sdk/src/selfhost/post-link.ts) on those bytes in the host. The linker has already pruned the runtime. Binaryen inlines small helpers and eligible leaf functions, then simplifies locals and removes redundant instructions. Functions with mapped calls and checked failures retain their source frames. The guest can always rebuild itself without a host optimizer.
+The [SDK](../../sdk/README.md#self-hosted-compiler) selects the final step. `--opt-level voyd` produces the guest's linked bytes. Bootstrap and the standalone Wasmtime compiler use this path. `--opt` and `--opt-level release` also run [Binaryen](../../sdk/src/selfhost/post-link.ts) on those bytes in the host. The linker has already pruned the runtime. Binaryen inlines small helpers and eligible leaf functions, then simplifies locals and removes redundant instructions. Functions with mapped calls and checked failures retain their source frames. The guest can always rebuild itself without a host optimizer.
 
 ## Private array storage
 
@@ -204,17 +204,17 @@ The [SDK](../sdk/README.md#self-hosted-compiler) selects the final step. `--opt-
 
 Private calls can also forward an immutable String field directly as one Wasm reference. The compiler's symbol and module IDs use this path. The [graph solver](src/call_graph.voyd) keeps a private `Array<VertexId>` for postorder and stores each edge as a pair of integer indices plus an indirect flag. Its family lookup takes an integer key and returns a vertex over two packed integer dictionary columns.
 
-An unknown producer, a subtype, a mutable loan, a suspended or opaque call, a capture of the array or any unrecognized consumer keeps the connected array flow boxed. Host and codec entry points keep their public layouts. Dictionary keys and values, nested object fields and closure environments still use normal record layouts because these storage sites can escape to generic operations, custom equality or hashing, snapshots and reflection. Individual values read from packed arrays can cross those boundaries. See the [cross-engine comparison](../../apps/benchmarks/results/representations/README.md).
+An unknown producer, a subtype, a mutable loan, a suspended or opaque call, a capture of the array or any unrecognized consumer keeps the connected array flow boxed. Host and codec entry points keep their public layouts. Dictionary keys and values, nested object fields and closure environments still use normal record layouts because these storage sites can escape to generic operations, custom equality or hashing, snapshots and reflection. Individual values read from packed arrays can cross those boundaries. See the [cross-engine comparison](../../../apps/benchmarks/results/representations/README.md).
 
 [Tag lowering](src/compact_tags.voyd) uses an i32 type token for a closed union of non-generic fieldless nominal variants. This handles matches, reordered members, widening, private calls, locals and eligible array flows. At a boxed use the runtime lazily caches one immutable zero-field record per variant. Custom equality and hashing still dispatch to the declared witness. Generic and reflected aliases keep canonical lookup. A union with payloads needs separate storage for the tag and live fields, including a distinct absent state for `Optional<i32>`. Those values retain their normal representation so every integer remains available.
 
 ## Verify a change
 
-`npm run test:selfhost` builds the three stages and runs the existing conformance manifest, measured acceptance, SDK integration, browser worker examples and package tests. Integration includes local HTTP listeners. The [tooling regression](../../scripts/testing/selfhost.test.ts) also rebuilds in a new process with imports of the retired compiler and Binaryen blocked.
+`npm run test:selfhost` builds the three stages and runs the existing conformance manifest, measured acceptance, SDK integration, browser worker examples and package tests. Integration includes local HTTP listeners. The [tooling regression](../../../scripts/testing/selfhost.test.ts) also rebuilds in a new process with imports of the retired compiler and Binaryen blocked.
 
-The [code generation fixtures](__tests__) run through the SDK in `npm test` and through the rebuilt stage in `npm run test:selfhost`. Use `npm run test:codegen` for a focused run. Source-based checks exercise ordinary, Voyd-optimized and release builds. For optimized language cases, the [test adapter](../../scripts/selfhost/conformance.ts) compares results, host interactions, failures and measured counters before and after Binaryen. `npm run bench:selfhost` checks the fixed point, bytecode workload and renderer against the seed. See the [current compiler and runtime profiles](../../apps/benchmarks/results/selfhost-runtime.md) and the [earlier cross-engine measurements](../../apps/benchmarks/results/selfhost-parity.md).
+The [code generation fixtures](__tests__) run through the SDK in `npm test` and through the rebuilt stage in `npm run test:selfhost`. Use `npm run test:codegen` for a focused run. Source-based checks exercise ordinary, Voyd-optimized and release builds. For optimized language cases, the [test adapter](../../../scripts/selfhost/conformance.ts) compares results, host interactions, failures and measured counters before and after Binaryen. `npm run bench:selfhost` checks the fixed point, bytecode workload and renderer against the seed. See the [current compiler and runtime profiles](../../../apps/benchmarks/results/selfhost-runtime.md) and the [earlier cross-engine measurements](../../../apps/benchmarks/results/selfhost-parity.md).
 
-The [additional suites](../../docs/testing/README.md) have separate host prerequisites. To compile their fixtures with a particular stage, run
+The [additional suites](../../../docs/testing/README.md) have separate host prerequisites. To compile their fixtures with a particular stage, run
 
 ```sh
 VOYD_SELFHOST_COMPILER="$PWD/build/selfhost/stage3.wasm" npm run test:perf

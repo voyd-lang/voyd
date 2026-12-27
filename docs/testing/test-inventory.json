@@ -30,7 +30,7 @@
     "rationale": "The playground owns preview state, output capture, source links and safe defaults for bundled examples."
   },
   {
-    "file": "packages/compiler/__tests__/aggregates.test.ts",
+    "file": "packages/compiler/selfhost/__tests__/aggregates.test.ts",
     "owner": "compiler-implementation",
     "disposition": "compiler-local-with-portable-signal",
     "rationale": "The emitter selects flattened private signatures and multivalue results, stages initializers and boxes escapes. Portable cases observe defaults, wide values and closures.",
@@ -43,7 +43,7 @@
     ]
   },
   {
-    "file": "packages/compiler/__tests__/collections.test.ts",
+    "file": "packages/compiler/selfhost/__tests__/collections.test.ts",
     "owner": "compiler-implementation",
     "disposition": "compiler-local-with-portable-signal",
     "rationale": "Compiler tests distinguish typed storage, optional fusion, slice borrowing and iterator rewrites from their generic fallbacks. Portable cases check snapshot, lookup and iteration behavior.",
@@ -57,7 +57,7 @@
     ]
   },
   {
-    "file": "packages/compiler/__tests__/emit.test.ts",
+    "file": "packages/compiler/selfhost/__tests__/emit.test.ts",
     "owner": "compiler-implementation",
     "disposition": "compiler-local-with-portable-signal",
     "rationale": "SDK builds expose WasmGC argument layout, one-shot requests, nested witnesses, cancellation, instruction source maps, guard sites and live frames. Portable cases observe exports and effect resumption.",
@@ -74,7 +74,7 @@
     ]
   },
   {
-    "file": "packages/compiler/__tests__/storage.test.ts",
+    "file": "packages/compiler/selfhost/__tests__/storage.test.ts",
     "owner": "compiler-implementation",
     "disposition": "compiler-local-with-portable-signal",
     "rationale": "WasmGC storage helpers own copy counters, probing across a wraparound cluster, growth, snapshots and cursor retention. Portable tests observe value isolation, custom keys and iteration.",

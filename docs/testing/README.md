@@ -2,7 +2,7 @@
 
 Use Node 26 and npm 11 at the repository root. On a fresh checkout run `npm ci`, then `npm run build` before `npm test`. The Markdown tests load the built package adapter through a JavaScript import.
 
-Root install, build, check and test refresh the SDK execution worker. The [runtime builder](../../packages/compiler/IMPLEMENTATION.md#runtime-assembly-and-linking) bundles std and web directly from source. After editing these inputs, run `npm run bundle:sources` before isolated checks. The source CLI rebuilds stale compiler assets. Run `npm run build` to refresh installed SDK outputs. When changing a standard host contract, refresh the bundle first, then run `npm run generate:grants` to update [the generated bindings](../../packages/js-host/src/grants/standard.generated.ts).
+Root install, build, check and test refresh the SDK execution worker. The [runtime builder](../../packages/compiler/selfhost/README.md#runtime-assembly-and-linking) bundles std and web directly from source. After editing these inputs, run `npm run bundle:sources` before isolated checks. The source CLI rebuilds stale compiler assets. Run `npm run build` to refresh installed SDK outputs. When changing a standard host contract, refresh the bundle first, then run `npm run generate:grants` to update [the generated bindings](../../packages/js-host/src/grants/standard.generated.ts).
 
 ## Policy bindings
 
@@ -32,13 +32,13 @@ cargo test --manifest-path native/Cargo.toml --locked -p voyd-runner --lib
 | `npm test -w @voyd-lang/reference` | Check chapter links and [generated examples](../../apps/site/README.md#change-an-example), including SDK calls and a loopback HTTP server |
 | `npm run test:uncached` | The same checks with forced workspace test execution |
 | `npm run test:affected` | Turbo's affected workspace test graph plus the mandatory root and distribution checks |
-| `npm run test:selfhost` | [Bootstrap the Voyd compiler](../../packages/compiler/IMPLEMENTATION.md), check byte equality, compare optimized conformance and measured acceptance before and after Binaryen, exercise SDK and codegen, and run package tests at all three levels |
+| `npm run test:selfhost` | [Bootstrap the Voyd compiler](../../packages/compiler/selfhost/README.md), check byte equality, compare optimized conformance and measured acceptance before and after Binaryen, exercise SDK and codegen, and run package tests at all three levels |
 | `npm run bench:selfhost` | [Compare optimized output](../../apps/benchmarks/README.md#compiler-optimization-parity) from the seed and the self-hosted compiler, including the cost of the SDK post-link step |
 | `npm run test:acceptance` | The language acceptance suite with the production SDK adapter |
 | `npm run test:native` | Build the Rust Wasmtime host, run cross-host conformance, effects, HTTP, CLI and standalone image checks |
 | `npm run test:adapters` | Generate and compile a provider, then run one Voyd test suite on Node and native with portable and linked implementations |
 | `npm run test:portable` | Run production modules in Wasmtime with stack switching disabled, including native tests, executable conformance cases and an external adapter |
-| `npm run test:codegen` | [Backend checks](../../packages/compiler/__tests__) against SDK output, also included in `npm test` |
+| `npm run test:codegen` | [Backend checks](../../packages/compiler/selfhost/__tests__) against SDK output, also included in `npm test` |
 | `npm run build` | Build the Voyd compiler, JavaScript, declarations, site and editor bundles |
 | `npm run test:dist` | Rebuild CLI and editor dependencies and exercise both compiled products |
 | `npm run test:distributions` | Install local npm archives into an isolated consumer and verify CLI, SDK and Vite resolution without a registry |

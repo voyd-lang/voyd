@@ -7,8 +7,8 @@
     "scripts/bundle-sources.mjs",
     "scripts/library-sources.mjs",
     "scripts/testing/selfhost-only.mjs",
-    "packages/compiler/seed/**",
-    "packages/compiler/src/**/*.voyd",
+    "packages/compiler/selfhost/seed/**",
+    "packages/compiler/selfhost/src/**/*.voyd",
     "packages/std/src/**/*.voyd",
     "packages/web/src/**/*.voyd",
     "packages/reference/docs/language.md"

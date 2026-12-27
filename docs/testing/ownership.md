@@ -6,7 +6,7 @@ Choose the owner by what would break. If another compiler must pass a case uncha
 | --- | --- |
 | `tests/conformance/acceptance/` | Native language examples and the Vitest harness that exercises them in both compiler modes. |
 | `tests/conformance` | New source programs, diagnostic locations, return values, panics, ordered host requests and required Wasm behavior. |
-| `packages/compiler/__tests__` | Checked views, lowering, WasmGC storage, Wasm emission, source maps and continuation internals. Compile fixtures through the SDK. |
+| `packages/compiler/selfhost/__tests__` | Checked views, lowering, WasmGC storage, Wasm emission, source maps and continuation internals. Compile fixtures through the SDK. |
 | `packages/sdk` | Public options, virtual sources, build results, caching, documentation, test reports and adapter discovery. |
 | `packages/js-host`, `packages/package-adapter` and `packages/lib` | Host scheduling, value conversion, wire validation, adapter contracts and shared utilities. |
 | `tests/integration` | Compiled calls through public runtime boundaries, typed host data, live web routes, VX hydration and the Reading Room application. |

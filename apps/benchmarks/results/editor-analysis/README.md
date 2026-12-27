@@ -2,7 +2,7 @@
 
 On the largest project the median dependency edit fell from 457 ms to 33 ms.
 The tradeoff was a slower first check and more retained heap. The server now
-uses the [same front end](../../../../packages/compiler/IMPLEMENTATION.md#editor-analysis)
+uses the [same front end](../../../../packages/compiler/selfhost/README.md#editor-analysis)
 as the SDK. It can reuse checked bodies and unchanged source outlines across
 edits. It also keeps the guest's last checked graph alongside JavaScript
 editor data.

@@ -1,17 +1,17 @@
 # The Voyd compiler
 
-The [compiler](src/compiler.voyd), [editor analyzer](src/analysis.voyd)
-and [runtime builder](src/runtime/builder.voyd) are Voyd programs.
+The [compiler](selfhost/src/compiler.voyd), [editor analyzer](selfhost/src/analysis.voyd)
+and [runtime builder](selfhost/src/runtime/builder.voyd) are Voyd programs.
 Use Node 26 and npm 11 at the repository root. `npm ci` followed by
-`npm run build` builds the toolchain from the [pinned seed](seed/README.md).
+`npm run build` builds the toolchain from the [pinned seed](selfhost/seed/README.md).
 For the three-stage build, independent Wasmtime check and incremental
-compiler design, see [reproducing the compiler](IMPLEMENTATION.md).
+compiler design, see [reproducing the compiler](selfhost/README.md).
 
 ## Migrating compiler clients
 
 Install [`@voyd-lang/sdk`](../sdk/README.md). The `@voyd-lang/compiler`
 package, including its `*.js` subpaths, is retired. This workspace is
-private and contains the compiler sources and [code generation tests](__tests__).
+private and contains the compiler sources and [code generation tests](selfhost/__tests__).
 The CLI, browser playground and language server use the SDK.
 
 | Former API | Replacement |

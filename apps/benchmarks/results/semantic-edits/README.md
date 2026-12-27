@@ -18,11 +18,11 @@ Before starting the emission work, a disposable, phase-instrumented compiler at 
 | ABI serialization | 4.84 |
 | Source map | 3.47 |
 
-The resulting [local edit check](../../../../packages/compiler/src/local_edits.voyd) is deliberately narrow. It checks fresh IR and requires matching syntax positions, types and dependencies. The [linker](../../../../packages/compiler/src/relink.voyd) verifies both the prior encoded body against the saved module and the new body's layout, helper calls, sites and locations. A different width, call graph or line table triggers a full link. Changes to the binding environment, including additions to previously empty candidate sets, invalidate the registered signatures. Invalid checks clear the semantic snapshot.
+The resulting [local edit check](../../../../packages/compiler/selfhost/src/local_edits.voyd) is deliberately narrow. It checks fresh IR and requires matching syntax positions, types and dependencies. The [linker](../../../../packages/compiler/selfhost/src/relink.voyd) verifies both the prior encoded body against the saved module and the new body's layout, helper calls, sites and locations. A different width, call graph or line table triggers a full link. Changes to the binding environment, including additions to previously empty candidate sets, invalidate the registered signatures. Invalid checks clear the semantic snapshot.
 
 ## SDK measurements
 
-Run `npm run build` followed by `npm run bench:incremental` from the repository root. The [raw samples](incremental.json) include the source and compiler hashes, execution environment, first-use times, warmups, individual timings and reuse counters. These samples use Node 26.15.1 on an Apple M5 Ultra. The seed is the [verified v1 compiler](../../../../packages/compiler/seed/README.md), which accepts the unsigned literals in the current sources. Every compiler uses its own matching runtime.
+Run `npm run build` followed by `npm run bench:incremental` from the repository root. The [raw samples](incremental.json) include the source and compiler hashes, execution environment, first-use times, warmups, individual timings and reuse counters. These samples use Node 26.15.1 on an Apple M5 Ultra. The seed is the [verified v1 compiler](../../../../packages/compiler/selfhost/seed/README.md), which accepts the unsigned literals in the current sources. Every compiler uses its own matching runtime.
 
 The [driver](../../../../scripts/selfhost/incremental.mjs) uses separate sessions for each mode and alternates two source versions. Each packaged compiler sample checks diagnostics and public analysis against the uncached SDK after stopping the timer. Executable samples verify the output digest for that producer, version and optimization level. The unedited, optimized compiler also reproduces the packaged module. The other projects execute both versions. Check-only calls return diagnostics, the source set and the declaration index. Full inspection also transfers the recursive instruction tree and is outside these timings.
 
@@ -54,7 +54,7 @@ For the SDK, load the same files through two instances of `loadSelfHostedCompile
 
 The server numbers are a separate baseline from `npm run bench:editor --workspace @voyd-lang/performance-tests`, with `VOYD_LS_PERF_LEAF_COUNT`, `VOYD_LS_PERF_FUNCTIONS` and `VOYD_LS_PERF_EDIT_RUNS=5` set per row. The language server still used TypeScript for this run. It also builds navigation information. Its two larger cases exceeded the existing 1.5× speedup threshold.
 
-Profiling the large editor case exposed repeated snapshots of the entire function queue on indexed reads inside cleanup scopes. On a 100 × 24 project, recording large ring reallocations in a disposable runtime showed 2,400 copies from the body checker before the [read optimization](../../../../packages/compiler/src/snapshots.voyd) and zero after it. Only an immediate index with no intervening evaluation can bypass that snapshot. A computed index with a possible mutation still forces a copy.
+Profiling the large editor case exposed repeated snapshots of the entire function queue on indexed reads inside cleanup scopes. On a 100 × 24 project, recording large ring reallocations in a disposable runtime showed 2,400 copies from the body checker before the [read optimization](../../../../packages/compiler/selfhost/src/snapshots.voyd) and zero after it. Only an immediate index with no intervening evaluation can bypass that snapshot. A computed index with a possible mutation still forces a copy.
 
 ## Validation and limits
 

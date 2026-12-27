@@ -117,8 +117,7 @@ jobs:
         run: |
           test ! -e build/selfhost
           test ! -e packages/sdk/dist/selfhost
-          test -f packages/compiler/src/compiler.voyd
-          test -z "$(find packages/compiler/src -name '*.ts' -print -quit)"
+          test ! -e packages/compiler/src
           test ! -e packages/compiler/dist
           test ! -e node_modules/@voyd-lang/compiler
           npm run bootstrap:selfhost
