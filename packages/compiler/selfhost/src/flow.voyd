@@ -30,7 +30,8 @@ pub fn checkpoint(b: Body) -> Path = Path { vars: b.vars, mark: b.flow.writes.le
 pub fn restore(~b: Body, saved: Path) -> void
   b.vars = saved.vars
   b.flow.callables = saved.callables
-  b.flow.writes.truncate(to: saved.mark)
+  if b.flow.writes.len() > saved.mark:
+    b.flow.writes.truncate(to: saved.mark)
 
 pub fn changed(~out: Array<Span>, b: Body, { after: i32 }) -> void
   var i = after

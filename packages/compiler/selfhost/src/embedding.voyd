@@ -62,7 +62,7 @@ pub fn embedding(m: Metadata, view: ProgramCodegenView) -> Surface
       values = true
       if view.operations.at(site.request).effects.is_empty():
         groups["adapters"] = true
-    if site.op == "constant" or site.op == "closure":
+    if site.op == "constant" or site.op == "closure" or site.op == "guard_finally":
       targets[site.name] = true
       if site.op == "closure":
         callbacks = true

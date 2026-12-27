@@ -68,7 +68,7 @@ for (const [id, stage, source] of [
     assert(body);
     assert.doesNotMatch(
       body.split("\n )", 1)[0],
-      /guard_finally|control\.finally|struct\.new|array\.new/,
+      /guard_finally|guardFinally|control\.finally|struct\.new|array\.new/,
     );
   } else {
     assert(

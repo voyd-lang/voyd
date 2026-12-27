@@ -1,7 +1,7 @@
 //! An armed frame (-9) owns a borrowed cleanup. Replace it with a pending
 //! transfer (-10) before running any user code. The parent still contains
 //! the outer handlers and the remaining finalizers, even after a trap.
-use src::runtime_symbols::{ rt_at, rt_control, rt_operation, rt_push_frame, rt_resume_state, rt_vec }
+use src::runtime_symbols::{ rt_at, rt_call, rt_control, rt_guard_finally, rt_leave_finally, rt_push_frame, rt_resume_state, rt_vec }
 use src::runtime::instructions::all
 use src::runtime::declarations::all
 
@@ -15,9 +15,11 @@ pub fn define_finalizers(~m: Module) -> void
   define(~m, rt_control("finally"),
     params: [slot("s", "i32"), slot("a", "eqref"), slot("k", "eqref")],
     results: ["eqref"],
+    locals: [slot("cleanup", "eqref")],
     body: [
+      assign("cleanup", call(rt_at(), [local("a"), num(1)])),
       assign("k", call(rt_push_frame(), [
-        local("k"), num(-9), local("s"), call(rt_at(), [local("a"), num(1)])
+        local("k"), num(-9), call("target", [local("cleanup")]), call("captures", [local("cleanup")])
       ])),
       when_true(i32_eq(call("siteName", [local("s")]), token("delimited")), [
         tail_call("startBody", [local("s"), local("a"), local("k"), num(-1)])
@@ -26,21 +28,19 @@ pub fn define_finalizers(~m: Module) -> void
     ]
   )
 
-  // Direct synchronous calls only need the cleanup on the panic path.
-  define(~m, rt_operation("guard_finally"),
-    params: [slot("s", "i32"), slot("a", "eqref")],
-    results: ["eqref"],
+  // Both paths use the frame's pc for the cleanup target and env for
+  // its complete argument list. A guard never needs a first-class closure.
+  define(~m, rt_guard_finally(),
+    params: [slot("s", "i32"), slot("captures", "eqref")],
     body: [
       set_global("active", call(rt_push_frame(), [
-        global("active"), num(-9), local("s"), call(rt_at(), [local("a"), num(0)])
-      ])),
-      null_ref("eq")
+        global("active"), num(-9), call("siteName", [local("s")]), local("captures")
+      ]))
     ]
   )
-  define(~m, rt_operation("leave_finally"),
-    params: [slot("s", "i32"), slot("a", "eqref")],
-    results: ["eqref"],
-    body: [set_global("active", call("parent", [global("active")])), null_ref("eq")]
+
+  define(~m, rt_leave_finally(),
+    body: [set_global("active", call("parent", [global("active")]))]
   )
 
   define(~m, "startCleanup",
@@ -55,7 +55,7 @@ pub fn define_finalizers(~m: Module) -> void
         call("handlers", [local("next")]), i32_or(call("scope", [local("next")]), num(8))
       ])),
       set_global("active", local("frame")),
-      tail_call("invoke", [call("env", [local("k")]), call(rt_vec(), [num(0)]), local("frame")])
+      tail_call(rt_call(), [call("pc", [local("k")]), call("env", [local("k")]), local("frame")])
     ]
   )
 

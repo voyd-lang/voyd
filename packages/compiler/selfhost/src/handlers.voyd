@@ -47,9 +47,11 @@ pub fn handle(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
   let expr = e.items.at(if installing then: 1 else: 0)
   let arms = if installing then: Array<Clause>() else: select_clauses(~w, b, e: e)
   let old = b.flow.handlers
-  protect(w, ~b, arms: arms, trait_id: trait_id, answer: want)
-  let body = close(~w, ~b, expr: expr, params: [], result: want, borrow: true, name: "$body", delimited: true)
-  b.flow.handlers = old
+  let body = try
+    protect(w, ~b, arms: arms, trait_id: trait_id, answer: want)
+    close(~w, ~b, expr: expr, params: [], result: want, borrow: true, name: "$body", delimited: true)
+  finally:
+    b.flow.handlers = old
   // A clause runs at a request, potentially before a later exit, and
   // can itself run again. Keep the enclosing path separate.
   var lexical = b
@@ -172,12 +174,14 @@ fn materialize(~w: World, ~site: Prompt, { spec: RequestSpec }) -> void
     if not accepts:
       continue
     let caller = w.current
-    w.current = site.caller
-    let callback = clause(~w, ~site.lexical, arm: choice.arm, spec: spec, answer: site.answer)
+    let callback = try
+      w.current = site.caller
+      clause(~w, ~site.lexical, arm: choice.arm, spec: spec, answer: site.answer)
+    finally:
+      w.current = caller
     site.ids.push(spec.operation.id)
     site.callbacks.push(callback)
     site.expanded.push(i)
-    w.current = caller
     return
   if not site.open and has_name(site.complete, spec.trait_id):
     fail(~w.types, site.span, code: DiagnosticCode::Effect {}, message: "Incomplete handler, missing specialization " + spec.operation.id)

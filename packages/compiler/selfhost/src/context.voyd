@@ -75,6 +75,17 @@ pub fn body_for(target: Target) -> Body
   body.vars.extend(body.flow.refined)
   body
 
+// Only names have block lifetime. Local slots, diagnostics, return types
+// and writes to enclosing bindings belong to the surrounding check.
+pub fn leave_scope(~body: Body, { count: i32, parent: i32 }) -> void
+  truncate_bindings(~body, count)
+  body.scope = parent
+
+pub fn truncate_bindings(~body: Body, count: i32) -> void
+  // Most argument lists bind no names. Test before borrowing the field.
+  if body.vars.len() > count:
+    body.vars.truncate(to: count)
+
 pub fn binding(body: Body, name: String) -> i32
   var i = body.vars.len() - 1
   while i >= 0:

@@ -5,7 +5,7 @@ use src::closures::lambda
 use src::codec::codec
 use src::construction::{ none_value, wrap_some }
 use src::context::{
-  Body, Local, World, as_place, binding, parameter_type, register, save, snapshot
+  Body, Local, World, as_place, binding, parameter_type, register, save, snapshot, truncate_bindings
 }
 use src::contracts::{ check_bounds, visibility }
 use src::data::{ check_data, is_codec }
@@ -213,30 +213,32 @@ pub fn apply(~w: World, ~b: Body, {
     let start = b.vars.len()
     let module = b.module
     let scope = b.bindings
-    i = if request then: 1 else: 0
-    while i < params.len():
-      let pos = chosen.positions.at(i)
-      let param = params.at(i)
-      var value = unit(span)
-      if pos >= 0:
-        value = inputs.at(pos)
-      else:
-        if param.optional:
-          value = none_value(~w.types, span)
+    try
+      i = if request then: 1 else: 0
+      while i < params.len():
+        let pos = chosen.positions.at(i)
+        let param = params.at(i)
+        var value = unit(span)
+        if pos >= 0:
+          value = inputs.at(pos)
         else:
-          let ty = parameter_type(~w.types, param, decl: d, bindings: bindings)
-          b.module = d.module
-          b.bindings = bindings
-          value = snapshot(check(~w, ~b, e: param.initial, want: ty))
-        value = save(~b, ~setup, value: value)
-      if reorder:
-        let ty = if param.mutable then: parameter_type(~w.types, param, decl: d, bindings: bindings) else: value.ty
-        b.vars.push(Local { name: param.name, slot: value.slot, ty, mutable: param.mutable, span: param.span })
-      args.push(value)
-      i += 1
-    b.vars.truncate(to: start)
-    b.module = module
-    b.bindings = scope
+          if param.optional:
+            value = none_value(~w.types, span)
+          else:
+            let ty = parameter_type(~w.types, param, decl: d, bindings: bindings)
+            b.module = d.module
+            b.bindings = bindings
+            value = snapshot(check(~w, ~b, e: param.initial, want: ty))
+          value = save(~b, ~setup, value: value)
+        if reorder:
+          let ty = if param.mutable then: parameter_type(~w.types, param, decl: d, bindings: bindings) else: value.ty
+          b.vars.push(Local { name: param.name, slot: value.slot, ty, mutable: param.mutable, span: param.span })
+        args.push(value)
+        i += 1
+    finally:
+      truncate_bindings(~b, start)
+      b.module = module
+      b.bindings = scope
   let intrinsic = attribute(d, "intrinsic")
   let data = bindings["T"] ?? ""
   if (is_codec(intrinsic) or intrinsic == "shape_of") and not check_data(~w, data, op: intrinsic, span: span):

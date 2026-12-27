@@ -75,10 +75,12 @@ pub fn site(~m: Metadata, value: IR) -> i32
     inputs.push(arg.ty)
   var name = ""
   var names = Array<String>()
-  if value.slot >= 0 and (value.name == "constant" or value.name == "closure"):
-    name = m.functions.at(value.slot)
-  else:
-    if value.name == "record" or value.name == "prompt" or value.name == "with" or value.name == "finally":
+  if
+    value.slot >= 0 and (value.name == "constant" or value.name == "closure"):
+      name = m.functions.at(value.slot)
+    value.name == "guard_finally":
+      name = m.functions.at(value.args.at(0).slot)
+    value.name == "record" or value.name == "prompt" or value.name == "with" or value.name == "finally":
       names = value.labels
       if value.name != "record" and value.types.len() > 0:
         name = value.types.at(0)

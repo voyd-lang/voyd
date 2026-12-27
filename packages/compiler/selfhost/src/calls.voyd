@@ -2,7 +2,7 @@
 use src::application::apply
 use src::arguments::{ Arguments, as_record }
 use src::construction::construct
-use src::context::{ Body, World, binding }
+use src::context::{ Body, World, binding, truncate_bindings }
 use src::contracts::ambiguous_impl
 use src::diagnostics::DiagnosticCode
 use src::dispatch::convert_value
@@ -110,7 +110,6 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
   var qualifier = ""
   if dot and parent(callee.name) != "":
     qualifier = type_for(~w.types, parent(callee.name), module: b.module, span: span, bindings: b.bindings)
-  let start = b.vars.len()
   let input = Arguments { first, written, labels, hints, setup: [], pack: None {} }
   let query = Query { name, path: path.key, receiver, static, qualifier, explicit, dot: dot or request, request, span }
   var decision = resolve_call(~w, b, query: query, args: input)
@@ -180,9 +179,14 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
     ambiguous_impl(~w.types, candidate.index, receiver: receiver)
     fail(~w.types, span, code: DiagnosticCode::Overload {}, message: "Ambiguous call to " + name)
     return dead(span)
-  let invocation = apply(~w, ~b, chosen: candidate, written: args.written, first: args.first,
-    dot: dot or request, span: span, want: want, request: request, pack: args.pack)
-  b.vars.truncate(to: start)
+  // Argument expressions can introduce bindings, including in calls
+  // with no defaults or labels. Only their slots survive the call.
+  let start = b.vars.len()
+  let invocation = try
+    apply(~w, ~b, chosen: candidate, written: args.written, first: args.first,
+      dot: dot or request, span: span, want: want, request: request, pack: args.pack)
+  finally:
+    truncate_bindings(~b, start)
   args.setup.push(invocation)
   sequence(args.setup, span)
 

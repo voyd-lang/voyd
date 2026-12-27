@@ -1,5 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -125,6 +131,122 @@ function functionBody(wat: string, name: string) {
     .split("\n (func ")
     .find((fn) => fn.split("\n", 1)[0]?.includes("::" + name + " "));
 }
+
+it("restores the checker after a partial pattern, propagation and abandonment", async () => {
+  const compiler = await loadSelfHostedCompiler(stage.rebuilt);
+  const files = compilerFiles(
+    ...readdirSync(join(root, "packages/compiler/selfhost/src"))
+      .filter((file) => file.endsWith(".voyd"))
+      .map((file) => file.slice(0, -5)),
+  );
+  // Run the actual checker against one reusable Body. A fresh analysis
+  // would hide a leaked local or the wrong parent scope.
+  const source = String.raw`use src::context::{ Body, binding, body_for, leave_scope, register }
+use src::diagnostics::DiagnosticCode
+use src::ids::declaration_id
+use src::modules::{ Request, link }
+use src::semantics::{ check, world_for }
+use src::source::SourceFile
+
+trait Stop
+  resume fn stop(self) -> i32
+
+fn interrupted(~b: Body, ~trace: i32, input: Result<i32, i32>): Stop -> Result<i32, i32>
+  let count = b.vars.len()
+  let parent = b.scope
+  try
+    b.scope = count
+    let saved = b.vars.at(0)
+    b.vars.push(saved)
+    let inner = b.vars.len()
+    try
+      b.scope = inner
+      b.vars.push(saved)
+      let value = input?
+      Ok { value: value + Stop::stop() }
+    finally:
+      leave_scope(~b, count: inner, parent: count)
+      trace = trace * 10 + b.vars.len()
+  finally:
+    leave_scope(~b, count: count, parent: parent)
+    trace = trace * 10 + b.vars.len()
+
+pub fn main() -> i32
+  let file = "/src/sample.voyd"
+  let source = "#!no_prelude\nfn sample(seed: i32) -> i32\n  match (seed, seed)\n    (leak, leak): 0\n  if true:\n    let leak = 40\n    return leak + seed\n  accept(let leak = 1)\n  let other = accept\n  other(let leak = 2)\n  seed\nfn accept(x: void) -> i32 = 1"
+  let request = Request {
+    entry: file, root: "/src", files: [SourceFile { file, source }],
+    packages: [], include_tests: false, optimize: true
+  }
+  var w = world_for(link(request, []))
+  assert(w.types.diagnostics.is_empty())
+  let id = register(~w, declaration_id(0), bindings: Dict<String, String>())
+  let target = w.targets.at(id.index)
+  let items = target.decl.body.items
+  var b = body_for(target)
+  check(~w, ~b, e: items.at(0))
+  assert(w.types.diagnostics.len() == 1)
+  let issue = w.types.diagnostics.at(0)
+  assert(issue.code is DiagnosticCode::Match and issue.message == "Duplicate pattern binding leak")
+  assert(issue.span == items.at(0).items.at(1).items.at(1).span)
+  assert(b.scope == 0 and b.vars.len() == 1 and binding(b, "leak") == -1)
+  w.types.diagnostics.clear()
+  let slots = b.locals.len()
+  check(~w, ~b, e: items.at(1), discard: true)
+  assert(b.locals.len() > slots and b.scope == 0 and b.vars.len() == 1)
+  var trace = 0
+  let failure = try
+    interrupted(~b, ~trace, Err { error: 17 })
+  Stop::stop(resume):
+    Ok { value: 0 }
+  assert(failure is Err and failure.error == 17)
+  assert(trace == 21 and b.scope == 0 and b.vars.len() == 1)
+  let stopped = try
+    interrupted(~b, ~trace, Ok { value: 0 })
+  Stop::stop(resume):
+    Err { error: 19 }
+  assert(stopped is Err and stopped.error == 19)
+  assert(trace == 2121 and b.scope == 0 and b.vars.len() == 1)
+  check(~w, ~b, e: items.at(2), discard: true)
+  assert(binding(b, "leak") == -1)
+  check(~w, ~b, e: items.at(3), discard: true)
+  check(~w, ~b, e: items.at(4), discard: true)
+  assert(binding(b, "leak") == -1 and binding(b, "other") == 1)
+  let result = check(~w, ~b, e: items.at(5), want: "i32")
+  assert(w.types.diagnostics.is_empty() and result.ty == "i32")
+  42`;
+  const result = await compiler.compile({
+    files,
+    source,
+    optimizationLevel: "voyd",
+    emitWasmText: true,
+    explainCosts: true,
+  });
+  if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
+  await expect(result.run({ entryName: "main" })).resolves.toBe(42);
+  for (const name of [
+    "semantics::check_block",
+    "branches::loop_over",
+    "patterns::match_cases",
+  ]) {
+    const body = functionBody(result.wasmText!, name);
+    expect(result.costs).toContainEqual(
+      expect.objectContaining({
+        kind: "closure",
+        certainty: "avoided",
+        owner: "src::" + name,
+        reason: expect.stringContaining("panic guard"),
+      }),
+    );
+    expect(body).toMatch(/call \$guardFinally/);
+    expect(body).toMatch(
+      /call \$leaveFinally[\s\S]*call \$fn\.\d+\.src::\w+::\$finally/,
+    );
+    expect(body).not.toMatch(
+      /control\.finally|pushFrame|op\.closure|op\.(guard|leave)_finally/,
+    );
+  }
+}, 30_000);
 
 it("keeps the real scanner's changing token kind in a scalar local", async () => {
   const compiler = await loadSelfHostedCompiler(stage.rebuilt);

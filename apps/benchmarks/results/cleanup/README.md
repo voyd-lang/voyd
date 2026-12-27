@@ -36,4 +36,27 @@ Before changing the supported bootstrap subset, a trial replaced the call to `re
       restore(~b, prior)
 ```
 
-The trial compiler reached a byte-identical fixed point at 1,789,709 bytes. Compiling the unchanged sources through that trial reproduced the original 1,787,745 bytes. The checked-in compiler stays buildable from the earlier subset until the new seed is pinned.
+The trial compiler reached a byte-identical fixed point at 1,789,709 bytes. Compiling the unchanged sources through that trial reproduced the original 1,787,745 bytes. That trial used an in-memory change while the seed still required the earlier language subset.
+
+## Compiler adoption (V-528)
+
+The compiler now uses the [pinned seed](../../../../packages/compiler/selfhost/seed/current.json). The [block checker](../../../../packages/compiler/selfhost/src/semantics.voyd) and [loop binder](../../../../packages/compiler/selfhost/src/branches.voyd) restore the previous scope and visible local count. Slot allocation, recorded returns, diagnostics and writes to existing locals survive. Branches and match arms restore provisional refinements before merging writes from reachable paths. The per-arm false path still feeds the next condition. Overload and loop previews operate on copies and publish only the intended results.
+
+The [checker test](../../../../scripts/testing/selfhost.test.ts) uses the same body after a partially bound pattern fails. It checks the diagnostic and its source span, reuses the name inside an early-returning block, and recovers the enclosing argument. Nested finalizers restore visible counts in order on both propagated failure and abandonment. The checker itself is synchronous. The test introduces the resumable operation in a caller with the same scope state.
+
+The test also examines the Wasm for the block, loop and match checkers. The protected body runs inline. A [panic guard](../../../../packages/compiler/selfhost/src/runtime/finalizers.voyd) keeps a target and its captured arguments in the existing frame fields. Ordinary exits pop the guard and call cleanup directly. There is no first-class closure, argument wrapper around the captures or saved continuation for the body. The frame and captures still allocate. Suspended cleanup uses the same argument representation when unwinding. Cost reports distinguish this avoided closure from retained captures.
+
+The [frozen compiler workload](../selfhost-regression/README.md) emitted identical 1,724,388-byte programs before and after the change. The compiler itself grew from 1,923,074 to 1,948,240 bytes. WasmGC constructions went from 9,185,053 to 9,271,546 (+0.94%). The table probe recorded 5,416 copies and 150,499 entries. After five warmups, 15 alternating pairs of V-527 and V-528 on Node 26.15.1 produced these medians in milliseconds. The last column is the median of the individual paired changes.
+
+| Measurement | V-527 | V-528 | Change |
+| --- | ---: | ---: | ---: |
+| Full build | 233.53 | 237.65 | +2.2% |
+| One-file edit | 175.62 | 180.30 | +2.5% |
+| Parse | 44.41 | 44.65 | +0.5% |
+| Semantic analysis | 97.90 | 104.00 | +6.4% |
+| Optimization | 20.70 | 20.60 | −0.2% |
+| Emission | 12.51 | 13.33 | +2.6% |
+
+All timing and deterministic checks passed against the V-524 reference. Process peaks exceeded its thresholds at 714,096 KiB before post-link and 898,656 KiB afterwards. In five additional pairs of fresh processes running the same build and edit loop, pre-link peaks ranged from 651,200 to 723,728 KiB for V-527 and 579,104 to 749,520 KiB for V-528. The medians were 719,040 and 638,304 KiB respectively. The previous compiler also exceeded the reference. These process peaks do not establish a memory improvement.
+
+The V8 and Wasmtime cleanup controls still recorded three startup constructions for both scalar loops. The 500 suspended cleanups used 11,508 constructions, down from 12,508 because resumption can pass the captures directly. All 410 conformance compilations retained their diagnostics, analysis, public operations and requirements. Only the two builds of the finalizer fixture changed Wasm and cost reports. Each now reports six avoided closures.

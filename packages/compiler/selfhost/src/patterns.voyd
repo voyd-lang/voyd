@@ -147,40 +147,42 @@ pub fn match_cases(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }
     let expr = e.items.at(i + 1)
     let start = b.vars.len()
     let outer = b.scope
-    b.scope = start
-    var arm = Arm { tags: [], tests: [], setup: [] }
-    var narrowed = ""
-    var input = stored
-    if info.kind is TypeKind::Union and not rows.is_empty() and (pattern.kind is ExprKind::Else or pattern.kind is ExprKind::Bind):
-      // A preceding nested pattern may leave some of a variant unhandled.
-      // Give the fallback and its binding the uncovered alternatives.
-      var remaining = Array<String>()
-      for option in info.variants:
-        if missing(specialize(rows, "", choice: option)) != "":
-          remaining.push(option)
-      if not remaining.is_empty() and remaining.len() < info.variants.len():
-        narrowed = compound(~w.types, "#union", args: remaining)
-        input.ty = narrowed
-    plan(~w, ~b, ~arm, pattern: pattern, value: input, path: "", original: original)
-    if w.types.diagnostics.len() > 0:
-      return dead(e.span)
-    if arm.tags.len() > 0 and arm.tags.at(0).path == "":
-      narrowed = arm.tags.at(0).choice
-    if narrowed != "" and subject.kind is ExprKind::Name:
-      let index = binding(b, subject.name)
-      if index >= 0 and index < start:
-        var local = b.vars.at(index)
-        local.ty = narrowed
-        b.vars.push(local)
-    rows.push(arm.tags)
-    tests.push(guard(arm, pattern.span))
-    let result = check(~w, ~b, e: expr, want: context, discard: discard)
-    arm.setup.push(result)
-    values.push(sequence(arm.setup, expr.span))
-    if result.ty != "never":
-      changed(~writes, b, after: before.mark)
-    restore(~b, before)
-    b.scope = outer
+    try
+      b.scope = start
+      var arm = Arm { tags: [], tests: [], setup: [] }
+      var narrowed = ""
+      var input = stored
+      if info.kind is TypeKind::Union and not rows.is_empty() and (pattern.kind is ExprKind::Else or pattern.kind is ExprKind::Bind):
+        // A preceding nested pattern may leave some of a variant unhandled.
+        // Give the fallback and its binding the uncovered alternatives.
+        var remaining = Array<String>()
+        for option in info.variants:
+          if missing(specialize(rows, "", choice: option)) != "":
+            remaining.push(option)
+        if not remaining.is_empty() and remaining.len() < info.variants.len():
+          narrowed = compound(~w.types, "#union", args: remaining)
+          input.ty = narrowed
+      plan(~w, ~b, ~arm, pattern: pattern, value: input, path: "", original: original)
+      if w.types.diagnostics.len() > 0:
+        return dead(e.span)
+      if arm.tags.len() > 0 and arm.tags.at(0).path == "":
+        narrowed = arm.tags.at(0).choice
+      if narrowed != "" and subject.kind is ExprKind::Name:
+        let index = binding(b, subject.name)
+        if index >= 0 and index < start:
+          var local = b.vars.at(index)
+          local.ty = narrowed
+          b.vars.push(local)
+      rows.push(arm.tags)
+      tests.push(guard(arm, pattern.span))
+      let result = check(~w, ~b, e: expr, want: context, discard: discard)
+      arm.setup.push(result)
+      values.push(sequence(arm.setup, expr.span))
+      if result.ty != "never":
+        changed(~writes, b, after: before.mark)
+    finally:
+      restore(~b, before)
+      b.scope = outer
     i += 2
   merge_paths(~b, writes)
   let gap = missing(rows)

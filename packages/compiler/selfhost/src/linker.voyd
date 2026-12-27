@@ -1,7 +1,7 @@
 //! Link a checked program and its reachable runtime into a WasmGC module.
 //! Provisional function indices become final once all calls are known.
 use src::diagnostics::{ Issue, public_diagnostics }
-use src::runtime_symbols::{ rt_array_append, rt_array_set_local, rt_at, rt_record_field, rt_resume_state }
+use src::runtime_symbols::{ rt_array_append, rt_array_set_local, rt_at, rt_guard_finally, rt_record_field, rt_resume_state }
 use src::runtime_schema::{ external_stub, project_signature, update_signature, dispatch_tables,
   target_table, resume_table, project_table, update_table, table_offset }
 use src::aggregates::native_functions
@@ -52,7 +52,7 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
   match report
     Some { value }:
       let costs = explain(program, lowered, graph: graph, logical: view.functions, immutable: em.storage.immutable,
-        packed: em.meta.packed, optimize: optimize)
+        packed: em.meta.packed, optimize: optimize, direct_guards: runtime.symbols.contains(rt_guard_finally()))
       value.update() do(~slot):
         slot = costs
     None: void

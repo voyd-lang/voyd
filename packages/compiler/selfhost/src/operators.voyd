@@ -92,11 +92,14 @@ pub fn binary(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
   if op == "and" or op == "or":
     let first = check(~w, ~b, e: a, want: "bool")
     let prior = checkpoint(b)
-    narrow_test(~w.types, ~b, condition: a, test: first, truth: op == "and")
-    let second = check(~w, ~b, e: c, want: "bool")
     var writes = Array<Span>()
-    changed(~writes, b, after: prior.mark)
-    restore(~b, prior)
+    let second = try
+      narrow_test(~w.types, ~b, condition: a, test: first, truth: op == "and")
+      let value = check(~w, ~b, e: c, want: "bool")
+      changed(~writes, b, after: prior.mark)
+      value
+    finally:
+      restore(~b, prior)
     if not writes.is_empty():
       b.flow.guards.push(Guard { span: e.span, replaced: writes })
       merge_paths(~b, writes)

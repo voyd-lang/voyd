@@ -11,7 +11,7 @@ use src::closures::lambda
 use src::constants::check_initializers
 use src::construction::{ array_literal, construct, tuple_literal }
 use src::context::{
-  Body, Target, World, binding, body_for, enqueue, local_value, register, return_type, returning,
+  Body, Target, World, binding, body_for, enqueue, leave_scope, local_value, register, return_type, returning,
   snapshot
 }
 use src::contracts::{ requirement_scope, validate }
@@ -50,14 +50,17 @@ use src::view::{ DispatchTable, TestInfo }
 
 pub obj Analysis { view: ProgramCodegenView, diagnostics: Array<Issue>, api: Interfaces }
 
-pub fn analyze(graph: Graph, {
-  include_tests: bool, all_tests: bool = false, fold_literals: bool = false
-}) -> Analysis
-  var w = World {
+pub fn world_for(graph: Graph) -> World
+  World {
     types: types_for(graph), targets: [], monomorphic: Dict<i32, i32>(), indices: Dict<String, i32>(), parents: [],
     current: -1, hinting: false, functions: [], tests: [], witnesses: [], dispatches: [],
     checked_keys: 0, requests: [], installations: [], prompts: []
   }
+
+pub fn analyze(graph: Graph, {
+  include_tests: bool, all_tests: bool = false, fold_literals: bool = false
+}) -> Analysis
+  var w = world_for(graph)
   validate(~w)
   if w.types.diagnostics.len() == 0:
     validate_types(~w.types)
@@ -159,7 +162,7 @@ fn check_templates(~w: World, verified: Array<Summary>) -> void
 
 pub fn check_target(~w: World, id: FunctionId) -> String
   let index = id.index
-  var target = w.targets.at(index)
+  let target = w.targets.at(index)
   let d = target.decl
   if target.state == 2:
     return target.result
@@ -170,9 +173,20 @@ pub fn check_target(~w: World, id: FunctionId) -> String
       fail(~w.types, d.span, code: if constant then: DiagnosticCode::Resolve {} else: DiagnosticCode::Type {}, message: message + d.name)
       return "never"
     return target.result
-  target.state = 1
   let caller = w.current
-  w.current = index
+  try
+    w.current = index
+    check_body(~w, index, input: target)
+  finally:
+    w.current = caller
+    // A discarded check must not leave a false recursion marker.
+    if w.targets.at(index).state == 1:
+      w.targets[index] = target
+
+fn check_body(~w: World, index: i32, { input: Target }) -> String
+  var target = input
+  let d = target.decl
+  target.state = 1
   w.targets[index] = target
   let requirement = w.types.requirements[target.origin] ?? -1
   if requirement >= 0:
@@ -222,7 +236,6 @@ pub fn check_target(~w: World, id: FunctionId) -> String
   if target.origin < 0:
     target.flow = body.flow
   target.state = 2
-  w.current = caller
   w.targets[index] = target
   target.result
 
@@ -403,20 +416,21 @@ fn misplaced(~types: Types, e: Expr) -> IR
 
 fn check_block(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -> IR
   let parent = b.scope
-  b.scope = b.vars.len()
-  var items = Array<IR>()
-  var i = 0
-  for expr in e.items:
-    i += 1
-    let ignore = discard or i < e.items.len()
-    let value = check(~w, ~b, e: expr, want: want, discard: ignore, hint_only: discard and i == e.items.len())
-    items.push(value)
-    if value.ty == "never":
-      break
-  let count = b.scope
-  b.vars.truncate(to: count)
-  b.scope = parent
-  sequence(items, e.span)
+  let count = b.vars.len()
+  try
+    b.scope = count
+    var items = Array<IR>()
+    var i = 0
+    for expr in e.items:
+      i += 1
+      let ignore = discard or i < e.items.len()
+      let value = check(~w, ~b, e: expr, want: want, discard: ignore, hint_only: discard and i == e.items.len())
+      items.push(value)
+      if value.ty == "never":
+        break
+    sequence(items, e.span)
+  finally:
+    leave_scope(~b, count: count, parent: parent)
 
 pub fn checked_field(~types: Types, value: IR, { name: String, span: Span, module: String }) -> IR
   let info = describe(types, value.ty)

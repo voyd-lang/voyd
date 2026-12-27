@@ -3,7 +3,7 @@
 use src::application::apply
 use src::arguments::{ Arguments, as_record, group }
 use src::closures::parameter
-use src::context::{ Body, World, callable, register, save }
+use src::context::{ Body, World, callable, register, save, truncate_bindings }
 use src::contracts::{ check_bounds, visibility }
 use src::diagnostics::DiagnosticCode
 use src::flow::declared
@@ -164,7 +164,6 @@ pub fn indirect(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
   if not (info.kind is TypeKind::Function) or info.args.is_empty():
     fail(~w.types, e.span, message: "Expected a function, found " + type_text(callee.ty))
     return dead(e.span)
-  let start = b.vars.len()
   var decl = empty_decl(b.module, e.span)
   var bindings = Dict<String, String>()
   var id = -1
@@ -209,7 +208,10 @@ pub fn indirect(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
     fail(~w.types, e.span, code: DiagnosticCode::Overload {}, message: "Invalid callback argument count or labels")
     return dead(e.span)
   let choice = Candidate { index: id, positions, bindings, score: 0, ambiguous: false, trait_id: "" }
-  args.setup.push(apply(~w, ~b, chosen: choice, written: args.written, first: args.first, dot: false,
-    span: e.span, want: want, signature: decl, pack: args.pack))
-  b.vars.truncate(to: start)
+  let start = b.vars.len()
+  try
+    args.setup.push(apply(~w, ~b, chosen: choice, written: args.written, first: args.first, dot: false,
+      span: e.span, want: want, signature: decl, pack: args.pack))
+  finally:
+    truncate_bindings(~b, start)
   sequence(args.setup, e.span)

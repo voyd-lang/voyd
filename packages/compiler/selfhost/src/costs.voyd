@@ -20,11 +20,12 @@ union Sink
   Local
   Return
   Capture
+  Guard
   Request
 
 obj Plan {
   functions: Array<FunctionView>, writes: Writes, graph: Transfers, immutable: Dict<String, bool>,
-  packed: Dict<String, String>, optimize: bool
+  packed: Dict<String, String>, optimize: bool, direct_guards: bool
 }
 obj Snapshot { path: Place, span: Span, ty: String }
 obj Scope {
@@ -32,9 +33,9 @@ obj Scope {
 }
 
 pub fn explain(checked: ProgramCodegenView, lowered: ProgramCodegenView, {
-  graph: Transfers, logical: Array<FunctionView>, immutable: Dict<String, bool>, packed: Dict<String, String>, optimize: bool
+  graph: Transfers, logical: Array<FunctionView>, immutable: Dict<String, bool>, packed: Dict<String, String>, optimize: bool, direct_guards: bool
 }) -> Array<Cost>
-  let plan = Plan { functions: lowered.functions, writes: write_graph(logical), graph, immutable, packed, optimize }
+  let plan = Plan { functions: lowered.functions, writes: write_graph(logical), graph, immutable, packed, optimize, direct_guards }
   var result = Array<Cost>()
   var index = 0
   for f in lowered.functions:
@@ -70,6 +71,15 @@ fn visit(~scope: Scope, plan: Plan, { node: IR, sink: Sink }) -> void
   let op = if kind == InstructionKind::Runtime {} then: node.name else: ""
   let branch = kind == InstructionKind::If {} or kind == InstructionKind::SelectLanes {}
   let count = node.args.len()
+  if op == "guard_finally" and plan.direct_guards:
+    let cleanup = node.args.at(0)
+    var captures = Array<Span>()
+    for arg in cleanup.args:
+      visit(~scope, plan, node: arg, sink: Sink::Guard {})
+      captures.push(arg.span)
+    report(~scope, cleanup, kind: "closure", certainty: "avoided", related: captures,
+      reason: "The panic guard stores the cleanup target and its captures directly.")
+    return
   if branch:
     visit(~scope, plan, node: node.args.at(0), sink: Sink::Local {})
     let before = scope.pending
@@ -93,6 +103,7 @@ fn visit(~scope: Scope, plan: Plan, { node: IR, sink: Sink }) -> void
     return
   if not (sink is Sink::Local) and not primitive(node.ty) and node.ty != "$place" and node.ty != "Bytes":
     let reason = if
+      sink is Sink::Guard: "The panic guard retains this value until the protected scope exits."
       sink is Sink::Capture: "The closure retains this value in its environment."
       sink is Sink::Request: "The request passes this value outside the current frame."
       else: "The result passes this value to the caller."

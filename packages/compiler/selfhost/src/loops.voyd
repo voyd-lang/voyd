@@ -11,7 +11,7 @@ use src::program::{ IR, ir }
 pub obj CheckedLoop { test: IR, body: IR, edges: Iteration }
 
 pub fn loop_body(~w: World, ~b: Body, { expr: Expr, condition?: Expr }) -> CheckedLoop
-  let entry = checkpoint(b)
+  var repeats = Array<Span>()
   if not b.flow.preview and refined(b):
     var trial = w
     var scope = b
@@ -20,9 +20,13 @@ pub fn loop_body(~w: World, ~b: Body, { expr: Expr, condition?: Expr }) -> Check
     if trial.types.diagnostics.len() > 0:
       w.types.diagnostics = trial.types.diagnostics
       return probe
-    merge_paths(~b, probe.edges.repeats)
-  let result = iteration(~w, ~b, expr: expr, condition: condition)
-  restore(~b, entry)
+    repeats = probe.edges.repeats
+  let entry = checkpoint(b)
+  let result = try
+    merge_paths(~b, repeats)
+    iteration(~w, ~b, expr: expr, condition: condition)
+  finally:
+    restore(~b, entry)
   merge_paths(~b, result.edges.exits)
   merge_paths(~b, result.edges.repeats)
   result
@@ -56,12 +60,14 @@ fn iteration(~w: World, ~b: Body, { expr: Expr, condition: Optional<Expr> }) -> 
   // The condition can change a slot even if the body never starts.
   var exits = Array<Span>()
   changed(~exits, b, after: start)
-  b.flow.loops.push(Iteration { start, repeats: [], exits, can_break: false })
-  b.loops += 1
-  let code = check(~w, ~b, e: expr, discard: true)
-  b.loops -= 1
-  if code.ty != "never":
-    loop_exit(~b, ExprKind::Continue {})
-  let edges = b.flow.loops.at(pos)
-  b.flow.loops.truncate(to: pos)
-  CheckedLoop { test, body: code, edges }
+  let depth = b.loops
+  try
+    b.flow.loops.push(Iteration { start, repeats: [], exits, can_break: false })
+    b.loops = depth + 1
+    let code = check(~w, ~b, e: expr, discard: true)
+    if code.ty != "never":
+      loop_exit(~b, ExprKind::Continue {})
+    CheckedLoop { test, body: code, edges: b.flow.loops.at(pos) }
+  finally:
+    b.loops = depth
+    b.flow.loops.truncate(to: pos)

@@ -3,8 +3,8 @@
 use src::kinds::InstructionKind
 use src::runtime_symbols::{
   rt_byte_len, rt_cell, rt_read, rt_copy, rt_write, rt_concat, rt_concat_four, rt_concat_three,
-  rt_bytes_view, rt_cell_i32, rt_enter, rt_empty_variant, rt_field, rt_field_lens, rt_is_type, rt_key_same_literal, rt_key_same_text,
-  rt_leave, rt_operation, rt_read_i32, rt_source_literal, rt_trait_receiver, rt_type,
+  rt_bytes_view, rt_cell_i32, rt_enter, rt_empty_variant, rt_field, rt_field_lens, rt_guard_finally, rt_is_type, rt_key_same_literal, rt_key_same_text,
+  rt_leave, rt_leave_finally, rt_operation, rt_read_i32, rt_source_literal, rt_trait_receiver, rt_type,
   rt_unique_record, rt_write_field, rt_write_i32
 }
 use src::runtime_schema::{ bytes_type }
@@ -486,6 +486,17 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
       unbox(~out, rt, ty: ty)
     return
   if collection(~em, ~out, value: value, depth: depth):
+    return
+  // The guard holds the target and its captures directly. The ordinary
+  // exit calls it with local operands. Older runtime objects use op.*.
+  if op == "guard_finally" and rt.symbols.contains(rt_guard_finally()):
+    constant(~out, site(~em.meta, value))
+    pack(~em, ~out, args: args.at(0).args, depth: depth)
+    mark(~em.locations, WasmOffset { index: out.len() }, span: value.span)
+    helper(~out, rt, name: rt_guard_finally())
+    return
+  if op == "leave_finally" and rt.symbols.contains(rt_leave_finally()):
+    helper(~out, rt, name: rt_leave_finally())
     return
   let index = site(~em.meta, value)
   constant(~out, index)
