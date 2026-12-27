@@ -14,7 +14,7 @@ pub obj Auxiliary { name: String, params: Array<String>, results: Array<String>,
 // A direct scalar entry returns all native lanes. A request entry leaves
 // its result boxed until the host has completed the suspension protocol.
 pub fn start_entry(~em: Emitter, f: FunctionView, {
-  name: String, index: i32, captures: i32, layout: Layout, direct: bool
+  name: String, index: i32, captures: i32, layout: Layout, direct: bool, variant: i32
 }) -> Auxiliary
   var params = ["$captures"]
   params.extend(layout.inputs)
@@ -29,6 +29,13 @@ pub fn start_entry(~em: Emitter, f: FunctionView, {
     helper(~out, em.runtime, name: rt_at())
     if ty != "void":
       unbox(~out, em.runtime, ty: ty)
+  if variant >= 0:
+    assert(direct)
+    for i in 0..<layout.inputs.len():
+      local(~out, 1 + i)
+    opcode(~out, 18, operand: em.runtime.function_count + variant)
+    out.push(11)
+    return Auxiliary { name, params, results: layout.results, body: encode_body([], out.as_bytes()) }
   for input in layout.arguments:
     construct_argument(~em, ~out, shape: input, first: 1, vectors: vectors)
   opcode(~out, 16, operand: em.runtime.function_count + index)

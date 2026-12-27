@@ -1,7 +1,8 @@
 //! Select callback entries only for closure types that can reach the host.
 //! The ordinary callback and request protocols remain available in parallel.
 use src::callback_code::{ Auxiliary, project_entry, start_entry, writer_entry }
-use src::callback_shape::{ Layout, layout }
+use src::callback_lanes::Variants
+use src::callback_shape::Layout
 use src::source::decimal
 use src::suspension::HostCallback
 use src::view::{ FunctionView, ProgramCodegenView }
@@ -17,7 +18,9 @@ obj Builder {
   projections: Dict<String, String>, writers: Dict<String, String>
 }
 
-pub fn prepare_callbacks(~em: Emitter, view: ProgramCodegenView, { targets: Array<HostCallback>, optimize: bool }) -> Prepared
+pub fn prepare_callbacks(~em: Emitter, view: ProgramCodegenView, {
+  targets: Array<HostCallback>, optimize: bool, variants: Variants
+}) -> Prepared
   let empty = Prepared { entries: [], bindings: Dict<String, Binding>() }
   if not optimize or targets.is_empty():
     return empty
@@ -28,7 +31,6 @@ pub fn prepare_callbacks(~em: Emitter, view: ProgramCodegenView, { targets: Arra
   for f in view.functions:
     for name in f.exports:
       b.reserved[name] = true
-  let types = em.storage.types
   for target in targets:
     let index = target.index
     let f = view.functions.at(index)
@@ -36,9 +38,9 @@ pub fn prepare_callbacks(~em: Emitter, view: ProgramCodegenView, { targets: Arra
       continue
     let captures = target.captures
     var binding = Binding { captures, immediate: not f.suspending, scalar: "", start: "", project: "", writers: [] }
-    match layout(types, f, captures: captures)
+    match variants.layouts[index]
       Some { value }:
-        emit_entries(~b, ~em, ~binding, f: f, index: index, layout: value)
+        emit_entries(~b, ~em, ~binding, f: f, index: index, layout: value, variant: variants.entries[index] ?? -1)
       None: void
     if binding.immediate or binding.start != "":
       b.prepared.bindings[f.id] = binding
@@ -52,7 +54,7 @@ fn fresh(~b: Builder) -> String
       return name
 
 fn emit_entries(~b: Builder, ~em: Emitter, ~binding: Binding, {
-  f: FunctionView, index: i32, layout: Layout
+  f: FunctionView, index: i32, layout: Layout, variant: i32
 }) -> void
   let direct = binding.immediate and layout.arrays.is_empty()
   if not direct:
@@ -68,7 +70,7 @@ fn emit_entries(~b: Builder, ~em: Emitter, ~binding: Binding, {
         b.prepared.entries.push(writer_entry(~em, column, name: name))
       binding.writers.push(b.writers[column.ty] ?? panic("Missing array writer"))
   let name = fresh(~b)
-  b.prepared.entries.push(start_entry(~em, f, name: name, index: index, captures: binding.captures, layout: layout, direct: direct))
+  b.prepared.entries.push(start_entry(~em, f, name: name, index: index, captures: binding.captures, layout: layout, direct: direct, variant: variant))
   if direct:
     binding.scalar = name
   else:

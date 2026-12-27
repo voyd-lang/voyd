@@ -130,9 +130,13 @@ The compiler's `optimize` flag enables the Voyd passes. These passes use the [ch
 | Resolve known witnesses, fuse consumed lookups and pops, and lower cursors and ranges | [Witnesses](src/witnesses.voyd), [collections](src/collections.voyd) |
 | Drop unnecessary snapshots across calls and promote unaliased places | [Escape graph](src/snapshots.voyd), [local rewrites](src/optimize.voyd) |
 | Flatten private record flows through branches, loops, calls and multiple results | [Producers](src/aggregate_sources.voyd), [flow](src/aggregate_flow.voyd), [rewriting](src/aggregates.voyd) |
+| Pass scalar fields directly through immediate host callbacks and their tail calls, while retaining the ordinary closure entry | [Scalar callback variants](src/callback_lanes.voyd), [adapter emission](src/callback_code.voyd) |
 | Choose native field layouts, guarded projections, lens updates and closed union tags | [Storage](src/storage.voyd), [record code](src/record_code.voyd) |
-| Specialize packed arrays, cache byte views and emit checked operations and tail loops | [Collection operations](src/collection_ops.voyd), [byte views](src/byte_views.voyd), [emission](src/emit.voyd) |
-| Specialize callback entry points, compact the reflection image and defer scalar initialization | [Callbacks](src/callback_code.voyd), [metadata](src/metadata.voyd), [linker](src/linker.voyd) |
+| Keep unaliased arrays in locals, specialize packed reads and writes, and copy contiguous or wrapped storage on growth | [Collection operations](src/collection_ops.voyd), [packed arrays](src/runtime/packed.voyd), [ring storage](src/runtime/rings.voyd) |
+| Cache byte views and emit checked operations and tail loops | [Byte views](src/byte_views.voyd), [emission](src/emit.voyd) |
+| Compact the reflection image and defer scalar initialization | [Metadata](src/metadata.voyd), [linker](src/linker.voyd) |
+
+Scalar callback specialization retains the general entry for callers using the ordinary ABI. The compiler shares tail callees across scalar variants and limits each attempt to 12 functions and 512 IR nodes. It discards the attempt if the input record escapes, the output cannot be projected safely or either limit is reached. Instrumented and suspending calls keep their original frames.
 
 Direct assignments can use a native field store on an unshared record in a direct cell. The runtime checks ownership after evaluating the right-hand side. Closed records skipped by snapshot traversal, indirect lenses, shared records, other field orders and generic host values use the ordinary update path.
 

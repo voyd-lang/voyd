@@ -298,10 +298,24 @@ pub type Lookup = { params: { id: i32 } }
 pub fn key(input: Lookup) -> i32
   input.params.id
 
+pub type RequestData = { params: { id: i32 }, query: { delta: i32 } }
+pub obj Reply { pub id: i32, pub ok: bool }
+
+pub fn respond(input: RequestData) -> Json<Reply>
+  let id = input.params.id + input.query.delta
+  if id < 0:
+    return json(Reply { id, ok: false }, status: 400)
+  if id == 0:
+    json(Reply { id, ok: false }, status: 404)
+  else:
+    json(Reply { id, ok: true })
+
 pub fn main(): HttpServer -> void
   serve(port: 3000) do:
     get("/item/:id") do(input: Lookup):
-      json(key(input))`,
+      json(key(input))
+    get("/reply/:id") do(input: RequestData):
+      respond(input)`,
     optimizationLevel: "voyd",
     emitWasmText: true,
   });
@@ -314,6 +328,23 @@ pub fn main(): HttpServer -> void
   const scalar = wasm["$scalar.0"] as CallableFunction;
   const vector = wasm.$vec as CallableFunction;
   expect(scalar(vector(0), 42)).toEqual([42, 200]);
+  // The first entry passes the entire input to key. The second can
+  // forward native lanes through all three returns of respond.
+  const native = linked.wasmText?.match(
+    /\n \(func [^\n]*::respond [^\n]*\(result i32 i32 i32\)[\s\S]*?\n \)/,
+  )?.[0];
+  expect(native).toBeDefined();
+  expect(native).not.toContain("struct.new");
+  const reply = wasm["$scalar.1"] as CallableFunction;
+  expect(reply(vector(0), 40, 2)).toEqual([42, 1, 200]);
+  expect(reply(vector(0), 1, -1)).toEqual([0, 0, 404]);
+  expect(reply(vector(0), 1, -2)).toEqual([-1, 0, 400]);
+  await expect(
+    linked.run({
+      entryName: "respond",
+      args: [{ params: { id: 40 }, query: { delta: 2 } }],
+    }),
+  ).resolves.toEqual({ value: { id: 42, ok: true }, status: 200 });
   await expect(
     linked.run({ entryName: "key", args: [{ params: { id: 41 } }] }),
   ).resolves.toBe(41);

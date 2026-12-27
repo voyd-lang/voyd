@@ -7,6 +7,7 @@ use src::aggregates::native_functions
 use src::artifact::artifact
 use src::binary::{ Runtime, blob, leb, section, unsigned }
 use src::callbacks::prepare_callbacks
+use src::callback_lanes::plan_callbacks
 use src::embedding::{ embedding, export_names }
 use src::emit::function_body
 use src::metadata::{ Metadata, data_segments, metadata }
@@ -30,15 +31,22 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
   let local_arrays = optimize and runtime.symbols.contains(rt_array_append("i32")) and runtime.symbols.contains(rt_array_set_local("i32"))
   optimize_functions(~view, optimize: optimize, local_arrays: local_arrays)
   let graph = analyze_suspension(~view)
-  let native = native_functions(view, optimize: optimize, instrument: runtime.instrument, first: runtime.type_count + view.functions.len() + 2)
+  let variants = plan_callbacks(view, targets: graph.host, optimize: optimize, instrument: runtime.instrument)
   var lowered = view
+  // Private scalar variants participate in ordinary aggregate lowering.
+  // Keep reflection, closure tables and the public ABI on the original view.
+  if not variants.functions.is_empty():
+    lowered.functions.extend(variants.functions)
+  let count = lowered.functions.len()
+  var native = native_functions(lowered, optimize: optimize, instrument: runtime.instrument, first: runtime.type_count + count + 2)
+  for i in 0..<variants.results.len():
+    native.results[view.functions.len() + i] = variants.results.at(i)
   lowered.functions = native.functions
   var em = Emitter {
     runtime, meta: metadata(runtime, view, optimize: optimize), storage: storage(lowered, optimize: optimize),
     diagnostics: [], locals: [], params: 0, locations: locations(), recur: -1, nesting: 0
   }
   let functions = view.functions
-  let count = functions.len()
   let type_index = runtime.type_count
   let base = runtime.function_count
   // Concrete GC types follow the function and trampoline signatures.
@@ -51,7 +59,7 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
   // Callback adapters construct records that have no constructor in the
   // user program. Register their layouts before emitting field reads in
   // direct and resumable bodies. Append the adapter code after accessors.
-  let prepared = prepare_callbacks(~em, view, targets: graph.host, optimize: optimize)
+  let prepared = prepare_callbacks(~em, view, targets: graph.host, optimize: optimize, variants: variants)
   var types = ByteBuffer()
   var indices = ByteBuffer()
   var code = ByteBuffer()

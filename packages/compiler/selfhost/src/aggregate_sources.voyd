@@ -26,7 +26,7 @@ pub fn sources(view: ProgramCodegenView, { instrument: bool }) -> Sources
     ids[f.id] = ids.len()
   var i = 0
   for f in view.functions:
-    if f.suspending or not f.exports.is_empty() or (f.body.kind == "runtime" and f.body.name == "external"):
+    if f.suspending or f.result == "$lanes" or not f.exports.is_empty() or (f.body.kind == "runtime" and f.body.name == "external"):
       s.fixed.insert(i)
     opaque(~s.fixed, f.body, segmented: f.suspending, ids: ids, view: view)
     i += 1
