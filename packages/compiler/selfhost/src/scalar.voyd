@@ -37,6 +37,12 @@ pub fn arithmetic(~em: Emitter, ~out: ByteBuffer, { value: IR, ty: String }) -> 
   if has_name(["wrapping_add", "wrapping_sub", "wrapping_mul"], op):
     out.push(instr)
     return
+  if em.meta.optimize and offset >= 3 and value.args.at(1).kind == "literal":
+    // A known nonzero divisor cannot trap, except min / -1.
+    let divisor = value.args.at(1).bits
+    if divisor != 0i64 and (offset == 5 or divisor != -1i64):
+      out.push(instr)
+      return
   let right = temporary(~em, ty)
   store(~out, right)
   if not wide and offset < 3:
@@ -95,6 +101,23 @@ pub fn arithmetic(~em: Emitter, ~out: ByteBuffer, { value: IR, ty: String }) -> 
     out.push(83)
     guard(~em, ~out, span: value.span)
   local(~out, result)
+
+// A constant increment or decrement can cross only one signed limit.
+// Compute the threshold in i64, including for x - (-2147483648).
+pub fn checked_offset(~em: Emitter, ~out: ByteBuffer, { value: IR, amount: i64 }) -> void
+  if amount == 0i64:
+    return
+  let adding = value.name == "+"
+  let delta = if adding then: amount else: 0i64 - amount
+  let limit = if delta > 0i64 then: 2147483647i64 else: -2147483648i64
+  let left = temporary(~em, "i32")
+  opcode(~out, 34, operand: left)
+  constant(~out, to_i32(limit - delta))
+  out.push(if delta > 0i64 then: 74 else: 72)
+  guard(~em, ~out, span: value.span)
+  local(~out, left)
+  constant(~out, to_i32(amount))
+  out.push(if adding then: 106 else: 107)
 
 fn compare_op(op: String, { floating: bool }) -> i32
   if

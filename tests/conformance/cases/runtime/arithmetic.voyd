@@ -22,6 +22,23 @@ fn divide64(n: i64, m: i64) -> i64
 pub fn sub_overflow() -> i32
   sub(-2147483647, 2)
 
+fn subtract_min(n: i32) -> i32 = n - (-2147483648)
+
+pub fn subtract_min_overflow() -> i32
+  subtract_min(0)
+
+pub fn negative_offset_overflow() -> i32
+  let low = -2147483648
+  low + (-1)
+
+pub fn literal_division_overflow() -> i32
+  let low = -2147483648
+  low / (-1)
+
+pub fn literal_remainder_zero() -> i32
+  let n = 37
+  n % 0
+
 pub fn product_overflow() -> i32
   product(65536, 65536)
 
@@ -45,6 +62,13 @@ pub fn wide_division_overflow() -> i32
   if n > 0i64 then: 1 else: 0
 
 pub fn neighbors() -> i32
+  assert(subtract_min(-1) == 2147483647)
+  let low = -2147483648
+  assert(low + 0 == low and low + 1 == -2147483647)
+  assert(2147483646 + 1 == 2147483647)
+  assert(low % (-1) == 0 and low / 2 == -1073741824)
+  assert(-9223372036854775808i64 % (-1i64) == 0i64)
+  assert(-7i64 / 3i64 == -2i64)
   assert(product(46340, 46340) == 2147395600)
   assert(sub(-2147483647, 1) == -2147483647 - 1)
   assert(add64(9223372036854775806i64, 1i64) == 9223372036854775807i64)

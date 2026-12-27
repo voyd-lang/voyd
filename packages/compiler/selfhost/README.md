@@ -122,6 +122,7 @@ The compiler's `optimize` flag enables the Voyd passes. These passes use the [ch
 | Decision | Implementation |
 | --- | --- |
 | Replace a direct, argument-free call to a literal before pruning unused functions, preserving measured frames and indirect references | [Reachability](src/reachable.voyd) |
+| Check a constant `i32` increment or decrement against its one possible overflow bound, and remove impossible division traps for known divisors | [Scalar emission](src/scalar.voyd) |
 | Resolve known witnesses, fuse consumed lookups and pops, and lower cursors and ranges | [Witnesses](src/witnesses.voyd), [collections](src/collections.voyd) |
 | Drop unnecessary snapshots across calls and promote unaliased places | [Escape graph](src/snapshots.voyd), [local rewrites](src/optimize.voyd) |
 | Flatten private record flows through branches, loops, calls and multiple results | [Producers](src/aggregate_sources.voyd), [flow](src/aggregate_flow.voyd), [rewriting](src/aggregates.voyd) |

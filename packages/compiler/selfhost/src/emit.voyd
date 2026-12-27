@@ -13,7 +13,7 @@ use src::collection_ops::{ collection, fixed }
 use src::metadata::{ intern, literal_slot, site }
 use src::record_code::{ construct, header }
 use src::storage::{ constructor, direct_tag, accessor }
-use src::scalar::{ arithmetic, convert }
+use src::scalar::{ arithmetic, checked_offset, convert }
 use src::source::prefix
 use src::names::scalar
 use src::source_map::mark
@@ -265,11 +265,16 @@ pub fn emit(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool 
     runtime_call(~em, ~out, value: value, depth: depth)
     return
   if kind == "binary":
-    emit(~em, ~out, value: args.at(0), depth: depth)
-    emit(~em, ~out, value: args.at(1), depth: depth)
+    let left = args.at(0)
+    let right = args.at(1)
+    emit(~em, ~out, value: left, depth: depth)
+    if em.meta.optimize and left.ty == "i32" and right.kind == "literal" and (value.name == "+" or value.name == "-"):
+      checked_offset(~em, ~out, value: value, amount: right.bits)
+      return
+    emit(~em, ~out, value: right, depth: depth)
     // Checked arithmetic and conversions mark their panic calls separately.
     mark(~em.locations, out.len(), span: value.span, call: false)
-    arithmetic(~em, ~out, value: value, ty: args.at(0).ty)
+    arithmetic(~em, ~out, value: value, ty: left.ty)
     return
   if kind == "convert":
     emit(~em, ~out, value: args.at(0), depth: depth)
