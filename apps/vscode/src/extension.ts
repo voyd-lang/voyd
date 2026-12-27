@@ -1,65 +1,54 @@
-import path from "node:path";
 import * as vscode from "vscode";
-import {
-  LanguageClient,
-  LanguageClientOptions,
-  Executable,
-  ServerOptions,
-} from "vscode-languageclient/node";
+import { LanguageClient, TransportKind } from "vscode-languageclient/node";
 
 let client: LanguageClient | undefined;
 
-const resolveServerEntry = (context: vscode.ExtensionContext): string =>
-  context.asAbsolutePath(path.join("dist", "server.js"));
+export async function activate(context: vscode.ExtensionContext) {
+  if (vscode.workspace.isTrusted) return startServer(context);
+  const listener = vscode.workspace.onDidGrantWorkspaceTrust(async () => {
+    listener.dispose();
+    await startServer(context);
+  });
+  context.subscriptions.push(listener);
+}
 
-const resolveStdRoot = (context: vscode.ExtensionContext): string =>
-  context.asAbsolutePath(path.join("dist", "std"));
+async function startServer(context: vscode.ExtensionContext) {
+  const module = context.asAbsolutePath("dist/server.js");
+  const fileEvents = ["**/*.voyd", "**/package.json"].map((pattern) =>
+    vscode.workspace.createFileSystemWatcher(pattern),
+  );
+  context.subscriptions.push(...fileEvents);
 
-export const activate = (context: vscode.ExtensionContext): void => {
-  const serverEntry = resolveServerEntry(context);
-  const stdRoot = resolveStdRoot(context);
-  const env = { ...process.env, VOYD_STD_ROOT: stdRoot };
-
-  const run: Executable = {
-    command: process.execPath,
-    args: [serverEntry, "--stdio"],
-    options: { env },
-  };
-
-  const serverOptions: ServerOptions = {
-    run,
-    debug: {
-      command: process.execPath,
-      args: ["--inspect=6009", serverEntry, "--stdio"],
-      options: { env },
-    },
-  };
-
-  const clientOptions: LanguageClientOptions = {
-    documentSelector: [{ scheme: "file", language: "voyd" }],
-    synchronize: {
-      fileEvents: [
-        vscode.workspace.createFileSystemWatcher("**/*.{voyd,vd}"),
-        vscode.workspace.createFileSystemWatcher("**/package.json"),
-      ],
-    },
-  };
-
+  const server = { module, transport: TransportKind.ipc };
   client = new LanguageClient(
     "voyd-language-server",
-    "Voyd Language Server",
-    serverOptions,
-    clientOptions,
+    "Voyd",
+    {
+      run: server,
+      debug: { ...server, options: { execArgv: ["--inspect=6009"] } },
+    },
+    {
+      documentSelector: [{ scheme: "file", language: "voyd" }],
+      synchronize: { fileEvents },
+    },
   );
-
   context.subscriptions.push(client);
-  void client.start();
-};
+  const serverClient = client;
+  context.subscriptions.push(
+    vscode.workspace.registerTextDocumentContentProvider("voyd-library", {
+      provideTextDocumentContent: async (uri) => {
+        const text = await serverClient.sendRequest<string | null>(
+          "voyd/readLibrary",
+          uri.toString(),
+        );
+        return text ?? undefined;
+      },
+    }),
+  );
+  await client.start();
+}
 
-export const deactivate = async (): Promise<void> => {
-  if (!client) {
-    return;
-  }
-  await client.stop();
+export async function deactivate() {
+  await client?.stop();
   client = undefined;
-};
+}

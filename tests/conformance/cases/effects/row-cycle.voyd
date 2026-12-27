@@ -1,0 +1,13 @@
+trait Clock
+  fn now(self) -> i32
+
+fn a(n: i32) -> i32
+  if n > 0:
+    return b(n - 1)
+  Clock::now()
+
+fn b(n: i32) -> i32
+  a(n)
+
+pub fn main(): () -> i32
+  b(0)

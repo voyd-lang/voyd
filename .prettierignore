@@ -1,0 +1,9 @@
+# Generated files
+**/dist/
+**/build/
+**/.react-router/
+**/.turbo/
+packages/sdk/src/worker.generated.ts
+packages/markdown/host/generated/
+package-lock.json
+packages/markdown/host/portable/*.wasm.mjs

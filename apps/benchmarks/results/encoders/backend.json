@@ -1,0 +1,30 @@
+{
+  "node": "v26.15.1",
+  "v8": "14.6.202.34-node.59",
+  "n": 4096,
+  "warmup": 100,
+  "samples": 101,
+  "signed": 374,
+  "positive": 91,
+  "compiler": "efd6a8bda778d4d612e65c9249120d88591b8f085ff6d15ce6047ba3dc2162de",
+  "previousCompiler": "59ded36b8481aadfca6318c58b9b59bf5ffad0e368b8f16dd128b034258e9454",
+  "compilerBytes": 1923074,
+  "previousCompilerBytes": 1923397,
+  "runtime": "4e6092e7961754bac641d6603efeba05c4c03cdcbacbe473868178bb813e0d35",
+  "instrumented": "7e9647bc09af68259e1eb025912a635cada50aa93d0fbb102c3f2b20035a6a54",
+  "programs": {
+    "previous": {
+      "bytes": 16496,
+      "checksum": 65014,
+      "v8MedianUs": 145.54,
+      "wasmtimeMedianUs": 361.54
+    },
+    "current": {
+      "bytes": 16127,
+      "checksum": 65014,
+      "v8MedianUs": 120.21,
+      "wasmtimeMedianUs": 308.33
+    }
+  },
+  "payload": "8f93c937664758ccfb6b8dcfe9fe02d38cff29ad3f35a8e62590dabe9967bf33"
+}

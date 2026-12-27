@@ -1,2 +1,0 @@
-fn fetch(arr: FixedArray<i32>) -> i32
-  __array_get<i32>(arr, 0)

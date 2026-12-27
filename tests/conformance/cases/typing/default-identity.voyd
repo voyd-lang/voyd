@@ -1,0 +1,7 @@
+fn start(n: i32 = 42) -> i32 = n
+fn finish(n: i32) -> i32 = n + 1
+
+pub fn main() -> i32
+  let a = start
+  let b = finish
+  a() + b()

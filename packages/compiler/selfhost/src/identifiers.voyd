@@ -1,0 +1,51 @@
+//! The lexer has already decoded valid UTF-8. Ordinary ASCII identifiers
+//! avoid the Unicode range lookup entirely.
+use src::source::{ digit_value, scalar_at }
+use src::unicode_ranges::ranges
+
+pub fn is_identifier(name: String) -> bool
+  let bytes = name.to_bytes()
+  var i = 0
+  while i < bytes.len():
+    let start = i == 0
+    let c = bytes.at(i)
+    i += 1
+    if c < 128:
+      if c == 95 or (c >= 65 and c <= 90) or (c >= 97 and c <= 122):
+        continue
+      if not start and c >= 48 and c <= 57:
+        continue
+      return false
+    let kind = category(scalar_at(bytes, ~i, lead: c))
+    if kind == 0 or (start and kind < 2):
+      return false
+  bytes.len() > 0
+
+pub fn uppercase(name: String) -> bool
+  if name.byte_len() == 0:
+    return false
+  let bytes = name.to_bytes()
+  let c = bytes.at(0)
+  if c < 128:
+    return c >= 65 and c <= 90
+  var i = 1
+  category(scalar_at(bytes, ~i, lead: c)) == 3
+
+fn category(code: i32) -> i32
+  let block = ranges(code).to_bytes()
+  var low = 0
+  var high = block.len() / 6
+  var kind = 0
+  while low < high:
+    let mid = (high + low) / 2
+    var entry = 0
+    var j = 0
+    while j < 6:
+      entry = 16 * entry + digit_value(block.at(mid * 6 + j))
+      j += 1
+    if entry / 4 <= code:
+      low = mid + 1
+      kind = entry % 4
+    else:
+      high = mid
+  kind

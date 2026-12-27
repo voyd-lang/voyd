@@ -1,0 +1,253 @@
+{
+  "date": "2026-12-25T02:15:12.734Z",
+  "revision": "df500055fe71ac2eb1f30ed8ceee78fcaadb47e0-dirty",
+  "sourceSha256": "46ca293312ce3cab5ba7ee1f1c83e1dac9bc24b58e497ed95018a624eda8b8ec",
+  "cpu": "Apple M5 Ultra",
+  "os": "27.3.0",
+  "arch": "arm64",
+  "node": "v26.15.1",
+  "v8": "14.6.202.34-node.59",
+  "rust": "rustc 1.99.1 (58cf8f9c3 2026-10-13) (Homebrew)",
+  "wasmtime": "51.0.0",
+  "rounds": 8,
+  "through": "compile",
+  "warmups": 24,
+  "samples": 32,
+  "seeds": [
+    73,
+    197
+  ],
+  "wasm": {
+    "original": {
+      "bytes": 110141,
+      "sha256": "e18c7293eea0942777cb7d07d9a9897460118d5e8281c3a5ea83e7df04850167",
+      "revision": "df500055fe71ac2eb1f30ed8ceee78fcaadb47e0-dirty",
+      "metrics": {
+        "bindings": 4096,
+        "localKey": false,
+        "loan": false,
+        "peakLiveFrames": 7,
+        "fullTableCopies": 4096,
+        "allocatedBytes": 335544800,
+        "copiedEntries": 8386560,
+        "growthEvents": 10,
+        "peakLiveBytes": 335544800,
+        "value": 1067340572
+      }
+    },
+    "alias": {
+      "bytes": 105081,
+      "sha256": "ebf3a0b565d3bea363fbc20abef13870904e9760f700cd8e53c64be3fafe2014",
+      "revision": "df500055fe71ac2eb1f30ed8ceee78fcaadb47e0-dirty",
+      "metrics": {
+        "bindings": 4096,
+        "localKey": false,
+        "loan": false,
+        "peakLiveFrames": 7,
+        "fullTableCopies": 4096,
+        "allocatedBytes": 335544800,
+        "copiedEntries": 8386560,
+        "growthEvents": 10,
+        "peakLiveBytes": 335544800,
+        "value": 1067340572
+      }
+    },
+    "fields": {
+      "bytes": 104273,
+      "sha256": "865e41aae55bbd813529c27628c52abd19d54e5aa3d95dd382ef29e4e2f081d6",
+      "revision": "df500055fe71ac2eb1f30ed8ceee78fcaadb47e0-dirty",
+      "metrics": {
+        "bindings": 4096,
+        "localKey": false,
+        "loan": false,
+        "peakLiveFrames": 7,
+        "fullTableCopies": 0,
+        "allocatedBytes": 327520,
+        "copiedEntries": 6138,
+        "growthEvents": 10,
+        "peakLiveBytes": 245760,
+        "value": 1067340572
+      }
+    },
+    "escape": {
+      "bytes": 101507,
+      "sha256": "737e496aca18450076cfffc1097abb817c8cf370dfe796f2c7405f4287b99695",
+      "revision": "df500055fe71ac2eb1f30ed8ceee78fcaadb47e0-dirty",
+      "metrics": {
+        "bindings": 4096,
+        "localKey": false,
+        "loan": false,
+        "peakLiveFrames": 7,
+        "fullTableCopies": 0,
+        "allocatedBytes": 327520,
+        "copiedEntries": 6138,
+        "growthEvents": 10,
+        "peakLiveBytes": 245760,
+        "value": 1067340572
+      }
+    },
+    "allocation": {
+      "bytes": 101136,
+      "sha256": "714ee5076929decac38bcd16f40f05c99d21df39e2dd5ebc65d146a6908491f4",
+      "revision": "df500055fe71ac2eb1f30ed8ceee78fcaadb47e0-dirty",
+      "metrics": {
+        "bindings": 4096,
+        "localKey": false,
+        "loan": false,
+        "peakLiveFrames": 7,
+        "fullTableCopies": 0,
+        "allocatedBytes": 327520,
+        "copiedEntries": 6138,
+        "growthEvents": 10,
+        "peakLiveBytes": 245760,
+        "value": 1067340572
+      }
+    },
+    "collections": {
+      "bytes": 101332,
+      "sha256": "83977e6aa7b8f267a7f73ac2529f9153ef4b2909a5c9044c9f3e92e25b691f37",
+      "revision": "df500055fe71ac2eb1f30ed8ceee78fcaadb47e0-dirty",
+      "metrics": {
+        "bindings": 4096,
+        "localKey": false,
+        "loan": false,
+        "peakLiveFrames": 7,
+        "fullTableCopies": 0,
+        "allocatedBytes": 327520,
+        "copiedEntries": 6138,
+        "growthEvents": 10,
+        "peakLiveBytes": 245760,
+        "value": 1067340572
+      }
+    },
+    "speed": {
+      "bytes": 101390,
+      "sha256": "fc84decbf6de516e460f91d30bc7bcd890d242f2a30cb6fe473593c9005be3d6",
+      "revision": "df500055fe71ac2eb1f30ed8ceee78fcaadb47e0-dirty",
+      "metrics": {
+        "bindings": 4096,
+        "localKey": false,
+        "loan": false,
+        "peakLiveFrames": 7,
+        "fullTableCopies": 0,
+        "allocatedBytes": 327520,
+        "copiedEntries": 6138,
+        "growthEvents": 10,
+        "peakLiveBytes": 245760,
+        "value": 1067340572
+      }
+    },
+    "inline": {
+      "bytes": 102894,
+      "sha256": "ece54aa6d1ecc62d7d4f67a921931782014827a6c425d14b54793ede61fe6840",
+      "revision": "df500055fe71ac2eb1f30ed8ceee78fcaadb47e0-dirty",
+      "metrics": {
+        "bindings": 4096,
+        "localKey": false,
+        "loan": false,
+        "peakLiveFrames": 7,
+        "fullTableCopies": 0,
+        "allocatedBytes": 327520,
+        "copiedEntries": 6138,
+        "growthEvents": 10,
+        "peakLiveBytes": 245760,
+        "value": 1067340572
+      }
+    }
+  },
+  "cases": [
+    {
+      "bindings": 4096,
+      "inputs": [
+        {
+          "bytes": 170216,
+          "sha256": "44dcf00e870d9a352976906501e6c092c4eaa4cb600fe7bf2167d2e172eecfc6",
+          "expected": [
+            45056,
+            25600,
+            29696,
+            1067340572
+          ]
+        },
+        {
+          "bytes": 170222,
+          "sha256": "f59c0daad76be03a1f7fc5c90ee3effdf60b34cb75513f210b82ce6fb3a55386",
+          "expected": [
+            45056,
+            25600,
+            29696,
+            580932652
+          ]
+        }
+      ]
+    }
+  ],
+  "summary": [
+    {
+      "variant": "original",
+      "bindings": 4096,
+      "stage": "compile",
+      "javascript": 1.2365,
+      "v8": 19.5008,
+      "jit": 85.7963,
+      "native": 85.956,
+      "rust": 0.4501
+    },
+    {
+      "variant": "alias",
+      "bindings": 4096,
+      "stage": "compile",
+      "v8": 19.371,
+      "jit": 85.3843,
+      "native": 85.6016
+    },
+    {
+      "variant": "fields",
+      "bindings": 4096,
+      "stage": "compile",
+      "v8": 4.4865,
+      "jit": 29.4763,
+      "native": 29.3072
+    },
+    {
+      "variant": "escape",
+      "bindings": 4096,
+      "stage": "compile",
+      "v8": 4.2566,
+      "jit": 28.3008,
+      "native": 28.1962
+    },
+    {
+      "variant": "allocation",
+      "bindings": 4096,
+      "stage": "compile",
+      "v8": 2.3878,
+      "jit": 14.2969,
+      "native": 14.2026
+    },
+    {
+      "variant": "collections",
+      "bindings": 4096,
+      "stage": "compile",
+      "v8": 1.701,
+      "jit": 9.7964,
+      "native": 9.7665
+    },
+    {
+      "variant": "speed",
+      "bindings": 4096,
+      "stage": "compile",
+      "v8": 1.7049,
+      "jit": 9.8217,
+      "native": 9.7944
+    },
+    {
+      "variant": "inline",
+      "bindings": 4096,
+      "stage": "compile",
+      "v8": 1.4558,
+      "jit": 7.1031,
+      "native": 7.1067
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+trait Clock
+  fn read(self) -> i32
+fn pick() -> never = panic("not called")
+pub fn main() -> i32
+  let pick = () => 21
+  try
+    Clock::read() * 2
+  Clock::read(tail):
+    pick()

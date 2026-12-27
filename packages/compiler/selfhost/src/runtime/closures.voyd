@@ -1,0 +1,169 @@
+//! A closure stores a dispatch token and the prefix of captured arguments.
+use src::runtime_symbols::{
+  rt_at, rt_byte_len, rt_concat, rt_fail, rt_len, rt_literal, rt_operation, rt_put, rt_read,
+  rt_sync, rt_unbox
+}
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+use src::runtime_schema::all
+use src::runtime::layout::all
+
+pub fn define_closures(~m: Module) -> void
+  structure(~m, "Closure", fields: [slot("target", "i32"), slot("captures", "eqref")])
+  define(~m, "closure",
+    params: [slot("target", "i32"), slot("captures", "eqref")],
+    results: ["eqref"],
+    body: [
+      call("obj",
+        [num(kind_closure), token("fn"), construct("Closure", [local("target"), local("captures")])]
+      )
+    ]
+  )
+
+  define(~m, "target",
+    params: [slot("v", "eqref")],
+    results: ["i32"],
+    body: [field("Closure", "target", of: cast("Closure", call("data", [local("v")])))]
+  )
+
+  define(~m, "captures",
+    params: [slot("v", "eqref")],
+    results: ["eqref"],
+    body: [field("Closure", "captures", of: cast("Closure", call("data", [local("v")])))]
+  )
+
+  define(~m, rt_operation("closure"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    body: [call("closure", [call("siteName", [local("s")]), local("a")])]
+  )
+
+  define(~m, "join",
+    params: [slot("a", "eqref"), slot("b", "eqref"), slot("skip", "i32")],
+    results: ["eqref"],
+    locals: [slot("n", "i32"), slot("m", "i32"), slot("result", "?Vec")],
+    body: [
+      assign("n", call(rt_len(), [local("a")])),
+      assign("m", i32_sub(call(rt_len(), [local("b")]), local("skip"))),
+      when_true(i32_eqz(i32_or(local("n"), local("skip"))), [give(local("b"))]),
+      assign("result", allocate(vector_type(), i32_add(local("n"), local("m")))),
+      copy_items(vector_type(),
+        local("result"),
+        to: num(0),
+        source: cast(vector_type(), local("a")),
+        start: num(0),
+        count: local("n")
+      ),
+      copy_items(vector_type(),
+        local("result"),
+        to: local("n"),
+        source: cast(vector_type(), local("b")),
+        start: local("skip"),
+        count: local("m")
+      ),
+      local("result")
+    ]
+  )
+
+  define(~m, rt_operation("invoke"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [slot("fn", "eqref")],
+    body: [
+      assign("fn", call(rt_at(), [local("a"), num(0)])),
+      tail_call(rt_sync(),
+        [call("target", [local("fn")]), call("join", [call("captures", [local("fn")]), local("a"), num(1)])]
+      )
+    ]
+  )
+
+  define(~m, "resolve",
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["i32"],
+    locals: [
+      slot("mutable", "i32"),
+      slot("place", "eqref"),
+      slot("value", "eqref"),
+      slot("payload", "eqref"),
+      slot("target", "i32")
+    ],
+    body: [
+      assign("mutable", i32_eq(call("siteName", [local("s")]), token("mutable"))),
+      assign("place", call(rt_at(), [local("a"), num(0)])),
+      assign("value",
+        when_true(
+          local("mutable"),
+          [call(rt_read(), [local("place")])],
+          otherwise: [local("place")],
+          result: "eqref"
+        )
+      ),
+      repeat("witness",
+        [
+          when_true(
+            i32_ne(call("kind", [local("value")]), num(kind_trait)),
+            [call(rt_fail(), [local("s"), token("Missing trait implementation")])]
+          ),
+          assign("payload", call("data", [local("value")])),
+          assign("target",
+            call("siteTarget", [local("s"), call(rt_unbox("i32"), [call(rt_at(), [local("payload"), num(0)])])])
+          ),
+          assign("value", call(rt_at(), [local("payload"), num(1)])),
+          when_true(local("mutable"), [assign("place", call("payload", [local("place")]))]),
+          jump_if("witness", i32_eqz(local("target")))
+        ]
+      ),
+      call(rt_put(),
+        [
+          local("a"),
+          num(0),
+          when_true(local("mutable"), [local("place")], otherwise: [local("value")], result: "eqref")
+        ]
+      ),
+      local("target")
+    ]
+  )
+
+  define(~m, rt_operation("dispatch"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    body: [tail_call(rt_sync(), [call("resolve", [local("s"), local("a")]), local("a")])]
+  )
+
+  define(~m, rt_operation("assert"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [slot("msg", "eqref")],
+    body: [
+      when_true(
+        i32_eqz(call(rt_unbox("bool"), [call(rt_at(), [local("a"), num(0)])])),
+        [
+          when_true(
+            i32_gt_u(call(rt_len(), [local("a")]), num(1)),
+            [
+              assign("msg", call(rt_at(), [local("a"), num(1)])),
+              when_true(
+                call(rt_byte_len(), [local("msg")]),
+                [
+                  call("panic",
+                    [
+                      local("s"),
+                      call(rt_concat(), [call(rt_literal(), [token("Assertion failed: ")]), local("msg")])
+                    ]
+                  )
+                ]
+              )
+            ]
+          ),
+          call(rt_fail(), [local("s"), token("Assertion failed")])
+        ]
+      ),
+      null_ref("eq")
+    ]
+  )
+
+  define(~m, rt_operation("panic_message"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    body: [call("panic", [local("s"), call(rt_at(), [local("a"), num(0)])]), trap()]
+  )

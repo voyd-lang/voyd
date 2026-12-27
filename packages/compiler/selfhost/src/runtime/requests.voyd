@@ -1,0 +1,166 @@
+//! A host request owns its suspended frames until a single resume or cancellation.
+use src::runtime_symbols::{ rt_at, rt_copy, rt_record1, rt_resume_state, rt_type, rt_vec }
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+
+pub fn define_requests(~m: Module) -> void
+  var fields = [
+    slot("owner", "eqref"), slot("site", "i32"),
+    slot("args", "eqref", mutable: true), slot("state", "eqref", mutable: true),
+    slot("forked", "i32", mutable: true)
+  ]
+  var locals = Array<Slot>()
+  var body = [when_true(is_null(global("owner")), [set_global("owner", call(rt_vec(), [num(0)]))])]
+  var args = [global("owner"), local("s"), local("a"), local("state"), num(0)]
+  if m.instrument:
+    fields.push(slot("frames", "i32"))
+    locals.push(slot("frames", "i32"))
+    body.push(assign("frames", i32_sub(global("live"), global("paused"))))
+    body.push(set_global("paused", global("live")))
+    args.push(local("frames"))
+  structure(~m, "Request", fields: fields)
+  variable(~m, "owner", ty: "eqref", init: null_ref("eq"))
+  body.push(construct("Request", args))
+  define(~m, "makeRequest",
+    params: [slot("s", "i32"), slot("a", "eqref"), slot("state", "eqref")],
+    results: ["eqref"], locals: locals, body: body
+  )
+
+  define(~m, "status",
+    params: [slot("v", "eqref")],
+    results: ["i32"],
+    body: [
+      when_true(i32_eqz(test_ref("Request", local("v"))), [give(num(0))]),
+      when_true(
+        is_null(field("Request", "args", of: cast("Request", local("v")))),
+        [num(2)],
+        otherwise: [num(1)],
+        result: "i32"
+      )
+    ]
+  )
+
+  define(~m, "liveRequest",
+    params: [slot("request", "eqref")],
+    results: ["Request"],
+    locals: [slot("q", "?Request")],
+    body: [
+      assign("q", cast("Request", local("request"))),
+      when_true(
+        i32_or(
+          is_null(field("Request", "args", of: local("q"))),
+          i32_eqz(same_ref(field("Request", "owner", of: local("q")), global("owner")))
+        ),
+        [trap()]
+      ),
+      non_null(local("q"))
+    ]
+  )
+
+  define(~m, "site",
+    params: [slot("q", "eqref")],
+    results: ["i32"],
+    body: [field("Request", "site", of: call("liveRequest", [local("q")]))]
+  )
+
+  define(~m, "args",
+    params: [slot("q", "eqref")],
+    results: ["eqref"],
+    body: [field("Request", "args", of: call("liveRequest", [local("q")]))]
+  )
+
+  define(~m, "pending",
+    params: [slot("q", "eqref")],
+    results: ["i32"],
+    body: [call("pendingClauses", [field("Request", "state", of: call("liveRequest", [local("q")]))])]
+  )
+
+  define(~m, "take",
+    params: [slot("request", "eqref")],
+    results: ["eqref"],
+    locals: [slot("q", "?Request"), slot("state", "eqref")],
+    body: [
+      assign("q", call("liveRequest", [local("request")])),
+      assign("state", field("Request", "state", of: local("q"))),
+      set_field("Request", "args", of: local("q"), value: null_ref("eq")),
+      set_field("Request", "state", of: local("q"), value: null_ref("eq")),
+      measured(m.instrument, set_global("paused", i32_sub(global("paused"), field("Request", "frames", of: local("q"))))),
+      local("state")
+    ]
+  )
+
+  define(~m, "resume",
+    params: [slot("request", "eqref"), slot("answer", "eqref")],
+    results: ["eqref"],
+    locals: [slot("s", "i32"), slot("expected", "i32")],
+    body: [
+      assign("s", call("site", [local("request")])),
+      assign("expected", i32_sub(call("siteReplyKind", [local("s")]), num(1))),
+      when_true(
+        i32_ge_s(local("expected"), num(0)),
+        [
+          when_true(i32_ne(call("kind", [local("answer")]), local("expected")), [trap()]),
+          when_true(i32_ne(call(rt_type(), [local("answer")]), call("siteType", [local("s")])), [trap()])
+        ]
+      ),
+      tail_call(rt_resume_state(), [call("take", [local("request")]), local("answer")])
+    ]
+  )
+
+  define(~m, "cancel",
+    params: [slot("request", "eqref")],
+    body: [call("cancelState", [call("take", [local("request")])])]
+  )
+
+  define(~m, "fork",
+    params: [slot("request", "eqref")],
+    results: ["eqref"],
+    locals: [slot("q", "?Request"), slot("op", "i32"), slot("fn", "eqref")],
+    body: [
+      assign("q", call("liveRequest", [local("request")])),
+      assign("op", call("siteOperation", [field("Request", "site", of: local("q"))])),
+      when_true(
+        i32_and(i32_ne(local("op"), token("task_spawn")), i32_ne(local("op"), token("task_detach"))),
+        [trap()]
+      ),
+      when_true(field("Request", "forked", of: local("q")), [trap()]),
+      set_field("Request", "forked", of: local("q"), value: num(1)),
+      assign("fn", call(rt_at(), [field("Request", "args", of: local("q")), num(0)])),
+      tail_call("forkState", [field("Request", "state", of: local("q")), local("fn")])
+    ]
+  )
+
+  define(~m, "taskResult",
+    params: [slot("s", "i32"), slot("status", "i32"), slot("v", "eqref")],
+    results: ["eqref"],
+    body: [
+      when_true(
+        i32_eq(local("status"), num(0)),
+        [
+          give(
+            call("ok",
+              [
+                local("s"),
+                when_true(
+                  is_null(local("v")),
+                  [call("unit", [token("Unit")])],
+                  otherwise: [call(rt_copy(), [local("v")])],
+                  result: "eqref"
+                )
+              ]
+            )
+          )
+        ]
+      ),
+      when_true(
+        i32_eq(local("status"), num(1)),
+        [
+          give(
+            call("err", [local("s"), call(rt_record1(), [token("TaskError"), token("message"), local("v")])])
+          )
+        ]
+      ),
+      when_true(i32_ne(local("status"), num(2)), [trap()]),
+      call("unit", [token("Cancelled")])
+    ]
+  )

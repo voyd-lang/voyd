@@ -1,0 +1,25 @@
+# Effect inference and exclusive access
+
+The [effect row](../../../packages/reference/docs/language.md#effects) describes what callers supply. A locally handled call can still suspend. Keep the analysis of outstanding access separate from the public row.
+
+## Inferred and declared requirements
+
+- A missing callback row remains polymorphic across annotations, tuples and visible structural fields. Inference propagates operation identities through a work list so recursive functions and partial handlers see all reachable operations. A declared closed row supplies an upper bound even if a particular implementation does less.
+- Keep callback requirements when inferring local values and forwarding parameters. Require a visible bound when storing effectful callbacks in fixed nominal fields and generic container slots. For example, use `Array<fn(): Clock -> i32>`. Dynamic calls account for the requirements of open callback parameters because implementations can forward them.
+- Check an implementation against both its own declared effect bound and the trait requirement. An omitted implementation row infers its own effects. A unique occurrence of a generic capability in a callback can supply missing type arguments after overload selection.
+- A recursive reference may be stored before its function has encountered every operation. Solve recursive reads to a fixed point over operation identities, input paths and returned callback types. Reuse parsed modules and bindings, discard provisional typed bodies and publish only the final analysis. Ask for a declared row if the solution still changes after 32 refinements.
+- A declaration or exact operation set belongs to a particular callable value. It cannot be cached on an interned function type. Preserve it on known bindings, captures and calls to open callback parameters. Fall back to the signature after a possible replacement, a merge of alternatives or storage in a shared type. Defaults belong only to a known declaration.
+- Specialize generic operation signatures by the receiver’s trait arguments and the operation’s own type arguments. A typed clause handles the matching specialization. A closed scope must cover every requested specialization. Preserve the public effect bound independently of the concrete operation IDs used to lower handlers.
+- Record the input parameter and field path for every effect forwarded from a callback. Substitute the actual callback at a call site. Preserve these facts through immutable projections, captures and returned functions. If the body can introduce the same requirement independently, the exported row must still name it. A declared capability in an open callback row remains required with a pure argument.
+
+## Handler paths and mutable loans
+
+- Check lexical restrictions on a continuation before typing its clause. Check the possible paths using the resolved result of each call. An overload returning `never` removes a path only when selected. A nested lexical `with` or `try` body can use the enclosing continuation in its own captured slot. A user closure cannot capture it. Overload selection and loop analysis check copies of the lexical scope chain. They preserve return types and loop targets without committing speculative exits or continuation uses.
+- Follow exclusive access through requests translated by an inner handler or an installed method, including callback requirements of indirect calls. A new loan inside a clause also reaches outer handlers. Check this after recursive effects and generic operations settle.
+- A handler calling `pair.read()` reads only `pair.read` when it is a stored function, even through a structural constraint. A method call passes the whole receiver. Use the result of resolving the call to distinguish these accesses, including inside nested closures.
+- A mutable operation argument belongs to the clause until it invokes `resume`. After the continuation finishes, the clause may access the caller's original storage again. Check each read and the actual start of writes, after argument evaluation. An inner clause sees the state at the operation requesting it.
+- Keep individual request sites for a resumable clause. Its public effects include all requests. Only a request reachable before resumption can expose an active loan from the suspended call to an outer handler. Use the invocation point for default expressions and forwarded callbacks. A separate loan taken by the clause is checked on its own lifetime.
+
+## Child tasks
+
+- Propagate cancellation cooperatively through task-owned waits. A cancelled observer releases its claim on a pending failure. Attached and detached tasks inherit handlers with a fresh completion destination. Snapshot ordinary clause captures once per task, including the current values of borrowed parameters. Preserve explicit `Ref` identity and share the guarded receiver of an active `with`. Check a resumable operation's answer type at the point of use so a child that never requests it can still have an independent result type. See [runtime boundary](../wasm-abi.md).

@@ -1,0 +1,310 @@
+//! Circular storage for arrays and deques. Repack on growth or the first shared write.
+use src::runtime_symbols::{
+  rt_array, rt_array_append, rt_array_append_field, rt_array_lane, rt_array_wrap, rt_at, rt_copy,
+  rt_field_lens, rt_item, rt_none, rt_push, rt_put, rt_read,
+  rt_ring_new, rt_ring_take, rt_size, rt_write
+}
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+use src::runtime_schema::all
+use src::runtime::layout::all
+
+// Array operations already have the ring in a typed local. Only enter
+// the common copy/grow path when a shared value or a full buffer needs it.
+pub fn make_writable(place: Inst, { append: bool }) -> Inst
+  let shared = field("Ring", "shared", of: local("ring"))
+  let used = field("Ring", "length", of: local("ring"))
+  let capacity = length(field("Ring", "items", of: local("ring")))
+  let slow = if append then: i32_or(shared, i32_eq(used, capacity)) else: shared
+  let extra = if append then: 1 else: 0
+  when_true(slow, [assign("ring", call("ring.writable", [place, local("ring"), num(extra)]))])
+
+pub fn define_append(~m: Module, lane: String, { store: Inst }) -> void
+  let locals = [slot("ring", "Ring"), slot("i", "i32")]
+  define(~m, rt_array_append_field(lane),
+    params: [slot("place", "eqref"), slot("key", "i32"), slot("value", lane), slot("source", "eqref")],
+    locals: locals, body: append_body(local("source"), store, lens: true)
+  )
+  // A non-escaping local takes the replacement ring as its result.
+  var body = append_body(local("source"), store)
+  body.push(local("ring"))
+  define(~m, rt_array_append(lane),
+    params: [slot("value", lane), slot("source", "eqref"), slot("place", "eqref")],
+    results: ["eqref"], locals: locals, body: body
+  )
+  if lane != "eqref":
+    define(~m, rt_array_lane("push", lane),
+      params: [slot("place", "eqref"), slot("value", lane)],
+      locals: locals, body: append_body(call(rt_read(), [local("place")]), store)
+    )
+
+fn append_body(source: Inst, store: Inst, { lens: bool = false }) -> Array<Inst>
+  // A field needs an address only if the backing ring must be replaced.
+  let place = if lens then: call(rt_field_lens(), [local("place"), local("key")]) else: local("place")
+  [
+    assign("ring", cast("Ring", source)),
+    make_writable(place, append: true),
+    assign("i", field("Ring", "length", of: local("ring"))),
+    store,
+    set_field("Ring", "length", of: local("ring"), value: i32_add(local("i"), num(1)))
+  ]
+
+// A repack preserves storage type, unlike a copy between arbitrary
+// arrays. Dispatch once and let both contiguous runs use array.copy.
+fn repack(heap: String) -> Array<Inst>
+  let source = cast(heap, local("items"))
+  let target = cast(heap, local("out"))
+  var body = [
+    assign("out", allocate(heap, local("capacity"))),
+    when_true(i32_eqz(local("head")), [
+      copy_items(heap, target, to: num(0), source: source, start: num(0), count: local("length"))
+    ], otherwise: [
+      copy_items(heap, target, to: num(0), source: source, start: local("head"), count: local("first")),
+      when_true(i32_lt_u(local("first"), local("length")), [
+        copy_items(heap, target, to: local("first"), source: source, start: num(0),
+          count: i32_sub(local("length"), local("first")))
+      ])
+    ])
+  ]
+  if heap == vector_type():
+    body.push(when_true(field("Ring", "shared", of: local("old")), [
+      call("slots.share", [local("out"), num(0), local("length")])
+    ]))
+  body.push(give(local("out")))
+  body
+
+pub fn define_rings(~m: Module) -> void
+  structure(~m, "Ring",
+    fields: object_fields(
+      [slot("items", "array"), slot("head", "i32", mutable: true), slot("length", "i32", mutable: true)]
+    ),
+    parent: "Obj"
+  )
+  define(~m, rt_ring_new(),
+    params: [slot("kind", "i32"), slot("type", "i32"), slot("items", "eqref"), slot("length", "i32")],
+    results: ["eqref"],
+    body: [
+      construct("Ring",
+        [local("kind"), local("type"), num(0), cast("array", local("items")), num(0), local("length")]
+      )
+    ]
+  )
+
+  define(~m, rt_array(),
+    params: [slot("type", "i32"), slot("items", "eqref")],
+    results: ["eqref"],
+    body: [
+      call(rt_array_wrap(),
+        [local("type"), call("slots.adopt", [local("type"), cast(vector_type(), local("items"))])]
+      )
+    ]
+  )
+
+  define(~m, rt_array_wrap(),
+    params: [slot("type", "i32"), slot("items", "eqref")],
+    results: ["eqref"],
+    body: [call(rt_ring_new(), [num(kind_array), local("type"), local("items"), length(cast("array", local("items")))])]
+  )
+
+  define(~m, "ring.ref",
+    params: [slot("value", "eqref")],
+    results: ["Ring"],
+    body: [cast("Ring", local("value"))]
+  )
+
+  define(~m, rt_size(),
+    params: [slot("value", "eqref")],
+    results: ["i32"],
+    body: [field("Ring", "length", of: call("ring.ref", [local("value")]))]
+  )
+
+  define(~m, "ring.index",
+    params: [slot("ring", "Ring"), slot("offset", "i32")],
+    results: ["i32"],
+    locals: [slot("slot", "i32"), slot("capacity", "i32")],
+    body: [
+      assign("slot", i32_add(field("Ring", "head", of: local("ring")), local("offset"))),
+      assign("capacity", length(field("Ring", "items", of: local("ring")))),
+      when_true(
+        i32_ge_u(local("slot"), local("capacity")),
+        [i32_sub(local("slot"), local("capacity"))],
+        otherwise: [local("slot")],
+        result: "i32"
+      )
+    ]
+  )
+
+  define(~m, rt_item(),
+    params: [slot("value", "eqref"), slot("index", "i32")],
+    results: ["eqref"],
+    locals: [slot("ring", "Ring")],
+    body: [
+      assign("ring", call("ring.ref", [local("value")])),
+      call("slots.load",
+        [field("Ring", "items", of: local("ring")), call("ring.index", [local("ring"), local("index")])]
+      )
+    ]
+  )
+
+  define(~m, "slots.share",
+    params: [slot("items", "eqref"), slot("i", "i32"), slot("n", "i32")],
+    body: [
+      when_true(i32_eqz(test_ref(vector_type(), local("items"))), [finish()]),
+      assign("n", i32_add(local("i"), local("n"))),
+      repeat("next",
+        [
+          when_true(i32_ge_u(local("i"), local("n")), [finish()]),
+          discard(call(rt_copy(), [call(rt_at(), [local("items"), local("i")])])),
+          assign("i", i32_add(local("i"), num(1))),
+          jump("next")
+        ]
+      )
+    ]
+  )
+
+  var move = [
+    assign("items", field("Ring", "items", of: local("old"))),
+    assign("head", field("Ring", "head", of: local("old"))),
+    assign("length", field("Ring", "length", of: local("old"))),
+    when_true(local("head"), [
+      assign("first", i32_sub(length(local("items")), local("head"))),
+      when_true(i32_gt_u(local("first"), local("length")), [assign("first", local("length"))])
+    ])
+  ]
+  for width in ["i32", "i64", "f32", "f64"]:
+    let heap = packed_type(width)
+    move.push(when_true(test_ref(heap, local("items")), repack(heap)))
+  move.extend(repack(vector_type()))
+  define(~m, "ring.repack",
+    params: [slot("old", "Ring"), slot("capacity", "i32")],
+    results: ["array"],
+    locals: [
+      slot("items", "array"),
+      slot("out", "array"),
+      slot("head", "i32"),
+      slot("length", "i32"),
+      slot("first", "i32")
+    ],
+    body: move
+  )
+
+  define(~m, "ring.writable",
+    params: [slot("place", "eqref"), slot("value", "eqref"), slot("append", "i32")],
+    results: ["Ring"],
+    locals: [slot("old", "Ring"), slot("capacity", "i32"), slot("needed", "i32")],
+    body: [
+      assign("old", call("ring.ref", [local("value")])),
+      assign("capacity", length(field("Ring", "items", of: local("old")))),
+      assign("needed", i32_add(field("Ring", "length", of: local("old")), local("append"))),
+      when_true(
+        i32_gt_u(local("needed"), local("capacity")),
+        [
+          assign("capacity",
+            choose(num(8), i32_shl(local("capacity"), num(1)), condition: i32_lt_u(local("capacity"), num(4)))
+          ),
+          tail_call("ring.replace",
+            [
+              local("place"),
+              local("value"),
+              local("old"),
+              choose(local("needed"), local("capacity"), condition: i32_gt_u(local("needed"), local("capacity")))
+            ]
+          )
+        ]
+      ),
+      when_true(
+        field("Ring", "shared", of: local("old")),
+        [tail_call("ring.replace", [local("place"), local("value"), local("old"), local("capacity")])]
+      ),
+      local("old")
+    ]
+  )
+
+  define(~m, "ring.replace",
+    params: [slot("place", "eqref"), slot("value", "eqref"), slot("old", "Ring"), slot("capacity", "i32")],
+    results: ["Ring"],
+    body: [
+      assign("value",
+        call(rt_ring_new(),
+          [
+            field("Ring", "kind", of: local("old")),
+            field("Ring", "type", of: local("old")),
+            call("ring.repack", [local("old"), local("capacity")]),
+            field("Ring", "length", of: local("old"))
+          ]
+        )
+      ),
+      when_true(i32_eqz(is_null(local("place"))), [call(rt_write(), [local("place"), local("value")])]),
+      call("ring.ref", [local("value")])
+    ]
+  )
+
+  define(~m, "ring.push",
+    params: [slot("place", "eqref"), slot("value", "eqref"), slot("front", "i32")],
+    locals: [slot("ring", "Ring"), slot("items", "array"), slot("slot", "i32"), slot("length", "i32")],
+    body: [
+      assign("value", call(rt_copy(), [local("value")])),
+      assign("ring", call("ring.writable", [local("place"), call(rt_read(), [local("place")]), num(1)])),
+      assign("items", field("Ring", "items", of: local("ring"))),
+      assign("length", field("Ring", "length", of: local("ring"))),
+      when_true(
+        local("front"),
+        [
+          assign("slot", field("Ring", "head", of: local("ring"))),
+          when_true(i32_eqz(local("slot")), [assign("slot", length(local("items")))]),
+          assign("slot", i32_sub(local("slot"), num(1))),
+          set_field("Ring", "head", of: local("ring"), value: local("slot"))
+        ],
+        otherwise: [assign("slot", call("ring.index", [local("ring"), local("length")]))]
+      ),
+      call("slots.store", [local("items"), local("slot"), local("value")]),
+      set_field("Ring", "length", of: local("ring"), value: i32_add(local("length"), num(1)))
+    ]
+  )
+
+  define(~m, rt_push(),
+    params: [slot("place", "eqref"), slot("value", "eqref")],
+    body: [call("ring.push", [local("place"), local("value"), num(0)])]
+  )
+
+  define(~m, "ring.pop",
+    params: [slot("s", "i32"), slot("place", "eqref"), slot("front", "i32")],
+    results: ["eqref"],
+    locals: [slot("source", "eqref")],
+    body: [
+      assign("source", call(rt_read(), [local("place")])),
+      when_true(i32_eqz(call(rt_size(), [local("source")])), [give(call(rt_none(), []))]),
+      call("some", [local("s"), call(rt_ring_take(), [local("place"), local("source"), local("front")])])
+    ]
+  )
+
+  define(~m, rt_ring_take(),
+    params: [slot("place", "eqref"), slot("source", "eqref"), slot("front", "i32")],
+    results: ["eqref"],
+    locals: [
+      slot("ring", "Ring"),
+      slot("items", "array"),
+      slot("slot", "i32"),
+      slot("length", "i32"),
+      slot("value", "eqref")
+    ],
+    body: [
+      assign("length", i32_sub(call(rt_size(), [local("source")]), num(1))),
+      assign("ring", call("ring.writable", [local("place"), local("source"), num(0)])),
+      assign("items", field("Ring", "items", of: local("ring"))),
+      assign("slot",
+        call("ring.index", [local("ring"), choose(num(0), local("length"), condition: local("front"))])
+      ),
+      assign("value", call("slots.load", [local("items"), local("slot")])),
+      when_true(
+        test_ref(vector_type(), local("items")),
+        [call(rt_put(), [local("items"), local("slot"), null_ref("eq")])]
+      ),
+      set_field("Ring", "length", of: local("ring"), value: local("length")),
+      when_true(
+        local("front"),
+        [set_field("Ring", "head", of: local("ring"), value: call("ring.index", [local("ring"), num(1)]))]
+      ),
+      call(rt_copy(), [local("value")])
+    ]
+  )

@@ -1,0 +1,46 @@
+//! Immutable syntax. Only source names occur here. The semantic pass owns
+//! specialized types, local slots, and the choice of call targets.
+use src::diagnostics::Issue
+use src::kinds::{ ContinuationMode, DeclKind, ExprKind }
+use src::syntax::{ Attribute, Generics, arg_value }
+use src::source::Span
+
+pub obj Expr {
+  kind: ExprKind, span: Span, name: String, annotation: String,
+  items: Array<Expr>, labels: Array<String>, label_spans: Array<Span>
+}
+
+pub fn node(kind: ExprKind, span: Span, {
+  name: String = "", annotation: String = "",
+  items: Array<Expr> = [], labels: Array<String> = [], label_spans: Array<Span> = []
+}) -> Expr
+  Expr { kind, span, name, annotation, items, labels, label_spans }
+
+pub obj Parameter {
+  name: String, label: String, ty: String, span: Span,
+  mutable: bool, optional: bool, visible: bool, initial: Expr, doc: String
+}
+
+pub fn find_attribute(decl: Decl, name: String) -> Optional<Attribute>
+  for attr in decl.attributes:
+    if attr.name == name:
+      return Some { value: attr }
+  None {}
+
+pub fn has_attribute(decl: Decl, name: String) -> bool
+  find_attribute(decl, name) is Some<Attribute>
+
+pub fn attribute(decl: Decl, name: String, { key: String = "id" }) -> String
+  match find_attribute(decl, name)
+    Some { value }: arg_value(value, key)
+    None: ""
+
+pub obj Decl {
+  kind: DeclKind, name: String, span: Span, name_span: Span, header: Span, module: String, doc: String,
+  visible: bool, hidden: bool, owner: String, trait_name: String,
+  generics: Generics, params: Array<Parameter>, result: String, result_names: Array<String>,
+  row: Array<String>, explicit_row: bool, mode: ContinuationMode,
+  body: Expr, attributes: Array<Attribute>
+}
+
+pub obj Parsed { doc: String, declarations: Array<Decl>, diagnostics: Array<Issue>, no_prelude: bool }

@@ -1,0 +1,31 @@
+test "spread":
+  // #region spread
+  let coordinates = { x: 3, y: 4 }
+  let marker = { ...coordinates, name: "A" }
+  let height = marker.y              // 4
+  let { x, y } = coordinates
+  let copy = { x, y }               // shorthand for { x: x, y: y }
+  // #endregion
+  assert(height == 4 and copy == coordinates)
+
+// #region structural
+type XY = { x: i32, y: i32 }
+type Named = { name: String }
+type Landmark = XY & Named
+
+test "structural":
+  let marker = { x: 3, y: 4, name: "A" }
+  let place: Landmark = marker
+  let location: XY = place
+  assert(location.x == 3)
+// #endregion
+
+// #region generics
+obj Parcel<T> { value: T }
+type Pair<T> = (T, T)
+
+test "generics":
+  let parcel = Parcel<i32> { value: 7 }
+  let pair: Pair<String> = ("left", "right")
+  assert(parcel.value == 7 and pair.1 == "right")
+// #endregion

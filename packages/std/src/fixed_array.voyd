@@ -1,5 +1,26 @@
-//! Fixed-size array helpers and utilities.
-//! Re-exported APIs come from `std::fixed_array::fns`.
+//! Fixed-length storage with checked, value-preserving range copies.
 
-/// Re-exports all fixed-array helper functions.
-pub use self::fns::all
+use std::subscript::SubscriptRead
+
+/// A Sequence<T> whose length is set on creation. Use collect() to
+/// build a resizable array from the stored items.
+@intrinsic(id: "fixed")
+pub obj FixedArray<T> {}
+
+impl<T> FixedArray<T>
+  /// Count the elements in storage.
+  @intrinsic(id: "array_len")
+  fn len(self) -> i32
+
+  /// Return None outside the fixed range.
+  @intrinsic(id: "fixed_get")
+  fn get(self, index: i32) -> Optional<T>
+
+  /// Copy the entire destination and replace a checked range using the
+  /// original source, including when the two ranges overlap.
+  @intrinsic(id: "fixed_copy")
+  fn copy_range(self, { from: FixedArray<T>, from_index: i32, to_index: i32, count: i32 }) -> FixedArray<T>
+
+impl<T> SubscriptRead<i32, Optional<T>> for FixedArray<T>
+  fn subscript_get(self, index: i32) -> Optional<T>
+    self.get(index)

@@ -21,13 +21,16 @@
     },
     "./package.json": "./package.json"
   },
+  "devDependencies": {
+    "@voyd-lang/sdk": "^0.3.1"
+  },
   "scripts": {
     "build": "node ./scripts/build.mjs",
     "clean": "rm -rf dist index.d.ts",
     "dev": "node ./scripts/build.mjs --watch",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "echo 'no tests for reference docs'",
-    "lint": "echo 'no lint configured'",
+    "generate:examples": "node ../../apps/cli/bin/vt.js generate bindings examples/database --out examples/generated/grants.ts && node scripts/build.mjs --generate",
+    "test": "node scripts/build.mjs --validate && node --conditions=voyd-source --import tsx scripts/check-examples.mjs",
     "prepack": "npm run clean && npm run build",
     "prepublishOnly": "node ../../scripts/release/enforce-workspace-release.mjs"
   }

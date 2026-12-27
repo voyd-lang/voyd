@@ -1,0 +1,119 @@
+//! Source Map v3 encodes Wasm as a single generated line. The byte offset
+//! is relative to the entire module, including the code section header.
+//! Original positions are UTF-16. No source text is embedded in the map.
+use src::binary::blob
+use src::json::names
+use src::source::{ SourceFile, Span, Utf16Offset, decoded, units_for_byte }
+
+pub obj WasmOffset { index: i32 }
+
+// Stored marks and line tables retain packed integer offsets.
+pub obj Mark { offset: i32, span: Span }
+pub obj Locations { body: Array<Mark>, code: Array<Mark>, size: i32, has_call: bool }
+
+pub fn locations() -> Locations = Locations { body: [], code: [], size: 0, has_call: false }
+
+pub fn mark(~map: Locations, offset: WasmOffset, { span: Span, call: bool = true }) -> void
+  if call and not map.has_call:
+    map.has_call = true
+  map.body.push(Mark { offset: offset.index, span })
+
+// The length prefix and local groups are not known until the body is
+// complete. Work back from the end of its encoded instruction stream.
+pub fn relocate(~map: Locations, end: WasmOffset) -> void
+  let start = end.index - map.size
+  for point in map.body:
+    map.code.push(Mark { offset: start + point.offset, span: point.span })
+  map.body = []
+  map.size = 0
+  map.has_call = false
+
+obj Lines { id: i32, starts: Array<i32> }
+
+pub fn source_map(map: Locations, sources: Array<SourceFile>, { base: WasmOffset }) -> Bytes
+  var paths = Array<String>()
+  var files = Dict<String, Lines>()
+  for source in sources:
+    let id = paths.len()
+    paths.push(source.file)
+    files[source.file] = Lines { id, starts: line_starts(source.source) }
+  var mappings = ByteBuffer()
+  var last_offset = 0
+  var last_file = 0
+  var last_line = 0
+  var last_column = 0
+  for point in map.code:
+    let span = point.span
+    let lines = match files[span.file]
+      Some { value }: value
+      None: continue
+    let line = find_line(lines.starts, Utf16Offset { index: span.start })
+    let column = span.start - lines.starts.at(line)
+    let offset = point.offset + base.index
+    if last_offset > 0:
+      // Preserve distinct calls at the same source position. A post-link
+      // optimizer can move one of them to a different instruction range.
+      mappings.push(44)
+    vlq(~mappings, offset - last_offset)
+    vlq(~mappings, lines.id - last_file)
+    vlq(~mappings, line - last_line)
+    vlq(~mappings, column - last_column)
+    last_offset = offset
+    last_file = lines.id
+    last_line = line
+    last_column = column
+  let json = "{\"version\":3,\"sources\":" + names(paths) + ",\"names\":[],\"mappings\":\"" + decoded(mappings.as_bytes()) + "\"}"
+  var out = ByteBuffer()
+  blob(~out, "sourceMappingURL".to_bytes())
+  blob(~out, inline_url(json.to_bytes()))
+  out.as_bytes()
+
+pub fn line_starts(source: String) -> Array<i32>
+  let data = source.to_bytes()
+  var starts = [0]
+  var units = 0
+  var i = 0
+  while i < data.len():
+    let c = data.at(i)
+    units += units_for_byte(c)
+    if c == 10 or (c == 13 and (i + 1 == data.len() or data.at(i + 1) != 10)):
+      starts.push(units)
+    i += 1
+  starts
+
+fn find_line(starts: Array<i32>, offset: Utf16Offset) -> i32
+  var low = 0
+  var high = starts.len()
+  while low + 1 < high:
+    let mid = (low + high) / 2
+    if starts.at(mid) > offset.index:
+      high = mid
+    else:
+      low = mid
+  low
+
+fn vlq(~out: ByteBuffer, delta: i32) -> void
+  let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".to_bytes()
+  // Keep the checked sign and magnitude conversion. Each base64 digit
+  // carries five payload bits and a continuation bit.
+  var value = if delta < 0 then: 1 - delta * 2 else: delta * 2
+  while value >= 32:
+    out.push(alphabet.at(bit_or(32, bit_and(value, 31))))
+    value = shift_right_logical(value, 5)
+  out.push(alphabet.at(value))
+
+fn inline_url(json: Bytes) -> Bytes
+  let hex = "0123456789ABCDEF".to_bytes()
+  var out = ByteBuffer()
+  out.extend("data:application/json;charset=utf-8,".to_bytes())
+  var i = 0
+  while i < json.len():
+    let c = json.at(i)
+    if (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 45 or c == 46 or c == 95:
+      out.push(c)
+    else:
+      out.push(37)
+      out.push(hex.at(shift_right_logical(c, 4)))
+      out.push(hex.at(bit_and(c, 0xf)))
+    i += 1
+  out.as_bytes()

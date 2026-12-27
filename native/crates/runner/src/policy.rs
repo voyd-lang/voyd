@@ -1,0 +1,410 @@
+//! The file runner and standalone applications accept the same explicit
+//! permissions. The TS CLI forwards a narrowed file of exact method grants.
+mod wire;
+
+use anyhow::{Context, Result, ensure};
+use clap::Args;
+use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
+use serde::{Deserialize, Deserializer};
+use std::{collections::HashSet, path::PathBuf};
+use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
+use voyd_runtime::{AdapterGrant, Grants, Registry, StandardGrant, standard_grant};
+use wire::{ExecutionLimits, Grant, Policy, Request, Selection};
+
+#[derive(Args)]
+pub struct Permissions {
+    /// Grant output, input, time, time.sleep, adapter:<id> or external:<id>::<method>.
+    #[arg(long)]
+    grant: Vec<String>,
+    /// Grant access only to HTTP callbacks.
+    #[arg(long, requires = "serve")]
+    request_grant: Vec<String>,
+    /// Explicit JSON grants and limits file.
+    #[arg(long, conflicts_with_all=["grant","request_grant","max_tasks","max_output_bytes","timeout_ms","request_max_tasks","request_max_output_bytes"])]
+    grants: Option<PathBuf>,
+    /// Cumulative child and detached tasks per run.
+    #[arg(long)]
+    max_tasks: Option<usize>,
+    /// Standard output budget in UTF-8 bytes.
+    #[arg(long)]
+    max_output_bytes: Option<usize>,
+    /// Hard deadline for a single invocation in milliseconds.
+    #[arg(long, conflicts_with = "serve")]
+    timeout_ms: Option<usize>,
+    /// Cumulative child and detached tasks per request.
+    #[arg(long, requires = "serve")]
+    request_max_tasks: Option<usize>,
+    /// Standard output budget per request in UTF-8 bytes.
+    #[arg(long, requires = "serve")]
+    request_max_output_bytes: Option<usize>,
+}
+
+// Serde also accepts positional arrays for structs. Require an object at
+// each record boundary, preserving duplicate keys for serde to reject.
+fn object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<T, D::Error> {
+    struct Object<T>(std::marker::PhantomData<T>);
+    impl<'de, T: Deserialize<'de>> Visitor<'de> for Object<T> {
+        type Value = T;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a policy object")
+        }
+        fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<T, M::Error> {
+            T::deserialize(MapAccessDeserializer::new(map))
+        }
+    }
+    d.deserialize_map(Object(std::marker::PhantomData))
+}
+
+fn optional_object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    object(d).map(Some)
+}
+
+fn parse(bytes: &[u8]) -> Result<Policy> {
+    let mut reader = serde_json::Deserializer::from_slice(bytes);
+    let policy = object(&mut reader)?;
+    reader.end()?;
+    Ok(policy)
+}
+
+struct LimitRule {
+    name: &'static str,
+    value: Option<usize>,
+    bounds: std::ops::RangeInclusive<u64>,
+    http: bool,
+}
+
+impl ExecutionLimits {
+    fn validate(&self, http: bool) -> Result<()> {
+        for rule in self.rules() {
+            let Some(value) = rule.value else { continue };
+            ensure!(
+                !http || rule.http,
+                "Execution limit {} is unsupported on an HTTP listener or request",
+                rule.name
+            );
+            ensure!(
+                rule.bounds.contains(&(value as u64)),
+                "Invalid execution limit {}",
+                rule.name
+            );
+        }
+        Ok(())
+    }
+}
+
+// Distinguish an omitted field from null. In particular, a null function
+// list must never expand to every approved method.
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+pub struct Execution {
+    pub run: Grants,
+    pub request: Grants,
+    pub deadline: Option<usize>,
+}
+
+impl Permissions {
+    pub fn resolve(self, registry: &Registry, serve: bool, measure: bool) -> Result<Execution> {
+        let policy = if let Some(file) = self.grants {
+            parse(&std::fs::read(&file).with_context(|| format!("Cannot read {}", file.display()))?)
+                .context("Invalid grants file")?
+        } else {
+            Policy {
+                grants: Some(self.grant.into_iter().map(Grant::Name).collect()),
+                limits: Some(ExecutionLimits {
+                    max_tasks: self.max_tasks,
+                    max_output_bytes: self.max_output_bytes,
+                    timeout_ms: self.timeout_ms,
+                }),
+                request: serve.then(|| Request {
+                    grants: Some(self.request_grant.into_iter().map(Grant::Name).collect()),
+                    limits: Some(ExecutionLimits {
+                        max_tasks: self.request_max_tasks,
+                        max_output_bytes: self.request_max_output_bytes,
+                        timeout_ms: None,
+                    }),
+                }),
+            }
+        };
+        let (run, request) = policy.validate(serve)?;
+        let mut host = Host {
+            registry,
+            measure,
+            standard: Grants::default(),
+        };
+        Ok(Execution {
+            deadline: run.limits.timeout_ms,
+            run: host.scope(run, false)?,
+            request: host.scope(request, true)?,
+        })
+    }
+}
+
+impl Policy {
+    fn validate(self, serve: bool) -> Result<(Scope, Scope)> {
+        ensure!(
+            serve || self.request.is_none(),
+            "Request grants require --serve"
+        );
+        let request = self.request.unwrap_or_default();
+        let limits = self.limits.unwrap_or_default();
+        let request_limits = request.limits.unwrap_or_default();
+        limits.validate(serve)?;
+        request_limits.validate(true)?;
+        Ok((
+            Scope::validate(self.grants.unwrap_or_default(), limits, false)?,
+            Scope::validate(request.grants.unwrap_or_default(), request_limits, true)?,
+        ))
+    }
+}
+
+type Operations = Vec<&'static StandardGrant>;
+
+struct Scope {
+    operations: Operations,
+    selections: Vec<Binding>,
+    limits: ExecutionLimits,
+}
+
+struct Binding {
+    adapter: String,
+    functions: Option<Vec<String>>,
+    provider: Option<String>,
+    capabilities: Vec<String>,
+    grants: Operations,
+}
+
+impl Scope {
+    fn validate(items: Vec<Grant>, limits: ExecutionLimits, request: bool) -> Result<Self> {
+        let mut names = vec![];
+        let mut selections = vec![];
+        for item in items {
+            let selection = match item {
+                Grant::Name(name) => {
+                    let Some(selection) = Selection::shorthand(&name) else {
+                        names.push(name);
+                        continue;
+                    };
+                    selection
+                }
+                Grant::Select(selection) => selection,
+            };
+            selections.push(selection.validate(request)?);
+        }
+        Ok(Self {
+            operations: operations(names, request)?,
+            selections,
+            limits,
+        })
+    }
+}
+
+impl Selection {
+    fn validate(self, request: bool) -> Result<Binding> {
+        let (adapter, functions, provider, capabilities, grants) = match self {
+            Self::External {
+                external,
+                provider,
+                capabilities,
+                grants,
+            } => {
+                let (id, method) = external
+                    .split_once("::")
+                    .context("Expected external:<id>::<method>")?;
+                ensure!(!method.contains("::"), "Invalid external method");
+                (
+                    id.to_owned(),
+                    Some(vec![method.to_owned()]),
+                    provider,
+                    capabilities,
+                    grants,
+                )
+            }
+            Self::Adapter {
+                adapter,
+                provider,
+                functions,
+                capabilities,
+                grants,
+            } => {
+                ensure!(!adapter.contains("::"), "Expected an adapter interface");
+                (adapter, functions, provider, capabilities, grants)
+            }
+        };
+        if let Some(ids) = &functions {
+            ensure!(!ids.is_empty(), "Expected at least one function");
+            ensure!(unique(ids), "Duplicate function");
+        }
+        let capabilities = capabilities.unwrap_or_default();
+        ensure!(unique(&capabilities), "Duplicate capability");
+        for key in capabilities
+            .iter()
+            .chain(provider.iter())
+            .chain(std::iter::once(&adapter))
+            .chain(functions.iter().flatten())
+        {
+            ensure!(
+                !key.is_empty()
+                    && !key.chars().any(|c| matches!(
+                        c.general_category_group(),
+                        GeneralCategoryGroup::Separator | GeneralCategoryGroup::Other
+                    )),
+                "Invalid grant ID"
+            );
+        }
+        Ok(Binding {
+            adapter,
+            functions,
+            provider,
+            capabilities,
+            grants: operations(grants.unwrap_or_default(), request)?,
+        })
+    }
+}
+
+fn unique(ids: &[String]) -> bool {
+    ids.iter().collect::<HashSet<_>>().len() == ids.len()
+}
+
+fn operations(names: Vec<String>, request: bool) -> Result<Operations> {
+    let mut seen = HashSet::new();
+    names
+        .into_iter()
+        .map(|name| {
+            let grant =
+                standard_grant(&name).with_context(|| format!("Unknown host grant {name}"))?;
+            ensure!(
+                !request || grant.request,
+                "HTTP requests cannot read process stdin"
+            );
+            for id in &grant.operations {
+                ensure!(seen.insert(id), "Duplicate operation grant for {id}");
+            }
+            Ok(grant)
+        })
+        .collect()
+}
+
+struct Host<'a> {
+    registry: &'a Registry,
+    standard: Grants,
+    measure: bool,
+}
+
+impl Host<'_> {
+    fn scope(&mut self, scope: Scope, request: bool) -> Result<Grants> {
+        let mut access = Grants::default();
+        access.request_scope = request;
+        access.max_tasks = scope.limits.max_tasks;
+        access.max_output_bytes = scope.limits.max_output_bytes;
+        self.install(&mut access, scope.operations)?;
+        for binding in scope.selections {
+            let mut delegated = Grants::default();
+            delegated.request_scope = request;
+            delegated.delegated = true;
+            let mut capabilities = binding.capabilities;
+            for grant in &binding.grants {
+                if !grant.operations.contains(&grant.id) {
+                    capabilities.push(grant.id.clone());
+                }
+            }
+            self.install(&mut delegated, binding.grants)?;
+            self.registry.grant(
+                &mut access.adapters,
+                &binding.adapter,
+                AdapterGrant {
+                    provider: binding.provider.as_deref(),
+                    functions: binding.functions.as_deref(),
+                    capabilities: &capabilities,
+                    delegated,
+                },
+            )?;
+        }
+        Ok(access)
+    }
+
+    fn install(&mut self, target: &mut Grants, grants: Operations) -> Result<()> {
+        for id in grants.iter().flat_map(|grant| &grant.operations) {
+            if !self.standard.has(id) {
+                match id.as_str() {
+                    "voyd.std.input.read_line" => self.standard.input()?,
+                    "voyd.std.output.write" if self.measure => {
+                        self.standard.write_to(std::io::stderr())?
+                    }
+                    "voyd.std.output.write" => self.standard.output()?,
+                    _ => self.standard.clock()?,
+                }
+            }
+            target.grant_from(&self.standard, id)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn ids(operations: Operations) -> Vec<&'static str> {
+        operations
+            .into_iter()
+            .map(|grant| grant.id.as_str())
+            .collect()
+    }
+
+    fn snapshot(scope: Scope) -> Value {
+        let selections: Vec<_> = scope
+            .selections
+            .into_iter()
+            .map(|binding| {
+                let mut value = json!({
+                    "adapter": binding.adapter,
+                    "capabilities": binding.capabilities,
+                    "grants": ids(binding.grants),
+                });
+                if let Some(functions) = binding.functions {
+                    value["functions"] = json!(functions);
+                }
+                if let Some(provider) = binding.provider {
+                    value["provider"] = json!(provider);
+                }
+                value
+            })
+            .collect();
+        json!({
+            "operations": ids(scope.operations),
+            "selections": selections,
+            "limits": scope.limits,
+        })
+    }
+
+    #[test]
+    fn shared_cli_policies() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../apps/cli/fixtures/grant-policies.json");
+        let cases: Vec<Value> = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let source = case["source"]
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| case["policy"].to_string());
+            let serve = case["serve"] == true;
+            let actual = parse(source.as_bytes()).and_then(|policy| policy.validate(serve));
+            let expected = case.get("expected").unwrap();
+            if expected.is_null() {
+                assert!(actual.is_err(), "Expected rejection for {name}");
+                continue;
+            }
+            let (run, request) = actual.unwrap_or_else(|err| panic!("{name}: {err:#}"));
+            let mut result = snapshot(run);
+            result["request"] = snapshot(request);
+            assert_eq!(&result, expected, "{name}");
+        }
+    }
+}

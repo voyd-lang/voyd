@@ -1,0 +1,254 @@
+//! Choose packed or boxed storage and adapt host-provided element vectors.
+use src::runtime_symbols::{ rt_array_append, rt_array_push_ref, rt_box, rt_put, rt_read, rt_unbox, rt_vector_item }
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+use src::runtime::rings::define_append
+use src::runtime_schema::all
+
+pub fn define_elements(~m: Module) -> void
+  vector(~m, packed_type("i64"), element: "i64")
+  vector(~m, packed_type("f32"), element: "f32")
+  vector(~m, packed_type("f64"), element: "f64")
+  define(~m, "slots.adopt",
+    params: [slot("type", "i32"), slot("items", "Vec")],
+    results: ["array"],
+    body: [
+      assign("type", call("meta.element", [local("type")])),
+      when_true(i32_eq(local("type"), token("i32")), [give(call("slots.unpack.i32", [local("items")]))]),
+      when_true(i32_eq(local("type"), token("i64")), [give(call("slots.unpack.i64", [local("items")]))]),
+      when_true(i32_eq(local("type"), token("f32")), [give(call("slots.unpack.f32", [local("items")]))]),
+      when_true(i32_eq(local("type"), token("f64")), [give(call("slots.unpack.f64", [local("items")]))]),
+      local("items")
+    ]
+  )
+
+  define(~m, "slots.forType",
+    params: [slot("type", "i32"), slot("n", "i32")],
+    results: ["array"],
+    body: [
+      assign("type", call("meta.element", [local("type")])),
+      when_true(i32_eq(local("type"), token("i32")), [give(allocate("Ints", local("n")))]),
+      when_true(i32_eq(local("type"), token("i64")), [give(allocate("Longs", local("n")))]),
+      when_true(i32_eq(local("type"), token("f32")), [give(allocate("Floats", local("n")))]),
+      when_true(i32_eq(local("type"), token("f64")), [give(allocate("Doubles", local("n")))]),
+      allocate(vector_type(), local("n"))
+    ]
+  )
+
+  define(~m, "slots.allocate",
+    params: [slot("items", "array"), slot("n", "i32")],
+    results: ["array"],
+    body: [
+      when_true(test_ref("Ints", local("items")), [give(allocate("Ints", local("n")))]),
+      when_true(test_ref("Longs", local("items")), [give(allocate("Longs", local("n")))]),
+      when_true(test_ref("Floats", local("items")), [give(allocate("Floats", local("n")))]),
+      when_true(test_ref("Doubles", local("items")), [give(allocate("Doubles", local("n")))]),
+      allocate(vector_type(), local("n"))
+    ]
+  )
+
+  define(~m, "slots.copy",
+    params: [
+      slot("dst", "array"),
+      slot("to", "i32"),
+      slot("src", "array"),
+      slot("from", "i32"),
+      slot("n", "i32")
+    ],
+    body: [
+      when_true(
+        i32_ne(test_ref(vector_type(), local("src")), test_ref(vector_type(), local("dst"))),
+        [
+          repeat("convert",
+            [
+              when_true(i32_eqz(local("n")), [finish()]),
+              call("slots.store",
+                [local("dst"), local("to"), call("slots.load", [local("src"), local("from")])]
+              ),
+              assign("from", i32_add(local("from"), num(1))),
+              assign("to", i32_add(local("to"), num(1))),
+              assign("n", i32_sub(local("n"), num(1))),
+              jump("convert")
+            ]
+          )
+        ]
+      ),
+      when_true(
+        test_ref("Ints", local("src")),
+        [
+          copy_items("Ints",
+            cast("Ints", local("dst")),
+            to: local("to"),
+            source: cast("Ints", local("src")),
+            start: local("from"),
+            count: local("n")
+          ),
+          finish()
+        ]
+      ),
+      when_true(
+        test_ref("Longs", local("src")),
+        [
+          copy_items("Longs",
+            cast("Longs", local("dst")),
+            to: local("to"),
+            source: cast("Longs", local("src")),
+            start: local("from"),
+            count: local("n")
+          ),
+          finish()
+        ]
+      ),
+      when_true(
+        test_ref("Floats", local("src")),
+        [
+          copy_items("Floats",
+            cast("Floats", local("dst")),
+            to: local("to"),
+            source: cast("Floats", local("src")),
+            start: local("from"),
+            count: local("n")
+          ),
+          finish()
+        ]
+      ),
+      when_true(
+        test_ref("Doubles", local("src")),
+        [
+          copy_items("Doubles",
+            cast("Doubles", local("dst")),
+            to: local("to"),
+            source: cast("Doubles", local("src")),
+            start: local("from"),
+            count: local("n")
+          ),
+          finish()
+        ]
+      ),
+      copy_items(vector_type(),
+        cast(vector_type(), local("dst")),
+        to: local("to"),
+        source: cast(vector_type(), local("src")),
+        start: local("from"),
+        count: local("n")
+      )
+    ]
+  )
+
+  define(~m, "slots.load",
+    params: [slot("items", "array"), slot("i", "i32")],
+    results: ["eqref"],
+    body: [
+      block("packed",
+        [
+          give(
+            item(vector_type(),
+              block("vector",
+                [
+                  discard(jump_on_cast("vector", local("items"), source: "array", target: vector_type())),
+                  jump("packed")
+                ],
+                result: "Vec"
+              ),
+              index: local("i")
+            )
+          )
+        ]
+      ),
+      call("slots.load.packed", [local("items"), local("i")])
+    ]
+  )
+
+  define(~m, "slots.load.packed",
+    params: [slot("items", "array"), slot("i", "i32")],
+    results: ["eqref"],
+    body: [
+      when_true(
+        test_ref("Ints", local("items")),
+        [give(call(rt_box("i32"), [item("Ints", cast("Ints", local("items")), index: local("i"))]))]
+      ),
+      when_true(
+        test_ref("Longs", local("items")),
+        [give(call(rt_box("i64"), [item("Longs", cast("Longs", local("items")), index: local("i"))]))]
+      ),
+      when_true(
+        test_ref("Floats", local("items")),
+        [give(call(rt_box("f32"), [item("Floats", cast("Floats", local("items")), index: local("i"))]))]
+      ),
+      when_true(
+        test_ref("Doubles", local("items")),
+        [give(call(rt_box("f64"), [item("Doubles", cast("Doubles", local("items")), index: local("i"))]))]
+      ),
+      trap()
+    ]
+  )
+
+  define(~m, "slots.store",
+    params: [slot("items", "array"), slot("i", "i32"), slot("value", "eqref")],
+    body: [
+      when_true(
+        test_ref("Ints", local("items")),
+        [
+          put_item("Ints",
+            cast("Ints", local("items")),
+            index: local("i"),
+            value: call(rt_unbox("i32"), [local("value")])
+          ),
+          finish()
+        ]
+      ),
+      when_true(
+        test_ref("Longs", local("items")),
+        [
+          put_item("Longs",
+            cast("Longs", local("items")),
+            index: local("i"),
+            value: call(rt_unbox("i64"), [local("value")])
+          ),
+          finish()
+        ]
+      ),
+      when_true(
+        test_ref("Floats", local("items")),
+        [
+          put_item("Floats",
+            cast("Floats", local("items")),
+            index: local("i"),
+            value: call(rt_unbox("f32"), [local("value")])
+          ),
+          finish()
+        ]
+      ),
+      when_true(
+        test_ref("Doubles", local("items")),
+        [
+          put_item("Doubles",
+            cast("Doubles", local("items")),
+            index: local("i"),
+            value: call(rt_unbox("f64"), [local("value")])
+          ),
+          finish()
+        ]
+      ),
+      call(rt_put(), [local("items"), local("i"), local("value")])
+    ]
+  )
+
+  define(~m, rt_vector_item(),
+    params: [slot("source", "eqref"), slot("i", "i32")],
+    results: ["eqref"],
+    body: [
+      item(vector_type(), cast(vector_type(), field("Ring", "items", of: cast("Ring", local("source")))), index: local("i"))
+    ]
+  )
+
+  define(~m, rt_array_push_ref(),
+    params: [slot("place", "eqref"), slot("value", "eqref")],
+    body: [
+      discard(call(rt_array_append("eqref"), [local("value"), call(rt_read(), [local("place")]), local("place")]))
+    ]
+  )
+
+  define_append(~m, "eqref",
+    store: call(rt_put(), [field("Ring", "items", of: local("ring")), local("i"), local("value")])
+  )

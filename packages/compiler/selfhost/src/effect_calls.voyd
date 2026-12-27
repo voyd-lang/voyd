@@ -1,0 +1,201 @@
+//! Instantiate summaries with the callback and storage arguments of a
+//! specific call. A request suspends the call's exclusive arguments until
+//! the operation resumes, even if the callee never reads those slots again.
+use src::context::World
+use src::effect_values::{
+  Access, Event, Frame, Need, Summary, Value, add_place, concrete, demand, erase_target, include,
+  issue, mapped, observe, pack, record_need, select_field, specialize, substitute_sources,
+  temporary
+}
+use src::kinds::TypeKind
+use src::names::{ after, base_name, field_key, row_spec, type_args }
+use src::operations::declared_row
+use src::places::Place
+use src::source::{ Span, has_name, prefix }
+use src::type_text::type_text
+use src::types::{ Types, describe }
+use src::program::IR
+
+pub obj Study {
+  world: World, summaries: Array<Summary>, callbacks: Set<String>, scoped: bool,
+  cleanup: bool, resolved: Array<Need>
+}
+
+pub fn instantiated(summary: Summary, inputs: Array<Value>) -> Summary
+  var result = summary
+  result.outputs = substitute_sources(summary.outputs, inputs)
+  result.needs = []
+  for item in summary.needs:
+    if item.effect.input >= 0:
+      for effect in specialize(item.effect, inputs):
+        result.needs.push(Need { prompt: item.prompt, effect, original: item.original })
+  result.events = []
+  result.accesses = []
+  for access in summary.accesses:
+    let place = mapped(access.place, inputs)
+    if place.slot >= 0:
+      result.accesses.push(Access { place, write: access.write, pending: access.pending })
+  for event in summary.events:
+    let effects = specialize(event.effect, inputs)
+    if effects.len() == 0:
+      continue
+    var loans = Array<Place>()
+    for path in event.loans:
+      add_place(~loans, mapped(path, inputs))
+    let sent = substitute_sources(event.sent, inputs)
+    for effect in effects:
+      result.events.push(Event { effect, span: event.span, loans, sent, pending: event.pending })
+  result
+
+pub fn forward(~frame: Frame, event: Event, { span: Span, held: Array<Place> = [] }) -> void
+  var loans = event.loans
+  if event.pending:
+    for loan in held:
+      add_place(~loans, loan)
+  demand(~frame, event.effect, span: span, loans: loans, sent: event.sent)
+
+pub fn call_target(~frame: Frame, study: Study, {
+  id: i32, span: Span, inputs: Array<Value>, held: Array<Place>
+}) -> Value
+  let target = study.world.targets.at(id)
+  let callee = study.summaries.at(id)
+  // Only callbacks and scopes substitute the callee's private accesses.
+  if target.decl.row.is_empty() and callee.events.is_empty() and callee.needs.is_empty() and callee.outputs.is_empty():
+    return temporary(span)
+  let summary = instantiated(callee, inputs)
+  for need in summary.needs:
+    record_need(~frame, need)
+  let row = declared_row(study.world.types.graph, target.decl, bindings: target.bindings)
+  require_declared(~frame, row, span: span, held: held, events: summary.events)
+  for event in summary.events:
+    let effect = event.effect.trait_id
+    if frame.checking and effect != "" and target.decl.explicit_row:
+      if not has_name(row, "open") and not has_name(row, effect):
+        issue(~frame, event.span, message: "Effect " + type_text(effect) + " is outside the declared effect row of " + target.decl.name)
+    forward(~frame, event, span: span, held: held)
+  var result = temporary(span)
+  result.sources = summary.outputs
+  erase_target(~result.sources)
+  result
+
+pub fn callback(~frame: Frame, study: Study, { value: IR, inputs: Array<Value> }) -> Value
+  let callee = study.summaries.at(value.slot)
+  var summary = instantiated(callee, inputs)
+  // Explicit parameters of a first-class function are not captures.
+  // Keep their cleanup obligations when the target becomes opaque.
+  if study.cleanup:
+    for event in callee.events:
+      if event.effect.cleanup != "" and event.effect.input >= inputs.len():
+        var unknown = event
+        unknown.effect.input = -1
+        summary.events.push(unknown)
+    for need in callee.needs:
+      if need.effect.input >= inputs.len():
+        var unknown = need
+        unknown.effect.input = -1
+        summary.needs.push(unknown)
+  for need in summary.needs:
+    record_need(~frame, need)
+  var result = temporary(value.span)
+  let target = study.world.targets.at(value.slot)
+  if target.decl.explicit_row:
+    let row = declared_row(study.world.types.graph, target.decl, bindings: target.bindings)
+    for effect in row:
+      // As for direct calls, a known operation satisfies its row. Adding
+      // the whole trait here would also invent unrelated resumable calls.
+      var found = false
+      for event in summary.events:
+        if event.effect.trait_id == effect:
+          found = true
+          break
+      if effect != "open" and not found:
+        include(~result.sources, [concrete(effect)])
+  for event in summary.events:
+    include(~result.sources, [event.effect])
+  include(~result.sources, summary.outputs, at: ".()")
+  for access in summary.accesses:
+    observe(~frame, access.place, write: false)
+  result
+
+pub fn invoke(~frame: Frame, fn_value: Value, { span: Span, held: Array<Place> }) -> Value
+  for source in fn_value.sources:
+    if source.field == "":
+      demand(~frame, source, span: span, loans: held)
+  var result = temporary(span)
+  result.sources = select_field(fn_value.sources, ".()")
+  result
+
+// A dynamic target can forward any callback accepted by an open
+// parameter, independently of the target's own row. Follow labeled,
+// optional, record and tuple inputs down to their callable leaves.
+pub fn forward_inputs(~frame: Frame, study: Study, {
+  formal: Array<String>, inputs: Array<Value>, start: i32, span: Span, held: Array<Place>
+}) -> void
+  var i = start
+  while i < inputs.len() and i - start < formal.len():
+    for source in inputs.at(i).sources:
+      let raw = formal.at(i - start)
+      let label = field_key(raw)
+      let ty = if label != "" then: after(raw, label.byte_len() + 1) else: raw
+      if open_input(study.world.types, ty, field: source.field):
+        var effect = source
+        effect.field = ""
+        demand(~frame, effect, span: span, loans: held)
+    i += 1
+
+fn open_input(types: Types, ty: String, { field: String }) -> bool
+  if prefix(ty, "?") and prefix(field, ".value"):
+    return open_input(types, after(ty, 1), field: after(field, 6))
+  if base_name(ty) == "#fn" and field == "":
+    let row = row_spec(ty)
+    return row == "" or has_name(type_args(row), "open")
+  let info = describe(types, ty)
+  if not (info.kind is TypeKind::Record) and not (info.kind is TypeKind::Tuple):
+    return false
+  for member in info.fields:
+    let path = "." + member.name + (if member.optional then: ".value" else: "")
+    if field == path or prefix(field, path + "."):
+      return open_input(types, member.ty, field: after(field, path.byte_len()))
+  false
+
+pub fn request(~frame: Frame, study: Study, {
+  value: IR, inputs: Array<Value>, held: Array<Place>
+}) -> Value
+  let spec = study.world.requests.at(value.slot)
+  forward_inputs(~frame, study, formal: spec.operation.params, inputs: inputs, start: 0, span: value.span, held: held)
+  let effect = concrete(spec.trait_id, operation: spec.operation.id)
+  demand(~frame, effect, span: value.span, loans: held, sent: pack(inputs))
+  temporary(value.span)
+
+pub fn dispatch_call(~frame: Frame, study: Study, {
+  value: IR, inputs: Array<Value>, held: Array<Place>
+}) -> Value
+  let dispatch = study.world.dispatches.at(value.slot)
+  forward_inputs(~frame, study, formal: dispatch.params, inputs: inputs, start: 1, span: value.span, held: held)
+  let d = study.world.types.graph.declarations.at(dispatch.requirement_index)
+  let row = declared_row(study.world.types.graph, d, bindings: dispatch.bindings)
+  var events = Array<Event>()
+  var result = temporary(value.span)
+  for id in dispatch.table.targets:
+    let target = call_target(~frame, study, id: id, span: value.span, inputs: inputs, held: held)
+    include(~result.sources, target.sources)
+    if not row.is_empty():
+      events.extend(study.summaries.at(id).events)
+  require_declared(~frame, row, span: value.span, held: held, events: events)
+  result
+
+// A row is a promise to callers even if the selected body uses fewer
+// capabilities. Keep operation-level evidence for partially handled rows.
+fn require_declared(~frame: Frame, row: Array<String>, {
+  span: Span, held: Array<Place>, events: Array<Event>
+}) -> void
+  for effect in row:
+    if effect == "open":
+      continue
+    var found = false
+    for event in events:
+      if event.effect.trait_id == effect:
+        found = true
+        break
+    if not found:
+      demand(~frame, concrete(effect), span: span, loans: held)

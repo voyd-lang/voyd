@@ -1,4 +1,0 @@
-use src::util
-
-pub fn main() -> i32
-  util::helper()

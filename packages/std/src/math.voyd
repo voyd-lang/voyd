@@ -1,15 +1,135 @@
-//! Math APIs for integer, float, interpolation, constants, and math errors.
-//! Import through `std::math` for namespaced calls (for example,
-//! `math::pow(2.0, 3.0)`), or import `math::all` to enable UFCS-style calls
-//! such as `2.0.pow(3.0)`.
-pub self::constants
-pub self::errors
-pub self::float
-pub self::int
-pub self::interpolate
+//! Numerical helpers with checked integer arithmetic.
 
-pub use self::errors::{ MathError }
-pub use self::constants::all
-pub use self::float::all
-pub use self::int::all
-pub use self::interpolate::all
+/// The ratio between a circle's circumference and its diameter.
+pub let pi = 3.141592653589793
+
+/// Euler's number.
+pub let e = 2.718281828459045
+
+/// The smaller integer.
+pub fn min(a: i32, b: i32) -> i32 = if a < b then: a else: b
+
+/// The smaller integer.
+pub fn min(a: i64, b: i64) -> i64 = if a < b then: a else: b
+
+/// The smaller value. NaN propagates and negative zero sorts first.
+@intrinsic(id: "min")
+pub fn min(a: f32, b: f32) -> f32
+
+/// The smaller value. NaN propagates and negative zero sorts first.
+@intrinsic(id: "min")
+pub fn min(a: f64, b: f64) -> f64
+
+/// The larger integer.
+pub fn max(a: i32, b: i32) -> i32 = if a > b then: a else: b
+
+/// The larger integer.
+pub fn max(a: i64, b: i64) -> i64 = if a > b then: a else: b
+
+/// The larger value. NaN propagates and positive zero sorts last.
+@intrinsic(id: "max")
+pub fn max(a: f32, b: f32) -> f32
+
+/// The larger value. NaN propagates and positive zero sorts last.
+@intrinsic(id: "max")
+pub fn max(a: f64, b: f64) -> f64
+
+/// The absolute magnitude. The most negative i32 overflows.
+pub fn abs(n: i32) -> i32 = if n < 0 then: -n else: n
+
+/// The absolute magnitude. The most negative i64 overflows.
+pub fn abs(n: i64) -> i64 = if n < 0i64 then: -n else: n
+
+/// Clear the sign bit, including on negative zero.
+@intrinsic(id: "abs")
+pub fn abs(n: f32) -> f32
+
+/// Clear the sign bit, including on negative zero.
+@intrinsic(id: "abs")
+pub fn abs(n: f64) -> f64
+
+/// Return the square root, or NaN for negative inputs.
+@intrinsic(id: "sqrt")
+pub fn sqrt(n: f32) -> f32
+
+/// Return the square root, or NaN for negative inputs.
+@intrinsic(id: "sqrt")
+pub fn sqrt(n: f64) -> f64
+
+/// Round up toward positive infinity.
+@intrinsic(id: "ceil")
+pub fn ceil(n: f32) -> f32
+
+/// Round up toward positive infinity.
+@intrinsic(id: "ceil")
+pub fn ceil(n: f64) -> f64
+
+/// Round down toward negative infinity.
+@intrinsic(id: "floor")
+pub fn floor(n: f32) -> f32
+
+/// Round down toward negative infinity.
+@intrinsic(id: "floor")
+pub fn floor(n: f64) -> f64
+
+/// Discard the fractional part, rounding toward zero.
+@intrinsic(id: "trunc")
+pub fn trunc(n: f32) -> f32
+
+/// Discard the fractional part, rounding toward zero.
+@intrinsic(id: "trunc")
+pub fn trunc(n: f64) -> f64
+
+/// Round to the nearest integer, choosing the even result for exact ties.
+@intrinsic(id: "nearest")
+pub fn round_ties_even(n: f32) -> f32
+
+/// Round to the nearest integer, choosing the even result for exact ties.
+@intrinsic(id: "nearest")
+pub fn round_ties_even(n: f64) -> f64
+
+/// Test for a NaN result.
+pub fn is_nan(n: f32) -> bool = n != n
+
+/// Test for a NaN result.
+pub fn is_nan(n: f64) -> bool = n != n
+
+/// Exclude positive and negative infinity and NaN.
+pub fn is_finite(n: f32) -> bool = n - n == 0.0f32
+
+/// Exclude positive and negative infinity and NaN.
+pub fn is_finite(n: f64) -> bool = n - n == 0.0
+
+/// Restrict a value to the closed interval from min to max.
+pub fn clamp(n: i32, { min low: i32, max high: i32 }) -> i32
+  assert(low <= high, "Inverted clamp bounds")
+  min(max(n, low), high)
+
+/// Restrict a value to the closed interval from min to max.
+pub fn clamp(n: i64, { min low: i64, max high: i64 }) -> i64
+  assert(low <= high, "Inverted clamp bounds")
+  min(max(n, low), high)
+
+/// Restrict a value to an ordered interval. Reject NaN bounds.
+pub fn clamp(n: f32, { min low: f32, max high: f32 }) -> f32
+  assert(low <= high, "Invalid clamp bounds")
+  min(max(n, low), high)
+
+/// Restrict a value to an ordered interval. Reject NaN bounds.
+pub fn clamp(n: f64, { min low: f64, max high: f64 }) -> f64
+  assert(low <= high, "Invalid clamp bounds")
+  min(max(n, low), high)
+
+/// Linear interpolation. A fraction outside 0 through 1 extrapolates.
+pub fn lerp(start: f64, { to end: f64, at fraction: f64 }) -> f64
+  start * (1.0 - fraction) + end * fraction
+
+/// Euclid's algorithm. The result for two zero inputs is zero.
+pub fn gcd(left: i32, right: i32) -> i32
+  var a = left
+  var b = right
+  while b != 0:
+    if b == -1:
+      return 1
+    (a, b) = (b, a % b)
+  abs(a)

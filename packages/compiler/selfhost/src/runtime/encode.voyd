@@ -1,0 +1,128 @@
+//! Encode the runtime's WasmGC instruction set. Label depths count all
+//! enclosing control instructions including anonymous if expressions.
+use src::binary::{ float_bytes, signed, unsigned }
+use src::float_literal::float_bits
+use src::runtime::declarations::Routine
+use src::runtime::indices::{ Index, add, heap, index_of, value_type }
+use src::runtime::instructions::Inst
+use src::source::prefix
+
+pub obj Pool { names: Array<String>, ids: Dict<String, i32>, references: ByteBuffer }
+pub obj Scope { index: Index, locals: Dict<String, i32>, labels: Array<String> }
+
+pub fn scope(index: Index) -> Scope
+  Scope { index, locals: Dict<String, i32>(), labels: [] }
+
+pub fn body(~pool: Pool, f: Routine, { index: Index }) -> Bytes
+  var out = ByteBuffer()
+  var s = scope(index)
+  for param in f.params:
+    add(~s.locals, param.name)
+  unsigned(~out, f.locals.len())
+  for slot in f.locals:
+    add(~s.locals, slot.name)
+    out.push(1)
+    value_type(~out, slot.ty, index: index)
+  sequence(~out, ~pool, instructions: f.body, context: s)
+  out.push(11)
+  out.as_bytes()
+
+fn sequence(~out: ByteBuffer, ~pool: Pool, { instructions: Array<Inst>, context: Scope }) -> void
+  for entry in instructions:
+    encode(~out, ~pool, ins: entry, context: context)
+
+fn intern(~pool: Pool, name: String) -> i32
+  let id = pool.ids[name] ?? -1
+  if id >= 0:
+    return id
+  if name.contains("\0"):
+    panic("Invalid runtime string")
+  let next = pool.names.len()
+  pool.names.push(name)
+  pool.ids[name] = next
+  next
+
+fn depth(labels: Array<String>, name: String) -> i32
+  var i = labels.len()
+  while i > 0:
+    i -= 1
+    if labels.at(i) == name:
+      return labels.len() - i - 1
+  panic("Unbound Wasm label " + name)
+
+pub fn encode(~out: ByteBuffer, ~pool: Pool, { ins: Inst, context: Scope }) -> void
+  let op = ins.op
+  let name = ins.name
+  let index = context.index
+  if op == -2:
+    return
+  if op == -1:
+    out.push(65)
+    // Keep the object executable. The linker can renumber only these
+    // i32.const operands, leaving unrelated integer constants untouched.
+    unsigned(~pool.references, out.len())
+    signed(~out, to_i64(intern(~pool, name)))
+    return
+  if op >= 2 and op <= 4:
+    if op == 4:
+      encode(~out, ~pool, ins: ins.args.at(0), context: context)
+    out.push(op)
+    value_type(~out, ins.member, index: index)
+    var inner = context
+    inner.labels.push(name)
+    if op == 4:
+      sequence(~out, ~pool, instructions: ins.args.at(1).args, context: inner)
+      let other = ins.args.at(2).args
+      if not other.is_empty():
+        out.push(5)
+        sequence(~out, ~pool, instructions: other, context: inner)
+    else:
+      sequence(~out, ~pool, instructions: ins.args, context: inner)
+    out.push(11)
+    return
+  if op == 280:
+    encode(~out, ~pool, ins: ins.args.at(0), context: context)
+    out.push(251)
+    out.push(24)
+    out.push(0)
+    unsigned(~out, depth(context.labels, name))
+    heap(~out, ins.member, index: index)
+    heap(~out, ins.target, index: index)
+    return
+  sequence(~out, ~pool, instructions: ins.args, context: context)
+  if op >= 256:
+    out.push(if op < 512 then: 251 else: 252)
+    unsigned(~out, bit_and(op, 0xff))
+  else:
+    out.push(op)
+  if
+    op == 12 or op == 13: unsigned(~out, depth(context.labels, name))
+    op == 16 or op == 18: unsigned(~out, index_of(index.functions, name))
+    op == 19:
+      unsigned(~out, index_of(index.heaps, ins.member))
+      unsigned(~out, index_of(index.tables, name))
+    op == 28:
+      out.push(1)
+      out.push(109)
+    op >= 32 and op <= 34: unsigned(~out, index_of(context.locals, name))
+    op == 35 or op == 36: unsigned(~out, index_of(index.globals, name))
+    op == 65 or op == 66: signed(~out, ins.value)
+    op == 67 or op == 68: floating(~out, name, single: op == 67)
+    op == 208 or op == 276 or op == 278 or op == 279: heap(~out, name, index: index)
+    op == 521: unsigned(~out, index_of(index.segments, name))
+    op == 528: unsigned(~out, index_of(index.tables, name))
+    op >= 256 and op != 271:
+      let id = index_of(index.heaps, name)
+      unsigned(~out, id)
+      if
+        op == 258 or op == 261: unsigned(~out, index_of(index.fields.at(id), ins.member))
+        op == 264: unsigned(~out, ins.args.len())
+        op == 265: unsigned(~out, index_of(index.segments, ins.member))
+        op == 273: unsigned(~out, id)
+
+fn floating(~out: ByteBuffer, text: String, { single: bool }) -> void
+  let bits = if text == "inf":
+    if single then: 0x7f800000i64 else: 0x7ff0000000000000i64
+  else:
+    float_bits(text, narrow: single)
+  float_bytes(~out, bits, single: single, negative: prefix(text, "-"))

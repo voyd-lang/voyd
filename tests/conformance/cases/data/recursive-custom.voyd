@@ -1,0 +1,15 @@
+use std::data::{ CustomDto, CustomDtoError }
+use std::meta::shape_of
+
+obj Token { pub id: i32 }
+
+impl CustomDto<Token, Token> for Token
+  fn write(value: Token) -> Token
+    value
+
+  fn read(value: Token) -> Result<Token, CustomDtoError>
+    Ok { value }
+
+pub fn main() -> i32
+  let description = shape_of<Token>()
+  0

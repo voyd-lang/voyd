@@ -1,0 +1,14 @@
+pub obj Point<T> { value: T }
+pub trait Distance
+  fn distance(self) -> i32
+
+impl Point<i32>
+  fn init({ value: i32 }) -> Point<i32>
+    Point<i32> { value: value + 1 }
+
+impl Distance for Point<i32>
+  fn distance(self) -> i32
+    self.value
+
+pub fn make<T>(value: T) -> Point<T>
+  Point<T> { value }

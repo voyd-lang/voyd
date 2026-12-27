@@ -1,0 +1,6 @@
+@capability(id: "example.counter")
+pub trait Counter
+  fn read(self) -> i32
+
+pub fn main(): Counter -> i32
+  Counter::read() + 1

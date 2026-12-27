@@ -1,29 +1,41 @@
 #!/usr/bin/env node
-import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { spawnSync } from "node:child_process";
+import { existsSync, realpathSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import pkg from "../package.json" with { type: "json" };
+import { launch } from "./launch.js";
 
-const here = dirname(fileURLToPath(import.meta.url));
-const srcCli = resolve(here, "../src/cli.ts");
-const distCli = resolve(here, "../dist/cli.js");
-
-if (existsSync(srcCli)) {
-  const child = spawn(
-    process.execPath,
-    [
-      "--import",
-      "tsx",
-      "--conditions=development",
-      srcCli,
-      ...process.argv.slice(2),
-    ],
-    { stdio: "inherit" },
-  );
-
-  child.on("exit", (code) => process.exit(code ?? 1));
-} else if (existsSync(distCli)) {
-  await import(pathToFileURL(distCli).href);
+const checkout = pkg.voydGitDir && activeCheckout(pkg.voydGitDir);
+if (checkout && process.env.VOYD_USE_DIST !== "1") {
+  // Use the selected tree's launcher, tsconfig and dependencies together.
+  await import(pathToFileURL(join(checkout, "apps/cli/bin/vt.js")).href);
 } else {
-  throw new Error("Could not find src or dist CLI entry for vt.");
+  await launch({ preferSource: true });
+}
+
+function activeCheckout(gitDir) {
+  let root = realpathSync(process.cwd());
+  while (!existsSync(join(root, ".git"))) {
+    if (dirname(root) === root) return;
+    root = dirname(root);
+  }
+
+  // Never run a lookalike launcher in an arbitrary project. Ask the
+  // installing repository which paths it currently has registered.
+  const list = spawnSync(
+    "git",
+    ["--git-dir", gitDir, "worktree", "list", "--porcelain", "-z"],
+    { cwd: gitDir, encoding: "utf8" },
+  );
+  if (list.status !== 0) return;
+  for (const record of list.stdout.split("\0\0")) {
+    const [path, ...fields] = record.split("\0");
+    if (
+      !path.startsWith("worktree ") ||
+      fields.some((f) => f.startsWith("prunable"))
+    )
+      continue;
+    if (resolve(path.slice("worktree ".length)) === root) return root;
+  }
 }

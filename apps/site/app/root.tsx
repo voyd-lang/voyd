@@ -41,19 +41,6 @@ const MOBILE_NAV_LINK_CLASS =
 const isThemePreference = (value: string | null): value is ThemePreference =>
   value === "light" || value === "dark" || value === "system";
 
-const applyThemePreference = (preference: ThemePreference) => {
-  if (typeof document === "undefined") {
-    return;
-  }
-
-  if (preference === "system") {
-    document.documentElement.removeAttribute("data-theme");
-    return;
-  }
-
-  document.documentElement.setAttribute("data-theme", preference);
-};
-
 const getStoredThemePreference = (): ThemePreference => {
   if (typeof window === "undefined") {
     return "system";
@@ -137,14 +124,14 @@ export const links: Route.LinksFunction = () => [
 export function Layout({ children }: { children: React.ReactNode }) {
   const stdDocsPath = useHref("/std/");
   const location = useLocation();
-  const [themePreference, setThemePreference] =
-    useState<ThemePreference>("system");
+  const [themePreference, setThemePreference] = useState<ThemePreference>();
+  // The inline script applies the stored theme before the first paint.
+  // Match that attribute while the toggle still shows its prerendered value.
+  const theme = themePreference ?? getStoredThemePreference();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   useEffect(() => {
-    const resolvedPreference = getStoredThemePreference();
-    setThemePreference(resolvedPreference);
-    applyThemePreference(resolvedPreference);
+    setThemePreference(getStoredThemePreference());
   }, []);
 
   useEffect(() => {
@@ -154,11 +141,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const onThemeChange = (next: ThemePreference) => {
     setThemePreference(next);
     setStoredThemePreference(next);
-    applyThemePreference(next);
   };
 
   return (
-    <html lang="en">
+    <html lang="en" data-theme={theme === "system" ? undefined : theme}>
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -206,7 +192,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
                     Std Docs
                   </a>
                 </nav>
-                <ThemeToggle value={themePreference} onChange={onThemeChange} />
+                <ThemeToggle
+                  value={themePreference ?? "system"}
+                  onChange={onThemeChange}
+                />
               </div>
             </div>
 
@@ -235,7 +224,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
               </nav>
 
               <div className="rounded-xl border border-[var(--site-border)] bg-[var(--site-surface)] p-2">
-                <ThemeToggle value={themePreference} onChange={onThemeChange} />
+                <ThemeToggle
+                  value={themePreference ?? "system"}
+                  onChange={onThemeChange}
+                />
               </div>
             </div>
           </div>

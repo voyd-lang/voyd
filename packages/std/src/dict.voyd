@@ -1,757 +1,161 @@
-//! Hash-map style dictionary collection.
-//!
-//! Provides key/value storage with entry APIs, merge helpers, and iteration utilities.
-//! Keys must implement `DictKey<K>` to supply hash and equality behavior.
+//! A value map keyed by stable equality and hashing.
 
-use std::array::{ Array, new_array_unchecked }
-use std::fixed_array::fns::{ new_fixed_array }
-use std::math::{ MathError, mod_euclid, next_power_of_two }
-use std::optional::types::all
-use std::string::type::String
 use std::subscript::{ SubscriptRead, SubscriptWrite }
 
-/// Key behavior required by `Dict<K, V>`.
-///
-/// Implementors define stable hashing and equality for dictionary lookups.
-pub trait DictKey<K>
-  /// Returns a hash used to choose the key bucket.
-  @isolated
-  fn dict_hash(self): () -> i32
+/// One key and its associated value in a traversal snapshot.
+pub obj DictEntry<K, V> { key: K, value: V }
 
-  /// Returns true when this key equals `other`.
-  @isolated
-  fn dict_eq(self, other: K): () -> bool
+/// Choose how to handle equal keys while building a dictionary.
+pub union DuplicatePolicy
+  Reject
+  KeepFirst
+  KeepLast
 
-/// Entry handle for conditional dictionary updates.
-///
-/// Use this value with `or_insert`, `or_insert_with`, and `and_modify`.
-pub obj DictEntry<K, V> {
-  /// Dictionary being accessed by this entry handle.
-  api dict: Dict<K, V>,
-  /// Associated key for this entry.
-  api key: K
-}
+/// The first repeated key encountered under DuplicatePolicy::Reject.
+pub obj DuplicateKey<K> { key: K }
 
-/// Result of removing a value through a dictionary entry.
-pub obj DictEntryRemove<K, V> {
-  /// Dictionary after the removal.
-  api dict: Dict<K, V>,
-  /// Removed value, when the entry existed.
-  api value: Optional<V>
-}
+/// A dictionary requires stable equality and hashing for its keys.
+/// Traverse as a Sequence<DictEntry<K, V>> or use collect() for an array
+/// of entries. Order is unspecified. Full traversal can scan all capacity.
+@intrinsic(id: "dict")
+pub obj Dict<K: Eq<K> & Hash<K>, V> {}
 
-/// Mutable dictionary with hash-bucket storage.
-///
-/// Stores values by key and preserves only one value per key.
-pub obj Dict<K, V> {
-  buckets: FixedArray<Array<DictPair<K, V>>>,
-  count: i32
-}
+impl<K: Eq<K> & Hash<K>, V> Dict<K, V>
+  /// Construct an empty dictionary.
+  @intrinsic(id: "dict_new")
+  fn init() -> Dict<K, V>
 
-obj DictPair<K, V> {
-  key: K,
-  value: V
-}
+  /// Start empty with space for at least capacity distinct keys.
+  /// Negative capacities panic.
+  @intrinsic(id: "dict_capacity_new")
+  fn init({ capacity: i32 }) -> Dict<K, V>
 
-obj BucketDeleteResult<K, V> {
-  bucket: Array<DictPair<K, V>>,
-  deleted: bool
-}
+  /// Build from one traversal. Reject stops at the first duplicate.
+  /// KeepLast replaces the value and keeps the original key representative.
+  fn from_entries(entries: Sequence<DictEntry<K, V>>, { on_duplicate policy: DuplicatePolicy }) -> Result<Dict<K, V>, DuplicateKey<K>>
+    var result = Dict<K, V>()
+    for entry in entries:
+      match policy
+        KeepLast:
+          result[entry.key] = entry.value
+        KeepFirst:
+          result.try_insert(entry.key, entry.value)
+          void
+        Reject:
+          if not result.try_insert(entry.key, entry.value):
+            return Err { error: DuplicateKey { key: entry.key } }
+    Ok { value: result }
 
-impl<K: DictKey<K>, V> Dict<K, V>
-  /// Creates an empty dictionary.
-  @result(fresh)
-  api fn init() -> Dict<K, V>
-    Dict<K, V> { buckets: new_buckets<K, V>(16), count: 0 }
+  /// Count the keys currently stored.
+  @intrinsic(id: "dict_len")
+  fn len(self) -> i32
 
-  /// Creates an empty dictionary sized for an expected entry count.
-  ///
-  /// Capacity is clamped to safe bounds and rounded up for bucket growth behavior.
-  @result(fresh)
-  api fn with_capacity(
-    /// Estimated number of entries to store.
-    capacity: i32
-  ) -> Dict<K, V>
-    let bucket_count = bucket_count_for_capacity(capacity)
-    Dict<K, V> { buckets: new_buckets<K, V>(bucket_count), count: 0 }
+  /// Test whether this dictionary has no entries.
+  fn is_empty(self) -> bool
+    self.len() == 0
 
-  /// Returns the number of stored elements.
-  api fn len(self) -> i32
-    self.count
+  /// Check for a key without reading its payload.
+  @intrinsic(id: "dict_contains")
+  fn contains(self, key: K) -> bool
 
-  /// Returns true when no values are stored.
-  api fn is_empty(self) -> bool
-    self.count == 0
+  /// Read the value for a key, if present. A stored None gives Some(None).
+  @intrinsic(id: "dict_get")
+  fn get(self, key: K) -> Optional<V>
 
-  /// Returns true when the dictionary currently stores `key`.
-  api fn contains(
-    self,
-    /// Key to look up.
-    key: K
-  ) -> bool
-    if self.count == 0:
+  /// Insert or replace a value and continue a chain on this dictionary.
+  /// Replacing the value keeps the existing key.
+  @intrinsic(id: "dict_set")
+  fn set(~self, key: K, value: V) -> ~self
+
+  /// Insert a new key in one lookup. Leave existing entries untouched.
+  @intrinsic(id: "dict_try_insert")
+  fn try_insert(~self, key: K, value: V) -> bool
+
+  /// Call make only on a miss. The receiver stays exclusively lent while
+  /// make runs, including across handled effects.
+  fn try_insert_with(~self, key: K, make: fn() -> V): (open) -> bool
+    let pending = vacant(self, key)
+    if pending == 0i64:
       return false
+    let value = make()
+    fill_vacant(~self, pending, key, value)
+    true
 
-    let bucket_count = __array_len(self.buckets)
-    let bucket_index = bucket_index_for_key(bucket_count, key)
-    let bucket = __array_get(self.buckets, bucket_index)
-    find_entry_index_in_bucket(bucket, key) >= 0
+  /// Lend the stored value for a synchronous in-place edit. Return false
+  /// on a miss. A panic does not roll back in-place mutations.
+  @intrinsic(id: "dict_update")
+  fn update(~self, key: K, edit: fn(~V): () -> void) -> bool
 
-  /// Returns the value for `key`, or `None` when absent.
-  api fn get(
-    self,
-    /// Key to look up.
-    key: K
-  ) -> Optional<V>
-    if self.count == 0:
-      return None {}
+  /// Use the stored value or call default once on a miss, then edit once.
+  /// Both callbacks run synchronously with exclusive access to this dictionary.
+  /// Insert on normal return. A panic can leave changes to an existing value.
+  @intrinsic(id: "dict_update_or_insert")
+  fn update_or_insert(~self, key: K, { default make: fn(): () -> V }, edit: fn(~V): () -> void) -> void
 
-    let bucket_count = __array_len(self.buckets)
-    let bucket_index = bucket_index_for_key(bucket_count, key)
-    let bucket = __array_get(self.buckets, bucket_index)
-    let entry_index = find_entry_index_in_bucket(bucket, key)
-    if entry_index < 0:
-      return None {}
+  /// Remove an entry, returning its previous value.
+  @intrinsic(id: "dict_remove")
+  fn remove(~self, key: K) -> Optional<V>
 
-    let storage = bucket.raw_storage()
-    let entry = __array_get(storage, entry_index)
-    Some<V> { value: entry.value }
+  /// Remove the entries, reusing unshared capacity.
+  @intrinsic(id: "table_clear")
+  fn clear(~self) -> void
 
-  /// Inserts a value and returns true when the key was not already present.
-  @access(staged: self)
-  api fn insert(~self, key: K, value: V) -> bool
-    self.set_owned(key, value)
+  /// Shrink excess capacity after deletions. This can change iteration order.
+  @intrinsic(id: "table_compact")
+  fn compact(~self) -> void
 
-  /// Inserts or replaces the value for a key.
-  @access(staged: self)
-  api fn set(
-    ~self,
-    /// Key to insert or update.
-    key: K,
-    /// Value to store at `key`.
-    value: V
-  ) -> ~self
-    let _ = self.set_owned(key, value)
-    self
+  /// Copy all keys in traversal order. Scans capacity and allocates len() items.
+  @intrinsic(id: "dict_keys")
+  fn keys(self) -> Array<K>
 
-  /// Updates storage owned exclusively by this dictionary.
-  @access(staged: self)
-  fn set_owned(~self, key: K, value: V) -> bool
-    self.set_entry_owned(DictPair<K, V> { key, value })
+  /// Copy all values, aligned with keys() while the dictionary is unchanged.
+  @intrinsic(id: "dict_values")
+  fn values(self) -> Array<V>
 
-  fn find_entry_index(self, bucket_index: i32, key: K) -> i32
-    let bucket = __array_get(self.buckets, bucket_index)
-    let storage = bucket.storage
-    var index = 0
-    while index < bucket.count:
-      let entry = __array_get(storage, index)
-      if key_equals(entry.key, key):
-        return index
-      index = index + 1
-    -1
+  /// Snapshot the dictionary and read only keys as iteration advances.
+  fn lazy_keys(self) -> Sequence<K>
+    DictKeys { items: self, slot: 0 }
 
-  @access(staged: self)
-  fn set_entry_owned(~self, entry: DictPair<K, V>) -> bool
-    let bucket_count = __array_len(self.buckets)
-    let bucket_index = bucket_index_for_key(bucket_count, entry.key)
-    let bucket = __array_get(self.buckets, bucket_index)
-    let bucket_storage = bucket.storage
-    let bucket_len = bucket.count
-    let entry_index = self.find_entry_index(bucket_index, entry.key)
-    let inserted = entry_index < 0
-    let next_count = if inserted then: bucket_len + 1 else: bucket_len
-    let next_storage = new_fixed_array<DictPair<K, V>>(next_count)
-    __array_copy(next_storage, {
-      from: bucket_storage,
-      to_index: 0,
-      from_index: 0,
-      count: bucket_len
-    })
-    let write_index = if inserted then: bucket_len else: entry_index
-    __array_set(next_storage, write_index, entry)
-    let next_bucket = new_array_unchecked<DictPair<K, V>>({ from: next_storage })
-    __array_set(self.buckets, bucket_index, next_bucket)
-    if inserted:
-      self.count = self.count + 1
-      if should_grow(self.count, bucket_count):
-        rehash_owned(~self, bucket_count * 2)
-    inserted
+  /// Snapshot the dictionary and read only values as iteration advances.
+  fn lazy_values(self) -> Sequence<V>
+    DictValues { items: self, slot: 0 }
 
-  /// Returns a dictionary with `key` inserted or updated.
-  @result(fresh)
-  api fn setting(self, key: K, value: V) -> Dict<K, V>
-    self.with_set(key, value)
+// A pending insertion contains only the hash and a vacant slot number.
+// It never escapes try_insert_with or points into resizable storage.
+@intrinsic(id: "dict_vacant")
+fn vacant<K: Eq<K> & Hash<K>, V>(items: Dict<K, V>, key: K) -> i64
 
-  /// Returns a dictionary without `key`.
-  @result(fresh)
-  api fn removing(self, key: K) -> Dict<K, V>
-    self.with_deleted(key)
+@intrinsic(id: "dict_fill_vacant")
+fn fill_vacant<K: Eq<K> & Hash<K>, V>(~items: Dict<K, V>, pending: i64, key: K, value: V) -> void
 
-  /// Returns an independently mutable copy of this dictionary.
-  @result(fresh)
-  api fn copied(self) -> Dict<K, V>
-    Dict<K, V> {
-      buckets: copy_buckets(self.buckets),
-      count: self.count
-    }
-
-  @access(staged: self)
-  fn publish_owned(~self, next: Dict<K, V>) -> void
-    let buckets = next.buckets
-    let count = next.count
-    self.buckets = buckets
-    self.count = count
-
-  /// Removes and returns a value when present.
-  @access(staged: self)
-  api fn remove(~self, key: K) -> Optional<V>
-    if self.count == 0:
-      return None {}
-
-    let bucket_count = __array_len(self.buckets)
-    let bucket_index = bucket_index_for_key(bucket_count, key)
-    let bucket = __array_get(self.buckets, bucket_index)
-    let bucket_storage = bucket.storage
-    let bucket_len = bucket.count
-    let entry_index = self.find_entry_index(bucket_index, key)
-    if entry_index < 0:
-      return None {}
-
-    let entry = __array_get(bucket_storage, entry_index)
-    let next_count = bucket_len - 1
-    let next_storage = new_fixed_array<DictPair<K, V>>(next_count)
-    __array_copy(next_storage, {
-      from: bucket_storage,
-      to_index: 0,
-      from_index: 0,
-      count: entry_index
-    })
-    __array_copy(next_storage, {
-      from: bucket_storage,
-      to_index: entry_index,
-      from_index: entry_index + 1,
-      count: next_count - entry_index
-    })
-    let next_bucket = new_array_unchecked<DictPair<K, V>>({ from: next_storage })
-    __array_set(self.buckets, bucket_index, next_bucket)
-    self.count = self.count - 1
-    Some<V> { value: entry.value }
-
-  /// Removes all stored values.
-  api fn clear(~self) -> void
-    if self.count == 0:
-      return void
-
-    let bucket_count = __array_len(self.buckets)
-    self.buckets = new_buckets<K, V>(bucket_count)
-    self.count = 0
-
-  /// Returns all dictionary keys.
-  @result(fresh)
-  api fn keys(self) -> Array<K>
-    if self.count == 0:
-      return Array<K>::with_capacity(0)
-
-    let ~out = Array<K>::with_capacity(self.count)
-    let bucket_count = __array_len(self.buckets)
-    var bucket_index = 0
-    while bucket_index < bucket_count:
-      let bucket = __array_get(self.buckets, bucket_index)
-      let storage = bucket.raw_storage()
-      let len = bucket.len()
-      var index = 0
-      while index < len:
-        let entry = __array_get(storage, index)
-        out.push(entry.key)
-        index = index + 1
-      bucket_index = bucket_index + 1
-    out
-
-  /// Returns dictionary values.
-  @result(fresh)
-  api fn values(self) -> Array<V>
-    if self.count == 0:
-      return Array<V>::with_capacity(0)
-
-    let ~out = Array<V>::with_capacity(self.count)
-    let bucket_count = __array_len(self.buckets)
-    var bucket_index = 0
-    while bucket_index < bucket_count:
-      let bucket = __array_get(self.buckets, bucket_index)
-      let storage = bucket.raw_storage()
-      let len = bucket.len()
-      var index = 0
-      while index < len:
-        let entry = __array_get(storage, index)
-        out.push(entry.value)
-        index = index + 1
-      bucket_index = bucket_index + 1
-    out
-
-  /// Returns dictionary entries as key-value tuples.
-  @result(fresh)
-  api fn entries(self) -> Array<(K, V)>
-    if self.count == 0:
-      return Array<(K, V)>::with_capacity(0)
-
-    let ~out = Array<(K, V)>::with_capacity(self.count)
-    let bucket_count = __array_len(self.buckets)
-    var bucket_index = 0
-    while bucket_index < bucket_count:
-      let bucket = __array_get(self.buckets, bucket_index)
-      let storage = bucket.raw_storage()
-      let len = bucket.len()
-      var index = 0
-      while index < len:
-        let entry = __array_get(storage, index)
-        out.push((entry.key, entry.value))
-        index = index + 1
-      bucket_index = bucket_index + 1
-    out
-
-  /// Invokes a callback for each element.
-  api fn each(self, f: (key: K, value: V) -> void) -> void
-    if self.count == 0:
-      return void
-
-    let bucket_count = __array_len(self.buckets)
-    var bucket_index = 0
-    while bucket_index < bucket_count:
-      let bucket = __array_get(self.buckets, bucket_index)
-      let storage = bucket.raw_storage()
-      let len = bucket.len()
-      var index = 0
-      while index < len:
-        let entry = __array_get(storage, index)
-        f(entry.key, entry.value)
-        index = index + 1
-      bucket_index = bucket_index + 1
-
-  /// Appends values from another dictionary.
-  @access(staged: self)
-  api fn extend(~self, other: Dict<K, V>) -> void
-    let snapshot = other.entries()
-    let ~next = self.copied()
-    var index = 0
-    while index < snapshot.len():
-      let entry = snapshot.at(index)
-      let _ = next.set_owned(entry.0, entry.1)
-      index = index + 1
-    self.publish_owned(next)
-
-  /// Returns a new dictionary containing entries from both inputs.
-  api fn merged(self, other: Dict<K, V>) -> Dict<K, V>
-    self.merged(
-      other,
-      (_key: K, _left: V, right: V) -> V => right
-    )
-
-  /// Returns a new dictionary containing entries from both inputs.
-  ///
-  /// If a key appears in both dictionaries, `resolve` chooses the output value.
-  api fn merged(
-    self,
-    /// Dictionary whose entries are merged into `self`.
-    other: Dict<K, V>,
-    /// Conflict resolver receiving key, existing value, and incoming value.
-    resolve: (key: K, left: V, right: V) : () -> V
-  ) -> Dict<K, V>
-    if other.count == 0:
-      return self.copied()
-
-    let max_count =
-      if self.count > 2147483647 - other.count
-        then: 2147483647
-        else: self.count + other.count
-    let output_bucket_count = bucket_count_for_capacity(max_count)
-    let ~output_buckets = new_fixed_array<Array<DictPair<K, V>>>(output_bucket_count)
-    initialize_buckets(~output_buckets)
-    let ~output = Dict<K, V> { buckets: output_buckets, count: 0 }
-
-    let self_bucket_count = __array_len(self.buckets)
-    var bucket_index = 0
-    while bucket_index < self_bucket_count:
-      let bucket = __array_get(self.buckets, bucket_index)
-      let storage = bucket.raw_storage()
-      let len = bucket.len()
-      var index = 0
-      while index < len:
-        let entry = __array_get(storage, index)
-        let _ = output.set_entry_owned(entry)
-        index = index + 1
-      bucket_index = bucket_index + 1
-
-    let other_bucket_count = __array_len(other.buckets)
-    bucket_index = 0
-    while bucket_index < other_bucket_count:
-      let bucket = __array_get(other.buckets, bucket_index)
-      let storage = bucket.raw_storage()
-      let len = bucket.len()
-      var index = 0
-      while index < len:
-        let entry = __array_get(storage, index)
-        match(output.get(entry.key))
-          Some<V> { value: left }:
-            let next_entry = DictPair<K, V> {
-              key: entry.key,
-              value: resolve(entry.key, left, entry.value)
-            }
-            let _ = output.set_entry_owned(next_entry)
-          None:
-            let _ = output.set_entry_owned(entry)
-        index = index + 1
-      bucket_index = bucket_index + 1
-    output
-
-  /// Transforms each value and keeps the original keys.
-  api fn map<U>(self, f: (key: K, value: V) -> U) -> Dict<K, U>
-    if self.count == 0:
-      return Dict<K, U>::init()
-
-    let output_bucket_count = bucket_count_for_capacity(self.count)
-    let ~output_buckets = new_fixed_array<Array<DictPair<K, U>>>(output_bucket_count)
-    initialize_buckets(~output_buckets)
-    let ~output = Dict<K, U> { buckets: output_buckets, count: 0 }
-    let bucket_count = __array_len(self.buckets)
-    var bucket_index = 0
-    while bucket_index < bucket_count:
-      let bucket = __array_get(self.buckets, bucket_index)
-      let storage = bucket.raw_storage()
-      let len = bucket.len()
-      var index = 0
-      while index < len:
-        let entry = __array_get(storage, index)
-        let next_entry = DictPair<K, U> {
-          key: entry.key,
-          value: f(entry.key, entry.value)
-        }
-        let _ = output.set_entry_owned(next_entry)
-        index = index + 1
-      bucket_index = bucket_index + 1
-    output
-
-  /// Returns a collection containing only values that satisfy the predicate.
-  @result(fresh)
-  api fn filter(self, pred: (key: K, value: V) -> bool) -> Dict<K, V>
-    if self.count == 0:
-      return self.copied()
-
-    let output_bucket_count = bucket_count_for_capacity(self.count)
-    let ~output_buckets = new_fixed_array<Array<DictPair<K, V>>>(output_bucket_count)
-    initialize_buckets(~output_buckets)
-    let ~output = Dict<K, V> { buckets: output_buckets, count: 0 }
-    let bucket_count = __array_len(self.buckets)
-    var bucket_index = 0
-    while bucket_index < bucket_count:
-      let bucket = __array_get(self.buckets, bucket_index)
-      let storage = bucket.raw_storage()
-      let len = bucket.len()
-      var index = 0
-      while index < len:
-        let entry = __array_get(storage, index)
-        if pred(entry.key, entry.value):
-          let _ = output.set_entry_owned(entry)
-        index = index + 1
-      bucket_index = bucket_index + 1
-    output
-
-  /// Returns an entry handle for in-place updates on a specific key.
-  api fn entry(self, key: K) -> DictEntry<K, V>
-    DictEntry<K, V> { dict: self, key: key }
-
-  @result(fresh)
-  fn with_set(self, key: K, value: V) -> Dict<K, V>
-    let bucket_count = __array_len(self.buckets)
-    let bucket_index = bucket_index_for_key(bucket_count, key)
-    let bucket = __array_get(self.buckets, bucket_index)
-    let bucket_storage = bucket.storage
-    let bucket_len = bucket.count
-    var entry_index = -1
-    var index = 0
-    while index < bucket_len:
-      let candidate = __array_get(bucket_storage, index)
-      if key_equals(candidate.key, key):
-        entry_index = index
-        break
-      index = index + 1
-    let inserted = entry_index < 0
-    let next_bucket_count = if inserted then: bucket_len + 1 else: bucket_len
-    let next_bucket_storage = new_fixed_array<DictPair<K, V>>(next_bucket_count)
-    __array_copy(next_bucket_storage, {
-      from: bucket_storage,
-      to_index: 0,
-      from_index: 0,
-      count: bucket_len
-    })
-    let write_index = if inserted then: bucket_len else: entry_index
-    __array_set(
-      next_bucket_storage,
-      write_index,
-      DictPair<K, V> { key, value }
-    )
-    let ~next_buckets = new_fixed_array<Array<DictPair<K, V>>>(bucket_count)
-    __array_copy(next_buckets, {
-      from: self.buckets,
-      to_index: 0,
-      from_index: 0,
-      count: bucket_count
-    })
-    let next_bucket = new_array_unchecked<DictPair<K, V>>({
-      from: next_bucket_storage
-    })
-    __array_set(next_buckets, bucket_index, next_bucket)
-    Dict<K, V> {
-      buckets: next_buckets,
-      count: if inserted then: self.count + 1 else: self.count
-    }
-
-  @result(fresh)
-  fn with_deleted(self, key: K) -> Dict<K, V>
-    let bucket_count = __array_len(self.buckets)
-    let bucket_index = bucket_index_for_key(bucket_count, key)
-    let bucket = __array_get(self.buckets, bucket_index)
-    let result = delete_from_bucket(bucket, key)
-    let ~next_buckets = new_fixed_array<Array<DictPair<K, V>>>(bucket_count)
-    __array_copy(next_buckets, {
-      from: self.buckets,
-      to_index: 0,
-      from_index: 0,
-      count: bucket_count
-    })
-    if result.deleted:
-      __array_set(next_buckets, bucket_index, result.bucket)
-      return Dict<K, V> { buckets: next_buckets, count: self.count - 1 }
-    Dict<K, V> { buckets: next_buckets, count: self.count }
-
-impl<K: DictKey<K>, V> DictEntry<K, V>
-  /// Inserts the default value when the entry is vacant and returns the dictionary.
-  api fn or_insert(self, default: V) -> Dict<K, V>
-    if self.dict.contains(self.key):
-      return self.dict
-
-    self.dict.with_set(self.key, default)
-
-  /// Lazily inserts a computed value when the entry is vacant and returns the dictionary.
-  api fn or_insert_with(self, make: () -> V) -> Dict<K, V>
-    if self.dict.contains(self.key):
-      return self.dict
-
-    self.dict.with_set(self.key, make())
-
-  /// Applies a modifier function to the value when the entry already exists.
-  api fn and_modify(self, f: (value: V) -> V) -> DictEntry<K, V>
-    let next =
-      match(self.dict.get(self.key))
-        Some<V> { value }:
-          self.dict.with_set(self.key, f(value))
-        None:
-          self.dict
-    DictEntry<K, V> { dict: next, key: self.key }
-
-  /// Removes the entry and returns the updated dictionary and previous value.
-  api fn remove(self) -> DictEntryRemove<K, V>
-    DictEntryRemove<K, V> {
-      dict: self.dict.with_deleted(self.key),
-      value: self.dict.get(self.key)
-    }
-
-impl<K: DictKey<K>, V> SubscriptRead<K, Optional<V>> for Dict<K, V>
-  /// Returns the value addressed by subscript syntax.
-  api fn subscript_get(self, key: K) -> Optional<V>
+impl<K: Eq<K> & Hash<K>, V> SubscriptRead<K, Optional<V>> for Dict<K, V>
+  fn subscript_get(self, key: K) -> Optional<V>
     self.get(key)
 
-impl<K: DictKey<K>, V> SubscriptWrite<K, V> for Dict<K, V>
-  /// Updates the value addressed by subscript syntax.
-  @access(staged: self)
-  api fn subscript_set(~self, key: K, value: V) -> void
-    let _ = self.set(key, value)
+impl<K: Eq<K> & Hash<K>, V> SubscriptWrite<K, V> for Dict<K, V>
+  fn subscript_set(~self, key: K, value: V) -> void
+    self.set(key, value)
+    void
 
-impl<T> Array<T>
-  /// Groups sequence values by key and returns grouped arrays.
-  api fn group_by<K: DictKey<K>>(self, f: (value: T) -> K) -> Dict<K, Array<T>>
-    let output_bucket_count = bucket_count_for_capacity(self.len())
-    let ~output_buckets = new_fixed_array<Array<DictPair<K, Array<T>>>>(output_bucket_count)
-    initialize_buckets(~output_buckets)
-    let ~output = Dict<K, Array<T>> { buckets: output_buckets, count: 0 }
-    var index = 0
-    while index < self.len():
-      match(self.get(index))
-        Some<T> { value }:
-          let group_key = f(value)
-          match(output.get(group_key))
-            Some<Array<T>> { value: existing }:
-              let next = existing.pushed(value)
-              let entry = DictPair<K, Array<T>> { key: group_key, value: next }
-              let _ = output.set_entry_owned(entry)
-            None:
-              let next = Array<T>::with_capacity(1).pushed(value)
-              let entry = DictPair<K, Array<T>> { key: group_key, value: next }
-              let _ = output.set_entry_owned(entry)
-        None:
-          void
-      index = index + 1
-    output
+obj DictKeys<K: Eq<K> & Hash<K>, V> { items: Dict<K, V>, slot: i32 }
+obj DictValues<K: Eq<K> & Hash<K>, V> { items: Dict<K, V>, slot: i32 }
 
-impl DictKey<String> for String
-  /// Returns the hash code used for dictionary key bucketing.
-  api fn dict_hash(self) -> i32
-    self.hash_i32()
+@intrinsic(id: "dict_next_key")
+fn next_key<K: Eq<K> & Hash<K>, V>(items: Dict<K, V>, ~slot: i32) -> Optional<K>
 
-  /// Compares this key with another key for dictionary equality.
-  api fn dict_eq(self, other: String) -> bool
-    self == other
+@intrinsic(id: "dict_next_value")
+fn next_value<K: Eq<K> & Hash<K>, V>(items: Dict<K, V>, ~slot: i32) -> Optional<V>
 
-fn bucket_count_for_capacity(capacity: i32) -> i32
-  let target = if capacity > 0 then: capacity else: 0
-  let min_bucket_count = 16
-  let max_initial_bucket_count = 65536
-  let grown_target = if target > 1073741823 then: 2147483647 else: target * 2
-  let desired_bucket_count = next_power_of_two_or_limit(grown_target, max_initial_bucket_count)
-  if desired_bucket_count > min_bucket_count
-    then: desired_bucket_count
-    else: min_bucket_count
+impl<K: Eq<K> & Hash<K>, V> Sequence<K> for DictKeys<K, V>
+  fn iter(self) -> Iterator<K> = self
 
-@result(fresh)
-fn new_buckets<K, V>(bucket_count: i32) -> FixedArray<Array<DictPair<K, V>>>
-  let safe_bucket_count = if bucket_count > 0 then: bucket_count else: 1
-  let buckets = new_fixed_array<Array<DictPair<K, V>>>(safe_bucket_count)
-  var index = 0
-  while index < safe_bucket_count:
-    __array_set(buckets, index, Array<DictPair<K, V>>::init())
-    index = index + 1
-  buckets
+impl<K: Eq<K> & Hash<K>, V> Iterator<K> for DictKeys<K, V>
+  fn next(~self) -> Optional<K>
+    next_key(self.items, ~self.slot)
 
-fn initialize_buckets<K, V>(
-  ~buckets: FixedArray<Array<DictPair<K, V>>>
-) -> void
-  let bucket_count = __array_len(buckets)
-  var index = 0
-  while index < bucket_count:
-    __array_set(buckets, index, Array<DictPair<K, V>>::init())
-    index = index + 1
+impl<K: Eq<K> & Hash<K>, V> Sequence<V> for DictValues<K, V>
+  fn iter(self) -> Iterator<V> = self
 
-@result(fresh)
-fn copy_buckets<K, V>(
-  source: FixedArray<Array<DictPair<K, V>>>
-) -> FixedArray<Array<DictPair<K, V>>>
-  let length = __array_len(source)
-  let copy = new_fixed_array<Array<DictPair<K, V>>>(length)
-  __array_copy(copy, {
-    from: source,
-    to_index: 0,
-    from_index: 0,
-    count: length
-  })
-  copy
-
-fn should_grow(count: i32, bucket_count: i32) -> bool
-  if bucket_count <= 0:
-    return true
-  (count * 4) > (bucket_count * 3)
-
-fn rehash_owned<K: DictKey<K>, V>(
-  ~dict: Dict<K, V>,
-  bucket_count: i32
-) -> void
-  let next_bucket_count = if bucket_count > 0 then: bucket_count else: 1
-  let ~next_buckets = new_fixed_array<Array<DictPair<K, V>>>(next_bucket_count)
-  initialize_buckets(~next_buckets)
-
-  let previous_bucket_count = __array_len(dict.buckets)
-  var bucket_index = 0
-  while bucket_index < previous_bucket_count:
-    let bucket = __array_get(dict.buckets, bucket_index)
-    let source_storage = bucket.storage
-    var source_index = 0
-    while source_index < bucket.count:
-      let next_bucket_index = bucket_index_for_stored_entry(
-        dict,
-        next_bucket_count,
-        bucket_index,
-        source_index
-      )
-      let entry = __array_get(source_storage, source_index)
-      let next_bucket = __array_get(next_buckets, next_bucket_index)
-      let next_count = next_bucket.count + 1
-      let next_storage = new_fixed_array<DictPair<K, V>>(next_count)
-      __array_copy(next_storage, {
-        from: next_bucket.storage,
-        to_index: 0,
-        from_index: 0,
-        count: next_bucket.count
-      })
-      __array_set(next_storage, next_bucket.count, entry)
-      let copied_bucket = new_array_unchecked<DictPair<K, V>>({ from: next_storage })
-      __array_set(next_buckets, next_bucket_index, copied_bucket)
-      source_index = source_index + 1
-    bucket_index = bucket_index + 1
-
-  dict.buckets = next_buckets
-
-fn bucket_index_for_stored_entry<K: DictKey<K>, V>(
-  dict: Dict<K, V>,
-  bucket_count: i32,
-  bucket_index: i32,
-  entry_index: i32
-) -> i32
-  let bucket = __array_get(dict.buckets, bucket_index)
-  let entry = __array_get(bucket.storage, entry_index)
-  bucket_index_for_key(bucket_count, entry.key)
-
-fn find_entry_index_in_bucket<K: DictKey<K>, V>(bucket: Array<DictPair<K, V>>, key: K) -> i32
-  let storage = bucket.raw_storage()
-  let len = bucket.len()
-  var index = 0
-  while index < len:
-    let entry = __array_get(storage, index)
-    if key_equals(entry.key, key):
-      return index
-    index = index + 1
-  -1
-
-fn delete_from_bucket<K: DictKey<K>, V>(bucket: Array<DictPair<K, V>>, key: K) -> BucketDeleteResult<K, V>
-  let index = find_entry_index_in_bucket(bucket, key)
-  if index < 0:
-    return BucketDeleteResult<K, V> { bucket: bucket, deleted: false }
-
-  let next_count = bucket.count - 1
-  let next_storage = new_fixed_array<DictPair<K, V>>(next_count)
-  __array_copy(next_storage, {
-    from: bucket.storage,
-    to_index: 0,
-    from_index: 0,
-    count: index
-  })
-  __array_copy(next_storage, {
-    from: bucket.storage,
-    to_index: index,
-    from_index: index + 1,
-    count: next_count - index
-  })
-  let next_bucket = new_array_unchecked<DictPair<K, V>>({ from: next_storage })
-  BucketDeleteResult<K, V> { bucket: next_bucket, deleted: true }
-
-fn bucket_index_for_key<K: DictKey<K>>(bucket_count: i32, key: K) -> i32
-  let safe_bucket_count = if bucket_count > 0 then: bucket_count else: 1
-  mod_euclid_or_zero(hash_key(key), safe_bucket_count)
-
-fn key_equals<K: DictKey<K>>(left: K, right: K) -> bool
-  left.dict_eq(right)
-
-fn hash_key<K: DictKey<K>>(key: K) -> i32
-  key.dict_hash()
-
-fn mod_euclid_or_zero(value: i32, modulus: i32) -> i32
-  match(mod_euclid(value, modulus))
-    Ok<i32> { value }:
-      value
-    Err<MathError>:
-      0
-
-fn next_power_of_two_or_limit(value: i32, limit: i32) -> i32
-  let safe_limit = if limit > 0 then: limit else: 1
-  match(next_power_of_two(value))
-    Ok<i32> { value: next }:
-      if next > safe_limit then: safe_limit else: next
-    Err<MathError>:
-      safe_limit
+impl<K: Eq<K> & Hash<K>, V> Iterator<V> for DictValues<K, V>
+  fn next(~self) -> Optional<V>
+    next_value(self.items, ~self.slot)

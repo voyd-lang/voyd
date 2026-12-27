@@ -1,0 +1,7 @@
+mod values
+  impl Item
+    fn count(self) -> i32 = 42
+  obj Item {}
+  pub fn make() -> Item = Item {}
+
+pub fn main() -> i32 = values::make().count()

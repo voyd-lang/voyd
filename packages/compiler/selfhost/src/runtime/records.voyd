@@ -1,0 +1,335 @@
+//! Host records use parallel key and value vectors. Typed records dispatch by layout.
+use src::runtime_symbols::{
+  rt_at, rt_box, rt_empty_variant, rt_field, rt_len, rt_none, rt_operation, rt_put, rt_record, rt_record1,
+  rt_record_field, rt_tuple, rt_unbox, rt_values, rt_vec
+}
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+use src::runtime_schema::all
+use src::runtime::layout::all
+
+pub fn define_records(~m: Module) -> void
+  structure(~m, "Record", fields: [slot("keys", "eqref"), slot("values", "eqref")])
+  structure(~m, record_parent(), fields: typed_fields(), open: true, parent: "Obj")
+  define(~m, "record.layout",
+    params: [slot("v", "eqref")],
+    results: ["i32"],
+    body: [
+      when_true(
+        test_ref(record_parent(), local("v")),
+        [field(record_parent(), "layout", of: cast(record_parent(), local("v")))],
+        otherwise: [num(-1)],
+        result: "i32"
+      )
+    ]
+  )
+
+  signature(~m, project_signature(), inputs: ["eqref", "i32"], results: ["eqref"])
+  signature(~m, update_signature(), inputs: ["eqref", "i32", "eqref"], results: ["eqref"])
+  define(~m, rt_record(),
+    params: [slot("type", "i32"), slot("keys", "eqref"), slot("values", "eqref")],
+    results: ["eqref"],
+    body: [
+      call("obj",
+        [num(kind_record), local("type"), construct("Record", [local("keys"), local("values")])]
+      )
+    ]
+  )
+
+  // A zero-field nominal value has no observable mutable storage. Keep a
+  // canonical boxed value per type only when it crosses a boxed boundary.
+  variable(~m, "variantRecords", ty: "?Vec", init: null_ref(vector_type()))
+  define(~m, rt_empty_variant(),
+    params: [slot("type", "i32")],
+    results: ["eqref"],
+    locals: [slot("value", "eqref"), slot("empty", "eqref")],
+    body: [
+      when_true(is_null(global("variantRecords")),
+        [set_global("variantRecords", allocate(vector_type(), call(metadata_word(), [root_value(m, "types")])))]
+      ),
+      assign("value", item(vector_type(), global("variantRecords"), index: local("type"))),
+      when_true(is_null(local("value")),
+        [
+          assign("empty", fixed(vector_type(), [])),
+          assign("value", call(rt_record(), [local("type"), local("empty"), local("empty")])),
+          put_item(vector_type(), global("variantRecords"), index: local("type"), value: local("value"))
+        ]
+      ),
+      local("value")
+    ]
+  )
+
+  define(~m, rt_record_field(),
+    params: [slot("v", "eqref"), slot("name", "i32")],
+    results: ["eqref"],
+    body: [
+      when_true(i32_ne(call("kind", [local("v")]), num(kind_record)), [trap()]),
+      tail_call(rt_field(), [local("v"), local("name")])
+    ]
+  )
+
+  define(~m, rt_tuple(),
+    params: [slot("type", "i32"), slot("items", "eqref")],
+    results: ["eqref"],
+    body: [call("obj", [num(kind_tuple), local("type"), local("items")])]
+  )
+
+  define(~m, "keys",
+    params: [slot("v", "eqref")],
+    results: ["eqref"],
+    body: [
+      when_true(
+        test_ref(record_parent(), local("v")),
+        [
+          dispatch(project_table(), project_signature(),
+            args: [local("v"), num(project_keys), call("record.layout", [local("v")])]
+          )
+        ]
+      ),
+      field("Record", "keys", of: cast("Record", call("data", [local("v")])))
+    ]
+  )
+
+  define(~m, rt_values(),
+    params: [slot("v", "eqref")],
+    results: ["eqref"],
+    body: [
+      when_true(i32_eq(call("kind", [local("v")]), num(kind_tuple)), [give(call("data", [local("v")]))]),
+      when_true(
+        test_ref(record_parent(), local("v")),
+        [
+          dispatch(project_table(), project_signature(),
+            args: [local("v"), num(project_values), call("record.layout", [local("v")])]
+          )
+        ]
+      ),
+      field("Record", "values", of: cast("Record", call("data", [local("v")])))
+    ]
+  )
+
+  define(~m, "record.index",
+    params: [slot("v", "eqref"), slot("name", "i32")],
+    results: ["i32"],
+    locals: [slot("keys", "eqref"), slot("i", "i32")],
+    body: [
+      when_true(
+        i32_eq(call("kind", [local("v")]), num(kind_tuple)),
+        [give(call("tupleIndex", [local("name")]))]
+      ),
+      assign("keys", call("keys", [local("v")])),
+      repeat("search",
+        [
+          when_true(
+            i32_eq(call(rt_unbox("i32"), [call(rt_at(), [local("keys"), local("i")])]), local("name")),
+            [give(local("i"))]
+          ),
+          assign("i", i32_add(local("i"), num(1))),
+          jump_if("search", i32_lt_u(local("i"), call(rt_len(), [local("keys")])))
+        ]
+      ),
+      trap()
+    ]
+  )
+
+  define(~m, rt_operation("field"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    body: [call(rt_field(), [call(rt_at(), [local("a"), num(0)]), call("siteName", [local("s")])])]
+  )
+
+  define(~m, rt_operation("tuple"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    body: [call(rt_tuple(), [call("siteType", [local("s")]), local("a")])]
+  )
+
+  define(~m, rt_operation("range"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    body: [
+      call(rt_record(),
+        [
+          call("siteType", [local("s")]),
+          fixed(vector_type(),
+            [
+              call(rt_box("i32"), [token("start")]),
+              call(rt_box("i32"), [token("end")]),
+              call(rt_box("i32"), [token("inclusive")])
+            ]
+          ),
+          fixed(vector_type(),
+            [
+              call(rt_at(), [local("a"), num(0)]),
+              call(rt_at(), [local("a"), num(1)]),
+              call(rt_box("bool"), [i32_eq(call("siteName", [local("s")]), token("inclusive"))])
+            ]
+          )
+        ]
+      )
+    ]
+  )
+
+  define(~m, rt_operation("record"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [slot("n", "i32"), slot("i", "i32"), slot("keys", "eqref"), slot("name", "i32")],
+    body: [
+      assign("n", call(rt_len(), [local("a")])),
+      assign("keys", call(rt_vec(), [local("n")])),
+      block("done",
+        [
+          repeat("fields",
+            [
+              jump_if("done", i32_ge_u(local("i"), local("n"))),
+              assign("name", call("siteField", [local("s"), local("i")])),
+              when_true(i32_eqz(local("name")), [tail_call("record.spread", [local("s"), local("a")])]),
+              call(rt_put(), [local("keys"), local("i"), call(rt_box("i32"), [local("name")])]),
+              assign("i", i32_add(local("i"), num(1))),
+              jump("fields")
+            ]
+          )
+        ]
+      ),
+      call(rt_record(), [call("siteType", [local("s")]), local("keys"), local("a")])
+    ]
+  )
+
+  define(~m, "record.spread",
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [
+      slot("type", "i32"),
+      slot("size", "i32"),
+      slot("keys", "eqref"),
+      slot("values", "eqref"),
+      slot("record", "eqref"),
+      slot("i", "i32"),
+      slot("item", "eqref"),
+      slot("name", "i32"),
+      slot("source", "i32"),
+      slot("j", "i32")
+    ],
+    body: [
+      assign("type", call("siteType", [local("s")])),
+      assign("size", call("fieldCount", [local("type")])),
+      assign("keys", call(rt_vec(), [local("size")])),
+      assign("values", call(rt_vec(), [local("size")])),
+      assign("record", call(rt_record(), [local("type"), local("keys"), local("values")])),
+      block("ready",
+        [
+          repeat("layout",
+            [
+              jump_if("ready", i32_ge_u(local("i"), local("size"))),
+              call(rt_put(),
+                [
+                  local("keys"),
+                  local("i"),
+                  call(rt_box("i32"), [call("fieldName", [local("type"), local("i")])])
+                ]
+              ),
+              assign("i", i32_add(local("i"), num(1))),
+              jump("layout")
+            ]
+          )
+        ]
+      ),
+      assign("i", num(0)),
+      block("done",
+        [
+          repeat("args",
+            [
+              jump_if("done", i32_ge_u(local("i"), call(rt_len(), [local("a")]))),
+              assign("item", call(rt_at(), [local("a"), local("i")])),
+              assign("name", call("siteField", [local("s"), local("i")])),
+              when_true(
+                local("name"),
+                [
+                  call(rt_put(),
+                    [local("values"), call("record.index", [local("record"), local("name")]), local("item")]
+                  )
+                ],
+                otherwise: [
+                  assign("source", call("siteInput", [local("s"), local("i")])),
+                  assign("j", num(0)),
+                  block("next",
+                    [
+                      repeat("copy",
+                        [
+                          jump_if("next", i32_ge_u(local("j"), call("fieldCount", [local("source")]))),
+                          assign("name", call("fieldName", [local("source"), local("j")])),
+                          call(rt_put(),
+                            [
+                              local("values"),
+                              call("record.index", [local("record"), local("name")]),
+                              call(rt_field(), [local("item"), local("name")])
+                            ]
+                          ),
+                          assign("j", i32_add(local("j"), num(1))),
+                          jump("copy")
+                        ]
+                      )
+                    ]
+                  )
+                ]
+              ),
+              assign("i", i32_add(local("i"), num(1))),
+              jump("args")
+            ]
+          )
+        ]
+      ),
+      local("record")
+    ]
+  )
+
+  define(~m, "unit",
+    params: [slot("type", "i32")],
+    results: ["eqref"],
+    body: [call(rt_record(), [local("type"), call(rt_vec(), [num(0)]), call(rt_vec(), [num(0)])])]
+  )
+
+  define(~m, rt_record1(),
+    params: [slot("type", "i32"), slot("name", "i32"), slot("value", "eqref")],
+    results: ["eqref"],
+    body: [
+      call(rt_record(),
+        [
+          local("type"),
+          fixed(vector_type(), [call(rt_box("i32"), [local("name")])]),
+          fixed(vector_type(), [local("value")])
+        ]
+      )
+    ]
+  )
+
+  define(~m, rt_none(), results: ["eqref"], body: [call("unit", [token("None")])])
+
+  define(~m, "some",
+    params: [slot("s", "i32"), slot("value", "eqref")],
+    results: ["eqref"],
+    body: [
+      call(rt_record1(),
+        [call("variant", [call("siteType", [local("s")]), token("Some")]), token("value"), local("value")]
+      )
+    ]
+  )
+
+  define(~m, "ok",
+    params: [slot("s", "i32"), slot("value", "eqref")],
+    results: ["eqref"],
+    body: [
+      call(rt_record1(),
+        [call("variant", [call("siteType", [local("s")]), token("Ok")]), token("value"), local("value")]
+      )
+    ]
+  )
+
+  define(~m, "err",
+    params: [slot("s", "i32"), slot("value", "eqref")],
+    results: ["eqref"],
+    body: [
+      call(rt_record1(),
+        [call("variant", [call("siteType", [local("s")]), token("Err")]), token("error"), local("value")]
+      )
+    ]
+  )

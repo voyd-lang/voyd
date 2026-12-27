@@ -1,0 +1,11 @@
+{
+  "modules": 501,
+  "functionsPerLeaf": 1,
+  "edits": 5,
+  "initialMs": 47.37929199999999,
+  "medianCleanMs": 23.917333000000042,
+  "medianPostEditMs": 13.202249999999992,
+  "medianHoverMs": 0.7938330000000065,
+  "speedup": 1.8116103694446064,
+  "peakRssMiB": 207.28125
+}

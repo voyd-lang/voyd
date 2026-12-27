@@ -1,0 +1,238 @@
+//! Split structured expressions at control transfers. Each open segment
+//! owns its statements and exactly one exit. Operands evaluated before a
+//! suspension get slots so no value is left on the Wasm operand stack.
+use src::definitions::definitions
+use src::ids::local_slot
+use src::kinds::InstructionKind
+use src::suspension::{ Transfers, transfers }
+use src::program::{ FunctionView, IR, dead, get_slot, set_slot, unit }
+use src::wasm::has_value
+
+// Unreachable joins can remain open. A finished block has exactly the
+// operands its transfer needs. Only Suspend saves a resumption target.
+pub union Exit
+  Open
+  Jump { target: i32 }
+  Branch { test: IR, yes: i32, no: i32 }
+  Complete { value: IR }
+  Tail { call: IR }
+  Suspend { call: IR, next: i32 }
+
+pub obj Segment {
+  items: Array<IR>, exit: Exit,
+  resume: bool, answer: i32, live: Array<i32>
+}
+
+pub obj Flow {
+  graph: Transfers, changing: Set<i32>, blocks: Array<Segment>, locals: Array<String>,
+  current: i32, again: i32, done: i32
+}
+
+pub fn plan(f: FunctionView, graph: Transfers) -> Flow
+  var locals = f.params
+  locals.extend(f.locals)
+  // Promoted cells are ordinary locals. If a later operand writes one,
+  // capture the earlier read before lowering that operand or suspension.
+  var changing = Set<i32>()
+  for init in definitions(f.body):
+    if init.value.kind is InstructionKind::Unreachable:
+      changing.insert(4 + init.key)
+  var flow = Flow { graph, changing, blocks: [], locals, current: 0, again: -1, done: -1 }
+  block(~flow)
+  let result = lower(~flow, f.body, tail: true)
+  finish(~flow, Exit::Complete { value: result })
+  liveness(~flow)
+  flow
+
+fn block(~p: Flow, { resume: bool = false, answer: i32 = -1 }) -> i32
+  let index = p.blocks.len()
+  p.blocks.push(Segment { items: [], exit: Exit::Open {}, resume, answer, live: [] })
+  index
+
+fn finish(~p: Flow, exit: Exit) -> void
+  if p.current < 0:
+    return
+  let index = p.current
+  var item = p.blocks.at(index)
+  item.exit = exit
+  p.blocks[index] = item
+  p.current = -1
+
+fn push(~p: Flow, value: IR) -> void
+  if p.current < 0 or (value.kind is InstructionKind::Literal and value.ty == "void"):
+    return
+  let index = p.current
+  var item = p.blocks.at(index)
+  item.items.push(value)
+  p.blocks[index] = item
+
+fn allocate(~p: Flow, ty: String) -> i32
+  if not has_value(ty):
+    return -1
+  let slot = 4 + p.locals.len()
+  p.locals.push(ty)
+  slot
+
+fn store(~p: Flow, value: IR, { slot: i32 }) -> void
+  if slot < 0:
+    push(~p, value)
+  else:
+    push(~p, set_slot(local_slot(slot), value))
+
+fn load(value: IR, slot: i32) -> IR
+  if slot >= 0:
+    return get_slot(value.span, local_slot(slot), ty: value.ty)
+  if value.ty == "never" then: dead(value.span) else: unit(value.span)
+
+fn operand(~p: Flow, arg: IR) -> IR
+  let value = lower(~p, arg, tail: false)
+  if (value.kind is InstructionKind::Load and not p.changing.contains(value.slot)) or value.kind is InstructionKind::Literal or p.current < 0:
+    return value
+  let slot = allocate(~p, value.ty)
+  store(~p, value, slot: slot)
+  load(value, slot)
+
+fn lower(~p: Flow, value: IR, { tail: bool }) -> IR
+  let kind = value.kind
+  let args = value.args
+  let span = value.span
+  if p.current < 0:
+    return dead(span)
+  if kind == InstructionKind::Load {}:
+    return get_slot(span, local_slot(4 + value.slot), ty: value.ty)
+  if kind == InstructionKind::Store {}:
+    let input = lower(~p, args.at(0), tail: false)
+    store(~p, input, slot: 4 + value.slot)
+    return unit(span)
+  if kind == InstructionKind::Block {}:
+    var i = 0
+    for child in args:
+      i += 1
+      if i == args.len():
+        return lower(~p, child, tail: tail)
+      let result = lower(~p, child, tail: false)
+      push(~p, result)
+      if p.current < 0:
+        return dead(span)
+    return unit(span)
+  if kind == InstructionKind::If {}:
+    let test = lower(~p, args.at(0), tail: false)
+    let yes = block(~p)
+    let no = block(~p)
+    let join = block(~p)
+    let slot = allocate(~p, value.ty)
+    finish(~p, Exit::Branch { test, yes, no })
+    p.current = yes
+    let first = lower(~p, args.at(1), tail: tail)
+    store(~p, first, slot: slot)
+    finish(~p, Exit::Jump { target: join })
+    p.current = no
+    let second = lower(~p, args.at(2), tail: tail)
+    store(~p, second, slot: slot)
+    finish(~p, Exit::Jump { target: join })
+    p.current = join
+    return load(value, slot)
+  if kind == InstructionKind::While {}:
+    let again = p.again
+    let done = p.done
+    let header = block(~p)
+    let body = block(~p)
+    let exit = block(~p)
+    finish(~p, Exit::Jump { target: header })
+    p.current = header
+    p.again = header
+    p.done = exit
+    let condition = lower(~p, args.at(0), tail: false)
+    finish(~p, Exit::Branch { test: condition, yes: body, no: exit })
+    p.current = body
+    let result = lower(~p, args.at(1), tail: false)
+    push(~p, result)
+    finish(~p, Exit::Jump { target: header })
+    p.again = again
+    p.done = done
+    p.current = exit
+    return load(value, -1)
+  if kind == InstructionKind::Break {} or kind == InstructionKind::Continue {}:
+    let next = if kind == InstructionKind::Break {} then: p.done else: p.again
+    finish(~p, Exit::Jump { target: next })
+    return dead(span)
+  if kind == InstructionKind::Return {}:
+    let result = lower(~p, args.at(0), tail: true)
+    finish(~p, Exit::Complete { value: result })
+    return dead(span)
+  var node = value
+  var items = Array<IR>()
+  for arg in args:
+    items.push(operand(~p, arg))
+    if p.current < 0:
+      return dead(span)
+  node.args = items
+  if transfers(p.graph, node):
+    if tail or value.ty == "never":
+      finish(~p, Exit::Tail { call: node })
+      return dead(span)
+    let slot = allocate(~p, value.ty)
+    let next = block(~p, resume: true, answer: slot)
+    finish(~p, Exit::Suspend { call: node, next })
+    p.current = next
+    return load(value, slot)
+  if value.ty == "never":
+    finish(~p, Exit::Complete { value: node })
+    return dead(span)
+  node
+
+fn add(~slots: Array<i32>, id: i32) -> void
+  if id >= 4 and not slots.contains(id):
+    slots.push(id)
+
+fn uses(~slots: Array<i32>, node: IR) -> void
+  if node.kind is InstructionKind::Load:
+    add(~slots, node.slot)
+  for item in node.args:
+    uses(~slots, item)
+
+fn successor(~live: Array<i32>, blocks: Array<Segment>, { index: i32 }) -> void
+  for slot in blocks.at(index).live:
+    add(~live, slot)
+
+// The answer is defined on entry to a resumption segment. All other
+// live-in values must survive, including values used on a loop back edge.
+fn liveness(~p: Flow) -> void
+  var changed = true
+  while changed:
+    changed = false
+    var i = p.blocks.len() - 1
+    while i >= 0:
+      var item = p.blocks.at(i)
+      var live = Array<i32>()
+      match item.exit
+        Open: void
+        Jump { target }: successor(~live, p.blocks, index: target)
+        Branch { test, yes, no }:
+          successor(~live, p.blocks, index: yes)
+          successor(~live, p.blocks, index: no)
+          uses(~live, test)
+        Suspend { call, next }:
+          successor(~live, p.blocks, index: next)
+          uses(~live, call)
+        Tail { call }: uses(~live, call)
+        Complete { value }: uses(~live, value)
+      var j = item.items.len() - 1
+      while j >= 0:
+        let instr = item.items.at(j)
+        if instr.kind is InstructionKind::Store:
+          var kept = Array<i32>()
+          for slot in live:
+            if slot != instr.slot:
+              kept.push(slot)
+          live = kept
+        uses(~live, instr)
+        j -= 1
+      let count = item.live.len()
+      for slot in live:
+        if slot != item.answer:
+          add(~item.live, slot)
+      if count != item.live.len():
+        p.blocks[i] = item
+        changed = true
+      i -= 1

@@ -1,0 +1,8 @@
+// src/geometry.voyd
+pub obj Point { x: i32, y: i32 }
+
+pub fn origin() -> Point
+  Point { x: 0, y: 0 }
+
+pub fn internal_scale() -> i32
+  10

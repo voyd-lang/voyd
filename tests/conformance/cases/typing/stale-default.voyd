@@ -1,0 +1,19 @@
+obj Count { priv item: i32 }
+obj Label { priv item: String }
+type Entry = Count | Label
+
+trait Ticker
+  fn next(self) -> i32
+
+fn sink(~slot: i32, n: i32 = Ticker::next()) -> void
+  slot = n
+
+pub fn main() -> i32
+  var x: Entry = Count { item: 42 }
+  try
+    if x is Count:
+      sink(~x.item)
+    42
+  Ticker::next(tail):
+    x = Label { item: "gone" }
+    tail(1)

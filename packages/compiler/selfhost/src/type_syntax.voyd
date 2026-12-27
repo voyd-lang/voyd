@@ -1,0 +1,295 @@
+use src::cursor::{
+  Cursor, advance, at, continuation, current, done, eat, end_list, enter, expect, expect_inline,
+  extent, follows, identifier, look, newline, report, same_line, unexpected
+}
+use src::diagnostics::{ DiagnosticCode, Issue }
+use src::identifiers::is_identifier
+use src::kinds::ExprKind
+use src::lexer::{ Token, TokenKind }
+use src::names::encode_label
+use src::source::{ Span, has_name, join_text }
+use src::syntax::Generics
+use src::tree::{ Parameter, node }
+
+pub fn parse_type(~p: Cursor) -> String
+  if not enter(~p):
+    return ""
+  let indent = current(p).indent
+  let first = intersection(~p)
+  let value = union_tail(~p, first, indent: indent)
+  p.depth -= 1
+  value
+
+fn union_tail(~p: Cursor, first: String, { indent: i32 }) -> String
+  var types = [first]
+  while follows(p, "|"):
+    let operator = advance(~p)
+    continuation(~p, operator, indent: indent)
+    types.push(intersection(~p))
+  if types.len() == 1 then: types.at(0) else: "#union<" + join_text(types, ",") + ">"
+
+fn intersection(~p: Cursor) -> String
+  let indent = current(p).indent
+  let first = primary_type(~p)
+  intersection_tail(~p, first, indent: indent)
+
+fn intersection_tail(~p: Cursor, first: String, { indent: i32 }) -> String
+  var types = [first]
+  while follows(p, "&"):
+    let operator = advance(~p)
+    continuation(~p, operator, indent: indent)
+    types.push(primary_type(~p))
+  if types.len() == 1 then: types.at(0) else: "#intersection<" + join_text(types, ",") + ">"
+
+fn primary_type(~p: Cursor) -> String
+  if eat(~p, "fn"):
+    let opening = current(p)
+    expect(~p, "(")
+    var params = Array<String>()
+    while not done(p) and not at(p, ")"):
+      if eat(~p, "{"):
+        let group = look(p, -1)
+        if at(p, "}"):
+          report(~p, group.span, message: "Expected a labeled parameter")
+        while not done(p) and not at(p, "}"):
+          params.push(function_parameter(~p, labeled: true))
+          if not eat(~p, ","):
+            break
+        end_list(~p, group, close: "}")
+      else:
+        params.push(function_parameter(~p, labeled: false))
+      if not eat(~p, ","):
+        break
+    end_list(~p, opening, close: ")")
+    let explicit = follows(p, ":")
+    let row = parse_row(~p)
+    expect_inline(~p, "->")
+    continuation(~p, look(p, -1))
+    params.push(parse_type(~p))
+    var marker = ""
+    if explicit:
+      marker = if row.len() == 0 then: "#row," else: "#row<" + join_text(row, ",") + ">,"
+    return "#fn<" + marker + join_text(params, ",") + ">"
+  if eat(~p, "("):
+    let items = type_list(~p, ")")
+    if items.len() == 0:
+      unexpected(~p, "Expected a type inside parentheses")
+    if items.len() == 1:
+      return items.at(0)
+    return "#tuple<" + join_text(items, ",") + ">"
+  if at(p, "{"):
+    return record_type(parse_fields(~p, public: true, structural: true))
+  if at(p, "~"):
+    unexpected(~p, "Mutable access is a parameter permission, not a type")
+    return ""
+  path(~p, value: false)
+
+fn function_parameter(~p: Cursor, { labeled: bool }) -> String
+  let start = current(p).span
+  let mutable = eat(~p, "~")
+  var marker = if mutable then: "~" else: ""
+  var label = ""
+  let next = look(p, 1)
+  let named = next.text == ":" or (next.text == "?" and look(p, 2).text == ":")
+  if labeled or named:
+    let name = identifier(~p)
+    if labeled:
+      label = encode_label(name) + ":"
+      if current(p).kind is TokenKind::Word:
+        advance(~p)
+    if eat(~p, "?"):
+      if mutable:
+        report(~p, start, message: "A mutable parameter cannot be optional")
+      if not labeled:
+        p.positional.push(encode_label(name))
+      marker = "?"
+    expect(~p, ":")
+  label + marker + parse_type(~p)
+
+// A named structural declaration retains the original field documentation.
+pub fn record_alias(~p: Cursor, fields: Array<Parameter>, { indent: i32 }) -> String
+  let first = intersection_tail(~p, record_type(fields), indent: indent)
+  union_tail(~p, first, indent: indent)
+
+fn record_type(fields: Array<Parameter>) -> String
+  var pairs = Array<String>()
+  for field in fields:
+    let name = encode_label(field.name)
+    let key = if field.optional then: name + "?" else: name
+    pairs.push(key + ":" + field.ty)
+  "#record<" + join_text(pairs, ",") + ">"
+
+pub fn parse_row(~p: Cursor) -> Array<String>
+  if not follows(p, ":"):
+    return Array<String>()
+  let colon = advance(~p)
+  continuation(~p, colon)
+  if eat(~p, "("):
+    let opening = look(p, -1)
+    var row = Array<String>()
+    var open = false
+    while not done(p) and not at(p, ")"):
+      if open:
+        unexpected(~p, "'open' must come last in an effect row")
+      // Only this unquoted token in a list is a row marker. A bare
+      // annotation or a quoted identifier still goes through name lookup.
+      open = eat(~p, "open")
+      row.push(if open then: "#open" else: parse_type(~p))
+      if not eat(~p, ","):
+        break
+    end_list(~p, opening, close: ")")
+    return row
+  [parse_type(~p)]
+
+pub fn annotation(~p: Cursor) -> String
+  if follows(p, ":"):
+    let colon = advance(~p)
+    continuation(~p, colon)
+    return parse_type(~p)
+  ""
+
+fn type_list(~p: Cursor, close: String) -> Array<String>
+  let opening = look(p, -1)
+  var items = Array<String>()
+  while not done(p) and not at(p, close):
+    if close == ">" and at(p, ">="):
+      break
+    items.push(parse_type(~p))
+    if not eat(~p, ","):
+      break
+  if close == ">":
+    close_angle(~p, opening)
+  else:
+    end_list(~p, opening, close: close)
+  items
+
+// A closing angle bracket can touch an initializer. Keep the original
+// token intact so speculative value parsing can still read a comparison.
+fn close_angle(~p: Cursor, opening: Token) -> void
+  if at(p, ">="):
+    p.split = p.pos
+  else:
+    end_list(~p, opening, close: ">")
+
+// A comparison can touch its left operand. Only commit to a type argument
+// list when it parses and is followed by a token that can end a name.
+fn specialization(~p: Cursor, { value: bool }) -> String
+  if not follows(p, "<"):
+    return ""
+  if value and current(p).span.start != look(p, -1).span.end:
+    return ""
+  let start = p.pos
+  let split = p.split
+  advance(~p)
+  let items = type_list(~p, ">")
+  let after = current(p)
+  let keyword = has_name(["then", "else", "is", "and", "or"], after.text)
+  let operand = (after.kind is TokenKind::Word and not keyword) or after.kind is TokenKind::Number or after.kind is TokenKind::Quoted
+  let invalid = operand or at(p, "\"") or at(p, "=") or at(p, "-") or at(p, "+")
+  if value and (p.diagnostics.len() > 0 or items.len() == 0 or (not newline(p) and invalid)):
+    if not p.diagnostics.is_empty() and p.diagnostics.at(0).code is DiagnosticCode::ParseDepth:
+      return ""
+    p.pos = start
+    p.split = split
+    p.diagnostics = Array<Issue>()
+    return ""
+  if items.len() == 0:
+    unexpected(~p, "Expected a type argument")
+  "<" + join_text(items, ",") + ">"
+
+// A malformed qualified name should highlight its second argument list,
+// even if the caller had to parse the entire name to recognize a handler.
+pub fn argument_start(p: Cursor) -> Span
+  var nested = 0
+  var i = p.pos
+  if p.split == i:
+    nested = 1
+  while i > 0:
+    i -= 1
+    let token = p.tokens.at(i)
+    if not (token.kind is TokenKind::Syntax):
+      continue
+    if token.text == ">":
+      nested += 1
+    if token.text == "<":
+      nested -= 1
+      if nested == 0:
+        return p.tokens.at(i + 1).span
+  current(p).span
+
+pub fn path(~p: Cursor, { value: bool }) -> String
+  let span = current(p).span
+  var name = identifier(~p)
+  if not value and not is_identifier(name):
+    report(~p, span, code: DiagnosticCode::Resolve {}, message: "Unknown type " + name)
+  var args = specialization(~p, value: value)
+  var owner_args = false
+  while follows(p, "::"):
+    if args != "":
+      if owner_args:
+        unexpected(~p, "Unexpected nested specialization")
+        return ""
+      owner_args = true
+    let separator = advance(~p)
+    continuation(~p, separator)
+    name += args + "::" + identifier(~p)
+    args = specialization(~p, value: value)
+  if not value and owner_args and args != "":
+    let start = argument_start(p)
+    report(~p, start, message: "Unexpected second type argument list")
+  name + args
+
+pub fn parse_fields(~p: Cursor, { public: bool, structural: bool }) -> Array<Parameter>
+  var fields = Array<Parameter>()
+  let opening = current(p)
+  expect(~p, "{")
+  while not done(p) and not at(p, "}"):
+    let start = current(p).span
+    let doc = current(p).doc
+    var visible = public
+    if not structural:
+      if eat(~p, "pub"):
+        same_line(~p)
+        visible = true
+      else:
+        if eat(~p, "priv"):
+          same_line(~p)
+          visible = false
+    let span = current(p).span
+    if at(p, "pub") or at(p, "priv"):
+      unexpected(~p, "Use only one visibility modifier on an object field")
+      break
+    let name = identifier(~p)
+    for field in fields:
+      if field.name == name:
+        report(~p, span, code: DiagnosticCode::Type {}, message: "Duplicate field " + name)
+    let optional = eat(~p, "?")
+    expect(~p, ":")
+    let ty = parse_type(~p)
+    fields.push(Parameter { name, label: name, ty, span: extent(p, start), mutable: false, optional, visible,
+      initial: node(ExprKind::Missing {}, span), doc })
+    if not eat(~p, ",") and (structural or not newline(p)):
+      break
+  end_list(~p, opening, close: "}")
+  fields
+
+pub fn generics(~p: Cursor) -> Generics
+  var names = Array<String>()
+  var bounds = Array<String>()
+  var spans = Array<Span>()
+  if follows(p, "<"):
+    let opening = advance(~p)
+    while not done(p) and not at(p, ">") and not at(p, ">="):
+      let start = current(p).span
+      let name = identifier(~p)
+      if has_name(names, name):
+        unexpected(~p, "Duplicate generic parameter")
+      names.push(name)
+      bounds.push(if eat(~p, ":") then: parse_type(~p) else: "")
+      spans.push(extent(p, start))
+      if not eat(~p, ","):
+        break
+    if names.len() == 0:
+      unexpected(~p, "Expected a generic parameter")
+    close_angle(~p, opening)
+  Generics { names, bounds, spans }

@@ -1,0 +1,23 @@
+obj Number { priv item: i32 }
+obj Text { priv item: String }
+type Entry = Number | Text
+
+trait Ticker
+  fn next(self) -> i32
+
+fn tick() = Ticker::next()
+
+obj Fixed {}
+impl Ticker for Fixed
+  fn next(self) -> i32 = 1
+
+fn install(~x: Entry) -> Fixed
+  x = Text { item: "new" }
+  Fixed {}
+
+pub fn main() -> i32
+  var x: Entry = Number { item: 42 }
+  if x is Number:
+    with Ticker = install(~x)
+      x.item
+  else: 0

@@ -1,0 +1,102 @@
+//! The same specialization identifies a perform, its local clauses and
+//! a host request. Capability IDs are part of the published host ABI.
+use src::attributes::{ label_key, stable_id }
+use src::context::{ Body, RequestSpec, World, parameter_type, register }
+use src::diagnostics::DiagnosticCode
+use src::ids::declaration_id
+use src::kinds::ExprKind
+use src::modules::Graph
+use src::names::{ applied, substitute, type_args }
+use src::relations::{ Bindings, pattern }
+use src::semantics::check_target
+use src::source::{ Span, has_name, join_text }
+use src::tree::{ Decl, attribute, has_attribute }
+use src::types::{ Types, describe, fail, type_for }
+use src::program::{ IR, Operation, operation }
+
+pub fn effect_id(types: Types, trait_id: String) -> String
+  let info = describe(types, trait_id)
+  if info.origin < 0:
+    return trait_id
+  let owner = types.graph.declarations.at(info.origin)
+  if has_attribute(owner, "capability"):
+    return attribute(owner, "capability")
+  if has_attribute(owner, "effect"):
+    return attribute(owner, "effect")
+  trait_id
+
+pub fn declared_row(g: Graph, d: Decl, { bindings: Bindings }) -> Array<String>
+  var result = Array<String>()
+  for raw in d.row:
+    result.push(substitute(pattern(g, d, raw: raw), bindings))
+  result
+
+pub fn describe_operation(~w: World, index: i32, {
+  trait_id: String, bindings: Bindings, span: Span
+}) -> Operation
+  let graph = w.types.graph
+  let trait = describe(w.types, trait_id)
+  let owner = graph.declarations.at(trait.origin)
+  let d = graph.declarations.at(index)
+  let effect = effect_id(w.types, trait_id)
+  var params = Array<String>()
+  var signature = Array<String>()
+  var i = 1
+  while i < d.params.len():
+    let p = d.params.at(i)
+    let ty = parameter_type(~w.types, p, decl: d, bindings: bindings)
+    params.push(ty)
+    let label = if p.label == "" then: "" else: label_key(p.label) + ":"
+    let input = if p.optional then: "?" + (type_args(ty)[0] ?? ty) else: ty
+    signature.push(label + input)
+    i += 1
+  var result = type_for(~w.types, d.result, module: d.module, span: span, bindings: bindings)
+  if result == "~self":
+    result = "void"
+  if result == "":
+    if d.body.kind is ExprKind::Missing:
+      fail(~w.types, span, code: DiagnosticCode::Trait {}, message: "Operation " + d.name + " needs a result type")
+    else:
+      let target = register(~w, declaration_id(index), bindings: bindings)
+      result = check_target(~w, target)
+  var args = Array<String>()
+  i = owner.generics.names.len()
+  while i < d.generics.names.len():
+    args.push(bindings[d.generics.names.at(i)] ?? "")
+    i += 1
+  let stable = stable_id(graph, owner, method: d)
+  let family = if effect == trait_id then: effect else: applied(effect, trait.args)
+  var id = family + "::" + applied(label_key(d.name), args) + "(" + join_text(signature, ",") + ")"
+  if stable != "":
+    var all = trait.args
+    all.extend(args)
+    id = applied(stable, all)
+  Operation {
+    id, label: trait_id + "::" + d.name, effect, params, result,
+    mutable: d.params.at(0).mutable, mode: d.mode,
+    external: "", effects: [], ports: []
+  }
+
+pub fn register_operation(~w: World, index: i32, {
+  trait_id: String, bindings: Bindings, span: Span
+}) -> i32
+  let op = describe_operation(~w, index, trait_id: trait_id, bindings: bindings, span: span)
+  let id = op.id
+  var i = 0
+  for spec in w.requests:
+    if spec.operation.id == id:
+      if spec.index != index:
+        fail(~w.types, span, code: DiagnosticCode::Effect {}, message: "Duplicate operation ID " + id)
+      return i
+    i += 1
+  w.requests.push(RequestSpec { operation: op, index, trait_id, bindings })
+  i
+
+pub fn perform(~w: World, ~b: Body, {
+  index: i32, trait_id: String, bindings: Bindings, span: Span, args: Array<IR>
+}) -> IR
+  let id = register_operation(~w, index, trait_id: trait_id, bindings: bindings, span: span)
+  let op = w.requests.at(id).operation
+  if not has_name(b.effects, trait_id):
+    b.effects.push(trait_id)
+  operation("perform", span, ty: op.result, args: args, target: id)

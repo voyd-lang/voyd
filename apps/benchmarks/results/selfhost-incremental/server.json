@@ -1,0 +1,54 @@
+{
+  "platform": "darwin",
+  "topology": "single-host loopback, HTTP/1.1 keep-alive",
+  "rust": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "targets": "node-wasm,node-wasm-selfhost,native,native-selfhost,native-jit,native-jit-selfhost,rust,rust-poll,javascript,go,go-2,go-4,go-8,go-16,go-default",
+  "rounds": 2,
+  "quick": false,
+  "seed": 73,
+  "conditions": [
+    {
+      "name": "sync-8",
+      "cases": "sync",
+      "concurrency": 8,
+      "delay": 0
+    },
+    {
+      "name": "loopback-8",
+      "cases": "mixed",
+      "concurrency": 8,
+      "delay": 0
+    },
+    {
+      "name": "delayed-8",
+      "cases": "mixed",
+      "concurrency": 8,
+      "delay": 2
+    },
+    {
+      "name": "sync-32",
+      "cases": "sync",
+      "concurrency": 32,
+      "delay": 0
+    },
+    {
+      "name": "loopback-32",
+      "cases": "mixed",
+      "concurrency": 32,
+      "delay": 0
+    },
+    {
+      "name": "delayed-32",
+      "cases": "mixed",
+      "concurrency": 32,
+      "delay": 2
+    },
+    {
+      "name": "paced-32",
+      "cases": "mixed",
+      "concurrency": 32,
+      "delay": 2,
+      "rate": 20000
+    }
+  ]
+}

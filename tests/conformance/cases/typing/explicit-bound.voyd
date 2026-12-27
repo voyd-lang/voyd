@@ -1,0 +1,7 @@
+trait Labeled
+  fn label(self) -> String
+
+fn identity<T: Labeled>(value: T) -> T
+  value
+
+pub fn main() -> i32 = identity<i32>(3)

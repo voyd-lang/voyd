@@ -1,0 +1,124 @@
+// #region read
+obj Counter { value: i32 }
+
+impl Counter
+  fn read(self) -> i32
+    self.value
+
+test "read a counter":
+  let clicks = Counter { value: 3 }
+  assert(clicks.read() == 3)
+// #endregion
+
+// #region dot
+fn doubled(counter: Counter) -> i32
+  counter.read() * 2
+
+test "two ways to call a free function":
+  let clicks = Counter { value: 3 }
+  assert(doubled(clicks) == 6)
+  assert(clicks.doubled() == 6)
+// #endregion
+
+obj Point { x: i32, y: i32 }
+
+// #region origin
+impl Point
+  fn origin() -> Point
+    Point { x: 0, y: 0 }
+
+test "origin":
+  let center = Point::origin()
+  assert(center.x == 0)
+// #endregion
+
+// #region constructor
+impl Point
+  fn init(n: i32) -> Point
+    Point { x: n, y: n }
+
+type Pixel = Point
+
+test "constructor":
+  let diagonal = Point(4)
+  let build: fn(i32) -> Pixel = Pixel::init
+  let another = build(4)
+  assert(another == diagonal)
+// #endregion
+
+obj Parcel<T> { value: T }
+
+// #region map
+impl<T> Parcel<T>
+  fn of(value: T) -> Parcel<T>
+    Parcel<T> { value }
+
+  fn map<U>(self, transform: fn(T) -> U) -> Parcel<U>
+    Parcel<U> { value: transform(self.value) }
+
+type IntParcel = Parcel<i32>
+
+test "map":
+  let answer = IntParcel::of(21).map((n) => n * 2)
+  // answer.value is 42
+  assert(answer.value == 42)
+// #endregion
+
+// #region overloads
+fn size(n: i32) -> i32
+  n
+
+fn size({ width: i32, height: i32 }) -> i32
+  width * height
+
+test "choose by argument list":
+  assert(size(4) == 4)
+  assert(size(height: 3, width: 4) == 12)
+// #endregion
+
+// #region operators
+impl Point
+  fn '-'(self) -> Point
+    Point { x: -self.x, y: -self.y }
+
+  fn '-'(self, other: Point) -> Point
+    Point { x: self.x - other.x, y: self.y - other.y }
+
+test "operators":
+  let p = Point { x: 3, y: 4 }
+  let reflected = -p         // Point { x: -3, y: -4 }
+  let zero = p - p           // Point { x: 0, y: 0 }
+  assert(zero.x == 0 and reflected.y == -4)
+// #endregion
+
+// #region resolution
+impl Counter
+  fn pick(self, n: i32) -> i32
+    self.value + n
+
+fn pick(counter: Counter, enabled: bool) -> i32
+  if enabled then: counter.value else: 0
+
+test "select an applicable call":
+  let c = Counter { value: 20 }
+  assert(c.pick(2) == 22)       // the method
+  assert(c.pick(true) == 20)    // the free function
+// #endregion
+
+// #region selection
+fn kind<T>(item: T) -> String
+  "other"
+
+fn kind(item: i32) -> String
+  "integer"
+
+test "prefer the concrete type":
+  assert(kind(7) == "integer")
+  assert(kind("seven") == "other")
+// #endregion
+
+test "context":
+  // #region context
+  let items: Array<String> = Array()
+  // #endregion
+  assert(items.len() == 0)

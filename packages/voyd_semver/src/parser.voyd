@@ -1,0 +1,32 @@
+//! Strict core version parsing. Invalid input, including overflow, returns None.
+
+use super::version::Version
+
+/// Parse exactly three unsigned decimal components without leading zeroes.
+pub fn parse(text: String) -> Optional<Version>
+  parse(text.as_slice())
+
+/// Parse a slice without considering text outside its bounds.
+pub fn parse(text: StringSlice) -> Optional<Version>
+  // Three i32 components each take at most ten decimal digits.
+  if text.byte_len() > 3 * 10 + 2:
+    return None {}
+  let parts = text.to_string().split(on: ".")
+  if parts.len() != 3:
+    return None {}
+
+  let major = component(parts[0]?)?
+  let minor = component(parts[1]?)?
+  let patch = component(parts[2]?)?
+  Some { value: Version { major, minor, patch } }
+
+fn component(digits: StringSlice) -> Optional<i32>
+  // parse_i32 accepts a sign. A version component must begin with an ASCII digit.
+  let first = digits.byte_at(0)?
+  if first < 48 or first > 57:
+    return None {}
+  if first == 48 and digits.byte_len() > 1:
+    return None {}
+  match digits.parse_i32()
+    Ok { value }: Some { value }
+    Err: None {}

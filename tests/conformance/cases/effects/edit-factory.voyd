@@ -1,0 +1,8 @@
+trait Supply
+  fn number(self) -> i32
+
+pub fn main() -> i32
+  var items = Dict<i32, i32>()
+  items.update_or_insert(0, default: () => Supply::number()) do(~n):
+    n += 1
+  items[0] ?? -1

@@ -1,0 +1,219 @@
+//! One compiler instance owns at most one successful checked graph.
+//! Syntax has a separate lifetime. Never keep a source reader, task or
+//! grant in this record, and never promote an unsuccessful check.
+use src::source::Span
+use src::context::World
+use src::dependencies::{ Dependencies, dependencies, invalidated }
+use src::diagnostics::is_error
+use src::ids::function_id
+use src::kinds::{ DeclKind, InstructionKind }
+use src::local_edits::local_edit
+use src::modules::Graph
+use src::observations::{ Trace, observations, same_names }
+use src::program::{ Replacement, unit }
+use src::revisions::{ DeclarationKey, Revision, changes, declaration_keys }
+use src::semantics::{ Analysis, check_target, checked_analysis, signatures, world_for }
+
+pub obj Update { analysis: Analysis, local: bool, edits: Array<Replacement> }
+
+pub obj Settings { include_tests: bool, all_tests: bool, fold_literals: bool, editor?: Span }
+pub obj Stats {
+  signatures: i32, reused_signatures: i32, checked_bodies: i32, reused_bodies: i32,
+  invalidated_bodies: i32, emitted: i32, reused_emission: i32
+}
+
+pub fn empty_stats() -> Stats
+  Stats {
+    signatures: 0, reused_signatures: 0, checked_bodies: 0, reused_bodies: 0,
+    invalidated_bodies: 0, emitted: 0, reused_emission: 0
+  }
+
+obj Snapshot {
+  settings: Settings, keys: Array<DeclarationKey>, initial: World,
+  deps: Dependencies, analysis: Analysis
+}
+
+let previous = Ref<Optional<Snapshot>>(None {})
+let latest = Ref(empty_stats())
+
+pub fn last_stats() -> Stats = latest.get()
+
+pub fn publish_stats(stats: Stats) -> void
+  latest.update() do(~value):
+    value = stats
+
+pub fn discard() -> void
+  previous.update() do(~value):
+    value = None {}
+  publish_stats(empty_stats())
+
+pub fn update_analysis(graph: Graph, settings: Settings, { revision?: Revision }) -> Update
+  let saved = previous.get()
+  discard()
+  var stats = empty_stats()
+  let result = match saved
+    Some { value }:
+      let old = value.initial.types.graph
+      if settings == value.settings:
+        // Only consecutive closed loads can supply a revision. The loader
+        // checks every replaced header and the parser proves its unchanged
+        // prefix and suffix. A different traversal always compares graphs.
+        let delta = revision ?? changes(old, graph, keys: value.keys)
+        if delta.compatible:
+          refresh(~stats, value, graph: graph, revision: delta)
+        else:
+          start(~stats, graph, settings: settings, prior: saved)
+      else:
+        start(~stats, graph, settings: settings)
+    None:
+      start(~stats, graph, settings: settings)
+  publish_stats(stats)
+  result
+
+fn start(~stats: Stats, graph: Graph, { settings: Settings, prior?: Snapshot }) -> Update
+  var initial = world_for(graph)
+  match settings.editor
+    Some { value }: initial.trace = observations(value)
+    None: void
+  let api = signatures(~initial, include_tests: settings.include_tests, all_tests: settings.all_tests)
+  let keys = declaration_keys(graph)
+  var w = initial
+  var replay = Array<Replacement>()
+  var previous: Optional<Trace> = None {}
+  if w.types.diagnostics.is_empty():
+    match prior
+      Some { value }:
+        if initial.trace.enabled:
+          previous = Some { value: value.analysis.trace }
+        stats.invalidated_bodies = value.deps.origins.len()
+        var i = -1
+        for target in initial.targets:
+          i += 1
+          if target.origin < 0:
+            continue
+          let key = keys.at(target.origin)
+          let id = value.deps.independent[key] ?? -1
+          if id >= 0 and target.decl == value.initial.targets.at(id).decl:
+            replay.push(Replacement { index: i, previous: value.deps.functions.at(id) })
+            stats.invalidated_bodies -= 1
+      None: void
+  let result = checked_analysis(~w, api, fold_literals: settings.fold_literals, replay: replay, previous: previous)
+  commit(~stats, w, settings: settings, initial: initial, keys: keys, analysis: result, replay: replay)
+
+fn refresh(~stats: Stats, saved: Snapshot, { graph: Graph, revision: Revision }) -> Update
+  var initial = saved.initial
+  initial.types.graph = graph
+  if initial.trace.enabled:
+    initial.trace = observations(initial.trace.member)
+  let fixed = initial.targets.len()
+  stats.signatures = fixed
+  stats.reused_signatures = fixed
+  var dirty = Set<i32>()
+  for index in revision.changed:
+    dirty.insert(index)
+    let slot = initial.monomorphic[index] ?? -1
+    if slot >= 0:
+      var target = initial.targets.at(slot)
+      target.decl = graph.declarations.at(index)
+      initial.targets[slot] = target
+      var f = initial.functions.at(slot)
+      f.span = target.decl.span
+      f.body = unit(f.span)
+      initial.functions[slot] = f
+  if dirty.is_empty():
+    stats.reused_bodies = saved.deps.origins.len()
+    var current = saved
+    current.initial = initial
+    retain(current)
+    return Update { analysis: current.analysis, local: true, edits: [] }
+  match recheck(~stats, saved, initial: initial, revision: revision)
+    Some { value }: return value
+    None: void
+  // Rebuild derived targets in queue order. Re-run the fixed point for
+  // effects, including indirect callbacks and recursive groups, against
+  // the current bodies before reaching the backend.
+  let changed = invalidated(saved.deps, dirty)
+  for flag in changed:
+    if flag:
+      stats.invalidated_bodies += 1
+  var w = initial
+  var replay = Array<Replacement>()
+  for i in 0..<fixed:
+    if not changed.at(i) and saved.deps.reusable.at(i):
+      replay.push(Replacement { index: i, previous: saved.deps.functions.at(i) })
+  var previous: Optional<Trace> = None {}
+  if initial.trace.enabled:
+    previous = Some { value: saved.analysis.trace }
+  let result = checked_analysis(~w, saved.analysis.api,
+    fold_literals: saved.settings.fold_literals, replay: replay, previous: previous)
+  commit(~stats, w, settings: saved.settings, initial: initial, keys: saved.keys, analysis: result, replay: replay)
+
+fn commit(~stats: Stats, w: World, {
+  settings: Settings, initial: World, keys: Array<DeclarationKey>, analysis: Analysis, replay: Array<Replacement>
+}) -> Update
+  stats.signatures = initial.targets.len()
+  if analysis.diagnostics.is_empty() or not is_error(analysis.diagnostics.at(0)):
+    stats.reused_bodies = replay.len()
+    stats.checked_bodies = w.targets.len() - stats.reused_bodies
+    let deps = dependencies(w, analysis.view, fixed: stats.signatures, keys: keys)
+    retain(Snapshot { settings, keys, initial, deps, analysis })
+  else:
+    var complete = 0
+    for target in w.targets:
+      if target.state == 2:
+        complete += 1
+    for entry in replay:
+      if w.targets.at(entry.index).state == 2:
+        stats.reused_bodies += 1
+    stats.checked_bodies = complete - stats.reused_bodies
+  Update { analysis, local: false, edits: [] }
+
+fn recheck(~stats: Stats, saved: Snapshot, { initial: World, revision: Revision }) -> Optional<Update>
+  var current = saved
+  current.initial = initial
+  var edits = Array<Replacement>()
+  var w = initial
+  var checked = 0
+  for index in revision.changed:
+    let slot = initial.monomorphic[index] ?? -1
+    if slot < 0:
+      return None {}
+    let target = initial.targets.at(slot)
+    let d = target.decl
+    if not (d.kind is DeclKind::Function) or target.result == "" or d.owner != "" or not d.attributes.is_empty():
+      return None {}
+    let prior = saved.initial.targets.at(slot).decl
+    if prior.span != d.span:
+      return None {}
+    let before = prior.body
+    if before == d.body:
+      continue
+    let old = saved.deps.functions.at(slot)
+    // A folded constant also changes every direct user. Let normal
+    // reachability rewrite those users from the original bodies.
+    if saved.settings.fold_literals and old.params.is_empty() and old.body.kind is InstructionKind::Literal:
+      return None {}
+    checked += 1
+    check_target(~w, function_id(slot))
+    if not w.types.diagnostics.is_empty() or w.targets.len() != initial.targets.len() or
+      w.requests.len() != initial.requests.len() or w.dispatches.len() != initial.dispatches.len():
+      return None {}
+    let next = w.functions.at(slot)
+    if not local_edit(old, next, before: before, after: d.body):
+      return None {}
+    if initial.trace.enabled and not same_names(before, d.body):
+      return None {}
+    current.deps.functions[slot] = next
+    let live = saved.deps.live.at(slot)
+    if live >= 0:
+      edits.push(Replacement { index: live, previous: old })
+      current.analysis.view.functions[live] = next
+  stats.checked_bodies = checked
+  stats.reused_bodies = saved.deps.origins.len() - stats.checked_bodies
+  stats.invalidated_bodies = stats.checked_bodies
+  retain(current)
+  Some { value: Update { analysis: current.analysis, local: true, edits } }
+
+fn retain(snapshot: Snapshot) -> void
+  previous.update() do(~value):
+    value = Some { value: snapshot }

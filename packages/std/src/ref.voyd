@@ -1,0 +1,25 @@
+//! Shared, single-threaded storage with explicit exclusive updates.
+
+/// An update could not begin because another update is active.
+pub obj RefConflict {}
+
+/// References share identity. Contents can change through any copied handle.
+@intrinsic(id: "ref")
+pub obj Ref<T> {}
+
+impl<T> Ref<T>
+  /// Allocate independent storage for an initial value.
+  @intrinsic(id: "ref_new")
+  fn init(value: T) -> Ref<T>
+
+  /// Read a snapshot, panicking on reentry.
+  @intrinsic(id: "ref_get")
+  fn get(self) -> T
+
+  /// Lend exclusive access for a synchronous, fully handled callback.
+  @intrinsic(id: "ref_update")
+  fn update<U>(self, edit: fn(~T): () -> U) -> U
+
+  /// Return an error without calling the callback on conflicting access.
+  @intrinsic(id: "ref_try_update")
+  fn try_update<U>(self, edit: fn(~T): () -> U) -> Result<U, RefConflict>

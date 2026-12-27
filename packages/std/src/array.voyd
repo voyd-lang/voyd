@@ -1,1094 +1,325 @@
-//! Growable contiguous arrays with isolated copy operations.
-//! Supports negative indexing, range slicing, and eager sequence transforms.
+//! A resizable, ordered sequence. Reads are optional and writes check bounds.
 
-use std::fixed_array::fns::{ new_fixed_array }
-use std::traits::sequence::all
-use std::optional::all
-use std::math::all
-use std::range::Range
 use std::subscript::{ SubscriptRead, SubscriptWrite }
-use std::traits::ord::{ Ordering, Less, Equal, Greater }
 
-/// A growable contiguous collection.
-@intrinsic_type(type: "voyd.std.array")
-pub obj Array<T> {
-  /// Internal fixed-size backing storage.
-  storage: FixedArray<T>,
-  /// Number of initialized elements in `storage`.
-  count: i32
-}
-
-/// Result payload returned by `Array::popped`.
-pub obj ArrayPop<T> {
-  /// Copy of the source array after pop.
-  array: Array<T>,
-  /// Removed value, when the source array was non-empty.
-  value?: T
-}
-
-impl Array<i32>
-  /// Returns an independently owned copy of a scoped array.
-  @result(detached)
-  api fn copied({ from source: Borrow<Array<i32>> }): () -> Array<i32>
-    let count = source.count
-    let next_raw = new_fixed_array<i32>(count)
-    __array_copy(next_raw, {
-      from: source.storage,
-      to_index: 0,
-      from_index: 0,
-      count: count
-    })
-    Array<i32> { storage: next_raw, count: count }
+/// A homogeneous value collection indexed from zero.
+/// As a Sequence<T> it also supports iter, collect, position, any, all
+/// and filter_map. Range subscripts allocate a copy of the selected items.
+@intrinsic(id: "array")
+pub obj Array<T> {}
 
 impl<T> Array<T>
-  /// Creates an empty array.
-  @result(fresh)
-  api fn init() -> Array<T>
-    Array<T> { storage: make_storage<T>(4), count: 0 }
+  /// Start with no elements.
+  @intrinsic(id: "array_new")
+  fn init() -> Array<T>
 
-  /// Creates an empty array with capacity for at least `size` elements.
-  @result(fresh)
-  api fn with_capacity(size: i32) -> Array<T>
-    let capacity = if size > 0 then: size else: 0
-    Array<T> { storage: make_storage<T>(capacity), count: 0 }
+  /// Start empty with space for at least capacity elements.
+  /// Negative capacities panic.
+  @intrinsic(id: "array_capacity_new")
+  fn init({ capacity: i32 }) -> Array<T>
 
-  /// Builds a value from the provided source.
-  api fn from(source: FixedArray<T>) -> Optional<Array<T>>
-    new_array<T>({ from: source })
+  /// Count the stored values.
+  @intrinsic(id: "array_len")
+  fn len(self) -> i32
 
-  /// Returns a shallow copy of the array.
-  ///
-  /// When `add_capacity` is provided, the copy is guaranteed to have room for
-  /// at least that many additional items without reallocation.
-  ///
-  /// Example:
-  /// `let copy = values.copied(add_capacity: 8)`
-  @result(fresh)
-  api fn copied(self, add_capacity?: i32) -> Array<T>
-    let additional = add_capacity?.max(0) ?? 0
-    let required = self.count + additional
-    let current_capacity = __array_len(self.storage)
-    let next_capacity =
-      if required > current_capacity
-        then: growth_capacity(current_capacity, required)
-        else: current_capacity
-    let next_raw = new_fixed_array<T>(next_capacity)
-    __array_copy(next_raw, {
-      from: self.storage,
-      to_index: 0,
-      from_index: 0,
-      count: self.count
-    })
-    Array<T> {
-      storage: next_raw,
-      count: self.count
-    }
+  /// Test whether the sequence has no elements.
+  fn is_empty(self) -> bool
+    self.len() == 0
 
-  /// Returns the number of stored elements.
-  api fn len(self) -> i32
-    self.count
+  /// Look up a position. Negative indices and past-the-end reads give None.
+  @intrinsic(id: "array_get")
+  fn get(self, index: i32) -> Optional<T>
 
-  /// Returns how many elements can be stored before reallocation is required.
-  api fn capacity(self) -> i32
-    __array_len(self.storage)
+  /// Read a known position. Invalid indices panic at the call site.
+  @intrinsic(id: "array_at")
+  fn at(self, index: i32) -> T
 
-  /// Returns true when no values are stored.
-  api fn is_empty(self) -> bool
-    self.count == 0
+  /// Append a value after the current last element.
+  @intrinsic(id: "array_push")
+  fn push(~self, value: T) -> void
 
-  /// Returns the first element, or `None` when empty.
-  api fn first(self) -> Optional<T>
+  /// Remove the last element, returning None when empty.
+  @intrinsic(id: "array_pop")
+  fn pop(~self) -> Optional<T>
+
+  /// Shift the tail right once. Accept indices from zero through len().
+  @intrinsic(id: "array_insert")
+  fn insert(~self, value: T, { at index: i32 }) -> void
+
+  /// Remove in order. Invalid indices return None without changing storage.
+  @intrinsic(id: "array_remove")
+  fn remove(~self, { at index: i32 }) -> Optional<T>
+
+  /// Lend one element for a synchronous in-place edit. A missing index
+  /// returns false without calling edit. A panic does not roll back writes.
+  @intrinsic(id: "array_update")
+  fn update(~self, index: i32, edit: fn(~T): () -> void) -> bool
+
+  /// Copy the suffix, keeping the prefix. Zero and len() are valid cuts.
+  /// An invalid cut panics before the receiver changes.
+  fn split_off(~self, { at index: i32 }) -> Array<T>
+    let suffix = self[index..]
+    self.truncate(to: index)
+    suffix
+
+  /// Drop items past the requested length. Negative lengths panic.
+  /// A length at least as large as the current one changes nothing.
+  @intrinsic(id: "array_truncate")
+  fn truncate(~self, { to length: i32 }) -> void
+
+  /// Release the elements. Keep the allocation when it is unshared.
+  fn clear(~self) -> void
+    self.truncate(to: 0)
+
+  /// Exchange two valid positions. Invalid indices give false.
+  /// Equal valid indices succeed without a write.
+  fn swap(~self, first: i32, second: i32) -> bool
+    if first == second:
+      return first >= 0 and first < self.len()
+    self.with_pair(first, second) do(~left, ~right):
+      (left, right) = (right, left)
+
+  /// Return the first element, if present.
+  fn first(self) -> Optional<T>
     self.get(0)
 
-  /// Returns the last element, or `None` when empty.
-  api fn last(self) -> Optional<T>
-    self.get(-1)
+  /// Return the last element, if present.
+  fn last(self) -> Optional<T>
+    self.get(self.len() - 1)
 
-  /// Returns the element at `index`, or `None` when out of bounds.
-  api fn get(self, index: i32) -> Optional<T>
-    let computed_index = compute_index(index, self.count)
-    if computed_index < 0 or computed_index >= self.count:
-      return none<T>()
-    some(__array_get(self.storage, computed_index))
+  /// Append a snapshot, even when the argument is self. Grow at most once.
+  @intrinsic(id: "array_extend")
+  fn extend(~self, items: Array<T>) -> void
 
-  /// Returns the value at the requested index and traps when the index is out of bounds.
-  api fn at(self, index: i32) -> T
-    let computed_index = compute_index(index, self.count)
-    if computed_index < 0 or computed_index >= self.count:
-      return trap_out_of_bounds(self.storage)
-    __array_get(self.storage, computed_index)
+  /// Append one traversal of a range, bytes or any other sequence.
+  fn extend(~self, items: Sequence<T>) -> void
+    for item in items:
+      self.push(item)
 
-  /// Returns a subrange copy for the requested range.
-  ///
-  /// Example:
-  /// `let first_two = values.slice(0..2)`
-  api fn slice(self, range: Range<i32>) -> Array<T>
-    let start = normalize_range_start(range, self.count)
-    let end = normalize_range_end_exclusive(range, self.count)
-    self.slice(from: start, to: end)
+  /// Transform each element once in traversal order.
+  fn map<U>(self, transform: fn(T) -> U): (open) -> Array<U>
+    var values = Array<U>()
+    for item in self:
+      values.push(transform(item))
+    values
 
-  /// Returns a subrange copy for the requested range.
-  api fn slice(self, { range: Range<i32> }) -> Array<T>
-    self.slice(range)
+  /// Preserve the original order of elements satisfying a condition.
+  fn filter(self, keep: fn(T) -> bool): (open) -> Array<T>
+    var values = Array<T>()
+    for item in self:
+      if keep(item):
+        values.push(item)
+    values
 
-  /// Returns a subrange copy bounded by explicit indices.
-  ///
-  /// Parameters:
-  /// - `start`: Inclusive start index. Negative values index from the end.
-  /// - `end`: Exclusive end index. Negative values index from the end.
-  ///
-  /// Example:
-  /// `let middle = values.slice(from: 1, to: -1)`
-  api fn slice(self, { from start: i32, to end: i32 }) -> Array<T>
-    let computed_start = clamp_slice_index(start, self.count)
-    let computed_end = clamp_slice_index(end, self.count)
-    if computed_start >= computed_end:
-      return Array<T>::with_capacity(0)
+  /// Accumulate from left to right. Empty input returns the initial value.
+  fn reduce<U>(self, initial: U, combine: fn(U, T) -> U): (open) -> U
+    var result = initial
+    for item in self:
+      result = combine(result, item)
+    result
 
-    let next_count = computed_end - computed_start
-    let next_raw = new_fixed_array<T>(next_count)
-    __array_copy(next_raw, {
-      from: self.storage,
-      to_index: 0,
-      from_index: computed_start,
-      count: next_count
-    })
-    Array<T> { storage: next_raw, count: next_count }
+  /// Lend the same writable accumulator for each item. The seed is preserved.
+  fn reduce_into<U>(self, initial: U, combine: fn(~U, T) -> void): (open) -> U
+    var result = initial
+    for item in self:
+      combine(~result, item)
+    result
 
-  /// Applies a transform to each element and returns a new array.
-  api fn map<O>(self, f: (v: T) -> O) -> Array<O>
-    if self.count == 0:
-      return Array<O>::with_capacity(0)
-
-    let next_raw = new_fixed_array<O>(self.count)
-    var index = 0
-    while index < self.count:
-      let value = __array_get(self.storage, index)
-      __array_set(next_raw, index, f(value))
-      index = index + 1
-
-    Array<O> { storage: next_raw, count: self.count }
-
-  /// Returns a collection containing only values that satisfy the predicate.
-  api fn filter(self, pred: (v: T) -> bool) -> Array<T>
-    let initial_capacity = if self.count > 0 then: self.count else: 0
-    let ~out = Array<T>::with_capacity(initial_capacity)
-    var index = 0
-    while index < self.count:
-      let value = __array_get(self.storage, index)
-      if pred(value):
-        out.push(value)
-      index = index + 1
-    out
-
-  /// Returns a collection containing only values that satisfy the predicate.
-  api fn filter(self, { where pred: (value: T) -> bool }) -> Array<T>
-    self.filter(pred)
-
-  /// Invokes a callback for each element.
-  api fn each(self, { visit f: (value: T) -> void }) -> void
-    var index = 0
-    while index < self.count:
-      f(__array_get(self.storage, index))
-      index = index + 1
-
-  /// Maps each element and flattens the mapped sequences into one array.
-  api fn flat_map<O>(self, f: (v: T) -> Array<O>) -> Array<O>
-    let ~out = Array<O>::with_capacity(0)
-    var index = 0
-    while index < self.count:
-      out.extend(f(__array_get(self.storage, index)))
-      index = index + 1
-    out
-
-  /// Maps each element and flattens the mapped sequences into one array.
-  api fn flat_map<O>(self, { map f: (value: T) -> Sequence<O> }) -> Array<O>
-    let ~out = Array<O>::with_capacity(0)
-    var index = 0
-    while index < self.count:
-      let ~iter = f(__array_get(self.storage, index)).iter()
-      while true:
-        match(iter.next())
-          Some<O> { value }:
-            out.push(value)
-          None:
-            break
-      index = index + 1
-    out
-
-  /// Reduces values to a single accumulator value.
-  api fn reduce<O>(self, initial: O, { step: (acc: O, v: T) -> O }) -> O
-    var acc = initial
-    var index = 0
-    while index < self.count:
-      let value = __array_get(self.storage, index)
-      acc = step(acc, value)
-      index = index + 1
-    acc
-
-  /// Reduces values to a single accumulator value.
-  api fn reduce<O>(self, { initial: O, combine: (acc: O, value: T) -> O }) -> O
-    self.reduce(initial, step: combine)
-
-  /// Returns the first value that satisfies the predicate.
-  api fn find(self, pred: (v: T) -> bool) -> Optional<T>
-    var index = 0
-    while index < self.count:
-      let value = __array_get(self.storage, index)
-      if pred(value):
-        return Some<T> { value: value }
-      index = index + 1
+  /// Return the first matching element without visiting later elements.
+  fn find(self, where: fn(T) -> bool): (open) -> Optional<T>
+    for item in self:
+      if where(item):
+        return Some { value: item }
     None {}
 
-  /// Returns the first value that satisfies the predicate.
-  api fn find(self, { where pred: (value: T) -> bool }) -> Option<T>
-    self.find(pred)
-
-  /// Returns true when at least one element matches the predicate.
-  api fn any(self, pred: (v: T) -> bool) -> bool
-    var index = 0
-    while index < self.count:
-      if pred(__array_get(self.storage, index)):
-        return true
-      index = index + 1
-    false
-
-  /// Returns true when at least one element matches the predicate.
-  api fn any(self, { where pred: (value: T) -> bool }) -> bool
-    self.any(pred)
-
-  /// Returns true only when every element matches the predicate.
-  api fn all(self, pred: (v: T) -> bool) -> bool
-    var index = 0
-    while index < self.count:
-      if not pred(__array_get(self.storage, index)):
-        return false
-      index = index + 1
-    true
-
-  /// Returns true only when every element matches the predicate.
-  api fn all(self, { where pred: (value: T) -> bool }) -> bool
-    self.all(pred)
-
-  fn find_index_raw(self, value: T) -> i32
-    var index = 0
-    while index < self.count:
-      if __array_get(self.storage, index) == value:
-        return index
-      index = index + 1
-    -1
-
-  fn find_index_where_raw(self, pred: (v: T) -> bool) -> i32
-    var index = 0
-    while index < self.count:
-      if pred(__array_get(self.storage, index)):
-        return index
-      index = index + 1
-    -1
-
-  /// Returns true when a matching value exists.
-  api fn contains(self, value: T) -> bool
-    self.find_index_raw(value) >= 0
-
-  /// Returns true when a matching value exists.
-  api fn contains(self, { where pred: (value: T) -> bool }) -> bool
-    self.any(pred)
-
-  /// Returns the index of the first matching value.
-  api fn find_index(self, value: T) -> i32
-    self.find_index_raw(value)
-
-  /// Returns the index of the first matching value.
-  api fn find_index(self, { where pred: (value: T) -> bool }) -> Option<i32>
-    let index = self.find_index_where_raw(pred)
-    if index < 0:
-      return None {}
-    Some<i32> { value: index }
-
-  /// Returns the index of the first value that satisfies the predicate, or `-1` when absent.
-  api fn find_index_where(self, pred: (v: T) -> bool) -> i32
-    self.find_index_where_raw(pred)
-
-  /// Returns a sorted copy.
-  api fn sorted(self, compare: (left: T, right: T) : () -> i32) -> Array<T>
-    let next_raw = new_fixed_array<T>(self.capacity())
-    __array_copy(next_raw, {
-      from: self.storage,
-      to_index: 0,
-      from_index: 0,
-      count: self.count
-    })
-
-    var index = 1
-    while index < self.count:
-      let value = __array_get(next_raw, index)
-      var cursor = index - 1
-      while cursor >= 0:
-        let shifted = __array_get(next_raw, cursor)
-        if compare(shifted, value) <= 0:
-          break
-        __array_set(next_raw, cursor + 1, shifted)
-        cursor = cursor - 1
-      __array_set(next_raw, cursor + 1, value)
-      index = index + 1
-
-    Array<T> { storage: next_raw, count: self.count }
-
-  /// Returns a sorted copy.
-  api fn sorted(self) -> Array<T>
-    self.sorted(
-      (left: T, right: T) -> i32 =>
-        default_compare_i32(left, right)
-    )
-
-  /// Returns a sorted copy.
-  api fn sorted(self, { by compare: (left: T, right: T) : () -> Ordering }) -> Array<T>
-    let next_raw = new_fixed_array<T>(self.capacity())
-    __array_copy(next_raw, {
-      from: self.storage,
-      to_index: 0,
-      from_index: 0,
-      count: self.count
-    })
-
-    var index = 1
-    while index < self.count:
-      let value = __array_get(next_raw, index)
-      var cursor = index - 1
-      while cursor >= 0:
-        let shifted = __array_get(next_raw, cursor)
-        if ordering_to_i32(compare(shifted, value)) <= 0:
-          break
-        __array_set(next_raw, cursor + 1, shifted)
-        cursor = cursor - 1
-      __array_set(next_raw, cursor + 1, value)
-      index = index + 1
-
-    Array<T> { storage: next_raw, count: self.count }
-
-  /// Returns a reversed copy.
-  api fn reversed(self) -> Array<T>
-    let next_raw = new_fixed_array<T>(self.capacity())
-    var index = 0
-    while index < self.count:
-      __array_set(
-        next_raw,
-        index,
-        __array_get(self.storage, self.count - index - 1)
-      )
-      index = index + 1
-    Array<T> { storage: next_raw, count: self.count }
-
-  /// Copies values into a fixed-size array.
-  @result(fresh)
-  api fn to_fixed_array(self) -> FixedArray<T>
-    let next_raw = new_fixed_array<T>(self.count)
-    __array_copy(next_raw, {
-      from: self.storage,
-      to_index: 0,
-      from_index: 0,
-      count: self.count
-    })
-    next_raw
-
-  /// Copies values into a fixed-size array.
-  @result(fresh)
-  api fn raw_storage(self) -> FixedArray<T>
-    self.to_fixed_array()
-
-  /// Returns the backing storage for std-internal read paths.
-  ///
-  /// Callers must not mutate the returned storage unless they own the array
-  /// and have first established unique access.
-  fn internal_storage(self) -> FixedArray<T>
-    self.storage
-
-  /// Returns pairs of `(index, value)` for each element.
-  api fn enumerate(self) -> Array<(i32, T)>
-    let next_raw = new_fixed_array<(i32, T)>(self.count)
-    var index = 0
-    while index < self.count:
-      __array_set(next_raw, index, (index, __array_get(self.storage, index)))
-      index = index + 1
-
-    Array<(i32, T)> { storage: next_raw, count: self.count }
-
-  /// Returns a new collection with `other` appended.
-  api fn concat(self, other: Array<T>) -> Array<T>
-    let next_count = self.count + other.count
-    let current_capacity = self.capacity()
-    let next_capacity =
-      if next_count > current_capacity
-        then: growth_capacity(current_capacity, next_count)
-        else: current_capacity
-    let next_raw = new_fixed_array<T>(next_capacity)
-    __array_copy(next_raw, {
-      from: self.storage,
-      to_index: 0,
-      from_index: 0,
-      count: self.count
-    })
-    __array_copy(next_raw, {
-      from: other.storage,
-      to_index: self.count,
-      from_index: 0,
-      count: other.count
-    })
-    Array<T> { storage: next_raw, count: next_count }
-
-  /// Returns a new array containing the first `n` elements.
-  api fn take(self, n: i32) -> Array<T>
-    if n <= 0:
-      return Array<T>::with_capacity(0)
-    let end = if n < self.count then: n else: self.count
-    self.slice(from: 0, to: end)
-
-  /// Returns a new array without the first `n` elements.
-  api fn drop(self, n: i32) -> Array<T>
-    if n <= 0:
-      return self.slice(from: 0, to: self.count)
-    if n >= self.count:
-      return Array<T>::with_capacity(0)
-    self.slice(from: n, to: self.count)
-
-  /// Splits values into two arrays based on the predicate result.
-  api fn partition(self, pred: (v: T) -> bool) -> (Array<T>, Array<T>)
-    let ~left = Array<T>::with_capacity(self.count)
-    let ~right = Array<T>::with_capacity(self.count)
-    var index = 0
-    while index < self.count:
-      let value = __array_get(self.storage, index)
-      if pred(value):
-        left.push(value)
-      else:
-        right.push(value)
-      index = index + 1
-    (left, right)
-
-  /// Splits values into two arrays based on the predicate result.
-  api fn partition(self, { where pred: (value: T) -> bool }) -> (Array<T>, Array<T>)
-    self.partition(pred)
-
-  /// Splits values into consecutive chunks of the requested size.
-  ///
-  /// Parameter:
-  /// - `size`: Number of elements per chunk. Non-positive values return an empty array.
-  api fn chunk(self, { of size: i32 }) -> Array<Array<T>>
-    if size <= 0:
-      return Array<Array<T>>::with_capacity(0)
-    if self.count == 0:
-      return Array<Array<T>>::with_capacity(0)
-    let ~out = Array<Array<T>>::with_capacity((self.count + size - 1) / size)
-    var index = 0
-    while index < self.count:
-      let end = min(index + size, self.count)
-      out.push(self.slice(from: index, to: end))
-      index = index + size
-    out
-
-  /// Returns all sliding windows of the requested size.
-  ///
-  /// Parameter:
-  /// - `size`: Number of values per window. Must be between `1` and `len`.
-  api fn window(self, size: i32) -> Array<Array<T>>
-    if size <= 0:
-      return Array<Array<T>>::with_capacity(0)
-    if size > self.count:
-      return Array<Array<T>>::with_capacity(0)
-    let count = self.count - size + 1
-    let ~out = Array<Array<T>>::with_capacity(count)
-    var index = 0
-    while index < count:
-      out.push(self.slice(from: index, to: index + size))
-      index = index + 1
-    out
-
-  /// Pairs values from two sequences until either sequence ends.
-  api fn zip<U>(self, other: Array<U>) -> Array<(T, U)>
-    let count = min(self.count, other.count)
-    let next_raw = new_fixed_array<(T, U)>(count)
-    var index = 0
-    while index < count:
-      __array_set(
-        next_raw,
-        index,
-        (__array_get(self.storage, index), __array_get(other.storage, index))
-      )
-      index = index + 1
-    Array<(T, U)> { storage: next_raw, count: count }
-
-  /// Combines all values into one using a binary reducer.
-  api fn fold(self, combine: (left: T, right: T) -> T) -> Optional<T>
-    if self.count == 0:
-      return None {}
-
-    var index = 1
-    var acc = __array_get(self.storage, 0)
-    while index < self.count:
-      acc = combine(acc, __array_get(self.storage, index))
-      index = index + 1
-    Some<T> { value: acc }
-
-  /// Sorts values in place.
-  api fn sort(~self) -> void
-    if self.count < 2:
-      return void
-
-    self.ensure_capacity(self.count)
-    var index = 1
-    while index < self.count:
-      let value = __array_get(self.storage, index)
-      var cursor = index - 1
-      while cursor >= 0:
-        let shifted = __array_get(self.storage, cursor)
-        if default_compare_i32(shifted, value) <= 0:
-          break
-        __array_set(self.storage, cursor + 1, shifted)
-        cursor = cursor - 1
-      __array_set(self.storage, cursor + 1, value)
-      index = index + 1
-
-  /// Reverses values in place.
-  api fn reverse(~self) -> void
-    if self.count < 2:
-      return void
-
-    self.ensure_capacity(self.count)
-    var left = 0
-    var right = self.count - 1
-    while left < right:
-      let left_value = __array_get(self.storage, left)
-      let right_value = __array_get(self.storage, right)
-      __array_set(self.storage, left, right_value)
-      __array_set(self.storage, right, left_value)
-      left = left + 1
-      right = right - 1
-
-  /// Removes all stored values.
-  api fn clear(~self) -> void
-    if self.count == 0:
-      return void
-
-    self.ensure_capacity(self.count)
-    self.count = 0
-
-  /// Shrinks the array to the requested length.
-  api fn truncate(~self, len: i32) -> void
-    if len >= self.count:
-      return void
-    if len <= 0:
-      self.clear()
-      return void
-    self.ensure_capacity(self.count)
-    self.count = len
-
-  /// Ensures capacity for at least `additional` more elements.
-  api fn reserve(~self, additional: i32) -> void
-    if additional <= 0:
-      return void
-
-    let required = self.count + additional
-    self.ensure_capacity(required)
-
-  /// Appends a value to the end.
-  api fn push(~self, value: T) -> void
-    let required = self.count + 1
-    self.ensure_capacity(required)
-    __array_set(self.storage, self.count, value)
-    self.count = required
-
-  /// Removes and returns the last value.
-  api fn pop(~self) -> Optional<T>
-    if self.count == 0:
-      return None {}
-
-    let last_index = self.count - 1
-    let removed = self.splice(
-      at: last_index,
-      removing: 1,
-      inserting: Array<T>::with_capacity(0)
-    )
-    if removed.count == 0:
-      return None {}
-    Some<T> { value: __array_get(removed.storage, 0) }
-
-  /// Inserts a value at the target location.
-  api fn insert(~self, value: T, { at index: i32 }) -> void
-    let insert_index = clamp_insert_index(index, self.count)
-    let ~items = Array<T>::with_capacity(1)
-    items.push(value)
-    self.splice(at: insert_index, removing: 0, inserting: items)
-    void
-
-  /// Removes and returns a value when present.
-  api fn remove(~self, index: i32) -> Optional<T>
-    let computed_index = compute_index(index, self.count)
-    if computed_index < 0 or computed_index >= self.count:
-      return None {}
-
-    let removed = self.splice(
-      at: computed_index,
-      removing: 1,
-      inserting: Array<T>::with_capacity(0)
-    )
-    if removed.count == 0:
-      return None {}
-    Some<T> { value: __array_get(removed.storage, 0) }
-
-  /// Removes and returns a value when present.
-  api fn remove(~self, { at index: i32 }) -> T
-    let computed_index = compute_index(index, self.count)
-    if computed_index < 0 or computed_index >= self.count:
-      return trap_out_of_bounds(self.storage)
-
-    let removed = self.splice(
-      at: computed_index,
-      removing: 1,
-      inserting: Array<T>::with_capacity(0)
-    )
-    if removed.count == 0:
-      return trap_out_of_bounds(self.storage)
-    __array_get(removed.storage, 0)
-
-  /// Appends values from another collection or sequence.
-  @access(staged: self)
-  api fn extend(~self, other: Array<T>) -> void
-    if other.count == 0:
-      return void
-
-    let source_count = other.count
-    let source = other.to_fixed_array()
-    self.ensure_capacity(self.count + source_count)
-    __array_copy(self.storage, {
-      from: source,
-      to_index: self.count,
-      from_index: 0,
-      count: source_count
-    })
-    self.count = self.count + source_count
-
-  /// Replaces a range with inserted values and returns removed values.
-  ///
-  /// Parameters:
-  /// - `start`: Index where the splice begins. Clamped into `0..len`.
-  /// - `remove_count`: Number of existing values to remove.
-  /// - `items`: Values inserted at `start`.
-  ///
-  /// Example:
-  /// `let removed = items.splice(at: 2, removing: 1, inserting: replacements)`
-  api fn splice(~self, { at start: i32, removing remove_count: i32, inserting items: Array<T> }) -> Array<T>
-    let clamped_start = clamp_insert_index(start, self.count)
-    let safe_delete_count =
-      if remove_count < 0 then: 0 else: remove_count
-    let available = self.count - clamped_start
-    let effective_delete_count =
-      if safe_delete_count > available then: available else: safe_delete_count
-
-    let removed_raw = new_fixed_array<T>(effective_delete_count)
-    __array_copy(removed_raw, {
-      from: self.storage,
-      to_index: 0,
-      from_index: clamped_start,
-      count: effective_delete_count
-    })
-    let insert_items = items.to_fixed_array()
-    let insert_count = items.count
-
-    let next_count = self.count - effective_delete_count + insert_count
-    let current_capacity = self.capacity()
-    let next_capacity =
-      if next_count > current_capacity:
-        growth_capacity(current_capacity, next_count)
-      else:
-        current_capacity
-
-    let next_raw = new_fixed_array<T>(next_capacity)
-
-    __array_copy(next_raw, {
-      from: self.storage,
-      to_index: 0,
-      from_index: 0,
-      count: clamped_start
-    })
-
-    __array_copy(next_raw, {
-      from: insert_items,
-      to_index: clamped_start,
-      from_index: 0,
-      count: insert_count
-    })
-
-    __array_copy(next_raw, {
-      from: self.storage,
-      to_index: clamped_start + insert_count,
-      from_index: clamped_start + effective_delete_count,
-      count: self.count - clamped_start - effective_delete_count
-    })
-    self.replace_storage(next_raw)
-    self.count = next_count
-    Array<T> {
-      storage: removed_raw,
-      count: effective_delete_count
-    }
-
-  /// Replaces matching content with new content.
-  api fn replace(~self, index: i32, { with element: T }) -> bool
-    let computed_index = compute_index(index, self.count)
-    if computed_index < 0 or computed_index >= self.count:
+  /// Call edit only for distinct, in-bounds positions. Commit both values
+  /// after a normal return from the callback.
+  fn with_pair(~self, first: i32, second: i32, edit: fn(~T, ~T): () -> void) -> bool
+    if first == second:
       return false
-
-    self.ensure_capacity(self.count)
-    __array_set(self.storage, computed_index, element)
-    true
-
-  /// Returns a copy with all values removed.
-  api fn cleared(self) -> Array<T>
-    Array<T> {
-      storage: new_fixed_array<T>(self.capacity()),
-      count: 0
-    }
-
-  /// Returns a copy with reserved additional capacity.
-  api fn reserved(self, additional: i32) -> Array<T>
-    let safe_additional = additional.max(0)
-    let required = self.count + safe_additional
-    let current_capacity = self.capacity()
-    let next_capacity =
-      if required > current_capacity
-        then: growth_capacity(current_capacity, required)
-        else: current_capacity
-    let next_raw = new_fixed_array<T>(next_capacity)
-    __array_copy(next_raw, {
-      from: self.storage,
-      to_index: 0,
-      from_index: 0,
-      count: self.count
-    })
-    Array<T> { storage: next_raw, count: self.count }
-
-  /// Returns a copy with one value appended.
-  api fn pushed(self, value: T) -> Array<T>
-    let next_count = self.count + 1
-    let current_capacity = self.capacity()
-    let next_capacity =
-      if next_count > current_capacity
-        then: growth_capacity(current_capacity, next_count)
-        else: current_capacity
-    let next_raw = new_fixed_array<T>(next_capacity)
-    __array_copy(next_raw, {
-      from: self.storage,
-      to_index: 0,
-      from_index: 0,
-      count: self.count
-    })
-    __array_set(next_raw, self.count, value)
-    Array<T> { storage: next_raw, count: next_count }
-
-  /// Returns a copy with the last value removed.
-  api fn popped(self) -> ArrayPop<T>
-    let next_raw = new_fixed_array<T>(self.capacity())
-    if self.count == 0:
-      return ArrayPop<T> {
-        array: Array<T> { storage: next_raw, count: 0 },
-        value: None {}
-      }
-
-    let next_count = self.count - 1
-    __array_copy(next_raw, {
-      from: self.storage,
-      to_index: 0,
-      from_index: 0,
-      count: next_count
-    })
-    ArrayPop<T> {
-      array: Array<T> { storage: next_raw, count: next_count },
-      value: Some<T> { value: __array_get(self.storage, next_count) }
-    }
-
-  /// Returns a copy with a value inserted at the requested index.
-  api fn inserted(self, value: T, { at index: i32 }) -> Array<T>
-    let insert_index = clamp_insert_index(index, self.count)
-    let next_count = self.count + 1
-    let current_capacity = self.capacity()
-    let next_capacity =
-      if next_count > current_capacity
-        then: growth_capacity(current_capacity, next_count)
-        else: current_capacity
-    let next_raw = new_fixed_array<T>(next_capacity)
-    __array_copy(next_raw, {
-      from: self.storage,
-      to_index: 0,
-      from_index: 0,
-      count: insert_index
-    })
-    __array_set(next_raw, insert_index, value)
-    __array_copy(next_raw, {
-      from: self.storage,
-      to_index: insert_index + 1,
-      from_index: insert_index,
-      count: self.count - insert_index
-    })
-    Array<T> { storage: next_raw, count: next_count }
-
-  /// Returns a copy with one value removed.
-  api fn removed(self, index: i32) -> Array<T>
-    let computed_index = compute_index(index, self.count)
-    let next_raw = new_fixed_array<T>(self.capacity())
-    if computed_index < 0 or computed_index >= self.count:
-      __array_copy(next_raw, {
-        from: self.storage,
-        to_index: 0,
-        from_index: 0,
-        count: self.count
-      })
-      return Array<T> { storage: next_raw, count: self.count }
-
-    __array_copy(next_raw, {
-      from: self.storage,
-      to_index: 0,
-      from_index: 0,
-      count: computed_index
-    })
-    let next_count = self.count - 1
-    __array_copy(next_raw, {
-      from: self.storage,
-      to_index: computed_index,
-      from_index: computed_index + 1,
-      count: next_count - computed_index
-    })
-    Array<T> { storage: next_raw, count: next_count }
-
-  /// Returns a copy with values from `other` appended.
-  api fn extended(self, other: Array<T>) -> Array<T>
-    let next_count = self.count + other.count
-    let current_capacity = self.capacity()
-    let next_capacity =
-      if next_count > current_capacity
-        then: growth_capacity(current_capacity, next_count)
-        else: current_capacity
-    let next_raw = new_fixed_array<T>(next_capacity)
-    __array_copy(next_raw, {
-      from: self.storage,
-      to_index: 0,
-      from_index: 0,
-      count: self.count
-    })
-    __array_copy(next_raw, {
-      from: other.storage,
-      to_index: self.count,
-      from_index: 0,
-      count: other.count
-    })
-    Array<T> { storage: next_raw, count: next_count }
-
-  /// Returns a copy with a splice operation applied.
-  api fn spliced(self, { at start: i32, removing remove_count: i32, inserting items: Array<T> }) -> Array<T>
-    let clamped_start = clamp_insert_index(start, self.count)
-    let safe_delete_count =
-      if remove_count < 0 then: 0 else: remove_count
-    let available = self.count - clamped_start
-    let effective_delete_count =
-      if safe_delete_count > available then: available else: safe_delete_count
-    let next_count = self.count - effective_delete_count + items.count
-
-    let required_capacity = self.count + items.count
-    let current_capacity = self.capacity()
-    let next_capacity =
-      if required_capacity > current_capacity
-        then: growth_capacity(current_capacity, required_capacity)
-        else: current_capacity
-    let next_raw = new_fixed_array<T>(next_capacity)
-    __array_copy(next_raw, {
-      from: self.storage,
-      to_index: 0,
-      from_index: 0,
-      count: clamped_start
-    })
-    __array_copy(next_raw, {
-      from: items.storage,
-      to_index: clamped_start,
-      from_index: 0,
-      count: items.count
-    })
-    __array_copy(next_raw, {
-      from: self.storage,
-      to_index: clamped_start + items.count,
-      from_index: clamped_start + effective_delete_count,
-      count: self.count - clamped_start - effective_delete_count
-    })
-    Array<T> { storage: next_raw, count: next_count }
-
-  /// Ensures this array has enough capacity for `required` values.
-  fn ensure_capacity(~self, required: i32) -> void
-    let current_capacity = self.capacity()
-    if required <= current_capacity:
-      return void
-
-    let next_capacity =
-      if required > current_capacity:
-        growth_capacity(current_capacity, required)
+    match (self.get(first), self.get(second))
+      (Some { value: a }, Some { value: b }):
+        var left = a
+        var right = b
+        edit(~left, ~right)
+        self[first] = left
+        self[second] = right
+        true
       else:
-        current_capacity
+        false
 
-    let next_raw = new_fixed_array<T>(next_capacity)
-    __array_copy(next_raw, {
-      from: self.storage,
-      to_index: 0,
-      from_index: 0,
-      count: self.count
-    })
-    self.storage = next_raw
-
-  /// Swaps the backing storage.
-  fn replace_storage(~self, next_raw: FixedArray<T>) -> void
-    self.storage = next_raw
-
-/// Resolves negative indices relative to array length.
-fn compute_index(index: i32, length: i32) -> i32
-  if index < 0 then: length + index else: index
-
-/// Clamps a slice boundary index into `0..length`.
-fn clamp_slice_index(index: i32, length: i32) -> i32
-  let computed = compute_index(index, length)
-  if
-    computed < 0: 0
-    computed > length: length
-    else: computed
-
-/// Clamps an insertion index into `0..length`.
-fn clamp_insert_index(index: i32, length: i32) -> i32
-  let computed = compute_index(index, length)
-  if
-    computed < 0: 0
-    computed > length: length
-    else: computed
-
-/// Computes the next capacity using doubling growth until `required` fits.
-fn growth_capacity(current_capacity: i32, required: i32) -> i32
-  if required <= 0:
-    if current_capacity > 0:
-      return current_capacity
-    return 0
-
-  let base = if current_capacity > 0 then: current_capacity else: 4
-  var next_capacity = base
-  while next_capacity < required:
-    next_capacity = next_capacity * 2
-  next_capacity
-
-/// Triggers the runtime out-of-bounds trap by issuing one invalid read.
-fn trap_out_of_bounds<T>(source: FixedArray<T>) -> T
-  __array_get(source, __array_len(source))
-
-/// Allocates backing storage with non-negative capacity.
-@result(fresh)
-fn make_storage<T>(capacity: i32) -> FixedArray<T>
-  let safe_capacity = if capacity > 0 then: capacity else: 0
-  new_fixed_array<T>(safe_capacity)
-
-/// Default comparator for values supporting `<` and `>`.
-fn default_compare_i32<T>(left: T, right: T) -> i32
-  if
-    left < right: -1
-    left > right: 1
-    else: 0
-
-/// Converts ordinal comparison results into integer comparator values.
-fn ordering_to_i32(value: Ordering) -> i32
-  match(value)
-    Less:
-      -1
-    Equal:
-      0
-    Greater:
-      1
-
-/// Returns true when fixed storage contains any null reference entries.
-fn has_null_entries<T>(source: FixedArray<T>) -> bool
-  let length = __array_len(source)
-  var index = 0
-  while index < length:
-    if ref_is_null(__array_get(source, index)):
-      return true
-    index = index + 1
-  false
-
-@intrinsic(name: "__ref_is_null")
-fn ref_is_null<T>(value: T) -> bool
-  __ref_is_null(value)
-
-/// Internal iterator state for `Array::iter`.
-obj ArrayIterator<T> {
-  array: Array<T>,
-  index: i32
-}
-
-impl<T> Sequence<T> for Array<T>
-  /// Returns an iterator over values.
-  api fn iter(self) -> Iterator<T>
-    ArrayIterator<T> { array: self, index: 0 }
-
-impl<T> Iterator<T> for ArrayIterator<T>
-  /// Returns the next item from the iterator.
-  api fn next(~self) -> Option<T>
-    if self.index >= self.array.len():
-      return None {}
-    let value = self.array.get(self.index)
-    self.index = self.index + 1
-    value
+  /// Copy the current elements into fixed-length storage.
+  @intrinsic(id: "fixed_new")
+  fn to_fixed_array(self) -> FixedArray<T>
 
 impl<T> SubscriptRead<i32, Optional<T>> for Array<T>
-  /// Returns the value addressed by subscript syntax.
-  api fn subscript_get(self, index: i32) -> Optional<T>
+  fn subscript_get(self, index: i32) -> Optional<T>
     self.get(index)
 
 impl<T> SubscriptRead<Range<i32>, Array<T>> for Array<T>
-  /// Returns the value addressed by subscript syntax.
-  api fn subscript_get(self, range: Range<i32>) -> Array<T>
-    let start = normalize_range_start(range, self.count)
-    let end = normalize_range_end_exclusive(range, self.count)
-    self.slice(from: start, to: end)
+  @intrinsic(id: "array_slice")
+  fn subscript_get(self, bounds: Range<i32>) -> Array<T>
 
 impl<T> SubscriptWrite<i32, T> for Array<T>
-  /// Updates the value addressed by subscript syntax.
-  api fn subscript_set(~self, index: i32, value: T) -> void
-    let replaced = self.replace(index, with: value)
-    if replaced:
-      return void
-    __array_set(self.storage, self.capacity(), value)
-    void
+  @intrinsic(id: "array_set")
+  fn subscript_set(~self, index: i32, value: T) -> void
 
-/// Creates an array from fixed storage, returning `None` when null entries are present.
-pub fn new_array<T>({ from source: FixedArray<T> }) -> Optional<Array<T>>
-  if has_null_entries(source):
-    None {}
-  else:
-    Some<Array<T>> {
-      value: Array<T> { storage: source, count: __array_len(source) }
-    }
+impl<T: Eq<T>> Array<T>
+  /// Test membership using the equality contract of the element type.
+  fn contains(self, value: T) -> bool
+    for item in self:
+      if item == value:
+        return true
+    false
 
-/// Creates an array from fixed storage without null-entry checks.
-@result(fresh)
-pub fn new_array_unchecked<T>({ from source: FixedArray<T> }) -> Array<T>
-  Array<T> { storage: source, count: __array_len(source) }
+impl<T> Array<T>
+  /// Collect every produced sequence in order.
+  fn flat_map<U>(self, transform: fn(T) -> Array<U>): (open) -> Array<U>
+    var values = Array<U>()
+    for item in self:
+      values.extend(transform(item))
+    values
 
-/// Normalizes a range start into a concrete slice index.
-fn normalize_range_start(range: Range<i32>, length: i32) -> i32
-  match(range.start)
-    Some<i32> { value }:
-      clamp_slice_index(value, length)
-    None:
-      0
+  /// Allocate one pair per element, including its zero-based position.
+  fn enumerate(self) -> Array<(i32, T)>
+    var values = Array<(i32, T)>()
+    var index = 0
+    for item in self:
+      values.push((index, item))
+      index += 1
+    values
 
-/// Normalizes a range end into an exclusive slice index.
-fn normalize_range_end_exclusive(range: Range<i32>, length: i32) -> i32
-  match(range.end)
-    Some<i32> { value }:
-      let clamped = clamp_slice_index(value, length)
-      if not range.include_end:
-        return clamped
-      if clamped >= length:
-        return length
-      clamped + 1
-    None:
-      length
+  /// Allocate pairs at matching positions until either sequence ends.
+  fn zip<U>(self, other: Array<U>) -> Array<(T, U)>
+    var values = Array<(T, U)>()
+    var cursor = other.iter()
+    for item in self:
+      match cursor.next()
+        Some { value }: values.push((item, value))
+        None: break
+    values
+
+  /// Copy consecutive groups into arrays. A final partial group is retained.
+  fn chunk(self, { of size: i32 }) -> Array<Array<T>>
+    assert(size > 0, "Chunk size must be positive")
+    var values = Array<Array<T>>()
+    var start = 0
+    while start < self.len():
+      let remaining = self.len() - start
+      let count = if remaining < size then: remaining else: size
+      values.push(self[start..start + count])
+      start += count
+    values
+
+  /// Visit index and value pairs on demand from a snapshot.
+  fn lazy_enumerate(self) -> Sequence<(i32, T)>
+    IndexedItems { items: self, index: 0 }
+
+  /// Snapshot both inputs. Yield pairs on demand up to the shorter length.
+  fn lazy_zip<U>(self, other: Array<U>) -> Sequence<(T, U)>
+    PairedItems { left: self, right: other, index: 0 }
+
+  /// Snapshot now, copying each group only when requested.
+  fn lazy_chunk(self, { of size: i32 }) -> Sequence<Array<T>>
+    assert(size > 0, "Chunk size must be positive")
+    ChunkedItems { items: self, size, index: 0 }
+
+  /// Partition without changing relative order in either output.
+  fn partition(self, keep: fn(T) -> bool): (open) -> (Array<T>, Array<T>)
+    var accepted = Array<T>()
+    var rejected = Array<T>()
+    for item in self:
+      if keep(item):
+        accepted.push(item)
+      else:
+        rejected.push(item)
+    (accepted, rejected)
+
+  /// Stable bottom-up merge sort with two reusable working arrays.
+  /// The predicate must define a strict order. Ties keep the left item.
+  fn sorted(self, { by before: fn(T, T): () -> bool }) -> Array<T>
+    let count = self.len()
+    if count < 2:
+      return self
+    var left = self[..]
+    var right = self[..]
+    var width = 1
+    var from_left = true
+    while width < count:
+      if from_left:
+        merge_pass(left, ~right, width: width, by: before)
+      else:
+        merge_pass(right, ~left, width: width, by: before)
+      from_left = not from_left
+      // Bound both the doubled width and the final, possibly short run.
+      width += std::math::min(width, count - width)
+    if from_left then: left else: right
+
+fn merge_pass<T>(source: Array<T>, ~dest: Array<T>, { width: i32, by before: fn(T, T): () -> bool }) -> void
+  let count = source.len()
+  var start = 0
+  while start < count:
+    let middle = start + std::math::min(width, count - start)
+    let end = middle + std::math::min(width, count - middle)
+    var left = start
+    var right = middle
+    var out = start
+    while left < middle and right < end:
+      let a = source.at(left)
+      let b = source.at(right)
+      if before(b, a):
+        dest[out] = b
+        right += 1
+      else:
+        dest[out] = a
+        left += 1
+      out += 1
+    while left < middle:
+      dest[out] = source.at(left)
+      left += 1
+      out += 1
+    while right < end:
+      dest[out] = source.at(right)
+      right += 1
+      out += 1
+    start = end
+
+// Each private view doubles as its cursor. Converting the value to Iterator
+// gives each traversal an independent position in the original snapshot.
+obj IndexedItems<T> { items: Array<T>, index: i32 }
+
+impl<T> Sequence<(i32, T)> for IndexedItems<T>
+  fn iter(self) -> Iterator<(i32, T)> = self
+
+impl<T> Iterator<(i32, T)> for IndexedItems<T>
+  fn next(~self) -> Optional<(i32, T)>
+    let index = self.index
+    let value = self.items.get(index)?
+    self.index += 1
+    Some { value: (index, value) }
+
+obj PairedItems<T, U> { left: Array<T>, right: Array<U>, index: i32 }
+
+impl<T, U> Sequence<(T, U)> for PairedItems<T, U>
+  fn iter(self) -> Iterator<(T, U)> = self
+
+impl<T, U> Iterator<(T, U)> for PairedItems<T, U>
+  fn next(~self) -> Optional<(T, U)>
+    let left = self.left.get(self.index)?
+    let right = self.right.get(self.index)?
+    self.index += 1
+    Some { value: (left, right) }
+
+obj ChunkedItems<T> { items: Array<T>, size: i32, index: i32 }
+
+impl<T> Sequence<Array<T>> for ChunkedItems<T>
+  fn iter(self) -> Iterator<Array<T>> = self
+
+impl<T> Iterator<Array<T>> for ChunkedItems<T>
+  fn next(~self) -> Optional<Array<T>>
+    let start = self.index
+    let remaining = self.items.len() - start
+    if remaining == 0:
+      return None {}
+    self.index += std::math::min(remaining, self.size)
+    Some { value: self.items[start..self.index] }

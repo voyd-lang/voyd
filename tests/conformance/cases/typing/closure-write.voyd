@@ -1,0 +1,6 @@
+pub fn main() -> i32
+  var n = 0
+  let next = () =>
+    n += 1
+    n
+  next()

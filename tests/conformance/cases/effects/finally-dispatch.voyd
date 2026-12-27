@@ -1,0 +1,18 @@
+trait Stop
+  resume fn stop(self) -> i32
+
+trait Action
+  fn invoke(self): Stop -> i32
+
+obj Bad {}
+impl Action for Bad
+  fn invoke(self): Stop -> i32 = Stop::stop()
+
+fn release(a: Action): Stop -> i32
+  a.invoke()
+
+pub fn main(): Stop -> i32
+  try
+    42
+  finally:
+    release(Bad {})

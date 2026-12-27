@@ -1,0 +1,186 @@
+//! A handled request may still save a continuation. Propagate that fact
+//! across direct calls, witness tables, and first-class function calls
+//! before assigning the concrete Wasm calling conventions.
+use src::call_graph::{
+  Edge, Seeds, activate, body, call_edge, edge, empty_seeds, family_vertex, has_body,
+  solve, source_vertex, target_vertex
+}
+use src::ids::{ FunctionId, function_id }
+use src::cleanup::lower_cleanup
+use src::kinds::{ InstructionKind, TypeKind }
+use src::source::{ decimal, prefix }
+use src::program::{ IR, ProgramCodegenView }
+use src::view::DispatchTable
+
+pub obj Transfers {
+  functions: Array<bool>, tables: Array<DispatchTable>,
+  family: Dict<String, i32>, erased: Dict<i32, bool>, callbacks: Dict<i32, bool>,
+  host: Array<HostCallback>, opaque: Set<i32>, self_calls: Set<i32>
+}
+
+pub obj HostCallback { index: i32, captures: i32 }
+obj Callback { ty: String, arity: i32, function_index: i32, invokes: bool }
+
+obj Graph {
+  edges: Array<Edge>, callbacks: Array<Callback>, active: Seeds,
+  probe: bool, escapes: Array<i32>, scopes: Array<i32>,
+  exposed: Set<String>, pure_external: bool, constants: Set<i32>, methods: Set<String>
+}
+
+pub fn analyze_suspension(~view: ProgramCodegenView, { probe: bool = true }) -> Transfers
+  var result = Transfers {
+    functions: [], tables: view.tables, family: Dict<String, i32>(),
+    erased: Dict<i32, bool>(), callbacks: Dict<i32, bool>(), host: [], opaque: Set<i32>(), self_calls: Set<i32>()
+  }
+  var graph = Graph {
+    edges: [], callbacks: [], active: empty_seeds(), probe, escapes: [], scopes: [], exposed: Set<String>(), pure_external: false,
+    constants: Set<i32>(), methods: Set<String>()
+  }
+  for f in view.functions:
+    visit(~graph, f.body, caller: function_id(result.functions.len()), view: view)
+    result.functions.push(false)
+
+  // Inputs are invariant, but the result and the row can widen. Group
+  // closures by inputs alone. Even one erased signature forces all sites
+  // of that arity into the same conservative group.
+  var groups = Dict<String, i32>()
+  var arities = Dict<String, i32>()
+  for info in view.types:
+    if not (info.kind is TypeKind::Function) or info.args.is_empty():
+      continue
+    var key = ""
+    var i = 0
+    while i + 1 < info.args.len():
+      let arg = info.args.at(i)
+      key += decimal(arg.byte_len()) + ":" + arg
+      i += 1
+    let group = groups[key] ?? (-1 - groups.len())
+    groups[key] = group
+    result.family[info.id] = group
+    arities[info.id] = i
+  for binding in graph.callbacks:
+    if (arities[binding.ty] ?? -1) != binding.arity:
+      result.erased[binding.arity] = true
+  let count = view.functions.len()
+  // Keep the packed integer dictionary. Family keys can be negative,
+  // whereas every synthetic vertex lies beyond the function table.
+  var vertices = Dict<i32, i32>()
+  for binding in graph.callbacks:
+    let key = family(result, binding.ty, arity: binding.arity)
+    let vertex = family_vertex(~vertices, key, functions: count)
+    let function = body(function_id(binding.function_index))
+    if binding.invokes:
+      graph.edges.push(edge(function, vertex, indirect: true))
+    else:
+      graph.edges.push(edge(vertex, function))
+      // Retain the concrete signature for the host ABI. The larger
+      // suspension family can include closures with different results.
+      if not graph.pure_external and graph.exposed.contains(binding.ty):
+        let index = binding.function_index
+        let captures = view.functions.at(index).params.len() - binding.arity
+        result.host.push(HostCallback { index, captures })
+  // An outward lexical exit alone needs no suspension when both arms
+  // can be inlined. Recompute the real graph only in programs with scopes.
+  if not graph.scopes.is_empty():
+    let waits = solve(graph.edges, graph.active, functions: count, size: count + vertices.len())
+    lower_cleanup(~view, waits, scopes: graph.scopes)
+    return analyze_suspension(~view, probe: false)
+  for index in graph.escapes:
+    activate(~graph.active, body(function_id(index)))
+  let active = solve(graph.edges, graph.active, functions: count, size: count + vertices.len())
+  for vertex in vertices:
+    if active.at(vertex.value):
+      result.callbacks[vertex.key] = true
+  // The same edges tell aggregate lowering which calls go through a
+  // boxed boundary. A family vertex calling a function is a closure
+  // target, and an indirect call to a function is a dispatch target.
+  result.opaque = graph.constants
+  for link in graph.edges:
+    let target = target_vertex(link)
+    if not has_body(target, functions: count):
+      continue
+    let caller = source_vertex(link)
+    if not has_body(caller, functions: count) or link.indirect or active.at(caller.index):
+      result.opaque.insert(target.index)
+    if target.index == caller.index:
+      result.self_calls.insert(caller.index)
+  var i = 0
+  while i < view.functions.len():
+    if not graph.methods.is_empty() and graph.methods.contains(view.functions.at(i).id):
+      result.opaque.insert(i)
+    if active.at(i):
+      result.functions[i] = true
+      var f = view.functions.at(i)
+      f.suspending = true
+      view.functions[i] = f
+    i += 1
+  result
+
+fn family(graph: Transfers, ty: String, { arity: i32 }) -> i32
+  if graph.erased.contains(arity) then: arity else: graph.family[ty] ?? arity
+
+fn visit(~graph: Graph, value: IR, { caller: FunctionId, view: ProgramCodegenView }) -> void
+  if value.kind is InstructionKind::Call:
+    graph.edges.push(call_edge(caller, function_id(value.slot)))
+  if value.kind is InstructionKind::Runtime:
+    let op = value.name
+    if
+      graph.probe and op == "finally":
+        if graph.scopes.is_empty() or graph.scopes.at(graph.scopes.len() - 1) != caller.index:
+          graph.scopes.push(caller.index)
+        for arm in value.args:
+          graph.edges.push(call_edge(caller, function_id(arm.slot)))
+        return
+      op == "escape":
+        graph.escapes.push(caller.index)
+      op == "dispatch":
+        for target in view.tables.at(value.slot).targets:
+          graph.edges.push(call_edge(caller, function_id(target), indirect: true))
+      op == "closure":
+        let arity = view.functions.at(value.slot).params.len() - value.args.len()
+        graph.callbacks.push(Callback { ty: value.ty, arity, function_index: value.slot, invokes: false })
+      op == "invoke":
+        graph.callbacks.push(Callback { ty: value.args.at(0).ty, arity: value.args.len() - 1, function_index: caller.index, invokes: true })
+      op == "constant":
+        graph.constants.insert(value.slot)
+      op == "trait":
+        var i = 1
+        while i < value.labels.len():
+          graph.methods.insert(value.labels.at(i))
+          i += 2
+      else:
+        // Even a pure external import can observe task-local state.
+        if op == "external" and view.operations.at(value.slot).effects.is_empty():
+          graph.pure_external = true
+        if control(value):
+          activate(~graph.active, body(caller))
+          if op == "perform" or platform(op):
+            for arg in value.args:
+              graph.exposed.insert(arg.ty)
+  for arg in value.args:
+    visit(~graph, arg, caller: caller, view: view)
+
+pub fn platform(op: String) -> bool
+  op == "external" or prefix(op, "task_") or prefix(op, "web_")
+
+fn control(value: IR) -> bool
+  let op = value.name
+  if op == "external":
+    return value.row.len() > 0
+  platform(op) or op == "perform" or op == "prompt" or op == "with" or op == "finally" or op == "resume" or op == "escape"
+
+pub fn transfers(graph: Transfers, value: IR) -> bool
+  if value.kind is InstructionKind::Call:
+    return graph.functions.at(value.slot)
+  if not (value.kind is InstructionKind::Runtime):
+    return false
+  let op = value.name
+  if op == "invoke":
+    let key = family(graph, value.args.at(0).ty, arity: value.args.len() - 1)
+    return graph.callbacks.contains(key)
+  if op == "dispatch":
+    for target in graph.tables.at(value.slot).targets:
+      if graph.functions.at(target):
+        return true
+    return false
+  control(value)

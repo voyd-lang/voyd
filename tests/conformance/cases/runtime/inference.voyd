@@ -1,0 +1,162 @@
+obj Box<T> { priv value: T }
+fn make<T>(value: T) -> Box<T>
+  Box<T> { value }
+fn empty<T>() -> Array<T>
+  []
+trait Unbox<T>
+  fn get(self) -> T
+impl<T> Unbox<T> for Box<T>
+  fn get(self) -> T
+    self.value
+fn read<T, U: Unbox<T>>(v: U) -> T
+  v.get()
+
+pub fn nested() -> i32
+  let box: Box<Box<Array<String>>> = make(make(empty()))
+  read(make(make(7))).value + box.value.value.len()
+
+fn sum_by<T>(source: Sequence<T>, convert: fn(T) -> i32) -> i32
+  var result = 0
+  for item in source:
+    result += convert(item)
+  result
+
+fn copy_items<T>(source: Array<T>) -> Array<T>
+  var out = Array<T>()
+  out.extend(source)
+  out
+
+pub fn sequence_argument() -> i32
+  sum_by(copy_items([19, 21]), (item) => item + 1)
+
+obj A { priv a: i32 }
+obj B { priv b: i32 }
+type Choice = A | B
+fn replace(~item: Choice) -> void
+  item = B { b: 4 }
+pub fn mutable_union() -> i32
+  var item: Choice = A { a: 2 }
+  if item is A:
+    replace(~item)
+  match item
+    A: 0
+    B { b }: b
+
+obj Draft<T> { priv saved?: T }
+
+fn map<T, U>(value: T, transform: fn(T) -> U) -> U
+  transform(value)
+
+fn clone<T>(value: T) -> T
+  map(value, (x) => x)
+
+pub fn optional_payload() -> i32
+  let one = Draft { saved: clone(14) }
+  let two = Draft { saved: Some { value: 28 } }
+  (one.saved ?? 0) + (two.saved ?? 0)
+
+fn select<T, R>({ using transform: fn(T) -> R, value: T }) -> R
+  transform(value)
+
+fn step(~calls: i32) -> i32
+  calls += 1
+  40
+
+fn twice(x: String) -> String = x + x
+fn twice(x: i32) -> i32 = x * 2
+
+pub fn callback_first() -> i32
+  var calls = 0
+  let n = select(using: (x) => x + 1, value: step(~calls))
+  assert(select({ using: twice, value: 21 }) == 42)
+  assert(select(using: clone, value: 21) == 21)
+  n + calls
+
+fn together<T, U>(n: T, combine: fn(T) -> fn(T) -> U) -> U
+  combine(n)(n)
+
+pub fn nested_callback() -> i32
+  let answer = together(21, (x) => (y) => x + y)
+  answer
+
+fn accept<T>(a?: T) -> Optional<T> = a
+
+pub fn forwarded_optional() -> i32
+  let present: Optional<i32> = Some { value: 42 }
+  let copy: Optional<i32> = accept(present)
+  copy ?? 0
+
+trait Access<T>: Unbox<T>
+  fn inspect(self) -> T
+
+impl<T> Access<T> for Box<T>
+  fn inspect(self) -> T = self.value
+
+fn again<T, U: Unbox<T>>(box: U) -> T
+  let value = read(box)
+  value
+
+fn contents<T, U: { value: T }>(box: U) -> T
+  box.value
+
+pub fn inferred_bounds() -> i32
+  let item = make(14)
+  let wrapped: Access<i32> = item
+  let a = read(wrapped)
+  let b = again(item)
+  let c = contents(item)
+  a + b + c
+
+trait Sensor<T>
+  fn now(self) -> i32
+
+obj Probe {}
+impl<T> Sensor<T> for Probe
+  fn now(self) -> i32 = 14
+
+fn measure() -> i32 = Sensor<bool>::now()
+
+fn apply<T>(observe: fn(): Sensor<T> -> i32) -> i32 = observe()
+
+fn observer<T>() -> fn(): Sensor<T> -> i32
+  () => Sensor<T>::now()
+
+pub fn row_arguments(): () -> i32
+  with Sensor<bool> = Probe {}
+    let get: fn(): Sensor<bool> -> i32 = observer()
+    let call: fn(fn(): Sensor<bool> -> i32): Sensor<bool> -> i32 = apply
+    apply(measure) + call(measure) + get()
+
+fn recursive<T>(n: i32) -> i32
+  if n > 0:
+    let reader = next<T>()
+    return reader(n - 1)
+  Sensor<Array<T>>::now()
+
+fn next<T>() -> fn(i32) -> i32 = recursive<T>
+
+pub fn recursive_rows(): () -> i32
+  with Sensor<Array<i32>> = Probe {}
+    next<i32>()(2)
+
+obj Packet<A, B> { first: A, second: B }
+type Reordered<A, B> = Packet<B, A>
+obj Envelope<T, E> { response: Result<T, E>, fallback: E }
+
+fn unpack<T>(source: { first: T }) -> T = source.first
+
+fn packet_source(~evaluations: i32) -> { first: i32, second: bool }
+  evaluations += 1
+  { first: 20, second: true }
+
+pub fn inferred_fields() -> i32
+  var evaluations = 0
+  let pair = Reordered { ...packet_source(~evaluations) }
+  let updated = Packet<i32, i32> { ...pair, second: 21 }
+  let object = Envelope { response: Ok { value: updated }, fallback: "missing" }
+  let data = object.response
+  match data
+    Ok:
+      let n = unpack(data.value)
+      n + data.value.second + evaluations
+    Err: 0

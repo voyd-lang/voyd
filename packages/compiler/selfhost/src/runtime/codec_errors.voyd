@@ -1,0 +1,229 @@
+//! Record the first conversion error together with the wire path and expected type.
+use src::runtime_symbols::{
+  rt_box, rt_codec_custom, rt_codec_failed, rt_codec_limit, rt_codec_mismatch, rt_codec_problem,
+  rt_concat, rt_field, rt_literal, rt_record, rt_record1, rt_type
+}
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+use src::runtime_schema::all
+
+pub fn define_codec_errors(~m: Module) -> void
+  structure(~m, "Codec",
+    fields: [slot("format", "i32"), slot("ignore", "i32"), slot("error", "eqref", mutable: true)]
+  )
+  define(~m, rt_codec_failed(),
+    params: [slot("c", "Codec")],
+    results: ["i32"],
+    body: [i32_eqz(is_null(field("Codec", "error", of: local("c"))))]
+  )
+
+  define(~m, "codec.json",
+    params: [slot("c", "Codec")],
+    results: ["i32"],
+    body: [i32_eq(field("Codec", "format", of: local("c")), token("json"))]
+  )
+
+  define(~m, "codec.msgpack",
+    params: [slot("c", "Codec")],
+    results: ["i32"],
+    body: [i32_eq(field("Codec", "format", of: local("c")), token("msgpack"))]
+  )
+
+  define(~m, "codec.native",
+    params: [slot("c", "Codec")],
+    results: ["i32"],
+    body: [i32_eq(field("Codec", "format", of: local("c")), token("data"))]
+  )
+
+  define(~m, "codec.failure",
+    params: [
+      slot("category", "i32"),
+      slot("path", "eqref"),
+      slot("expected", "eqref"),
+      slot("actual", "eqref"),
+      slot("cause", "eqref")
+    ],
+    results: ["eqref"],
+    locals: [slot("kind", "eqref"), slot("message", "eqref")],
+    body: [
+      when_true(
+        is_null(local("cause")),
+        [
+          assign("kind", call("unit", [local("category")])),
+          assign("message",
+            call(rt_concat(),
+              [
+                call(rt_literal(), [token("expected ")]),
+                call(rt_concat(),
+                  [local("expected"), call(rt_concat(), [call(rt_literal(), [token(", got ")]), local("actual")])]
+                )
+              ]
+            )
+          )
+        ],
+        otherwise: [
+          assign("kind", call(rt_record1(), [local("category"), token("cause"), local("cause")])),
+          assign("message", call(rt_field(), [local("cause"), token("message")]))
+        ]
+      ),
+      assign("message",
+        call(rt_concat(),
+          [
+            call(rt_literal(), [local("category")]),
+            call(rt_concat(),
+              [
+                call(rt_literal(), [token(" at ")]),
+                call(rt_concat(),
+                  [local("path"), call(rt_concat(), [call(rt_literal(), [token(": ")]), local("message")])]
+                )
+              ]
+            )
+          ]
+        )
+      ),
+      call(rt_record(),
+        [
+          token("DecodeError"),
+          fixed(vector_type(),
+            [
+              call(rt_box("i32"), [token("kind")]),
+              call(rt_box("i32"), [token("category")]),
+              call(rt_box("i32"), [token("path")]),
+              call(rt_box("i32"), [token("expected")]),
+              call(rt_box("i32"), [token("actual")]),
+              call(rt_box("i32"), [token("message")])
+            ]
+          ),
+          fixed(vector_type(),
+            [
+              local("kind"),
+              call(rt_literal(), [local("category")]),
+              local("path"),
+              local("expected"),
+              local("actual"),
+              local("message")
+            ]
+          )
+        ]
+      )
+    ]
+  )
+
+  define(~m, "codecError",
+    params: [
+      slot("category", "i32"),
+      slot("path", "eqref"),
+      slot("expected", "eqref"),
+      slot("actual", "eqref")
+    ],
+    results: ["eqref"],
+    body: [
+      call("codec.failure",
+        [local("category"), local("path"), local("expected"), local("actual"), null_ref("eq")]
+      )
+    ]
+  )
+
+  define(~m, rt_codec_problem(),
+    params: [
+      slot("c", "Codec"),
+      slot("category", "i32"),
+      slot("path", "?CodecPath"),
+      slot("expected", "eqref"),
+      slot("actual", "eqref")
+    ],
+    results: ["eqref"],
+    body: [
+      set_field("Codec", "error",
+        of: local("c"),
+        value: call("codecError",
+          [local("category"), call("codec.path", [local("path")]), local("expected"), local("actual")]
+        )
+      ),
+      null_ref("eq")
+    ]
+  )
+
+  define(~m, rt_codec_limit(),
+    params: [slot("c", "Codec"), slot("path", "?CodecPath"), slot("depth", "i32")],
+    results: ["eqref"],
+    body: [
+      set_field("Codec", "error",
+        of: local("c"),
+        value: call("codec.depthError", [call("codec.path", [local("path")]), local("depth")])
+      ),
+      null_ref("eq")
+    ]
+  )
+
+  define(~m, "codec.depthError",
+    params: [slot("path", "eqref"), slot("depth", "i32")],
+    results: ["eqref"],
+    body: [
+      call("codecError",
+        [
+          token("LimitExceeded"),
+          local("path"),
+          call(rt_literal(), [token("at most 128 levels of nested data")]),
+          call("formatInt", [i64_extend_i32_u(local("depth"))])
+        ]
+      )
+    ]
+  )
+
+  define(~m, rt_codec_custom(),
+    params: [
+      slot("c", "Codec"),
+      slot("path", "?CodecPath"),
+      slot("expected", "eqref"),
+      slot("actual", "eqref"),
+      slot("cause", "eqref")
+    ],
+    results: ["eqref"],
+    body: [
+      set_field("Codec", "error",
+        of: local("c"),
+        value: call("codec.failure",
+          [
+            token("CustomDtoFailure"),
+            call("codec.path", [local("path")]),
+            local("expected"),
+            local("actual"),
+            local("cause")
+          ]
+        )
+      ),
+      null_ref("eq")
+    ]
+  )
+
+  define(~m, rt_codec_mismatch(),
+    params: [
+      slot("c", "Codec"),
+      slot("path", "?CodecPath"),
+      slot("v", "eqref"),
+      slot("dynamic", "i32"),
+      slot("wire", "i32")
+    ],
+    results: ["eqref"],
+    locals: [slot("actual", "eqref")],
+    body: [
+      when_true(
+        call("codec.msgpack", [local("c")]),
+        [assign("actual", call("codec.describe", [local("v")]))],
+        otherwise: [
+          assign("wire", local("dynamic")),
+          assign("actual", call(rt_literal(), [call(rt_type(), [local("v")])]))
+        ]
+      ),
+      call(rt_codec_problem(),
+        [
+          local("c"),
+          token("TypeMismatch"),
+          local("path"),
+          call(rt_literal(), [local("wire")]),
+          local("actual")
+        ]
+      )
+    ]
+  )

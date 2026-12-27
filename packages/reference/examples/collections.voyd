@@ -1,0 +1,91 @@
+test "indices":
+  // #region indices
+  var items = [10, 20, 30]
+  items[1] = 25
+  let second = items[1] ?? 0    // 25
+  let prefix = items[..2]       // [10, 25]
+  let suffix = items[1..]       // [25, 30]
+  let middle = items[1..=2]     // [25, 30]
+  let whole = items[..]         // [10, 25, 30]
+  let missing = items[8]        // None
+  // #endregion
+  assert(second == 25 and missing is None and prefix == [10, 25] and suffix == middle and whole == items)
+
+// #region subscript
+use std::subscript::{ SubscriptRead, SubscriptWrite }
+
+obj Scores { entries: Dict<String, i32> }
+
+impl SubscriptRead<String, i32> for Scores
+  fn subscript_get(self, name: String): () -> i32
+    self.entries[name] ?? 0
+
+impl SubscriptWrite<String, i32> for Scores
+  fn subscript_set(~self, name: String, score: i32): () -> void
+    self.entries[name] = score
+
+test "read a missing score":
+  var scores = Scores { entries: Dict<String, i32>() }
+  scores["Ada"] = 3
+  assert(scores["Lin"] == 0)
+// #endregion
+
+test "update":
+  // #region update
+  var groups = Dict<i32, Array<String>>()
+  for word in ["a", "by", "to"]:
+    groups.update_or_insert(word.rune_len(), default: () => Array<String>()) do(~bucket):
+      bucket.push(word)
+  // groups[2] is Some { value: ["by", "to"] }
+  // #endregion
+  assert((groups[2]?.len() ?? 0) == 2)
+
+test "move":
+  // #region move
+  var points = [10, 0]
+  let moved = points.with_pair(0, 1) do(~from, ~to):
+    from -= 3
+    to += 3
+  // moved is true and points is [7, 3]
+  // #endregion
+  assert(moved and points == [7, 3])
+
+// #region pair
+impl Scores
+  fn with_pair(~self, a: String, b: String, edit: fn(~i32, ~i32): () -> void) -> bool
+    if a == b:
+      return false
+
+    match (self.entries[a], self.entries[b])
+      (Some { value: first }, Some { value: second }):
+        var left = first
+        var right = second
+        edit(~left, ~right)
+        self.entries[a] = left
+        self.entries[b] = right
+        true
+      else:
+        false
+// #endregion
+
+test "snapshot":
+  // #region snapshot
+  var items = [1, 2]
+  for item in items:
+    items.push(item * 10)
+  // items is [1, 2, 10, 20]
+  // #endregion
+  assert(items == [1, 2, 10, 20])
+
+// #region iterator
+fn consume(): Iterator<i32> -> i32
+  Iterator<i32>::next() ?? 0
+
+test "share a cursor inside a block":
+  var iterator = [1, 2, 3].iter()
+  with Iterator<i32> = iterator
+    assert(consume() == 1)
+    assert(consume() == 2)
+
+  assert((iterator.next() ?? 0) == 1)
+// #endregion

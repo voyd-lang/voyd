@@ -1,0 +1,16 @@
+obj Box<T> { priv value: T }
+type Choice<T, U> = Box<T> | Box<U>
+
+trait Read<T>
+  fn read(self) -> i32
+
+impl<T, U> Read<T> for Choice<T, U>
+  fn read(self) -> i32
+    1
+
+impl Read<String> for Choice<i32, String>
+  fn read(self) -> i32
+    2
+
+pub fn main() -> i32
+  0

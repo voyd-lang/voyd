@@ -1,0 +1,427 @@
+import { beforeAll, describe, expect, it } from "vitest";
+import { compile, levels } from "./fixture.js";
+import type { Artifact } from "@voyd-lang/lib/abi.js";
+import type { RuntimeExports } from "@voyd-lang/lib/wasm-exports.js";
+
+const source = `obj Product { price: i32 }
+
+fn catalog(items: Array<Product>, calls: Ref<i32>) -> Array<Product>
+  calls.update() do(~n):
+    n = 10 * n + 1
+  items
+
+fn index(i: i32, calls: Ref<i32>) -> i32
+  calls.update() do(~n):
+    n = 10 * n + 2
+  i
+
+fn fallback(calls: Ref<i32>) -> Product
+  calls.update() do(~n):
+    n = 10 * n + 3
+  Product { price: 7 }
+
+pub fn lookup(i: i32) -> i32
+  let calls = Ref(0)
+  let items = [Product { price: 9 }]
+  let product = catalog(items, calls).get(index(i, calls)) ?? fallback(calls)
+  product.price * 1000 + calls.get()
+
+pub fn read(items: Array<i32>, i: i32) -> i32
+  match items[i]
+    Some { value }: value
+    None: -1
+
+pub fn combined(key: i32) -> i32
+  var prices = Dict<i32, i32>()
+  prices[0] = 40
+  let extras = [2].to_fixed_array()
+  let price = match prices[key]
+    None: 10
+    Some { value }: value
+  price + (extras[key] ?? 3)
+
+pub fn escape(items: Array<i32>, i: i32) -> Optional<i32>
+  items.get(i)
+
+fn resize(~values: Array<i32>) -> i32
+  values.clear()
+  1
+
+pub fn ranges() -> i32
+  var clean = [1, 2, 3]
+  var dirty = [1, 2, 3]
+  let suffix = clean[1..]
+  let previous = dirty[resize(~dirty)..]
+  let rest = clean.split_off(at: 1)
+  assert(previous == suffix and previous == rest)
+  clean.len() * 10 + dirty.len()
+
+pub fn traverse(items: Array<i32>) -> i32
+  var values = items
+  var sum = 0
+  for item in values:
+    values.push(item)
+    if values.len() > 6:
+      return -1
+    if item == 2:
+      continue
+    sum += item
+  sum * 10 + values.len()
+
+impl Array<f32>
+  fn iter(self) -> Iterator<f32>
+    [42.0f32].to_fixed_array().iter()
+
+pub fn custom() -> f32
+  for n in [1.0f32]:
+    return n
+  0.0f32
+
+trait Ask
+  resume fn number(self, n: i32) -> i32
+
+pub fn suspended(): Ask -> i32
+  var sum = 0
+  let items = [3, 7]
+  for item in items:
+    let value = items.get(Ask::number(item)) ?? Ask::number(5)
+    sum += value
+  sum
+
+pub fn shift(items: Array<i32>) -> FixedArray<i32>
+  var values = items
+  values.push(7)
+  values[0] = 8
+  let stable = values[..].to_fixed_array()
+  stable.copy_range(from: stable, from_index: 0, to_index: 1, count: 3)
+
+pub fn merge(items: FixedArray<i32>, replacement: FixedArray<i32>) -> FixedArray<i32>
+  items.copy_range(from: replacement, from_index: 0, to_index: 1, count: 1)
+
+pub fn append_products() -> i32
+  var items = Array<Product>()
+  items.push(Product { price: 1 })
+  let saved = items
+  for i in 2..=17:
+    items.push(Product { price: i })
+  assert(saved.len() == 1 and items.len() == 17)
+  let first = saved[0] ?? panic("lost snapshot")
+  let last = items[16] ?? panic("lost append")
+  first.price * 100 + last.price
+
+fn price(item: Product) -> i32 = item.price
+
+fn products(n: i32) -> Array<Product>
+  var items = Array<Product>(capacity: n)
+  for i in 0..n:
+    items.push(Product { price: i })
+  items
+
+pub fn prices(n: i32) -> i32
+  var items = products(n)
+  let before = items
+  items[0] = Product { price: 10 }
+  var result = before.at(0).price
+  for item in items:
+    result += price(item)
+  result
+
+pub fn exported_item() -> Product
+  let values = [Product { price: 2 }]
+  values.at(0)
+
+pub fn exported_array() -> Array<Product>
+  var values = [Product { price: 7 }]
+  let previous = values
+  values.push(Product { price: 8 })
+  previous
+
+obj Cell<T> { value: T }
+
+pub fn generic_cell(n: f64) -> f64
+  var values = [Cell<f64> { value: 1.0 }]
+  values[0] = Cell<f64> { value: n }
+  values.at(0).value
+
+pub fn wide() -> i64
+  var values = [7000000001i64, 7000000002i64]
+  let first = values
+  values[0] = -5000000000i64
+  values.push(1i64)
+  assert((values.pop() ?? 0i64) == 1i64)
+  (first[0] ?? 0i64) + (values[0] ?? 0i64)
+
+pub fn pop_value(items: Array<i32>) -> i32
+  var stack = items
+  let last = stack.pop() ?? -1
+  last * 100 + stack.len() * 10 + items.len()
+
+pub fn pop_empty() -> i32
+  var stack = Array<i32>()
+  stack.pop() ?? 17
+
+pub fn pop_snapshot() -> i32
+  var stack = [[3]]
+  let before = stack
+  var item = stack.pop() ?? panic("missing")
+  item.push(4)
+  let original = before[0] ?? panic("lost")
+  stack.len() * 100 + item.len() * 10 + original.len()
+
+pub fn pop_optional() -> Optional<i32>
+  var stack = [4]
+  stack.pop()
+
+pub fn narrow(n: f32) -> f32
+  var values = Array<f32>()
+  values.push(n)
+  values[0] ?? 0.0f32
+
+pub fn double(n: f64) -> f64
+  let values = [n]
+  values[0] ?? 0.0
+
+pub fn checked(index: i32) -> i32
+  var values = [3]
+  values[index] = 4
+  values[0] ?? 0
+
+pub fn checked_read(index: i32) -> i32
+  let values = [3]
+  values.at(index)
+
+pub fn checked_product(index: i32) -> i32
+  let products = [Product { price: 42 }]
+  products.at(index).price
+
+obj Row { values: Array<i32> }
+
+pub fn checked_row() -> i32
+  var rows = [Row { values: [1] }]
+  rows.update(0) do(~row):
+    row.values.push(2)
+  let saved = rows.at(0)
+  rows.update(0) do(~row):
+    row.values.push(3)
+  saved.values.len() * 10 + rows.at(0).values.len()
+
+pub fn checked_insert(index: i32) -> i32
+  var values = [3]
+  values.insert(4, at: index)
+  values.len()
+
+pub fn checked_truncate(n: i32) -> i32
+  var values = [3]
+  values.truncate(to: n)
+  values.len()
+
+pub fn byte(value: i32) -> i32
+  var buffer = ByteBuffer()
+  buffer.push(value)
+  buffer.as_bytes().at(0)`;
+
+type Exports = RuntimeExports & Record<string, (...args: unknown[]) => unknown>;
+
+describe.each(levels)("collection storage (%s)", (level) => {
+  const optimize = level !== "none";
+  let w: Exports;
+  let artifact: Artifact;
+  let wasmText: string;
+
+  beforeAll(async () => {
+    const result = await compile({
+      source,
+      entryPath: "src/collections.voyd",
+      level,
+      instrument: true,
+      emitWasmText: true,
+    });
+    artifact = result.artifact;
+    wasmText = result.wasmText!;
+    w = new WebAssembly.Instance(result.module).exports as Exports;
+  });
+
+  function input(type = artifact.strings.indexOf("Array<i32>")) {
+    const items = w.$vec(3);
+    for (const [i, n] of [1, 2, 3].entries())
+      w.$put(items, i, w["$box.i32"](n));
+    return w.$array(type, items);
+  }
+
+  it("fuses nonescaping reads only and keeps source, index and fallback evaluation ordered", () => {
+    const fused = artifact.sites
+      .filter((s) => s.op === "array_in_bounds")
+      .map(({ span }) => source.slice(span.start, span.end));
+    for (const expression of [
+      "catalog(items, calls).get(index(i, calls))",
+      "items[i]",
+    ])
+      expect(fused.includes(expression)).toBe(optimize);
+    expect(w.lookup(0)).toBe(9012);
+    expect(w.lookup(-1)).toBe(7123);
+    expect(w.lookup(1)).toBe(7123);
+    const values = input();
+    expect(w.read(values, 1)).toBe(2);
+    expect(w.read(values, -1)).toBe(-1);
+    expect(artifact.strings[w.$type(w.escape(values, 1))]).toBe("Some<i32>");
+    expect(artifact.strings[w.$type(w.escape(values, 3))]).toBe("None");
+  });
+
+  it("fuses dictionary and fixed-array lookups, including a missing-first match", () => {
+    const lookups = artifact.sites.filter(
+      (s) =>
+        s.span.file.endsWith("src/collections.voyd") &&
+        ["prices[key]", "extras[key]"].includes(
+          source.slice(s.span.start, s.span.end),
+        ),
+    );
+    for (const op of [
+      "dict_index",
+      "dict_item",
+      "array_in_bounds",
+      "array_item",
+    ]) {
+      expect(
+        lookups.filter((s) => s.op === op),
+        op,
+      ).toHaveLength(optimize ? 1 : 0);
+    }
+    expect(w.combined(0)).toBe(42);
+    expect(w.combined(1)).toBe(13);
+  });
+
+  it("protects a slice receiver only when an endpoint can mutate it", () => {
+    const copies = artifact.sites
+      .filter(
+        (s) => s.op === "copy" && s.span.file.endsWith("src/collections.voyd"),
+      )
+      .map(({ span }) => span.start);
+    expect(copies).toContain(source.indexOf("dirty[resize"));
+    expect(copies).not.toContain(source.indexOf("clean[1..]"));
+    expect(w.ranges()).toBe(10);
+  });
+
+  it("fuses a consumed pop and preserves shared, empty and escaping values", () => {
+    expect(artifact.sites.some((s) => s.op === "array_take_last")).toBe(
+      optimize,
+    );
+    expect(w.pop_value(input())).toBe(323);
+    expect(w.pop_value(input(0))).toBe(323);
+    expect(w.pop_empty()).toBe(17);
+    expect(w.pop_snapshot()).toBe(21);
+    expect(artifact.strings[w.$type(w.pop_optional())]).toBe("Some<i32>");
+  });
+
+  it("advances the snapshot before suspension and preserves a custom iterator", () => {
+    const traversals = artifact.sites.filter(
+      (s) =>
+        s.op === "array_item" &&
+        source.slice(s.span.start, s.span.end).startsWith("for "),
+    );
+    expect(traversals).toHaveLength(optimize ? 3 : 0);
+    expect(w.custom()).toBe(42);
+    let request = w.suspended();
+    for (const [input, reply] of [
+      [3, 1],
+      [7, 2],
+      [5, 11],
+    ] as const) {
+      expect(w.$status(request)).toBe(1);
+      expect(w["$unbox.i32"](w.$at(w.$args(request), 0))).toBe(input);
+      request = w.$resume(request, w["$box.i32"](reply));
+    }
+    expect(w.$status(request)).toBe(0);
+    expect(w["$unbox.i32"](request)).toBe(18);
+  });
+
+  it("preserves snapshots and boxed host access through append, slice and overlap", () => {
+    // Match the literal lengths. The hasher also allocates a one-element
+    // Ints scratch vector when array equality is present in a debug build.
+    for (const [width, length] of Object.entries({
+      Ints: 3,
+      Longs: 2,
+      Floats: 1,
+      Doubles: 1,
+    }))
+      expect(
+        wasmText.includes(`(array.new_fixed $${width} ${length}\n`),
+        width,
+      ).toBe(optimize);
+    const values = input();
+    expect(w.traverse(values)).toBe(46);
+    // The low-level ABI also accepts an untyped vector of boxed values.
+    expect(w.traverse(input(0))).toBe(46);
+    const shifted = w.shift(values);
+    const unpack = (v: unknown) =>
+      Array.from({ length: w.$size(v) }, (_, i) =>
+        w["$unbox.i32"](w.$item(v, i)),
+      );
+    expect(unpack(shifted)).toEqual([8, 8, 2, 3]);
+    expect(unpack(values)).toEqual([1, 2, 3]);
+    expect(unpack(w.merge(shifted, input(0)))).toEqual([8, 1, 2, 3]);
+    expect(unpack(w.merge(input(0), shifted))).toEqual([1, 8, 3]);
+    expect(w.append_products()).toBe(117);
+    expect(w.wide()).toBe(2000000001n);
+    expect(w.narrow(0.1)).toBe(Math.fround(0.1));
+    expect(w.double(-0)).toBe(-0);
+  });
+
+  it("packs private wrapper flows and restores nominal values at host boundaries", () => {
+    expect(w.prices(100)).toBe(4960);
+    expect(w.generic_cell(-0)).toBe(-0);
+    const product = (item: unknown) =>
+      expect(artifact.strings[w.$type(item)]).toMatch(/::Product$/);
+    product(w.exported_item());
+    const items = w.exported_array();
+    expect(w.$size(items)).toBe(1);
+    product(w.$item(items, 0));
+    if (level === "voyd") {
+      const body = (name: string) =>
+        wasmText
+          .split("\n (func ")
+          .find((s) => s.split("\n", 1)[0]!.includes("::" + name + " "));
+      expect(body("products")).toContain("(call $array.append.i32");
+      expect(body("products")).not.toMatch(/struct\.new|array\.append\.ref/);
+      expect(body("prices")).toContain("(call $array.item.i32");
+      expect(body("prices")).toContain("(call $array.setLocal.i32");
+      expect(body("price")).toContain("(param $0 i32)");
+      expect(body("generic_cell")).toContain("(call $array.item.f64");
+    }
+  });
+
+  it("skips the checked read snapshot only for immutable elements", () => {
+    if (optimize) {
+      // Binaryen may inline the bounds check and the raw element load.
+      // Neither the snapshotting helper nor its copy should remain.
+      const product = wasmText
+        .split("\n (func ")
+        .find((body) => body.split("\n", 1)[0]!.includes("::checked_product "));
+      expect(product).toBeDefined();
+      expect(product).not.toMatch(/\(call \$(?:array\.at|copy)\s/);
+    }
+    expect(w.checked_product(0)).toBe(42);
+    expect(w.checked_row()).toBe(23);
+  });
+
+  it("retains source locations on failed array and byte operations", () => {
+    for (const [run, line] of [
+      [() => w.prices(-1), "Array<Product>(capacity: n)"],
+      [() => w.checked(1), "values[index]"],
+      [() => w.checked_read(-1), "values.at(index)"],
+      [() => w.checked_read(1), "values.at(index)"],
+      [() => w.checked_product(-1), "products.at(index)"],
+      [() => w.checked_product(1), "products.at(index)"],
+      [() => w.checked_insert(-1), "values.insert(4, at: index)"],
+      [() => w.checked_insert(2), "values.insert(4, at: index)"],
+      [() => w.checked_truncate(-1), "values.truncate(to: n)"],
+      [() => w.byte(-1), "buffer.push(value)"],
+    ] as const) {
+      expect(run).toThrow(WebAssembly.RuntimeError);
+      const { start, end } = artifact.sites[w.$panicSite()]!.span;
+      expect(source.slice(start, end)).toBe(line);
+      w.$resetPanic();
+    }
+    expect(w.checked(0)).toBe(4);
+    expect(w.byte(255)).toBe(255);
+  });
+});

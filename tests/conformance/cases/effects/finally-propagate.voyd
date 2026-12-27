@@ -1,0 +1,6 @@
+pub fn main() -> Optional<i32>
+  try
+    Some { value: 42 }
+  finally:
+    let x: Optional<i32> = None {}
+    x?

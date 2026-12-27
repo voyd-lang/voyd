@@ -1,0 +1,307 @@
+//! Exact numeric conversions and validation of MessagePack numeric input.
+use src::runtime_symbols::{
+  rt_box, rt_byte_len, rt_codec_mismatch, rt_codec_problem, rt_concat, rt_field, rt_literal, rt_type, rt_unbox
+}
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+use src::runtime_schema::all
+
+pub fn define_codec_numbers(~m: Module) -> void
+  define(~m, "codec.describe",
+    params: [slot("v", "eqref")],
+    results: ["eqref"],
+    locals: [slot("got", "i32"), slot("n", "i64")],
+    body: [
+      assign("got", call(rt_type(), [local("v")])),
+      when_true(i32_eq(local("got"), token("DataNull")), [give(call(rt_literal(), [token("null")]))]),
+      when_true(i32_eq(local("got"), token("DataBool")), [give(call(rt_literal(), [token("boolean")]))]),
+      when_true(i32_eq(local("got"), token("DataString")), [give(call(rt_literal(), [token("string")]))]),
+      when_true(i32_eq(local("got"), token("DataArray")), [give(call(rt_literal(), [token("array")]))]),
+      when_true(i32_eq(local("got"), token("DataBytes")), [give(call(rt_literal(), [token("Bytes")]))]),
+      when_true(
+        i32_eq(local("got"), token("DataI32")),
+        [
+          give(
+            call("formatInt",
+              [i64_extend_i32_s(call(rt_unbox("i32"), [call(rt_field(), [local("v"), token("value")])]))]
+            )
+          )
+        ]
+      ),
+      when_true(
+        i32_eq(local("got"), token("DataI64")),
+        [give(call("formatInt", [call(rt_unbox("i64"), [call(rt_field(), [local("v"), token("value")])])]))]
+      ),
+      when_true(
+        i32_eq(local("got"), token("DataU64")),
+        [give(call("formatMagnitude", [call(rt_unbox("u64"), [call(rt_field(), [local("v"), token("value")])]), num(0)]))]
+      ),
+      when_true(
+        i32_eq(local("got"), token("DataF32")),
+        [
+          give(
+            call("formatFloat",
+              [f64_promote_f32(call(rt_unbox("f32"), [call(rt_field(), [local("v"), token("value")])]))]
+            )
+          )
+        ]
+      ),
+      when_true(
+        i32_eq(local("got"), token("DataF64")),
+        [give(call("formatFloat", [call(rt_unbox("f64"), [call(rt_field(), [local("v"), token("value")])])]))]
+      ),
+      call(rt_literal(), [token("object")])
+    ]
+  )
+
+  define(~m, "codec.unsigned",
+    params: [slot("c", "Codec"), slot("p", "?CodecPath"), slot("v", "eqref"), slot("want", "i32")],
+    results: ["eqref"],
+    locals: [
+      slot("got", "i32"), slot("large", "i32"), slot("value", "eqref"), slot("n", "i64"),
+      slot("size", "i32"), slot("digit", "i32"), slot("i", "i32"), slot("f", "f64")
+    ],
+    body: [
+      assign("got", call(rt_type(), [local("v")])),
+      assign("large", i32_eq(local("want"), token("u64"))),
+      block("invalid", [
+        block("checked", [
+          when_true(i32_eq(local("got"), token("DataI32")), [
+            assign("n", i64_extend_i32_s(call(rt_unbox("i32"), [call(rt_field(), [local("v"), token("value")])]))),
+            jump_if("invalid", i64_lt_s(local("n"), wide(0i64))),
+            jump("checked")
+          ]),
+          when_true(i32_eq(local("got"), token("DataI64")), [
+            assign("n", call(rt_unbox("i64"), [call(rt_field(), [local("v"), token("value")])])),
+            jump_if("invalid", i64_lt_s(local("n"), wide(0i64))),
+            jump_if("invalid", i32_and(call("codec.json", [local("c")]), i64_gt_u(local("n"), wide(9007199254740991i64)))),
+            jump("checked")
+          ]),
+          when_true(call("codec.msgpack", [local("c")]), [
+            when_true(i32_eq(local("got"), token("DataU64")), [
+              assign("n", call(rt_unbox("i64"), [call(rt_field(), [local("v"), token("value")])])),
+              jump("checked")
+            ]),
+            // The MessagePack reader also uses f64 for uint32 with bit 31 set.
+            when_true(i32_eq(local("got"), token("DataF32")), [
+              assign("f", f64_promote_f32(call(rt_unbox("f32"), [call(rt_field(), [local("v"), token("value")])])))
+            ], otherwise: [
+              jump_if("invalid", i32_ne(local("got"), token("DataF64"))),
+              assign("f", call(rt_unbox("f64"), [call(rt_field(), [local("v"), token("value")])]))
+            ]),
+            jump_if("invalid", i32_eqz(f64_eq(f64_trunc(local("f")), local("f")))),
+            jump_if("invalid", i32_eqz(f64_ge(local("f"), real("0")))),
+            jump_if("invalid", i32_eqz(f64_le(local("f"), real("9007199254740991")))),
+            assign("n", i64_trunc_f64_s(local("f"))),
+            jump("checked")
+          ]),
+          jump_if("invalid", i32_eqz(local("large"))),
+          jump_if("invalid", i32_ne(local("got"), token("DataString"))),
+          assign("value", call(rt_field(), [local("v"), token("value")])),
+          assign("size", call(rt_byte_len(), [local("value")])),
+          jump_if("invalid", i32_gt_u(i32_sub(local("size"), num(1)), num(19))),
+          repeat("digits", [
+            assign("digit", i32_sub(call("byte", [local("value"), local("i")]), num(48))),
+            jump_if("invalid", i32_gt_u(local("digit"), num(9))),
+            // Check against quotient and remainder of UINT64_MAX before multiplying.
+            jump_if("invalid", i64_gt_u(local("n"), wide(1844674407370955161i64))),
+            jump_if("invalid", i32_and(i64_eq(local("n"), wide(1844674407370955161i64)), i32_gt_u(local("digit"), num(5)))),
+            assign("n", i64_add(i64_mul(local("n"), wide(10i64)), i64_extend_i32_u(local("digit")))),
+            assign("i", i32_add(local("i"), num(1))),
+            jump_if("digits", i32_lt_u(local("i"), local("size")))
+          ])
+        ]),
+        when_true(local("large"), [give(call(rt_box("u64"), [local("n")]))]),
+        jump_if("invalid", i64_gt_u(local("n"), wide(4294967295i64))),
+        give(call(rt_box("u32"), [i32_wrap_i64(local("n"))]))
+      ]),
+      call(rt_codec_mismatch(), [local("c"), local("p"), local("v"), local("want"), local("want")])
+    ]
+  )
+
+  define(~m, "codec.integer",
+    params: [slot("c", "Codec"), slot("p", "?CodecPath"), slot("v", "eqref")],
+    results: ["eqref"],
+    locals: [
+      slot("n", "i64"),
+      slot("i", "i32"),
+      slot("size", "i32"),
+      slot("digit", "i32"),
+      slot("neg", "i32")
+    ],
+    body: [
+      assign("size", call(rt_byte_len(), [local("v")])),
+      block("invalid",
+        [
+          jump_if("invalid", i32_eqz(local("size"))),
+          assign("neg", i32_eq(call("byte", [local("v"), num(0)]), num(45))),
+          assign("i", local("neg")),
+          jump_if("invalid", i32_eq(local("size"), local("i"))),
+          jump_if("invalid", i32_gt_u(i32_sub(local("size"), local("i")), num(19))),
+          repeat("digits",
+            [
+              assign("digit", i32_sub(call("byte", [local("v"), local("i")]), num(48))),
+              jump_if("invalid", i32_gt_u(local("digit"), num(9))),
+              assign("n", i64_add(i64_mul(local("n"), wide(10i64)), i64_extend_i32_u(local("digit")))),
+              assign("i", i32_add(local("i"), num(1))),
+              jump_if("digits", i32_lt_u(local("i"), local("size")))
+            ]
+          ),
+          when_true(
+            i64_gt_u(local("n"), i64_add(wide(9223372036854775807i64), i64_extend_i32_u(local("neg")))),
+            [
+              give(
+                call(rt_codec_problem(),
+                  [
+                    local("c"),
+                    token("TypeMismatch"),
+                    local("p"),
+                    call(rt_literal(), [token("i64")]),
+                    local("v")
+                  ]
+                )
+              )
+            ]
+          ),
+          give(call(rt_box("i64"), [choose(i64_sub(wide(0i64), local("n")), local("n"), condition: local("neg"))]))
+        ]
+      ),
+      call(rt_codec_problem(),
+        [
+          local("c"),
+          token("TypeMismatch"),
+          local("p"),
+          call(rt_literal(), [token("a signed decimal integer")]),
+          call(rt_literal(), [token("string")])
+        ]
+      )
+    ]
+  )
+
+  define(~m, "codec.digit",
+    params: [slot("n", "i32")],
+    results: ["i32"],
+    body: [
+      when_true(i32_lt_u(i32_sub(local("n"), num(65)), num(26)), [give(i32_sub(local("n"), num(65)))]),
+      when_true(i32_lt_u(i32_sub(local("n"), num(97)), num(26)), [give(i32_sub(local("n"), num(71)))]),
+      when_true(i32_lt_u(i32_sub(local("n"), num(48)), num(10)), [give(i32_add(local("n"), num(4)))]),
+      when_true(i32_eq(local("n"), num(43)), [give(num(62))]),
+      when_true(i32_eq(local("n"), num(47)), [give(num(63))]),
+      choose(num(64), num(-1), condition: i32_eq(local("n"), num(61)))
+    ]
+  )
+
+  define(~m, "codec.base64",
+    params: [slot("c", "Codec"), slot("p", "?CodecPath"), slot("v", "eqref")],
+    results: ["eqref"],
+    locals: [
+      slot("size", "i32"),
+      slot("i", "i32"),
+      slot("pos", "i32"),
+      slot("out", "Bytes"),
+      slot("a", "i32"),
+      slot("b", "i32"),
+      slot("x", "i32"),
+      slot("y", "i32"),
+      slot("expected", "i32")
+    ],
+    body: [
+      assign("size", call(rt_byte_len(), [local("v")])),
+      assign("expected", token("canonical base64")),
+      block("invalid",
+        [
+          jump_if("invalid", i32_and(local("size"), num(3))),
+          assign("out", allocate(bytes_type(), i32_mul(i32_shr_u(local("size"), num(2)), num(3)))),
+          block("done",
+            [
+              repeat("more",
+                [
+                  jump_if("done", i32_eq(local("i"), local("size"))),
+                  assign("a",
+                    call("codec.digit", [call("byte", [local("v"), i32_add(local("i"), num(0))])])
+                  ),
+                  assign("b",
+                    call("codec.digit", [call("byte", [local("v"), i32_add(local("i"), num(1))])])
+                  ),
+                  assign("x",
+                    call("codec.digit", [call("byte", [local("v"), i32_add(local("i"), num(2))])])
+                  ),
+                  assign("y",
+                    call("codec.digit", [call("byte", [local("v"), i32_add(local("i"), num(3))])])
+                  ),
+                  assign("i", i32_add(local("i"), num(4))),
+                  assign("expected", token("base64")),
+                  jump_if("invalid", i32_gt_u(i32_or(local("a"), local("b")), num(63))),
+                  jump_if("invalid", i32_gt_u(local("x"), num(64))),
+                  jump_if("invalid", i32_gt_u(local("y"), num(64))),
+                  put_item(bytes_type(),
+                    local("out"),
+                    index: local("pos"),
+                    value: i32_or(i32_shl(local("a"), num(2)), i32_shr_u(local("b"), num(4)))
+                  ),
+                  assign("pos", i32_add(local("pos"), num(1))),
+                  when_true(
+                    i32_eq(local("x"), num(64)),
+                    [
+                      jump_if("invalid", i32_ne(local("i"), local("size"))),
+                      jump_if("invalid", i32_ne(local("y"), num(64))),
+                      assign("expected", token("canonical base64")),
+                      jump_if("invalid", i32_and(local("b"), num(15))),
+                      jump("done")
+                    ]
+                  ),
+                  put_item(bytes_type(),
+                    local("out"),
+                    index: local("pos"),
+                    value: i32_or(i32_shl(local("b"), num(4)), i32_shr_u(local("x"), num(2)))
+                  ),
+                  assign("pos", i32_add(local("pos"), num(1))),
+                  when_true(
+                    i32_eq(local("y"), num(64)),
+                    [
+                      jump_if("invalid", i32_ne(local("i"), local("size"))),
+                      assign("expected", token("canonical base64")),
+                      jump_if("invalid", i32_and(local("x"), num(3))),
+                      jump("done")
+                    ]
+                  ),
+                  put_item(bytes_type(),
+                    local("out"),
+                    index: local("pos"),
+                    value: i32_or(i32_shl(local("x"), num(6)), local("y"))
+                  ),
+                  assign("pos", i32_add(local("pos"), num(1))),
+                  jump("more")
+                ]
+              )
+            ]
+          ),
+          give(call("text", [token("Bytes"), local("out"), num(0), local("pos")]))
+        ]
+      ),
+      call(rt_codec_problem(),
+        [
+          local("c"),
+          token("TypeMismatch"),
+          local("p"),
+          call(rt_literal(), [local("expected")]),
+          call(rt_literal(), [token("string")])
+        ]
+      )
+    ]
+  )
+
+  define(~m, "mp.invalid",
+    params: [slot("path", "eqref"), slot("why", "i32")],
+    results: ["eqref"],
+    body: [
+      call("codecError",
+        [
+          token("InvalidEncoding"),
+          local("path"),
+          call(rt_literal(), [token("one MessagePack value")]),
+          call(rt_literal(), [local("why")])
+        ]
+      )
+    ]
+  )

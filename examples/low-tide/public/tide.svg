@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 52 42">
+  <path fill="#ec572c" d="M11 20a15 15 0 1 1 30 0q-4-3-10 0t-12 0q-4-2-8 0Z"/>
+  <g fill="none" stroke="#123941" stroke-width="3.4" stroke-linecap="round">
+    <path id="wave" d="M2 25c5 0 7-4 12-4s7 4 12 4 7-4 12-4 7 4 12 4"/>
+    <use href="#wave" y="7"/>
+    <use href="#wave" y="14"/>
+  </g>
+</svg>

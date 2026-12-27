@@ -10,6 +10,11 @@ on:
       - "packages/reference/**"
       - "packages/sdk/**"
       - "packages/std/**"
+      - "packages/web/**"
+      - "packages/lib/**"
+      - "packages/js-host/**"
+      - "packages/vx-dom/**"
+      - "package-lock.json"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -35,32 +40,15 @@ jobs:
 
       - uses: actions/setup-node@v6
         with:
-          node-version: "24.x"
+          node-version: "26.x"
           cache: npm
 
-      - name: Set Turbo SCM range
-        run: |
-          ZERO_SHA="0000000000000000000000000000000000000000"
-          BEFORE_SHA="${{ github.event.before }}"
-          if [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "$ZERO_SHA" ]; then
-            echo "TURBO_SCM_BASE=$BEFORE_SHA" >> "$GITHUB_ENV"
-          else
-            BASE_FALLBACK="$(git rev-parse HEAD^ 2>/dev/null || git rev-parse HEAD)"
-            echo "TURBO_SCM_BASE=$BASE_FALLBACK" >> "$GITHUB_ENV"
-          fi
-          echo "TURBO_SCM_HEAD=${{ github.sha }}" >> "$GITHUB_ENV"
-
       - run: npm ci --include=optional
-
-      - name: Generate std docs
-        run: |
-          mkdir -p apps/site/public/std
-          VOYD_USE_SRC=1 npx tsx --conditions=development apps/cli/src/cli-dev.ts doc packages/std/src --format html --out apps/site/public/std/index.html
 
       - name: Build
         env:
           GITHUB_PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path }}
-        run: npm run build
+        run: npx turbo run build --filter=voyd.dev...
 
       - uses: actions/upload-pages-artifact@v5
         with:

@@ -1,0 +1,267 @@
+use std::task
+use std::async::types::Cancelled
+use std::result::Unit
+
+trait Stop
+  resume fn stop(self) -> i32
+
+trait Database
+  fn release(self) -> Result<Unit, i32>
+  resume fn abort(self) -> i32
+
+@effect(id: "voyd.tests.resource")
+pub trait Resource
+  @operation(id: "voyd.tests.resource.step")
+  fn step(self, number: i32) -> i32
+
+fn restore(~scope: i32) -> i32
+  try
+    scope = 7
+    return scope + 3
+  finally:
+    scope = 32
+
+pub fn early_return() -> i32
+  var scope = 0
+  let value = restore(~scope)
+  value + scope
+
+pub fn normal() -> i32
+  var x = 1
+  let value = try
+    x = 2
+    x
+  finally:
+    x = 40
+  x + value
+
+pub fn loops() -> i32
+  var total = 0
+  var i = 0
+  while i < 9:
+    i += 1
+    try
+      if i == 1:
+        continue
+      if i == 2:
+        break
+      total += 3
+    finally:
+      for j in 0..4:
+        if j == 0:
+          continue
+        if j == 2:
+          break
+        total += 21
+  total
+
+fn propagate(~state: i32, input: Result<i32, i32>) -> Result<i32, i32>
+  let n = try
+    input?
+  finally:
+    state += 2
+  Ok { value: n }
+
+pub fn propagation() -> i32
+  var state = 0
+  let result = propagate(~state, Err { error: 40 })
+  match result
+    Err { error }: error + state
+    Ok: 0
+
+fn abandon(~state: i32): Stop -> i32
+  try
+    Stop::stop()
+  finally:
+    state = 1
+
+pub fn abandoned() -> i32
+  var x = 0
+  let y = try
+    abandon(~x)
+  Stop::stop(resume):
+    30
+  finally:
+    x = x * 10 + 2
+  x + y
+
+fn contained() -> i32
+  try
+    Stop::stop() + 30
+  Stop::stop(resume):
+    2
+
+fn callback<T>(run: fn() -> T) -> T = run()
+
+pub fn local_handler() -> i32
+  var x = 0
+  try
+    x = 20
+  finally:
+    x += callback(contained)
+    x += try
+      callback(() => Stop::stop())
+    Stop::stop(resume):
+      20
+  x
+
+pub fn visibility() -> i32
+  var seen = 0
+  try
+    try
+      seen = Resource::step(1)
+    Resource::step(tail, number):
+      tail(2)
+    finally:
+      seen += Resource::step(2)
+  Resource::step(tail, number):
+    tail(40)
+  seen
+
+fn release(): Database -> Result<Unit, i32>
+  Database::release()
+
+pub fn failed_release(): Resource -> i32
+  var seen = 0
+  let result: Result<Unit, i32> =
+    try open
+      try
+        Err { error: Resource::step(1) }
+      finally:
+        match callback(release)
+          Err { error }: seen = error
+          Ok: panic("expected release failure")
+        seen += Resource::step(3)
+    Database::release(tail):
+      tail(Err { error: Resource::step(2) })
+  match result
+    Err { error }: error + seen
+    Ok: 0
+
+fn worker(during: bool): (task::TaskRuntime, Resource) -> i32
+  try
+    try
+      if not during:
+        task::yield_now()
+        Resource::step(99)
+      42
+    finally:
+      task::yield_now()
+      Resource::step(1)
+      task::yield_now()
+      Resource::step(2)
+    Resource::step(99)
+  finally:
+    Resource::step(3)
+
+fn cancel(during: bool): (task::TaskRuntime, Resource) -> bool
+  let child = task::spawn(() => worker(during))
+  assert(task::cancel(child))
+  child.await() is Cancelled
+
+pub fn cancel_body(): (task::TaskRuntime, Resource) -> bool = cancel(false)
+pub fn cancel_cleanup(): (task::TaskRuntime, Resource) -> bool = cancel(true)
+
+fn fail(body: bool, inner: bool): Resource -> i32
+  try
+    try
+      if body:
+        panic("body failure")
+      42
+    finally:
+      Resource::step(1)
+      Resource::step(2)
+      if inner:
+        panic("inner failure")
+  finally:
+    Resource::step(3)
+    if body and inner:
+      panic("outer failure")
+
+pub fn body_panic(): Resource -> i32 = fail(true, false)
+pub fn cleanup_panic(): Resource -> i32 = fail(false, true)
+pub fn failures(): Resource -> i32 = fail(true, true)
+
+pub fn will_cancel(): Resource -> i32
+  try
+    try
+      Resource::step(1)
+    finally:
+      Resource::step(2)
+      Resource::step(3)
+      panic("inner failure")
+  finally:
+    Resource::step(4)
+
+pub fn deferred_return(): Resource -> i32
+  try
+    try
+      return Resource::step(1) + 28
+    finally:
+      Resource::step(2)
+  finally:
+    Resource::step(3)
+
+pub fn declined(): Resource -> i32
+  try
+    try
+      Stop::stop()
+    finally:
+      Resource::step(2)
+  Stop::stop(resume):
+    Resource::step(1)
+    42
+  finally:
+    Resource::step(3)
+
+pub fn ordinary_handler() -> i32
+  var seen = 0
+  let value = try
+    try
+      Resource::step(1)
+    Resource::step(tail, number):
+      tail(Stop::stop())
+    finally:
+      seen = 2
+  Stop::stop(resume):
+    40
+  value + seen
+
+fn divide(n: i32) -> i32 = 42 / n
+
+pub fn direct_failure() -> i32
+  try
+    try
+      divide(0)
+    finally:
+      panic("first cleanup")
+  finally:
+    panic("last cleanup")
+
+fn earlier(~values: Array<i32>) -> Array<i32>
+  try
+    return values
+  finally:
+    values[0] = 7
+
+pub fn saved_array() -> i32
+  var values = [21]
+  let saved = try
+    values
+  finally:
+    values[0] = 20
+  let returned = earlier(~values)
+  assert(values.at(0) == 7)
+  saved.at(0) + returned.at(0) + 1
+
+pub fn shadowed() -> i32
+  try
+    Stop::stop()
+  Stop::stop(resume):
+    try
+      42
+    finally:
+      try
+        Stop::stop()
+      Stop::stop(resume):
+        resume(3)

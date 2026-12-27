@@ -1,0 +1,228 @@
+//! Abstract evaluation of checked expression order. Slots contain the
+//! possible callable leaves and the identity of any staged writable path.
+//! Calls read the previous iteration's summaries, including recursive calls.
+use src::effect_calls::{
+  Study, call_target, callback, dispatch_call, forward_inputs, invoke, request
+}
+use src::effect_scopes::scoped
+use src::effect_values::{
+  Access, Frame, Origin, Summary, Value, add_place, concrete, demand, empty_summary, erase_target,
+  include, issue, observe, parameters, select_field, temporary
+}
+use src::kinds::InstructionKind
+use src::names::{ base_name, type_args }
+use src::places::{ Place, overlaps }
+use src::source::{ decimal, has_name, prefix }
+use src::type_text::type_text
+use src::program::IR
+
+pub obj Expression { value: IR, locals: Array<String>, inputs: Array<IR> }
+
+pub fn summarize(study: Study, id: i32, { checking: bool, expression?: Expression }) -> Summary
+  let target = study.world.targets.at(id)
+  let f = study.world.functions.at(id)
+  var frame = Frame {
+    slots: [], result: empty_summary(), pending: true, checking, prepared: [],
+    // Access summaries flow through closures to handlers. When the
+    // entire graph is unscoped there is no consumer of those paths.
+    inputs: if study.scoped then: target.params.len() else: 0, seen: Set<Access>()
+  }
+  var i = 0
+  for ty in target.params:
+    var arg = temporary(f.span)
+    arg.sources = parameters(study.world.types, ty, active: study.callbacks, input: i)
+    arg.place.slot = i
+    arg.place.name = target.decl.params.at(i).name
+    frame.slots.push(arg)
+    i += 1
+  for ty in expression?.locals ?? f.locals:
+    var value = temporary(f.span)
+    if expression is Some:
+      value.sources = parameters(study.world.types, ty, active: study.callbacks, input: frame.slots.len())
+    frame.slots.push(value)
+  // Reconstruct the saved arguments in a call-site query. Any effects of
+  // producing them were already accounted for at their own source location.
+  if expression is Some:
+    for input in expression.value.inputs:
+      evaluate(~frame, study, value: input)
+    frame.result = empty_summary()
+    frame.seen.clear()
+    frame.pending = true
+  let body = expression?.value ?? f.body
+  let last = evaluate(~frame, study, value: body)
+  if body.ty != "never":
+    include(~frame.result.outputs, last.sources)
+  frame.result.pending = frame.pending
+  frame.result
+
+fn evaluate(~frame: Frame, study: Study, { value: IR, read: bool = true }) -> Value
+  var result = step(~frame, study, value: value, read: read)
+  if value.limit != "":
+    let allowed = type_args(value.limit)
+    if frame.checking and not has_name(allowed, "open"):
+      for item in result.sources:
+        if item.field == "" and item.trait_id != "" and not has_name(allowed, item.trait_id):
+          issue(~frame, value.span, message: "Callback effect row does not permit " + type_text(item.trait_id))
+    if not has_name(allowed, "open"):
+      erase_target(~result.sources)
+  result
+
+fn step(~frame: Frame, study: Study, { value: IR, read: bool }) -> Value
+  let span = value.span
+  let kind = value.kind
+  let op = value.name
+  if kind == InstructionKind::Load {}:
+    var result = frame.slots.at(value.slot)
+    if result.place.slot < 0:
+      result.place.slot = value.slot
+    result.place.span = span
+    if result.place.name == "":
+      result.place.name = value.name
+    if value.types.len() > 0:
+      result.place.narrowed = true
+    if read and value.ty != "$place":
+      observe(~frame, result.place, write: false)
+    return result
+  var result = temporary(span)
+  if kind == InstructionKind::Store {}:
+    let child = value.args.at(0)
+    var next = evaluate(~frame, study, value: child)
+    if child.ty == "$place":
+      observe(~frame, next.place, write: false)
+      if child.kind is InstructionKind::Runtime and child.name == "lens" and next.place.narrowed:
+        add_place(~frame.prepared, next.place)
+    else:
+      next.place = temporary(span).place
+    frame.slots[value.slot] = next
+    return result
+  if kind == InstructionKind::Block {}:
+    for item in value.args:
+      result = evaluate(~frame, study, value: item)
+    return result
+  if kind == InstructionKind::If {} or kind == InstructionKind::While {}:
+    evaluate(~frame, study, value: value.args.at(0))
+    let saved = frame.slots
+    let pending = frame.pending
+    let before = frame.prepared
+    let yes = evaluate(~frame, study, value: value.args.at(1))
+    let first = frame.slots
+    let active = frame.pending and value.args.at(1).ty != "never"
+    frame.slots = saved
+    frame.pending = pending
+    frame.prepared = before
+    if kind == InstructionKind::If {}:
+      let no = evaluate(~frame, study, value: value.args.at(2))
+      include(~result.sources, no.sources)
+      if value.args.at(2).ty == "never":
+        frame.pending = false
+    include(~result.sources, yes.sources)
+    erase_target(~result.sources)
+    frame.pending = frame.pending or active
+    var i = 0
+    while i < first.len():
+      let sources = first.at(i).sources
+      if sources.len() > 0:
+        var item = frame.slots.at(i)
+        include(~item.sources, sources)
+        frame.slots[i] = item
+      i += 1
+    return result
+  if kind == InstructionKind::Runtime {} and (op == "prompt" or op == "with" or op == "finally"):
+    var captures = Array<Array<Value>>()
+    for closure in value.args:
+      var args = Array<Value>()
+      for arg in closure.args:
+        args.push(evaluate(~frame, study, value: arg, read: false))
+      captures.push(args)
+    return scoped(~frame, study, value: value, captures: captures)
+  if kind == InstructionKind::Runtime {} and has_name(["read", "copy", "cell", "field", "lens"], op):
+    result = evaluate(~frame, study, value: value.args.at(0), read: false)
+    result.place.span = span
+    if op == "lens" or op == "field":
+      let field = "." + value.labels.at(0)
+      result.place.field += field
+      result.sources = select_field(result.sources, field)
+    if op == "cell":
+      result.place = temporary(span).place
+    if read and op != "lens" and op != "cell":
+      observe(~frame, result.place, write: false)
+    return result
+  var inputs = Array<Value>()
+  var held = Array<Place>()
+  for child in value.args:
+    let arg = evaluate(~frame, study, value: child, read: not (kind == InstructionKind::Runtime {}) or op != "closure")
+    inputs.push(arg)
+    if child.ty == "$place":
+      // The address is accessed now even when a later argument resumes
+      // the suspended call before the actual write takes place.
+      if kind == InstructionKind::Call {} or (kind == InstructionKind::Runtime {} and has_name(["dispatch", "invoke", "perform"], op)):
+        observe(~frame, arg.place, write: false)
+      add_place(~held, arg.place)
+  if held.len() > 0 and frame.prepared.len() > 0:
+    var remaining = Array<Place>()
+    for path in frame.prepared:
+      var used = false
+      for actual in held:
+        if overlaps(path, actual):
+          used = true
+      if not used:
+        remaining.push(path)
+    frame.prepared = remaining
+  if kind == InstructionKind::Return {} or (kind == InstructionKind::Runtime {} and op == "escape" and inputs.len() > 0):
+    include(~frame.result.outputs, inputs.at(0).sources)
+  if kind == InstructionKind::Call {} or kind == InstructionKind::Runtime {} and has_name(["dispatch", "invoke", "perform"], op):
+    for path in held:
+      observe(~frame, path, write: true)
+  if kind == InstructionKind::Call {} or (kind == InstructionKind::Runtime {} and op == "constant"):
+    return call_target(~frame, study, id: value.slot, span: span, inputs: inputs, held: held)
+  if not (kind == InstructionKind::Runtime {}):
+    return result
+  if op == "closure":
+    return callback(~frame, study, value: value, inputs: inputs)
+  if op == "invoke":
+    let signature = type_args(value.args.at(0).ty)
+    forward_inputs(~frame, study, formal: signature, inputs: inputs, start: 1, span: span, held: held)
+    return invoke(~frame, inputs.at(0), span: span, held: held)
+  if op == "perform":
+    return request(~frame, study, value: value, inputs: inputs, held: held)
+  if op == "dispatch":
+    return dispatch_call(~frame, study, value: value, inputs: inputs, held: held)
+  if op == "resume":
+    frame.pending = false
+  if op == "write":
+    let place = inputs.at(0).place
+    observe(~frame, place, write: true)
+    if place.slot >= 0:
+      var local = frame.slots.at(place.slot)
+      var kept = Array<Origin>()
+      for source in local.sources:
+        if source.field != place.field and not prefix(source.field, place.field + "."):
+          kept.push(source)
+      include(~kept, inputs.at(1).sources, at: place.field)
+      local.sources = kept
+      frame.slots[place.slot] = local
+    return result
+  if op == "record" or op == "tuple" or op == "array":
+    var i = 0
+    for input in inputs:
+      let name = if op == "record" then: value.labels.at(i) else: if op == "tuple" then: decimal(i) else: "value"
+      let path = if name == "" then: "" else: "." + name
+      include(~result.sources, input.sources, at: path)
+      i += 1
+    return result
+  if has_name(["trait", "trait_payload", "escape_value"], op) and inputs.len() > 0:
+    return inputs.at(0)
+  if op == "array_at" or op == "array_get":
+    result.sources = inputs.at(0).sources
+    if base_name(value.ty) != "Optional":
+      result.sources = select_field(result.sources, ".value")
+  if held.len() > 0:
+    for place in held:
+      observe(~frame, place, write: true)
+  for effect in value.row:
+    if effect == "open":
+      for input in inputs:
+        invoke(~frame, input, span: span, held: held)
+    else:
+      demand(~frame, concrete(effect), span: span, loans: held)
+  result

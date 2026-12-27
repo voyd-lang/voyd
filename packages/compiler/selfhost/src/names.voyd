@@ -1,0 +1,196 @@
+//! Type spellings use angle brackets for nested type lists. Split only at
+//! the current level so records, function types and tuples compose.
+use src::identifiers::is_identifier
+use src::source::{ decoded, digit_value, join_text, part, prefix }
+
+// Compute the reflection key once per bound declaration. Builtins keep
+// their published short names, and variants include their parent.
+pub fn nominal_name(module: String, name: String, { owner: String = "" }) -> String
+  let key = if owner == "" then: name else: owner + "::" + name
+  if prefix(module, "std::") then: key else: module + "::" + key
+
+// Open or speculative names may not yet have a descriptor. Check the
+// delimiter without materializing a substring for each candidate.
+pub fn has_base(name: String, root: String) -> bool
+  let size = root.byte_len()
+  name == root or (name.byte_len() > size and name.to_bytes().at(size) == 60 and prefix(name, root))
+
+pub fn base_name(name: String) -> String
+  let data = name.to_bytes()
+  var i = 0
+  while i < data.len():
+    if i > 0 and data.at(i) == 60:
+      return part(name, start: 0, end: i)
+    i += 1
+  name
+
+pub fn row_spec(name: String) -> String
+  if prefix(name, "#fn<#row") then: raw_args(name)[0] ?? "" else: ""
+
+pub fn type_args(name: String) -> Array<String>
+  let args = raw_args(name)
+  if args.len() == 0 or not prefix(args.at(0), "#row"):
+    return args
+  var inputs = Array<String>()
+  var i = 1
+  while i < args.len():
+    inputs.push(args.at(i))
+    i += 1
+  inputs
+
+fn raw_args(name: String) -> Array<String>
+  let data = name.to_bytes()
+  if data.len() == 0 or data.at(data.len() - 1) != 62:
+    return []
+  var args = Array<String>()
+  var depth = 0
+  var start = 0
+  var i = 0
+  while i < data.len():
+    let c = data.at(i)
+    if depth == 1 and (c == 44 or c == 62):
+      if i > start:
+        args.push(part(name, start: start, end: i))
+      start = i + 1
+    if c == 60:
+      if depth == 0:
+        start = i + 1
+      depth += 1
+    if c == 62:
+      depth -= 1
+    i += 1
+  args
+
+pub fn applied(name: String, args: Array<String>) -> String
+  if args.len() == 0 then: name else: name + "<" + join_text(args, ",") + ">"
+
+pub fn parent(name: String) -> String
+  let pos = separator(name, first: false)
+  if pos < 0 then: "" else: part(name, start: 0, end: pos)
+
+pub fn leaf(name: String) -> String
+  let pos = separator(name, first: false)
+  if pos < 0 then: name else: part(name, start: pos + 2, end: name.byte_len())
+
+pub fn separator(name: String, { first: bool }) -> i32
+  let bytes = name.to_bytes()
+  var depth = 0
+  var index = -1
+  var i = 0
+  while i + 1 < bytes.len():
+    let c = bytes.at(i)
+    if c == 60:
+      depth += 1
+    if c == 62:
+      depth -= 1
+    if depth == 0 and c == 58 and bytes.at(i + 1) == 58:
+      index = i
+      if first:
+        return i
+      i += 1
+    i += 1
+  index
+
+pub fn after(name: String, start: i32) -> String
+  part(name, start: start, end: name.byte_len())
+
+// Quoted labels can contain any delimiter in a type key. Encode their
+// UTF-8 bytes with a prefix outside the source identifier alphabet.
+pub fn encode_label(name: String) -> String
+  if name == "" or is_identifier(name):
+    return name
+  let hex = "0123456789abcdef".to_bytes()
+  let bytes = name.to_bytes()
+  var out = ByteBuffer()
+  out.push(36)
+  var i = 0
+  while i < bytes.len():
+    let b = bytes.at(i)
+    out.push(hex.at(shift_right_logical(b, 4)))
+    out.push(hex.at(bit_and(b, 0xf)))
+    i += 1
+  decoded(out.as_bytes())
+
+pub fn decode_label(key: String) -> String
+  if not prefix(key, "$"):
+    return key
+  let bytes = key.to_bytes()
+  var out = ByteBuffer()
+  var i = 1
+  while i + 1 < bytes.len():
+    let a = digit_value(bytes.at(i))
+    let b = digit_value(bytes.at(i + 1))
+    if a < 0 or b < 0:
+      return key
+    out.push(bit_or(shift_left(a, 4), b))
+    i += 2
+  decoded(out.as_bytes())
+
+pub fn field_key(field: String) -> String
+  let bytes = field.to_bytes()
+  var i = 0
+  while i < bytes.len():
+    if bytes.at(i) == 60:
+      break
+    if bytes.at(i) == 58:
+      if i + 1 < bytes.len() and bytes.at(i + 1) == 58:
+        break
+      return part(field, start: 0, end: i)
+    i += 1
+  ""
+
+pub fn substitute(name: String, bindings: Dict<String, String>) -> String
+  if name == "" or bindings.len() == 0:
+    return name
+  if prefix(name, "?"):
+    return "?" + substitute(after(name, 1), bindings)
+  if prefix(name, "~") and name != "~self":
+    return "~" + substitute(after(name, 1), bindings)
+  let root = base_name(name)
+  let mapped = bindings[root] ?? root
+  if root == name:
+    return mapped
+  var args = Array<String>()
+  for arg in raw_args(name):
+    if root == "#record" or (root == "#fn" and field_key(arg) != ""):
+      let key = field_key(arg)
+      args.push(key + ":" + substitute(after(arg, key.byte_len() + 1), bindings))
+    else:
+      args.push(substitute(arg, bindings))
+  applied(mapped, args)
+
+pub fn bind_names(names: Array<String>, args: Array<String>) -> Dict<String, String>
+  var result = Dict<String, String>()
+  var i = 0
+  while i < names.len() and i < args.len():
+    result[names.at(i)] = args.at(i)
+    i += 1
+  result
+
+pub fn unsigned_type(ty: String) -> bool = ty == "u32" or ty == "u64"
+
+pub fn integer_type(ty: String) -> bool = ty == "i32" or ty == "i64" or unsigned_type(ty)
+
+// Packed arrays need a distinct heap per scalar tag so that erased
+// operations such as $item can reconstruct the correct boxed type.
+pub fn packed_number(ty: String) -> bool
+  ty == "i32" or ty == "f64" or ty == "i64" or ty == "f32"
+
+pub fn numeric(ty: String) -> bool = packed_number(ty) or unsigned_type(ty)
+
+pub fn scalar(ty: String) -> bool = ty == "bool" or numeric(ty)
+
+pub fn primitive(ty: String) -> bool
+  scalar(ty) or ty == "void" or ty == "String" or ty == "never"
+
+pub fn includes_type(ty: String, needle: String) -> bool
+  if ty == needle:
+    return true
+  if prefix(ty, "~") or prefix(ty, "?"):
+    return includes_type(after(ty, 1), needle)
+  for raw in raw_args(ty):
+    let key = field_key(raw)
+    let arg = if key == "" then: raw else: after(raw, key.byte_len() + 1)
+    if includes_type(arg, needle):
+      return true
+  false

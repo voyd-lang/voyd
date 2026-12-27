@@ -1,0 +1,71 @@
+{
+  "node": "v26.15.1",
+  "v8": "14.6.202.34-node.59",
+  "n": 50000,
+  "warmup": 200,
+  "samples": 101,
+  "programs": {
+    "before": {
+      "compiler": "e69080662e3b73c5ac2f2abf5d5dcc4f248e2f90851fa8c3a5859249c08dce54",
+      "wrappers": {
+        "wasm": "6cfaa73d22c6c036891fe02f002c57d86d26b322d2c32650293b0977defc940e",
+        "source": "61d37620698d12220b069a542784ee4aad75cec119839f12b20247d7b251461e",
+        "raw": {
+          "expected": 1249975000,
+          "counts": {
+            "struct.new": 2,
+            "array.new_default": 1,
+            "array.new_fixed": 1,
+            "array.new_data": 3
+          },
+          "v8MedianUs": 82.42,
+          "wasmtimeMedianUs": 300.79,
+          "wasmtimeHeapCapacity": 1048576
+        },
+        "packed": {
+          "expected": 1249975000,
+          "counts": {
+            "struct.new": 50002,
+            "array.new_default": 1,
+            "array.new_fixed": 1,
+            "array.new_data": 3
+          },
+          "v8MedianUs": 129.75,
+          "wasmtimeMedianUs": 543.17,
+          "wasmtimeHeapCapacity": 8388608
+        }
+      }
+    },
+    "current": {
+      "compiler": "c61b0b4dcdf78a62252f04f416e897c263dfce750c17e0144146b5e5c522ea56",
+      "wrappers": {
+        "wasm": "5ebe06846c832bc31753fb2ffeb3e398f924c613969b37de47d84f6c56b7412c",
+        "source": "61d37620698d12220b069a542784ee4aad75cec119839f12b20247d7b251461e",
+        "raw": {
+          "expected": 1249975000,
+          "counts": {
+            "struct.new": 2,
+            "array.new_default": 1,
+            "array.new_fixed": 1,
+            "array.new_data": 3
+          },
+          "v8MedianUs": 60.21,
+          "wasmtimeMedianUs": 301.17,
+          "wasmtimeHeapCapacity": 1048576
+        },
+        "packed": {
+          "expected": 1249975000,
+          "counts": {
+            "struct.new": 1,
+            "array.new_default": 1,
+            "array.new_fixed": 0,
+            "array.new_data": 3
+          },
+          "v8MedianUs": 61.08,
+          "wasmtimeMedianUs": 302.63,
+          "wasmtimeHeapCapacity": 1048576
+        }
+      }
+    }
+  }
+}

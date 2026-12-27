@@ -1,0 +1,57 @@
+//! A group of numeric expressions can supply a shared expected type to its
+//! unsuffixed literals. Only speculate after looking for explicit suffixes
+//! and locals. Trial typing cannot commit effects, locals or specializations.
+use src::context::{ Body, World, binding }
+use src::kinds::ExprKind
+use src::names::numeric
+use src::numbers::number_parts
+use src::semantics::check
+use src::tree::Expr
+
+pub fn default_literal(expr: Expr) -> bool
+  let item = signed(expr)
+  item.kind is ExprKind::Number and number_parts(item.name).ty == ""
+
+pub fn numeric_hint(w: World, b: Body, { items: Array<Expr> }) -> String
+  var flexible = false
+  var floating = false
+  var known = ""
+  var probes = Array<Expr>()
+  for item in items:
+    let node = if item.kind is ExprKind::Block and item.items.len() == 1 then: item.items.at(0) else: item
+    let value = signed(node)
+    if value.kind is ExprKind::Number:
+      let parts = number_parts(value.name)
+      if parts.ty == "":
+        flexible = true
+        floating = floating or not parts.whole
+      else:
+        if known == "":
+          known = parts.ty
+      continue
+    if node.kind is ExprKind::Name:
+      let index = binding(b, node.name)
+      if index >= 0:
+        let ty = b.vars.at(index).ty
+        if known == "" and numeric(ty):
+          known = ty
+        continue
+    if not w.hinting and not (node.kind is ExprKind::Missing):
+      probes.push(node)
+  if not flexible:
+    return ""
+  if known != "":
+    return known
+  for node in probes:
+    var trial = w
+    var scope = b
+    trial.hinting = true
+    let value = check(~trial, ~scope, e: node)
+    if trial.types.diagnostics.is_empty() and numeric(value.ty):
+      return value.ty
+  if floating then: "f64" else: ""
+
+fn signed(expr: Expr) -> Expr
+  if expr.kind is ExprKind::Unary and (expr.name == "-" or expr.name == "+") and expr.items.at(0).kind is ExprKind::Number:
+    return expr.items.at(0)
+  expr

@@ -1,0 +1,14 @@
+{
+  "name": "values",
+  "private": true,
+  "type": "module",
+  "voyd": {
+    "source": "./src/pkg.voyd",
+    "adapter": {
+      "abi": 1,
+      "interfaces": ["bench:portable/values@1"],
+      "portable": "./values.wasm",
+      "bindings": "./values.wasm.mjs"
+    }
+  }
+}

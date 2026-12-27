@@ -1,0 +1,104 @@
+//! Emit compact JSON while preserving declaration and array order.
+
+use std::data::all
+use std::encoding::base64
+use std::json::errors::JsonError
+use std::math
+
+/// Write a dynamic value. Records with duplicate fields and non-finite
+/// numbers are rejected before the text is returned.
+pub fn stringify(value: DataValue) -> Result<String, JsonError>
+  var writer = Writer { bytes: ByteBuffer() }
+  writer.write_value(value, 0)?
+  match from_utf8(writer.bytes.as_bytes())
+    Ok { value }: Ok { value }
+    Err: writer.failure("Invalid UTF-8 in JSON output")
+
+obj Writer { priv bytes: ByteBuffer }
+
+impl Writer
+  priv fn write_value(~self, data: DataValue, depth: i32) -> Result<Unit, JsonError>
+    if depth > 128:
+      return self.failure("JSON nesting limit exceeded")
+    match data
+      DataNull: self.text("null")
+      DataBool { value }: self.text(if value then: "true" else: "false")
+      DataI32 { value }: self.text("${value}")
+      DataI64 { value }: self.text("${value}")
+      DataF32 { value }: self.write_float(value.to_f64())?
+      DataF64 { value }: self.write_float(value)?
+      DataString { value }: self.quoted(value)
+      DataBytes { value }: self.quoted(base64::encode(value))
+      DataArray { values }:
+        self.bytes.push(91)
+        var comma = false
+        for item in values:
+          if comma:
+            self.bytes.push(44)
+          self.write_value(item, depth + 1)?
+          comma = true
+        self.bytes.push(93)
+      DataObject { fields }:
+        self.write_fields(fields, depth: depth)?
+      DataVariant { name, fields }:
+        self.write_fields(fields, depth: depth, tag: name)?
+    Ok { value: Unit {} }
+
+  priv fn write_fields(~self, fields: Array<DataField>, { depth: i32, tag?: String }) -> Result<Unit, JsonError>
+    self.bytes.push(123)
+    var names = Set<String>()
+    match tag
+      Some { value }:
+        names.insert("$variant")
+        self.quoted("$variant")
+        self.bytes.push(58)
+        self.quoted(value)
+      None: void
+    for field in fields:
+      if names.len() > 0:
+        self.bytes.push(44)
+      if not names.insert(field.name):
+        return self.failure("Duplicate JSON field")
+      self.quoted(field.name)
+      self.bytes.push(58)
+      self.write_value(field.value, depth + 1)?
+    self.bytes.push(125)
+    Ok { value: Unit {} }
+
+  priv fn write_float(~self, n: f64) -> Result<Unit, JsonError>
+    if not math::is_finite(n):
+      return self.failure("Non-finite JSON number")
+    // A token without a decimal point or exponent denotes an integer. Preserve
+    // the floating-point representation even for integers outside the i64 range.
+    if n == 0.0 and 1.0 / n < 0.0:
+      self.text("-0.0")
+    else:
+      let text = "${n}"
+      self.text(text)
+      if not text.contains(".") and not text.contains("e") and not text.contains("E"):
+        self.text(".0")
+    Ok { value: Unit {} }
+
+  priv fn text(~self, text: String) -> void
+    self.bytes.extend(text.to_bytes())
+
+  priv fn quoted(~self, value: String) -> void
+    self.bytes.push(34)
+    let bytes = value.to_bytes()
+    let digits = "0123456789abcdef".to_bytes()
+    for byte in bytes:
+      if
+        byte < 32:
+          self.bytes.push(92)
+          self.text("u00")
+          self.bytes.push(digits.at(byte / 16))
+          self.bytes.push(digits.at(byte % 16))
+        byte == 34 or byte == 92:
+          self.bytes.push(92)
+          self.bytes.push(byte)
+        else:
+          self.bytes.push(byte)
+    self.bytes.push(34)
+
+  priv fn failure(self, message: String) -> Err<JsonError>
+    Err { error: JsonError { index: self.bytes.len(), message } }

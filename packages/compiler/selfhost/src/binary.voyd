@@ -1,0 +1,177 @@
+//! WebAssembly byte streams. Counts and indices are unsigned LEB128.
+//! Constants use signed LEB128, including values on a sign boundary.
+use src::runtime_schema::{ object_version, record_parent, token_section, vector_type }
+use src::source::{ SourceFile, decoded }
+
+pub fn unsigned(~out: ByteBuffer, n: i32) -> void
+  // Indices are nonnegative. Check once before the logical shifts.
+  var value = to_u32(n)
+  while value >= 0x80u32:
+    out.push(bits_i32(bit_or(0x80u32, bit_and(value, 0x7fu32))))
+    value = shift_right_logical(value, 7)
+  out.push(bits_i32(value))
+
+pub fn signed(~out: ByteBuffer, n: i64) -> void
+  var value = n
+  while true:
+    let low = to_i32(bit_and(value, 0x7fi64))
+    value = shift_right_arithmetic(value, 7)
+    // The last payload bit must sign-extend to all remaining bits.
+    if (value == 0i64 and low < 0x40) or (value == -1i64 and low >= 0x40):
+      out.push(low)
+      return
+    out.push(bit_or(0x80, low))
+
+pub fn word(~out: ByteBuffer, n: i32) -> void
+  let value = to_u32(n)
+  out.push(bits_i32(bit_and(value, 0xffu32)))
+  out.push(bits_i32(bit_and(shift_right_logical(value, 8), 0xffu32)))
+  out.push(bits_i32(bit_and(shift_right_logical(value, 16), 0xffu32)))
+  out.push(bits_i32(shift_right_logical(value, 24)))
+
+pub fn blob(~out: ByteBuffer, value: Bytes) -> void
+  unsigned(~out, value.len())
+  out.extend(value)
+
+pub fn section(~out: ByteBuffer, { id: i32, payload: Bytes }) -> void
+  out.push(id)
+  blob(~out, payload)
+
+// Lengths and indices must fit the compiler's nonnegative i32 domain.
+// Allow padded operands (relocations), but never shift by 32 or more.
+pub fn leb(input: Bytes, ~pos: i32) -> i32
+  var value = 0
+  var shift = 0
+  while true:
+    let byte = input.at(pos)
+    pos += 1
+    if shift == 28 and byte > 7:
+      panic("LEB128 index out of range")
+    value = bit_or(value, shift_left(bit_and(byte, 0x7f), shift))
+    if byte < 0x80:
+      return value
+    shift += 7
+
+pub fn read_blob(input: Bytes, ~pos: i32) -> Bytes
+  let count = leb(input, ~pos)
+  let value = input.slice(from: pos, len: count)
+  pos += count
+  value
+
+// Both emitters round the magnitude first. Apply the sign separately
+// so that negative zero survives even when a literal underflows.
+pub fn float_bytes(~out: ByteBuffer, magnitude: i64, { single: bool, negative: bool }) -> void
+  var bits = to_u64(magnitude)
+  if negative:
+    let sign = if single then: 31 else: 63
+    bits = bit_or(bits, shift_left(1u64, sign))
+  let width = if single then: 4 else: 8
+  for i in 0..<width:
+    out.push(to_i32(bit_and(bits, 0xffu64)))
+    bits = shift_right_logical(bits, 8)
+
+pub obj Accessor { name: String, group: String }
+
+pub obj Runtime {
+  sections: Array<Bytes>, strings: Array<String>, tokens: Array<Bytes>, library: Array<SourceFile>,
+  gc: Dict<String, i32>, type_names: Bytes, function_names: Array<String>,
+  symbols: Dict<String, i32>, exports: Array<Accessor>, instrument: bool, type_count: i32, function_count: i32
+}
+
+// The runtime is a trusted, source-independent object. Its functions
+// keep provisional indices through code generation. The linker then prunes
+// unused functions and relocates references to the surviving definitions.
+pub fn read_runtime(bytes: Bytes) -> Runtime
+  var sections = Array<Bytes>()
+  while sections.len() < 13:
+    sections.push("".to_bytes())
+  var strings = Array<String>()
+  var tokens = Array<Bytes>()
+  var library = Array<SourceFile>()
+  var gc = Dict<String, i32>()
+  var type_names = "".to_bytes()
+  var function_names = Array<String>()
+  var pos = 8
+  while pos < bytes.len():
+    let id = bytes.at(pos)
+    pos += 1
+    let payload = read_blob(bytes, ~pos)
+    if id == 0:
+      var offset = 0
+      let key = decoded(read_blob(payload, ~offset))
+      if key == "voyd.runtime":
+        // Keep this check in the guest so native hosts can supply an
+        // object directly. See runtimeObjectVersion in compiler-assets.ts.
+        if offset >= payload.len() or payload.at(offset) != object_version():
+          panic("Unsupported Voyd runtime object version")
+        strings = split_table(payload, offset + 1)
+      if key == token_section():
+        while offset < payload.len():
+          tokens.push(read_blob(payload, ~offset))
+      if key == "name":
+        while offset < payload.len():
+          let group = leb(payload, ~offset)
+          let data = read_blob(payload, ~offset)
+          if group == 4:
+            type_names = data
+            var p = 0
+            var remaining = leb(data, ~p)
+            while remaining > 0:
+              let index = leb(data, ~p)
+              gc[decoded(read_blob(data, ~p))] = index
+              remaining -= 1
+      if key == "voyd.library":
+        let parts = split_table(payload, offset)
+        if parts.len() % 2 != 0:
+          panic("Invalid Voyd runtime library")
+        var i = 0
+        while i < parts.len():
+          library.push(SourceFile { file: parts.at(i), source: parts.at(i + 1) })
+          i += 2
+    else:
+      sections[id] = payload
+  if strings.is_empty() or strings.at(0) != "" or library.is_empty():
+    panic("Invalid Voyd runtime object")
+  var symbols = Dict<String, i32>()
+  var exports = Array<Accessor>()
+  let names = sections.at(7)
+  var cursor = 0
+  let size = leb(names, ~cursor)
+  var n = 0
+  while n < size:
+    let name = decoded(read_blob(names, ~cursor))
+    let public = name.to_bytes().at(0) == 36
+    var symbol = name.slice(bytes: 1, len: name.byte_len() - 1).to_string()
+    if public:
+      let parts = symbol.split(on: ":")
+      symbol = parts.at(0).to_string()
+      let group = if parts.len() > 1 then: parts.at(1).to_string() else: ""
+      exports.push(Accessor { name: symbol, group })
+    assert(names.at(cursor) == 0)
+    cursor += 1
+    let index = leb(names, ~cursor)
+    symbols[symbol] = index
+    while function_names.len() <= index:
+      function_names.push("")
+    function_names[index] = symbol
+    n += 1
+  cursor = 0
+  // All runtime types are nonrecursive, each in a singleton group.
+  let type_count = leb(sections.at(1), ~cursor)
+  cursor = 0
+  let function_count = leb(sections.at(3), ~cursor)
+  assert(tokens.is_empty() or tokens.len() == function_count)
+  // The boxed vector opcode is also used in resumption frames.
+  assert((gc[vector_type()] ?? -1) == 0 and gc.contains(record_parent()))
+  Runtime { sections, strings, tokens, library, symbols, gc, type_names, function_names, exports, instrument: symbols.contains("metric.liveFrames"), type_count, function_count }
+
+fn split_table(bytes: Bytes, offset: i32) -> Array<String>
+  var values = Array<String>()
+  var start = offset
+  var i = start
+  while i <= bytes.len():
+    if i == bytes.len() or bytes.at(i) == 0:
+      values.push(decoded(bytes.slice(from: start, len: i - start)))
+      start = i + 1
+    i += 1
+  values

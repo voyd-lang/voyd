@@ -1,0 +1,122 @@
+//! Emit the auxiliary callback ABI using the same WasmGC accessors as
+//! ordinary functions. A request owns its vectors and its continuation.
+use src::runtime_symbols::{ rt_array, rt_at, rt_put, rt_record, rt_record_field }
+use src::callback_shape::{ Column, Layout, Shape }
+use src::emit::{ encode_body, vector }
+use src::metadata::intern
+use src::record_code::{ construct, header }
+use src::storage::{ register, accessor }
+use src::program::FunctionView
+use src::wasm::{ Emitter, boxed, constant, helper, local, opcode, store, unbox }
+
+pub obj Auxiliary { name: String, params: Array<String>, results: Array<String>, body: Bytes }
+
+// A direct scalar entry returns all native lanes. A request entry leaves
+// its result boxed until the host has completed the suspension protocol.
+pub fn start_entry(~em: Emitter, f: FunctionView, {
+  name: String, index: i32, captures: i32, layout: Layout, direct: bool, variant: i32
+}) -> Auxiliary
+  var params = ["$captures"]
+  params.extend(layout.inputs)
+  let vectors = params.len()
+  for column in layout.arrays:
+    params.push("$vec")
+  var out = ByteBuffer()
+  for i in 0..<captures:
+    let ty = f.params.at(i)
+    local(~out, 0)
+    constant(~out, i)
+    helper(~out, em.runtime, name: rt_at())
+    if ty != "void":
+      unbox(~out, em.runtime, ty: ty)
+  if variant >= 0:
+    assert(direct)
+    for i in 0..<layout.inputs.len():
+      local(~out, 1 + i)
+    opcode(~out, 18, operand: em.runtime.function_count + variant)
+    out.push(11)
+    return Auxiliary { name, params, results: layout.results, body: encode_body([], out.as_bytes()) }
+  for input in layout.arguments:
+    construct_argument(~em, ~out, shape: input, first: 1, vectors: vectors)
+  opcode(~out, 16, operand: em.runtime.function_count + index)
+  var locals = Array<String>()
+  var results = ["$outcome"]
+  if direct:
+    results = layout.results
+    project(~em, ~out, ~locals, shape: layout.output, first: params.len(), raw: true)
+  else:
+    if not f.suspending:
+      boxed(~out, em.runtime, ty: f.result)
+  out.push(11)
+  Auxiliary { name, params, results, body: encode_body(locals, out.as_bytes()) }
+
+pub fn project_entry(~em: Emitter, layout: Layout, { name: String }) -> Auxiliary
+  var out = ByteBuffer()
+  var locals = Array<String>()
+  local(~out, 0)
+  project(~em, ~out, ~locals, shape: layout.output, first: 1, raw: false)
+  out.push(11)
+  Auxiliary { name, params: ["$answer"], results: layout.results, body: encode_body(locals, out.as_bytes()) }
+
+pub fn writer_entry(~em: Emitter, column: Column, { name: String }) -> Auxiliary
+  var params = ["$vec", "i32"]
+  params.extend(column.lanes)
+  var out = ByteBuffer()
+  local(~out, 0)
+  local(~out, 1)
+  construct_argument(~em, ~out, shape: column.element, first: 2, vectors: -1)
+  boxed(~out, em.runtime, ty: column.element.ty)
+  helper(~out, em.runtime, name: rt_put())
+  out.push(11)
+  Auxiliary { name, params, results: [], body: encode_body([], out.as_bytes()) }
+
+fn construct_argument(~em: Emitter, ~out: ByteBuffer, { shape: Shape, first: i32, vectors: i32 }) -> void
+  if shape.slot >= 0:
+    local(~out, first + shape.slot)
+    return
+  if shape.vector >= 0:
+    constant(~out, intern(~em.meta, shape.ty))
+    assert(vectors >= 0)
+    local(~out, vectors + shape.vector)
+    helper(~out, em.runtime, name: rt_array())
+    return
+  let id = register(~em.storage, shape.ty, keys: shape.names)
+  if id >= 0:
+    header(~em, ~out, layout: em.storage.layouts.at(id))
+    for field in shape.fields:
+      construct_argument(~em, ~out, shape: field, first: first, vectors: vectors)
+    construct(~out, em.storage.first_heap + id)
+    return
+  constant(~out, intern(~em.meta, shape.ty))
+  for key in shape.names:
+    constant(~out, intern(~em.meta, key))
+    boxed(~out, em.runtime, ty: "i32")
+  vector(~out, shape.names.len())
+  for field in shape.fields:
+    construct_argument(~em, ~out, shape: field, first: first, vectors: vectors)
+    boxed(~out, em.runtime, ty: field.ty)
+  vector(~out, shape.fields.len())
+  helper(~out, em.runtime, name: rt_record())
+
+// Consume the top stack value once. Keep each parent record in a local
+// while emitting its children, leaving scalar results in traversal order.
+fn project(~em: Emitter, ~out: ByteBuffer, ~locals: Array<String>, { shape: Shape, first: i32, raw: bool }) -> void
+  if shape.slot >= 0:
+    if not raw:
+      unbox(~out, em.runtime, ty: shape.ty)
+    return
+  let slot = first + locals.len()
+  locals.push(shape.ty)
+  store(~out, slot)
+  var i = 0
+  for child in shape.fields:
+    local(~out, slot)
+    let key = shape.names.at(i)
+    let target = accessor(~em.storage, shape.ty, key: key, result: child.ty)
+    if target >= 0:
+      opcode(~out, 16, operand: target)
+    else:
+      constant(~out, intern(~em.meta, key))
+      helper(~out, em.runtime, name: rt_record_field())
+    project(~em, ~out, ~locals, shape: child, first: first, raw: target >= 0)
+    i += 1

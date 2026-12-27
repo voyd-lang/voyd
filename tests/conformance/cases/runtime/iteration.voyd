@@ -1,0 +1,91 @@
+fn accept_fractions(bounds: Range<f64>) -> i32
+  9
+
+pub fn inferred_bounds() -> i32
+  let bound = 1.5
+  let fractions = (bound - 0.5)..(-0.5)
+  let lower: Range<i64> = 1..
+  let upper: Range<i64> = ..=5
+  let integers: Range<i64> = 3..<
+    5
+  assert(accept_fractions(1..2.5) == 9)
+  var sum = 0i64
+  for n in integers:
+    sum += n
+  assert(sum == 7i64)
+  accept_fractions(fractions)
+
+pub fn iterator_limit() -> i32
+  var iter = (2147483646..=2147483647).iter()
+  let first = iter.next()
+  let second = iter.next()
+  assert((iter.next() ?? -1) == -1)
+  assert((first ?? -1) == 2147483646)
+  second ?? -1
+
+pub fn wide_limit() -> i32
+  var steps = 0
+  for n in 9223372036854775806i64..=9223372036854775807i64:
+    assert(n >= 9223372036854775806i64)
+    steps += 1
+    if steps > 2:
+      return -1
+  steps
+
+pub fn shared_elements() -> i32
+  let cell = Ref(1)
+  var values = [cell, cell]
+  var trace = 0
+  for element in values:
+    trace = trace * 10 + element.get()
+    element.update() do(~n):
+      n += 1
+    values.push(Ref(7))
+    if values.len() > 4:
+      break
+  assert(values.len() == 4 and cell.get() == 3)
+  trace
+
+obj Trace { priv calls: Ref<i32> }
+
+impl Sequence<i32> for Trace
+  fn iter(self): () -> Iterator<i32>
+    self.calls.update() do(~n):
+      n += 1
+    [1, 2, 3].iter()
+
+fn trace(calls: Ref<i32>) -> Trace
+  calls.update() do(~n):
+    n += 10
+  Trace { calls }
+
+pub fn sequence_order() -> i32
+  let calls = Ref(0)
+  var digits = 0
+  for item in trace(calls):
+    digits = digits * 10 + item
+  assert(calls.get() == 11)
+  digits
+
+obj Entry { priv n: i32 }
+
+fn read(items: FixedArray<Entry>) -> i32
+  var sum = 0
+  for item in items:
+    sum = sum * 10 + item.n
+  sum
+
+pub fn fixed_storage() -> i32
+  let original = [Entry { n: 1 }, Entry { n: 2 }, Entry { n: 3 }].to_fixed_array()
+  let shifted = original.copy_range(from: original, from_index: 0, to_index: 1, count: 2)
+  assert(read(original) == 123)
+  assert((shifted.get(2)?.n ?? -1) == 2)
+  read(shifted)
+
+fn always()
+  while true:
+    while true:
+      break
+    return 42
+
+pub fn loop_return() -> i32 = always()

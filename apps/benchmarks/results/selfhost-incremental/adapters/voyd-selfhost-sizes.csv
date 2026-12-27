@@ -1,0 +1,8 @@
+artifact,bytes
+app.wasm,40425
+values.wasm,33712
+values.wasm.mjs,33069
+renderer.wasm,767941
+renderer.wasm.mjs,30630
+aot,7391872
+jit,15315392

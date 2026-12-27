@@ -1,0 +1,136 @@
+//! The compiler chooses the module candidates. The embedding SDK only
+//! locates a package root and reads the requested relative source files.
+use src::module_syntax::{ ModuleSyntax, ParseCache, ParseStats, Reference, empty_cache }
+use src::modules::{
+  Graph, Request, Resolver, add_file, advance, enqueue_paths, finish, resolve_files, resolver
+}
+use src::names::base_name
+use src::parser::Document
+use src::revisions::Revision
+use src::source::{ SourceFile, prefix }
+use src::workspace::{ clear, remember, revisit }
+
+pub obj Lookup { module: String, package_name: String, path: String }
+pub obj Loaded { module: String, file: String, source: String }
+
+@capability(id: "voyd.compiler.sources")
+
+pub trait Sources
+  fn read(self, files: Array<Lookup>) -> Array<Loaded>
+
+// One completed parse per compiler instance. Never hold a Ref update
+// across a source request, or let a failed parse evict the good graph.
+let syntax = Ref(Dict<String, ModuleSyntax>())
+let stats = Ref(ParseStats { parsed: 0, reused: 0, reused_declarations: 0 })
+
+pub fn parse_stats() -> ParseStats = stats.get()
+
+pub obj LoadedGraph {
+  graph: Graph, documents: Dict<String, ModuleSyntax>,
+  unchanged: Array<String>, changed: Array<Document>, revision: Optional<Revision>
+}
+
+pub obj Batch { queries: Array<Lookup>, files: Array<Loaded> }
+pub obj Probed { result: LoadedGraph, batches: Array<Batch> }
+
+pub fn reopen(request: Request, library: Array<SourceFile>) -> Optional<LoadedGraph>
+  var parsed = empty_cache()
+  parsed.previous = syntax.get()
+  match revisit(~parsed, request, library: library)
+    Some { value }:
+      publish(parsed, valid: true)
+      Some { value: LoadedGraph {
+        graph: value.graph, documents: parsed.current,
+        unchanged: parsed.unchanged, changed: parsed.changed,
+        revision: Some { value: value.revision }
+      } }
+    None: None {}
+
+/// A closed workspace needs no candidate lookups across the host boundary.
+/// As in a bootstrap build, only the reachable files are parsed.
+pub fn load_workspace(request: Request, library: Array<SourceFile>, { cache: bool = false }) -> LoadedGraph
+  if cache:
+    match reopen(request, library)
+      Some { value }: return value
+      None: void
+  else:
+    clear()
+  var state = resolver(request, library)
+  state.cache.previous = syntax.get()
+  resolve_files(~state)
+  let result = complete(~state)
+  if cache:
+    remember(request, result.graph, library: library, syntax: state.cache.current)
+  result
+
+pub fn load(request: Request, library: Array<SourceFile>): Sources -> LoadedGraph
+  probe(request, library, record: false).result
+
+pub fn probe(request: Request, library: Array<SourceFile>, { record: bool }): Sources -> Probed
+  clear()
+  var batches = Array<Batch>()
+  var state = resolver(request, library)
+  state.cache.previous = syntax.get()
+  var seen = Dict<String, bool>()
+  var paths = [Reference { module: state.graph.entry, path: state.graph.entry }]
+  while true:
+    var pending = Array<Lookup>()
+    for path in paths:
+      candidates(~pending, ~seen, path: path.path, state: state)
+    if pending.len() > 0:
+      let found = Sources::read(pending)
+      if record:
+        batches.push(Batch { queries: pending, files: found })
+      for input in found:
+        let file = SourceFile { file: input.file, source: input.source }
+        add_file(~state, input.module, file: file)
+    // The initial queue already contains the entry. Its ancestors are
+    // probed for ambiguity and ownership, and loaded only by a reference.
+    if state.queue.is_empty():
+      enqueue_paths(~state, paths)
+    if state.queue.is_empty():
+      break
+    paths = advance(~state)
+  Probed { result: complete(~state), batches }
+
+fn publish(cache: ParseCache, { valid: bool }) -> void
+  let current = cache.current
+  let counts = cache.stats
+  stats.update() do(~last):
+    last = counts
+  if valid:
+    syntax.update() do(~last):
+      last = current
+
+fn complete(~state: Resolver) -> LoadedGraph
+  publish(state.cache, valid: state.graph.diagnostics.is_empty())
+  let graph = finish(~state)
+  LoadedGraph { graph, documents: state.cache.current, unchanged: state.cache.unchanged, changed: state.cache.changed, revision: None {} }
+
+fn candidates(~pending: Array<Lookup>, ~seen: Dict<String, bool>, {
+  path: String, state: Resolver
+}) -> void
+  let key = base_name(path)
+  if key != "src" and not prefix(key, "src::") and not prefix(key, "pkg::"):
+    return
+  let parts = key.split(on: "::")
+  let package = prefix(key, "pkg::")
+  let name = if package then: parts.at(1).to_string() else: ""
+  var module = if package then: "pkg::" + name else: "src"
+  if state.graph.trusted.contains(module):
+    return
+  if seen.try_insert(module, true):
+    pending.push(Lookup { module, package_name: name, path: "pkg.voyd" })
+  var i = if package then: 2 else: 1
+  var file = ""
+  while i < parts.len():
+    let part = parts.at(i).to_string()
+    if part == "pkg":
+      return
+    module += "::" + part
+    file += part
+    if seen.try_insert(module, true):
+      pending.push(Lookup { module, package_name: name, path: file + ".voyd" })
+      pending.push(Lookup { module, package_name: name, path: file + "/pkg.voyd" })
+    file += "/"
+    i += 1

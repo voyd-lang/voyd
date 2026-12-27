@@ -1,0 +1,23 @@
+obj FunctionId { value: i32 }
+
+fn index(id: FunctionId) -> i32 = id.value
+
+pub fn packed(n: i32) -> i32
+  var ids = Array<FunctionId>(capacity: n)
+  for i in 0..<n:
+    ids.push(FunctionId { value: i })
+  var sum = 0
+  for id in ids:
+    sum += index(id)
+  sum
+
+fn identity(i: i32) -> i32 = i
+
+pub fn raw(n: i32) -> i32
+  var ids = Array<i32>(capacity: n)
+  for i in 0..<n:
+    ids.push(i)
+  var sum = 0
+  for id in ids:
+    sum += identity(id)
+  sum

@@ -1,0 +1,130 @@
+// #region copy
+obj Counter { value: i32 }
+
+test "a closure keeps the original value":
+  let original = Counter { value: 1 }
+  var current = original
+  let saved = () => current.value
+  current.value = 8
+
+  assert(original.value == 1)
+  assert(saved() == 1)
+  assert(current.value == 8)
+// #endregion
+
+// #region transfer
+fn transfer(~source: Counter, ~target: Counter, amount: i32) -> void
+  source.value -= amount
+  target.value += amount
+
+test "transfer between separate counters":
+  var a = Counter { value: 10 }
+  var b = Counter { value: 0 }
+  transfer(~a, ~b, 2)
+  a.transfer(~b, 2)
+  assert(a.value == 6 and b.value == 4)
+  // a.transfer(~a, 2) would lend a twice.
+// #endregion
+
+// #region increment
+fn increment({ ~value: i32 }) -> void
+  value += 1
+
+test "lend a field":
+  var stats = { value: 3 }
+  increment(value: ~stats.value)
+  assert(stats.value == 4)
+// #endregion
+
+// #region next
+fn next({ value: i32 }) -> i32
+  value + 1
+
+test "pass a field by value":
+  let stats = { value: 4 }
+  assert(next(stats) == 5)
+  assert(stats.value == 4)
+// #endregion
+
+// #region exclusive
+fn compute(~right: i32) -> i32
+  right = 7
+  9
+
+test "preserve both writes":
+  var pair = { left: 0, right: 0 }
+  pair.left = compute(~pair.right)
+  assert(pair.left == 9 and pair.right == 7)
+// #endregion
+
+// #region reset
+type XY = { x: i32, y: i32 }
+
+fn replace(~p: XY) -> void
+  p = { x: 0, y: 0 }
+
+fn reset<T: XY>(~p: T) -> void
+  p.x = 0
+  p.y = 0
+
+test "preserve extra fields":
+  var pin = { x: 3, y: 4, name: "A" }
+  reset(~pin)
+  assert(pin.name == "A")
+  // replace(~pin) would allow a replacement without name.
+// #endregion
+
+// #region add
+impl Counter
+  fn add(~self, n: i32) -> ~self
+    self.value += n
+
+test "update the same counter":
+  var counter = Counter { value: 1 }
+  counter.add(2).add(3)
+  assert(counter.value == 6)
+  counter.add(counter.value)
+  assert(counter.value == 12)
+// #endregion
+
+test "dictionary":
+  // #region dictionary
+  let scores = Dict<String, i32>().set("Ada", 3).set("Lin", 4)
+
+  var updated = scores
+  updated.set("Ada", 5).set("Sam", 1)
+  let snapshot = updated
+  updated.set("Ada", 8)
+  // #endregion
+  assert((scores["Ada"] ?? 0) == 3 and (snapshot["Ada"] ?? 0) == 5 and (updated["Ada"] ?? 0) == 8)
+
+test "shared":
+  // #region shared
+  let count = Ref(0)
+  let read = () => count.get()
+  let other = count
+
+  other.update() do(~value):
+    value += 1
+
+  read()    // 1
+  // #endregion
+  assert(read() == 1)
+
+test "conflict":
+  // #region conflict
+  let cell = Ref(1)
+  let other = cell
+
+  cell.update() do(~value):
+    let result = other.try_update() do(~second):
+      second = 100
+    match result
+      Err:
+        value += 1
+      Ok:
+        void
+
+  cell.get()    // 2
+  // #endregion
+  assert(cell.get() == 2)

@@ -1,0 +1,581 @@
+{
+  "date": "2026-12-25T00:30:18.608Z",
+  "revision": "df500055fe71ac2eb1f30ed8ceee78fcaadb47e0-dirty",
+  "cpu": "Apple M5 Ultra",
+  "os": "27.3.0",
+  "arch": "arm64",
+  "node": "v26.15.1",
+  "v8": "14.6.202.34-node.59",
+  "rust": "rustc 1.99.1 (58cf8f9c3 2026-10-13) (Homebrew)",
+  "wasmtime": "51.0.0",
+  "rounds": 4,
+  "warmups": 24,
+  "samples": 32,
+  "seeds": [
+    73,
+    197
+  ],
+  "wasm": {
+    "baseline": {
+      "bytes": 110141,
+      "sha256": "e18c7293eea0942777cb7d07d9a9897460118d5e8281c3a5ea83e7df04850167"
+    },
+    "table": {
+      "bytes": 108578,
+      "sha256": "37e42dc438d64d9e9b36a944b0536c4b232af7b1afe69a4d9a81d0fa70c1a487"
+    },
+    "combined": {
+      "bytes": 108404,
+      "sha256": "0409939685a5a653b61b722b15293cca3013fdacca23e4ef4d6488c2a751c4c0"
+    }
+  },
+  "cases": [
+    {
+      "bindings": 1024,
+      "inputs": [
+        {
+          "bytes": 41242,
+          "sha256": "005e4e2d10f20e1aaf0a353f4b8aebdba668eae1f0f9ab769db4279e5b21e4f7",
+          "expected": [
+            11264,
+            6400,
+            7424,
+            -948950228
+          ]
+        },
+        {
+          "bytes": 41266,
+          "sha256": "5cc1d3067e6b18f342ead160f962412a0a9714bbdf8da8b4f2fdaec207e638c2",
+          "expected": [
+            11264,
+            6400,
+            7424,
+            332875067
+          ]
+        }
+      ]
+    },
+    {
+      "bindings": 2048,
+      "inputs": [
+        {
+          "bytes": 84110,
+          "sha256": "cd47c668d2fb69ca9c7b499496047eb0db2890284a8bb25c6e38dfdd137e5824",
+          "expected": [
+            22528,
+            12800,
+            14848,
+            -658186832
+          ]
+        },
+        {
+          "bytes": 84126,
+          "sha256": "fa9933c5e590d663f09543edeae01bd811e3304284e5ae54a02ca3e6f8a1060d",
+          "expected": [
+            22528,
+            12800,
+            14848,
+            -1152681091
+          ]
+        }
+      ]
+    },
+    {
+      "bindings": 4096,
+      "inputs": [
+        {
+          "bytes": 170216,
+          "sha256": "44dcf00e870d9a352976906501e6c092c4eaa4cb600fe7bf2167d2e172eecfc6",
+          "expected": [
+            45056,
+            25600,
+            29696,
+            1067340572
+          ]
+        },
+        {
+          "bytes": 170222,
+          "sha256": "f59c0daad76be03a1f7fc5c90ee3effdf60b34cb75513f210b82ce6fb3a55386",
+          "expected": [
+            45056,
+            25600,
+            29696,
+            580932652
+          ]
+        }
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "bindings": 1024,
+      "localKey": false,
+      "loan": false,
+      "peakLiveFrames": 7,
+      "fullTableCopies": 1024,
+      "allocatedBytes": 20972000,
+      "copiedEntries": 523776,
+      "growthEvents": 8,
+      "peakLiveBytes": 20972000,
+      "value": -948950228
+    },
+    {
+      "bindings": 2048,
+      "localKey": false,
+      "loan": false,
+      "peakLiveFrames": 7,
+      "fullTableCopies": 2048,
+      "allocatedBytes": 83886560,
+      "copiedEntries": 2096128,
+      "growthEvents": 9,
+      "peakLiveBytes": 83886560,
+      "value": -658186832
+    },
+    {
+      "bindings": 4096,
+      "localKey": false,
+      "loan": false,
+      "peakLiveFrames": 7,
+      "fullTableCopies": 4096,
+      "allocatedBytes": 335544800,
+      "copiedEntries": 8386560,
+      "growthEvents": 10,
+      "peakLiveBytes": 335544800,
+      "value": 1067340572
+    },
+    {
+      "bindings": 1024,
+      "localKey": false,
+      "loan": true,
+      "peakLiveFrames": 7,
+      "fullTableCopies": 1024,
+      "allocatedBytes": 20972000,
+      "copiedEntries": 523776,
+      "growthEvents": 8,
+      "peakLiveBytes": 20972000,
+      "value": -948950228
+    },
+    {
+      "bindings": 2048,
+      "localKey": false,
+      "loan": true,
+      "peakLiveFrames": 7,
+      "fullTableCopies": 2048,
+      "allocatedBytes": 83886560,
+      "copiedEntries": 2096128,
+      "growthEvents": 9,
+      "peakLiveBytes": 83886560,
+      "value": -658186832
+    },
+    {
+      "bindings": 4096,
+      "localKey": false,
+      "loan": true,
+      "peakLiveFrames": 7,
+      "fullTableCopies": 4096,
+      "allocatedBytes": 335544800,
+      "copiedEntries": 8386560,
+      "growthEvents": 10,
+      "peakLiveBytes": 335544800,
+      "value": 1067340572
+    },
+    {
+      "bindings": 1024,
+      "localKey": true,
+      "loan": false,
+      "peakLiveFrames": 7,
+      "fullTableCopies": 1024,
+      "allocatedBytes": 20972000,
+      "copiedEntries": 523776,
+      "growthEvents": 8,
+      "peakLiveBytes": 20972000,
+      "value": -948950228
+    },
+    {
+      "bindings": 2048,
+      "localKey": true,
+      "loan": false,
+      "peakLiveFrames": 7,
+      "fullTableCopies": 2048,
+      "allocatedBytes": 83886560,
+      "copiedEntries": 2096128,
+      "growthEvents": 9,
+      "peakLiveBytes": 83886560,
+      "value": -658186832
+    },
+    {
+      "bindings": 4096,
+      "localKey": true,
+      "loan": false,
+      "peakLiveFrames": 7,
+      "fullTableCopies": 4096,
+      "allocatedBytes": 335544800,
+      "copiedEntries": 8386560,
+      "growthEvents": 10,
+      "peakLiveBytes": 335544800,
+      "value": 1067340572
+    },
+    {
+      "bindings": 1024,
+      "localKey": true,
+      "loan": true,
+      "peakLiveFrames": 7,
+      "fullTableCopies": 0,
+      "allocatedBytes": 81760,
+      "copiedEntries": 1530,
+      "growthEvents": 8,
+      "peakLiveBytes": 61440,
+      "value": -948950228
+    },
+    {
+      "bindings": 2048,
+      "localKey": true,
+      "loan": true,
+      "peakLiveFrames": 7,
+      "fullTableCopies": 0,
+      "allocatedBytes": 163680,
+      "copiedEntries": 3066,
+      "growthEvents": 9,
+      "peakLiveBytes": 122880,
+      "value": -658186832
+    },
+    {
+      "bindings": 4096,
+      "localKey": true,
+      "loan": true,
+      "peakLiveFrames": 7,
+      "fullTableCopies": 0,
+      "allocatedBytes": 327520,
+      "copiedEntries": 6138,
+      "growthEvents": 10,
+      "peakLiveBytes": 245760,
+      "value": 1067340572
+    }
+  ],
+  "profiles": {
+    "baseline": {
+      "calls": 127,
+      "samples": 9900,
+      "hits": {
+        "table.writable": 5341,
+        "(garbage collector)": 1489,
+        "slots.copy": 276,
+        "record.share": 238,
+        "fn.13.src::compiler::lex": 229,
+        "array.push.i32": 205,
+        "copy": 161,
+        "table.probe": 152,
+        "fn.26.src::compiler::execute": 150,
+        "fn.19.src::compiler::expression": 140,
+        "field": 137,
+        "ring.writable": 136,
+        "fn.23.src::compiler::emit": 134,
+        "key.walk": 131,
+        "push": 123,
+        "meta.get": 115,
+        "fn.29.src::compiler::pop": 81,
+        "record.index": 80,
+        "byte": 78,
+        "op.is": 70,
+        "fn.21.src::compiler::compile": 62,
+        "literal": 41,
+        "fn.17.src::compiler::take": 38,
+        "fn.25.std::dict::subscript_get": 34,
+        "type": 26,
+        "key.mix": 25,
+        "text.view": 23,
+        "write": 23,
+        "read": 23,
+        "op.assert": 23,
+        "bytes.at": 15,
+        "variant": 14,
+        "fn.16.src::compiler::parse": 13,
+        "some": 13,
+        "meta.word": 11,
+        "(program)": 7,
+        "record.make.0": 5,
+        "box.bool": 5,
+        "js-to-wasm::": 4,
+        "fn.11.src::compiler::run": 4,
+        "slots.load": 4,
+        "unbox.bool": 4,
+        "ring.new": 3,
+        "record.get.0.0": 2,
+        "record.project.6": 2,
+        "kind": 2,
+        "at": 2,
+        "ring.index": 2,
+        "record.project.4": 1,
+        "now": 1,
+        "wrappedFn": 1
+      }
+    },
+    "table": {
+      "calls": 357,
+      "samples": 9905,
+      "hits": {
+        "(garbage collector)": 1929,
+        "slots.copy": 829,
+        "record.share": 703,
+        "array.push.i32": 606,
+        "fn.13.src::compiler::lex": 587,
+        "copy": 399,
+        "fn.26.src::compiler::execute": 375,
+        "meta.get": 343,
+        "fn.19.src::compiler::expression": 339,
+        "ring.writable": 336,
+        "fn.23.src::compiler::emit": 334,
+        "table.probe": 333,
+        "key.walk": 314,
+        "push": 309,
+        "field": 274,
+        "byte": 206,
+        "fn.29.src::compiler::pop": 189,
+        "op.is": 152,
+        "literal": 128,
+        "fn.17.src::compiler::take": 128,
+        "record.index": 97,
+        "fn.25.std::dict::subscript_get": 91,
+        "text.view": 84,
+        "write": 82,
+        "read": 76,
+        "fn.21.src::compiler::compile": 75,
+        "key.mix": 74,
+        "type": 60,
+        "op.assert": 59,
+        "table.writable": 48,
+        "variant": 46,
+        "fn.16.src::compiler::parse": 38,
+        "some": 38,
+        "bytes.at": 36,
+        "slots.load": 28,
+        "meta.word": 25,
+        "unbox.bool": 16,
+        "record.project.3": 12,
+        "record.project.6": 11,
+        "record.make.0": 10,
+        "record.project.4": 10,
+        "kind": 10,
+        "record.get.0.0": 9,
+        "fn.11.src::compiler::run": 7,
+        "box.bool": 7,
+        "table.allocate": 7,
+        "table.slots": 7,
+        "ring.index": 7,
+        "at": 6,
+        "js-to-wasm::": 5,
+        "ring.new": 4,
+        "record.make.8": 2,
+        "siteType": 1,
+        "box.i32": 1,
+        "array.wrap": 1,
+        "(program)": 1
+      }
+    },
+    "combined": {
+      "calls": 456,
+      "samples": 9899,
+      "hits": {
+        "(garbage collector)": 1716,
+        "record.share": 913,
+        "fn.13.src::compiler::lex": 774,
+        "copy": 484,
+        "table.probe": 448,
+        "fn.23.src::compiler::emit": 444,
+        "fn.19.src::compiler::expression": 436,
+        "meta.get": 426,
+        "fn.26.src::compiler::execute": 416,
+        "key.walk": 413,
+        "ring.writable": 410,
+        "push": 389,
+        "field": 358,
+        "byte": 262,
+        "fn.29.src::compiler::pop": 235,
+        "fn.17.src::compiler::take": 154,
+        "op.is": 154,
+        "literal": 138,
+        "record.index": 122,
+        "write": 121,
+        "fn.21.src::compiler::compile": 121,
+        "text.view": 108,
+        "fn.25.std::dict::subscript_get": 103,
+        "key.mix": 88,
+        "slots.copy": 83,
+        "read": 75,
+        "type": 69,
+        "op.assert": 65,
+        "table.writable": 60,
+        "meta.word": 43,
+        "fn.16.src::compiler::parse": 35,
+        "slots.load": 34,
+        "bytes.at": 33,
+        "array.push.i32": 22,
+        "table.slots": 17,
+        "box.bool": 14,
+        "record.get.0.0": 13,
+        "ring.index": 13,
+        "fn.11.src::compiler::run": 10,
+        "record.make.0": 10,
+        "variant": 10,
+        "unbox.bool": 9,
+        "table.allocate": 9,
+        "record.project.3": 8,
+        "(program)": 8,
+        "record.project.4": 6,
+        "record.project.6": 5,
+        "(anonymous)": 3,
+        "box.i32": 3,
+        "record.make.8": 3,
+        "fn": 1,
+        "js-to-wasm::": 1,
+        "data": 1,
+        "array.wrap": 1,
+        "now": 1
+      }
+    }
+  },
+  "collections": {
+    "baseline": {
+      "jit": {
+        "calls": 32,
+        "collections": 2816,
+        "collectionMs": 1707.4435110000002,
+        "elapsedMs": 3065.6021710000005,
+        "heapCapacity": 14680064
+      },
+      "native": {
+        "calls": 32,
+        "collections": 2816,
+        "collectionMs": 1676.231974,
+        "elapsedMs": 3034.8882879999996,
+        "heapCapacity": 14680064
+      }
+    },
+    "table": {
+      "jit": {
+        "calls": 32,
+        "collections": 768,
+        "collectionMs": 441.277164,
+        "elapsedMs": 1237.4568360000003,
+        "heapCapacity": 14680064
+      },
+      "native": {
+        "calls": 32,
+        "collections": 768,
+        "collectionMs": 441.50699599999996,
+        "elapsedMs": 1235.1285019999998,
+        "heapCapacity": 14680064
+      }
+    },
+    "combined": {
+      "jit": {
+        "calls": 32,
+        "collections": 512,
+        "collectionMs": 398.066784,
+        "elapsedMs": 1160.5162900000003,
+        "heapCapacity": 14680064
+      },
+      "native": {
+        "calls": 32,
+        "collections": 512,
+        "collectionMs": 395.766917,
+        "elapsedMs": 1152.972915,
+        "heapCapacity": 14680064
+      }
+    }
+  },
+  "summary": [
+    {
+      "variant": "baseline",
+      "bindings": 1024,
+      "stage": "full",
+      "javascript": 0.3473,
+      "v8": 2.4143,
+      "jit": 8.2995,
+      "native": 8.2604,
+      "rust": 0.125
+    },
+    {
+      "variant": "baseline",
+      "bindings": 2048,
+      "stage": "full",
+      "javascript": 0.6901,
+      "v8": 7.0686,
+      "jit": 25.8503,
+      "native": 25.7758,
+      "rust": 0.2434
+    },
+    {
+      "variant": "baseline",
+      "bindings": 4096,
+      "stage": "full",
+      "javascript": 1.2976,
+      "v8": 22.4216,
+      "jit": 93.0571,
+      "native": 93.1098,
+      "rust": 0.4803
+    },
+    {
+      "variant": "baseline",
+      "bindings": 4096,
+      "stage": "lex",
+      "javascript": 0.3384,
+      "v8": 1.5195,
+      "jit": 7.5884,
+      "native": 7.5647,
+      "rust": 0.0972
+    },
+    {
+      "variant": "baseline",
+      "bindings": 4096,
+      "stage": "parse",
+      "javascript": 0.5009,
+      "v8": 2.8584,
+      "jit": 20.8551,
+      "native": 20.7208,
+      "rust": 0.1675
+    },
+    {
+      "variant": "baseline",
+      "bindings": 4096,
+      "stage": "compile",
+      "javascript": 1.2542,
+      "v8": 19.4816,
+      "jit": 85.653,
+      "native": 85.6353,
+      "rust": 0.4532
+    },
+    {
+      "variant": "table",
+      "bindings": 4096,
+      "stage": "full",
+      "v8": 7.7321,
+      "jit": 37.0928,
+      "native": 36.8361
+    },
+    {
+      "variant": "combined",
+      "bindings": 1024,
+      "stage": "full",
+      "v8": 1.2757,
+      "jit": 6.0536,
+      "native": 5.998
+    },
+    {
+      "variant": "combined",
+      "bindings": 2048,
+      "stage": "full",
+      "v8": 2.8559,
+      "jit": 13.9137,
+      "native": 13.7614
+    },
+    {
+      "variant": "combined",
+      "bindings": 4096,
+      "stage": "full",
+      "v8": 6.1563,
+      "jit": 34.4413,
+      "native": 34.4127
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+// src/pkg.voyd
+pub use self::clock::Clock
+
+pub fn run<T>(work: fn() -> T) -> T
+  work()
+
+pub fn timestamp<T>(work: fn(): (open) -> T): (Clock, open) -> (i64, T)
+  (Clock::now(), work())

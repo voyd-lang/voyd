@@ -1,0 +1,148 @@
+{
+  "operations": [
+    {
+      "id": "voyd.std.input.read_line",
+      "effect": "voyd.std.input",
+      "mode": "tail",
+      "params": [],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Some",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "string"
+                }
+              }
+            ]
+          },
+          {
+            "name": "None",
+            "fields": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.std.output.write",
+      "effect": "voyd.std.output",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "void"
+      }
+    },
+    {
+      "id": "voyd.std.time.sleep",
+      "effect": "voyd.std.time",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "i64"
+        }
+      ],
+      "result": {
+        "kind": "void"
+      }
+    },
+    {
+      "id": "voyd.std.time.monotonic_now",
+      "effect": "voyd.std.time",
+      "mode": "tail",
+      "params": [],
+      "result": {
+        "kind": "i64"
+      }
+    },
+    {
+      "id": "voyd.std.time.system_now",
+      "effect": "voyd.std.time",
+      "mode": "tail",
+      "params": [],
+      "result": {
+        "kind": "i64"
+      }
+    }
+  ],
+  "grants": [
+    {
+      "id": "voyd.std.input.read_line",
+      "names": [
+        "input",
+        "input.read_line",
+        "voyd.std.input",
+        "voyd.std.input.read_line"
+      ],
+      "operations": [
+        "voyd.std.input.read_line"
+      ],
+      "request": false
+    },
+    {
+      "id": "voyd.std.output.write",
+      "names": [
+        "output",
+        "output.write",
+        "voyd.std.output",
+        "voyd.std.output.write"
+      ],
+      "operations": [
+        "voyd.std.output.write"
+      ],
+      "request": true
+    },
+    {
+      "id": "voyd.std.time.sleep",
+      "names": [
+        "time.sleep",
+        "voyd.std.time.sleep"
+      ],
+      "operations": [
+        "voyd.std.time.sleep"
+      ],
+      "request": true
+    },
+    {
+      "id": "voyd.std.time.monotonic_now",
+      "names": [
+        "time.monotonic_now",
+        "voyd.std.time.monotonic_now"
+      ],
+      "operations": [
+        "voyd.std.time.monotonic_now"
+      ],
+      "request": true
+    },
+    {
+      "id": "voyd.std.time.system_now",
+      "names": [
+        "time.system_now",
+        "voyd.std.time.system_now"
+      ],
+      "operations": [
+        "voyd.std.time.system_now"
+      ],
+      "request": true
+    },
+    {
+      "id": "voyd.std.time",
+      "names": [
+        "time",
+        "voyd.std.time"
+      ],
+      "operations": [
+        "voyd.std.time.sleep",
+        "voyd.std.time.monotonic_now",
+        "voyd.std.time.system_now"
+      ],
+      "request": true
+    }
+  ]
+}

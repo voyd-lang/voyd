@@ -1,0 +1,19 @@
+use std::subscript::{ SubscriptRead, SubscriptWrite }
+
+obj Cell { priv n: i32 }
+
+impl SubscriptRead<i32, i32> for Cell
+  fn subscript_get(self, index: i32) -> i32
+    self.n
+
+impl SubscriptWrite<i32, i32> for Cell
+  fn subscript_set(~self, index: i32, value: i32) -> void
+    self.n = value
+
+fn bump(~n: i32) -> void
+  n += 1
+
+pub fn main() -> i32
+  var cell = Cell { n: 5 }
+  bump(~cell[0])
+  cell.n

@@ -1,0 +1,110 @@
+use src::float_literal::float_bits
+use src::kinds::InstructionKind
+use src::names::{ after, integer_type, numeric }
+use src::source::{ Span, decoded, digit_value, prefix }
+use src::types::{ Types, fail }
+use src::program::{ IR, ir }
+
+pub obj Integer { value: i64, ok: bool }
+pub obj NumberParts { ty: String, text: String, whole: bool, based: bool }
+
+pub fn number_parts(raw: String) -> NumberParts
+  let data = raw.to_bytes()
+  let start = if data.at(0) == 45 then: 1 else: 0
+  let unsigned_text = after(raw, start)
+  let hex = prefix(unsigned_text, "0x") or prefix(unsigned_text, "0X")
+  let based = hex or prefix(unsigned_text, "0b") or prefix(unsigned_text, "0B")
+  var end = data.len()
+  var ty = ""
+  if end > start + 3:
+    let tail = after(raw, end - 3)
+    if numeric(tail) and (not hex or integer_type(tail)):
+      ty = tail
+      end -= 3
+  var whole = true
+  var clean = ByteBuffer()
+  var i = 0
+  while i < end:
+    let c = data.at(i)
+    if not based and (c == 46 or c == 101 or c == 69):
+      whole = false
+    if c != 95:
+      clean.push(c)
+    i += 1
+  NumberParts { ty, text: decoded(clean.as_bytes()), whole, based }
+
+// Accumulate a nonpositive number so that the most negative literal has
+// a representation even while parsing its magnitude.
+pub fn integer(raw: String, { unsigned_width: i32 = 0 }) -> Integer
+  let data = raw.to_bytes()
+  let bad = Integer { value: 0i64, ok: false }
+  if data.len() == 0:
+    return bad
+  let negative = data.at(0) == 45
+  var pos = if negative then: 1 else: 0
+  var base = 10i64
+  if pos + 1 < data.len() and data.at(pos) == 48:
+    let c = data.at(pos + 1)
+    if c == 120 or c == 88:
+      base = 16i64
+      pos += 2
+    if c == 98 or c == 66:
+      base = 2i64
+      pos += 2
+  if pos == data.len():
+    return bad
+  if unsigned_width > 0:
+    if negative:
+      return bad
+    let radix = to_u64(base)
+    let limit = if unsigned_width == 32 then: 0xffffffffu64 else: 0xffffffffffffffffu64
+    let cutoff = limit / radix
+    let last = limit % radix
+    var value = 0u64
+    while pos < data.len():
+      let digit = digit_value(data.at(pos))
+      if digit < 0:
+        return bad
+      let next = to_u64(digit)
+      if next >= radix or value > cutoff or (value == cutoff and next > last):
+        return bad
+      value = value * radix + next
+      pos += 1
+    // Wasm constant immediates always use signed LEB128. Sign-extend
+    // a 32-bit word before placing it in the common i64 literal slot.
+    let bits = if unsigned_width == 32 then: to_i64(bits_i32(to_u32(value))) else: bits_i64(value)
+    return Integer { value: bits, ok: true }
+  let limit = if negative then: -9223372036854775808i64 else: -9223372036854775807i64
+  var value = 0i64
+  while pos < data.len():
+    let digit = to_i64(digit_value(data.at(pos)))
+    if digit < 0i64 or digit >= base or value < limit / base:
+      return bad
+    value *= base
+    if value < limit + digit:
+      return bad
+    value -= digit
+    pos += 1
+  Integer { value: if negative then: value else: -value, ok: true }
+
+pub fn number_value(~types: Types, raw: String, { span: Span, want: String }) -> IR
+  let parts = number_parts(raw)
+  var ty = parts.ty
+  if ty == "" and numeric(want) and (parts.whole or want == "f32" or want == "f64"):
+    ty = want
+  if ty == "":
+    ty = if parts.whole then: "i32" else: "f64"
+  var bits = 0i64
+  if integer_type(ty):
+    let width = if ty == "u32" then: 32 else: if ty == "u64" then: 64 else: 0
+    let parsed = integer(parts.text, unsigned_width: width)
+    if not parts.whole:
+      fail(~types, span, message: "Fractional value cannot be used as " + ty)
+    if not parsed.ok or (ty == "i32" and (parsed.value < -2147483648i64 or parsed.value > 2147483647i64)):
+      fail(~types, span, message: "Integer literal outside " + ty + " range")
+    bits = parsed.value
+  else:
+    bits = float_bits(parts.text, narrow: ty == "f32")
+    if bits < 0i64:
+      fail(~types, span, message: "Numeric literal outside " + ty + " range")
+  ir(InstructionKind::Literal {}, span, ty: ty, name: parts.text, bits: bits)

@@ -1,0 +1,30 @@
+pub use self::helpers::{ Counter, run, marked }
+
+trait Read
+  fn next(self) -> i32
+
+pub trait Measure
+  fn value(self): Counter -> i32
+
+pub obj Meter {}
+impl Meter
+  priv fn sample(self) -> i32 = Counter::step()
+
+impl Measure for Meter
+  fn value(self) -> i32 = self.sample()
+
+pub fn measure(): () -> i32
+  try
+    Meter {}.value()
+  Counter::step(tail):
+    tail(42)
+
+pub fn main(): () -> i32
+  try
+    let a = run(() => Read::next())
+    let b = marked(() => Read::next() + a)
+    b.0 * 100 + b.1
+  Counter::step(tail):
+    tail(4)
+  Read::next(tail):
+    tail(9)

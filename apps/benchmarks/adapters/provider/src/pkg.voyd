@@ -1,0 +1,15 @@
+pub obj Row {
+  id: i64,
+  label: String,
+  cost?: i32,
+  active: bool
+}
+
+@external(id: "bench:portable/values@1")
+pub fn increment(value: i32) -> i32
+
+@external(id: "bench:portable/values@1")
+pub fn invert(data: Bytes) -> Bytes
+
+@external(id: "bench:portable/values@1")
+pub fn reverse(rows: Array<Row>) -> Array<Row>

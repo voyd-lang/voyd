@@ -1,0 +1,560 @@
+//! Structured Wasm instruction selection. Values stay in native lanes until
+//! a polymorphic runtime operation or a dynamic callback needs a boxed vector.
+use src::kinds::InstructionKind
+use src::runtime_symbols::{
+  rt_byte_len, rt_cell, rt_read, rt_copy, rt_write, rt_concat, rt_concat_four, rt_concat_three,
+  rt_bytes_view, rt_cell_i32, rt_enter, rt_empty_variant, rt_field, rt_field_lens, rt_guard_finally, rt_is_type, rt_key_same_literal, rt_key_same_text,
+  rt_leave, rt_leave_finally, rt_operation, rt_read_i32, rt_source_literal, rt_trait_receiver, rt_type,
+  rt_unique_record, rt_write_field, rt_write_i32
+}
+use src::runtime_schema::{ bytes_type }
+use src::binary::{ float_bytes, signed, unsigned }
+use src::byte_views::{ cache_views, span_owner }
+use src::collection_ops::{ collection, fixed }
+use src::metadata::{ intern, literal_slot, site }
+use src::record_code::{ construct, header }
+use src::storage::{ constructor, direct_tag, accessor, skip_snapshot }
+use src::scalar::{ arithmetic, bit_unary, checked_offset, convert }
+use src::source::prefix
+use src::names::integer_type
+use src::source_map::{ WasmOffset, mark }
+use src::program::{ FunctionView, IR }
+use src::wasm::{
+  Emitter, boxed, checked, constant, failed, has_value, helper, local, long, opcode, store, temporary,
+  unbox, wasm_type
+}
+
+pub fn function_body(~em: Emitter, input: FunctionView, { index: i32, self_call: bool }) -> Bytes
+  let f = if em.meta.optimize then: cache_views(input) else: input
+  em.locals = f.locals
+  em.params = f.params.len()
+  var out = ByteBuffer()
+  if em.runtime.instrument:
+    helper(~out, em.runtime, name: rt_enter())
+  if self_call and recursive(f.body, index, tail: true):
+    em.recur = index
+    out.push(3)
+    out.push(64)
+  emit(~em, ~out, value: f.body, depth: 0, tail: true)
+  if em.runtime.instrument:
+    helper(~out, em.runtime, name: rt_leave())
+  if f.body.ty == "never":
+    out.push(0)
+  if em.recur >= 0:
+    out.push(15)
+    out.push(11)
+    out.push(0)
+    em.recur = -1
+  out.push(11)
+  em.locations.size = out.len()
+  let locals = em.locals
+  encode_body(locals, out.as_bytes(), bytes: em.runtime.gc[bytes_type()] ?? -1)
+
+// The loop targets only tail calls to this exact specialization.
+// Other tail calls still use return_call, including mutual recursion.
+fn recursive(node: IR, index: i32, { tail: bool }) -> bool
+  let kind = node.kind
+  if tail and kind == InstructionKind::Call {} and node.slot == index and node.ty != "never":
+    return true
+  let result = if tail and kind == InstructionKind::Block {} then: tail_index(node) else: -1
+  var i = 0
+  for arg in node.args:
+    let forward = if
+      kind == InstructionKind::Return {}: true
+      kind == InstructionKind::Block {}: i == result
+      kind == InstructionKind::If {} or kind == InstructionKind::SelectLanes {}: tail and i > 0
+      else: false
+    if recursive(arg, index, tail: forward):
+      return true
+    i += 1
+  false
+
+// A statement body may end in one or more implicit unit literals.
+fn tail_index(block: IR) -> i32
+  var last = block.args.len() - 1
+  if block.ty == "void":
+    while last > 0:
+      let item = block.args.at(last)
+      if not (item.kind is InstructionKind::Literal) or item.ty != "void":
+        break
+      last -= 1
+    if last >= 0 and block.args.at(last).ty != "void":
+      return -1
+  last
+
+pub fn encode_body(locals: Array<String>, code: Bytes, { bytes: i32 = -1 }) -> Bytes
+  var groups = ByteBuffer()
+  var count = 0
+  var i = 0
+  while i < locals.len():
+    let ty = local_type(locals.at(i))
+    let start = i
+    i += 1
+    while i < locals.len() and local_type(locals.at(i)) == ty:
+      i += 1
+    unsigned(~groups, i - start)
+    // A void slot can occur in a staged list of default arguments.
+    groups.push(if ty == 64 then: 109 else: ty)
+    if ty == 99:
+      assert(bytes >= 0)
+      signed(~groups, to_i64(bytes))
+    count += 1
+  var body = ByteBuffer()
+  unsigned(~body, count)
+  body.extend(groups.as_bytes())
+  body.extend(code)
+  body.as_bytes()
+
+fn local_type(ty: String) -> i32
+  if ty == "$byte_storage" then: 99 else: wasm_type(ty)
+
+pub fn emit(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool = false }) -> void
+  if em.diagnostics.len() > 0:
+    return
+  let ty = value.ty
+  let args = value.args
+  match value.kind
+    Token:
+      let token = intern(~em.meta, value.name)
+      constant(~out, token)
+    Helper:
+      for arg in args:
+        emit(~em, ~out, value: arg, depth: depth)
+      mark(~em.locations, WasmOffset { index: out.len() }, span: value.span)
+      helper(~out, em.runtime, name: value.name)
+    Vector: pack(~em, ~out, args: args, depth: depth)
+    Box:
+      emit(~em, ~out, value: args.at(0), depth: depth)
+      boxed(~out, em.runtime, ty: args.at(0).ty)
+    Literal:
+      // Pure leaf bodies can have no calls or arithmetic to locate.
+      if tail and out.len() == 0 and has_value(ty):
+        mark(~em.locations, WasmOffset { index: 0 }, span: value.span, call: false)
+      literal(~em, ~out, value: value)
+    Load:
+      if has_value(ty):
+        if tail and out.len() == 0:
+          mark(~em.locations, WasmOffset { index: 0 }, span: value.span, call: false)
+        local(~out, value.slot)
+    Lanes:
+      for lane in args:
+        emit(~em, ~out, value: lane, depth: depth)
+    StoreLanes:
+      // Evaluate the entire right side before overwriting a single lane.
+      // This also stages permutations across recursive calls.
+      emit(~em, ~out, value: args.at(0), depth: depth)
+      var i = value.types.len()
+      while i > 0:
+        i -= 1
+        store(~out, value.slot + i)
+    Extract:
+      emit(~em, ~out, value: args.at(0), depth: depth)
+      var i = value.types.len() - 1
+      while i > value.slot:
+        out.push(26)
+        i -= 1
+      if i > 0:
+        let selected = temporary(~em, ty)
+        store(~out, selected)
+        while i > 0:
+          out.push(26)
+          i -= 1
+        local(~out, selected)
+    ByteView:
+      emit(~em, ~out, value: span_owner(args.at(0)), depth: depth)
+      helper(~out, em.runtime, name: rt_bytes_view())
+      let offset = to_i32(value.bits)
+      store(~out, offset + 1)
+      store(~out, offset)
+      store(~out, value.slot)
+    Store:
+      let input = args.at(0)
+      emit(~em, ~out, value: input, depth: depth)
+      if has_value(input.ty):
+        store(~out, value.slot)
+    Block:
+      let result = if tail then: tail_index(value) else: -1
+      var i = 0
+      for arg in args:
+        i += 1
+        let last = i == args.len()
+        if not last and arg.kind is InstructionKind::Literal and em.meta.optimize and not em.runtime.instrument:
+          continue
+        emit(~em, ~out, value: arg, depth: depth, tail: i - 1 == result)
+        if not last and has_value(arg.ty):
+          out.push(26)
+    If: conditional(~em, ~out, value: value, depth: depth, tail: tail, lanes: false)
+    SelectLanes: conditional(~em, ~out, value: value, depth: depth, tail: tail, lanes: true)
+    While:
+      out.push(2)
+      out.push(64)
+      out.push(3)
+      out.push(64)
+      emit(~em, ~out, value: args.at(0), depth: depth + 2)
+      out.push(69)
+      opcode(~out, 13, operand: 1)
+      em.nesting += depth + 2
+      emit(~em, ~out, value: args.at(1), depth: 0)
+      em.nesting -= depth + 2
+      if has_value(args.at(1).ty):
+        out.push(26)
+      opcode(~out, 12, operand: 0)
+      out.push(11)
+      out.push(11)
+      if ty == "never":
+        out.push(0)
+    Continue: opcode(~out, 12, operand: depth)
+    Break: opcode(~out, 12, operand: depth + 1)
+    Return:
+      emit(~em, ~out, value: args.at(0), depth: depth, tail: true)
+      if em.runtime.instrument:
+        helper(~out, em.runtime, name: rt_leave())
+      out.push(15)
+    Unreachable: out.push(0)
+    Call:
+      for arg in args:
+        emit(~em, ~out, value: arg, depth: depth)
+        // Unit expressions have effects but leave the stack empty. A
+        // parameter still occupies a position in the function signature.
+        if arg.ty == "void":
+          boxed(~out, em.runtime, ty: arg.ty)
+      let call = if tail and ty != "never" then: 18 else: 16
+      if call == 18 and em.recur == value.slot:
+        // The operand stack stages all arguments, including every lane of
+        // a reordered record. Replace parameters only once all have run.
+        var i = em.params
+        while i > 0:
+          i -= 1
+          store(~out, i)
+        opcode(~out, 12, operand: em.nesting + depth)
+        return
+      if call == 18 and em.runtime.instrument:
+        helper(~out, em.runtime, name: rt_leave())
+      mark(~em.locations, WasmOffset { index: out.len() }, span: value.span)
+      opcode(~out, call, operand: em.runtime.function_count + value.slot)
+      if ty == "never":
+        out.push(0)
+    Runtime: runtime_call(~em, ~out, value: value, depth: depth)
+    Binary:
+      let left = args.at(0)
+      let right = args.at(1)
+      emit(~em, ~out, value: left, depth: depth)
+      if em.meta.optimize and left.ty == "i32" and right.kind is InstructionKind::Literal and (value.name == "+" or value.name == "-"):
+        checked_offset(~em, ~out, value: value, amount: right.bits)
+        return
+      emit(~em, ~out, value: right, depth: depth)
+      // Checked arithmetic and conversions mark their panic calls separately.
+      mark(~em.locations, WasmOffset { index: out.len() }, span: value.span, call: false)
+      arithmetic(~em, ~out, value: value, ty: left.ty)
+    Convert:
+      emit(~em, ~out, value: args.at(0), depth: depth)
+      mark(~em.locations, WasmOffset { index: out.len() }, span: value.span, call: false)
+      if value.name == "reinterpret":
+        return
+      convert(~em, ~out, from: args.at(0).ty, to: ty, span: value.span)
+    Unary:
+      let negate = value.name == "-"
+      if negate and ty == "i32":
+        constant(~out, 0)
+      if negate and ty == "i64":
+        long(~out, 0i64)
+      emit(~em, ~out, value: args.at(0), depth: depth)
+      if not negate and integer_type(args.at(0).ty):
+        bit_unary(~out, value.name, ty: args.at(0).ty)
+        return
+      if value.name == "not":
+        out.push(69)
+      if ty == "f32" or ty == "f64":
+        let offset = if
+          value.name == "abs": 0
+          negate: 1
+          value.name == "ceil": 2
+          value.name == "floor": 3
+          value.name == "trunc": 4
+          value.name == "nearest": 5
+          else: 6
+        out.push((if ty == "f32" then: 139 else: 153) + offset)
+      if negate and (ty == "i32" or ty == "i64"):
+        arithmetic(~em, ~out, value: value, ty: ty)
+    Receiver: failed(~em, value.span, message: "Unresolved receiver")
+
+fn conditional(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool, lanes: bool }) -> void
+  let ty = value.ty
+  let args = value.args
+  if not lanes and em.meta.optimize and tag_chain(~em, ~out, value: value, depth: depth, tail: tail):
+    return
+  emit(~em, ~out, value: args.at(0), depth: depth)
+  out.push(4)
+  if lanes and value.types.len() > 1:
+    signed(~out, to_i64(value.slot))
+  else:
+    out.push(wasm_type(if lanes then: value.types.at(0) else: ty))
+  emit(~em, ~out, value: args.at(1), depth: depth + 1, tail: tail)
+  out.push(5)
+  emit(~em, ~out, value: args.at(2), depth: depth + 1, tail: tail)
+  out.push(11)
+  if ty == "never":
+    out.push(0)
+
+fn literal(~em: Emitter, ~out: ByteBuffer, { value: IR }) -> void
+  let ty = value.ty
+  if ty == "void":
+    return
+  if ty == "bool":
+    constant(~out, if value.name == "true" then: 1 else: 0)
+    return
+  if integer_type(ty):
+    out.push(if wasm_type(ty) == 127 then: 65 else: 66)
+    signed(~out, value.bits)
+    return
+  if ty == "String":
+    let id = intern(~em.meta, value.name)
+    constant(~out, id)
+    constant(~out, literal_slot(~em.meta, id))
+    helper(~out, em.runtime, name: rt_source_literal())
+    return
+  if ty == "f32" or ty == "f64":
+    out.push(if ty == "f32" then: 67 else: 68)
+    float_bytes(~out, value.bits, single: ty == "f32", negative: prefix(value.name, "-"))
+    return
+  failed(~em, value.span, message: "Unknown literal type " + ty)
+
+// The first type in the shared object is the mutable eqref vector.
+pub fn vector(~out: ByteBuffer, size: i32) -> void
+  out.push(251)
+  out.push(8)
+  out.push(0)
+  unsigned(~out, size)
+
+pub fn pack(~em: Emitter, ~out: ByteBuffer, { args: Array<IR>, depth: i32 }) -> void
+  fixed(~em, ~out, args: args, depth: depth, heap: 0)
+
+fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> void
+  let op = value.name
+  let rt = em.runtime
+  let args = value.args
+  let ty = value.ty
+  if op == "tag_literal":
+    constant(~out, intern(~em.meta, value.labels.at(0)))
+    return
+  if op == "box_tag" or op == "unbox_tag":
+    emit(~em, ~out, value: args.at(0), depth: depth)
+    helper(~out, rt, name: if op == "box_tag" then: rt_empty_variant() else: rt_type())
+    return
+  if op == "record" and em.meta.optimize:
+    let id = constructor(em.storage, value)
+    if id >= 0:
+      let layout = em.storage.layouts.at(id)
+      header(~em, ~out, layout: layout)
+      for arg in args:
+        emit(~em, ~out, value: arg, depth: depth)
+        if arg.ty == "void":
+          boxed(~out, rt, ty: arg.ty)
+      construct(~out, em.storage.first_heap + id)
+      return
+  if op == "assert" and args.len() == 1 and ty == "void":
+    emit(~em, ~out, value: args.at(0), depth: depth)
+    out.push(69)
+    let access = site(~em.meta, value)
+    checked(~em, ~out, site: access, span: value.span, message: "Assertion failed")
+    return
+  if op == "equal" and args.at(0).ty == "String" and args.at(1).ty == "String":
+    let left = args.at(0)
+    let right = args.at(1)
+    if em.meta.optimize and (left.kind is InstructionKind::Literal or
+      right.kind is InstructionKind::Literal) and rt.symbols.contains(rt_key_same_literal()):
+      if left.kind is InstructionKind::Literal and right.kind is InstructionKind::Literal:
+        constant(~out, if left.name == right.name then: 1 else: 0)
+        return
+      let text = if right.kind is InstructionKind::Literal then: right.name else: left.name
+      emit(~em, ~out, value: if right.kind is InstructionKind::Literal then: left else: right, depth: depth)
+      if text == "":
+        helper(~out, rt, name: rt_byte_len())
+        out.push(69)
+        return
+      let id = intern(~em.meta, text)
+      constant(~out, em.meta.offsets.at(id))
+      constant(~out, text.byte_len())
+      helper(~out, rt, name: rt_key_same_literal())
+      return
+    emit(~em, ~out, value: left, depth: depth)
+    emit(~em, ~out, value: right, depth: depth)
+    helper(~out, rt, name: rt_key_same_text())
+    return
+  if op == "trait_receiver":
+    constant(~out, site(~em.meta, value))
+    emit(~em, ~out, value: args.at(0), depth: depth)
+    constant(~out, if value.types.is_empty() then: 0 else: intern(~em.meta, value.types.at(0)))
+    mark(~em.locations, WasmOffset { index: out.len() }, span: value.span)
+    helper(~out, rt, name: rt_trait_receiver())
+    unbox(~out, rt, ty: ty)
+    return
+  if op == "read" or op == "copy" or op == "cell":
+    let first = args.at(0)
+    if op == "copy" and skip_snapshot(em.storage.immutable, value):
+      emit(~em, ~out, value: first, depth: depth)
+      return
+    // Count only snapshots that survive lowering. The copy helper does
+    // not consume a site, so ordinary builds need no profiling metadata.
+    if op == "copy" and rt.instrument:
+      site(~em.meta, value)
+    emit(~em, ~out, value: first, depth: depth)
+    if op == "cell" and first.ty == "i32":
+      helper(~out, rt, name: rt_cell_i32())
+      return
+    if op == "read" and ty == "i32":
+      helper(~out, rt, name: rt_read_i32())
+      return
+    boxed(~out, rt, ty: first.ty)
+    helper(~out, rt, name: if op == "cell" then: rt_cell() else: if op == "read" then: rt_read() else: rt_copy())
+    unbox(~out, rt, ty: ty)
+    return
+  if op == "concat":
+    let left = args.at(0)
+    var name = rt_concat()
+    if em.meta.optimize and concatenation(left) and rt.symbols.contains(rt_concat_four()):
+      // Flatten only adjacent operands. A nested call or a block still
+      // evaluates at exactly its original point in the expression.
+      let first = left.args.at(0)
+      if concatenation(first):
+        name = rt_concat_four()
+        for arg in first.args:
+          emit(~em, ~out, value: arg, depth: depth)
+      else:
+        name = rt_concat_three()
+        emit(~em, ~out, value: first, depth: depth)
+      emit(~em, ~out, value: left.args.at(1), depth: depth)
+    else:
+      emit(~em, ~out, value: left, depth: depth)
+    emit(~em, ~out, value: args.at(1), depth: depth)
+    helper(~out, rt, name: name)
+    return
+  if op == "write":
+    let place = args.at(0)
+    // An immediate assignment only needs the parent and field key.
+    // Retained lenses and staged loans still use real locations.
+    if em.meta.optimize and place.kind is InstructionKind::Runtime and place.name == "lens" and rt.symbols.contains(rt_write_field()):
+      emit(~em, ~out, value: place.args.at(0), depth: depth)
+      if not place.types.is_empty() and rt.symbols.contains(rt_unique_record()):
+        let target = accessor(~em.storage, place.types.at(0), key: place.labels.at(0), result: args.at(1).ty, write: true)
+        if target >= 0:
+          emit(~em, ~out, value: args.at(1), depth: depth)
+          opcode(~out, 16, operand: target)
+          return
+      constant(~out, intern(~em.meta, place.labels.at(0)))
+      emit(~em, ~out, value: args.at(1), depth: depth)
+      boxed(~out, rt, ty: args.at(1).ty)
+      helper(~out, rt, name: rt_write_field())
+      return
+    emit(~em, ~out, value: place, depth: depth)
+    emit(~em, ~out, value: args.at(1), depth: depth)
+    if args.at(1).ty == "i32":
+      helper(~out, rt, name: rt_write_i32())
+      return
+    boxed(~out, rt, ty: args.at(1).ty)
+    helper(~out, rt, name: rt_write())
+    return
+  if op == "field" or op == "lens" or op == "is" or op == "tag_is":
+    emit(~em, ~out, value: args.at(0), depth: depth)
+    if op == "field" and em.meta.optimize:
+      let target = accessor(~em.storage, args.at(0).ty, key: value.labels.at(0), result: ty)
+      if target >= 0:
+        opcode(~out, 16, operand: target)
+        return
+    if op != "tag_is":
+      boxed(~out, rt, ty: args.at(0).ty)
+    if op == "is" or op == "tag_is":
+      // One evaluation of the source supplies every tag in a subunion.
+      var saved = -1
+      if value.labels.len() > 1:
+        saved = temporary(~em, if op == "tag_is" then: "i32" else: "$ref")
+        opcode(~out, 34, operand: saved)
+      var first = true
+      for member in value.labels:
+        if not first:
+          local(~out, saved)
+        let id = intern(~em.meta, member)
+        if op == "tag_is" or direct_tag(em.storage, args.at(0).ty, member: member):
+          if op == "is":
+            helper(~out, rt, name: rt_type())
+          constant(~out, id)
+          out.push(70)
+        else:
+          constant(~out, id)
+          helper(~out, rt, name: rt_is_type())
+        if not first:
+          out.push(114)
+        first = false
+    else:
+      let id = intern(~em.meta, value.labels.at(0))
+      constant(~out, id)
+      helper(~out, rt, name: if op == "lens" then: rt_field_lens() else: rt_field())
+      unbox(~out, rt, ty: ty)
+    return
+  if collection(~em, ~out, value: value, depth: depth):
+    return
+  // The guard holds the target and its captures directly. The ordinary
+  // exit calls it with local operands. Older runtime objects use op.*.
+  if op == "guard_finally" and rt.symbols.contains(rt_guard_finally()):
+    constant(~out, site(~em.meta, value))
+    pack(~em, ~out, args: args.at(0).args, depth: depth)
+    mark(~em.locations, WasmOffset { index: out.len() }, span: value.span)
+    helper(~out, rt, name: rt_guard_finally())
+    return
+  if op == "leave_finally" and rt.symbols.contains(rt_leave_finally()):
+    helper(~out, rt, name: rt_leave_finally())
+    return
+  let index = site(~em.meta, value)
+  constant(~out, index)
+  if not rt.symbols.contains("op." + op):
+    failed(~em, value.span, message: "Unsupported runtime operation " + op)
+    return
+  pack(~em, ~out, args: args, depth: depth)
+  mark(~em.locations, WasmOffset { index: out.len() }, span: value.span)
+  helper(~out, rt, name: rt_operation(op))
+  unbox(~out, rt, ty: ty)
+
+// Load the tag once along an uninterrupted sequence of tests on the
+// same saved subject. A guard, another subject or a block ends the chain.
+fn tag_chain(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool }) -> bool
+  var rest = value
+  var slot = -1
+  var ty = ""
+  var cases = Array<IR>()
+  while rest.kind is InstructionKind::If and rest.ty == value.ty:
+    let test = rest.args.at(0)
+    if not (test.kind is InstructionKind::Runtime) or test.name != "is" or test.labels.len() != 1:
+      break
+    let source = test.args.at(0)
+    if not (source.kind is InstructionKind::Load) or (slot >= 0 and (slot != source.slot or ty != source.ty)):
+      break
+    if not direct_tag(em.storage, source.ty, member: test.labels.at(0)):
+      break
+    slot = source.slot
+    ty = source.ty
+    cases.push(rest)
+    rest = rest.args.at(2)
+  if cases.len() < 2:
+    return false
+  let tag = temporary(~em, "i32")
+  local(~out, slot)
+  helper(~out, em.runtime, name: rt_type())
+  store(~out, tag)
+  var level = depth
+  for branch in cases:
+    level += 1
+    local(~out, tag)
+    constant(~out, intern(~em.meta, branch.args.at(0).labels.at(0)))
+    out.push(70)
+    out.push(4)
+    out.push(wasm_type(value.ty))
+    emit(~em, ~out, value: branch.args.at(1), depth: level, tail: tail)
+    out.push(5)
+  emit(~em, ~out, value: rest, depth: level, tail: tail)
+  for branch in cases:
+    out.push(11)
+    if value.ty == "never":
+      out.push(0)
+  true
+
+fn concatenation(value: IR) -> bool = value.kind is InstructionKind::Runtime and value.name == "concat"

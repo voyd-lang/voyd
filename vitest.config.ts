@@ -19,7 +19,7 @@ export default mergeConfig(
   viteConfig,
   defineConfig({
     test: {
-      pool: "threads", // or: 'vmThreads'
+      pool: "threads",
       testTimeout: 30000,
       hookTimeout: 30000,
       maxWorkers: Number.isFinite(configuredMaxWorkers)

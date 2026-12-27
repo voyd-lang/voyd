@@ -1,0 +1,306 @@
+//! Check a chosen signature in source order. Save arguments as necessary
+//! for labeled calls, default evaluation, projections and mutable loans.
+use src::arguments::{ Pack, check_group, partial_signature }
+use src::closures::lambda
+use src::codec::codec
+use src::construction::{ none_value, wrap_some }
+use src::context::{
+  Body, Local, World, as_place, binding, parameter_type, register, save, snapshot, truncate_bindings
+}
+use src::contracts::{ check_bounds, visibility }
+use src::data::{ check_data, is_codec }
+use src::diagnostics::DiagnosticCode
+use src::dispatch::{ convert_value, dispatch }
+use src::flow::{ declared, forget }
+use src::function_values::{ function_value, result_type }
+use src::ids::{ declaration_id, function_id }
+use src::inference::{ has_unknown, infer_from }
+use src::kinds::{ DeclKind, ExprKind, InstructionKind }
+use src::modules::declarations
+use src::names::{ base_name, has_base, numeric, row_spec, type_args }
+use src::numbers::number_parts
+use src::operations::perform
+use src::places::{ Place, borrowed, check_field_store, live_place, overlaps, protect_arguments }
+use src::relations::infer_bounds
+use src::selection::Candidate
+use src::semantics::{ check, checked_field }
+use src::shapes::shape
+use src::source::{ Span, has_name }
+use src::storage_requests::track_requests
+use src::tree::{ Decl, Expr, attribute }
+use src::type_identity::same_type
+use src::type_text::type_text
+use src::types::{ fail, has_parameter, library_type, resolve_row, type_for }
+use src::program::{ IR, dead, ir, operation, read_place, sequence, unit }
+
+pub fn apply(~w: World, ~b: Body, {
+  chosen: Candidate, written: Array<Expr>, first: IR, dot: bool, span: Span, want: String,
+  request: bool = false, signature?: Decl, pack: Optional<Pack> = None {}, probe: bool = false,
+  checked_first: bool = false
+}) -> IR
+  let d = signature ?? w.types.graph.declarations.at(chosen.index)
+  let params = d.params
+  let generics = d.generics.names
+  var bindings = chosen.bindings
+  if d.kind is DeclKind::Requirement and chosen.trait_id != "" and not w.types.table.contains(chosen.trait_id):
+    // Inferred witnesses can introduce nested types, e.g. a collection's
+    // iteration item. Intern them before typing the method's result.
+    type_for(~w.types, chosen.trait_id, module: d.module, span: span)
+  if want != "" and has_unknown(d.result, generics, bindings: bindings):
+    infer_from(~bindings, w.types, decl: d, raw: d.result, actual: want)
+  // Infer unconstrained inputs before checking callbacks that precede them.
+  var position = 0
+  for param in params:
+    let index = chosen.positions.at(position)
+    position += 1
+    if index >= 0 and has_name(generics, param.ty) and not bindings.contains(param.ty):
+      let item = written.at(index)
+      if item.kind is ExprKind::Number:
+        let number = number_parts(item.name)
+        let fallback = if number.whole then: "i32" else: "f64"
+        bindings[param.ty] = if number.ty == "" then: fallback else: number.ty
+  visibility(~w.types, d, module: b.module, span: span)
+  if w.types.diagnostics.len() > 0:
+    return dead(span)
+  // Reuse checked parameter types for direct, non-generic calls. Optional
+  // parameters need the unwrapped contextual type at the call site.
+  let plain = signature is None and generics.is_empty() and bindings.is_empty()
+  let target = if plain then: w.monomorphic[chosen.index] ?? -1 else: -1
+  var inputs = Array<IR>(capacity: written.len())
+  var loans = Array<Place>()
+  var setup = Array<IR>()
+  let group_index = pack?.index ?? -1
+  var reorder = group_index >= 0
+  var i = 0
+  while i < params.len():
+    if chosen.positions.at(i) != i:
+      reorder = true
+    i += 1
+  i = 0
+  var group_value = unit(span)
+  while i < written.len() or i == group_index:
+    if i == group_index:
+      let source = pack ?? panic("Expected a grouped argument")
+      let record = check_group(~w, ~b, pack: source, decl: d, bindings: bindings, positions: chosen.positions)
+      if w.types.diagnostics.len() > 0:
+        return dead(span)
+      if record.ty == "never":
+        setup.push(record)
+        return sequence(setup, span)
+      group_value = save(~b, ~setup, value: record)
+      if i == written.len():
+        break
+    var pos = i
+    if reorder:
+      pos = 0
+      while chosen.positions.at(pos) != i:
+        pos += 1
+    let param = params.at(pos)
+    if request and i == 0:
+      inputs.push(first)
+      i += 1
+      continue
+    let item = written.at(i)
+    if not (dot and i == 0) and param.mutable != (item.kind is ExprKind::Loan):
+      fail(~w.types, item.span, code: DiagnosticCode::Access {}, message: "Argument permissions do not match")
+      return dead(span)
+    var value = first
+    var expected = ""
+    let infer = param.ty != "" and has_unknown(param.ty, generics, bindings: bindings)
+    if param.ty != "" and not infer:
+      expected = if target >= 0 and not param.optional:
+        w.targets.at(target).params.at(pos)
+      else:
+        type_for(~w.types, param.ty, module: d.module, span: param.span, bindings: bindings)
+    // A contextual result may still bind the element type of an empty
+    // array. Its shape is enough to test a generic overload here.
+    if probe and expected == "" and base_name(param.ty) == "Array" and item.kind is ExprKind::ArrayLiteral and item.items.is_empty():
+      inputs.push(unit(item.span))
+      i += 1
+      continue
+    if group_index >= 0 and i >= group_index:
+      value = checked_field(~w.types, group_value, name: param.label, span: item.span, module: b.module)
+    if (group_index < 0 or i < group_index) and (not (dot or checked_first) or i != 0):
+      let arg = if item.kind is ExprKind::Loan then: item.items.at(0) else: item
+      let partial = expected == "" and base_name(param.ty) == "#fn"
+      if
+        arg.kind is ExprKind::Lambda and (partial or (probe and base_name(expected) == "#fn")):
+          let hint = if partial then: partial_signature(~w.types, param.ty, decl: d, bindings: bindings) else: expected
+          value = lambda(~w, ~b, e: arg, want: hint, selecting: probe)
+        partial and arg.kind is ExprKind::Name and binding(b, arg.name) < 0:
+          let hint = partial_signature(~w.types, param.ty, decl: d, bindings: bindings)
+          value = function_value(~w, ~b, e: arg, want: hint)
+        else:
+          let context = if param.mutable or param.optional then: "" else: expected
+          value = check(~w, ~b, e: arg, want: context)
+    if w.types.diagnostics.len() > 0:
+      return dead(span)
+    if value.ty == "never":
+      setup.extend(inputs)
+      setup.push(value)
+      return sequence(setup, span)
+    if infer:
+      var actual = value.ty
+      if param.optional and has_name(["Some", "Optional"], base_name(actual)):
+        actual = type_args(actual).at(0)
+      infer_from(~bindings, w.types, decl: d, raw: param.ty, actual: actual)
+      expected = type_for(~w.types, param.ty, module: d.module, span: param.span, bindings: bindings)
+    if param.mutable:
+      var storage = value.ty
+      let root = if item.kind is ExprKind::Loan then: item.items.at(0) else: item
+      if root.kind is ExprKind::Name:
+        let slot = binding(b, root.name)
+        if slot >= 0:
+          storage = declared(b, b.vars.at(slot))
+          forget(~b, w.types, index: slot)
+      if expected != "" and not same_type(w.types, storage, other: expected):
+        fail(~w.types, span, code: DiagnosticCode::Access {},
+          message: "Mutable storage has type " + type_text(value.ty) + ", expected " + type_text(expected))
+        return dead(span)
+      let original = value
+      check_field_store(~w, value)
+      let place = borrowed(b, value)
+      for prior in loans:
+        if overlaps(place, prior):
+          fail(~w.types, span, code: DiagnosticCode::Access {}, message: "Overlapping mutable arguments for " + place.name)
+          return dead(span)
+      loans.push(place)
+      value = as_place(value)
+      if value.ty != "$place" and dot and i == 0 and (item.kind is ExprKind::Record | ExprKind::Call | ExprKind::ArrayLiteral | ExprKind::Tuple):
+        value = operation("cell", span, ty: "$place", args: [snapshot(original)])
+      if value.ty != "$place":
+        fail(~w.types, item.span, code: DiagnosticCode::Access {}, message: "Mutable argument requires writable storage")
+        return dead(span)
+    else:
+      if param.optional and has_name(["Some", "None", "Optional"], base_name(value.ty)):
+        let optional = library_type(~w.types, "Optional", args: [expected], span: span)
+        value = convert_value(~w, ~b, value: value, expected: optional)
+      else:
+        value = convert_value(~w, ~b, value: value, expected: expected)
+        if param.optional:
+          value = wrap_some(~w.types, value, ty: expected)
+      let unbounded = has_base(expected, "#fn") and row_spec(expected) == "" and has_name(generics, param.ty)
+      if unbounded and has_name(["Array", "FixedArray", "Dict", "Ref"], base_name(d.owner)):
+        value.limit = "#row"
+    if reorder or (i == 0 and d.result == "~self"):
+      value = save(~b, ~setup, value: value)
+    inputs.push(value)
+    i += 1
+  if want != "" and has_unknown(d.result, generics, bindings: bindings):
+    infer_from(~bindings, w.types, decl: d, raw: d.result, actual: want)
+  if bindings.len() < generics.len():
+    bindings = infer_bounds(w.types, d, bindings: bindings)
+  if probe:
+    check_bounds(~w.types, d, span: span, bindings: bindings)
+    return unit(span)
+  for name in generics:
+    if not bindings.contains(name):
+      fail(~w.types, span, message: "Cannot infer type argument " + name + " for " + d.name)
+      return dead(span)
+  for loan in loans:
+    live_place(~w.types, b, path: loan)
+  check_bounds(~w.types, d, span: span, bindings: bindings)
+  if w.types.diagnostics.len() > 0:
+    return dead(span)
+  if reorder:
+    protect_arguments(~setup, b, loans: loans, staged: true)
+  else:
+    protect_arguments(~inputs, b, loans: loans)
+  var args = inputs
+  if reorder or request:
+    args = Array<IR>(capacity: params.len())
+    let start = b.vars.len()
+    let module = b.module
+    let scope = b.bindings
+    try
+      i = if request then: 1 else: 0
+      while i < params.len():
+        let pos = chosen.positions.at(i)
+        let param = params.at(i)
+        var value = unit(span)
+        if pos >= 0:
+          value = inputs.at(pos)
+        else:
+          if param.optional:
+            value = none_value(~w.types, span)
+          else:
+            let ty = parameter_type(~w.types, param, decl: d, bindings: bindings)
+            b.module = d.module
+            b.bindings = bindings
+            value = snapshot(check(~w, ~b, e: param.initial, want: ty))
+          value = save(~b, ~setup, value: value)
+        if reorder:
+          let ty = if param.mutable then: parameter_type(~w.types, param, decl: d, bindings: bindings) else: value.ty
+          b.vars.push(Local { name: param.name, slot: value.slot, ty, mutable: param.mutable, span: param.span })
+        args.push(value)
+        i += 1
+    finally:
+      truncate_bindings(~b, start)
+      b.module = module
+      b.bindings = scope
+  let intrinsic = attribute(d, "intrinsic")
+  let data = bindings["T"] ?? ""
+  if (is_codec(intrinsic) or intrinsic == "shape_of") and not check_data(~w, data, op: intrinsic, span: span):
+    return dead(span)
+  if d.module == "std::json" and is_codec(d.name) and not check_data(~w, data, op: d.name, span: span):
+    return dead(span)
+  if
+    signature is Some:
+      // A named function value can supply declaration defaults. It still
+      // calls through its value signature, including its callback rows.
+      var invocation = [first]
+      invocation.extend(args)
+      let parts = type_args(first.ty)
+      setup.push(operation("invoke", span, ty: parts.at(parts.len() - 1), args: invocation))
+    request:
+      setup.push(perform(~w, ~b, index: chosen.index, trait_id: chosen.trait_id, bindings: bindings, span: span, args: args))
+    d.kind is DeclKind::Requirement and (bindings["$self"] ?? "") == chosen.trait_id:
+      setup.push(dispatch(~w, declaration_id(chosen.index), trait_id: chosen.trait_id, bindings: bindings, span: span, args: args))
+    (intrinsic == "shape_of" or intrinsic == "try_shape_of" or is_codec(intrinsic)) and has_parameter(w.types, data):
+      // The concrete call supplies the representation and codec graph.
+      let ty = type_for(~w.types, d.result, module: d.module, span: span, bindings: bindings)
+      setup.push(operation("abstract", span, ty: ty, args: args))
+    intrinsic == "shape_of" or intrinsic == "try_shape_of":
+      let ty = type_for(~w.types, d.result, module: d.module, span: span, bindings: bindings)
+      let built = shape(~w, ~b, ty: data, span: span, probe: intrinsic == "try_shape_of")
+      setup.push(ir(InstructionKind::Block {}, span, ty: ty, args: [built]))
+    is_codec(intrinsic):
+      let ty = type_for(~w.types, d.result, module: d.module, span: span, bindings: bindings)
+      setup.push(codec(~w, intrinsic, ty: data, result: ty, span: span, args: args))
+    intrinsic != "":
+      let ty = type_for(~w.types, d.result, module: d.module, span: span, bindings: bindings)
+      var op = builtin(intrinsic, span, ty: ty, args: args)
+      for name in generics:
+        op.types.push(bindings[name] ?? "")
+      if intrinsic == "string_slice":
+        op.labels = [d.params.at(1).label]
+      if d.explicit_row:
+        op.row = type_args(resolve_row(~w.types, d.row, explicit: true, module: d.module, span: span, bindings: bindings))
+      setup.push(op)
+    else:
+      let id = if target >= 0 then: function_id(target) else: register(~w, declaration_id(chosen.index), bindings: bindings)
+      let result = result_type(~w, id)
+      setup.push(ir(InstructionKind::Call {}, span, ty: result, slot: id.index, args: args))
+  if not b.flow.handlers.is_empty() and w.types.diagnostics.is_empty():
+    track_requests(~w, ~b, value: setup.at(setup.len() - 1))
+  if not request and d.result == "~self" and args.len() > 0:
+    setup.push(args.at(0))
+    return read_place(sequence(setup, span), first.ty)
+  sequence(setup, span)
+
+pub fn builtin(op: String, span: Span, { ty: String, args: Array<IR> }) -> IR
+  if has_name(["abs", "ceil", "floor", "trunc", "nearest", "sqrt"], op):
+    return ir(InstructionKind::Unary {}, span, ty: ty, name: op, args: args)
+  if op == "min" or op == "max":
+    return ir(InstructionKind::Binary {}, span, ty: ty, name: op, args: args)
+  if numeric(op) or op == "reinterpret":
+    return ir(InstructionKind::Convert {}, span, ty: ty, name: op, args: args)
+  if has_name(["bit_not", "count_ones", "leading_zeros", "trailing_zeros"], op):
+    return ir(InstructionKind::Unary {}, span, ty: ty, name: op, args: args)
+  if has_name(["bit_and", "bit_or", "bit_xor", "shift_left", "shift_right_logical", "shift_right_arithmetic"], op):
+    return ir(InstructionKind::Binary {}, span, ty: ty, name: op, args: args)
+  if op == "wrapping_add" or op == "wrapping_sub" or op == "wrapping_mul":
+    return ir(InstructionKind::Binary {}, span, ty: ty, name: op, args: args)
+  if ty == "~self":
+    return operation(op, span, ty: "void", args: args)
+  operation(op, span, ty: ty, args: args)

@@ -1,551 +1,163 @@
-name: Node.js CI
-
+name: Voyd compiler and products
 on: [pull_request]
+
+permissions:
+  contents: read
 
 concurrency:
   group: pr-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
-  typecheck:
+  native-checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 30
     env:
-      TURBO_SCM_BASE: ${{ github.event.pull_request.base.sha }}
-      TURBO_SCM_HEAD: ${{ github.event.pull_request.head.sha }}
+      CARGO_BUILD_BUILD_DIR: ${{ github.workspace }}/native/target
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
-          fetch-depth: 0
-      - name: Restore Turbo cache
-        uses: actions/cache@v5
-        with:
-          path: .turbo
-          key: ${{ runner.os }}-turbo-pr-${{ hashFiles('package-lock.json') }}-${{ github.job }}-${{ github.event.pull_request.head.sha }}
-          restore-keys: |
-            ${{ runner.os }}-turbo-pr-${{ hashFiles('package-lock.json') }}-${{ github.job }}-
-            ${{ runner.os }}-turbo-pr-${{ hashFiles('package-lock.json') }}-
-      - name: Use Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: "24.x"
+          node-version: "26.x"
           cache: npm
-          cache-dependency-path: package-lock.json
       - run: npm ci --include=optional
-      - run: npm run typecheck
+      - name: Rebuild the portable Markdown renderer
+        id: renderer
+        env:
+          RUSTUP_TOOLCHAIN: 1.99.1
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --target wasm32-unknown-unknown
+          npm run build:renderer -w @voyd-lang/markdown -- --check
+      - name: Save the Wasm input for byte comparison on failure
+        if: failure() && steps.renderer.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: markdown-renderer-core
+          path: packages/markdown/host/native/target/wasm32-unknown-unknown/release/voyd_markdown.wasm
+          retention-days: 1
+      - name: Check the native workspace
+        working-directory: native
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --workspace --all-targets -- -D warnings
 
-  test:
+  native:
+    name: ${{ matrix.suite }}
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        suite: [native, adapters]
+    env:
+      CARGO_BUILD_BUILD_DIR: ${{ github.workspace }}/native/target
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26.x"
+          cache: npm
+      - run: npm ci --include=optional
+      # Select the toolchain before restoring dependencies. Never switch
+      # compilers in the middle of a release build.
+      - name: Install the adapter toolchain
+        if: matrix.suite == 'adapters'
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --target wasm32-unknown-unknown
+          echo "RUSTUP_TOOLCHAIN=1.99.1" >> "$GITHUB_ENV"
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: native
+          key: ${{ matrix.suite }}-release
+          cache-bin: false
+      - run: npm run bootstrap:selfhost
+      - name: Verify the Voyd compiler in Wasmtime
+        if: matrix.suite == 'native'
+        run: cargo run --locked --release --manifest-path native/Cargo.toml -p voyd-runner --example selfhost
+      - name: Build the native runner
+        run: cargo build --locked --release --manifest-path native/Cargo.toml -p voyd-runner --bin voyd-native
+      - name: Check automatic runner discovery before reusing the built runner
+        if: matrix.suite == 'native'
+        run: |
+          result=$(node apps/cli/bin/vt.js run example.voyd --runtime native)
+          test "$result" = 42
+      - name: Run the ${{ matrix.suite }} suite with the freshly built runner
+        env:
+          VOYD_NATIVE_RUNNER: ${{ github.workspace }}/native/target/release/voyd-native
+          VOYD_SELFHOST_COMPILER: ${{ github.workspace }}/build/selfhost/stage3.wasm
+        run: npm run test:${{ matrix.suite }}
+      - name: Verify the mixed workload on the native host
+        if: matrix.suite == 'native'
+        run: node apps/benchmarks/wasmtime/run.mjs native --quick --targets native
+      # Registry projects contain temporary provider paths. Even empty
+      # registry directories would interfere with atomic project creation.
+      - name: Keep generated registries out of the dependency cache
+        run: |
+          if [ -d native/target/registries ]; then
+            mv native/target/registries "$RUNNER_TEMP/registries"
+          fi
+
+  correctness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
     env:
       TURBO_SCM_BASE: ${{ github.event.pull_request.base.sha }}
       TURBO_SCM_HEAD: ${{ github.event.pull_request.head.sha }}
-      VOYD_COMPILER_TEST_SHARD: ${{ matrix.shard }}/2
-      VOYD_SDK_TEST_SHARD: ${{ matrix.shard }}/2
-      VOYD_STD_TEST_SHARD: ${{ matrix.shard }}/2
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - name: Restore Turbo cache
-        uses: actions/cache@v5
+      - uses: actions/setup-node@v6
         with:
-          path: .turbo
-          key: ${{ runner.os }}-turbo-pr-${{ hashFiles('package-lock.json') }}-${{ github.job }}-${{ matrix.shard }}-${{ github.event.pull_request.head.sha }}
-          restore-keys: |
-            ${{ runner.os }}-turbo-pr-${{ hashFiles('package-lock.json') }}-${{ github.job }}-${{ matrix.shard }}-
-            ${{ runner.os }}-turbo-pr-${{ hashFiles('package-lock.json') }}-${{ github.job }}-
-            ${{ runner.os }}-turbo-pr-${{ hashFiles('package-lock.json') }}-
-      - name: Detect changed areas
-        id: changes
-        uses: dorny/paths-filter@v4
-        with:
-          filters: |
-            compiler_semantics:
-              - "packages/compiler/src/semantics/**"
-            non_cli_build:
-              - "apps/site/**"
-              - "apps/vscode/**"
-              - "packages/reference/**"
-              - "package-lock.json"
-              - "turbo.json"
-              - "tsconfig*.json"
-      - name: Use Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: "24.x"
+          node-version: "26.x"
           cache: npm
-          cache-dependency-path: package-lock.json
       - run: npm ci --include=optional
-      - if: matrix.shard == 2
-        run: npm run check:test-inventory
-      - name: Run repository tooling tests
-        if: matrix.shard == 2
-        run: npm run test:tooling
-      - run: mkdir -p test-timings
-      # Package-local units run separately from portable conformance, integration,
-      # and the developer-tooling unit shard.
-      - name: Run affected core package unit shard
+      - name: Bootstrap from the checked-in Voyd seed before building packages
+        run: |
+          test ! -e build/selfhost
+          test ! -e packages/sdk/dist/selfhost
+          test ! -e packages/compiler/src
+          test ! -e packages/compiler/dist
+          test ! -e node_modules/@voyd-lang/compiler
+          npm run bootstrap:selfhost
+      - run: npm run check
+      - run: npm run build
+      - name: Compare SDK assets with the clean bootstrap
+        run: |
+          cmp build/selfhost/stage3.wasm packages/sdk/dist/selfhost/compiler.wasm
+          cmp build/selfhost/analysis.wasm packages/sdk/dist/selfhost/analysis.wasm
+          cmp build/selfhost/runtime.wasm packages/sdk/dist/selfhost/runtime.wasm
+          cmp build/selfhost/runtime-instrumented.wasm packages/sdk/dist/selfhost/runtime-instrumented.wasm
+      - name: Run workspace, acceptance, CLI and distribution checks
+        run: npm test
+      - name: Check the self-hosted compiler against the language and integration suites
+        run: npm run test:selfhost
+      - name: Run native and conformance programs outside JavaScript
+        run: |
+          python3 -m venv "$RUNNER_TEMP/wasmtime"
+          source "$RUNNER_TEMP/wasmtime/bin/activate"
+          python3 -m pip install wasmtime==51.0.0
+          npm run test:portable
+      - name: Inspect standalone npm consumers
+        run: npm run test:distributions
         env:
-          VOYD_USE_SRC: "1"
-          VITEST_MAX_WORKERS: "1"
-          VOYD_TEST_TIMINGS_DIR: ${{ github.workspace }}/test-timings
-        run: node scripts/testing/run-timed-command.mjs --lane unit --output test-timings/unit-core-${{ matrix.shard }}-wall.json -- npm run test:unit:core:shard:${{ matrix.shard }}:ci
-      - name: Enforce core unit timing budget
-        run: node scripts/testing/summarize-test-timings.mjs --dir test-timings --lane unit --output test-timings/unit-core-${{ matrix.shard }}-summary.json
-      - name: Upload core unit timings
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: core-unit-test-timings-${{ matrix.shard }}
-          path: test-timings
-          retention-days: 30
-      # Build-only checks for non-CLI artifacts that are not exercised by package tests.
-      - name: Build non-CLI artifacts
-        if: matrix.shard == 2 && steps.changes.outputs.non_cli_build == 'true'
-        run: npx turbo run build --affected --output-logs=errors-only
-      - name: Run typing benchmark regression gate
-        if: matrix.shard == 2 && steps.changes.outputs.compiler_semantics == 'true'
+          VOYD_BROWSER_TEST: "1"
+          VOYD_BROWSER: /usr/bin/google-chrome
+      - name: Exercise the playground, Reading Room and VX in Chrome
+        run: npm run test:browser
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          TYPING_BENCH_MAX_REGRESSION_PCT: "15"
-        run: node scripts/ci/check-typing-bench-regression.mjs
+          VOYD_BROWSER: /usr/bin/google-chrome
 
-  test-status:
-    name: test
-    needs: test
+  # The main branch ruleset requires this exact check name.
+  test:
+    needs: [native-checks, native, correctness]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Require successful core test shards
-        env:
-          SHARD_RESULT: ${{ needs.test.result }}
+      - name: Require every test job to succeed
         run: |
-          if [ "$SHARD_RESULT" != "success" ]; then
-            echo "One or more core test shards did not succeed."
-            exit 1
-          fi
-
-  web-unit:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-      - name: Detect web-test-sensitive changes
-        id: changes
-        uses: dorny/paths-filter@v4
-        with:
-          filters: |
-            web:
-              - "tests/integration/fixtures/web-framework.voyd"
-              - "packages/web/**"
-              - "packages/compiler/**"
-              - "packages/std/**"
-              - "packages/sdk/**"
-              - "packages/js-host/**"
-              - "packages/lib/**"
-              - "packages/package-adapter/**"
-              - "apps/cli/**"
-              - "scripts/voyd"
-              - "scripts/testing/**"
-              - ".github/workflows/pr.yml"
-              - "package.json"
-              - "package-lock.json"
-              - "turbo.json"
-              - "tsconfig*.json"
-      - name: Use Node.js
-        if: steps.changes.outputs.web == 'true'
-        uses: actions/setup-node@v6
-        with:
-          node-version: "24.x"
-          cache: npm
-          cache-dependency-path: package-lock.json
-      - name: Install dependencies
-        if: steps.changes.outputs.web == 'true'
-        run: npm ci --include=optional
-      - name: Prepare timing output
-        if: steps.changes.outputs.web == 'true'
-        run: mkdir -p test-timings
-      - name: Run web package unit
-        if: steps.changes.outputs.web == 'true'
-        env:
-          VOYD_USE_SRC: "1"
-        run: node scripts/testing/run-timed-command.mjs --lane web-unit --output test-timings/web-unit-wall.json -- npm run test:unit:web:ci
-      - name: Enforce web package timing budget
-        if: steps.changes.outputs.web == 'true'
-        run: node scripts/testing/summarize-test-timings.mjs --dir test-timings --lane web-unit --output test-timings/web-unit-summary.json
-      - name: Upload web package timings
-        if: always() && steps.changes.outputs.web == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: web-unit-test-timings
-          path: test-timings
-          retention-days: 30
-
-  tooling-unit:
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    env:
-      TURBO_SCM_BASE: ${{ github.event.pull_request.base.sha }}
-      TURBO_SCM_HEAD: ${{ github.event.pull_request.head.sha }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-      - name: Restore Turbo cache
-        uses: actions/cache@v5
-        with:
-          path: .turbo
-          key: ${{ runner.os }}-turbo-pr-${{ hashFiles('package-lock.json') }}-${{ github.job }}-${{ github.event.pull_request.head.sha }}
-          restore-keys: |
-            ${{ runner.os }}-turbo-pr-${{ hashFiles('package-lock.json') }}-${{ github.job }}-
-            ${{ runner.os }}-turbo-pr-${{ hashFiles('package-lock.json') }}-
-      - name: Use Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: "24.x"
-          cache: npm
-          cache-dependency-path: package-lock.json
-      - name: Install dependencies
-        run: npm ci --include=optional
-      - name: Prepare timing output
-        run: mkdir -p test-timings
-      - name: Run affected developer-tooling units
-        env:
-          VOYD_USE_SRC: "1"
-          VITEST_MAX_WORKERS: "1"
-          VOYD_TEST_TIMINGS_DIR: ${{ github.workspace }}/test-timings
-        run: node scripts/testing/run-timed-command.mjs --lane unit --output test-timings/unit-tooling-wall.json -- npm run test:unit:tooling:affected:ci
-      - name: Enforce tooling unit timing budget
-        run: node scripts/testing/summarize-test-timings.mjs --dir test-timings --lane unit --output test-timings/unit-tooling-summary.json
-      - name: Upload tooling unit timings
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: tooling-unit-test-timings
-          path: test-timings
-          retention-days: 30
-
-  conformance:
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-      - name: Detect conformance-sensitive changes
-        id: changes
-        uses: dorny/paths-filter@v4
-        with:
-          filters: |
-            conformance:
-              - "tests/conformance/**"
-              - "packages/compiler/**"
-              - "packages/sdk/**"
-              - "packages/js-host/**"
-              - "packages/lib/**"
-              - "packages/std/**"
-              - "scripts/testing/**"
-              - "package.json"
-              - "package-lock.json"
-              - "vite.config.ts"
-              - "vitest.config.ts"
-              - "tsconfig*.json"
-      - name: Use Node.js
-        if: steps.changes.outputs.conformance == 'true'
-        uses: actions/setup-node@v6
-        with:
-          node-version: "24.x"
-          cache: npm
-          cache-dependency-path: package-lock.json
-      - name: Install dependencies
-        if: steps.changes.outputs.conformance == 'true'
-        run: npm ci --include=optional
-      - name: Prepare timing output
-        if: steps.changes.outputs.conformance == 'true'
-        run: mkdir -p test-timings
-      - name: Run language conformance
-        if: steps.changes.outputs.conformance == 'true'
-        env:
-          VOYD_USE_SRC: "1"
-          VITEST_MAX_WORKERS: "2"
-          VOYD_TEST_TIMINGS_DIR: ${{ github.workspace }}/test-timings
-        run: node scripts/testing/run-timed-command.mjs --lane conformance --output test-timings/conformance-wall.json -- npm run --workspace @voyd-lang/conformance-tests test
-      - name: Enforce conformance timing budget
-        if: steps.changes.outputs.conformance == 'true'
-        run: node scripts/testing/summarize-test-timings.mjs --dir test-timings --lane conformance --output test-timings/conformance-summary.json
-      - name: Upload conformance timings
-        if: always() && steps.changes.outputs.conformance == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: conformance-test-timings
-          path: test-timings
-          retention-days: 30
-
-  integration:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-      - name: Detect integration-sensitive changes
-        id: changes
-        uses: dorny/paths-filter@v4
-        with:
-          filters: |
-            integration:
-              - "tests/integration/**"
-              - "packages/compiler/**"
-              - "packages/sdk/**"
-              - "packages/js-host/**"
-              - "packages/lib/**"
-              - "packages/std/**"
-              - "packages/vx-dom/**"
-              - "packages/web/**"
-              - "packages/voyd_semver/**"
-              - "scripts/testing/**"
-              - "package.json"
-              - "package-lock.json"
-              - "vite.config.ts"
-              - "vitest.config.ts"
-              - "tsconfig*.json"
-      - name: Use Node.js
-        if: steps.changes.outputs.integration == 'true'
-        uses: actions/setup-node@v6
-        with:
-          node-version: "24.x"
-          cache: npm
-          cache-dependency-path: package-lock.json
-      - name: Install dependencies
-        if: steps.changes.outputs.integration == 'true'
-        run: npm ci --include=optional
-      - name: Prepare timing output
-        if: steps.changes.outputs.integration == 'true'
-        run: mkdir -p test-timings
-      - name: Run cross-package integration
-        if: steps.changes.outputs.integration == 'true'
-        env:
-          VOYD_USE_SRC: "1"
-          VITEST_MAX_WORKERS: "2"
-          VOYD_TEST_TIMINGS_DIR: ${{ github.workspace }}/test-timings
-        run: node scripts/testing/run-timed-command.mjs --lane integration --output test-timings/integration-wall.json -- npm run --workspace @voyd-lang/integration-tests test
-      - name: Enforce integration timing budget
-        if: steps.changes.outputs.integration == 'true'
-        run: node scripts/testing/summarize-test-timings.mjs --dir test-timings --lane integration --output test-timings/integration-summary.json
-      - name: Upload integration timings
-        if: always() && steps.changes.outputs.integration == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: integration-test-timings
-          path: test-timings
-          retention-days: 30
-
-  compiler-codegen:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
-    env:
-      TURBO_SCM_BASE: ${{ github.event.pull_request.base.sha }}
-      TURBO_SCM_HEAD: ${{ github.event.pull_request.head.sha }}
-      VOYD_COMPILER_TEST_SHARD: ${{ matrix.shard }}/2
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-      - name: Detect changed areas
-        id: changes
-        uses: dorny/paths-filter@v4
-        with:
-          filters: |
-            compiler_codegen:
-              - "packages/compiler/**"
-              - "packages/lib/**"
-              - "packages/js-host/**"
-              - "packages/std/**"
-              - "package-lock.json"
-              - "turbo.json"
-              - "vite.config.ts"
-              - "vitest.config.ts"
-              - "tsconfig*.json"
-      - name: Use Node.js
-        if: steps.changes.outputs.compiler_codegen == 'true'
-        uses: actions/setup-node@v6
-        with:
-          node-version: "24.x"
-          cache: npm
-          cache-dependency-path: package-lock.json
-      - name: Install dependencies
-        if: steps.changes.outputs.compiler_codegen == 'true'
-        run: npm ci --include=optional
-      - name: Run compiler codegen shard
-        if: steps.changes.outputs.compiler_codegen == 'true'
-        run: npm run --workspace @voyd-lang/compiler test:codegen
-
-  cli-dist-e2e:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    env:
-      TURBO_SCM_BASE: ${{ github.event.pull_request.base.sha }}
-      TURBO_SCM_HEAD: ${{ github.event.pull_request.head.sha }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-      - name: Restore Turbo cache
-        uses: actions/cache@v5
-        with:
-          path: .turbo
-          key: ${{ runner.os }}-turbo-pr-${{ hashFiles('package-lock.json') }}-${{ github.job }}-${{ github.event.pull_request.head.sha }}
-          restore-keys: |
-            ${{ runner.os }}-turbo-pr-${{ hashFiles('package-lock.json') }}-${{ github.job }}-
-            ${{ runner.os }}-turbo-pr-${{ hashFiles('package-lock.json') }}-
-      - name: Detect changed areas
-        id: changes
-        uses: dorny/paths-filter@v4
-        with:
-          filters: |
-            cli_direct:
-              - "apps/cli/**"
-              - "scripts/voyd"
-            cli_runtime:
-              - "apps/cli/**"
-              - "packages/sdk/**"
-              - "packages/lib/**"
-              - "packages/std/**"
-              - "packages/compiler/**"
-              - "packages/js-host/**"
-              - "scripts/voyd"
-              - "turbo.json"
-              - "package-lock.json"
-              - "vite.config.ts"
-              - "vitest.config.ts"
-              - "tsconfig*.json"
-      - name: Use Node.js
-        if: steps.changes.outputs.cli_runtime == 'true'
-        uses: actions/setup-node@v6
-        with:
-          node-version: "24.x"
-          cache: npm
-          cache-dependency-path: package-lock.json
-      - name: Install dependencies
-        if: steps.changes.outputs.cli_runtime == 'true'
-        run: npm ci --include=optional
-      # Dist mode is validated separately via targeted CLI e2e when CLI/runtime areas change.
-      - name: Build CLI dist for dist e2e
-        if: steps.changes.outputs.cli_runtime == 'true'
-        run: npx turbo run build --filter=@voyd-lang/cli... --output-logs=errors-only
-      - name: Run full CLI dist e2e
-        if: steps.changes.outputs.cli_direct == 'true'
-        run: VOYD_USE_DIST=1 VOYD_CLI_E2E_RUNTIME=dist npm run --workspace @voyd-lang/cli test:e2e
-      - name: Run CLI dist smoke
-        if: steps.changes.outputs.cli_runtime == 'true' && steps.changes.outputs.cli_direct != 'true'
-        run: VOYD_USE_DIST=1 npm run --workspace @voyd-lang/cli test:dist-smoke
-
-  optimizer-scorecard:
-    name: optimizer-scorecard (${{ matrix.shard }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 18
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - shard: 1
-            scenarios_with_web: vtrace-main
-            scenarios_without_web: vtrace-main,call-shape-defaults
-          - shard: 2
-            scenarios_with_web: tier1-trait-call,scalar-aggregate,call-shape-defaults
-            scenarios_without_web: tier1-trait-call,scalar-aggregate
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-      - name: Detect optimizer-sensitive changes
-        id: changes
-        uses: dorny/paths-filter@v4
-        with:
-          filters: |
-            web:
-              - "tests/integration/fixtures/web-framework.voyd"
-              - "packages/web/**"
-              - "packages/compiler/**"
-              - "packages/std/**"
-              - "packages/sdk/**"
-              - "packages/js-host/**"
-              - "packages/lib/**"
-              - "packages/package-adapter/**"
-              - "apps/cli/**"
-              - "scripts/voyd"
-              - "scripts/testing/**"
-              - ".github/workflows/pr.yml"
-              - "package.json"
-              - "package-lock.json"
-              - "turbo.json"
-              - "tsconfig*.json"
-            optimizer:
-              - "packages/compiler/src/optimize/**"
-              - "packages/compiler/src/codegen/**"
-              - "packages/compiler/src/optimization-policy.ts"
-              - "packages/compiler/src/pipeline-shared.ts"
-              - "packages/compiler/src/modules/**"
-              - "packages/compiler/src/semantics/**"
-              - "packages/compiler/src/perf.ts"
-              - "packages/lib/src/lib/binaryen-optimize.ts"
-              - "packages/std/**"
-              - "packages/sdk/**"
-              - "scripts/bench-optimizer.ts"
-              - "scripts/ci/check-optimizer-bench-regression.mjs"
-              - "scripts/ci/check-optimizer-bench-regression.test.mjs"
-              - "scripts/testing/run-web-compile-gate.mjs"
-              - "tests/performance/fixtures/vtrace-compute-benchmark.voyd"
-              # Root dependency changes are represented by the lockfile. Avoid
-              # triggering this noisy, expensive benchmark for unrelated scripts.
-              - "package-lock.json"
-      - name: Use Node.js
-        if: steps.changes.outputs.optimizer == 'true' || (matrix.shard == 1 && steps.changes.outputs.web == 'true')
-        uses: actions/setup-node@v6
-        with:
-          node-version: "24.x"
-          cache: npm
-          cache-dependency-path: package-lock.json
-      - name: Install dependencies
-        if: steps.changes.outputs.optimizer == 'true' || (matrix.shard == 1 && steps.changes.outputs.web == 'true')
-        run: npm ci --include=optional
-      - name: Test optimizer scorecard gate
-        if: matrix.shard == 1 && steps.changes.outputs.optimizer == 'true'
-        run: npx vitest run scripts/ci/check-optimizer-bench-regression.test.mjs
-      - name: Compile whole web package under memory budget
-        if: matrix.shard == 1 && steps.changes.outputs.web == 'true'
-        env:
-          VOYD_WEB_COMPILE_MAX_OLD_SPACE_MB: "3584"
-          VOYD_WEB_COMPILE_MAX_MS: "240000"
-          VOYD_WEB_COMPILE_MAX_RSS_BYTES: "4563402752"
-        run: npm run test:web-compile-gate
-      - name: Compare optimizer scorecards
-        if: steps.changes.outputs.optimizer == 'true'
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.sha }}
-          # V-448's cold semantic analysis cost is tracked by V-468. Keep a
-          # bounded temporary allowance while the package-scale absolute gate
-          # above prevents unbounded time and memory growth.
-          OPTIMIZER_BENCH_COMPILE_MAX_PCT: "45"
-          OPTIMIZER_BENCH_RUNTIME_MAX_PCT: "20"
-          OPTIMIZER_BENCH_RSS_MAX_PCT: "20"
-          OPTIMIZER_BENCH_WASM_MAX_PCT: "5"
-          OPTIMIZER_BENCH_WASM_MIN_BYTES: "2048"
-          OPTIMIZER_BENCH_GZIP_MAX_PCT: "5"
-          OPTIMIZER_BENCH_GZIP_MIN_BYTES: "1024"
-          OPTIMIZER_BENCH_SCENARIOS: ${{ steps.changes.outputs.web == 'true' && matrix.scenarios_with_web || matrix.scenarios_without_web }}
-        run: npm run bench:optimizer:compare -- --scenarios "$OPTIMIZER_BENCH_SCENARIOS"
+          test "${{ needs.native-checks.result }}" = success
+          test "${{ needs.native.result }}" = success
+          test "${{ needs.correctness.result }}" = success

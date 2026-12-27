@@ -1,0 +1,254 @@
+//! Mutable cells and field lenses. Updating a lens reconstructs its enclosing value.
+use src::runtime_symbols::{
+  rt_at, rt_box, rt_cell, rt_cell_i32, rt_field, rt_field_lens, rt_len, rt_operation, rt_put,
+  rt_read, rt_read_i32, rt_record, rt_sync, rt_tuple, rt_type, rt_unbox, rt_values, rt_vec,
+  rt_unique_record, rt_write, rt_write_field, rt_write_i32
+}
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+use src::runtime_schema::all
+use src::runtime::layout::all
+
+pub fn define_places(~m: Module) -> void
+  structure(~m, "Location",
+    fields: object_fields(
+      [
+        slot("data", "eqref", mutable: true),
+        slot("key", "i32", mutable: true),
+        slot("int", "i32", mutable: true)
+      ]
+    ),
+    parent: "Obj"
+  )
+  define(~m, "location",
+    params: [slot("parent", "eqref"), slot("key", "i32")],
+    results: ["eqref"],
+    body: [
+      construct("Location",
+        [num(kind_place), token("$place"), num(0), local("parent"), local("key"), num(0)]
+      )
+    ]
+  )
+
+  define(~m, rt_cell_i32(),
+    params: [slot("v", "i32")],
+    results: ["eqref"],
+    body: [
+      construct("Location", [num(kind_place), token("$place"), num(0), null_ref("eq"), num(-2), local("v")])
+    ]
+  )
+
+  define(~m, rt_read_i32(),
+    params: [slot("p", "eqref")],
+    results: ["i32"],
+    locals: [slot("loc", "Location")],
+    body: [
+      assign("loc", cast("Location", local("p"))),
+      when_true(
+        i32_eq(field("Location", "key", of: local("loc")), num(-2)),
+        [give(field("Location", "int", of: local("loc")))]
+      ),
+      call("read.boxedI32", [local("p")])
+    ]
+  )
+
+  // Keep the common unboxed load small enough to inline at loop cursors.
+  define(~m, "read.boxedI32",
+    params: [slot("p", "eqref")],
+    results: ["i32"],
+    body: [call(rt_unbox("i32"), [call(rt_read(), [local("p")])])]
+  )
+
+  define(~m, rt_write_i32(),
+    params: [slot("p", "eqref"), slot("v", "i32")],
+    locals: [slot("loc", "Location")],
+    body: [
+      assign("loc", cast("Location", local("p"))),
+      when_true(
+        i32_eq(field("Location", "key", of: local("loc")), num(-2)),
+        [set_field("Location", "int", of: local("loc"), value: local("v"))],
+        otherwise: [call(rt_write(), [local("p"), call(rt_box("i32"), [local("v")])])]
+      )
+    ]
+  )
+
+  define(~m, rt_cell(),
+    params: [slot("v", "eqref")],
+    results: ["eqref"],
+    body: [call("location", [local("v"), num(-1)])]
+  )
+
+  define(~m, rt_field_lens(),
+    params: [slot("p", "eqref"), slot("name", "i32")],
+    results: ["eqref"],
+    body: [call("location", [local("p"), local("name")])]
+  )
+
+  define(~m, "payload",
+    params: [slot("p", "eqref")],
+    results: ["eqref"],
+    body: [call("location", [local("p"), num(0)])]
+  )
+
+  define(~m, rt_read(),
+    params: [slot("p", "eqref")],
+    results: ["eqref"],
+    locals: [slot("loc", "Location")],
+    body: [
+      assign("loc", cast("Location", local("p"))),
+      when_true(
+        i32_eq(field("Location", "key", of: local("loc")), num(-1)),
+        [field("Location", "data", of: local("loc"))],
+        otherwise: [call("read.indirect", [local("loc")])],
+        result: "eqref"
+      )
+    ]
+  )
+
+  define(~m, "read.indirect",
+    params: [slot("loc", "Location")],
+    results: ["eqref"],
+    locals: [slot("parent", "eqref"), slot("key", "i32")],
+    body: [
+      assign("key", field("Location", "key", of: local("loc"))),
+      when_true(
+        i32_eq(local("key"), num(-2)),
+        [give(call(rt_box("i32"), [field("Location", "int", of: local("loc"))]))]
+      ),
+      assign("parent", field("Location", "data", of: local("loc"))),
+      when_true(i32_eqz(local("key")), [give(call("trait.value", [call(rt_read(), [local("parent")])]))]),
+      call(rt_field(), [call(rt_read(), [local("parent")]), local("key")])
+    ]
+  )
+
+  define(~m, rt_write(),
+    params: [slot("p", "eqref"), slot("v", "eqref")],
+    locals: [slot("loc", "Location"), slot("key", "i32")],
+    body: [
+      assign("loc", cast("Location", local("p"))),
+      assign("key", field("Location", "key", of: local("loc"))),
+      when_true(
+        i32_lt_s(local("key"), num(0)),
+        [
+          set_field("Location", "key", of: local("loc"), value: num(-1)),
+          set_field("Location", "data", of: local("loc"), value: local("v")),
+          finish()
+        ]
+      ),
+      tail_call(rt_write_field(), [field("Location", "data", of: local("loc")), local("key"), local("v")])
+    ]
+  )
+
+  // Only a direct cell owns its payload. Leave lenses, trait projections
+  // and shared records to write.field. Never invoke a getter twice.
+  define(~m, rt_unique_record(),
+    params: [slot("p", "eqref")],
+    results: ["eqref"],
+    locals: [slot("loc", "Location"), slot("v", "eqref")],
+    body: [
+      assign("loc", cast("Location", local("p"))),
+      when_true(i32_ne(field("Location", "key", of: local("loc")), num(-1)), [give(null_ref("eq"))]),
+      assign("v", field("Location", "data", of: local("loc"))),
+      when_true(test_ref(record_parent(), local("v")), [
+        when_true(i32_eqz(field("Obj", "shared", of: cast("Obj", local("v")))), [give(local("v"))])
+      ]),
+      null_ref("eq")
+    ]
+  )
+
+  define(~m, rt_write_field(),
+    params: [slot("parent", "eqref"), slot("key", "i32"), slot("v", "eqref")],
+    locals: [slot("old", "eqref"), slot("update", "i32")],
+    body: [
+      assign("old", call(rt_read(), [local("parent")])),
+      when_true(
+        i32_eqz(local("key")),
+        [tail_call(rt_write(), [local("parent"), call("trait.replace", [local("old"), local("v")])])]
+      ),
+      block("concrete",
+        [
+          repeat("witness",
+            [
+              jump_if("concrete", i32_ne(call("kind", [local("old")]), num(kind_trait))),
+              assign("parent", call("payload", [local("parent")])),
+              assign("update",
+                call("projection", [call("trait.site", [local("old")]), local("key"), num(1)])
+              ),
+              when_true(
+                local("update"),
+                [
+                  discard(
+                    call(rt_sync(), [local("update"), fixed(vector_type(), [local("parent"), local("v")])])
+                  ),
+                  finish()
+                ]
+              ),
+              assign("old", call("trait.value", [local("old")])),
+              jump("witness")
+            ]
+          )
+        ]
+      ),
+      tail_call(rt_write(),
+        [local("parent"), call("record.updated", [local("old"), local("key"), local("v")])]
+      )
+    ]
+  )
+
+  define(~m, "record.updated",
+    params: [slot("old", "eqref"), slot("key", "i32"), slot("v", "eqref")],
+    results: ["eqref"],
+    locals: [slot("src", "eqref"), slot("dst", "eqref")],
+    body: [
+      when_true(
+        test_ref(record_parent(), local("old")),
+        [
+          dispatch(update_table(), update_signature(),
+            args: [local("old"), local("key"), local("v"), call("record.layout", [local("old")])]
+          )
+        ]
+      ),
+      assign("src", call(rt_values(), [local("old")])),
+      assign("dst", call(rt_vec(), [call(rt_len(), [local("src")])])),
+      copy_items(vector_type(),
+        cast(vector_type(), local("dst")),
+        to: num(0),
+        source: cast(vector_type(), local("src")),
+        start: num(0),
+        count: call(rt_len(), [local("src")])
+      ),
+      call(rt_put(), [local("dst"), call("record.index", [local("old"), local("key")]), local("v")]),
+      when_true(
+        i32_eq(call("kind", [local("old")]), num(kind_tuple)),
+        [give(call(rt_tuple(), [call(rt_type(), [local("old")]), local("dst")]))]
+      ),
+      call(rt_record(), [call(rt_type(), [local("old")]), call("keys", [local("old")]), local("dst")])
+    ]
+  )
+
+  define(~m, rt_operation("cell"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    body: [call(rt_cell(), [call(rt_at(), [local("a"), num(0)])])]
+  )
+
+  define(~m, rt_operation("lens"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    body: [call(rt_field_lens(), [call(rt_at(), [local("a"), num(0)]), call("siteName", [local("s")])])]
+  )
+
+  define(~m, rt_operation("read"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    body: [call(rt_read(), [call(rt_at(), [local("a"), num(0)])])]
+  )
+
+  define(~m, rt_operation("write"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    body: [
+      call(rt_write(), [call(rt_at(), [local("a"), num(0)]), call(rt_at(), [local("a"), num(1)])]),
+      null_ref("eq")
+    ]
+  )

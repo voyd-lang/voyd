@@ -1,0 +1,7 @@
+use super::model::Point
+
+impl<T> Point<T>
+  fn coordinate(self) -> T = self.value
+
+pub fn '+'(left: Point<i32>, right: Point<i32>) -> i32
+  left.value + right.value

@@ -1,0 +1,118 @@
+//! Generate one family of native array operations per Wasm numeric lane.
+use src::runtime_symbols::{ rt_array_lane, rt_array_set_local, rt_at, rt_box, rt_put, rt_unbox }
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+use src::runtime::rings::{ define_append, make_writable }
+use src::runtime_schema::all
+
+pub fn define_packed(~m: Module) -> void
+  for width in ["i32", "i64", "f32", "f64"]:
+    numeric(~m, width)
+
+fn numeric(~m: Module, width: String) -> void
+  define(~m, rt_array_lane("at", width),
+    params: [slot("s", "i32"), slot("source", "eqref"), slot("i", "i32")],
+    results: [width],
+    body: [
+      call(rt_array_lane("item", width),
+        [call("array.checkIndex", [local("s"), local("source"), local("i")]), local("i")]
+      )
+    ]
+  )
+
+  define(~m, "slots.unpack." + width,
+    params: [slot("items", "Vec")],
+    results: ["array"],
+    locals: [slot("out", packed_type(width)), slot("i", "i32")],
+    body: [
+      assign("out", allocate(packed_type(width), length(local("items")))),
+      block("done",
+        [
+          repeat("next",
+            [
+              jump_if("done", i32_ge_u(local("i"), length(local("items")))),
+              put_item(packed_type(width),
+                local("out"),
+                index: local("i"),
+                value: call(rt_unbox(width), [item(vector_type(), local("items"), index: local("i"))])
+              ),
+              assign("i", i32_add(local("i"), num(1))),
+              jump("next")
+            ]
+          )
+        ]
+      ),
+      local("out")
+    ]
+  )
+
+  define(~m, rt_array_lane("item", width),
+    params: [slot("source", "eqref"), slot("i", "i32")],
+    results: [width],
+    locals: [slot("items", "array")],
+    body: [
+      assign("items", field("Ring", "items", of: call("ring.ref", [local("source")]))),
+      when_true(
+        test_ref(packed_type(width), local("items")),
+        [item(packed_type(width), cast(packed_type(width), local("items")), index: local("i"))],
+        otherwise: [call(rt_unbox(width), [call(rt_at(), [local("items"), local("i")])])],
+        result: width
+      )
+    ]
+  )
+
+  define(~m, rt_array_lane("take", width),
+    params: [slot("place", "eqref"), slot("source", "eqref")],
+    results: [width],
+    locals: [slot("ring", "Ring"), slot("items", "array"), slot("i", "i32"), slot("value", width)],
+    body: [
+      assign("ring", cast("Ring", local("source"))),
+      make_writable(local("place"), append: false),
+      assign("i", i32_sub(field("Ring", "length", of: local("ring")), num(1))),
+      assign("items", field("Ring", "items", of: local("ring"))),
+      set_field("Ring", "length", of: local("ring"), value: local("i")),
+      when_true(
+        test_ref(packed_type(width), local("items")),
+        [give(item(packed_type(width), cast(packed_type(width), local("items")), index: local("i")))]
+      ),
+      assign("value", call(rt_unbox(width), [call(rt_at(), [local("items"), local("i")])])),
+      call(rt_put(), [local("items"), local("i"), null_ref("eq")]),
+      local("value")
+    ]
+  )
+
+  define(~m, rt_array_lane("store", width),
+    params: [slot("ring", "Ring"), slot("i", "i32"), slot("value", width)],
+    locals: [slot("items", "array")],
+    body: [
+      assign("items", field("Ring", "items", of: local("ring"))),
+      when_true(
+        test_ref(packed_type(width), local("items")),
+        [put_item(packed_type(width), cast(packed_type(width), local("items")), index: local("i"), value: local("value"))],
+        otherwise: [call(rt_put(), [local("items"), local("i"), call(rt_box(width), [local("value")])])]
+      )
+    ]
+  )
+
+  let store = call(rt_array_lane("store", width), [local("ring"), local("i"), local("value")])
+  define(~m, rt_array_lane("set", width),
+    params: [slot("s", "i32"), slot("place", "eqref"), slot("i", "i32"), slot("value", width)],
+    locals: [slot("ring", "Ring")],
+    body: [
+      assign("ring", cast("Ring", call("array.checked", [local("s"), local("place"), local("i")]))),
+      make_writable(local("place"), append: false),
+      store
+    ]
+  )
+
+  define(~m, rt_array_set_local(width),
+    params: [slot("s", "i32"), slot("i", "i32"), slot("value", width), slot("source", "eqref")],
+    results: ["eqref"], locals: [slot("ring", "Ring")],
+    body: [
+      assign("ring", cast("Ring", call("array.checkIndex", [local("s"), local("source"), local("i")]))),
+      make_writable(null_ref("eq"), append: false),
+      store,
+      local("ring")
+    ]
+  )
+  define_append(~m, width, store: store)

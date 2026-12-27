@@ -1,0 +1,7 @@
+obj Ready {}
+obj Waiting {}
+obj Absent {}
+
+pub fn main() -> bool
+  let state: Ready | Waiting = Ready {}
+  state is Absent

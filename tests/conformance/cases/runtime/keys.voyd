@@ -1,0 +1,215 @@
+use std::traits::Hasher
+
+pub fn doubles() -> i32
+  let nan = 0.0 / 0.0
+  assert(nan != nan and 0.0 == -0.0)
+  var entries = Dict<f64, i32>()
+  entries.set(0.0, 1).set(nan, 2)
+  let before = entries
+  entries.set(-0.0, 3).set(-nan, 4)
+  assert(before.len() == 2 and entries.len() == 2)
+  assert((before[-0.0] ?? 0) == 1 and (before[-nan] ?? 0) == 2)
+  (entries[0.0] ?? 0) * 10 + (entries[nan] ?? 0)
+
+pub fn singles() -> i32
+  let nan = 0.0f32 / 0.0f32
+  assert(nan != nan)
+  var keys = Set<f32>()
+  keys.insert(0.0f32)
+  keys.insert(-0.0f32)
+  keys.insert(nan)
+  keys.insert(-nan)
+  keys.insert(1.0f32)
+  assert(keys.contains(nan) and keys.contains(0.0f32))
+  keys.len()
+
+obj Key { priv point: (f32, f64), priv id: i32 }
+
+pub fn composite() -> i32
+  let nan = 0.0f32 / 0.0f32
+  let a = Key { point: (nan, -0.0), id: 1 }
+  let b = Key { point: (-nan, 0.0), id: 1 }
+  let c = Key { point: (nan, 0.0), id: 2 }
+  assert(a != b)
+  let map = Dict<Key, i32>().set(a, 5).set(b, 7).set(c, 11)
+  assert(map.len() == 2 and (map[c] ?? 0) == 11)
+  map[a] ?? -1
+
+obj User { priv id: i32, priv label: String }
+
+impl Eq<User> for User
+  fn eq(self, { other: User }) -> bool
+    self.id == other.id
+
+impl Hash<User> for User
+  fn hash(self, { into: Hasher }) -> void
+    if self.label == "after":
+      into.write(bytes: "xyz".to_bytes().slice(from: 1, len: 1))
+    else:
+      into.write(bytes: [121])
+
+pub fn custom() -> i32
+  let first = User { id: 1, label: "before" }
+  let renamed = User { id: 1, label: "after" }
+  let other = User { id: 2, label: "before" }
+  assert(first == renamed and first != other)
+  var records = Dict<User, i32>()
+  records.set(first, 5).set(other, 6).set(renamed, 7)
+  assert(records.len() == 2)
+  assert((records.remove(first) ?? 0) == 7)
+  assert(not records.contains(renamed))
+  records[other] ?? -1
+
+obj Tagged<T> { priv payload: T, priv tag: i32 }
+
+impl<T> Eq<Tagged<T>> for Tagged<T>
+  fn eq(self, { other: Tagged<T> }) -> bool
+    self.tag == other.tag
+
+impl<T> Hash<Tagged<T>> for Tagged<T>
+  fn hash(self, { into: Hasher }) -> void
+    into.write(bytes: [self.tag])
+
+pub fn generic() -> i32
+  let first = Tagged<i32> { payload: 1, tag: 1 }
+  let other = Tagged<i32> { payload: 2, tag: 1 }
+  let records = Dict<Tagged<i32>, i32>().set(first, 42)
+  records[other] ?? 0
+
+obj Container { priv key: Tagged<fn() -> i32> }
+
+fn equal_to<T: Eq<T>>(first: T, second: T) -> bool
+  first.eq(other: second)
+
+obj Label { priv number: i32 }
+
+impl Hash<Label> for Label
+  fn hash(self, { into: Hasher }) -> void
+    self.number.hash(into: into)
+
+pub fn witnesses() -> i32
+  let a = Label { number: 7 }
+  let comparable: Eq<Label> = a
+  assert(comparable.eq(other: a))
+  assert(equal_to(a, Label { number: 7 }))
+  let map = Dict<Label, i32>().set(a, 42)
+  map[Label { number: 7 }] ?? 0
+
+pub fn nested_custom() -> i32
+  let a = Container { key: Tagged { payload: () => 1, tag: 7 } }
+  let b = Container { key: Tagged { payload: () => 2, tag: 7 } }
+  let map = Dict<Container, i32>().set(a, 42)
+  map[b] ?? 0
+
+pub fn collection_equality() -> bool
+  let nan = 0.0 / 0.0
+  var a = Set<f64>()
+  var b = Set<f64>()
+  a.insert(nan)
+  a.insert(-0.0)
+  b.insert(0.0)
+  b.insert(-nan)
+  assert(equal_to(a, b))
+  let one = User { id: 1, label: "before" }
+  let renamed = User { id: 1, label: "after" }
+  let two = User { id: 2, label: "before" }
+  let left = Dict<User, Set<f64>>().set(one, a).set(two, b)
+  var right = Dict<User, Set<f64>>().set(two, b).set(renamed, a)
+  assert([left] == [right])
+  right[one] = Set<f64>()
+  assert(left != right)
+  let values = Dict<f64, f64>().set(nan, nan)
+  assert(values != values)
+  var x = Deque<i32>()
+  var y = Deque<i32>()
+  x.push_front(2)
+  x.push_front(1)
+  y.push_back(1)
+  y.push_back(2)
+  assert(x.eq(other: y))
+  y.pop_front()
+  y.push_back(1)
+  x != y
+
+trait Named
+  fn label(self) -> String
+
+type View = { id: i32 }
+obj Person { priv id: i32, priv count: i32 }
+obj Missing {}
+
+impl Named for Person
+  fn label(self) -> String = "person"
+
+pub fn projections() -> bool
+  let a = Person { id: 42, count: 7 }
+  let x: View = a
+  let named: View & Named = a
+  let wider = { id: 42, count: 9 }
+  let union_value: Person | Missing = a
+  x == a and a == x and x == wider and wider == x and
+    x == named and named == x and x.eq(other: named) and
+    a == union_value and union_value == a
+
+pub fn identity_key() -> i32
+  let key = Ref<fn() -> i32>(() => 1)
+  let other = Ref(key.get())
+  let values = Dict<Ref<fn() -> i32>, i32>().set(key, 42)
+  assert(not values.contains(other))
+  let same = key
+  key.update((~f) => f = () => 2)
+  assert(same.get()() == 2)
+  values[same] ?? 0
+
+pub fn common_view() -> bool
+  let left = Person { id: 42, count: 7 }
+  let right = { id: 42, count: 8 }
+  let view: View = left
+  let mixed: Person | User = left
+  left == { id: 42 } and right == { id: 42 } and mixed == view and view == mixed
+
+obj KeyId { priv value: i32 }
+
+impl Eq<KeyId> for KeyId
+  fn eq(self, { other: KeyId }) -> bool
+    self.value % 10 == other.value % 10
+
+impl Hash<KeyId> for KeyId
+  fn hash(self, { into: Hasher }) -> void
+    into.write(bytes: [self.value % 10])
+
+obj Index<T> { value: T }
+obj Entry { key: KeyId, index: Index<i32> }
+
+pub fn wrapper_keys() -> i32
+  let keys = [KeyId { value: 11 }, KeyId { value: 1 }]
+  let values = [Index<i32> { value: 42 }]
+  let first = Entry { key: keys.at(0), index: values.at(0) }
+  let other = Entry { key: keys.at(1), index: Index<i32> { value: 42 } }
+  let witness: Eq<KeyId> = keys.at(0)
+  assert(witness.eq(other: keys.at(1)) and first == other)
+  let entries = Dict<Entry, Index<i32>>().set(first, values.at(0))
+  let index = entries[other] ?? panic("lost key")
+  let capture = () => index.value
+  capture()
+
+union Toggle
+  Off
+  Idle
+  On
+
+impl Eq<Toggle> for Toggle
+  fn eq(self, { other: Toggle }) -> bool
+    (self is On) == (other is On)
+
+impl Hash<Toggle> for Toggle
+  fn hash(self, { into: Hasher }) -> void
+    into.write(bytes: [if self is On then: 1 else: 0])
+
+pub fn toggle_keys() -> i32
+  let keys: Array<Toggle> = [Toggle::Off {}, Toggle::Idle {}, Toggle::On {}]
+  let a = keys.at(0)
+  let b = keys.at(1)
+  assert(a == b and b != keys.at(2))
+  let values = Dict<Toggle, i32>().set(a, 42).set(keys.at(2), 7)
+  values[b] ?? 0

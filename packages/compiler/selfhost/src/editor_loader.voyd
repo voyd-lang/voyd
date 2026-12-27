@@ -1,0 +1,72 @@
+//! Validate the last traversal against this invocation's source reader.
+//! Walk breadth-first, including negative lookups and package roots. If
+//! any earlier layer changes, stop before requesting its old dependencies.
+//! Only the final layer can change source text without a new traversal.
+use src::loader::{ Batch, LoadedGraph, Sources, load_workspace, probe, reopen }
+use src::modules::Request
+use src::source::SourceFile
+use src::workspace::{ clear, remember }
+
+obj Traversal { entry: String, root: String, batches: Array<Batch> }
+let previous = Ref<Optional<Traversal>>(None {})
+
+pub fn editor_project(request: Request, library: Array<SourceFile>, { workspace: bool }): Sources -> LoadedGraph
+  let saved = previous.get()
+  previous.update() do(~last):
+    last = None {}
+  if workspace:
+    if saved is Some<Traversal>:
+      clear()
+    return load_workspace(request, library, cache: true)
+  match saved
+    Some { value }:
+      if value.entry == request.entry and value.root == request.root:
+        match refresh(request, value, library: library)
+          Some { value: loaded }:
+            previous.update() do(~last):
+              last = saved
+            return loaded
+          None: void
+    None: void
+  let read = probe(request, library, record: true)
+  let result = read.result
+  if not result.graph.diagnostics.is_empty() or read.batches.is_empty():
+    return result
+  var inputs = request
+  inputs.files = []
+  for batch in read.batches:
+    for input in batch.files:
+      inputs.files.push(SourceFile { file: input.file, source: input.source })
+  remember(inputs, result.graph, library: library, syntax: result.documents)
+  // The final batch needs only file identities. The workspace owns
+  // canonical texts for the reachable modules in this layer.
+  var batches = read.batches
+  let end = batches.len() - 1
+  var final = batches.at(end)
+  for i in 0..<final.files.len():
+    var file = final.files.at(i)
+    file.source = ""
+    final.files[i] = file
+  batches[end] = final
+  previous.update() do(~last):
+    last = Some { value: Traversal { entry: request.entry, root: request.root, batches } }
+  result
+
+fn refresh(request: Request, saved: Traversal, { library: Array<SourceFile> }): Sources -> Optional<LoadedGraph>
+  var inputs = request
+  inputs.files = []
+  var n = 0
+  for batch in saved.batches:
+    let found = Sources::read(batch.queries)
+    n += 1
+    if found.len() != batch.files.len():
+      return None {}
+    var i = 0
+    for input in found:
+      let prior = batch.files.at(i)
+      if input.module != prior.module or input.file != prior.file or
+        (n < saved.batches.len() and input.source != prior.source):
+        return None {}
+      inputs.files.push(SourceFile { file: input.file, source: input.source })
+      i += 1
+  reopen(inputs, library)

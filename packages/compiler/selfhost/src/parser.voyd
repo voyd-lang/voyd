@@ -1,0 +1,511 @@
+use src::cursor::{
+  Cursor, advance, at, continuation, current, done, eat, end_list, enter, expect, expect_inline,
+  extent, follows, identifier, indented, line_end, look, newline, report, same_line, take_head,
+  unexpected
+}
+use src::diagnostics::DiagnosticCode
+use src::expressions::{ block, expression, line_or_block }
+use src::kinds::{ ContinuationMode, DeclKind, ExprKind }
+use src::lexer::{ Lexed, Token, TokenKind, lex }
+use src::names::{ leaf, parent }
+use src::source::{ ByteOffset, SourceFile, Span, Utf16Offset, units_for_byte }
+use src::syntax::{ Attribute, AttributeArgument, Generics }
+use src::tree::{ Decl, Parameter, Parsed, has_attribute, node }
+use src::type_syntax::{ annotation, generics, parse_fields, parse_row, parse_type, record_alias }
+
+// Record only declaration boundaries, never a second copy of the token
+// stream. A single declaration can expand to several imports or methods.
+pub obj Checkpoint { first: Token, count: i32 }
+pub obj Document {
+  input: SourceFile, parsed: Parsed, units: i32, reused: i32, reused_prefix: i32,
+  leading: Array<Checkpoint>, trailing: Array<Checkpoint>
+}
+
+obj Tail { points: Array<Checkpoint>, items: Array<Decl>, next: i32 }
+
+pub fn parse(input: SourceFile, { module: String }) -> Document
+  start(input, lex(input), module: module, tail: Tail { points: [], items: [], next: 0 })
+
+fn start(input: SourceFile, result: Lexed, { module: String, tail: Tail }) -> Document
+  var p = cursor(result)
+  var doc = current(p).module_doc
+  let no_prelude = eat(~p, "#")
+  if no_prelude:
+    let start = look(p, -1)
+    expect(~p, "!")
+    expect(~p, "no_prelude")
+    if start.indent != 0 or look(p, -1).span.end != start.span.start + 12:
+      report(~p, start.span, message: "Expected '#!no_prelude' at the start of the file")
+    line_end(~p)
+    if doc == "":
+      doc = current(p).module_doc
+  let parsed = Parsed { doc, declarations: [], diagnostics: [], no_prelude }
+  declarations(~p, input, module: module, prefix: parsed, points: [], tail: tail)
+
+// Restart at the last top-level head wholly inside the unchanged prefix.
+// Leave two complete declarations of lookahead in an unchanged suffix.
+// A speculative stop is valid only if the parser splices the old tail.
+pub fn reparse(input: SourceFile, previous: Document, { module: String }) -> Document
+  let before = previous.input.source.to_bytes()
+  let after = input.source.to_bytes()
+  var pos = 0
+  var units = 0
+  var offset = ByteOffset { index: 0 }
+  var count = 0
+  for point in previous.leading:
+    let first = point.first
+    while units < first.span.start and pos < after.len() and before.at(pos) == after.at(pos):
+      units += units_for_byte(before.at(pos))
+      pos += 1
+    // Top-level heads are ASCII. Include the following delimiter so
+    // extending a keyword into a different token invalidates the boundary.
+    let width = first.span.end - first.span.start + 1
+    if units < first.span.start or pos + width > before.len() or pos + width > after.len():
+      break
+    let boundary = pos
+    while pos < boundary + width and before.at(pos) == after.at(pos):
+      units += units_for_byte(before.at(pos))
+      pos += 1
+    if pos != boundary + width:
+      break
+    offset = ByteOffset { index: boundary }
+    count += 1
+  let tail = unchanged_tail(previous, after, prefix: ByteOffset { index: pos }, units: Utf16Offset { index: units })
+  let limit = tail.next + 2
+  let stop = if limit < tail.points.len():
+    Some { value: Utf16Offset { index: tail.points.at(limit).first.span.start } }
+  else:
+    None {}
+  let result = if count == 0:
+    lex(input, stop: stop)
+  else:
+    let head = previous.leading.at(count - 1).first
+    lex(input, offset: offset, head: head, stop: stop)
+  // A lexical error takes precedence over all parser diagnostics and
+  // suppresses the entire declaration list, including the file header.
+  if count > 0 and not result.diagnostics.is_empty():
+    return parse(input, module: module)
+  var document = if count == 0:
+    start(input, result, module: module, tail: tail)
+  else:
+    var p = cursor(result)
+    var prefix = previous.parsed
+    let point = previous.leading.at(count - 1)
+    prefix.declarations = prefix.declarations[0..point.count]
+    declarations(~p, input, module: module, prefix: prefix, points: previous.leading[0..count], tail: tail)
+  if result.truncated:
+    if document.reused == document.reused_prefix:
+      return parse(input, module: module)
+    document.units = previous.units
+  document
+
+// Spans use absolute UTF-16 offsets. Equal end offsets and an identical
+// byte suffix preserve every span in it, even if the edit changed the
+// number of UTF-8 bytes. Reparse shifted declarations normally.
+fn unchanged_tail(previous: Document, after: Bytes, { prefix: ByteOffset, units: Utf16Offset }) -> Tail
+  let points = previous.trailing
+  let empty = Tail { points: [], items: [], next: 0 }
+  if points.is_empty():
+    return empty
+  let before = previous.input.source.to_bytes()
+  var matched = 0
+  var end = previous.units
+  let old_length = before.len() - prefix.index
+  let new_length = after.len() - prefix.index
+  while matched < old_length and matched < new_length:
+    let c = before.at(before.len() - 1 - matched)
+    if c != after.at(after.len() - 1 - matched):
+      break
+    end -= units_for_byte(c)
+    matched += 1
+  var next = 0
+  while next < points.len() and points.at(next).first.span.start < end:
+    next += 1
+  if next == points.len():
+    return empty
+  // The prefix and suffix already agree byte for byte. Count only the
+  // remaining bytes to check the new UTF-16 position of the suffix.
+  var actual = units.index
+  var cursor = prefix.index
+  let changed_end = after.len() - matched
+  while cursor < changed_end:
+    actual += units_for_byte(after.at(cursor))
+    cursor += 1
+  if actual != end:
+    return empty
+  Tail { points, items: previous.parsed.declarations, next }
+
+fn end_offset(tokens: Array<Token>) -> i32 = tokens.at(tokens.len() - 1).span.end
+
+fn cursor(result: Lexed) -> Cursor
+  Cursor { tokens: result.tokens, pos: 0, split: -1, diagnostics: result.diagnostics, depth: 0, positional: [] }
+
+fn declarations(~p: Cursor, input: SourceFile, {
+  module: String, prefix: Parsed, points: Array<Checkpoint>, tail: Tail
+}) -> Document
+  var reused = prefix.declarations.len()
+  var items = prefix.declarations
+  var checkpoints = points
+  var trailing = Array<Checkpoint>()
+  var next = tail.next
+  while not done(p):
+    let first = current(p)
+    if first.indent != 0:
+      unexpected(~p, "Top-level declarations start in column one")
+      break
+    // Splice only at a boundary the new parser actually reached. Leading
+    // documentation may have changed outside the matching byte suffix.
+    while next < tail.points.len() and tail.points.at(next).first.span.start < first.span.start:
+      next += 1
+    if next < tail.points.len():
+      let point = tail.points.at(next)
+      let old = point.first
+      if old.span.start == first.span.start and old.line == first.line and old.kind == first.kind and
+        old.text == first.text and old.doc == first.doc and old.module_doc == first.module_doc:
+        let delta = items.len() - point.count
+        reused += tail.items.len() - point.count
+        items.extend(tail.items[point.count..tail.items.len()])
+        for i in next..<tail.points.len():
+          let saved = tail.points.at(i)
+          trailing.push(Checkpoint { first: saved.first, count: saved.count + delta })
+        checkpoints = points
+        break
+    if reused == 0 and not items.is_empty():
+      checkpoints.push(Checkpoint { first, count: items.len() })
+    declaration(~p, ~items, module: module)
+    line_end(~p)
+  let parsed = Parsed { doc: prefix.doc, declarations: items, diagnostics: p.diagnostics, no_prelude: prefix.no_prelude }
+  // Lexemes can be views into the original source. Restrict the next
+  // restart and splice to the two regions from that same version so
+  // successive edits retain at most two source buffers.
+  if reused == 0:
+    trailing = checkpoints
+  Document { input, parsed, units: end_offset(p.tokens), reused, reused_prefix: prefix.declarations.len(), leading: checkpoints, trailing }
+
+let unnamed = Array<String>()
+
+pub fn empty_decl(module: String, span: Span) -> Decl
+  Decl {
+    kind: DeclKind::Empty {}, name: "", span, name_span: span, header: span, module, doc: "", visible: false, hidden: false, owner: "", trait_name: "",
+    generics: Generics { names: [], bounds: [], spans: [] }, params: [], result: "", result_names: unnamed, row: [], explicit_row: false,
+    mode: ContinuationMode::Tail {}, body: node(ExprKind::Missing {}, span), attributes: []
+  }
+
+fn constant_string(~p: Cursor) -> String
+  expect(~p, "\"")
+  let part = advance(~p)
+  if not (part.kind is TokenKind::Piece) or not at(p, "\""):
+    unexpected(~p, "Expected a constant string")
+    return ""
+  advance(~p)
+  part.text
+
+fn modifiers(~p: Cursor, module: String, { method: bool }) -> Decl
+  let head = current(p)
+  var info = empty_decl(module, head.span)
+  info.doc = head.doc
+  while take_head(~p, "@"):
+    let start = look(p, -1).span
+    let name = identifier(~p)
+    var args = Array<AttributeArgument>()
+    if follows(p, "("):
+      let opening = advance(~p)
+      while not done(p) and not at(p, ")"):
+        let site = current(p).span
+        let key = identifier(~p)
+        expect(~p, ":")
+        let value = constant_string(~p)
+        for arg in args:
+          if arg.key == key:
+            report(~p, site, message: "Duplicate attribute argument '" + key + "'")
+        args.push(AttributeArgument { key, value })
+        if not eat(~p, ","):
+          break
+      end_list(~p, opening, close: ")")
+    let span = extent(p, start)
+    let duplicate = (name == "effect" and has_attribute(info, "capability")) or (name == "capability" and has_attribute(info, "effect"))
+    if duplicate or has_attribute(info, name):
+      report(~p, span, code: DiagnosticCode::Type {}, message: "Duplicate attribute @" + name)
+    info.attributes.push(Attribute { name, span, args })
+    if newline(p) and current(p).indent != head.indent:
+      unexpected(~p, "Align the attribute with its declaration")
+  if at(p, "pub") or at(p, "priv"):
+    let modifier = advance(~p)
+    info.visible = modifier.text == "pub"
+    info.hidden = modifier.text == "priv"
+    if info.hidden and not method:
+      report(~p, modifier.span, message: "Only object fields, variant fields and impl methods can be marked 'priv'")
+    if newline(p):
+      report(~p, modifier.span, message: "Write the declaration on the same line as the visibility modifier")
+    if at(p, "pub") or at(p, "priv"):
+      unexpected(~p, "Use only one visibility modifier")
+  info
+
+fn declaration(~p: Cursor, ~out: Array<Decl>, { module: String }) -> void
+  let first = current(p)
+  let info = modifiers(~p, module, method: false)
+  var decl = info
+  if at(p, "fn") or at(p, "resume"):
+    let fn_decl = function_decl(~p, info, requirement: false)
+    out.push(fn_decl)
+    return
+  if take_head(~p, "use"):
+    imports(~p, ~out, info: info, prefix: "")
+    return
+  if take_head(~p, "test"):
+    decl.kind = DeclKind::Test {}
+    let title = current(p)
+    decl.name = constant_string(~p)
+    decl.name_span = extent(p, title.span)
+    expect_inline(~p, ":")
+    decl.body = block(~p, first)
+    decl.result = "void"
+    decl.span = extent(p, first.span)
+    out.push(decl)
+    return
+  if take_head(~p, "impl"):
+    decl.kind = DeclKind::Implementation {}
+    decl.generics = generics(~p)
+    same_line(~p)
+    var target = current(p).span
+    let ty = parse_type(~p)
+    if follows(p, "for"):
+      advance(~p)
+      same_line(~p)
+      decl.trait_name = ty
+      target = current(p).span
+      decl.owner = parse_type(~p)
+    else:
+      decl.owner = ty
+    decl.name = decl.owner
+    decl.name_span = extent(p, target)
+    decl.span = extent(p, first.span)
+    out.push(decl)
+    methods(~p, ~out, first: first, owner: decl)
+    return
+  if at(p, "var"):
+    unexpected(~p, "Module-level variables are not permitted. Use 'let' for a constant")
+    return
+  let kind = advance(~p)
+  decl.kind = if
+    kind.text == "mod": DeclKind::Module {}
+    kind.text == "let": DeclKind::Constant {}
+    kind.text == "obj": DeclKind::Object {}
+    kind.text == "type": DeclKind::Alias {}
+    kind.text == "trait": DeclKind::Trait {}
+    kind.text == "union": DeclKind::Union {}
+    else:
+      report(~p, kind.span, message: "Unexpected '" + kind.text + "'. Expected a declaration")
+      return
+  same_line(~p)
+  decl.name_span = current(p).span
+  decl.name = identifier(~p)
+  if decl.kind is DeclKind::Module:
+    if current(p).module_doc != "":
+      decl.doc = current(p).module_doc
+    decl.header = extent(p, first.span)
+    out.push(decl)
+    indented(~p, first.indent)
+    while not done(p) and newline(p) and current(p).indent == first.indent + 2:
+      if not enter(~p):
+        return
+      declaration(~p, ~out, module: info.module + "::" + decl.name)
+      p.depth -= 1
+      line_end(~p)
+    return
+  if decl.kind is DeclKind::Constant:
+    decl.result = annotation(~p)
+    decl.header = extent(p, first.span)
+    expect_inline(~p, "=")
+    decl.body = line_or_block(~p, first)
+  else:
+    decl.generics = generics(~p)
+    decl.header = extent(p, first.span)
+    if decl.kind is DeclKind::Alias:
+      expect_inline(~p, "=")
+      let sign = look(p, -1)
+      continuation(~p, sign)
+      if at(p, "{"):
+        let indent = current(p).indent
+        decl.params = parse_fields(~p, public: true, structural: true)
+        decl.result = record_alias(~p, decl.params, indent: indent)
+      else:
+        decl.result = parse_type(~p)
+      decl.header = extent(p, first.span)
+    if decl.kind is DeclKind::Object:
+      decl.params = parse_fields(~p, public: info.visible, structural: false)
+    if decl.kind is DeclKind::Trait:
+      decl.result = annotation(~p)
+      decl.owner = decl.name
+      decl.span = extent(p, first.span)
+      decl.header = decl.span
+      out.push(decl)
+      methods(~p, ~out, first: first, owner: decl)
+      return
+    if decl.kind is DeclKind::Union:
+      indented(~p, first.indent)
+      var names = Array<String>()
+      while not done(p) and newline(p) and current(p).indent == first.indent + 2:
+        var variant = empty_decl(info.module, current(p).span)
+        variant.kind = DeclKind::Variant {}
+        variant.doc = current(p).doc
+        variant.owner = decl.name
+        variant.name = identifier(~p)
+        variant.visible = info.visible
+        variant.generics = decl.generics
+        if follows(p, "{"):
+          variant.params = parse_fields(~p, public: info.visible, structural: false)
+        names.push(variant.name)
+        out.push(variant)
+        line_end(~p)
+      decl.body = node(ExprKind::Variants {}, extent(p, first.span), labels: names)
+  decl.span = extent(p, first.span)
+  out.push(decl)
+
+fn methods(~p: Cursor, ~out: Array<Decl>, { first: Token, owner: Decl }) -> void
+  if done(p) or current(p).indent <= first.indent:
+    return
+  let trait = owner.kind is DeclKind::Trait
+  indented(~p, first.indent)
+  while not done(p) and newline(p) and current(p).indent == first.indent + 2:
+    var info = modifiers(~p, owner.module, method: not trait)
+    info.owner = owner.owner
+    info.trait_name = owner.trait_name
+    info.generics = owner.generics
+    let method = function_decl(~p, info, requirement: trait)
+    out.push(method)
+    line_end(~p)
+
+fn function_decl(~p: Cursor, info: Decl, { requirement: bool }) -> Decl
+  let first = current(p)
+  var decl = info
+  decl.kind = if requirement then: DeclKind::Requirement {} else: DeclKind::Function {}
+  if take_head(~p, "resume"):
+    if not requirement:
+      report(~p, first.span, message: "Only a trait operation can be declared 'resume fn'")
+    decl.mode = ContinuationMode::Resume {}
+  expect(~p, "fn")
+  same_line(~p)
+  decl.name_span = current(p).span
+  decl.name = identifier(~p)
+  let params = generics(~p)
+  decl.generics.names.extend(params.names)
+  decl.generics.bounds.extend(params.bounds)
+  decl.generics.spans.extend(params.spans)
+  same_line(~p)
+  decl.params = parameters(~p)
+  decl.explicit_row = follows(p, ":")
+  decl.row = parse_row(~p)
+  if follows(p, "->"):
+    let arrow = advance(~p)
+    continuation(~p, arrow)
+    if eat(~p, "~"):
+      expect_inline(~p, "self")
+      decl.result = "~self"
+    else:
+      // Positional names have no bearing on type identity. Retain the
+      // written optional names for rendering this particular result.
+      if not p.positional.is_empty():
+        p.positional = []
+      decl.result = parse_type(~p)
+      if not p.positional.is_empty():
+        decl.result_names = p.positional
+  decl.header = extent(p, info.span)
+  if follows(p, "="):
+    let sign = advance(~p)
+    if newline(p) or done(p):
+      report(~p, sign.span, message: "A short '=' body requires an expression on the same line")
+    decl.body = expression(~p)
+  else:
+    let may_omit = requirement or has_attribute(info, "intrinsic") or has_attribute(info, "external")
+    if not may_omit or (not done(p) and current(p).indent > first.indent):
+      decl.body = block(~p, first)
+  decl.span = extent(p, info.span)
+  decl
+
+fn parameters(~p: Cursor) -> Array<Parameter>
+  var params = Array<Parameter>()
+  let opening = current(p)
+  expect(~p, "(")
+  while not done(p) and not at(p, ")"):
+    if eat(~p, "{"):
+      let group = look(p, -1)
+      let doc = group.doc
+      let start = params.len()
+      if at(p, "}"):
+        report(~p, group.span, message: "Expected a labeled parameter")
+      while not done(p) and not at(p, "}"):
+        params.push(parameter(~p, labeled: true))
+        if not eat(~p, ","):
+          break
+      end_list(~p, group, close: "}")
+      if doc != "" and params.len() == start + 1 and params.at(start).doc == "":
+        var param = params.at(start)
+        param.doc = doc
+        params[start] = param
+    else:
+      params.push(parameter(~p, labeled: false))
+    if not eat(~p, ","):
+      break
+  end_list(~p, opening, close: ")")
+  params
+
+fn parameter(~p: Cursor, { labeled: bool }) -> Parameter
+  let start = current(p).span
+  let doc = current(p).doc
+  let mutable = eat(~p, "~")
+  var name = identifier(~p)
+  let label = if labeled then: name else: ""
+  if labeled and current(p).kind is TokenKind::Word:
+    name = advance(~p).text
+  let optional = eat(~p, "?")
+  if mutable and optional:
+    report(~p, start, message: "A mutable parameter cannot be optional")
+  let ty = if eat(~p, ":") then: parse_type(~p) else: ""
+  if ty == "" and name != "self":
+    report(~p, start, message: "Expected a type for parameter '" + name + "'")
+  var initial = node(ExprKind::Missing {}, start)
+  if eat(~p, "="):
+    initial = expression(~p)
+    if optional:
+      report(~p, start, message: "An optional parameter cannot also have a default")
+    if mutable:
+      report(~p, start, message: "A mutable parameter needs caller storage and cannot have a default")
+  Parameter { name, label, ty, span: extent(p, start), mutable, optional, visible: true, initial, doc }
+
+fn imports(~p: Cursor, ~out: Array<Decl>, { info: Decl, prefix: String }) -> void
+  if not enter(~p):
+    return
+  if eat(~p, "{"):
+    let group = look(p, -1)
+    if at(p, "}"):
+      report(~p, group.span, message: "Expected an imported name")
+    while not done(p) and not at(p, "}"):
+      imports(~p, ~out, info: info, prefix: prefix)
+      if not eat(~p, ","):
+        break
+    end_list(~p, group, close: "}")
+  else:
+    let token = current(p)
+    let start = token.span
+    let name = identifier(~p)
+    let full = prefix + name
+    if follows(p, "::"):
+      if token.kind is TokenKind::Quoted:
+        report(~p, start, message: "Only the final imported name may be quoted")
+      let separator = advance(~p)
+      continuation(~p, separator)
+      imports(~p, ~out, info: info, prefix: full + "::")
+    else:
+      var decl = info
+      decl.kind = DeclKind::Import {}
+      let grouped = name == "self" and prefix != ""
+      let renamed = follows(p, "as") and take_head(~p, "as")
+      decl.name_span = if renamed then: current(p).span else: start
+      decl.name = if renamed then: identifier(~p) else: if grouped then: leaf(parent(full)) else: name
+      decl.result = full
+      decl.span = extent(p, info.span)
+      if renamed and name == "all":
+        report(~p, decl.span, code: DiagnosticCode::Resolve {}, message: "A wildcard import cannot have one alias")
+      out.push(decl)
+  p.depth -= 1

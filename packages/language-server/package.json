@@ -17,13 +17,13 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "development": "./src/index.ts",
+      "voyd-source": "./src/index.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
     "./server": {
       "types": "./dist/server.d.ts",
-      "development": "./src/server.ts",
+      "voyd-source": "./src/server.ts",
       "import": "./dist/server.js",
       "default": "./dist/server.js"
     }
@@ -34,15 +34,13 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run --config ../../vitest.config.ts src",
     "test:w": "vitest --config ../../vitest.config.ts src",
-    "lint": "echo 'no lint configured'",
     "prepack": "npm run clean && npm run build",
     "prepublishOnly": "node ../../scripts/release/enforce-workspace-release.mjs"
   },
   "dependencies": {
-    "@voyd-lang/compiler": "^0.3.1",
     "@voyd-lang/lib": "^0.3.1",
-    "@voyd-lang/std": "^0.3.1",
-    "vscode-languageserver": "^9.0.1",
+    "@voyd-lang/sdk": "^0.3.1",
+    "vscode-languageserver": "^10.1.2",
     "vscode-languageserver-textdocument": "^1.0.12",
     "vscode-uri": "^3.0.8"
   }

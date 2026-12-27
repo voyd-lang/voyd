@@ -1,0 +1,4 @@
+@effect(id: "voyd.tests.right")
+pub trait Meter
+  @operation(id: "meter.right")
+  fn read(self, value: i32) -> i32

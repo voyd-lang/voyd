@@ -1,0 +1,113 @@
+//! Validate the entire graph, including fields of alternatives that a
+//! particular input never selects. Custom mappings consume no wire depth.
+use src::context::{ World, register }
+use src::diagnostics::DiagnosticCode
+use src::ids::declaration_id
+use src::kinds::{ DeclKind, TypeKind }
+use src::names::{ base_name, scalar, type_args }
+use src::relations::{ bounded, receivers }
+use src::source::{ Span, prefix }
+use src::type_text::type_text
+use src::types::{ TypeDescriptor, Types, describe, fail, field_index, has_parameter, put_type, type_for }
+
+pub fn is_codec(op: String) -> bool
+  op == "encode" or op == "decode" or op == "encode_data" or op == "decode_data" or
+    op == "encode_json_data" or op == "decode_json_data"
+
+pub fn primitive_data(ty: String) -> bool
+  scalar(ty) or ty == "String" or ty == "Bytes" or ty == "void"
+
+pub fn check_data(~w: World, ty: String, { op: String, span: Span }) -> bool
+  if has_parameter(w.types, ty):
+    return true
+  if ty == "void" and prefix(op, "decode"):
+    fail(~w.types, span, message: "Decoding needs a value-bearing type, found void")
+    return false
+  let problem = visit(~w, ty, active: Dict<String, i32>(), depth: 0, external: op == "external")
+  if problem != "":
+    if op != "try_shape_of":
+      fail(~w.types, span, message: problem)
+    return false
+  true
+
+pub fn adapter_data(~w: World, ty: String) -> bool
+  not has_parameter(w.types, ty) and visit(~w, ty, active: Dict<String, i32>(), depth: 0, external: true) == ""
+
+fn visit(~w: World, ty: String, { active: Dict<String, i32>, depth: i32, external: bool }) -> String
+  if primitive_data(ty):
+    return ""
+  if active.contains(ty):
+    if external:
+      return "External adapters require a nonrecursive DTO schema"
+    if (active[ty] ?? -1) == depth:
+      return "Recursive CustomDto representation for " + type_text(ty)
+    return ""
+  if active.len() >= 128:
+    return "Data shape exceeds 128 nested types near " + type_text(ty)
+  var path = active
+  path[ty] = depth
+  let descriptor = describe(w.types, ty)
+  let info = custom(~w, descriptor)
+  if info.representation != "":
+    return visit(~w, info.representation, active: path, depth: depth, external: external)
+  if info.kind is TypeKind::Tuple or base_name(ty) == "Array" or info.kind is TypeKind::Union:
+    if external and info.kind is TypeKind::Tuple:
+      return "External adapters require a named record instead of a tuple"
+    let children = if info.kind is TypeKind::Union then: info.variants else: info.args
+    for child in children:
+      let problem = visit(~w, child, active: path, depth: depth + 1, external: external)
+      if problem != "":
+        return problem
+    return ""
+  if not (info.kind is TypeKind::Object) and not (info.kind is TypeKind::Record):
+    return "Unsupported data shape for " + type_text(ty)
+  for field in info.fields:
+    if not field.visible:
+      return "Data shape cannot include private field " + info.name + "." + field.name
+    let problem = visit(~w, field.ty, active: path, depth: depth + 1, external: external)
+    if problem != "":
+      return problem
+  ""
+
+pub fn custom(~w: World, descriptor: TypeDescriptor) -> TypeDescriptor
+  let ty = descriptor.id
+  var info = descriptor
+  if not (info.kind is TypeKind::Object) or info.representation != "":
+    return info
+  let g = w.types.graph
+  for index in w.types.methods.by_trait["CustomDto"] ?? Array<i32>():
+    let impl = g.declarations.at(index)
+    let declaration = declaration_id(index)
+    for scope in receivers(w.types, declaration, actual: ty):
+      if not bounded(w.types, impl, bindings: scope):
+        continue
+      let id = type_for(~w.types, impl.trait_name, module: impl.module, span: impl.span, bindings: scope)
+      let args = type_args(id)
+      if args.len() != 2 or args.at(0) != ty:
+        fail(~w.types, impl.span, code: DiagnosticCode::Trait {}, message: "CustomDto must describe its own target type")
+        return info
+      if info.representation != "":
+        fail(~w.types, impl.span, code: DiagnosticCode::Trait {}, message: "Conflicting CustomDto representations for " + type_text(ty))
+        return info
+      info.representation = args.at(1)
+      var i = index + 1
+      while i < g.declarations.len():
+        let method = g.declarations.at(i)
+        if not (method.kind is DeclKind::Function) or method.owner == "":
+          break
+        if method.name == "read":
+          info.reader = register(~w, declaration_id(i), bindings: scope).index
+        if method.name == "write":
+          info.writer = register(~w, declaration_id(i), bindings: scope).index
+        i += 1
+      put_type(~w.types, info)
+  info
+
+pub fn variant_tag(types: Types, family: TypeDescriptor, { variant: TypeDescriptor }) -> String
+  for other in family.variants:
+    if other != variant.id and describe(types, other).name == variant.name:
+      return variant.id
+  variant.name
+
+pub fn wrapped(info: TypeDescriptor) -> bool
+  info.representation != "" or field_index(info, "$variant") >= 0

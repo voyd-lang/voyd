@@ -1,0 +1,289 @@
+//! Checks which apply to declarations even if no call reaches their body.
+//! An overload key deliberately omits the result, permissions and effect row.
+//! Requirement matching additionally checks those parts of the contract.
+use src::attributes::validate_attributes
+use src::coherence::overlap
+use src::context::{ Target, World }
+use src::diagnostics::DiagnosticCode
+use src::expansion::finite_types
+use src::flow::changed_by
+use src::identifiers::is_identifier
+use src::ids::{ ModuleId, SymbolId, declaration_id }
+use src::kinds::{ DeclKind, ExprKind }
+use src::modules::{ Graph, resolve, type_index }
+use src::names::{
+  after, applied, base_name, bind_names, encode_label, includes_type, substitute, type_args
+}
+use src::relations::{ Bindings, bounded, pattern, receivers, supported }
+use src::source::{ Span, before, decimal, has_name, join_text, prefix }
+use src::tree::Decl
+use src::type_identity::same_type
+use src::type_text::type_text
+use src::types::{ Types, fail }
+
+pub fn validate(~w: World) -> void
+  if w.types.diagnostics.len() > 0:
+    return
+  validate_attributes(~w.types)
+  finite_types(~w.types)
+  let g = w.types.graph
+  var signatures = Dict<String, bool>()
+  var previous = Array<i32>()
+  var group = ""
+  var i = 0
+  while i < g.declarations.len() and w.types.diagnostics.len() == 0:
+    let index = i
+    let d = g.declarations.at(i)
+    i += 1
+    if g.trusted.contains(d.module):
+      continue
+    if (d.kind is DeclKind::Object | DeclKind::Union | DeclKind::Variant |
+      DeclKind::Alias | DeclKind::Module | DeclKind::Trait) and not is_identifier(d.name):
+      fail(~w.types, d.name_span, code: DiagnosticCode::Resolve {}, message: "Expected an identifier for a type or module name")
+      return
+    for name in d.generics.names:
+      if not is_identifier(name):
+        fail(~w.types, d.span, code: DiagnosticCode::Resolve {}, message: "Expected an identifier for a type parameter")
+        return
+    if d.kind is DeclKind::Implementation:
+      let receiver = pattern(g, d, raw: d.owner)
+      let trait = pattern(g, d, raw: d.trait_name)
+      for name in d.generics.names:
+        if not includes_type(receiver, name) and not includes_type(trait, name):
+          fail(~w.types, d.span, code: DiagnosticCode::Trait {}, message: "Unconstrained implementation parameter " + name)
+          return
+      group = decimal(index)
+      if d.trait_name != "":
+        implementation(~w.types, index, previous: previous)
+        previous.push(index)
+    if not (d.kind is DeclKind::Function) and not (d.kind is DeclKind::Requirement):
+      continue
+    if d.result == "~self" and (d.owner == "" or d.params.len() == 0 or d.params.at(0).name != "self" or not d.params.at(0).mutable):
+      fail(~w.types, d.span, code: DiagnosticCode::Access {}, message: "A chaining method requires a mutable self receiver")
+      return
+    if d.body.kind is ExprKind::Missing and d.result == "":
+      fail(~w.types, d.span, message: "A bodyless function needs a result type")
+      return
+    var names = Array<String>()
+    var labels = Array<String>()
+    var pending = Array<String>()
+    for param in d.params:
+      if param.name != "_" and has_name(names, param.name):
+        fail(~w.types, param.span, message: "Duplicate parameter " + param.name)
+        return
+      if param.label != "" and has_name(labels, param.label):
+        fail(~w.types, param.span, message: "Duplicate parameter label " + param.label)
+        return
+      if d.owner != "" and param.name == "self":
+        if names.len() > 0 or param.label != "" or param.optional or not (param.initial.kind is ExprKind::Missing):
+          fail(~w.types, param.span, message: "The self receiver must be the first positional parameter")
+          return
+        if param.ty != "" and pattern(g, d, raw: param.ty) != pattern(g, d, raw: d.owner):
+          fail(~w.types, param.span, message: "The self receiver must have the implementation type")
+          return
+      names.push(param.name)
+      labels.push(param.label)
+      if not (param.initial.kind is ExprKind::Missing):
+        if param.mutable:
+          fail(~w.types, param.span, code: DiagnosticCode::Access {},
+            message: "A mutable parameter needs caller storage and cannot have a default")
+        for previous in pending:
+          if changed_by(param.initial, previous):
+            fail(~w.types, param.span, code: DiagnosticCode::Access {}, message: "A default cannot write through pending access to " + previous)
+      if param.mutable:
+        pending.push(param.name)
+    let method = if d.kind is DeclKind::Function and d.owner != "" then: group else: d.owner
+    let key = d.module + ":" + method + ":" + encode_label(d.name) + "(" + signature(g, d) + ")"
+    if not signatures.try_insert(key, true):
+      fail(~w.types, d.name_span, code: DiagnosticCode::Overload {}, message: "Duplicate overload for " + d.name)
+      return
+
+fn signature(g: Graph, d: Decl) -> String
+  var substitutions = Dict<String, String>()
+  for name in d.generics.names:
+    substitutions[name] = "$" + decimal(substitutions.len())
+  var params = Array<String>()
+  var labeled = Array<String>()
+  for param in d.params:
+    let ty = substitute(pattern(g, d, raw: param.ty), substitutions)
+    let shape = (if param.optional then: "?" else: "") + erased(ty)
+    if param.label == "":
+      params.push(shape)
+    else:
+      labeled.push(encode_label(param.label) + ":" + shape)
+  var bounds = Array<String>()
+  for bound in d.generics.bounds:
+    bounds.push(substitute(pattern(g, d, raw: bound), substitutions))
+  let receiver = d.owner != "" and d.params.len() > 0 and d.params.at(0).name == "self"
+  let tag = if receiver then: "instance" else: "static"
+  tag + "(" + join_text(params, ",") + "){" + join_text(labeled.sorted(by: before), ",") + "}<" + join_text(bounds, ",") + ">"
+
+fn erased(ty: String) -> String
+  if prefix(ty, "~"):
+    return erased(after(ty, 1))
+  var args = Array<String>()
+  for arg in type_args(ty):
+    args.push(erased(arg))
+  applied(base_name(ty), args)
+
+fn implementation(~types: Types, index: i32, { previous: Array<i32> }) -> void
+  let g = types.graph
+  let impl = g.declarations.at(index)
+  let trait = pattern(g, impl, raw: impl.trait_name)
+  let owner = pattern(g, impl, raw: impl.owner)
+  for prior in previous:
+    let other = g.declarations.at(prior)
+    let required = pattern(g, other, raw: other.trait_name)
+    if base_name(required) != base_name(trait):
+      continue
+    if overlap(types, impl, other: other):
+      fail(~types, impl.span, code: DiagnosticCode::Trait {},
+        message: "Overlapping implementations of " + type_text(impl.trait_name) + " for " + type_text(impl.owner))
+      return
+  var origin = type_index(g, resolve(g, ModuleId { path: impl.module }, name: base_name(impl.trait_name)))
+  if origin >= 0 and g.declarations.at(origin).kind is DeclKind::Alias:
+    origin = type_index(g, SymbolId { key: base_name(trait) })
+  if origin < 0 or not (g.declarations.at(origin).kind is DeclKind::Trait):
+    fail(~types, impl.span, code: DiagnosticCode::Trait {}, message: "Expected a trait, found " + type_text(impl.trait_name))
+    return
+  let declaration = g.declarations.at(origin)
+  let bindings = bind_names(declaration.generics.names, type_args(trait))
+  if g.trusted.contains(declaration.module):
+    let local = type_index(g, SymbolId { key: base_name(owner) })
+    if local < 0 or g.trusted.contains(g.declarations.at(local).module):
+      fail(~types, impl.span, code: DiagnosticCode::Trait {}, message: "A foreign trait implementation must be owned by a local nominal type")
+      return
+  var cursor = origin + 1
+  while cursor < g.declarations.len():
+    let req = g.declarations.at(cursor)
+    if not (req.kind is DeclKind::Requirement):
+      break
+    cursor += 1
+    var found = false
+    var j = index + 1
+    while j < g.declarations.len():
+      let d = g.declarations.at(j)
+      if not (d.kind is DeclKind::Function) or d.owner == "":
+        break
+      j += 1
+      if d.name != req.name or d.params.len() != req.params.len() or types.requirements.contains(j - 1):
+        continue
+      var scope = bindings
+      var k = declaration.generics.names.len()
+      var n = impl.generics.names.len()
+      let start = k
+      let method_start = n
+      while k < req.generics.names.len() and n < d.generics.names.len():
+        scope[req.generics.names.at(k)] = d.generics.names.at(n)
+        k += 1
+        n += 1
+      if k != req.generics.names.len() or n != d.generics.names.len() or not agrees(types, req, method: d, bindings: scope):
+        continue
+      var matched = true
+      var arg = start
+      while arg < k:
+        let expected = substitute(pattern(g, req, raw: req.generics.bounds.at(arg)), scope)
+        let actual = pattern(g, d, raw: d.generics.bounds.at(method_start + arg - start))
+        if not same_type(types, expected, other: actual):
+          matched = false
+          break
+        arg += 1
+      if not matched:
+        continue
+      if d.hidden and declaration.visible:
+        fail(~types, d.span, code: DiagnosticCode::Trait {}, message: "A method satisfying " + req.name + " cannot be private")
+        return
+      let expected = substitute(pattern(g, req, raw: req.result), scope)
+      let chain = (expected == "~self") != (d.result == "~self")
+      if chain or (expected != "" and d.result != "" and not same_type(types, pattern(g, d, raw: d.result), other: expected)):
+        fail(~types, d.span, code: DiagnosticCode::Trait {},
+          message: "Method " + d.name + " must return " + type_text(expected) + " to match its requirement")
+        return
+      types.requirements[j - 1] = cursor - 1
+      found = true
+      break
+    if not found and req.body.kind is ExprKind::Missing:
+      fail(~types, impl.span, code: DiagnosticCode::Trait {}, message: "Missing requirement " + req.name + " of " + type_text(impl.trait_name))
+      return
+
+  var i = index + 1
+  while i < g.declarations.len():
+    let method = g.declarations.at(i)
+    if not (method.kind is DeclKind::Function) or method.owner == "":
+      break
+    if not types.requirements.contains(i):
+      let msg = "Method " + method.name + " does not implement a requirement of " + impl.trait_name
+      fail(~types, method.name_span, code: DiagnosticCode::Trait {}, message: msg)
+      return
+    i += 1
+
+fn agrees(types: Types, req: Decl, { method: Decl, bindings: Bindings }) -> bool
+  let g = types.graph
+  var i = 0
+  for a in req.params:
+    let b = method.params.at(i)
+    i += 1
+    if (a.name == "self") != (b.name == "self") or a.label != b.label or a.mutable != b.mutable or a.optional != b.optional:
+      return false
+    let ty = substitute(pattern(g, req, raw: a.ty), bindings)
+    if a.name != "self" and not same_type(types, ty, other: pattern(g, method, raw: b.ty)):
+      return false
+  true
+
+// An overriding method and its requirement can use different parameter
+// names. Bind the trait arguments first, then the method parameters by
+// position, using the same declaration link for result and effect checks.
+pub fn requirement_scope(g: Graph, target: Target, { req: Decl }) -> Bindings
+  let d = target.decl
+  let id = substitute(pattern(g, d, raw: d.trait_name), target.bindings)
+  let args = type_args(id)
+  var scope = bind_names(req.generics.names, args)
+  var j = req.generics.names.len() - 1
+  var k = d.generics.names.len() - 1
+  while j >= args.len() and k >= 0:
+    scope[req.generics.names.at(j)] = target.bindings[d.generics.names.at(k)] ?? ""
+    j -= 1
+    k -= 1
+  scope
+
+pub fn visibility(~types: Types, d: Decl, { module: String, span: Span }) -> void
+  if not method_visible(types.graph, d, module: module):
+    let owner = if d.trait_name == "" then: d.owner else: d.trait_name
+    fail(~types, span, code: DiagnosticCode::Access {}, message: "Method " + d.name + " on " + type_text(owner) + " is private")
+
+pub fn method_visible(g: Graph, d: Decl, { module: String }) -> bool
+  if d.module == module or d.owner == "" or d.visible or g.trusted.contains(d.module):
+    return true
+  let owner = if d.trait_name == "" then: d.owner else: d.trait_name
+  let origin = type_index(g, resolve(g, ModuleId { path: d.module }, name: base_name(owner)))
+  not d.hidden and (origin < 0 or g.declarations.at(origin).visible)
+
+pub fn check_bounds(~types: Types, d: Decl, { span: Span, bindings: Bindings }) -> void
+  if types.graph.trusted.contains(d.module):
+    return
+  var i = 0
+  for raw in d.generics.bounds:
+    let actual = bindings[d.generics.names.at(i)] ?? ""
+    i += 1
+    if raw == "" or actual == "":
+      continue
+    let bound = substitute(pattern(types.graph, d, raw: raw), bindings)
+    if not supported(types, actual, required: bound):
+      fail(~types, span, code: DiagnosticCode::Trait {}, message: type_text(actual) + " does not implement " + type_text(bound))
+      return
+
+pub fn ambiguous_impl(~types: Types, index: i32, { receiver: String }) -> void
+  let d = types.graph.declarations.at(index)
+  if d.trait_name == "" or type_args(d.trait_name).len() > 0:
+    return
+  var count = 0
+  let declaration = declaration_id(index)
+  for bindings in receivers(types, declaration, actual: receiver):
+    if bounded(types, d, bindings: bindings):
+      count += 1
+  if count > 1:
+    var i = index
+    while i > 0 and not (types.graph.declarations.at(i).kind is DeclKind::Implementation):
+      i -= 1
+    fail(~types, types.graph.declarations.at(i).span, code: DiagnosticCode::Trait {},
+      message: "Ambiguous substitutions for " + type_text(d.owner))

@@ -1,0 +1,197 @@
+// #region arguments
+type XY = { x: i32, y: i32 }
+obj Point { x: i32, y: i32 }
+
+fn squared_length(p: XY) -> i32
+  p.x * p.x + p.y * p.y
+
+test "both points have the same length":
+  let point = Point { x: 3, y: 4 }
+  let marker = { x: 3, y: 4, name: "A" }
+  assert(squared_length(point) == 25)
+  assert(squared_length(marker) == 25)
+// #endregion
+
+// #region inference
+fn square(n: i32)
+  n * n
+
+test "inference":
+  let area: i32 = square(5)
+  assert(area == 25)
+// #endregion
+
+// #region short
+fn double(n: i32) = n * 2
+// #endregion
+
+// #region return
+fn nonnegative_square(n: i32) -> i32
+  if n < 0:
+    return 0
+  square(n)
+// #endregion
+
+// #region void
+fn ignore(n: i32) -> void
+  void
+// #endregion
+
+test "early return":
+  ignore(double(3))
+  assert(nonnegative_square(-2) == 0)
+
+// #region recursion
+fn fib(n: i32) -> i32
+  if n < 2:
+    n
+  else:
+    fib(n - 1) + fib(n - 2)
+
+test "the tenth Fibonacci number":
+  assert(fib(10) == 55)
+// #endregion
+
+// #region labels
+fn area({ width: i32, height: i32 }) -> i32
+  width * height
+
+test "labels identify the dimensions":
+  assert(area(width: 3, height: 4) == 12)
+  assert(area(height: 4, width: 3) == 12)
+// #endregion
+
+test "group":
+  // #region group
+  let dimensions = { width: 3, height: 4, color: "red" }
+  area(dimensions)    // 12
+  // #endregion
+  assert(area(dimensions) == 12)
+
+// #region renaming
+fn distance({ from start: i32, to end: i32 }) -> i32
+  end - start
+
+test "measure a distance":
+  assert(distance(from: 4, to: 9) == 5)
+// #endregion
+
+// #region optional
+fn greet(name?: String) -> String
+  let who = name ?? "guest"
+  "Hello, ${who}"
+
+test "greeting with or without a name":
+  assert(greet() == "Hello, guest")
+  assert(greet("Ada") == "Hello, Ada")
+// #endregion
+
+// #region heading
+fn heading({ title?: String }) -> String
+  title ?? "Untitled"
+
+test "an optional label":
+  assert(heading() == "Untitled")
+  assert(heading(title: "Welcome") == "Welcome")
+// #endregion
+
+// #region defaults
+fn scale(n: i32, factor: i32 = 2) -> i32
+  n * factor
+
+test "override the scale":
+  assert(scale(3) == 6)
+  assert(scale(3, 4) == 12)
+// #endregion
+
+// #region padded
+fn padded(width: i32, { margin: i32 = width / 10 }) -> i32
+  width + 2 * margin
+
+test "derive the margin from the width":
+  assert(padded(100) == 120)
+  assert(padded(100, margin: 5) == 110)
+// #endregion
+
+// #region generic
+fn rightmost<T: XY>(a: T, b: T) -> T
+  if a.x > b.x then: a else: b
+
+test "generic":
+  let a = Point { x: 1, y: 4 }
+  let b = Point { x: 3, y: 2 }
+  let chosen = rightmost(a, b)           // Point { x: 3, y: 2 }
+  let same = rightmost<Point>(a, b)
+  assert(chosen == b and same == b)
+// #endregion
+
+// #region callback
+type Transform = fn(i32) -> i32
+
+fn twice(n: i32, transform: Transform) -> i32
+  transform(transform(n))
+
+test "apply a function twice":
+  let operation: Transform = square
+  assert(twice(2, operation) == 16)
+// #endregion
+
+// #region optional-callback
+fn use_default(work: fn(limit?: i32) -> i32) -> i32
+  work()
+// #endregion
+
+test "closures":
+  // #region closures
+  let step = 3
+  let advance = (n: i32) => n + step
+  twice(1, advance)              // 7
+  twice(1, (n) => n + 3)         // 7
+  // #endregion
+  assert(twice(1, advance) == 7)
+
+test "signatures":
+  // #region signatures
+  let increment = (n: i32) -> i32 => n + 1
+  let first: fn(i32, String) -> i32 = (id) => id
+  let constant: fn(i32, String) -> i32 = () => 0
+  let second: fn(i32, String) -> String = (_id, name) => name
+  // #endregion
+  assert(increment(1) == 2 and first(3, "a") == 3 and constant(1, "b") == 0 and second(1, "b") == "b")
+
+test "lambda":
+  // #region lambda
+  let three = 2.(x: i32) => x + 1
+  // #endregion
+  assert(three == 3)
+
+test "trailing":
+  // #region trailing
+  let result = twice(1) do(n):
+    n + 3
+  // result is 7
+  // #endregion
+  assert(result == 7)
+
+// #region choose
+fn choose(flag: bool, { yes: fn() -> i32, no: fn() -> i32 }) -> i32
+  if flag:
+    yes()
+  else:
+    no()
+
+test "choose one callback":
+  let result = choose(true)
+    yes(): 1
+    no(): 0
+  assert(result == 1)
+// #endregion
+
+test "returning":
+  // #region returning
+  let add = (a: i32) => (b: i32) => a + b
+  let plus_one = add(1)
+  plus_one(2)    // 3
+  add(1)(2)      // 3
+  // #endregion
+  assert(plus_one(2) == 3 and add(1)(2) == 3)

@@ -1,0 +1,231 @@
+use src::application::apply
+use src::construction::{ none_value, wrap_some }
+use src::context::{ Body, Local, World, declare_local, leave_scope, local_value, return_type, returning, save, truncate_bindings }
+use src::flow::{ changed, checkpoint, merge_paths, narrow_test, restore }
+use src::joins::join_values
+use src::kinds::{ DeclKind, ExprKind, InstructionKind, TypeKind }
+use src::literals::numeric_hint
+use src::loops::loop_body
+use src::names::{ base_name, parent }
+use src::observations::{ field_use, inspect_receiver }
+use src::selection::choose
+use src::semantics::{ check, checked_field }
+use src::source::{ Span, decimal }
+use src::tree::{ Expr, node }
+use src::type_text::type_text
+use src::types::{ assignable, describe, fail, library_type, type_for }
+use src::program::{ IR, dead, ir, operation, project, select, sequence, unit }
+
+pub fn bind_pattern(~w: World, ~b: Body, {
+  pattern: Expr, value: IR, ty: String, mutable: bool
+}) -> IR
+  if pattern.kind is ExprKind::Bind:
+    return declare_local(~w, ~b, name: pattern.name, ty: ty, span: pattern.span, value: value, mutable: mutable)
+  var items = Array<IR>()
+  let source = save(~b, ~items, value: value)
+  let info = describe(w.types, ty)
+  if pattern.kind is ExprKind::Tuple and (not (info.kind is TypeKind::Tuple) or info.fields.len() != pattern.items.len()):
+    fail(~w.types, pattern.span, message: "Tuple pattern does not match " + type_text(ty))
+    return dead(pattern.span)
+  var i = 0
+  for child in pattern.items:
+    let key = if pattern.kind is ExprKind::Tuple then: decimal(i) else: pattern.labels.at(i)
+    if w.trace.active:
+      field_use(~w, pattern, index: i, owner: describe(w.types, source.ty).origin)
+    let field = checked_field(~w.types, source, name: key, span: child.span, module: b.module)
+    let step = bind_pattern(~w, ~b, pattern: child, value: field, ty: field.ty, mutable: mutable)
+    items.push(step)
+    i += 1
+  if pattern.annotation != "":
+    items.push(declare_local(~w, ~b, name: pattern.annotation, ty: ty, span: pattern.span, value: source, mutable: false))
+  sequence(items, pattern.span)
+
+pub fn branches(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -> IR
+  var tests = Array<IR>()
+  var values = Array<IR>()
+  let otherwise = e.items.len() % 2 == 1
+  let ignore = discard or not otherwise
+  if not otherwise and want != "" and want != "void":
+    fail(~w.types, e.span, message: "An if expression returning " + type_text(want) + " needs an else clause")
+    return dead(e.span)
+  var hint_type = want
+  if hint_type == "" and not ignore:
+    var arms = Array<Expr>()
+    var j = 1
+    while j < e.items.len():
+      arms.push(e.items.at(j))
+      j += 2
+    arms.push(e.items.at(e.items.len() - 1))
+    hint_type = numeric_hint(w, b, items: arms)
+  var ty = if ignore then: "void" else: want
+  let before = checkpoint(b)
+  var writes = Array<Span>()
+  var remaining = true
+  var i = 0
+  try
+    while i < e.items.len():
+      var prior = checkpoint(b)
+      var reachable = remaining
+      if i + 1 < e.items.len():
+        let condition = e.items.at(i)
+        let test = check(~w, ~b, e: condition, want: "bool")
+        tests.push(test)
+        if condition.kind is ExprKind::Boolean:
+          if condition.name == "true":
+            remaining = false
+          else:
+            reachable = false
+        prior = checkpoint(b)
+        narrow_test(~w.types, ~b, condition: condition, test: test)
+        i += 1
+      let arm = e.items.at(i)
+      let value = check(~w, ~b, e: arm, want: hint_type, discard: ignore)
+      if reachable and value.ty != "never":
+        changed(~writes, b, after: before.mark)
+      // The next test starts on the false path of this arm.
+      restore(~b, prior)
+      if i + 1 < e.items.len():
+        let condition = e.items.at(i - 1)
+        narrow_test(~w.types, ~b, condition: condition, test: tests.at(tests.len() - 1), truth: false)
+      values.push(value)
+      i += 1
+    if not otherwise and remaining:
+      changed(~writes, b, after: before.mark)
+  finally:
+    restore(~b, before)
+  merge_paths(~b, writes)
+  if ty == "":
+    ty = join_values(~w, ~b, ~values, span: e.span)
+  var result = if otherwise then: values.at(values.len() - 1) else: unit(e.span)
+  var n = tests.len() - 1
+  while n >= 0:
+    result = select(tests.at(n), e.span, yes: values.at(n), no: result, ty: ty)
+    n -= 1
+  result
+
+pub fn loop_over(~w: World, ~b: Body, { e: Expr }) -> IR
+  let span = e.span
+  let source = check(~w, ~b, e: e.items.at(1))
+  if w.types.diagnostics.len() > 0:
+    return dead(span)
+  let input = e.items.at(1)
+  let choice = choose(w.types, b, name: "iter", receiver: source.ty, static: false, hints: [source.ty],
+    labels: [""], written: [input], explicit: [])
+  if choice.index < 0 or choice.ambiguous:
+    fail(~w.types, source.span, message: "Expected an iterable value with a unique iter method")
+    return dead(span)
+  let method = w.types.graph.declarations.at(choice.index)
+  var cursor = unit(span)
+  var direct = false
+  if method.kind is DeclKind::Function and method.module == "std::traits":
+    let info = describe(w.types, source.ty)
+    var ty = info.args[0] ?? ""
+    if base_name(info.id) == "Dict":
+      ty = library_type(~w.types, "DictEntry", args: info.args, span: span)
+    let cursor_type = type_for(~w.types, "StdCursor<" + ty + ">", module: "std::traits", span: span)
+    cursor = operation("iter", span, ty: cursor_type, args: [source])
+    direct = true
+  else:
+    cursor = apply(~w, ~b, chosen: choice, written: [input], first: source, dot: true, span: span, want: "")
+  if w.types.diagnostics.len() > 0:
+    return dead(span)
+  let ty = describe(w.types, cursor.ty).args[0] ?? ""
+  let next_type = library_type(~w.types, "Optional", args: [ty], span: span)
+  var setup = Array<IR>()
+  let place = save(~b, ~setup, value: operation("cell", span, ty: "$place", args: [cursor]))
+  var next = operation("next", span, ty: next_type, args: [place])
+  if not direct:
+    let slot = Local { name: "$cursor", ty: cursor.ty, slot: place.slot, mutable: true, span }
+    let chosen = choose(w.types, b, name: "next", receiver: cursor.ty, static: false, hints: [cursor.ty],
+      labels: [""], written: [input], explicit: [])
+    if chosen.index < 0:
+      fail(~w.types, source.span, message: "Expected an iterator with next")
+      return dead(span)
+    next = apply(~w, ~b, chosen: chosen, written: [input], first: local_value(slot, span), dot: true, span: span, want: next_type)
+  var items = Array<IR>()
+  let item = save(~b, ~items, value: next)
+  let done = operation("is", span, ty: "bool", args: [item], labels: ["None"])
+  items.push(select(done, span, yes: ir(InstructionKind::Break {}, span, ty: "never"), no: unit(span), ty: "void"))
+  let value = project(item, "value", ty: ty, span: span)
+  let parent = b.scope
+  let count = b.vars.len()
+  let scope = w.trace.scope
+  try
+    b.scope = count
+    if w.trace.active:
+      w.trace.scope = e.items.at(2).span
+    items.push(bind_pattern(~w, ~b, pattern: e.items.at(0), value: value, ty: ty, mutable: false))
+    let loop = loop_body(~w, ~b, expr: e.items.at(2))
+    items.push(loop.body)
+  finally:
+    leave_scope(~b, count: count, parent: parent)
+    if w.trace.active:
+      w.trace.scope = scope
+  let condition = ir(InstructionKind::Literal {}, span, name: "true", ty: "bool")
+  setup.push(ir(InstructionKind::While {}, span, args: [condition, sequence(items, span)]))
+  sequence(setup, span)
+
+pub fn optional_access(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
+  let method = e.kind is ExprKind::Call
+  let member = if method then: e.items.at(0) else: e
+  let value = check(~w, ~b, e: member.items.at(0))
+  let info = describe(w.types, value.ty)
+  if base_name(info.id) != "Optional":
+    fail(~w.types, e.span, message: "Optional chaining requires an Optional")
+    return dead(e.span)
+  var items = Array<IR>()
+  let stored = save(~b, ~items, value: value)
+  let missing = operation("is", e.span, ty: "bool", args: [stored], labels: ["None"])
+  let payload = project(stored, "value", ty: info.args.at(0), span: e.span)
+  var field = unit(e.span)
+  if w.trace.active:
+    inspect_receiver(~w, member, ty: info.args.at(0), module: b.module, call: method)
+  if method:
+    // The receiver and all arguments after ?. are evaluated only in Some.
+    let count = b.vars.len()
+    var setup = Array<IR>()
+    let saved = save(~b, ~setup, value: payload)
+    let ref = node(ExprKind::Name {}, e.span, name: "$payload")
+    try
+      b.vars.push(Local { name: ref.name, slot: saved.slot, ty: saved.ty, span: e.span, mutable: false })
+      var application = e
+      application.items[0] = node(ExprKind::Field {}, member.span, name: member.name, items: [ref])
+      setup.push(check(~w, ~b, e: application))
+    finally:
+      truncate_bindings(~b, count)
+    field = sequence(setup, e.span)
+  else:
+    field = checked_field(~w.types, payload, name: e.name, span: e.span, module: b.module)
+  let flatten = base_name(field.ty) == "Optional"
+  let some = if flatten then: field else: wrap_some(~w.types, field, ty: field.ty)
+  let none = none_value(~w.types, e.span)
+  let ty = if flatten then: field.ty else: library_type(~w.types, "Optional", args: [field.ty], span: e.span)
+  items.push(select(missing, e.span, yes: none, no: some, ty: ty))
+  sequence(items, e.span)
+
+pub fn propagate(~w: World, ~b: Body, { e: Expr }) -> IR
+  let value = check(~w, ~b, e: e.items.at(0))
+  let info = describe(w.types, value.ty)
+  let family = base_name(info.id)
+  if family != "Optional" and family != "Result":
+    fail(~w.types, e.span, message: "Expected an Optional or Result to propagate")
+    return dead(e.span)
+  let failure = info.variants.at(1)
+  let output = return_type(b)
+  let target = describe(w.types, output)
+  let widen = family == "Result" and base_name(target.id) == "Result" and assignable(w.types, info.args.at(1), expected: target.args.at(1))
+  if not widen and not assignable(w.types, failure, expected: output):
+    fail(~w.types, e.span, message: "Cannot propagate " + type_text(failure) + " into " + type_text(output))
+    return dead(e.span)
+  var items = Array<IR>()
+  let stored = save(~b, ~items, value: value)
+  let failed = operation("is", e.span, ty: "bool", args: [stored], labels: [failure])
+  var returned = stored
+  if widen and failure != target.variants.at(1):
+    let err = project(stored, "error", ty: info.args.at(1), span: e.span)
+    returned = operation("record", e.span, ty: target.variants.at(1), labels: ["error"], args: [err])
+  let exit = returning(b, returned, span: e.span)
+  let ty = info.args.at(0)
+  let payload = project(stored, "value", ty: ty, span: e.span)
+  items.push(select(failed, e.span, yes: exit, no: payload, ty: ty))
+  sequence(items, e.span)

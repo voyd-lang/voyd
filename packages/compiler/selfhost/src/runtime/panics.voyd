@@ -1,0 +1,30 @@
+//! Retain the failing site and message across a trap until the host resets them.
+use src::runtime_symbols::{ rt_fail, rt_literal }
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+
+pub fn define_panics(~m: Module) -> void
+  variable(~m, "error.site", ty: "i32", init: num(-1))
+  variable(~m, "error.text", ty: "eqref", init: null_ref("eq"))
+  define(~m, "panicSite", results: ["i32"], body: [global("error.site")])
+
+  define(~m, "panicMessage", results: ["eqref"], body: [global("error.text")])
+
+  define(~m, "resetPanic",
+    body: [
+      call("abortActive", []),
+      measured(m.instrument, set_global("live", global("paused"))),
+      set_global("error.site", num(-1)),
+      set_global("error.text", null_ref("eq"))
+    ]
+  )
+
+  define(~m, "panic",
+    params: [slot("s", "i32"), slot("msg", "eqref")],
+    body: [set_global("error.site", local("s")), set_global("error.text", local("msg")), trap()]
+  )
+
+  define(~m, rt_fail(),
+    params: [slot("s", "i32"), slot("name", "i32")],
+    body: [call("panic", [local("s"), call(rt_literal(), [local("name")])])]
+  )

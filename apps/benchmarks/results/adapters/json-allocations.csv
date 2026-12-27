@@ -1,0 +1,6 @@
+case,calls,allocations,requested_bytes
+scalar,100,100,9600
+bytes4096,100,1900,39814000
+bytes65536,100,2300,635782000
+rows32,100,58600,6001600
+markdown,100,35900,7061200

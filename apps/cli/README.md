@@ -1,0 +1,141 @@
+# Voyd CLI
+
+Use Node 26. Run `voyd --help` to list commands and `voyd <command> --help` for the options accepted by that command. In a checkout use `node apps/cli/bin/vt.js` after `npm ci`.
+
+```sh
+voyd check src
+voyd inspect src --entry main
+voyd run src --grant output
+voyd build src --opt --out build/app.wasm
+voyd run build/app.wasm --grant output
+```
+
+A bare path checks the source. By default Voyd code has no access to host operations, package methods or listeners. A returned value is printed by the CLI. Writing to stdout from inside the program requires a grant.
+
+| Command | Input and behavior |
+| --- | --- |
+| `check [path]` | Check a source file or directory. The default is `./src`. |
+| `inspect [path]` | Read possible host requests from source or Voyd Wasm. Add `--entry main` to narrow the report or `--json` for automation. |
+| `run [path]` | Invoke a public function in source or Wasm. Defaults to `main`. |
+| `serve [path]` | Invoke the same kind of entry with permission to register and serve HTTP routes. |
+| `build [path]` | Write portable Wasm to `build/<name>.wasm`, or select `--target native` for an executable. Use `--out -` for Wasm on stdout. |
+| `test [path]` | Discover tests under the current directory by default. Use `--list`, `--filter <text>`, `--exact <title>` or `--reporter json`. |
+| `doc [path]` | Generate HTML or JSON API documentation. |
+| `generate <kind> [path]` | Generate `bindings`, an `adapter` or a browser `registry`. Use `--check` to verify existing output. |
+| `build adapter <module>` | Build a portable component and its JS bindings. |
+| `bootstrap [directory]` | Start a `console`, `web-ssr`, `vx-spa` or `vx-static` project with `--template`. |
+
+Use `--runtime node` (the default) or `--runtime native` with run, serve, test and inspection. Select the entry and pass a JSON array with `--entry plus --args '[8]'`. Encode i64 values as decimal strings and bytes as base64. Use `--opt` or `-o` for release optimization when compiling source. A Wasm file already has its compilation settings. For counters, use `run --measure` on source or on a module built with `--instrument`. Program writes go to stderr when stdout carries a measurement or JSON test report.
+
+Use `--opt-level voyd` to stop after Voyd optimizations and linking. `--opt-level release` adds the SDK's Binaryen pass and is equivalent to `--opt`. The default is `--opt-level none`.
+
+## Explain generated costs
+
+Run `voyd inspect src --costs --opt-level voyd` to see the source sites of snapshots, possible copies, escaping values, closures, collection layouts and resumable calls. Use the same optimization level as the build you are investigating. Add `--json` for machine-readable decisions with UTF-16 offsets.
+
+An emitted operation runs if control reaches the site. A possible copy depends on sharing and a later mutation. An avoided cost shows where the compiler could borrow or use packed storage. The report describes Voyd lowering before Wasm post-link. It does not run the program. See the [examples and counter checks](../benchmarks/results/costs/README.md).
+
+## Select a compiler
+
+Source commands use the self-hosted Voyd compiler. In a checkout, `node apps/cli/bin/vt.js` rebuilds it when needed. `--runtime` selects the host that runs the resulting program.
+
+After `npm run install:global`, use `voyd` for the installed snapshot and `vt` to test local edits. With Git on your PATH, `vt` selects the checkout or linked worktree containing your working directory, even if the source file you pass is elsewhere. Run `npm ci` in each new worktree first. Outside the installing repository, both commands use the snapshot. To switch to a separate clone, rerun the installer there.
+
+Use `--compiler build/selfhost/stage3.wasm` to select a trusted compiler with its matching `runtime.wasm` and `runtime-instrumented.wasm` in the same directory. The former `--compiler bootstrap` option has been retired. To test the pinned seed in a checkout, use `--compiler packages/compiler/selfhost/seed/v1/compiler.wasm`. `doc` also uses the selected compiler for public signatures and comments.
+
+## Build a static site
+
+The `vx-static` starter generates a journal with an index and two posts. Run the following from a checkout after `npm ci`. With an installed CLI, replace `node apps/cli/bin/vt.js` with `voyd`.
+
+```sh
+node apps/cli/bin/vt.js bootstrap journal --template vx-static
+npm --prefix journal install
+npm --prefix journal test
+npm --prefix journal run build
+npm --prefix journal run preview
+```
+
+Edit `src/main.voyd` to change the posts. The build compiles the program to Wasm, calls `pages()` once and renders each VX tree into the `index.html` shell. Put styles and other assets in `public/`. Each build replaces `dist/`, so keep your source files outside it.
+
+Open `dist/index.html` directly or publish the contents of `dist/` on a static host. Readers need no JavaScript or Wasm. `npm run dev` builds once and starts the preview. Run `npm run build` again after edits.
+
+## Choosing grants
+
+Start with `voyd inspect app.wasm --entry main`. The report separates startup from request handlers and compares possible calls to the supplied grants. It includes conditional paths that may never run. Inspection reads metadata without instantiating the guest, importing JS providers or building native providers. The host checks actual calls and provider contracts at runtime. Use `--abi` to inspect the Wasm interface, or `--ast`, `--ir` and `--wat` on source to inspect the compiler.
+
+Repeat `--grant` once per selection. Each selector corresponds to an SDK grant.
+
+| Selector | Access |
+| --- | --- |
+| `output` | Write to standard output. |
+| `input` | Read one line at a time from stdin. Unavailable in HTTP requests. |
+| `time.sleep`, `time.monotonic_now`, `time.system_now` | One clock operation. The fully qualified operation ID also works. |
+| `time` | All three operations in the host clock descriptor. |
+| `external:example:catalog/items@1::count` | One method with an empty capability row. |
+| `adapter:example:catalog/items@1` | The interface's methods with empty capability rows. |
+
+A custom operation needs a host implementation. Use the [SDK](https://github.com/voyd-lang/voyd/blob/main/packages/sdk/README.md) and generated bindings to supply it. Granting a method never gives the program independent permission to use that method's capabilities.
+
+## Grants files
+
+Use `--grants policy.json` for a reusable policy, a provider pin or an effectful method. Files are read only when explicitly selected. Keep grants and limits together in the file. The CLI rejects combinations with inline grants or limits, unknown fields and duplicate keys.
+
+Node and standalone native programs use the same file format. Write limits as unsigned decimal integers without fractions or exponents. Task and output budgets range from 0 to 9007199254740991. A deadline ranges from 1 to 2147483647 milliseconds and applies only to a single invocation. An omitted `functions` list allows all methods covered by your approvals. An empty list or `null` is an error.
+
+```json
+{
+  "grants": [
+    "output",
+    {
+      "kind": "external",
+      "provider": "@example/postgres",
+      "external": "example:postgres/db@1::lookup",
+      "capabilities": ["example.db.read"]
+    }
+  ],
+  "limits": { "timeoutMs": 5000, "maxTasks": 32, "maxOutputBytes": 65536 }
+}
+```
+
+```sh
+voyd inspect app.wasm --entry main --grants policy.json
+voyd run app.wasm --grants policy.json
+```
+
+Here only `lookup` receives approval for the read capability. For several methods of one interface use `"kind": "adapter"`, `"adapter": "example:postgres/db@1"` and `"functions": ["lookup", "count"]`. Every named method must have its full capability row approved. Omitting `functions` selects methods whose rows are covered. A provider pin checks the installed package name. Pin and review the package version separately.
+
+A portable component can call declared host operations through its own nested `grants`. Give the method only the operations it needs. Its siblings and caller get none of them. For example, this server lets a single request method sleep.
+
+```json
+{
+  "request": {
+    "grants": [
+      {
+        "kind": "external",
+        "external": "example:text/format@1::delayed",
+        "grants": ["time.sleep"]
+      }
+    ],
+    "limits": { "maxTasks": 8, "maxOutputBytes": 4096 }
+  }
+}
+```
+
+## HTTP and execution limits
+
+```sh
+voyd serve server.voyd --port 8080 --request-grant time.sleep
+voyd serve build/server.wasm --runtime native --grants server.json
+```
+
+The listener defaults to loopback and the application's port. Use `--port 0` for a free port. The body limit defaults to 1 MiB. Use `--max-body-bytes` to change it. Publishing `/openapi.json` requires `--openapi`. Use `--client <path>` to serve an explicit browser module. In a standalone native executable or the native file runner, use `--serve` to enable the listener.
+
+Startup uses `--grant`. Requests use `--request-grant` and begin with fresh limits. Neither scope inherits authority from the other. Unhandled requests return a generic 500 and the host reports the cause locally.
+
+- `--max-tasks` counts child and detached tasks created over a run. `--max-output-bytes` counts UTF-8 bytes sent to standard output. Each test has its own budget.
+- Use `--request-max-tasks` and `--request-max-output-bytes` for individual requests.
+- `--timeout-ms` sets a deadline per run or test, including synchronous guest loops. Node uses a worker. The native runner terminates the invocation process. HTTP listeners and callbacks do not support deadlines.
+
+## Trust boundary
+
+Grants control the guest's host calls. Choose trusted compiler inputs, Wasm artifacts, packages and host implementations. An empty capability row describes the contract. Platform providers and prebuilt JavaScript bindings execute with host privileges. Native builds can run Cargo build scripts. `build --target native --include-adapter <id>` links a provider and leaves its runtime permissions empty. A linked factory is initialized only when a grant selects its interface. Use process or OS isolation for untrusted host code and for hard memory limits.

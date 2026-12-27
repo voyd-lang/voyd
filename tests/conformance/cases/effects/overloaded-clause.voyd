@@ -1,0 +1,11 @@
+trait Format
+  fn show(self, value: i32) -> String
+  fn show(self, value: String) -> String
+
+pub fn main() -> i32
+  try
+    Format::show(7).byte_len()
+  Format::show(tail, value):
+    tail("unknown")
+  Format::show(tail, value: String):
+    tail(value)

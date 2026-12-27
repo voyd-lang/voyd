@@ -1,0 +1,5 @@
+// src/main.voyd
+use src::geometry::area
+
+pub fn main() -> i32
+  area(6, 7)

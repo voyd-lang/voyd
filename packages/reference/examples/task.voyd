@@ -1,0 +1,14 @@
+// #region status
+use std::task
+use std::async::types::Cancelled
+
+fn status(): task::TaskRuntime -> String
+  let child = task::spawn(() => "ready")
+  child.await().match
+    Ok { value }: value
+    Err { error }: error.message
+    Cancelled: "cancelled"
+// #endregion
+
+test "observe the child":
+  assert(status() == "ready")

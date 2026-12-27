@@ -1,0 +1,10 @@
+fn four(n: i32 = 4) -> i32 = n
+fn bare(n: i32) -> i32 = n + 1
+
+fn overwrite(~f: fn(i32): () -> i32) -> void
+  f = bare
+
+pub fn main() -> i32
+  var f = four
+  overwrite(~f)
+  f()

@@ -1,0 +1,173 @@
+case,target,group,cpu_percent,estimated_bytes_per_request
+local,voyd,GC,1.3,0
+local,voyd,Node HTTP and streams,79.1,3401
+local,voyd,SDK listener,1,49
+local,voyd,SDK routing and HTTP conversion,6.5,749
+local,voyd,Wasm,1.9,0
+local,voyd,Wasm wrappers,0.7,0
+local,voyd,cancellation,0.1,0
+local,voyd,other,9,234
+local,voyd,scalar invocation,0.4,464
+local,general,DTO,9.7,11492
+local,general,GC,3.5,0
+local,general,JSON policy,3.1,0
+local,general,Node HTTP and streams,33.6,3345
+local,general,SDK listener,2.1,2463
+local,general,SDK routing and HTTP conversion,5.4,4855
+local,general,Wasm,0.9,0
+local,general,Wasm wrappers,2.3,0
+local,general,bridge,4.6,2942
+local,general,cancellation,20.6,7131
+local,general,invocation,0.3,2407
+local,general,other,8.4,727
+local,general,record and brand,3.5,0
+local,general,tasks,2,4145
+local,javascript,GC,2.5,0
+local,javascript,JS application,4.9,487
+local,javascript,Node HTTP and streams,83.1,3412
+local,javascript,other,9.5,234
+effect,voyd,DTO,16.5,12265
+effect,voyd,GC,3.5,0
+effect,voyd,JSON policy,4.1,0
+effect,voyd,Node HTTP and streams,28.9,3355
+effect,voyd,SDK listener,1.6,2818
+effect,voyd,SDK routing and HTTP conversion,4.5,4626
+effect,voyd,Wasm,1.3,0
+effect,voyd,Wasm wrappers,3.8,0
+effect,voyd,bridge,8.4,5270
+effect,voyd,cancellation,12.8,7287
+effect,voyd,customer lookup,0,0
+effect,voyd,effects and resumption,0.8,1849
+effect,voyd,invocation,0.7,837
+effect,voyd,other,8.1,717
+effect,voyd,record and brand,3.2,0
+effect,voyd,tasks,1.9,4136
+effect,javascript,GC,1.5,0
+effect,javascript,JS application,5.9,486
+effect,javascript,Node HTTP and streams,81.8,3449
+effect,javascript,other,10.8,227
+file,voyd,DTO,13.2,12279
+file,voyd,GC,4.4,0
+file,voyd,JSON policy,2.1,0
+file,voyd,Node HTTP and streams,9.5,3365
+file,voyd,SDK listener,1,2801
+file,voyd,SDK routing and HTTP conversion,5.2,4517
+file,voyd,Wasm,1.4,0
+file,voyd,Wasm wrappers,3.4,0
+file,voyd,bridge,9.4,3433
+file,voyd,cancellation,14.6,7330
+file,voyd,customer lookup,13.3,2342
+file,voyd,effects and resumption,2,6746
+file,voyd,invocation,1.2,1032
+file,voyd,other,8.9,1269
+file,voyd,record and brand,8.4,0
+file,voyd,tasks,1.9,4186
+file,javascript,GC,1.3,0
+file,javascript,JS application,3.4,3233
+file,javascript,Node HTTP and streams,44.4,3370
+file,javascript,customer lookup,39.7,0
+file,javascript,other,11.2,436
+upstream,voyd,DTO,6.4,12068
+upstream,voyd,GC,2.7,0
+upstream,voyd,JSON policy,1.2,0
+upstream,voyd,Node HTTP and streams,41.6,10769
+upstream,voyd,SDK listener,1.2,2922
+upstream,voyd,SDK routing and HTTP conversion,4.8,4774
+upstream,voyd,Wasm,1.5,0
+upstream,voyd,Wasm wrappers,3,0
+upstream,voyd,bridge,6.4,3422
+upstream,voyd,cancellation,13.9,6966
+upstream,voyd,customer lookup,1.6,2049
+upstream,voyd,effects and resumption,1.8,6779
+upstream,voyd,invocation,0.7,1033
+upstream,voyd,other,8.2,1174
+upstream,voyd,record and brand,3,0
+upstream,voyd,tasks,2,4115
+upstream,javascript,GC,0.9,0
+upstream,javascript,JS application,2.3,2366
+upstream,javascript,Node HTTP and streams,84.8,10849
+upstream,javascript,customer lookup,2.9,490
+upstream,javascript,other,9.1,329
+json,voyd,DTO,16.2,10456
+json,voyd,GC,3.2,0
+json,voyd,JSON policy,3.8,0
+json,voyd,Node HTTP and streams,27.2,5701
+json,voyd,SDK listener,1.3,2364
+json,voyd,SDK routing and HTTP conversion,2.7,2665
+json,voyd,Wasm,1.6,0
+json,voyd,Wasm wrappers,3.7,0
+json,voyd,body and JSON input,4.1,5193
+json,voyd,bridge,8.4,2507
+json,voyd,cancellation,12.2,7321
+json,voyd,invocation,0.2,2424
+json,voyd,other,9.3,1062
+json,voyd,record and brand,4.3,0
+json,voyd,tasks,1.9,4189
+json,javascript,GC,2.5,0
+json,javascript,JS application,12.2,4348
+json,javascript,Node HTTP and streams,69.1,5562
+json,javascript,other,16.1,570
+cart,voyd,DTO,10.1,39527
+cart,voyd,GC,2.4,0
+cart,voyd,JSON policy,2.2,0
+cart,voyd,Node HTTP and streams,34.5,5687
+cart,voyd,SDK listener,1.8,2360
+cart,voyd,SDK routing and HTTP conversion,1.6,2889
+cart,voyd,Wasm,2.6,0
+cart,voyd,Wasm wrappers,3.7,0
+cart,voyd,body and JSON input,5,16454
+cart,voyd,bridge,7,11719
+cart,voyd,cancellation,12.9,7190
+cart,voyd,invocation,0.2,2845
+cart,voyd,other,9.5,1042
+cart,voyd,record and brand,4.9,0
+cart,voyd,tasks,1.7,4152
+cart,javascript,GC,3,0
+cart,javascript,JS application,22.1,6176
+cart,javascript,Node HTTP and streams,60.5,5567
+cart,javascript,other,14.5,581
+checkout,voyd,DTO,11.3,40252
+checkout,voyd,GC,2.4,0
+checkout,voyd,JSON policy,0.9,0
+checkout,voyd,Node HTTP and streams,33,13032
+checkout,voyd,SDK listener,0.5,2665
+checkout,voyd,SDK routing and HTTP conversion,1.3,2445
+checkout,voyd,Wasm,3.2,0
+checkout,voyd,Wasm wrappers,5.6,0
+checkout,voyd,body and JSON input,4.4,16458
+checkout,voyd,bridge,11.5,12245
+checkout,voyd,cancellation,7.4,6969
+checkout,voyd,customer lookup,1.5,2050
+checkout,voyd,effects and resumption,1.8,7121
+checkout,voyd,invocation,0.8,996
+checkout,voyd,other,6.2,1538
+checkout,voyd,record and brand,7.3,0
+checkout,voyd,tasks,1,4181
+checkout,javascript,GC,1,0
+checkout,javascript,JS application,11.3,7069
+checkout,javascript,Node HTTP and streams,73.8,12967
+checkout,javascript,customer lookup,3.3,1301
+checkout,javascript,other,10.5,666
+mixed,voyd,DTO,11.1,17576
+mixed,voyd,GC,2.7,0
+mixed,voyd,JSON policy,1.6,172
+mixed,voyd,Node HTTP and streams,30.5,6522
+mixed,voyd,SDK listener,1.1,2003
+mixed,voyd,SDK routing and HTTP conversion,3.3,2596
+mixed,voyd,Wasm,2.8,0
+mixed,voyd,Wasm wrappers,3.7,0
+mixed,voyd,body and JSON input,5.4,5361
+mixed,voyd,bridge,7.8,5534
+mixed,voyd,cancellation,10,5247
+mixed,voyd,customer lookup,1.9,719
+mixed,voyd,effects and resumption,1.4,2636
+mixed,voyd,invocation,0.6,1114
+mixed,voyd,other,8.4,890
+mixed,voyd,record and brand,6,0
+mixed,voyd,scalar invocation,0,119
+mixed,voyd,tasks,1.6,3102
+mixed,javascript,GC,1.5,0
+mixed,javascript,JS application,9.5,2908
+mixed,javascript,Node HTTP and streams,71.9,6383
+mixed,javascript,customer lookup,4.9,372
+mixed,javascript,other,12.1,404

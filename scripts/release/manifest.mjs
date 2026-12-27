@@ -1,359 +1,182 @@
 import fs from "node:fs";
+import { nativeFiles } from "../../apps/cli/bundle-native.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
+export const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
+export const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
+export const writeJson = (file, value) =>
+  fs.writeFileSync(file, JSON.stringify(value, null, 2) + "\n");
 
-export const repoRoot = path.resolve(here, "../..");
-
-const npmTarget = ({
-  packRequiredFiles,
-  packForbiddenPatterns = [],
-  relatedTests = [],
-  ...target
-}) => ({
-  ...target,
-  kind: "npm",
-  access: "public",
-  packRequiredFiles,
-  packForbiddenPatterns,
-  relatedTests,
-});
+// package.json describes main, exports, types and bins. List only the
+// additional files needed at runtime and source roots for detecting stale JS.
+function npm(directory, settings = {}) {
+  return {
+    kind: "npm",
+    cwd: directory,
+    tsRoot: "src",
+    required: [],
+    ...settings,
+  };
+}
 
 export const releaseTargets = {
-  "@voyd-lang/std": npmTarget({
-    workspace: "@voyd-lang/std",
-    cwd: "packages/std",
-    description: "Voyd standard library source bundle",
-    packRequiredFiles: [
-      "package.json",
-      "src/pkg.voyd",
-      "dist/.placeholder",
-    ],
-    relatedTests: [
-      "own",
-      "compiler-codegen",
-      "conformance",
-      "integration",
-      "cli-dist",
-    ],
-  }),
-  "@voyd-lang/web": npmTarget({
-    workspace: "@voyd-lang/web",
-    cwd: "packages/web",
-    description: "Voyd web framework source bundle",
-    packRequiredFiles: ["package.json", "src/pkg.voyd", "dist/.placeholder"],
-    relatedTests: ["own", "conformance", "integration"],
-  }),
-  "@voyd-lang/package-adapter": npmTarget({
-    workspace: "@voyd-lang/package-adapter",
-    cwd: "packages/package-adapter",
-    description: "Host-language adapter contracts for Voyd packages",
-    packRequiredFiles: ["package.json", "dist/index.js", "dist/index.d.ts"],
-    packForbiddenPatterns: [
-      /^src\//,
-      /^dist\/.*\.test\./,
-      /^dist\/.*\/src\//,
-    ],
-    relatedTests: ["own", "integration"],
-  }),
-  "@voyd-lang/markdown": npmTarget({
-    workspace: "@voyd-lang/markdown",
-    cwd: "packages/markdown",
-    description: "JS-backed Markdown rendering for Voyd and VX",
-    packRequiredFiles: [
-      "package.json",
-      "src/pkg.voyd",
-      "dist/host/adapter.js",
-      "dist/host/adapter.d.ts",
-      "generated/contract.json",
-      "generated/contract.ts",
-      "generated/interface.wit",
-      "generated/voyd-adapter.ts",
-    ],
-    packForbiddenPatterns: [/^host\//, /^dist\/.*\.test\./],
-    relatedTests: ["own", "integration"],
-  }),
-  "@voyd-lang/vx-dom": npmTarget({
-    workspace: "@voyd-lang/vx-dom",
-    cwd: "packages/vx-dom",
-    description: "Voyd VX browser and server DOM renderer",
-    packRequiredFiles: [
-      "package.json",
-      "dist/index.js",
-      "dist/index.d.ts",
-      "dist/browser.js",
-      "dist/browser.d.ts",
-      "dist/server.js",
-      "dist/server.d.ts",
-    ],
-    packForbiddenPatterns: [
-      /^src\//,
-      /^dist\/.*\.test\./,
-      /^dist\/.*\/src\//,
-    ],
-    relatedTests: ["own", "integration"],
-  }),
-  "@voyd-lang/lib": npmTarget({
-    workspace: "@voyd-lang/lib",
-    cwd: "packages/lib",
-    description: "Shared Voyd runtime and tooling helpers",
-    packRequiredFiles: [
-      "package.json",
-      "dist/index.js",
-      "dist/index.d.ts",
-      "assets/voyd.tmLanguage.json",
-      "assets/voyd-markdown-injection.json",
-    ],
-    packForbiddenPatterns: [/^src\//, /^dist\/__tests__\//, /^dist\/.*\/src\//],
-    relatedTests: [
-      "own",
-      "compiler-codegen",
-      "conformance",
-      "integration",
-      "cli-dist",
+  "@voyd-lang/std": npm("packages/std", { tsRoot: null, voyd: true }),
+  "@voyd-lang/web": npm("packages/web", { tsRoot: null, voyd: true }),
+  "@voyd-lang/package-adapter": npm("packages/package-adapter"),
+  "@voyd-lang/markdown": npm("packages/markdown", {
+    tsRoot: ".",
+    voyd: true,
+    required: [
+      "host/generated/contract.json",
+      "host/generated/contract.ts",
+      "host/generated/grants.ts",
+      "host/generated/interface.wit",
+      "host/generated/voyd-adapter.ts",
+      "host/generated/voyd_adapter.rs",
+      "host/generated/voyd_wire.rs",
+      "host/generated/voyd_portable.rs",
+      "host/portable/renderer.wasm",
+      "host/portable/renderer.wasm.mjs",
+      "host/portable/node.js",
+      "host/portable/browser.js",
+      "host/portable/THIRD-PARTY.txt",
+      "dist/host/generated/contract.js",
+      "dist/host/generated/grants.js",
+      "dist/host/generated/voyd-adapter.js",
     ],
   }),
-  "@voyd-lang/compiler": npmTarget({
-    workspace: "@voyd-lang/compiler",
-    cwd: "packages/compiler",
-    description: "Voyd compiler pipeline",
-    packRequiredFiles: [
-      "package.json",
-      "dist/pipeline.js",
-      "dist/pipeline.d.ts",
-    ],
-    packForbiddenPatterns: [
-      /^src\//,
-      /^dist\/__tests__\//,
-      /^dist\/.*\/__tests__\//,
-      /\.test\.(d\.ts|d\.ts\.map|js|js\.map)$/,
-    ],
-    relatedTests: [
-      "own",
-      "compiler-codegen",
-      "conformance",
-      "integration",
-      "cli-dist",
+  "@voyd-lang/vx-dom": npm("packages/vx-dom"),
+  "@voyd-lang/lib": npm("packages/lib", { tsRoot: "src/lib" }),
+  "@voyd-lang/js-host": npm("packages/js-host"),
+  "@voyd-lang/sdk": npm("packages/sdk", {
+    bundle: "dist/browser/",
+    required: [
+      "dist/selfhost/build.json",
+      "dist/selfhost/compiler.wasm",
+      "dist/selfhost/analysis.wasm",
+      "dist/selfhost/sources.json",
+      "dist/selfhost/runtime.wasm",
+      "dist/selfhost/runtime-instrumented.wasm",
     ],
   }),
-  "@voyd-lang/js-host": npmTarget({
-    workspace: "@voyd-lang/js-host",
-    cwd: "packages/js-host",
-    description: "Voyd JS host runtime",
-    packRequiredFiles: ["package.json", "dist/index.js", "dist/index.d.ts"],
-    packForbiddenPatterns: [
-      /^src\//,
-      /^dist\/__tests__\//,
-      /\.test\.(d\.ts|d\.ts\.map|js|js\.map)$/,
-    ],
-    relatedTests: [
-      "own",
-      "compiler-codegen",
-      "conformance",
-      "integration",
-      "cli-dist",
-    ],
+  "@voyd-lang/language-server": npm("packages/language-server"),
+  "@voyd-lang/reference": npm("packages/reference", {
+    tsRoot: null,
+    required: ["dist/index.d.ts"],
   }),
-  "@voyd-lang/sdk": npmTarget({
-    workspace: "@voyd-lang/sdk",
-    cwd: "packages/sdk",
-    description: "Public Voyd SDK",
-    packRequiredFiles: [
-      "package.json",
-      "dist/node.js",
-      "dist/node.d.ts",
-      "dist/browser/index.js",
-      "dist/compiler.js",
-      "dist/compiler.d.ts",
-    ],
-    packForbiddenPatterns: [
-      /^src\//,
-      /^dist\/__tests__\//,
-      /^dist\/.*\/src\//,
-      /\.test\.(d\.ts|d\.ts\.map|js|js\.map)$/,
-    ],
-    relatedTests: [
-      "own",
-      "compiler-codegen",
-      "conformance",
-      "integration",
-      "cli-dist",
-    ],
-  }),
-  "@voyd-lang/language-server": npmTarget({
-    workspace: "@voyd-lang/language-server",
-    cwd: "packages/language-server",
-    description: "Voyd language server",
-    packRequiredFiles: [
-      "package.json",
-      "dist/index.js",
-      "dist/index.d.ts",
-      "dist/server.js",
-      "dist/server.d.ts",
-    ],
-    packForbiddenPatterns: [/^src\//, /^dist\/__tests__\//],
-    relatedTests: ["own"],
-  }),
-  "@voyd-lang/reference": npmTarget({
-    workspace: "@voyd-lang/reference",
-    cwd: "packages/reference",
-    description: "Voyd language reference bundle",
-    packRequiredFiles: [
-      "package.json",
-      "dist/index.js",
-      "dist/index.d.ts",
-      "index.d.ts",
-    ],
-    packForbiddenPatterns: [/^docs\//, /^spec\//, /^scripts\//],
-    relatedTests: [],
-  }),
-  "@voyd-lang/cli": npmTarget({
-    workspace: "@voyd-lang/cli",
-    cwd: "apps/cli",
-    description: "Voyd CLI",
-    packRequiredFiles: [
-      "package.json",
-      "bin/voyd.js",
+  "@voyd-lang/cli": npm("apps/cli", {
+    copiedFiles: nativeFiles,
+    required: [
+      "bin/launch.js",
       "dist/cli.js",
-      "dist/exec.js",
-      "dist/test-runner.js",
-    ],
-    packForbiddenPatterns: [/^src\//, /^dist\/__tests__\//],
-    relatedTests: [
-      "own",
-      "compiler-codegen",
-      "conformance",
-      "integration",
-      "cli-dist",
+      "dist/commands.js",
+      "dist/test.js",
     ],
   }),
-  "voyd-vscode": {
-    kind: "vscode",
-    workspace: "voyd-vscode",
-    cwd: "apps/vscode",
-    description: "Voyd VSCode extension",
-    relatedTests: ["own"],
-  },
+  "voyd-vscode": { kind: "vscode", cwd: "apps/vscode" },
 };
-
 export const orderedTargetNames = Object.keys(releaseTargets);
 
-export const getTarget = (targetName) => {
-  const target = releaseTargets[targetName];
-  if (!target) {
-    throw new Error(`Unknown release target: ${targetName}`);
+export function getTarget(name) {
+  if (!Object.hasOwn(releaseTargets, name)) {
+    throw new Error("Unknown release target " + name);
   }
-  return target;
-};
+  return releaseTargets[name];
+}
 
-export const resolveTargetCwd = (targetName) =>
-  path.join(repoRoot, getTarget(targetName).cwd);
-
-export const readJson = (filePath) =>
-  JSON.parse(fs.readFileSync(filePath, "utf8"));
-
-export const writeJson = (filePath, value) => {
-  fs.writeFileSync(filePath, `${JSON.stringify(value, null, 2)}\n`);
-};
-
-export const readTargetPackageJson = (targetName) =>
-  readJson(path.join(resolveTargetCwd(targetName), "package.json"));
+export const resolveTargetCwd = (name) =>
+  path.join(repoRoot, getTarget(name).cwd);
+export const readTargetPackageJson = (name) =>
+  readJson(path.join(resolveTargetCwd(name), "package.json"));
 
 export const listWorkspacePackageJsonPaths = () =>
-  ["apps", "packages", "tests"].flatMap((segment) => {
-    const directory = path.join(repoRoot, segment);
-    return fs
-      .readdirSync(directory, { withFileTypes: true })
+  ["apps", "packages", "tests"].flatMap((base) =>
+    fs
+      .readdirSync(path.join(repoRoot, base), { withFileTypes: true })
       .filter((entry) => entry.isDirectory())
-      .map((entry) => path.join(directory, entry.name, "package.json"))
-      .filter((packageJsonPath) => fs.existsSync(packageJsonPath));
-  });
-
-export const assertReleaseTargetCoverage = () => {
-  const releaseTargetNames = new Set(
-    Object.values(releaseTargets).map((target) => target.workspace),
+      .map(({ name }) => path.join(repoRoot, base, name, "package.json"))
+      .filter((file) => fs.existsSync(file)),
   );
-  const missingTargets = listWorkspacePackageJsonPaths()
-    .map(readJson)
-    .filter(
-      (packageJson) =>
-        packageJson.scripts?.prepublishOnly ===
-        "node ../../scripts/release/enforce-workspace-release.mjs",
-    )
-    .map((packageJson) => packageJson.name)
-    .filter((workspaceName) => !releaseTargetNames.has(workspaceName));
 
-  if (missingTargets.length === 0) {
-    return;
+export function assertReleaseTargetCoverage() {
+  const guard = "node ../../scripts/release/enforce-workspace-release.mjs";
+  for (const file of listWorkspacePackageJsonPaths()) {
+    const pkg = readJson(file);
+    if (pkg.private) continue;
+    const target = getTarget(pkg.name);
+    if (
+      target.kind !== "npm" ||
+      resolveTargetCwd(pkg.name) !== path.dirname(file)
+    ) {
+      throw new Error("Incorrect release directory for " + pkg.name);
+    }
+    if (pkg.scripts?.prepublishOnly !== guard) {
+      throw new Error("Missing workspace release guard for " + pkg.name);
+    }
   }
+  for (const name of orderedTargetNames) {
+    const pkg = readTargetPackageJson(name);
+    if (pkg.name !== name || (getTarget(name).kind === "npm" && pkg.private)) {
+      throw new Error("Invalid release target " + name);
+    }
+    if (
+      getTarget(name).kind === "npm" &&
+      pkg.repository?.url !== "https://github.com/voyd-lang/voyd"
+    ) {
+      throw new Error("Incorrect repository metadata for " + name);
+    }
+  }
+}
 
-  throw new Error(
-    `Publishable workspaces are missing release targets: ${missingTargets.join(", ")}`,
+export const textOption = { type: "string" };
+export const flag = { type: "boolean" };
+
+export function parseReleaseArgs(argv, commandOptions = {}) {
+  const options = {
+    all: flag,
+    target: { ...textOption, multiple: true },
+    targets: { ...textOption, multiple: true },
+    ...commandOptions,
+  };
+  const { values } = parseArgs({ args: argv, options });
+  const requested = [...(values.target ?? []), ...(values.targets ?? [])];
+  if (values.all && requested.length) {
+    throw new Error("Choose --all or a list of targets.");
+  }
+  const names = requested.flatMap((list) =>
+    list.split(",").map((name) => name.trim()),
   );
-};
-
-export const parseTargetSelection = (argv) => {
+  if (!values.all && !names.length)
+    throw new Error("Choose --all or --targets.");
+  const targetNames = values.all ? orderedTargetNames : [...new Set(names)];
+  targetNames.forEach(getTarget);
   assertReleaseTargetCoverage();
+  return { ...values, targetNames };
+}
 
-  const targets = [];
-  let all = false;
-
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (arg === "--all") {
-      all = true;
-      continue;
-    }
-
-    if (arg === "--target" || arg === "--targets") {
-      const value = argv[index + 1];
-      if (!value) {
-        throw new Error(`Missing value for ${arg}`);
-      }
-      targets.push(
-        ...value
-          .split(",")
-          .map((item) => item.trim())
-          .filter(Boolean),
-      );
-      index += 1;
-      continue;
-    }
-
-    if (arg.startsWith("--target=") || arg.startsWith("--targets=")) {
-      const value = arg.split("=")[1] ?? "";
-      targets.push(
-        ...value
-          .split(",")
-          .map((item) => item.trim())
-          .filter(Boolean),
-      );
-    }
-  }
-
-  const selected = all ? orderedTargetNames : targets;
-  const deduped = Array.from(new Set(selected));
-  deduped.forEach(getTarget);
-
-  if (deduped.length === 0) {
-    throw new Error(
-      "Select at least one release target with --target or use --all.",
-    );
-  }
-
-  return deduped;
-};
-
-export const collectPublishDependencies = (targetName) => {
-  const packageJson = readTargetPackageJson(targetName);
-  const dependencyFields = [
-    packageJson.dependencies,
-    packageJson.optionalDependencies,
-    packageJson.peerDependencies,
-  ].filter(Boolean);
-
-  return dependencyFields.flatMap((field) =>
-    Object.keys(field).filter((depName) => depName in releaseTargets),
+export function sortNpmTargetsForPublish(targetNames) {
+  const selected = new Set(
+    targetNames.filter((name) => getTarget(name).kind === "npm"),
   );
-};
+  const visiting = new Set();
+  const ordered = new Set();
+  function visit(name) {
+    if (!selected.has(name) || ordered.has(name)) return;
+    if (visiting.has(name)) throw new Error("Dependency cycle at " + name);
+    visiting.add(name);
+    const pkg = readTargetPackageJson(name);
+    for (const field of [
+      "dependencies",
+      "optionalDependencies",
+      "peerDependencies",
+    ]) {
+      Object.keys(pkg[field] ?? {}).forEach(visit);
+    }
+    visiting.delete(name);
+    ordered.add(name);
+  }
+  selected.forEach(visit);
+  return [...ordered];
+}

@@ -1,0 +1,129 @@
+//! Resolve a constructor before checking its fields. A transparent alias
+//! may fix or permute parameters. Infer against its expanded fields, then
+//! instantiate the original declaration to enforce that alias's bounds.
+use src::declarations::abstract_scope
+use src::diagnostics::DiagnosticCode
+use src::ids::{ ModuleId, declaration_id }
+use src::inference::infer
+use src::kinds::TypeKind
+use src::modules::{ resolve, type_index }
+use src::names::{ applied, base_name, bind_names, includes_type, substitute, type_args }
+use src::relations::{ Bindings, pattern }
+use src::source::{ Span, has_name }
+use src::tree::Expr
+use src::types::{
+  TypeDescriptor, Types, describe, descriptor, fail, field_index, instantiate, qualified_variant,
+  type_for
+}
+
+pub obj Constructor { index: i32, shape: TypeDescriptor, params: Array<String>, slots: Bindings }
+
+pub fn constructor(~types: Types, expr: Expr, {
+  module: String, bindings: Bindings, want: String
+}) -> Constructor
+  let root = base_name(expr.name)
+  let context = describe(types, want)
+  let blank = descriptor("", kind: TypeKind::Record {}, name: "")
+  if root == "":
+    return known(if context.kind is TypeKind::Record then: context else: blank)
+  let path = resolve(types.graph, ModuleId { path: module }, name: root)
+  let variant = qualified_variant(~types, expr.name, path: path, module: module, span: expr.span, bindings: bindings)
+  if variant != "":
+    return known(describe(types, variant))
+  let index = type_index(types.graph, path)
+  if index < 0:
+    fail(~types, expr.span, code: DiagnosticCode::Resolve {}, message: "Unknown type " + root)
+    return known(blank)
+  let decl = types.graph.declarations.at(index)
+  if decl.generics.names.is_empty() or not type_args(expr.name).is_empty():
+    let ty = type_for(~types, expr.name, module: module, span: expr.span, bindings: bindings)
+    return known(describe(types, ty))
+
+  // Keep type variables and provisional layouts out of the emitted program.
+  var trial = types
+  let scope = abstract_scope(~trial, decl, index: index)
+  var params = Array<String>()
+  for name in decl.generics.names:
+    params.push(scope[name] ?? "never")
+  let ty = instantiate(~trial, declaration_id(index), args: params, span: expr.span)
+  types.diagnostics = trial.diagnostics
+  let shape = describe(trial, ty)
+  if not (shape.kind is TypeKind::Object):
+    return known(shape)
+  let choices = if context.kind is TypeKind::Union then: context.variants else: [want]
+  var selected = ""
+  for choice in choices:
+    let candidate = describe(types, choice)
+    if candidate.origin != shape.origin:
+      continue
+    var slots = Dict<String, String>()
+    infer(~slots, types, formal: ty, actual: choice, generics: params)
+    if slots.len() != params.len() or substitute(ty, slots) != choice:
+      continue
+    if selected != "":
+      selected = ""
+      break
+    selected = choice
+  if selected != "":
+    var bindings = Dict<String, String>()
+    infer(~bindings, types, formal: ty, actual: selected, generics: params)
+    let plan = Constructor { index, shape, params, slots: bindings }
+    return known(specialize(~types, plan, span: expr.span))
+  Constructor { index, shape, params, slots: Dict<String, String>() }
+
+fn known(shape: TypeDescriptor) -> Constructor
+  Constructor { index: -1, shape, params: [], slots: Dict<String, String>() }
+
+pub fn specialize(~types: Types, plan: Constructor, { span: Span }) -> TypeDescriptor
+  if plan.index < 0:
+    return plan.shape
+  var args = Array<String>()
+  for slot in plan.params:
+    if not plan.slots.contains(slot):
+      fail(~types, span, message: "Cannot infer type arguments for " + types.graph.declarations.at(plan.index).name)
+      return plan.shape
+    args.push(plan.slots[slot] ?? "never")
+  let id = instantiate(~types, declaration_id(plan.index), args: args, span: span)
+  describe(types, id)
+
+pub fn include_field(~plan: Constructor, types: Types, { name: String, actual: String }) -> void
+  if plan.params.len() == plan.slots.len():
+    return
+  let index = field_index(plan.shape, name)
+  if index < 0:
+    return
+  let field = plan.shape.fields.at(index)
+  var ty = actual
+  if field.optional:
+    if ty == "None":
+      return
+    if has_name(["Optional", "Some"], base_name(ty)):
+      ty = type_args(ty).at(0)
+  let owner = types.graph.declarations.at(plan.shape.origin)
+  let raw = owner.params.at(index).ty
+  let expanded = pattern(types.graph, owner, raw: raw)
+  let formal = substitute(expanded, bind_names(owner.generics.names, plan.shape.args))
+  infer(~plan.slots, types, formal: formal, actual: ty, generics: plan.params)
+
+pub fn field_hint(~types: Types, plan: Constructor, {
+  index: i32, span: Span, module: String
+}) -> String
+  let ty = plan.shape.fields.at(index).ty
+  if plan.index < 0:
+    return ty
+  let resolved = substitute(ty, plan.slots)
+  if types.table.contains(resolved):
+    return resolved
+  for variable in plan.params:
+    if includes_type(resolved, variable):
+      if base_name(resolved) != "#fn":
+        return ""
+      var parts = Array<String>()
+      for part in type_args(resolved):
+        var known = true
+        for input in plan.params:
+          if includes_type(part, input):
+            known = false
+        parts.push(if known then: part else: "#infer")
+      return applied("#fn", parts)
+  type_for(~types, resolved, module: module, span: span)

@@ -1,0 +1,158 @@
+//! Body dependencies refer to the unpruned function queue. A declaration
+//! can own several specializations. Invalidate them all, then propagate
+//! backwards through calls, constants, closures and dispatch witnesses.
+use src::call_graph::{ Edge, activate, body, call_edge, empty_seeds, solve }
+use src::context::{ Target, World }
+use src::ids::{ FunctionId, ModuleId, function_id }
+use src::kinds::{ DeclKind, ExprKind, InstructionKind }
+use src::modules::{ declarations, resolve, type_index }
+use src::names::primitive
+use src::program::{ FunctionView, IR, ProgramCodegenView }
+use src::revisions::DeclarationKey
+use src::tree::{ Decl, Expr }
+
+pub obj Dependencies {
+  origins: Array<i32>, edges: Array<Edge>, live: Array<i32>,
+  reusable: Array<bool>, functions: Array<FunctionView>, independent: Dict<DeclarationKey, i32>
+}
+
+pub fn dependencies(w: World, view: ProgramCodegenView, {
+  fixed: i32, keys: Array<DeclarationKey>
+}) -> Dependencies
+  var origins = Array<i32>(capacity: w.targets.len())
+  var edges = Array<Edge>()
+  var live = Array<i32>(capacity: w.targets.len())
+  var reusable = Array<bool>(capacity: fixed)
+  var independent = Dict<DeclarationKey, i32>()
+  var visible = 0
+  var i = -1
+  for f in w.functions:
+    i += 1
+    let target = w.targets.at(i)
+    origins.push(target.origin)
+    if visible < view.functions.len() and view.functions.at(visible).id == f.id:
+      live.push(visible)
+      visible += 1
+    else:
+      live.push(-1)
+    let caller = function_id(i)
+    if target.origin < 0 and w.parents.at(i) >= 0:
+      edges.push(call_edge(caller, function_id(w.parents.at(i))))
+    let pure = collect(~edges, f.body, caller: caller, w: w, fixed: fixed)
+    if i < fixed:
+      let eligible = pure and f.effects.is_empty() and simple(target) and
+        closed_body(~edges, target.decl.body, caller: caller, owner: target.decl, w: w)
+      reusable.push(eligible)
+      if eligible and independent_body(target.decl.body):
+        independent[keys.at(target.origin)] = i
+  assert(visible == view.functions.len())
+  Dependencies { origins, edges, live, reusable, functions: w.functions, independent }
+
+pub fn invalidated(deps: Dependencies, declarations: Set<i32>) -> Array<bool>
+  var seeds = empty_seeds()
+  var i = 0
+  for origin in deps.origins:
+    if declarations.contains(origin):
+      activate(~seeds, body(function_id(i)))
+    i += 1
+  solve(deps.edges, seeds, functions: i, size: i)
+
+// Replay only bodies whose complete inputs are in the signature pass.
+// A new nominal, inferred result, handler, closure, witness or specialized
+// callee may allocate a queue slot as a side effect of checking a body.
+// Recheck those bodies in order so their IDs always match a fresh build.
+fn simple(target: Target) -> bool
+  let d = target.decl
+  if target.origin < 0 or not (d.kind is DeclKind::Function) or d.owner != "" or
+    not d.generics.names.is_empty() or not d.attributes.is_empty() or not d.row.is_empty() or
+    not primitive(d.result) or d.result != target.result:
+    return false
+  for param in d.params:
+    if param.optional or param.mutable or not primitive(param.ty) or not (param.initial.kind is ExprKind::Missing):
+      return false
+  true
+
+fn literal(value: Expr) -> bool
+  value.kind is ExprKind::Number | ExprKind::Boolean | ExprKind::StringLiteral | ExprKind::Void
+
+// For a closed body the only free names are the calls checked below.
+// A primitive expression over its parameters can even cross a change
+// of binding environment when its exact syntax and signature survive.
+fn independent_body(value: Expr) -> bool
+  if value.kind is ExprKind::Call:
+    return false
+  for child in value.items:
+    if not independent_body(child):
+      return false
+  true
+
+fn closed_body(~edges: Array<Edge>, value: Expr, { caller: FunctionId, owner: Decl, w: World }) -> bool
+  let kind = value.kind
+  if literal(value):
+    return true
+  if kind is ExprKind::Name:
+    for param in owner.params:
+      if value.name == param.name:
+        return true
+    return false
+  if not (kind is ExprKind::Call | ExprKind::Block | ExprKind::If | ExprKind::Unary | ExprKind::Binary | ExprKind::Return):
+    return false
+  var start = 0
+  if kind is ExprKind::Call:
+    start = 1
+    let callee = value.items.at(0)
+    if not (callee.kind is ExprKind::Name) or callee.name.contains("<"):
+      return false
+    let graph = w.types.graph
+    let symbol = resolve(graph, ModuleId { path: owner.module }, name: callee.name)
+    // Include rejected candidates, not just the target in the final IR.
+    // A newly visible alias/overload clears the binding snapshot. An
+    // operation alias or constructor may also allocate a type while probing.
+    if graph.operations.contains(symbol.key) or type_index(graph, symbol) >= 0:
+      return false
+    let options = declarations(graph, symbol)
+    if options.is_empty():
+      return false
+    for origin in options:
+      let slot = w.monomorphic[origin] ?? -1
+      if slot < 0 or not simple(w.targets.at(slot)):
+        return false
+      if options.len() > 1:
+        edges.push(call_edge(caller, function_id(slot)))
+  for i in start..<value.items.len():
+    if not closed_body(~edges, value.items.at(i), caller: caller, owner: owner, w: w):
+      return false
+  true
+
+fn collect(~edges: Array<Edge>, value: IR, { caller: FunctionId, w: World, fixed: i32 }) -> bool
+  let kind = value.kind
+  var pure = primitive(value.ty)
+  if kind is InstructionKind::Call:
+    edges.push(call_edge(caller, function_id(value.slot)))
+    pure = pure and value.slot < fixed and simple(w.targets.at(value.slot))
+  else:
+    if kind is InstructionKind::Runtime:
+      if value.name == "closure" or value.name == "constant":
+        edges.push(call_edge(caller, function_id(value.slot)))
+      if value.name == "dispatch":
+        for id in w.dispatches.at(value.slot).table.targets:
+          edges.push(call_edge(caller, function_id(id)))
+      pure = pure and value.name == "copy"
+    else:
+      pure = pure and (kind is InstructionKind::Literal | InstructionKind::Block | InstructionKind::Load |
+        InstructionKind::Unary | InstructionKind::Binary | InstructionKind::Return | InstructionKind::If)
+  for arg in value.args:
+    if not collect(~edges, arg, caller: caller, w: w, fixed: fixed):
+      pure = false
+  pure
+
+// The current queue owns exports and function IDs. Across a changed
+// binding environment only primitive bodies without lookups qualify.
+pub fn reuse(~w: World, slot: i32, { checked: FunctionView }) -> void
+  var target = w.targets.at(slot)
+  target.state = 2
+  w.targets[slot] = target
+  var f = w.functions.at(slot)
+  f.locals = checked.locals
+  f.body = checked.body
+  w.functions[slot] = f

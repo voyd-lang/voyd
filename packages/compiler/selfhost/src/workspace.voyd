@@ -1,0 +1,99 @@
+//! A closed virtual workspace supplies every candidate path up front.
+//! The bound graph is reusable only while that complete set (including
+//! unused files), the runtime library and all name dependencies agree.
+//! Never reuse a negative lookup across host-backed source requests.
+use src::module_syntax::{ ModuleSyntax, ParseCache, module_syntax }
+use src::modules::{ Graph, Request }
+use src::revisions::{ Revision, same_header }
+use src::source::SourceFile
+
+pub obj Revisited { graph: Graph, revision: Revision }
+
+obj Part { module: String, input: i32, first: i32 }
+obj Workspace {
+  entry: String, root: String, paths: Array<String>, library: Array<SourceFile>,
+  graph: Graph, parts: Array<Part>
+}
+let last = Ref<Optional<Workspace>>(None {})
+
+pub fn clear() -> void
+  last.update() do(~slot):
+    slot = None {}
+
+pub fn remember(request: Request, graph: Graph, {
+  library: Array<SourceFile>, syntax: Dict<String, ModuleSyntax>
+}) -> void
+  if not graph.diagnostics.is_empty() or not request.packages.is_empty():
+    return
+  var paths = Array<String>(capacity: request.files.len())
+  var inputs = Dict<String, i32>()
+  for item in request.files:
+    if not inputs.try_insert(item.file, paths.len()):
+      return
+    paths.push(item.file)
+  var modules = Dict<String, String>()
+  for entry in syntax:
+    if not modules.try_insert(entry.value.document.input.file, entry.key):
+      return
+  var parts = Array<Part>(capacity: graph.sources.len())
+  var first = 0
+  for file in graph.sources:
+    let module = modules[file.file] ?? ""
+    if module == "":
+      return
+    let item = syntax[module] ?? panic("Missing module")
+    let input = if graph.trusted.contains(module) then: -1 else: inputs[file.file] ?? -1
+    if input < 0 and not graph.trusted.contains(module):
+      return
+    parts.push(Part { module, input, first })
+    first += item.document.parsed.declarations.len()
+  last.update() do(~slot):
+    slot = Some { value: Workspace { entry: request.entry, root: request.root, paths, library, graph, parts } }
+
+pub fn revisit(~cache: ParseCache, request: Request, { library: Array<SourceFile> }) -> Optional<Revisited>
+  match last.get()
+    Some { value }:
+      clear()
+      if value.entry != request.entry or value.root != request.root or not request.packages.is_empty() or
+        request.files.len() != value.paths.len() or value.library != library:
+        return None {}
+      var i = 0
+      for path in value.paths:
+        if request.files.at(i).file != path:
+          return None {}
+        i += 1
+      cache.current = cache.previous
+      var graph = value.graph
+      var changed = Array<i32>()
+      i = -1
+      for part in value.parts:
+        i += 1
+        let old = value.graph.sources.at(i)
+        if part.input < 0 or old.source == request.files.at(part.input).source:
+          cache.stats.reused += 1
+          cache.unchanged.push(old.file)
+          continue
+        let file = request.files.at(part.input)
+        let previous = cache.previous[part.module] ?? panic("Missing prior syntax")
+        let parsed = previous.document.parsed
+        let syntax = module_syntax(~cache, file, module: part.module, root: previous.root)
+        let next = syntax.document.parsed
+        if not next.diagnostics.is_empty() or syntax.references != previous.references or
+          next.no_prelude != parsed.no_prelude or next.doc != parsed.doc or
+          next.declarations.len() != parsed.declarations.len():
+          return None {}
+        graph.sources[i] = file
+        let prefix = syntax.document.reused_prefix
+        let suffix = syntax.document.reused - prefix
+        for n in prefix..<(next.declarations.len() - suffix):
+          let d = next.declarations.at(n)
+          if not same_header(parsed.declarations.at(n), d):
+            return None {}
+          graph.declarations[part.first + n] = d
+          changed.push(part.first + n)
+      var next = value
+      next.graph = graph
+      last.update() do(~slot):
+        slot = Some { value: next }
+      Some { value: Revisited { graph, revision: Revision { compatible: true, changed } } }
+    None: None {}

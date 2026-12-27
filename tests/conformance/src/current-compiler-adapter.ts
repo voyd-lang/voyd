@@ -1,4 +1,12 @@
-import { createSdk, type EffectHandler } from "@voyd-lang/sdk";
+import {
+  grant,
+  VoydPanic,
+  type CompileOptions,
+  type CompileResult,
+  type EffectHandler,
+} from "@voyd-lang/sdk";
+import { CancelledRunError } from "@voyd-lang/sdk/js-host";
+import { loadSelfHostedCompiler } from "@voyd-lang/sdk/selfhost";
 import type {
   ConformanceCompileResult,
   ConformanceCompilerAdapter,
@@ -6,10 +14,24 @@ import type {
   ConformanceHostInteraction,
 } from "./compiler-adapter.js";
 
-export const createCurrentCompilerAdapter = (): ConformanceCompilerAdapter => {
-  const sdk = createSdk();
+export const createCurrentCompilerAdapter =
+  async (): Promise<ConformanceCompilerAdapter> =>
+    createSdkCompilerAdapter(await loadSelfHostedCompiler());
 
+/** Keep host behavior and diagnostics identical across compiler stages. */
+export function createSdkCompilerAdapter(sdk: {
+  compile(request: CompileOptions): Promise<CompileResult<unknown>>;
+}): ConformanceCompilerAdapter {
   return {
+    async measure({ source, entryName, args, optimize }) {
+      const result = await sdk.compile({ source, optimize, instrument: true });
+      if (!result.success)
+        throw new Error(result.diagnostics.map((d) => d.message).join("\n"));
+      const report = await result.measure({ entryName, args });
+      if (typeof report.value !== "number")
+        throw new TypeError("Expected numeric measurement result");
+      return { ...report, value: report.value };
+    },
     async compile(request): Promise<ConformanceCompileResult> {
       const result = await sdk.compile(request);
       if (!result.success) {
@@ -30,19 +52,35 @@ export const createCurrentCompilerAdapter = (): ConformanceCompilerAdapter => {
         program: {
           async run({ entryName, host }) {
             const interactions: ConformanceHostInteraction[] = [];
-            const handlersByLabelSuffix = Object.fromEntries(
-              Object.entries(host?.effects ?? {}).map(([label, response]) => [
-                label,
-                createEffectHandler({ label, response, interactions }),
-              ]),
-            );
-
+            const owner = new AbortController();
             try {
+              const grants = Object.entries(host?.effects ?? {}).map(
+                ([label, response]) => {
+                  // Portable fixtures name a trait and member. Resolve this
+                  // pair only inside the selected entry, then grant the ID.
+                  const matches = result
+                    .inspect({ entryName })
+                    .operations.filter(
+                      (op) =>
+                        op.label.split("::").slice(-2).join("::") === label,
+                    );
+                  if (matches.length !== 1)
+                    throw new Error("Expected one operation for " + label);
+                  return grant.handler(
+                    matches[0]!.id,
+                    createEffectHandler({
+                      label,
+                      response,
+                      interactions,
+                      owner,
+                    }),
+                  );
+                },
+              );
               const value = await result.run({
                 entryName,
-                ...(Object.keys(handlersByLabelSuffix).length > 0
-                  ? { handlersByLabelSuffix }
-                  : {}),
+                grants,
+                signal: owner.signal,
               });
               return { success: true, value, interactions };
             } catch (error) {
@@ -57,44 +95,61 @@ export const createCurrentCompilerAdapter = (): ConformanceCompilerAdapter => {
       };
     },
   };
-};
+}
 
 const createEffectHandler = ({
   label,
   response,
   interactions,
+  owner,
 }: {
+  owner: AbortController;
   label: string;
   response: ConformanceEffectResponse;
   interactions: ConformanceHostInteraction[];
 }): EffectHandler =>
   ((
     control: {
+      signal: AbortSignal;
       resume(value?: unknown): unknown;
       end(value?: unknown): unknown;
     },
     ...args: unknown[]
   ) => {
     interactions.push({ kind: "effect", label, args });
-    return control[response.action](response.value);
+    if (response.cancelAt === interactions.length) {
+      owner.abort("cancelled at host wait");
+      if (control.signal.aborted) return new Promise(() => {});
+    }
+    const answer = control[response.action](response.value);
+    return response.cancelAt === undefined ? answer : Promise.resolve(answer);
   }) as EffectHandler;
 
 export const normalizeRuntimeTrap = (
   error: unknown,
-): { name: string; message: string } => {
-  if (!(error instanceof WebAssembly.RuntimeError)) {
-    throw error;
+): {
+  name: string;
+  message: string;
+  suppressed?: string[];
+  span?: { file: string; start: number; end: number };
+} => {
+  if (error instanceof VoydPanic || error instanceof CancelledRunError) {
+    return {
+      name: error.name,
+      message: error.message,
+      span: error instanceof VoydPanic ? error.span : undefined,
+      ...(error.suppressed.length
+        ? {
+            suppressed: error.suppressed.map((e) =>
+              e instanceof Error ? e.message : String(e),
+            ),
+          }
+        : {}),
+    };
   }
-  const panic = (
-    error as WebAssembly.RuntimeError & {
-      voyd?: {
-        panic?: { status: "available"; message: string } | { status: string };
-      };
-    }
-  ).voyd?.panic;
-  const message =
-    panic?.status === "available" && "message" in panic
-      ? panic.message
-      : error.message;
-  return { name: error.name, message };
+  if (error instanceof WebAssembly.RuntimeError)
+    return { name: error.name, message: error.message };
+  throw error;
 };
+
+export const createConformanceCompilerAdapter = createCurrentCompilerAdapter;

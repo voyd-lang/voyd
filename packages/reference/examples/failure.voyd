@@ -1,0 +1,26 @@
+obj FileError {}
+obj ParseError {}
+
+fn read_config(path: String) -> Result<String, FileError>
+  if path == "":
+    return Err { error: FileError {} }
+  Ok { value: "80" }
+
+fn parse_port(text: String) -> Result<i32, ParseError>
+  if text == "80":
+    return Ok { value: 80 }
+  Err { error: ParseError {} }
+
+// #region config
+type ConfigError = FileError | ParseError
+
+fn read_port(path: String) -> Result<i32, ConfigError>
+  let text = read_config(path)?
+  let port = parse_port(text)?
+  Ok { value: port }
+// #endregion
+
+test "propagate the first failure":
+  match read_port("")
+    Err { error }: assert(error is FileError)
+    Ok: assert(false)

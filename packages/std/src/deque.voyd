@@ -1,56 +1,43 @@
-//! Double-ended queue built on top of `std::array::Array`.
-//! Front operations are convenient but shift storage, so they are not constant-time.
+//! A double-ended queue with independent value snapshots.
 
-use std::array::Array
-use std::optional::types::Option
-
-/// A double-ended queue.
-///
-/// Example:
-/// `let ~queue = Deque<i32>::init()`
-/// `queue.push_back(1)`
-/// `queue.push_front(0)`
-pub obj Deque<T> {
-  storage: Array<T>
-}
+/// A Sequence<T> supporting insertion and removal at both ends.
+/// Iteration and equality follow logical order from front to back.
+@intrinsic(id: "deque")
+pub obj Deque<T> {}
 
 impl<T> Deque<T>
-  /// Creates an empty deque.
-  api fn init() -> Deque<T>
-    Deque<T> { storage: Array<T>::init() }
+  /// Construct an empty queue.
+  @intrinsic(id: "deque_new")
+  fn init() -> Deque<T>
 
-  /// Returns the number of values.
-  api fn len(self) -> i32
-    self.storage.len()
+  /// Count the stored values.
+  @intrinsic(id: "deque_len")
+  fn len(self) -> i32
 
-  /// Returns true when the deque is empty.
-  api fn is_empty(self) -> bool
-    self.storage.is_empty()
+  /// Check whether the queue has no elements.
+  fn is_empty(self) -> bool
+    self.len() == 0
 
-  /// Pushes `value` to the front.
-  api fn push_front(~self, value: T) -> void
-    self.storage.insert(value, at: 0)
+  /// Read the first item without removing it, or None when empty.
+  @intrinsic(id: "deque_front")
+  fn front(self) -> Optional<T>
 
-  /// Pushes `value` to the back.
-  api fn push_back(~self, value: T) -> void
-    self.storage.push(value)
+  /// Read the last item without removing it, or None when empty.
+  @intrinsic(id: "deque_back")
+  fn back(self) -> Optional<T>
 
-  /// Pops and returns the front value.
-  api fn pop_front(~self) -> Option<T>
-    self.storage.remove(0)
+  /// Add an element before the previous front.
+  @intrinsic(id: "deque_push_front")
+  fn push_front(~self, value: T) -> void
 
-  /// Pops and returns the back value.
-  api fn pop_back(~self) -> Option<T>
-    self.storage.pop()
+  /// Add an element after the previous back.
+  @intrinsic(id: "deque_push_back")
+  fn push_back(~self, value: T) -> void
 
-  /// Returns the front value without removing it.
-  api fn front(self) -> Option<T>
-    self.storage.get(0)
+  /// Remove the first element, if present.
+  @intrinsic(id: "deque_pop_front")
+  fn pop_front(~self) -> Optional<T>
 
-  /// Returns the back value without removing it.
-  api fn back(self) -> Option<T>
-    self.storage.get(-1)
-
-  /// Removes all values.
-  api fn clear(~self) -> void
-    self.storage.clear()
+  /// Remove the last element, if present.
+  @intrinsic(id: "deque_pop_back")
+  fn pop_back(~self) -> Optional<T>

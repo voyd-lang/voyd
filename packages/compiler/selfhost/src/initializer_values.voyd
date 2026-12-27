@@ -1,0 +1,63 @@
+//! Track callable values only while resolving potential initializer cycles.
+//! Multiple branches may preserve the same value. Join by value (Ref by
+//! identity), so repeated branches never double the list of candidates.
+use src::ids::FunctionId
+use src::kinds::InstructionKind
+use src::program::IR
+use src::source::decimal
+
+pub union Origin
+  Callback { target: FunctionId, captures: Array<Array<Origin>> }
+  Witness { name: String, payload: Array<Origin> }
+  Fields { labels: Array<String>, items: Array<Array<Origin>> }
+  Cell { contents: Ref<Array<Origin>> }
+  Lens { parents: Array<Origin>, label: String }
+
+pub fn include(~dest: Array<Origin>, values: Array<Origin>) -> void
+  for value in values:
+    if not dest.contains(value):
+      dest.push(value)
+
+pub fn dereference(values: Array<Origin>) -> Array<Origin>
+  var result = Array<Origin>()
+  for item in values:
+    match item
+      Cell { contents }: include(~result, contents.get())
+      Lens { parents, label }: include(~result, field(parents, label))
+      else: include(~result, [item])
+  result
+
+pub fn field(values: Array<Origin>, label: String) -> Array<Origin>
+  var result = Array<Origin>()
+  for item in dereference(values):
+    if item is Origin::Witness:
+      include(~result, item.payload)
+    if item is Origin::Fields:
+      for i in 0..<item.items.len():
+        if (item.labels[i] ?? decimal(i)) == label:
+          include(~result, item.items.at(i))
+  result
+
+// Reconstruct the written path back to the cell. Earlier snapshots keep
+// their own fields. Other branches may still observe the original value.
+pub fn write(places: Array<Origin>, updated: Array<Origin>) -> void
+  if updated.is_empty():
+    return
+  for place in places:
+    if place is Origin::Cell:
+      place.contents.update() do(~values):
+        include(~values, updated)
+    if place is Origin::Lens:
+      write(place.parents, [Origin::Fields { labels: [place.label], items: [updated] }])
+
+// An array literal has a known layout. Updates and dynamic indices can
+// refer to any element, so retain every possible target in those cases.
+pub fn elements(values: Array<Origin>, site: IR) -> Array<Origin>
+  var result = Array<Origin>()
+  let exact = site.name == "array_at" and site.args.at(1).kind is InstructionKind::Literal
+  for item in dereference(values):
+    if item is Origin::Fields:
+      for i in 0..<item.items.len():
+        if not exact or not item.labels.is_empty() or site.args.at(1).bits == to_i64(i):
+          include(~result, item.items.at(i))
+  result

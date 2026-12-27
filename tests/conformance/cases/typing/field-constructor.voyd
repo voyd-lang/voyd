@@ -1,0 +1,7 @@
+type Coordinates = { x: i32, y: i32 }
+obj Position { x: i32, y: i32 }
+
+pub fn main() -> i32
+  let coords: Coordinates = { x: 1, y: 2 }
+  let position = Position(coords)
+  position.x

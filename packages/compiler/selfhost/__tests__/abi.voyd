@@ -1,0 +1,81 @@
+//! Public entries for inspecting the raw Wasm boundary and the GC runtime.
+
+@effect(id: "test.input")
+trait Input
+  @operation(id: "test.input.ask")
+  resume fn ask(self, n: i32, s: String, wide: i64, ready: bool) -> i32
+  @operation(id: "test.input.seed")
+  resume fn seed(self, n: i32) -> i32
+  @operation(id: "test.input.step")
+  resume fn step(self, n: i32) -> i32
+
+pub fn perform_op(): Input -> i32
+  Input::ask(-7, "字", 1152921504606846979i64, true) + 1
+
+pub fn local(n: i32): Input -> i32
+  var item = Input::seed(n)
+  item = if item > 0:
+    item = Input::step(item)
+    item + 1
+  else:
+    0
+  item
+
+fn bump(~n: i32) -> void
+  n += 1
+
+pub fn caller() -> i32
+  var x = 1
+  var y = 10
+  y = if y > 0:
+    bump(~x)
+    x + y
+  else:
+    0
+  y + x
+
+pub fn rotate(n: i32, a: i32, b: i32) -> i32
+  if n == 0:
+    return a
+  rotate(n - 1, b, a)
+
+pub fn ordinary(n: i32, a: i32, b: i32) -> i32
+  if n == 0:
+    return a
+  ordinary(n - 1, b, a) + 1
+
+pub fn run(n: i32) -> void
+  if n == 0:
+    return
+  run(n - 1)
+
+pub fn check(n: i32) -> bool = n == 0 or check(n - 1)
+
+fn stop() -> never = panic("stop")
+pub fn guard(ok: bool) -> i32 = if ok then: 42 else: stop()
+
+pub fn add(a: i64, b: i64) -> i64 = a + b
+pub fn subtract(a: i64, b: i64) -> i64 = a - b
+pub fn multiply(a: i64, b: i64) -> i64 = a * b
+pub fn divide(a: i64, b: i64) -> i64 = a / b
+pub fn remainder(a: i64, b: i64) -> i64 = a % b
+
+obj A { value: i32, witness: i32 }
+obj B { value: i32, witness: i32 }
+trait Base
+  fn read(self) -> i32
+impl Base for A
+  fn read(self) -> i32 = self.witness
+impl Base for B
+  fn read(self) -> i32 = self.witness
+trait View
+  fn get(self) -> i32
+impl View for Base
+  fn get(self) -> i32 = self.read()
+
+pub fn first() -> Base = A { value: 1, witness: 2 }
+pub fn other() -> Base = B { value: 3, witness: 4 }
+pub fn wrap(item: Base) -> View = item
+pub fn read(item: View) -> i32 = item.get()
+pub fn write(~a: A) -> void
+  bump(~a.value)

@@ -1,309 +1,311 @@
----
-order: 16
----
+# Using the SDK
 
-# SDK
+Use the JavaScript SDK when your application needs to compile Voyd, call a
+function or run tests. Your JavaScript program is the **host**. It chooses
+which services the Voyd code can use.
 
-Use the SDK when you want to compile, run, or test Voyd code from JavaScript or
-TypeScript.
+## Compile and call a function
 
-## Installation
+These examples use TypeScript, ES modules and Node 26. To use the version
+in this checkout, run `npm ci` and `npm run build` at the repository root.
+Save the first example there as `double.ts` and run `node double.ts`.
+Later examples reuse the imports and `sdk` from this one.
 
-```bash
-npm i @voyd-lang/sdk
-```
-
-## Node usage
-
-```ts
-import { createSdk } from "@voyd-lang/sdk";
+<!-- example: sdk.ts#double -->
+```typescript
+import { createSdk, grant } from "@voyd-lang/sdk";
 
 const sdk = createSdk();
-const result = await sdk.compile({
-  source: `pub fn main() -> i32
-  42
-`,
+const program = await sdk.compile({
+  source: "pub fn double(n: i32) -> i32 = n * 2",
 });
 
-if (!result.success) {
-  console.error(result.diagnostics);
+if (program.success) {
+  console.log(await program.run({ entryName: "double", args: [21] }));
 } else {
-  const output = await result.run<number>({ entryName: "main" });
-  console.log(output);
+  for (const { message, span } of program.diagnostics) {
+    console.error(span.file, span.start, message);
+  }
 }
 ```
 
-Compile from files by passing `entryPath`.
+The result is `42`. `compile` returns diagnostics if the source fails to
+compile. On success, `run` calls the `pub` function named by `entryName`.
+You can call it again with different `args`. Calls share compiled instructions
+and each gets a fresh WebAssembly instance. Use `program.wasm` to save the
+bytes or `sdk.run({ wasm, entryName: "double", args: [21] })` to run saved bytes.
 
-```ts
-import { createSdk } from "@voyd-lang/sdk";
+Arguments and results are checked against their Voyd types. For instance,
+`i32` maps to a JavaScript `number`, `i64` and `u64` use `bigint`, and
+`Bytes` uses `Uint8Array`. Use [typed data](language.md#data-and-host-interop)
+for records and unions.
 
-const sdk = createSdk();
-const result = await sdk.compile({
-  entryPath: "./src/main.voyd",
-  optimizationLevel: "balanced",
-});
-```
+## Choosing source files
 
-`optimizationLevel` accepts:
+Use `source` for a single string. In Node, pass `entryPath` alone to read a
+file from disk. A directory named `src` enclosing the entry is the default
+source root. Without one, the entry's directory is the root. Set `roots.src`
+to override it.
 
-- `"none"` (the default): no semantic optimizer or Binaryen optimization
-- `"balanced"`: Voyd semantic optimization plus Binaryen's standard profile
-- `"release"`: semantic optimization plus the aggressive release profile
+Supply `files` for an in-memory project. Paths are relative to the source
+root. For example, `src::geometry` resolves to `geometry.voyd` here.
 
-The older `optimize` boolean remains compatible: `true` maps to `"release"`
-and `false` maps to `"none"`. If both are supplied, `optimizationLevel` wins.
-Raw Binaryen pass configuration is intentionally not public SDK API.
-
-## Compiler cache lifetime
-
-Use the default `memory` cache when one SDK instance compiles successive
-versions of a program, such as an editor worker. It reuses unchanged dependency
-semantics within that SDK instance.
-
-For a one-shot command or request, disable the cache explicitly:
-
-```ts
-const sdk = createSdk({ compilerCache: "none" });
-```
-
-## Typed JavaScript boundary exports
-
-SDK builds automatically expose boundary-compatible public Voyd functions
-through the existing host and compiled-result run APIs. JavaScript callers pass
-plain JS values; the host validates and encodes them at the Wasm boundary.
-Primitive-only signatures use a validated direct Wasm call and do not pull in
-the serialized boundary runtime. Strings, arrays, records, and unions continue
-to use the serialized boundary ABI.
-
-```ts
-const result = await sdk.compile({
-  source: `use std::array::Array
-use std::enums::{ enum }
-use std::string::type::String
-
-obj Point {
-  x: i32,
-  y: i32
-}
-
-enum LookupResult
-  Found { value: String }
-  Missing
-
-pub fn translate(point: Point, dx: i32, dy: i32) -> Point
-  Point { x: point.x + dx, y: point.y + dy }
-
-pub fn get_point() -> { x: i32, y: i32 }
-  { x: 1, y: 2 }
-
-pub fn lookup(key: String) -> LookupResult
-  if key == "name" then:
-    LookupResult::Found { value: "Ada" }
-  else:
-    LookupResult::Missing {}
-
-pub fn sum_values(values: Array<i32>) -> i32
-  var index = 0
-  var total = 0
-  while index < values.len():
-    total = total + values.at(index)
-    index = index + 1
-  total
-`,
-});
-
-if (result.success) {
-  await result.run({ entryName: "translate", args: [{ x: 1, y: 2 }, 10, 20] });
-  // { x: 11, y: 22 }
-
-  await result.run({ entryName: "get_point" });
-  // { x: 1, y: 2 }
-
-  await result.run({ entryName: "lookup", args: ["name"] });
-  // { tag: "Found", value: "Ada" }
-
-  await result.run({ entryName: "sum_values", args: [[1, 2, 3]] });
-  // 6
-}
-```
-
-Supported DTO shapes include booleans, numeric primitives, strings, arrays,
-records/objects with public boundary-compatible fields, structural records, and
-named enum/union variants represented in JS as `{ tag: "Variant", ...fields }`.
-`f32` and `f64` values accept any JavaScript number, including `NaN` and
-`Infinity`; integer values must be finite and in range.
-Unsupported public functions are skipped in automatic mode. Explicit requests
-can surface diagnostics:
-
-```ts
-await sdk.compile({
-  source: `${source}
-pub fn call_callback(callback: fn() -> i32) -> i32
-  callback()
-`,
-  boundaryExports: {
-    mode: "only",
-    include: ["call_callback"],
-    onUnsupported: "diagnostic",
+<!-- example: sdk.ts#project -->
+```typescript
+const project = await sdk.compile({
+  entryPath: "main.voyd",
+  files: {
+    "geometry.voyd": "pub fn area(w: i32, h: i32) -> i32 = w * h",
+    "main.voyd": `use src::geometry::area
+pub fn main() -> i32 = area(6, 7)`,
   },
 });
-```
 
-Disable automatic boundary generation when raw Wasm calling conventions are
-preferred over JavaScript validation and DTO conversion.
-
-```ts
-const result = await sdk.compile({
-  source,
-  boundaryExports: false,
-});
-```
-
-Raw Wasm exports remain available through `host.instance.exports`. Typed SDK
-calls use the module's negotiated host transport and ABI-v2 frames. The
-transport is not an application MessagePack or JSON API, and its bytes are not
-a supported interop surface.
-
-Raw Wasm GC objects and closures are opaque boundary handles. A host may retain
-them and pass the same reference back to Voyd exports, but inspecting their
-fields, invoking embedded function references, constructing compatible GC
-values, or reflecting on their runtime types is outside the supported ABI.
-
-## Module roots and package resolution
-
-`createSdk().compile(...)` accepts `roots` when you need to override module
-resolution. In Node builds, the SDK also searches `node_modules` directories
-from the source root up to the filesystem root.
-
-```ts
-const result = await sdk.compile({
-  entryPath: "./src/main.voyd",
-  roots: {
-    src: "./src",
-    pkgDirs: ["./vendor_pkgs"],
-  },
-});
-```
-
-## Running effectful programs
-
-Compiled results expose effect metadata and accept host handlers.
-
-```ts
-const result = await sdk.compile({
-  source: `@effect(id: "com.example.async")
-eff Async
-  @operation(id: "await-i32")
-  await(resume, value: i32) -> i32
-
-pub fn main(): Async -> i32
-  Async::await(2) + 1
-`,
-});
-
-if (result.success) {
-  const output = await result.run<number>({
-    entryName: "main",
-    handlers: {
-      "com.example.async::await-i32": ({ resume }, value) =>
-        resume(Number(value) + 10),
-    },
-  });
+if (project.success) {
+  console.log(await project.run({ entryName: "main" })); // 42
 }
 ```
 
-`@operation(id: "...")` makes the second handler-key segment stable across
-source renames. Without an operation ID, use the operation name instead. An
-overloaded operation without explicit IDs requires a legacy signature-hash key;
-name-only registration is intentionally ambiguous.
+A `source` string overrides the corresponding entry in `files`. In-memory
+builds have no implicit disk lookup. To resolve `pkg::math`, provide a package
+root such as `packages: { math: "vendor/math/src" }` containing `pkg.voyd`.
 
-## External package adapters
+## Using a browser
 
-Pass adapters explicitly when embedding a mixed Voyd/host-language package:
+Import `createSdk` and `grant` from `@voyd-lang/sdk/browser` with an ES
+module bundler. Supply source strings or a file map. The engine needs
+WebAssembly garbage collection and tail calls. For an editor like the
+[playground](/playground), create the SDK and compile inside a module worker
+so the page can respond to input during compilation. Send the results your
+UI needs back to the page. The browser entry has no HTTP listener.
 
-```ts
-import markdownAdapter from "@voyd-lang/markdown/adapter";
+This standalone browser module exports the result, `42`. You can import
+`answer` from it to display the value on a page.
 
-if (result.success) {
-  const html = await result.run({
-    entryName: "main",
-    adapters: [markdownAdapter],
-  });
-}
-```
-
-Node applications can discover the providers declared by installed packages:
-
-```ts
-import { loadVoydPackageAdapters } from "@voyd-lang/sdk";
-
-const adapters = await loadVoydPackageAdapters({
-  wasm: result.wasm,
-  startDir: process.cwd(),
-});
-```
-
-The Node SDK does this automatically when `result.run(...)` is called without
-an `adapters` option. Pass an explicit list to control linking yourself.
-
-`createVoydHost({ wasm, adapters })` accepts the same descriptors. Browser
-bundlers should use `voyd generate registry` so adapter imports remain static
-and tree-shakeable. See [External Packages](./external-packages.md).
-
-## Discovering and running tests
-
-Set `includeTests: true` to collect tests.
-
-```ts
-const result = await sdk.compile({
-  includeTests: true,
-  source: `test "passes":
-  1
-`,
-});
-
-if (result.success && result.tests) {
-  const summary = await result.tests.run({});
-  console.log(summary);
-}
-```
-
-## Browser usage
-
-The browser entrypoint lives at `@voyd-lang/sdk/browser`.
-
-```ts
+<!-- example: host.ts -->
+```typescript
 import { createSdk } from "@voyd-lang/sdk/browser";
 
 const sdk = createSdk();
 const result = await sdk.compile({
-  source: `pub fn main() -> i32
-  7
-`,
-  optimizationLevel: "balanced",
+  source: "pub fn double(n: i32) -> i32 = n * 2",
+});
+
+if (!result.success) {
+  throw new Error(result.diagnostics.map((d) => d.message).join("\n"));
+}
+
+export const answer = await result.run({
+  entryName: "double",
+  args: [21],
 });
 ```
 
-Browser builds require `source` input. They support the same optimization
-levels and legacy `optimize` switch as Node builds, but not `emitWasmText`.
+## Running tests
 
-## Documentation generation
+Pass `includeTests: true` to compile tests from the entry module. The test
+runner reports each result with its original title. Inspect `summary.results`
+for individual failures and their source locations.
 
-The documentation generator lives at `@voyd-lang/sdk/doc-generation`.
+<!-- example: sdk.ts#tests -->
+```typescript
+const checked = await sdk.compile({
+  source: `fn double(n: i32) -> i32 = n * 2
 
-```ts
-import { generateDocumentation } from "@voyd-lang/sdk/doc-generation";
-
-const { content } = await generateDocumentation({
-  entryPath: "./src/pkg.voyd",
-  format: "html",
+test "double":
+  assert(double(21) == 42)`,
+  includeTests: true,
 });
+
+if (checked.success) {
+  const summary = await checked.runTests();
+  console.log(summary.passed, summary.failed); // 1 0
+}
 ```
 
-## Related entrypoints
+Use `testScope: "all"` to include reachable modules. Compile unrelated
+files as separate entries. To select a test, pass
+`filter: test => test.title === "double"` to `runTests`.
 
-- `@voyd-lang/sdk/browser`
-- `@voyd-lang/sdk/compiler`
-- `@voyd-lang/sdk/doc-generation`
-- `@voyd-lang/sdk/js-host`
+## Debugging
+
+For syntax alone, use `await sdk.parse({ file, source })`. To type check a
+project without generating code, use `await sdk.check({ source })`. For
+editor features such as finding definitions, use the dedicated analyzer.
+In Node it runs synchronously, without loading the WebAssembly backend.
+
+<!-- example: sdk.ts#analysis -->
+```typescript
+import { createAnalysisSession } from "@voyd-lang/sdk/analysis";
+
+const session = createAnalysisSession();
+const snapshot = session.analyze({ source: "fn answer() = missing()" });
+console.log(snapshot.diagnostics[0]?.message);
+session.clear();
+```
+
+Diagnostic spans use UTF-16 offsets, with the end excluded. Use
+`source.slice(span.start, span.end)` on the indicated file to inspect a
+reported expression. For an optimized build set `optimize: true` in the
+compile request. Set `emitWasmText: true` to inspect `program.wasmText`.
+Set `explainCosts: true` to see where the compiler emitted or avoided
+work such as copying a value. Read `program.costs` on success. For observed
+runtime counts, compile with `instrument: true` and call `program.measure`
+with the same arguments as `run`.
+
+## Host access
+
+An [effect](language.md#effects) declares what a Voyd function may ask for.
+A **grant** supplies a host implementation and permits a run to use it.
+An ordinary run can compute, handle operations locally and run child tasks.
+It starts without access to external services.
+
+Here `output::Output` declares that `main` may request output. We give
+`print` a destination by passing `grant.output` a JavaScript callback.
+First we grant it to a single call. Then we create a **sandbox**, a reusable
+set of grants and execution limits.
+
+<!-- example: sdk.ts#output -->
+```typescript
+const message = await sdk.compile({
+  source: `pub fn main(): output::Output -> void
+  print("hello")`,
+});
+
+if (message.success) {
+  const call = { entryName: "main" };
+  const lines: string[] = [];
+  const grants = [grant.output((text) => lines.push(text))];
+  console.log(message.inspect(call).missing);
+  await message.run({ ...call, grants });
+
+  const sandbox = sdk.sandbox({
+    grants,
+    limits: { timeoutMs: 2000, maxTasks: 8, maxOutputBytes: 4096 },
+  });
+  console.log((await sandbox.inspect(message, call)).missing); // []
+  await sandbox.run(message, call);
+  console.log(lines.join("")); // two lines of output
+}
+```
+
+Each run gets a fresh instance and budget. A sandbox keeps its grants fixed.
+The first inspection lists `voyd.std.output.write` as missing. The sandbox
+supplies it, so the second inspection returns `[]`. Inspection reads metadata
+without running the program and includes conditional paths. The host checks
+each actual operation at runtime.
+
+A deadline runs the guest in a disposable worker and can stop a synchronous
+loop. Browser policies must allow blob workers. Host callbacks still run in
+the host's realm. Use trusted adapters, control the compiler inputs and
+arrange a separate memory limit for untrusted workloads.
+
+## Answering an operation
+
+A grant can answer one operation by its exact ID. The program below
+requests a value, continues with the answer and returns `42`.
+
+<!-- example: sdk.ts#operation -->
+```typescript
+const counter = await sdk.compile({
+  source: `@capability(id: "example.counter")
+pub trait Counter
+  fn read(self) -> i32
+
+pub fn main(): Counter -> i32
+  Counter::read() + 1`,
+});
+
+if (counter.success) {
+  const read = grant.handler("example.counter.read", (control) =>
+    control.resume(41),
+  );
+  console.log(await counter.run({ entryName: "main", grants: [read] }));
+}
+```
+
+Return the token from `control.resume` once. A handler can return a promise
+for the token. Pass `control.signal` to cancellable work. For ordinary
+return values, a generated binding can handle resumption for you.
+
+## Cooperative cancellation
+
+Use `const run = program.runManaged({ entryName: "main" })` on a successful
+build that exports `main`. It returns a handle immediately. Save the handle
+so another event can call `run.cancel("stopped")`. Await `run.outcome` to
+receive the result or catch the cancellation.
+
+In process, cancellation interrupts a pending operation. The outcome
+settles after the run finishes its [`finally` blocks](language.md#cleanup-with-finally).
+The host gives cleanup operations a separate live `control.signal`. Bound each
+release operation with its own timeout. For example, a handler using `fetch`
+can pass `AbortSignal.any([control.signal, AbortSignal.timeout(2000)])`.
+A hard worker deadline or terminating an isolated worker can stop execution
+before cleanup runs.
+
+`VoydPanic.suppressed` and `CancelledRunError.suppressed` list additional
+cleanup failures in order. A cancelled child still returns `Cancelled`. The
+host reports its otherwise unobserved cleanup failures through
+`onDetachedFailure` and the run's `detachedFailures`.
+
+## Publishing a capability
+
+If several hosts implement the same service, generate TypeScript bindings
+from a public [trait](language.md#traits). This keeps the handler arguments
+and return types in sync with Voyd. A capability ID identifies the group.
+Each method has its own operation ID, including each overload.
+
+<!-- example: database/pkg.voyd -->
+```voyd
+@capability(id: "example.database")
+pub trait Database
+  @operation(id: ".by_key")
+  fn lookup(self, key: String) -> String
+  @operation(id: ".by_id")
+  fn lookup(self, id: i64) -> String
+```
+
+Save the trait in `src/pkg.voyd`. From the checkout root, generate
+the TypeScript descriptors and handler types.
+
+```bash
+node apps/cli/bin/vt.js generate bindings ./src --out generated/grants.ts
+```
+
+Compile the generated file with your TypeScript project so the import
+below resolves to `generated/grants.js`.
+The relative ID `.by_key` expands to `example.database.by_key`.
+For a unique method, omitting `@operation` appends the method name. Keep
+explicit IDs stable when publishing overloads or renaming methods.
+
+<!-- example: sdk.ts#handlers -->
+```typescript
+import { Database, type DatabaseHandlers } from "./generated/grants.js";
+
+const handlers: DatabaseHandlers = {
+  lookupByKey: (key) => key.toUpperCase(),
+  lookupById: (id) => String(id),
+};
+const byKey = Database.lookupByKey(handlers.lookupByKey);
+const all = grant.capability(Database, handlers);
+```
+
+Pass either `grants: [byKey]` or `grants: [all]` to a run. A full grant
+covers exactly the methods in the generated descriptor. For direct control
+over cancellation and resumption, use `grant.handler(Database.lookupByKey, fn)`.
+
+## Granting an adapter
+
+A [function marked `@external`](language.md#javascript-and-external-packages)
+has no Voyd body. A **provider** supplies its implementation for a platform.
+An **adapter** connects the declared interface to that provider. Generating
+an adapter with `node apps/cli/bin/vt.js generate adapter ./src` produces
+typed provider bindings and individual function selectors in `grants.ts`.
+
+Use `grant.external(selector, provider)` to approve one method with no
+required capabilities. `grant.adapter(provider)` selects all methods with
+empty effect rows. Approve additional requirements explicitly with
+`capabilities` for platform methods. A portable component needs the actual
+handlers in that method's nested `grants` list. The program and sibling
+methods receive no access to those handlers. JavaScript providers execute
+with the host's own privileges.

@@ -1,0 +1,5 @@
+pub fn main() -> i32
+  let result: i32 =
+    let subtotal = 10
+    false
+  result

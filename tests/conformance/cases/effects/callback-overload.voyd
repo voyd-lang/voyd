@@ -1,0 +1,7 @@
+trait Clock
+  fn now(self) -> i32
+
+fn run(work: fn(): () -> i32) -> i32 = 1
+fn run(work: fn(): Clock -> i32) -> i32 = 2
+
+pub fn main() -> i32 = run(() => 0)

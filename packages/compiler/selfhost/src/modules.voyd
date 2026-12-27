@@ -1,0 +1,320 @@
+//! Build the reachable graph before binding imports. A cycle of function
+//! declarations is legal. Closed workspace reuse is guarded in workspace.
+use src::diagnostics::{ DiagnosticCode, Issue, error }
+use src::ids::{ ModuleId, SymbolId }
+use src::imports::{ bind_imports, publish }
+use src::kinds::DeclKind
+use src::module_syntax::{ ParseCache, Reference, absolute, empty_cache, module_syntax }
+use src::names::{ after, base_name, nominal_name, parent, separator }
+use src::source::{ SourceFile, origin, part, prefix }
+use src::tree::Decl
+
+pub obj Package { name: String, root: String }
+pub obj Request {
+  entry: String, root: String, files: Array<SourceFile>, packages: Array<Package>,
+  include_tests: bool, optimize: bool
+}
+
+pub obj Graph {
+  entry: String, sources: Array<SourceFile>, declarations: Array<Decl>, nominals: Array<String>, symbols: Dict<String, Array<i32>>,
+  type_symbols: Dict<String, i32>, implementations: Array<i32>, methods: Dict<String, Array<i32>>, aliases: Dict<String, String>,
+  imported: Dict<String, String>, operations: Dict<String, Array<String>>, exported: Dict<String, bool>,
+  names: Dict<String, Array<String>>, roots: Dict<String, String>,
+  modules: Dict<String, bool>, docs: Dict<String, String>, extensions: Dict<String, bool>,
+  no_prelude: Dict<String, bool>, trusted: Dict<String, bool>, prelude: Dict<String, String>,
+  diagnostics: Array<Issue>
+}
+
+pub obj Resolver {
+  graph: Graph, cache: ParseCache, files: Dict<String, SourceFile>, conflicts: Dict<String, bool>,
+  facades: Array<String>, queue: Array<String>, pending: Array<Reference>, entry_file: String
+}
+
+pub fn link(request: Request, library: Array<SourceFile>) -> Graph
+  var state = resolver(request, library)
+  resolve_files(~state)
+  finish(~state)
+
+pub fn resolve_files(~state: Resolver) -> void
+  while state.queue.len() > 0:
+    let paths = advance(~state)
+    enqueue_paths(~state, paths)
+
+pub fn resolver(request: Request, library: Array<SourceFile>) -> Resolver
+  let entry = module_name(request.entry, request)
+  let g = Graph {
+    entry, sources: [], declarations: [], nominals: [], type_symbols: Dict<String, i32>(), implementations: [], symbols: Dict<String, Array<i32>>(), methods: Dict<String, Array<i32>>(),
+    imported: Dict<String, String>(), operations: Dict<String, Array<String>>(), names: Dict<String, Array<String>>(), roots: Dict<String, String>(),
+    aliases: Dict<String, String>(), exported: Dict<String, bool>(), modules: Dict<String, bool>(), prelude: Dict<String, String>(),
+    docs: Dict<String, String>(), extensions: Dict<String, bool>(), no_prelude: Dict<String, bool>(), trusted: Dict<String, bool>(), diagnostics: []
+  }
+  var state = Resolver {
+    graph: g, cache: empty_cache(), files: Dict<String, SourceFile>(), conflicts: Dict<String, bool>(),
+    facades: [], pending: [], queue: [entry], entry_file: request.entry
+  }
+  for file in request.files:
+    add_file(~state, module_name(file.file, request), file: file)
+  for file in library:
+    state.files[file.file] = file
+    state.graph.trusted[file.file] = true
+  state
+
+pub fn add_file(~state: Resolver, module: String, { file: SourceFile }) -> void
+  if state.graph.trusted.contains(module):
+    return
+  if file.file.ends_with("/pkg.voyd"):
+    state.facades.push(module)
+  if not state.files.try_insert(module, file):
+    let previous = state.files[module] ?? file
+    if previous.file != file.file:
+      state.conflicts[module] = true
+      // Match candidate order even for an unordered virtual tree. If
+      // there is no import span, diagnose the entry or the ordinary file
+      // before its same-named facade.
+      if file.file == state.entry_file or (previous.file != state.entry_file and previous.file.ends_with("/pkg.voyd")):
+        state.files[module] = file
+
+// Visit one breadth-first layer. A host-backed resolver can batch reads
+// between layers. The in-memory compiler supplies the same files up front.
+pub fn advance(~state: Resolver) -> Array<Reference>
+  var paths = Array<Reference>()
+  let current = state.queue
+  state.queue = []
+  for module in current:
+    if state.graph.modules.contains(module):
+      continue
+    if not state.files.contains(module):
+      let span = origin(state.entry_file)
+      state.graph.diagnostics.push(error(span, code: DiagnosticCode::Resolve {},
+        message: "Cannot resolve entry module '" + state.entry_file + "'"))
+      return []
+    let input = state.files[module] ?? panic("Absent module")
+    if state.conflicts.contains(module):
+      var site = origin(input.file)
+      for d in state.graph.declarations:
+        if d.kind is DeclKind::Import and prefix(absolute(d.module, d.result, root: state.graph.roots[d.module] ?? "src"), module + "::"):
+          site = d.span
+          break
+      state.graph.diagnostics.push(error(site, code: DiagnosticCode::Resolve {}, message: "Ambiguous module " + module))
+      return []
+    let root = package_root(state, module)
+    state.graph.roots[module] = root
+    state.graph.sources.push(input)
+    let syntax = module_syntax(~state.cache, input, module: module, root: root)
+    let parsed = syntax.document.parsed
+    if parsed.diagnostics.len() > 0:
+      state.graph.diagnostics = parsed.diagnostics
+      return []
+    state.graph.modules[module] = true
+    state.graph.docs[module] = parsed.doc
+    if parsed.no_prelude:
+      state.graph.no_prelude[module] = true
+    else:
+      if not state.graph.modules.contains("std::prelude"):
+        paths.push(Reference { module, path: "std::prelude" })
+    paths.extend(syntax.references)
+    for d in parsed.declarations:
+      if d.kind is DeclKind::Module:
+        let child = d.module + "::" + d.name
+        state.graph.roots[child] = root
+        state.graph.docs[child] = d.doc
+        if parsed.no_prelude:
+          state.graph.no_prelude[child] = true
+      let index = state.graph.declarations.len()
+      state.graph.declarations.push(d)
+      state.graph.nominals.push(nominal_spelling(d))
+      if not (d.kind is DeclKind::Import):
+        publish(~state.graph, d, index: index)
+  paths
+
+fn nominal_spelling(d: Decl) -> String
+  if not (d.kind is DeclKind::Alias | DeclKind::Object | DeclKind::Union | DeclKind::Variant | DeclKind::Trait):
+    return ""
+  nominal_name(d.module, d.name, owner: if d.kind is DeclKind::Variant then: d.owner else: "")
+
+pub fn enqueue_paths(~state: Resolver, paths: Array<Reference>) -> void
+  if state.graph.diagnostics.len() > 0:
+    state.queue = []
+    return
+  for path in paths:
+    load_path(~state, path, settled: false)
+  // Resolve a facade's own imports before considering a same-named
+  // physical file underneath it. A later layer may add more facades.
+  while state.queue.is_empty() and not state.pending.is_empty():
+    bind_imports(~state.graph, complete: false)
+    let previous = state.pending
+    state.pending = []
+    if state.graph.diagnostics.len() > 0:
+      return
+    for path in previous:
+      load_path(~state, path, settled: true)
+
+pub fn finish(~state: Resolver) -> Graph
+  if state.graph.diagnostics.len() == 0:
+    bind_imports(~state.graph)
+    // Only index fully bound exports. During discovery the prelude and
+    // its aliases can still change with each new batch of imports.
+    var prelude = Dict<String, String>()
+    for name in state.graph.names["std::prelude"] ?? []:
+      prelude[name] = exported_member(state.graph, "std::prelude", name: name)
+    state.graph.prelude = prelude
+  state.graph
+
+fn file_root(root: String) -> String
+  if root == "" or root.to_bytes().at(root.byte_len() - 1) == 47 then: root else: root + "/"
+
+fn module_name(file: String, request: Request) -> String
+  var root = file_root(request.root)
+  var name = "src"
+  for package in request.packages:
+    let folder = file_root(package.root)
+    if prefix(file, folder):
+      root = folder
+      name = "pkg::" + package.name
+  let data = file.to_bytes()
+  var start = if prefix(file, root) then: root.byte_len() else: 0
+  var end = data.len()
+  if file.ends_with(".voyd"):
+    end -= 5
+  var i = start
+  while i <= end:
+    if i == end or data.at(i) == 47:
+      let item = part(file, start: start, end: i)
+      if item != "" and (item != "pkg" or i != end):
+        name += "::" + item
+      start = i + 1
+    i += 1
+  name
+
+fn package_root(state: Resolver, module: String) -> String
+  if module == "std" or prefix(module, "std::"):
+    return "std"
+  var selected = "src"
+  if prefix(module, "pkg::"):
+    let part_name = after(module, 5)
+    let cut = separator(part_name, first: true)
+    selected = if cut < 0 then: module else: "pkg::" + part(part_name, start: 0, end: cut)
+  for facade in state.facades:
+    if (module == facade or prefix(module, facade + "::")) and facade.byte_len() > selected.byte_len():
+      selected = facade
+  selected
+
+fn load_path(~state: Resolver, reference: Reference, { settled: bool }) -> void
+  let path = base_name(reference.path)
+  let root = state.graph.roots[reference.module] ?? "src"
+  var key = path
+  var choices = Array<String>()
+  while key != "" and key != "pkg":
+    if state.files.contains(key):
+      if state.graph.trusted.contains(key):
+        if not state.graph.modules.contains(key):
+          state.queue.push(key)
+        return
+      choices.push(key)
+    // An enclosing package can hide physical children from its callers.
+    // It cannot intercept a nested facade's own references.
+    if key == root:
+      break
+    key = parent(key)
+  var i = choices.len()
+  while i > 0:
+    i -= 1
+    let scope = choices.at(i)
+    if not state.graph.modules.contains(scope):
+      state.queue.push(scope)
+      if i > 0:
+        state.pending.push(reference)
+      return
+    if i == 0:
+      return
+    if (state.graph.roots[scope] ?? root) != root:
+      return
+    let rest = after(path, scope.byte_len() + 2)
+    let cut = separator(rest, first: true)
+    let child = if cut < 0 then: path else: scope + "::" + part(rest, start: 0, end: cut)
+    if state.graph.symbols.contains(child) or state.graph.aliases.contains(child):
+      return
+    if not settled and reference.module != scope:
+      state.pending.push(reference)
+      return
+
+// Only function overloads need separate public and private groups.
+// Aliases of objects, variants and operations retain their original owner.
+pub fn exported_member(g: Graph, scope: String, { name: String }) -> String
+  let key = scope + "::" + name
+  if not g.exported.contains(key):
+    return ""
+  if g.symbols.contains("$" + key) or g.operations.contains("$" + key):
+    return "$" + key
+  g.aliases[key] ?? key
+
+fn local_name(g: Graph, module: String, { name: String }) -> String
+  let key = module + "::" + name
+  match g.aliases[key]
+    Some { value }: return value
+    None: void
+  if not g.symbols.contains(key) and not g.operations.contains(key) and not g.no_prelude.contains(module):
+    if not g.prelude.is_empty():
+      return g.prelude[name] ?? key
+    let prelude = exported_member(g, "std::prelude", name: name)
+    if prelude != "":
+      return prelude
+  key
+
+// An empty key denotes a hidden or unreachable name. The empty module
+// path, by contrast, is a valid scope for generated declarations.
+pub fn resolve(g: Graph, module: ModuleId, { name: String }) -> SymbolId
+  SymbolId { key: resolve_path(g, module.path, name: name) }
+
+fn resolve_path(g: Graph, module: String, { name: String }) -> String
+  let cut = separator(name, first: true)
+  if cut < 0:
+    if name == "self":
+      return module
+    if name == "super":
+      return if module == (g.roots[module] ?? "src") then: "" else: parent(module)
+    if name == "src":
+      return g.roots[module] ?? "src"
+    if name == "std":
+      return "std"
+    return local_name(g, module, name: name)
+  let root = g.roots[module] ?? "src"
+  let first = part(name, start: 0, end: cut)
+  var scope = resolve_path(g, module, name: first)
+  var rest = after(name, cut + 2)
+  if first == "pkg":
+    let stop = separator(rest, first: true)
+    if stop < 0:
+      return name
+    scope = "pkg::" + part(rest, start: 0, end: stop)
+    rest = after(rest, stop + 2)
+  while scope != "":
+    let stop = separator(rest, first: true)
+    let item = if stop < 0 then: rest else: part(rest, start: 0, end: stop)
+    if item == "super" and first == "super":
+      scope = if scope == root then: "" else: parent(scope)
+    else:
+      let key = scope + "::" + item
+      if
+        scope == module:
+          scope = g.aliases[key] ?? key
+        g.exported.contains(key):
+          scope = exported_member(g, scope, name: item)
+        g.symbols.contains(key) or g.aliases.contains(key) or g.operations.contains(key):
+          return ""
+        (g.roots[scope] ?? root) != root and scope != "std" and g.modules.contains(scope):
+          return ""
+        else:
+          scope = key
+    if stop < 0:
+      return scope
+    rest = after(rest, stop + 2)
+  ""
+
+// Tables are packed. A failed lookup is -1 here and must be resolved
+// before constructing a DeclarationId or registering a specialization.
+pub fn declarations(g: Graph, symbol: SymbolId) -> Array<i32>
+  g.symbols[symbol.key] ?? Array<i32>()
+
+pub fn type_index(g: Graph, symbol: SymbolId) -> i32
+  g.type_symbols[symbol.key] ?? -1

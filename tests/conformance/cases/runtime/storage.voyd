@@ -1,0 +1,316 @@
+obj Point { priv x: i32, priv y: i32 }
+obj Box { priv point: Point, priv values: Array<i32> }
+
+fn set_right(~right: i32) -> i32
+  right = 7
+  9
+
+fn both(~left: i32, ~right: i32) -> void
+  left = set_right(~right)
+
+fn forward(~point: Point) -> void
+  both(~point.x, ~point.y)
+
+pub fn siblings() -> i32
+  var item = Box { point: Point { x: 1, y: 2 }, values: [4] }
+  let saved = item
+  forward(~item.point)
+  assert(saved.point.x == 1 and saved.point.y == 2)
+  item.point.x * 10 + item.point.y
+
+type Forward = { x: i32, y: i32 }
+type Reverse = { y: i32, x: i32 }
+
+fn swap(~point: Reverse) -> void
+  point = { y: point.x, x: point.y }
+
+pub fn reordered_fields() -> i32
+  var point: Forward = { x: 2, y: 4 }
+  let before: Reverse = point
+  swap(~point)
+  assert(before == { y: 4, x: 2 })
+  point.x * 10 + point.y
+
+fn increment(~n: i32) -> void
+  n += 1
+
+fn relay(~n: i32, observe: fn() -> i32) -> i32
+  increment(~n)
+  let result = observe()
+  increment(~n)
+  result
+
+pub fn independent_callback() -> i32
+  var n = 8
+  let hidden = () => n
+  let previous = relay(~n, hidden)
+  assert(previous == 8)
+  n
+
+fn replace({ ~point: Point }) -> void
+  point = Point { x: 5, y: 7 }
+
+pub fn nested_replacement() -> i32
+  var box = Box { point: Point { x: 1, y: 2 }, values: [2] }
+  let original = box.point
+  replace(point: ~box.point)
+  let changed = box.point
+  let reset = (~point: Point) =>
+    point = Point { x: 17, y: 19 }
+  reset(~box.point)
+  box.values.push(7)
+  assert(original.x + changed.x == 6)
+  assert(box.values == [2, 7])
+  box.point.x
+
+pub fn shared_replacement() -> i32
+  let cell = Ref(Point { x: 2, y: 7 })
+  let saved = cell.get()
+  let replace_from_callback = () =>
+    cell.update() do(~item):
+      item = Point { x: 8, y: 9 }
+  replace_from_callback()
+  assert(saved.x == 2)
+  assert(cell.get().y == 9)
+  cell.get().x
+
+trait Adjustment
+  fn step(self, from: i32) -> i32
+
+pub fn local_update() -> i32
+  let cell = Ref(38)
+  let outcome = cell.try_update() do(~value):
+    let next =
+      try
+        Adjustment::step(value) + 1
+      Adjustment::step(tail, n):
+        let conflict = cell.try_update() do(~other):
+          other = 0
+        match conflict
+          Err: tail(n + 3)
+          Ok: tail(-1)
+    value = next
+    next
+  match outcome
+    Ok { value }:
+      assert(cell.get() == value)
+      value
+    Err: -1
+
+trait Editable
+  fn replace_and_report(~self) -> (i32, i32)
+  fn current(self) -> i32
+
+impl Editable for Point
+  fn replace_and_report(~self) -> (i32, i32)
+    let pair = (self.x, self.y)
+    self = Point { x: 30, y: 60 }
+    pair
+  fn current(self) -> i32
+    self.x
+
+obj Counter { priv n: i32 }
+
+impl Editable for Counter
+  fn replace_and_report(~self) -> (i32, i32)
+    let old = self.n
+    self.n += 1
+    (old, self.n)
+  fn current(self) -> i32
+    self.n
+
+fn update(~entry: Editable) -> (i32, i32)
+  entry.replace_and_report()
+
+fn change_kind(~entry: Editable) -> void
+  entry = Counter { n: 23 }
+
+pub fn trait_replacement() -> i32
+  var entry: Editable = Point { x: 4, y: 5 }
+  let saved = entry
+  let (first, second) = update(~entry)
+  assert(saved.current() == 4)
+  let sum = entry.current() + first + second
+  change_kind(~entry)
+  assert(entry.current() == 23)
+  assert(update(~entry) == (23, 24))
+  assert(entry.current() == 24)
+  sum
+
+trait Shift
+  fn move(~self, { dx: i32, dy: i32 }) -> void
+
+impl Shift for Point
+  fn move(~self, { dx: i32, dy: i32 }) -> void
+    self.x += dx
+    self.y += dy
+
+fn shift<T: Shift & Editable & { x: i32, y: i32 }>(~item: T) -> i32
+  let deltas = { dx: 1, dy: 2, dz: 3 }
+  item.move(deltas)
+  assert(item.current() == item.x)
+  item.x * 10 + item.y
+
+pub fn constrained_writes() -> i32
+  var point = Point { x: 1, y: 5 }
+  let result = shift(~point)
+  assert(point.x == 2 and point.y == 7)
+  result
+
+pub fn pair_fields() -> i32
+  var items = [Counter { n: 1 }, Counter { n: 10 }]
+  let saved = items
+  let ok = items.with_pair(0, 1) do(~left, ~right):
+    left.n += 1
+    right.n += 2
+  assert(ok and (saved[0]?.n ?? 0) == 1)
+  assert((items[0]?.n ?? 0) == 2 and (items[1]?.n ?? 0) == 12)
+  (items[0]?.n ?? 0) + (items[1]?.n ?? 0)
+
+obj Group { priv xs: Array<i32> }
+let initial = Group { xs: [4] }
+
+impl Group
+  priv fn init() -> Group = initial
+  priv fn init(other: Group) -> Group = other
+  priv fn update(~self) -> ~self
+    self.xs[0] = 7
+  priv fn '+'(self, other: Group) -> i32
+    (self.xs[0] ?? 0) * 10 + (other.xs[0] ?? 0)
+
+fn alter(~group: Group) -> Group
+  group.update()
+
+pub fn constructed_temporary() -> i32
+  let a = Group().update()
+  var item = Group { xs: [2] }
+  let b = Group(item).update()
+  assert(a.xs == [7] and b.xs == [7])
+  (initial.xs[0] ?? 0) * 10 + (item.xs[0] ?? 0)
+
+pub fn operator_values() -> i32
+  var left = Group { xs: [4] }
+  assert(left + alter(~left) == 47)
+  var right = Group { xs: [4] }
+  assert(right != alter(~right))
+  var text = Group { xs: [4] }
+  assert("${text.xs}|${alter(~text).xs}" == "[4]|[7]")
+  42
+
+impl Counter
+  priv fn step(~self, ~count: i32) -> ~self
+    count += 1
+    self.n += 1
+
+pub fn chain_target() -> i32
+  var count = 0
+  var value = Counter { n: 39 }
+  value.step(~count).n += 2
+  assert(count == 1)
+  value.n
+
+pub fn nested_edits() -> i32
+  let initial_row = [1]
+  var rows = [initial_row, initial_row]
+  assert(rows.update(0, (~row) => row.push(2)))
+  assert(initial_row == [1] and rows.at(1) == [1])
+  let captured = () => rows
+  rows.push([9])
+  rows.update(0) do(~row):
+    row.push(3)
+  assert(captured() == [[1, 2], [1]])
+  let prefix = rows[..1]
+  rows.update(0) do(~row):
+    row.push(4)
+  assert(prefix == [[1, 2, 3]])
+  var books = Dict<i32, Group>().set(0, Group { xs: rows.at(0) })
+  books.update(0) do(~item):
+    item.xs.push(5)
+  let original = books
+  // Detach the outer table by writing a different key. The value at
+  // zero now has two owners even though neither was read by the program.
+  books[1] = Group { xs: [6] }
+  books.update(0) do(~item):
+    item.xs.push(6)
+  assert((original[0]?.xs ?? []) == [1, 2, 3, 4, 5])
+  assert(rows.at(0) == [1, 2, 3, 4])
+  let replacement = [40]
+  books.update(0) do(~item):
+    item.xs = replacement
+    item.xs.push(2)
+  assert(replacement == [40])
+  let last = books[0] ?? panic("missing")
+  last.xs.at(0) + last.xs.at(1)
+
+trait Generate
+  resume fn number(self) -> i32
+
+fn generated() -> i32
+  try
+    Generate::number() + 1
+  Generate::number(resume):
+    let value = resume(40)
+    value + 1
+
+pub fn lazy_insertion() -> i32
+  var dict = Dict<String, i32>()
+  let inserted =
+    try
+      dict.try_insert_with("key", () => Generate::number())
+    Generate::number(resume):
+      resume(42)
+  assert(inserted)
+  assert(not dict.try_insert_with("key", () => panic("unexpected duplicate")))
+  dict["key"] ?? -1
+
+pub fn suspended_edit() -> i32
+  var items = [1]
+  items.update(0) do(~item):
+    item = generated()
+  items.at(0)
+
+pub fn suspended_default() -> i32
+  var dict = Dict<String, i32>()
+  dict.update_or_insert("key", default: generated) do(~item):
+    item += 1
+  dict["key"] ?? -1
+
+pub fn reserved_storage() -> i32
+  var values = Array<i32>(capacity: 3)
+  var names = Array<String>(capacity: 0)
+  var table = Dict<i32, Array<i32>>(capacity: 7)
+  assert(values.is_empty() and names.is_empty() and table.is_empty())
+  names.push("first")
+  for n in 0..10:
+    values.push(n)
+    table[n] = values
+  values[0] = 42
+  assert(names.at(0) == "first" and values.at(0) == 42)
+  let first = table[0] ?? panic("missing first")
+  let last = table[9] ?? panic("missing last")
+  assert(first.len() == 1 and last.len() == 10 and last.at(0) == 0)
+  table.len() + last.at(9)
+
+pub fn negative_array_capacity() -> i32
+  Array<i32>(capacity: -1).len()
+
+pub fn negative_dict_capacity() -> i32
+  Dict<String, i32>(capacity: -1).len()
+
+pub fn excessive_dict_capacity() -> i32
+  Dict<i32, i32>(capacity: 2147483647).len()
+
+fn element(values: Array<i32>, index: i32) -> i32 = values.at(index)
+fn payload(box: Box) -> Array<i32> = box.values
+
+fn replace_first(~values: Array<i32>) -> i32
+  values[0] = 2
+  0
+
+pub fn observer_snapshot() -> i32
+  var box = Box { point: Point { x: 1, y: 2 }, values: [40] }
+  let first = element(box.values, replace_first(~box.values))
+  let saved = payload(box)
+  while not box.values.is_empty():
+    box.values.pop()
+  first + saved.at(0)

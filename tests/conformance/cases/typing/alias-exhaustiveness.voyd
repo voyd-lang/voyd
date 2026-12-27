@@ -1,0 +1,11 @@
+obj Value<T> { priv item: T }
+type NumberOrText = Value<i32> | Value<String>
+type TextOrNumber = Value<String> | Value<i32>
+
+fn read(item: TextOrNumber) -> i32
+  match item
+    Value<i32> { item }: item
+
+pub fn main() -> i32
+  let value: NumberOrText = Value<String> { item: "x" }
+  read(value)

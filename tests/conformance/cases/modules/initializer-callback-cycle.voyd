@@ -1,0 +1,14 @@
+#!no_prelude
+trait Value
+  fn read(self) -> i32
+
+obj BackEdge {}
+impl Value for BackEdge
+  fn read(self) -> i32 = seed
+
+fn get(item: Value) -> i32 = item.read()
+fn apply(work: fn() -> i32) -> i32 = work()
+
+let seed: i32 = apply(() => get(BackEdge {}))
+
+pub fn main() -> i32 = seed

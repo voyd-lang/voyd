@@ -1,247 +1,76 @@
-//! Voyd web framework package root.
+//! HTTP routes with typed request bodies, query parameters and responses.
+//! Route callbacks run in the server's per-request capability scope.
 
-pub src::dsl
-pub src::extract
-pub src::html
-pub src::middleware
-pub src::multipart
-pub src::negotiate
-pub src::openapi
-pub src::response
-pub src::response_composites
-pub src::response_dynamic
-pub src::response_json
-pub src::request_streaming
-pub src::router
-pub src::routes
-pub src::static_files
-pub src::streaming
-pub src::sse
+/// Permission to bind the listener supplied by the host.
+@capability(id: "voyd.web.server")
+pub trait HttpServer
 
-pub use src::dsl::serve
-pub use src::extract::{
-  AuthExtractor,
-  AuthPolicy,
-  BodyError,
-  BodyLimit,
-  BytesBody,
-  CookieJar,
-  LimitedBytesBody,
-  LimitedJsonBody,
-  LimitedTextBody,
-  extract_headers,
-  extract_params,
-  extract_query,
-  FromAuth,
-  FromBody,
-  JsonBody,
-  OptionalSession,
-  QueryParams,
-  Rejection,
-  RequiredSession,
-  RouteParams,
-  TextBody,
-  body_limit,
-  bytes,
-  cookies_from,
-  decode_cookies,
-  extract_cookies,
-  parse_cookies,
-  parse_query,
-  percent_decode,
-  json_body,
-  limit_body,
-  limited,
-  optional_session,
-  required_session,
-  text,
-  text_body
-}
-pub use src::openapi::{
-  OpenApiConfig,
-  OpenApiFieldDocs,
-  OpenApiHeader,
-  OpenApiParameterContract,
-  OpenApiRequestContract,
-  OpenApiResponseContract,
-  OpenApiResponseSchemaDocs,
-  OpenApiSchemaDocs,
-  RouteDocs,
-  bytes_request,
-  json_request,
-  multipart_request,
-  openapi_field_docs,
-  openapi_event_stream_response,
-  openapi_header,
-  openapi_json_response,
-  openapi_opaque_request,
-  openapi_parameter,
-  openapi_request,
-  openapi_response,
-  openapi_response_schema_docs,
-  openapi_schema_docs,
-  openapi_typed_response,
-  openapi_untyped_header,
-  route_docs,
-  text_request
-}
-pub use src::html::{
-  Hydration,
-  HtmlResponse,
-  append_hydration,
-  document,
-  html as typed_response_html_method,
-  html_response,
-  hydrate,
-  hydrate_named,
-  hydrated_document,
-  hydrated_html_response,
-  render
+/// Permission to register routes inside serve or group.
+@capability(id: "voyd.web.routes")
+pub trait Routes
+
+/// Register handlers, then serve until the host closes the application.
+@intrinsic(id: "web_serve")
+pub fn serve({ port: i32 }, register: fn(): Routes -> void): HttpServer -> void
+
+/// Apply a path prefix for the duration of the registration callback.
+@intrinsic(id: "web_group")
+pub fn group(prefix: String, register: fn(): Routes -> void): Routes -> void
+
+/// Decode a request from the public fields of Request before calling handle.
+@intrinsic(id: "web_get")
+pub fn get<Request, T>(path: String, handle: fn(Request) -> T): Routes -> void
+
+@intrinsic(id: "web_get")
+pub fn get<T>(path: String, handle: fn() -> T): Routes -> void
+
+@intrinsic(id: "web_post")
+pub fn post<Request, T>(path: String, handle: fn(Request) -> T): Routes -> void
+
+@intrinsic(id: "web_post")
+pub fn post<T>(path: String, handle: fn() -> T): Routes -> void
+
+@intrinsic(id: "web_put")
+pub fn put<Request, T>(path: String, handle: fn(Request) -> T): Routes -> void
+
+@intrinsic(id: "web_put")
+pub fn put<T>(path: String, handle: fn() -> T): Routes -> void
+
+@intrinsic(id: "web_patch")
+pub fn patch<Request, T>(path: String, handle: fn(Request) -> T): Routes -> void
+
+@intrinsic(id: "web_patch")
+pub fn patch<T>(path: String, handle: fn() -> T): Routes -> void
+
+@intrinsic(id: "web_delete")
+pub fn delete<Request, T>(path: String, handle: fn(Request) -> T): Routes -> void
+
+@intrinsic(id: "web_delete")
+pub fn delete<T>(path: String, handle: fn() -> T): Routes -> void
+
+/// Keep the value typed so the host can describe its wire representation.
+pub obj Json<T> {
+  value: T,
+  status: i32
 }
 
-pub use src::middleware::request_id_required
-pub use src::multipart::{ Form as MultipartForm, MultipartBody, Part as MultipartPart, multipart as multipart_body }
-pub use src::negotiate::{ accepts, best_match, negotiate as negotiate_content }
-pub use src::openapi::{
-  Document as OpenApi,
-  Info as OpenApiInfo,
-  Operation as OpenApiOperation,
-  document_route as document_openapi_route,
-  document as openapi_document,
-  expose as expose_openapi,
-  info as openapi_info,
-  operation as openapi_operation
+/// Return a value through the shared data codec.
+pub fn json<T>(value: T, { status: i32 = 200 }) -> Json<T>
+  Json<T> { value, status }
+
+/// A textual response with an explicit media type.
+pub obj Response {
+  body: String,
+  content_type: String,
+  status: i32
 }
-pub use src::request_streaming::serve as serve_streaming
-pub use src::response::{
-  Accepted,
-  Binary,
-  DocumentedResponse,
-  Body,
-  Header,
-  HeaderName,
-  Headers,
-  HttpError,
-  IncomingRequest,
-  IntoResponse,
-  OpenApiResponse,
-  Json,
-  Method,
-  QueryString,
-  Response,
-  Status,
-  Created,
-  NoContent,
-  Text,
-  accepted,
-  created,
-  json,
-  json_response,
-  json_value,
-  result_json,
-  option_json,
-  result_json_response,
-  option_json_response,
-  no_content,
-  text as text_response,
-  bytes as bytes_response,
-  documented_response,
-  status,
-  to_response
-}
-pub use src::router::{
-  App,
-  AppBuild,
-  AuthError,
-  Context,
-  ErrorHandler,
-  Handler,
-  MatchedRoute,
-  Middleware,
-  Next,
-  Router,
-  TrailingSlashPolicy,
-  app,
-  build_app,
-  ignore_trailing_slash,
-  serve,
-  serve_app,
-  serve_build,
-  strict_trailing_slash
-}
-pub use src::routes::{
-  adopt,
-  get,
-  get_context,
-  get_params_query,
-  get_unit,
-  group,
-  method_not_allowed,
-  not_found,
-  on_error,
-  on_rejection,
-  patch,
-  patch_context,
-  patch_params_query,
-  patch_unit,
-  post,
-  post_context,
-  post_params_query,
-  post_unit,
-  put,
-  put_context,
-  put_params_query,
-  put_unit,
-  delete,
-  delete_context,
-  delete_params_query,
-  delete_unit,
-  route,
-  with_route_docs,
-  route_auth,
-  route_auth_json,
-  route_auth_result_json,
-  route_body_auth_json,
-  route_body_auth_result_json,
-  route_body_json,
-  route_body_result_json,
-  route_cookies,
-  route_cookies_json,
-  route_cookies_result_json,
-  route_cookies_context,
-  route_cookies_context_json,
-  route_cookies_context_result_json,
-  route_context,
-  route_context_json,
-  route_context_result_json,
-  route_headers,
-  route_headers_context,
-  route_params,
-  route_params_json,
-  route_params_result_json,
-  route_params_context,
-  route_params_context_json,
-  route_params_context_result_json,
-  route_params_headers,
-  route_params_headers_context,
-  route_params_query_headers,
-  route_params_query_headers_context,
-  route_unit,
-  route_params_query,
-  route_params_query_json,
-  route_params_query_result_json,
-  route_params_query_context,
-  route_params_query_context_json,
-  route_params_query_context_result_json,
-  route_query_context,
-  route_query_context_json,
-  route_query_context_result_json,
-  route_query_headers,
-  route_query_headers_context,
-  TimeoutPolicy,
-  timeout,
-  timeout_millis
-}
-pub use src::static_files::serve_dir
-pub use src::streaming::{ stream, write as write_stream }
-pub use src::sse::{ Event as SseEvent, Sender as SseSender, SseResponse, response as sse_response, typed_response as typed_sse_response, make_sse_event }
+
+pub fn text(body: String, { status: i32 = 200 }) -> Response
+  Response { body, content_type: "text/plain; charset=utf-8", status }
+
+/// Send trusted HTML markup. Return an Html view directly to escape and hydrate it.
+pub fn html(markup: String, { status: i32 = 200 }) -> Response
+  Response { body: markup, content_type: "text/html; charset=utf-8", status }
+
+pub fn no_content() -> Response
+  text("", status: 204)

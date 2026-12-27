@@ -1,0 +1,113 @@
+//! A mutable path is rooted in a particular slot. Field components make
+//! disjoint borrows of one object independent, including nested fields.
+use src::context::{ Body, World, binding, snapshot }
+use src::diagnostics::DiagnosticCode
+use src::flow::declared
+use src::ids::local_slot
+use src::kinds::{ InstructionKind, TypeKind }
+use src::relations::parents
+use src::source::{ Span, has_name, prefix }
+use src::types::{ Types, describe, fail, field_index }
+use src::program::{ IR, set_slot }
+
+pub obj Place { slot: i32, name: String, field: String, span: Span, narrowed: bool }
+
+pub fn location(value: IR) -> Place
+  if value.kind is InstructionKind::Load:
+    return Place { slot: value.slot, name: value.name, field: "", span: value.span, narrowed: false }
+  if value.kind is InstructionKind::Runtime and has_name(["lens", "field", "read", "copy"], value.name):
+    var place = location(value.args.at(0))
+    if value.name == "lens" or value.name == "field":
+      place.field += "." + value.labels.at(0)
+    place.span = value.span
+    return place
+  Place { slot: -1, name: "", field: "", span: value.span, narrowed: false }
+
+pub fn overlaps(a: Place, b: Place) -> bool
+  if a.slot < 0 or a.slot != b.slot:
+    return false
+  a.field == b.field or prefix(a.field, b.field + ".") or prefix(b.field, a.field + ".")
+
+pub fn borrowed(b: Body, value: IR) -> Place
+  var path = location(value)
+  let i = binding(b, path.name)
+  if i >= 0 and path.field != "":
+    let local = b.vars.at(i)
+    path.narrowed = local.ty != declared(b, local)
+  path
+
+pub fn live_place(~types: Types, b: Body, { path: Place }) -> void
+  if path.narrowed:
+    let i = binding(b, path.name)
+    if i >= 0 and b.vars.at(i).ty == declared(b, b.vars.at(i)):
+      fail(~types, path.span, code: DiagnosticCode::Access {}, message: "The variant of " + path.name + " may have changed during evaluation")
+
+pub fn check_field_store(~w: World, value: IR) -> void
+  if not (value.kind is InstructionKind::Runtime) or value.name != "field":
+    return
+  let owner = value.args.at(0).ty
+  if not (describe(w.types, owner).kind is TypeKind::Trait):
+    return
+  let field = value.labels.at(0)
+  for witness in w.witnesses:
+    let info = describe(w.types, witness)
+    let pos = field_index(info, field)
+    if pos >= 0 and not has_name(parents(w.types, info.fields.at(pos).ty), value.ty):
+      fail(~w.types, value.span, code: DiagnosticCode::Access {}, message: "The concrete field " + field + " can have a narrower type")
+
+// Parameters are read-only unless explicitly lent. An argument can use
+// the original value when subsequent evaluation cannot mutate its storage
+// and no handler or overlapping loan can reach it while the call runs.
+pub fn protect_arguments(~inputs: Array<IR>, b: Body, { loans: Array<Place>, staged: bool = false }) -> void
+  // A staged call evaluates supplied operands into slots in source order.
+  // Defaults can refer to those slots, including any writable parameters.
+  // Keep snapshots at the original evaluation sites when a write is possible.
+  var hazard = b.boundary.borrowed or (staged and not loans.is_empty())
+  var i = inputs.len()
+  while i > 0:
+    i -= 1
+    let item = inputs.at(i)
+    let input = if staged then: item.args.at(0) else: item
+    if input.ty != "$place" and (hazard or not independent(input, loans)):
+      let saved = snapshot(input)
+      inputs[i] = if staged then: set_slot(local_slot(item.slot), saved) else: saved
+    hazard = hazard or not read_only(input)
+
+let read_operations = [
+  "read", "field", "lens", "range", "record", "copy", "concat", "array_len", "array_at",
+  "array_get", "bytes_at", "bytes_len", "string_byte_len", "dict_len", "set_len"
+]
+
+fn read_only(value: IR) -> bool
+  let kind = value.kind
+  if kind == InstructionKind::Load {} or kind == InstructionKind::Literal {}:
+    return true
+  // Inspect the condition and both arms, even when the selected result
+  // is a scalar. A write during evaluation still needs the earlier copy.
+  // A plain record construction is also read-only if each initializer
+  // is. In particular a nominal ID after a graph argument cannot mutate
+  // any of its tables just by wrapping the key.
+  // Keep calls and operations that can run user code (e.g. Eq or Hash)
+  // conservative. Indexed array and byte reads have no such callbacks.
+  if kind == InstructionKind::Runtime {}:
+    if not has_name(read_operations, value.name):
+      return false
+  else:
+    if kind != InstructionKind::Unary {} and kind != InstructionKind::Binary {} and
+      kind != InstructionKind::If {} and kind != InstructionKind::Block {}:
+      return false
+  for arg in value.args:
+    if not read_only(arg):
+      return false
+  true
+
+fn independent(input: IR, loans: Array<Place>) -> bool
+  if loans.is_empty():
+    return true
+  let path = location(input)
+  if path.slot < 0:
+    return false
+  for loan in loans:
+    if loan.slot < 0 or overlaps(path, loan):
+      return false
+  true

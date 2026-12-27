@@ -1,0 +1,27 @@
+[package]
+name = "voyd-native-bench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+bench-accounts = { path = "../requests" }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "net", "signal", "macros"] }
+voyd-image = { path = "../../../native/crates/image", default-features = false }
+
+[features]
+default = ["aot"]
+aot = ["voyd-image/aot"]
+compiler = ["voyd-image/compiler"]
+
+[profile.release]
+strip = "symbols"
+
+[dev-dependencies]
+log = "0.4"
+
+[[example]]
+name = "selfhost"
+path = "../selfhost/host.rs"

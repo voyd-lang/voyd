@@ -1,0 +1,96 @@
+//! Source identities are independent of the transient declaration numbers.
+//! An overload's ordinal is local to its qualified group. The entire group
+//! has to match before a cached binding can be carried to another revision.
+use src::kinds::{ DeclKind, ExprKind }
+use src::modules::Graph
+use src::names::primitive
+use src::tree::Decl
+
+pub obj ScopeName {
+  module: String, kind: DeclKind, owner: String, trait_name: String, name: String
+}
+pub obj DeclarationKey { symbol: ScopeName, ordinal: i32 }
+
+fn symbol(d: Decl) -> ScopeName
+  ScopeName { module: d.module, kind: d.kind, owner: d.owner, trait_name: d.trait_name, name: d.name }
+
+pub fn declaration_keys(graph: Graph) -> Array<DeclarationKey>
+  var keys = Array<DeclarationKey>(capacity: graph.declarations.len())
+  var counts = Dict<ScopeName, i32>()
+  for d in graph.declarations:
+    let name = symbol(d)
+    let ordinal = counts[name] ?? 0
+    keys.push(DeclarationKey { symbol: name, ordinal })
+    counts[name] = ordinal + 1
+  keys
+
+// Every body depends on its resolution environment, including *absence*
+// from import, overload and implementation sets. Compare every declaration
+// that can change such a set, including unused and private declarations.
+// Slots can only cross the revision boundary if their names, order and
+// complete headers (including defaults and bounds) all survive together.
+pub fn same_header(a: Decl, b: Decl) -> bool
+  if not (a.kind is DeclKind::Function) or not (b.kind is DeclKind::Function):
+    return a == b
+  if (a.body.kind is ExprKind::Missing) != (b.body.kind is ExprKind::Missing):
+    return false
+  var header = a
+  if a.span.file != b.span.file:
+    return false
+  // A preceding edit may only move this function. Primitive signatures
+  // without attributes or defaults leave no source positions in the
+  // type table. The queue refreshes their declaration and body spans.
+  if a.span.start != b.span.start:
+    if a.owner != "" or a.trait_name != "" or not a.generics.names.is_empty() or
+      not a.attributes.is_empty() or not a.row.is_empty() or not primitive(a.result) or a.params.len() != b.params.len():
+      return false
+    var i = 0
+    for param in a.params:
+      let next = b.params.at(i)
+      if not primitive(param.ty) or not (param.initial.kind is ExprKind::Missing) or not (next.initial.kind is ExprKind::Missing):
+        return false
+      var p = param
+      p.span = next.span
+      p.initial = next.initial
+      if p != next:
+        return false
+      i += 1
+    header.header = b.header
+    header.name_span = b.name_span
+    header.params = b.params
+  header.span = b.span
+  header.body = b.body
+  header.doc = b.doc
+  header == b
+
+pub obj Revision { compatible: bool, changed: Array<i32> }
+
+fn rebuild() -> Revision = Revision { compatible: false, changed: [] }
+
+pub fn changes(previous: Graph, current: Graph, { keys: Array<DeclarationKey> }) -> Revision
+  if not current.diagnostics.is_empty() or current.entry != previous.entry or
+    current.sources.len() != previous.sources.len() or current.declarations.len() != keys.len() or
+    current.roots != previous.roots or current.no_prelude != previous.no_prelude or
+    current.trusted != previous.trusted or current.modules != previous.modules:
+    return rebuild()
+  var dirty = Set<String>()
+  var i = 0
+  for source in current.sources:
+    let old = previous.sources.at(i)
+    i += 1
+    if source.file != old.file:
+      return rebuild()
+    if old.source != source.source:
+      dirty.insert(source.file)
+  var changed = Array<i32>()
+  i = -1
+  for d in current.declarations:
+    i += 1
+    let old = previous.declarations.at(i)
+    if not dirty.contains(d.span.file) and d.span.file == old.span.file and d.module == old.module:
+      continue
+    if keys.at(i).symbol != symbol(d) or not same_header(old, d):
+      return rebuild()
+    if d.span != old.span or d.body != old.body or d.doc != old.doc:
+      changed.push(i)
+  Revision { compatible: true, changed }

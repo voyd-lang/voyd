@@ -1,0 +1,3 @@
+pub fn main() -> bool
+  let items = Dict<i32, fn() -> i32>()
+  items == items

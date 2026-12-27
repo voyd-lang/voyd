@@ -1,35 +1,67 @@
 {
   "$schema": "https://turbo.build/schema.json",
+  "globalDependencies": [
+    "tsconfig*.json",
+    "vite.config.ts",
+    "vitest.config.ts",
+    "scripts/bundle-sources.mjs",
+    "scripts/library-sources.mjs",
+    "scripts/testing/selfhost-only.mjs",
+    "packages/compiler/selfhost/seed/**",
+    "packages/compiler/selfhost/src/**/*.voyd",
+    "packages/std/src/**/*.voyd",
+    "packages/web/src/**/*.voyd",
+    "packages/reference/docs/language.md"
+  ],
   "tasks": {
     "build": {
-      "dependsOn": ["^build"],
-      "outputs": ["dist/**", "build/**"]
-    },
-    "typecheck": {
-      "dependsOn": ["^typecheck"]
-    },
-    "test": {
-      "dependsOn": [],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/scripts/testing/compiler-test-shards.mjs",
-        "$TURBO_ROOT$/scripts/testing/run-sdk-test-shards.mjs",
-        "$TURBO_ROOT$/scripts/testing/run-std-test-shards.mjs"
+      "dependsOn": [
+        "^build"
+      ],
+      "outputs": [
+        "dist/**",
+        "build/**"
       ],
       "env": [
-        "VITEST_MAX_WORKERS",
-        "VOYD_COMPILER_TEST_SHARD",
-        "VOYD_SDK_TEST_SHARD",
-        "VOYD_STD_TEST_SHARD",
-        "VOYD_TEST_TIMINGS_DIR"
-      ],
-      "outputs": []
+        "GITHUB_PAGES_BASE_PATH"
+      ]
     },
-    "lint": {
+    "@voyd-lang/sdk#build": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/selfhost/**"
+      ],
+      "outputs": ["dist/**"]
+    },
+    "@voyd-lang/cli#build": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/native/Cargo.toml",
+        "$TURBO_ROOT$/native/Cargo.lock",
+        "$TURBO_ROOT$/native/crates/**",
+        "$TURBO_ROOT$/native/templates/*.rs"
+      ],
+      "outputs": ["dist/**"]
+    },
+    "typecheck": {
+      "dependsOn": [
+        "^typecheck"
+      ]
+    },
+    "test": {
+      "dependsOn": [
+        "^test"
+      ],
+      "env": [
+        "VITEST_MAX_WORKERS"
+      ],
       "outputs": []
     },
     "dev": {
-      "cache": false
+      "cache": false,
+      "persistent": true
     },
     "clean": {
       "cache": false

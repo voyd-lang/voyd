@@ -1,27 +1,13 @@
 {
   "cSpell.words": [
     "binaryen",
-    "cond",
-    "curlys",
-    "Defun",
     "Deno",
-    "desugarred",
-    "EBNF",
-    "elif",
-    "elifs",
     "externref",
-    "funcref",
     "impls",
-    "Inout",
-    "memcpy",
-    "Multivalue",
-    "popcnt",
-    "printstr",
-    "rotr",
-    "structref",
-    "Structs",
     "UFCS",
+    "Voyd",
     "WASM",
+    "WasmGC",
     "webassembly"
   ],
   "debug.javascript.terminalOptions": {
@@ -49,6 +35,5 @@
   },
   "[voyd]": {
     "editor.tabSize": 2
-  },
-  "vitest.nodeExecutable": ""
+  }
 }

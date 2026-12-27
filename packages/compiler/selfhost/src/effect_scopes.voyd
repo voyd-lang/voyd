@@ -1,0 +1,191 @@
+//! A scope discharges only the operations it handles. Clause effects
+//! themselves escape to the surrounding scope. While a request is live,
+//! the clause cannot access a path borrowed by the suspended computation.
+use src::diagnostics::DiagnosticCode
+use src::effect_calls::{ Study, forward, instantiated }
+use src::effect_values::{
+  Access, Event, Frame, Need, Origin, Value, blocked, include, issue, observe, record_need, select_field, temporary
+}
+use src::context::World
+use src::kinds::{ ContinuationMode, DeclKind }
+use src::places::overlaps
+use src::type_text::type_text
+use src::types::describe
+use src::source::{ decimal, has_name }
+use src::program::IR
+
+pub fn scoped(~frame: Frame, study: Study, {
+  value: IR, captures: Array<Array<Value>>
+}) -> Value
+  let body = instantiated(study.summaries.at(value.args.at(0).slot), captures.at(0))
+  let open = has_name(value.types, "open")
+  let install = value.name == "with"
+  var result = temporary(value.span)
+  result.sources = body.outputs
+  var mask = value.labels
+  for need in body.needs:
+    record_need(~frame, need)
+  if value.name == "finally":
+    for access in body.accesses:
+      observe(~frame, access.place, write: access.write)
+    for event in body.events:
+      forward(~frame, event, span: event.span)
+    let cleanup = instantiated(study.summaries.at(value.args.at(1).slot), captures.at(1))
+    for access in cleanup.accesses:
+      observe(~frame, access.place, write: access.write)
+    for need in cleanup.needs:
+      record_need(~frame, need)
+    // Only operations that escape the cleanup's own handlers reach this
+    // boundary. Keep the obligation through substitution and outer handlers.
+    for event in cleanup.events:
+      var raised = event
+      if raised.effect.cleanup == "":
+        raised.effect.cleanup = operation_label(study.world, event.effect)
+      forward(~frame, raised, span: event.span)
+    if not body.pending:
+      frame.pending = false
+    return result
+  if install:
+    mask.push(study.world.installations.at(value.slot).trait_id)
+  else:
+    let prompt = study.world.prompts.at(value.slot)
+    mask.extend(prompt.complete)
+  let key = if install then: -1 - value.slot else: value.slot
+  var events = body.events
+  for event in body.events:
+    let effect = event.effect
+    if (not install or study.cleanup) and (effect.input >= 0 or effect.operation != ""):
+      record_need(~frame, Need { prompt: key, effect, original: effect })
+    if not study.cleanup or effect.operation != "":
+      continue
+    if effect.input < 0:
+      candidates(~events, study.world, event: event, effect: effect, labels: value.labels)
+    else:
+      for item in study.resolved:
+        if item.prompt == key and item.original == effect:
+          candidates(~events, study.world, event: event, effect: item.effect, labels: value.labels)
+  for access in body.accesses:
+    observe(~frame, access.place, write: access.write)
+  for event in events:
+    let what = event.effect
+    var chosen = -1
+    var i = 0
+    for label in value.labels:
+      if label == what.operation:
+        chosen = i
+        break
+      i += 1
+    if what.cleanup != "" and (chosen >= 0 or (what.input < 0 and has_name(mask, what.trait_id))):
+      let problem = unsafe_cleanup(study.world, what)
+      if problem != "":
+        issue(~frame, event.span, message: problem)
+    if chosen < 0 and has_name(mask, what.trait_id):
+      if what.operation != "" and not open and not install:
+        issue(~frame, value.span, message: "Incomplete handler, missing specialization of " + what.operation)
+      continue
+    if chosen < 0:
+      var rest = event
+      if what.input >= 0:
+        for key in mask:
+          if not has_name(rest.effect.mask, key):
+            rest.effect.mask.push(key)
+      let span = if install then: event.span else: value.span
+      forward(~frame, rest, span: span)
+      continue
+    let callback = value.args.at(chosen + 1)
+    let target = study.world.targets.at(callback.slot)
+    var inputs = captures.at(chosen + 1)
+    if not install:
+      inputs.push(temporary(callback.span))
+    var j = 0
+    while inputs.len() < target.params.len():
+      var arg = temporary(callback.span)
+      arg.sources = select_field(event.sent, "." + decimal(j))
+      inputs.push(arg)
+      j += 1
+    let handler = instantiated(study.summaries.at(callback.slot), inputs)
+    for need in handler.needs:
+      record_need(~frame, need)
+    if target.decl.name == "$resume":
+      include(~result.sources, handler.outputs)
+    for access in handler.accesses:
+      if access.pending:
+        conflicts(~frame, event, access: access)
+      observe(~frame, access.place, write: access.write)
+    for raised in handler.events:
+      var next = raised
+      if what.cleanup != "":
+        next.effect.cleanup = what.cleanup
+      forward(~frame, next, span: raised.span, held: event.loans)
+  if not body.pending:
+    frame.pending = false
+  result
+
+// A concrete callback selects only its matching clause. For a truly
+// unknown input check every matching implementation, including methods
+// installed by with. A locally masked request never reaches this prompt.
+fn candidates(~events: Array<Event>, w: World, {
+  event: Event, effect: Origin, labels: Array<String>
+}) -> void
+  for spec in w.requests:
+    let id = spec.operation.id
+    if not has_name(labels, id) or (effect.operation != "" and effect.operation != id):
+      continue
+    if effect.trait_id != "" and effect.trait_id != spec.trait_id:
+      continue
+    var next = event
+    next.effect = effect
+    next.effect.trait_id = spec.trait_id
+    next.effect.operation = id
+    if blocked(effect.mask, next.effect):
+      continue
+    if next.effect.cleanup == "callback":
+      next.effect.cleanup = spec.operation.label
+    if not events.contains(next):
+      events.push(next)
+
+fn operation_label(w: World, effect: Origin) -> String
+  for spec in w.requests:
+    if spec.operation.id == effect.operation:
+      return spec.operation.label
+  if effect.trait_id == "" then: "callback" else: type_text(effect.trait_id)
+
+// The initiating operation is retained on each request raised by the
+// implementation of a tail operation. A finite key makes recursion stable.
+pub fn unsafe_cleanup(w: World, effect: Origin) -> String
+  if effect.cleanup == "":
+    return ""
+  var operation = ""
+  if effect.operation != "":
+    for spec in w.requests:
+      if spec.operation.id == effect.operation:
+        if spec.operation.mode is ContinuationMode::Tail:
+          return ""
+        operation = spec.operation.label
+        break
+  else:
+    if effect.trait_id != "":
+      let owner = describe(w.types, effect.trait_id).origin
+      if owner >= 0:
+        let trait_decl = w.types.graph.declarations.at(owner)
+        for d in w.types.graph.declarations:
+          if d.kind is DeclKind::Requirement and d.owner == trait_decl.name and
+            d.module == trait_decl.module and d.mode is ContinuationMode::Resume:
+            operation = trait_decl.name + "::" + d.name
+            break
+        if operation == "":
+          return ""
+  let start = "Cannot guarantee completion of finally through " + effect.cleanup
+  let why = if operation == "" then: "an unknown callback could abandon cleanup" else: "resumable operation " + operation + " could abandon cleanup"
+  start + " because " + why + ". Handle it inside finally"
+
+fn conflicts(~frame: Frame, event: Event, { access: Access }) -> void
+  let used = access.place
+  for loan in event.loans:
+    if not overlaps(loan, used):
+      continue
+    if loan.field != "" and used.field == "" and access.write and loan.narrowed:
+      issue(~frame, loan.span, code: DiagnosticCode::Access {}, message: "The borrowed variant of " + loan.name + " can change before the call")
+    else:
+      let label = if loan.name == "" then: used.name else: loan.name
+      issue(~frame, used.span, code: DiagnosticCode::Access {}, message: "The suspended request holds exclusive access to " + label + loan.field)

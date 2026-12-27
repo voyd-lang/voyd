@@ -1,0 +1,153 @@
+//! Render wire paths using dotted names where possible and quoted indices otherwise.
+use src::runtime_symbols::{ rt_byte_len, rt_concat, rt_literal }
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+
+pub fn define_paths(~m: Module) -> void
+  structure(~m, "CodecPath",
+    fields: [
+      slot("parent", "?CodecPath"),
+      slot("key", "eqref", mutable: true),
+      slot("index", "i32", mutable: true)
+    ]
+  )
+  define(~m, "codec.path",
+    params: [slot("path", "?CodecPath")],
+    results: ["eqref"],
+    locals: [slot("parent", "eqref"), slot("key", "eqref")],
+    body: [
+      when_true(is_null(local("path")), [give(call(rt_literal(), [token("$")]))]),
+      assign("parent", call("codec.path", [field("CodecPath", "parent", of: local("path"))])),
+      assign("key", field("CodecPath", "key", of: local("path"))),
+      when_true(i32_eqz(is_null(local("key"))), [tail_call("fieldPath", [local("parent"), local("key")])]),
+      call("indexPath", [local("parent"), field("CodecPath", "index", of: local("path"))])
+    ]
+  )
+
+  segment(~m, "codec.ranges", bytes: m.classes)
+  variable(~m, "codec.classes", ty: "?Ints", init: null_ref("Ints"))
+  define(~m, "codec.class",
+    params: [slot("n", "i32")],
+    results: ["i32"],
+    locals: [slot("start", "i32"), slot("end", "i32"), slot("mid", "i32")],
+    body: [
+      when_true(
+        is_null(global("codec.classes")),
+        [
+          set_global("codec.classes",
+            from_data("Ints", "codec.ranges", offset: num(0), count: num(m.classes.len() / 4))
+          ),
+          drop_data("codec.ranges")
+        ]
+      ),
+      assign("end", num(m.classes.len() / 4)),
+      repeat("search",
+        [
+          assign("mid", i32_shr_u(i32_add(local("start"), local("end")), num(1))),
+          when_true(
+            i32_gt_u(
+              i32_shr_u(item("Ints", global("codec.classes"), index: local("mid")), num(2)),
+              local("n")
+            ),
+            [assign("end", local("mid"))],
+            otherwise: [assign("start", local("mid"))]
+          ),
+          jump_if("search", i32_lt_u(i32_add(local("start"), num(1)), local("end")))
+        ]
+      ),
+      i32_and(item("Ints", global("codec.classes"), index: local("start")), num(3))
+    ]
+  )
+
+  define(~m, "codec.identifier",
+    params: [slot("key", "eqref")],
+    results: ["i32"],
+    locals: [
+      slot("i", "i32"),
+      slot("first", "i32"),
+      slot("n", "i32"),
+      slot("extra", "i32"),
+      slot("class", "i32")
+    ],
+    body: [
+      when_true(i32_eqz(call(rt_byte_len(), [local("key")])), [give(num(0))]),
+      repeat("next",
+        [
+          assign("first", i32_eqz(local("i"))),
+          assign("n", call("byte", [local("key"), local("i")])),
+          assign("i", i32_add(local("i"), num(1))),
+          when_true(
+            i32_lt_u(local("n"), num(128)),
+            [
+              when_true(
+                i32_eqz(
+                  i32_or(
+                    i32_eq(local("n"), num(95)),
+                    i32_or(
+                      i32_lt_u(i32_sub(i32_or(local("n"), num(32)), num(97)), num(26)),
+                      i32_and(i32_eqz(local("first")), i32_lt_u(i32_sub(local("n"), num(48)), num(10)))
+                    )
+                  )
+                ),
+                [give(num(0))]
+              )
+            ],
+            otherwise: [
+              assign("extra",
+                i32_add(num(1), i32_add(i32_ge_u(local("n"), num(224)), i32_ge_u(local("n"), num(240))))
+              ),
+              assign("n", i32_and(local("n"), i32_shr_u(num(63), local("extra")))),
+              repeat("more",
+                [
+                  assign("n",
+                    i32_or(
+                      i32_shl(local("n"), num(6)),
+                      i32_and(call("byte", [local("key"), local("i")]), num(63))
+                    )
+                  ),
+                  assign("i", i32_add(local("i"), num(1))),
+                  jump_if("more", tee("extra", i32_sub(local("extra"), num(1))))
+                ]
+              ),
+              assign("class", call("codec.class", [local("n")])),
+              when_true(i32_le_u(local("class"), local("first")), [give(num(0))])
+            ]
+          ),
+          jump_if("next", i32_lt_u(local("i"), call(rt_byte_len(), [local("key")])))
+        ]
+      ),
+      num(1)
+    ]
+  )
+
+  define(~m, "fieldPath",
+    params: [slot("p", "eqref"), slot("key", "eqref")],
+    results: ["eqref"],
+    body: [
+      when_true(
+        call("codec.identifier", [local("key")]),
+        [call(rt_concat(), [local("p"), call(rt_concat(), [call(rt_literal(), [token(".")]), local("key")])])],
+        otherwise: [call("codec.brackets", [local("p"), call("quote", [local("key")])])],
+        result: "eqref"
+      )
+    ]
+  )
+
+  define(~m, "codec.brackets",
+    params: [slot("p", "eqref"), slot("text", "eqref")],
+    results: ["eqref"],
+    body: [
+      call(rt_concat(),
+        [
+          call(rt_concat(), [local("p"), call(rt_literal(), [token("[")])]),
+          call(rt_concat(), [local("text"), call(rt_literal(), [token("]")])])
+        ]
+      )
+    ]
+  )
+
+  define(~m, "indexPath",
+    params: [slot("p", "eqref"), slot("i", "i32")],
+    results: ["eqref"],
+    body: [call("codec.brackets", [local("p"), call("formatInt", [i64_extend_i32_u(local("i"))])])]
+  )

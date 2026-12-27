@@ -1,0 +1,88 @@
+//! Follow mutable arguments to actual collection operations. The query
+//! gets shorter (or stays equal) when a loan is forwarded into a callee.
+//! Remember (callee, parameter, field) so recursive calls terminate.
+use src::definitions::definitions
+use src::kinds::InstructionKind
+use src::names::after
+use src::places::{ Place, location, overlaps }
+use src::source::{ Span, decimal, has_name, prefix }
+use src::program::{ FunctionView, IR }
+
+pub obj Write { path: Place, callee: i32, param: i32, span: Span }
+pub obj Writes { bodies: Array<Array<Write>> }
+
+pub fn write_graph(functions: Array<FunctionView>) -> Writes
+  var bodies = Array<Array<Write>>(capacity: functions.len())
+  for f in functions:
+    var items = Array<Write>()
+    if has_name(f.params, "$place"):
+      collect(~items, f.body, bindings: definitions(f.body))
+    bodies.push(items)
+  Writes { bodies }
+
+fn collect(~items: Array<Write>, node: IR, { bindings: Dict<i32, IR> }) -> void
+  for arg in node.args:
+    collect(~items, arg, bindings: bindings)
+  mutations(~items, node, bindings: bindings)
+
+// A staged receiver may be an alias of a loan. Follow only
+// single-assignment places, never a new cell holding a copied value.
+pub fn origin(node: IR, bindings: Dict<i32, IR>) -> Place
+  if node.kind is InstructionKind::Block and not node.args.is_empty():
+    return origin(node.args.at(node.args.len() - 1), bindings)
+  var path = location(node)
+  var left = bindings.len()
+  while left > 0 and path.slot >= 0:
+    match bindings[path.slot]
+      None: break
+      Some { value }:
+        if value.ty != "$place":
+          break
+        let parent = location(value)
+        if parent.slot < 0:
+          break
+        path.slot = parent.slot
+        path.field = parent.field + path.field
+    left -= 1
+  path
+
+pub fn mutations(~items: Array<Write>, node: IR, { bindings: Dict<i32, IR> }) -> void
+  if node.args.is_empty():
+    return
+  let op = if node.kind is InstructionKind::Runtime then: node.name else: ""
+  if node.kind is InstructionKind::Call or op == "dispatch" or op == "invoke" or op == "external":
+    let callee = if node.kind is InstructionKind::Call then: node.slot else: -1
+    var param = 0
+    for arg in node.args:
+      if arg.ty == "$place":
+        items.push(Write { path: origin(arg, bindings), callee, param, span: node.span })
+      param += 1
+    return
+  let local = op == "array_set_local" or op == "array_push_local"
+  let receiver = node.args.at(if local then: node.args.len() - 1 else: 0)
+  if not local and receiver.ty != "$place":
+    return
+  if prefix(op, "array_") or prefix(op, "dict_") or prefix(op, "set_") or prefix(op, "deque_") or prefix(op, "byte_buffer_"):
+    items.push(Write { path: origin(receiver, bindings), callee: -1, param: -1, span: node.span })
+
+pub fn may_write(graph: Writes, path: Place, { edge: Write }) -> bool
+  if not overlaps(path, edge.path):
+    return false
+  var seen = Set<String>()
+  follow(~seen, graph, path: path, edge: edge)
+
+fn follow(~seen: Set<String>, graph: Writes, { path: Place, edge: Write }) -> bool
+  if edge.callee < 0 or edge.callee >= graph.bodies.len():
+    return true
+  var input = path
+  input.slot = edge.param
+  let skip = edge.path.field.byte_len()
+  input.field = if skip < path.field.byte_len() then: after(path.field, skip) else: ""
+  let key = decimal(edge.callee) + "/" + decimal(input.slot) + input.field
+  if seen.contains(key):
+    return false
+  seen.insert(key)
+  for next in graph.bodies.at(edge.callee):
+    if overlaps(next.path, input) and follow(~seen, graph, path: input, edge: next):
+      return true
+  false

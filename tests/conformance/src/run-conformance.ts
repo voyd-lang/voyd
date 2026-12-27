@@ -1,134 +1,152 @@
 import { readFileSync } from "node:fs";
-import { beforeAll, describe, expect, it } from "vitest";
-import type { ConformanceCompileResult } from "./compiler-adapter.js";
+import { dirname, resolve } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import type {
+  ConformanceCompileResult,
+  ConformanceCompilerAdapter,
+  ConformanceDiagnostic,
+} from "./compiler-adapter.js";
 import { loadCompilerAdapter } from "./load-compiler-adapter.js";
 import {
   loadConformanceManifest,
   resolveConformanceEntry,
   type ConformanceCase,
+  type DiagnosticExpectation,
 } from "./manifest.js";
 
-export const registerConformanceTests = (prefix: string): void => {
-  const suites = loadConformanceManifest().suites.filter((suite) =>
-    suite.id.startsWith(`${prefix}.`),
-  );
-  const adapter = loadCompilerAdapter();
+export const registerConformanceTests = (): void => {
+  let adapter: Promise<ConformanceCompilerAdapter> | undefined;
+  for (const suite of loadConformanceManifest().suites) {
+    const entryPath = resolveConformanceEntry(suite.entry);
+    let firstDiagnostics: ConformanceDiagnostic[] | undefined;
 
-  describe.each(suites)("$id", (suite) => {
-    let compileResult: ConformanceCompileResult;
+    describe.each(suite.modes)(`${suite.id} / %s`, (mode) => {
+      let pending: Promise<ConformanceCompileResult> | undefined;
 
-    beforeAll(async () => {
-      compileResult = await (
-        await adapter
-      ).compile({
-        entryPath: resolveConformanceEntry(suite.entry),
-        optimize: suite.optimize,
+      const compile = async () => {
+        const compiler = await (adapter ??= loadCompilerAdapter());
+        const result = await compiler.compile({
+          entryPath,
+          optimize: mode === "optimized",
+        });
+        if (result.success) return result;
+        if (firstDiagnostics)
+          expect(result.diagnostics).toEqual(firstDiagnostics);
+        firstDiagnostics ??= result.diagnostics;
+        return result;
+      };
+
+      for (const item of suite.cases) {
+        it(`${item.id} / ${item.title}`, async () => {
+          // A thrown compiler error must fail each affected case, even if it
+          // expected a well-formed diagnostic. Share one build for this mode.
+          const result = await (pending ??= compile());
+          await checkCase(result, item, entryPath);
+        });
+      }
+
+      afterAll(() => {
+        pending = undefined;
       });
     });
-
-    it.each(suite.cases)("$id: $title", async (testCase) => {
-      await assertConformanceCase(compileResult, testCase);
-    });
-  });
+  }
 };
 
-const assertConformanceCase = async (
+const checkCase = async (
   result: ConformanceCompileResult,
-  testCase: ConformanceCase,
+  item: ConformanceCase,
+  entryPath: string,
 ): Promise<void> => {
-  const expectation = testCase.expect;
-  if (expectation.kind === "diagnostics") {
-    expect(result.success).toBe(false);
-    if (result.success) {
-      throw new Error(`Expected ${testCase.id} to fail compilation`);
-    }
-
-    const codes = result.diagnostics.map((diagnostic) => diagnostic.code);
-    expectation.codes.forEach((code) => expect(codes).toContain(code));
-    const messages = result.diagnostics
-      .map((diagnostic) => diagnostic.message)
-      .join("\n");
-    expectation.messageIncludes?.forEach((text) =>
-      expect(messages).toContain(text),
-    );
-    expectation.spans?.forEach(({ code, text }) => {
-      const diagnostic = result.diagnostics.find(
-        (candidate) => candidate.code === code && candidate.span,
-      );
-      expect(diagnostic?.span).toBeDefined();
-      if (!diagnostic?.span) return;
-      const source = readFileSync(diagnostic.span.file, "utf8");
-      expect(source.slice(diagnostic.span.start, diagnostic.span.end)).toBe(
-        text,
-      );
-    });
+  const expectation = item.expect;
+  if (expectation.kind === "diagnostic") {
+    if (result.success)
+      throw new Error(`Expected rejection at ${expectation.at}`);
+    checkDiagnostic(result.diagnostics, expectation, entryPath);
     return;
   }
-
   if (!result.success) {
     throw new Error(
       result.diagnostics
-        .map((diagnostic) => `${diagnostic.code} ${diagnostic.message}`)
+        .map(
+          ({ code, message, span }) =>
+            `${span?.file}@${span?.start} ${code} ${message}`,
+        )
         .join("\n"),
     );
   }
-  expect(result.success).toBe(true);
-  if (expectation.kind === "compile-success") {
-    return;
-  }
+
   if (expectation.kind === "wasm") {
-    assertWasmExpectation(result.wasm, expectation);
-    return;
-  }
-  if (!testCase.entryName) {
-    throw new Error(
-      `Runtime conformance case is missing entryName: ${testCase.id}`,
-    );
-  }
-
-  const run = await result.program.run({
-    entryName: testCase.entryName,
-    host: testCase.host,
-  });
-  if (expectation.kind === "trap") {
-    expect(run.success).toBe(false);
-    if (run.success) {
-      throw new Error(`Expected ${testCase.id} to trap`);
+    const module = await WebAssembly.compile(Uint8Array.from(result.wasm));
+    const exports = WebAssembly.Module.exports(module);
+    for (const name of expectation.functions) {
+      expect(exports).toContainEqual({ name, kind: "function" });
     }
-    expectation.messageIncludes?.forEach((text) =>
-      expect(run.trap.message).toContain(text),
-    );
-    expect(run.interactions).toEqual(testCase.interactions ?? []);
-    return;
-  }
-  if (!run.success) {
-    throw new Error(`${run.trap.name}: ${run.trap.message}`);
-  }
-  expect(run.success).toBe(true);
-  expect(run.interactions).toEqual(testCase.interactions ?? []);
-  if (expectation.kind === "equals") {
-    expect(run.value).toEqual(expectation.value);
+    for (const name of expectation.forbiddenFunctions ?? []) {
+      expect(exports).not.toContainEqual({ name, kind: "function" });
+    }
+    for (const kind of expectation.forbiddenExports) {
+      expect(exports.map((item) => item.kind)).not.toContain(kind);
+    }
+    for (const imported of WebAssembly.Module.imports(module)) {
+      expect(expectation.forbiddenImports).not.toContain(imported.module);
+    }
     return;
   }
 
-  expect(run.value).toEqual(expect.any(Number));
-  expect(run.value).toBeGreaterThanOrEqual(expectation.minInclusive);
-  expect(run.value).toBeLessThan(expectation.maxExclusive);
+  if (!item.entryName) throw new Error(`Missing entryName for ${item.id}`);
+  const run = await result.program.run({
+    entryName: item.entryName,
+    host: item.host,
+  });
+  expect(run.interactions).toEqual(item.interactions ?? []);
+
+  if (expectation.kind === "panic" || expectation.kind === "cancelled") {
+    if (run.success)
+      throw new Error(`Expected ${expectation.kind} for ${item.id}`);
+    if (expectation.kind === "cancelled") {
+      expect(run.trap.name).toBe("CancelledRunError");
+    } else {
+      expect(run.trap.name).toBe("VoydPanic");
+      expect(run.trap.message.toLowerCase()).toContain(expectation.reason);
+    }
+    expect(run.trap.suppressed ?? []).toEqual(expectation.suppressed ?? []);
+    return;
+  }
+  if (expectation.kind !== "equals")
+    throw new Error(`Invalid expectation for ${item.id}`);
+  if (!run.success) throw new Error(`${run.trap.name} ${run.trap.message}`);
+  expect(run.value).toEqual(expectation.value);
 };
 
-const assertWasmExpectation = (
-  wasm: Uint8Array,
-  expectation: Extract<ConformanceCase["expect"], { kind: "wasm" }>,
+const checkDiagnostic = (
+  diagnostics: ConformanceDiagnostic[],
+  requirement: DiagnosticExpectation,
+  entryPath: string,
 ): void => {
-  const module = new WebAssembly.Module(wasm as BufferSource);
-  const exports = WebAssembly.Module.exports(module).map(({ name }) => name);
-  const imports = WebAssembly.Module.imports(module).map(
-    ({ module: namespace, name }) => `${namespace}::${name}`,
-  );
+  const file = requirement.file
+    ? resolveConformanceEntry(requirement.file)
+    : entryPath;
+  const source = readFileSync(file, "utf8");
+  const start = source.indexOf(requirement.at);
+  const end = start + requirement.at.length;
+  if (start < 0 || source.lastIndexOf(requirement.at) !== start) {
+    throw new Error(
+      `Diagnostic target must occur once in ${file}: ${requirement.at}`,
+    );
+  }
 
-  expectation.exports?.forEach((name) => expect(exports).toContain(name));
-  expectation.imports?.forEach((name) => expect(imports).toContain(name));
-  expectation.absentImports?.forEach((name) =>
-    expect(imports).not.toContain(name),
-  );
+  const matches = diagnostics.filter(({ code, message, span }) => {
+    if (!span || code !== requirement.code) return false;
+    if (requirement.mentions?.some((text) => !message.includes(text)))
+      return false;
+    if (resolve(dirname(entryPath), span.file) !== file) return false;
+    if (span.start < 0 || span.end > source.length || span.end < span.start)
+      return false;
+    return requirement.exact
+      ? span.start === start && span.end === end
+      : span.start < end && (span.end > start || span.start === start);
+  });
+  const actual = expect(matches, JSON.stringify({ requirement, diagnostics }));
+  if (requirement.single) actual.toHaveLength(1);
+  else actual.not.toHaveLength(0);
 };

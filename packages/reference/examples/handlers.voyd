@@ -1,0 +1,93 @@
+// #region tick
+trait Clock
+  fn now(self) -> i64
+
+fn current_time(): Clock -> i64
+  Clock::now()
+
+fn next_tick(): Clock -> i64
+  current_time() + 1i64
+
+fn fixed_tick(): () -> i64
+  try
+    next_tick()
+  Clock::now(tail):
+    tail(42i64)
+
+test "the next tick":
+  assert(fixed_tick() == 43i64)
+// #endregion
+
+// #region resume
+trait Input
+  resume fn read(self) -> String
+
+fn confirmed(): Input -> bool
+  Input::read() == "yes"
+
+fn ask(answer: Optional<String>): () -> bool
+  try
+    confirmed()
+  Input::read(resume):
+    answer.match
+      Some { value }: resume(value)
+      None: false
+// #endregion
+
+// #region translate
+use std::time
+
+fn system_time(): time::Time -> i64
+  try
+    current_time()
+  Clock::now(tail):
+    tail(time::Time::system_now() / 1000i64)
+// #endregion
+
+// #region reuse
+fn at_time<T>(time: i64, work: fn(): (Clock, open) -> T): (open) -> T
+  try open
+    work()
+  Clock::now(tail):
+    tail(time)
+
+test "run at a fixed time":
+  let instant = at_time(42i64) do:
+    current_time()
+  assert(instant == 42i64)
+// #endregion
+
+// #region cleanup
+fn scoped(~level: i32) -> i32
+  let previous = level
+  try
+    level += 1
+    level
+  finally:
+    level = previous
+// #endregion
+
+// #region suspension
+trait Database
+  fn balance(self, id: i32) -> i64
+
+obj Account { id: i32, balance: i64 }
+
+fn refresh(~account: Account): Database -> void
+  let amount = Database::balance(account.id)
+  account.balance = amount
+
+fn refresh_shared(account: Ref<Account>): Database -> void
+  let amount = Database::balance(account.get().id)
+  account.update() do(~value):
+    value.balance = amount
+// #endregion
+
+test "resume or stop":
+  assert(ask(Some { value: "yes" }))
+  assert(not ask(None {}))
+
+test "cleanup restores the level":
+  var level = 41
+  assert(scoped(~level) == 42)
+  assert(level == 41)

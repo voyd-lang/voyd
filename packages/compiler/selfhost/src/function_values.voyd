@@ -1,0 +1,225 @@
+//! Taking a function value preserves its concrete signature and effects.
+//! Calls through a value share argument checking with direct calls.
+use src::application::apply
+use src::arguments::{ Arguments, as_record, group }
+use src::closures::parameter
+use src::context::{ Body, World, callable, register, save, truncate_bindings }
+use src::contracts::{ check_bounds, visibility }
+use src::diagnostics::DiagnosticCode
+use src::flow::declared
+use src::handlers::continue_call
+use src::ids::{ FunctionId, ModuleId, declaration_id }
+use src::inference::{ infer, infer_from }
+use src::kinds::{ DeclKind, InstructionKind, TypeKind }
+use src::modules::{ declarations, resolve, type_index }
+use src::names::{
+  after, base_name, decode_label, encode_label, field_key, leaf, parent, substitute, type_args
+}
+use src::observations::resolved_call
+use src::parser::empty_decl
+use src::relations::{ infer_bounds, parents, pattern }
+use src::selection::{ Candidate, bind_arguments, potential }
+use src::semantics::{ check, check_target }
+use src::source::{ Span, decimal, has_name, prefix }
+use src::tree::Expr
+use src::type_text::type_text
+use src::types::{ Types, compound, describe, fail, resolve_row, type_for, value_row }
+use src::program::{ IR, dead, operation, sequence }
+
+pub fn function_value(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
+  let graph = w.types.graph
+  let owner = parent(e.name)
+  var receiver = ""
+  var name = e.name
+  let static = owner != "" and (b.bindings.contains(owner) or type_index(graph, resolve(graph, ModuleId { path: b.module }, name: base_name(owner))) >= 0)
+  if static:
+    receiver = type_for(~w.types, owner, module: b.module, span: e.span, bindings: b.bindings)
+    name = leaf(name)
+  let key = resolve(graph, ModuleId { path: b.module }, name: base_name(name))
+  let ids = if static then: graph.methods[base_name(name)] ?? Array<i32>() else: declarations(graph, key)
+  let explicit = type_arguments(~w.types, b, raw: name, span: e.span)
+  let expected = if base_name(want) == "#fn" then: type_args(want) else: Array<String>()
+  var id = -1
+  var best = -1
+  var selected = Dict<String, String>()
+  for index in ids:
+    let declaration = declaration_id(index)
+    let decl = graph.declarations.at(index)
+    if decl.kind is DeclKind::Constant:
+      if w.trace.active:
+        resolved_call(~w, e, index: index)
+      visibility(~w.types, decl, module: b.module, span: e.span)
+      let target = register(~w, declaration, bindings: Dict<String, String>())
+      let result = result_type(~w, target)
+      return operation("constant", e.span, ty: result, target: target.index)
+    if not (decl.kind is DeclKind::Function) and (not static or not (decl.kind is DeclKind::Requirement)):
+      continue
+    let options = potential(w.types, declaration, receiver: receiver, static: static, module: b.module, qualifier: "", expected: expected)
+    for option in options:
+      var bindings = option.bindings
+      bindings.remove("$self")
+      let names = decl.generics.names
+      var score = if names.len() == 0 then: 2 else: 1
+      let bound = b.bindings["$bound:" + receiver] ?? ""
+      if static and bound != "":
+        let trait_id = option.trait_id
+        if has_name(parents(w.types, bound), trait_id):
+          score += 10
+      if explicit.len() > 0:
+        if bindings.len() + explicit.len() != names.len():
+          continue
+        var j = 0
+        for arg in explicit:
+          bindings[names.at(bindings.len())] = arg
+          j += 1
+      if expected.len() > 0:
+        if expected.len() != decl.params.len() + 1:
+          continue
+        var pos = 0
+        var valid = true
+        for param in decl.params:
+          var actual = expected.at(pos)
+          pos += 1
+          let label = field_key(actual)
+          if label != "":
+            actual = after(actual, label.byte_len() + 1)
+          if prefix(actual, "?") or prefix(actual, "~"):
+            actual = after(actual, 1)
+          if actual != "#infer":
+            let formal = pattern(graph, decl, raw: param.ty)
+            infer(~bindings, w.types, formal: formal, actual: actual, generics: names)
+            if substitute(formal, bindings) != actual:
+              // Pattern matching expands structural aliases. Compare the
+              // actual declared parameter too, preserving its layout.
+              var trial = w.types
+              let declared = type_for(~trial, param.ty, module: decl.module, span: param.span, bindings: bindings)
+              if trial.diagnostics.len() > 0 or declared != actual:
+                valid = false
+                break
+            score += 1
+        if not valid:
+          continue
+        let output = expected.at(pos)
+        if output != "#infer":
+          infer_from(~bindings, w.types, decl: decl, raw: decl.result, actual: output)
+      if bindings.len() < names.len():
+        bindings = infer_bounds(w.types, decl, bindings: bindings)
+      if bindings.len() != names.len():
+        continue
+      if score == best:
+        id = -1
+      if score > best:
+        selected = bindings
+        best = score
+        id = index
+        if decl.kind is DeclKind::Requirement:
+          selected["$self"] = receiver
+  if id < 0:
+    if ids.is_empty():
+      fail(~w.types, e.span, code: DiagnosticCode::Resolve {}, message: "Unknown name " + e.name + " in this scope")
+    else:
+      fail(~w.types, e.span, code: DiagnosticCode::Overload {}, message: "Cannot resolve a unique function or constant " + e.name + " in this scope")
+    return dead(e.span)
+  let chosen = graph.declarations.at(id)
+  if w.trace.active:
+    resolved_call(~w, e, index: id)
+  visibility(~w.types, chosen, module: b.module, span: e.span)
+  check_bounds(~w.types, chosen, span: e.span, bindings: selected)
+  if w.types.diagnostics.len() > 0:
+    return dead(e.span)
+  let target = register(~w, declaration_id(id), bindings: selected)
+  let result = result_type(~w, target)
+  let item = w.targets.at(target.index)
+  var signature = Array<String>()
+  var pos = 0
+  for param in item.decl.params:
+    var ty = item.params.at(pos)
+    if param.optional:
+      ty = "?" + (type_args(ty)[0] ?? ty)
+    if param.mutable:
+      ty = "~" + ty
+    if param.label != "":
+      ty = encode_label(param.label) + ":" + ty
+    signature.push(ty)
+    pos += 1
+  signature.push(result)
+  let row = resolve_row(~w.types, item.decl.row, explicit: item.decl.explicit_row, module: item.decl.module, span: e.span, bindings: selected)
+  if item.state == 0 and (row == "" or has_name(type_args(row), "open")):
+    check_target(~w, target)
+  let inferred = value_row(row, w.functions.at(target.index).effects)
+  let ty = compound(~w.types, "#fn", args: signature, row: inferred)
+  operation("closure", e.span, ty: ty, target: target.index)
+
+pub fn result_type(~w: World, target: FunctionId) -> String
+  let fun = w.targets.at(target.index)
+  if fun.result == "" or fun.decl.kind is DeclKind::Constant:
+    return check_target(~w, target)
+  fun.result
+
+pub fn type_arguments(~types: Types, b: Body, { raw: String, span: Span }) -> Array<String>
+  var args = Array<String>()
+  for arg in type_args(raw):
+    args.push(type_for(~types, arg, module: b.module, span: span, bindings: b.bindings))
+  args
+
+pub fn indirect(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
+  let callee = check(~w, ~b, e: e.items.at(0))
+  if callee.ty == "never":
+    return callee
+  if base_name(callee.ty) == "#tail" or base_name(callee.ty) == "#resume":
+    return continue_call(~w, ~b, e: e, callee: callee)
+  let info = describe(w.types, callee.ty)
+  if not (info.kind is TypeKind::Function) or info.args.is_empty():
+    fail(~w.types, e.span, message: "Expected a function, found " + type_text(callee.ty))
+    return dead(e.span)
+  var decl = empty_decl(b.module, e.span)
+  var bindings = Dict<String, String>()
+  var id = -1
+  let known = callable(b, callee)
+  if known >= 0:
+    let target = w.targets.at(known)
+    if target.origin >= 0:
+      // A statically identified function retains its declaration defaults.
+      id = target.origin
+      decl = target.decl
+      bindings = target.bindings
+  var args = Arguments { written: as_record(e).items, labels: e.labels, hints: [], first: callee, setup: [], pack: None {} }
+  // Even a known mutable binding can be reassigned by an argument.
+  if not (callee.kind is InstructionKind::Load):
+    args.first = save(~b, ~args.setup, value: callee)
+  if id < 0:
+    // Reuse the named call path for grouping, labels, optionals and loans.
+    decl.kind = DeclKind::Function {}
+    decl.result = info.args.at(info.args.len() - 1)
+    var pos = 0
+    while pos + 1 < info.args.len():
+      let raw = info.args.at(pos)
+      let label = field_key(raw)
+      let formal = if label == "" then: raw else: after(raw, label.byte_len() + 1)
+      let key = "$input" + decimal(pos)
+      var p = parameter(key, e.span, ty: key, mutable: prefix(formal, "~"))
+      p.optional = prefix(formal, "?")
+      p.label = decode_label(label)
+      bindings[key] = if p.mutable or p.optional then: after(formal, 1) else: formal
+      decl.params.push(p)
+      pos += 1
+  var positions = bind_arguments(decl, e.labels)
+  if positions.len() > 0 and positions.at(0) == -2:
+    match group(w, b, args: args, decl: decl, dot: false)
+      Ok { value }: args = value
+      Err { error }:
+        if w.types.diagnostics.is_empty():
+          w.types.diagnostics = error
+        return dead(e.span)
+    positions = bind_arguments(decl, args.labels)
+  if positions.len() > 0 and positions.at(0) == -2:
+    fail(~w.types, e.span, code: DiagnosticCode::Overload {}, message: "Invalid callback argument count or labels")
+    return dead(e.span)
+  let choice = Candidate { index: id, positions, bindings, score: 0, ambiguous: false, trait_id: "" }
+  let start = b.vars.len()
+  try
+    args.setup.push(apply(~w, ~b, chosen: choice, written: args.written, first: args.first, dot: false,
+      span: e.span, want: want, signature: decl, pack: args.pack))
+  finally:
+    truncate_bindings(~b, start)
+  sequence(args.setup, e.span)

@@ -1,0 +1,87 @@
+//! An immutable Bytes local used only for reads can hold the backing
+//! array, start and length. Never cache the bytes themselves. The host
+//! may still write through a reference to that array.
+use src::ids::local_slot
+use src::kinds::InstructionKind
+use src::source::has_name
+use src::program::{ FunctionView, IR, get_slot }
+
+// Immediate reads of an immutable span observe the same storage, offset
+// and length through all three conversions. Preserve the conversion when
+// the result escapes (its dynamic type matters) or there is a range check.
+pub fn span_owner(node: IR) -> IR
+  if node.kind is InstructionKind::Runtime and (node.name == "string_to_bytes" or
+    node.name == "string_as_slice" or node.name == "string_to_string"):
+    return span_owner(node.args.at(0))
+  node
+
+pub fn cache_views(f: FunctionView) -> FunctionView
+  if f.suspending or not has_name(f.locals, "Bytes"):
+    return f
+  var reads = Dict<i32, i32>()
+  var slot = f.params.len()
+  for ty in f.locals:
+    if ty == "Bytes":
+      reads[slot] = -1
+    slot += 1
+  inspect(~reads, f.body)
+  var next = f
+  var offsets = Dict<i32, i32>()
+  for entry in reads:
+    if entry.value >= 2:
+      next.locals[entry.key - f.params.len()] = "$byte_storage"
+      offsets[entry.key] = f.params.len() + next.locals.len()
+      next.locals.push("i32")
+      next.locals.push("i32")
+  if not offsets.is_empty():
+    next.body = rewrite(offsets, f.body)
+  next
+
+fn reading(node: IR) -> bool
+  node.kind is InstructionKind::Runtime and (node.name == "bytes_at" or node.name == "bytes_len") and
+    node.args.at(0).kind is InstructionKind::Load and node.args.at(0).ty == "Bytes"
+
+fn inspect(~reads: Dict<i32, i32>, node: IR) -> void
+  if reads.is_empty():
+    return
+  if node.kind is InstructionKind::Store and reads.contains(node.slot):
+    let init = node.args.at(0)
+    inspect(~reads, init)
+    if node.ty == "void" and init.ty == "Bytes" and (reads[node.slot] ?? -2) == -1:
+      // A single syntactic read can execute on every loop iteration.
+      // Eliminating a span conversion already pays for the cached view.
+      reads[node.slot] = if init.kind is InstructionKind::Runtime and init.name == "string_to_bytes" then: 1 else: 0
+    else:
+      reads.remove(node.slot)
+    return
+  if reading(node):
+    let slot = node.args.at(0).slot
+    let count = reads[slot] ?? -1
+    if count >= 0:
+      reads[slot] = count + 1
+      if node.args.len() > 1:
+        inspect(~reads, node.args.at(1))
+      return
+  if node.kind is InstructionKind::Load:
+    reads.remove(node.slot)
+  for child in node.args:
+    inspect(~reads, child)
+
+fn rewrite(offsets: Dict<i32, i32>, node: IR) -> IR
+  if node.args.is_empty():
+    return node
+  var value = node
+  if reading(node):
+    let offset = offsets[node.args.at(0).slot] ?? -1
+    if offset >= 0:
+      if node.name == "bytes_len":
+        return get_slot(node.span, local_slot(offset + 1), ty: "i32")
+      value.slot = offset
+  if node.kind is InstructionKind::Store and offsets.contains(node.slot):
+    value.kind = InstructionKind::ByteView {}
+    value.bits = to_i64(offsets[node.slot] ?? -1)
+  var args = Array<IR>()
+  for arg in node.args:
+    args.push(rewrite(offsets, arg))
+  value.args = args
+  value

@@ -1,0 +1,24 @@
+trait Outer
+  fn read(self) -> i32
+
+trait Reader
+  fn read(self): Outer -> i32
+
+obj Source {}
+
+impl Reader for Source
+  fn read(self): Outer -> i32 = Outer::read()
+
+fn via(~n: i32): Reader -> i32
+  n += 1
+  let x = Reader::read()
+  x + n
+
+pub fn main() -> i32
+  var n = 20
+  try
+    with Reader = Source {}
+      via(~n)
+  Outer::read(tail):
+    n += 1
+    tail(n)

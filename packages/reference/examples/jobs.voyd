@@ -1,0 +1,18 @@
+// #region operations
+trait Async
+  fn await(self, handle: i32) -> i32
+  fn cancel(self, handle: i32) -> void
+
+use Async::{ await }
+
+fn result(handle: i32): Async -> i32
+  await(handle)
+// #endregion
+
+test "answer an imported operation":
+  try
+    assert(result(21) == 42)
+  Async::await(tail, handle):
+    tail(handle * 2)
+  Async::cancel(tail, handle):
+    tail()

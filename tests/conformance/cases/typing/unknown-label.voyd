@@ -1,0 +1,4 @@
+fn size({ width: i32, height: i32 }) -> i32 = width * height
+
+pub fn main() -> i32
+  size(width: 6, heigth: 7)

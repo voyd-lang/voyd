@@ -1,0 +1,13 @@
+trait Database
+  fn read(self) -> i32
+
+fn refresh(~amount: i32): Database -> i32
+  amount = Database::read()
+  amount
+
+pub fn main() -> i32
+  var balance = 0
+  try
+    refresh(~balance)
+  Database::read(tail):
+    tail(balance + 1)

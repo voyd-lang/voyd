@@ -1,0 +1,4 @@
+pub fn main() -> i32
+  var n = 3
+  let ~other = n
+  other

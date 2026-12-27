@@ -1,0 +1,24 @@
+#!no_prelude
+trait Value
+  fn read(self) -> i32
+
+obj Direct {}
+obj BackEdge {}
+
+impl Value for Direct
+  fn read(self) -> i32 = 21
+
+impl Value for BackEdge
+  fn read(self) -> i32 = seed
+
+fn get(item: Value) -> i32 = item.read()
+fn apply(work: fn() -> i32) -> i32 = work()
+fn ignore(work: fn() -> i32, depth: i32) -> i32
+  if depth > 0:
+    return ignore(work, depth - 1)
+  21
+
+let seed: i32 = apply(() => get(Direct {}))
+let later: i32 = ignore(() => later, 2)
+
+pub fn main() -> i32 = get(BackEdge {}) + later

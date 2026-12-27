@@ -1,0 +1,113 @@
+//! Derived witnesses are structural. A user implementation closes the
+//! search at that node only. Siblings still need independent witnesses.
+use src::diagnostics::{ DiagnosticCode, Issue }
+use src::ids::declaration_id
+use src::kinds::{ DeclKind, InstructionKind, TypeKind }
+use src::method_symbols::method
+use src::names::{ applied, base_name, primitive }
+use src::relations::{ Bindings, bounded, parents, receivers }
+use src::source::{ Span, has_name }
+use src::type_text::type_text
+use src::types::{ Types, describe, fail }
+use src::program::{ FunctionView, IR }
+
+pub fn validate_key(~types: Types, ty: String, { span: Span }) -> void
+  if not derives(types, ty, trait: "Eq") or not derives(types, ty, trait: "Hash"):
+    fail(~types, span, message: "Key " + type_text(ty) + " must implement Eq and Hash")
+
+pub fn derives(types: Types, ty: String, { trait: String, path: Array<String> = [], depth: i32 = 0 }) -> bool
+  if primitive(ty) or has_name(path, ty):
+    return true
+  let info = describe(types, ty)
+  if info.kind is TypeKind::Parameter:
+    return has_name(parents(types, ty), applied(trait, [ty]))
+  if info.kind is TypeKind::Trait or info.kind is TypeKind::Function or depth > 24:
+    return false
+  if key_method(types, ty, trait: trait, depth: depth) is Some:
+    return true
+  var nested = path
+  nested.push(ty)
+  if info.kind is TypeKind::Builtin:
+    // A Ref compares and hashes by identity, independently of its contents.
+    if info.name == "Ref":
+      return true
+    let value = has_name(["StringSlice", "Bytes", "Array", "FixedArray", "Range"], info.name)
+    let collection = trait == "Eq" and has_name(["Dict", "Set", "Deque"], info.name)
+    if not value and not collection:
+      return false
+    for arg in info.args:
+      if not derives(types, arg, trait: trait, path: nested, depth: depth):
+        return false
+  for field in info.fields:
+    if not derives(types, field.ty, trait: trait, path: nested, depth: depth):
+      return false
+  for member in info.variants:
+    if not derives(types, member, trait: trait, path: nested, depth: depth):
+      return false
+  true
+
+pub obj KeyMethod { index: i32, bindings: Bindings }
+
+// The receiver alone cannot select a key witness. Hash<U> for T can
+// provide an ordinary method without implementing Hash<T> for T.
+pub fn key_method(types: Types, ty: String, { trait: String, depth: i32 = 0 }) -> Optional<KeyMethod>
+  let g = types.graph
+  let name = if trait == "Eq" then: "eq" else: "hash"
+  let required = applied(trait, [ty])
+  for index in g.methods[name] ?? Array<i32>():
+    let d = g.declarations.at(index)
+    if not (d.kind is DeclKind::Function) or d.trait_name == "":
+      continue
+    let declaration = declaration_id(index)
+    if base_name(method(types.methods, declaration).trait_name) != trait:
+      continue
+    for bindings in receivers(types, declaration, actual: ty, required: required, depth: depth):
+      if bounded(types, d, bindings: bindings, depth: depth + 1):
+        return Some { value: KeyMethod { index, bindings } }
+  None {}
+
+// Follow selected sites after witness resolution. A custom equality without
+// a matching hash is correct only with a constant fallback at that node.
+pub fn key_warnings(types: Types, functions: Array<FunctionView>) -> Array<Issue>
+  var warnings = Warnings { types, visited: Dict<String, bool>(), items: [] }
+  for f in functions:
+    inspect(~warnings, f.body)
+  warnings.items
+
+obj Warnings { types: Types, visited: Dict<String, bool>, items: Array<Issue> }
+
+// A constructor uses the key type but calls no witness. An optimized
+// lookup may keep only the index primitive in the checked program.
+pub fn uses_key(op: String) -> bool
+  has_name([
+    "dict_set", "dict_try_insert", "dict_vacant", "dict_update", "dict_update_or_insert",
+    "dict_get", "dict_index", "dict_contains", "dict_remove", "set_contains", "set_insert", "set_remove"
+  ], op)
+
+fn inspect(~warnings: Warnings, value: IR) -> void
+  if value.kind is InstructionKind::Runtime and not value.types.is_empty() and
+    (has_name(["hash_value", "dict_new", "dict_capacity_new", "set_new"], value.name) or uses_key(value.name)):
+    visit(~warnings, value.types.at(0), span: value.span)
+  for child in value.args:
+    inspect(~warnings, child)
+
+fn visit(~warnings: Warnings, ty: String, { span: Span }) -> void
+  if not warnings.visited.try_insert(ty, true):
+    return
+  let info = describe(warnings.types, ty)
+  if info.hash >= 0 or base_name(info.id) == "Ref":
+    return
+  if info.equality >= 0:
+    let name = info.name
+    let message = name + " implements Eq without Hash. Its derived hash is constant, " +
+      "so table lookups can take linear time. Implement Hash<" + name +
+      "> using the fields compared by Eq, for example self.id.hash(into: into)."
+    warnings.items.push(Issue { code: DiagnosticCode::ConstantHash {}, span, message })
+    return
+  if info.kind is TypeKind::Tuple or info.kind is TypeKind::Builtin:
+    for arg in info.args:
+      visit(~warnings, arg, span: span)
+  for field in info.fields:
+    visit(~warnings, field.ty, span: span)
+  for member in info.variants:
+    visit(~warnings, member, span: span)

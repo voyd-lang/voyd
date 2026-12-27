@@ -1,0 +1,160 @@
+//! A final unlabelled record can fill the remaining labeled positions.
+//! Search uses its shape. Only the winning call evaluates the expression,
+//! including extra fields, after all preceding arguments and before defaults.
+use src::construction::construct
+use src::context::{ Body, World }
+use src::diagnostics::{ DiagnosticCode, Issue, error }
+use src::inference::has_unknown
+use src::kinds::{ ExprKind, TypeKind }
+use src::names::{ applied, base_name, type_args }
+use src::relations::Bindings
+use src::selection::{ argument_hint, bind_arguments }
+use src::semantics::check
+use src::source::has_name
+use src::tree::{ Decl, Expr, node }
+use src::types::{ Types, describe, type_for }
+use src::program::IR
+
+pub obj Pack { index: i32, item: Expr }
+
+pub obj Arguments {
+  written: Array<Expr>, labels: Array<String>, hints: Array<String>,
+  setup: Array<IR>, first: IR, pack: Optional<Pack>
+}
+
+// Reject incompatible labels before speculating on the expression's
+// type. Only an actual type probe needs a private copy of the world.
+pub fn group(w: World, b: Body, { args: Arguments, decl: Decl, dot: bool }) -> Result<Arguments, Array<Issue>>
+  let pos = args.written.len() - 1
+  if pos < (if dot then: 1 else: 0) or args.labels.at(pos) != "":
+    return Ok { value: args }
+  let item = args.written.at(pos)
+  if item.kind is ExprKind::Loan or item.kind is ExprKind::Lambda:
+    return Ok { value: args }
+  var labels = args.labels
+  labels.truncate(to: pos)
+  if not accepts_pack(decl, labels):
+    return Ok { value: args }
+  var expanded = args
+  expanded.labels = labels
+  expanded.written.truncate(to: pos)
+  expanded.hints.truncate(to: pos)
+  if item.kind is ExprKind::Record and item.name == "" and not has_name(item.labels, ""):
+    var i = -1
+    for key in item.labels:
+      i += 1
+      if accepts_field(decl, key, used: labels):
+        let value = item.items.at(i)
+        expanded.labels.push(key)
+        expanded.written.push(value)
+        expanded.hints.push(argument_hint(w.types, b, value: value))
+  else:
+    var trial = w
+    var scope = b
+    let value = check(~trial, ~scope, e: item)
+    if not trial.types.diagnostics.is_empty():
+      return Err { error: trial.types.diagnostics }
+    let info = describe(trial.types, value.ty)
+    if not (info.kind is TypeKind::Object) and not (info.kind is TypeKind::Record) and info.name != "#intersection":
+      return Err { error: [error(item.span, code: DiagnosticCode::Overload {},
+        message: "A group of labeled arguments requires a record or object")] }
+    for field in info.fields:
+      if accepts_field(decl, field.name, used: labels):
+        expanded.labels.push(field.name)
+        expanded.written.push(node(ExprKind::GroupField {}, item.span, name: field.name))
+        expanded.hints.push(field.ty)
+  let positions = bind_arguments(decl, expanded.labels)
+  if positions.len() > 0 and positions.at(0) == -2:
+    var missing = ""
+    for param in decl.params:
+      if param.label != "" and not param.optional and param.initial.kind is ExprKind::Missing and not has_name(expanded.labels, param.label):
+        missing = param.label
+    if missing != "":
+      return Err { error: [error(item.span, code: DiagnosticCode::Overload {}, message: "Missing argument label " + missing)] }
+    return Ok { value: args }
+  expanded.pack = Some { value: Pack { index: pos, item } }
+  Ok { value: expanded }
+
+fn accepts_pack(d: Decl, labels: Array<String>) -> bool
+  var positional = 0
+  var remaining = false
+  for param in d.params:
+    if param.label == "":
+      positional += 1
+    else:
+      if not has_name(labels, param.label):
+        remaining = true
+  for label in labels:
+    if label == "":
+      positional -= 1
+    else:
+      if not accepts_field(d, label, used: []):
+        return false
+  positional == 0 and remaining
+
+fn accepts_field(d: Decl, key: String, { used: Array<String> }) -> bool
+  if has_name(used, key):
+    return false
+  for param in d.params:
+    if param.label == key:
+      return true
+  false
+
+pub fn check_group(~w: World, ~b: Body, {
+  pack: Pack, decl: Decl, bindings: Bindings, positions: Array<i32>
+}) -> IR
+  let item = pack.item
+  if not (item.kind is ExprKind::Record) or item.name != "":
+    return check(~w, ~b, e: item)
+  var hints = Dict<String, String>()
+  var i = -1
+  for param in decl.params:
+    i += 1
+    if positions.at(i) < pack.index:
+      continue
+    if has_unknown(param.ty, decl.generics.names, bindings: bindings):
+      if base_name(param.ty) == "#fn":
+        hints[param.label] = partial_signature(~w.types, param.ty, decl: decl, bindings: bindings)
+    else:
+      hints[param.label] = type_for(~w.types, param.ty, module: decl.module, span: param.span, bindings: bindings)
+  construct(~w, ~b, e: item, want: "", field_hints: hints)
+
+pub fn partial_signature(~types: Types, formal: String, { decl: Decl, bindings: Dict<String, String> }) -> String
+  var args = Array<String>()
+  for part in type_args(formal):
+    if has_unknown(part, decl.generics.names, bindings: bindings):
+      if base_name(part) == "#fn":
+        args.push(partial_signature(~types, part, decl: decl, bindings: bindings))
+      else:
+        args.push("#infer")
+    else:
+      args.push(type_for(~types, part, module: decl.module, span: decl.span, bindings: bindings))
+  applied("#fn", args)
+
+// Trial typing runs in a persistent copy of the world. Discard every new
+// specialization, local and diagnostic before checking the winning call.
+pub fn refine(w: World, b: Body, { args: Arguments }) -> Array<String>
+  var hints = args.hints
+  var i = 0
+  for item in args.written:
+    let arg = if item.kind is ExprKind::Loan then: item.items.at(0) else: item
+    // Unsuffixed literals and callback parameters get their types from the
+    // candidate. All other expressions, including ??, can supply evidence.
+    let contextual = arg.kind is ExprKind::Lambda or arg.kind is ExprKind::Number or
+      (arg.kind is ExprKind::Unary and arg.items.at(0).kind is ExprKind::Number)
+    if hints.at(i) == "" and not contextual:
+      var trial = w
+      var scope = b
+      let value = check(~trial, ~scope, e: arg)
+      if trial.types.diagnostics.len() == 0:
+        hints[i] = value.ty
+    i += 1
+  hints
+
+pub fn as_record(e: Expr) -> Expr
+  var items = Array<Expr>()
+  var i = 1
+  while i < e.items.len():
+    items.push(e.items.at(i))
+    i += 1
+  node(ExprKind::Record {}, e.span, name: e.items.at(0).name, items: items, labels: e.labels, label_spans: e.label_spans)

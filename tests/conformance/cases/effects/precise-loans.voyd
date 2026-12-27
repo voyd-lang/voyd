@@ -1,0 +1,141 @@
+trait Query
+  fn get(self) -> i32
+
+fn borrow(~v: i32): Query -> void
+  v += 1
+  let result = Query::get()
+  v += result
+
+fn increment(~v: i32) -> void
+  v += 4
+
+pub fn independent_fields(): () -> i32
+  var pair = { x: 2, y: 3 }
+  try
+    borrow(~pair.x)
+  Query::get(tail):
+    let previous = () => pair.y
+    pair.y = 9
+    tail(previous())
+  pair.x * 10 + pair.y
+
+fn use_callback<T: { x: i32, read: fn() -> i32 }>(~pair: T) -> i32
+  try
+    borrow(~pair.x)
+  Query::get(tail):
+    tail(pair.read())
+  pair.x
+
+pub fn callable_sibling() -> i32
+  var pair = { x: 20, read: () => 21, extra: 9 }
+  let value = use_callback(~pair)
+  assert(value == 42 and pair.extra == 9)
+  var nested = { pair }
+  try
+    borrow(~nested.pair.x)
+  Query::get(tail):
+    let get = () => nested.pair.read()
+    tail(get())
+  nested.pair.x
+
+pub fn disjoint_in_time(): () -> i32
+  var count = 3
+  var value = 0
+  try
+    increment(~count)
+    value = Query::get()
+    increment(~count)
+  Query::get(tail):
+    tail(count)
+  count * 10 + value
+
+fn score(xs: Array<i32>, digit: i32 = Query::get()) -> i32
+  (xs[0] ?? 0) * 10 + digit
+
+fn inspect(xs: Array<i32>, read: fn() -> i32) -> i32
+  let digit = read()
+  (xs[0] ?? 0) * 10 + digit
+
+pub fn saved_at_entry() -> i32
+  var state = { xs: [4] }
+  let a = try
+    score(state.xs)
+  Query::get(tail):
+    state.xs[0] = 8
+    tail(2)
+  let b = try
+    inspect(state.xs, () => Query::get())
+  Query::get(tail):
+    state.xs[0] = 1
+    tail(3)
+  assert(a == 42 and b == 83)
+  state.xs[0] ?? 0
+
+trait Measure
+  fn count(self) -> i32
+
+pub fn nested_siblings() -> i32
+  var pair = { x: 20, y: 20 }
+  try
+    try
+      Measure::count()
+    Measure::count(tail):
+      borrow(~pair.x)
+      tail(pair.x)
+  Query::get(tail):
+    pair.y += 1
+    tail(pair.y)
+
+trait Mutate
+  resume fn next(self, ~n: i32) -> i32
+
+pub fn completed_loan() -> i32
+  var count = 20
+  try
+    Mutate::next(~count)
+  Mutate::next(resume, ~n: i32):
+    n += 1
+    let result = resume(n)
+    let read = () => count
+    read() + result
+
+fn finish(value: i32, extra: i32 = Query::get()) -> i32
+  value + extra
+
+pub fn translated_after_resume() -> i32
+  var count = 20
+  try
+    try
+      Mutate::next(~count)
+      count += 1
+      count
+    Mutate::next(resume, ~n: i32):
+      let value = finish(resume(0))
+      try
+        value + Measure::count()
+      Measure::count(tail):
+        tail(Query::get())
+  Query::get(tail):
+    count += 1
+    tail(count)
+
+pub fn before_resume() -> i32
+  var count = 20
+  try
+    Mutate::next(~count)
+  Mutate::next(resume, ~n: i32):
+    try
+      Query::get() + resume(21)
+    Query::get(tail):
+      tail(n + 1)
+
+pub fn branch_lifetime() -> i32
+  var count = 20
+  try
+    Mutate::next(~count)
+  Mutate::next(resume, ~n: i32):
+    if false:
+      resume(1)
+    if n == 20:
+      return resume(n + 22)
+    n

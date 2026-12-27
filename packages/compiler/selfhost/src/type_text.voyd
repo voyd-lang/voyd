@@ -1,0 +1,115 @@
+//! Render type keys for source diagnostics. Never expose internal record
+//! encodings, specialization indices or synthetic row parameters.
+use src::names::{ after, base_name, decode_label, field_key, leaf, row_spec, type_args }
+use src::source::{ has_name, join_text, part, prefix }
+
+pub fn type_text(ty: String) -> String
+  var style = Style { short: false, names: [], next: 0 }
+  render(ty, ~style)
+
+// A hover has a separate declaration link for disambiguation. Shorten
+// nominal keys only, preserving quoted fields, labels and generic names.
+pub fn short_type(ty: String) -> String
+  var style = Style { short: true, names: [], next: 0 }
+  render(ty, ~style)
+
+pub fn result_text(ty: String, names: Array<String>) -> String
+  var style = Style { short: false, names, next: 0 }
+  render(ty, ~style)
+
+obj Style { short: bool, names: Array<String>, next: i32 }
+
+fn render(ty: String, ~style: Style) -> String
+  if ty == "" or ty == "#infer":
+    return "_"
+  if ty == "#open":
+    return "open"
+  if prefix(ty, "~") or prefix(ty, "?"):
+    return parameter(ty, ~style)
+  let name = base_name(ty)
+  let args = type_args(ty)
+  if name == "#fn" and not args.is_empty():
+    var inputs = Array<String>()
+    var i = 0
+    while i + 1 < args.len():
+      inputs.push(parameter(args.at(i), ~style))
+      i += 1
+    let row = effect_row(row_spec(ty), ~style)
+    return "fn(" + join_text(inputs, ", ") + ")" + row + " -> " + render(args.at(i), ~style)
+  if name == "#record":
+    if args.is_empty():
+      return "{}"
+    var fields = Array<String>()
+    for field in args:
+      let key = field_key(field)
+      if key == "":
+        continue
+      var label = key
+      if key.to_bytes().at(key.byte_len() - 1) == 63:
+        label = quoted(part(key, start: 0, end: key.byte_len() - 1)) + "?"
+      else:
+        label = quoted(key)
+      fields.push(label + ": " + render(after(field, key.byte_len() + 1), ~style))
+    return "{ " + join_text(fields, ", ") + " }"
+  if name == "#intersection" or name == "#union":
+    var items = Array<String>()
+    for arg in args:
+      let text = render(arg, ~style)
+      let parens = (name == "#intersection" and base_name(arg) == "#union") or base_name(arg) == "#fn"
+      items.push(if parens then: "(" + text + ")" else: text)
+    return join_text(items, if name == "#intersection" then: " & " else: " | ")
+  if name == "#tuple":
+    return "(" + list(args, ~style) + ")"
+  if prefix(name, "$"):
+    let bytes = name.to_bytes()
+    var i = 1
+    while i < bytes.len():
+      if bytes.at(i) == 46:
+        return after(name, i + 1)
+      i += 1
+  let display = if style.short then: leaf(name) else: name
+  if args.is_empty():
+    return display
+  display + "<" + list(args, ~style) + ">"
+
+pub fn type_list(types: Array<String>, { separator: String = ", " }) -> String
+  var style = Style { short: false, names: [], next: 0 }
+  list(types, ~style, separator: separator)
+
+fn list(types: Array<String>, ~style: Style, { separator: String = ", " }) -> String
+  var parts = Array<String>()
+  for ty in types:
+    parts.push(render(ty, ~style))
+  join_text(parts, separator)
+
+fn parameter(raw: String, ~style: Style) -> String
+  let label = field_key(raw)
+  let arg = if label == "" then: raw else: after(raw, label.byte_len() + 1)
+  let mutable = prefix(arg, "~")
+  let optional = prefix(arg, "?")
+  let ty = if mutable or optional then: after(arg, 1) else: arg
+  var name = "_"
+  if optional and label == "":
+    name = quoted(style.names[style.next] ?? "_")
+    style.next += 1
+  let value = render(ty, ~style)
+  let marker = if mutable then: "~" else: ""
+  if label != "":
+    let suffix = if optional then: "?: " else: ": "
+    return "{ " + marker + quoted(label) + suffix + value + " }"
+  if optional:
+    return name + "?: " + value
+  let text = if base_name(ty) == "#record" then: "(" + value + ")" else: value
+  marker + text
+
+fn quoted(label: String) -> String
+  if prefix(label, "$") then: "'" + decode_label(label) + "'" else: label
+
+fn effect_row(row: String, ~style: Style) -> String
+  if row == "":
+    return ""
+  let effects = type_args(row)
+  let text = list(effects, ~style)
+  if effects.len() == 1 and not has_name(["open", "#open"], effects.at(0)):
+    return ": " + text
+  ": (" + text + ")"

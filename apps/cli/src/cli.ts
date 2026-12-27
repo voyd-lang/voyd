@@ -1,4 +1,11 @@
 #!/usr/bin/env node
-import { exec } from "./exec.js";
+import { createCli } from "./commands.js";
+import { reportError } from "./diagnostics.js";
 
-await exec();
+const cli = createCli();
+try {
+  await cli.parseAsync(process.argv);
+} catch (error) {
+  reportError(error, { debug: cli.opts().debug });
+  process.exitCode = 1;
+}

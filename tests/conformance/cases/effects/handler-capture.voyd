@@ -1,0 +1,14 @@
+trait Query
+  fn get(self) -> i32
+
+fn read(~n: i32): Query -> void
+  n = Query::get()
+
+pub fn main() -> i32
+  var n = 1
+  try
+    read(~n)
+  Query::get(tail):
+    let bypass = () => n
+    tail(bypass())
+  n

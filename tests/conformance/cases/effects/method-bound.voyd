@@ -1,0 +1,11 @@
+trait Clock
+  fn now(self) -> i32
+
+trait Stamp
+  fn stamp(self): Clock -> i32
+
+obj Shop {}
+impl Stamp for Shop
+  fn stamp(self): () -> i32 = Clock::now()
+
+pub fn main(): () -> i32 = Shop {}.stamp()

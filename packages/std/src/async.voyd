@@ -1,5 +1,4 @@
-//! Async standard module.
-//!
-//! Re-exports cancellation-aware completion types shared across std async APIs.
+//! Common outcomes of asynchronous operations.
 
-pub use self::types::all
+pub use std::async::types
+pub use std::async::types::{ Cancelled, Completion }

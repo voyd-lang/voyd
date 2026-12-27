@@ -1,2 +1,0 @@
-fn make() -> FixedArray<i32>
-  __array_new<i32>(1, 2)

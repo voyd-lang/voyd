@@ -1,0 +1,69 @@
+use pkg::values::{ Row, increment, invert, reverse }
+use pkg::markdown::{ to_static, StaticHtmlNode }
+use std::time::{ Time, Instant }
+
+fn scalars(count: i32) -> void
+  var value = 0
+  for i in 0..<count:
+    value = increment(value)
+  if value != count:
+    panic("scalar result")
+
+fn buffers(data: Bytes, count: i32) -> void
+  for i in 0..<count:
+    let result = invert(data)
+    let index = i % data.len()
+    if result.len() != data.len() or result.at(index) != 255 - data.at(index):
+      panic("byte result")
+
+fn records(rows: Array<Row>, count: i32) -> void
+  for i in 0..<count:
+    let result = reverse(rows)
+    let index = i % rows.len()
+    let row = result.get(index) ?? panic("missing row")
+    let original = rows.get(rows.len() - 1 - index) ?? panic("source")
+    if result.len() != rows.len() or row.id != original.id or row.active != original.active:
+      panic("row result")
+    if row.label != original.label or (row.cost ?? -1) != (original.cost ?? -1):
+      panic("row fields")
+
+fn renders(count: i32) -> void
+  let source = "# Welcome 🐇\n\nRead **this** [guide](https://voyd.dev/).\n\n- one\n- two\n"
+  for i in 0..<count:
+    let nodes = to_static(source)
+    if nodes.len() != 15:
+      panic("node count")
+    match nodes.get(0) ?? panic("empty document")
+      Text { value }:
+        if value != "Welcome 🐇":
+          panic("heading")
+      Element: panic("heading type")
+
+fn batch({ task: i32, count: i32, data: Bytes, rows: Array<Row> }) -> void
+  if task == 0:
+    scalars(count)
+  if task == 1 or task == 2:
+    buffers(data, count)
+  if task == 3:
+    records(rows, count)
+  if task == 4:
+    renders(count)
+
+pub fn main({ task: i32, warm: i32, count: i32 }): Time -> i32
+  let size = if task == 1 then: 4096 else: if task == 2 then: 65536 else: 0
+  var buffer = ByteBuffer()
+  for i in 0..<size:
+    buffer.push(i % 256)
+  let data = buffer.as_bytes()
+  var rows = Array<Row>()
+  if task == 3:
+    for i in 0..<32:
+      let id = 9007199254740993i64 + i.to_i64()
+      if i % 2 == 0:
+        rows.push(Row { id, label: "café", cost: i, active: true })
+      else:
+        rows.push(Row { id, label: "Bunny 🐇", active: false })
+  batch(task: task, count: warm, data: data, rows: rows)
+  let start = Instant::now()
+  batch(task: task, count: count, data: data, rows: rows)
+  start.elapsed().as_millis().to_i32()

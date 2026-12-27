@@ -1,0 +1,196 @@
+//! Emit the public voyd.2 contract separately from the private reflection
+//! image. User strings are always JSON-escaped and never enter Wasm syntax.
+use src::binary::blob
+use src::callbacks::Binding
+use src::json::{ names, quoted }
+use src::kinds::{ TypeKind, mode_name, type_category }
+use src::metadata::{ Metadata, Site }
+use src::source::{ Span, decimal }
+use src::types::TypeDescriptor
+use src::program::{ FunctionView, Operation, ProgramCodegenView }
+use src::view::Requirements
+
+fn location(span: Span) -> String
+  "{\"file\":" + quoted(span.file) + ",\"start\":" + decimal(span.start) + ",\"end\":" + decimal(span.end) + "}"
+
+fn operation_json(op: Operation) -> String
+  var result = "{\"id\":" + quoted(op.id) + ",\"label\":" + quoted(op.label)
+  result += ",\"effect\":" + quoted(op.effect) + ",\"params\":" + names(op.params)
+  result += ",\"mode\":" + quoted(mode_name(op.mode)) + ",\"result\":" + quoted(op.result)
+  if op.mutable:
+    result += ",\"mutable\":true"
+  if op.external != "":
+    result += ",\"external\":" + quoted(op.external) + ",\"effects\":" + names(op.effects)
+  if op.ports.len() > 0:
+    result += ",\"ports\":["
+    var first = true
+    for port in op.ports:
+      if not first:
+        result += ","
+      result += operation_json(port)
+      first = false
+    result += "]"
+  result + "}"
+
+fn site_json(s: Site, operations: Array<Operation>) -> String
+  var result = "{\"op\":" + quoted(s.op) + ",\"type\":" + quoted(s.ty) + ",\"span\":" + location(s.span)
+  result += ",\"inputs\":" + names(s.inputs)
+  if s.name != "":
+    result += ",\"name\":" + quoted(s.name)
+  if s.names.len() > 0:
+    result += ",\"names\":" + names(s.names)
+  if s.types.len() > 0:
+    result += ",\"types\":" + names(s.types)
+  if s.request >= 0:
+    result += ",\"operation\":" + operation_json(operations.at(s.request))
+  if s.targets.len() > 0:
+    result += ",\"targets\":{"
+    var pos = 0
+    while pos < s.targets.len():
+      if pos > 0:
+        result += ","
+      result += quoted(s.targets.at(pos)) + ":" + quoted(s.targets.at(pos + 1))
+      pos += 2
+    result += "}"
+  result + "}"
+
+fn description(info: TypeDescriptor, functions: Array<FunctionView>) -> String
+  var result = "{\"name\":" + quoted(info.name) + ",\"kind\":" + quoted(type_category(info.kind))
+  if info.canonical != "":
+    result += ",\"canonical\":" + quoted(info.canonical)
+  if info.doc != "":
+    result += ",\"doc\":" + quoted(info.doc)
+  if info.equality >= 0:
+    result += ",\"equality\":" + quoted(functions.at(info.equality).id)
+  if info.hash >= 0:
+    result += ",\"hash\":" + quoted(functions.at(info.hash).id)
+  if info.reader >= 0 and info.writer >= 0:
+    result += ",\"custom\":{\"representation\":" + quoted(info.representation)
+    result += ",\"read\":" + quoted(functions.at(info.reader).id)
+    result += ",\"write\":" + quoted(functions.at(info.writer).id) + "}"
+  if info.args.len() > 0:
+    result += ",\"args\":" + names(info.args)
+  if info.kind is TypeKind::Union:
+    result += ",\"variants\":" + names(info.variants)
+  if info.kind is TypeKind::Object or info.kind is TypeKind::Record or info.kind is TypeKind::Tuple:
+    result += ",\"fields\":["
+    var first = true
+    for field in info.fields:
+      if not first:
+        result += ","
+      first = false
+      result += "{\"name\":" + quoted(field.name) + ",\"type\":" + quoted(field.ty)
+      if field.doc != "":
+        result += ",\"doc\":" + quoted(field.doc)
+      if field.optional:
+        result += ",\"optional\":true"
+      if not field.visible:
+        result += ",\"private\":true"
+      result += "}"
+    result += "]"
+  result + "}"
+
+fn requirements(row: Requirements, { requests: Array<Requirements> = [] }) -> String
+  var result = "{\"capabilities\":" + names(row.capabilities) + ",\"operations\":" + names(row.operations)
+  result += ",\"externals\":" + names(row.externals) + ",\"services\":" + names(row.services)
+  if not requests.is_empty():
+    result += ",\"request\":" + requirements(requests.at(0))
+  result + "}"
+
+fn prepared(binding: Binding) -> String
+  let version = "{\"version\":1,\"captures\":" + decimal(binding.captures)
+  var result = ""
+  if binding.immediate:
+    result += ",\"callback\":" + version
+    if binding.scalar != "":
+      result += ",\"scalar\":" + quoted(binding.scalar)
+    result += "}"
+  if binding.start != "":
+    result += ",\"request\":" + version + ",\"start\":" + quoted(binding.start)
+    result += ",\"project\":" + quoted(binding.project)
+    if not binding.writers.is_empty():
+      result += ",\"writers\":" + names(binding.writers)
+    result += "}"
+  result
+
+fn signature(f: FunctionView, wire: String, { binding?: Binding }) -> String
+  var result = "{\"params\":" + names(f.params) + ",\"result\":" + quoted(f.result)
+  result += ",\"effects\":" + names(f.effects) + ",\"span\":" + location(f.span)
+  if f.suspending:
+    result += ",\"suspending\":true"
+  match binding
+    Some { value }: result += prepared(value)
+    None: void
+  if wire != "":
+    result += ",\"wasmName\":" + quoted(wire)
+  result + "}"
+
+pub fn artifact(m: Metadata, view: ProgramCodegenView, {
+  instrument: bool, aliases: Dict<String, String>, bindings: Dict<String, Binding>
+}) -> Bytes
+  var out = ByteBuffer()
+  blob(~out, "voyd.2".to_bytes())
+  let enabled = if instrument then: "true" else: "false"
+  out.extend(("{\"instrument\":" + enabled + ",\"strings\":[").to_bytes())
+  var first = true
+  for text in m.strings:
+    if not first:
+      out.push(44)
+    out.extend(quoted(text).to_bytes())
+    first = false
+  out.extend("],\"sites\":[".to_bytes())
+  first = true
+  for s in m.sites:
+    if not first:
+      out.push(44)
+    out.extend(site_json(s, view.operations).to_bytes())
+    first = false
+  out.extend("],\"types\":{".to_bytes())
+  first = true
+  for info in view.types:
+    if not first:
+      out.push(44)
+    out.extend(quoted(info.id).to_bytes())
+    out.push(58)
+    out.extend(description(info, view.functions).to_bytes())
+    first = false
+  out.extend("},\"functions\":{".to_bytes())
+  first = true
+  for f in view.functions:
+    if not first:
+      out.push(44)
+    out.extend(quoted(f.id).to_bytes())
+    out.push(58)
+    out.extend(signature(f, "", binding: bindings[f.id]).to_bytes())
+    first = false
+  out.extend("},\"exports\":{".to_bytes())
+  first = true
+  for f in view.functions:
+    for entry in f.exports:
+      if not first:
+        out.push(44)
+      out.extend(quoted(entry).to_bytes())
+      out.push(58)
+      out.extend(signature(f, aliases[entry] ?? "").to_bytes())
+      first = false
+  out.extend("},\"requirements\":{".to_bytes())
+  first = true
+  for row in view.requirements:
+    let json = requirements(row.run, requests: row.requests)
+    for name in row.entries:
+      if not first:
+        out.push(44)
+      out.extend(quoted(name).to_bytes())
+      out.push(58)
+      out.extend(json.to_bytes())
+      first = false
+  out.extend("},\"tests\":[".to_bytes())
+  first = true
+  for test in view.tests:
+    if not first:
+      out.push(44)
+    let json = "{\"title\":" + quoted(test.title) + ",\"entryName\":" + quoted(test.entry) + ",\"span\":" + location(test.span) + "}"
+    out.extend(json.to_bytes())
+    first = false
+  out.extend("]}".to_bytes())
+  out.as_bytes()

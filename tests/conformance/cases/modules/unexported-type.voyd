@@ -1,0 +1,6 @@
+mod values
+  obj Item { pub count: i32 }
+  impl Item
+    pub fn make() -> Item = Item { count: 42 }
+
+use self::values::Item

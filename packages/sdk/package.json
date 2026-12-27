@@ -14,59 +14,114 @@
   "exports": {
     ".": {
       "types": "./dist/node.d.ts",
-      "development": "./src/node.ts",
+      "voyd-source": "./src/node.ts",
       "import": "./dist/node.js",
       "default": "./dist/node.js"
     },
     "./browser": {
       "types": "./dist/browser.d.ts",
-      "development": "./src/browser.ts",
+      "voyd-source": "./src/browser.ts",
       "import": "./dist/browser/index.js",
       "default": "./dist/browser/index.js"
     },
     "./deno": {
       "types": "./dist/deno.d.ts",
-      "development": "./src/deno.ts",
+      "voyd-source": "./src/deno.ts",
       "import": "./dist/deno.js",
       "default": "./dist/deno.js"
     },
+    "./component": {
+      "types": "./dist/component.d.ts",
+      "voyd-source": "./src/component.ts",
+      "import": "./dist/component.js",
+      "default": "./dist/component.js"
+    },
+    "./analysis": {
+      "types": "./dist/analysis.d.ts",
+      "voyd-source": "./src/analysis.ts",
+      "import": "./dist/analysis.js",
+      "default": "./dist/analysis.js"
+    },
+    "./analysis/browser": {
+      "types": "./dist/analysis/browser.d.ts",
+      "voyd-source": "./src/analysis/browser.ts",
+      "import": "./dist/analysis/browser.js",
+      "default": "./dist/analysis/browser.js"
+    },
+    "./selfhost/analysis.wasm": "./dist/selfhost/analysis.wasm",
     "./compiler": {
       "types": "./dist/compiler.d.ts",
-      "development": "./src/compiler.ts",
+      "voyd-source": "./src/compiler.ts",
       "import": "./dist/compiler.js",
       "default": "./dist/compiler.js"
     },
     "./doc-generation": {
       "types": "./dist/doc-generation/index.d.ts",
-      "development": "./src/doc-generation/index.ts",
+      "voyd-source": "./src/doc-generation/index.ts",
       "import": "./dist/doc-generation/index.js",
       "default": "./dist/doc-generation/index.js"
     },
+    "./web": {
+      "types": "./dist/web-module.d.ts",
+      "voyd-source": "./src/web-module.ts",
+      "import": "./dist/web-module.js",
+      "default": "./dist/web-module.js"
+    },
+    "./bindings": {
+      "types": "./dist/bindings.d.ts",
+      "voyd-source": "./src/bindings.ts",
+      "import": "./dist/bindings.js",
+      "default": "./dist/bindings.js"
+    },
+    "./grants": {
+      "types": "./dist/grants.d.ts",
+      "voyd-source": "./src/grants.ts",
+      "import": "./dist/grants.js",
+      "default": "./dist/grants.js"
+    },
+    "./selfhost": {
+      "types": "./dist/selfhost.d.ts",
+      "voyd-source": "./src/selfhost.ts",
+      "import": "./dist/selfhost.js",
+      "default": "./dist/selfhost.js"
+    },
+    "./selfhost/browser": {
+      "types": "./dist/selfhost/browser.d.ts",
+      "voyd-source": "./src/selfhost/browser.ts",
+      "import": "./dist/selfhost/browser.js",
+      "default": "./dist/selfhost/browser.js"
+    },
+    "./selfhost/compiler.wasm": "./dist/selfhost/compiler.wasm",
+    "./selfhost/sources.json": "./dist/selfhost/sources.json",
+    "./selfhost/runtime.wasm": "./dist/selfhost/runtime.wasm",
+    "./selfhost/runtime-instrumented.wasm": "./dist/selfhost/runtime-instrumented.wasm",
     "./js-host": {
       "types": "./dist/js-host.d.ts",
-      "development": "./src/js-host.ts",
+      "voyd-source": "./src/js-host.ts",
       "import": "./dist/js-host.js",
       "default": "./dist/js-host.js"
     },
     "./package.json": "./package.json"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && vite build -c ../../vite.config.ts",
+    "build": "tsc -p tsconfig.build.json && node --conditions=voyd-source --import tsx --import ../../scripts/testing/selfhost-only.mjs ../../scripts/selfhost/bootstrap.mjs --install --out dist/selfhost && vite build -c ../../vite.config.ts",
     "clean": "rm -rf dist",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node ../../scripts/testing/run-sdk-test-shards.mjs",
+    "test": "vitest run --config ../../vitest.config.ts src",
     "test:w": "vitest --config ../../vitest.config.ts src",
-    "lint": "echo 'no lint configured'",
     "prepack": "npm run clean && npm run build",
     "prepublishOnly": "node ../../scripts/release/enforce-workspace-release.mjs"
   },
   "dependencies": {
-    "@voyd-lang/compiler": "^0.3.1",
+    "@bytecodealliance/jco-transpile": "0.26.0",
+    "@jridgewell/sourcemap-codec": "^1.5.5",
     "@voyd-lang/js-host": "^0.3.1",
     "@voyd-lang/lib": "^0.3.1",
     "@voyd-lang/package-adapter": "^0.3.1",
-    "@voyd-lang/std": "^0.3.1",
+    "@voyd-lang/vx-dom": "^0.3.1",
     "binaryen": "^125.0.0",
-    "import-meta-resolve": "^4.2.0"
+    "esbuild": "0.28.1",
+    "import-meta-resolve": "^4.2.0",
+    "micromark": "^4.0.2"
   }
 }

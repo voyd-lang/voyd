@@ -1,0 +1,16 @@
+union Client<T>
+  Ready { priv value: T }
+  Empty
+union Server<T>
+  Ready { priv value: T }
+  Empty
+
+fn read(value: Client<i32> | Server<i32>) -> i32
+  match value
+    Client::Ready { value }: value
+    Server::Ready { value }: value
+    Client::Empty: 0
+
+pub fn main() -> i32
+  let value: Server<i32> = Server::Empty {}
+  read(value)

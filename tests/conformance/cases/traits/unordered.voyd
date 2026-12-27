@@ -1,0 +1,54 @@
+trait Code
+  fn code() -> i32
+obj A {}
+obj B {}
+impl Code for A
+  fn code() -> i32 = 1
+impl Code for B
+  fn code() -> i32 = 2
+obj Slot<T> { priv v: T }
+trait First
+impl First for A
+trait Pick
+  fn pick(self) -> i32
+impl<T: First & Code, U: Code> Pick for Slot<T> | Slot<U>
+  fn pick(self) -> i32 = T::code()
+pub fn bounded() -> i32
+  let left: Slot<A> | Slot<B> = Slot { v: A {} }
+  let right: Slot<B> | Slot<A> = Slot { v: A {} }
+  left.pick() * 10 + right.pick()
+
+trait Select<Key>
+  fn select(self, key: Key) -> i32
+impl<T: Code, U: Code> Select<T> for Slot<T> | Slot<U>
+  fn select(self, key: T) -> i32 = T::code()
+
+pub fn keyed() -> i32
+  let slot: Slot<B> | Slot<A> = Slot { v: A {} }
+  slot.select(A {}) * 10 + slot.select(B {})
+
+trait Convert<T, U, V>
+  fn accept(self, key: (T, U, V)) -> i32
+
+impl<T, U, V> Convert<T, U, V> for Slot<T> | Slot<U> | Slot<V>
+  fn accept(self, key: (T, U, V)) -> i32 = 42
+
+pub fn conversions() -> i32
+  let slot: Slot<B> | Slot<i64> | Slot<Code> = Slot { v: B {} }
+  slot.accept((A {}, 1, B {}))
+
+obj C {}
+
+trait Head<T, U, V, W, X, Y, Z>
+  fn head(self, key: (T, U, V, W, X, Y, Z)) -> T
+
+impl<T, U, V, W, X, Y, Z> Head<T, U, V, W, X, Y, Z> for Slot<T> | Slot<U> | Slot<V> | Slot<W> | Slot<X> | Slot<Y> | Slot<Z>
+  fn head(self, key: (T, U, V, W, X, Y, Z)) -> T = key.0
+
+type Family = Slot<C> | Slot<String> | Slot<i64> | Slot<bool> | Slot<B> | Slot<A> | Slot<i32>
+
+pub fn wide() -> i32
+  let slot: Family = Slot { v: A {} }
+  let key = (21i32, A {}, B {}, true, 4i64, "five", C {})
+  let view: Head<i32, A, B, bool, i64, String, C> = slot
+  slot.head(key) + view.head(key)

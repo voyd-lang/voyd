@@ -1,0 +1,14 @@
+obj Box { action: fn() -> i32 }
+
+fn callback() -> fn() -> i32
+  let tasks: Array<fn() -> i32> = [() => seed]
+  () => tasks.at(0)()
+
+fn compute() -> i32
+  var box = Box { action: () => 42 }
+  box.action = callback()
+  box.action()
+
+let seed: i32 = compute()
+
+pub fn main() -> i32 = seed

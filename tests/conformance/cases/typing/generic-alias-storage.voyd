@@ -1,0 +1,12 @@
+obj Value<T> { priv item: T }
+obj Missing {}
+type Slot<T> = Value<T> | Missing
+type Reordered<T> = Missing | Value<T>
+
+fn clear(~value: Slot<i32>) -> void
+  value = Missing {}
+
+pub fn main() -> i32
+  var slot: Reordered<String> = Missing {}
+  clear(~slot)
+  0

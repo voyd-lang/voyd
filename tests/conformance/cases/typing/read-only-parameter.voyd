@@ -1,0 +1,8 @@
+obj Point { priv x: i32 }
+
+fn reset(point: Point) -> i32
+  point.x = 2
+  point.x
+
+pub fn main() -> i32
+  reset(Point { x: 1 })

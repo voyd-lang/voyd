@@ -1,0 +1,147 @@
+//! A fieldless variant's type token is its entire value. Use the same
+//! token in every family so widening and reordering need no remapping.
+//! Retain the original signatures for hosts, callbacks and continuations.
+use src::kinds::{ InstructionKind, TypeKind }
+use src::types::TypeDescriptor
+use src::program::{ FunctionView, IR, ProgramCodegenView, ir, operation }
+
+pub obj Tags { types: Dict<String, TypeDescriptor>, simple: Set<String> }
+
+pub fn tag_types(types: Array<TypeDescriptor>) -> Tags
+  var tags = Tags { types: Dict<String, TypeDescriptor>(), simple: Set<String>() }
+  var empty = Dict<String, TypeDescriptor>()
+  var blocked = Set<String>()
+  for t in types:
+    if t.canonical != "":
+      blocked.insert(t.canonical)
+    for parent in t.parents:
+      blocked.insert(parent)
+    if t.kind is TypeKind::Object and t.fields.is_empty() and t.args.is_empty() and t.canonical == "" and t.representation == "":
+      empty[t.id] = t
+  if empty.is_empty():
+    return tags
+  for t in types:
+    if not (t.kind is TypeKind::Union) or not t.args.is_empty() or t.canonical != "" or
+      t.representation != "" or t.variants.is_empty() or blocked.contains(t.id):
+      continue
+    var closed = true
+    for member in t.variants:
+      if not empty.contains(member) or blocked.contains(member):
+        closed = false
+        break
+    if not closed:
+      continue
+    var simple = t.equality < 0
+    for member in t.variants:
+      let info = empty[member] ?? panic("Missing fieldless variant")
+      tags.types[member] = info
+      if info.equality < 0:
+        tags.simple.insert(member)
+      else:
+        simple = false
+    tags.types[t.id] = t
+    if simple:
+      tags.simple.insert(t.id)
+  tags
+
+obj Scope {
+  tags: Tags, fixed: Set<i32>, functions: Array<FunctionView>,
+  locals: Set<i32>, result: bool
+}
+
+pub fn lower_tags(~view: ProgramCodegenView, tags: Tags, { fixed: Set<i32> }) -> void
+  if tags.types.is_empty():
+    return
+  var functions = Array<FunctionView>(capacity: view.functions.len())
+  for f in view.functions:
+    if f.suspending:
+      functions.push(f)
+      continue
+    let private = not fixed.contains(functions.len())
+    var next = f
+    var locals = Set<i32>()
+    if private:
+      for i in 0..<f.params.len():
+        if tags.types.contains(f.params.at(i)):
+          locals.insert(i)
+          next.params[i] = "i32"
+    for i in 0..<f.locals.len():
+      if tags.types.contains(f.locals.at(i)):
+        locals.insert(i + f.params.len())
+        next.locals[i] = "i32"
+    let result = private and tags.types.contains(f.result)
+    if result:
+      next.result = "i32"
+    let scope = Scope { tags, fixed, functions: view.functions, locals, result }
+    var changes = 0
+    next.body = rewrite(~changes, f.body, scope: scope, lane: result)
+    functions.push(next)
+  view.functions = functions
+
+// Only known operations can consume a tag. A scalar from a packed array
+// or a direct call flows straight through a match. A dynamic read can be
+// unpacked once, and an escaping result can be reified at that use.
+fn rewrite(~changes: i32, node: IR, { scope: Scope, lane: bool }) -> IR
+  let kind = node.kind
+  let op = if kind == InstructionKind::Runtime {} then: node.name else: ""
+  let args = node.args
+  if op == "unbox_tag" or op == "box_tag" or (op == "copy" and scope.tags.types.contains(node.ty)):
+    changes += 1
+    if op == "box_tag":
+      let item = rewrite(~changes, args.at(0), scope: scope, lane: false)
+      if lane:
+        return item
+      return operation("box_tag", node.span, ty: node.ty, args: [item])
+    return rewrite(~changes, args.at(0), scope: scope, lane: op == "unbox_tag" or lane)
+  if op == "record" and args.is_empty() and scope.tags.types.contains(node.ty):
+    changes += 1
+    let item = operation("tag_literal", node.span, ty: "i32", labels: [node.ty])
+    if lane:
+      return item
+    return operation("box_tag", node.span, ty: node.ty, args: [item])
+  let direct = kind == InstructionKind::Call {} and not scope.fixed.contains(node.slot)
+  let test = op == "is" and scope.tags.types.contains(args.at(0).ty) and tagged_members(scope.tags, node.labels)
+  let equal = op == "equal" and not node.types.is_empty() and scope.tags.simple.contains(node.types.at(0))
+  let branch = kind == InstructionKind::If {} or kind == InstructionKind::Block {}
+  let native = (kind == InstructionKind::Load {} and scope.locals.contains(node.slot)) or (branch and lane) or
+    (direct and scope.tags.types.contains(scope.functions.at(node.slot).result))
+  var value = node
+  for i in 0..<args.len():
+    let want = if
+      direct: scope.tags.types.contains(scope.functions.at(node.slot).params.at(i))
+      kind == InstructionKind::Return {}: scope.result
+      kind == InstructionKind::Store {}: scope.locals.contains(node.slot)
+      kind == InstructionKind::If {}: lane and i != 0
+      kind == InstructionKind::Block {}: lane and i == args.len() - 1
+      else: test or equal
+    let before = changes
+    let child = rewrite(~changes, args.at(i), scope: scope, lane: want)
+    if before != changes:
+      value.args[i] = child
+  if test:
+    changes += 1
+    value.name = "tag_is"
+  if equal:
+    changes += 1
+    return ir(InstructionKind::Binary {}, node.span, name: "==", ty: "bool", args: value.args)
+  if node.ty == "never":
+    return value
+  if native:
+    changes += 1
+    value.ty = "i32"
+    if not lane:
+      return operation("box_tag", node.span, ty: node.ty, args: [value])
+  else:
+    if lane:
+      changes += 1
+      return operation("unbox_tag", node.span, ty: "i32", args: [value])
+  value
+
+fn tagged_members(tags: Tags, names: Array<String>) -> bool
+  for name in names:
+    match tags.types[name]
+      None: return false
+      Some { value }:
+        if not (value.kind is TypeKind::Object):
+          return false
+  not names.is_empty()

@@ -1,0 +1,8 @@
+union View<T>
+  Data { priv value: T }
+  Empty
+
+type Numbers = View<i32>
+type Labels = View<String>
+
+pub fn main() -> Numbers::Empty = Labels::Empty {}

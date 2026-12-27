@@ -1,0 +1,95 @@
+trait Source
+  fn read(self) -> i32
+
+obj Seven {}
+impl Source for Seven
+  fn read(self) -> i32
+    7
+
+pub fn early_return() -> i32
+  let result =
+    try
+      let n = Source::read()
+      if n == 7:
+        return 42
+      n
+    Source::read(tail): tail(7)
+  result + 1
+
+pub fn installed_return() -> i32
+  let result =
+    with Source = Seven {}
+      let n = Source::read()
+      if n == 7:
+        return 42
+      n
+  result + 1
+
+fn add(input: Optional<i32>) -> Optional<i32>
+  let result =
+    with Source = Seven {}
+      try
+        Source::read() + input?
+      Source::read(tail): tail(Source::read())
+  Some { value: result + 1 }
+
+pub fn propagation() -> i32
+  assert((add(None {}) ?? -1) == -1)
+  add(Some { value: 34 }) ?? 0
+
+pub fn loop_exits() -> i32
+  var sum = 0
+  for n in 1..6:
+    with Source = Seven {}
+      if n == 2:
+        continue
+      let extra = Source::read()
+      try
+        let value = Source::read()
+        if n == 4:
+          break
+        sum += value
+      Source::read(tail): tail(extra + n)
+  sum
+
+fn score(n: i32) -> i32 = n * 3
+fn score(flag: bool) -> i32 = 0
+
+pub fn overloaded_jumps() -> i32
+  var total = 0
+  for n in 0..5:
+    with Source = Seven {}
+      try
+        total += score(if n == 1 then: continue else: if n == 3 then: break else: Source::read())
+      Source::read(tail): tail(Source::read())
+  total
+
+fn preview(input: Optional<i32>) -> Optional<i32>
+  var current: Optional<i32> = Some { value: 14 }
+  if current is Some:
+    let result: i32 =
+      try
+        var total = 0
+        for i in 0..2:
+          total += current.value + input?
+        total + Source::read()
+      Source::read(tail): tail(7)
+    Some { value: result }
+  else:
+    None {}
+
+pub fn loop_propagation() -> i32
+  assert(preview(None {}) is None)
+  (preview(Some { value: 0 }) ?? 0) + 7
+
+fn allowed(n: i32) -> bool = n > 0
+fn allowed(x: bool) -> bool = false
+
+pub fn overloaded_return() -> i32
+  try
+    Source::read() * 2
+  Source::read(tail):
+    let ok: bool =
+      with Source = Seven {}
+        allowed(if Source::read() == 7 then: return tail(21) else: 9)
+    tail(0)

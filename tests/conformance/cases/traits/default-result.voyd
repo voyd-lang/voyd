@@ -1,0 +1,5 @@
+trait Has<T>
+  fn item(self, x: T) = x
+obj Item {}
+impl<U> Has<U> for Item
+  fn item(self, x: U) -> i32 = 42

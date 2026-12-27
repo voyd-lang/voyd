@@ -1,0 +1,16 @@
+trait Database
+  fn release(self) -> i32
+
+fn held(~n: i32): Database -> i32
+  try
+    42
+  finally:
+    n = Database::release()
+
+pub fn main() -> i32
+  var n = 0
+  try
+    held(~n)
+  Database::release(tail):
+    n += 1
+    tail(n)

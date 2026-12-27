@@ -1,0 +1,5 @@
+pub let seed = 7
+
+// A separate extension with the same signature as the caller's.
+impl Array<i32>
+  fn get(self, index: i32) -> Optional<i32> = Some { value: seed }

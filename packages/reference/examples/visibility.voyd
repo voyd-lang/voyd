@@ -1,0 +1,33 @@
+// #region person
+pub obj Person {
+  priv id: i32
+  name: String
+}
+
+impl Person
+  fn init(id: i32, name: String) -> Person
+    Person { id, name }
+
+  fn label(self) -> String
+    "${self.name} (${self.code()})"
+
+  priv fn code(self) -> i32 = self.id
+// #endregion
+
+// #region handle
+obj Handle { priv id: i32, pub value: i32 }
+
+impl Handle
+  pub fn valid(self) -> bool = self.id > 0
+
+pub fn open() -> Handle = Handle { id: 1, value: 42 }
+// #endregion
+
+// #region limits
+mod limits
+  pub let max_items = 100
+// #endregion
+
+test "visible members":
+  assert(Person(7, "Ada").label() == "Ada (7)")
+  assert(open().valid() and limits::max_items == 100)

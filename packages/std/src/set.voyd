@@ -1,62 +1,78 @@
-//! Hash-based set collection backed by `std::dict::Dict`.
-//! Values must implement `DictKey` so membership uses hash/equality semantics.
+//! A collection of distinct values using the same key laws as Dict.
 
-use std::dict::{ Dict, DictKey }
+/// An unordered collection with stable keys. As a Sequence<T> it can
+/// visit the members in any order. Full traversal can scan all capacity.
+@intrinsic(id: "set")
+pub obj Set<T: Eq<T> & Hash<T>> {}
 
-/// A hash-based set of unique values.
-///
-/// Example:
-/// `let tags = Set<String>::init().inserting("alpha")`
-/// `tags.contains("alpha")`
-pub obj Set<T> {
-  storage: Dict<T, bool>
-}
+impl<T: Eq<T> & Hash<T>> Set<T>
+  /// Construct an empty set.
+  @intrinsic(id: "set_new")
+  fn init() -> Set<T>
 
-impl<T: DictKey<T>> Set<T>
-  /// Creates an empty set.
-  api fn init() -> Set<T>
-    Set<T> { storage: Dict<T, bool>::init() }
+  /// Count the distinct values.
+  @intrinsic(id: "set_len")
+  fn len(self) -> i32
 
-  /// Returns the number of values in the set.
-  api fn len(self) -> i32
-    self.storage.len()
+  /// Test whether there are no members.
+  fn is_empty(self) -> bool
+    self.len() == 0
 
-  /// Returns true when the set is empty.
-  api fn is_empty(self) -> bool
-    self.storage.is_empty()
+  /// Check whether a value belongs to the set.
+  @intrinsic(id: "set_contains")
+  fn contains(self, value: T) -> bool
 
-  /// Returns true when `value` is in the set.
-  api fn contains(self, value: T) -> bool
-    self.storage.contains(value)
+  /// Insert a value. Return true only when the set grows.
+  @intrinsic(id: "set_insert")
+  fn insert(~self, value: T) -> bool
 
-  /// Inserts `value`, returning true only when it was newly inserted.
-  @access(staged: self)
-  api fn insert(~self, value: T) -> bool
-    self.storage.insert(value, true)
+  /// Remove a value. Return true only when the set shrinks.
+  @intrinsic(id: "set_remove")
+  fn remove(~self, value: T) -> bool
 
-  /// Removes `value`, returning true only when it existed.
-  @access(staged: self)
-  api fn remove(~self, value: T) -> bool
-    match(self.storage.remove(value))
-      Some<bool>:
-        true
-      None:
-        false
+  /// Release all members, reusing unshared capacity.
+  @intrinsic(id: "table_clear")
+  fn clear(~self) -> void
 
-  /// Returns a set containing `value`.
-  api fn inserting(self, value: T) -> Set<T>
-    Set<T> { storage: self.storage.setting(value, true) }
+  /// Shrink excess capacity after deletions. This can change iteration order.
+  @intrinsic(id: "table_compact")
+  fn compact(~self) -> void
 
-  /// Returns a set without `value`.
-  api fn removing(self, value: T) -> Set<T>
-    Set<T> { storage: self.storage.removing(value) }
+  /// Include both sets, keeping the receiver's representative of equal values.
+  fn union(self, other: Set<T>) -> Set<T>
+    var result = self
+    for item in other:
+      result.insert(item)
+    result
 
-  /// Removes all values.
-  api fn clear(~self) -> void
-    self.storage.clear()
+  /// Test whether every member also belongs to other.
+  fn is_subset(self, other: Set<T>) -> bool
+    if self.len() > other.len():
+      return false
+    for item in self:
+      if not other.contains(item):
+        return false
+    true
 
-  /// Returns all values in unspecified order.
-  ///
-  /// The returned sequence reflects hash-bucket traversal order, not insertion order.
-  api fn values(self) -> Array<T>
-    self.storage.keys()
+  /// Stop at the first common value.
+  fn is_disjoint(self, other: Set<T>) -> bool
+    for item in self:
+      if other.contains(item):
+        return false
+    true
+
+  /// Keep the receiver's representative of each value present in both sets.
+  fn intersection(self, other: Set<T>) -> Set<T>
+    var result = Set<T>()
+    for item in self:
+      if other.contains(item):
+        result.insert(item)
+    result
+
+  /// Keep the values absent from the other set.
+  fn difference(self, other: Set<T>) -> Set<T>
+    var result = Set<T>()
+    for item in self:
+      if not other.contains(item):
+        result.insert(item)
+    result

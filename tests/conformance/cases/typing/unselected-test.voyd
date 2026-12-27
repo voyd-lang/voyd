@@ -1,0 +1,5 @@
+pub fn main() -> i32 = 42
+
+test "unselected body":
+  let valid: bool = 1
+  assert(valid)

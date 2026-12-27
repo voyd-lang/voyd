@@ -1,0 +1,8 @@
+pub trait Counter
+  fn step(self) -> i32
+
+pub fn run<T>(work: fn() -> T) -> T
+  work()
+
+pub fn marked<T>(work: fn(): (open) -> T): (Counter, open) -> (i32, T)
+  (Counter::step(), work())

@@ -1,47 +1,19 @@
 {
-  "name": "@voyd-lang/compiler",
-  "version": "0.3.1",
-  "description": "Voyd compiler",
+  "name": "@voyd-lang/codegen-tests",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Wasm emission and runtime layout checks for the Voyd compiler",
   "type": "module",
-  "main": "./dist/pipeline.js",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/voyd-lang/voyd"
-  },
-  "files": [
-    "dist"
-  ],
-  "exports": {
-    ".": {
-      "types": "./dist/pipeline.d.ts",
-      "development": "./src/pipeline.ts",
-      "import": "./dist/pipeline.js",
-      "default": "./dist/pipeline.js"
-    },
-    "./*.js": {
-      "types": "./dist/*.d.ts",
-      "development": "./src/*.ts",
-      "import": "./dist/*.js",
-      "default": "./dist/*.js"
-    }
-  },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
-    "clean": "rm -rf dist",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node ../../scripts/testing/compiler-test-shards.mjs --suite=unit",
-    "test:codegen": "node ../../scripts/testing/compiler-test-shards.mjs --suite=codegen",
-    "bench:typing": "vitest bench --config ../../vitest.config.ts src/semantics/typing/__tests__/typing.bench.ts",
-    "test:w": "vitest --config ../../vitest.config.ts src",
-    "lint": "echo 'no lint configured'",
-    "prepack": "npm run clean && npm run build",
-    "prepublishOnly": "node ../../scripts/release/enforce-workspace-release.mjs"
+    "test": "vitest run --config ../../vitest.config.ts selfhost/__tests__",
+    "test:w": "vitest --config ../../vitest.config.ts selfhost/__tests__"
   },
   "dependencies": {
-    "@msgpack/msgpack": "^3.1.2",
-    "@voyd-lang/lib": "^0.3.1"
+    "@voyd-lang/lib": "^0.3.1",
+    "@voyd-lang/sdk": "^0.3.1"
   },
   "devDependencies": {
-    "@voyd-lang/js-host": "^0.3.1"
+    "binaryen": "^125.0.0"
   }
 }

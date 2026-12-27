@@ -1,0 +1,6 @@
+trait Clock
+  fn now(self) -> i32
+
+trait Stamped
+  fn stamp(self) -> i32
+    Clock::now()

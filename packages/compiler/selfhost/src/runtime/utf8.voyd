@@ -1,0 +1,235 @@
+//! Validate UTF-8 boundaries and convert between byte and scalar positions.
+use src::runtime_symbols::{
+  rt_at, rt_box, rt_byte_len, rt_fail, rt_literal, rt_operation, rt_record1, rt_text_byte_range,
+  rt_text_cast, rt_unbox
+}
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+
+pub fn define_utf8(~m: Module) -> void
+  define(~m, "utf8.cont",
+    params: [slot("b", "i32")],
+    results: ["i32"],
+    body: [i32_eq(i32_and(local("b"), num(0xc0)), num(0x80))]
+  )
+
+  define(~m, rt_operation("string_rune_len"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [slot("x", "eqref"), slot("i", "i32"), slot("count", "i32")],
+    body: [
+      assign("x", call(rt_at(), [local("a"), num(0)])),
+      assign("i", call(rt_byte_len(), [local("x")])),
+      block("done",
+        [
+          repeat("next",
+            [
+              jump_if("done", i32_eqz(local("i"))),
+              assign("i", i32_sub(local("i"), num(1))),
+              assign("count",
+                i32_add(
+                  local("count"),
+                  i32_eqz(call("utf8.cont", [call("byte", [local("x"), local("i")])]))
+                )
+              ),
+              jump("next")
+            ]
+          )
+        ]
+      ),
+      call(rt_box("i32"), [local("count")])
+    ]
+  )
+
+  define(~m, "utf8.advance",
+    params: [slot("s", "i32"), slot("x", "eqref"), slot("i", "i32"), slot("n", "i32")],
+    results: ["i32"],
+    locals: [slot("end", "i32")],
+    body: [
+      assign("end", call(rt_byte_len(), [local("x")])),
+      block("done",
+        [
+          repeat("next",
+            [
+              jump_if("done", i32_eqz(local("n"))),
+              when_true(
+                i32_gt_u(local("n"), i32_sub(local("end"), local("i"))),
+                [call(rt_fail(), [local("s"), token("String slice out of bounds")])]
+              ),
+              repeat("skip",
+                [
+                  assign("i", i32_add(local("i"), num(1))),
+                  jump_if("skip", call("utf8.cont", [call("byte", [local("x"), local("i")])]))
+                ]
+              ),
+              assign("n", i32_sub(local("n"), num(1))),
+              jump("next")
+            ]
+          )
+        ]
+      ),
+      local("i")
+    ]
+  )
+
+  define(~m, rt_operation("string_slice"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [slot("x", "eqref"), slot("start", "i32"), slot("end", "i32")],
+    body: [
+      assign("x", call(rt_at(), [local("a"), num(0)])),
+      assign("start",
+        call("utf8.advance",
+          [local("s"), local("x"), num(0), call(rt_unbox("i32"), [call(rt_at(), [local("a"), num(1)])])]
+        )
+      ),
+      assign("end",
+        call("utf8.advance",
+          [local("s"), local("x"), local("start"), call(rt_unbox("i32"), [call(rt_at(), [local("a"), num(2)])])]
+        )
+      ),
+      call("text.view",
+        [call("siteType", [local("s")]), local("x"), local("start"), i32_sub(local("end"), local("start"))]
+      )
+    ]
+  )
+
+  define(~m, "text.sliceBytes",
+    params: [slot("s", "i32"), slot("a", "eqref"), slot("checkUtf8", "i32")],
+    results: ["eqref"],
+    body: [
+      call(rt_text_byte_range(),
+        [
+          local("s"),
+          call("siteType", [local("s")]),
+          call(rt_at(), [local("a"), num(0)]),
+          call(rt_unbox("i32"), [call(rt_at(), [local("a"), num(1)])]),
+          call(rt_unbox("i32"), [call(rt_at(), [local("a"), num(2)])]),
+          local("checkUtf8")
+        ]
+      )
+    ]
+  )
+
+  define(~m, rt_text_byte_range(),
+    params: [
+      slot("s", "i32"),
+      slot("type", "i32"),
+      slot("x", "eqref"),
+      slot("start", "i32"),
+      slot("n", "i32"),
+      slot("checkUtf8", "i32")
+    ],
+    results: ["eqref"],
+    locals: [slot("end", "i32")],
+    body: [
+      assign("end", call(rt_byte_len(), [local("x")])),
+      when_true(
+        i32_or(
+          i32_gt_u(local("start"), local("end")),
+          i32_gt_u(local("n"), i32_sub(local("end"), local("start")))
+        ),
+        [call(rt_fail(), [local("s"), token("Slice out of bounds")])]
+      ),
+      when_true(
+        local("checkUtf8"),
+        [
+          when_true(
+            i32_or(
+              call("utf8.cont", [call("byte", [local("x"), local("start")])]),
+              call("utf8.cont", [call("byte", [local("x"), i32_add(local("start"), local("n"))])])
+            ),
+            [call(rt_fail(), [local("s"), token("String byte slice splits a UTF-8 character")])]
+          )
+        ]
+      ),
+      call("text.view", [local("type"), local("x"), local("start"), local("n")])
+    ]
+  )
+
+  define(~m, rt_operation("string_slice_bytes"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    body: [call("text.sliceBytes", [local("s"), local("a"), num(1)])]
+  )
+
+  define(~m, "utf8.valid",
+    params: [slot("x", "eqref")],
+    results: ["i32"],
+    locals: [
+      slot("end", "i32"),
+      slot("i", "i32"),
+      slot("b", "i32"),
+      slot("remaining", "i32"),
+      slot("low", "i32"),
+      slot("high", "i32")
+    ],
+    body: [
+      assign("end", call(rt_byte_len(), [local("x")])),
+      block("done",
+        [
+          repeat("next",
+            [
+              jump_if("done", i32_eq(local("i"), local("end"))),
+              assign("b", call("byte", [local("x"), local("i")])),
+              assign("i", i32_add(local("i"), num(1))),
+              when_true(
+                local("remaining"),
+                [
+                  when_true(
+                    i32_or(i32_lt_u(local("b"), local("low")), i32_gt_u(local("b"), local("high"))),
+                    [give(num(0))]
+                  ),
+                  assign("remaining", i32_sub(local("remaining"), num(1))),
+                  assign("low", num(0x80)),
+                  assign("high", num(0xbf)),
+                  jump("next")
+                ]
+              ),
+              jump_if("next", i32_lt_u(local("b"), num(0x80))),
+              when_true(
+                i32_or(i32_lt_u(local("b"), num(0xc2)), i32_gt_u(local("b"), num(0xf4))),
+                [give(num(0))]
+              ),
+              assign("remaining",
+                i32_add(num(1), i32_add(i32_ge_u(local("b"), num(0xe0)), i32_ge_u(local("b"), num(0xf0))))
+              ),
+              assign("low", num(0x80)),
+              assign("high", num(0xbf)),
+              when_true(i32_eq(local("b"), num(0xe0)), [assign("low", num(0xa0))]),
+              when_true(i32_eq(local("b"), num(0xed)), [assign("high", num(0x9f))]),
+              when_true(i32_eq(local("b"), num(0xf0)), [assign("low", num(0x90))]),
+              when_true(i32_eq(local("b"), num(0xf4)), [assign("high", num(0x8f))]),
+              jump("next")
+            ]
+          )
+        ]
+      ),
+      i32_eqz(local("remaining"))
+    ]
+  )
+
+  define(~m, rt_operation("string_from_utf8"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [slot("bytes", "eqref")],
+    body: [
+      assign("bytes", call(rt_at(), [local("a"), num(0)])),
+      when_true(
+        call("utf8.valid", [local("bytes")]),
+        [give(call("ok", [local("s"), call(rt_text_cast(), [token("String"), local("bytes")])]))]
+      ),
+      call("err",
+        [
+          local("s"),
+          call(rt_record1(),
+            [
+              call("typeArg", [call("variant", [call("siteType", [local("s")]), token("Err")]), num(0)]),
+              token("message"),
+              call(rt_literal(), [token("Invalid UTF-8")])
+            ]
+          )
+        ]
+      )
+    ]
+  )

@@ -1,0 +1,143 @@
+//! Resolve a call without committing any of the losing candidates. A
+//! grouped argument can supply different fields to different signatures.
+//! The expected result type is a hint for the winner, never a tie breaker.
+use src::application::apply
+use src::arguments::{ Arguments, group, refine }
+use src::context::{ Body, World }
+use src::diagnostics::{ DiagnosticCode, Issue }
+use src::ids::{ SymbolId, declaration_id }
+use src::kinds::{ DeclKind, ExprKind, InstructionKind, expression_name }
+use src::modules::{ declarations, type_index }
+use src::names::{ leaf, parent }
+use src::selection::{ Candidate, candidates, missing_candidate, named, potential }
+use src::source::{ Span, has_name }
+use src::tree::{ Expr, node }
+use src::types::{ Types, fail, instantiate }
+use src::program::ir
+
+pub obj Query {
+  name: String, path: String, receiver: String, static: bool, qualifier: String,
+  explicit: Array<String>, dot: bool, request: bool, span: Span
+}
+pub obj Decision { chosen: Candidate, args: Arguments, request: bool }
+
+pub fn resolve_call(~w: World, b: Body, { query: Query, args: Arguments }) -> Decision
+  let missing = Decision { chosen: missing_candidate(), args, request: query.request }
+  var errors = Array<Issue>()
+  var options = collect(w, b, ~errors, query: query, args: args)
+  // Different traits can export the same operation alias. Imported
+  // operations compete on the visible arguments with ordinary functions.
+  if query.receiver == "" and not query.dot:
+    for path in w.types.graph.operations[query.path] ?? Array<String>():
+      let owner = type_index(w.types.graph, SymbolId { key: parent(path) })
+      if owner < 0:
+        continue
+      let receiver = instantiate(~w.types, declaration_id(owner), args: [], span: query.span)
+      var operation = query
+      operation.receiver = receiver
+      operation.name = leaf(path)
+      operation.dot = true
+      operation.request = true
+      let inputs = request_arguments(args, operation)
+      options.extend(collect(w, b, ~errors, query: operation, args: inputs))
+  if options.is_empty():
+    if w.types.diagnostics.is_empty():
+      w.types.diagnostics = errors
+    return missing
+  if options.len() == 1:
+    return options.at(0)
+  for arg in args.written:
+    if arg.kind is ExprKind::Lambda:
+      check_jumps(~w.types, arg, loop: false)
+  var best = missing
+  var fallback = missing
+  for option in options:
+    if option.chosen.score > fallback.chosen.score:
+      fallback = option
+    if option.chosen.score < best.chosen.score:
+      continue
+    if not applicable(w, b, option: option, query: query):
+      continue
+    if option.chosen.score == best.chosen.score:
+      best.chosen.ambiguous = true
+    else:
+      best = option
+  // If none fit, checking the most specific signature in the real body
+  // supplies the diagnostic and exact argument span.
+  if best.chosen.index < 0 then: fallback else: best
+
+fn request_arguments(args: Arguments, query: Query) -> Arguments
+  var written = [node(ExprKind::Name {}, query.span, name: query.name)]
+  var labels = [""]
+  var hints = [query.receiver]
+  written.extend(args.written)
+  labels.extend(args.labels)
+  hints.extend(args.hints)
+  let first = ir(InstructionKind::Receiver {}, query.span, ty: query.receiver)
+  Arguments { written, labels, hints, first, pack: None {}, setup: [] }
+
+fn collect(w: World, b: Body, ~errors: Array<Issue>, {
+  query: Query, args: Arguments
+}) -> Array<Decision>
+  // A plain call already resolved its path when checking for constructors.
+  // Only a receiver can add methods to the overload set.
+  let ids = if not query.dot and not query.static:
+    declarations(w.types.graph, SymbolId { key: query.path })
+  else:
+    named(w.types, b, name: query.name, receiver: query.receiver, static: query.static)
+  var options = direct(w.types, b, query: query, args: args, ids: ids)
+  if options.len() > 1 and has_name(args.hints, ""):
+    var refined = args
+    refined.hints = refine(w, b, args: args)
+    if refined.hints != args.hints:
+      options = direct(w.types, b, query: query, args: refined, ids: ids)
+  if not args.labels.is_empty() and args.labels.at(args.labels.len() - 1) == "" and (options.is_empty() or ids.len() > 1):
+    for id in ids:
+      let decl = w.types.graph.declarations.at(id)
+      if not (decl.kind is DeclKind::Requirement) and (query.request or not (decl.kind is DeclKind::Function)):
+        continue
+      match group(w, b, args: args, decl: decl, dot: query.dot)
+        Err { error }:
+          // The method index is shared by every owner. A failed group
+          // bypasses direct(), so check its receiver before keeping the error.
+          let declaration = declaration_id(id)
+          if errors.is_empty() and not potential(w.types, declaration, receiver: query.receiver,
+            static: query.static, module: b.module, qualifier: query.qualifier).is_empty():
+            errors = error
+        Ok { value }:
+          if value.pack is Some:
+            options.extend(direct(w.types, b, query: query, args: value, ids: [id]))
+  options
+
+fn direct(types: Types, b: Body, {
+  query: Query, args: Arguments, ids: Array<i32>
+}) -> Array<Decision>
+  let choices = candidates(types, b, choices: ids, receiver: query.receiver,
+    static: query.static, qualifier: query.qualifier, explicit: query.explicit,
+    hints: args.hints, labels: args.labels, written: args.written, request: query.request)
+  var options = Array<Decision>()
+  for chosen in choices:
+    options.push(Decision { chosen, args, request: query.request })
+  options
+
+fn applicable(w: World, b: Body, { option: Decision, query: Query }) -> bool
+  var trial = w
+  var scope = b
+  let args = option.args
+  apply(~trial, ~scope, chosen: option.chosen, written: args.written, first: args.first,
+    dot: query.dot or option.request, span: query.span, want: "", request: option.request, pack: args.pack, probe: true)
+  // Access and effect checks belong to the selected call.
+  for error in trial.types.diagnostics:
+    if not (error.code is DiagnosticCode::Access or error.code is DiagnosticCode::Effect):
+      return false
+  true
+
+fn check_jumps(~types: Types, expr: Expr, { loop: bool }) -> void
+  let kind = expr.kind
+  if (kind == ExprKind::Break {} or kind == ExprKind::Continue {}) and not loop:
+    fail(~types, expr.span, message: expression_name(expr.kind) + " outside a loop")
+  var i = 0
+  for child in expr.items:
+    i += 1
+    let body = i == expr.items.len() and (kind == ExprKind::For {} or kind == ExprKind::While {})
+    check_jumps(~types, child, loop: body or (loop and kind != ExprKind::Lambda {}))

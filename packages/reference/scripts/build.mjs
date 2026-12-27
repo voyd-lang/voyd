@@ -1,293 +1,186 @@
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { resolve } from "node:path";
+import { directory, files, loadExamples, renderExamples } from "./examples.mjs";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const referenceRoot = path.resolve(__dirname, "..");
-const docsRoot = path.join(referenceRoot, "docs");
-const distDir = path.join(referenceRoot, "dist");
+const root = resolve(import.meta.dirname, "..");
+const overview = resolve(root, "docs/language.md");
+const guide = resolve(root, "docs/README.md");
+const sdk = resolve(root, "docs/sdk.md");
+const sources = [guide, overview, sdk];
+const read = (file) => readFileSync(file, "utf8").replaceAll("\r\n", "\n");
 
-const args = new Set(process.argv.slice(2));
-const shouldWatch = args.has("--watch");
-const checkOnly = args.has("--check");
-
-const ignoredDirs = new Set(["dist", "node_modules", ".turbo"]);
-
-function walkMarkdownFiles(dir) {
-  /** @type {string[]} */
-  const out = [];
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name.startsWith(".")) continue;
-    const fullPath = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      if (ignoredDirs.has(entry.name)) continue;
-      out.push(...walkMarkdownFiles(fullPath));
-      continue;
+function build() {
+  const examples = loadExamples();
+  const chapters = referenceChapters((file) => {
+    const markdown = read(file);
+    const rendered = renderExamples(markdown, examples, file);
+    if (rendered !== markdown) {
+      if (process.argv.includes("--generate")) writeFileSync(file, rendered);
+      else if (
+        process.argv.includes("--validate") ||
+        process.argv.includes("--check")
+      ) {
+        throw Error(
+          "Stale examples in " +
+            file +
+            ". Run npm -w @voyd-lang/reference run generate:examples.",
+        );
+      }
     }
-    if (entry.isFile() && entry.name.endsWith(".md")) out.push(fullPath);
-  }
-  return out;
-}
-
-function extractMarkdownLinks(markdown) {
-  const links = [];
-  const pattern = /\[[^\]]+\]\(([^)\s]+)\)/g;
-  for (const match of markdown.matchAll(pattern)) {
-    const href = match[1];
-    if (href) links.push(href);
-  }
-  return links;
-}
-
-function hasExternalScheme(href) {
-  return /^[A-Za-z][A-Za-z\d+.-]*:/.test(href) || href.startsWith("//");
-}
-
-function stripSearchAndHash(href) {
-  const hashIndex = href.indexOf("#");
-  const queryIndex = href.indexOf("?");
-  const end =
-    hashIndex === -1
-      ? queryIndex === -1
-        ? href.length
-        : queryIndex
-      : queryIndex === -1
-        ? hashIndex
-        : Math.min(hashIndex, queryIndex);
-  return href.slice(0, end);
-}
-
-function validateMarkdownLinks(mdFiles) {
-  const knownFiles = new Set(mdFiles.map((filePath) => path.normalize(filePath)));
-
-  mdFiles.forEach((filePath) => {
-    const raw = fs.readFileSync(filePath, "utf8");
-    const { body } = parseFrontmatter(raw);
-
-    extractMarkdownLinks(body).forEach((href) => {
-      if (href.startsWith("#") || hasExternalScheme(href)) {
-        return;
-      }
-
-      const targetPath = stripSearchAndHash(href);
-      if (!targetPath.endsWith(".md")) {
-        return;
-      }
-
-      const resolved = path.normalize(path.resolve(path.dirname(filePath), targetPath));
-      const relativeToDocs = path.relative(docsRoot, resolved);
-      const escapesDocsRoot =
-        relativeToDocs.startsWith("..") || path.isAbsolute(relativeToDocs);
-
-      if (escapesDocsRoot || !knownFiles.has(resolved)) {
-        const relSource = path.relative(referenceRoot, filePath).replaceAll(path.sep, "/");
-        throw new Error(`Broken doc link in ${relSource}: ${href}`);
-      }
-    });
+    return rendered.replace(/^<!-- example: .* -->\n/gm, "");
   });
-}
-
-function slugFromFile(filePath) {
-  const rel = path.relative(docsRoot, filePath).replaceAll(path.sep, "/");
-  if (!rel.endsWith(".md")) throw new Error(`Expected markdown file: ${rel}`);
-  const withoutExt = rel.slice(0, -3);
-  if (withoutExt === "README") return "";
-  if (withoutExt.endsWith("/README")) return withoutExt.slice(0, -"/README".length);
-  return withoutExt;
-}
-
-function titleFromMarkdown(markdown, fallback) {
-  const m = markdown.match(/^#\s+(.+)\s*$/m);
-  return (m?.[1] ?? fallback).trim();
-}
-
-function titleFromSlug(slug, fallback) {
-  if (!slug) return fallback;
-  const leaf = slug.split("/").at(-1) ?? fallback;
-  return leaf
-    .split("-")
-    .filter(Boolean)
-    .map((part) => part[0]?.toUpperCase() + part.slice(1))
-    .join(" ");
-}
-
-function parseFrontmatter(markdown) {
-  const frontmatterMatch = markdown.match(
-    /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/
-  );
-  if (!frontmatterMatch) return { body: markdown, frontmatter: {} };
-
-  const rawFrontmatter = frontmatterMatch[1] ?? "";
-  const frontmatter = rawFrontmatter
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0 && !line.startsWith("#"))
-    .reduce((acc, line) => {
-      const kv = line.match(/^([A-Za-z0-9_-]+)\s*:\s*(.+)$/);
-      if (!kv) return acc;
-      const key = kv[1];
-      const value = kv[2].trim();
-      const unquoted = value.replace(/^["'](.*)["']$/, "$1");
-      acc[key] = unquoted;
-      return acc;
-    }, {});
-
-  return {
-    body: markdown.slice(frontmatterMatch[0].length),
-    frontmatter,
-  };
-}
-
-function parseOrder(value) {
-  if (typeof value !== "string") return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
-function buildReference() {
-  const mdFiles = walkMarkdownFiles(docsRoot);
-  validateMarkdownLinks(mdFiles);
-
-  const docs = mdFiles
-    .map((filePath) => {
-      const slug = slugFromFile(filePath);
-      const rawBody = fs.readFileSync(filePath, "utf8");
-      const { body, frontmatter } = parseFrontmatter(rawBody);
-      const order = parseOrder(frontmatter.order);
-      const fallbackTitle = titleFromSlug(slug, "Documentation");
-      const inferredTitle =
-        slug === ""
-          ? titleFromMarkdown(body, fallbackTitle)
-          : fallbackTitle;
-      const title = (frontmatter.title ?? inferredTitle).trim();
-      return {
-        slug,
-        title,
-        body,
-        ...(order === null ? {} : { order }),
-      };
-    })
-    .sort((a, b) => {
-      const aOrder = a.order ?? Number.POSITIVE_INFINITY;
-      const bOrder = b.order ?? Number.POSITIVE_INFINITY;
-      if (aOrder !== bOrder) return aOrder - bOrder;
-      if (a.slug === "") return -1;
-      if (b.slug === "") return 1;
-      return a.slug.localeCompare(b.slug);
-    });
-
-  const docsBySlug = Object.fromEntries(docs.map((d) => [d.slug, d]));
-  const nav = docs.map(({ slug, title, order }) => ({
+  validateLinks(chapters);
+  const docs = chapters.map(({ slug, body }, order) => ({
     slug,
-    title,
-    ...(typeof order === "number" ? { order } : {}),
+    body,
+    title: /^# (.+)$/m.exec(body)[1],
+    order,
   }));
-
+  const nav = docs.map(({ slug, title, order }) => ({ slug, title, order }));
+  if (process.argv.includes("--validate")) {
+    console.log(
+      "Checked",
+      docs.length,
+      "reference pages and their internal links.",
+    );
+    return;
+  }
   const js = [
-    "// This file is generated by packages/reference/scripts/build.mjs",
-    "",
-    `export const referenceDocs = ${JSON.stringify(docsBySlug, null, 2)};`,
-    "",
-    `export const referenceNav = ${JSON.stringify(nav, null, 2)};`,
-    "",
+    "// Generated by packages/reference/scripts/build.mjs",
+    "export const referenceDocs = " +
+      JSON.stringify(
+        Object.fromEntries(docs.map((doc) => [doc.slug, doc])),
+        null,
+        2,
+      ) +
+      ";",
+    "export const referenceNav = " + JSON.stringify(nav, null, 2) + ";",
     "export function getReferenceDoc(slug) {",
-    "  return referenceDocs[slug] ?? null;",
+    "  return Object.hasOwn(referenceDocs, slug) ? referenceDocs[slug] : null;",
     "}",
-    "",
     "export default referenceNav;",
     "",
   ].join("\n");
-
-  const dts = [
-    "// This file is generated by packages/reference/scripts/build.mjs",
+  const types = [
+    "// Generated by packages/reference/scripts/build.mjs",
     "",
     "export type ReferenceDoc = {",
     "  slug: string;",
     "  title: string;",
     "  body: string;",
-    "  order?: number;",
+    "  order: number;",
     "};",
-    "",
-    "export type ReferenceNavItem = Pick<ReferenceDoc, \"slug\" | \"title\" | \"order\">;",
-    "",
+    'export type ReferenceNavItem = Omit<ReferenceDoc, "body">;',
     "export declare const referenceDocs: Record<string, ReferenceDoc>;",
-    "export declare const referenceNav: Array<ReferenceNavItem>;",
+    "export declare const referenceNav: ReferenceNavItem[];",
     "export declare function getReferenceDoc(slug: string): ReferenceDoc | null;",
-    "declare const _default: typeof referenceNav;",
-    "export default _default;",
+    "export default referenceNav;",
     "",
   ].join("\n");
 
-  if (checkOnly) {
-    const expectedJsPath = path.join(distDir, "index.js");
-    const expectedDistDtsPath = path.join(distDir, "index.d.ts");
-    const expectedRootDtsPath = path.join(referenceRoot, "index.d.ts");
+  write("dist/index.js", js);
+  write("dist/index.d.ts", types);
+  write("index.d.ts", types);
+}
 
-    const existingJs = fs.existsSync(expectedJsPath)
-      ? fs.readFileSync(expectedJsPath, "utf8")
-      : "";
-    const existingDistDts = fs.existsSync(expectedDistDtsPath)
-      ? fs.readFileSync(expectedDistDtsPath, "utf8")
-      : "";
-    const existingRootDts = fs.existsSync(expectedRootDtsPath)
-      ? fs.readFileSync(expectedRootDtsPath, "utf8")
-      : "";
-
-    if (existingJs !== js || existingDistDts !== dts || existingRootDts !== dts) {
-      throw new Error(
-        "packages/reference dist is out of date. Run `npm -w @voyd-lang/reference run build`."
-      );
+// Chapters share one Markdown source. Keep references between their sections
+// working after splitting the long overview into independently navigable pages.
+function referenceChapters(render) {
+  const sections = render(overview).split(/(?=^## )/m);
+  const pages = sections.map((body, i) => ({
+    slug: i === 0 ? "language" : anchor(/^## (.+)$/m.exec(body)[1]),
+    body: body.replace(/^##/gm, "#"),
+  }));
+  const owners = new Map();
+  for (const { slug, body } of pages) {
+    for (const id of headings(body)) {
+      if (owners.has(id)) throw Error("Duplicate heading in overview: " + id);
+      owners.set(id, slug);
     }
-    return;
   }
-
-  fs.mkdirSync(distDir, { recursive: true });
-  fs.writeFileSync(path.join(distDir, "index.js"), js);
-  fs.writeFileSync(path.join(distDir, "index.d.ts"), dts);
-  fs.writeFileSync(path.join(referenceRoot, "index.d.ts"), dts);
+  const chapters = [
+    { slug: "", body: render(guide) },
+    ...pages,
+    { slug: "sdk", body: render(sdk) },
+  ];
+  return chapters.map(({ slug, body }) => ({
+    slug,
+    body: body.replace(/\]\((language\.md)?#([\w-]+)\)/g, (match, page, id) => {
+      if (!page && (slug === "" || slug === "sdk")) return match;
+      const target = owners.get(id);
+      if (!target) throw Error("Unknown reference heading: " + id);
+      return target === slug ? match : "](" + target + ".md#" + id + ")";
+    }),
+  }));
 }
 
-function main() {
-  buildReference();
+function anchor(label) {
+  return label
+    .trim()
+    .toLowerCase()
+    .replace(/[^\w\s-]/gu, "")
+    .replaceAll(" ", "-");
+}
 
-  if (!shouldWatch) return;
+function headings(body) {
+  return Array.from(body.matchAll(/^#{1,6} (.+)$/gm), ([, text]) =>
+    anchor(text),
+  );
+}
 
-  // Coalesce bursts of file events into a single rebuild.
-  let timer = null;
-  let previousSnapshot = createWatchSnapshot();
-  const rebuild = () => {
-    try {
-      buildReference();
-      previousSnapshot = createWatchSnapshot();
-      process.stdout.write("[reference] rebuilt\n");
-    } catch (err) {
-      process.stderr.write(String(err?.stack ?? err) + "\n");
+function validateLinks(chapters) {
+  const targets = new Map(
+    chapters.map(({ slug, body }) => [slug, new Set(headings(body))]),
+  );
+  if (targets.size !== chapters.length) throw Error("Duplicate page slug");
+  for (const { body, slug } of chapters) {
+    for (const [, href] of body.matchAll(/\]\(([^)\s]+)\)/g)) {
+      if (href.startsWith("/") || href.startsWith("https://")) continue;
+      const [page, id] = href.split("#");
+      const target = targets.get(page ? page.replace(/\.md$/, "") : slug);
+      if (!target || (id && !target.has(id))) {
+        throw Error(
+          "Broken link " + href + " in " + (slug || "Getting started"),
+        );
+      }
     }
-  };
-
-  const interval = setInterval(() => {
-    const nextSnapshot = createWatchSnapshot();
-    if (snapshotsEqual(previousSnapshot, nextSnapshot)) return;
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(rebuild, 50);
-  }, 250);
-
-  process.stdout.write("[reference] watching...\n");
+  }
 }
 
-function createWatchSnapshot() {
-  return walkMarkdownFiles(docsRoot)
-    .map((filePath) => {
-      const stats = fs.statSync(filePath);
-      return `${filePath}:${stats.mtimeMs}`;
-    })
-    .sort();
+function write(name, value) {
+  const file = resolve(root, name);
+  if (existsSync(file) && read(file) === value) return;
+  if (process.argv.includes("--check")) {
+    throw Error(
+      "Stale " + name + ". Run npm -w @voyd-lang/reference run build.",
+    );
+  }
+  mkdirSync(resolve(root, "dist"), { recursive: true });
+  writeFileSync(file, value);
 }
 
-function snapshotsEqual(previousSnapshot, nextSnapshot) {
-  if (previousSnapshot.length !== nextSnapshot.length) return false;
-  return previousSnapshot.every((entry, index) => entry === nextSnapshot[index]);
+build();
+if (process.argv.includes("--watch")) {
+  const snapshot = () =>
+    [...sources, ...files().map((name) => resolve(directory, name))]
+      .map((path) => path + ":" + statSync(path).mtimeMs)
+      .join(",");
+  let last = snapshot();
+  setInterval(() => {
+    try {
+      const current = snapshot();
+      if (current === last) return;
+      last = current;
+      build();
+      console.log("[reference] rebuilt");
+    } catch (error) {
+      console.error(error.message);
+    }
+  }, 500);
 }
-
-main();

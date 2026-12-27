@@ -1,0 +1,151 @@
+.playground {
+  width: min(100% - 2rem, 84rem);
+  margin-inline: auto;
+  padding-block: 2rem;
+}
+.playground-heading,
+.playground-tools,
+.playground-status,
+.playground-switch {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+.playground-heading,
+.playground-status {
+  justify-content: space-between;
+}
+.playground-heading h1 {
+  font-size: 2.2rem;
+  font-weight: 800;
+  letter-spacing: -0.045em;
+}
+.playground-tools {
+  margin-block: 1.1rem;
+  flex-wrap: wrap;
+}
+.playground-tools :is(select, button) {
+  background: var(--site-surface);
+  border: 1px solid var(--site-border);
+  border-radius: 0.5rem;
+  font-size: 0.9rem;
+  font-weight: 700;
+  padding: 0.6rem 1rem;
+  cursor: pointer;
+}
+.playground-tools .playground-run {
+  min-width: 6rem;
+  color: var(--site-button-solid-fg);
+  background: var(--site-button-solid-bg);
+}
+.playground-tools button:hover {
+  box-shadow: 0 0 0 2px var(--site-border);
+}
+.playground-tools button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.playground-switch {
+  margin-left: auto;
+  margin-right: 0.5rem;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+.playground-panes {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 1rem;
+}
+.voyd-editor,
+.playground-output {
+  height: clamp(29rem, 67vh, 55rem);
+  border: 1px solid var(--site-border);
+  border-radius: 0.65rem;
+}
+.voyd-editor {
+  position: relative;
+  overflow: hidden;
+  background: #0d1117;
+}
+.voyd-editor > textarea {
+  position: absolute;
+  inset: 0;
+  resize: none;
+  padding: 1rem;
+  font: 0.9rem/1.55 var(--font-mono);
+  color: #f0f6fc;
+  background: #0d1117;
+}
+.playground-output {
+  overflow: auto;
+  background: var(--site-surface);
+}
+.playground-status {
+  position: sticky;
+  top: 0;
+  background: var(--site-surface-soft);
+  border-bottom: 1px solid var(--site-border);
+  padding: 0.85rem 1.1rem;
+  font-weight: 800;
+}
+.playground-status span + span {
+  color: var(--site-text-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.playground-note {
+  margin-block: 1.25rem;
+  color: var(--site-text-muted);
+  line-height: 1.7;
+}
+.playground-output .playground-note {
+  margin-inline: 1.2rem;
+}
+.playground-view {
+  container-type: inline-size;
+}
+.playground-view[hidden] {
+  display: none;
+}
+.playground-view,
+.playground-result {
+  padding: 1.25rem;
+}
+.playground-result pre {
+  font-size: 0.87rem;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.playground-problem {
+  border-left: 3px solid #e46055;
+  padding-left: 0.85rem;
+  margin-block: 0.5rem 1rem;
+}
+.playground-problem button {
+  cursor: pointer;
+  font-weight: 700;
+  text-decoration: underline;
+}
+@media (max-width: 740px) {
+  .playground-panes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .voyd-editor {
+    height: clamp(19rem, 44vh, 35rem);
+  }
+  .playground-output {
+    height: auto;
+    min-height: 14rem;
+    max-height: 65vh;
+  }
+  .playground-switch {
+    margin-left: 0;
+  }
+  .playground {
+    padding-block: 1rem;
+  }
+  .playground-heading h1 {
+    font-size: 1.8rem;
+  }
+}

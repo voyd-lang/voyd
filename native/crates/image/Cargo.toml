@@ -1,0 +1,18 @@
+[package]
+name = "voyd-image"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+voyd-runner.workspace = true
+anyhow.workspace = true
+
+[features]
+components = ["voyd-runner/components", "voyd-wasmtime?/components"]
+default = ["compiler"]
+compiler = ["voyd-runner/compiler"]
+aot = ["dep:voyd-wasmtime"]
+
+[build-dependencies]
+voyd-wasmtime = { workspace = true, features = ["compiler"], optional = true }

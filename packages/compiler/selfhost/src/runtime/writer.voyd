@@ -1,0 +1,329 @@
+//! Encode MessagePack values into a growable byte buffer.
+use src::runtime_symbols::{
+  rt_byte_len, rt_field, rt_item, rt_literal, rt_mp_encode, rt_size, rt_type, rt_unbox
+}
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+use src::runtime_schema::all
+
+pub fn define_writer(~m: Module) -> void
+  structure(~m, "MpWriter",
+    fields: [
+      slot("bytes", "Bytes", mutable: true),
+      slot("pos", "i32", mutable: true),
+      slot("error", "eqref", mutable: true)
+    ]
+  )
+  define(~m, rt_mp_encode(),
+    params: [slot("input", "eqref")],
+    results: ["eqref"],
+    locals: [slot("w", "?MpWriter")],
+    body: [
+      assign("w", construct("MpWriter", [allocate(bytes_type(), num(256)), num(0), null_ref("eq")])),
+      call("mp.write", [local("w"), local("input"), num(0)]),
+      when_true(
+        is_null(field("MpWriter", "error", of: local("w"))),
+        [
+          give(
+            call("text",
+              [
+                token("Bytes"),
+                field("MpWriter", "bytes", of: local("w")),
+                num(0),
+                field("MpWriter", "pos", of: local("w"))
+              ]
+            )
+          )
+        ]
+      ),
+      field("MpWriter", "error", of: local("w"))
+    ]
+  )
+
+  define(~m, "mp.write",
+    params: [slot("w", "?MpWriter"), slot("node", "eqref"), slot("depth", "i32")],
+    locals: [slot("type", "i32"), slot("value", "eqref"), slot("n", "i64")],
+    body: [
+      when_true(
+        i32_gt_u(local("depth"), num(128)),
+        [
+          set_field("MpWriter", "error",
+            of: local("w"),
+            value: call("codec.depthError", [call(rt_literal(), [token("$")]), local("depth")])
+          ),
+          finish()
+        ]
+      ),
+      assign("type", call(rt_type(), [local("node")])),
+      when_true(i32_eq(local("type"), token("DataNull")), [tail_call("mp.tag", [local("w"), num(0xc0)])]),
+      when_true(
+        i32_eq(local("type"), token("DataArray")),
+        [
+          tail_call("mp.sequence",
+            [local("w"), call(rt_field(), [local("node"), token("values")]), local("depth"), num(0)]
+          )
+        ]
+      ),
+      when_true(
+        i32_eq(local("type"), token("DataObject")),
+        [
+          tail_call("mp.sequence",
+            [local("w"), call(rt_field(), [local("node"), token("fields")]), local("depth"), num(1)]
+          )
+        ]
+      ),
+      assign("value", call(rt_field(), [local("node"), token("value")])),
+      when_true(
+        i32_eq(local("type"), token("DataBool")),
+        [tail_call("mp.tag", [local("w"), i32_add(num(0xc2), call(rt_unbox("bool"), [local("value")]))])]
+      ),
+      when_true(
+        i32_eq(local("type"), token("DataI32")),
+        [tail_call("mp.integer", [local("w"), i64_extend_i32_s(call(rt_unbox("i32"), [local("value")]))])]
+      ),
+      when_true(
+        i32_eq(local("type"), token("DataU64")),
+        [tail_call("mp.number", [local("w"), num(0xcf), num(8), call(rt_unbox("u64"), [local("value")])])]
+      ),
+      when_true(
+        i32_eq(local("type"), token("DataI64")),
+        [
+          assign("n", call(rt_unbox("i64"), [local("value")])),
+          tail_call("mp.number",
+            [
+              local("w"),
+              choose(num(0xd3), num(0xcf), condition: i64_lt_s(local("n"), wide(0i64))),
+              num(8),
+              local("n")
+            ]
+          )
+        ]
+      ),
+      when_true(
+        i32_eq(local("type"), token("DataF32")),
+        [tail_call("mp.float", [local("w"), f64_promote_f32(call(rt_unbox("f32"), [local("value")]))])]
+      ),
+      when_true(
+        i32_eq(local("type"), token("DataF64")),
+        [tail_call("mp.float", [local("w"), call(rt_unbox("f64"), [local("value")])])]
+      ),
+      call("mp.blob", [local("w"), local("value"), i32_eq(local("type"), token("DataString"))])
+    ]
+  )
+
+  define(~m, "mp.sequence",
+    params: [slot("w", "?MpWriter"), slot("items", "eqref"), slot("depth", "i32"), slot("map", "i32")],
+    locals: [slot("n", "i32"), slot("i", "i32"), slot("child", "eqref")],
+    body: [
+      assign("n", call(rt_size(), [local("items")])),
+      call("mp.header",
+        [
+          local("w"),
+          local("n"),
+          choose(num(0x80), num(0x90), condition: local("map")),
+          num(16),
+          num(0),
+          choose(num(0xde), num(0xdc), condition: local("map"))
+        ]
+      ),
+      repeat("each",
+        [
+          when_true(i32_eq(local("i"), local("n")), [finish()]),
+          when_true(i32_eqz(is_null(field("MpWriter", "error", of: local("w")))), [finish()]),
+          assign("child", call(rt_item(), [local("items"), local("i")])),
+          when_true(
+            local("map"),
+            [
+              call("mp.blob", [local("w"), call(rt_field(), [local("child"), token("name")]), num(1)]),
+              assign("child", call(rt_field(), [local("child"), token("value")]))
+            ]
+          ),
+          call("mp.write", [local("w"), local("child"), i32_add(local("depth"), num(1))]),
+          assign("i", i32_add(local("i"), num(1))),
+          jump("each")
+        ]
+      )
+    ]
+  )
+
+  define(~m, "mp.float",
+    params: [slot("w", "?MpWriter"), slot("x", "f64")],
+    body: [
+      when_true(
+        i32_and(
+          i32_and(f64_ge(local("x"), real("-2147483648")), f64_lt(local("x"), real("4294967296"))),
+          i32_and(
+            f64_eq(f64_trunc(local("x")), local("x")),
+            i64_ne(i64_reinterpret_f64(local("x")), wide(-9223372036854775808i64))
+          )
+        ),
+        [tail_call("mp.integer", [local("w"), i64_trunc_f64_s(local("x"))])]
+      ),
+      call("mp.number", [local("w"), num(0xcb), num(8), i64_reinterpret_f64(local("x"))])
+    ]
+  )
+
+  define(~m, "mp.integer",
+    params: [slot("w", "?MpWriter"), slot("n", "i64")],
+    body: [
+      when_true(
+        i64_lt_s(local("n"), wide(0i64)),
+        [
+          when_true(
+            i64_ge_s(local("n"), wide(-32i64)),
+            [tail_call("mp.tag", [local("w"), i32_wrap_i64(local("n"))])]
+          ),
+          when_true(
+            i64_ge_s(local("n"), wide(-128i64)),
+            [tail_call("mp.number", [local("w"), num(0xd0), num(1), local("n")])]
+          ),
+          when_true(
+            i64_ge_s(local("n"), wide(-32768i64)),
+            [tail_call("mp.number", [local("w"), num(0xd1), num(2), local("n")])]
+          ),
+          tail_call("mp.number", [local("w"), num(0xd2), num(4), local("n")])
+        ]
+      ),
+      call("mp.header", [local("w"), i32_wrap_i64(local("n")), num(0), num(128), num(0xcc), num(0xcd)])
+    ]
+  )
+
+  define(~m, "mp.header",
+    params: [
+      slot("w", "?MpWriter"),
+      slot("n", "i32"),
+      slot("prefix", "i32"),
+      slot("limit", "i32"),
+      slot("tag8", "i32"),
+      slot("tag16", "i32")
+    ],
+    locals: [slot("bits", "i64")],
+    body: [
+      when_true(
+        i32_lt_u(local("n"), local("limit")),
+        [tail_call("mp.tag", [local("w"), i32_add(local("prefix"), local("n"))])]
+      ),
+      assign("bits", i64_extend_i32_u(local("n"))),
+      when_true(
+        i32_and(i32_ne(local("tag8"), num(0)), i32_lt_u(local("n"), num(256))),
+        [tail_call("mp.number", [local("w"), local("tag8"), num(1), local("bits")])]
+      ),
+      when_true(
+        i32_lt_u(local("n"), num(65536)),
+        [tail_call("mp.number", [local("w"), local("tag16"), num(2), local("bits")])]
+      ),
+      call("mp.number", [local("w"), i32_add(local("tag16"), num(1)), num(4), local("bits")])
+    ]
+  )
+
+  define(~m, "mp.blob",
+    params: [slot("w", "?MpWriter"), slot("value", "eqref"), slot("string", "i32")],
+    locals: [slot("n", "i32"), slot("p", "i32")],
+    body: [
+      assign("n", call(rt_byte_len(), [local("value")])),
+      when_true(
+        local("string"),
+        [call("mp.header", [local("w"), local("n"), num(0xa0), num(32), num(0xd9), num(0xda)])],
+        otherwise: [call("mp.header", [local("w"), local("n"), num(0), num(0), num(0xc4), num(0xc5)])]
+      ),
+      assign("p", call("mp.reserve", [local("w"), local("n")])),
+      when_true(
+        i32_ge_s(local("p"), num(0)),
+        [
+          call("copyBytes",
+            [field("MpWriter", "bytes", of: local("w")), local("p"), local("value"), num(0), local("n")]
+          )
+        ]
+      )
+    ]
+  )
+
+  define(~m, "mp.reserve",
+    params: [slot("w", "?MpWriter"), slot("n", "i32")],
+    results: ["i32"],
+    locals: [
+      slot("old", "?Bytes"),
+      slot("new", "?Bytes"),
+      slot("p", "i32"),
+      slot("end", "i32"),
+      slot("cap", "i32")
+    ],
+    body: [
+      when_true(i32_eqz(is_null(field("MpWriter", "error", of: local("w")))), [give(num(-1))]),
+      assign("p", field("MpWriter", "pos", of: local("w"))),
+      assign("end", i32_add(local("p"), local("n"))),
+      when_true(
+        i32_lt_s(local("end"), num(0)),
+        [
+          set_field("MpWriter", "error",
+            of: local("w"),
+            value: call("mp.invalid", [call(rt_literal(), [token("$")]), token("message too large")])
+          ),
+          give(num(-1))
+        ]
+      ),
+      assign("old", field("MpWriter", "bytes", of: local("w"))),
+      assign("cap", length(local("old"))),
+      when_true(
+        i32_gt_u(local("end"), local("cap")),
+        [
+          assign("cap", i32_mul(local("cap"), num(2))),
+          assign("new",
+            allocate(bytes_type(),
+              choose(local("end"), local("cap"), condition: i32_gt_s(local("end"), local("cap")))
+            )
+          ),
+          copy_items(bytes_type(),
+            local("new"),
+            to: num(0),
+            source: local("old"),
+            start: num(0),
+            count: local("p")
+          ),
+          set_field("MpWriter", "bytes", of: local("w"), value: non_null(local("new")))
+        ]
+      ),
+      set_field("MpWriter", "pos", of: local("w"), value: local("end")),
+      local("p")
+    ]
+  )
+
+  define(~m, "mp.tag",
+    params: [slot("w", "?MpWriter"), slot("tag", "i32")],
+    locals: [slot("p", "i32")],
+    body: [
+      assign("p", call("mp.reserve", [local("w"), num(1)])),
+      when_true(
+        i32_ge_s(local("p"), num(0)),
+        [
+          put_item(bytes_type(),
+            field("MpWriter", "bytes", of: local("w")),
+            index: local("p"),
+            value: local("tag")
+          )
+        ]
+      )
+    ]
+  )
+
+  define(~m, "mp.number",
+    params: [slot("w", "?MpWriter"), slot("tag", "i32"), slot("width", "i32"), slot("bits", "i64")],
+    locals: [slot("p", "i32"), slot("dst", "?Bytes")],
+    body: [
+      assign("p", call("mp.reserve", [local("w"), i32_add(local("width"), num(1))])),
+      when_true(i32_lt_s(local("p"), num(0)), [finish()]),
+      assign("dst", field("MpWriter", "bytes", of: local("w"))),
+      put_item(bytes_type(), local("dst"), index: local("p"), value: local("tag")),
+      repeat("octet",
+        [
+          put_item(bytes_type(),
+            local("dst"),
+            index: i32_add(local("p"), local("width")),
+            value: i32_wrap_i64(local("bits"))
+          ),
+          assign("bits", i64_shr_u(local("bits"), wide(8i64))),
+          jump_if("octet", tee("width", i32_sub(local("width"), num(1))))
+        ]
+      )
+    ]
+  )

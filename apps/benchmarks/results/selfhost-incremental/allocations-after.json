@@ -1,0 +1,14 @@
+{
+  "compiler": "5be7ac1f0feebfce03b8e158fd42db2656da07b8087a353f15bd8c555d0f5535",
+  "runtime": "b72e574da388918d02be27651d9aad1c9a70379ff98fb024e3ae67166b12dce2",
+  "source": "eae2ae871245d7e785a718badc1ef96208a87517f759adbe92a2046d94ad07a3",
+  "output": "56429ab12b64e9d5aa8dd3b1f1e5756b95920699e33ffa691845fde8d355ce2e",
+  "sites": 1938,
+  "counts": {
+    "struct.new": 6200158,
+    "array.new_default": 1103763,
+    "array.new_fixed": 1212731,
+    "array.new_data": 3
+  },
+  "total": 8516655
+}

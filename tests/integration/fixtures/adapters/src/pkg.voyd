@@ -1,0 +1,89 @@
+use std::time::Time
+use std::task
+use std::async::types::Cancelled
+use std::input::Input
+use std::output::Output
+use std::data::{ CustomDto, CustomDtoError }
+
+pub obj Sample {
+  id: i64,
+  payload: Bytes,
+  label?: String,
+  constructor?: String,
+  numbers: Array<f64>,
+  scale: f32,
+  active: bool
+}
+
+pub union Packet
+  Empty
+  Item { sample: Sample }
+
+pub obj Marker {}
+
+pub obj Identifier { raw: i32 }
+
+impl CustomDto<Identifier, i32> for Identifier
+  fn write(value: Identifier) -> i32
+    value.raw + 1
+
+  fn read(value: i32) -> Result<Identifier, CustomDtoError>
+    if value <= 0:
+      Err { error: CustomDtoError { code: "identifier", message: "must be positive" } }
+    else:
+      Ok { value: Identifier { raw: value - 1 } }
+
+@external(id: "tests:wire/packet@1")
+pub fn double_ids(values: Array<Identifier>) -> Array<Identifier>
+
+pub fn bad_id() -> i32
+  double_ids([Identifier { raw: 2 }, Identifier { raw: -1 }]).len()
+
+@external(id: "tests:wire/packet@1")
+pub fn mark(value: Marker) -> Marker
+
+@external(id: "tests:wire/packet@1")
+pub fn echo(packet: Packet) -> Packet
+
+@external(id: "tests:wire/packet@1")
+pub fn reply(data: Result<i32, String>) -> Result<i32, String>
+
+@external(id: "tests:wire/packet@1")
+pub fn ping() -> void
+
+@external(id: "tests:wire/packet@1")
+pub fn mirror(data: Bytes) -> Bytes
+
+@external(id: "tests:wire/calc@1")
+pub fn difference(a: i32, b: i32) -> i32
+
+@external(id: "tests:wire/packet@2")
+pub fn map(data: Array<i64>) -> Array<i64>
+
+pub fn main() -> i32
+  ping()
+  difference(45, 3)
+
+pub fn rejected() -> i32
+  difference(0, 1)
+
+@external(id: "tests:wire/calc@1")
+pub fn delayed(n: i32): Time -> i32
+
+pub fn after_delay(): Time -> i32
+  delayed(40)
+
+pub fn interrupt(): (Time, task::TaskRuntime) -> bool
+  let pending = task::spawn(() => delayed(-1))
+  let sibling = task::spawn(() => delayed(40))
+  sibling.await()
+  let accepted = task::cancel(pending)
+  let cancelled = pending.await() is Cancelled
+  accepted and cancelled and delayed(40) == 42
+
+@external(id: "tests:wire/calc@1")
+pub fn copy_line(): (Input, Output) -> void
+
+pub fn relay(): (Input, Output) -> i32
+  copy_line()
+  42

@@ -1,0 +1,17 @@
+{
+  "version": "v1",
+  "origin": {
+    "revision": "44dcd750616b718ce7571f145780058347e33510",
+    "node": "v26.15.1",
+    "npm": "11.5.2",
+    "builder": "2147c5dda420609e267cf852a5bfe10f114d77731da421b1d578b58377402f3f",
+    "library": "a39f54923c78d2d6aea700d708602f968e9344d16ac43f9546f9057bfaba9b03"
+  },
+  "abi": "voyd.2",
+  "runtimeObjectVersion": 2,
+  "inputs": "dbe01217ac55a7ea0759c222198c906b39cf65529016a362bb46dd8452dc9256",
+  "sources": "624b4deebbb854caa68b2554334370a0c54395e3a29ca712394d52b0af2363d1",
+  "compiler": "244a9ced70d64acb2c11a2129416fc253e7673bb704c7a5e69d5c93a8aafa616",
+  "runtime": "4e6092e7961754bac641d6603efeba05c4c03cdcbacbe473868178bb813e0d35",
+  "instrumented": "7e9647bc09af68259e1eb025912a635cada50aa93d0fbb102c3f2b20035a6a54"
+}

@@ -1,0 +1,150 @@
+//! Direct cycles use Wasm return_call. A cycle through a boxed dispatch
+//! adapter needs the continuation convention so the native callers waiting
+//! to unbox results do not accumulate. Grouping by strongly connected
+//! components leaves ordinary, acyclic callback calls on the direct ABI.
+use src::ids::{ FunctionId, VertexId }
+
+// Store the two indices directly in each edge. Nested nominal objects
+// would otherwise allocate twice per edge in a shared adjacency list.
+pub obj Edge { priv from_index: i32, priv to_index: i32, indirect: bool }
+
+pub fn body(id: FunctionId) -> VertexId = VertexId { index: id.index }
+
+pub fn synthetic(ordinal: i32, { functions: i32 }) -> VertexId
+  assert(ordinal >= 0 and functions >= 0)
+  VertexId { index: functions + ordinal }
+
+// The runtime specializes both columns of Dict<i32, i32>. Only this
+// adapter translates the stored integer back into a vertex. Family
+// keys may be negative, including -1, so a miss uses Optional.
+pub fn family_vertex(~vertices: Dict<i32, i32>, key: i32, { functions: i32 }) -> VertexId
+  match vertices[key]
+    Some { value }: VertexId { index: value }
+    None:
+      let fresh = synthetic(vertices.len(), functions: functions)
+      vertices[key] = fresh.index
+      fresh
+
+pub fn edge(caller: VertexId, target: VertexId, { indirect: bool = false }) -> Edge
+  Edge { from_index: caller.index, to_index: target.index, indirect }
+
+pub fn call_edge(caller: FunctionId, target: FunctionId, { indirect: bool = false }) -> Edge
+  edge(body(caller), body(target), indirect: indirect)
+
+pub fn source_vertex(link: Edge) -> VertexId = VertexId { index: link.from_index }
+pub fn target_vertex(link: Edge) -> VertexId = VertexId { index: link.to_index }
+
+// A synthetic callback family or a retention vertex has no function body.
+pub fn has_body(vertex: VertexId, { functions: i32 }) -> bool
+  vertex.index >= 0 and vertex.index < functions
+
+pub obj Seeds { priv indices: Array<i32> }
+
+pub fn empty_seeds() -> Seeds = Seeds { indices: [] }
+
+pub fn activate(~seeds: Seeds, vertex: VertexId) -> void
+  seeds.indices.push(vertex.index)
+
+// Indices below functions refer to bodies. The remaining vertices each
+// represent a synthetic family or a vertex in a dataflow graph.
+pub fn solve(edges: Array<Edge>, seeds: Seeds, { functions: i32, size: i32 }) -> Array<bool>
+  var reverse = adjacency(size, capacity: edges.len())
+  var pending = seeds.indices
+  var transfers = Array<bool>(capacity: size)
+  while transfers.len() < size:
+    transfers.push(false)
+  var indirect = false
+  for edge in edges:
+    connect(~reverse, target_vertex(edge), to: source_vertex(edge))
+    if edge.indirect:
+      indirect = true
+  // Direct reachability only walks callers. Keep the second adjacency
+  // list for the component analysis needed by indirect calls.
+  if indirect:
+    var forward = adjacency(size, capacity: edges.len())
+    for edge in edges:
+      connect(~forward, source_vertex(edge), to: target_vertex(edge))
+    let group = components(forward, reverse)
+    for edge in edges:
+      if not edge.indirect:
+        continue
+      let target = target_vertex(edge)
+      let unknown = not has_body(target, functions: functions) and forward.head.at(target.index) == no_link
+      if unknown or group.at(target.index) == group.at(source_vertex(edge).index):
+        pending.push(target.index)
+  // Every caller may need to preserve locals when a callee suspends.
+  while not pending.is_empty():
+    let id = pending.pop() ?? panic("Missing transfer")
+    if transfers.at(id):
+      continue
+    transfers[id] = true
+    var cursor = reverse.head.at(id)
+    while cursor >= 0:
+      pending.push(reverse.vertices.at(cursor))
+      cursor = reverse.next.at(cursor)
+  transfers
+
+// Each insertion adds a single link, even for high fan-in targets.
+// The missing link belongs to the list representation, never a VertexId.
+let no_link = -1
+obj Adjacency { head: Array<i32>, vertices: Array<i32>, next: Array<i32> }
+
+fn adjacency(size: i32, { capacity: i32 }) -> Adjacency
+  var head = Array<i32>(capacity: size)
+  while head.len() < size:
+    head.push(no_link)
+  Adjacency { head, vertices: Array<i32>(capacity: capacity), next: Array<i32>(capacity: capacity) }
+
+fn connect(~graph: Adjacency, from: VertexId, { to: VertexId }) -> void
+  let next = graph.head.at(from.index)
+  graph.head[from.index] = graph.vertices.len()
+  graph.vertices.push(to.index)
+  graph.next.push(next)
+
+// Kosaraju's two depth-first walks use explicit stacks. A negative entry
+// marks the second visit to a vertex after visiting all of its successors.
+fn components(forward: Adjacency, reverse: Adjacency) -> Array<i32>
+  let size = forward.head.len()
+  var seen = Array<bool>()
+  var groups = Array<i32>()
+  while seen.len() < size:
+    seen.push(false)
+    groups.push(-1)
+  var order = Array<VertexId>(capacity: size)
+  var stack = Array<i32>()
+  for root in 0..<size:
+    if seen.at(root):
+      continue
+    stack.push(root)
+    while not stack.is_empty():
+      let id = stack.pop() ?? panic("Missing vertex")
+      if id < 0:
+        order.push(VertexId { index: -1 - id })
+        continue
+      if seen.at(id):
+        continue
+      seen[id] = true
+      stack.push(-1 - id)
+      var cursor = forward.head.at(id)
+      while cursor >= 0:
+        let vertex = forward.vertices.at(cursor)
+        if not seen.at(vertex):
+          stack.push(vertex)
+        cursor = forward.next.at(cursor)
+  var remaining = order.len()
+  while remaining > 0:
+    remaining -= 1
+    let root = order.at(remaining).index
+    if groups.at(root) >= 0:
+      continue
+    stack.push(root)
+    while not stack.is_empty():
+      let id = stack.pop() ?? panic("Missing vertex")
+      if groups.at(id) >= 0:
+        continue
+      groups[id] = root
+      var cursor = reverse.head.at(id)
+      while cursor >= 0:
+        stack.push(reverse.vertices.at(cursor))
+        cursor = reverse.next.at(cursor)
+  groups

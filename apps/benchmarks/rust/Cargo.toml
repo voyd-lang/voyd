@@ -1,0 +1,25 @@
+[package]
+name = "voyd-bench"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "ray"
+path = "src/ray.rs"
+
+[[bin]]
+name = "server"
+path = "src/server.rs"
+
+[profile.dev]
+debug = 0
+strip = "symbols"
+
+[profile.release]
+strip = "symbols"
+
+[dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["rt", "net"] }
+serde = { version = "1", features = ["derive"] }

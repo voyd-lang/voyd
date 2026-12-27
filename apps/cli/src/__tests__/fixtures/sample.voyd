@@ -1,4 +1,0 @@
-fn main()
-  match "Hello"
-    "Hi": "h"
-    else: "fallback"

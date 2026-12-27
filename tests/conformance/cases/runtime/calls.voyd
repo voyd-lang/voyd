@@ -1,0 +1,280 @@
+obj Factory<A, B> {}
+
+impl<A, B> Factory<A, B>
+  priv fn rank(value: A) -> i32
+    11
+  priv fn rank<T>(value: T) -> i32
+    3
+  priv fn convert<T>({ value: T, transform: fn(T) -> A }) -> A
+    transform(value)
+
+type IntegerFactory<B> = Factory<i32, B>
+type Reader = IntegerFactory<bool>
+
+pub fn receiver_specialization() -> i32
+  assert(Factory<i32, bool>::rank(1) == 11)
+  assert(IntegerFactory<bool>::rank(true) == 3)
+  assert(Reader::convert(value: true, transform: (ok) => if ok then: 17 else: 0) == 17)
+  Reader::rank(1) + Reader::rank(true)
+
+fn each({ visit: fn(i32) -> void }) -> void
+  visit(1)
+  visit(2)
+  visit(3)
+
+pub fn labeled_capture() -> i32
+  let sum = Ref(0)
+  each()
+    visit(n):
+      sum.update() do(~total):
+        total += n
+  sum.get()
+
+fn make(~count: i32) -> Optional<{ n: i32 }>
+  count += 1
+  Some { value: { n: count } }
+
+pub fn evaluation_count() -> i32
+  var count = 0
+  let first = make(~count)?.n ?? 0
+  assert(first == 1 and count == 1)
+  let next = make(~count)?.n ?? 0
+  first * 100 + next * 10 + count
+
+trait Project
+  fn result(self, { x: i32, y: i32 }) -> i32
+
+obj Sum {}
+
+impl Project for Sum
+  fn result(self, { x: i32, y: i32 }) -> i32
+    x + y
+
+obj Operation { priv operator: Project }
+
+pub fn dynamic_labels() -> i32
+  let op = Operation { operator: Sum {} }
+  let coordinates = { x: 5, y: 7, z: 10 }
+  op.operator.result(coordinates)
+
+trait Score
+  fn score(self) -> i32
+
+type Pair = (i32, i32)
+impl Score for Pair
+  fn score(self) -> i32
+    self.0 * 10 + self.1
+
+union Signal
+  Ready { priv value: i32 }
+  Waiting
+
+impl Score for Signal
+  fn score(self) -> i32
+    match self
+      Ready { value }: value
+      Waiting: 0
+
+fn read<T: Score>(item: T) -> i32
+  item.score()
+
+pub fn local_trait_ownership() -> i32
+  let message: Signal = Signal::Ready { value: 5 }
+  read((3, 7)) + read(message)
+
+fn update(~value: i32) -> i32
+  value += 9
+  value
+
+fn sum(first: i32, other: { n: i32 }) -> i32
+  first + other.n
+
+pub fn ordered_arguments() -> i32
+  var n = 1
+  sum(update(~n), { n })
+
+fn fresh() -> Ref<i32>
+  Ref(0)
+
+pub fn fresh_values() -> i32
+  let first = fresh()
+  let same = first
+  let second = fresh()
+  assert(first == same and first != second)
+  first.update() do(~n):
+    n += 1
+  same.get() * 10 + second.get()
+
+obj Counter { priv value: i32 }
+
+impl Counter
+  priv fn pick(self, n: i32) -> i32
+    self.value + n
+
+fn pick(counter: Counter, enabled: bool) -> i32
+  if enabled then: counter.value else: 0
+
+pub fn method_fallback() -> i32
+  let c = Counter { value: 20 }
+  c.pick(2) + c.pick(true)
+
+fn mark(~n: i32) -> i32
+  n += 1
+  n
+
+fn counter(~n: i32) -> Counter
+  Counter { value: mark(~n) }
+
+pub fn receiver_order() -> i32
+  var n = 0
+  let value = counter(~n).pick(mark(~n) * 10)
+  value * 10 + n
+
+pub fn discarded_branch() -> i32
+  var n = 0
+  if n == 0:
+    mark(~n)
+  else:
+    "ignored"
+  n
+
+pub fn result_context() -> i32
+  var words: Array<String> = Array()
+  words.push("answer")
+  words[0]?.byte_len() ?? 0
+
+fn combine({ a: i32, b: i32 = a * 2 }) -> i32
+  a + b
+
+fn point(~calls: i32) -> { a: i32, b: i32, extra: bool }
+  calls += 1
+  { a: 7, b: 4, extra: true }
+
+pub fn grouped_callback() -> i32
+  var calls = 0
+  let f = combine
+  let partial = { a: 10 }
+  f(point(~calls)) + f(partial) + calls
+
+fn unit() -> Sum = Sum {}
+
+pub fn nested_witness() -> i32
+  let make: fn() -> Project = unit
+  let group = { operator: Sum {} }
+  let converted: { operator: Project } = group
+  let tuple: (Project, i32) = (group.operator, 11)
+  let spread = Operation { ...group }
+  let src: { op?: Sum } = { op: unit() }
+  let out: { op?: Project } = src
+  let n = out.op?.result(x: 3, y: 4) ?? -1
+  make().result(x: 1, y: 2) + converted.operator.result(x: 2, y: 3) +
+    tuple.0.result(x: tuple.1, y: 1) + spread.operator.result(x: 5, y: 10) + n
+
+trait Lookup
+  fn get(self, n: i32, { other second: i32 = n * 2 }) -> i32
+
+obj Table {}
+impl Lookup for Table
+  fn get(self, first: i32, { other third: i32 }) -> i32
+    first + third
+
+pub fn trait_default() -> i32
+  let table: Lookup = Table {}
+  assert(table.get(14) == 42)
+  assert(Table {}.Lookup::get(14) == 42)
+  with Lookup = Table {}
+    Lookup::get(14)
+
+fn amount({ n: i64, factor: i64 = 3 }) -> i64
+  n * factor
+
+fn describe<T>(x: T) -> i32 = 1
+fn describe(x: i32) -> i32 = x
+
+pub fn function_choice() -> i32
+  let f: fn(i32) -> i32 = describe
+  f(amount({ n: 14 }).to_i32())
+
+impl Table
+  priv fn select<T>(self, items: Array<T>) -> Array<T> = items
+
+fn select(table: Table, items: Array<i32>) -> Array<i32> = [1]
+
+pub fn empty_arg() -> i32
+  let items: Array<i32> = Table {}.select([])
+  42 + items.len()
+
+fn never_result(ok: bool)
+  if ok:
+    return 42
+  else:
+    let item = panic("no result")
+
+pub fn never_operand() -> i32
+  if true then: never_result(true) else: panic("no value") + 1
+
+fn early(flag: bool) -> i32
+  let take = flag or (return 21)
+  if take then: 21 else: 0
+
+pub fn short_exit() -> i32
+  assert(true or panic("skipped"))
+  assert(not (false and panic("skipped")))
+  early(true) + early(false)
+
+fn digits({ left: i32, right?: i32 }) -> i32
+  left * 10 + (right ?? 0)
+
+fn indirect(work: fn({ left: i32, right?: i32 }) -> i32) -> i32
+  var n = 0
+  let pair = work(right: mark(~n), left: mark(~n))
+  assert(pair == 21 and n == 2)
+  pair + work(left: n) + 1
+
+pub fn indirect_labels() -> i32 = indirect(digits)
+
+fn three(base: i32, { a: i32, b: i32 }) -> i32
+  base * 100 + a * 10 + b
+
+pub fn mixed_group() -> i32
+  var n = 0
+  let value = three(mark(~n), b: mark(~n), { a: mark(~n), extra: mark(~n) })
+  value * 10 + n
+
+impl Table
+  priv fn transform(self, op: fn(~i32) -> String) -> i32 = 0
+
+fn transform(table: Table, op: fn(i32) -> i32) -> i32 = op(41)
+
+pub fn callback_shape() -> i32
+  Table {}.transform((x) => x + 1)
+
+fn observe_unit(~count: i32) -> void
+  count += 1
+
+fn use_unit<T>(before: i32, unused: T, after: i32) -> i32
+  before * 10 + after
+
+pub fn unit_arguments() -> i32
+  var count = 0
+  let first = use_unit(4, observe_unit(~count), count)
+  let add = (item: void, n: i32) => first + n
+  add(observe_unit(~count), count - 1)
+
+pub fn multiline_callback() -> i32
+  let pair = (n: i32) ->
+    (i32, i32) => (n, 8)
+  let (x, y) = pair(5)
+  2 +
+    x *
+    y
+
+fn with_default(n: i32 = 41) -> i32 = n
+fn increment_copy(n: i32) -> i32 = n + 1
+
+pub fn copied_default() -> i32
+  var callback = with_default
+  let copy = callback
+  let saved = () => copy()
+  callback = increment_copy
+  callback(saved())

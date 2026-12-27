@@ -1,0 +1,238 @@
+//! Parse decimal text and round to the nearest representable binary value.
+use src::runtime_symbols::{ rt_at, rt_box, rt_byte_len, rt_none, rt_operation }
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+
+pub fn define_decimals(~m: Module) -> void
+  define(~m, rt_operation("string_parse_f64"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    locals: [
+      slot("text", "eqref"),
+      slot("len", "i32"),
+      slot("i", "i32"),
+      slot("c", "i32"),
+      slot("negative", "i32"),
+      slot("fraction", "i32"),
+      slot("digits", "i32"),
+      slot("prefix", "i64"),
+      slot("number", "?Ints"),
+      slot("sticky", "i32"),
+      slot("power", "i64"),
+      slot("magnitude", "i64"),
+      slot("value", "f64")
+    ],
+    body: [
+      assign("text", call(rt_at(), [local("a"), num(0)])),
+      assign("len", call(rt_byte_len(), [local("text")])),
+      assign("negative", i32_eq(call("byte", [local("text"), num(0)]), num(45))),
+      assign("i", local("negative")),
+      block("end",
+        [
+          repeat("scan",
+            [
+              jump_if("end", i32_ge_u(local("i"), local("len"))),
+              assign("c", call("byte", [local("text"), local("i")])),
+              assign("i", i32_add(local("i"), num(1))),
+              when_true(i32_eq(local("c"), num(46)), [assign("fraction", num(1)), jump("scan")]),
+              when_true(
+                i32_eq(i32_or(local("c"), num(32)), num(101)),
+                [
+                  assign("power",
+                    i64_add(local("power"), call("fp.exponent", [local("text"), local("i"), local("len")]))
+                  ),
+                  jump("end")
+                ]
+              ),
+              assign("c", i32_sub(local("c"), num(48))),
+              assign("power", i64_sub(local("power"), i64_extend_i32_u(local("fraction")))),
+              jump_if("scan", i32_eqz(i32_or(local("digits"), local("c")))),
+              when_true(
+                i32_eq(local("digits"), num(800)),
+                [
+                  assign("sticky", i32_or(local("sticky"), local("c"))),
+                  assign("power", i64_add(local("power"), wide(1i64))),
+                  jump("scan")
+                ]
+              ),
+              assign("digits", i32_add(local("digits"), num(1))),
+              when_true(
+                i32_le_u(local("digits"), num(18)),
+                [
+                  assign("prefix",
+                    i64_add(i64_mul(local("prefix"), wide(10i64)), i64_extend_i32_u(local("c")))
+                  )
+                ],
+                otherwise: [
+                  when_true(
+                    is_null(local("number")),
+                    [assign("number", call("fp.new", [local("prefix"), num(129)]))]
+                  ),
+                  call("fp.multiply", [local("number"), wide(10i64), i64_extend_i32_u(local("c"))])
+                ]
+              ),
+              jump("scan")
+            ]
+          )
+        ]
+      ),
+      assign("magnitude", i64_add(local("power"), i64_extend_i32_u(local("digits")))),
+      block("done",
+        [
+          jump_if("done", i32_eqz(local("digits"))),
+          jump_if("done", i64_lt_s(local("magnitude"), wide(-323i64))),
+          when_true(i64_gt_s(local("magnitude"), wide(309i64)), [give(call(rt_none(), []))]),
+          when_true(
+            i32_and(
+              i32_le_u(local("digits"), num(15)),
+              i64_le_u(i64_add(local("power"), wide(22i64)), wide(44i64))
+            ),
+            [
+              assign("value",
+                call("fp.small", [f64_convert_i64_u(local("prefix")), i32_wrap_i64(local("power"))])
+              ),
+              jump("done")
+            ]
+          ),
+          when_true(
+            is_null(local("number")),
+            [
+              assign("number",
+                call("fp.new",
+                  [local("prefix"), call("fp.capacity", [i32_wrap_i64(local("power")), num(3)])]
+                )
+              )
+            ]
+          ),
+          assign("value",
+            call("fp.binary", [local("number"), i32_wrap_i64(local("power")), local("sticky")])
+          ),
+          when_true(f64_eq(local("value"), real("inf")), [give(call(rt_none(), []))])
+        ]
+      ),
+      call("some",
+        [
+          local("s"),
+          call(rt_box("f64"), [choose(f64_neg(local("value")), local("value"), condition: local("negative"))])
+        ]
+      )
+    ]
+  )
+
+  define(~m, "fp.exponent",
+    params: [slot("text", "eqref"), slot("i", "i32"), slot("len", "i32")],
+    results: ["i64"],
+    locals: [slot("first", "i32"), slot("n", "i64")],
+    body: [
+      assign("first", call("byte", [local("text"), local("i")])),
+      when_true(
+        i32_or(i32_eq(local("first"), num(45)), i32_eq(local("first"), num(43))),
+        [assign("i", i32_add(local("i"), num(1)))]
+      ),
+      repeat("digits",
+        [
+          assign("n",
+            i64_add(
+              i64_mul(local("n"), wide(10i64)),
+              i64_extend_i32_u(i32_sub(call("byte", [local("text"), local("i")]), num(48)))
+            )
+          ),
+          assign("i", i32_add(local("i"), num(1))),
+          jump_if("digits",
+            i32_and(i32_lt_u(local("i"), local("len")), i64_lt_u(local("n"), wide(4294967296i64)))
+          )
+        ]
+      ),
+      choose(i64_sub(wide(0i64), local("n")), local("n"), condition: i32_eq(local("first"), num(45)))
+    ]
+  )
+
+  define(~m, "fp.small",
+    params: [slot("n", "f64"), slot("power", "i32")],
+    results: ["f64"],
+    locals: [slot("factor", "f64"), slot("i", "i32")],
+    body: [
+      when_true(i32_eqz(local("power")), [give(local("n"))]),
+      assign("factor", real("1")),
+      assign("i",
+        choose(local("power"), i32_sub(num(0), local("power")), condition: i32_gt_s(local("power"), num(0)))
+      ),
+      repeat("scale",
+        [
+          assign("factor", f64_mul(local("factor"), real("10"))),
+          assign("i", i32_sub(local("i"), num(1))),
+          jump_if("scale", local("i"))
+        ]
+      ),
+      when_true(
+        i32_gt_s(local("power"), num(0)),
+        [f64_mul(local("n"), local("factor"))],
+        otherwise: [f64_div(local("n"), local("factor"))],
+        result: "f64"
+      )
+    ]
+  )
+
+  define(~m, "fp.binary",
+    params: [slot("n", "?Ints"), slot("power", "i32"), slot("sticky", "i32")],
+    results: ["f64"],
+    locals: [slot("d", "?Ints"), slot("e", "i32"), slot("p", "i32"), slot("q", "i64"), slot("cmp", "i32")],
+    body: [
+      assign("d", call("fp.new", [wide(1i64), length(local("n"))])),
+      call("fp.scale", [local("n"), wide(10i64), local("power")]),
+      call("fp.scale", [local("d"), wide(10i64), i32_sub(num(0), local("power"))]),
+      assign("e", i32_sub(call("fp.bits", [local("n")]), call("fp.bits", [local("d")]))),
+      call("fp.scale", [local("d"), wide(2i64), local("e")]),
+      call("fp.scale", [local("n"), wide(2i64), i32_sub(num(0), local("e"))]),
+      when_true(
+        i32_lt_s(call("fp.compare", [local("n"), local("d")]), num(0)),
+        [
+          call("fp.multiply", [local("n"), wide(2i64), wide(0i64)]),
+          assign("e", i32_sub(local("e"), num(1)))
+        ]
+      ),
+      when_true(i32_gt_s(local("e"), num(1023)), [give(real("inf"))]),
+      when_true(i32_lt_s(local("e"), num(-1075)), [give(real("0"))]),
+      assign("p", choose(num(53), i32_add(local("e"), num(1075)), condition: i32_ge_s(local("e"), num(-1022)))),
+      block("round",
+        [
+          repeat("bits",
+            [
+              jump_if("round", i32_eqz(local("p"))),
+              assign("q", i64_shl(local("q"), wide(1i64))),
+              when_true(
+                i32_ge_s(call("fp.compare", [local("n"), local("d")]), num(0)),
+                [
+                  call("fp.subtract", [local("n"), local("n"), local("d")]),
+                  assign("q", i64_add(local("q"), wide(1i64)))
+                ]
+              ),
+              call("fp.multiply", [local("n"), wide(2i64), wide(0i64)]),
+              assign("p", i32_sub(local("p"), num(1))),
+              jump("bits")
+            ]
+          )
+        ]
+      ),
+      assign("cmp", call("fp.compare", [local("n"), local("d")])),
+      when_true(
+        i32_or(
+          i32_gt_s(local("cmp"), num(0)),
+          i32_and(
+            i32_eqz(local("cmp")),
+            i32_or(i32_ne(local("sticky"), num(0)), i32_and(i32_wrap_i64(local("q")), num(1)))
+          )
+        ),
+        [assign("q", i64_add(local("q"), wide(1i64)))]
+      ),
+      when_true(
+        i32_ge_s(local("e"), num(-1022)),
+        [
+          assign("q",
+            i64_add(local("q"), i64_shl(i64_extend_i32_u(i32_add(local("e"), num(1022))), wide(52i64)))
+          )
+        ]
+      ),
+      f64_reinterpret_i64(local("q"))
+    ]
+  )

@@ -1,0 +1,4 @@
+use std::traits::Hasher
+
+pub fn main() -> i32
+  Dict<Hasher, i32>().len()

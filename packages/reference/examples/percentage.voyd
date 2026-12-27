@@ -1,0 +1,9 @@
+fn percentage(n: i32) -> Result<i32, String>
+  if n < 0 or n > 100:
+    return Err { error: "out of range" }
+  Ok { value: n }
+
+pub fn main() -> String
+  match percentage(120)
+    Ok { value }: "${value}%"
+    Err { error }: error

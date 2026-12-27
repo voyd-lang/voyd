@@ -1,0 +1,10 @@
+fn distance({ from start: i32, to end: i32 }) -> i32
+  end - start
+
+pub fn main(): output::Output -> void
+  let miles = distance(to: 48, from: 6)
+  print("Distance: ${miles} miles")
+
+test "use labels in either order":
+  assert(distance(to: 6, from: 1) == 5)
+  assert(distance(from: 1, to: 6) == 5)

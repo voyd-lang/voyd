@@ -1,19 +1,4 @@
-//! Encoding-specific decode error definitions.
+//! Encoding diagnostics shared by the text codecs.
 
-use std::string::String
-
-pub obj DecodeError {
-  /// Machine-readable error code.
-  api code: i32,
-  /// Human-readable error message.
-  api message: String
-}
-
-pub fn decode_error_invalid_length(message: String): () -> DecodeError
-  DecodeError { code: 1, message: message }
-
-pub fn decode_error_invalid_character(message: String): () -> DecodeError
-  DecodeError { code: 2, message: message }
-
-pub fn decode_error_invalid_padding(message: String): () -> DecodeError
-  DecodeError { code: 3, message: message }
+/// The first invalid byte offset and a description of the problem.
+pub obj EncodingError { index: i32, message: String }

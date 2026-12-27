@@ -1,0 +1,219 @@
+//! Closed compiler categories. The string names are part of the parser,
+//! inspection and artifact protocols. Keep them at the conversion boundary.
+
+pub union ExprKind
+  ArrayLiteral
+  Assign
+  Binary
+  Bind
+  Block
+  Boolean
+  Break
+  Call
+  Child
+  Continue
+  Element
+  Else
+  Field
+  Finally
+  For
+  GroupField
+  Handler
+  If
+  Index
+  Is
+  Lambda
+  Let
+  Loan
+  Match
+  Missing
+  Name
+  Number
+  OptionalAccess
+  Propagate
+  Record
+  Return
+  StringLiteral
+  Text
+  Try
+  Tuple
+  Unary
+  Var
+  Variant
+  Variants
+  Void
+  While
+  With
+
+pub fn expression_name(kind: ExprKind) -> String
+  match kind
+    ArrayLiteral: "array"
+    Assign: "assign"
+    Binary: "binary"
+    Bind: "bind"
+    Block: "block"
+    Boolean: "bool"
+    Break: "break"
+    Call: "call"
+    Child: "child"
+    Continue: "continue"
+    Element: "element"
+    Else: "else"
+    Field: "field"
+    Finally: "finally"
+    For: "for"
+    GroupField: "group_field"
+    Handler: "handler"
+    If: "if"
+    Index: "index"
+    Is: "is"
+    Lambda: "lambda"
+    Let: "let"
+    Loan: "loan"
+    Match: "match"
+    Missing: "missing"
+    Name: "name"
+    Number: "number"
+    OptionalAccess: "optional"
+    Propagate: "propagate"
+    Record: "record"
+    Return: "return"
+    StringLiteral: "string"
+    Text: "text"
+    Try: "try"
+    Tuple: "tuple"
+    Unary: "unary"
+    Var: "var"
+    Variant: "variant"
+    Variants: "variants"
+    Void: "void"
+    While: "while"
+    With: "with"
+
+pub union DeclKind
+  Empty
+  Function
+  Implementation
+  Constant
+  Module
+  Object
+  Requirement
+  Test
+  Trait
+  Alias
+  Union
+  Import
+  Variant
+
+pub fn declaration_name(kind: DeclKind) -> String
+  match kind
+    Empty: ""
+    Function: "fn"
+    Implementation: "impl"
+    Constant: "let"
+    Module: "mod"
+    Object: "obj"
+    Requirement: "requirement"
+    Test: "test"
+    Trait: "trait"
+    Alias: "type"
+    Union: "union"
+    Import: "use"
+    Variant: "variant"
+
+pub union TypeKind
+  Builtin
+  Function
+  Object
+  Parameter
+  Primitive
+  Record
+  Trait
+  Tuple
+  Union
+  Unknown
+
+pub fn type_category(kind: TypeKind) -> String
+  match kind
+    Builtin: "builtin"
+    Function: "fn"
+    Object: "object"
+    Parameter: "parameter"
+    Primitive: "primitive"
+    Record: "record"
+    Trait: "trait"
+    Tuple: "tuple"
+    Union: "union"
+    Unknown: "unknown"
+
+pub union InstructionKind
+  Binary
+  Block
+  Box
+  Break
+  ByteView
+  Call
+  Continue
+  Convert
+  Extract
+  Load
+  Helper
+  If
+  Lanes
+  Literal
+  Receiver
+  Return
+  Runtime
+  SelectLanes
+  Store
+  StoreLanes
+  Token
+  Unary
+  Unreachable
+  Vector
+  While
+
+pub fn instruction_name(kind: InstructionKind) -> String
+  match kind
+    Binary: "binary"
+    Block: "block"
+    Box: "box"
+    Break: "break"
+    ByteView: "byte_view"
+    Call: "call"
+    Continue: "continue"
+    Convert: "convert"
+    Extract: "extract"
+    Load: "get"
+    Helper: "helper"
+    If: "if"
+    Lanes: "lanes"
+    Literal: "literal"
+    Receiver: "receiver"
+    Return: "return"
+    Runtime: "runtime"
+    SelectLanes: "select_lanes"
+    Store: "set"
+    StoreLanes: "store_lanes"
+    Token: "token"
+    Unary: "unary"
+    Unreachable: "unreachable"
+    Vector: "vector"
+    While: "while"
+
+// A delimited exit carries one of these labels on the continuation ABI.
+pub fn transfer_kind(label: String) -> InstructionKind
+  if
+    label == "return": InstructionKind::Return {}
+    label == "break": InstructionKind::Break {}
+    label == "continue": InstructionKind::Continue {}
+    else: panic("Invalid continuation exit")
+
+pub union ContinuationMode
+  Tail
+  Resume
+
+pub fn mode_name(mode: ContinuationMode) -> String
+  match mode
+    Tail: "tail"
+    Resume: "resume"

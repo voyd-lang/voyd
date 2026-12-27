@@ -1,0 +1,4 @@
+fn choose(n: i32 = other, other: i32 = 1) -> i32
+  n
+
+pub fn main() -> i32 = choose(4, 5)

@@ -1,0 +1,132 @@
+{
+  "compiler": "95bfff496b8f699bdb89c5a562ff11f758d4d66f13b4145f13de950fe0251f61",
+  "node": "v26.15.1",
+  "v8": "14.6.202.34-node.59",
+  "n": 4096,
+  "warmup": 20,
+  "samples": 51,
+  "data": {
+    "wasm": "8552485f700d2b100d230314883718c800876f8804f65da5e12b8fa0b7711500",
+    "source": "9b1ec0678752240656834140d54314f99ed5a535ee5209a1637edb36f5471dab",
+    "lookup_name": {
+      "expected": 129024,
+      "counts": {
+        "struct.new": 2272,
+        "array.new_default": 936,
+        "array.new_fixed": 323,
+        "array.new_data": 3
+      },
+      "v8MedianUs": 456.42,
+      "wasmtimeMedianUs": 732.58,
+      "wasmtimeHeapCapacity": 262144
+    },
+    "lookup_id": {
+      "expected": 129024,
+      "counts": {
+        "struct.new": 2272,
+        "array.new_default": 936,
+        "array.new_fixed": 323,
+        "array.new_data": 3
+      },
+      "v8MedianUs": 55.21,
+      "wasmtimeMedianUs": 153.54,
+      "wasmtimeHeapCapacity": 262144
+    },
+    "equal_name": {
+      "expected": 2048,
+      "counts": {
+        "struct.new": 2272,
+        "array.new_default": 936,
+        "array.new_fixed": 323,
+        "array.new_data": 3
+      },
+      "v8MedianUs": 122.08,
+      "wasmtimeMedianUs": 351.71,
+      "wasmtimeHeapCapacity": 262144
+    },
+    "equal_id": {
+      "expected": 2048,
+      "counts": {
+        "struct.new": 2272,
+        "array.new_default": 936,
+        "array.new_fixed": 323,
+        "array.new_data": 3
+      },
+      "v8MedianUs": 48.33,
+      "wasmtimeMedianUs": 154.63,
+      "wasmtimeHeapCapacity": 262144
+    },
+    "parse_arguments": {
+      "expected": 8192,
+      "counts": {
+        "struct.new": 14561,
+        "array.new_default": 5032,
+        "array.new_fixed": 323,
+        "array.new_data": 3
+      },
+      "v8MedianUs": 406.75,
+      "wasmtimeMedianUs": 1104.79,
+      "wasmtimeHeapCapacity": 262144
+    },
+    "stored_arguments": {
+      "expected": 8192,
+      "counts": {
+        "struct.new": 2272,
+        "array.new_default": 936,
+        "array.new_fixed": 323,
+        "array.new_data": 3
+      },
+      "v8MedianUs": 44.42,
+      "wasmtimeMedianUs": 164.83,
+      "wasmtimeHeapCapacity": 262144
+    },
+    "substitute_name": {
+      "expected": 129024,
+      "counts": {
+        "struct.new": 55523,
+        "array.new_default": 33704,
+        "array.new_fixed": 323,
+        "array.new_data": 3
+      },
+      "v8MedianUs": 1294.67,
+      "wasmtimeMedianUs": 4804.79,
+      "wasmtimeHeapCapacity": 262144
+    },
+    "specialize_name": {
+      "expected": 129024,
+      "counts": {
+        "struct.new": 14560,
+        "array.new_default": 13224,
+        "array.new_fixed": 323,
+        "array.new_data": 3
+      },
+      "v8MedianUs": 570.04,
+      "wasmtimeMedianUs": 1689.17,
+      "wasmtimeHeapCapacity": 262144
+    },
+    "specialize_vector": {
+      "expected": 129024,
+      "counts": {
+        "struct.new": 51424,
+        "array.new_default": 936,
+        "array.new_fixed": 4419,
+        "array.new_data": 3
+      },
+      "v8MedianUs": 657.04,
+      "wasmtimeMedianUs": 2994.63,
+      "wasmtimeHeapCapacity": 262144
+    },
+    "specialize_index": {
+      "expected": 129024,
+      "counts": {
+        "struct.new": 2272,
+        "array.new_default": 936,
+        "array.new_fixed": 323,
+        "array.new_data": 3
+      },
+      "v8MedianUs": 265.96,
+      "wasmtimeMedianUs": 846.08,
+      "wasmtimeHeapCapacity": 262144
+    }
+  }
+}

@@ -14,3 +14,7 @@ output/
 .tmp-voyd-sdk-*
 /tmp/
 DS_Store
+/packages/sdk/src/worker.generated.ts
+
+/native/target/
+/build/

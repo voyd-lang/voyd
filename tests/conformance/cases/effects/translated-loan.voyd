@@ -1,0 +1,21 @@
+trait Outer
+  fn read(self) -> i32
+
+trait Inner
+  fn read(self) -> i32
+
+fn inner_hold(~n: i32): Inner -> i32
+  n += 1
+  let x = Inner::read()
+  x + n
+
+pub fn main() -> i32
+  var n = 20
+  try
+    try
+      inner_hold(~n)
+    Inner::read(tail):
+      tail(Outer::read())
+  Outer::read(tail):
+    n += 1
+    tail(n)

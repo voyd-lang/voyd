@@ -1,4 +1,5 @@
-import { parseSharedArgs, runReleaseCheck } from "./runner.mjs";
+import { parseReleaseArgs } from "./manifest.mjs";
+import { runReleaseCheck } from "./runner.mjs";
 
-const options = parseSharedArgs(process.argv.slice(2));
-runReleaseCheck({ targetNames: options.targetNames });
+const { targetNames } = parseReleaseArgs(process.argv.slice(2));
+runReleaseCheck(targetNames);

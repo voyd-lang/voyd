@@ -1,0 +1,14 @@
+obj Slot<T> { priv v: T }
+obj A {}
+obj B {}
+obj C {}
+
+trait Pick<T, U, V>
+  fn pick(self, key: V) -> i32
+
+impl<T, U, V> Pick<T, U, V> for Slot<T> | Slot<U> | Slot<V>
+  fn pick(self, key: V) -> i32 = 42
+
+pub fn main() -> i32
+  let slot: Slot<A> | Slot<B> | Slot<C> = Slot { v: A {} }
+  slot.pick(A {})

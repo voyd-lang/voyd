@@ -1,0 +1,253 @@
+//! Compile a complete virtual source tree with the supplied runtime object.
+//! Compilation owns parsing, resolution, checking, lowering and Wasm emission.
+//! The caller supplies source text and a trusted, source-independent runtime.
+use src::binary::{ Runtime, read_runtime }
+use src::costs::Cost
+use src::diagnostics::{ is_error, public_diagnostics }
+use src::documentation::{ Documentation, document }
+use src::incremental::{ Settings, Stats, Update, discard, last_stats, publish_stats, update_analysis }
+use src::interfaces::{ Declaration, Interfaces, index_declarations }
+use src::linker::assemble
+use src::loader::{ LoadedGraph, Sources, load, load_workspace, parse_stats }
+use src::module_syntax::ParseStats
+use src::modules::{ Graph, Request, link }
+use src::parser::{ Document, parse, reparse }
+use src::relink::{ Image, relink }
+use src::semantics::{ Analysis, analyze }
+use src::source::{ Compilation, Diagnostic, SourceFile }
+use src::syntax::{ Parsed, parsed_file }
+use src::view::{ ProgramCodegenView, public_program }
+
+let last_document = Ref<Optional<Document>>(None {})
+
+pub fn parse_file(input: SourceFile) -> Parsed
+  let document = match last_document.get()
+    Some { value }:
+      if value.input.file == input.file:
+        if value.input.source == input.source:
+          return parsed_file(value.parsed)
+        reparse(input, value, module: "src")
+      else:
+        parse(input, module: "src")
+    None: parse(input, module: "src")
+  if document.parsed.diagnostics.is_empty():
+    last_document.update() do(~slot):
+      slot = Some { value: document }
+  parsed_file(document.parsed)
+
+pub fn compile(request: Request, runtime: Bytes) -> Compilation
+  let rt = read_runtime(runtime)
+  let graph = link(request, rt.library)
+  let analysis = analyze(graph, include_tests: request.include_tests, fold_literals: request.optimize and not rt.instrument)
+  build(request, rt, analysis: analysis, sources: graph.sources)
+
+pub obj Project {
+  output: Compilation, api: Interfaces, declarations: Array<Declaration>, sources: Array<SourceFile>
+}
+
+pub obj Inspection {
+  view: ProgramCodegenView, api: Interfaces, diagnostics: Array<Diagnostic>,
+  declarations: Array<Declaration>, sources: Array<SourceFile>
+}
+
+/// The most recent project load in this instance. A closed compile
+/// or a standalone parse neither populates nor evicts the project cache.
+pub fn parse_cache_stats() -> ParseStats = parse_stats()
+pub fn semantic_cache_stats() -> Stats = last_stats()
+
+obj RuntimeObject { bytes: Bytes, runtime: Runtime }
+let last_runtime = Ref<Optional<RuntimeObject>>(None {})
+
+let emitted = Ref<Optional<Image>>(None {})
+
+fn take_image() -> Optional<Image>
+  let image = emitted.get()
+  emitted.update() do(~slot):
+    slot = None {}
+  image
+
+fn project_runtime(bytes: Bytes) -> Runtime
+  match last_runtime.get()
+    Some { value }:
+      if value.bytes == bytes:
+        return value.runtime
+    None: void
+  discard()
+  take_image()
+  let runtime = read_runtime(bytes)
+  last_runtime.update() do(~slot):
+    slot = Some { value: RuntimeObject { bytes, runtime } }
+  runtime
+
+/// Resolve dependencies on demand using a caller-provided file reader.
+pub fn compile_project(request: Request, runtime: Bytes, all_tests: bool): Sources -> Project
+  let rt = project_runtime(runtime)
+  let loaded = load(request, rt.library)
+  project(request, rt, loaded: loaded, all_tests: all_tests, changes: false).project
+
+pub obj IndexEdit { file: String, prefix: i32, suffix: i32 }
+pub obj Changes { project: Project, unchanged: Array<String>, edits: Array<IndexEdit> }
+
+/// For an SDK with the last complete index. Only syntax contributes to
+/// the index. Always rebuild the program, diagnostics and host contracts.
+pub fn compile_changes(request: Request, runtime: Bytes, all_tests: bool): Sources -> Changes
+  let rt = project_runtime(runtime)
+  let loaded = load(request, rt.library)
+  project(request, rt, loaded: loaded, all_tests: all_tests, changes: true)
+
+/// Opt into keeping the unchanged ends of a partially reparsed file.
+/// Callers of compile_changes still get every entry in a changed file.
+pub fn compile_edits(request: Request, runtime: Bytes, all_tests: bool): Sources -> Changes
+  let rt = project_runtime(runtime)
+  let loaded = load(request, rt.library)
+  project(request, rt, loaded: loaded, all_tests: all_tests, changes: true, partial: true)
+
+/// Use the same closed graph as the bootstrap entry, with a reusable
+/// parse cache and the full public SDK result.
+pub fn compile_workspace(request: Request, runtime: Bytes, all_tests: bool, changes: bool) -> Changes
+  let rt = project_runtime(runtime)
+  let loaded = load_workspace(request, rt.library)
+  project(request, rt, loaded: loaded, all_tests: all_tests, changes: changes, partial: true)
+
+pub obj SessionOptions {
+  workspace: bool, all_tests: bool, changes: bool, check_only: bool, cache: bool
+}
+
+/// A check-only request returns the same public analysis without lowering
+/// or transferring every instruction in the optional inspection view.
+pub fn compile_session(request: Request, runtime: Bytes, options: SessionOptions): Sources -> Changes
+  let rt = project_runtime(runtime)
+  let loaded = if options.workspace then: load_workspace(request, rt.library, cache: options.cache) else: load(request, rt.library)
+  project(request, rt, loaded: loaded, all_tests: options.all_tests, changes: options.changes,
+    partial: true, cache: options.cache, check_only: options.check_only)
+
+pub obj Explained { project: Project, costs: Array<Cost> }
+
+/// Use the ordinary compilation pipeline. Only this entry allocates a
+/// report, and it never changes the index or the emitted module format.
+pub fn compile_explained(request: Request, runtime: Bytes, all_tests: bool, workspace: bool): Sources -> Explained
+  let rt = project_runtime(runtime)
+  let loaded = if workspace then: load_workspace(request, rt.library) else: load(request, rt.library)
+  let report = Ref<Array<Cost>>([])
+  let result = project(request, rt, loaded: loaded, all_tests: all_tests, changes: false, report: report)
+  Explained { project: result.project, costs: report.get() }
+
+fn project(request: Request, rt: Runtime, {
+  loaded: LoadedGraph, all_tests: bool, changes: bool, partial: bool = false, report?: Ref<Array<Cost>>,
+  cache: bool = false, check_only: bool = false
+}) -> Changes
+  let image = take_image()
+  let graph = loaded.graph
+  let fold_literals = request.optimize and not rt.instrument
+  let update = if cache:
+    update_analysis(graph, Settings { include_tests: request.include_tests, all_tests, fold_literals }, revision: loaded.revision)
+  else:
+    discard()
+    let analysis = analyze(graph, include_tests: request.include_tests, all_tests: all_tests, fold_literals: fold_literals)
+    Update { analysis, local: false, edits: [] }
+  let analysis = update.analysis
+  let output = if check_only:
+    let success = analysis.diagnostics.is_empty() or not is_error(analysis.diagnostics.at(0))
+    Compilation { success, wasm: "".to_bytes(), diagnostics: public_diagnostics(analysis.diagnostics) }
+  else:
+    if cache:
+      cached_build(request, rt, update: update, image: image, sources: graph.sources)
+    else:
+      build(request, rt, analysis: analysis, sources: graph.sources, report: report)
+  var unchanged = Array<String>()
+  var edits = Array<IndexEdit>()
+  var items = graph.declarations
+  if changes:
+    // The SDK groups declarations by file. Multiple module identities
+    // in one file must never be spliced into a previous file index.
+    var files = Set<String>()
+    for source in graph.sources:
+      files.insert(source.file)
+    if files.len() == graph.sources.len():
+      unchanged = loaded.unchanged
+      items = []
+      for doc in loaded.changed:
+        let declarations = doc.parsed.declarations
+        if partial and doc.reused > 0:
+          let prefix = doc.reused_prefix
+          let suffix = doc.reused - prefix
+          edits.push(IndexEdit { file: doc.input.file, prefix, suffix })
+          items.extend(declarations[prefix..(declarations.len() - suffix)])
+        else:
+          items.extend(declarations)
+  let index = index_declarations(items)
+  let project = Project { output, api: analysis.api, declarations: index, sources: graph.sources }
+  Changes { project, unchanged, edits }
+
+fn cached_build(request: Request, rt: Runtime, {
+  update: Update, image: Optional<Image>, sources: Array<SourceFile>
+}) -> Compilation
+  let analysis = update.analysis
+  var stats = last_stats()
+  if update.local:
+    match image
+      Some { value }:
+        match relink(value, analysis.view, runtime: rt, optimize: request.optimize, sources: sources, edits: update.edits)
+          Some { value: next }:
+            emitted.update() do(~slot):
+              slot = Some { value: next }
+            stats.emitted = update.edits.len()
+            stats.reused_emission = analysis.view.functions.len() - stats.emitted
+            publish_stats(stats)
+            return Compilation { success: true, wasm: next.wasm, diagnostics: public_diagnostics(analysis.diagnostics) }
+          None: void
+      None: void
+  let output = build(request, rt, analysis: analysis, sources: sources, cache: emitted)
+  if output.success:
+    stats.emitted = analysis.view.functions.len()
+  else:
+    discard()
+  publish_stats(stats)
+  output
+
+pub fn inspect_session(request: Request, runtime: Bytes, options: SessionOptions): Sources -> Inspection
+  let rt = project_runtime(runtime)
+  let loaded = if options.workspace then: load_workspace(request, rt.library, cache: options.cache) else: load(request, rt.library)
+  take_image()
+  let graph = loaded.graph
+  let settings = Settings { include_tests: request.include_tests, all_tests: options.all_tests, fold_literals: false }
+  let analysis = if options.cache:
+    update_analysis(graph, settings, revision: loaded.revision).analysis
+  else:
+    discard()
+    analyze(graph, include_tests: request.include_tests, all_tests: options.all_tests)
+  inspection(graph, analysis)
+
+/// Inspect checked code with the same resolver and semantics as compilation.
+pub fn inspect_project(request: Request, runtime: Bytes, all_tests: bool): Sources -> Inspection
+  let rt = project_runtime(runtime)
+  let graph = load(request, rt.library).graph
+  discard()
+  take_image()
+  let analysis = analyze(graph, include_tests: request.include_tests, all_tests: all_tests)
+  inspection(graph, analysis)
+
+fn inspection(graph: Graph, analysis: Analysis) -> Inspection
+  Inspection {
+    view: public_program(analysis.view), api: analysis.api, diagnostics: public_diagnostics(analysis.diagnostics),
+    declarations: index_declarations(graph.declarations), sources: graph.sources
+  }
+
+/// Collect public signatures and documentation without emitting Wasm.
+pub fn document_project(request: Request, runtime: Bytes, namespace: String): Sources -> Documentation
+  let rt = project_runtime(runtime)
+  let graph = load(request, rt.library).graph
+  discard()
+  take_image()
+  let analysis = analyze(graph, include_tests: request.include_tests)
+  document(graph, namespace: namespace, diagnostics: public_diagnostics(analysis.diagnostics))
+
+fn build(request: Request, rt: Runtime, {
+  analysis: Analysis, sources: Array<SourceFile>, report?: Ref<Array<Cost>>, cache?: Ref<Optional<Image>>
+}) -> Compilation
+  if analysis.diagnostics.len() > 0 and is_error(analysis.diagnostics.at(0)):
+    return Compilation { success: false, wasm: "".to_bytes(), diagnostics: public_diagnostics(analysis.diagnostics) }
+  var result = assemble(analysis.view, rt, optimize: request.optimize, sources: sources, report: report, cache: cache)
+  if not analysis.diagnostics.is_empty():
+    result.diagnostics.extend(public_diagnostics(analysis.diagnostics))
+  result

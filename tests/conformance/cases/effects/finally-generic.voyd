@@ -1,0 +1,14 @@
+trait Stop
+  resume fn stop(self) -> i32
+
+fn scope<T>(f: fn() -> T) -> i32
+  try
+    try
+      42
+    finally:
+      f()
+  Stop::stop(resume):
+    0
+
+pub fn main() -> i32
+  scope(() => Stop::stop())

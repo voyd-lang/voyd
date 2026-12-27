@@ -1,8 +1,8 @@
-import { resolveWorkspaceNameFromEnv, runReleaseCheck } from "./runner.mjs";
+import { parseReleaseArgs } from "./manifest.mjs";
+import { runReleaseCheck } from "./runner.mjs";
 
-if (process.env.VOYD_RELEASE_SKIP_PUBLISH_CHECK === "1") {
-  process.exit(0);
-}
-
-const workspace = resolveWorkspaceNameFromEnv();
-runReleaseCheck({ targetNames: [workspace] });
+const { targetNames } = parseReleaseArgs([
+  "--target",
+  process.env.npm_package_name ?? "",
+]);
+runReleaseCheck(targetNames);

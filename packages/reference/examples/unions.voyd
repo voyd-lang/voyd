@@ -1,0 +1,94 @@
+// #region pets
+obj Cat { name: String, lives: i32 }
+obj Dog { name: String, breed: String }
+
+type Pet = Cat | Dog
+
+test "pets":
+  let milo = Cat { name: "Milo", lives: 9 }
+  let pet: Pet = milo
+  assert(pet is Cat)
+// #endregion
+
+test "narrowing":
+  // #region narrowing
+  let pet: Pet = Cat { name: "Milo", lives: 9 }
+  let summary =
+    if pet is Cat:
+      "${pet.name} has ${pet.lives} lives"
+    else:
+      "Another pet"
+  // #endregion
+  assert(summary == "Milo has 9 lives")
+
+// #region shapes
+union Shape
+  Circle { radius: f64 }
+  Square { side: f64 }
+  Empty
+
+test "shapes":
+  let square: Shape::Square = Shape::Square { side: 3.0 }
+  let tile: Shape = square
+  let blank = Shape::Empty {}
+  assert(tile is Shape::Square)
+// #endregion
+
+// #region widening
+type Solid = Shape::Circle | Shape::Square
+
+test "widening":
+  let square = Shape::Square { side: 3.0 }
+  let solid: Solid = square
+  let shape: Shape = solid
+  assert(shape is Shape::Square)
+// #endregion
+
+type XY = { x: i32, y: i32 }
+
+// #region payload
+union Location
+  Known { coordinates: XY }
+  Unknown
+
+test "payload":
+  let here = Location::Known { coordinates: { x: 3, y: 4 } }
+  assert(here.coordinates.x == 3)
+// #endregion
+
+// #region recursive
+union List<T>
+  Cons { head: T, tail: List<T> }
+  Empty
+// #endregion
+
+test "match":
+  // #region match
+  let tile: Shape = Shape::Square { side: 3.0 }
+  let area =
+    match tile
+      Circle { radius }: 3.14159 * radius * radius
+      Square { side }: side * side
+      Empty: 0.0
+
+  let label =
+    tile.match
+      Circle: "circle"
+      Square: "square"
+      Empty: "empty"
+  // #endregion
+  assert(area == 9.0 and label == "square")
+
+obj Parcel<T> { value: T }
+
+// #region reading
+type Reading = Parcel<i32> | Parcel<String>
+
+test "reading":
+  let reading: Reading = Parcel<i32> { value: 7 }
+  let text =
+    match reading
+      Parcel<i32> { value }: "${value}"
+      Parcel<String> { value }: value
+  assert(text == "7")
+// #endregion

@@ -11,10 +11,19 @@
   "files": [
     "dist"
   ],
+  "devDependencies": {
+    "binaryen": "^125.0.0"
+  },
   "exports": {
+    "./runtime": {
+      "types": "./dist/runtime.d.ts",
+      "voyd-source": "./src/runtime.ts",
+      "import": "./dist/runtime.js",
+      "default": "./dist/runtime.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
-      "development": "./src/index.ts",
+      "voyd-source": "./src/index.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     }
@@ -23,8 +32,7 @@
     "build": "tsc -p tsconfig.build.json",
     "clean": "rm -rf dist",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run --config ../../vitest.config.ts src --passWithNoTests",
-    "lint": "echo 'no lint configured'",
+    "test": "vitest run --config ../../vitest.config.ts src",
     "prepack": "npm run clean && npm run build",
     "prepublishOnly": "node ../../scripts/release/enforce-workspace-release.mjs"
   }

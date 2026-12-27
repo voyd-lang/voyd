@@ -1,0 +1,10 @@
+mod provider
+  pub obj Service {}
+  impl Service
+    priv fn load() -> i32 = 42
+
+use self::provider::Service
+
+pub fn main() -> i32
+  let load = Service::load
+  load()

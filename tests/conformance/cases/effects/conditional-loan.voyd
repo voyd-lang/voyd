@@ -1,0 +1,23 @@
+trait Query
+  fn get(self) -> i32
+
+trait Decision
+  resume fn read(self) -> i32
+
+fn change(~count: i32): Decision -> i32
+  count += Decision::read()
+  count
+
+fn finish(value: i32, extra: i32 = Query::get()) -> i32
+  value + extra
+
+pub fn run(proceed: bool) -> i32
+  var count = 20
+  try
+    try
+      change(~count)
+    Decision::read(resume):
+      let value = if proceed then: resume(1) else: 0
+      finish(value)
+  Query::get(tail):
+    tail(count)

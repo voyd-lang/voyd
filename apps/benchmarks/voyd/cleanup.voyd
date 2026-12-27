@@ -1,0 +1,44 @@
+@effect(id: "bench.release")
+pub trait Release
+  @operation(id: "bench.release.wait")
+  fn wait(self) -> i32
+
+pub fn manual(n: i32) -> i32
+  var scope = 0
+  var sum = 0
+  for i in 0..n:
+    let saved = scope
+    scope = i
+    let value = scope
+    scope = saved
+    sum += value
+  sum + scope
+
+pub fn waiting(n: i32): Release -> i32
+  var sum = 0
+  for i in 0..n:
+    sum += i
+    sum += Release::wait()
+  sum
+
+pub fn restored(n: i32) -> i32
+  var scope = 0
+  var sum = 0
+  for i in 0..n:
+    let saved = scope
+    let value = try
+      scope = i
+      scope
+    finally:
+      scope = saved
+    sum += value
+  sum + scope
+
+pub fn suspended(n: i32): Release -> i32
+  var sum = 0
+  for i in 0..n:
+    try
+      sum += i
+    finally:
+      sum += Release::wait()
+  sum

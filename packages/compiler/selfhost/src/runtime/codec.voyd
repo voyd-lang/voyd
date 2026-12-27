@@ -1,0 +1,40 @@
+//! Shared state for generated readers and writers. A single context owns the first error.
+use src::runtime_symbols::{
+  rt_codec_absent, rt_codec_child, rt_codec_context, rt_codec_cursor, rt_codec_error,
+  rt_codec_open
+}
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+
+pub fn define_codec(~m: Module) -> void
+  define(~m, rt_codec_open(),
+    params: [slot("format", "i32"), slot("ignore", "i32")],
+    results: ["eqref"],
+    body: [construct("Codec", [local("format"), local("ignore"), null_ref("eq")])]
+  )
+
+  define(~m, rt_codec_context(),
+    params: [slot("0", "eqref")],
+    results: ["Codec"],
+    body: [cast("Codec", local("0"))]
+  )
+
+  define(~m, rt_codec_cursor(),
+    params: [slot("0", "eqref")],
+    results: ["?CodecPath"],
+    body: [cast_nullable("CodecPath", local("0"))]
+  )
+
+  define(~m, rt_codec_child(),
+    params: [slot("0", "?CodecPath"), slot("1", "eqref"), slot("2", "i32")],
+    results: ["eqref"],
+    body: [construct("CodecPath", [local("0"), local("1"), local("2")])]
+  )
+
+  define(~m, rt_codec_error(),
+    params: [slot("0", "Codec")],
+    results: ["eqref"],
+    body: [field("Codec", "error", of: local("0"))]
+  )
+
+  define(~m, rt_codec_absent(), params: [slot("0", "eqref")], results: ["i32"], body: [is_null(local("0"))])

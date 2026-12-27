@@ -1,0 +1,488 @@
+//! Project wire records by name, checking missing, duplicate and unknown fields.
+use src::runtime_symbols::{
+  rt_array, rt_at, rt_box, rt_cell, rt_codec_append, rt_codec_begin, rt_codec_equal_name,
+  rt_codec_failed, rt_codec_fields, rt_codec_finish, rt_codec_invalid_tag, rt_codec_mismatch,
+  rt_codec_problem, rt_codec_unique, rt_concat, rt_field, rt_item, rt_len, rt_literal, rt_push,
+  rt_put, rt_record, rt_record1, rt_size, rt_type, rt_unbox, rt_vec
+}
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+use src::runtime_schema::all
+
+pub fn define_codec_records(~m: Module) -> void
+  define(~m, rt_codec_equal_name(),
+    params: [slot("name", "eqref"), slot("token", "i32")],
+    results: ["i32"],
+    body: [call("equals", [token("String"), local("name"), call(rt_literal(), [local("token")]), num(0)])]
+  )
+
+  define(~m, rt_codec_append(),
+    params: [slot("out", "eqref"), slot("name", "i32"), slot("v", "eqref")],
+    body: [
+      call(rt_push(),
+        [
+          local("out"),
+          call(rt_record(),
+            [
+              token("DataField"),
+              fixed(vector_type(), [call(rt_box("i32"), [token("name")]), call(rt_box("i32"), [token("value")])]),
+              fixed(vector_type(), [call(rt_literal(), [local("name")]), local("v")])
+            ]
+          )
+        ]
+      )
+    ]
+  )
+
+  define(~m, rt_codec_begin(),
+    params: [slot("c", "Codec"), slot("tag", "i32")],
+    results: ["eqref"],
+    locals: [slot("out", "eqref")],
+    body: [
+      assign("out", call(rt_cell(), [call(rt_array(), [token("Array<DataField>"), call(rt_vec(), [num(0)])])])),
+      when_true(
+        i32_and(i32_ne(local("tag"), num(0)), i32_eqz(call("codec.native", [local("c")]))),
+        [
+          call(rt_codec_append(),
+            [
+              local("out"),
+              token("$variant"),
+              call(rt_record1(), [token("DataString"), token("value"), call(rt_literal(), [local("tag")])])
+            ]
+          )
+        ]
+      ),
+      local("out")
+    ]
+  )
+
+  define(~m, rt_codec_finish(),
+    params: [slot("c", "Codec"), slot("tag", "i32"), slot("fields", "eqref")],
+    results: ["eqref"],
+    body: [
+      when_true(
+        i32_and(i32_ne(local("tag"), num(0)), call("codec.native", [local("c")])),
+        [
+          give(
+            call(rt_record(),
+              [
+                token("DataVariant"),
+                fixed(vector_type(), [call(rt_box("i32"), [token("name")]), call(rt_box("i32"), [token("fields")])]),
+                fixed(vector_type(), [call(rt_literal(), [local("tag")]), local("fields")])
+              ]
+            )
+          )
+        ]
+      ),
+      call(rt_record1(), [token("DataObject"), token("fields"), local("fields")])
+    ]
+  )
+
+  define(~m, rt_codec_unique(),
+    params: [slot("c", "Codec"), slot("p", "?CodecPath"), slot("v", "eqref"), slot("union", "i32")],
+    results: ["eqref"],
+    locals: [
+      slot("seen", "eqref"),
+      slot("fields", "eqref"),
+      slot("field", "eqref"),
+      slot("name", "eqref"),
+      slot("tag", "eqref"),
+      slot("i", "i32"),
+      slot("variant", "i32")
+    ],
+    body: [
+      assign("variant", i32_and(local("union"), call("codec.native", [local("c")]))),
+      when_true(
+        i32_ne(
+          call(rt_type(), [local("v")]),
+          choose(token("DataVariant"), token("DataObject"), condition: local("variant"))
+        ),
+        [
+          give(
+            call(rt_codec_mismatch(),
+              [
+                local("c"),
+                local("p"),
+                local("v"),
+                choose(token("DataVariant"), token("DataObject"), condition: local("union")),
+                token("record")
+              ]
+            )
+          )
+        ]
+      ),
+      assign("fields", call(rt_field(), [local("v"), token("fields")])),
+      when_true(
+        i32_and(
+          i32_eqz(call("codec.msgpack", [local("c")])),
+          i32_or(local("variant"), i32_gt_u(call(rt_size(), [local("fields")]), num(1)))
+        ),
+        [assign("seen", call("stringSet", []))]
+      ),
+      when_true(i32_and(i32_eqz(local("union")), is_null(local("seen"))), [give(null_ref("eq"))]),
+      when_true(
+        local("variant"),
+        [
+          discard(call("stringSetInsert", [local("seen"), call(rt_literal(), [token("$variant")])])),
+          assign("tag", call(rt_field(), [local("v"), token("name")]))
+        ]
+      ),
+      block("done",
+        [
+          repeat("scan",
+            [
+              jump_if("done", i32_ge_u(local("i"), call(rt_size(), [local("fields")]))),
+              assign("field", call(rt_item(), [local("fields"), local("i")])),
+              assign("name", call(rt_field(), [local("field"), token("name")])),
+              when_true(
+                i32_eqz(is_null(local("seen"))),
+                [
+                  when_true(
+                    i32_eqz(call("stringSetInsert", [local("seen"), local("name")])),
+                    [
+                      give(
+                        call(rt_codec_problem(),
+                          [
+                            local("c"),
+                            token("DuplicateField"),
+                            construct("CodecPath", [local("p"), local("name"), num(0)]),
+                            call(rt_literal(), [token("a unique field")]),
+                            local("name")
+                          ]
+                        )
+                      )
+                    ]
+                  )
+                ]
+              ),
+              when_true(
+                local("union"),
+                [
+                  when_true(
+                    call(rt_codec_equal_name(), [local("name"), token("$variant")]),
+                    [
+                      assign("tag", call(rt_field(), [local("field"), token("value")])),
+                      when_true(
+                        i32_eq(call(rt_type(), [local("tag")]), token("DataString")),
+                        [assign("tag", call(rt_field(), [local("tag"), token("value")]))]
+                      )
+                    ]
+                  )
+                ]
+              ),
+              assign("i", i32_add(local("i"), num(1))),
+              jump("scan")
+            ]
+          )
+        ]
+      ),
+      local("tag")
+    ]
+  )
+
+  define(~m, rt_codec_invalid_tag(),
+    params: [slot("c", "Codec"), slot("v", "eqref")],
+    results: ["eqref"],
+    locals: [slot("type", "i32")],
+    body: [
+      when_true(is_null(local("v")), [give(call(rt_literal(), [token("undefined")]))]),
+      assign("type", call(rt_type(), [local("v")])),
+      when_true(i32_eq(local("type"), token("DataBool")), [give(call(rt_literal(), [token("boolean")]))]),
+      when_true(i32_eq(local("type"), token("DataI32")), [give(call(rt_literal(), [token("number")]))]),
+      when_true(i32_eq(local("type"), token("DataF32")), [give(call(rt_literal(), [token("number")]))]),
+      when_true(i32_eq(local("type"), token("DataF64")), [give(call(rt_literal(), [token("number")]))]),
+      when_true(
+        i32_or(i32_eq(local("type"), token("DataI64")), i32_eq(local("type"), token("DataU64"))),
+        [
+          give(
+            call(rt_literal(),
+              [choose(token("bigint"), token("number"), condition: call("codec.msgpack", [local("c")]))]
+            )
+          )
+        ]
+      ),
+      call(rt_literal(), [token("object")])
+    ]
+  )
+
+  define(~m, "codec.index",
+    params: [slot("keys", "eqref"), slot("name", "eqref")],
+    results: ["i32"],
+    locals: [slot("i", "i32")],
+    body: [
+      block("end",
+        [
+          repeat("find",
+            [
+              jump_if("end", i32_ge_u(local("i"), call(rt_len(), [local("keys")]))),
+              when_true(
+                call(rt_codec_equal_name(),
+                  [local("name"), call(rt_unbox("i32"), [call(rt_at(), [local("keys"), local("i")])])]
+                ),
+                [give(local("i"))]
+              ),
+              assign("i", i32_add(local("i"), num(1))),
+              jump("find")
+            ]
+          )
+        ]
+      ),
+      num(-1)
+    ]
+  )
+
+  define(~m, rt_codec_fields(),
+    params: [
+      slot("c", "Codec"),
+      slot("p", "?CodecPath"),
+      slot("v", "eqref"),
+      slot("tag", "i32"),
+      slot("keys", "eqref"),
+      slot("type", "i32")
+    ],
+    results: ["eqref"],
+    locals: [
+      slot("fields", "eqref"),
+      slot("name", "eqref"),
+      slot("out", "eqref"),
+      slot("field", "eqref"),
+      slot("i", "i32"),
+      slot("slot", "i32")
+    ],
+    body: [
+      when_true(
+        i32_eqz(local("tag")),
+        [
+          discard(call(rt_codec_unique(), [local("c"), local("p"), local("v"), num(0)])),
+          when_true(call(rt_codec_failed(), [local("c")]), [give(null_ref("eq"))])
+        ]
+      ),
+      assign("fields", call(rt_field(), [local("v"), token("fields")])),
+      assign("out", call(rt_vec(), [call(rt_len(), [local("keys")])])),
+      block("done",
+        [
+          repeat("scan",
+            [
+              jump_if("done", i32_ge_u(local("i"), call(rt_size(), [local("fields")]))),
+              assign("field", call(rt_item(), [local("fields"), local("i")])),
+              assign("i", i32_add(local("i"), num(1))),
+              assign("name", call(rt_field(), [local("field"), token("name")])),
+              when_true(
+                local("tag"),
+                [jump_if("scan", call(rt_codec_equal_name(), [local("name"), token("$variant")]))]
+              ),
+              assign("slot", call("codec.index", [local("keys"), local("name")])),
+              when_true(
+                i32_lt_s(local("slot"), num(0)),
+                [
+                  jump_if("scan", field("Codec", "ignore", of: local("c"))),
+                  give(
+                    call(rt_codec_problem(),
+                      [
+                        local("c"),
+                        token("UnknownField"),
+                        construct("CodecPath", [local("p"), local("name"), num(0)]),
+                        call(rt_concat(),
+                          [
+                            call(rt_literal(), [token("a declared field of ")]),
+                            call(rt_literal(), [local("type")])
+                          ]
+                        ),
+                        local("name")
+                      ]
+                    )
+                  )
+                ]
+              ),
+              call(rt_put(), [local("out"), local("slot"), call(rt_field(), [local("field"), token("value")])]),
+              jump("scan")
+            ]
+          )
+        ]
+      ),
+      local("out")
+    ]
+  )
+
+  define(~m, "codec.coerce",
+    params: [
+      slot("c", "Codec"),
+      slot("p", "?CodecPath"),
+      slot("v", "eqref"),
+      slot("tag", "i32"),
+      slot("want", "i32")
+    ],
+    results: ["eqref"],
+    locals: [slot("got", "i32"), slot("value", "eqref"), slot("n", "f64"), slot("wide", "i64")],
+    body: [
+      assign("got", call(rt_type(), [local("v")])),
+      block("mismatch",
+        [
+          jump_if("mismatch", call("codec.native", [local("c")])),
+          when_true(
+            call("codec.json", [local("c")]),
+            [
+              when_true(
+                i32_eq(local("got"), token("DataString")),
+                [
+                  assign("value", call(rt_field(), [local("v"), token("value")])),
+                  when_true(
+                    i32_eq(local("want"), token("i64")),
+                    [give(call("codec.integer", [local("c"), local("p"), local("value")]))]
+                  ),
+                  when_true(
+                    i32_eq(local("want"), token("Bytes")),
+                    [give(call("codec.base64", [local("c"), local("p"), local("value")]))]
+                  )
+                ]
+              ),
+              when_true(
+                i32_eq(local("got"), token("DataI64")),
+                [
+                  jump_if("mismatch",
+                    i32_and(i32_ne(local("want"), token("f32")), i32_ne(local("want"), token("f64")))
+                  ),
+                  assign("wide", call(rt_unbox("i64"), [call(rt_field(), [local("v"), token("value")])])),
+                  when_true(
+                    i64_gt_u(i64_add(local("wide"), wide(9007199254740991i64)), wide(18014398509481982i64)),
+                    [
+                      give(
+                        call(rt_codec_problem(),
+                          [
+                            local("c"),
+                            token("TypeMismatch"),
+                            local("p"),
+                            call(rt_literal(), [token("a safe integer")]),
+                            call("formatInt", [local("wide")])
+                          ]
+                        )
+                      )
+                    ]
+                  ),
+                  give(
+                    call("codec.float",
+                      [
+                        local("c"),
+                        local("p"),
+                        local("v"),
+                        local("tag"),
+                        local("want"),
+                        f64_convert_i64_s(local("wide"))
+                      ]
+                    )
+                  )
+                ]
+              )
+            ]
+          ),
+          when_true(
+            i32_eq(local("got"), token("DataI32")),
+            [
+              assign("wide",
+                i64_extend_i32_s(call(rt_unbox("i32"), [call(rt_field(), [local("v"), token("value")])]))
+              ),
+              when_true(i32_eq(local("want"), token("i64")), [give(call(rt_box("i64"), [local("wide")]))]),
+              give(
+                call("codec.float",
+                  [
+                    local("c"),
+                    local("p"),
+                    local("v"),
+                    local("tag"),
+                    local("want"),
+                    f64_convert_i64_s(local("wide"))
+                  ]
+                )
+              )
+            ]
+          ),
+          when_true(
+            i32_eq(local("got"), token("DataF32")),
+            [assign("n", f64_promote_f32(call(rt_unbox("f32"), [call(rt_field(), [local("v"), token("value")])])))],
+            otherwise: [
+              jump_if("mismatch", i32_ne(local("got"), token("DataF64"))),
+              assign("n", call(rt_unbox("f64"), [call(rt_field(), [local("v"), token("value")])]))
+            ]
+          ),
+          when_true(
+            call("codec.msgpack", [local("c")]),
+            [
+              when_true(
+                f64_eq(f64_trunc(local("n")), local("n")),
+                [
+                  when_true(
+                    i32_and(
+                      i32_eq(local("want"), token("i32")),
+                      i32_and(
+                        f64_ge(local("n"), real("-2147483648")),
+                        f64_lt(local("n"), real("2147483648"))
+                      )
+                    ),
+                    [give(call(rt_box("i32"), [i32_trunc_f64_s(local("n"))]))]
+                  ),
+                  when_true(
+                    i32_and(
+                      i32_eq(local("want"), token("i64")),
+                      f64_le(f64_abs(local("n")), real("9007199254740991"))
+                    ),
+                    [give(call(rt_box("i64"), [i64_trunc_f64_s(local("n"))]))]
+                  )
+                ]
+              )
+            ]
+          ),
+          give(
+            call("codec.float",
+              [local("c"), local("p"), local("v"), local("tag"), local("want"), local("n")]
+            )
+          )
+        ]
+      ),
+      call(rt_codec_mismatch(), [local("c"), local("p"), local("v"), local("tag"), local("want")])
+    ]
+  )
+
+  define(~m, "codec.float",
+    params: [
+      slot("c", "Codec"),
+      slot("p", "?CodecPath"),
+      slot("v", "eqref"),
+      slot("tag", "i32"),
+      slot("want", "i32"),
+      slot("n", "f64")
+    ],
+    results: ["eqref"],
+    body: [
+      when_true(i32_eq(local("want"), token("f64")), [give(call(rt_box("f64"), [local("n")]))]),
+      when_true(
+        i32_eq(local("want"), token("f32")),
+        [
+          when_true(
+            i32_and(
+              call("codec.json", [local("c")]),
+              i32_eqz(f32_lt(f32_abs(f32_demote_f64(local("n"))), real("inf", single: true)))
+            ),
+            [give(call("codec.nonfinite", [local("c"), local("p"), local("n")]))]
+          ),
+          give(call(rt_box("f32"), [f32_demote_f64(local("n"))]))
+        ]
+      ),
+      call(rt_codec_mismatch(), [local("c"), local("p"), local("v"), local("tag"), local("want")])
+    ]
+  )
+
+  define(~m, "codec.nonfinite",
+    params: [slot("c", "Codec"), slot("p", "?CodecPath"), slot("n", "f64")],
+    results: ["eqref"],
+    body: [
+      call(rt_codec_problem(),
+        [
+          local("c"),
+          token("TypeMismatch"),
+          local("p"),
+          call(rt_literal(), [token("a finite JSON number")]),
+          call("formatFloat", [local("n")])
+        ]
+      )
+    ]
+  )

@@ -1,0 +1,156 @@
+fn sub(n: i32, m: i32) -> i32
+  n - m
+
+fn product(n: i32, m: i32) -> i32
+  n * m
+
+fn negate(n: i32) -> i32
+  -n
+
+fn add64(n: i64, m: i64) -> i64
+  n + m
+
+fn sub64(n: i64, m: i64) -> i64
+  n - m
+
+fn product64(n: i64, m: i64) -> i64
+  n * m
+
+fn divide64(n: i64, m: i64) -> i64
+  n / m
+
+pub fn sub_overflow() -> i32
+  sub(-2147483647, 2)
+
+fn subtract_min(n: i32) -> i32 = n - (-2147483648)
+
+pub fn subtract_min_overflow() -> i32
+  subtract_min(0)
+
+pub fn negative_offset_overflow() -> i32
+  let low = -2147483648
+  low + (-1)
+
+pub fn literal_division_overflow() -> i32
+  let low = -2147483648
+  low / (-1)
+
+pub fn literal_remainder_zero() -> i32
+  let n = 37
+  n % 0
+
+pub fn product_overflow() -> i32
+  product(65536, 65536)
+
+pub fn negation_overflow() -> i32
+  negate(-2147483647 - 1)
+
+pub fn wide_add_overflow() -> i32
+  let n = add64(9223372036854775807i64, 1i64)
+  if n > 0i64 then: 1 else: 0
+
+pub fn wide_sub_overflow() -> i32
+  let n = sub64(-9223372036854775807i64, 2i64)
+  if n > 0i64 then: 1 else: 0
+
+pub fn wide_product_overflow() -> i32
+  let n = product64(4294967296i64, 4294967296i64)
+  if n > 0i64 then: 1 else: 0
+
+pub fn wide_division_overflow() -> i32
+  let n = divide64(-9223372036854775807i64 - 1i64, -1i64)
+  if n > 0i64 then: 1 else: 0
+
+pub fn neighbors() -> i32
+  assert(subtract_min(-1) == 2147483647)
+  let low = -2147483648
+  assert(low + 0 == low and low + 1 == -2147483647)
+  assert(2147483646 + 1 == 2147483647)
+  assert(low % (-1) == 0 and low / 2 == -1073741824)
+  assert(-9223372036854775808i64 % (-1i64) == 0i64)
+  assert(-7i64 / 3i64 == -2i64)
+  assert(product(46340, 46340) == 2147395600)
+  assert(sub(-2147483647, 1) == -2147483647 - 1)
+  assert(add64(9223372036854775806i64, 1i64) == 9223372036854775807i64)
+  assert(product64(3037000499i64, 3037000499i64) == 9223372030926249001i64)
+  assert(divide64(-7i64, 3i64) == -2i64)
+  negate(5)
+
+pub fn explicit_wrapping() -> i32
+  let low = -2147483647 - 1
+  assert(wrapping_add(2147483647i32, 1i32) == low)
+  assert(wrapping_sub(low, 1i32) == 2147483647)
+  assert(wrapping_mul(65536i32, 65536i32) == 0)
+  let maximum = 9223372036854775807i64
+  assert(wrapping_add(maximum, 1i64) == -maximum - 1i64)
+  assert(wrapping_mul(4294967296i64, 4294967296i64) == 0i64)
+  to_i32(to_i64(12i32))
+
+fn bound(~calls: i32) -> i64
+  calls += 1
+  3
+
+fn preferred(n: i32) -> i32 = 1
+fn preferred(n: i64) -> i32 = 2
+
+pub fn literal_context() -> i32
+  let n = 2i64
+  let selected = if 0 < n then: 1 else: n
+  let x = 0.5f32
+  let points = [0.25, x, 1]
+  assert((points[1] ?? -1) == x and 0.5 == x)
+  let mixed = [1, -0.5]
+  let amount = if n == 2 then: -1 else: 0.5
+  assert(amount + mixed.at(0) == 0.0f64 and -1 + 0.5 == mixed.at(1))
+  assert(2147483648 == 2147483648i64)
+  assert(0x10 + n == 18i64)
+  assert(preferred(0xff32) == 1)
+  var calls = 0
+  var total = selected
+  for item in 0..bound(~calls):
+    total += item
+  assert(total == 4i64 and calls == 1)
+  42
+
+pub fn literal_rounding() -> i32
+  // The first two literals are at and just above the midpoint between 1 and the next f64.
+  assert(1.00000000000000011102230246251565404236316680908203125f64 == 1.0f64)
+  assert(1.00000000000000011102230246251565404236316680908203126f64 > 1.0f64)
+  assert(1.000000059604644775390625f32 == 1.0f32)
+  assert(1.000000178813934326171875f32 == 1.000000238418579f32)
+  assert(5e-324f64 > 0.0f64)
+  42
+
+obj Gauge { priv level: i32 }
+
+impl Gauge
+  fn '+'(self, steps: i32) -> Gauge
+    Gauge { level: self.level + steps }
+
+  fn '-'(self) -> Gauge
+    Gauge { level: -self.level }
+
+fn '+'(a: Gauge, b: Gauge) -> Gauge
+  Gauge { level: a.level + b.level }
+
+fn baseline() -> Gauge = Gauge { level: -40 }
+
+pub fn operator_calls() -> i32
+  var g = -baseline()
+  g += 1
+  g += Gauge { level: 1 }
+  let value = 9.0
+  assert(+value == 9.0 and false < true)
+  g.level
+
+type MaybeNumber<T>=Optional<T>
+
+fn both_true(a: bool, b: bool) -> bool = a and b
+
+pub fn adjacent_angles() -> i32
+  let a = 21
+  let b = 22
+  let c = 42
+  let d = 41
+  let result: MaybeNumber<i32>=Some { value: c }
+  if both_true(a<b,c>=d) then: result ?? 0 else: 0

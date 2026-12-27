@@ -1,0 +1,130 @@
+{
+  "date": "2026-12-26T21:27:55.279Z",
+  "revision": "3db776f406fea41c7a96980dee4307bdcad1720e-dirty",
+  "cpu": "Apple M5 Ultra",
+  "os": "27.3.0",
+  "arch": "arm64",
+  "node": "v26.15.1",
+  "v8": "14.6.202.34-node.59",
+  "rust": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "wasmtime": "51.0.0",
+  "rounds": 6,
+  "through": "compile",
+  "warmups": 24,
+  "samples": 32,
+  "seeds": [
+    73,
+    197
+  ],
+  "wasm": {
+    "parity-seed": {
+      "bytes": 103742,
+      "sha256": "a2de07b1cd2a606f44247edb9b1237256f91f0c2bac9d59eaf5d68fe5419f35e",
+      "sourceSha256": "69157cb0d92f1eccf3055dc76836d12bd7cd95e27547e84509cfbbb357a3f3a3",
+      "revision": "3db776f406fea41c7a96980dee4307bdcad1720e-dirty",
+      "metrics": {
+        "bindings": 4096,
+        "localKey": false,
+        "loan": false,
+        "peakLiveFrames": 7,
+        "fullTableCopies": 0,
+        "allocatedBytes": 163840,
+        "copiedEntries": 0,
+        "growthEvents": 0,
+        "peakLiveBytes": 163840,
+        "value": 1067340572
+      }
+    },
+    "parity-voyd": {
+      "bytes": 54922,
+      "sha256": "cc39fecf377ee5470b88b7bfe0fe3645279a9b8d6ee2bfd55617f4569e36fa0c",
+      "sourceSha256": "69157cb0d92f1eccf3055dc76836d12bd7cd95e27547e84509cfbbb357a3f3a3",
+      "revision": "3db776f406fea41c7a96980dee4307bdcad1720e-dirty",
+      "metrics": {
+        "bindings": 4096,
+        "localKey": false,
+        "loan": false,
+        "peakLiveFrames": 7,
+        "fullTableCopies": 0,
+        "allocatedBytes": 163840,
+        "copiedEntries": 0,
+        "growthEvents": 0,
+        "peakLiveBytes": 163840,
+        "value": 1067340572
+      }
+    },
+    "parity-release": {
+      "bytes": 57530,
+      "sha256": "5c6451815d3080a569712d30bde0348c7d3d8e0c909cf086d5732b40b88407ae",
+      "sourceSha256": "69157cb0d92f1eccf3055dc76836d12bd7cd95e27547e84509cfbbb357a3f3a3",
+      "revision": "3db776f406fea41c7a96980dee4307bdcad1720e-dirty",
+      "metrics": {
+        "bindings": 4096,
+        "localKey": false,
+        "loan": false,
+        "peakLiveFrames": 7,
+        "fullTableCopies": 0,
+        "allocatedBytes": 163840,
+        "copiedEntries": 0,
+        "growthEvents": 0,
+        "peakLiveBytes": 163840,
+        "value": 1067340572
+      }
+    }
+  },
+  "cases": [
+    {
+      "bindings": 4096,
+      "inputs": [
+        {
+          "bytes": 170216,
+          "sha256": "44dcf00e870d9a352976906501e6c092c4eaa4cb600fe7bf2167d2e172eecfc6",
+          "expected": [
+            45056,
+            25600,
+            29696,
+            1067340572
+          ]
+        },
+        {
+          "bytes": 170222,
+          "sha256": "f59c0daad76be03a1f7fc5c90ee3effdf60b34cb75513f210b82ce6fb3a55386",
+          "expected": [
+            45056,
+            25600,
+            29696,
+            580932652
+          ]
+        }
+      ]
+    }
+  ],
+  "summary": [
+    {
+      "variant": "parity-seed",
+      "bindings": 4096,
+      "stage": "compile",
+      "javascript": 1.2415,
+      "v8": 0.7881,
+      "jit": 2.1596,
+      "native": 2.1605,
+      "rust": 0.4517
+    },
+    {
+      "variant": "parity-voyd",
+      "bindings": 4096,
+      "stage": "compile",
+      "v8": 0.8404,
+      "jit": 3.2222,
+      "native": 3.2042
+    },
+    {
+      "variant": "parity-release",
+      "bindings": 4096,
+      "stage": "compile",
+      "v8": 0.8052,
+      "jit": 2.1163,
+      "native": 2.0941
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+trait Code
+  fn code() -> i32
+obj A {}
+obj B {}
+impl Code for A
+  fn code() -> i32 = 1
+impl Code for B
+  fn code() -> i32 = 2
+obj Slot<T> { priv v: T }
+trait Pick
+  fn pick(self) -> i32
+impl<T: Code, U: Code> Pick for Slot<T> | Slot<U>
+  fn pick(self) -> i32 = T::code()
+pub fn main() -> i32
+  let left: Slot<A> | Slot<B> = Slot { v: A {} }
+  let right: Slot<B> | Slot<A> = Slot { v: A {} }
+  left.pick() * 10 + right.pick()

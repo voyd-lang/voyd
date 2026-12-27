@@ -1,0 +1,4 @@
+use src::values::Item
+pub fn main() -> i32
+  let item = Item { n: 3 }
+  item.secret()

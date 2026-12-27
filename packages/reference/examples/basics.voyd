@@ -1,0 +1,94 @@
+test "bindings":
+  // #region bindings
+  let width = 6
+  let height = 7
+  let area = width * height    // 42
+  // #endregion
+  assert(area == 42)
+
+test "assignment":
+  // #region assignment
+  var remaining: i32 = 10
+  remaining = remaining - 3    // 7
+  // #endregion
+  assert(remaining == 7)
+
+test "blocks":
+  // #region blocks
+  let total =
+    let subtotal = 20
+    let shipping = 3
+    subtotal + shipping
+
+  // total is 23. subtotal and shipping are local to the block.
+  // #endregion
+  assert(total == 23)
+
+// #region conversion
+test "converting a number":
+  let count: i32 = 42
+  let wide = to_i64(count)
+  assert(wide == 42i64)
+// #endregion
+
+test "interpolation":
+  // #region interpolation
+  let name = "Ada"
+  let greeting = "Hello, ${name}"       // Hello, Ada
+  let template = "Hello, \${name}"      // Hello, ${name}
+  // #endregion
+  assert(greeting == "Hello, Ada")
+
+test "slices":
+  // #region slices
+  let text = "café!"
+  let size = text.byte_len()                       // 6
+  let count = text.rune_len()                      // 5
+  let accent = text.slice(runes: 3, len: 1)         // "é"
+  let same = text.slice(bytes: 3, len: 2)           // "é"
+  // #endregion
+  assert(size == 6 and count == 5 and accent.to_string() == "é" and same.to_string() == "é")
+
+test "conditions":
+  // #region conditions
+  let n = -7
+  let magnitude =
+    if n < 0:
+      -n
+    else:
+      n
+  // #endregion
+  assert(magnitude == 7)
+
+test "clauses":
+  // #region clauses
+  let n = -7
+  let sign =
+    if
+      n < 0: -1
+      n > 0: 1
+      else: 0
+  // #endregion
+  assert(sign == -1)
+
+test "loops":
+  // #region loops
+  var total = 0
+  for n in 0..5:
+    if n == 3:
+      break
+    total = total + n
+
+  // total is 3 after adding 0, 1 and 2.
+  while total < 10:
+    total = total + 1
+  // #endregion
+  assert(total == 10)
+
+test "tuples":
+  // #region tuples
+  let user: (i32, String) = (7, "Ada")
+  let id = user.0
+  let (number, name) = user
+  // #endregion
+  assert(id == number and name == "Ada")

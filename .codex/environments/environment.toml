@@ -3,4 +3,29 @@ version = 1
 name = "voyd"
 
 [setup]
-script = "npm ci"
+script = '''
+# Desktop worktrees can start with the app's bundled node and no npm.
+sh <<'VOYD_SETUP'
+set -eu
+
+has_toolchain() {
+  case "$(node -v 2>/dev/null)" in v26.*) ;; *) return 1 ;; esac
+  case "$(npm -v 2>/dev/null)" in 11.*) ;; *) return 1 ;; esac
+}
+
+if ! has_toolchain; then
+  original_path=$PATH
+  for bin in "$HOME"/.local/share/voyd/node-v26.*/bin; do
+    [ -x "$bin/node" ] && [ -x "$bin/npm" ] || continue
+    export PATH="$bin:$original_path"
+    has_toolchain && break
+  done
+  if ! has_toolchain; then
+    echo "Voyd setup needs Node 26 and npm 11. Add both to the PATH used by Codex." >&2
+    exit 1
+  fi
+fi
+
+npm ci
+VOYD_SETUP
+'''

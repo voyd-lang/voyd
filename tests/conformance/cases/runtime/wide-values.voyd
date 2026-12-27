@@ -1,0 +1,138 @@
+obj Sample { priv a: i32, priv b: i32, priv c: i32, priv d: i32, priv e: i32 }
+obj Chunk<T> { priv item: T, priv tag: i32 }
+
+fn sample(a: i32 = 1) -> Sample
+  Sample { a, b: 2, c: 3, d: 4, e: 5 }
+
+impl Sample
+  priv fn sum(self) -> i32
+    self.a + self.b + self.c + self.d + self.e
+
+fn pair<T>(item: T) -> (Chunk<T>, T)
+  (Chunk<T> { item, tag: 27 }, item)
+
+fn copy<T>(value: T) -> T
+  pair(value).1
+
+fn set(~item: Sample, n: i32) -> void
+  item.a = n
+
+fn first(items: Array<Sample>) -> Sample
+  items[0] ?? sample(-1)
+
+pub fn generic_round_trip() -> i32
+  let original = sample()
+  var local = copy(original)
+  set(~local, 9)
+  assert(original.a == 1 and local.a == 9)
+  assert(pair(local).0.tag == 27)
+  assert(pair(sample()).0.item.sum() == 15)
+  let nested = copy(pair(local))
+  assert(nested.0.item.sum() == 23)
+  nested.1.a + original.a
+
+pub fn array_growth() -> i32
+  var items = [sample()]
+  let prior = items[0]
+  let alias = items
+  for n in 1..=32:
+    items.push(sample(n))
+  items[0] = sample(7)
+  assert((prior?.a ?? -1) == 1 and (alias[0]?.a ?? -1) == 1)
+  assert((items[0]?.a ?? -1) == 7)
+  assert(items.len() == 33 and alias.len() == 1)
+  (items[32]?.sum() ?? 0)
+
+pub fn nested_update() -> i32
+  let original = [sample(), sample(6)]
+  var copy_of_items = original
+  let held = copy_of_items[0]
+  var second: Array<Sample> = []
+  if original.len() == 2:
+    second = copy_of_items
+    copy_of_items[0] = sample(9)
+  assert((copy_of_items[0]?.a ?? 0) == 9)
+  assert((second[0]?.a ?? 0) == 1)
+  assert(first(original).sum() == 15)
+  let pending = copy_of_items[1]
+  match pending
+    Some { value }:
+      copy_of_items[1] = sample(8)
+      assert(value.a == 6)
+    None: assert(false)
+  var local = first(copy_of_items)
+  set(~local, 4)
+  assert(local.a == 4 and first(copy_of_items).a == 9)
+  (original[0]?.a ?? 0) + (held?.a ?? 0)
+
+fn describe(item: Sample) -> i32
+  item.b + item.e
+
+fn invoke<T>(value: T, transform: fn(T) -> T) -> T
+  transform(value)
+
+pub fn closures() -> i32
+  var item = sample()
+  let capture = () => item
+  let inspect = describe
+  set(~item, 3)
+  let saved = invoke(capture(), (value) => value)
+  assert(saved.sum() == 15 and item.sum() == 17)
+  inspect(saved)
+
+trait Tick
+  resume fn next(self) -> i32
+
+trait Provider<T>
+  fn pure(self) -> T
+  fn next(self): Tick -> T
+
+obj Source { priv value: Sample }
+
+impl Provider<Sample> for Source
+  fn pure(self) -> Sample
+    self.value
+  fn next(self) -> Sample
+    var result = self.value
+    set(~result, Tick::next())
+    result
+
+fn build<T>(source: Provider<T>, live: bool): Tick -> T
+  if live:
+    source.next()
+  else:
+    source.pure()
+
+pub fn dispatch() -> i32
+  let source: Provider<Sample> = Source { value: sample() }
+  let pair_of_values =
+    try
+      let pure = build<Sample>(source, false)
+      let direct = source.next()
+      let wrapped = build<Sample>(source, true)
+      assert(direct == wrapped)
+      (pure, wrapped)
+    Tick::next(resume):
+      resume(6)
+  assert(pair_of_values.0.sum() == 15)
+  assert(pair_of_values.1.sum() == 20)
+  pair_of_values.0.a + pair_of_values.1.e
+
+fn next(calls: Ref<i32>) -> Sample
+  calls.update() do(~count):
+    count += 1
+  sample(calls.get())
+
+fn read(calls: Ref<i32>, { item: Sample = next(calls), bonus: i32 }) -> i32
+  item.sum() + bonus
+
+fn sum_to(n: i32, step: i32 = 1) -> i32
+  if n <= 0 then: 0 else: n + sum_to(n - step, step)
+
+pub fn defaults() -> i32
+  let calls = Ref(0)
+  let first_result = read(calls, bonus: 1)
+  let second_result = read(calls, bonus: 2, item: sample(7))
+  assert(first_result == 16 and second_result == 23)
+  assert(calls.get() == 1)
+  sum_to(5) + sum_to(5, 2)

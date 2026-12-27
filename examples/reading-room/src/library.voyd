@@ -1,0 +1,46 @@
+//! Preview a loan without changing the library's catalogue.
+
+type Book = { title: String, copies: i32 }
+
+pub trait Library
+  fn shelf(self) -> Dict<i32, Book>
+
+obj London {}
+obj Paris {}
+
+impl Library for London
+  fn shelf(self) -> Dict<i32, Book>
+    var books = Dict<i32, Book>()
+    books[1] = { title: "Café & Company", copies: 4 }
+    books[2] = { title: "The Orchard", copies: 1 }
+    books
+
+impl Library for Paris
+  fn shelf(self) -> Dict<i32, Book>
+    var books = Dict<i32, Book>()
+    books[1] = { title: "Café & Compagnie", copies: 7 }
+    books[2] = { title: "Le Verger", copies: 3 }
+    books
+
+pub fn branch(paris: bool) -> Library
+  if paris then: Paris {} else: London {}
+
+pub obj Loan { title: String, available: i32, remaining: i32 }
+pub obj Missing { id: i32 }
+
+pub fn preview(library: Library, id: i32) -> Result<Loan, Missing>
+  var books = library.shelf()
+  let original = books
+  match original[id]
+    None: Err { error: Missing { id } }
+    Some { value: book }:
+      books.update(id) do(~current):
+        if current.copies > 0:
+          current.copies -= 1
+      let remaining = books[id]?.copies ?? 0
+      Ok { value: Loan { title: book.title, available: book.copies, remaining } }
+
+test "previewing the last copy keeps the original shelf":
+  match preview(London {}, 2)
+    Ok { value }: assert(value.available == 1 and value.remaining == 0)
+    Err: assert(false)

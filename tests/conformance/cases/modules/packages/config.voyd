@@ -1,0 +1,6 @@
+use src::base::seed
+
+pub let limit = Ref(seed + 2)
+
+pub fn imported_get() -> i32
+  [1, 2, 3].get(0) ?? -1

@@ -1,0 +1,114 @@
+use pkg::web::all
+
+@effect(id: "bench.customer")
+trait Customer
+  @operation(id: "bench.customer.memory")
+  fn memory(self, id: i32) -> i32
+
+  @operation(id: "bench.customer.file")
+  fn file(self, id: i32) -> i32
+
+  @operation(id: "bench.customer.remote")
+  fn remote(self, id: i32) -> i32
+
+type Query = { params: { id: i32 }, query: { zone: i32 } }
+type Order = { customer: i32, zone: i32 }
+type Line = { sku: i32, quantity: i32 }
+type Cart = { customer: i32, zone: i32, lines: Array<Line> }
+type Receipt = {
+  customer: i32, items: i32, subtotal: i32, discount: i32,
+  tax: i32, shipping: i32, total: i32
+}
+obj Product { pub price: i32, pub stock: i32 }
+
+fn catalog() -> Array<Product>
+  var products = Array<Product>()
+  for id in 0..<512:
+    products.push(Product { price: 100 + (id * 137) % 4900, stock: 2 + (id * 13) % 23 })
+  products
+
+fn valid(customer: i32, zone: i32) -> bool
+  customer >= 0 and customer < 4096 and zone >= 0 and zone <= 4
+
+fn invalid() -> Json<Receipt>
+  json({ customer: 0, items: 0, subtotal: 0, discount: 0, tax: 0, shipping: 0, total: 0 }, status: 422)
+
+fn local_rate(id: i32) -> i32
+  (id * 7 + 3) % 13
+
+fn receipt({ customer: i32, zone: i32, rate: i32, items: i32, subtotal: i32 }) -> Json<Receipt>
+  let discount = subtotal * rate / 100
+  let tax = (subtotal - discount) * (5 + zone) / 100
+  let shipping = if subtotal >= 100000 then: 0 else: 300 + zone * 100
+  let total = subtotal - discount + tax + shipping
+  json({ customer, items, subtotal, discount, tax, shipping, total })
+
+fn quote(products: Array<Product>, { customer: i32, zone: i32, rate: i32 }) -> Json<Receipt>
+  var items = 0
+  var subtotal = 0
+  for line in 0..<12:
+    let sku = (customer * 31 + line * 47) % products.len()
+    let product = products.get(sku) ?? panic("invalid catalog")
+    let want = 1 + (customer + line * 3) % 8
+    let quantity = if want < product.stock then: want else: product.stock
+    items += quantity
+    subtotal += quantity * product.price
+  receipt(customer: customer, zone: zone, rate: rate, items: items, subtotal: subtotal)
+
+fn price_cart(products: Array<Product>, { cart: Cart, rate: i32 }) -> Json<Receipt>
+  if cart.lines.len() == 0 or cart.lines.len() > 64:
+    return invalid()
+  var items = 0
+  var subtotal = 0
+  for line in cart.lines:
+    if line.quantity < 1 or line.quantity > 99:
+      return invalid()
+    let product = products.get(line.sku) ?? return invalid()
+    let quantity = if line.quantity < product.stock then: line.quantity else: product.stock
+    items += quantity
+    subtotal += quantity * product.price
+  receipt(customer: cart.customer, zone: cart.zone, rate: rate, items: items, subtotal: subtotal)
+
+pub fn main(): HttpServer -> void
+  let products = catalog()
+  serve(port: 0) do:
+    get("/local/:id") do(req: Query):
+      let id = req.params.id
+      let zone = req.query.zone
+      if not valid(id, zone):
+        return invalid()
+      quote(products, customer: id, zone: zone, rate: local_rate(id))
+    get("/effect/:id") do(req: Query):
+      let id = req.params.id
+      let zone = req.query.zone
+      if not valid(id, zone):
+        return invalid()
+      quote(products, customer: id, zone: zone, rate: Customer::memory(id))
+    get("/file/:id") do(req: Query):
+      let id = req.params.id
+      let zone = req.query.zone
+      if not valid(id, zone):
+        return invalid()
+      quote(products, customer: id, zone: zone, rate: Customer::file(id))
+    get("/upstream/:id") do(req: Query):
+      let id = req.params.id
+      let zone = req.query.zone
+      if not valid(id, zone):
+        return invalid()
+      quote(products, customer: id, zone: zone, rate: Customer::remote(id))
+    post("/json") do(req: { body: Order }):
+      let id = req.body.customer
+      let zone = req.body.zone
+      if not valid(id, zone):
+        return invalid()
+      quote(products, customer: id, zone: zone, rate: local_rate(id))
+    post("/cart") do(req: { body: Cart }):
+      let cart = req.body
+      if not valid(cart.customer, cart.zone):
+        return invalid()
+      price_cart(products, cart: cart, rate: local_rate(cart.customer))
+    post("/checkout") do(req: { body: Cart }):
+      let cart = req.body
+      if not valid(cart.customer, cart.zone):
+        return invalid()
+      price_cart(products, cart: cart, rate: Customer::remote(cart.customer))

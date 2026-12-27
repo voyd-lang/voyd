@@ -1,0 +1,11 @@
+trait Clock
+  fn now(self) -> i32
+
+fn read(n: i32) -> i32
+  if n > 0:
+    return make().again(n - 1)
+  Clock::now()
+
+fn make() -> { again: fn(i32) -> i32 } = { again: read }
+
+pub fn main(): () -> i32 = make().again(1)

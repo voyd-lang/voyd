@@ -1,0 +1,457 @@
+import { createRequire } from "node:module";
+import { Argument, Command, InvalidArgumentError, Option } from "commander";
+import type { ExecutionLimits } from "@voyd-lang/sdk/grants";
+import { templates } from "./templates.js";
+
+// Keep the original JSON for subprocesses. Serializing parsed numbers
+// again would silently turn a floating-point -0 into 0.
+type EntryArguments = { json: string; values: unknown[] };
+
+export type SourceOptions = {
+  compiler?: string;
+  opt?: boolean;
+  optLevel?: "none" | "voyd" | "release";
+  pkgDir: string[];
+};
+export type PolicyOptions = ExecutionLimits & {
+  grant: string[];
+  grants?: string;
+  requestGrant?: string[];
+  requestMaxTasks?: number;
+  requestMaxOutputBytes?: number;
+};
+export type ExecutionOptions = SourceOptions &
+  PolicyOptions & {
+    runtime: "native" | "node";
+    debug?: boolean;
+  };
+export type InvocationOptions = ExecutionOptions & {
+  entry: string;
+  args?: EntryArguments;
+  measure?: boolean;
+};
+
+export type Shard = { index: number; count: number };
+
+export function createCli(): Command {
+  const { version } = createRequire(import.meta.url)("../package.json");
+  const cli = new Command()
+    .name("voyd")
+    .version(version, "-v, --version")
+    .description(
+      "Check, inspect, build and run Voyd programs. A bare path means check.",
+    )
+    .configureHelp({ showGlobalOptions: true })
+    .option(
+      "--debug",
+      "include Voyd call sites and JavaScript stacks for failures",
+    )
+    .showHelpAfterError()
+    .addHelpText(
+      "after",
+      "\n  voyd run src --grant output\n  voyd inspect build/main.wasm --entry main\n  voyd serve build/main.wasm --request-grant time.sleep",
+    );
+
+  source(cli.command("check", { isDefault: true }))
+    .description("Check a source program without executing it (default).")
+    .argument("[path]", "source file or directory", "./src")
+    .action(async (path, options) => {
+      const { check } = await import("./execute.js");
+      await check(path, options);
+    });
+
+  invocation(cli.command("run"))
+    .description("Invoke a public function without implicit host access.")
+    .option(
+      "--measure",
+      "run with counters (Wasm must be built with --instrument)",
+    )
+    .option(
+      "--timeout-ms <number>",
+      "hard execution deadline in milliseconds",
+      parseLimit,
+    )
+    .action(async (path, options) => {
+      const { execute } = await import("./execute.js");
+      await execute(path, { ...options, debug: cli.opts().debug });
+    });
+
+  requestOptions(invocation(cli.command("serve")))
+    .description(
+      "Grant one HTTP listener and run until stopped. Requests have separate grants.",
+    )
+    .option("--host <address>", "listen address", "127.0.0.1")
+    .option("--client <path>", "serve a browser module for VX hydration")
+    .option(
+      "--port <number>",
+      "override the program's port (0 selects a free port)",
+      parsePort,
+    )
+    .option("--openapi", "publish the generated document at /openapi.json")
+    .option(
+      "--max-body-bytes <number>",
+      "request body limit in bytes (default 1048576)",
+      parseLimit,
+    )
+    .option(
+      "--request-max-tasks <number>",
+      "child task limit per request",
+      parseLimit,
+    )
+    .option(
+      "--request-max-output-bytes <number>",
+      "UTF-8 output limit per request",
+      parseLimit,
+    )
+    .action(async (path, options) => {
+      const { execute } = await import("./execute.js");
+      await execute(path, { ...options, debug: cli.opts().debug }, options);
+    });
+
+  const inspect = requestOptions(authority(source(cli.command("inspect"))))
+    .description(
+      "Show possible host requests without running the program or providers.",
+    )
+    .argument("[path]", "source file, directory or Voyd .wasm", "./src")
+    .option("--entry <name>", "inspect a single exported entry")
+    .option("--json", "emit a machine-readable report");
+  const views = {
+    ast: "parsed source tree",
+    ir: "typed program",
+    costs: "compiler cost report for Voyd source",
+    abi: "Wasm interface and source spans",
+    wat: "Wasm text from source",
+  };
+  for (const [key, description] of Object.entries(views))
+    inspect.addOption(
+      new Option("--" + key, "print the " + description).conflicts([
+        ...Object.keys(views).filter((other) => other !== key),
+        "entry",
+        "grant",
+        "grants",
+        "requestGrant",
+        "runtime",
+        ...(key === "wat" ? ["json"] : []),
+      ]),
+    );
+  inspect.action(async (path, options) => {
+    const { inspect } = await import("./inspect.js");
+    await inspect(path, options);
+  });
+
+  execution(cli.command("test"))
+    .description("Discover and run Voyd test declarations.")
+    .argument("[path]", "file or directory", ".")
+    .option(
+      "--timeout-ms <number>",
+      "hard execution deadline per test",
+      parseLimit,
+    )
+    .option("-t, --filter <text>", "run tests whose titles contain this text")
+    .addOption(
+      new Option(
+        "--exact <title>",
+        "run tests with this exact title",
+      ).conflicts("filter"),
+    )
+    .addOption(
+      new Option(
+        "--list",
+        "list matching tests without running them",
+      ).conflicts([
+        "grants",
+        "grant",
+        "timeoutMs",
+        "maxTasks",
+        "maxOutputBytes",
+      ]),
+    )
+    .option("--fail-empty-tests", "fail if no tests match")
+    .option(
+      "--shard <index/count>",
+      "select a one-based file shard, e.g. 1/4",
+      parseShard,
+    )
+    .addOption(
+      new Option("--reporter <name>", "test output")
+        .choices(["default", "minimal", "silent", "json"])
+        .default("default"),
+    )
+    .action(async (path, options) => {
+      const { test } = await import("./test.js");
+      await test(path, { ...options, debug: cli.opts().debug });
+    });
+
+  addBuildCommand(cli);
+  compiler(packages(cli.command("doc")))
+    .description("Generate API documentation.")
+    .argument("[path]", "source file or directory", "./src")
+    .addOption(
+      new Option("--format <format>", "output format")
+        .choices(["json", "html"])
+        .default("html"),
+    )
+    .option("--out <path>", "output file (default docs.html or docs.json)")
+    .option("--namespace <name>", "display this namespace instead of src")
+    .action(async (path, options) => {
+      const { document } = await import("./execute.js");
+      await document(path, options);
+    });
+
+  compiler(packages(cli.command("generate")))
+    .description(
+      "Generate typed package bindings or a static adapter registry.",
+    )
+    .addArgument(
+      new Argument("<kind>").choices(["adapter", "bindings", "registry"]),
+    )
+    .argument("[path]", "package file or directory", "./src")
+    .option("--out <path>", "adapter directory or bindings/registry file")
+    .option("--check", "verify generated files without writing")
+    .option(
+      "--portable <file>",
+      "also verify a portable module's contract with adapter --check",
+    )
+    .action(async (kind, path, { out, check, portable, pkgDir, compiler }) => {
+      const { generate } = await import("./generate.js");
+      await generate({
+        kind,
+        path,
+        out,
+        check,
+        portable,
+        pkgDirs: pkgDir,
+        compiler,
+      });
+    });
+  addBootstrapCommand(cli);
+  return cli;
+}
+
+function packages(command: Command) {
+  return command.option(
+    "--pkg-dir <path>",
+    "add a package directory relative to the source root (repeatable)",
+    append,
+    [],
+  );
+}
+function compiler(command: Command) {
+  return command.option(
+    "--compiler <compiler>",
+    "select a trusted compiler .wasm with adjacent runtime.wasm",
+  );
+}
+function source(command: Command) {
+  return compiler(packages(command))
+    .addOption(
+      new Option("-o, --opt", "enable release optimization").conflicts(
+        "optLevel",
+      ),
+    )
+    .addOption(
+      new Option(
+        "--opt-level <level>",
+        "optimization level (release includes Binaryen)",
+      ).choices(["none", "voyd", "release"]),
+    );
+}
+function authority(command: Command) {
+  return command
+    .addOption(
+      new Option("--runtime <name>", "execution host")
+        .choices(["node", "native"])
+        .default("node"),
+    )
+    .option(
+      "--grant <selector>",
+      "grant a standard operation or a package method (repeatable)",
+      append,
+      [],
+    )
+    .addHelpText(
+      "after",
+      "\n  Grants start empty. Use --grant output, --grant input or --grant time.sleep.\n  The time grant includes sleep, monotonic_now and system_now.\n  Use --grant external:<interface>::<method> for one pure method or\n  --grant adapter:<interface> for pure methods on that interface.\n  Put approvals for effectful methods in --grants <file>. A file replaces\n  inline grants and limits. Inspect the program before granting access.",
+    )
+    .addOption(
+      new Option(
+        "--grants <file>",
+        "read grants and limits from an explicit JSON file",
+      )
+        .argParser((path: string, previous?: string) => {
+          if (previous !== undefined)
+            throw new InvalidArgumentError("only one grants file can be used");
+          return path;
+        })
+        .conflicts([
+          "grant",
+          "requestGrant",
+          "timeoutMs",
+          "maxTasks",
+          "maxOutputBytes",
+          "requestMaxTasks",
+          "requestMaxOutputBytes",
+        ]),
+    );
+}
+function requestOptions(command: Command) {
+  return command.option(
+    "--request-grant <selector>",
+    "grant access only to HTTP request handlers (repeatable)",
+    append,
+    [],
+  );
+}
+function execution(command: Command) {
+  return authority(source(command))
+    .option(
+      "--max-tasks <number>",
+      "cumulative number of child and detached tasks per run",
+      parseLimit,
+    )
+    .option(
+      "--max-output-bytes <number>",
+      "standard output limit in UTF-8 bytes per run",
+      parseLimit,
+    );
+}
+function invocation(command: Command) {
+  return execution(command)
+    .argument("[path]", "source file, directory or Voyd .wasm", "./src")
+    .option("--entry <name>", "public function to invoke", "main")
+    .option(
+      "--args <json>",
+      "entry arguments as a JSON array (decimal strings for i64, base64 for Bytes)",
+      parseArguments,
+    );
+}
+
+function addBuildCommand(cli: Command) {
+  const build = source(cli.command("build"))
+    .description(
+      "Create a portable Wasm module or standalone native executable.",
+    )
+    .argument("[path]", "source file or directory", "./src")
+    .addOption(
+      new Option("--target <target>", "output format")
+        .choices(["wasm", "native"])
+        .default("wasm"),
+    )
+    .option(
+      "--out <file>",
+      "output path, or - for Wasm on stdout (default build/<source name>)",
+    )
+    .option("--instrument", "include counters for run --measure")
+    .option(
+      "--include-adapter <id>",
+      "link a trusted adapter into a native image without granting it (repeatable)",
+      append,
+      [],
+    )
+    .option(
+      "--aot",
+      "precompile for this machine, omitting the native executable's Wasm compiler",
+    )
+    .action(async (path, options) => {
+      const { build } = await import("./native.js");
+      await build(path, options);
+    });
+  build
+    .command("adapter <module>")
+    .description(
+      "Build a Wasm component and its prebuilt synchronous Jco bindings.",
+    )
+    .option(
+      "--out <file>",
+      "component output (.wasm) with adjacent bindings (.wasm.mjs)",
+    )
+    .option("--check", "check the outputs without writing")
+    .action(async (input, options) => {
+      for (const key of [
+        "target",
+        "compiler",
+        "opt",
+        "optLevel",
+        "aot",
+        "instrument",
+        "includeAdapter",
+        "pkgDir",
+      ])
+        if (build.getOptionValueSource(key) === "cli")
+          throw new Error(
+            "Application build options do not apply to build adapter",
+          );
+      const { buildAdapter } = await import("./build-adapter.js");
+      await buildAdapter(
+        input,
+        options.out ?? build.opts().out ?? "provider.wasm",
+        !!options.check,
+      );
+    });
+}
+
+const addBootstrapCommand = (cli: Command) => {
+  cli
+    .command("bootstrap")
+    .description("Create a project with a runnable example and tests.")
+    .argument("[directory]", "project directory", ".")
+    .addOption(
+      new Option("--template <name>", "starter template")
+        .choices(Object.keys(templates))
+        .default("console"),
+    )
+    .option("--dry-run", "list files without writing")
+    .option("--published", "use published packages instead of this checkout")
+    .option(
+      "-f, --force",
+      "allow replacing starter files in a non-empty directory",
+    )
+    .action(async (directory: string, options) => {
+      const { bootstrap } = await import("./bootstrap.js");
+      await bootstrap(directory, options);
+    });
+};
+
+const append = (value: string, previous: string[]) => [...previous, value];
+
+export const parseShard = (value: string): Shard => {
+  const match = /^(\d+)\/(\d+)$/.exec(value);
+  const index = Number(match?.[1]);
+  const count = Number(match?.[2]);
+  if (
+    !Number.isSafeInteger(index) ||
+    !Number.isSafeInteger(count) ||
+    index < 1 ||
+    index > count
+  ) {
+    throw new InvalidArgumentError("expected a one-based shard such as 1/4");
+  }
+  return { index: index - 1, count };
+};
+
+const parseLimit = (value: string, previous?: number) => {
+  if (previous !== undefined)
+    throw new InvalidArgumentError("each limit can be supplied only once");
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)))
+    throw new InvalidArgumentError("expected a nonnegative safe integer");
+  return Number(value);
+};
+
+const parsePort = (value: string) => {
+  if (!/^\d+$/.test(value) || Number(value) > 65535) {
+    throw new InvalidArgumentError("expected a port in 0..65535");
+  }
+  return Number(value);
+};
+
+const parseArguments = (json: string): EntryArguments => {
+  let args: unknown;
+  try {
+    args = JSON.parse(json);
+  } catch {
+    throw new InvalidArgumentError("expected valid JSON");
+  }
+  if (!Array.isArray(args))
+    throw new InvalidArgumentError("expected a JSON array");
+  return { json, values: args };
+};

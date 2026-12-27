@@ -1,3 +1,30 @@
 {
-  "extends": "./tsconfig.typecheck.base.json"
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "baseUrl": "./",
+    "paths": {
+      "@voyd-lang/lib": ["packages/lib/src/lib/index.ts"],
+      "@voyd-lang/lib/*": ["packages/lib/src/lib/*"],
+      "@voyd-lang/sdk": ["packages/sdk/src/node.ts"],
+      "@voyd-lang/sdk/*": [
+        "packages/sdk/src/*/index.ts",
+        "packages/sdk/src/*.ts",
+        "packages/sdk/src/*"
+      ],
+      "@voyd-lang/js-host": ["packages/js-host/src/index.ts"],
+      "@voyd-lang/js-host/*": ["packages/js-host/src/*"],
+      "@voyd-lang/package-adapter": ["packages/package-adapter/src/index.ts"],
+      "@voyd-lang/package-adapter/runtime": ["packages/package-adapter/src/runtime.ts"],
+      "@voyd-lang/markdown/adapter": ["packages/markdown/host/node/adapter.ts"],
+      "@voyd-lang/vx-dom": ["packages/vx-dom/src/index.ts"],
+      "@voyd-lang/vx-dom/*": [
+        "packages/vx-dom/src/*/index.ts",
+        "packages/vx-dom/src/*.ts",
+        "packages/vx-dom/src/*"
+      ],
+      "@voyd-lang/reference": ["packages/reference/index.d.ts"]
+    }
+  }
 }

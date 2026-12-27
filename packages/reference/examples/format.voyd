@@ -1,0 +1,41 @@
+// #region trait
+trait Format
+  fn show(self, value: i32) -> String
+  fn show(self, value: String) -> String
+
+obj Plain {}
+
+impl Format for Plain
+  fn show(self, value: i32) -> String
+    "#${value}"
+
+  fn show(self, value: String) -> String
+    value
+
+test "pick an overload":
+  let format: Format = Plain {}
+  assert(format.show(7) == "#7")
+  assert(format.show("seven") == "seven")
+// #endregion
+
+// #region overloads
+fn examples(): Format -> (String, String)
+  (Format::show(7), Format::show("seven"))
+
+test "format two inputs":
+  with Format = Plain {}
+    assert(examples() == ("#7", "seven"))
+// #endregion
+
+// #region handler
+fn formatted(): () -> (String, String)
+  try
+    examples()
+  Format::show(tail, value: i32):
+    tail("number ${value}")
+  Format::show(tail, value: String):
+    tail("text ${value}")
+
+test "handle each signature":
+  assert(formatted() == ("number 7", "text seven"))
+// #endregion

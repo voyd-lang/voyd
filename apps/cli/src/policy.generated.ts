@@ -1,0 +1,132 @@
+// Generated from apps/cli/policy.voyd by npm run generate:grants. Do not edit.
+
+import type { ExecutionLimits } from "@voyd-lang/sdk/grants";
+import {
+  record,
+  tagged,
+  list,
+  optional,
+  id,
+  readExecutionLimits,
+} from "./policy-format.js";
+
+export type Selection =
+  | {
+      kind: "external";
+      external: string;
+      provider?: string;
+      capabilities?: string[];
+      grants?: string[];
+    }
+  | {
+      kind: "adapter";
+      adapter: string;
+      functions?: string[];
+      provider?: string;
+      capabilities?: string[];
+      grants?: string[];
+    };
+
+export type Grant = string | Selection;
+
+export type Request = {
+  grants?: Grant[];
+  limits?: ExecutionLimits;
+};
+
+export type Policy = {
+  grants?: Grant[];
+  limits?: ExecutionLimits;
+  request?: Request;
+};
+
+export const readSelection = tagged<Selection>({
+  external: {
+    external: id,
+    provider: optional(id),
+    capabilities: optional(list(id)),
+    grants: optional(list(id)),
+  },
+  adapter: {
+    adapter: id,
+    functions: optional(list(id)),
+    provider: optional(id),
+    capabilities: optional(list(id)),
+    grants: optional(list(id)),
+  },
+});
+
+function readGrant(value: unknown): Grant {
+  return typeof value === "string" ? value : readSelection(value);
+}
+
+export const readRequest = record<Request>("Request", {
+  grants: optional(list(readGrant)),
+  limits: optional(readExecutionLimits),
+});
+
+export const readPolicy = record<Policy>("Policy", {
+  grants: optional(list(readGrant)),
+  limits: optional(readExecutionLimits),
+  request: optional(readRequest),
+});
+
+export type StandardGrant = {
+  id: string;
+  names: string[];
+  operations: string[];
+  request: boolean;
+};
+
+export const standardGrants: readonly StandardGrant[] = [
+  {
+    id: "voyd.std.input.read_line",
+    names: [
+      "input",
+      "input.read_line",
+      "voyd.std.input",
+      "voyd.std.input.read_line",
+    ],
+    operations: ["voyd.std.input.read_line"],
+    request: false,
+  },
+  {
+    id: "voyd.std.output.write",
+    names: [
+      "output",
+      "output.write",
+      "voyd.std.output",
+      "voyd.std.output.write",
+    ],
+    operations: ["voyd.std.output.write"],
+    request: true,
+  },
+  {
+    id: "voyd.std.time.sleep",
+    names: ["time.sleep", "voyd.std.time.sleep"],
+    operations: ["voyd.std.time.sleep"],
+    request: true,
+  },
+  {
+    id: "voyd.std.time.monotonic_now",
+    names: ["time.monotonic_now", "voyd.std.time.monotonic_now"],
+    operations: ["voyd.std.time.monotonic_now"],
+    request: true,
+  },
+  {
+    id: "voyd.std.time.system_now",
+    names: ["time.system_now", "voyd.std.time.system_now"],
+    operations: ["voyd.std.time.system_now"],
+    request: true,
+  },
+  {
+    id: "voyd.std.time",
+    names: ["time", "voyd.std.time"],
+    operations: [
+      "voyd.std.time.sleep",
+      "voyd.std.time.monotonic_now",
+      "voyd.std.time.system_now",
+    ],
+    request: true,
+  },
+];

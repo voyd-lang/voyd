@@ -1,0 +1,11 @@
+trait Reader
+  fn read(self) -> i32
+  fn label(self) -> String
+
+obj Item {}
+impl Reader for Item
+  fn read(self) -> i32
+    0
+
+pub fn main() -> i32
+  Item {}.read()

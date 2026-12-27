@@ -1,0 +1,7 @@
+use std::json
+
+obj Slot { priv title: String }
+
+pub fn main() -> i32
+  let result = json::decode<Slot>("{}")
+  0

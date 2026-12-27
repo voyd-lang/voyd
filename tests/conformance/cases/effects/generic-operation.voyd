@@ -1,0 +1,25 @@
+trait Echo
+  fn value<T>(self, x: T) -> T
+
+obj Identity {}
+
+impl Echo for Identity
+  fn value<U>(self, x: U) -> U = x
+
+fn pick<T>(v: T): Echo -> T = Echo::value(v)
+
+pub fn specialized() -> i32
+  with Echo = Identity {}
+    try open
+      pick(1) + pick("ab").byte_len()
+    Echo::value(tail, x: i32):
+      tail(x + 39)
+
+fn handle(work: fn(): Echo -> i32) -> i32
+  try
+    work()
+  Echo::value(tail, x):
+    tail(x)
+
+pub fn callback() -> i32
+  handle(() => pick(40) + pick("ab").byte_len())

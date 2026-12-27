@@ -1,0 +1,117 @@
+//! Resolve symbol references in a second pass. The runtime ABI fixes the
+//! vector type and the external adapter stub at index zero in their spaces.
+use src::binary::{ signed, unsigned }
+use src::runtime::declarations::Module
+use src::runtime_schema::{ dispatch_tables, external_stub, vector_type }
+use src::source::prefix
+
+pub obj Index {
+  heaps: Dict<String, i32>, fields: Array<Dict<String, i32>>, functions: Dict<String, i32>,
+  globals: Dict<String, i32>, tables: Dict<String, i32>, segments: Dict<String, i32>
+}
+
+pub fn add(~ids: Dict<String, i32>, name: String) -> void
+  let next = ids.len()
+  if not ids.try_insert(name, next):
+    panic("Duplicate Wasm name " + name)
+
+pub fn index_of(ids: Dict<String, i32>, name: String) -> i32
+  ids[name] ?? panic("Unresolved Wasm name " + name)
+
+pub fn indices(m: Module) -> Index
+  var index = Index {
+    heaps: Dict<String, i32>(), fields: [], functions: Dict<String, i32>(),
+    globals: Dict<String, i32>(), tables: Dict<String, i32>(), segments: Dict<String, i32>()
+  }
+  assert(m.shapes.at(0).name == vector_type() and m.functions.at(0).name == external_stub())
+  for shape in m.shapes:
+    add(~index.heaps, shape.name)
+    var fields = Dict<String, i32>()
+    for field in shape.fields:
+      add(~fields, field.name)
+    index.fields.push(fields)
+  for routine in m.functions:
+    add(~index.functions, routine.name)
+  for g in m.globals:
+    add(~index.globals, g.name)
+  for name in dispatch_tables():
+    add(~index.tables, name)
+  for segment in m.data:
+    add(~index.segments, segment.name)
+  index
+
+pub fn heap(~out: ByteBuffer, name: String, { index: Index }) -> void
+  if
+    name == "eq": out.push(109)
+    name == "array": out.push(106)
+    else: signed(~out, to_i64(index_of(index.heaps, name)))
+
+pub fn value_type(~out: ByteBuffer, name: String, { index: Index }) -> void
+  if
+    name == "": out.push(64)
+    name == "i32": out.push(127)
+    name == "i64": out.push(126)
+    name == "f32": out.push(125)
+    name == "f64": out.push(124)
+    name == "i8": out.push(120)
+    name == "i16": out.push(119)
+    name == "eqref": out.push(109)
+    name == "externref": out.push(111)
+    prefix(name, "?"):
+      out.push(99)
+      heap(~out, name.slice(bytes: 1, len: name.byte_len() - 1).to_string(), index: index)
+    else:
+      out.push(100)
+      heap(~out, name, index: index)
+
+pub fn signature_bytes(inputs: Array<String>, results: Array<String>, { index: Index }) -> Bytes
+  var out = ByteBuffer()
+  out.push(96)
+  unsigned(~out, inputs.len())
+  for name in inputs:
+    value_type(~out, name, index: index)
+  unsigned(~out, results.len())
+  for name in results:
+    value_type(~out, name, index: index)
+  out.as_bytes()
+
+// Use a single type index for every occurrence of the same signature.
+pub obj Types { data: ByteBuffer, signatures: Dict<Bytes, i32>, count: i32 }
+
+pub fn types(m: Module, index: Index) -> Types
+  var result = Types { data: ByteBuffer(), signatures: Dict<Bytes, i32>(), count: 0 }
+  for shape in m.shapes:
+    if shape.callable:
+      let bytes = signature_bytes(shape.inputs, shape.results, index: index)
+      result.signatures[bytes] = result.count
+      result.data.extend(bytes)
+    else:
+      if shape.element != "":
+        result.data.push(94)
+        value_type(~result.data, shape.element, index: index)
+        result.data.push(1)
+      else:
+        if shape.open or shape.parent != "":
+          result.data.push(if shape.open then: 80 else: 79)
+          if shape.parent == "":
+            result.data.push(0)
+          else:
+            result.data.push(1)
+            unsigned(~result.data, index_of(index.heaps, shape.parent))
+        result.data.push(95)
+        unsigned(~result.data, shape.fields.len())
+        for field in shape.fields:
+          value_type(~result.data, field.ty, index: index)
+          result.data.push(if field.mutable then: 1 else: 0)
+    result.count += 1
+  result
+
+pub fn signature_index(~types: Types, bytes: Bytes) -> i32
+  let previous = types.signatures[bytes] ?? -1
+  if previous >= 0:
+    return previous
+  let id = types.count
+  types.signatures[bytes] = id
+  types.data.extend(bytes)
+  types.count += 1
+  id

@@ -1,0 +1,16 @@
+trait Stop
+  resume fn stop(self) -> i32
+
+trait Loan
+  fn close(self): Stop -> i32
+
+obj Bad {}
+impl Loan for Bad
+  fn close(self): Stop -> i32 = Stop::stop()
+
+pub fn main(): Stop -> i32
+  with Loan = Bad {}
+    try
+      42
+    finally:
+      Loan::close()

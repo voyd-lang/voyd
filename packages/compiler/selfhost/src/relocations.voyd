@@ -1,0 +1,98 @@
+//! Read the instruction subset emitted by Voyd and the trusted runtime
+//! assembler. Only direct function operands need relocation. Table indices,
+//! static type indices and data segment indices stay fixed.
+use src::binary::leb
+use src::source::decimal
+
+pub obj References { calls: Array<i32>, segments: i32 }
+
+// A program is a sequence of length-prefixed bodies, without the count.
+// The individual runtime bodies already had their prefix removed.
+pub fn references(bytes: Bytes, { program: bool }) -> References
+  var result = References { calls: [], segments: 0 }
+  var pos = 0
+  while pos < bytes.len():
+    var end = bytes.len()
+    if program:
+      let length = leb(bytes, ~pos)
+      end = pos + length
+    var locals = leb(bytes, ~pos)
+    while locals > 0:
+      skip(bytes, ~pos)
+      value_type(bytes, ~pos)
+      locals -= 1
+    while pos < end:
+      let op = bytes.at(pos)
+      pos += 1
+      if op == 16 or op == 18 or op == 210: // call, return_call, ref.func
+        result.calls.push(pos)
+        skip(bytes, ~pos)
+        continue
+      if (op >= 69 and op <= 196) or op <= 1 or op == 5 or op == 11 or op == 15 or op == 26 or op == 27 or op == 209 or op == 211 or op == 212:
+        continue
+      if (op >= 32 and op <= 38) or op == 65 or op == 66 or op == 12 or op == 13 or op == 208 or op == 213 or op == 214:
+        skip(bytes, ~pos)
+        continue
+      if
+        op >= 2 and op <= 4: value_type(bytes, ~pos)
+        op == 14: // br_table includes its default target
+          var slots = leb(bytes, ~pos) + 1
+          while slots > 0:
+            skip(bytes, ~pos)
+            slots -= 1
+        op == 17 or op == 19: // call_indirect, return_call_indirect
+          skip(bytes, ~pos)
+          skip(bytes, ~pos)
+        op == 28:
+          var items = leb(bytes, ~pos)
+          while items > 0:
+            value_type(bytes, ~pos)
+            items -= 1
+        op == 67: pos += 4
+        op == 68: pos += 8
+        op == 251: gc(~result, bytes, ~pos)
+        op == 252:
+          let sub = leb(bytes, ~pos)
+          if
+            sub == 9: segment(~result, bytes, ~pos)
+            sub == 16: skip(bytes, ~pos)
+            else: panic("Unexpected bulk instruction " + decimal(sub))
+        else: panic("Unexpected instruction " + decimal(op))
+    assert(pos == end and bytes.at(pos - 1) == 11)
+  result
+
+// LEB values can be signed, unsigned or full-width i64 constants. No
+// integer conversion is necessary to locate the following instruction.
+fn skip(bytes: Bytes, ~pos: i32) -> void
+  while bytes.at(pos) >= 128:
+    pos += 1
+  pos += 1
+
+fn value_type(bytes: Bytes, ~pos: i32) -> void
+  if bytes.at(pos) == 99 or bytes.at(pos) == 100:
+    pos += 1
+  skip(bytes, ~pos)
+
+fn segment(~result: References, bytes: Bytes, ~pos: i32) -> void
+  let count = leb(bytes, ~pos) + 1
+  if count > result.segments:
+    result.segments = count
+
+fn gc(~result: References, bytes: Bytes, ~pos: i32) -> void
+  let op = leb(bytes, ~pos)
+  if op == 15 or (op >= 26 and op <= 30):
+    return
+  if op == 24 or op == 25: // br_on_cast and br_on_cast_fail
+    pos += 1
+    skip(bytes, ~pos)
+    skip(bytes, ~pos)
+    skip(bytes, ~pos)
+    return
+  if op > 23:
+    panic("Unexpected GC instruction " + decimal(op))
+  skip(bytes, ~pos) // type index or heap type
+  if op == 9 or op == 18: // array.new_data or array.init_data
+    segment(~result, bytes, ~pos)
+    return
+  if (op >= 2 and op <= 5) or op == 8 or op == 10 or op == 17 or op == 19:
+    skip(bytes, ~pos)

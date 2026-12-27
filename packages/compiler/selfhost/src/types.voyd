@@ -1,0 +1,476 @@
+//! Intern closed types in declaration order. Reserve the nominal identity
+//! before walking fields so that recursive objects and arrays can refer back.
+use src::diagnostics::{ DiagnosticCode, Issue, error }
+use src::ids::{ DeclarationId, ModuleId, SymbolId, TypeId, declaration_id, type_id }
+use src::keys::validate_key
+use src::kinds::{ DeclKind, TypeKind, type_category }
+use src::method_symbols::{ MethodSymbols, method_symbols }
+use src::modules::{ Graph, resolve, type_index }
+use src::names::{
+  after, applied, base_name, bind_names, decode_label, encode_label, field_key, has_base, leaf,
+  parent, primitive, row_spec, substitute, type_args
+}
+use src::relations::{ pattern, supported }
+use src::source::{ Span, decimal, has_name, part, prefix }
+use src::specializations::{ Specializations, remember_type, specializations, specialized }
+use src::tree::has_attribute
+use src::type_text::type_text
+
+pub obj Field { name: String, ty: String, optional: bool, visible: bool, doc: String }
+
+pub obj TypeDescriptor {
+  id: String, kind: TypeKind, name: String, origin: i32, doc: String,
+  args: Array<String>, fields: Array<Field>, variants: Array<String>,
+  parents: Array<String>, equality: i32, hash: i32,
+  canonical: String, representation: String, reader: i32, writer: i32
+}
+
+// The inspection wire format retains its original names and string fields.
+pub obj TypeInfo {
+  id: String, kind: String, name: String, origin: i32, doc: String,
+  args: Array<String>, fields: Array<Field>, variants: Array<String>,
+  parents: Array<String>, equality: i32, hash: i32,
+  canonical: String, representation: String, reader: i32, writer: i32
+}
+
+pub fn type_info(info: TypeDescriptor) -> TypeInfo
+  TypeInfo {
+    id: info.id, kind: type_category(info.kind), name: info.name, origin: info.origin,
+    doc: info.doc, args: info.args, fields: info.fields, variants: info.variants,
+    parents: info.parents, equality: info.equality, hash: info.hash, canonical: info.canonical,
+    representation: info.representation, reader: info.reader, writer: info.writer
+  }
+
+pub obj Types {
+  graph: Graph, methods: MethodSymbols, order: Array<TypeDescriptor>, table: Dict<String, i32>,
+  applications: Specializations<TypeId>,
+  shapes: Array<String>, aliases: Dict<String, String>, requirements: Dict<i32, i32>, diagnostics: Array<Issue>, depth: i32
+}
+
+pub fn types_for(graph: Graph) -> Types
+  var types = Types {
+    graph, methods: method_symbols(graph), applications: specializations<TypeId>(), order: [], shapes: [], table: Dict<String, i32>(), aliases: Dict<String, String>(),
+    requirements: Dict<i32, i32>(), diagnostics: graph.diagnostics, depth: 0
+  }
+  for id in ["void", "bool", "i32", "i64", "u32", "u64", "f32", "f64", "String", "never"]:
+    let info = descriptor(id, kind: TypeKind::Primitive {}, name: id)
+    put_type(~types, info)
+  types
+
+pub fn descriptor(id: String, { kind: TypeKind, name: String, origin: i32 = -1, args: Array<String> = [] }) -> TypeDescriptor
+  TypeDescriptor {
+    id, kind, name, origin, doc: "", args, fields: [], variants: [], parents: [],
+    equality: -1, hash: -1, canonical: "", representation: "", reader: -1, writer: -1
+  }
+
+pub fn put_type(~types: Types, info: TypeDescriptor) -> void
+  let existing = types.table[info.id] ?? -1
+  if existing < 0:
+    let id = type_id(types.order.len())
+    types.table[info.id] = id.index
+    types.order.push(info)
+    if info.origin >= 0 and not info.args.is_empty():
+      remember_type(~types.applications, declaration_id(info.origin), args: info.args, names: types.table, target: id)
+  else:
+    types.order[existing] = info
+
+pub fn type_at(types: Types, id: TypeId) -> TypeDescriptor = types.order.at(id.index)
+
+pub fn type_key(types: Types, id: TypeId) -> String = type_at(types, id).id
+
+pub fn describe(types: Types, id: String) -> TypeDescriptor
+  let index = types.table[id] ?? -1
+  if index >= 0:
+    let handle = type_id(index)
+    return type_at(types, handle)
+  descriptor(id, kind: TypeKind::Unknown {}, name: id)
+
+pub fn arguments_of(types: Types, key: String) -> Array<String>
+  let index = types.table[key] ?? -1
+  if index < 0:
+    return type_args(key)
+  let handle = type_id(index)
+  let info = type_at(types, handle)
+  if info.kind is TypeKind::Unknown or info.kind is TypeKind::Record or info.kind is TypeKind::Parameter:
+    return type_args(key)
+  info.args
+
+pub fn has_parameter(types: Types, id: String) -> bool
+  if describe(types, id).kind is TypeKind::Parameter:
+    return true
+  if prefix(id, "~") or prefix(id, "?"):
+    return has_parameter(types, after(id, 1))
+  for arg in arguments_of(types, id):
+    let key = field_key(arg)
+    let ty = if key == "" then: arg else: after(arg, key.byte_len() + 1)
+    if has_parameter(types, ty):
+      return true
+  false
+
+pub fn fail(~types: Types, span: Span, { message: String, code: DiagnosticCode = DiagnosticCode::Type {} }) -> void
+  if types.diagnostics.len() == 0:
+    types.diagnostics.push(error(span, code: code, message: message))
+
+pub fn nominal_key(g: Graph, declaration: DeclarationId) -> String
+  g.nominals.at(declaration.index)
+
+// Prefer the bound declaration for closed receivers. Static calls and
+// speculative hints can still refer to an unapplied type.
+pub fn has_origin(types: Types, name: String, { declaration: DeclarationId }) -> bool
+  let index = types.table[name] ?? -1
+  if index >= 0:
+    let handle = type_id(index)
+    let origin = type_at(types, handle).origin
+    if origin >= 0:
+      return declaration.index == origin
+  has_base(name, nominal_key(types.graph, declaration))
+
+pub fn type_for(~types: Types, raw: String, {
+  module: String, span: Span, bindings: Dict<String, String> = Dict<String, String>()
+}) -> String
+  if raw == "" or primitive(raw) or raw == "~self":
+    return raw
+  if types.diagnostics.len() > 0:
+    return "never"
+  if bindings.contains(raw):
+    return bindings[raw] ?? "never"
+  if types.depth >= 96:
+    fail(~types, span, message: "Recursive type definition exceeds the specialization limit")
+    return "never"
+  let depth = types.depth
+  try
+    types.depth = depth + 1
+    resolve_type(~types, raw, module: module, span: span, bindings: bindings)
+  finally:
+    types.depth = depth
+
+fn resolve_type(~types: Types, raw: String, { module: String, span: Span, bindings: Dict<String, String> }) -> String
+  if prefix(raw, "~") or prefix(raw, "?"):
+    let marker = part(raw, start: 0, end: 1)
+    return marker + type_for(~types, after(raw, 1), module: module, span: span, bindings: bindings)
+  let name = base_name(raw)
+  let path = resolve(types.graph, ModuleId { path: module }, name: name)
+  let child = qualified_variant(~types, raw, path: path, module: module, span: span, bindings: bindings)
+  if child != "":
+    return child
+  var args = Array<String>()
+  var fields = Array<Field>()
+  for part_name in type_args(raw):
+    var item = part_name
+    var label = ""
+    if name == "#record" or name == "#fn":
+      let key = field_key(item)
+      if key != "" and not prefix(after(item, key.byte_len() + 1), ":"):
+        label = key
+        item = after(item, key.byte_len() + 1)
+    let ty = type_for(~types, item, module: module, span: span, bindings: bindings)
+    if name == "#record":
+      var optional = false
+      let length = label.byte_len()
+      if length > 0 and label.to_bytes().at(length - 1) == 63:
+        optional = true
+        label = part(label, start: 0, end: length - 1)
+      fields.push(Field { name: decode_label(label), ty, optional, visible: true, doc: "" })
+    else:
+      args.push(if label == "" then: ty else: label + ":" + ty)
+  if name == "#record":
+    return structural(~types, fields)
+  if name == "#fn":
+    let raw_row = row_spec(raw)
+    let row = resolve_row(~types, type_args(raw_row), explicit: raw_row != "", module: module, span: span, bindings: bindings)
+    return compound(~types, name, args: args, row: row)
+  if name == "#tuple" or name == "#union" or name == "#intersection":
+    if name == "#union":
+      for member in args:
+        if not (describe(types, member).kind is TypeKind::Object | TypeKind::Union | TypeKind::Parameter):
+          fail(~types, span, message: "Union variants must be nominal objects")
+          return "never"
+    let result = compound(~types, name, args: args)
+    if name == "#intersection":
+      let combined = describe(types, result)
+      for arg in args:
+        for field in describe(types, arg).fields:
+          let i = field_index(combined, field.name)
+          if i >= 0:
+            let first = combined.fields.at(i)
+            if first.ty != field.ty or first.optional != field.optional:
+              fail(~types, span, message: "Conflicting intersection field " + field.name)
+    return result
+  let index = type_index(types.graph, path)
+  if index < 0:
+    let closed = applied(name, args)
+    if types.table.contains(closed):
+      return closed
+    fail(~types, span, code: DiagnosticCode::Resolve {}, message: "Unknown type " + name)
+    return "never"
+  instantiate(~types, declaration_id(index), args: args, span: span)
+
+// A variant can be named directly or imported through a specialized
+// alias. Instantiate the visible owner, then project its actual member.
+pub fn qualified_variant(~types: Types, raw: String, {
+  path: SymbolId, module: String, span: Span, bindings: Dict<String, String>
+}) -> String
+  let qualifier = parent(raw)
+  var index = -1
+  if qualifier != "":
+    index = type_index(types.graph, resolve(types.graph, ModuleId { path: module }, name: base_name(qualifier)))
+  let imported = index < 0
+  if imported:
+    if path.key == "" or path.key == base_name(raw):
+      return ""
+    index = type_index(types.graph, SymbolId { key: parent(path.key) })
+    if index < 0:
+      return ""
+  let d = types.graph.declarations.at(index)
+  if not (d.kind is DeclKind::Alias) and not (d.kind is DeclKind::Union):
+    return ""
+  // Ordinary type and function names never need an argument list here.
+  let member = if imported then: leaf(path.key) else: base_name(leaf(raw))
+  let owner_args = type_args(qualifier)
+  let arguments = if owner_args.is_empty() then: type_args(raw) else: owner_args
+  if d.generics.names.len() != arguments.len():
+    return ""
+  var args = Array<String>()
+  for arg in arguments:
+    args.push(type_for(~types, arg, module: module, span: span, bindings: bindings))
+  let family = instantiate(~types, declaration_id(index), args: args, span: span)
+  let info = describe(types, family)
+  // Only a union declaration gives its members qualified names. A type
+  // alias can forward those names, but cannot create them for a bare sum.
+  if info.origin < 0 or not (types.graph.declarations.at(info.origin).kind is DeclKind::Union):
+    return ""
+  for ty in info.variants:
+    if leaf(base_name(ty)) == member:
+      return ty
+  ""
+
+pub fn structural(~types: Types, fields: Array<Field>) -> String
+  var members = Array<String>()
+  for field in fields:
+    let marker = if field.optional then: "?:" else: ":"
+    members.push(encode_label(field.name) + marker + field.ty)
+  let id = applied("#record", members)
+  if not types.table.contains(id):
+    var info = descriptor(id, kind: TypeKind::Record {}, name: id)
+    info.fields = fields
+    put_type(~types, info)
+  id
+
+pub fn resolve_row(~types: Types, names: Array<String>, {
+  explicit: bool, module: String, span: Span, bindings: Dict<String, String>
+}) -> String
+  if not explicit:
+    return ""
+  var effects = Array<String>()
+  for raw in names:
+    let ty = if raw == "#open" then: "open" else: type_for(~types, raw, module: module, span: span, bindings: bindings)
+    if raw != "#open" and (not (describe(types, ty).kind is TypeKind::Trait) or base_name(ty) == "#intersection"):
+      fail(~types, span, code: DiagnosticCode::Effect {}, message: "Effect row requires traits")
+    if not has_name(effects, ty):
+      effects.push(ty)
+  applied("#row", effects)
+
+// A function value gets the concrete effects of this specialization.
+// An explicit closed row stays fixed even when the body uses fewer effects.
+pub fn value_row(row: String, effects: Array<String>) -> String
+  let bounds = type_args(row)
+  if row != "" and not has_name(bounds, "open"):
+    return row
+  var inferred = Array<String>()
+  for bound in bounds:
+    if bound != "open":
+      inferred.push(bound)
+  for effect in effects:
+    if not has_name(inferred, effect):
+      inferred.push(effect)
+  applied("#row", inferred)
+
+pub fn compound(~types: Types, name: String, { args: Array<String>, row: String = "" }) -> String
+  var parts = args
+  if name == "#union":
+    parts = []
+    for arg in args:
+      let nested = describe(types, arg)
+      let items = if nested.name == "#union" then: nested.variants else: [arg]
+      for member in items:
+        if not has_name(parts, member):
+          parts.push(member)
+    if parts.len() == 1:
+      return parts.at(0)
+  if row != "":
+    parts = [row]
+    parts.extend(args)
+  let id = applied(name, parts)
+  if types.table.contains(id):
+    return id
+  let kind: TypeKind = if
+    name == "#tuple": TypeKind::Tuple {}
+    name == "#fn": TypeKind::Function {}
+    name == "#intersection": TypeKind::Trait {}
+    else: TypeKind::Union {}
+  let inputs = if kind is TypeKind::Union then: parts else: args
+  var info = descriptor(id, kind: kind, name: name, args: inputs)
+  if kind is TypeKind::Union:
+    for arg in inputs:
+      let nested = describe(types, arg)
+      let members = if nested.kind is TypeKind::Union then: nested.variants else: [arg]
+      for member in members:
+        if not has_name(info.variants, member):
+          info.variants.push(member)
+  if kind is TypeKind::Trait:
+    for arg in args:
+      let member = describe(types, arg)
+      info.parents.push(arg)
+      for field in member.fields:
+        if field_index(info, field.name) < 0:
+          info.fields.push(field)
+  if kind is TypeKind::Tuple:
+    var i = 0
+    while i < args.len():
+      info.fields.push(Field { name: decimal(i), ty: args.at(i), optional: false, visible: true, doc: "" })
+      i += 1
+  put_type(~types, info)
+  id
+
+pub fn instantiate(~types: Types, declaration: DeclarationId, { args: Array<String>, span: Span }) -> String
+  let index = declaration.index
+  if not args.is_empty():
+    let found = specialized(types.applications, declaration, args: args, names: types.table)
+    if found >= 0:
+      let handle = type_id(found)
+      return type_key(types, handle)
+  let d = types.graph.declarations.at(index)
+  let key = nominal_key(types.graph, declaration)
+  let id = applied(key, args)
+  if types.table.contains(id):
+    return id
+  if types.aliases.contains(id):
+    let existing = types.aliases[id] ?? ""
+    if existing == "":
+      fail(~types, span, message: "Recursive type alias " + d.name)
+      return "never"
+    return existing
+  if args.len() != d.generics.names.len():
+    fail(~types, span, message: "Expected " + decimal(d.generics.names.len()) + " type arguments for " + d.name)
+    return "never"
+  if key == "Dict" or key == "Set":
+    validate_key(~types, args.at(0), span: span)
+  let bindings = bind_names(d.generics.names, args)
+  if not types.graph.trusted.contains(d.module):
+    var i = 0
+    for raw in d.generics.bounds:
+      let arg = args.at(i)
+      i += 1
+      if raw != "" and not (describe(types, arg).kind is TypeKind::Parameter):
+        let bound = substitute(pattern(types.graph, d, raw: raw), bindings)
+        if not supported(types, arg, required: bound):
+          fail(~types, span, message: "Type argument " + type_text(arg) + " does not satisfy " + type_text(bound) + " required by " + d.name)
+          return "never"
+  let family = d.kind is DeclKind::Alias and (key == "Optional" or key == "Result")
+  if d.kind is DeclKind::Alias and not family:
+    // A nominal union may point back to itself through a variant's
+    // fields. Reserve the closed set before resolving those fields.
+    var reserved = ""
+    if base_name(d.result) == "#union":
+      var nominal = true
+      for member in type_args(d.result):
+        let origin = type_index(types.graph, resolve(types.graph, ModuleId { path: d.module }, name: base_name(member)))
+        if origin < 0 or not (types.graph.declarations.at(origin).kind is DeclKind::Object | DeclKind::Variant):
+          nominal = false
+      if nominal:
+        reserved = substitute(pattern(types.graph, d, raw: d.result), bindings)
+    types.aliases[id] = reserved
+    let actual = type_for(~types, d.result, module: d.module, span: d.span, bindings: bindings)
+    if base_name(d.result) == "#record" and types.diagnostics.len() == 0:
+      // Reuse the structural layout, retaining a distinct descriptor for
+      // this spelling so two aliases can have independent documentation.
+      var layout = describe(types, actual)
+      layout.id = id
+      layout.name = d.name
+      layout.doc = d.doc
+      var i = 0
+      for param in d.params:
+        var field = layout.fields.at(i)
+        field.doc = param.doc
+        layout.fields[i] = field
+        i += 1
+      put_type(~types, layout)
+      types.aliases[id] = id
+      return id
+    types.aliases[id] = actual
+    return actual
+  let kind: TypeKind = if
+    d.kind is DeclKind::Union or family: TypeKind::Union {}
+    d.kind is DeclKind::Trait: TypeKind::Trait {}
+    has_attribute(d, "intrinsic"): TypeKind::Builtin {}
+    else: TypeKind::Object {}
+  var info = descriptor(id, kind: kind, name: d.name, args: args, origin: index)
+  info.doc = d.doc
+  put_type(~types, info)
+  if kind is TypeKind::Union:
+    if family:
+      for variant in type_args(d.result):
+        let member = type_for(~types, variant, module: d.module, span: d.span, bindings: bindings)
+        info.variants.push(member)
+    else:
+      for name in d.body.labels:
+        let child = type_index(types.graph, SymbolId { key: d.module + "::" + d.name + "::" + name })
+        if child >= 0:
+          let member = instantiate(~types, declaration_id(child), args: args, span: span)
+          info.variants.push(member)
+  if kind is TypeKind::Trait and d.result != "":
+    let parent_id = type_for(~types, d.result, module: d.module, span: span, bindings: bindings)
+    let supertype = describe(types, parent_id)
+    info.parents = if supertype.name == "#intersection" then: supertype.args else: [parent_id]
+    info.fields = supertype.fields
+  if kind is TypeKind::Object:
+    for field in d.params:
+      let ty = type_for(~types, field.ty, module: d.module, span: field.span, bindings: bindings)
+      info.fields.push(Field { name: field.name, ty, optional: field.optional, visible: field.visible, doc: field.doc })
+  put_type(~types, info)
+  id
+
+pub fn field_index(info: TypeDescriptor, name: String) -> i32
+  var i = 0
+  while i < info.fields.len():
+    if info.fields.at(i).name == name:
+      return i
+    i += 1
+  -1
+
+pub fn library_type(~types: Types, name: String, { args: Array<String>, span: Span }) -> String
+  let key = applied(name, args)
+  if types.table.contains(key):
+    return key
+  type_for(~types, key, module: "std::prelude", span: span)
+
+pub fn assignable(types: Types, actual: String, { expected: String }) -> bool
+  if expected == "" or actual == expected or actual == "never":
+    return true
+  let to = describe(types, expected)
+  if to.kind is TypeKind::Union:
+    if has_name(to.variants, actual):
+      return true
+    let from = describe(types, actual)
+    if from.kind is TypeKind::Union:
+      for member in from.variants:
+        if not has_name(to.variants, member):
+          return false
+      return true
+  if to.kind is TypeKind::Record:
+    let from = describe(types, actual)
+    if not (from.kind is TypeKind::Object) and not (from.kind is TypeKind::Record):
+      return false
+    for field in to.fields:
+      let i = field_index(from, field.name)
+      if i < 0:
+        if not field.optional:
+          return false
+      else:
+        let source = from.fields.at(i)
+        if not source.visible and actual != expected:
+          return false
+        if source.ty != field.ty or source.optional != field.optional:
+          return false
+    return true
+  false

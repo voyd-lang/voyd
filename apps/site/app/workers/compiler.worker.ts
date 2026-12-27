@@ -1,36 +1,32 @@
-import { createSdk } from "@voyd-lang/sdk/browser";
+import { loadSelfHostedCompiler } from "@voyd-lang/sdk/selfhost/browser";
+import compilerUrl from "@voyd-lang/sdk/selfhost/compiler.wasm?url";
+import runtimeUrl from "@voyd-lang/sdk/selfhost/runtime.wasm?url";
+import { createSession } from "../playground/program";
+import type { Inbound, Outbound } from "../playground/protocol";
 
-type Inbound = { id: number; code: string };
-type Outbound =
-  | { id: number; ok: true; wasm: Uint8Array }
-  | { id: number; ok: false; error: string };
+// A failed network request is reported to the caller and may be retried.
+let session: Promise<ReturnType<typeof createSession>> | undefined;
 
-// Signal readiness so the main thread can queue messages safely
-self.postMessage({ type: "ready" });
+function loadSession() {
+  return loadSelfHostedCompiler({ compilerUrl, runtimeUrl }).then(
+    createSession,
+    (error) => {
+      session = undefined;
+      throw error;
+    },
+  );
+}
 
-// The worker handles successive editor updates, so retain dependency semantics
-// for the worker lifetime instead of allocating a one-shot SDK per message.
-const sdk = createSdk({ compilerCache: "memory" });
-
-self.addEventListener("message", async (event: MessageEvent<Inbound>) => {
-  const { id, code } = event.data || {};
+self.addEventListener("message", async ({ data }: MessageEvent<Inbound>) => {
   try {
-    const program = await sdk.compile({ source: code });
-    if (!program.success) {
-      const message = program.diagnostics
-        .map((diagnostic) => diagnostic.message)
-        .join("\n");
-      throw new Error(message);
-    }
-
-    const message: Outbound = { id, ok: true, wasm: program.wasm };
-    (self as unknown as Worker).postMessage(message);
-  } catch (err) {
-    const message: Outbound = {
-      id,
-      ok: false,
-      error: err instanceof Error ? err.message : String(err),
-    };
-    (self as unknown as Worker).postMessage(message);
+    const run = await (session ??= loadSession());
+    const response = await run(data.request);
+    self.postMessage({ id: data.id, response } satisfies Outbound);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    self.postMessage({
+      id: data.id,
+      response: { kind: "failure", problems: [{ message }], output: "" },
+    } satisfies Outbound);
   }
 });

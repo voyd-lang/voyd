@@ -1,0 +1,170 @@
+trait Scale
+  fn bump(~self) -> void
+  fn mark(self) -> i32
+
+impl Scale for i32
+  fn bump(~self) -> void
+    self += 1
+  fn mark(self) -> i32
+    self
+
+impl Scale for f64
+  fn bump(~self) -> void
+    self += 2.0
+  fn mark(self) -> i32
+    self.to_i32() * 10
+
+fn replace(~item: Scale) -> void
+  item = 3.0
+
+pub fn scalar() -> i32
+  var item: Scale = 5
+  let first = item
+  item.bump()
+  let second = item
+  replace(~item)
+  item.bump()
+  item.mark() + second.mark() + first.mark()
+
+trait Kind
+  fn code(self) -> i32
+
+union Link
+  Start { priv id: i32 }
+  End
+
+impl Kind for Link
+  fn code(self) -> i32
+    1
+
+impl Kind for Link::Start
+  fn code(self) -> i32
+    2
+
+fn code(value: Kind) -> i32
+  value.code()
+
+pub fn family() -> i32
+  let one = Link::Start { id: 2 }
+  let all: Link = one
+  code(one) * 10 + code(all)
+
+trait Read
+  fn read(self) -> i32
+
+trait Change
+  fn bump(~self) -> void
+
+obj Counter { priv value: i32 }
+
+impl Read for Counter
+  fn read(self) -> i32 = self.value
+
+impl Change for Counter
+  fn bump(~self) -> void
+    self.value += 1
+
+type View = Read & Change & { value: i32 }
+
+fn advance(~counter: View) -> void
+  counter.bump()
+  counter.value += 1
+
+trait Double
+  fn double(self) -> i32
+
+impl Double for Read
+  fn double(self) -> i32
+    self.read() + self.read()
+
+pub fn mixed() -> i32
+  var item: View = Counter { value: 20 }
+  let before = item
+  advance(~item)
+  let fields = { ...item }
+  before.read() + fields.value
+
+pub fn nested() -> i32
+  let item: View = Counter { value: 21 }
+  let base: Read = item
+  let next: Double = base
+  next.double()
+
+obj Box { priv item: Counter }
+
+impl Change for Box
+  fn bump(~self) -> void
+    self.item.bump()
+
+pub fn projected() -> i32
+  var box: Change & { item: Read } = Box { item: Counter { value: 20 } }
+  let first = box.item
+  box.bump()
+  box.bump()
+  first.read() + box.item.read()
+
+trait Tag
+  fn mark(self) -> i32
+
+obj Token { priv value: i32 }
+
+impl Tag for Token
+  fn mark(self) -> i32 = self.value
+
+impl Read for Token & Tag
+  fn read(self) -> i32 = self.mark()
+
+obj Envelope { priv token: Token & Read }
+
+impl Read for Envelope
+  fn read(self) -> i32 = self.token.read()
+
+pub fn rewritten() -> i32
+  let tagged: Token & Tag = Token { value: 20 }
+  let token: Token & Read = tagged
+  var outer: Read & { token: Token } = Envelope { token }
+  let original = outer
+  outer.token = Token { value: 22 }
+  original.read() + outer.read()
+
+trait Advance
+  fn step(~self) -> ~self
+  fn read(self) -> i32
+
+impl Advance for Counter
+  fn step(~self) -> ~self
+    self.value += 1
+  fn read(self) -> i32 = self.value
+
+pub fn installed() -> i32
+  with Advance = Counter { value: 41 }
+    let result = Advance::step()
+    Advance::read()
+
+fn choose(flag: i32)
+  let initial = Counter { value: 20 }
+  let erased: Read = Counter { value: 22 }
+  if flag == 0:
+    return initial
+  let ignored =
+    with Advance = initial
+      if Advance::read() == 20 and flag == 1:
+        return initial
+      if flag == 2:
+        return erased
+      0
+  erased
+
+pub fn joined_returns() -> i32
+  let both = [choose(0), choose(1), choose(2), choose(3)]
+  assert(both.at(0).read() == 20 and both.at(3).read() == 22)
+  both.at(1).read() + both.at(2).read()
+
+pub fn joined_values() -> i32
+  let a = Counter { value: 20 }
+  let b: Read = Counter { value: 22 }
+  let choice = if true then: a else: b
+  let items = [a, choice, b]
+  let pair = (items.at(0), Counter { value: 22 })
+  let viewed: (Read, Read) = pair
+  viewed.0.read() + viewed.1.read()

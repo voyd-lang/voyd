@@ -1,0 +1,22 @@
+revision,experiment,case,target,category,cpu_percent,sampled_bytes_per_request
+d5fe8f34,delivery-observed,mixed,voyd,other,11.4,534
+d5fe8f34,delivery-observed,mixed,voyd,Node HTTP and streams,61.5,6034
+d5fe8f34,delivery-observed,mixed,voyd,body and JSON input,4.1,927
+d5fe8f34,delivery-observed,mixed,voyd,SDK routing and HTTP conversion,4.4,1353
+d5fe8f34,delivery-observed,mixed,voyd,scalar invocation,1.3,486
+d5fe8f34,delivery-observed,mixed,voyd,tasks,1,1001
+d5fe8f34,delivery-observed,mixed,voyd,invocation,0.1,29
+d5fe8f34,delivery-observed,mixed,voyd,effects and resumption,2.7,1506
+d5fe8f34,delivery-observed,mixed,voyd,customer lookup,4.9,713
+d5fe8f34,delivery-observed,mixed,voyd,bridge,0.1,41
+d5fe8f34,delivery-observed,mixed,voyd,cancellation,1.1,158
+d5fe8f34,delivery-observed,mixed,voyd,Wasm wrappers,1.2,0
+d5fe8f34,delivery-observed,mixed,voyd,Wasm,3.7,0
+d5fe8f34,delivery-observed,mixed,voyd,SDK listener,1.9,1337
+d5fe8f34,delivery-observed,mixed,voyd,DTO,0.2,14
+d5fe8f34,delivery-observed,mixed,voyd,GC,0.4,0
+d5fe8f34,delivery-observed,mixed,javascript,other,11.6,417
+d5fe8f34,delivery-observed,mixed,javascript,Node HTTP and streams,70.9,6303
+d5fe8f34,delivery-observed,mixed,javascript,JS application,10.3,2901
+d5fe8f34,delivery-observed,mixed,javascript,customer lookup,5.2,392
+d5fe8f34,delivery-observed,mixed,javascript,GC,1.9,0

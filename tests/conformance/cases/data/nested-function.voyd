@@ -1,0 +1,7 @@
+use std::meta::shape_of
+
+type Envelope = { items: Array<{ callback: fn(i32) -> i32 }> }
+
+pub fn main() -> i32
+  let description = shape_of<Envelope>()
+  0

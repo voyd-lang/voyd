@@ -16,6 +16,9 @@ await mkdir(targetDir, { recursive: true });
 
 await Promise.all(
   syntaxFiles.map((filename) =>
-    copyFile(path.resolve(sourceDir, filename), path.resolve(targetDir, filename)),
+    copyFile(
+      path.resolve(sourceDir, filename),
+      path.resolve(targetDir, filename),
+    ),
   ),
 );

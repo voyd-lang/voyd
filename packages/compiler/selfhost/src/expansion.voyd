@@ -1,0 +1,100 @@
+//! A type argument can move between parameters on a recursive edge. A
+//! cycle is infinite only if some step also wraps it in a new constructor.
+//! Build this graph symbolically before opening any recursive fields.
+use src::ids::{ ModuleId, SymbolId }
+use src::kinds::DeclKind
+use src::modules::{ Graph, resolve, type_index }
+use src::names::{ after, base_name, field_key, row_spec, type_args }
+use src::source::{ Span, decimal, prefix }
+use src::tree::Decl
+use src::types::{ Types, fail }
+
+obj Edge { from: String, to: String, span: Span }
+obj Flow { next: Dict<String, Array<String>>, growth: Array<Edge> }
+obj Site { decl: Decl, origin: i32, span: Span }
+
+pub fn finite_types(~types: Types) -> void
+  let g = types.graph
+  var flow = Flow { next: Dict<String, Array<String>>(), growth: [] }
+  var index = -1
+  for d in g.declarations:
+    index += 1
+    if g.trusted.contains(d.module) or d.generics.names.len() == 0:
+      continue
+    if not (d.kind is DeclKind::Object | DeclKind::Alias | DeclKind::Variant | DeclKind::Trait | DeclKind::Union):
+      continue
+    let origin = if d.kind is DeclKind::Variant then: type_index(g, SymbolId { key: d.module + "::" + d.owner }) else: index
+    var site = Site { decl: d, origin, span: d.span }
+    for bound in d.generics.bounds:
+      collect(~flow, g, site: site, ty: bound)
+    if d.kind is DeclKind::Alias or d.kind is DeclKind::Trait:
+      collect(~flow, g, site: site, ty: d.result)
+    for field in d.params:
+      site.span = field.span
+      collect(~flow, g, site: site, ty: field.ty)
+  for edge in flow.growth:
+    if connected(flow, edge):
+      fail(~types, edge.span, message: "Unbounded recursive specialization of a generic type")
+      return
+
+fn connected(flow: Flow, edge: Edge) -> bool
+  var pending = [edge.to]
+  var i = 0
+  var seen = Set<String>()
+  while i < pending.len():
+    let node = pending.at(i)
+    i += 1
+    if node == edge.from:
+      return true
+    if seen.contains(node):
+      continue
+    seen.insert(node)
+    let successors = flow.next[node] ?? Array<String>()
+    pending.extend(successors)
+  false
+
+fn collect(~flow: Flow, g: Graph, { site: Site, ty: String }) -> void
+  let args = type_args(ty)
+  if args.len() == 0:
+    return
+  var target = type_index(g, resolve(g, ModuleId { path: site.decl.module }, name: base_name(ty)))
+  if target >= 0 and g.declarations.at(target).kind is DeclKind::Variant:
+    let d = g.declarations.at(target)
+    target = type_index(g, SymbolId { key: d.module + "::" + d.owner })
+  var i = 0
+  for raw in args:
+    let arg = component(raw)
+    if target >= 0:
+      let to = decimal(target) + "." + decimal(i)
+      connect(~flow, site, to: to, ty: arg, grows: false)
+    collect(~flow, g, site: site, ty: arg)
+    i += 1
+  let row = row_spec(ty)
+  if row != "":
+    collect(~flow, g, site: site, ty: row)
+
+// A union is a set. Repeating T | End reaches a fixed point, while
+// T | Link<T> still grows through Link.
+fn connect(~flow: Flow, site: Site, { to: String, ty: String, grows: bool }) -> void
+  var i = 0
+  for name in site.decl.generics.names:
+    if ty == name:
+      let from = decimal(site.origin) + "." + decimal(i)
+      var targets = flow.next[from] ?? Array<String>()
+      targets.push(to)
+      flow.next[from] = targets
+      if grows:
+        flow.growth.push(Edge { from, to, span: site.span })
+      return
+    i += 1
+  let nested = grows or base_name(ty) != "#union"
+  for arg in type_args(ty):
+    connect(~flow, site, to: to, ty: component(arg), grows: nested)
+  let row = row_spec(ty)
+  if row != "":
+    connect(~flow, site, to: to, ty: row, grows: nested)
+
+fn component(raw: String) -> String
+  let key = field_key(raw)
+  let ty = if key == "" then: raw else: after(raw, key.byte_len() + 1)
+  if prefix(ty, "~") or prefix(ty, "?") then: after(ty, 1) else: ty

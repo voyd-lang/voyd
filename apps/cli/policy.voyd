@@ -1,0 +1,112 @@
+//! Shared by the CLI, the standalone runner and the SDK limit checker.
+//! Only the binding generator executes this module. Applications supply data.
+
+use std::meta::{ Shape, shape_of }
+
+pub obj Policy {
+  grants?: Array<Grant>,
+  limits?: ExecutionLimits<i64>,
+  request?: Request
+}
+
+pub obj Request {
+  grants?: Array<Grant>,
+  limits?: ExecutionLimits<i64>
+}
+
+/// The file format uses a bare string or a selection tagged with "kind".
+pub union Grant
+  Name { value: String }
+  Select { value: Selection }
+
+pub union Selection
+  External {
+    external: String,
+    provider?: String,
+    capabilities?: Array<String>,
+    grants?: Array<String>
+  }
+  Adapter {
+    adapter: String,
+    functions?: Array<String>,
+    provider?: String,
+    capabilities?: Array<String>,
+    grants?: Array<String>
+  }
+
+/// A policy carries values. The generator uses the same fields for their rules.
+pub obj ExecutionLimits<T> {
+  /// Hard wall-clock deadline. Requires an isolated SDK worker.
+  timeout_ms?: T,
+  /// Cumulative child and detached task creations, excluding the root.
+  max_tasks?: T,
+  /// UTF-8 bytes delivered to the standard output operation.
+  max_output_bytes?: T
+}
+
+pub obj LimitRule {
+  min: i64,
+  max: i64,
+  http: bool
+}
+
+fn limit_rules() -> ExecutionLimits<LimitRule>
+  let budget = LimitRule { min: 0i64, max: 9007199254740991i64, http: true }
+  ExecutionLimits<LimitRule> {
+    timeout_ms: LimitRule { min: 1i64, max: 2147483647i64, http: false },
+    max_tasks: budget,
+    max_output_bytes: budget
+  }
+
+/// The first name is the preferred spelling in diagnostics.
+pub obj StandardGrant {
+  id: String,
+  names: Array<String>,
+  operations: Array<String>,
+  request: bool
+}
+
+// Exposing a new standard operation requires an explicit policy decision.
+// A clock grant retains its capability ID when delegated to a provider.
+fn standard_grants() -> Array<StandardGrant>
+  let sleep = operation("time.sleep", request: true)
+  let monotonic = operation("time.monotonic_now", request: true)
+  let system = operation("time.system_now", request: true)
+  let clock = qualified("time")
+  [
+    operation("input.read_line", alias: "input", request: false),
+    operation("output.write", alias: "output", request: true),
+    sleep,
+    monotonic,
+    system,
+    StandardGrant {
+      id: clock,
+      names: ["time", clock],
+      operations: [sleep.id, monotonic.id, system.id],
+      request: true
+    }
+  ]
+
+fn operation(name: String, { alias?: String, request: bool }) -> StandardGrant
+  let id = qualified(name)
+  let names = match alias
+    Some { value }: [value, name, qualified(value), id]
+    None: [name, id]
+  StandardGrant { id, names, operations: [id], request }
+
+fn qualified(name: String) -> String = "voyd.std." + name
+
+pub obj PolicyDefinition {
+  policy: Shape,
+  standard_grant: Shape,
+  grants: Array<StandardGrant>,
+  limits: ExecutionLimits<LimitRule>
+}
+
+pub fn policy_definition(): () -> PolicyDefinition
+  PolicyDefinition {
+    policy: shape_of<Policy>(),
+    standard_grant: shape_of<StandardGrant>(),
+    grants: standard_grants(),
+    limits: limit_rules()
+  }

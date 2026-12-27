@@ -1,0 +1,215 @@
+//! Editor facts follow the same transactional World as checking. A
+//! discarded overload cannot publish local bindings or a selected target.
+//! The one cursor probe can additionally see possible receivers from
+//! failed attempts, without making any of them a resolved reference.
+use src::context::{ Target, World }
+use src::contracts::method_visible
+use src::ids::declaration_id
+use src::kinds::ExprKind
+use src::names::{ base_name, leaf, type_args }
+use src::selection::potential
+use src::source::{ Span, origin, prefix }
+use src::tree::Expr
+use src::type_text::short_type
+use src::types::{ Types, describe, field_index }
+
+pub obj LocalInfo {
+  span: Span, name: String, scope: Span, ty: String, nominal: Span,
+  parameter: bool, mutable: bool, source: Span
+}
+pub obj Inferred { span: Span, ty: String, nominal: Span }
+pub obj Use { span: Span, name: String, target: Span, receiver: Span }
+pub obj Member {
+  kind: String, name: String, ty: String, optional: bool, declaration: Span
+}
+pub obj Choices { matched: bool, members: Array<Member> }
+
+pub obj Frame { first_local: i32, end_local: i32, first_use: i32, end_use: i32 }
+
+pub obj Trace {
+  enabled: bool, active: bool, template: i32, scope: Span, member: Span,
+  locals: Array<LocalInfo>, references: Array<Use>, inferred: Array<Inferred>,
+  candidates: Ref<Choices>, selection: Choices, frames: Dict<Span, Frame>
+}
+
+let absent = origin("")
+
+pub fn observations(member?: Span) -> Trace
+  let empty = Choices { matched: false, members: [] }
+  Trace {
+    enabled: member is Some<Span>, active: false, template: -1, scope: absent,
+    member: member ?? absent, locals: [], references: [], inferred: [],
+    candidates: Ref(empty), selection: empty, frames: Dict<Span, Frame>()
+  }
+
+// Dependency replay admits only closed primitive bodies with explicit
+// results. They can have parameter names and calls, but no nested targets,
+// inferred result, record member or nonlocal type instantiation.
+pub fn frame(~trace: Trace, span: Span, { first_local: i32, first_use: i32 }) -> void
+  let end_local = trace.locals.len()
+  let end_use = trace.references.len()
+  if end_local > first_local or end_use > first_use:
+    trace.frames[span] = Frame { first_local, end_local, first_use, end_use }
+
+pub fn replay_frame(~trace: Trace, previous: Trace, { span: Span }) -> void
+  match previous.frames[span]
+    Some { value }:
+      let first_local = trace.locals.len()
+      let first_use = trace.references.len()
+      for i in value.first_local..<value.end_local:
+        trace.locals.push(previous.locals.at(i))
+      for i in value.first_use..<value.end_use:
+        trace.references.push(previous.references.at(i))
+      frame(~trace, span, first_local: first_local, first_use: first_use)
+    None: void
+
+pub fn enter_body(~w: World, target: Target) -> void
+  let d = target.decl
+  if target.origin >= 0:
+    // Generic declarations are inspected once with their own abstract
+    // parameters. Specializations chosen at call sites must not leak in.
+    w.trace.active = not w.types.graph.trusted.contains(d.module) and
+      (d.generics.names.is_empty() or w.trace.template == target.origin)
+  if not w.trace.active:
+    return
+  w.trace.scope = d.span
+  if target.origin < 0:
+    return
+  var i = -1
+  for p in d.params:
+    i += 1
+    record_local(~w, p.name, ty: target.params.at(i), span: p.span, parameter: true, mutable: p.mutable)
+
+pub fn record_local(~w: World, name: String, {
+  ty: String, span: Span, parameter: bool, mutable: bool, source?: Span, scope?: Span
+}) -> void
+  if name == "_" or prefix(name, "$"):
+    return
+  let base = base_name(ty)
+  let args = type_args(ty)
+  let text = if (base == "#tail" or base == "#resume") and args.len() == 2:
+    "fn(" + short_type(args.at(0)) + ") -> " + short_type(args.at(1))
+  else:
+    short_type(ty)
+  let definition = nominal(w.types, ty)
+  w.trace.locals.push(LocalInfo {
+    name, span, scope: scope ?? w.trace.scope, ty: text, nominal: definition, parameter, mutable, source: source ?? absent
+  })
+
+pub fn inferred(~w: World, target: Target) -> void
+  let d = target.decl
+  if d.result == "" and target.origin >= 0 and target.result != "never":
+    let definition = nominal(w.types, target.result)
+    w.trace.inferred.push(Inferred { span: d.name_span, ty: short_type(target.result), nominal: definition })
+
+fn nominal(types: Types, ty: String) -> Span
+  var info = describe(types, ty)
+  if base_name(ty) == "Optional" and not info.args.is_empty():
+    info = describe(types, info.args.at(0))
+  if info.origin < 0 then: absent else: types.graph.declarations.at(info.origin).name_span
+
+pub fn reference(~trace: Trace, span: Span, { name: String, target: Span }) -> void
+  if not prefix(name, "$"):
+    trace.references.push(Use { span, name, target, receiver: absent })
+
+pub fn resolved_call(~w: World, callee: Expr, { index: i32 }) -> void
+  if not w.trace.active:
+    return
+  let d = w.types.graph.declarations.at(index)
+  let name = base_name(leaf(callee.name))
+  if d.name == "init" and name != d.name:
+    return
+  if callee.kind is ExprKind::Field:
+    // The receiver may already contain a use with the same spelling.
+    let receiver = callee.items.at(0).span
+    w.trace.references.push(Use { span: callee.span, name, target: d.name_span, receiver })
+  else:
+    reference(~w.trace, callee.span, name: name, target: d.name_span)
+
+pub fn variant_use(~w: World, raw: String, { ty: String, span: Span }) -> void
+  let index = describe(w.types, ty).origin
+  if index >= 0:
+    let declaration = w.types.graph.declarations.at(index)
+    if base_name(leaf(raw)) == declaration.name:
+      reference(~w.trace, span, name: declaration.name, target: declaration.name_span)
+
+// A shorthand field is already a local declaration or reference. Giving
+// that single token a second rename target would change its meaning.
+pub fn field_use(~w: World, e: Expr, { index: i32, owner: i32 }) -> void
+  if owner < 0 or index >= e.label_spans.len():
+    return
+  let span = e.label_spans.at(index)
+  if span != e.items.at(index).span:
+    let name = e.labels.at(index)
+    let target = field_declaration(w.types, owner, name: name)
+    if target.file != "":
+      reference(~w.trace, span, name: name, target: target)
+
+pub fn argument_uses(~w: World, e: Expr, { index: i32, positions: Array<i32>, dot: bool }) -> void
+  let params = w.types.graph.declarations.at(index).params
+  for i in 0..<positions.len():
+    let pos = positions.at(i) - (if dot then: 1 else: 0)
+    if pos < 0 or pos >= e.label_spans.len() or i >= params.len():
+      continue
+    let label = e.labels.at(pos)
+    let parameter = params.at(i)
+    if label != "" and label == parameter.label and label == parameter.name:
+      reference(~w.trace, e.label_spans.at(pos), name: label, target: parameter.span)
+
+pub fn inspect_receiver(~w: World, member: Expr, { ty: String, module: String, call: bool = false }) -> void
+  let info = describe(w.types, ty)
+  let span = member.span
+  let name = base_name(leaf(member.name))
+  let item = member.items.at(0)
+  let field = field_index(info, name)
+  if field >= 0 and not call:
+    let target = field_declaration(w.types, info.origin, name: name)
+    w.trace.references.push(Use { span, name, target, receiver: item.span })
+  let cursor = w.trace.member
+  if cursor.file != span.file or cursor.start < item.span.end or cursor.start >= span.end:
+    return
+  let options = choices(w.types, ty, module: module)
+  w.trace.selection = Choices { matched: true, members: options }
+  w.trace.candidates.update() do(~all):
+    all.matched = true
+    all.members.extend(options)
+
+fn field_declaration(types: Types, index: i32, { name: String }) -> Span
+  if index >= 0:
+    for field in types.graph.declarations.at(index).params:
+      if field.name == name:
+        return field.span
+  absent
+
+fn choices(types: Types, ty: String, { module: String }) -> Array<Member>
+  var result = Array<Member>()
+  let info = describe(types, ty)
+  let graph = types.graph
+  for field in info.fields:
+    if not field.visible and info.origin >= 0 and graph.declarations.at(info.origin).module != module:
+      continue
+    result.push(Member {
+      kind: "field", name: field.name, ty: short_type(field.ty), optional: field.optional,
+      declaration: field_declaration(types, info.origin, name: field.name)
+    })
+  for group in graph.methods:
+    for index in group.value:
+      let d = graph.declarations.at(index)
+      if d.params.is_empty() or d.params.at(0).name != "self" or not method_visible(graph, d, module: module):
+        continue
+      if not potential(types, declaration_id(index), receiver: ty, static: false, module: module, qualifier: "", derived: false).is_empty():
+        result.push(Member { kind: "method", name: d.name, ty: "", optional: false, declaration: d.name_span })
+  result
+
+pub fn members(trace: Trace, { success: bool }) -> Choices
+  if success and trace.selection.matched then: trace.selection else: trace.candidates.get()
+
+pub fn same_names(before: Expr, after: Expr) -> bool
+  if before.kind is ExprKind::Name and before.name != after.name:
+    return false
+  var i = 0
+  for child in before.items:
+    if not same_names(child, after.items.at(i)):
+      return false
+    i += 1
+  true

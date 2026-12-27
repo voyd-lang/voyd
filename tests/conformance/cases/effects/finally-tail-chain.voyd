@@ -1,0 +1,23 @@
+trait Stop
+  resume fn stop(self) -> i32
+
+trait Database
+  fn release(self) -> i32
+
+trait Signal
+  fn send(self) -> i32
+
+pub fn main() -> i32
+  try
+    try
+      try
+        try
+          42
+        finally:
+          Database::release()
+      Database::release(tail):
+        tail(Signal::send())
+    Signal::send(tail):
+      tail(Stop::stop())
+  Stop::stop(resume):
+    0

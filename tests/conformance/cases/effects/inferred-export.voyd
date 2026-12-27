@@ -1,0 +1,8 @@
+pub trait Source
+  fn read(self) -> i32
+
+pub fn combine<T>(work: fn() -> T) -> (i32, T)
+  (Source::read(), work())
+
+pub fn main() -> i32
+  0

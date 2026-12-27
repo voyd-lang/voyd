@@ -1,0 +1,18 @@
+trait Query
+  fn get(self) -> i32
+
+obj Pair { priv x: i32 }
+
+impl Pair
+  priv fn read(self) -> i32 = self.x
+
+fn borrow(~n: i32): Query -> void
+  n = Query::get()
+
+pub fn main() -> i32
+  var pair = Pair { x: 20 }
+  try
+    borrow(~pair.x)
+  Query::get(tail):
+    tail(pair.read())
+  pair.x

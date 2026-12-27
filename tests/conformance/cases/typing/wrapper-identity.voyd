@@ -1,0 +1,6 @@
+obj FunctionId { value: i32 }
+obj TypeId { value: i32 }
+
+pub fn main() -> i32
+  let id: FunctionId = TypeId { value: 1 }
+  id.value

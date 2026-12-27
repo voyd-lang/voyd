@@ -1,9 +1,0 @@
-//! Box type.
-//!
-//! Small wrapper object used to hold a single value by field.
-
-/// Generic single-value container.
-pub obj Box<T> {
-  /// Contained boxed value.
-  api value: T
-}

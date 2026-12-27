@@ -1,0 +1,11 @@
+mod events
+  pub union Event
+    Created { name: String, priv id: i32 }
+    Deleted
+
+use self::events::Event
+
+fn extract(event: Event) -> i32
+  match event
+    Created { id }: id
+    Deleted: 0

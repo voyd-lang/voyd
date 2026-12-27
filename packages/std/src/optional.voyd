@@ -1,6 +1,26 @@
-//! Optional standard module.
-//!
-//! Re-exports optional value types and helper functions.
+//! Presence and absence. Use `??` for a fallback and `?` for early return.
 
-pub use self::types::all
-pub use self::fns::all
+/// A value is present.
+pub obj Some<T> { value: T }
+
+/// No value is present.
+pub obj None {}
+
+/// A choice between one value and no value.
+pub type Optional<T> = Some<T> | None
+
+/// Apply a transformation only when an input is present.
+pub fn map<T, U>(input: Optional<T>, transform: fn(T) -> U): (open) -> Optional<U>
+  match input
+    Some { value }: Some { value: transform(value) }
+    None: None {}
+
+/// Combine two optional steps without nesting their results.
+pub fn and_then<T, U>(input: Optional<T>, transform: fn(T) -> Optional<U>): (open) -> Optional<U>
+  let value = input?
+  transform(value)
+
+/// Keep a present value only when it meets a condition.
+pub fn filter<T>(input: Optional<T>, keep: fn(T) -> bool): (open) -> Optional<T>
+  let value = input?
+  if keep(value) then: input else: None {}

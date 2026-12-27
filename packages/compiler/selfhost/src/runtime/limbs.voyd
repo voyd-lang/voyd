@@ -1,0 +1,170 @@
+//! Unsigned multiword arithmetic for decimal conversion and shortest float printing.
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+
+pub fn define_limbs(~m: Module) -> void
+  define(~m, "fp.capacity",
+    params: [slot("e", "i32"), slot("shift", "i32")],
+    results: ["i32"],
+    body: [
+      when_true(i32_lt_s(local("e"), num(0)), [assign("e", i32_sub(num(0), local("e")))]),
+      i32_add(num(5), i32_shr_u(local("e"), local("shift")))
+    ]
+  )
+
+  define(~m, "fp.new",
+    params: [slot("value", "i64"), slot("capacity", "i32")],
+    results: ["?Ints"],
+    locals: [slot("a", "?Ints")],
+    body: [
+      assign("a", allocate("Ints", local("capacity"))),
+      put_item("Ints",
+        local("a"),
+        index: num(0),
+        value: i32_add(num(1), i64_gt_u(local("value"), wide(4294967295i64)))
+      ),
+      put_item("Ints", local("a"), index: num(1), value: i32_wrap_i64(local("value"))),
+      put_item("Ints",
+        local("a"),
+        index: num(2),
+        value: i32_wrap_i64(i64_shr_u(local("value"), wide(32i64)))
+      ),
+      local("a")
+    ]
+  )
+
+  define(~m, "fp.bits",
+    params: [slot("a", "?Ints")],
+    results: ["i32"],
+    locals: [slot("n", "i32")],
+    body: [
+      assign("n", item("Ints", local("a"), index: num(0))),
+      i32_sub(i32_shl(local("n"), num(5)), i32_clz(item("Ints", local("a"), index: local("n"))))
+    ]
+  )
+
+  define(~m, "fp.multiply",
+    params: [slot("a", "?Ints"), slot("factor", "i64"), slot("carry", "i64")],
+    locals: [slot("n", "i32"), slot("i", "i32")],
+    body: [
+      assign("n", item("Ints", local("a"), index: num(0))),
+      assign("i", num(1)),
+      repeat("digits",
+        [
+          assign("carry",
+            i64_add(
+              local("carry"),
+              i64_mul(local("factor"), i64_extend_i32_u(item("Ints", local("a"), index: local("i"))))
+            )
+          ),
+          put_item("Ints", local("a"), index: local("i"), value: i32_wrap_i64(local("carry"))),
+          assign("carry", i64_shr_u(local("carry"), wide(32i64))),
+          assign("i", i32_add(local("i"), num(1))),
+          jump_if("digits", i32_le_u(local("i"), local("n")))
+        ]
+      ),
+      when_true(
+        i64_ne(local("carry"), wide(0i64)),
+        [
+          put_item("Ints", local("a"), index: local("i"), value: i32_wrap_i64(local("carry"))),
+          put_item("Ints", local("a"), index: num(0), value: local("i"))
+        ]
+      )
+    ]
+  )
+
+  define(~m, "fp.scale",
+    params: [slot("a", "?Ints"), slot("base", "i64"), slot("exponent", "i32")],
+    locals: [slot("step", "i32"), slot("chunk", "i64"), slot("factor", "i64")],
+    body: [
+      when_true(
+        i64_eq(local("base"), wide(2i64)),
+        [assign("step", num(31)), assign("chunk", wide(2147483648i64))],
+        otherwise: [assign("step", num(9)), assign("chunk", wide(1000000000i64))]
+      ),
+      block("short",
+        [
+          repeat("chunks",
+            [
+              jump_if("short", i32_lt_s(local("exponent"), local("step"))),
+              call("fp.multiply", [local("a"), local("chunk"), wide(0i64)]),
+              assign("exponent", i32_sub(local("exponent"), local("step"))),
+              jump("chunks")
+            ]
+          )
+        ]
+      ),
+      when_true(
+        i32_gt_s(local("exponent"), num(0)),
+        [
+          assign("factor", wide(1i64)),
+          repeat("rest",
+            [
+              assign("factor", i64_mul(local("factor"), local("base"))),
+              assign("exponent", i32_sub(local("exponent"), num(1))),
+              jump_if("rest", local("exponent"))
+            ]
+          ),
+          call("fp.multiply", [local("a"), local("factor"), wide(0i64)])
+        ]
+      )
+    ]
+  )
+
+  define(~m, "fp.compare",
+    params: [slot("a", "?Ints"), slot("b", "?Ints")],
+    results: ["i32"],
+    locals: [slot("i", "i32"), slot("x", "i32"), slot("y", "i32")],
+    body: [
+      assign("i", item("Ints", local("a"), index: num(0))),
+      assign("y", item("Ints", local("b"), index: num(0))),
+      when_true(i32_ne(local("i"), local("y")), [give(i32_sub(local("i"), local("y")))]),
+      repeat("words",
+        [
+          assign("x", item("Ints", local("a"), index: local("i"))),
+          assign("y", item("Ints", local("b"), index: local("i"))),
+          when_true(
+            i32_ne(local("x"), local("y")),
+            [give(choose(num(1), num(-1), condition: i32_gt_u(local("x"), local("y"))))]
+          ),
+          assign("i", i32_sub(local("i"), num(1))),
+          jump_if("words", local("i"))
+        ]
+      ),
+      num(0)
+    ]
+  )
+
+  define(~m, "fp.subtract",
+    params: [slot("out", "?Ints"), slot("a", "?Ints"), slot("b", "?Ints")],
+    locals: [slot("i", "i32"), slot("n", "i32"), slot("m", "i32"), slot("size", "i32"), slot("word", "i64")],
+    body: [
+      assign("n", item("Ints", local("a"), index: num(0))),
+      assign("m", item("Ints", local("b"), index: num(0))),
+      assign("size", num(1)),
+      assign("i", num(1)),
+      repeat("words",
+        [
+          assign("word",
+            i64_add(
+              i64_shr_s(local("word"), wide(32i64)),
+              i64_extend_i32_u(item("Ints", local("a"), index: local("i")))
+            )
+          ),
+          when_true(
+            i32_le_u(local("i"), local("m")),
+            [
+              assign("word",
+                i64_sub(local("word"), i64_extend_i32_u(item("Ints", local("b"), index: local("i"))))
+              )
+            ]
+          ),
+          put_item("Ints", local("out"), index: local("i"), value: i32_wrap_i64(local("word"))),
+          when_true(i32_wrap_i64(local("word")), [assign("size", local("i"))]),
+          assign("i", i32_add(local("i"), num(1))),
+          jump_if("words", i32_le_u(local("i"), local("n")))
+        ]
+      ),
+      put_item("Ints", local("out"), index: num(0), value: local("size"))
+    ]
+  )

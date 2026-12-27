@@ -1,0 +1,16 @@
+trait Outer
+  fn read(self) -> i32
+
+fn run(~x: i32, hooks: { read: fn() -> i32 }): (open) -> i32
+  x += 1
+  let value = hooks.read()
+  x + value
+
+pub fn main() -> i32
+  var n = 20
+  let work = run
+  try
+    work(~n, { read: () => Outer::read() })
+  Outer::read(tail):
+    n += 1
+    tail(n)

@@ -1,0 +1,180 @@
+//! Small, ordinary Voyd targets adapt covariant results and projections.
+//! Conversions are explicit in the checked view, including write-back
+//! through a field whose concrete type carries a nested trait witness.
+use src::closures::parameter
+use src::construction::{ none_value, wrap_some }
+use src::context::{ Body, Target, World, body_for, enqueue, local_scope, save, snapshot }
+use src::diagnostics::DiagnosticCode
+use src::dispatch::{ convert_value, mismatch }
+use src::flow::empty_flow
+use src::ids::{ FunctionId, local_slot }
+use src::kinds::{ DeclKind, TypeKind }
+use src::names::{ after, base_name, field_key, type_args }
+use src::parser::empty_decl
+use src::source::{ Span, decimal, has_name, prefix }
+use src::type_text::type_text
+use src::types::{ describe, fail, field_index, library_type }
+use src::program::{ IR, dead, get_slot, operation, project, read_place, select, sequence }
+
+pub fn adapter(~w: World, name: String, {
+  params: Array<String>, result: String, span: Span
+}) -> FunctionId
+  var decl = empty_decl("", span)
+  decl.kind = DeclKind::Function {}
+  decl.name = name
+  for ty in params:
+    decl.params.push(parameter("$" + decimal(decl.params.len()), span, ty: ty))
+  let target = Target {
+    origin: -1, boundary: local_scope(), decl, bindings: Dict<String, String>(),
+    params, result, exports: [], state: 2, flow: empty_flow()
+  }
+  enqueue(~w, target)
+
+pub fn finish(~w: World, id: FunctionId, { body: Body, result: IR }) -> String
+  var f = w.functions.at(id.index)
+  f.body = result
+  f.locals = body.locals
+  w.functions[id.index] = f
+  f.id
+
+pub fn function_adapter(~w: World, value: IR, { expected: String }) -> IR
+  let from = type_args(value.ty)
+  let to = type_args(expected)
+  let span = value.span
+  if from.len() != to.len() or from.len() == 0:
+    fail(~w.types, span, message: "Incompatible function arity")
+    return dead(span)
+  var params = [value.ty]
+  var inputs = [get_slot(span, local_slot(0), ty: value.ty)]
+  var i = 0
+  while i + 1 < to.len():
+    if to.at(i) != from.at(i):
+      fail(~w.types, span, message: "Incompatible function parameter " + type_text(to.at(i)))
+      return dead(span)
+    var ty = to.at(i)
+    let label = field_key(ty)
+    if label != "":
+      ty = after(ty, label.byte_len() + 1)
+    if prefix(ty, "~"):
+      ty = "$place"
+    if prefix(ty, "?"):
+      ty = library_type(~w.types, "Optional", args: [after(ty, 1)], span: span)
+    params.push(ty)
+    inputs.push(get_slot(span, local_slot(i + 1), ty: ty))
+    i += 1
+  let result = to.at(i)
+  let id = adapter(~w, "$convert", params: params, result: result, span: span)
+  var b = body_for(w.targets.at(id.index))
+  let call = operation("invoke", span, ty: from.at(i), args: inputs)
+  let converted = convert_value(~w, ~b, value: call, expected: result)
+  finish(~w, id, body: b, result: converted)
+  operation("closure", span, ty: expected, target: id.index, args: [value])
+
+pub fn optional_conversion(~w: World, ~b: Body, { value: IR, element: String }) -> IR
+  let span = value.span
+  let ty = library_type(~w.types, "Optional", args: [element], span: span)
+  let from = describe(w.types, value.ty)
+  if value.ty == "None" or value.ty == ty:
+    return value
+  let family = base_name(value.ty)
+  if family != "Some" and family != "Optional":
+    let converted = convert_value(~w, ~b, value: value, expected: element)
+    return wrap_some(~w.types, converted, ty: element)
+  var steps = Array<IR>()
+  let saved = save(~b, ~steps, value: value)
+  let missing = operation("is", span, ty: "bool", args: [saved], labels: ["None"])
+  let payload = project(saved, "value", ty: from.args.at(0), span: span)
+  let converted = convert_value(~w, ~b, value: payload, expected: element)
+  let present = wrap_some(~w.types, converted, ty: element)
+  let absent = none_value(~w.types, span)
+  steps.push(select(missing, span, yes: absent, no: present, ty: ty))
+  sequence(steps, span)
+
+// A union may supply a structural view through different field types.
+// Stabilize its value before the tag test and convert only the selected arm.
+pub fn union_view(~w: World, ~b: Body, { value: IR, expected: String }) -> IR
+  let variants = describe(w.types, value.ty).variants
+  var setup = Array<IR>()
+  let saved = save(~b, ~setup, value: value)
+  var result = dead(value.span)
+  for variant in variants:
+    var narrowed = saved
+    narrowed.ty = variant
+    let converted = convert_value(~w, ~b, value: narrowed, expected: expected)
+    if not w.types.diagnostics.is_empty():
+      return dead(value.span)
+    let matches = operation("is", value.span, ty: "bool", args: [saved], labels: [variant])
+    result = select(matches, value.span, yes: converted, no: result, ty: expected)
+  setup.push(result)
+  sequence(setup, value.span)
+
+pub fn aggregate_view(~w: World, ~b: Body, { value: IR, expected: String }) -> IR
+  let source = describe(w.types, value.ty)
+  let target = describe(w.types, expected)
+  let span = value.span
+  let tuple = target.kind is TypeKind::Tuple
+  if tuple and source.fields.len() != target.fields.len():
+    let message = mismatch(w, expected, actual: value.ty)
+    fail(~w.types, span, message: message)
+    return dead(span)
+  var setup = Array<IR>()
+  let saved = save(~b, ~setup, value: value)
+  var fields = Array<IR>()
+  var names = Array<String>()
+  for field in target.fields:
+    let pos = field_index(source, field.name)
+    if pos < 0:
+      fail(~w.types, span, message: "Missing field " + field.name + " for " + type_text(expected))
+      return dead(span)
+    let original = source.fields.at(pos)
+    if not original.visible and source.origin >= 0 and w.types.graph.declarations.at(source.origin).module != b.module:
+      fail(~w.types, span, code: DiagnosticCode::Access {}, message: "Field " + field.name + " is private")
+      return dead(span)
+    if original.optional != field.optional:
+      fail(~w.types, span, message: "Field " + field.name + " cannot change between required and optional")
+      return dead(span)
+    var ty = original.ty
+    if original.optional:
+      ty = library_type(~w.types, "Optional", args: [ty], span: span)
+    let part = project(saved, field.name, ty: ty, span: span)
+    if not tuple:
+      names.push(field.name)
+    if field.optional:
+      fields.push(optional_conversion(~w, ~b, value: part, element: field.ty))
+    else:
+      fields.push(snapshot(convert_value(~w, ~b, value: part, expected: field.ty)))
+  let op = if tuple then: "tuple" else: "record"
+  setup.push(operation(op, span, ty: expected, args: fields, labels: names))
+  sequence(setup, span)
+
+pub fn projection_targets(~w: World, value: IR, { expected: String }) -> Array<String>
+  let source = describe(w.types, value.ty)
+  let target = describe(w.types, expected)
+  let span = value.span
+  var labels = Array<String>()
+  for field in target.fields:
+    let pos = field_index(source, field.name)
+    if pos < 0:
+      continue
+    let actual = source.fields.at(pos).ty
+    if actual == field.ty:
+      continue
+    let read = adapter(~w, "$project", params: [value.ty], result: field.ty, span: span)
+    var b = body_for(w.targets.at(read.index))
+    let item = project(get_slot(span, local_slot(0), ty: value.ty), field.name, ty: actual, span: span)
+    let result = convert_value(~w, ~b, value: item, expected: field.ty)
+    let read_id = finish(~w, read, body: b, result: result)
+    labels.push("read:" + field.name)
+    labels.push(read_id)
+    if has_name(describe(w.types, actual).parents, field.ty):
+      let write = adapter(~w, "$rebind", params: ["$place", field.ty], result: "void", span: span)
+      let context = body_for(w.targets.at(write.index))
+      let root = get_slot(span, local_slot(0), ty: "$place")
+      let slot = operation("lens", span, ty: "$place", args: [root], labels: [field.name])
+      let update = get_slot(span, local_slot(1), ty: field.ty)
+      let preserved = operation("trait_rebind", span, ty: actual, args: [read_place(slot, actual), update])
+      let store = operation("write", span, ty: "void", args: [slot, preserved])
+      let write_id = finish(~w, write, body: context, result: store)
+      labels.push("write:" + field.name)
+      labels.push(write_id)
+  labels

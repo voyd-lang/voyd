@@ -1,0 +1,100 @@
+//! Validate the linked type declarations even when they have no callers.
+//! Abstract parameters live only in the proof context. The emitted type
+//! table contains the concrete specializations requested by the program.
+use src::diagnostics::DiagnosticCode
+use src::ids::declaration_id
+use src::kinds::{ DeclKind, TypeKind }
+use src::names::{ base_name, primitive }
+use src::relations::{ Bindings, supported }
+use src::source::{ decimal, has_name }
+use src::tree::Decl
+use src::types::{ Types, describe, descriptor, fail, instantiate, put_type, type_for }
+
+pub fn validate_types(~types: Types) -> void
+  let graph = types.graph
+  var trial = types
+  var i = -1
+  for d in graph.declarations:
+    i += 1
+    if graph.trusted.contains(d.module) or trial.diagnostics.len() > 0:
+      continue
+    if d.kind is DeclKind::Implementation:
+      let scope = abstract_scope(~trial, d, index: i)
+      let receiver = type_for(~trial, d.owner, module: d.module, span: d.span, bindings: scope)
+      let trait = type_for(~trial, d.trait_name, module: d.module, span: d.span, bindings: scope)
+      // The dependency must hold for every permitted instantiation, even
+      // when the program never calls the implementation.
+      for dependency in describe(trial, trait).parents:
+        if not supported(trial, receiver, required: dependency):
+          let message = d.trait_name + " requires " + dependency + " for the same receiver"
+          fail(~trial, d.span, code: DiagnosticCode::Trait {}, message: message)
+          break
+      continue
+    if not (d.kind is DeclKind::Object | DeclKind::Alias | DeclKind::Trait | DeclKind::Union):
+      continue
+    if primitive(d.name):
+      fail(~trial, d.name_span, code: DiagnosticCode::Resolve {}, message: "Cannot redefine primitive type " + d.name)
+      break
+    let scope = abstract_scope(~trial, d, index: i)
+    var args = Array<String>()
+    for name in d.generics.names:
+      args.push(scope[name] ?? "never")
+    let id = instantiate(~trial, declaration_id(i), args: args, span: d.span)
+    if d.kind is DeclKind::Trait and d.result != "":
+      check_dependency(~trial, id, path: [])
+  types.diagnostics = trial.diagnostics
+
+fn check_dependency(~types: Types, id: String, { path: Array<String> }) -> void
+  if types.diagnostics.len() > 0:
+    return
+  let info = describe(types, id)
+  if info.origin < 0:
+    return
+  let d = types.graph.declarations.at(info.origin)
+  if has_name(path, base_name(id)):
+    fail(~types, d.span, code: DiagnosticCode::Trait {}, message: "Cyclic trait dependency involving " + d.name)
+    return
+  var parents = path
+  parents.push(base_name(id))
+  for parent in info.parents:
+    let target = describe(types, parent)
+    if not (target.kind is TypeKind::Trait):
+      fail(~types, d.span, code: DiagnosticCode::Trait {}, message: "A trait dependency must name a trait")
+      return
+    check_dependency(~types, parent, path: parents)
+
+// Reserve all inputs first. A bound can mention later inputs, and trait
+// constraints such as T: Ordered<T> refer back to the input itself.
+pub fn abstract_scope(~types: Types, d: Decl, {
+  index: i32, fixed: Bindings = Dict<String, String>()
+}) -> Bindings
+  var scope = fixed
+  for name in d.generics.names:
+    if fixed.contains(name):
+      continue
+    let id = "$" + decimal(index) + "." + name
+    scope[name] = id
+    put_type(~types, descriptor(id, kind: TypeKind::Parameter {}, name: name))
+  var i = -1
+  for name in d.generics.names:
+    i += 1
+    if fixed.contains(name):
+      continue
+    var raw = d.generics.bounds.at(i)
+    var steps = 0
+    while scope.contains(raw) and not fixed.contains(raw):
+      if steps >= d.generics.names.len():
+        fail(~types, d.span, message: "Cyclic generic constraint involving " + name)
+        return scope
+      var j = 0
+      while d.generics.names.at(j) != raw:
+        j += 1
+      raw = d.generics.bounds.at(j)
+      steps += 1
+    if raw != "":
+      let bound = type_for(~types, raw, module: d.module, span: d.span, bindings: scope)
+      var ty = describe(types, scope[name] ?? "never")
+      ty.parents = [bound]
+      ty.fields = describe(types, bound).fields
+      put_type(~types, ty)
+  scope

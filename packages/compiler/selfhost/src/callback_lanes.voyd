@@ -1,0 +1,217 @@
+//! Keep scalar callbacks in native lanes across tail calls. The general
+//! closure and all ordinary calls retain their original representations.
+use src::callback_shape::{ Layout, Shape, layout }
+use src::ids::local_slot
+use src::kinds::InstructionKind
+use src::source::decimal
+use src::suspension::HostCallback
+use src::types::TypeDescriptor
+use src::program::{ FunctionView, IR, ProgramCodegenView, get_slot, ir, project, sequence, set_slot }
+
+pub obj Variants {
+  functions: Array<FunctionView>, results: Array<Array<String>>, entries: Dict<i32, i32>,
+  forward: Dict<i32, i32>, layouts: Dict<i32, Layout>
+}
+
+obj Budget { nodes: i32, functions: i32 }
+obj Scope { input: i32, params: i32, locals: Array<String> }
+
+pub fn plan_callbacks(view: ProgramCodegenView, { targets: Array<HostCallback>, optimize: bool, instrument: bool }) -> Variants
+  var variants = Variants {
+    functions: [], results: [], entries: Dict<i32, i32>(), forward: Dict<i32, i32>(), layouts: Dict<i32, Layout>()
+  }
+  if not optimize or targets.is_empty():
+    return variants
+  var types = Dict<String, TypeDescriptor>()
+  for info in view.types:
+    types[info.id] = info
+  for target in targets:
+    let index = target.index
+    let f = view.functions.at(index)
+    if (not f.suspending and not f.effects.is_empty()) or variants.layouts.contains(index):
+      continue
+    let plan = match layout(types, f, captures: target.captures)
+      Some { value }: value
+      None: continue
+    variants.layouts[index] = plan
+    if instrument or f.suspending or not plan.arrays.is_empty() or plan.output.slot >= 0:
+      continue
+    if plan.inputs.len() + target.captures > 1000:
+      continue
+    // Limit growth per entry. Failed trials, including a boxed input
+    // use anywhere in the body, must leave no partial specializations.
+    var trial = variants
+    var budget = Budget { nodes: 512, functions: 12 }
+    let primary = if forwards(f, view.functions) then: f.body.slot else: index
+    match specialize(~trial, ~budget, functions: view.functions, index: primary, plan: plan, input: target.captures)
+      Some { value }:
+        trial.entries[index] = value
+        variants = trial
+      None: void
+  variants
+
+// A closure whose only operation is a tail call can start directly in
+// the callee. This also exposes the projections of a forwarded argument.
+fn forwards(f: FunctionView, functions: Array<FunctionView>) -> bool
+  let body = f.body
+  if not (body.kind is InstructionKind::Call) or body.args.len() != f.params.len():
+    return false
+  let target = functions.at(body.slot)
+  if target.params.len() != f.params.len() or target.result != f.result:
+    return false
+  for i in 0..<f.params.len():
+    let arg = body.args.at(i)
+    if not (arg.kind is InstructionKind::Load) or arg.slot != i or target.params.at(i) != f.params.at(i):
+      return false
+  true
+
+fn specialize(~v: Variants, ~budget: Budget, {
+  functions: Array<FunctionView>, index: i32, plan: Layout, input: i32
+}) -> Optional<i32>
+  var f = functions.at(index)
+  if f.suspending or f.result != plan.output.ty:
+    return None {}
+  if input < 0 and v.forward.contains(index):
+    return v.forward[index]
+  if budget.functions <= 0:
+    return None {}
+  budget.functions -= 1
+  if input >= 0:
+    var params = Array<String>()
+    for i in 0..<input:
+      params.push(f.params.at(i))
+    params.extend(plan.inputs)
+    f.params = params
+  var scope = Scope { input, params: f.params.len(), locals: f.locals }
+  let slot = functions.len() + v.functions.len()
+  // Reserve the target before following tail calls, including cycles.
+  if input < 0:
+    v.forward[index] = slot
+  v.functions.push(f)
+  v.results.push(plan.results)
+  f.id = "$scalar." + decimal(slot)
+  f.exports = []
+  f.result = "$lanes"
+  f.body = rewrite(~v, ~budget, ~scope, node: f.body, functions: functions, plan: plan, tail: true)?
+  f.locals = scope.locals
+  v.functions[slot - functions.len()] = f
+  Some { value: slot }
+
+// Follow only resolved field projections of the actual input. Any use
+// requiring the original record (including a capture) rejects this entry.
+fn projection(node: IR, input: i32, { root: Shape }) -> Optional<Shape>
+  if node.kind is InstructionKind::Load and node.slot == input and node.ty == root.ty:
+    return Some { value: root }
+  if node.kind is InstructionKind::Runtime and node.name == "field" and node.args.len() == 1:
+    let owner = projection(node.args.at(0), input, root: root)?
+    var i = 0
+    for key in owner.names:
+      if key == node.labels.at(0) and node.ty == owner.fields.at(i).ty:
+        return Some { value: owner.fields.at(i) }
+      i += 1
+  None {}
+
+fn rewrite(~v: Variants, ~budget: Budget, ~s: Scope, {
+  node: IR, functions: Array<FunctionView>, plan: Layout, tail: bool
+}) -> Optional<IR>
+  let kind = node.kind
+  if budget.nodes <= 0:
+    return None {}
+  budget.nodes -= 1
+  var value = node
+  if s.input >= 0 and not plan.arguments.is_empty():
+    if (kind == InstructionKind::Runtime {} and node.name == "field") or kind == InstructionKind::Load {}:
+      match projection(node, s.input, root: plan.arguments.at(0))
+        Some { value: field }:
+          if field.slot < 0:
+            return None {}
+          return Some { value: get_slot(node.span, local_slot(s.input + field.slot), ty: node.ty) }
+        None: void
+    if kind == InstructionKind::Load {} or kind == InstructionKind::Store {}:
+      if node.slot == s.input:
+        return None {}
+      if node.slot > s.input:
+        value.slot += plan.inputs.len() - 1
+  var args = Array<IR>()
+  var i = 0
+  for arg in node.args:
+    let returns = kind == InstructionKind::Return {} or (tail and
+      ((kind == InstructionKind::Block {} and i + 1 == node.args.len()) or (kind == InstructionKind::If {} and i > 0)))
+    args.push(rewrite(~v, ~budget, ~s, node: arg, functions: functions, plan: plan, tail: returns)?)
+    i += 1
+  value.args = args
+  if not tail or node.ty == "never":
+    return Some { value }
+  if value.ty != plan.output.ty:
+    return None {}
+  if kind == InstructionKind::Block {}:
+    value.ty = "$lanes"
+    return Some { value }
+  if kind == InstructionKind::If {}:
+    for j in 1..<args.len():
+      let arm = args.at(j)
+      if arm.ty != "never":
+        value.args[j] = ir(InstructionKind::Return {}, arm.span, args: [arm], ty: "never")
+    value.ty = "never"
+    return Some { value }
+  if constructor(value, functions, shape: plan.output):
+    return Some { value: unpack(~s, value, shape: plan.output) }
+  if kind == InstructionKind::Call {}:
+    value.slot = specialize(~v, ~budget, functions: functions, index: node.slot, plan: plan, input: -1)?
+    value.ty = "$lanes"
+    return Some { value }
+  None {}
+
+// A forwarding constructor may mark a reference shared. Each result
+// here is consumed immediately as scalar fields, so no reference escapes.
+fn constructor(node: IR, functions: Array<FunctionView>, { shape: Shape }) -> bool
+  let kind = node.kind
+  // A helper can compute extra fields or ignore arguments. Only a
+  // one-to-one forwarding constructor can be unpacked at the call site.
+  if node.args.len() != shape.fields.len():
+    return false
+  var body = node
+  if kind == InstructionKind::Call {}:
+    let f = functions.at(node.slot)
+    if f.suspending or not f.effects.is_empty() or f.params.len() != node.args.len():
+      return false
+    body = f.body
+  if not (body.kind is InstructionKind::Runtime) or body.name != "record" or body.ty != shape.ty or
+    body.args.len() != shape.fields.len() or body.labels.len() != shape.names.len():
+    return false
+  for i in 0..<shape.names.len():
+    let field = body.args.at(i)
+    if body.labels.at(i) != shape.names.at(i) or node.args.at(i).ty != shape.fields.at(i).ty:
+      return false
+    if kind == InstructionKind::Call {}:
+      let arg = if field.kind is InstructionKind::Runtime and field.name == "copy" then: field.args.at(0) else: field
+      if not (arg.kind is InstructionKind::Load) or arg.slot != i or arg.ty != node.args.at(i).ty:
+        return false
+  true
+
+// Evaluate all arguments once in written order before reading any
+// fields. A later argument can mutate a place read by an earlier one.
+fn unpack(~s: Scope, value: IR, { shape: Shape }) -> IR
+  var steps = Array<IR>()
+  let first = s.params + s.locals.len()
+  for arg in value.args:
+    steps.push(set_slot(local_slot(s.params + s.locals.len()), arg))
+    s.locals.push(arg.ty)
+  var lanes = Array<IR>()
+  for i in 0..<shape.fields.len():
+    let field = shape.fields.at(i)
+    let owner = get_slot(value.span, local_slot(first + i), ty: field.ty)
+    flatten(~lanes, owner, shape: field)
+  steps.push(ir(InstructionKind::Lanes {}, value.span, args: lanes, ty: "$lanes"))
+  sequence(steps, value.span)
+
+// Owners are now local reads or pure projections. The ordinary
+// aggregate pass can remove nested scalar records and their projections.
+fn flatten(~lanes: Array<IR>, owner: IR, { shape: Shape }) -> void
+  if shape.slot >= 0:
+    lanes.push(owner)
+    return
+  for i in 0..<shape.fields.len():
+    let field = shape.fields.at(i)
+    let read = project(owner, shape.names.at(i), ty: field.ty, span: owner.span)
+    flatten(~lanes, read, shape: field)

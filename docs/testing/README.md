@@ -1,110 +1,124 @@
-# Testing Guide
+# Testing Voyd
 
-Read this guide before adding, moving or substantially expanding tests.
+Use Node 26 and npm 11 at the repository root. On a fresh checkout run `npm ci`, then `npm run build` before `npm test`. The Markdown tests load the built package adapter through a JavaScript import.
 
-Voyd uses three primary correctness layers:
+Root install, build, check and test refresh the SDK execution worker. The [runtime builder](../../packages/compiler/selfhost/README.md#runtime-assembly-and-linking) bundles std and web directly from source. After editing these inputs, run `npm run bundle:sources` before isolated checks. The source CLI rebuilds stale compiler assets. Run `npm run build` to refresh installed SDK outputs. When changing a standard host contract, refresh the bundle first, then run `npm run generate:grants` to update [the generated bindings](../../packages/js-host/src/grants/standard.generated.ts).
 
-1. Co-located package tests for implementation details and package contracts.
-2. `tests/conformance` for portable, externally observable language behavior.
-3. `tests/integration` for behavior that composes multiple public packages or
-   real host adapters.
+## Policy bindings
 
-Performance and large external regressions are opt-in under
-`tests/performance`.
+Edit the [Voyd policy module](../../apps/cli/policy.voyd) to change the grants file format, limit rules, aliases, operation groups or request access. Run `npm run generate:grants` and check the generated files in together. `npm run check` verifies the outputs without a Rust toolchain.
 
-## Start Here
+| Consumer | Generated bindings |
+| --- | --- |
+| CLI | [TypeScript policy types, readers and grants](../../apps/cli/src/policy.generated.ts) |
+| SDK and JS host | [Execution limits and bounds](../../packages/js-host/src/grants/limits.generated.ts) |
+| Native runner | [Rust policy types and limit rules](../../native/crates/runner/src/policy/wire.rs) |
+| Native runtime | [Standard grant type](../../native/crates/runtime/src/grants/standard.rs) and [operation table](../../native/crates/runtime/src/standard.generated.json) |
 
-- [Ownership](ownership.md): choose the canonical layer.
-- [Conformance](conformance.md): add portable language behavior.
-- [Adding tests](adding-tests.md): control duplication and runtime cost.
-- [CI](ci.md): understand required and opt-in lanes.
-- [2026 audit](audit-2026-07.md): baseline, migration decisions and remaining
-  cleanup opportunities.
-- [Current test inventory](test-inventory.json): per-file owner, disposition
-  and retention rationale, enforced by `npm run check:test-inventory`.
-
-## The Default Contract
+Update [the shared policy cases](../../apps/cli/fixtures/grant-policies.json) by hand. Use `policy` for a JSON value or `source` to preserve duplicate keys and number spelling. Set `serve` for HTTP cases. Each `expected` is the complete normalized policy or `null` for rejection.
 
 ```sh
-npm test
-npm run check
+npx vitest run scripts/testing/grant-bindings.test.mjs
+npm test -w @voyd-lang/cli
+cargo test --manifest-path native/Cargo.toml --locked -p voyd-runner --lib
 ```
 
-Run both commands before handing off a code change.
+## Daily checks
 
-`npm test` is the complete deterministic correctness suite. It includes:
-
-- release and test-tooling tests;
-- every workspace's default tests, including conformance and integration;
-- the compiler codegen suite;
-- CLI end-to-end tests against source; and
-- CLI end-to-end tests against the current built distribution.
-
-The local runner uses two resource-aware phases. Release/tooling tests run
-alongside the workspace sweep; after both pass, codegen and the two CLI e2e
-modes run concurrently. This keeps the compiler-heavy workspace sweep from
-competing with three more compiler-heavy lanes. If `CI` is set, every lane runs
-sequentially. PR CI does not invoke this root runner; it uses the
-resource-limited, affected and sharded commands described in [CI](ci.md).
-
-`npm run check` runs affected typechecks, affected lint tasks and the complete
-test-inventory policy check. It does not execute tests.
-
-Performance suites and benchmarks are intentionally outside both defaults.
-They measure characteristics that can be slow or environment-sensitive rather
-than deterministic correctness.
-
-## Root Command Reference
-
-### Developer commands
-
-| Command | Purpose |
+| Command | What it exercises |
 | --- | --- |
-| `npm test` | Run every deterministic correctness lane, using Turbo's cache where applicable. |
-| `npm run test:uncached` | Run the same suite while forcing every Turbo-backed test and build. Use this to reproduce a clean-machine run. |
-| `npm run test:affected` | Run only affected workspaces' default `test` tasks. This fast iteration command omits compiler codegen and CLI source/dist e2e. |
-| `npm run test:codegen` | Run the compiler codegen suite by itself. |
-| `npm run test:tooling` | Run repository release-script and test-runner tooling tests by themselves. |
-| `npm run test:perf` | Run the opt-in performance smoke suite. |
-| `npm run check` | Run `typecheck`, `lint` and `check:test-inventory`. |
-| `npm run typecheck` | Run affected workspace typechecks through Turbo. |
-| `npm run lint` | Run affected workspace lint tasks through Turbo. |
-| `npm run check:test-inventory` | Validate test ownership metadata and repository-wide test policy without executing tests. |
-| `npm run update:test-inventory` | Add and remove inventory entries after test files change. New entries remain `needs-review` until a person records their contract and rationale. |
+| `npm run check` | Workspace typechecking, ESLint, the test inventory, generated byte-transfer code and standard grant bindings |
+| `npm test` | All deterministic workspace checks, root tooling, acceptance suite, source and built CLI, packaged bin layout, standalone server and VS Code server protocol |
+| `npm test -w @voyd-lang/reference` | Check chapter links and [generated examples](../../apps/site/README.md#change-an-example), including SDK calls and a loopback HTTP server |
+| `npm run test:uncached` | The same checks with forced workspace test execution |
+| `npm run test:affected` | Turbo's affected workspace test graph plus the mandatory root and distribution checks |
+| `npm run test:selfhost` | [Bootstrap the Voyd compiler](../../packages/compiler/selfhost/README.md), check byte equality, compare optimized conformance and measured acceptance before and after Binaryen, exercise SDK and codegen, and run package tests at all three levels |
+| `npm run bench:selfhost` | [Compare optimized output](../../apps/benchmarks/README.md#compiler-optimization-parity) from the seed and the self-hosted compiler, including the cost of the SDK post-link step |
+| `npm run test:acceptance` | The language acceptance suite with the production SDK adapter |
+| `npm run test:native` | Build the Rust Wasmtime host, run cross-host conformance, effects, HTTP, CLI and standalone image checks |
+| `npm run test:adapters` | Generate and compile a provider, then run one Voyd test suite on Node and native with portable and linked implementations |
+| `npm run test:portable` | Run production modules in Wasmtime with stack switching disabled, including native tests, executable conformance cases and an external adapter |
+| `npm run test:codegen` | [Backend checks](../../packages/compiler/selfhost/__tests__) against SDK output, also included in `npm test` |
+| `npm run build` | Build the Voyd compiler, JavaScript, declarations, site and editor bundles |
+| `npm run test:dist` | Rebuild CLI and editor dependencies and exercise both compiled products |
+| `npm run test:distributions` | Install local npm archives into an isolated consumer and verify CLI, SDK and Vite resolution without a registry |
+| `npm run test:browser` | Build and exercise the site, Reading Room and VX in desktop Chrome |
 
-The test-inventory check walks every `.test`, `.spec` and `.test.voyd` file. It
-rejects focused `.only` tests, missing or stale inventory entries, unreviewed
-ownership decisions, invalid conformance IDs, missing conformance entries and
-compiler-internal imports from portable conformance tests.
+The [pull request workflow](../../.github/workflows/pr.yml) runs the deterministic gates. Tests use temporary directories and loopback servers. The browser lane needs Chrome installed, or set `VOYD_BROWSER` to a Chromium executable. Add `VOYD_BROWSER_TEST=1` to the distribution command to also run the packaged browser SDK and verify that the compiler reproduces itself in Chrome.
 
-### CI implementation commands
+The [native target](../../native/README.md) needs Rust 1.97 or newer with Cargo, rustfmt, Clippy and a linker. The first run downloads and compiles the locked crates. `npm run test:native` checks generated ABI and VX bindings, compiles portable programs with the SDK, runs Cargo tests and exercises CLI builds. It uses a temporary directory and loopback ports. The HTTP checks reuse the Node integration programs in `tests/integration/fixtures/web`. The final CI smoke command runs the mixed workload through the standalone image with explicit Rust account grants.
 
-These commands are wired into `.github/workflows/pr.yml`. Prefer the developer
-commands above for ordinary local work.
+CI runs the native suite, adapter suite and renderer and lint checks in parallel. Each release job caches Rust dependencies separately and builds its own runner from the current checkout. CI exercises automatic runner creation before setting `VOYD_NATIVE_RUNNER` for repeated invocations. Linked providers and standalone images still go through Cargo. The required `test` check waits for all of these jobs and the correctness suite.
 
-| Command | Purpose |
-| --- | --- |
-| `test:unit:affected:ci` | Base affected package-unit command with conformance, integration and performance excluded. |
-| `test:unit:core:affected:ci` | Unsharded core fallback excluding CLI, language server and web. |
-| `test:unit:core:shard:1:ci` | First duration-balanced core shard: compiler, std and SDK assignments. |
-| `test:unit:core:shard:2:ci` | Second duration-balanced core shard and remaining package units. |
-| `test:unit:web:ci` | Combined web-package compile/test lane. |
-| `test:unit:tooling:affected:ci` | Affected CLI and language-server unit lane with hosted-runner concurrency limits. |
-| `test:web-compile-gate` | Cold whole-web compile memory/time gate for optimizer-sensitive changes. |
+```sh
+cargo fmt --manifest-path native/Cargo.toml --all --check
+cargo clippy --manifest-path native/Cargo.toml --workspace --locked --all-targets -- -D warnings
+npm run test:native
+node apps/benchmarks/wasmtime/run.mjs native --quick --targets native
+```
 
-## Package-Specific Commands
+The adapter lane additionally needs Rust's `wasm32-unknown-unknown` target. The first command below installs the specific compiler used to reproduce the checked-in [Markdown provider](../../packages/markdown). The ordinary correctness lane uses its prebuilt component and JS bindings. The installed CLI test blocks runtime Jco generation and the installed browser test sends 72,000 bytes of Unicode text across the component boundary.
 
-`npm run --workspace <workspace> test` runs that workspace's canonical default
-tests. The following variants exist because they protect a distinct boundary
-or provide a useful debugging mode:
+The independent [test fixture](../../tests/integration/fixtures/adapters) exercises generated bindings, portable fallback, a linked native provider, partial grants, versioned interfaces, multi-page byte slices, stale JS and incompatible WIT. It checks typed suspension, cancellation, overlapping invocations, clock and stream grants, custom conversion failure paths and distinguishes user `Result` values from provider failures. It also alternates two native AOT registries to check build cache isolation. The extra release builds run only in the opt-in adapter lane.
 
-| Workspace command | Purpose |
-| --- | --- |
-| `@voyd-lang/compiler test:codegen` | Compiler codegen tests, kept separate from compiler unit tests for cost and sharding. |
-| `@voyd-lang/cli test:e2e` | Full CLI end-to-end behavior. `VOYD_CLI_E2E_RUNTIME=dist` selects the built distribution. |
-| `@voyd-lang/cli test:dist-smoke` | Small built-CLI signal used in CI when upstream runtime code changes without direct CLI changes. |
-| `@voyd-lang/web test:isolated` | Low-memory/debugging fallback that runs eight sequential compile partitions. |
-| `@voyd-lang/web test:sharded -- --partition-index=N --partition-count=M` | Run one explicit web-test partition. |
-| `@voyd-lang/conformance-tests test:shard -- --shard=N/M` | Run one single-worker conformance shard. |
-| `@voyd-lang/performance-tests test:perf` | Direct form of the opt-in performance smoke suite. |
-| `test:w` in compiler, SDK or language server | Run that package's Vitest suite in watch mode. |
+```sh
+rustup toolchain install 1.99.1 --profile minimal --target wasm32-unknown-unknown
+RUSTUP_TOOLCHAIN=1.99.1 npm run build:renderer -w @voyd-lang/markdown -- --check
+RUSTUP_TOOLCHAIN=1.99.1 npm run test:adapters
+VOYD_BROWSER_TEST=1 RUSTUP_TOOLCHAIN=1.99.1 npm run test:adapters
+```
+
+The portable lane uses a separate Python environment. Node compiles the programs and exits. Wasmtime runs the resulting files, checks import lists, drives the supported conformance operations and verifies one-shot request ownership. See [the ABI guide](../architecture/wasm-abi.md) for the host protocol.
+
+```sh
+python3 -m venv /tmp/voyd-engine
+/tmp/voyd-engine/bin/python -m pip install wasmtime==51.0.0
+PATH="/tmp/voyd-engine/bin:$PATH" npm run test:portable
+```
+
+The acceptance suite has 278 default checks and three opt-in measurements. Its runner clears cumulative prefix, adapter and measurement overrides. The CLI tests separately exercise native test discovery and run a deliberate assertion failure in a temporary copy.
+
+### Apple Silicon and the parallel Wasm suite
+
+The [program runner](../../scripts/selfhost/program-tests.mjs) uses parallel processes on Darwin arm64. Other platforms and test groups keep their usual pool. A failure stops the run immediately.
+
+V-513 traced three macOS 27.3 reports to worker threads with SIGILL at the same instruction (`0xd2800650`) in generated code. Two stacks include both JS-to-Wasm and Wasm-to-JS wrappers. This matches the [smaller upstream reproducer and V8 fix](https://issues.chromium.org/issues/564326756). The reports alone cannot prove the cause. [Node 26.15.1](https://github.com/nodejs/node/blob/v26.15.1/deps/v8/src/wasm/wasm-wrapper-cache-inl.h#L70-L73) still publishes the wrapper before flushing its instruction cache. At `bfce2d7e`, the original threads run failed on repetition 20. Five fresh fork runs each passed all 1,236 tests in 13 files, consistent with the earlier 30 successful runs.
+
+When the minimum supported Node includes [V8's change](https://chromium-review.googlesource.com/c/v8/v8/+/8430571), compare the two pools on Apple Silicon with the same stage. Run outside CI with parallel workers. Record the first failure, Node and V8 versions and number of completed runs. Remove the exception after confirming the fix and at least 30 consecutive passes with threads.
+
+```sh
+npm run bootstrap:selfhost
+node -p 'process.version + " / V8 " + process.versions.v8'
+for pool in forks threads; do
+  for run in $(seq 1 30); do
+    echo "$pool $run"
+    node scripts/selfhost/program-tests.mjs --pool="$pool" || exit 1
+  done
+done
+```
+
+## Focused checks
+
+```sh
+node apps/cli/bin/vt.js test tests/conformance/acceptance/language.voyd --exact "Basics / a block gives its last value"
+node apps/cli/bin/vt.js test packages/std/src --opt --fail-empty-tests
+npx vitest run tests/conformance/src -t 'effects.open-subset'
+npx vitest run tests/integration/src/application.test.ts
+npm run test:codegen
+```
+
+[Ownership](ownership.md) explains which layer protects a given contract. [Conformance](conformance.md) covers the manifest, portable fixtures and adapters. Before adding a new source file, look for an existing suite that can share the same compilation or setup. Batch several public functions in a single fixture if their setup is the same. Reserve sweeps, large generated projects and timing comparisons for opt-in commands.
+
+Follow the [inventory review steps](ownership.md#review-the-inventory) when adding, moving, removing or rewriting tests. The [coverage checklist](language-coverage.md) maps the language reference to executable cases.
+
+## Measurements
+
+```sh
+npm run test:acceptance:measure
+npm run test:perf
+npm -w @voyd-lang/performance-tests run bench:editor
+```
+
+Read the [measurement guide](../../tests/performance/README.md) for counter scope, the non-tail control and repeated timing comparisons. The manual [measurement workflow](../../.github/workflows/measure.yml) stores machine-readable observations. Wall-clock time has no effect on acceptance.
+
+For an affected-only dry run, set `TURBO_SCM_BASE` to the base revision and `TURBO_SCM_HEAD` to `HEAD` and use `npx turbo run build test --affected --dry=json`. Inspect each task and its dependencies. Root acceptance and product checks always run through the test wrapper.

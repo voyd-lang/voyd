@@ -1,0 +1,80 @@
+//! Private Wasm object format shared by the runtime builder and the linker.
+//! The same functions order integer cells and their named Wasm accessors.
+pub fn object_version() -> i32 = 2
+pub fn token_section() -> String = "voyd.tokens"
+
+pub fn field_columns<T>({ name: T, ty: T, optional: T, hidden: T }) -> Array<T>
+  [name, ty, optional, hidden]
+
+pub fn type_columns<T>({
+  name: T, kind: T, args: T, fields: T, variants: T, canonical: T,
+  equality: T, hash: T, element: T
+}) -> Array<T>
+  [name, kind, args, fields, variants, canonical, equality, hash, element]
+
+pub fn signature_columns<T>({ result: T, params: T }) -> Array<T>
+  [result, params]
+
+pub fn site_columns<T>({
+  ty: T, reply: T, name: T, inputs: T, operation: T, args: T, fields: T, targets: T,
+  reads: T, writes: T, id: T, label: T, mutable: T, resumes: T
+}) -> Array<T>
+  [ty, reply, name, inputs, operation, args, fields, targets, reads, writes, id, label, mutable, resumes]
+
+pub fn roots<T>({
+  empty: T, strings: T, sites: T, types: T, functions: T, positions: T,
+  words: T, bytes: T, literals: T
+}) -> Array<T>
+  [empty, strings, sites, types, functions, positions, words, bytes, literals]
+
+pub fn header_size() -> i32
+  roots<i32>(empty: 0, strings: 0, sites: 0, types: 0, functions: 0, positions: 0,
+    words: 0, bytes: 0, literals: 0).len()
+
+// A record extends the three-word object prefix. Only its sharing flag
+// is mutable. The layout discriminant precedes every application field.
+pub fn object_header() -> Array<String> = ["kind", "type", "shared"]
+pub fn record_header() -> Array<String>
+  var names = object_header()
+  names.push("layout")
+  names
+pub fn record_width() -> i32 = record_header().len()
+pub fn mutable_word(name: String) -> bool = name == "shared"
+pub let kind_void = 0
+pub let kind_scalar = 1
+pub let kind_record = 2
+pub let kind_array = 4
+pub let kind_text = 7
+
+pub fn record_parent() -> String = "TypedRecord"
+pub fn vector_type() -> String = "Vec"
+pub fn bytes_type() -> String = "Bytes"
+pub fn packed_type(width: String) -> String
+  if
+    width == "i32": "Ints"
+    width == "i64": "Longs"
+    width == "f32": "Floats"
+    width == "f64": "Doubles"
+    else: panic("Unknown packed element type")
+
+pub fn target_table() -> String = "targets"
+pub fn resume_table() -> String = "resumers"
+pub fn project_table() -> String = "record.projects"
+pub fn update_table() -> String = "record.updates"
+pub fn dispatch_tables() -> Array<String>
+  [target_table(), resume_table(), project_table(), update_table()]
+
+pub fn table_offset(name: String, base: i32) -> i32
+  if name == target_table() or name == resume_table() then: base else: 0
+
+// Negative selectors cannot collide with interned field names.
+pub let project_keys = -1
+pub let project_values = -2
+pub let project_references = -3
+
+pub fn project_signature() -> String = "record.project"
+pub fn update_signature() -> String = "record.update"
+pub fn external_stub() -> String = "op.external"
+pub fn metadata_start() -> String = "meta.init"
+pub fn metadata_word() -> String = "meta.word"
+pub fn narrow(name: String) -> String = name + "16"

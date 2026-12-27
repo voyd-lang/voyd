@@ -5,22 +5,76 @@ import type {
   ConformanceHostScenario,
 } from "./compiler-adapter.js";
 
-export type ConformanceExpectation =
-  | { kind: "compile-success" }
-  | {
-      kind: "diagnostics";
-      codes: string[];
-      messageIncludes?: string[];
-      spans?: Array<{ code: string; text: string }>;
+export const loadConformanceManifest = (): ConformanceManifest => {
+  const manifest = JSON.parse(
+    readFileSync(resolve(root, "manifest.json"), "utf8"),
+  ) as ConformanceManifest;
+  if (manifest.version !== 2 || !manifest.suites?.length) {
+    throw new Error("Expected a nonempty v2 conformance manifest");
+  }
+
+  const ids = new Set<string>();
+  const register = (id: string) => {
+    if (!/^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/.test(id) || ids.has(id)) {
+      throw new Error(`Invalid or duplicate conformance ID ${id}`);
     }
+    ids.add(id);
+  };
+
+  for (const suite of manifest.suites) {
+    register(suite.id);
+    if (
+      !suite.cases.length ||
+      !suite.modes.length ||
+      suite.modes.some((mode) => !["debug", "optimized"].includes(mode)) ||
+      new Set(suite.modes).size !== suite.modes.length
+    ) {
+      throw new Error(`Invalid cases or build modes for ${suite.id}`);
+    }
+    resolveConformanceEntry(suite.entry);
+    for (const item of suite.cases) {
+      register(item.id);
+      if (!item.id.startsWith(`${suite.id}.`)) {
+        throw new Error(`Case ${item.id} must be a child of ${suite.id}`);
+      }
+    }
+  }
+  return manifest;
+};
+
+export const resolveConformanceEntry = (file: string): string => {
+  if (!/^cases\/(?:[\w-]+\/)*[\w-]+\.voyd$/.test(file)) {
+    throw new Error(`Invalid conformance entry ${file}`);
+  }
+  return resolve(root, file);
+};
+
+const root = resolve(import.meta.dirname, "..");
+
+export type DiagnosticExpectation = {
+  kind: "diagnostic";
+  code: string;
+  /** Unique source fragment that the diagnostic must point at. */
+  at: string;
+  file?: string;
+  exact?: boolean;
+  /** Separate detection paths must agree on one report of this error. */
+  single?: boolean;
+  /** Identify the intended rule when a diagnostic category covers several causes. */
+  mentions?: string[];
+};
+
+type Expectation =
+  | DiagnosticExpectation
   | { kind: "equals"; value: unknown }
-  | { kind: "number-range"; minInclusive: number; maxExclusive: number }
-  | { kind: "trap"; messageIncludes?: string[] }
+  | { kind: "cancelled"; suppressed?: string[] }
+  | { kind: "panic"; reason: string; suppressed?: string[] }
   | {
       kind: "wasm";
-      exports?: string[];
-      imports?: string[];
-      absentImports?: string[];
+      functions: string[];
+      forbiddenFunctions?: string[];
+      forbiddenExports: WebAssembly.ImportExportKind[];
+      forbiddenImports: string[];
     };
 
 export type ConformanceCase = {
@@ -29,61 +83,15 @@ export type ConformanceCase = {
   entryName?: string;
   host?: ConformanceHostScenario;
   interactions?: ConformanceHostInteraction[];
-  expect: ConformanceExpectation;
+  expect: Expectation;
 };
 
-export type ConformanceSuite = {
-  id: string;
-  title: string;
-  entry: string;
-  optimize?: boolean;
-  tags: string[];
-  cases: ConformanceCase[];
-};
-
-type ConformanceManifest = {
-  version: 1;
-  suites: ConformanceSuite[];
-};
-
-const conformanceRoot = resolve(import.meta.dirname, "..");
-
-export const loadConformanceManifest = (): ConformanceManifest => {
-  const manifestPath = resolve(conformanceRoot, "manifest.json");
-  const manifest = JSON.parse(
-    readFileSync(manifestPath, "utf8"),
-  ) as ConformanceManifest;
-  validateManifest(manifest);
-  return manifest;
-};
-
-export const resolveConformanceEntry = (entry: string): string =>
-  resolve(conformanceRoot, entry);
-
-const validateManifest = (manifest: ConformanceManifest): void => {
-  if (manifest.version !== 1 || !Array.isArray(manifest.suites)) {
-    throw new Error("Unsupported conformance manifest");
-  }
-
-  const ids = manifest.suites.flatMap((suite) => [
-    suite.id,
-    ...suite.cases.map((testCase) => testCase.id),
-  ]);
-  const duplicateIds = ids.filter((id, index) => ids.indexOf(id) !== index);
-  if (duplicateIds.length > 0) {
-    throw new Error(
-      `Duplicate conformance ids: ${[...new Set(duplicateIds)].join(", ")}`,
-    );
-  }
-
-  manifest.suites.forEach((suite) => {
-    if (suite.entry.startsWith("/") || suite.entry.includes("..")) {
-      throw new Error(
-        `Conformance entry must stay within the corpus: ${suite.entry}`,
-      );
-    }
-    if (suite.cases.length === 0) {
-      throw new Error(`Conformance suite has no cases: ${suite.id}`);
-    }
-  });
+export type ConformanceManifest = {
+  version: 2;
+  suites: {
+    id: string;
+    entry: string;
+    modes: ("debug" | "optimized")[];
+    cases: ConformanceCase[];
+  }[];
 };

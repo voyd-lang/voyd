@@ -1,0 +1,21 @@
+{
+  "name": "low-tide",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vt test src --fail-empty-tests",
+    "check": "vt check src",
+    "compile": "vt build src --opt --out app.wasm",
+    "dev": "npm run build && vite preview",
+    "build": "npm run compile && node --conditions=voyd-source --import tsx render.mjs",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "@fontsource-variable/newsreader": "^6.0.0",
+    "@voyd-lang/cli": "file:../../apps/cli",
+    "@voyd-lang/sdk": "file:../../packages/sdk",
+    "@voyd-lang/vx-dom": "file:../../packages/vx-dom",
+    "tsx": "^4.23.16",
+    "vite": "^7.3.8"
+  }
+}

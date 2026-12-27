@@ -1,0 +1,8 @@
+pub trait Clock
+  fn now(self) -> i32
+
+fn run(item: { first: fn() -> i32, second: fn() -> i32 }) -> i32
+  item.second()
+
+pub fn added(work: fn(): Clock -> i32) -> i32
+  run({ first: work, second: () => Clock::now() })

@@ -1,0 +1,52 @@
+use pkg::web::all
+
+obj Product { pub id: i32, pub price: i32, pub stock: i32 }
+obj Quote {
+  pub items: i32,
+  pub subtotal: i32,
+  pub discount: i32,
+  pub tax: i32,
+  pub shipping: i32,
+  pub total: i32
+}
+type Lookup = { params: { id: i32 } }
+type Cart = { params: { id: i32 }, query: { zone: i32, member: bool } }
+
+fn catalog() -> Array<Product>
+  var products = Array<Product>()
+  for id in 0..<512:
+    products.push(Product { id, price: 100 + (id * 137) % 4900, stock: 2 + (id * 13) % 23 })
+  products
+
+fn lookup(products: Array<Product>, id: i32) -> Json<Product>
+  match products.get(id)
+    Some { value }: json(value)
+    None: json(Product { id, price: 0, stock: 0 }, status: 404)
+
+fn quote(products: Array<Product>, req: Cart) -> Json<Quote>
+  let id = req.params.id
+  let zone = req.query.zone
+  if zone < 0 or zone > 4 or id < 0 or id > 99999:
+    return json(Quote { items: 0, subtotal: 0, discount: 0, tax: 0, shipping: 0, total: 0 }, status: 422)
+  var items = 0
+  var subtotal = 0
+  for line in 0..<12:
+    let sku = (id * 31 + line * 47) % products.len()
+    let product = products.get(sku) ?? panic("invalid catalog")
+    let want = 1 + (id + line * 3) % 8
+    let quantity = if want < product.stock then: want else: product.stock
+    items += quantity
+    subtotal += quantity * product.price
+  let discount = if req.query.member then: subtotal / 10 else: 0
+  let tax = (subtotal - discount) * (5 + zone) / 100
+  let shipping = if subtotal >= 100000 then: 0 else: 300 + zone * 100
+  let total = subtotal - discount + tax + shipping
+  json(Quote { items, subtotal, discount, tax, shipping, total })
+
+pub fn main(): HttpServer -> void
+  let products = catalog()
+  serve(port: 3000) do:
+    get("/api/products/:id") do(req: Lookup):
+      lookup(products, req.params.id)
+    get("/api/quotes/:id") do(req: Cart):
+      quote(products, req)

@@ -1,0 +1,5 @@
+type Summary = { id: i32, title?: String }
+pub fn main() -> i32
+  let detailed = { id: 42, title: "item" }
+  let short: Summary = detailed
+  short.id

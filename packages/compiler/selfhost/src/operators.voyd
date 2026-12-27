@@ -1,0 +1,176 @@
+//! Operators and assignments check reads, writes and short-circuit control flow
+//! before producing typed operations or invoking user-defined overloads.
+use src::calls::call
+use src::comparison::equality
+use src::context::{ Body, World, as_place, binding, save, snapshot }
+use src::diagnostics::DiagnosticCode
+use src::dispatch::convert_value
+use src::flow::{ Guard, changed, checkpoint, declared, forget, merge_paths, narrow_test, restore }
+use src::kinds::{ ExprKind, InstructionKind, TypeKind }
+use src::literals::{ default_literal, numeric_hint }
+use src::names::{ base_name, numeric, scalar }
+use src::places::{ borrowed, check_field_store, live_place }
+use src::semantics::check
+use src::source::{ Span, part }
+use src::tree::{ Expr, node }
+use src::types::{ describe, fail, library_type }
+use src::program::{ IR, dead, ir, operation, project, read_place, select, sequence, unit }
+
+pub fn assign(~w: World, ~b: Body, { e: Expr }) -> IR
+  let left = e.items.at(0)
+  let right = e.items.at(1)
+  if left.kind is ExprKind::Tuple and e.name == "=":
+    var steps = Array<IR>()
+    let input = check(~w, ~b, e: right)
+    let tuple = describe(w.types, input.ty)
+    if not (tuple.kind is TypeKind::Tuple) or tuple.fields.len() != left.items.len():
+      fail(~w.types, e.span, message: "Tuple assignment has different arity")
+      return dead(e.span)
+    let saved = save(~b, ~steps, value: snapshot(input))
+    var pos = 0
+    for dest in left.items:
+      let current = check(~w, ~b, e: dest)
+      check_field_store(~w, current)
+      let place = as_place(current)
+      let field = tuple.fields.at(pos)
+      if place.ty != "$place":
+        fail(~w.types, dest.span, code: DiagnosticCode::Access {}, message: "Tuple assignment requires writable storage")
+      let part = project(saved, field.name, ty: field.ty, span: e.span)
+      let index = if dest.kind is ExprKind::Name then: binding(b, dest.name) else: -1
+      let expected = if index >= 0 then: declared(b, b.vars.at(index)) else: current.ty
+      let assigned = convert_value(~w, ~b, value: part, expected: expected)
+      forget(~b, w.types, index: index)
+      steps.push(operation("write", dest.span, ty: "void", args: [place, snapshot(assigned)]))
+      pos += 1
+    return sequence(steps, e.span)
+  if left.kind is ExprKind::Index and e.name == "=":
+    let member = node(ExprKind::Field {}, left.span, name: "subscript_set", items: [left.items.at(0)])
+    let args = [member, left.items.at(1), right]
+    let access = node(ExprKind::Call {}, left.span, items: args, labels: ["", ""])
+    return call(~w, ~b, e: access, want: "void")
+  let current = check(~w, ~b, e: left)
+  var place = as_place(current)
+  if place.ty != "$place":
+    fail(~w.types, e.span, code: DiagnosticCode::Access {}, message: "Assignment requires writable storage")
+    return dead(e.span)
+  check_field_store(~w, current)
+  let path = borrowed(b, current)
+  var steps = Array<IR>()
+  var expected = current.ty
+  let index = if left.kind is ExprKind::Name and e.name == "=" then: binding(b, left.name) else: -1
+  if index >= 0:
+    expected = declared(b, b.vars.at(index))
+  var value = unit(e.span)
+  if e.name == "=":
+    value = check(~w, ~b, e: right, want: expected)
+  else:
+    // A compound assignment evaluates its place exactly once, before
+    // evaluating the right operand. Keep the same operator lookup as x + y.
+    let op = part(e.name, start: 0, end: 1)
+    // A lens rooted at a local slot has a stable address. Keep its
+    // typed field read for native projection. Stage computed addresses
+    // and narrowed places so effect checking can track the pending loan.
+    var lhs = current
+    if path.narrowed or not local_path(place):
+      place = save(~b, ~steps, value: place)
+      lhs = read_place(place, current.ty)
+    let result = apply_operator(~w, ~b, e: e, op: op, left: lhs, want: expected)
+    value = convert_value(~w, ~b, value: result, expected: expected)
+  forget(~b, w.types, index: index)
+  live_place(~w.types, b, path: path)
+  steps.push(operation("write", e.span, ty: "void", args: [place, snapshot(value)]))
+  sequence(steps, e.span)
+
+fn local_path(place: IR) -> bool
+  place.kind is InstructionKind::Load or
+    (place.kind is InstructionKind::Runtime and place.name == "lens" and local_path(place.args.at(0)))
+
+pub fn binary(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
+  let op = e.name
+  let a = e.items.at(0)
+  let c = e.items.at(1)
+  if op == "and" or op == "or":
+    let first = check(~w, ~b, e: a, want: "bool")
+    let prior = checkpoint(b)
+    var writes = Array<Span>()
+    let second = try
+      narrow_test(~w.types, ~b, condition: a, test: first, truth: op == "and")
+      let value = check(~w, ~b, e: c, want: "bool")
+      changed(~writes, b, after: prior.mark)
+      value
+    finally:
+      restore(~b, prior)
+    if not writes.is_empty():
+      b.flow.guards.push(Guard { span: e.span, replaced: writes })
+      merge_paths(~b, writes)
+    let fixed = ir(InstructionKind::Literal {}, e.span, ty: "bool", name: if op == "or" then: "true" else: "false")
+    if op == "or":
+      return select(first, e.span, yes: fixed, no: second, ty: "bool")
+    return select(first, e.span, yes: second, no: fixed, ty: "bool")
+  if op == "??":
+    let source = check(~w, ~b, e: a)
+    let info = describe(w.types, source.ty)
+    if base_name(info.id) != "Optional" or info.args.len() == 0:
+      fail(~w.types, e.span, message: "Expected an Optional for ??")
+      return dead(e.span)
+    let ty = info.args.at(0)
+    var items = Array<IR>()
+    let stored = save(~b, ~items, value: source)
+    let missing = operation("is", a.span, ty: "bool", args: [stored], labels: ["None"])
+    let fallback = check(~w, ~b, e: c, want: ty)
+    let present = project(stored, "value", ty: ty, span: a.span)
+    items.push(select(missing, e.span, yes: fallback, no: present, ty: ty))
+    return sequence(items, e.span)
+  var expected = if numeric(want) then: want else: ""
+  if op == ".." or op == "..<" or op == "..=":
+    let context = describe(w.types, want)
+    var bound = ""
+    if base_name(context.id) == "Range" and context.args.len() == 1:
+      bound = context.args.at(0)
+    if bound == "" and not (a.kind is ExprKind::Missing) and not (c.kind is ExprKind::Missing):
+      bound = numeric_hint(w, b, items: e.items)
+    let left = if a.kind is ExprKind::Missing then: unit(a.span) else: check(~w, ~b, e: a, want: bound)
+    let hint_type = if a.kind is ExprKind::Missing then: bound else: left.ty
+    let right = if c.kind is ExprKind::Missing then: unit(c.span) else: check(~w, ~b, e: c, want: hint_type)
+    var element = if a.kind is ExprKind::Missing then: right.ty else: left.ty
+    if a.kind is ExprKind::Missing and c.kind is ExprKind::Missing:
+      element = if bound == "" then: "i32" else: bound
+    if not numeric(element):
+      fail(~w.types, e.span, message: "Range requires numeric bounds")
+      return dead(e.span)
+    let ty = library_type(~w.types, "Range", args: [element], span: e.span)
+    let name = if op == "..=" then: "inclusive" else: "exclusive"
+    return operation("range", e.span, ty: ty, args: [left, right], labels: [name])
+  if expected == "" and default_literal(a):
+    expected = numeric_hint(w, b, items: e.items)
+  let left = check(~w, ~b, e: a, want: expected, hint_only: true)
+  apply_operator(~w, ~b, e: e, op: op, left: left, want: want)
+
+fn apply_operator(~w: World, ~b: Body, { e: Expr, op: String, left: IR, want: String }) -> IR
+  let span = e.span
+  let other = e.items.at(1)
+  if left.ty == "never":
+    var trial = w
+    var scope = b
+    check(~trial, ~scope, e: other, want: want, hint_only: true)
+    w.types.diagnostics = trial.types.diagnostics
+    return left
+  if op == "==" or op == "!=":
+    return equality(~w, ~b, left: left, right: other, op: op, span: span)
+  if not scalar(left.ty) and left.ty != "String":
+    let member = node(ExprKind::Field {}, span, name: op, items: [e.items.at(0)])
+    let invocation = node(ExprKind::Call {}, span, items: [member, other], labels: [""])
+    return call(~w, ~b, e: invocation, want: want, receiver_value: left)
+  let right = check(~w, ~b, e: other, want: left.ty)
+  if right.ty == "never":
+    return sequence([left, right], span)
+  let args = [left, right]
+  if op == "+" and left.ty == "String":
+    return operation("concat", span, ty: "String", args: args)
+  let comparison = op == "<" or op == ">" or op == "<=" or op == ">="
+  if op == "%" and (left.ty == "f32" or left.ty == "f64"):
+    fail(~w.types, span, message: "Remainder requires integer operands")
+  if not numeric(left.ty) and not (comparison and left.ty == "bool"):
+    fail(~w.types, span, message: "Operator " + op + " expects numeric arguments")
+  let ty = if comparison then: "bool" else: left.ty
+  ir(InstructionKind::Binary {}, span, name: op, ty: ty, args: args)

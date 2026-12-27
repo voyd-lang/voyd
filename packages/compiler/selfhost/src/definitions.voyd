@@ -1,0 +1,16 @@
+//! Only single-assignment locals can be followed across control flow.
+//! Record every assignment before looking up any initializer, including
+//! writes that follow a use on a loop back edge.
+use src::kinds::InstructionKind
+use src::program::{ IR, dead }
+
+pub fn definitions(node: IR) -> Dict<i32, IR>
+  var values = Dict<i32, IR>()
+  collect(~values, node)
+  values
+
+fn collect(~values: Dict<i32, IR>, node: IR) -> void
+  for arg in node.args:
+    collect(~values, arg)
+  if node.kind is InstructionKind::Store:
+    values[node.slot] = if values.contains(node.slot) then: dead(node.span) else: node.args.at(0)

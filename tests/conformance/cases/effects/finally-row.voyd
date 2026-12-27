@@ -1,0 +1,8 @@
+trait Database
+  fn release(self) -> i32
+
+pub fn main(): () -> i32
+  try
+    42
+  finally:
+    Database::release()

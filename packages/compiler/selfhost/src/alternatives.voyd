@@ -1,0 +1,44 @@
+//! Prefer the terms with the fewest possible matches. Each fixed alternative
+//! must have a distinct supporting term, even when generic terms can collapse.
+pub obj Choice { formal: String, possible: Array<i32>, priority: i32 }
+
+pub fn insert_choice(~terms: Array<Choice>, choice: Choice) -> void
+  var pos = terms.len()
+  terms.push(choice)
+  while pos > 0:
+    let previous = terms.at(pos - 1)
+    if previous.possible.len() < choice.possible.len():
+      break
+    if previous.possible.len() == choice.possible.len() and previous.priority >= choice.priority:
+      break
+    terms[pos] = previous
+    pos -= 1
+  terms[pos] = choice
+
+// Each distinct concrete alternative needs its own supporting term.
+// Find augmenting paths in the bipartite graph before any backtracking.
+pub fn can_cover(terms: Array<Choice>, count: i32) -> bool
+  var owners = Array<i32>()
+  var visited = Array<i32>()
+  for i in 0..terms.len():
+    owners.push(-1)
+    visited.push(-1)
+  for value in 0..count:
+    if not augment(~owners, ~visited, terms: terms, value: value, round: value):
+      return false
+  true
+
+fn augment(~owners: Array<i32>, ~visited: Array<i32>, {
+  terms: Array<Choice>, value: i32, round: i32
+}) -> bool
+  var i = -1
+  for term in terms:
+    i += 1
+    if visited.at(i) == round or not term.possible.contains(value):
+      continue
+    visited[i] = round
+    let previous = owners.at(i)
+    if previous < 0 or augment(~owners, ~visited, terms: terms, value: previous, round: round):
+      owners[i] = value
+      return true
+  false

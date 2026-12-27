@@ -1,0 +1,257 @@
+//! Coherence asks whether *one* substitution can make both the receiver
+//! and the trait equal. Neither declaration is privileged. Open their
+//! parameters in separate namespaces before unification.
+use src::alternatives::{ Choice, can_cover, insert_choice }
+use src::ids::SymbolId
+use src::kinds::DeclKind
+use src::modules::type_index
+use src::names::{ after, base_name, field_key, includes_type, row_spec, substitute, type_args }
+use src::relations::{ Bindings, pattern, supported }
+use src::source::{ decimal, has_name, prefix }
+use src::tree::Decl
+use src::types::{ Types, type_for }
+
+obj Pair { left: String, right: String }
+obj Proof {
+  equations: Array<Pair>, constraints: Array<Pair>, bindings: Bindings,
+  sets: Array<Pair>, groups: Array<Group>
+}
+obj Group {
+  terms: Array<Choice>, choices: Array<String>, covered: Array<i32>, index: i32, concrete: bool
+}
+
+pub fn overlap(types: Types, a: Decl, { other: Decl }) -> bool
+  var proof = Proof { equations: [], constraints: [], bindings: Dict<String, String>(), sets: [], groups: [] }
+  let left = open_impl(~proof, types, decl: a, namespace: "$L.")
+  let right = open_impl(~proof, types, decl: other, namespace: "$R.")
+  proof.equations.push(Pair { left: left.left, right: right.left })
+  proof.equations.push(Pair { left: left.right, right: right.right })
+  solve(types, proof)
+
+fn open_impl(~proof: Proof, types: Types, { decl: Decl, namespace: String }) -> Pair
+  var scope = Dict<String, String>()
+  for name in decl.generics.names:
+    scope[name] = namespace + decimal(scope.len())
+  var i = -1
+  for bound in decl.generics.bounds:
+    i += 1
+    if bound != "":
+      let right = substitute(pattern(types.graph, decl, raw: bound), scope)
+      proof.constraints.push(Pair { left: namespace + decimal(i), right })
+  let left = substitute(pattern(types.graph, decl, raw: decl.owner), scope)
+  let right = substitute(pattern(types.graph, decl, raw: decl.trait_name), scope)
+  Pair { left, right }
+
+fn variable(ty: String) -> bool = prefix(ty, "$L.") or prefix(ty, "$R.")
+
+fn resolved(ty: String, scope: Bindings) -> String
+  var current = ty
+  var i = 0
+  while i < scope.len():
+    let next = substitute(current, scope)
+    if next == current:
+      break
+    current = next
+    i += 1
+  current
+
+fn solve(types: Types, state: Proof) -> bool
+  var proof = state
+  while proof.equations.len() > 0:
+    let pair = proof.equations.pop() ?? panic("Expected an equation")
+    let x = resolved(pair.left, proof.bindings)
+    let y = resolved(pair.right, proof.bindings)
+    if x == y:
+      continue
+    if variable(x) or variable(y):
+      let key = if variable(x) then: x else: y
+      let value = if variable(x) then: y else: x
+      if includes_type(value, key):
+        return false
+      proof.bindings[key] = value
+      continue
+    if prefix(x, "~") or prefix(x, "?"):
+      let marker = if prefix(x, "~") then: "~" else: "?"
+      if not prefix(y, marker):
+        return false
+      proof.equations.push(Pair { left: after(x, 1), right: after(y, 1) })
+      continue
+    let a = base_name(x)
+    let b = base_name(y)
+    if a == "#union" or b == "#union" or (a == b and (a == "#intersection" or a == "#row")):
+      // Other, ordered positions can fix the meaning of an alternative.
+      proof.sets.push(pair)
+      continue
+    if a != b:
+      return false
+    let left = type_args(x)
+    let right = type_args(y)
+    if left.len() != right.len() or left.len() == 0:
+      return false
+    if a == "#fn":
+      proof.equations.push(Pair { left: row_spec(x), right: row_spec(y) })
+    var i = 0
+    for arg in left:
+      var other = right.at(i)
+      let label = field_key(arg)
+      if a == "#record":
+        for member in right:
+          if field_key(member) == label:
+            other = member
+            break
+      if label != field_key(other):
+        return false
+      let pos = if label == "" then: 0 else: label.byte_len() + 1
+      proof.equations.push(Pair { left: after(arg, pos), right: after(other, pos) })
+      i += 1
+  if not consistent(types, proof):
+    return false
+  while not proof.sets.is_empty():
+    let equation = proof.sets.pop() ?? panic("Expected alternatives")
+    if not alternatives(~proof, types, equation: equation):
+      return false
+  if proof.groups.is_empty():
+    return true
+  let group = proof.groups.pop() ?? panic("Expected alternatives")
+  let term = group.terms.at(group.index)
+  for index in term.possible:
+    let seen = group.covered.contains(index)
+    if group.concrete and seen and group.choices.len() - group.covered.len() == group.terms.len() - group.index:
+      continue
+    var trial = proof
+    trial.equations.push(Pair { left: term.formal, right: group.choices.at(index) })
+    if group.index + 1 < group.terms.len():
+      var rest = group
+      rest.index += 1
+      if group.concrete and not seen:
+        rest.covered.push(index)
+      trial.groups.push(rest)
+    if solve(types, trial):
+      return true
+  false
+
+// Resolve first. Substitution can expand a union or make two alternatives
+// identical, so equal cardinality in the declarations does not imply a
+// one-to-one pairing at a specialization.
+fn alternatives(~proof: Proof, types: Types, { equation: Pair }) -> bool
+  let x = resolved(equation.left, proof.bindings)
+  let y = resolved(equation.right, proof.bindings)
+  if x == y:
+    return true
+  let kind = if base_name(x) == "#union" or base_name(y) == "#union" then: "#union" else: base_name(x)
+  var left = Array<String>()
+  var right = Array<String>()
+  flatten(~left, x, kind: kind)
+  flatten(~right, y, kind: kind)
+  if not open_type(y):
+    return cover(~proof, types, items: left, choices: right, concrete: true)
+  if not open_type(x):
+    return cover(~proof, types, items: right, choices: left, concrete: true)
+  // Either side can collapse. Require coverage in both directions.
+  cover(~proof, types, items: left, choices: right, concrete: false) and
+    cover(~proof, types, items: right, choices: left, concrete: false)
+
+fn flatten(~terms: Array<String>, value: String, { kind: String }) -> void
+  if base_name(value) == kind:
+    for arg in type_args(value):
+      flatten(~terms, arg, kind: kind)
+  else:
+    if not has_name(terms, value):
+      terms.push(value)
+
+fn cover(~proof: Proof, types: Types, {
+  items: Array<String>, choices: Array<String>, concrete: bool
+}) -> bool
+  if concrete and items.len() < choices.len():
+    return false
+  var terms = Array<Choice>()
+  for item in items:
+    var possible = Array<i32>()
+    var i = 0
+    for other in choices:
+      let pair = Pair { left: item, right: other }
+      let trial = Proof {
+        equations: [pair], constraints: proof.constraints, bindings: proof.bindings,
+        sets: [], groups: []
+      }
+      if solve(types, trial):
+        possible.push(i)
+      i += 1
+    if possible.is_empty():
+      return false
+    insert_choice(~terms, Choice { formal: item, possible, priority: 0 })
+  if concrete and not can_cover(terms, choices.len()):
+    return false
+  if not terms.is_empty():
+    proof.groups.push(Group { terms, choices, covered: [], index: 0, concrete })
+  true
+
+fn consistent(types: Types, proof: Proof) -> bool
+  var requirements = Array<Pair>()
+  for bound in proof.constraints:
+    let target = resolved(bound.left, proof.bindings)
+    let constraint = resolved(bound.right, proof.bindings)
+    if variable(target):
+      for prior in requirements:
+        if prior.left == target and not compatible(types, prior.right, other: constraint):
+          return false
+      requirements.push(Pair { left: target, right: constraint })
+    else:
+      if not open_type(target) and not open_type(constraint) and not satisfies(types, target, constraint: constraint):
+        return false
+  true
+
+fn open_type(ty: String) -> bool = ty.contains("$L.") or ty.contains("$R.")
+
+fn satisfies(types: Types, target: String, { constraint: String }) -> bool
+  let g = types.graph
+  let index = type_index(g, SymbolId { key: base_name(target) })
+  if index < 0:
+    return supported(types, target, required: constraint)
+  let decl = g.declarations.at(index)
+  var trial = types
+  let actual = type_for(~trial, target, module: decl.module, span: decl.span)
+  trial.diagnostics.len() == 0 and supported(trial, actual, required: constraint)
+
+// An unknown type may implement two unrelated traits. In contrast, a
+// single record cannot have two different types for the same member.
+fn compatible(types: Types, value: String, { other: String }) -> bool
+  if value == other or variable(value) or variable(other):
+    return true
+  let x = base_name(value)
+  let y = base_name(other)
+  if x == "#intersection" or x == "#union":
+    let all = x == "#intersection"
+    for arg in type_args(value):
+      if compatible(types, arg, other: other) != all:
+        return not all
+    return all
+  if y == "#intersection" or y == "#union":
+    return compatible(types, other, other: value)
+  if x == "#record" and y == "#record":
+    for field in type_args(value):
+      let key = field_key(field)
+      for member in type_args(other):
+        let name = field_key(member)
+        if key == name:
+          let start = key.byte_len() + 1
+          if not compatible(types, after(field, start), other: after(member, start)):
+            return false
+        if key + "?" == name or name + "?" == key:
+          return false
+    return true
+  if open_type(value) or open_type(other):
+    return true
+  let a = constraint_type(types, x)
+  let b = constraint_type(types, y)
+  if a and b:
+    return true
+  if a:
+    return satisfies(types, other, constraint: value)
+  if b:
+    return satisfies(types, value, constraint: other)
+  x == "#fn" and y == "#fn"
+
+fn constraint_type(types: Types, name: String) -> bool
+  let i = type_index(types.graph, SymbolId { key: name })
+  name == "#record" or (i >= 0 and types.graph.declarations.at(i).kind is DeclKind::Trait)

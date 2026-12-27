@@ -1,132 +1,76 @@
-//! Provider-neutral reification of boundary-compatible Voyd types.
-//!
-//! `Shape` is a stable runtime graph. It describes Voyd structure without
-//! exposing compiler type ids or a schema dialect such as JSON Schema.
+//! Runtime descriptions of values supported by typed codecs and host calls.
 
-use std::array::Array
-use std::optional::types::all
-use std::string::type::String
-
-/// A complete portable type graph.
+/// A graph rooted at the requested type. Keys are meaningful within this graph.
 pub obj Shape {
-  /// Root node for the reified type.
-  api root: ShapeNode,
-  /// Named nodes referenced by `RefShape` entries.
-  api definitions: Array<ShapeDefinition>
+  root: ShapeNode,
+  definitions: Array<ShapeDefinition>
 }
 
-/// A named node used to close recursive shape graphs.
+/// One specialization referenced from a shape.
 pub obj ShapeDefinition {
-  /// Graph-local, deterministic key used by references.
-  api key: String,
-  /// Source-level display name for the defined type.
-  api name: String,
-  /// Reified definition body.
-  api shape: ShapeNode,
-  /// Declaration documentation when available.
-  api documentation?: String
+  key: String,
+  name: String,
+  shape: ShapeNode,
+  documentation?: String
 }
 
-/// Boolean primitive shape.
 pub obj BoolShape {}
-
-/// Signed 32-bit integer primitive shape.
 pub obj I32Shape {}
-
-/// Signed 64-bit integer primitive shape.
 pub obj I64Shape {}
-
-/// 32-bit floating-point primitive shape.
+pub obj U32Shape {}
+pub obj U64Shape {}
 pub obj F32Shape {}
-
-/// 64-bit floating-point primitive shape.
 pub obj F64Shape {}
-
-/// String primitive shape.
 pub obj StringShape {}
-
-/// Immutable byte sequence shape.
 pub obj BytesShape {}
-
-/// Void/unit boundary shape.
 pub obj UnitShape {}
 
-/// Growable-array shape.
-pub obj ArrayShape {
-  /// Shape of every array element.
-  api element: ShapeNode
-}
+pub obj ArrayShape { element: ShapeNode }
+pub obj TupleShape { items: Array<ShapeNode> }
 
-/// Field in a record or variant payload.
+/// A field in declaration order. An optional field may be omitted entirely.
 pub obj ShapeField {
-  /// Source field name.
-  api name: String,
-  /// Resolved field shape.
-  api shape: ShapeNode,
-  /// Whether the field may be omitted.
-  api optional: bool,
-  /// Field documentation when available.
-  api documentation?: String
+  name: String,
+  shape: ShapeNode,
+  optional: bool,
+  documentation?: String
 }
 
-/// Record or structural-object shape.
 pub obj RecordShape {
-  /// Stable source-level name, or a deterministic structural spelling.
-  api name: String,
-  /// Declaration documentation when available.
-  api documentation?: String,
-  /// Fields in declaration order.
-  api fields: Array<ShapeField>
+  name: String,
+  documentation?: String,
+  fields: Array<ShapeField>
 }
 
-/// One supported named union variant.
 pub obj ShapeVariant {
-  /// Variant name used by neutral data values.
-  api name: String,
-  /// Variant documentation when available.
-  api documentation?: String,
-  /// Variant payload fields in declaration order.
-  api fields: Array<ShapeField>
+  name: String,
+  documentation?: String,
+  fields: Array<ShapeField>
 }
 
-/// Named union/variant shape.
 pub obj UnionShape {
-  /// Stable source-level union name.
-  api name: String,
-  /// Union declaration documentation when available.
-  api documentation?: String,
-  /// Supported variants in declaration order.
-  api variants: Array<ShapeVariant>
+  name: String,
+  documentation?: String,
+  variants: Array<ShapeVariant>
 }
 
-/// Reference to a named entry in `Shape::definitions`.
-pub obj RefShape {
-  /// Graph-local definition key. Compiler-local ids are never exposed.
-  api key: String
-}
+/// Follow this key in the containing Shape's definitions.
+pub obj RefShape { key: String }
 
-/// One node in a portable shape graph.
-pub type ShapeNode = BoolShape
-  | I32Shape
-  | I64Shape
-  | F32Shape
-  | F64Shape
-  | StringShape
-  | BytesShape
-  | UnitShape
-  | ArrayShape
-  | RecordShape
-  | UnionShape
-  | RefShape
+pub type ShapeNode = BoolShape | I32Shape | I64Shape | U32Shape | U64Shape | F32Shape | F64Shape | StringShape | BytesShape | UnitShape | ArrayShape | TupleShape | RecordShape | UnionShape | RefShape
 
-/// Reifies a closed boundary-compatible type as a portable runtime graph.
-///
-/// Unsupported or unresolved type arguments produce a compile-time diagnostic.
-@intrinsic(name: "__dto_shape_of")
+/// Describes the representation seen by a codec or the host.
+@intrinsic(id: "shape_of")
 pub fn shape_of<T>() -> Shape
-  __dto_shape_of<T>()
 
-/// Reifies a boundary-compatible type, or returns `None` when no honest shape exists.
-@intrinsic(name: "__dto_try_shape_of")
-pub fn try_shape_of<T>() -> Option<Shape>
-  __dto_try_shape_of<T>()
+/// Returns None for types without a supported data representation.
+@intrinsic(id: "try_shape_of")
+pub fn try_shape_of<T>() -> Optional<Shape>
+
+impl Shape
+  /// Resolves a reference in this graph.
+  fn resolve(self, key: String) -> Optional<ShapeDefinition>
+    for definition in self.definitions:
+      if definition.key == key:
+        return Some { value: definition }
+    None {}

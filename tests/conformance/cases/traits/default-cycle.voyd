@@ -1,0 +1,3 @@
+trait Has
+  fn a(self) = self.b()
+  fn b(self) = self.a()

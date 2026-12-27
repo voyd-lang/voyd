@@ -1,0 +1,416 @@
+{
+  "node": "v26.15.1",
+  "level": "release",
+  "cache": "none",
+  "compiler": "5be7ac1f0feebfce03b8e158fd42db2656da07b8087a353f15bd8c555d0f5535",
+  "source": "669f24e61f589e174f0b632978729d8db1a16ee4d1566e100d418033ba0fda7d",
+  "runs": 4,
+  "intervalMicros": 150,
+  "samples": 30324,
+  "timelineEntries": 30748,
+  "elapsedMicros": 6935529,
+  "self": [
+    {
+      "name": "O",
+      "self": 4413,
+      "inclusive": 4413
+    },
+    {
+      "name": "wasm-to-js",
+      "self": 2082,
+      "inclusive": 23193
+    },
+    {
+      "name": "wasm-function[8265]",
+      "self": 1106,
+      "inclusive": 1201
+    },
+    {
+      "name": "wasm-function[10557]",
+      "self": 829,
+      "inclusive": 829
+    },
+    {
+      "name": "M6",
+      "self": 803,
+      "inclusive": 22367
+    },
+    {
+      "name": "wasm-function[90]",
+      "self": 723,
+      "inclusive": 759
+    },
+    {
+      "name": "wasm-function[11193]",
+      "self": 553,
+      "inclusive": 3219
+    },
+    {
+      "name": "(anonymous)",
+      "self": 548,
+      "inclusive": 24925
+    },
+    {
+      "name": "js-to-wasm:ii:",
+      "self": 513,
+      "inclusive": 21906
+    },
+    {
+      "name": "wasm-function[11196]",
+      "self": 476,
+      "inclusive": 731
+    },
+    {
+      "name": "wasm-function[2877]",
+      "self": 459,
+      "inclusive": 5010
+    },
+    {
+      "name": "(garbage collector)",
+      "self": 389,
+      "inclusive": 389
+    },
+    {
+      "name": "wasm-function[2243]",
+      "self": 380,
+      "inclusive": 4893
+    },
+    {
+      "name": "wasm-function[91]",
+      "self": 356,
+      "inclusive": 370
+    },
+    {
+      "name": "wasm-function[87]",
+      "self": 313,
+      "inclusive": 313
+    },
+    {
+      "name": "wasm-function[11189]",
+      "self": 311,
+      "inclusive": 371
+    },
+    {
+      "name": "wasm-function[4807]",
+      "self": 290,
+      "inclusive": 353
+    },
+    {
+      "name": "wasm-function[4966]",
+      "self": 275,
+      "inclusive": 335
+    },
+    {
+      "name": "wasm-function[368]",
+      "self": 260,
+      "inclusive": 260
+    },
+    {
+      "name": "wasm-function[7575]",
+      "self": 251,
+      "inclusive": 308
+    },
+    {
+      "name": "wasm-function[10300]",
+      "self": 245,
+      "inclusive": 379
+    },
+    {
+      "name": "wasm-function[85]",
+      "self": 239,
+      "inclusive": 460
+    },
+    {
+      "name": "wasm-function[4977]",
+      "self": 232,
+      "inclusive": 303
+    },
+    {
+      "name": "wasm-function[9293]",
+      "self": 229,
+      "inclusive": 356
+    },
+    {
+      "name": "wasm-function[4814]",
+      "self": 217,
+      "inclusive": 244
+    },
+    {
+      "name": "wasm-function[11219]",
+      "self": 204,
+      "inclusive": 1025
+    },
+    {
+      "name": "wasm-function[8886]",
+      "self": 196,
+      "inclusive": 284
+    },
+    {
+      "name": "wasm-function[11187]",
+      "self": 188,
+      "inclusive": 195
+    },
+    {
+      "name": "N6",
+      "self": 180,
+      "inclusive": 2478
+    },
+    {
+      "name": "wasm-function[4812]",
+      "self": 178,
+      "inclusive": 204
+    },
+    {
+      "name": "attach",
+      "self": 176,
+      "inclusive": 396
+    },
+    {
+      "name": "wasm-function[1037]",
+      "self": 161,
+      "inclusive": 493
+    },
+    {
+      "name": "wasm-function[2878]",
+      "self": 160,
+      "inclusive": 235
+    },
+    {
+      "name": "js-to-wasm:ii:i",
+      "self": 158,
+      "inclusive": 2961
+    },
+    {
+      "name": "wasm-function[1036]",
+      "self": 155,
+      "inclusive": 528
+    },
+    {
+      "name": "wasm-function[3707]",
+      "self": 155,
+      "inclusive": 209
+    },
+    {
+      "name": "wasm-function[10301]",
+      "self": 149,
+      "inclusive": 676
+    },
+    {
+      "name": "table.probe",
+      "self": 143,
+      "inclusive": 153
+    },
+    {
+      "name": "wasm-function[9438]",
+      "self": 136,
+      "inclusive": 208
+    },
+    {
+      "name": "read",
+      "self": 134,
+      "inclusive": 309
+    }
+  ],
+  "inclusive": [
+    {
+      "name": "(root)",
+      "self": 0,
+      "inclusive": 30324
+    },
+    {
+      "name": "(anonymous)",
+      "self": 548,
+      "inclusive": 24925
+    },
+    {
+      "name": "compile",
+      "self": 3,
+      "inclusive": 23672
+    },
+    {
+      "name": "postLink",
+      "self": 3,
+      "inclusive": 23613
+    },
+    {
+      "name": "wasm-to-js",
+      "self": 2082,
+      "inclusive": 23193
+    },
+    {
+      "name": "H6",
+      "self": 21,
+      "inclusive": 22979
+    },
+    {
+      "name": "M6",
+      "self": 803,
+      "inclusive": 22367
+    },
+    {
+      "name": "js-to-wasm:iii:",
+      "self": 16,
+      "inclusive": 22147
+    },
+    {
+      "name": "js-to-wasm:ii:",
+      "self": 513,
+      "inclusive": 21906
+    },
+    {
+      "name": "js-to-wasm:i:",
+      "self": 3,
+      "inclusive": 21615
+    },
+    {
+      "name": "$",
+      "self": 2,
+      "inclusive": 20915
+    },
+    {
+      "name": "wasm-function[8998]",
+      "self": 0,
+      "inclusive": 20535
+    },
+    {
+      "name": "x6",
+      "self": 32,
+      "inclusive": 20419
+    },
+    {
+      "name": "wasm-function[8996]",
+      "self": 0,
+      "inclusive": 19461
+    },
+    {
+      "name": "wasm-function[10600]",
+      "self": 5,
+      "inclusive": 19460
+    },
+    {
+      "name": "wasm-function[1648]",
+      "self": 10,
+      "inclusive": 19454
+    },
+    {
+      "name": "wasm-function[11441]",
+      "self": 0,
+      "inclusive": 19083
+    },
+    {
+      "name": "F.runPasses",
+      "self": 0,
+      "inclusive": 19083
+    },
+    {
+      "name": "optimizeBinaryenModule",
+      "self": 0,
+      "inclusive": 18432
+    },
+    {
+      "name": "wasm-function[4979]",
+      "self": 36,
+      "inclusive": 9851
+    },
+    {
+      "name": "wasm-function[11195]",
+      "self": 1,
+      "inclusive": 6520
+    },
+    {
+      "name": "wasm-function[2879]",
+      "self": 71,
+      "inclusive": 6492
+    },
+    {
+      "name": "js-to-wasm:rii:",
+      "self": 2,
+      "inclusive": 5104
+    },
+    {
+      "name": "wasm-function[2877]",
+      "self": 459,
+      "inclusive": 5010
+    },
+    {
+      "name": "wasm-function[2243]",
+      "self": 380,
+      "inclusive": 4893
+    },
+    {
+      "name": "wasm-function[8908]",
+      "self": 3,
+      "inclusive": 4716
+    },
+    {
+      "name": "wasm-function[4961]",
+      "self": 8,
+      "inclusive": 4713
+    },
+    {
+      "name": "wasm-function[1286]",
+      "self": 34,
+      "inclusive": 4687
+    },
+    {
+      "name": "O",
+      "self": 4413,
+      "inclusive": 4413
+    },
+    {
+      "name": "wasm-function[2407]",
+      "self": 7,
+      "inclusive": 4171
+    },
+    {
+      "name": "execute",
+      "self": 1,
+      "inclusive": 3943
+    },
+    {
+      "name": "dispatch",
+      "self": 0,
+      "inclusive": 3696
+    },
+    {
+      "name": "entry",
+      "self": 0,
+      "inclusive": 3696
+    },
+    {
+      "name": "wasm-function[11193]",
+      "self": 553,
+      "inclusive": 3219
+    },
+    {
+      "name": "js-to-wasm:ii:i",
+      "self": 158,
+      "inclusive": 2961
+    },
+    {
+      "name": "compiler::project",
+      "self": 0,
+      "inclusive": 2809
+    },
+    {
+      "name": "readLinkedModule",
+      "self": 57,
+      "inclusive": 2620
+    },
+    {
+      "name": "N6",
+      "self": 180,
+      "inclusive": 2478
+    },
+    {
+      "name": "wasm-function[1229]",
+      "self": 79,
+      "inclusive": 2438
+    },
+    {
+      "name": "wasm-function[4978]",
+      "self": 0,
+      "inclusive": 2260
+    }
+  ]
+}

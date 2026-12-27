@@ -1,0 +1,10 @@
+obj Point { priv x: i32 }
+
+fn replace(~parent: Point, ~child: i32) -> void
+  parent = Point { x: 7 }
+  child = 8
+
+pub fn main() -> i32
+  var point = Point { x: 4 }
+  replace(~point, ~point.x)
+  point.x

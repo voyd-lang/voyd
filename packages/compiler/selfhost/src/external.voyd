@@ -1,0 +1,74 @@
+//! Adapter signatures are concrete, portable data. Pure calls use the one
+//! synchronous import. Capability-bearing calls return one-shot requests.
+use src::context::{ RequestSpec, Target, World }
+use src::data::{ adapter_data, check_data }
+use src::kinds::{ ContinuationMode, DeclKind }
+use src::names::{ bind_names, type_args }
+use src::operations::{ describe_operation, effect_id }
+use src::source::{ before, has_name }
+use src::tree::{ attribute, has_attribute }
+use src::types::{ describe, resolve_row }
+use src::program::{ IR, Operation, dead, operation }
+
+pub fn foreign(~w: World, target: Target, { args: Array<IR> }) -> IR
+  let d = target.decl
+  let id = attribute(d, "external")
+  for ty in target.params:
+    if not check_data(~w, ty, op: "external", span: d.span):
+      return dead(d.span)
+  if not check_data(~w, target.result, op: "external", span: d.span):
+    return dead(d.span)
+  let row = type_args(resolve_row(~w.types, d.row, explicit: d.explicit_row, module: d.module, span: d.span, bindings: target.bindings))
+  var capabilities = Array<String>()
+  var members = Array<Operation>()
+  for trait_id in row:
+    let effect = effect_id(w.types, trait_id)
+    if not has_name(capabilities, effect):
+      capabilities.push(effect)
+      members.extend(ports(~w, trait_id))
+  let effects = capabilities.sorted(by: before)
+  let label = id + "::" + d.name
+  let op = Operation {
+    id: label, label, effect: effects[0] ?? "", effects, external: id,
+    params: target.params, result: target.result, mutable: false, mode: ContinuationMode::Tail {},
+    ports: members.sorted(by: (a, b) => before(a.id, b.id))
+  }
+  let index = w.requests.len()
+  w.requests.push(RequestSpec { operation: op, index: target.origin, trait_id: "", bindings: target.bindings })
+  var result = operation("external", d.span, ty: target.result, args: args, target: index, labels: [d.name])
+  result.row = row
+  result
+
+fn ports(~w: World, trait_id: String) -> Array<Operation>
+  var result = Array<Operation>()
+  let info = describe(w.types, trait_id)
+  if info.origin < 0:
+    return result
+  let g = w.types.graph
+  let owner = g.declarations.at(info.origin)
+  let bindings = bind_names(owner.generics.names, info.args)
+  var i = info.origin
+  while i + 1 < g.declarations.len():
+    i += 1
+    let d = g.declarations.at(i)
+    if not (d.kind is DeclKind::Requirement) or d.owner != owner.name:
+      break
+    if d.params.is_empty() or d.params.at(0).name != "self" or d.result == "":
+      continue
+    if d.generics.names.len() != owner.generics.names.len():
+      continue
+    if not has_attribute(owner, "capability") and not has_attribute(d, "operation"):
+      continue
+    var valid = true
+    for p in d.params:
+      if p.mutable:
+        valid = false
+    if not valid:
+      continue
+    let member = describe_operation(~w, i, trait_id: trait_id, bindings: bindings, span: d.span)
+    for param in member.params:
+      if not adapter_data(~w, param):
+        valid = false
+    if valid and adapter_data(~w, member.result):
+      result.push(member)
+  result

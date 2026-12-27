@@ -1,0 +1,8 @@
+fn award(points: i32, bonus: i32) -> i32
+  points + bonus
+
+pub fn main() -> i32
+  award(35, 7)
+
+test "adding points":
+  assert(award(35, 7) == 42)

@@ -6,6 +6,6 @@
     "outDir": "./dist",
     "rootDir": "."
   },
-  "include": ["host/**/*", "generated/**/*"],
+  "include": ["host/node/**/*", "host/generated/**/*"],
   "exclude": ["host/**/*.test.ts"]
 }

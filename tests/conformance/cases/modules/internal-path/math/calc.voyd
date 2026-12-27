@@ -1,0 +1,4 @@
+pub fn visible() -> i32
+  internal()
+pub fn internal() -> i32
+  42

@@ -1,0 +1,79 @@
+use src::{ after_delay, Sample, Packet, Marker, Identifier, echo, reply, mark, mirror, ping, difference, map, double_ids }
+
+test "a successful provider call preserves both arms of a Voyd Result":
+  match reply(Err { error: "bad input" })
+    Err { error }: assert(error == "bad input")
+    Ok: assert(false)
+  match reply(Ok { value: 42 })
+    Ok { value }: assert(value == 42)
+    Err: assert(false)
+
+test "custom representations are converted in both directions":
+  let ids = double_ids([Identifier { raw: 5 }])
+  assert((ids[0] ?? panic("missing id")).raw == 11)
+
+test "a nested packet keeps its typed wire data":
+  var buffer = ByteBuffer()
+  buffer.push(0)
+  buffer.push(255)
+  let item = Sample {
+    id: 9223372036854775807i64,
+    payload: buffer.as_bytes(),
+    label: "héllo 🐇",
+    numbers: [-0.0, 1.0 / 0.0, 0.0 / 0.0],
+    scale: 1.25f32,
+    active: true
+  }
+  match echo(Packet::Item { sample: item })
+    Item { sample }:
+      assert(sample.id == item.id)
+      assert(sample.payload.at(0) == 0 and sample.payload.at(1) == 255)
+      assert((sample.label ?? "") == "héllo 🐇")
+      assert(sample.constructor is None)
+      assert(sample.active and sample.scale == 1.25f32)
+      assert(1.0 / (sample.numbers[0] ?? 1.0) < 0.0)
+      assert((sample.numbers[1] ?? 0.0) == 1.0 / 0.0)
+      let nan = sample.numbers[2] ?? 0.0
+      assert(nan != nan)
+    Empty: assert(false)
+
+test "void and empty variants round trip":
+  ping()
+  assert(mark(Marker {}) is Marker)
+  assert(echo(Packet::Empty {}) is Packet::Empty)
+  let empty = Sample {
+    id: 0i64,
+    payload: ByteBuffer().as_bytes(),
+    constructor: "present",
+    numbers: [],
+    scale: -0.0f32,
+    active: false
+  }
+  match echo(Packet::Item { sample: empty })
+    Item { sample }:
+      assert(sample.label is None)
+      assert((sample.constructor ?? "") == "present")
+      assert(sample.payload.is_empty() and sample.numbers.len() == 0)
+      assert(1.0f32 / sample.scale < 0.0f32)
+    Empty: assert(false)
+
+test "another interface preserves argument order":
+  assert(difference(45, 3) == 42)
+
+test "a second interface version supports WIT keywords and signed integer lists":
+  let result = map([-9007199254740993i64, 9223372036854775807i64])
+  assert((result[0] ?? 0i64) == 9223372036854775807i64)
+  assert((result[1] ?? 0i64) == -9007199254740993i64)
+
+test "a sliced byte list crosses a page boundary":
+  var buffer = ByteBuffer()
+  for i in 0..<70000:
+    buffer.push(i % 251)
+  let data = buffer.as_bytes().slice(from: 23, len: 69960)
+  let result = mirror(data)
+  assert(result.len() == data.len())
+  for i in 0..<data.len():
+    assert(result.at(i) == (i + 23) % 251)
+
+test "an external can await multiple host operations":
+  assert(after_delay() == 42)

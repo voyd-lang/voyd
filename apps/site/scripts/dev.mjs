@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { developmentCompiler } from "../../../scripts/selfhost/development.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -10,8 +11,11 @@ const referenceRoot = path.resolve(repoRoot, "packages/reference");
 const reactRouterCmd = path.resolve(
   repoRoot,
   "node_modules/.bin",
-  process.platform === "win32" ? "react-router.cmd" : "react-router"
+  process.platform === "win32" ? "react-router.cmd" : "react-router",
 );
+
+// The source SDK can run from a fresh checkout without dist/ assets.
+process.env.VOYD_DEV_COMPILER = developmentCompiler();
 
 const children = [
   spawnProcess({
@@ -24,11 +28,7 @@ const children = [
     name: "site",
     cmd: reactRouterCmd,
     cwd: siteRoot,
-    args: ["dev", "--host"],
-    env: {
-      CHOKIDAR_INTERVAL: "250",
-      CHOKIDAR_USEPOLLING: "true",
-    },
+    args: ["dev", "--host", "127.0.0.1"],
   }),
 ];
 
@@ -40,7 +40,7 @@ const exits = children.map(
       child.once("exit", (code, signal) => {
         resolve({ code, signal });
       });
-    })
+    }),
 );
 
 for (const signal of ["SIGINT", "SIGTERM"]) {
@@ -52,15 +52,16 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
   });
 }
 
-function spawnProcess({ name, cmd, cwd, args, env = {} }) {
+function spawnProcess({ name, cmd, cwd, args }) {
   const child = spawn(cmd, args, {
     cwd,
-    env: { ...process.env, ...env },
     stdio: "inherit",
   });
 
   child.on("error", (error) => {
-    process.stderr.write(`[site dev] failed to start ${name}: ${String(error)}\n`);
+    process.stderr.write(
+      `[site dev] failed to start ${name}: ${String(error)}\n`,
+    );
     process.exit(1);
   });
 

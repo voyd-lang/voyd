@@ -1,0 +1,12 @@
+trait Source
+  fn read(self) -> i32
+
+obj Seven {}
+impl Source for Seven
+  fn read(self) -> i32
+    7
+
+pub fn main() -> i32
+  let first: Source = Seven {}
+  let second = first
+  if first == second then: 1 else: 0

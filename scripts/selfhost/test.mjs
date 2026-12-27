@@ -1,0 +1,48 @@
+// Exercise the public compiler boundary with the shared language suites.
+import { execFileSync } from "node:child_process";
+import { resolve } from "node:path";
+import "../bundle-sources.mjs";
+
+const root = resolve(import.meta.dirname, "../..");
+const stage = resolve(root, "build/selfhost/stage3.wasm");
+const run = (args, env = process.env) =>
+  execFileSync(process.execPath, args, { cwd: root, env, stdio: "inherit" });
+
+run([
+  "--conditions=voyd-source",
+  "--import",
+  "tsx",
+  "--import",
+  "./scripts/testing/selfhost-only.mjs",
+  "scripts/selfhost/bootstrap.mjs",
+]);
+run(["scripts/selfhost/program-tests.mjs"]);
+const env = { ...process.env, VOYD_SELFHOST_COMPILER: stage };
+
+run(
+  [
+    "node_modules/vitest/vitest.mjs",
+    "run",
+    "packages/sdk/src/__tests__/sdk.test.ts",
+    "-t",
+    "maps a panic and its callers",
+  ],
+  env,
+);
+
+for (const mode of ["none", "voyd", "release"]) {
+  run([
+    "apps/cli/bin/vt.js",
+    "test",
+    "packages",
+    "--runtime",
+    "node",
+    "--reporter",
+    "minimal",
+    "--fail-empty-tests",
+    "--opt-level",
+    mode,
+    "--compiler",
+    stage,
+  ]);
+}

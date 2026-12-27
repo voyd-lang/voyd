@@ -1,0 +1,58 @@
+//! Dispatch direct and indirect calls using the continuation calling convention.
+use src::runtime_symbols::{ rt_apply, rt_at, rt_call, rt_control }
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+use src::runtime_schema::all
+
+pub fn define_transfers(~m: Module) -> void
+  signature(~m, "Apply", inputs: ["eqref", "eqref"], results: ["eqref"])
+  define(~m, rt_call(),
+    params: [slot("id", "i32"), slot("args", "eqref"), slot("k", "eqref")],
+    results: ["eqref"],
+    body: [
+      set_global("active", local("k")),
+      dispatch(target_table(), "Apply", args: [local("args"), local("k"), local("id")])
+    ]
+  )
+
+  define(~m, rt_apply(),
+    params: [slot("id", "i32"), slot("args", "eqref")],
+    results: ["eqref"],
+    body: [tail_call(rt_call(), [local("id"), local("args"), null_ref("eq")])]
+  )
+
+  define(~m, "invoke",
+    params: [slot("fn", "eqref"), slot("a", "eqref"), slot("k", "eqref")],
+    results: ["eqref"],
+    body: [
+      tail_call(rt_call(),
+        [
+          call("target", [local("fn")]),
+          call("join", [call("captures", [local("fn")]), local("a"), num(0)]),
+          local("k")
+        ]
+      )
+    ]
+  )
+
+  define(~m, rt_control("invoke"),
+    params: [slot("s", "i32"), slot("a", "eqref"), slot("k", "eqref")],
+    results: ["eqref"],
+    locals: [slot("fn", "eqref")],
+    body: [
+      assign("fn", call(rt_at(), [local("a"), num(0)])),
+      tail_call(rt_call(),
+        [
+          call("target", [local("fn")]),
+          call("join", [call("captures", [local("fn")]), local("a"), num(1)]),
+          local("k")
+        ]
+      )
+    ]
+  )
+
+  define(~m, rt_control("dispatch"),
+    params: [slot("s", "i32"), slot("a", "eqref"), slot("k", "eqref")],
+    results: ["eqref"],
+    body: [tail_call(rt_call(), [call("resolve", [local("s"), local("a")]), local("a"), local("k")])]
+  )

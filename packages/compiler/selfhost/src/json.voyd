@@ -1,0 +1,39 @@
+//! JSON literals shared by type labels and Wasm custom sections.
+use src::source::decoded
+
+fn hex(n: i32) -> i32 = "0123456789abcdef".to_bytes().at(n)
+
+pub fn quoted(text: String) -> String
+  let data = text.to_bytes()
+  var out = ByteBuffer()
+  out.push(34)
+  var start = 0
+  var pos = 0
+  while pos < data.len():
+    let c = data.at(pos)
+    if c == 34 or c == 92 or c < 32:
+      if pos > start:
+        out.extend(data.slice(from: start, len: pos - start))
+      if c < 32:
+        out.extend("\\u00".to_bytes())
+        out.push(hex(shift_right_logical(c, 4)))
+        out.push(hex(bit_and(c, 0xf)))
+      else:
+        out.push(92)
+        out.push(c)
+      start = pos + 1
+    pos += 1
+  if start < data.len():
+    out.extend(data.slice(from: start, len: data.len() - start))
+  out.push(34)
+  decoded(out.as_bytes())
+
+pub fn names(values: Array<String>) -> String
+  var result = "["
+  var i = 0
+  for value in values:
+    if i > 0:
+      result += ","
+    result += quoted(value)
+    i += 1
+  result + "]"

@@ -1,0 +1,88 @@
+//! Wasm encoding shared by expression, control-flow and module emission.
+use src::diagnostics::{ DiagnosticCode, Issue, error }
+use src::runtime_symbols::{ rt_box, rt_fail, rt_unbox }
+use src::binary::{ Runtime, signed, unsigned }
+use src::metadata::{ Metadata, intern, panic_site }
+use src::names::scalar
+use src::storage::Storage
+use src::source::Span
+use src::source_map::{ Locations, WasmOffset, mark }
+
+pub obj Emitter {
+  runtime: Runtime, meta: Metadata, storage: Storage, diagnostics: Array<Issue>,
+  locals: Array<String>, params: i32, locations: Locations, recur: i32, nesting: i32
+}
+
+pub fn wasm_type(ty: String) -> i32
+  if
+    ty == "i32" or ty == "u32" or ty == "bool": 127
+    ty == "i64" or ty == "u64": 126
+    ty == "f32": 125
+    ty == "f64": 124
+    ty == "void" or ty == "never": 64
+    else: 109
+
+pub fn has_value(ty: String) -> bool = ty != "void" and ty != "never"
+
+pub fn temporary(~em: Emitter, ty: String) -> i32
+  let index = em.params + em.locals.len()
+  em.locals.push(ty)
+  index
+
+pub fn opcode(~out: ByteBuffer, op: i32, { operand: i32 }) -> void
+  out.push(op)
+  unsigned(~out, operand)
+
+pub fn constant(~out: ByteBuffer, n: i32) -> void
+  out.push(65)
+  signed(~out, to_i64(n))
+
+pub fn long(~out: ByteBuffer, n: i64) -> void
+  out.push(66)
+  signed(~out, n)
+
+pub fn local(~out: ByteBuffer, index: i32) -> void
+  opcode(~out, 32, operand: index)
+
+pub fn store(~out: ByteBuffer, index: i32) -> void
+  opcode(~out, 33, operand: index)
+
+pub fn helper(~out: ByteBuffer, runtime: Runtime, { name: String }) -> void
+  let index = runtime.symbols[name] ?? panic("Missing runtime helper " + name)
+  opcode(~out, 16, operand: index)
+
+pub fn boxed(~out: ByteBuffer, rt: Runtime, { ty: String }) -> void
+  if scalar(ty):
+    helper(~out, rt, name: rt_box(ty))
+  if ty == "void":
+    out.push(208)
+    out.push(109)
+
+pub fn unbox(~out: ByteBuffer, rt: Runtime, { ty: String }) -> void
+  if scalar(ty):
+    helper(~out, rt, name: rt_unbox(ty))
+  if ty == "void":
+    out.push(26)
+  if ty == "never":
+    out.push(0)
+
+pub fn failed(~em: Emitter, span: Span, { message: String }) -> void
+  if em.diagnostics.len() == 0:
+    em.diagnostics.push(error(span, code: DiagnosticCode::Emit {}, message: message))
+
+pub fn guard(~em: Emitter, ~out: ByteBuffer, { span: Span, message: String = "Integer overflow" }) -> void
+  let site = panic_site(~em.meta, span, message: message)
+  checked(~em, ~out, site: site, span: span, message: message)
+
+// Consume a boolean. Set a language panic marker before trapping so
+// that the hosts can distinguish a checked failure from an engine trap.
+pub fn checked(~em: Emitter, ~out: ByteBuffer, { site: i32, span: Span, message: String }) -> void
+  let token = intern(~em.meta, message)
+  out.push(4)
+  out.push(64)
+  constant(~out, site)
+  constant(~out, token)
+  mark(~em.locations, WasmOffset { index: out.len() }, span: span)
+  helper(~out, em.runtime, name: rt_fail())
+  out.push(0)
+  out.push(11)

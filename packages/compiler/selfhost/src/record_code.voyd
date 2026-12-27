@@ -1,0 +1,214 @@
+//! Each concrete type extends the runtime's TypedRecord with native
+//! fields in source order. Each layout is a different index in one
+//! Wasm recursive type group, even if its lanes match another layout.
+//! This lets the cast check field order and scalar tags too.
+use src::runtime_symbols::{ rt_field, rt_unique_record, rt_write_field }
+use src::runtime_schema::{ record_parent, record_header, record_width, mutable_word, kind_record,
+  project_keys, project_values, project_references }
+use src::binary::{ Runtime, blob, leb, section, signed, unsigned }
+use src::emit::vector
+use src::metadata::intern
+use src::source::decimal
+use src::storage::{ Accessor, Layout, Storage, access_slot }
+use src::wasm::{ Emitter, boxed, constant, helper, local, opcode, store, unbox, wasm_type }
+
+pub fn definitions(~out: ByteBuffer, runtime: Runtime, { plan: Storage }) -> void
+  if plan.layouts.is_empty():
+    return
+  out.push(78) // rec
+  unsigned(~out, plan.layouts.len())
+  let parent = runtime.gc[record_parent()] ?? panic("Missing TypedRecord")
+  for layout in plan.layouts:
+    out.push(79) // sub final
+    out.push(1)
+    unsigned(~out, parent)
+    out.push(95) // struct
+    unsigned(~out, record_width() + layout.lanes.len())
+    for name in record_header():
+      out.push(127)
+      out.push(if mutable_word(name) then: 1 else: 0)
+    for i in 0..<layout.lanes.len():
+      out.push(wasm_type(layout.lanes.at(i)))
+      let writer = plan.accesses.at(access_slot(layout, i, write: true))
+      out.push(if writer >= 0 then: 1 else: 0)
+
+pub fn record_names(~debug: ByteBuffer, runtime: Runtime, { plan: Storage }) -> void
+  var types = ByteBuffer()
+  var pos = 0
+  let previous = leb(runtime.type_names, ~pos)
+  unsigned(~types, previous + plan.layouts.len())
+  types.extend(runtime.type_names.slice(from: pos, len: runtime.type_names.len() - pos))
+  var fields = ByteBuffer()
+  unsigned(~fields, plan.layouts.len())
+  for layout in plan.layouts:
+    let heap = plan.first_heap + layout.id
+    label(~types, heap, name: "Record." + decimal(layout.id))
+    unsigned(~fields, heap)
+    unsigned(~fields, record_width() + layout.lanes.len())
+    var slot = 0
+    for name in record_header():
+      label(~fields, slot, name: name)
+      slot += 1
+    for i in 0..<layout.lanes.len():
+      label(~fields, i + slot, name: "f" + decimal(i))
+  section(~debug, id: 4, payload: types.as_bytes())
+  if not plan.layouts.is_empty():
+    section(~debug, id: 10, payload: fields.as_bytes())
+
+fn label(~out: ByteBuffer, index: i32, { name: String }) -> void
+  unsigned(~out, index)
+  blob(~out, name.to_bytes())
+
+pub fn header(~em: Emitter, ~out: ByteBuffer, { layout: Layout }) -> void
+  constant(~out, kind_record)
+  constant(~out, intern(~em.meta, layout.ty))
+  constant(~out, if layout.references.is_empty() then: 1 else: 0)
+  constant(~out, layout.id)
+
+pub fn construct(~out: ByteBuffer, heap: i32) -> void
+  out.push(251)
+  out.push(0)
+  unsigned(~out, heap)
+
+// Projection and update dispatch by layout. Cast once, before walking
+// the fields, and keep the non-null receiver in a typed local.
+fn receiver(~out: ByteBuffer, heap: i32, { slot: i32 }) -> void
+  out.push(1)
+  out.push(100) // (ref Record)
+  signed(~out, to_i64(heap))
+  local(~out, 0)
+  out.push(251)
+  out.push(22) // ref.cast
+  signed(~out, to_i64(heap))
+  store(~out, slot)
+
+fn get(~out: ByteBuffer, heap: i32, { index: i32, slot: i32 }) -> void
+  local(~out, slot)
+  field_get(~out, heap, index: index)
+
+fn field_get(~out: ByteBuffer, heap: i32, { index: i32 }) -> void
+  out.push(251)
+  out.push(2) // struct.get
+  unsigned(~out, heap)
+  unsigned(~out, index + record_width())
+
+// Generic host values and different initialization orders go through
+// ordinary field projection. Only direct, unshared cells can take
+// the fast write path. Both casts leave a typed receiver on the stack.
+pub fn access_body(~em: Emitter, accessor: Accessor) -> Bytes
+  let layout = em.storage.layouts.at(accessor.layout)
+  let heap = em.storage.first_heap + accessor.layout
+  var out = ByteBuffer()
+  out.push(0)
+  out.push(2)
+  out.push(100) // block (result (ref Record))
+  signed(~out, to_i64(heap))
+  local(~out, 0)
+  if accessor.write:
+    helper(~out, em.runtime, name: rt_unique_record())
+  out.push(251)
+  out.push(24) // br_on_cast 0 eqref (ref Record)
+  out.push(1)
+  out.push(0)
+  out.push(109)
+  signed(~out, to_i64(heap))
+  if accessor.write:
+    out.push(26) // drop the failed cast and use the original place
+    local(~out, 0)
+  constant(~out, intern(~em.meta, layout.keys.at(accessor.index)))
+  if accessor.write:
+    local(~out, 1)
+    boxed(~out, em.runtime, ty: accessor.lane)
+    helper(~out, em.runtime, name: rt_write_field())
+  else:
+    helper(~out, em.runtime, name: rt_field())
+    unbox(~out, em.runtime, ty: accessor.lane)
+  out.push(15)
+  out.push(11)
+  if accessor.write:
+    local(~out, 1)
+    out.push(251)
+    out.push(5) // struct.set
+    unsigned(~out, heap)
+    unsigned(~out, record_width() + accessor.index)
+  else:
+    field_get(~out, heap, index: accessor.index)
+  out.push(11)
+  out.as_bytes()
+
+fn test(~out: ByteBuffer, token: i32, { result: i32 = 64 }) -> void
+  local(~out, 1)
+  constant(~out, token)
+  out.push(70)
+  out.push(4)
+  out.push(result)
+
+// The public key/value lists are materialized only on demand. Snapshot
+// traversal only follows fields that can contain mutable storage.
+pub fn project_body(~em: Emitter, layout: Layout) -> Bytes
+  let heap = em.storage.first_heap + layout.id
+  var out = ByteBuffer()
+  out.push(1)
+  receiver(~out, heap, slot: 2)
+  test(~out, project_references)
+  for index in layout.references:
+    get(~out, heap, index: index, slot: 2)
+  vector(~out, layout.references.len())
+  out.push(15)
+  out.push(11)
+  for mode in [project_keys, project_values]:
+    test(~out, mode)
+    var i = -1
+    for lane in layout.lanes:
+      i += 1
+      if mode == project_keys:
+        constant(~out, intern(~em.meta, layout.keys.at(i)))
+        boxed(~out, em.runtime, ty: "i32")
+      else:
+        get(~out, heap, index: i, slot: 2)
+        boxed(~out, em.runtime, ty: lane)
+    vector(~out, layout.lanes.len())
+    out.push(15)
+    out.push(11)
+  var i = 0
+  for key in layout.keys:
+    test(~out, intern(~em.meta, key))
+    get(~out, heap, index: i, slot: 2)
+    boxed(~out, em.runtime, ty: layout.lanes.at(i))
+    out.push(15)
+    out.push(11)
+    i += 1
+  out.push(0)
+  out.push(11)
+  out.as_bytes()
+
+// A lens rebuilds the actual concrete record, including fields hidden
+// by a structural view. Unchanged native fields do not need boxes.
+pub fn update_body(~em: Emitter, layout: Layout) -> Bytes
+  let heap = em.storage.first_heap + layout.id
+  var out = ByteBuffer()
+  out.push(2)
+  out.push(1)
+  out.push(127)
+  receiver(~out, heap, slot: 4)
+  header(~em, ~out, layout: layout)
+  var i = 0
+  for lane in layout.lanes:
+    test(~out, intern(~em.meta, layout.keys.at(i)), result: wasm_type(lane))
+    constant(~out, 1)
+    store(~out, 3)
+    local(~out, 2)
+    unbox(~out, em.runtime, ty: lane)
+    out.push(5)
+    get(~out, heap, index: i, slot: 4)
+    out.push(11)
+    i += 1
+  construct(~out, heap)
+  local(~out, 3)
+  out.push(69)
+  out.push(4)
+  out.push(64)
+  out.push(0)
+  out.push(11)
+  out.push(11)
+  out.as_bytes()

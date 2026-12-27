@@ -1,180 +1,191 @@
-import { readFileSync } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
-import type {
-  Diagnostic,
-  DiagnosticSeverity,
-  SourceSpan,
-} from "@voyd-lang/sdk/compiler";
+import { standardGrant } from "./policy.js";
+import { UnhandledCapabilityError } from "@voyd-lang/sdk/js-host";
+import { formatVoydStack } from "@voyd-lang/sdk";
+import type { Analysis, Diagnostic, Span } from "@voyd-lang/sdk";
 
-type Position = { index: number; line: number; column: number };
+type Sources = Analysis["sources"];
 
-type SpanContext = {
-  path: string;
-  start: Position;
-  end: Position;
-  lineText?: string;
-};
-
-type Colorizer = {
-  severityLabel: (severity: DiagnosticSeverity) => string;
-  pointer: (severity: DiagnosticSeverity, text: string) => string;
-  accent: (text: string) => string;
-  muted: (text: string) => string;
-};
-
-const clampIndex = (value: number, max: number): number => {
-  if (value < 0) return 0;
-  if (value > max) return max;
-  return value;
-};
-
-const createLineStarts = (source: string): number[] => {
-  const starts = [0];
-  for (let i = 0; i < source.length; i += 1) {
-    if (source[i] === "\n") {
-      starts.push(i + 1);
-    }
+/** Preserve the exact graph (including bundled sources) that emitted a failing instruction. */
+export class InvocationFailure extends Error {
+  constructor(
+    cause: unknown,
+    readonly sources: Sources | undefined,
+    readonly wasm: Uint8Array,
+  ) {
+    super("Voyd execution failed", { cause });
   }
-  return starts;
-};
+}
 
-const lineIndexFor = (starts: number[], index: number): number => {
-  let line = 0;
-  for (let i = 1; i < starts.length; i += 1) {
-    if (starts[i] > index) break;
-    line = i;
+export class CompilationFailure extends Error {
+  constructor(
+    readonly diagnostics: readonly Diagnostic[],
+    readonly sources?: Sources,
+  ) {
+    super("Compilation failed");
   }
-  return line;
-};
+}
 
-const positionAt = (starts: number[], index: number): Position => {
-  const line = lineIndexFor(starts, index);
-  const lineStart = starts[line] ?? 0;
-  return { index, line: line + 1, column: index - lineStart };
-};
+export function checkCompilation<
+  T extends {
+    success: boolean;
+    diagnostics: Diagnostic[];
+    analysis: { sources?: Sources };
+  },
+>(result: T): asserts result is T & { success: true } {
+  const {
+    diagnostics,
+    analysis: { sources },
+  } = result;
+  if (!result.success) throw new CompilationFailure(diagnostics, sources);
+  checkDiagnostics(diagnostics, sources);
+}
 
-const lineTextAt = ({
-  source,
-  lineNumber,
-}: {
-  source: string;
-  lineNumber: number;
-}): string | undefined => source.split("\n")[lineNumber - 1];
-
-const resolveSpanContext = (span: SourceSpan): SpanContext | undefined => {
-  const path = isAbsolute(span.file) ? span.file : resolve(span.file);
-  let source: string;
-
-  try {
-    source = readFileSync(path, "utf8");
-  } catch {
-    return undefined;
+export const checkDiagnostics = (
+  diagnostics: readonly Diagnostic[],
+  sources?: Sources,
+): void => {
+  if (diagnostics.some(({ severity }) => severity === "error")) {
+    throw new CompilationFailure(diagnostics, sources);
   }
-
-  const lineStarts = createLineStarts(source);
-  const boundedStart = clampIndex(span.start, source.length);
-  const boundedEnd = clampIndex(span.end, source.length);
-  const start = positionAt(lineStarts, boundedStart);
-  const end = positionAt(lineStarts, Math.max(boundedEnd, boundedStart));
-  const lineText = lineTextAt({ source, lineNumber: start.line });
-
-  return { path, start, end, lineText };
+  printDiagnostics(diagnostics, sources);
 };
 
-const colorForSeverity = (
-  severity: DiagnosticSeverity
-): ((text: string) => string) => {
-  switch (severity) {
-    case "warning":
-      return (text) => `\u001B[33m${text}\u001B[0m`;
-    case "note":
-      return (text) => `\u001B[36m${text}\u001B[0m`;
-    default:
-      return (text) => `\u001B[31m${text}\u001B[0m`;
+export const reportError = (
+  failure: unknown,
+  {
+    debug = false,
+    fallback,
+    sources = failure instanceof InvocationFailure
+      ? failure.sources
+      : undefined,
+    wasm = failure instanceof InvocationFailure ? failure.wasm : undefined,
+    request = false,
+  }: {
+    debug?: boolean;
+    fallback?: Span;
+    sources?: Sources;
+    wasm?: Uint8Array;
+    request?: boolean;
+  } = {},
+): void => {
+  const error = failure instanceof InvocationFailure ? failure.cause : failure;
+  if (error instanceof CompilationFailure) {
+    printDiagnostics(error.diagnostics, error.sources);
+    return;
+  }
+  if (error instanceof Error && "diagnostic" in error) {
+    printDiagnostics([error.diagnostic as Diagnostic], sources);
+    return;
+  }
+  const span = runtimeSpan(error) ?? fallback;
+  const message =
+    debug && error instanceof Error
+      ? wasm
+        ? formatVoydStack(error, wasm)
+        : (error.stack ?? String(error))
+      : String(error);
+  console.error(span ? annotate(span, message, sources) : message);
+  if (error instanceof UnhandledCapabilityError) {
+    console.error(describeDenial(error, request));
   }
 };
 
-const createColorizer = (enabled: boolean): Colorizer => {
-  if (!enabled) {
-    const identity = (text: string) => text;
-    return {
-      severityLabel: (severity) => severity.toUpperCase(),
-      pointer: (_severity, text) => text,
-      accent: identity,
-      muted: identity,
-    };
+function describeDenial(
+  { operation, via, service }: UnhandledCapabilityError,
+  request: boolean,
+) {
+  const scope = request ? "HTTP request" : "program";
+  const lines = [`Scope       ${scope}`];
+  const prefix = request ? "--request-grant" : "--grant";
+  if (operation?.external) {
+    lines.push("External    " + operation.id);
+    if (operation.effects?.length)
+      lines.push(
+        "Requires    " + operation.effects.join(", "),
+        "Approve these capabilities on this function in --grants.",
+      );
+    else if (/^[a-zA-Z0-9.][a-zA-Z0-9_@./:-]*$/.test(operation.id))
+      lines.push(
+        `To grant this function, use ${prefix} external:${operation.id}`,
+      );
+  } else if (operation) {
+    lines.push(
+      "Operation   " + operation.id,
+      "Capability  " + operation.effect,
+    );
+    const grant = standardGrant(operation.id);
+    if (request && grant && !grant.request)
+      lines.push("HTTP requests cannot read process stdin.");
+    else if (via && grant)
+      lines.push(`Delegate ${grant.names[0]} only to ${via} in --grants.`);
+    else if (grant)
+      lines.push(`To grant this operation, use ${prefix} ${grant.names[0]}`);
+    else lines.push("This operation requires a host implementation.");
+  } else if (service === "web_serve")
+    lines.push("Use voyd serve to grant an HTTP listener.");
+  return lines.join("\n");
+}
+
+export const runtimeSpan = (error: unknown): Span | undefined => {
+  if (!error || typeof error !== "object" || !("span" in error)) return;
+  const span = error.span as Partial<Span> | undefined;
+  if (
+    typeof span?.file === "string" &&
+    Number.isSafeInteger(span.start) &&
+    Number.isSafeInteger(span.end)
+  ) {
+    return span as Span;
   }
-
-  const bold = (text: string) => `\u001B[1m${text}\u001B[0m`;
-  const dim = (text: string) => `\u001B[2m${text}\u001B[0m`;
-  return {
-    severityLabel: (severity) =>
-      bold(colorForSeverity(severity)(severity.toUpperCase())),
-    pointer: (severity, text) => colorForSeverity(severity)(text),
-    accent: (text) => `\u001B[35m${text}\u001B[0m`,
-    muted: dim,
-  };
 };
 
-const formatSnippet = ({
-  diagnostic,
-  span,
-  color,
-}: {
-  diagnostic: Diagnostic;
-  span: SpanContext;
-  color: Colorizer;
-}): string | undefined => {
-  if (!span.lineText) return undefined;
-
-  const { lineText, start, end } = span;
-  const lineStartIndex = start.index - start.column;
-  const lineEndIndex = lineStartIndex + lineText.length;
-  const highlightStart = Math.min(Math.max(start.index, lineStartIndex), lineEndIndex);
-  const highlightEnd = Math.min(Math.max(end.index, highlightStart + 1), lineEndIndex);
-  const pointerLength = Math.max(1, highlightEnd - highlightStart);
-  const pointerOffset = start.column;
-  const gutter = `${start.line}`;
-  const padding = " ".repeat(gutter.length);
-  const marker = `${" ".repeat(pointerOffset)}${color.pointer(
-    diagnostic.severity ?? "error",
-    "^".repeat(pointerLength)
-  )}`;
-  const message = color.muted(diagnostic.message);
-
-  return [
-    `${padding} |`,
-    `${gutter} | ${lineText}`,
-    `${padding} | ${marker} ${message}`,
-  ].join("\n");
+const printDiagnostics = (
+  diagnostics: readonly Diagnostic[],
+  sources?: Sources,
+): void => {
+  const messages = new Set(
+    diagnostics.map(({ severity, code, message, span }) =>
+      annotate(span, `${severity} [${code}] ${message}`, sources),
+    ),
+  );
+  for (const message of messages) console.error(message);
 };
 
-const formatLocation = ({
-  span,
-  context,
-}: {
-  span: SourceSpan;
-  context?: SpanContext;
-}): string => {
-  if (context) {
-    return `${context.path}:${context.start.line}:${context.start.column + 1}`;
-  }
-  const path = isAbsolute(span.file) ? span.file : resolve(span.file);
-  return `${path}:${span.start}-${span.end}`;
+export const locate = (span: Span, source: string) => {
+  const start = Math.max(0, Math.min(source.length, span.start));
+  const before = source.slice(0, start);
+  const lineStart = before.lastIndexOf("\n") + 1;
+  const lineBreak = source.indexOf("\n", start);
+  const text = source
+    .slice(lineStart, lineBreak < 0 ? undefined : lineBreak)
+    .replace(/\r$/, "");
+  const line = before.split("\n").length;
+  const column = start - lineStart + 1;
+  const width = Math.max(
+    1,
+    Math.min(span.end - start, text.length - column + 1),
+  );
+  return { file: span.file, line, column, text, width };
 };
 
-export const formatCliDiagnostic = (
-  diagnostic: Diagnostic,
-  options: { color?: boolean } = {}
+export const annotate = (
+  span: Span,
+  message: string,
+  sources?: Sources,
 ): string => {
-  const color = createColorizer(options.color ?? true);
-  const context = resolveSpanContext(diagnostic.span);
-  const location = formatLocation({ span: diagnostic.span, context });
-  const phase = diagnostic.phase ? ` [${diagnostic.phase}]` : "";
-  const header = `${location} ${color.severityLabel(
-    diagnostic.severity ?? "error"
-  )}${phase} ${color.accent(diagnostic.code)}: ${diagnostic.message}`;
-  const snippet = context ? formatSnippet({ diagnostic, span: context, color }) : undefined;
-
-  return [header, snippet].filter(Boolean).join("\n");
+  // A separately supplied Wasm module controls its metadata. Only read
+  // source locations originating from the compiler invoked in this run.
+  const location = `${span.file}@${span.start} ${message}`;
+  const source =
+    sources && Object.hasOwn(sources, span.file)
+      ? sources[span.file]
+      : undefined;
+  if (source === undefined) return location;
+  const { file, line, column, text, width } = locate(span, source);
+  const gutter = `${line} | `;
+  const padding = text.slice(0, column - 1).replace(/[^\t]/gu, " ");
+  return [
+    `${file}:${line}:${column} ${message}`,
+    gutter + text,
+    `${" ".repeat(gutter.length - 2)}| ${padding}${"^".repeat(width)}`,
+  ].join("\n");
 };

@@ -1,0 +1,93 @@
+//! Exports belong to the entry module. Preserve every alias, including a
+//! re-export from a dependency. Provider bindings additionally need unused
+//! operations and overloaded externals, even without a single Wasm entry.
+use src::context::{ World, register }
+use src::ids::{ SymbolId, declaration_id }
+use src::kinds::{ DeclKind, declaration_name }
+use src::modules::{ declarations, exported_member }
+use src::operations::{ describe_operation, effect_id }
+use src::source::{ Span, has_name }
+use src::tree::{ Decl, attribute, has_attribute }
+use src::types::instantiate
+use src::view::{ Operation, public_operation }
+
+pub obj Member { name: String, arguments: Array<String>, operation: Operation }
+pub obj Capability { name: String, id: String, operations: Array<Member>, unsupported: Array<String> }
+pub obj Interfaces { capabilities: Array<Capability>, externals: Array<String> }
+
+pub fn public_api(~w: World) -> Interfaces
+  let graph = w.types.graph
+  var api = Interfaces { capabilities: [], externals: [] }
+  if not w.types.diagnostics.is_empty():
+    return api
+  for name in graph.names[graph.entry] ?? Array<String>():
+    let key = exported_member(graph, graph.entry, name: name)
+    let ids = declarations(graph, SymbolId { key })
+    for index in ids:
+      let d = graph.declarations.at(index)
+      if d.kind is DeclKind::Trait and (has_attribute(d, "effect") or has_attribute(d, "capability")):
+        api.capabilities.push(capability(~w, index, name: name))
+      if not (d.kind is DeclKind::Function) or not d.generics.names.is_empty():
+        continue
+      if has_attribute(d, "external"):
+        let id = attribute(d, "external") + "::" + d.name
+        if not has_name(api.externals, id):
+          api.externals.push(id)
+      if ids.len() == 1:
+        let target = register(~w, declaration_id(index), bindings: Dict<String, String>())
+        var fn_view = w.functions.at(target.index)
+        fn_view.exports.push(name)
+        w.functions[target.index] = fn_view
+        var spec = w.targets.at(target.index)
+        spec.exports.push(name)
+        w.targets[target.index] = spec
+  api
+
+fn capability(~w: World, index: i32, { name: String }) -> Capability
+  let graph = w.types.graph
+  let owner = graph.declarations.at(index)
+  var result = Capability { name, id: "", operations: [], unsupported: [] }
+  if not owner.generics.names.is_empty():
+    result.unsupported.push(name)
+    return result
+  let trait_id = instantiate(~w.types, declaration_id(index), args: [], span: owner.span)
+  result.id = effect_id(w.types, trait_id)
+  var i = index
+  while i + 1 < graph.declarations.len():
+    i += 1
+    let method = graph.declarations.at(i)
+    if not (method.kind is DeclKind::Requirement):
+      break
+    if method.params.is_empty() or method.params.at(0).name != "self":
+      continue
+    var supported = method.generics.names.is_empty() and method.result != ""
+    var arguments = Array<String>()
+    var j = 0
+    for p in method.params:
+      if p.mutable:
+        supported = false
+      if j > 0:
+        arguments.push(if p.label == "" then: p.name else: p.label)
+      j += 1
+    if not supported:
+      result.unsupported.push(method.name)
+      continue
+    let op = describe_operation(~w, i, trait_id: trait_id, bindings: Dict<String, String>(), span: method.span)
+    result.operations.push(Member { name: method.name, arguments, operation: public_operation(op) })
+  result
+
+/// A compact immutable index for the SDK. Full syntax is available through
+/// the parser entry without bringing a code generator into editor tooling.
+pub obj Declaration {
+  module: String, name: String, owner: String, kind: String,
+  span: Span, name_span: Span, visible: bool, hidden: bool, doc: String
+}
+
+pub fn index_declarations(items: Array<Decl>) -> Array<Declaration>
+  var entries = Array<Declaration>(capacity: items.len())
+  for d in items:
+    entries.push(Declaration {
+      module: d.module, name: d.name, kind: declaration_name(d.kind), owner: d.owner,
+      span: d.span, name_span: d.name_span, visible: d.visible, hidden: d.hidden, doc: d.doc
+    })
+  entries

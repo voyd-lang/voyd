@@ -1,0 +1,191 @@
+{
+  "node": "v26.15.1",
+  "v8": "14.6.202.34-node.59",
+  "n": 50000,
+  "waits": 500,
+  "warmup": 100,
+  "samples": 101,
+  "programs": {
+    "before": {
+      "compiler": "14604f1a60a45926215f1f91012ecdcace80873e7928d81fc7d59a50319ae476",
+      "wasm": "9da10294adec973a906e79a72428161d8dd091bf176062eb5347198bed467783",
+      "source": "2044d52b29423f7b2089d7da2a0928eea87b2fc6884fee2afc5f13228105b37c",
+      "manual": {
+        "expected": 1249975000,
+        "counts": {
+          "struct.new": 0,
+          "array.new_default": 0,
+          "array.new_fixed": 0,
+          "array.new_data": 3
+        },
+        "v8MedianUs": [
+          35.67,
+          35.62,
+          35.54
+        ],
+        "wasmtimeMedianUs": [
+          17.25,
+          17.29,
+          16
+        ],
+        "wasmtimeHeapCapacity": 65536
+      },
+      "waiting": {
+        "expected": 125250,
+        "counts": {
+          "struct.new": 3002,
+          "array.new_default": 1,
+          "array.new_fixed": 1001,
+          "array.new_data": 3
+        },
+        "v8MedianUs": [
+          10.58,
+          10.37,
+          10.46
+        ],
+        "wasmtimeMedianUs": [
+          29.46,
+          29.58,
+          29.63
+        ],
+        "wasmtimeHeapCapacity": 65536
+      }
+    },
+    "control": {
+      "compiler": "84276d2b9a5bdadf33dbfe87996409b8fb3b06ecd00c441da094a7062b7ee323",
+      "wasm": "36ec7bb954329d00bbad9ec27480415654c8f371034f0aeb859a39573acee460",
+      "source": "2044d52b29423f7b2089d7da2a0928eea87b2fc6884fee2afc5f13228105b37c",
+      "manual": {
+        "expected": 1249975000,
+        "counts": {
+          "struct.new": 0,
+          "array.new_default": 0,
+          "array.new_fixed": 0,
+          "array.new_data": 3
+        },
+        "v8MedianUs": [
+          24.54,
+          24.5,
+          24.58
+        ],
+        "wasmtimeMedianUs": [
+          15.33,
+          15.33,
+          15.38
+        ],
+        "wasmtimeHeapCapacity": 65536
+      },
+      "waiting": {
+        "expected": 125250,
+        "counts": {
+          "struct.new": 3002,
+          "array.new_default": 1,
+          "array.new_fixed": 1001,
+          "array.new_data": 3
+        },
+        "v8MedianUs": [
+          9.62,
+          9.46,
+          11.88
+        ],
+        "wasmtimeMedianUs": [
+          29.67,
+          29.63,
+          29.71
+        ],
+        "wasmtimeHeapCapacity": 65536
+      }
+    },
+    "cleanup": {
+      "compiler": "84276d2b9a5bdadf33dbfe87996409b8fb3b06ecd00c441da094a7062b7ee323",
+      "wasm": "63df288cc963d5f5ddc2fa17e1e01155cd9806b889ce5a2634aed4a9bea2d14d",
+      "source": "ff6756cfcf00b09ee2532ef044bf7c8b3e4b9592e1e12f3d11c58bd280b9ff04",
+      "manual": {
+        "expected": 1249975000,
+        "counts": {
+          "struct.new": 0,
+          "array.new_default": 0,
+          "array.new_fixed": 0,
+          "array.new_data": 3
+        },
+        "v8MedianUs": [
+          24.42,
+          24.58,
+          24.54
+        ],
+        "wasmtimeMedianUs": [
+          15.38,
+          15.38,
+          15.38
+        ],
+        "wasmtimeHeapCapacity": 65536
+      },
+      "waiting": {
+        "expected": 125250,
+        "counts": {
+          "struct.new": 3002,
+          "array.new_default": 1,
+          "array.new_fixed": 1001,
+          "array.new_data": 3
+        },
+        "v8MedianUs": [
+          8.75,
+          9.04,
+          8.83
+        ],
+        "wasmtimeMedianUs": [
+          29.92,
+          29.92,
+          29.96
+        ],
+        "wasmtimeHeapCapacity": 65536
+      },
+      "restored": {
+        "expected": 1249975000,
+        "counts": {
+          "struct.new": 0,
+          "array.new_default": 0,
+          "array.new_fixed": 0,
+          "array.new_data": 3
+        },
+        "v8MedianUs": [
+          24.5,
+          24.58,
+          24.58
+        ],
+        "wasmtimeMedianUs": [
+          15.38,
+          15.38,
+          15.38
+        ],
+        "wasmtimeHeapCapacity": 65536
+      },
+      "suspended": {
+        "expected": 125250,
+        "counts": {
+          "struct.new": 7503,
+          "array.new_default": 2001,
+          "array.new_fixed": 3001,
+          "array.new_data": 3
+        },
+        "v8MedianUs": [
+          33.75,
+          34.21,
+          33.67
+        ],
+        "wasmtimeMedianUs": [
+          90.79,
+          90.83,
+          90.83
+        ],
+        "wasmtimeHeapCapacity": 65536
+      },
+      "startup": {
+        "array.new_data": 3,
+        "array.new_default": 0,
+        "array.new_fixed": 0,
+        "struct.new": 0
+      }
+    }
+  }
+}

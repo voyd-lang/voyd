@@ -1,0 +1,11 @@
+union Client<T>
+  Ready { priv value: T }
+  Empty
+union Server<T>
+  Ready { priv value: T }
+  Empty
+
+pub fn main() -> i32
+  let first: Client<i32> = Client::Ready { value: 3 }
+  let second: Server<i32> = first
+  0

@@ -1,0 +1,73 @@
+//! A write affects the next iteration only if its path can reach the
+//! loop head. Check those edges separately from exits and early returns.
+use src::context::{ Body, World }
+use src::flow::{ Iteration, changed, checkpoint, declared, merge_paths, narrow_test, restore }
+use src::kinds::{ ExprKind, InstructionKind }
+use src::semantics::check
+use src::source::Span
+use src::tree::Expr
+use src::program::{ IR, ir }
+
+pub obj CheckedLoop { test: IR, body: IR, edges: Iteration }
+
+pub fn loop_body(~w: World, ~b: Body, { expr: Expr, condition?: Expr }) -> CheckedLoop
+  var repeats = Array<Span>()
+  if not b.flow.preview and refined(b):
+    var trial = w
+    var scope = b
+    scope.flow.preview = true
+    let probe = iteration(~trial, ~scope, expr: expr, condition: condition)
+    if trial.types.diagnostics.len() > 0:
+      w.types.diagnostics = trial.types.diagnostics
+      return probe
+    repeats = probe.edges.repeats
+  let entry = checkpoint(b)
+  let result = try
+    merge_paths(~b, repeats)
+    iteration(~w, ~b, expr: expr, condition: condition)
+  finally:
+    restore(~b, entry)
+  merge_paths(~b, result.edges.exits)
+  merge_paths(~b, result.edges.repeats)
+  result
+
+pub fn loop_exit(~b: Body, kind: ExprKind) -> void
+  let pos = b.flow.loops.len() - 1
+  if pos < 0:
+    return
+  var state = b.flow.loops.at(pos)
+  if kind == ExprKind::Continue {}:
+    changed(~state.repeats, b, after: state.start)
+  else:
+    state.can_break = true
+    changed(~state.exits, b, after: state.start)
+  b.flow.loops[pos] = state
+
+fn refined(b: Body) -> bool
+  for local in b.vars:
+    if local.mutable and (declared(b, local) != local.ty or b.flow.callables.contains(local.slot)):
+      return true
+  false
+
+fn iteration(~w: World, ~b: Body, { expr: Expr, condition: Optional<Expr> }) -> CheckedLoop
+  let start = b.flow.writes.len()
+  let pos = b.flow.loops.len()
+  var test = ir(InstructionKind::Literal {}, expr.span, name: "true", ty: "bool")
+  if condition is Some:
+    let guard = condition.value
+    test = check(~w, ~b, e: guard, want: "bool")
+    narrow_test(~w.types, ~b, condition: guard, test: test)
+  // The condition can change a slot even if the body never starts.
+  var exits = Array<Span>()
+  changed(~exits, b, after: start)
+  let depth = b.loops
+  try
+    b.flow.loops.push(Iteration { start, repeats: [], exits, can_break: false })
+    b.loops = depth + 1
+    let code = check(~w, ~b, e: expr, discard: true)
+    if code.ty != "never":
+      loop_exit(~b, ExprKind::Continue {})
+    CheckedLoop { test, body: code, edges: b.flow.loops.at(pos) }
+  finally:
+    b.loops = depth
+    b.flow.loops.truncate(to: pos)

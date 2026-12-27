@@ -1,0 +1,545 @@
+//! Reachable concrete functions are checked in a work queue. A function
+//! with an explicit return type can refer to itself before its body closes.
+use src::application::builtin
+use src::diagnostics::{ DiagnosticCode, Issue }
+use src::ids::{ FunctionId, SymbolId, declaration_id, function_id, local_slot }
+use src::kinds::{ DeclKind, ExprKind, InstructionKind, TypeKind, expression_name }
+use src::observations::{
+  Trace, enter_body, frame, inferred, inspect_receiver, observations, reference, replay_frame
+}
+use src::shapes::link_shapes
+use src::branches::{ bind_pattern, branches, loop_over, optional_access, propagate }
+use src::calls::call
+use src::closures::lambda
+use src::constants::check_initializers
+use src::construction::{ array_literal, construct, tuple_literal }
+use src::context::{
+  Body, Target, World, binding, body_for, enqueue, leave_scope, local_value, register, return_type, returning,
+  snapshot
+}
+use src::contracts::{ requirement_scope, validate }
+use src::declarations::{ abstract_scope, validate_types }
+use src::dependencies::reuse
+use src::dispatch::{ convert_value, finish_tables }
+use src::effects::verify_effects
+use src::effect_values::Summary
+use src::elements::markup_call
+use src::external::foreign
+use src::flow::declared
+use src::function_values::function_value
+use src::handlers::{ finish_installations, handle, install_targets }
+use src::inference::has_unknown
+use src::interfaces::{ Interfaces, public_api }
+use src::joins::join_returns
+use src::keys::key_warnings
+use src::loops::{ loop_body, loop_exit }
+use src::modules::{ Graph, declarations, type_index }
+use src::names::{ base_name, has_base, numeric, row_spec, type_args, unsigned_type }
+use src::numbers::number_value
+use src::operations::declared_row
+use src::operators::{ assign, binary }
+use src::patterns::match_cases
+use src::reachable::reachable
+use src::source::{ Span, decimal }
+use src::specializations::specializations
+use src::tree::{ Expr, attribute, has_attribute, node }
+use src::type_identity::same_type
+use src::type_text::type_text
+use src::types::{
+  Types, compound, describe, fail, field_index, instantiate, library_type, type_for,
+  types_for, value_row
+}
+use src::variants::type_test
+use src::program::{ IR, Operation, ProgramCodegenView, Replacement, dead, get_slot, ir, operation, project, sequence, unit }
+use src::view::{ DispatchTable, TestInfo }
+
+pub obj Analysis { view: ProgramCodegenView, diagnostics: Array<Issue>, api: Interfaces, trace: Trace }
+
+pub fn world_for(graph: Graph) -> World
+  World {
+    trace: observations(), types: types_for(graph), targets: [], monomorphic: Dict<i32, i32>(), instances: specializations<FunctionId>(),
+    codec_indices: Dict<String, i32>(), parents: [],
+    current: -1, hinting: false, functions: [], tests: [], witnesses: [], dispatches: [],
+    checked_keys: 0, requests: [], installations: [], prompts: []
+  }
+
+pub fn analyze(graph: Graph, {
+  include_tests: bool, all_tests: bool = false, fold_literals: bool = false
+}) -> Analysis
+  var w = world_for(graph)
+  let api = signatures(~w, include_tests: include_tests, all_tests: all_tests)
+  checked_analysis(~w, api, fold_literals: fold_literals)
+
+// Close all declaration-level inputs before starting the body queue.
+// Incremental and closed builds share this exact order of registration.
+pub fn signatures(~w: World, { include_tests: bool, all_tests: bool }) -> Interfaces
+  let graph = w.types.graph
+  validate(~w)
+  if w.types.diagnostics.len() == 0:
+    validate_types(~w.types)
+  let unbound = Dict<String, String>()
+  var i = 0
+  for d in graph.declarations:
+    if w.types.diagnostics.len() > 0:
+      break
+    if d.kind is DeclKind::Function and d.generics.names.len() == 0 and not graph.trusted.contains(d.module):
+      register(~w, declaration_id(i), bindings: unbound)
+    if d.kind is DeclKind::Constant and not graph.trusted.contains(d.module):
+      register(~w, declaration_id(i), bindings: unbound)
+    if d.kind is DeclKind::Test and not graph.trusted.contains(d.module):
+      // Test selection only controls which entries survive reachability.
+      // A regular check must still diagnose errors in unselected bodies.
+      var exports = Array<String>()
+      if include_tests and (d.module == graph.entry or all_tests):
+        let entry = "$test." + decimal(w.tests.len())
+        w.tests.push(TestInfo { title: d.name, entry, span: d.span })
+        exports.push(entry)
+      register(~w, declaration_id(i), bindings: unbound, exports: exports)
+
+    i += 1
+  public_api(~w)
+
+pub fn checked_analysis(~w: World, api: Interfaces, {
+  fold_literals: bool, replay: Array<Replacement> = [], previous?: Trace
+}) -> Analysis
+  let verified = check_program(~w, [], replay: replay, previous: previous)
+  if w.types.diagnostics.len() == 0:
+    check_templates(~w, verified)
+  if w.trace.enabled:
+    // The editor needs the checked queue for dependency analysis, but
+    // no pruned exports, linked shapes or backend reachability analysis.
+    if w.types.diagnostics.is_empty():
+      w.types.diagnostics = key_warnings(w.types, w.functions)
+    let empty = ProgramCodegenView { functions: [], types: [], tests: [], tables: [], operations: [], requirements: [] }
+    return Analysis { view: empty, diagnostics: w.types.diagnostics, api, trace: w.trace }
+  var types = w.types.order
+  link_shapes(w.types, ~types)
+  var tables = Array<DispatchTable>()
+  for dispatch in w.dispatches:
+    tables.push(dispatch.table)
+  var operations = Array<Operation>()
+  for spec in w.requests:
+    operations.push(spec.operation)
+  var view = ProgramCodegenView { functions: w.functions, types, tests: w.tests, tables, operations, requirements: [] }
+  if w.types.diagnostics.len() == 0:
+    w.types.diagnostics = key_warnings(w.types, w.functions)
+    reachable(~view, externals: api.externals, fold_literals: fold_literals)
+  Analysis { view, diagnostics: w.types.diagnostics, api, trace: w.trace }
+
+fn check_program(~w: World, verified: Array<Summary>, { replay: Array<Replacement> = [], previous?: Trace }) -> Array<Summary>
+  var cursor = 0
+  var result = Array<Summary>()
+  var i = verified.len()
+  while w.types.diagnostics.len() == 0:
+    while i < w.targets.len() and w.types.diagnostics.len() == 0:
+      // Replay in queue order. A failed inspection exposes the original
+      // unvisited suffix, including its empty bodies and declaration spans.
+      if cursor < replay.len() and replay.at(cursor).index == i:
+        if w.targets.at(i).state == 0:
+          reuse(~w, i, checked: replay.at(cursor).previous)
+          match previous
+            Some { value }:
+              let span = w.targets.at(i).decl.span
+              replay_frame(~w.trace, value, span: span)
+            None: void
+        cursor += 1
+      check_target(~w, function_id(i))
+      i += 1
+    if w.types.diagnostics.len() > 0:
+      break
+    finish_installations(~w)
+    finish_tables(~w)
+    if i < w.targets.len():
+      continue
+    if w.installations.len() > 0 or w.prompts.len() > 0:
+      var index = 0
+      while index < w.functions.len():
+        var f = w.functions.at(index)
+        f.body = install_targets(f.body, w.installations, prompts: w.prompts)
+        w.functions[index] = f
+        index += 1
+    if w.types.diagnostics.len() == 0:
+      check_initializers(~w)
+    if w.types.diagnostics.len() == 0:
+      result = verify_effects(~w, verified)
+    if i == w.targets.len():
+      break
+  result
+
+// Verify generic bodies with fresh abstract inputs even if all observed
+// specializations happen to support an operation. The probe gets
+// its own queue so no abstract witness or signature reaches Wasm codegen.
+fn check_templates(~w: World, verified: Array<Summary>) -> void
+  let g = w.types.graph
+  var index = -1
+  for d in g.declarations:
+    index += 1
+    let generic = d.kind is DeclKind::Function and d.generics.names.len() > 0
+    if g.trusted.contains(d.module) or (not generic and not (d.kind is DeclKind::Requirement)):
+      continue
+    var trial = w
+    var scope = abstract_scope(~trial.types, d, index: index)
+    if d.kind is DeclKind::Requirement:
+      // The implementation type is unknown. Only the declaring trait and
+      // its dependencies are available to a requirement's default body.
+      let owner = type_index(g, SymbolId { key: d.module + "::" + d.owner })
+      var args = Array<String>()
+      for name in g.declarations.at(owner).generics.names:
+        args.push(scope[name] ?? "never")
+      let trait_id = instantiate(~trial.types, declaration_id(owner), args: args, span: d.span)
+      scope["$self"] = trait_id
+      scope["$probe"] = trait_id
+    register(~trial, declaration_id(index), bindings: scope)
+    if trial.trace.enabled:
+      trial.trace.template = index
+    check_program(~trial, verified)
+    if trial.trace.enabled:
+      w.trace = trial.trace
+      w.trace.template = -1
+    if trial.types.diagnostics.len() > 0:
+      w.types.diagnostics = trial.types.diagnostics
+      return
+
+pub fn check_target(~w: World, id: FunctionId) -> String
+  let index = id.index
+  let target = w.targets.at(index)
+  let d = target.decl
+  if target.state == 2:
+    return target.result
+  if target.state == 1:
+    // Reading a typed constant in a closure does not run the closure.
+    // Check actual initialization dependencies once dispatch is complete.
+    if target.result == "":
+      let constant = d.kind is DeclKind::Constant
+      let message = if constant then: "Cyclic initializer for " else: "Recursive inferred result type in "
+      fail(~w.types, d.span, code: if constant then: DiagnosticCode::Resolve {} else: DiagnosticCode::Type {}, message: message + d.name)
+      return "never"
+    return target.result
+  let caller = w.current
+  let active = w.trace.active
+  let scope = w.trace.scope
+  try
+    w.current = index
+    if w.trace.enabled:
+      let first_local = w.trace.locals.len()
+      let first_use = w.trace.references.len()
+      enter_body(~w, target)
+      let result = check_body(~w, index, input: target)
+      if w.trace.active and target.origin >= 0:
+        frame(~w.trace, d.span, first_local: first_local, first_use: first_use)
+      result
+    else:
+      check_body(~w, index, input: target)
+  finally:
+    w.current = caller
+    if w.trace.enabled:
+      w.trace.active = active
+      w.trace.scope = scope
+    // A discarded check must not leave a false recursion marker.
+    if w.targets.at(index).state == 1:
+      w.targets[index] = target
+
+fn check_body(~w: World, index: i32, { input: Target }) -> String
+  var target = input
+  let d = target.decl
+  target.state = 1
+  w.targets[index] = target
+  let requirement = w.types.requirements[target.origin] ?? -1
+  if requirement >= 0:
+    target.result = method_result(~w, target, requirement: requirement)
+    w.targets[index] = target
+  var body = body_for(target)
+  if target.origin >= 0 and not w.types.graph.trusted.contains(d.module):
+    check_defaults(~w, target)
+  var value = unit(d.span)
+  if d.body.kind is ExprKind::Missing:
+    var args = Array<IR>()
+    let params = w.functions.at(index).params
+    for ty in params:
+      args.push(get_slot(d.span, local_slot(args.len()), ty: ty))
+    if
+      has_attribute(d, "external"):
+        value = foreign(~w, target, args: args)
+      has_attribute(d, "intrinsic"):
+        value = builtin(attribute(d, "intrinsic"), d.span, ty: target.result, args: args)
+      d.kind is DeclKind::Requirement and (target.bindings.contains("$probe") or
+        describe(w.types, target.bindings["$self"] ?? "").kind is TypeKind::Parameter):
+        value = operation("abstract", d.span, ty: target.result, args: args)
+        value.row = declared_row(w.types.graph, d, bindings: target.bindings)
+      d.kind is DeclKind::Requirement and (d.name == "eq" or d.name == "hash"):
+        let op = if d.name == "eq" then: "equal" else: "hash_value"
+        value = operation(op, d.span, ty: target.result, args: args, types: [target.params.at(0)])
+      else:
+        fail(~w.types, d.span, message: "Missing body for " + d.name)
+  else:
+    let chain = d.result == "~self"
+    value = check(~w, ~body, e: d.body, want: target.result, discard: target.result == "void", hint_only: chain)
+    if chain and value.ty != "void" and value.ty != "never":
+      if not (d.body.kind is ExprKind::Name) or d.body.name != "self":
+        fail(~w.types, value.span, code: DiagnosticCode::Access {},
+          message: "A chain must finish like a void method and cannot return a different receiver")
+      value = sequence([value, unit(value.span)], value.span)
+  if target.boundary.active and not body.returned.is_empty():
+    join_returns(~w, ~body, ~value, span: d.span)
+  if target.result == "" or has_unknown(target.result, ["#infer"], bindings: Dict<String, String>()):
+    target.result = if target.boundary.active then: value.ty else: join_returns(~w, ~body, ~value, span: d.span)
+  var fn_view = w.functions.at(index)
+  fn_view.body = value
+  fn_view.result = target.result
+  fn_view.locals = body.locals
+  fn_view.effects = body.effects
+  w.functions[index] = fn_view
+  if target.origin < 0:
+    target.flow = body.flow
+  if w.trace.active:
+    inferred(~w, target)
+  target.state = 2
+  w.targets[index] = target
+  target.result
+
+// Check the default body under this specialization when the trait omitted
+// its result. A failed or unused default must not publish a call target.
+fn method_result(~w: World, target: Target, { requirement: i32 }) -> String
+  let d = target.decl
+  let req = w.types.graph.declarations.at(requirement)
+  var scope = requirement_scope(w.types.graph, target, req: req)
+  var expected = type_for(~w.types, req.result, module: req.module, span: req.span, bindings: scope)
+  if expected == "":
+    var trial = w
+    scope["$self"] = type_for(~trial.types, d.owner, module: d.module, span: d.span, bindings: target.bindings)
+    let probe = register(~trial, declaration_id(requirement), bindings: scope)
+    expected = check_target(~trial, probe)
+    w.types = trial.types
+  if expected == "~self":
+    expected = "void"
+  if target.result != "" and not same_type(w.types, target.result, other: expected):
+    fail(~w.types, d.span, code: DiagnosticCode::Trait {},
+      message: "Result of " + d.name + " must match its trait requirement of " + type_text(expected))
+  expected
+
+pub fn check(~w: World, ~b: Body, {
+  e: Expr, want: String = "", discard: bool = false, hint_only: bool = false
+}) -> IR
+  if w.types.diagnostics.len() > 0:
+    return dead(e.span)
+  let expected = if discard then: "" else: want
+  let value = lower(~w, ~b, e: e, want: expected, discard: discard)
+  // A chain used as a statement commits the call without reading back
+  // the final receiver. Other results keep their type until checked.
+  if discard and e.kind is ExprKind::Call and value.kind is InstructionKind::Runtime and value.name == "read":
+    return sequence([value.args.at(0), unit(e.span)], e.span)
+  if hint_only or value.ty == "never" or w.types.diagnostics.len() > 0:
+    return value
+  if discard:
+    if value.ty == "void":
+      return value
+    return sequence([value, unit(e.span)], e.span)
+  if has_base(want, "#fn") and has_unknown(want, ["#infer"], bindings: Dict<String, String>()):
+    return value
+  if want != "" and want != "void" and (e.kind is ExprKind::Let | ExprKind::Var):
+    // The initializer may have the correct type. It is the complete
+    // declaration used as a value that has type void.
+    var binding = value
+    binding.span = e.span
+    return convert_value(~w, ~b, value: binding, expected: want)
+  convert_value(~w, ~b, value: value, expected: want)
+
+fn lower(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -> IR
+  let span = e.span
+  match e.kind
+    Element: markup_call(~w, ~b, e: e, want: want)
+    Child: markup_call(~w, ~b, e: e, want: want)
+    Number: number_value(~w.types, e.name, span: span, want: want)
+    Void: unit(span)
+    Boolean: ir(InstructionKind::Literal {}, span, ty: "bool", name: e.name)
+    StringLiteral: ir(InstructionKind::Literal {}, span, ty: "String", name: e.name)
+    Text:
+      var args = Array<IR>()
+      for part_value in e.items:
+        args.push(snapshot(check(~w, ~b, e: part_value)))
+      operation("text", span, ty: "String", args: args)
+    Name:
+      let index = binding(b, e.name)
+      if index >= 0:
+        let local = b.vars.at(index)
+        if w.trace.active:
+          reference(~w.trace, span, name: e.name, target: local.span)
+        var value = local_value(local, span)
+        if local.mutable and declared(b, local) != local.ty:
+          var storage = value.args.at(0)
+          storage.types = [declared(b, local)]
+          value.args[0] = storage
+        return value
+      function_value(~w, ~b, e: e, want: want)
+    Block: check_block(~w, ~b, e: e, want: want, discard: discard)
+    Let: bind_local(~w, ~b, e: e, mutable: false)
+    Var: bind_local(~w, ~b, e: e, mutable: true)
+    Assign: assign(~w, ~b, e: e)
+    Call:
+      if e.items.at(0).kind is ExprKind::OptionalAccess:
+        return optional_access(~w, ~b, e: e, want: want)
+      call(~w, ~b, e: e, want: want)
+    Lambda: lambda(~w, ~b, e: e, want: want)
+    Index:
+      let member = node(ExprKind::Field {}, span, name: "subscript_get", items: [e.items.at(0)])
+      let access = node(ExprKind::Call {}, span, items: [member, e.items.at(1)], labels: [""])
+      call(~w, ~b, e: access, want: want)
+    Field:
+      let source = check(~w, ~b, e: e.items.at(0))
+      if w.trace.active:
+        inspect_receiver(~w, e, ty: source.ty, module: b.module)
+      checked_field(~w.types, source, name: e.name, span: span, module: b.module)
+    OptionalAccess: optional_access(~w, ~b, e: e, want: want)
+    Try: handle(~w, ~b, e: e, want: want)
+    With: handle(~w, ~b, e: e, want: want)
+    Finally: handle(~w, ~b, e: e, want: want)
+    Propagate: propagate(~w, ~b, e: e)
+    Record: construct(~w, ~b, e: e, want: want)
+    ArrayLiteral: array_literal(~w, ~b, e: e, want: want)
+    Tuple: tuple_literal(~w, ~b, e: e, want: want)
+    If: branches(~w, ~b, e: e, want: want, discard: discard)
+    Match: match_cases(~w, ~b, e: e, want: want, discard: discard)
+    Is:
+      let source = check(~w, ~b, e: e.items.at(0))
+      type_test(~w, b, source: source, expr: e)
+    Unary:
+      let item = e.items.at(0)
+      if item.kind is ExprKind::Number and e.name != "not":
+        let text = if e.name == "-" then: "-" + item.name else: item.name
+        return number_value(~w.types, text, span: span, want: want)
+      let hint_type = if e.name == "not" then: "bool" else: want
+      let arg = check(~w, ~b, e: item, want: hint_type, hint_only: true)
+      if arg.ty == "never":
+        return arg
+      if e.name != "not" and not numeric(arg.ty):
+        let member = node(ExprKind::Field {}, span, name: e.name, items: [item])
+        return call(~w, ~b, e: node(ExprKind::Call {}, span, items: [member]), want: want, receiver_value: arg)
+      if e.name == "-" and unsigned_type(arg.ty):
+        fail(~w.types, span, message: "Cannot negate an unsigned integer")
+      if e.name == "not" and arg.ty != "bool":
+        fail(~w.types, span, message: "Expected a boolean")
+      if e.name == "+":
+        return arg
+      ir(InstructionKind::Unary {}, span, ty: arg.ty, name: e.name, args: [arg])
+    Binary: binary(~w, ~b, e: e, want: want)
+    While:
+      let loop = loop_body(~w, ~b, expr: e.items.at(1), condition: e.items.at(0))
+      let condition = loop.test
+      let endless = condition.ty == "never" or (condition.kind is InstructionKind::Literal and condition.name == "true")
+      let ty = if endless and not loop.edges.can_break then: "never" else: "void"
+      ir(InstructionKind::While {}, span, ty: ty, args: [condition, loop.body])
+    For: loop_over(~w, ~b, e: e)
+    Continue: loop_transfer(~w, ~b, e: e)
+    Break: loop_transfer(~w, ~b, e: e)
+    Return:
+      let result = return_type(b)
+      let value = check(~w, ~b, e: e.items.at(0), want: result)
+      if result == "":
+        b.returned.push(value.ty)
+      returning(b, value, span: span)
+    Bind: misplaced(~w.types, e)
+    Else: misplaced(~w.types, e)
+    GroupField: misplaced(~w.types, e)
+    Handler: misplaced(~w.types, e)
+    Loan: misplaced(~w.types, e)
+    Missing: misplaced(~w.types, e)
+    Variant: misplaced(~w.types, e)
+    Variants: misplaced(~w.types, e)
+
+fn bind_local(~w: World, ~b: Body, { e: Expr, mutable: bool }) -> IR
+  let span = e.span
+  let ty = type_for(~w.types, e.annotation, module: b.module, span: span, bindings: b.bindings)
+  var initial = check(~w, ~b, e: e.items.at(1), want: ty)
+  if row_spec(ty) != "":
+    initial.limit = row_spec(ty)
+  if initial.ty == "never":
+    return initial
+  var declared = if ty == "" then: initial.ty else: ty
+  if base_name(ty) == "#fn" and base_name(initial.ty) == "#fn":
+    let bound = row_spec(ty)
+    let actual = row_spec(initial.ty)
+    if bound == "" or (actual != "" and bound == "#row<open>"):
+      declared = initial.ty
+    else:
+      let row = value_row(bound, type_args(actual))
+      declared = compound(~w.types, "#fn", args: type_args(ty), row: row)
+  let pattern = e.items.at(0)
+  return bind_pattern(~w, ~b, pattern: pattern, value: initial, ty: declared, mutable: mutable)
+
+fn loop_transfer(~w: World, ~b: Body, { e: Expr }) -> IR
+  let span = e.span
+  let kind = e.kind
+  loop_exit(~b, kind)
+  if b.loops == 0:
+    if b.boundary.loop:
+      return operation("escape", span, ty: "never", labels: [expression_name(kind)])
+    fail(~w.types, span, message: expression_name(kind) + " outside a loop")
+  let exit = if kind is ExprKind::Break then: InstructionKind::Break {} else: InstructionKind::Continue {}
+  ir(exit, span, ty: "never")
+
+// Pattern nodes and handler heads need their enclosing expression.
+fn misplaced(~types: Types, e: Expr) -> IR
+  fail(~types, e.span, message: "Unsupported expression " + expression_name(e.kind))
+  dead(e.span)
+
+fn check_block(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -> IR
+  let parent = b.scope
+  let count = b.vars.len()
+  let scope = w.trace.scope
+  try
+    b.scope = count
+    if w.trace.active:
+      w.trace.scope = e.span
+    var items = Array<IR>()
+    var i = 0
+    for expr in e.items:
+      i += 1
+      let ignore = discard or i < e.items.len()
+      let value = check(~w, ~b, e: expr, want: want, discard: ignore, hint_only: discard and i == e.items.len())
+      items.push(value)
+      if value.ty == "never":
+        break
+    sequence(items, e.span)
+  finally:
+    if w.trace.active:
+      w.trace.scope = scope
+    leave_scope(~b, count: count, parent: parent)
+
+pub fn checked_field(~types: Types, value: IR, { name: String, span: Span, module: String }) -> IR
+  let info = describe(types, value.ty)
+  let index = field_index(info, name)
+  if index < 0:
+    fail(~types, span, message: "No field " + name + " on " + type_text(value.ty))
+    return dead(span)
+  let field = info.fields.at(index)
+  if not field.visible and info.origin >= 0 and types.graph.declarations.at(info.origin).module != module:
+    fail(~types, span, code: DiagnosticCode::Access {}, message: "Field " + name + " is private")
+  var ty = field.ty
+  if field.optional:
+    ty = library_type(~types, "Optional", args: [ty], span: span)
+  project(value, name, ty: ty, span: span)
+
+// Defaults have the module and row of the declaration. Checking them
+// independently keeps even an unused default from reading a later argument
+// or a binding in a caller's block.
+fn check_defaults(~w: World, target: Target) -> void
+  let d = target.decl
+  var i = 0
+  for param in d.params:
+    if not (param.initial.kind is ExprKind::Missing):
+      var decl = d
+      decl.name = "$default"
+      decl.span = param.span
+      decl.body = param.initial
+      decl.params.truncate(to: i)
+      var params = target.params
+      params.truncate(to: i)
+      var item = target
+      item.origin = -1
+      item.params = params
+      item.decl = decl
+      item.exports = []
+      item.state = 0
+      item.result = target.params.at(i)
+      enqueue(~w, item)
+    i += 1

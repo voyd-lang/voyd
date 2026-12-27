@@ -1,0 +1,11 @@
+trait Read
+  fn value(self, value: i32) -> i32
+
+pub fn main() -> i32
+  try
+    Read::value(3)
+  Read::value(tail, value: i32):
+    if value > 0:
+      tail(value)
+    else:
+      0

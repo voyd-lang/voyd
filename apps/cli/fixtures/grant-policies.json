@@ -1,0 +1,669 @@
+[
+  {
+    "name": "empty policy",
+    "policy": {},
+    "expected": {
+      "operations": [],
+      "selections": [],
+      "limits": {},
+      "request": {
+        "operations": [],
+        "selections": [],
+        "limits": {}
+      }
+    }
+  },
+  {
+    "name": "standard names and upper limits",
+    "policy": {
+      "grants": ["voyd.std.input", "output.write", "time"],
+      "limits": {
+        "timeoutMs": 2147483647,
+        "maxTasks": 9007199254740991,
+        "maxOutputBytes": 0
+      }
+    },
+    "expected": {
+      "operations": [
+        "voyd.std.input.read_line",
+        "voyd.std.output.write",
+        "voyd.std.time"
+      ],
+      "selections": [],
+      "limits": {
+        "timeoutMs": 2147483647,
+        "maxTasks": 9007199254740991,
+        "maxOutputBytes": 0
+      },
+      "request": {
+        "operations": [],
+        "selections": [],
+        "limits": {}
+      }
+    }
+  },
+  {
+    "name": "granular clocks stay granular",
+    "policy": {
+      "grants": [
+        "voyd.std.time.sleep",
+        "time.system_now",
+        "time.monotonic_now"
+      ],
+      "limits": {
+        "maxTasks": 0,
+        "maxOutputBytes": 9007199254740991,
+        "timeoutMs": 1
+      }
+    },
+    "expected": {
+      "operations": [
+        "voyd.std.time.sleep",
+        "voyd.std.time.system_now",
+        "voyd.std.time.monotonic_now"
+      ],
+      "selections": [],
+      "limits": {
+        "maxTasks": 0,
+        "maxOutputBytes": 9007199254740991,
+        "timeoutMs": 1
+      },
+      "request": {
+        "operations": [],
+        "selections": [],
+        "limits": {}
+      }
+    }
+  },
+  {
+    "name": "short selectors",
+    "policy": {
+      "grants": ["adapter:demo/db@1", "external:other/店@2::lookup"]
+    },
+    "expected": {
+      "operations": [],
+      "selections": [
+        {
+          "adapter": "demo/db@1",
+          "capabilities": [],
+          "grants": []
+        },
+        {
+          "adapter": "other/店@2",
+          "capabilities": [],
+          "grants": [],
+          "functions": ["lookup"]
+        }
+      ],
+      "limits": {},
+      "request": {
+        "operations": [],
+        "selections": [],
+        "limits": {}
+      }
+    }
+  },
+  {
+    "name": "independent startup, request and delegated authority",
+    "serve": true,
+    "policy": {
+      "grants": [
+        "input",
+        "output",
+        {
+          "kind": "adapter",
+          "adapter": "demo/db@1",
+          "functions": ["find", "list"],
+          "provider": "@org/provider",
+          "capabilities": ["demo.read"],
+          "grants": ["voyd.std.time", "input.read_line"]
+        }
+      ],
+      "limits": {
+        "maxTasks": 2
+      },
+      "request": {
+        "grants": [
+          "voyd.std.output.write",
+          {
+            "kind": "external",
+            "external": "demo/db@1::find",
+            "grants": ["time.sleep", "output"]
+          }
+        ],
+        "limits": {
+          "maxOutputBytes": 10
+        }
+      }
+    },
+    "expected": {
+      "operations": ["voyd.std.input.read_line", "voyd.std.output.write"],
+      "selections": [
+        {
+          "adapter": "demo/db@1",
+          "capabilities": ["demo.read"],
+          "grants": ["voyd.std.time", "voyd.std.input.read_line"],
+          "functions": ["find", "list"],
+          "provider": "@org/provider"
+        }
+      ],
+      "limits": {
+        "maxTasks": 2
+      },
+      "request": {
+        "operations": ["voyd.std.output.write"],
+        "selections": [
+          {
+            "adapter": "demo/db@1",
+            "capabilities": [],
+            "grants": ["voyd.std.time.sleep", "voyd.std.output.write"],
+            "functions": ["find"]
+          }
+        ],
+        "limits": {
+          "maxOutputBytes": 10
+        }
+      }
+    }
+  },
+  {
+    "name": "method-specific provider pin",
+    "policy": {
+      "grants": [
+        {
+          "kind": "external",
+          "external": "demo/db@1::find",
+          "provider": "demo",
+          "capabilities": ["demo.read"]
+        }
+      ]
+    },
+    "expected": {
+      "operations": [],
+      "selections": [
+        {
+          "adapter": "demo/db@1",
+          "capabilities": ["demo.read"],
+          "grants": [],
+          "functions": ["find"],
+          "provider": "demo"
+        }
+      ],
+      "limits": {},
+      "request": {
+        "operations": [],
+        "selections": [],
+        "limits": {}
+      }
+    }
+  },
+  {
+    "name": "duplicate root key",
+    "source": "{\"grants\":[\"input\"],\"grants\":[]}",
+    "expected": null
+  },
+  {
+    "name": "escaped duplicate key",
+    "source": "{\"limits\":{\"maxTasks\":0,\"max\\u0054asks\":1}}",
+    "expected": null
+  },
+  {
+    "name": "duplicate nested field",
+    "source": "{\"grants\":[{\"kind\":\"adapter\",\"adapter\":\"a\",\"adapter\":\"b\"}]}",
+    "expected": null
+  },
+  {
+    "name": "duplicate selector kind",
+    "source": "{\"grants\":[{\"kind\":\"adapter\",\"kind\":\"adapter\",\"adapter\":\"a\"}]}",
+    "expected": null
+  },
+  {
+    "name": "trailing document",
+    "source": "{}{}",
+    "expected": null
+  },
+  {
+    "name": "fraction rounds to a valid budget",
+    "source": "{\"limits\":{\"maxTasks\":1.00000000000000001}}",
+    "expected": null
+  },
+  {
+    "name": "exponent form",
+    "source": "{\"limits\":{\"maxTasks\":1e3}}",
+    "expected": null
+  },
+  {
+    "name": "negative zero",
+    "source": "{\"limits\":{\"maxTasks\":-0}}",
+    "expected": null
+  },
+  {
+    "name": "positional root",
+    "policy": [["output"], {}],
+    "expected": null
+  },
+  {
+    "name": "positional limits",
+    "policy": {
+      "limits": [1, 2, 3]
+    },
+    "expected": null
+  },
+  {
+    "name": "null limits",
+    "policy": {
+      "limits": null
+    },
+    "expected": null
+  },
+  {
+    "name": "unknown field",
+    "policy": {
+      "grant": ["time"]
+    },
+    "expected": null
+  },
+  {
+    "name": "prototype key",
+    "policy": {
+      "__proto__": {}
+    },
+    "expected": null
+  },
+  {
+    "name": "null grant list",
+    "policy": {
+      "grants": null
+    },
+    "expected": null
+  },
+  {
+    "name": "unknown limit",
+    "policy": {
+      "limits": {
+        "timeoutMS": 1
+      }
+    },
+    "expected": null
+  },
+  {
+    "name": "null limit",
+    "policy": {
+      "limits": {
+        "maxTasks": null
+      }
+    },
+    "expected": null
+  },
+  {
+    "name": "negative budget",
+    "policy": {
+      "limits": {
+        "maxTasks": -1
+      }
+    },
+    "expected": null
+  },
+  {
+    "name": "unsafe integer",
+    "policy": {
+      "limits": {
+        "maxOutputBytes": 9007199254740992
+      }
+    },
+    "expected": null
+  },
+  {
+    "name": "zero deadline",
+    "policy": {
+      "limits": {
+        "timeoutMs": 0
+      }
+    },
+    "expected": null
+  },
+  {
+    "name": "long deadline",
+    "policy": {
+      "limits": {
+        "timeoutMs": 2147483648
+      }
+    },
+    "expected": null
+  },
+  {
+    "name": "request outside serve",
+    "policy": {
+      "request": {}
+    },
+    "expected": null
+  },
+  {
+    "name": "unknown operation",
+    "policy": {
+      "grants": ["sleep"]
+    },
+    "expected": null
+  },
+  {
+    "name": "known SDK operation without a CLI implementation",
+    "policy": {
+      "grants": ["voyd.std.fs"]
+    },
+    "expected": null
+  },
+  {
+    "name": "duplicate alias",
+    "policy": {
+      "grants": ["output", "voyd.std.output.write"]
+    },
+    "expected": null
+  },
+  {
+    "name": "overlapping group",
+    "policy": {
+      "grants": ["time.sleep", "time"]
+    },
+    "expected": null
+  },
+  {
+    "name": "unknown prefix",
+    "policy": {
+      "grants": ["provider:foo"]
+    },
+    "expected": null
+  },
+  {
+    "name": "external missing method",
+    "policy": {
+      "grants": ["external:demo"]
+    },
+    "expected": null
+  },
+  {
+    "name": "extra method",
+    "policy": {
+      "grants": ["external:demo::get::set"]
+    },
+    "expected": null
+  },
+  {
+    "name": "empty adapter",
+    "policy": {
+      "grants": ["adapter:"]
+    },
+    "expected": null
+  },
+  {
+    "name": "adapter includes method",
+    "policy": {
+      "grants": ["adapter:demo::get"]
+    },
+    "expected": null
+  },
+  {
+    "name": "unknown grant kind",
+    "policy": {
+      "grants": [
+        {
+          "kind": "provider",
+          "provider": "a"
+        }
+      ]
+    },
+    "expected": null
+  },
+  {
+    "name": "missing adapter",
+    "policy": {
+      "grants": [
+        {
+          "kind": "adapter"
+        }
+      ]
+    },
+    "expected": null
+  },
+  {
+    "name": "unknown nested field",
+    "policy": {
+      "grants": [
+        {
+          "kind": "adapter",
+          "adapter": "demo/db@1",
+          "function": ["a"]
+        }
+      ]
+    },
+    "expected": null
+  },
+  {
+    "name": "empty functions",
+    "policy": {
+      "grants": [
+        {
+          "kind": "adapter",
+          "adapter": "demo/db@1",
+          "functions": []
+        }
+      ]
+    },
+    "expected": null
+  },
+  {
+    "name": "null functions",
+    "policy": {
+      "grants": [
+        {
+          "kind": "adapter",
+          "adapter": "demo/db@1",
+          "functions": null
+        }
+      ]
+    },
+    "expected": null
+  },
+  {
+    "name": "repeated function",
+    "policy": {
+      "grants": [
+        {
+          "kind": "adapter",
+          "adapter": "demo/db@1",
+          "functions": ["a", "a"]
+        }
+      ]
+    },
+    "expected": null
+  },
+  {
+    "name": "external with functions",
+    "policy": {
+      "grants": [
+        {
+          "kind": "external",
+          "external": "demo/db@1::find",
+          "functions": ["x"]
+        }
+      ]
+    },
+    "expected": null
+  },
+  {
+    "name": "repeated capability",
+    "policy": {
+      "grants": [
+        {
+          "kind": "external",
+          "external": "demo/db@1::find",
+          "capabilities": ["a", "a"]
+        }
+      ]
+    },
+    "expected": null
+  },
+  {
+    "name": "empty capability",
+    "policy": {
+      "grants": [
+        {
+          "kind": "external",
+          "external": "demo/db@1::find",
+          "capabilities": [""]
+        }
+      ]
+    },
+    "expected": null
+  },
+  {
+    "name": "null provider",
+    "policy": {
+      "grants": [
+        {
+          "kind": "adapter",
+          "adapter": "demo/db@1",
+          "provider": null
+        }
+      ]
+    },
+    "expected": null
+  },
+  {
+    "name": "whitespace in method",
+    "policy": {
+      "grants": [
+        {
+          "kind": "adapter",
+          "adapter": "demo/db@1",
+          "functions": ["bad id"]
+        }
+      ]
+    },
+    "expected": null
+  },
+  {
+    "name": "invisible provider",
+    "policy": {
+      "grants": [
+        {
+          "kind": "external",
+          "external": "demo/db@1::find",
+          "provider": "demo​"
+        }
+      ]
+    },
+    "expected": null
+  },
+  {
+    "name": "nested adapter",
+    "policy": {
+      "grants": [
+        {
+          "kind": "external",
+          "external": "demo/db@1::find",
+          "grants": ["adapter:demo"]
+        }
+      ]
+    },
+    "expected": null
+  },
+  {
+    "name": "overlapping delegation",
+    "policy": {
+      "grants": [
+        {
+          "kind": "adapter",
+          "adapter": "demo/db@1",
+          "grants": ["time", "voyd.std.time.system_now"]
+        }
+      ]
+    },
+    "expected": null
+  },
+  {
+    "name": "listener deadline",
+    "serve": true,
+    "policy": {
+      "limits": {
+        "timeoutMs": 1
+      }
+    },
+    "expected": null
+  },
+  {
+    "name": "null request",
+    "serve": true,
+    "policy": {
+      "request": null
+    },
+    "expected": null
+  },
+  {
+    "name": "positional request",
+    "serve": true,
+    "policy": {
+      "request": [["output"], {}]
+    },
+    "expected": null
+  },
+  {
+    "name": "unknown request field",
+    "serve": true,
+    "policy": {
+      "request": {
+        "grant": ["time"]
+      }
+    },
+    "expected": null
+  },
+  {
+    "name": "request deadline",
+    "serve": true,
+    "policy": {
+      "request": {
+        "limits": {
+          "timeoutMs": 1
+        }
+      }
+    },
+    "expected": null
+  },
+  {
+    "name": "invalid request budget",
+    "serve": true,
+    "policy": {
+      "request": {
+        "limits": {
+          "maxTasks": 9007199254740992
+        }
+      }
+    },
+    "expected": null
+  },
+  {
+    "name": "request stdin",
+    "serve": true,
+    "policy": {
+      "request": {
+        "grants": ["voyd.std.input.read_line"]
+      }
+    },
+    "expected": null
+  },
+  {
+    "name": "delegated request stdin",
+    "serve": true,
+    "policy": {
+      "request": {
+        "grants": [
+          {
+            "kind": "external",
+            "external": "demo/db@1::find",
+            "grants": ["input"]
+          }
+        ]
+      }
+    },
+    "expected": null
+  }
+]

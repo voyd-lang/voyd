@@ -1,0 +1,37 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+default-members = ["crates/runner"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+[workspace.dependencies]
+voyd-abi = { path = "crates/abi", default-features = false }
+voyd-runtime = { path = "crates/runtime", default-features = false }
+voyd-wasmtime = { path = "crates/wasmtime", default-features = false }
+voyd-web = { path = "crates/web", default-features = false }
+voyd-runner = { path = "crates/runner", default-features = false }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "unbounded_depth", "float_roundtrip"] }
+base64 = "0.22"
+wasmparser = { version = "0.263", default-features = false, features = ["std"] }
+wasmtime = { version = "=51.0.0", default-features = false, features = ["anyhow", "runtime", "gc-copying", "gc-drc", "std"] }
+tokio = { version = "1", features = ["rt", "net", "time", "signal", "io-util", "macros", "sync"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+futures = { version = "0.3", default-features = false, features = ["std"] }
+clap = { version = "4.5", features = ["derive"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+bytes = "1"
+percent-encoding = "2"
+
+[profile.release]
+strip = "symbols"
+
+[profile.dev]
+debug = 0

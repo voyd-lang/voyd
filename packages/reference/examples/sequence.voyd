@@ -1,0 +1,24 @@
+// #region traits
+trait Sequence<T>
+  fn iter(self): () -> Iterator<T>
+
+trait Iterator<T>
+  fn next(~self): () -> Optional<T>
+// #endregion
+
+obj Once { value: Optional<i32> }
+
+impl Iterator<i32> for Once
+  fn next(~self) -> Optional<i32>
+    let saved = self.value
+    self.value = None {}
+    saved
+
+impl Sequence<i32> for Once
+  fn iter(self) -> Iterator<i32> = self
+
+test "consume a cursor":
+  let source = Once { value: Some { value: 7 } }
+  var cursor = source.iter()
+  assert((cursor.next() ?? 0) == 7)
+  assert(cursor.next() is None)
