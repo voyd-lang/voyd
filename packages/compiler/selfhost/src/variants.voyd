@@ -96,8 +96,8 @@ pub fn variant(~types: Types, b: Body, {
     fail(~types, span, code: "match", message: "Type " + name + " is not an alternative of " + type_text(input))
     return ""
   let g = types.graph
-  let qualified = qualified_variant(~types, name, module: b.module, span: span, bindings: b.bindings)
   let key = resolve(g, b.module, name: base_name(name))
+  let qualified = qualified_variant(~types, name, path: key, module: b.module, span: span, bindings: b.bindings)
   let index = type_index(g, key)
   var direct = Array<String>()
   var contextual = Array<String>()

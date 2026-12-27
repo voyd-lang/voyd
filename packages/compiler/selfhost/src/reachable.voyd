@@ -58,7 +58,7 @@ pub fn reachable(~view: ProgramCodegenView, { externals: Array<String> }) -> voi
     i += 1
   view.requirements = entries
   if live.len() < view.functions.len():
-    compact(~view, live)
+    compact(~view, live, edges: edges)
 
 fn trace(~links: Links, value: IR, { edges: Edges }) -> void
   if value.kind == "call":
@@ -153,21 +153,35 @@ fn entry(view: ProgramCodegenView, edges: Edges, {
 
 // Keep the original symbolic names. Only dense indices change. Indirect
 // references in projection metadata already use the symbolic names.
-fn compact(~view: ProgramCodegenView, live: Dict<i32, bool>) -> void
+fn moved(targets: Array<i32>, map: Array<i32>) -> bool
+  for target in targets:
+    if map.at(target) != target:
+      return true
+  false
+
+fn compact(~view: ProgramCodegenView, live: Dict<i32, bool>, { edges: Edges }) -> void
   var map = Array<i32>()
-  var kept = Array<FunctionView>()
-  for f in view.functions:
-    if live.contains(map.len()):
-      map.push(kept.len())
-      kept.push(f)
+  var count = 0
+  for i in 0..view.functions.len():
+    if live.contains(i):
+      map.push(count)
+      count += 1
     else:
       map.push(-1)
-  var i = 0
-  while i < kept.len():
-    var f = kept.at(i)
-    f.body = remap(f.body, map)
-    kept[i] = f
+  var kept = Array<FunctionView>(capacity: count)
+  var i = -1
+  for input in view.functions:
     i += 1
+    if map.at(i) < 0:
+      continue
+    // Trace already collected direct targets, closures and web handlers.
+    // A changed function index alone does not affect the function body.
+    let links = edges.links.at(i)
+    var f = input
+    if moved(links.calls, map) or moved(links.routes, map):
+      var changes = 0
+      f.body = remap(input.body, map, ~changes)
+    kept.push(f)
   view.functions = kept
   i = 0
   while i < view.types.len():
@@ -192,13 +206,25 @@ fn compact(~view: ProgramCodegenView, live: Dict<i32, bool>) -> void
     view.tables[i] = table
     i += 1
 
-fn remap(value: IR, map: Array<i32>) -> IR
+fn remap(value: IR, map: Array<i32>, ~changes: i32) -> IR
+  if value.args.is_empty() and value.kind != "call" and value.kind != "runtime":
+    return value
   var node = value
   if value.kind == "call" or value.kind == "runtime" and (value.name == "constant" or value.name == "closure"):
-    node.slot = map.at(value.slot)
+    let slot = map.at(value.slot)
+    if slot != value.slot:
+      node.slot = slot
+      changes += 1
   if not value.args.is_empty():
-    var args = Array<IR>()
+    let before = changes
+    var args = value.args
+    var i = 0
     for child in value.args:
-      args.push(remap(child, map))
-    node.args = args
+      let mark = changes
+      let next = remap(child, map, ~changes)
+      if changes != mark:
+        args[i] = next
+      i += 1
+    if changes != before:
+      node.args = args
   node

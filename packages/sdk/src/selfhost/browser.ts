@@ -3,6 +3,7 @@ import {
   type SelfHostedInputs,
 } from "../selfhost-core.js";
 import { loadMemorySources } from "../sources.js";
+import type { CreateSdkOptions } from "../shared.js";
 import { isolate } from "../worker/browser.js";
 
 export type * from "../selfhost-core.js";
@@ -14,10 +15,11 @@ export function createSelfHostedCompiler(inputs: SelfHostedInputs) {
 /** Load trusted compiler assets from a browser or worker. The URLs can
  * come from a bundler, including deployments under a path prefix. */
 export async function loadSelfHostedCompiler({
+  compilerCache,
   compilerUrl,
   runtimeUrl,
   instrumentedRuntimeUrl,
-}: {
+}: CreateSdkOptions & {
   compilerUrl: string | URL;
   runtimeUrl: string | URL;
   instrumentedRuntimeUrl?: string | URL;
@@ -27,7 +29,12 @@ export async function loadSelfHostedCompiler({
     bytesFrom(runtimeUrl),
     instrumentedRuntimeUrl ? bytesFrom(instrumentedRuntimeUrl) : undefined,
   ]);
-  return createSelfHostedCompiler({ compiler, runtime, instrumentedRuntime });
+  return createSelfHostedCompiler({
+    compiler,
+    runtime,
+    instrumentedRuntime,
+    compilerCache,
+  });
 }
 
 async function asset(url: string | URL) {

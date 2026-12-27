@@ -6,11 +6,13 @@ use src::json::names
 use src::source::{ SourceFile, Span, decoded }
 
 pub obj Mark { offset: i32, span: Span }
-pub obj Locations { body: Array<Mark>, code: Array<Mark>, size: i32 }
+pub obj Locations { body: Array<Mark>, code: Array<Mark>, size: i32, has_call: bool }
 
-pub fn locations() -> Locations = Locations { body: [], code: [], size: 0 }
+pub fn locations() -> Locations = Locations { body: [], code: [], size: 0, has_call: false }
 
-pub fn mark(~map: Locations, offset: i32, { span: Span }) -> void
+pub fn mark(~map: Locations, offset: i32, { span: Span, call: bool = true }) -> void
+  if call and not map.has_call:
+    map.has_call = true
   map.body.push(Mark { offset, span })
 
 // The length prefix and local groups are not known until the body is
@@ -21,6 +23,7 @@ pub fn relocate(~map: Locations, end: i32) -> void
     map.code.push(Mark { offset: start + point.offset, span: point.span })
   map.body = []
   map.size = 0
+  map.has_call = false
 
 obj Lines { id: i32, starts: Array<i32> }
 

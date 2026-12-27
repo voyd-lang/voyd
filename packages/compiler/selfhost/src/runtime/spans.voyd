@@ -1,5 +1,5 @@
 //! Byte-backed text views and the per-instance pool of immutable source literals.
-use src::runtime_symbols::{ rt_byte_len, rt_literal, rt_source_literal }
+use src::runtime_symbols::{ rt_array_wrap, rt_byte_len, rt_copy, rt_empty_array, rt_literal, rt_source_literal }
 use src::runtime::instructions::all
 use src::runtime::declarations::all
 use src::runtime_schema::all
@@ -70,7 +70,15 @@ pub fn define_spans(~m: Module) -> void
   )
 
   variable(~m, "sourceLiterals", ty: "?Vec", init: null_ref(vector_type()))
-  define(~m, rt_source_literal(),
+  pooled(~m, rt_source_literal(), create: call(rt_literal(), [local("token")]))
+  // Even a writable empty array must grow before its first insertion.
+  // A shared zero-capacity snapshot can therefore serve every literal
+  // of the same type without adding a copy on that path.
+  let empty = call(rt_array_wrap(), [local("token"), call("slots.forType", [local("token"), num(0)])])
+  pooled(~m, rt_empty_array(), create: call(rt_copy(), [empty]))
+
+fn pooled(~m: Module, name: String, { create: Inst }) -> void
+  define(~m, name,
     params: [slot("token", "i32"), slot("slot", "i32")],
     results: ["eqref"],
     locals: [slot("v", "eqref")],
@@ -83,7 +91,7 @@ pub fn define_spans(~m: Module) -> void
       when_true(
         is_null(local("v")),
         [
-          assign("v", call(rt_literal(), [local("token")])),
+          assign("v", create),
           put_item(vector_type(), global("sourceLiterals"), index: local("slot"), value: local("v"))
         ]
       ),

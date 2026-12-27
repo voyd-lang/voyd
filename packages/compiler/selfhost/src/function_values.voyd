@@ -195,7 +195,12 @@ pub fn indirect(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
       pos += 1
   var positions = bind_arguments(decl, e.labels)
   if positions.len() > 0 and positions.at(0) == -2:
-    args = group(~w, b, args: args, choices: [decl], dot: false)
+    match group(w, b, args: args, decl: decl, dot: false)
+      Ok { value }: args = value
+      Err { error }:
+        if w.types.diagnostics.is_empty():
+          w.types.diagnostics = error
+        return dead(e.span)
     positions = bind_arguments(decl, args.labels)
   if positions.len() > 0 and positions.at(0) == -2:
     fail(~w.types, e.span, code: "overload", message: "Invalid callback argument count or labels")

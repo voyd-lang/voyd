@@ -16,17 +16,21 @@ pub fn look(p: Cursor, by: i32) -> Token
     return token
   p.tokens.at(index)
 
-pub fn current(p: Cursor) -> Token = look(p, 0)
+// Advancing stops on the EOF sentinel. Only lookahead needs clamping.
+pub fn current(p: Cursor) -> Token
+  if p.pos == p.split then: look(p, 0) else: p.tokens.at(p.pos)
 
 pub fn done(p: Cursor) -> bool
   p.diagnostics.len() > 0 or p.pos >= p.tokens.len() - 1
 
 pub fn at(p: Cursor, value: String) -> bool
+  if done(p):
+    return false
   let item = current(p)
-  not done(p) and item.kind != "piece" and item.kind != "quoted" and item.text == value
+  item.text == value and item.kind != "piece" and item.kind != "quoted"
 
 pub fn newline(p: Cursor) -> bool
-  p.pos == 0 or current(p).line > look(p, -1).line
+  p.pos == 0 or p.tokens.at(p.pos).line > p.tokens.at(p.pos - 1).line
 
 pub fn follows(p: Cursor, value: String) -> bool
   not newline(p) and at(p, value)

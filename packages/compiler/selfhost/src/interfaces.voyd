@@ -81,9 +81,11 @@ pub obj Declaration {
   span: Span, name_span: Span, visible: bool, hidden: bool, doc: String
 }
 
-pub fn index_declarations(graph: Graph) -> Array<Declaration>
+pub fn index_declarations(graph: Graph, { skip: Set<String> = Set<String>() }) -> Array<Declaration>
   var entries = Array<Declaration>()
   for d in graph.declarations:
+    if skip.contains(d.span.file):
+      continue
     entries.push(Declaration {
       module: d.module, name: d.name, kind: d.kind, owner: d.owner,
       span: d.span, name_span: d.name_span, visible: d.visible, hidden: d.hidden, doc: d.doc

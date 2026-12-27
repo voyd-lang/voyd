@@ -11,6 +11,7 @@ export {
 export { approvals as approvedCapabilities } from "./grants/adapters.js";
 export { operationContract } from "./grants/contracts.js";
 export * from "./grants/index.js";
+import { compilerModule } from "@voyd-lang/lib/compiler-assets.js";
 import { ABI_SECTION } from "@voyd-lang/lib/abi.js";
 import type { Artifact, Metrics } from "./contract.js";
 import { fromHost, prepareJsonDecoder, toHost } from "./data.js";
@@ -90,6 +91,44 @@ export function runManaged(request: WasmRunOptions): ManagedRun {
   };
 }
 
+/** A trusted compiler may retain syntax across calls. Lease its instance
+ * exclusively, with fresh tasks and grants for every project. Concurrent
+ * requests use independent instances. Only the latest successful run can
+ * return its instance to the session. Never reuse a trapped machine. */
+export function createCompilerSession(input: WebAssembly.Module) {
+  const wasm = compilerModule(input);
+  let idle: Machine | undefined;
+  let latest = 0;
+  return async (
+    request: Pick<WasmRunOptions, "args" | "grants"> & {
+      entryName:
+        | "compile_project"
+        | "compile_changes"
+        | "inspect_project"
+        | "document_project"
+        | "parse_file"
+        | "parse_cache_stats";
+    },
+  ) => {
+    // A stats query must never displace a running compilation or create a
+    // second, empty cache. Earlier bootstrap stages lack this export.
+    if (
+      request.entryName === "parse_cache_stats" &&
+      !idle?.artifact.exports.parse_cache_stats
+    )
+      return;
+    const options = prepare({ ...request, wasm });
+    const group = new TaskGroup(options);
+    const generation = ++latest;
+    const previous = idle;
+    idle = undefined;
+    const machine = previous ?? (await instantiate(wasm, group.signal));
+    const result = await group.run((task) => execute(options, task, machine));
+    if (latest === generation) idle = machine;
+    return result;
+  };
+}
+
 export async function measureWasm(
   request: WasmRunOptions,
 ): Promise<Metrics & { value: unknown }> {
@@ -126,12 +165,18 @@ export function readArtifact(module: WebAssembly.Module): Artifact {
 function decodeArtifact(section: ArrayBuffer): Artifact {
   try {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(section);
-    const data: unknown = JSON.parse(text, (_key, value) =>
-      typeof value === "object" && value !== null
-        ? Object.freeze(value)
-        : value,
-    );
+    const data: unknown = JSON.parse(text);
     if (!hasHeader(data)) throw new TypeError("Invalid Voyd artifact header");
+    // A reviver visits every number and string in the source map. JSON
+    // cannot contain cycles, so a stack of just the containers suffices.
+    const pending: object[] = [data];
+    while (pending.length) {
+      const item = pending.pop()!;
+      Object.freeze(item);
+      for (const child of Array.isArray(item) ? item : Object.values(item)) {
+        if (typeof child === "object" && child !== null) pending.push(child);
+      }
+    }
     return data;
   } catch (cause) {
     const error = new WebAssembly.LinkError(

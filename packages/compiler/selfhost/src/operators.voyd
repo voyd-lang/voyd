@@ -65,15 +65,23 @@ pub fn assign(~w: World, ~b: Body, { e: Expr }) -> IR
     // A compound assignment evaluates its place exactly once, before
     // evaluating the right operand. Keep the same operator lookup as x + y.
     let op = part(e.name, start: 0, end: 1)
-    if place.kind != "get":
+    // A lens rooted at a local slot has a stable address. Keep its
+    // typed field read for native projection. Stage computed addresses
+    // and narrowed places so effect checking can track the pending loan.
+    var lhs = current
+    if path.narrowed or not local_path(place):
       place = save(~b, ~steps, value: place)
-    let lhs = read_place(place, current.ty)
+      lhs = read_place(place, current.ty)
     let result = apply_operator(~w, ~b, e: e, op: op, left: lhs, want: expected)
     value = convert_value(~w, ~b, value: result, expected: expected)
   forget(~b, w.types, index: index)
   live_place(~w.types, b, path: path)
   steps.push(operation("write", e.span, ty: "void", args: [place, snapshot(value)]))
   sequence(steps, e.span)
+
+fn local_path(place: IR) -> bool
+  place.kind == "get" or
+    (place.kind == "runtime" and place.name == "lens" and local_path(place.args.at(0)))
 
 pub fn binary(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
   let op = e.name

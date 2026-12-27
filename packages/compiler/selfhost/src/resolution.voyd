@@ -89,15 +89,13 @@ fn collect(w: World, b: Body, ~errors: Array<Diagnostic>, {
       let decl = w.types.graph.declarations.at(id)
       if decl.kind != "fn" and decl.kind != "requirement":
         continue
-      var trial = w
-      let expanded = group(~trial, b, args: args, choices: [decl], dot: query.dot)
-      if not trial.types.diagnostics.is_empty():
-        if errors.is_empty():
-          errors = trial.types.diagnostics
-        continue
-      if expanded.pack is None:
-        continue
-      options.extend(direct(w.types, b, query: query, args: expanded, ids: [id]))
+      match group(w, b, args: args, decl: decl, dot: query.dot)
+        Err { error }:
+          if errors.is_empty():
+            errors = error
+        Ok { value }:
+          if value.pack is Some:
+            options.extend(direct(w.types, b, query: query, args: value, ids: [id]))
   options
 
 fn direct(types: Types, b: Body, {

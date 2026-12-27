@@ -17,7 +17,7 @@ import { type TestRunOptions, type TestRunSummary } from "./tests.js";
 import { type Executable, type RunIsolated, type Sandbox } from "./sandbox.js";
 export type { Sandbox, Executable, SandboxTestOptions } from "./sandbox.js";
 import { host, program } from "./program.js";
-import { SourceError, type SourceLoader } from "./sources.js";
+import { SourceError, useParseCache, type SourceLoader } from "./sources.js";
 import {
   capabilityDeclarations,
   publicExternals,
@@ -108,18 +108,11 @@ export const createCore = (
   options: CreateSdkOptions,
   isolate: RunIsolated,
 ): VoydSdk => {
-  if (
-    options.compilerCache !== undefined &&
-    !["memory", "none"].includes(options.compilerCache)
-  ) {
-    throw new TypeError(
-      `Invalid compiler cache policy ${options.compilerCache}`,
-    );
-  }
   // Keep the parsed modules of the last reachable graph. Rebuild all resolved
   // types and code on every invocation, including after a private body edit.
-  const parseCache: CompilerOptions["parseCache"] =
-    options.compilerCache === "none" ? undefined : new Map();
+  const parseCache: CompilerOptions["parseCache"] = useParseCache(options)
+    ? new Map()
+    : undefined;
   return {
     ...host(isolate),
     async compile(request) {

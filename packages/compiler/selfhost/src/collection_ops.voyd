@@ -1,15 +1,16 @@
 //! Fixed-arity helpers consume native lanes. Keep erased inputs legal:
 //! the numeric helpers also accept an ordinary boxed host vector.
 use src::runtime_symbols::{
-  rt_array_at_ref, rt_array_get, rt_array_in_bounds, rt_array_lane, rt_array_op,
-  rt_array_push_ref, rt_array_set, rt_array_wrap, rt_byte_len, rt_bytes_at, rt_bytes_extend,
-  rt_bytes_push, rt_item, rt_push, rt_ring_take, rt_size, rt_table_index, rt_table_insert,
-  rt_table_item, rt_table_size, rt_text_byte_range, rt_text_cast
+  rt_array_append_ref, rt_array_at_ref, rt_array_get, rt_array_in_bounds, rt_array_lane, rt_array_op,
+  rt_array_push_ref, rt_array_set, rt_array_set_ref, rt_array_wrap, rt_buffer_new, rt_byte_len, rt_bytes_at, rt_bytes_extend,
+  rt_bytes_push, rt_copy, rt_empty_array, rt_item, rt_push, rt_ring_take, rt_size, rt_table_index, rt_table_insert,
+  rt_table_item, rt_table_new, rt_table_size, rt_text_byte_range, rt_text_cast, rt_vector_item
 }
 use src::runtime_schema::{ packed_type, bytes_type }
+use src::byte_views::span_owner
 use src::binary::{ signed, unsigned }
 use src::emit::emit
-use src::metadata::{ intern, site }
+use src::metadata::{ intern, literal_slot, site }
 use src::names::scalar
 use src::source::has_name
 use src::source_map::mark
@@ -21,15 +22,41 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
   let ty = value.ty
   let args = value.args
   let rt = em.runtime
+  // Empty constructors need only the closed type tokens. Skip the empty
+  // argument vector and reflective site when the runtime supports them.
+  if args.is_empty() and em.meta.optimize:
+    if (op == "array" or op == "array_new") and rt.symbols.contains(rt_empty_array()):
+      let id = intern(~em.meta, ty)
+      constant(~out, id)
+      constant(~out, literal_slot(~em.meta, id, array: true))
+      helper(~out, rt, name: rt_empty_array())
+      return true
+    if op == "byte_buffer_new" and rt.symbols.contains(rt_buffer_new()):
+      constant(~out, intern(~em.meta, ty))
+      helper(~out, rt, name: rt_buffer_new())
+      return true
+    let table = (op == "dict_new" and value.types.len() == 2) or (op == "set_new" and value.types.len() == 1)
+    if table and rt.symbols.contains(rt_table_new()):
+      constant(~out, intern(~em.meta, ty))
+      constant(~out, intern(~em.meta, value.types.at(0)))
+      constant(~out, if op == "dict_new" then: intern(~em.meta, value.types.at(1)) else: 0)
+      helper(~out, rt, name: rt_table_new())
+      return true
   if op == "array" or op == "array_new":
-    let width = em.meta.packed[ty] ?? ""
-    if width == "":
+    if not em.meta.optimize:
       return false
-    for arg in args:
-      if arg.ty != width:
-        return false
-    let name = packed_type(width)
-    let heap = rt.gc[name] ?? panic("Missing array heap type")
+    // A reference literal already has the runtime's vector layout.
+    // Neither representation needs a site lookup or a second conversion.
+    var heap = 0
+    let width = em.meta.packed[ty] ?? ""
+    if width != "":
+      for arg in args:
+        if arg.ty != width:
+          return false
+      heap = rt.gc[packed_type(width)] ?? panic("Missing array heap type")
+    else:
+      if rt.instrument:
+        site(~em.meta, value)
     constant(~out, intern(~em.meta, ty))
     fixed(~em, ~out, args: args, depth: depth, heap: heap)
     helper(~out, rt, name: rt_array_wrap())
@@ -42,27 +69,34 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
       out.push(71)
     return true
   if op == "array_item" or op == "array_take_last" or op == "array_at":
-    if op == "array_at":
-      constant(~out, site(~em.meta, value))
+    let packed = numeric(em, ty)
+    let vector = em.meta.optimize and not scalar(ty) and rt.symbols.contains(rt_vector_item())
+    let inline_check = op == "array_at" and (vector or packed)
+    if inline_check:
+      checked_index(~em, ~out, value: value, depth: depth)
     else:
-      if rt.instrument:
-        site(~em.meta, value)
-    emit(~em, ~out, value: args.at(0), depth: depth)
-    emit(~em, ~out, value: args.at(1), depth: depth)
-    let action = if
-      op == "array_take_last": "take"
-      op == "array_at": "at"
-      else: rt_item()
-    mark(~em.locations, out.len(), span: value.span)
-    if numeric(em, ty):
-      helper(~out, rt, name: rt_array_lane(action, ty))
+      if op == "array_at":
+        constant(~out, site(~em.meta, value))
+      else:
+        if rt.instrument:
+          site(~em.meta, value)
+      emit(~em, ~out, value: args.at(0), depth: depth)
+      emit(~em, ~out, value: args.at(1), depth: depth)
+      mark(~em.locations, out.len(), span: value.span)
+    if packed:
+      helper(~out, rt, name: rt_array_lane(if op == "array_take_last" then: "take" else: rt_item(), ty))
       return true
-    if op == "array_take_last":
-      constant(~out, 0)
-      helper(~out, rt, name: rt_ring_take())
-    else:
-      let safe = op == "array_at" and (em.storage.immutable[ty] ?? false)
-      helper(~out, rt, name: if safe then: rt_array_at_ref() else: rt_array_op(action))
+    if
+      op == "array_take_last":
+        constant(~out, 0)
+        helper(~out, rt, name: rt_ring_take())
+      vector:
+        helper(~out, rt, name: rt_vector_item())
+        if op == "array_at" and not (em.storage.immutable[ty] ?? false):
+          helper(~out, rt, name: rt_copy())
+      op == "array_at" and (em.storage.immutable[ty] ?? false):
+        helper(~out, rt, name: rt_array_at_ref())
+      else: helper(~out, rt, name: rt_array_op(if op == "array_at" then: "at" else: rt_item()))
     unbox(~out, rt, ty: ty)
     return true
   if op == "array_in_bounds" or op == "array_get" or op == "fixed_get":
@@ -74,6 +108,22 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
     emit(~em, ~out, value: args.at(0), depth: depth)
     emit(~em, ~out, value: args.at(1), depth: depth)
     helper(~out, rt, name: if op == "array_in_bounds" then: rt_array_in_bounds() else: rt_array_get())
+    return true
+  if op == "array_set_local":
+    constant(~out, site(~em.meta, value))
+    for arg in args:
+      emit(~em, ~out, value: arg, depth: depth)
+    mark(~em.locations, out.len(), span: value.span)
+    helper(~out, rt, name: rt_array_set_ref())
+    return true
+  if op == "array_push_local":
+    let item = args.at(0)
+    emit(~em, ~out, value: item, depth: depth)
+    if not (em.storage.immutable[item.ty] ?? false):
+      helper(~out, rt, name: rt_copy())
+    emit(~em, ~out, value: args.at(1), depth: depth)
+    boxed(~out, rt, ty: "void")
+    helper(~out, rt, name: rt_array_append_ref())
     return true
   if op == "array_set" or op == "array_push" or op == "deque_push_back":
     let item = args.at(args.len() - 1)
@@ -126,7 +176,8 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
       out.push(26)
     return true
   if op == "bytes_len" or op == "byte_buffer_len" or op == "string_byte_len":
-    emit(~em, ~out, value: args.at(0), depth: depth)
+    let owner = if em.meta.optimize then: span_owner(args.at(0)) else: args.at(0)
+    emit(~em, ~out, value: owner, depth: depth)
     helper(~out, rt, name: rt_byte_len())
     return true
   if op == "bytes_at" and value.slot >= 0:
@@ -149,8 +200,12 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
   if op == "bytes_at" or op == "byte_buffer_push" or op == "byte_buffer_extend":
     if op != "byte_buffer_extend":
       constant(~out, site(~em.meta, value))
-    for arg in args:
-      emit(~em, ~out, value: arg, depth: depth)
+    if op == "bytes_at" and em.meta.optimize:
+      emit(~em, ~out, value: span_owner(args.at(0)), depth: depth)
+      emit(~em, ~out, value: args.at(1), depth: depth)
+    else:
+      for arg in args:
+        emit(~em, ~out, value: arg, depth: depth)
     mark(~em.locations, out.len(), span: value.span)
     let action = if
       op == "bytes_at": rt_bytes_at()
@@ -174,6 +229,23 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
       helper(~out, rt, name: rt_text_cast())
     return true
   false
+
+// Leave the array and index on the stack for an unchecked load. Mark the
+// panic in the caller so inlining cannot discard the source location.
+fn checked_index(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> void
+  let access = site(~em.meta, value)
+  let source = value.args.at(0)
+  let array = temporary(~em, source.ty)
+  let index = temporary(~em, "i32")
+  emit(~em, ~out, value: source, depth: depth)
+  opcode(~out, 34, operand: array)
+  emit(~em, ~out, value: value.args.at(1), depth: depth)
+  opcode(~out, 34, operand: index)
+  helper(~out, em.runtime, name: rt_array_in_bounds())
+  out.push(69)
+  checked(~em, ~out, site: access, span: value.span, message: "Array index out of bounds")
+  local(~out, array)
+  local(~out, index)
 
 fn slice_op(node: IR) -> bool
   node.kind == "runtime" and (node.name == "string_slice_bytes" or node.name == "bytes_slice")

@@ -7,17 +7,17 @@ use src::view::{ FunctionView, IR, ProgramCodegenView, get_slot, ir, operation, 
 
 obj Scope {
   params: i32, locals: Array<String>, reads: Array<i32>, writes: Array<i32>,
-  functions: Array<FunctionView>, optimize: bool
+  functions: Array<FunctionView>, optimize: bool, changes: i32
 }
 
 pub fn specialize_collections(~view: ProgramCodegenView, { optimize: bool }) -> void
-  var updated = Array<FunctionView>()
+  var updated = Array<FunctionView>(capacity: view.functions.len())
   for f in view.functions:
     var next = f
     if candidate(f.body, optimize: optimize):
       var scope = Scope {
         params: f.params.len(), locals: f.locals, reads: [], writes: [],
-        functions: view.functions, optimize
+        functions: view.functions, optimize, changes: 0
       }
       while scope.reads.len() < scope.params + scope.locals.len():
         scope.reads.push(0)
@@ -60,11 +60,19 @@ fn save(~s: Scope, ~items: Array<IR>, { value: IR }) -> IR
 fn rewrite(~s: Scope, node: IR) -> IR
   if node.args.is_empty():
     return node
-  var items = Array<IR>()
+  // Only copy the paths leading to a fused lookup or traversal.
+  let before = s.changes
+  var items = node.args
+  var i = 0
   for arg in node.args:
-    items.push(rewrite(~s, arg))
+    let mark = s.changes
+    let next = rewrite(~s, arg)
+    if mark != s.changes:
+      items[i] = next
+    i += 1
   var value = node
-  value.args = items
+  if before != s.changes:
+    value.args = items
   if node.kind != "block" or items.len() != 2 or items.at(0).kind != "set":
     return value
   let branch = items.at(1)
@@ -113,9 +121,17 @@ fn project(~p: Projection, node: IR) -> IR
     return get_slot(node.span, p.slot, ty: p.element)
   if node.args.is_empty():
     return node
-  var args = Array<IR>()
+  let before = p.left
+  var args = node.args
+  var i = 0
   for arg in node.args:
-    args.push(project(~p, arg))
+    let mark = p.left
+    let next = project(~p, arg)
+    if p.left != mark:
+      args[i] = next
+    i += 1
+  if p.left == before:
+    return node
   var value = node
   value.args = args
   value
@@ -160,6 +176,7 @@ fn lookup(~s: Scope, node: IR, { binding: IR, branch: IR }) -> IR
   let result = project(~p, success)
   if p.left != 0:
     return node
+  s.changes += 1
   s.locals[binding.slot - s.params] = element
   let span = read.span
   var items = Array<IR>()
@@ -227,6 +244,7 @@ fn traversal(~s: Scope, node: IR, { binding: IR, loop: IR }) -> IR
     i += 1
   if p.left != 0:
     return node
+  s.changes += 1
   s.locals[item.slot - s.params] = element
   let span = loop.span
   var items = Array<IR>()

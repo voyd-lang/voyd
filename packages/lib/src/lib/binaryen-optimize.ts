@@ -20,14 +20,15 @@ export function optimizeBinaryenModule(
   const flexible = binaryen.getFlexibleInlineMaxSize();
   const oneCaller = binaryen.getOneCallerInlineMaxSize();
   try {
-    // Use the cheaper speed pipeline, then inline once after the GC
-    // helpers have been simplified. Bound both phases, including functions
-    // with one caller, independently of the embedding application's flags.
+    // Linked code already has specialized GC helpers. Keep tiny readers
+    // inlineable without cloning larger dispatch and allocation paths.
+    // Give single callers the same 50% allowance in both pipelines.
+    const limit = options.linked ? 22 : 32;
     binaryen.setOptimizeLevel(1);
     binaryen.setShrinkLevel(0);
-    binaryen.setAlwaysInlineMaxSize(32);
-    binaryen.setFlexibleInlineMaxSize(32);
-    binaryen.setOneCallerInlineMaxSize(48);
+    binaryen.setAlwaysInlineMaxSize(limit);
+    binaryen.setFlexibleInlineMaxSize(limit);
+    binaryen.setOneCallerInlineMaxSize((limit * 3) / 2);
     binaryen.setClosedWorld(false);
     binaryen.setFastMath(false);
     binaryen.setTrapsNeverHappen(false);
@@ -43,12 +44,9 @@ export function optimizeBinaryenModule(
       module.runPasses(["no-inline"]);
     }
     // The Voyd linker has already pruned the module, specialized storage
-    // and folded the IR. Clean up lowered control flow and locals before
-    // inlining, without repeating the general-purpose -O1 pipeline.
-    if (options.linked)
-      module.runPasses(["dce", "simplify-locals-nostructure", "vacuum"]);
-    else module.optimize();
-    // Clean up the introduced locals without reoptimizing entire callers.
+    // and folded the IR. Clean up lowered locals once, after inlining has
+    // introduced its own. The seed still needs the general -O1 pipeline.
+    if (!options.linked) module.optimize();
     module.runPasses(["inlining", "simplify-locals-nostructure", "vacuum"]);
   } finally {
     binaryen.setOptimizeLevel(optimize);

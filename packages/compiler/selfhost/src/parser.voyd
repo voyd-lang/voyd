@@ -4,7 +4,7 @@ use src::cursor::{
   unexpected
 }
 use src::expressions::{ block, expression, line_or_block }
-use src::lexer::{ Token, lex }
+use src::lexer::{ Lexed, Token, lex, units_for_byte }
 use src::names::{ leaf, parent }
 use src::source::{ SourceFile, Span, has_name }
 use src::syntax::{
@@ -12,10 +12,21 @@ use src::syntax::{
 }
 use src::type_syntax::{ annotation, generics, parse_fields, parse_row, parse_type, record_alias }
 
-pub fn parse(input: SourceFile, { module: String }) -> Parsed
-  let result = lex(input)
-  var p = Cursor { tokens: result.tokens, pos: 0, split: -1, diagnostics: result.diagnostics, depth: 0 }
-  var declarations = Array<Decl>()
+// Record only declaration boundaries, never a second copy of the token
+// stream. A single declaration can expand to several imports or methods.
+pub obj Checkpoint { first: Token, count: i32 }
+pub obj Document {
+  input: SourceFile, parsed: Parsed, units: i32, reused: i32,
+  leading: Array<Checkpoint>, trailing: Array<Checkpoint>
+}
+
+obj Tail { points: Array<Checkpoint>, items: Array<Decl>, next: i32 }
+
+pub fn parse(input: SourceFile, { module: String }) -> Document
+  start(input, lex(input), module: module, tail: Tail { points: [], items: [], next: 0 })
+
+fn start(input: SourceFile, result: Lexed, { module: String, tail: Tail }) -> Document
+  var p = cursor(result)
   var doc = current(p).module_doc
   let no_prelude = eat(~p, "#")
   if no_prelude:
@@ -27,13 +38,120 @@ pub fn parse(input: SourceFile, { module: String }) -> Parsed
     line_end(~p)
     if doc == "":
       doc = current(p).module_doc
+  let parsed = Parsed { doc, declarations: [], diagnostics: [], no_prelude }
+  declarations(~p, input, module: module, prefix: parsed, points: [], tail: tail)
+
+// Restart at the last top-level head wholly inside the unchanged prefix.
+// Re-lex from there to EOF so changes to layout, interpolation, nested
+// markup and comments cannot leave stale tokens or hide lexical errors.
+pub fn reparse(input: SourceFile, previous: Document, { module: String }) -> Document
+  let before = previous.input.source.to_bytes()
+  let after = input.source.to_bytes()
+  var pos = 0
+  var units = 0
+  var offset = 0
+  var count = 0
+  for point in previous.leading:
+    let first = point.first
+    while units < first.span.start and pos < after.len() and before.at(pos) == after.at(pos):
+      units += units_for_byte(before.at(pos))
+      pos += 1
+    // Top-level heads are ASCII. Include the following delimiter so
+    // extending a keyword into a different token invalidates the boundary.
+    let width = first.span.end - first.span.start + 1
+    if units < first.span.start or pos + width > before.len() or pos + width > after.len():
+      break
+    let boundary = pos
+    while pos < boundary + width and before.at(pos) == after.at(pos):
+      units += units_for_byte(before.at(pos))
+      pos += 1
+    if pos != boundary + width:
+      break
+    offset = boundary
+    count += 1
+  if count == 0:
+    let result = lex(input)
+    return start(input, result, module: module, tail: unchanged_tail(previous, after, result: result))
+  let point = previous.leading.at(count - 1)
+  let head = point.first
+  let result = lex(input, offset: offset, units: head.span.start, line: head.line, doc: head.doc)
+  // A lexical error takes precedence over all parser diagnostics and
+  // suppresses the entire declaration list, including the file header.
+  if not result.diagnostics.is_empty():
+    return parse(input, module: module)
+  var p = cursor(result)
+  var prefix = previous.parsed
+  prefix.declarations = prefix.declarations[0..point.count]
+  declarations(~p, input, module: module, prefix: prefix, points: previous.leading[0..count],
+    tail: unchanged_tail(previous, after, result: result))
+
+// Spans use absolute UTF-16 offsets. Equal end offsets and an identical
+// byte suffix preserve every span in it, even if the edit changed the
+// number of UTF-8 bytes. Reparse shifted declarations normally.
+fn unchanged_tail(previous: Document, after: Bytes, { result: Lexed }) -> Tail
+  let points = previous.trailing
+  if points.is_empty() or not result.diagnostics.is_empty() or previous.units != end_offset(result.tokens):
+    return Tail { points: [], items: [], next: 0 }
+  let before = previous.input.source.to_bytes()
+  var matched = 0
+  var units = previous.units
+  while matched < before.len() and matched < after.len():
+    let c = before.at(before.len() - 1 - matched)
+    if c != after.at(after.len() - 1 - matched):
+      break
+    units -= units_for_byte(c)
+    matched += 1
+  var next = 0
+  while next < points.len() and points.at(next).first.span.start < units:
+    next += 1
+  Tail { points, items: previous.parsed.declarations, next }
+
+fn end_offset(tokens: Array<Token>) -> i32 = tokens.at(tokens.len() - 1).span.end
+
+fn cursor(result: Lexed) -> Cursor
+  Cursor { tokens: result.tokens, pos: 0, split: -1, diagnostics: result.diagnostics, depth: 0 }
+
+fn declarations(~p: Cursor, input: SourceFile, {
+  module: String, prefix: Parsed, points: Array<Checkpoint>, tail: Tail
+}) -> Document
+  var reused = prefix.declarations.len()
+  var items = prefix.declarations
+  var checkpoints = points
+  var trailing = Array<Checkpoint>()
+  var next = tail.next
   while not done(p):
-    if current(p).indent != 0:
+    let first = current(p)
+    if first.indent != 0:
       unexpected(~p, "Top-level declarations start in column one")
       break
-    declaration(~p, ~declarations, module: module)
+    // Splice only at a boundary the new parser actually reached. Leading
+    // documentation may have changed outside the matching byte suffix.
+    while next < tail.points.len() and tail.points.at(next).first.span.start < first.span.start:
+      next += 1
+    if next < tail.points.len():
+      let point = tail.points.at(next)
+      let old = point.first
+      if old.span.start == first.span.start and old.line == first.line and old.kind == first.kind and
+        old.text == first.text and old.doc == first.doc and old.module_doc == first.module_doc:
+        let delta = items.len() - point.count
+        reused += tail.items.len() - point.count
+        items.extend(tail.items[point.count..tail.items.len()])
+        for i in next..<tail.points.len():
+          let saved = tail.points.at(i)
+          trailing.push(Checkpoint { first: saved.first, count: saved.count + delta })
+        checkpoints = points
+        break
+    if reused == 0 and not items.is_empty():
+      checkpoints.push(Checkpoint { first, count: items.len() })
+    declaration(~p, ~items, module: module)
     line_end(~p)
-  Parsed { doc, declarations, diagnostics: p.diagnostics, no_prelude }
+  let parsed = Parsed { doc: prefix.doc, declarations: items, diagnostics: p.diagnostics, no_prelude: prefix.no_prelude }
+  // Lexemes can be views into the original source. Restrict the next
+  // restart and splice to the two regions from that same version so
+  // successive edits retain at most two source buffers.
+  if reused == 0:
+    trailing = checkpoints
+  Document { input, parsed, units: end_offset(p.tokens), reused, leading: checkpoints, trailing }
 
 pub fn empty_decl(module: String, span: Span) -> Decl
   Decl {

@@ -13,14 +13,16 @@ obj Graph {
 obj Scope {
   base: i32, params: i32, definitions: Dict<i32, IR>, stable: Dict<i32, bool>
 }
-obj Copies { id: i32, retained: Array<bool> }
+obj Copies { id: i32, retained: Array<bool>, removed: i32 }
 
 pub fn elide_snapshots(~view: ProgramCodegenView) -> void
-  var graph = Graph { edges: [], bases: [], next: 1 }
+  let count = view.functions.len()
+  var graph = Graph { edges: [], bases: Array<i32>(capacity: count), next: 1 }
   for f in view.functions:
     graph.bases.push(graph.next)
     graph.next += f.params.len() + f.locals.len()
   let first = graph.next
+  var ends = Array<i32>(capacity: count)
   var index = 0
   for f in view.functions:
     var scope = Scope {
@@ -28,14 +30,24 @@ pub fn elide_snapshots(~view: ProgramCodegenView) -> void
       definitions: definitions(f.body), stable: Dict<i32, bool>()
     }
     visit(~graph, ~scope, node: f.body, sink: 0)
+    ends.push(graph.next)
     index += 1
   let retained = solve(graph.edges, [0], functions: graph.next, size: graph.next)
-  var copies = Copies { id: first, retained }
-  var updated = Array<FunctionView>()
+  var copies = Copies { id: first, retained, removed: 0 }
+  var updated = Array<FunctionView>(capacity: count)
   for f in view.functions:
-    var next = f
-    next.body = rewrite(~copies, f.body)
-    updated.push(next)
+    // A run of retained candidates needs no second walk or new IR.
+    let end = ends.at(updated.len())
+    var first_change = copies.id
+    while first_change < end and retained.at(first_change):
+      first_change += 1
+    if first_change == end:
+      copies.id = end
+      updated.push(f)
+    else:
+      var next = f
+      next.body = rewrite(~copies, f.body)
+      updated.push(next)
   view.functions = updated
 
 fn connect(~graph: Graph, input: i32, { sink: i32 }) -> void
@@ -116,19 +128,29 @@ fn rewrite(~copies: Copies, node: IR) -> IR
     let keep = copies.retained.at(copies.id)
     copies.id += 1
     if not keep:
+      copies.removed += 1
       return rewrite(~copies, node.args.at(0))
-  var items = Array<IR>()
+  let before = copies.removed
+  var items = node.args
+  var i = 0
   for arg in node.args:
-    items.push(rewrite(~copies, arg))
+    let mark = copies.removed
+    let next = rewrite(~copies, arg)
+    if copies.removed != mark:
+      items[i] = next
+    i += 1
+  if copies.removed == before:
+    return node
   var result = node
   result.args = items
   result
 
-pub fn observer(name: String) -> bool
-  has_name([
-    "is", "array_len", "array_get", "array_at", "array_slice", "array_item",
-    "array_in_bounds", "fixed_new", "fixed_copy", "fixed_get", "dict_len",
-    "dict_get", "dict_keys", "dict_values", "dict_vacant", "dict_contains",
-    "set_len", "set_contains", "deque_len", "deque_front", "deque_back",
-    "bytes_len", "bytes_at", "byte_buffer_len", "string_byte_len"
-  ], name)
+let observers = [
+  "is", "array_len", "array_get", "array_at", "array_slice", "array_item",
+  "array_in_bounds", "fixed_new", "fixed_copy", "fixed_get", "dict_len",
+  "dict_get", "dict_keys", "dict_values", "dict_vacant", "dict_contains",
+  "set_len", "set_contains", "deque_len", "deque_front", "deque_back",
+  "bytes_len", "bytes_at", "byte_buffer_len", "string_byte_len"
+]
+
+pub fn observer(name: String) -> bool = has_name(observers, name)

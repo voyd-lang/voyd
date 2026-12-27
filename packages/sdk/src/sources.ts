@@ -2,7 +2,7 @@ import type {
   CompileOptions as CompilerOptions,
   Diagnostic,
 } from "@voyd-lang/compiler";
-import type { CompileOptions } from "./shared.js";
+import type { CompileOptions, CreateSdkOptions } from "./shared.js";
 
 export class SourceError extends Error {
   constructor(
@@ -21,6 +21,12 @@ export class SourceError extends Error {
       span: { file: this.file, start: 0, end: 0 },
     };
   }
+}
+
+export function useParseCache({ compilerCache = "memory" }: CreateSdkOptions) {
+  if (compilerCache !== "memory" && compilerCache !== "none")
+    throw new TypeError(`Invalid compiler cache policy ${compilerCache}`);
+  return compilerCache === "memory";
 }
 
 export type SourceLoader = (options: CompileOptions) => CompilerOptions;

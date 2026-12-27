@@ -8,7 +8,8 @@ use src::view::{ IR, ProgramCodegenView }
 pub obj Region { ty: String, parent: i32, size: i32, boxed: bool, fresh: bool }
 pub obj Bindings { params: i32, slots: Array<i32>, result: i32 }
 pub obj Flow {
-  input: Sources, regions: Array<Region>, bindings: Array<Bindings>, first: i32
+  input: Sources, regions: Array<Region>, bindings: Array<Bindings>, first: i32,
+  ends: Array<i32>, constants: Set<i32>
 }
 
 pub fn analyze(view: ProgramCodegenView, { instrument: bool }) -> Flow
@@ -16,7 +17,7 @@ pub fn analyze(view: ProgramCodegenView, { instrument: bool }) -> Flow
   // Zero is the boxed boundary. A projection uses sink -1 because it
   // consumes just one scalar and never retains the record itself.
   let boxed = Region { ty: "", parent: 0, size: 0, boxed: true, fresh: false }
-  var flow = Flow { input, regions: [boxed], bindings: [], first: 0 }
+  var flow = Flow { input, regions: [boxed], bindings: [], first: 0, ends: [], constants: Set<i32>() }
   var index = 0
   for f in view.functions:
     let fixed = input.fixed.contains(index)
@@ -41,6 +42,7 @@ pub fn analyze(view: ProgramCodegenView, { instrument: bool }) -> Flow
     if not f.suspending:
       let own = flow.bindings.at(index)
       visit(~flow, f.body, own: own, sink: own.result)
+    flow.ends.push(flow.regions.len())
     index += 1
   flow
 
@@ -146,6 +148,8 @@ fn visit(~flow: Flow, node: IR, { own: Bindings, sink: i32 }) -> i32
         mark(~flow, part)
     mark(~flow, id)
     return id
+  if node.kind == "runtime" and node.name == "constant" and flow.input.literals.contains(node.slot):
+    flow.constants.insert(flow.ends.len())
   if id > 0 and node.kind == "runtime":
     if node.name == "copy" and args.len() == 1:
       visit(~flow, args.at(0), own: own, sink: id)

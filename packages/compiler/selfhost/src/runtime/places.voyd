@@ -2,7 +2,7 @@
 use src::runtime_symbols::{
   rt_at, rt_box, rt_cell, rt_cell_i32, rt_field, rt_field_lens, rt_len, rt_operation, rt_put,
   rt_read, rt_read_i32, rt_record, rt_sync, rt_tuple, rt_type, rt_unbox, rt_values, rt_vec,
-  rt_write, rt_write_i32
+  rt_unique_record, rt_write, rt_write_field, rt_write_i32
 }
 use src::runtime::instructions::all
 use src::runtime::declarations::all
@@ -48,8 +48,15 @@ pub fn define_places(~m: Module) -> void
         i32_eq(field("Location", "key", of: local("loc")), num(-2)),
         [give(field("Location", "int", of: local("loc")))]
       ),
-      call(rt_unbox("i32"), [call(rt_read(), [local("p")])])
+      call("read.boxedI32", [local("p")])
     ]
+  )
+
+  // Keep the common unboxed load small enough to inline at loop cursors.
+  define(~m, "read.boxedI32",
+    params: [slot("p", "eqref")],
+    results: ["i32"],
+    body: [call(rt_unbox("i32"), [call(rt_read(), [local("p")])])]
   )
 
   define(~m, rt_write_i32(),
@@ -116,13 +123,7 @@ pub fn define_places(~m: Module) -> void
 
   define(~m, rt_write(),
     params: [slot("p", "eqref"), slot("v", "eqref")],
-    locals: [
-      slot("loc", "?Location"),
-      slot("key", "i32"),
-      slot("parent", "eqref"),
-      slot("old", "eqref"),
-      slot("update", "i32")
-    ],
+    locals: [slot("loc", "Location"), slot("key", "i32")],
     body: [
       assign("loc", cast("Location", local("p"))),
       assign("key", field("Location", "key", of: local("loc"))),
@@ -134,7 +135,31 @@ pub fn define_places(~m: Module) -> void
           finish()
         ]
       ),
-      assign("parent", field("Location", "data", of: local("loc"))),
+      tail_call(rt_write_field(), [field("Location", "data", of: local("loc")), local("key"), local("v")])
+    ]
+  )
+
+  // Only a direct cell owns its payload. Leave lenses, trait projections
+  // and shared records to write.field. Never invoke a getter twice.
+  define(~m, rt_unique_record(),
+    params: [slot("p", "eqref")],
+    results: ["eqref"],
+    locals: [slot("loc", "Location"), slot("v", "eqref")],
+    body: [
+      assign("loc", cast("Location", local("p"))),
+      when_true(i32_ne(field("Location", "key", of: local("loc")), num(-1)), [give(null_ref("eq"))]),
+      assign("v", field("Location", "data", of: local("loc"))),
+      when_true(test_ref(record_parent(), local("v")), [
+        when_true(i32_eqz(field("Obj", "shared", of: cast("Obj", local("v")))), [give(local("v"))])
+      ]),
+      null_ref("eq")
+    ]
+  )
+
+  define(~m, rt_write_field(),
+    params: [slot("parent", "eqref"), slot("key", "i32"), slot("v", "eqref")],
+    locals: [slot("old", "eqref"), slot("update", "i32")],
+    body: [
       assign("old", call(rt_read(), [local("parent")])),
       when_true(
         i32_eqz(local("key")),

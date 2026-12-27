@@ -31,6 +31,10 @@ pub fn publish(~g: Graph, d: Decl, { index: i32 }) -> void
       g.diagnostics.push(error(d.span, code: "resolve", message: "Duplicate declaration of " + d.name))
       return
   insert(~g.symbols, key, id: index)
+  // Only functions form overload groups. A type is indexed once at
+  // its canonical declaration, even when imported under several names.
+  if has_name(["obj", "variant", "union", "type", "trait"], d.kind):
+    g.type_symbols[key] = index
   if member:
     if d.kind == "variant" or has_receiver(d):
       expose(~g, scope, name: d.name)

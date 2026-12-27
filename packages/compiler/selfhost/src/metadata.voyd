@@ -14,7 +14,7 @@ pub obj Site {
 }
 
 pub obj Metadata {
-  strings: Array<String>, indices: Dict<String, i32>, sites: Array<Site>,
+  strings: Array<String>, offsets: Array<i32>, indices: Dict<String, i32>, sites: Array<Site>,
   functions: Array<String>, rows: ByteBuffer, addresses: Dict<Array<i32>, i32>,
   tables: Array<DispatchTable>, operations: Array<Operation>,
   header: i32, literals: Dict<i32, i32>, packed: Dict<String, String>, optimize: bool
@@ -22,7 +22,7 @@ pub obj Metadata {
 
 pub fn metadata(runtime: Runtime, view: ProgramCodegenView, { optimize: bool }) -> Metadata
   var m = Metadata {
-    strings: [], indices: Dict<String, i32>(), sites: [], functions: [], rows: ByteBuffer(),
+    strings: [], offsets: [0], indices: Dict<String, i32>(), sites: [], functions: [], rows: ByteBuffer(),
     header: header_size(), literals: Dict<i32, i32>(), packed: Dict<String, String>(), optimize,
     addresses: Dict<Array<i32>, i32>(), tables: view.tables, operations: view.operations
   }
@@ -40,11 +40,23 @@ pub fn metadata(runtime: Runtime, view: ProgramCodegenView, { optimize: bool }) 
     m.functions.push(f.id)
   m
 
+// The literal pool only needs a slot for each used string and empty
+// array type. Both have nonnegative tokens, in separate namespaces.
+pub fn literal_slot(~m: Metadata, token: i32, { array: bool = false }) -> i32
+  let key = if array then: -1 - token else: token
+  let next = m.literals.len()
+  if m.literals.try_insert(key, next):
+    return next
+  m.literals[key] ?? panic("Missing literal slot")
+
 pub fn intern(~m: Metadata, text: String) -> i32
   let found = m.indices[text] ?? -1
   if found >= 0:
     return found
   let id = m.strings.len()
+  // The image stores strings in insertion order. Their byte offsets are
+  // already final here, so comparisons can address literal data directly.
+  m.offsets.push(m.offsets.at(id) + text.byte_len())
   m.strings.push(text)
   m.indices[text] = id
   id
@@ -218,7 +230,6 @@ pub fn image(~m: Metadata, view: ProgramCodegenView) -> Image
   let types = type_table(~m, view.types)
   let functions = function_table(~m, view.functions)
   var positions = Array<i32>()
-  var offsets = [0]
   var data = ByteBuffer()
   var i = 0
   for text in m.strings:
@@ -228,10 +239,9 @@ pub fn image(~m: Metadata, view: ProgramCodegenView) -> Image
       if index.ok and index.value > 0i64 and index.value <= 2147483647i64:
         indexed(~positions, key: i, value: to_i32(index.value))
     data.extend(text.to_bytes())
-    offsets.push(data.len())
     i += 1
   let indices = row(~m, positions)
-  let strings = row(~m, offsets)
+  let strings = row(~m, m.offsets)
   let header = roots<i32>(empty: 0, strings: strings, sites: sites, types: types, functions: functions,
     positions: indices, words: m.header + m.rows.len() / 4, bytes: data.len(), literals: m.literals.len())
   var table = ByteBuffer()

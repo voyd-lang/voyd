@@ -26,27 +26,33 @@ pub fn verify_effects(~w: World, verified: Array<Summary>) -> Array<Summary>
   // change previous calls, so recompute the full program in those cases.
   let scoped = w.prompts.len() > 0 or w.installations.len() > 0 or w.dispatches.len() > 0
   let prior = if scoped then: Array<Summary>() else: verified
-  let active = if scoped or prior.len() > 0 then: Array<bool>() else: contributors(w, callbacks)
+  var sources = Sources { edges: [], seeds: [] }
+  var active = Array<bool>()
+  if not scoped and prior.is_empty():
+    sources = contributors(w, callbacks)
+    let n = w.functions.len()
+    active = solve(sources.edges, sources.seeds, functions: n, size: n)
   var ids = Array<i32>()
   var index = w.functions.len() - 1
   while index >= prior.len():
     if active.is_empty() or active.at(index):
       ids.push(index)
     index -= 1
-  let solved = infer(w, ids, callbacks: callbacks, prior: prior)
+  let solved = infer(w, ids, callbacks: callbacks, prior: prior, dependencies: sources.edges, complete: true, scoped: scoped)
   if solved is None:
     let span = w.functions.at(ids.at(0)).span
     fail(~w.types, span, code: "effect", message: "Recursive effect inference did not converge")
     return []
-  var study = solved ?? panic("Expected solved effects")
+  let study = solved ?? panic("Expected solved effects")
   if w.prompts.len() > 0 and expand_handlers(~w, study.summaries):
     return []
+  // Each round replaces its provisional diagnostics. Only publish
+  // issues from the fixed point, in the original verification order.
   for i in ids:
-    let result = summarize(study, i, checking: true)
-    if result.issues.len() > 0:
+    let result = study.summaries.at(i)
+    if not result.issues.is_empty():
       w.types.diagnostics.push(result.issues.at(0))
       return []
-    study.summaries[i] = result
   var cursor = ids.len()
   while cursor > 0 and w.types.diagnostics.len() == 0:
     cursor -= 1
@@ -65,7 +71,7 @@ pub fn verify_effects(~w: World, verified: Array<Summary>) -> Array<Summary>
 // source have empty observable summaries, even in a recursive component.
 obj Sources { edges: Array<Edge>, seeds: Array<i32> }
 
-fn contributors(w: World, callbacks: Set<String>) -> Array<bool>
+fn contributors(w: World, callbacks: Set<String>) -> Sources
   let n = w.functions.len()
   var graph = Sources { edges: [], seeds: [] }
   for i in 0..<n:
@@ -77,12 +83,12 @@ fn contributors(w: World, callbacks: Set<String>) -> Array<bool>
         graph.seeds.push(i)
         break
     visit(~graph, w.functions.at(i).body, caller: i)
-  solve(graph.edges, graph.seeds, functions: n, size: n)
+  graph
 
 fn visit(~graph: Sources, value: IR, { caller: i32 }) -> void
   let runtime = value.kind == "runtime"
   let op = value.name
-  if value.kind == "call" or (runtime and op == "constant"):
+  if value.kind == "call" or (runtime and (op == "constant" or op == "closure")):
     graph.edges.push(Edge { caller, target: value.slot, indirect: false })
   if value.row.len() > 0 or value.limit != "":
     graph.seeds.push(caller)
@@ -101,20 +107,36 @@ fn visit(~graph: Sources, value: IR, { caller: i32 }) -> void
 pub fn solve_reachable(w: World, ids: Array<i32>) -> Optional<Study>
   infer(w, ids, callbacks: callback_types(w.types))
 
-fn infer(w: World, ids: Array<i32>, { callbacks: Set<String>, prior: Array<Summary> = [] }) -> Optional<Study>
-  var study = Study { world: w, summaries: prior, callbacks }
+fn infer(w: World, ids: Array<i32>, {
+  callbacks: Set<String>, prior: Array<Summary> = [], dependencies: Array<Edge> = [],
+  complete: bool = false, scoped: bool = true
+}) -> Optional<Study>
+  var study = Study { world: w, summaries: prior, callbacks, scoped }
   while study.summaries.len() < w.functions.len():
     study.summaries.push(empty_summary())
   var pass = 0
+  var pending = ids
   while true:
-    var changed = false
-    for i in ids:
-      let summary = summarize(study, i, checking: false)
+    var changed = Set<i32>()
+    for i in pending:
+      let summary = summarize(study, i, checking: complete)
       if summary != study.summaries.at(i):
         study.summaries[i] = summary
-        changed = true
-    if not changed:
+        changed.insert(i)
+    if changed.is_empty():
       return Some { value: study }
+    // In a closed direct graph, calls, constants and closure creation
+    // are the only consumers of another summary. Keep the original order
+    // within a round. Partial graphs and handler scopes use full rounds.
+    if not dependencies.is_empty():
+      var callers = Set<i32>()
+      for edge in dependencies:
+        if changed.contains(edge.target):
+          callers.insert(edge.caller)
+      pending = []
+      for id in ids:
+        if callers.contains(id):
+          pending.push(id)
     pass += 1
     if pass > ids.len() * 3 + 16:
       return None {}
@@ -141,6 +163,8 @@ fn needs_analysis(w: World) -> bool
   false
 
 fn checked_row(~types: Types, target: Target, { summary: Summary }) -> Array<String>
+  if summary.events.is_empty():
+    return []
   let g = types.graph
   let d = target.decl
   let row = declared_row(g, d, bindings: target.bindings)

@@ -2,7 +2,7 @@
 use src::runtime_symbols::{
   rt_array, rt_array_at_ref, rt_array_get, rt_array_in_bounds, rt_array_op, rt_array_set, rt_at,
   rt_box, rt_copy, rt_fail, rt_item, rt_none, rt_operation, rt_push, rt_read, rt_size, rt_unbox,
-  rt_vec
+  rt_array_set_ref, rt_put, rt_vec
 }
 use src::runtime::instructions::all
 use src::runtime::declarations::all
@@ -136,6 +136,19 @@ pub fn define_sequences(~m: Module) -> void
         [call(rt_fail(), [local("s"), token("Array index out of bounds")])]
       ),
       local("source")
+    ]
+  )
+
+  define(~m, rt_array_set_ref(),
+    params: [slot("s", "i32"), slot("index", "i32"), slot("value", "eqref"), slot("source", "eqref")],
+    results: ["eqref"],
+    locals: [slot("ring", "Ring")],
+    body: [
+      discard(call("array.checkIndex", [local("s"), local("source"), local("index")])),
+      assign("value", call(rt_copy(), [local("value")])),
+      assign("ring", call("ring.writable", [null_ref("eq"), local("source"), num(0)])),
+      call(rt_put(), [field("Ring", "items", of: local("ring")), local("index"), local("value")]),
+      local("ring")
     ]
   )
 

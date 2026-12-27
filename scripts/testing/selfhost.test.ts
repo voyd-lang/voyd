@@ -39,6 +39,7 @@ it("reaches an import-free fixed point and can rebuild without the seed", async 
         "inspect_project",
         "document_project",
         "parse_file",
+        "parse_cache_stats",
       ]),
     );
 
@@ -64,6 +65,9 @@ it("reaches an import-free fixed point and can rebuild without the seed", async 
     expect(
       measured.equals(readFileSync(join(other, "runtime-instrumented.wasm"))),
     ).toBe(true);
+
+    await incrementalBuilds(rebuilt);
+    await borrowChecks(rebuilt);
 
     // A changed input must be rechecked even when the module is reused.
     const compiler = await loadSelfHostedCompiler(rebuilt);
@@ -126,7 +130,15 @@ pub fn main(n: i32) -> i32
   let value = inc(inc(n))
   value
 pub fn bounds(n: i32) -> i32
-  "a".to_bytes().at(n)`,
+  "a".to_bytes().at(n)
+pub fn element(n: i32) -> String
+  var labels = Array<String>(capacity: 8)
+  labels.push("first")
+  labels.at(n)
+pub fn assign(n: i32) -> String
+  var labels = ["first"]
+  labels[n] = "new"
+  labels.at(0)`,
       emitWasmText: true,
       instrument: true,
     };
@@ -158,6 +170,10 @@ pub fn bounds(n: i32) -> i32
       ["main", 2147483647, "3:19"],
       ["main", 2147483646, "3:15"],
       ["bounds", 2, "6:3"],
+      ["element", -1, "10:3"],
+      ["element", 1, "10:3"],
+      ["assign", -1, "13:3"],
+      ["assign", 1, "13:3"],
     ] as const) {
       const error = await release
         .run({ entryName, args: [argument] })
@@ -220,3 +236,327 @@ pub fn bounds(n: i32) -> i32
     rmSync(dir, { recursive: true, force: true });
   }
 }, 120_000);
+
+// Exercise the same verified artifact for edits, cold builds and overlapping
+// requests. Parse counts come from inside the compiler, never elapsed time.
+async function incrementalBuilds(stage: string) {
+  const warm = await loadSelfHostedCompiler(stage);
+  const cold = await loadSelfHostedCompiler(stage, { compilerCache: "none" });
+  const source = "use src::util::answer\npub fn main() -> i32 = answer()";
+  const header = "//! 😀\r\nfn café() -> i32 = 40\r\n/// Add two\r\n";
+  const util = (n: number) => header + "pub fn answer() -> i32 = café() + " + n;
+  const options = (n: number) => ({ source, files: { util: util(n) } });
+  const compare = async (input: Parameters<typeof warm.compile>[0]) => {
+    const a = await warm.compile(input);
+    const b = await cold.compile(input);
+    expect(a.diagnostics).toEqual(b.diagnostics);
+    expect(a.analysis.sources).toEqual(b.analysis.sources);
+    expect(a.analysis.modules).toEqual(b.analysis.modules);
+    expect(a.success).toBe(b.success);
+    if (a.success && b.success)
+      expect(Buffer.from(a.wasm).equals(b.wasm)).toBe(true);
+    return a;
+  };
+
+  const first = await compare(options(1));
+  if (!first.success) throw new Error(JSON.stringify(first.diagnostics));
+  const count = Object.keys(first.analysis.modules).length;
+  expect(await cold.parseCacheStats()).toBeUndefined();
+  expect(await warm.parseCacheStats()).toMatchObject({
+    parsed: count,
+    reused: 0,
+  });
+  const unchanged = await compare(options(1));
+  for (const [path, module] of Object.entries(first.analysis.modules)) {
+    expect(unchanged.analysis.modules[path]).toBe(module);
+    expect(Object.isFrozen(module.declarations)).toBe(true);
+  }
+  const inspection = await warm.analyze(options(1));
+  expect(inspection.modules).toEqual(first.analysis.modules);
+  expect(await warm.parseCacheStats()).toMatchObject({
+    parsed: 0,
+    reused: count,
+  });
+  await warm.document(options(2));
+  expect(await warm.parseCacheStats()).toEqual({
+    parsed: 1,
+    reused: count - 1,
+    reusedDeclarations: 1,
+  });
+  const changed = await compare({ ...options(2), instrument: true });
+  if (!changed.success) throw new Error(JSON.stringify(changed.diagnostics));
+  expect(await warm.parseCacheStats()).toMatchObject({
+    parsed: 0,
+    reused: count,
+  });
+  expect(changed.artifact.instrument).toBe(true);
+  expect(await changed.run({ entryName: "main" })).toBe(42);
+  expect(await first.run({ entryName: "main" })).toBe(41);
+  // An edit can change just the documentation without changing code.
+  const docs = await compare({
+    source,
+    files: { util: util(2).replace("Add two", "New documentation") },
+  });
+  expect(
+    Object.values(docs.analysis.modules).some((m) =>
+      m.declarations.some((d) => d.doc === "New documentation"),
+    ),
+  ).toBe(true);
+  await compare(options(2));
+  expect(
+    (await compare({ source, files: { util: util(2) + " +" } })).success,
+  ).toBe(false);
+  await compare(options(2));
+  expect(await warm.parseCacheStats()).toMatchObject({
+    parsed: 0,
+    reused: count,
+  });
+
+  // New references, ambiguous facades, removal and eviction all need
+  // fresh path probes even when the entry text has not changed.
+  const indirect = header + "pub fn answer() -> i32 = src::value::read()";
+  expect(
+    (
+      await compare({
+        source,
+        files: {
+          util: indirect,
+          value: "pub fn read() -> i32 = 5",
+        },
+      })
+    ).success,
+  ).toBe(true);
+  expect((await compare({ source, files: { util: indirect } })).success).toBe(
+    false,
+  );
+  expect(
+    (
+      await compare({
+        source,
+        files: {
+          util: util(3),
+          "util/pkg.voyd": util(3),
+        },
+      })
+    ).success,
+  ).toBe(false);
+  expect((await compare({ source, files: {} })).success).toBe(false);
+  await compare({ source: "pub fn main() -> i32 = 0" });
+  await compare(options(2));
+  expect(await warm.parseCacheStats()).toMatchObject({ parsed: 2 });
+  const builds = await Promise.all([
+    warm.compile(options(6)),
+    warm.compile(options(7)),
+  ]);
+  for (const [i, result] of builds.entries()) {
+    if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
+    expect(await result.run({ entryName: "main" })).toBe(46 + i);
+  }
+  await compare(options(7));
+
+  // Restart in the middle of a file after multi-declaration groups. Keep
+  // all UTF-16 spans, doc comments and error precedence identical.
+  const file = "edit.voyd";
+  const original = "\ufeff#!no_prelude\r\nuse src::m::{ x, y }\r\n" + util(2);
+  for (const text of [
+    original,
+    original.replace("+ 2", "+ 33"),
+    original + ' "',
+    original.replace("Add two", "🍎"),
+    original.replace("pub fn", "pubx fn"),
+    original.replace("pub fn", "  pub fn"),
+    original.replace("40", "40\r\n// more"),
+    original.replace("café() + 2", '"hello ${x}"'),
+    original,
+  ]) {
+    const input = { file, source: text };
+    expect(await warm.parse(input)).toEqual(await cold.parse(input));
+  }
+  await compare(options(7));
+  expect(await warm.parseCacheStats()).toMatchObject({
+    parsed: 0,
+    reused: count,
+  });
+
+  // The middle declaration changes byte width without moving the UTF-16
+  // spans. A changed doc comment invalidates its own declaration. Moving
+  // the suffix by even one UTF-16 unit requires fresh source positions.
+  const middle = (literal: string, doc: string) =>
+    [
+      "fn first() -> i32 = 42",
+      `fn text() -> String = "${literal}"`,
+      "/// " + doc,
+      "pub fn next() -> i32 = first()",
+      "pub fn main() -> i32 = next()",
+    ].join("\r\n");
+  await compare({ source: middle("a", "before") });
+  for (const [literal, doc, reusedDeclarations] of [
+    ["é", "before", 3],
+    ["é", "change", 2],
+    ["🍎", "change", 1],
+  ] as const) {
+    const result = await compare({ source: middle(literal, doc) });
+    expect(result.success).toBe(true);
+    expect(await warm.parseCacheStats()).toMatchObject({
+      parsed: 1,
+      reusedDeclarations,
+    });
+  }
+
+  // One head can introduce several declarations. Reuse its suffix
+  // again after the number of preceding declarations has changed.
+  for (const names of ["x, y", "x   ", "x, z", "y   ", "x, y"]) {
+    const input = {
+      file: "group.voyd",
+      source: original.replace("x, y", names),
+    };
+    expect(await warm.parse(input)).toEqual(await cold.parse(input));
+  }
+
+  // The previous release can skip Binaryen only on identical linked
+  // bytes. Neither caller mutations nor a WAT request can use stale data.
+  const release = { ...options(2), optimizationLevel: "release" as const };
+  for (let i = 0; i < 3; i++) {
+    const result = await compare(release);
+    if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
+    expect(await result.run({ entryName: "main" })).toBe(42);
+    result.wasm.fill(0);
+  }
+  const wat = await compare({ ...release, emitWasmText: true });
+  expect(wat.success && wat.wasmText).toContain("::main ");
+  const edited = await compare({ ...release, ...options(3) });
+  if (!edited.success) throw new Error(JSON.stringify(edited.diagnostics));
+  expect(await edited.run({ entryName: "main" })).toBe(43);
+}
+
+async function borrowChecks(stage: string) {
+  const sdk = await loadSelfHostedCompiler(stage);
+  const result = await sdk.compile({
+    instrument: true,
+    optimizationLevel: "voyd",
+    source: `fn read(d: Dict<i32, i32>, key: i32) -> i32 = d[key] ?? -1
+fn change(~d: Dict<i32, i32>) -> i32
+  d.set(0, 8)
+  0
+pub fn observe(flag: bool) -> i32
+  var d = Dict<i32, i32>().set(0, 2)
+  let keys = [0]
+  let a = read(d, if flag then: keys.at(0) else: 1)
+  d.set(0, 4)
+  let b = read(d, if flag then: change(~d) else: 0)
+  a * 100 + b * 10 + (d[0] ?? 0)
+
+obj Pair { left: i32, right: i32 }
+obj Envelope { pair: Pair }
+fn replace(~v: Envelope) -> i32
+  v.pair = Pair { left: 100, right: 7 }
+  2
+pub fn update() -> i32
+  var v = Envelope { pair: Pair { left: 4, right: 5 } }
+  v.pair.left += replace(~v)
+  v.pair.left * 10 + v.pair.right
+
+obj Cursor { pos: i32, trail: Array<i32> }
+fn next(~cursor: Cursor) -> i32
+  cursor.pos += 1
+  cursor.trail.push(cursor.pos)
+  cursor.pos
+fn prior(cursor: Cursor, n: i32) -> bool
+  cursor.pos + 1 == n and cursor.trail.len() == n - 1
+fn reset(~cursor: Cursor) -> i32
+  cursor = Cursor { pos: 0, trail: [42] }
+  2
+pub fn advance() -> bool
+  var cursor = Cursor { pos: 0, trail: [] }
+  next(~cursor)
+  let saved = cursor
+  next(~cursor)
+  let passed = prior(cursor, next(~cursor))
+  let stored = [cursor]
+  next(~cursor)
+  cursor.pos += reset(~cursor)
+  passed and saved.pos == 1 and saved.trail.len() == 1 and
+    stored.at(0).pos == 3 and stored.at(0).trail.len() == 3 and
+    cursor.pos == 6 and cursor.trail.at(0) == 42
+
+pub fn compare(value: String) -> bool
+  let slice = "aé🍏z".slice(bytes: 1, len: 6).to_string()
+  slice == "é🍏" and "é🍏" == value and value == slice and
+    value != "é🍎" and value != "" and "λ" == "λ" and "" == ""
+
+pub fn bytes() -> i32
+  let s = "abcé🍏z".slice(bytes: 3, len: 6)
+  let view = s.to_string().to_bytes()
+  view.len() + view.at(0) + view.at(5) + s.to_string().to_bytes().at(1)
+
+fn ints() -> Array<i32> = []
+pub fn independent() -> bool
+  var a = ints()
+  let empty = a
+  var b = ints()
+  a.push(3)
+  let first = a
+  a.clear()
+  a.extend([4, 5])
+  b.push(8)
+  var labels = Array<String>()
+  let before = labels
+  labels.push("one")
+  let saved = labels
+  labels.clear()
+  labels.extend(["two", "three"])
+  empty.is_empty() and first.len() == 1 and first.at(0) == 3 and a.at(1) == 5 and
+    b.len() == 1 and b.at(0) == 8 and ints().is_empty() and before.is_empty() and
+    saved.at(0) == "one" and labels.at(0) == "two" and Array<String>().is_empty()
+
+pub fn collect() -> bool
+  var rows = Array<Array<i32>>()
+  var row = [1]
+  rows.push(row)
+  let first = rows
+  for n in 2..=20:
+    row.push(n)
+    rows.push(row)
+  let all = rows
+  rows = []
+  rows.push([42])
+  first.len() == 1 and first.at(0).len() == 1 and all.len() == 20 and
+    all.at(1).len() == 2 and all.at(19).at(19) == 20 and rows.at(0).at(0) == 42
+
+pub fn replace_at(grow: bool) -> bool
+  var labels = ["one"]
+  let before = labels
+  let i = if grow then: 1 else: 0
+  labels[i] = if grow:
+    labels.push("two")
+    "updated"
+  else:
+    "other"
+  let expected = if grow then: "updated" else: "other"
+  before.len() == 1 and before.at(0) == "one" and labels.at(i) == expected
+`,
+  });
+  if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
+  expect(
+    await result.measure({ entryName: "observe", args: [true] }),
+  ).toMatchObject({
+    value: 248,
+    fullTableCopies: 1,
+  });
+  expect(await result.run({ entryName: "observe", args: [false] })).toBe(-56);
+  expect(await result.run({ entryName: "update" })).toBe(67);
+  expect(await result.run({ entryName: "advance" })).toBe(true);
+  expect(await result.run({ entryName: "bytes" })).toBe(6 + 0xc3 + 0x8f + 0xa9);
+  expect(await result.run({ entryName: "independent" })).toBe(true);
+  expect(await result.run({ entryName: "collect" })).toBe(true);
+  for (const grow of [false, true]) {
+    expect(await result.run({ entryName: "replace_at", args: [grow] })).toBe(
+      true,
+    );
+  }
+  for (const value of ["é🍏", "é🍎", "é", ""]) {
+    expect(await result.run({ entryName: "compare", args: [value] })).toBe(
+      value === "é🍏",
+    );
+  }
+}

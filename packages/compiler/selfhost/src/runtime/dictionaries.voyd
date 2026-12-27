@@ -1,7 +1,7 @@
 //! Dictionary and set operations on the same open-addressed table. A set omits values.
 use src::runtime_symbols::{
   rt_array_wrap, rt_at, rt_box, rt_cell, rt_copy, rt_fail, rt_none, rt_operation, rt_read,
-  rt_read_i32, rt_record, rt_table_index, rt_table_insert, rt_table_item, rt_table_size,
+  rt_read_i32, rt_record, rt_table_index, rt_table_insert, rt_table_item, rt_table_new, rt_table_size,
   rt_unbox, rt_vec, rt_write_i32
 }
 use src::runtime::instructions::all
@@ -19,16 +19,21 @@ pub fn define_dictionaries(~m: Module) -> void
     ]
   )
 
+  define(~m, rt_table_new(),
+    params: [slot("type", "i32"), slot("key", "i32"), slot("value", "i32")],
+    results: ["eqref"],
+    body: [call("table.allocate", [local("type"), local("key"), local("value"), num(8)])]
+  )
+
   define(~m, rt_operation("dict_new"),
     params: [slot("s", "i32"), slot("a", "eqref")],
     results: ["eqref"],
     body: [
-      call("table.allocate",
+      call(rt_table_new(),
         [
           call("siteType", [local("s")]),
           call("table.arg", [local("s"), num(0)]),
-          call("table.arg", [local("s"), num(1)]),
-          num(8)
+          call("table.arg", [local("s"), num(1)])
         ]
       )
     ]
@@ -68,15 +73,15 @@ pub fn define_dictionaries(~m: Module) -> void
     params: [slot("s", "i32"), slot("a", "eqref")],
     results: ["eqref"],
     body: [
-      call("table.allocate",
-        [call("siteType", [local("s")]), call("table.arg", [local("s"), num(0)]), num(0), num(8)]
+      call(rt_table_new(),
+        [call("siteType", [local("s")]), call("table.arg", [local("s"), num(0)]), num(0)]
       )
     ]
   )
 
   define(~m, "stringSet",
     results: ["eqref"],
-    body: [call(rt_cell(), [call("table.allocate", [token("Set<String>"), token("String"), num(0), num(8)])])]
+    body: [call(rt_cell(), [call(rt_table_new(), [token("Set<String>"), token("String"), num(0)])])]
   )
 
   define(~m, "stringSetInsert",

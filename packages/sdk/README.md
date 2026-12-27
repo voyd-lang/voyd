@@ -82,7 +82,15 @@ const url = new URL(import.meta.resolve("@voyd-lang/sdk/selfhost/compiler.wasm")
 assert(readFileSync(url).equals(result.wasm));
 ```
 
-For a trusted local stage, pass its Wasm path to `loadSelfHostedCompiler(path)`. The loader reads the runtime files beside it. Each compilation starts a fresh compiler instance and checks the reachable sources again. The compiler receives one read-only source grant. It cannot run the project's package adapters.
+For a trusted local stage, pass its Wasm path to `loadSelfHostedCompiler(path)`. The loader reads the runtime files beside it. Each project call gets a new read-only source grant. The compiler cannot run the project's package adapters.
+
+Keep a compiler around to reuse parsed modules and the decoded runtime. Each build still reads the current sources, resolves imports, type checks and emits fresh code. The parser can reuse unchanged top-level declarations before and after an edit when their positions and documentation still match. A syntax error leaves the previous valid parse available for the next edit. Consecutive successful builds can also share frozen declaration indexes for unchanged files.
+
+In release mode the SDK keeps one previous Binaryen input and output. A byte-for-byte match of the entire newly linked module, including its metadata and source map, lets the SDK return a fresh copy of the optimized bytes. A request for Wasm text always runs Binaryen.
+
+Concurrent calls use separate instances. The session keeps at most one idle compiler. Discard the SDK between unrelated trust domains or pass `{ compilerCache: "none" }` as the second argument to `loadSelfHostedCompiler(path, options)` to disable all reuse. The browser loader and `createSelfHostedCompiler` accept `compilerCache` in their options object.
+
+After a project call, `await sdk.parseCacheStats()` reports `parsed` and `reused` module counts including bundled libraries. `reusedDeclarations` counts declarations reused inside changed modules. It returns `undefined` when the cache is disabled, no compiler is idle or the selected stage predates these counters. Standalone `parse` calls have a separate one-file cache.
 
 Compilation, execution, inspection, sandbox, test and web server options match the SDK examples. The compiler-specific analysis data differs. A build returns a declaration index, sources and diagnostics. Use `await sdk.parse({ file, source })` for syntax, `await sdk.analyze(options)` for the checked program and `await sdk.document(options)` for public declarations and comments. The original `createSdk()` API retains the TypeScript compiler, its parse cache and editor analysis.
 

@@ -156,6 +156,28 @@ function tagCalls({
   return { first, owners, aliases };
 }
 
+// The JS binding exposes these accessors but omits their declarations.
+// Avoid constructing a full function/expression description for every
+// stub, call and block in the program.
+type Access = (ref: number) => number;
+const api = binaryen as typeof binaryen & {
+  Function: { getName(ref: number): string; getBody: Access };
+  Call: {
+    getTarget(ref: number): string;
+    setTarget(ref: number, name: string): void;
+    getNumOperands: Access;
+    getOperandAt(ref: number, index: number): number;
+  };
+  Block: {
+    getNumChildren: Access;
+    getChildAt(ref: number, index: number): number;
+  };
+  LocalSet: { getValue: Access };
+  Binary: { getLeft: Access; getRight: Access };
+  Unary: { getValue: Access };
+  If: { getCondition: Access; getIfTrue: Access; getIfFalse: Access };
+};
+
 function attach(
   mod: binaryen.Module,
   { first, owners, aliases }: ReturnType<typeof tagCalls>,
@@ -166,14 +188,14 @@ function attach(
   const name = (index: number) => {
     const known = names.get(index);
     if (known !== undefined) return known;
-    const value = binaryen.getFunctionInfo(mod.getFunctionByIndex(index)).name;
+    const value = api.Function.getName(mod.getFunctionByIndex(index));
     names.set(index, value);
     return value;
   };
   aliases.forEach((alias, i) => calls.set(name(first + i), alias));
   for (const index of owners) {
     const fn = mod.getFunctionByIndex(index);
-    const pending = [binaryen.getFunctionInfo(fn).body];
+    const pending = [api.Function.getBody(fn)];
     while (pending.length) {
       const expr = pending.pop()!;
       if (!expr) continue;
@@ -186,21 +208,34 @@ function attach(
         id === binaryen.LocalGetId
       )
         continue;
-      const info = binaryen.getExpressionInfo(expr);
-      if (info.id === binaryen.CallId) {
-        const alias = calls.get((info as binaryen.CallInfo).target);
+      if (id === binaryen.CallId) {
+        const alias = calls.get(api.Call.getTarget(expr));
         if (alias) {
           const { file, line, column } = alias;
-          // The JS binding exposes the call mutator but omits it from its declarations.
-          const api = binaryen as typeof binaryen & {
-            Call: { setTarget(expr: number, name: string): void };
-          };
           api.Call.setTarget(expr, name(alias.target));
           if (!files.has(file)) files.set(file, debugFile(mod, file));
           mod.setDebugLocation(fn, expr, files.get(file)!, line, column);
         }
+        for (let i = 0, n = api.Call.getNumOperands(expr); i < n; i++)
+          pending.push(api.Call.getOperandAt(expr, i));
+      } else if (id === binaryen.BlockId) {
+        for (let i = 0, n = api.Block.getNumChildren(expr); i < n; i++)
+          pending.push(api.Block.getChildAt(expr, i));
+      } else if (id === binaryen.LocalSetId) {
+        pending.push(api.LocalSet.getValue(expr));
+      } else if (id === binaryen.BinaryId) {
+        pending.push(api.Binary.getLeft(expr), api.Binary.getRight(expr));
+      } else if (id === binaryen.UnaryId) {
+        pending.push(api.Unary.getValue(expr));
+      } else if (id === binaryen.IfId) {
+        pending.push(
+          api.If.getCondition(expr),
+          api.If.getIfTrue(expr),
+          api.If.getIfFalse(expr),
+        );
+      } else {
+        children(binaryen.getExpressionInfo(expr), pending);
       }
-      children(info, pending);
     }
   }
   return calls.keys();
@@ -231,7 +266,7 @@ const childFields = new Set([
   "target",
 ]);
 function children(info: binaryen.ExpressionInfo, stack: number[]) {
-  for (const [key, value] of Object.entries(info)) {
+  for (const key of Object.keys(info)) {
     if (
       !childFields.has(key) &&
       !(
@@ -240,6 +275,7 @@ function children(info: binaryen.ExpressionInfo, stack: number[]) {
       )
     )
       continue;
+    const value: unknown = info[key as keyof typeof info];
     if (typeof value === "number") stack.push(value);
     else if (Array.isArray(value)) stack.push(...value);
   }

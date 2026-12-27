@@ -172,9 +172,10 @@ pub fn potential(types: Types, decl: Decl, {
   let actual = base_name(receiver)
   let root = base_name(decl.owner)
   let blanket = has_name(decl.generics.names, root)
-  if primitive(root) and actual != root:
+  let basic = primitive(root)
+  if basic and actual != root:
     return []
-  if not primitive(root) and not blanket and not prefix(root, "#"):
+  if not basic and not blanket and not prefix(root, "#"):
     let index = type_index(graph, resolve(graph, decl.module, name: root))
     if index < 0:
       return []

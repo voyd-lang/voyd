@@ -3,12 +3,13 @@
 use src::context::{ World, register }
 use src::names::{ base_name, scalar, type_args }
 use src::relations::{ bounded, pattern, receivers }
-use src::source::{ Span, has_name, prefix }
+use src::source::{ Span, prefix }
 use src::type_text::type_text
 use src::types::{ TypeInfo, Types, describe, fail, field_index, has_parameter, put_type, type_for }
 
 pub fn is_codec(op: String) -> bool
-  has_name(["encode", "decode", "encode_data", "decode_data", "encode_json_data", "decode_json_data"], op)
+  op == "encode" or op == "decode" or op == "encode_data" or op == "decode_data" or
+    op == "encode_json_data" or op == "decode_json_data"
 
 pub fn primitive_data(ty: String) -> bool
   scalar(ty) or ty == "String" or ty == "Bytes" or ty == "void"

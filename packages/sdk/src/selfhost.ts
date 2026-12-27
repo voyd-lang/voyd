@@ -8,6 +8,7 @@ import {
   createSelfHostedCore,
   type SelfHostedInputs,
 } from "./selfhost-core.js";
+import type { CreateSdkOptions } from "./shared.js";
 import { isolate } from "./worker/node.js";
 
 export type * from "./selfhost-core.js";
@@ -19,7 +20,10 @@ export function createSelfHostedCompiler(inputs: SelfHostedInputs) {
 }
 
 /** Load the packaged compiler or a trusted bootstrap stage with matching runtime objects. */
-export async function loadSelfHostedCompiler(path?: string) {
+export async function loadSelfHostedCompiler(
+  path?: string,
+  { compilerCache }: CreateSdkOptions = {},
+) {
   const entry = path ?? (await defaultCompiler());
   const root = dirname(resolve(entry));
   const file = (name: string) => readFile(resolve(root, name));
@@ -41,7 +45,12 @@ export async function loadSelfHostedCompiler(path?: string) {
     digest(instrumentedRuntime) !== build.instrumented
   )
     throw new Error("The selected compiler's instrumented runtime has changed");
-  return createSelfHostedCompiler({ compiler, runtime, instrumentedRuntime });
+  return createSelfHostedCompiler({
+    compiler,
+    runtime,
+    instrumentedRuntime,
+    compilerCache,
+  });
 }
 
 function optional(error: NodeJS.ErrnoException): undefined {

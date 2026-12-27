@@ -142,7 +142,7 @@ pub fn as_place(value: IR) -> IR
   if value.kind == "runtime" and value.name == "field":
     let parent = as_place(value.args.at(0))
     if parent.ty == "$place":
-      return operation("lens", value.span, ty: "$place", args: [parent], labels: value.labels)
+      return operation("lens", value.span, ty: "$place", args: [parent], labels: value.labels, types: [value.args.at(0).ty])
   unit(value.span)
 
 // Defaults belong to a declaration. They survive copying a known

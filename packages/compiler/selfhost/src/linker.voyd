@@ -1,6 +1,6 @@
 //! Link a checked program and its reachable runtime into a WasmGC module.
 //! Provisional function indices become final once all calls are known.
-use src::runtime_symbols::{ rt_at, rt_resume_state }
+use src::runtime_symbols::{ rt_array_append_ref, rt_array_set_ref, rt_at, rt_resume_state }
 use src::runtime_schema::{ external_stub, project_signature, update_signature, dispatch_tables,
   target_table, resume_table, project_table, update_table, table_offset }
 use src::aggregates::native_functions
@@ -11,7 +11,7 @@ use src::embedding::{ embedding, export_names }
 use src::emit::function_body
 use src::metadata::{ Metadata, data_segments, image, metadata }
 use src::optimize::optimize_functions
-use src::record_code::{ definitions, project_body, read_body, record_names, update_body }
+use src::record_code::{ definitions, project_body, access_body, record_names, update_body }
 use src::resumable::{ enter, entry, resumable }
 use src::runtime_link::{ Layout, NamedFunction, link_runtime, mapped }
 use src::source::{ Compilation, Diagnostic, SourceFile, decimal }
@@ -27,7 +27,8 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
   let aliases = export_names(~diagnostics, runtime, functions: view.functions)
   if not diagnostics.is_empty():
     return Compilation { success: false, wasm: "".to_bytes(), diagnostics }
-  optimize_functions(~view, optimize: optimize)
+  let local_arrays = optimize and runtime.symbols.contains(rt_array_append_ref()) and runtime.symbols.contains(rt_array_set_ref())
+  optimize_functions(~view, optimize: optimize, local_arrays: local_arrays)
   let graph = analyze_suspension(~view)
   let native = native_functions(view, optimize: optimize, instrument: runtime.instrument, first: runtime.type_count + view.functions.len() + 2)
   var lowered = view
@@ -41,12 +42,12 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
   let type_index = runtime.type_count
   let base = runtime.function_count
   // Concrete GC types follow the function and trampoline signatures.
-  // Direct field readers follow the user functions and resumption bodies.
+  // Direct field accessors follow the user functions and resumption bodies.
   em.storage.first_heap = type_index + count + 2 + native.blocks.len()
-  em.storage.first_reader = base + count
+  em.storage.first_accessor = base + count
   for f in functions:
     if f.suspending:
-      em.storage.first_reader += 1
+      em.storage.first_accessor += 1
   var types = ByteBuffer()
   var indices = ByteBuffer()
   var code = ByteBuffer()
@@ -61,9 +62,17 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
     if em.diagnostics.len() > 0:
       return Compilation { success: false, wasm: "".to_bytes(), diagnostics: em.diagnostics }
     blob(~code, body)
+    // The SDK protects fn.* frames during post-link inlining. Only
+    // uninstrumented leaves without a mapped call or panic can be folded
+    // into their callers without losing a source location.
+    let leaf = optimize and not runtime.instrument and f.exports.is_empty() and not em.locations.has_call
     relocate(~em.locations, code.len())
     let name = "fn." + decimal(i) + "." + f.name
-    names.push(NamedFunction { name: if f.suspending then: "entry." + name else: name, index: base + i })
+    let label = if
+      f.suspending: "entry." + name
+      leaf: "leaf." + name
+      else: name
+    names.push(NamedFunction { name: label, index: base + i })
     for entry in f.exports:
       exports.push(NamedFunction { name: aliases[entry] ?? entry, index: base + i })
     i += 1
@@ -99,12 +108,16 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
   definitions(~types, runtime, plan: records)
   var type_count = count + 2 + native.blocks.len() + records.layouts.len()
   var total = count + resumed.len()
-  for reader in records.readers:
-    let name = "record.get." + decimal(reader.layout) + "." + decimal(reader.index)
+  for accessor in records.accessors:
+    let prefix = if accessor.write then: "record.set." else: "record.get."
+    let name = prefix + decimal(accessor.layout) + "." + decimal(accessor.index)
     names.push(NamedFunction { name, index: base + total })
-    signature(~types, ["$ref"], result: reader.lane)
+    if accessor.write:
+      signature(~types, ["$ref", accessor.lane], result: "void")
+    else:
+      signature(~types, ["$ref"], result: accessor.lane)
     unsigned(~indices, type_index + type_count)
-    blob(~code, read_body(~em, reader))
+    blob(~code, access_body(~em, accessor))
     type_count += 1
     total += 1
   let first_adapter = base + total
@@ -148,7 +161,10 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
   let linked = link_runtime(runtime, program: code.as_bytes(), exports: exports, external: external, compact: data.compact, lazy: lazy)
   var out = ByteBuffer()
   out.extend("\0asm\x01\0\0\0".to_bytes())
-  section(~out, id: 1, payload: extend_vector(sections.at(1), types, count: type_count))
+  // The type section counts recursive groups. Type indices still count
+  // every member of the group emitted by record_code::definitions.
+  let groups = if records.layouts.is_empty() then: type_count else: type_count - records.layouts.len() + 1
+  section(~out, id: 1, payload: extend_vector(sections.at(1), types, count: groups))
   if external:
     assert((runtime.symbols[external_stub()] ?? -1) == 0)
     section(~out, id: 2, payload: external_import(sections.at(3)))

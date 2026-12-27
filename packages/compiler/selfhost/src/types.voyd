@@ -94,10 +94,11 @@ fn resolve_type(~types: Types, raw: String, { module: String, span: Span, bindin
   if prefix(raw, "~") or prefix(raw, "?"):
     let marker = part(raw, start: 0, end: 1)
     return marker + type_for(~types, after(raw, 1), module: module, span: span, bindings: bindings)
-  let child = qualified_variant(~types, raw, module: module, span: span, bindings: bindings)
+  let name = base_name(raw)
+  let path = resolve(types.graph, module, name: name)
+  let child = qualified_variant(~types, raw, path: path, module: module, span: span, bindings: bindings)
   if child != "":
     return child
-  let name = base_name(raw)
   var args = Array<String>()
   var fields = Array<Field>()
   for part_name in type_args(raw):
@@ -141,7 +142,6 @@ fn resolve_type(~types: Types, raw: String, { module: String, span: Span, bindin
             if first.ty != field.ty or first.optional != field.optional:
               fail(~types, span, message: "Conflicting intersection field " + field.name)
     return result
-  let path = resolve(types.graph, module, name: name)
   let index = type_index(types.graph, path)
   if index < 0:
     let closed = applied(name, args)
@@ -154,29 +154,26 @@ fn resolve_type(~types: Types, raw: String, { module: String, span: Span, bindin
 // A variant can be named directly or imported through a specialized
 // alias. Instantiate the visible owner, then project its actual member.
 pub fn qualified_variant(~types: Types, raw: String, {
-  module: String, span: Span, bindings: Dict<String, String>
+  path: String, module: String, span: Span, bindings: Dict<String, String>
 }) -> String
   let qualifier = parent(raw)
-  var owner = ""
-  var member = leaf(base_name(raw))
-  var arguments = type_args(raw)
+  var index = -1
   if qualifier != "":
-    owner = resolve(types.graph, module, name: base_name(qualifier))
-    member = base_name(leaf(raw))
-    if type_args(qualifier).len() > 0:
-      arguments = type_args(qualifier)
-  var index = type_index(types.graph, owner)
-  if index < 0:
-    let path = resolve(types.graph, module, name: base_name(raw))
-    if path == base_name(raw) or path == "":
+    index = type_index(types.graph, resolve(types.graph, module, name: base_name(qualifier)))
+  let imported = index < 0
+  if imported:
+    if path == "" or path == base_name(raw):
       return ""
     index = type_index(types.graph, parent(path))
-    member = leaf(path)
     if index < 0:
       return ""
   let d = types.graph.declarations.at(index)
   if d.kind != "type" and d.kind != "union":
     return ""
+  // Ordinary type and function names never need an argument list here.
+  let member = if imported then: leaf(path) else: base_name(leaf(raw))
+  let owner_args = type_args(qualifier)
+  let arguments = if owner_args.is_empty() then: type_args(raw) else: owner_args
   if d.generics.names.len() != arguments.len():
     return ""
   var args = Array<String>()

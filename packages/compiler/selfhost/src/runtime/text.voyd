@@ -1,6 +1,6 @@
 //! Byte and text operations. Keep views within their logical range when storage is shared.
 use src::runtime_symbols::{
-  rt_at, rt_box, rt_byte_len, rt_bytes_at, rt_bytes_extend, rt_bytes_push, rt_bytes_view,
+  rt_at, rt_box, rt_buffer_new, rt_byte_len, rt_bytes_at, rt_bytes_extend, rt_bytes_push, rt_bytes_view,
   rt_concat, rt_fail, rt_none, rt_operation, rt_read, rt_text_cast, rt_unbox, rt_write
 }
 use src::runtime::instructions::all
@@ -253,14 +253,16 @@ pub fn define_text(~m: Module) -> void
     body: [call(rt_concat(), [call(rt_at(), [local("a"), num(0)]), call(rt_at(), [local("a"), num(1)])])]
   )
 
+  define(~m, rt_buffer_new(),
+    params: [slot("type", "i32")],
+    results: ["eqref"],
+    body: [call("text.new", [local("type"), allocate(bytes_type(), num(16)), num(0), num(0), num(1)])]
+  )
+
   define(~m, rt_operation("byte_buffer_new"),
     params: [slot("s", "i32"), slot("a", "eqref")],
     results: ["eqref"],
-    body: [
-      call("text.new",
-        [call("siteType", [local("s")]), allocate(bytes_type(), num(16)), num(0), num(0), num(1)]
-      )
-    ]
+    body: [call(rt_buffer_new(), [call("siteType", [local("s")])])]
   )
 
   define(~m, rt_operation("byte_buffer_push"),

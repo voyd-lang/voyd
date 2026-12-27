@@ -1,8 +1,16 @@
-//! An immutable Bytes local with repeated reads can hold the backing
+//! An immutable Bytes local used only for reads can hold the backing
 //! array, start and length. Never cache the bytes themselves. The host
 //! may still write through a reference to that array.
 use src::source::has_name
 use src::view::{ FunctionView, IR, get_slot }
+
+// Immediate reads of an immutable span observe the same storage, offset
+// and length through all three conversions. Preserve the conversion when
+// the result escapes (its dynamic type matters) or there is a range check.
+pub fn span_owner(node: IR) -> IR
+  if node.kind == "runtime" and (node.name == "string_to_bytes" or node.name == "string_as_slice" or node.name == "string_to_string"):
+    return span_owner(node.args.at(0))
+  node
 
 pub fn cache_views(f: FunctionView) -> FunctionView
   if f.suspending or not has_name(f.locals, "Bytes"):
@@ -36,7 +44,9 @@ fn inspect(~reads: Dict<i32, i32>, node: IR) -> void
     let init = node.args.at(0)
     inspect(~reads, init)
     if node.ty == "void" and init.ty == "Bytes" and (reads[node.slot] ?? -2) == -1:
-      reads[node.slot] = 0
+      // A single syntactic read can execute on every loop iteration.
+      // Eliminating a span conversion already pays for the cached view.
+      reads[node.slot] = if init.kind == "runtime" and init.name == "string_to_bytes" then: 1 else: 0
     else:
       reads.remove(node.slot)
     return

@@ -8,13 +8,16 @@ use src::source::{
 pub obj Token { kind: String, text: String, span: Span, line: i32, indent: i32, doc: String, module_doc: String }
 pub obj Lexed { tokens: Array<Token>, diagnostics: Array<Diagnostic> }
 
-pub fn lex(input: SourceFile) -> Lexed
+// An incremental restart is always at the first token of a top-level
+// declaration. Its leading documentation has already been scanned.
+pub fn lex(input: SourceFile, { offset: i32 = 0, units: i32 = 0, line: i32 = 1, doc: String = "" }) -> Lexed
   let data = input.source.to_bytes()
   var s = Scanner {
-    input, data, doc: "", module_docs: [], doc_line: -1, pos: 0, units: 0, line: 1, indent: 0, margin: true, line_start: 0, tabbed: false,
-    tokens: Array<Token>(capacity: data.len() / 4), diagnostics: Array<Diagnostic>()
+    input, data, doc, module_docs: [], doc_line: if doc == "" then: -1 else: line - 1, pos: offset,
+    units, line, indent: 0, margin: true, line_start: units, tabbed: false,
+    tokens: Array<Token>(capacity: (data.len() - offset) / 4), diagnostics: Array<Diagnostic>()
   }
-  if peek(s, 0) == 239 and peek(s, 1) == 187 and peek(s, 2) == 191:
+  if offset == 0 and peek(s, 0) == 239 and peek(s, 1) == 187 and peek(s, 2) == 191:
     s.pos = 3
     s.units = 1
     s.line_start = 1
@@ -32,14 +35,15 @@ fn peek(s: Scanner, offset: i32) -> i32
   let i = s.pos + offset
   if i >= s.data.len() then: -1 else: s.data.at(i)
 
+// Count UTF-16 units on the leading byte of a valid UTF-8 scalar.
+pub fn units_for_byte(c: i32) -> i32
+  if c < 128 then: 1 else: if c < 192 then: 0 else: if c < 240 then: 1 else: 2
+
 fn step(~s: Scanner) -> i32
   let c = peek(s, 0)
   if c >= 0:
     s.pos += 1
-    if c < 128 or c >= 192:
-      s.units += 1
-    if c >= 240:
-      s.units += 1
+    s.units += units_for_byte(c)
   c
 
 fn location(s: Scanner, start: i32) -> Span
@@ -69,33 +73,83 @@ fn digit(c: i32) -> bool = c >= 48 and c <= 57
 fn letter(c: i32) -> bool
   c == 95 or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c >= 128
 
+// Scan a run with local offsets, then publish the new cursor once.
+fn word(~s: Scanner) -> void
+  let data = s.data
+  var i = s.pos
+  var units = s.units
+  while i < data.len():
+    let c = data.at(i)
+    if not letter(c) and not digit(c):
+      break
+    units += units_for_byte(c)
+    i += 1
+  s.pos = i
+  s.units = units
+
+fn comment_tail(~s: Scanner) -> void
+  let data = s.data
+  var i = s.pos
+  var units = s.units
+  while i < data.len():
+    let c = data.at(i)
+    if c == 10 or c == 13:
+      break
+    units += units_for_byte(c)
+    i += 1
+  s.pos = i
+  s.units = units
+
+fn spaces(~s: Scanner) -> void
+  let data = s.data
+  var i = s.pos
+  var tab = false
+  while i < data.len():
+    let c = data.at(i)
+    if c != 32 and c != 9:
+      break
+    if c == 9:
+      tab = true
+    i += 1
+  let count = i - s.pos
+  if s.margin:
+    s.tabbed = s.tabbed or tab
+    s.indent += count
+  s.pos = i
+  s.units += count
+
 fn scan(~s: Scanner, { depth: i32, tag: bool = false }) -> bool
+  let data = s.data
+  let source = s.input.source
   var braces = 0
-  while s.pos < s.data.len() and s.diagnostics.len() == 0:
+  while s.pos < data.len() and s.diagnostics.is_empty():
     let from = s.pos
     let start = s.units
-    let c = step(~s)
+    let c = data.at(from)
+    if c == 32 or c == 9:
+      spaces(~s)
+      continue
+    let identifier = letter(c)
+    if identifier:
+      word(~s)
+    else:
+      // All remaining token and comment openers are ASCII.
+      s.pos += 1
+      s.units += 1
     if c == 10 or c == 13:
       if c == 13 and peek(s, 0) == 10:
         step(~s)
       new_line(~s)
       continue
-    if c == 32 or c == 9:
-      if s.margin:
-        if c == 9:
-          s.tabbed = true
-        s.indent += 1
-      continue
     if c == 47 and peek(s, 0) == 47:
       let documentation = peek(s, 1) == 47
       let module_comment = peek(s, 1) == 33
-      while s.pos < s.data.len() and peek(s, 0) != 10 and peek(s, 0) != 13:
-        step(~s)
+      comment_tail(~s)
       if documentation or module_comment:
         var begin = from + 3
-        if begin < s.pos and s.data.at(begin) == 32:
+        if begin < s.pos and data.at(begin) == 32:
           begin += 1
-        let line = part(s.input.source, start: begin, end: s.pos)
+        let line = part(source, start: begin, end: s.pos)
         if module_comment:
           s.module_docs.push(line)
         else:
@@ -106,7 +160,8 @@ fn scan(~s: Scanner, { depth: i32, tag: bool = false }) -> bool
       let span = Span { file: s.input.file, start: s.line_start, end: s.line_start + s.indent }
       s.diagnostics.push(error(span, code: "parse", message: "Indentation must use two spaces per block"))
       return false
-    s.margin = false
+    if s.margin:
+      s.margin = false
     var kind = "syntax"
     if c == 60 and peek(s, 0) != 61 and starts_markup(s):
       markup(~s, depth: depth, start: start)
@@ -126,14 +181,12 @@ fn scan(~s: Scanner, { depth: i32, tag: bool = false }) -> bool
       if s.pos == from + 1:
         invalid(~s, start: start, width: 2, message: "A quoted name cannot be empty")
         return false
-      let name = part(s.input.source, start: from + 1, end: s.pos)
+      let name = part(source, start: from + 1, end: s.pos)
       step(~s)
       emit(~s, kind: "quoted", text: name, start: start)
       continue
-    if letter(c):
+    if identifier:
       kind = "word"
-      while letter(peek(s, 0)) or digit(peek(s, 0)):
-        step(~s)
     else:
       if digit(c):
         kind = "number"
@@ -154,8 +207,8 @@ fn scan(~s: Scanner, { depth: i32, tag: bool = false }) -> bool
           let eq = c == 43 or c == 45 or c == 42 or c == 47 or c == 37 or c == 61 or c == 33 or c == 60 or c == 62
           if (n == 61 and eq) or (c == 58 and n == 58) or ((c == 45 or c == 61) and n == 62) or (c == 63 and (n == 63 or n == 46)):
             step(~s)
-    let text = part(s.input.source, start: from, end: s.pos)
-    if kind == "word" and s.units - start < s.pos - from and not is_identifier(text):
+    let text = part(source, start: from, end: s.pos)
+    if identifier and s.units - start < s.pos - from and not is_identifier(text):
       invalid(~s, start: start, message: "Invalid identifier " + text)
       return false
     emit(~s, kind: kind, text: text, start: start)

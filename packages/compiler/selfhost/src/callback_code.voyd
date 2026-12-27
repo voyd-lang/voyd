@@ -5,7 +5,7 @@ use src::callback_shape::{ Column, Layout, Shape }
 use src::emit::{ encode_body, vector }
 use src::metadata::intern
 use src::record_code::{ construct, header }
-use src::storage::{ register, reader }
+use src::storage::{ register, accessor }
 use src::view::FunctionView
 use src::wasm::{ Emitter, boxed, constant, helper, local, opcode, store, unbox }
 
@@ -105,7 +105,7 @@ fn project(~em: Emitter, ~out: ByteBuffer, ~locals: Array<String>, { shape: Shap
   for child in shape.fields:
     local(~out, slot)
     let key = shape.names.at(i)
-    let target = reader(~em.storage, shape.ty, key: key, result: child.ty)
+    let target = accessor(~em.storage, shape.ty, key: key, result: child.ty)
     if target >= 0:
       opcode(~out, 16, operand: target)
     else:

@@ -7,19 +7,22 @@ pub obj Edge { caller: i32, target: i32, indirect: bool }
 // Indices below functions refer to bodies. The remaining vertices each
 // represent a family of possible targets of a first-class function call.
 pub fn solve(edges: Array<Edge>, seeds: Array<i32>, { functions: i32, size: i32 }) -> Array<bool>
-  var forward = adjacency(size)
-  var reverse = adjacency(size)
+  var reverse = adjacency(size, capacity: edges.len())
   var pending = seeds
-  var transfers = Array<bool>()
+  var transfers = Array<bool>(capacity: size)
   while transfers.len() < size:
     transfers.push(false)
   var indirect = false
   for edge in edges:
-    connect(~forward, edge.caller, to: edge.target)
     connect(~reverse, edge.target, to: edge.caller)
     if edge.indirect:
       indirect = true
+  // Direct reachability only walks callers. Keep the second adjacency
+  // list for the component analysis needed by indirect calls.
   if indirect:
+    var forward = adjacency(size, capacity: edges.len())
+    for edge in edges:
+      connect(~forward, edge.caller, to: edge.target)
     let group = components(forward, reverse)
     for edge in edges:
       if not edge.indirect:
@@ -44,11 +47,11 @@ pub fn solve(edges: Array<Edge>, seeds: Array<i32>, { functions: i32, size: i32 
 obj Arc { vertex: i32, next: i32 }
 obj Adjacency { head: Array<i32>, links: Array<Arc> }
 
-fn adjacency(size: i32) -> Adjacency
-  var head = Array<i32>()
+fn adjacency(size: i32, { capacity: i32 }) -> Adjacency
+  var head = Array<i32>(capacity: size)
   while head.len() < size:
     head.push(-1)
-  Adjacency { head, links: [] }
+  Adjacency { head, links: Array<Arc>(capacity: capacity) }
 
 fn connect(~graph: Adjacency, from: i32, { to: i32 }) -> void
   let next = graph.head.at(from)

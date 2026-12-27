@@ -8,6 +8,7 @@ import {
   validateRuntimeObjects,
 } from "@voyd-lang/lib/compiler-assets.js";
 import {
+  createCompilerSession,
   externalContracts,
   grant,
   readArtifact,
@@ -23,7 +24,8 @@ import {
   type Documentation,
 } from "./selfhost/documentation.js";
 import { host, program } from "./program.js";
-import type { CompileOptions } from "./shared.js";
+import type { PostLinkCache } from "./selfhost/post-link.js";
+import type { CompileOptions, CreateSdkOptions } from "./shared.js";
 import type {
   SelfHostedAnalysis,
   SelfHostedDeclaration as Declaration,
@@ -33,10 +35,15 @@ import type {
   SelfHostedView,
 } from "./selfhost/types.js";
 export type * from "./selfhost/types.js";
-import { normalizePath, SourceError, type SourceLoader } from "./sources.js";
+import {
+  normalizePath,
+  SourceError,
+  useParseCache,
+  type SourceLoader,
+} from "./sources.js";
 import type { RunIsolated } from "./sandbox.js";
 
-export type SelfHostedInputs = {
+export type SelfHostedInputs = CreateSdkOptions & {
   compiler: WebAssembly.Module | Uint8Array;
   runtime: Uint8Array;
   instrumentedRuntime?: Uint8Array;
@@ -44,7 +51,8 @@ export type SelfHostedInputs = {
 
 /** Run the Voyd compiler as a guest. Both the compiler and the matching
  * relocatable runtime are trusted build inputs. Each build gets a fresh
- * instance with a single read-only capability scoped to the source roots. */
+ * read-only capability scoped to its source roots. Parsed modules can be
+ * reused only within this compiler. */
 export function createSelfHostedCore(
   inputs: SelfHostedInputs,
   load: SourceLoader,
@@ -55,6 +63,13 @@ export function createSelfHostedCore(
   const instrumentedRuntime =
     inputs.instrumentedRuntime && Uint8Array.from(inputs.instrumentedRuntime);
   validateRuntimeObjects(runtime, instrumentedRuntime);
+  const session = useParseCache(inputs)
+    ? createCompilerSession(wasm)
+    : undefined;
+  const incremental = session && readArtifact(wasm).exports.compile_changes;
+  const postLinkCache: PostLinkCache | undefined = session ? {} : undefined;
+  let lastIndex: SelfHostedAnalysis["modules"] | undefined;
+  let generation = 0;
   async function project({
     entryName,
     inputs,
@@ -82,9 +97,14 @@ export function createSelfHostedCore(
       include_tests: inputs.includeTests ?? false,
       optimize: inputs.optimize ?? false,
     };
-    return runWasm({
-      wasm,
-      entryName,
+    // Only the immediately preceding successful compile can supply an
+    // index. An inspection, a failed load or a parallel checkout starts
+    // with a full transfer. The guest alone decides which files match.
+    const current = ++generation;
+    const previous = entryName === "compile_project" ? lastIndex : undefined;
+    lastIndex = undefined;
+    const invocation = {
+      entryName: previous ? ("compile_changes" as const) : entryName,
       args: [
         request,
         object,
@@ -93,17 +113,56 @@ export function createSelfHostedCore(
           : inputs.testScope === "all",
       ],
       grants: [reader(inputs, sources)],
-    });
+    };
+    const raw = session
+      ? await session(invocation)
+      : await runWasm({ ...invocation, wasm });
+    if (entryName !== "compile_project") return raw;
+    const reused = new Map<string, SelfHostedAnalysis["modules"][string]>();
+    let project: Project;
+    if (previous) {
+      const changes = raw as { project: Project; unchanged: string[] };
+      project = changes.project;
+      for (const file of changes.unchanged) {
+        if (!Object.hasOwn(previous, file))
+          throw new Error(`Missing declaration index for ${file}`);
+        reused.set(file, previous[file]!);
+      }
+    } else {
+      project = raw as Project;
+    }
+    const { output, api } = project;
+    const analysis = analysisOf(project, output.diagnostics, reused);
+    if (
+      incremental &&
+      generation === current &&
+      output.success &&
+      Object.keys(analysis.modules).length === project.sources.length
+    )
+      lastIndex = analysis.modules;
+    return { output, api, analysis };
   }
   return {
     ...host(isolate),
+    /** Inspect the last project load on this compiler. Older bootstrap stages
+     * and compilerCache "none" do not provide session statistics. */
+    async parseCacheStats() {
+      const stats = (await session?.({ entryName: "parse_cache_stats" })) as
+        | { parsed: number; reused: number; reused_declarations: number }
+        | undefined;
+      if (stats)
+        return {
+          parsed: stats.parsed,
+          reused: stats.reused,
+          reusedDeclarations: stats.reused_declarations,
+        };
+    },
     /** Parse one file without resolving any dependencies. */
     async parse(input: SourceFile): Promise<SelfHostedSyntax> {
-      return runWasm({
-        wasm,
-        entryName: "parse_file",
-        args: [input],
-      }) as Promise<SelfHostedSyntax>;
+      const invocation = { entryName: "parse_file", args: [input] } as const;
+      return (
+        session ? session(invocation) : runWasm({ ...invocation, wasm })
+      ) as Promise<SelfHostedSyntax>;
     },
     /** Collect signatures and comments for the public export graph. */
     async document({
@@ -150,20 +209,25 @@ export function createSelfHostedCore(
       const sources: Record<string, string> = Object.create(null);
       try {
         const inputs = load(options);
-        const compiled = (await project({
+        const {
+          output: result,
+          api,
+          analysis,
+        } = (await project({
           entryName: "compile_project",
           inputs,
           sources,
-        })) as Project;
-        const { output: result, api } = compiled;
+        })) as Pick<Project, "output" | "api"> & {
+          analysis: SelfHostedAnalysis;
+        };
         const { diagnostics } = result;
-        const analysis = analysisOf(compiled, diagnostics);
         if (!result.success) return { success: false, diagnostics, analysis };
         const { wasm, wasmText } =
           inputs.optimize && inputs.optimizeWasm !== false
             ? (await import("./selfhost/post-link.js")).postLink(
                 result.wasm,
                 inputs.emitWasmText,
+                postLinkCache,
               )
             : {
                 wasm: result.wasm,
@@ -222,6 +286,7 @@ type Project = Graph & {
 function analysisOf(
   graph: Graph,
   diagnostics: Diagnostic[],
+  reused?: ReadonlyMap<string, SelfHostedAnalysis["modules"][string]>,
 ): SelfHostedAnalysis {
   // The host can probe both a facade and an ordinary module. Only the
   // graph selected by the compiler belongs to the analysis.
@@ -239,7 +304,8 @@ function analysisOf(
     Object.fromEntries(
       [...byFile].map(([file, entries]) => [
         file,
-        Object.freeze({ declarations: Object.freeze(entries) }),
+        reused?.get(file) ??
+          Object.freeze({ declarations: Object.freeze(entries) }),
       ]),
     ),
   );

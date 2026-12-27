@@ -22,7 +22,9 @@ pub fn summarize(study: Study, id: i32, { checking: bool, expression?: Expressio
   let f = study.world.functions.at(id)
   var frame = Frame {
     slots: [], result: empty_summary(), pending: true, checking, prepared: [],
-    inputs: target.params.len(), seen: Set<Access>()
+    // Access summaries flow through closures to handlers. When the
+    // entire graph is unscoped there is no consumer of those paths.
+    inputs: if study.scoped then: target.params.len() else: 0, seen: Set<Access>()
   }
   var i = 0
   for ty in target.params:
@@ -68,9 +70,8 @@ fn step(~frame: Frame, study: Study, { value: IR, read: bool }) -> Value
   let span = value.span
   let kind = value.kind
   let op = value.name
-  var result = temporary(span)
   if kind == "get":
-    result = frame.slots.at(value.slot)
+    var result = frame.slots.at(value.slot)
     if result.place.slot < 0:
       result.place.slot = value.slot
     result.place.span = span
@@ -81,6 +82,7 @@ fn step(~frame: Frame, study: Study, { value: IR, read: bool }) -> Value
     if read and value.ty != "$place":
       observe(~frame, result.place, write: false)
     return result
+  var result = temporary(span)
   if kind == "set":
     let child = value.args.at(0)
     var next = evaluate(~frame, study, value: child)

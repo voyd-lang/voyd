@@ -70,14 +70,23 @@ pub fn protect_arguments(~inputs: Array<IR>, b: Body, { loans: Array<Place>, sta
       inputs[i] = if staged then: set_slot(item.slot, saved) else: saved
     hazard = hazard or not read_only(input)
 
+let read_operations = [
+  "read", "field", "lens", "range", "copy", "concat", "array_len", "array_at",
+  "array_get", "bytes_at", "bytes_len", "string_byte_len", "dict_len", "set_len"
+]
+
 fn read_only(value: IR) -> bool
   if value.kind == "get" or value.kind == "literal":
     return true
+  // Inspect the condition and both arms, even when the selected result
+  // is a scalar. A write during evaluation still needs the earlier copy.
+  // Keep calls and operations that can run user code (e.g. Eq or Hash)
+  // conservative. Indexed array and byte reads have no such callbacks.
   if value.kind == "runtime":
-    if not has_name(["read", "field", "lens", "range"], value.name):
+    if not has_name(read_operations, value.name):
       return false
   else:
-    if value.kind != "unary" and value.kind != "binary":
+    if value.kind != "unary" and value.kind != "binary" and value.kind != "if" and value.kind != "block":
       return false
   for arg in value.args:
     if not read_only(arg):

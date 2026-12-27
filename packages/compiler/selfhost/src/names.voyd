@@ -28,9 +28,9 @@ pub fn type_args(name: String) -> Array<String>
 
 fn raw_args(name: String) -> Array<String>
   let data = name.to_bytes()
-  var args = Array<String>()
   if data.len() == 0 or data.at(data.len() - 1) != 62:
-    return args
+    return []
+  var args = Array<String>()
   var depth = 0
   var start = 0
   var i = 0

@@ -1,7 +1,8 @@
 //! The compiler chooses the module candidates. The embedding SDK only
 //! locates a package root and reads the requested relative source files.
+use src::module_syntax::{ ModuleSyntax, ParseStats, Reference }
 use src::modules::{
-  Graph, Reference, Request, Resolver, add_file, advance, enqueue_paths, finish, resolver
+  Graph, Request, Resolver, add_file, advance, enqueue_paths, finish, resolver
 }
 use src::names::base_name
 use src::source::{ SourceFile, prefix }
@@ -14,8 +15,18 @@ pub obj Loaded { module: String, file: String, source: String }
 pub trait Sources
   fn read(self, files: Array<Lookup>) -> Array<Loaded>
 
-pub fn load(request: Request, library: Array<SourceFile>): Sources -> Graph
+// One completed parse per compiler instance. Never hold a Ref update
+// across a source request, or let a failed parse evict the good graph.
+let syntax = Ref(Dict<String, ModuleSyntax>())
+let stats = Ref(ParseStats { parsed: 0, reused: 0, reused_declarations: 0 })
+
+pub fn parse_stats() -> ParseStats = stats.get()
+
+pub obj LoadedGraph { graph: Graph, unchanged: Array<String> }
+
+pub fn load(request: Request, library: Array<SourceFile>): Sources -> LoadedGraph
   var state = resolver(request, library)
+  state.cache.previous = syntax.get()
   var seen = Dict<String, bool>()
   var paths = [Reference { module: state.graph.entry, path: state.graph.entry }]
   while true:
@@ -34,7 +45,15 @@ pub fn load(request: Request, library: Array<SourceFile>): Sources -> Graph
     if state.queue.is_empty():
       break
     paths = advance(~state)
-  finish(~state)
+  let current = state.cache.current
+  let counts = state.cache.stats
+  stats.update() do(~last):
+    last = counts
+  if state.graph.diagnostics.is_empty():
+    syntax.update() do(~last):
+      last = current
+  let graph = finish(~state)
+  LoadedGraph { graph, unchanged: state.cache.unchanged }
 
 fn candidates(~pending: Array<Lookup>, ~seen: Dict<String, bool>, {
   path: String, state: Resolver

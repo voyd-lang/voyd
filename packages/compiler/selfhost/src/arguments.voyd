@@ -8,9 +8,9 @@ use src::names::{ applied, base_name, type_args }
 use src::relations::Bindings
 use src::selection::{ argument_hint, bind_arguments }
 use src::semantics::check
-use src::source::has_name
+use src::source::{ Diagnostic, error, has_name }
 use src::syntax::{ Decl, Expr, node }
-use src::types::{ Field, Types, describe, fail, type_for }
+use src::types::{ Types, describe, type_for }
 use src::view::IR
 
 pub obj Pack { index: i32, item: Expr }
@@ -20,64 +20,57 @@ pub obj Arguments {
   setup: Array<IR>, first: IR, pack: Optional<Pack>
 }
 
-pub fn group(~w: World, b: Body, { args: Arguments, choices: Array<Decl>, dot: bool }) -> Arguments
+// Reject incompatible labels before speculating on the expression's
+// type. Only an actual type probe needs a private copy of the world.
+pub fn group(w: World, b: Body, { args: Arguments, decl: Decl, dot: bool }) -> Result<Arguments, Array<Diagnostic>>
   let pos = args.written.len() - 1
   if pos < (if dot then: 1 else: 0) or args.labels.at(pos) != "":
-    return args
+    return Ok { value: args }
   let item = args.written.at(pos)
   if item.kind == "loan" or item.kind == "lambda":
-    return args
-  var prefix = args
-  prefix.labels.truncate(to: pos)
-  prefix.written.truncate(to: pos)
-  prefix.hints.truncate(to: pos)
-  let literal = item.kind == "record" and item.name == "" and not has_name(item.labels, "")
-  var fields = Array<Field>()
-  var checked = false
-  var missing = ""
-  for d in choices:
-    if not accepts_pack(d, prefix.labels):
-      continue
-    var group = prefix
-    if literal:
-      var i = -1
-      for key in item.labels:
-        i += 1
-        if accepts_field(d, key, used: prefix.labels):
-          let value = item.items.at(i)
-          group.labels.push(key)
-          group.written.push(value)
-          group.hints.push(argument_hint(w.types, b, value: value))
-    else:
-      if not checked:
-        var trial = w
-        var scope = b
-        let value = check(~trial, ~scope, e: item)
-        if trial.types.diagnostics.len() > 0:
-          w.types.diagnostics = trial.types.diagnostics
-          return args
-        let info = describe(trial.types, value.ty)
-        if info.kind != "object" and info.kind != "record" and info.name != "#intersection":
-          fail(~w.types, item.span, code: "overload", message: "A group of labeled arguments requires a record or object")
-          return args
-        fields = info.fields
-        checked = true
-      for field in fields:
-        if accepts_field(d, field.name, used: prefix.labels):
-          group.labels.push(field.name)
-          group.written.push(node("group_field", item.span, name: field.name))
-          group.hints.push(field.ty)
-    let positions = bind_arguments(d, group.labels)
-    if positions.len() > 0 and positions.at(0) == -2:
-      for param in d.params:
-        if param.label != "" and not param.optional and param.initial.kind == "missing" and not has_name(group.labels, param.label):
-          missing = param.label
-      continue
-    group.pack = Some { value: Pack { index: pos, item } }
-    return group
-  if missing != "":
-    fail(~w.types, item.span, code: "overload", message: "Missing argument label " + missing)
-  args
+    return Ok { value: args }
+  var labels = args.labels
+  labels.truncate(to: pos)
+  if not accepts_pack(decl, labels):
+    return Ok { value: args }
+  var expanded = args
+  expanded.labels = labels
+  expanded.written.truncate(to: pos)
+  expanded.hints.truncate(to: pos)
+  if item.kind == "record" and item.name == "" and not has_name(item.labels, ""):
+    var i = -1
+    for key in item.labels:
+      i += 1
+      if accepts_field(decl, key, used: labels):
+        let value = item.items.at(i)
+        expanded.labels.push(key)
+        expanded.written.push(value)
+        expanded.hints.push(argument_hint(w.types, b, value: value))
+  else:
+    var trial = w
+    var scope = b
+    let value = check(~trial, ~scope, e: item)
+    if not trial.types.diagnostics.is_empty():
+      return Err { error: trial.types.diagnostics }
+    let info = describe(trial.types, value.ty)
+    if info.kind != "object" and info.kind != "record" and info.name != "#intersection":
+      return Err { error: [error(item.span, code: "overload", message: "A group of labeled arguments requires a record or object")] }
+    for field in info.fields:
+      if accepts_field(decl, field.name, used: labels):
+        expanded.labels.push(field.name)
+        expanded.written.push(node("group_field", item.span, name: field.name))
+        expanded.hints.push(field.ty)
+  let positions = bind_arguments(decl, expanded.labels)
+  if positions.len() > 0 and positions.at(0) == -2:
+    var missing = ""
+    for param in decl.params:
+      if param.label != "" and not param.optional and param.initial.kind == "missing" and not has_name(expanded.labels, param.label):
+        missing = param.label
+    if missing != "":
+      return Err { error: [error(item.span, code: "overload", message: "Missing argument label " + missing)] }
+    return Ok { value: args }
+  expanded.pack = Some { value: Pack { index: pos, item } }
+  Ok { value: expanded }
 
 fn accepts_pack(d: Decl, labels: Array<String>) -> bool
   var positional = 0

@@ -1,6 +1,6 @@
 //! Hash and compare the same structural leaves, honoring custom equality and hashing.
 use src::runtime_symbols::{
-  rt_at, rt_box, rt_canonical, rt_fail, rt_field, rt_field_type, rt_item, rt_key_same_text,
+  rt_at, rt_box, rt_canonical, rt_fail, rt_field, rt_field_type, rt_item, rt_key_same_literal, rt_key_same_text,
   rt_len, rt_operation, rt_size, rt_sync, rt_table_size, rt_type, rt_unbox, rt_values
 }
 use src::runtime::instructions::all
@@ -608,30 +608,62 @@ pub fn define_keys(~m: Module) -> void
     ],
     body: [
       when_true(same_ref(local("a"), local("b")), [give(num(1))]),
-      assign("x", call("text.span", [local("a")])),
-      assign("y", call("text.span", [local("b")])),
+      assign("x", cast("TextSpan", local("a"))),
+      assign("y", cast("TextSpan", local("b"))),
       assign("n", field("TextSpan", "length", of: local("x"))),
       when_true(i32_ne(local("n"), field("TextSpan", "length", of: local("y"))), [give(num(0))]),
       assign("left", field("TextSpan", "bytes", of: local("x"))),
       assign("right", field("TextSpan", "bytes", of: local("y"))),
       assign("i", field("TextSpan", "start", of: local("x"))),
       assign("j", field("TextSpan", "start", of: local("y"))),
-      repeat("next",
-        [
-          when_true(i32_eqz(local("n")), [give(num(1))]),
-          when_true(
-            i32_ne(
-              unsigned_item(bytes_type(), local("left"), index: local("i")),
-              unsigned_item(bytes_type(), local("right"), index: local("j"))
-            ),
-            [give(num(0))]
-          ),
-          assign("i", i32_add(local("i"), num(1))),
-          assign("j", i32_add(local("j"), num(1))),
-          assign("n", i32_sub(local("n"), num(1))),
-          jump("next")
-        ]
-      ),
+      compare_bytes(),
       trap()
+    ]
+  )
+
+  // The caller supplies the literal's position in the immutable image.
+  // Equal-length slices still require a byte comparison unless they refer
+  // to exactly the same range.
+  define(~m, rt_key_same_literal(),
+    params: [slot("a", "eqref"), slot("j", "i32"), slot("n", "i32")],
+    results: ["i32"],
+    locals: [slot("x", "TextSpan")],
+    body: [
+      assign("x", cast("TextSpan", local("a"))),
+      when_true(i32_ne(local("n"), field("TextSpan", "length", of: local("x"))), [give(num(0))]),
+      call("key.compareLiteral", [local("x"), local("j"), local("n")])
+    ]
+  )
+
+  define(~m, "key.compareLiteral",
+    params: [slot("x", "TextSpan"), slot("j", "i32"), slot("n", "i32")],
+    results: ["i32"],
+    locals: [slot("left", "Bytes"), slot("right", "?Bytes"), slot("i", "i32")],
+    body: [
+      when_true(is_null(global("meta.bytes")), [call(metadata_start(), [])]),
+      assign("left", field("TextSpan", "bytes", of: local("x"))),
+      assign("right", global("meta.bytes")),
+      assign("i", field("TextSpan", "start", of: local("x"))),
+      when_true(i32_and(same_ref(local("left"), local("right")), i32_eq(local("i"), local("j"))), [give(num(1))]),
+      compare_bytes(),
+      trap()
+    ]
+  )
+
+fn compare_bytes() -> Inst
+  repeat("next",
+    [
+      when_true(i32_eqz(local("n")), [give(num(1))]),
+      when_true(
+        i32_ne(
+          unsigned_item(bytes_type(), local("left"), index: local("i")),
+          unsigned_item(bytes_type(), local("right"), index: local("j"))
+        ),
+        [give(num(0))]
+      ),
+      assign("i", i32_add(local("i"), num(1))),
+      assign("j", i32_add(local("j"), num(1))),
+      assign("n", i32_sub(local("n"), num(1))),
+      jump("next")
     ]
   )

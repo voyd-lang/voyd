@@ -8,6 +8,16 @@ use src::runtime::declarations::all
 use src::runtime_schema::all
 use src::runtime::layout::all
 
+// Array operations already have the ring in a typed local. Only enter
+// the common copy/grow path when a shared value or a full buffer needs it.
+pub fn make_writable({ append: bool }) -> Inst
+  let shared = field("Ring", "shared", of: local("ring"))
+  let used = field("Ring", "length", of: local("ring"))
+  let capacity = length(field("Ring", "items", of: local("ring")))
+  let slow = if append then: i32_or(shared, i32_eq(used, capacity)) else: shared
+  let extra = if append then: 1 else: 0
+  when_true(slow, [assign("ring", call("ring.writable", [local("place"), local("ring"), num(extra)]))])
+
 pub fn define_rings(~m: Module) -> void
   structure(~m, "Ring",
     fields: object_fields(
@@ -112,6 +122,7 @@ pub fn define_rings(~m: Module) -> void
       assign("head", field("Ring", "head", of: local("old"))),
       assign("length", field("Ring", "length", of: local("old"))),
       assign("out", call("slots.allocate", [local("items"), local("capacity")])),
+      when_true(i32_eqz(local("length")), [give(local("out"))]),
       assign("first", i32_sub(length(local("items")), local("head"))),
       when_true(i32_gt_u(local("first"), local("length")), [assign("first", local("length"))]),
       call("slots.copy", [local("out"), num(0), local("items"), local("head"), local("first")]),
@@ -177,7 +188,7 @@ pub fn define_rings(~m: Module) -> void
           ]
         )
       ),
-      call(rt_write(), [local("place"), local("value")]),
+      when_true(i32_eqz(is_null(local("place"))), [call(rt_write(), [local("place"), local("value")])]),
       call("ring.ref", [local("value")])
     ]
   )

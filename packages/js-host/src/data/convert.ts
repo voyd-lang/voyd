@@ -224,7 +224,11 @@ function fields(plan: RecordPlan, step: Step, tag?: string) {
       ? record(`Some<${type.id}>`, { value: converted })
       : converted;
   }
-  return direction === "in" ? record(plan.id, result) : { ...result };
+  // Populate a dictionary first so even "__proto__" is a data
+  // property. No second copy is needed to apply the public prototype.
+  return direction === "in"
+    ? brand(result, plan.id)
+    : Object.setPrototypeOf(result, Object.prototype);
 }
 
 function scalar(type: Scalar, value: unknown, path: string): unknown {

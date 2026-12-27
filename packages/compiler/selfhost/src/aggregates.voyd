@@ -24,8 +24,11 @@ pub fn native_functions(view: ProgramCodegenView, { optimize: bool, instrument: 
   var index = 0
   for f in view.functions:
     let own = flow.bindings.at(index)
+    let end = flow.ends.at(index)
+    let unchanged = f.suspending or not lowers(flow, index, start: cursor.next, end: end)
     index += 1
-    if f.suspending:
+    if unchanged:
+      cursor.next = end
       native.functions.push(f)
       native.results.push(result(f))
       continue
@@ -43,6 +46,21 @@ pub fn native_functions(view: ProgramCodegenView, { optimize: bool, instrument: 
   assert(cursor.next == flow.regions.len())
   native.blocks = cursor.blocks
   native
+
+// The flow pass already numbered expressions in function order. Keep
+// the original tree if neither its signature, slots nor expressions
+// change representation. A scalar constant can fold without a region.
+fn lowers(flow: Flow, index: i32, { start: i32, end: i32 }) -> bool
+  let own = flow.bindings.at(index)
+  if flow.constants.contains(index) or expanded(flow, own.result):
+    return true
+  for slot in own.slots:
+    if expanded(flow, slot):
+      return true
+  for region in start..end:
+    if expanded(flow, region):
+      return true
+  false
 
 fn result(f: FunctionView) -> Array<String>
   if f.suspending:

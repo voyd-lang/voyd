@@ -1,7 +1,8 @@
 //! Choose packed or boxed storage and adapt host-provided element vectors.
-use src::runtime_symbols::{ rt_array_push_ref, rt_box, rt_put, rt_read, rt_unbox }
+use src::runtime_symbols::{ rt_array_append_ref, rt_array_push_ref, rt_box, rt_put, rt_read, rt_unbox, rt_vector_item }
 use src::runtime::instructions::all
 use src::runtime::declarations::all
+use src::runtime::rings::make_writable
 use src::runtime_schema::all
 
 pub fn define_elements(~m: Module) -> void
@@ -233,23 +234,33 @@ pub fn define_elements(~m: Module) -> void
     ]
   )
 
+  define(~m, rt_vector_item(),
+    params: [slot("source", "eqref"), slot("i", "i32")],
+    results: ["eqref"],
+    body: [
+      item(vector_type(), cast(vector_type(), field("Ring", "items", of: cast("Ring", local("source")))), index: local("i"))
+    ]
+  )
+
   define(~m, rt_array_push_ref(),
     params: [slot("place", "eqref"), slot("value", "eqref")],
+    body: [
+      discard(call(rt_array_append_ref(), [local("value"), call(rt_read(), [local("place")]), local("place")]))
+    ]
+  )
+
+  // A non-escaping local has no place to update. Return the new ring
+  // directly so growth and the first shared write follow the same rules.
+  define(~m, rt_array_append_ref(),
+    params: [slot("value", "eqref"), slot("source", "eqref"), slot("place", "eqref")],
+    results: ["eqref"],
     locals: [slot("ring", "Ring"), slot("i", "i32")],
     body: [
-      assign("ring", call("ring.ref", [call(rt_read(), [local("place")])])),
-      when_true(
-        i32_or(
-          field("Ring", "shared", of: local("ring")),
-          i32_eq(
-            field("Ring", "length", of: local("ring")),
-            length(field("Ring", "items", of: local("ring")))
-          )
-        ),
-        [assign("ring", call("ring.writable", [local("place"), local("ring"), num(1)]))]
-      ),
+      assign("ring", call("ring.ref", [local("source")])),
+      make_writable(append: true),
       assign("i", field("Ring", "length", of: local("ring"))),
       call(rt_put(), [field("Ring", "items", of: local("ring")), local("i"), local("value")]),
-      set_field("Ring", "length", of: local("ring"), value: i32_add(local("i"), num(1)))
+      set_field("Ring", "length", of: local("ring"), value: i32_add(local("i"), num(1))),
+      local("ring")
     ]
   )

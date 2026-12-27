@@ -36,6 +36,8 @@ To perform the same check with a second engine and no JavaScript, run the [Wasmt
 cargo run --locked --release --manifest-path native/Cargo.toml -p voyd-runner --example selfhost
 ```
 
+For a closed rebuild this example starts Wasmtime's copying collector with a 256 MiB heap. Full builds keep the entire syntax and semantic graph live. Starting near its working size avoids repeated collections during heap growth. Pass `-- --heap-mib 0` to measure Wasmtime's default instead. Ordinary projects use the engine default unless you pass `--heap-mib`.
+
 The same example can compile a project directly, with no JavaScript process. The installed Rust binary needs a compiler stage and its companion `runtime.wasm`. This builds and runs [example.voyd](../../../example.voyd) using the default stage.
 
 ```sh
@@ -61,17 +63,27 @@ Use only trusted compiler and runtime files. Pass the compiler path with `runtim
 
 ## Compiler boundary
 
-The guest exposes five entry points. Call them through the [Voyd host ABI](../../../docs/architecture/wasm-abi.md).
+Call the guest through the [Voyd host ABI](../../../docs/architecture/wasm-abi.md).
 
 | Entry | Inputs | Result |
 | --- | --- | --- |
+| `parse_cache_stats` | None | Module parses and hits, plus declarations reused inside edited modules by the last project load |
 | `parse_file` | One `SourceFile` with `file` and `source` | Parsed declarations and diagnostics |
 | `compile` | A closed `Request` and runtime bytes | Success flag, Wasm bytes and diagnostics |
 | `compile_project` | Request, runtime bytes and the all-tests flag | Compilation, public host contracts, declarations and sources |
+| `compile_changes` | Same as `compile_project` | Project with declarations for changed files and a list of unchanged files whose declarations the caller already holds |
 | `inspect_project` | Same as `compile_project` | Checked program, diagnostics and public contracts |
 | `document_project` | Request, runtime bytes and a namespace string | Public [signatures and comments](src/documentation.voyd) by module, with diagnostics |
 
-A [request](src/modules.voyd) contains `entry`, `root`, an array of source files, package roots as `{ name, root }`, `include_tests` and `optimize`. All three project entries can request batches of missing files via [`voyd.compiler.sources.read`](src/loader.voyd). The SDK supplies a path-checked reader scoped to the configured roots. Parsing, type checking, code generation and the closed bootstrap require no host operation. User code receives its own grants only when run.
+A [request](src/modules.voyd) contains `entry`, `root`, an array of source files, package roots as `{ name, root }`, `include_tests` and `optimize`. The project entries can request batches of missing files via [`voyd.compiler.sources.read`](src/loader.voyd). The SDK supplies a path-checked reader scoped to the configured roots. Parsing, type checking, code generation and the closed bootstrap require no host operation. User code receives its own grants only when run.
+
+### Incremental parsing
+
+The [loader](src/loader.voyd) retains [syntax and unresolved references](src/module_syntax.voyd) from one completed traversal per compiler instance. A hit requires the module name, package root, path and source text to match exactly. All source requests, facade selection, import binding, semantic analysis and code generation run again. No host reader or resolved path is cached. A syntax failure leaves the last successful traversal intact. The next complete traversal evicts modules that are no longer reachable. The closed `compile` entry always starts from the supplied files.
+
+For an edit, the [parser](src/parser.voyd) restarts the [lexer](src/lexer.voyd) at the last unchanged top-level head, including its documentation and UTF-16 position. It reuses earlier declarations and lexes to the end of the file. A lexical error falls back to a full parse to preserve diagnostic precedence. When the new parser reaches a matching declaration boundary in a byte-identical suffix, it can also reuse that suffix if the UTF-16 offsets, line and comments agree. Shifted spans are parsed again. Keeping checkpoints from one original prefix and suffix bounds each edited file to two source buffers even when lexemes are slices. A separate single-document slot serves `parse_file`.
+
+The [SDK](../../sdk/src/selfhost-core.ts) requests `compile_changes` only with the previous successful project's complete declaration index. It reuses frozen entries for matching files, skips removed modules and falls back to a full index when several modules map to one file. Parallel builds lease independent instances. Each call gets new grants. Pass `compilerCache: "none"` to disable the session, or use `npm run bench:incremental` after building to compare fresh, unchanged and edited projects.
 
 ## Runtime assembly and linking
 
@@ -112,7 +124,9 @@ The compiler's `optimize` flag enables the Voyd passes. These passes use the [ch
 | Specialize packed arrays, cache byte views and emit checked operations and tail loops | [Collection operations](src/collection_ops.voyd), [byte views](src/byte_views.voyd), [emission](src/emit.voyd) |
 | Specialize callback entry points, compact the reflection image and defer scalar initialization | [Callbacks](src/callback_code.voyd), [metadata](src/metadata.voyd), [linker](src/linker.voyd) |
 
-The [SDK](../../sdk/README.md#self-hosted-compiler) selects the final step. `--opt-level voyd` produces the guest's linked bytes. Bootstrap and the standalone Wasmtime compiler use this path. `--opt` and `--opt-level release` also run [Binaryen](../../sdk/src/selfhost/post-link.ts) on those bytes in the host. The linked module already has a closed set of reachable runtime helpers. Binaryen removes dead code and simplifies locals before bounded inlining and cleanup. The guest can always rebuild itself without a host optimizer.
+Direct assignments can use a native field store on an unshared record in a direct cell. The runtime checks ownership after evaluating the right-hand side. Closed records skipped by snapshot traversal, indirect lenses, shared records, other field orders and generic host values use the ordinary update path.
+
+The [SDK](../../sdk/README.md#self-hosted-compiler) selects the final step. `--opt-level voyd` produces the guest's linked bytes. Bootstrap and the standalone Wasmtime compiler use this path. `--opt` and `--opt-level release` also run [Binaryen](../../sdk/src/selfhost/post-link.ts) on those bytes in the host. The linker has already pruned the runtime. Binaryen inlines small helpers and eligible leaf functions, then simplifies locals and removes redundant instructions. Functions with mapped calls and checked failures retain their source frames. The guest can always rebuild itself without a host optimizer.
 
 ## Verify a change
 

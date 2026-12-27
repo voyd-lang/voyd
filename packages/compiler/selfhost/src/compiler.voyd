@@ -5,16 +5,31 @@ use src::binary::{ Runtime, read_runtime }
 use src::documentation::{ Documentation, document }
 use src::interfaces::{ Declaration, Interfaces, index_declarations }
 use src::linker::assemble
-use src::loader::{ Sources, load }
+use src::loader::{ Sources, load, parse_stats }
+use src::module_syntax::ParseStats
 use src::modules::{ Request, link }
-use src::parser::parse
+use src::parser::{ Document, parse, reparse }
 use src::semantics::{ Analysis, analyze }
 use src::source::{ Compilation, Diagnostic, SourceFile }
 use src::syntax::Parsed
 use src::view::ProgramCodegenView
 
+let last_document = Ref<Optional<Document>>(None {})
+
 pub fn parse_file(input: SourceFile) -> Parsed
-  parse(input, module: "src")
+  let document = match last_document.get()
+    Some { value }:
+      if value.input.file == input.file:
+        if value.input.source == input.source:
+          return value.parsed
+        reparse(input, value, module: "src")
+      else:
+        parse(input, module: "src")
+    None: parse(input, module: "src")
+  if document.parsed.diagnostics.is_empty():
+    last_document.update() do(~slot):
+      slot = Some { value: document }
+  document.parsed
 
 pub fn compile(request: Request, runtime: Bytes) -> Compilation
   let rt = read_runtime(runtime)
@@ -31,18 +46,61 @@ pub obj Inspection {
   declarations: Array<Declaration>, sources: Array<SourceFile>
 }
 
+/// The most recent project load in this instance. A closed compile
+/// or a standalone parse neither populates nor evicts the project cache.
+pub fn parse_cache_stats() -> ParseStats = parse_stats()
+
+obj RuntimeObject { bytes: Bytes, runtime: Runtime }
+let last_runtime = Ref<Optional<RuntimeObject>>(None {})
+
+fn project_runtime(bytes: Bytes) -> Runtime
+  match last_runtime.get()
+    Some { value }:
+      if value.bytes == bytes:
+        return value.runtime
+    None: void
+  let runtime = read_runtime(bytes)
+  last_runtime.update() do(~slot):
+    slot = Some { value: RuntimeObject { bytes, runtime } }
+  runtime
+
 /// Resolve dependencies on demand using a caller-provided file reader.
 pub fn compile_project(request: Request, runtime: Bytes, all_tests: bool): Sources -> Project
-  let rt = read_runtime(runtime)
-  let graph = load(request, rt.library)
+  project(request, runtime, all_tests: all_tests, changes: false).project
+
+pub obj Changes { project: Project, unchanged: Array<String> }
+
+/// For an SDK with the last complete index. Only syntax contributes to
+/// the index. Always rebuild the program, diagnostics and host contracts.
+pub fn compile_changes(request: Request, runtime: Bytes, all_tests: bool): Sources -> Changes
+  project(request, runtime, all_tests: all_tests, changes: true)
+
+fn project(request: Request, runtime: Bytes, { all_tests: bool, changes: bool }): Sources -> Changes
+  let rt = project_runtime(runtime)
+  let loaded = load(request, rt.library)
+  let graph = loaded.graph
   let analysis = analyze(graph, include_tests: request.include_tests, all_tests: all_tests)
   let output = build(request, rt, analysis: analysis, sources: graph.sources)
-  Project { output, api: analysis.api, declarations: index_declarations(graph), sources: graph.sources }
+  var unchanged = Array<String>()
+  var skip = Set<String>()
+  if changes:
+    // The SDK groups declarations by file. Multiple module identities
+    // in one file must never be spliced into a previous file index.
+    var files = Set<String>()
+    for source in graph.sources:
+      files.insert(source.file)
+    if files.len() == graph.sources.len():
+      unchanged = loaded.unchanged
+      for file in unchanged:
+        skip.insert(file)
+  let index = index_declarations(graph, skip: skip)
+  let project = Project { output, api: analysis.api, declarations: index, sources: graph.sources }
+  Changes { project, unchanged }
 
 /// Inspect checked code with the same resolver and semantics as compilation.
 pub fn inspect_project(request: Request, runtime: Bytes, all_tests: bool): Sources -> Inspection
-  let rt = read_runtime(runtime)
-  let graph = load(request, rt.library)
+  let rt = project_runtime(runtime)
+  let graph = load(request, rt.library).graph
   let analysis = analyze(graph, include_tests: request.include_tests, all_tests: all_tests)
   Inspection {
     view: analysis.view, api: analysis.api, diagnostics: analysis.diagnostics,
@@ -51,8 +109,8 @@ pub fn inspect_project(request: Request, runtime: Bytes, all_tests: bool): Sourc
 
 /// Collect public signatures and documentation without emitting Wasm.
 pub fn document_project(request: Request, runtime: Bytes, namespace: String): Sources -> Documentation
-  let rt = read_runtime(runtime)
-  let graph = load(request, rt.library)
+  let rt = project_runtime(runtime)
+  let graph = load(request, rt.library).graph
   let analysis = analyze(graph, include_tests: request.include_tests)
   document(graph, namespace: namespace, diagnostics: analysis.diagnostics)
 

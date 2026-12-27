@@ -10,7 +10,7 @@ obj Method {
 pub fn specialize_traits(~view: ProgramCodegenView) -> void
   if view.tables.is_empty():
     return
-  var functions = Array<FunctionView>()
+  var functions = Array<FunctionView>(capacity: view.functions.len())
   for f in view.functions:
     var next = f
     if dispatches(f.body):

@@ -8,22 +8,22 @@ use src::view::{ IR, ProgramCodegenView }
 
 pub obj Layout {
   id: i32, ty: String, keys: Array<String>, lanes: Array<String>,
-  canonical: bool, shared: bool, count: i32
+  canonical: bool, references: Array<i32>, count: i32, first_slot: i32
 }
 
-pub obj Reader { layout: i32, index: i32, lane: String }
+pub obj Accessor { layout: i32, index: i32, lane: String, write: bool }
 
 pub obj Storage {
   types: Dict<String, TypeInfo>, immutable: Dict<String, bool>, tags: Dict<String, Array<String>>,
   layouts: Array<Layout>, families: Dict<String, Array<i32>>, lenses: bool,
-  readers: Array<Reader>, accesses: Dict<Array<i32>, i32>, first_heap: i32, first_reader: i32
+  accessors: Array<Accessor>, accesses: Array<i32>, first_heap: i32, first_accessor: i32
 }
 
 pub fn storage(view: ProgramCodegenView, { optimize: bool }) -> Storage
   var plan = Storage {
     types: Dict<String, TypeInfo>(), immutable: Dict<String, bool>(), tags: Dict<String, Array<String>>(),
-    layouts: [], families: Dict<String, Array<i32>>(), lenses: false, readers: [],
-    accesses: Dict<Array<i32>, i32>(), first_heap: 0, first_reader: 0
+    layouts: [], families: Dict<String, Array<i32>>(), lenses: false, accessors: [],
+    accesses: [], first_heap: 0, first_accessor: 0
   }
   if optimize:
     var aliases = Set<String>()
@@ -109,7 +109,7 @@ pub fn register(~plan: Storage, ty: String, { keys: Array<String> }) -> i32
       return -1
     var lanes = Array<String>()
     var canonical = true
-    var shared = true
+    var references = Array<i32>()
     var seen = Set<String>()
     for key in keys:
       let index = field_index(info, key)
@@ -119,12 +119,19 @@ pub fn register(~plan: Storage, ty: String, { keys: Array<String> }) -> i32
         canonical = false
       let field = info.fields.at(index)
       let lane = if field.optional or not scalar(field.ty) then: "$ref" else: field.ty
-      if lane == "$ref":
-        shared = false
+      // A mutable record may have many immutable fields. Only paths
+      // to mutable storage need to participate in snapshot traversal.
+      if lane == "$ref" and not (plan.immutable[field.ty] ?? false):
+        references.push(lanes.len())
       lanes.push(lane)
     id = plan.layouts.len()
-    shared = shared or (plan.immutable[ty] ?? false)
-    plan.layouts.push(Layout { id, ty, keys, lanes, canonical, shared, count: 1 })
+    // Each field has consecutive slots for a reader and a writer. The
+    // linker allocates each helper only when a body uses it.
+    let first_slot = plan.accesses.len()
+    for i in 0..<keys.len():
+      plan.accesses.push(-1) // read
+      plan.accesses.push(-1) // write
+    plan.layouts.push(Layout { id, ty, keys, lanes, canonical, references, count: 1, first_slot })
     family.push(id)
     plan.families[ty] = family
   if family.at(0) != id:
@@ -158,9 +165,9 @@ pub fn constructor(plan: Storage, value: IR) -> i32
     i += 1
   id
 
-// Allocate a reader only when it is used. Its checked cast can fail for
+// Allocate an accessor only when it is used. Its checked cast can fail for
 // another field order, a different variant or a generic host record.
-pub fn reader(~plan: Storage, ty: String, { key: String, result: String }) -> i32
+pub fn accessor(~plan: Storage, ty: String, { key: String, result: String, write: bool = false }) -> i32
   if result == "never" or result == "void":
     return -1
   let info = match plan.types[ty]
@@ -174,14 +181,23 @@ pub fn reader(~plan: Storage, ty: String, { key: String, result: String }) -> i3
       continue
     let id = family.at(0)
     let layout = plan.layouts.at(id)
+    // Closed values skip snapshot traversal. They cannot prove uniqueness.
+    if write and layout.references.is_empty():
+      continue
     var i = -1
     for name in layout.keys:
       i += 1
       if name != key or layout.lanes.at(i) != lane:
         continue
-      let entry = [id, i]
-      if not plan.accesses.contains(entry):
-        plan.accesses[entry] = plan.first_reader + plan.readers.len()
-        plan.readers.push(Reader { layout: id, index: i, lane })
-      return plan.accesses[entry] ?? -1
+      let slot = access_slot(layout, i, write: write)
+      let existing = plan.accesses.at(slot)
+      if existing >= 0:
+        return existing
+      let next = plan.first_accessor + plan.accessors.len()
+      plan.accesses[slot] = next
+      plan.accessors.push(Accessor { layout: id, index: i, lane, write })
+      return next
   -1
+
+pub fn access_slot(layout: Layout, index: i32, { write: bool }) -> i32
+  layout.first_slot + index * 2 + (if write then: 1 else: 0)

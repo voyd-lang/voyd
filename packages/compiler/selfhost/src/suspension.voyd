@@ -2,7 +2,7 @@
 //! across direct calls, witness tables, and first-class function calls
 //! before assigning the concrete Wasm calling conventions.
 use src::call_graph::{ Edge, solve }
-use src::source::{ decimal, has_name, prefix }
+use src::source::{ decimal, prefix }
 use src::view::{ DispatchTable, IR, ProgramCodegenView }
 
 pub obj Transfers {
@@ -96,7 +96,7 @@ fn control(value: IR) -> bool
   let op = value.name
   if op == "external":
     return value.row.len() > 0
-  platform(op) or has_name(["perform", "prompt", "with", "resume", "escape"], op)
+  platform(op) or op == "perform" or op == "prompt" or op == "with" or op == "resume" or op == "escape"
 
 pub fn transfers(graph: Transfers, value: IR) -> bool
   if value.kind == "call":

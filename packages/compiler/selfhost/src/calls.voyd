@@ -51,13 +51,13 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
     labels.push("")
     hints.push(receiver)
   else:
-    let child = qualified_variant(~w.types, name, module: b.module, span: span, bindings: b.bindings)
-    let nominal = type_index(w.types.graph, resolve(w.types.graph, b.module, name: base_name(name)))
+    let path = resolve(w.types.graph, b.module, name: base_name(name))
+    let child = qualified_variant(~w.types, name, path: path, module: b.module, span: span, bindings: b.bindings)
+    let nominal = type_index(w.types.graph, path)
     if child != "" or (nominal >= 0 and w.types.graph.declarations.at(nominal).kind == "variant"):
       return construct(~w, ~b, e: as_record(e), want: want)
     let owner = parent(name)
-    let key = resolve(w.types.graph, b.module, name: base_name(owner))
-    let origin = type_index(w.types.graph, key)
+    let origin = if owner == "" then: -1 else: type_index(w.types.graph, resolve(w.types.graph, b.module, name: base_name(owner)))
     if owner != "" and (b.bindings.contains(owner) or origin >= 0):
       if
         origin >= 0 and type_args(owner).len() == 0 and w.types.graph.declarations.at(origin).generics.names.len() > 0:
@@ -81,11 +81,9 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
             hints.push(receiver)
             break
     else:
-      let key = resolve(w.types.graph, b.module, name: base_name(name))
-      let index = type_index(w.types.graph, key)
-      if index >= 0:
-        let decl = w.types.graph.declarations.at(index)
-        let base = nominal_key(w.types.graph, index)
+      if nominal >= 0:
+        let decl = w.types.graph.declarations.at(nominal)
+        let base = nominal_key(w.types.graph, nominal)
         if decl.generics.names.len() > 0 and type_args(name).len() == 0:
           receiver = if base_name(want) == base then: want else: base
         else:

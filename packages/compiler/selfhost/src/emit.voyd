@@ -1,18 +1,18 @@
 //! Structured Wasm instruction selection. Values stay in native lanes until
 //! a polymorphic runtime operation or a dynamic callback needs a boxed vector.
 use src::runtime_symbols::{
-  rt_cell, rt_read, rt_copy, rt_write, rt_concat,
-  rt_bytes_view, rt_cell_i32, rt_enter, rt_field, rt_field_lens, rt_is_type, rt_key_same_text,
+  rt_byte_len, rt_cell, rt_read, rt_copy, rt_write, rt_concat,
+  rt_bytes_view, rt_cell_i32, rt_enter, rt_field, rt_field_lens, rt_is_type, rt_key_same_literal, rt_key_same_text,
   rt_leave, rt_operation, rt_read_i32, rt_source_literal, rt_trait_receiver, rt_type,
-  rt_write_i32
+  rt_unique_record, rt_write_field, rt_write_i32
 }
 use src::runtime_schema::{ bytes_type }
 use src::binary::{ signed, unsigned }
-use src::byte_views::cache_views
+use src::byte_views::{ cache_views, span_owner }
 use src::collection_ops::{ collection, fixed }
-use src::metadata::{ intern, site }
+use src::metadata::{ intern, literal_slot, site }
 use src::record_code::{ construct, header }
-use src::storage::{ constructor, direct_tag, reader }
+use src::storage::{ constructor, direct_tag, accessor }
 use src::scalar::{ arithmetic, convert }
 use src::source::prefix
 use src::names::scalar
@@ -164,7 +164,7 @@ pub fn emit(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool 
       local(~out, selected)
     return
   if kind == "byte_view":
-    emit(~em, ~out, value: args.at(0), depth: depth)
+    emit(~em, ~out, value: span_owner(args.at(0)), depth: depth)
     helper(~out, em.runtime, name: rt_bytes_view())
     let offset = to_i32(value.bits)
     store(~out, offset + 1)
@@ -265,12 +265,13 @@ pub fn emit(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool 
   if kind == "binary":
     emit(~em, ~out, value: args.at(0), depth: depth)
     emit(~em, ~out, value: args.at(1), depth: depth)
-    mark(~em.locations, out.len(), span: value.span)
+    // Checked arithmetic and conversions mark their panic calls separately.
+    mark(~em.locations, out.len(), span: value.span, call: false)
     arithmetic(~em, ~out, value: value, ty: args.at(0).ty)
     return
   if kind == "convert":
     emit(~em, ~out, value: args.at(0), depth: depth)
-    mark(~em.locations, out.len(), span: value.span)
+    mark(~em.locations, out.len(), span: value.span, call: false)
     convert(~em, ~out, from: args.at(0).ty, to: ty, span: value.span)
     return
   if kind == "unary":
@@ -311,9 +312,7 @@ fn literal(~em: Emitter, ~out: ByteBuffer, { value: IR }) -> void
   if ty == "String":
     let id = intern(~em.meta, value.name)
     constant(~out, id)
-    let slot = em.meta.literals[id] ?? em.meta.literals.len()
-    em.meta.literals[id] = slot
-    constant(~out, slot)
+    constant(~out, literal_slot(~em.meta, id))
     helper(~out, em.runtime, name: rt_source_literal())
     return
   if ty == "f32" or ty == "f64":
@@ -362,8 +361,25 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
     checked(~em, ~out, site: access, span: value.span, message: "Assertion failed")
     return
   if op == "equal" and args.at(0).ty == "String" and args.at(1).ty == "String":
-    emit(~em, ~out, value: args.at(0), depth: depth)
-    emit(~em, ~out, value: args.at(1), depth: depth)
+    let left = args.at(0)
+    let right = args.at(1)
+    if em.meta.optimize and (left.kind == "literal" or right.kind == "literal") and rt.symbols.contains(rt_key_same_literal()):
+      if left.kind == "literal" and right.kind == "literal":
+        constant(~out, if left.name == right.name then: 1 else: 0)
+        return
+      let text = if right.kind == "literal" then: right.name else: left.name
+      emit(~em, ~out, value: if right.kind == "literal" then: left else: right, depth: depth)
+      if text == "":
+        helper(~out, rt, name: rt_byte_len())
+        out.push(69)
+        return
+      let id = intern(~em.meta, text)
+      constant(~out, em.meta.offsets.at(id))
+      constant(~out, text.byte_len())
+      helper(~out, rt, name: rt_key_same_literal())
+      return
+    emit(~em, ~out, value: left, depth: depth)
+    emit(~em, ~out, value: right, depth: depth)
     helper(~out, rt, name: rt_key_same_text())
     return
   if op == "trait_receiver":
@@ -395,7 +411,23 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
     unbox(~out, rt, ty: ty)
     return
   if op == "write" or op == "concat":
-    emit(~em, ~out, value: args.at(0), depth: depth)
+    let place = args.at(0)
+    // An immediate assignment only needs the parent and field key.
+    // Retained lenses and staged loans still use real locations.
+    if op == "write" and em.meta.optimize and place.kind == "runtime" and place.name == "lens" and rt.symbols.contains(rt_write_field()):
+      emit(~em, ~out, value: place.args.at(0), depth: depth)
+      if not place.types.is_empty() and rt.symbols.contains(rt_unique_record()):
+        let target = accessor(~em.storage, place.types.at(0), key: place.labels.at(0), result: args.at(1).ty, write: true)
+        if target >= 0:
+          emit(~em, ~out, value: args.at(1), depth: depth)
+          opcode(~out, 16, operand: target)
+          return
+      constant(~out, intern(~em.meta, place.labels.at(0)))
+      emit(~em, ~out, value: args.at(1), depth: depth)
+      boxed(~out, rt, ty: args.at(1).ty)
+      helper(~out, rt, name: rt_write_field())
+      return
+    emit(~em, ~out, value: place, depth: depth)
     emit(~em, ~out, value: args.at(1), depth: depth)
     if op == "write" and args.at(1).ty == "i32":
       helper(~out, rt, name: rt_write_i32())
@@ -406,7 +438,7 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
   if op == "field" or op == "lens" or op == "is":
     emit(~em, ~out, value: args.at(0), depth: depth)
     if op == "field" and em.meta.optimize:
-      let target = reader(~em.storage, args.at(0).ty, key: value.labels.at(0), result: ty)
+      let target = accessor(~em.storage, args.at(0).ty, key: value.labels.at(0), result: ty)
       if target >= 0:
         opcode(~out, 16, operand: target)
         return

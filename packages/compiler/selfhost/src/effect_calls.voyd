@@ -15,7 +15,7 @@ use src::type_text::type_text
 use src::types::{ Types, describe }
 use src::view::IR
 
-pub obj Study { world: World, summaries: Array<Summary>, callbacks: Set<String> }
+pub obj Study { world: World, summaries: Array<Summary>, callbacks: Set<String>, scoped: bool }
 
 pub fn instantiated(summary: Summary, inputs: Array<Value>) -> Summary
   var result = summary
@@ -53,10 +53,14 @@ pub fn forward(~frame: Frame, event: Event, { span: Span, held: Array<Place> = [
 pub fn call_target(~frame: Frame, study: Study, {
   id: i32, span: Span, inputs: Array<Value>, held: Array<Place>
 }) -> Value
-  let summary = instantiated(study.summaries.at(id), inputs)
+  let target = study.world.targets.at(id)
+  let callee = study.summaries.at(id)
+  // Only callbacks and scopes substitute the callee's private accesses.
+  if target.decl.row.is_empty() and callee.events.is_empty() and callee.needs.is_empty() and callee.outputs.is_empty():
+    return temporary(span)
+  let summary = instantiated(callee, inputs)
   for need in summary.needs:
     record_need(~frame, need)
-  let target = study.world.targets.at(id)
   let row = declared_row(study.world.types.graph, target.decl, bindings: target.bindings)
   require_declared(~frame, row, span: span, held: held, events: summary.events)
   for event in summary.events:

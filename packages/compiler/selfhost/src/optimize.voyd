@@ -1,19 +1,27 @@
 //! Local rewrites over the checked view. No rewriting depends on a source
 //! name. Keep loans, callbacks and frame captures as real shared places.
 use src::collections::specialize_collections
+use src::names::scalar
 use src::snapshots::{ elide_snapshots, observer }
-use src::view::{ FunctionView, IR, ProgramCodegenView, get_slot, set_slot }
+use src::view::{ FunctionView, IR, ProgramCodegenView, get_slot, operation, set_slot }
 use src::wasm::has_value
 use src::witnesses::specialize_traits
 
-pub fn optimize_functions(~view: ProgramCodegenView, { optimize: bool }) -> void
+pub fn optimize_functions(~view: ProgramCodegenView, { optimize: bool, local_arrays: bool }) -> void
   if optimize:
     specialize_traits(~view)
   specialize_collections(~view, optimize: optimize)
   if optimize:
     elide_snapshots(~view)
   let functions = view.functions
-  var updated = Array<FunctionView>()
+  var wrappers = Set<i32>()
+  if optimize:
+    var i = 0
+    for f in functions:
+      if f.body.kind == "runtime" and observer(f.body.name):
+        wrappers.insert(i)
+      i += 1
+  var updated = Array<FunctionView>(capacity: functions.len())
   for f in functions:
     var cells = Dict<i32, String>()
     var slot = f.params.len()
@@ -21,24 +29,37 @@ pub fn optimize_functions(~view: ProgramCodegenView, { optimize: bool }) -> void
       if ty == "$place":
         cells[slot] = ""
       slot += 1
-    if not cells.is_empty():
-      inspect(~cells, f.body)
+    // Only rebuild a tree with at least one proven substitution.
+    var forward = false
+    if not cells.is_empty() or not wrappers.is_empty():
+      inspect(~cells, ~forward, node: f.body, wrappers: wrappers, local_arrays: local_arrays)
+    var promote = false
     var next = f
     for entry in cells:
       if entry.value != "":
+        promote = true
         next.locals[entry.key - f.params.len()] = entry.value
-    let plan = Plan { cells, functions, optimize }
-    next.body = rewrite(f.body, plan)
+    if forward or promote:
+      var changes = 0
+      next.body = rewrite(f.body, Plan { cells, functions, wrappers }, ~changes)
     updated.push(next)
   view.functions = updated
 
-fn inspect(~cells: Dict<i32, String>, node: IR) -> void
+fn array_write(name: String) -> bool = name == "array_push" or name == "array_set"
+
+fn inspect(~cells: Dict<i32, String>, ~forward: bool, {
+  node: IR, wrappers: Set<i32>, local_arrays: bool
+}) -> void
+  if node.kind == "call" and wrappers.contains(node.slot):
+    forward = true
+  if cells.is_empty() and (forward or wrappers.is_empty()):
+    return
   if node.kind == "get":
     cells.remove(node.slot)
     return
   if node.kind == "set" and cells.contains(node.slot):
     let init = node.args.at(0)
-    inspect(~cells, init)
+    inspect(~cells, ~forward, node: init, wrappers: wrappers, local_arrays: local_arrays)
     if init.kind == "runtime" and init.name == "cell" and (cells[node.slot] ?? "-") == "":
       let ty = init.args.at(0).ty
       if ty != "$place" and has_value(ty):
@@ -46,47 +67,76 @@ fn inspect(~cells: Dict<i32, String>, node: IR) -> void
         return
     cells.remove(node.slot)
     return
-  if node.kind == "runtime" and (node.name == "read" or node.name == "write"):
+  if node.kind == "runtime" and (node.name == "read" or node.name == "write" or (local_arrays and array_write(node.name))):
     let slot = node.args.at(0)
     if slot.kind == "get":
       let ty = cells[slot.slot] ?? ""
       if node.name == "read" and node.ty == ty:
         return
       if node.name == "write" and node.args.at(1).ty == ty:
-        inspect(~cells, node.args.at(1))
+        inspect(~cells, ~forward, node: node.args.at(1), wrappers: wrappers, local_arrays: local_arrays)
         return
+      // Keep packed operations in their native numeric lanes. A
+      // reference element can use the ring returned by the helper.
+      if array_write(node.name) and ty != "" and node.ty == "void":
+        let item = node.args.at(node.args.len() - 1)
+        if has_value(item.ty) and not scalar(item.ty):
+          for i in 1..<node.args.len():
+            inspect(~cells, ~forward, node: node.args.at(i), wrappers: wrappers, local_arrays: local_arrays)
+          return
   // A lens, capture, alias or any other address use disqualifies a cell.
   for arg in node.args:
-    inspect(~cells, arg)
+    inspect(~cells, ~forward, node: arg, wrappers: wrappers, local_arrays: local_arrays)
 
-obj Plan { cells: Dict<i32, String>, functions: Array<FunctionView>, optimize: bool }
+obj Plan { cells: Dict<i32, String>, functions: Array<FunctionView>, wrappers: Set<i32> }
 
-fn rewrite(value: IR, plan: Plan) -> IR
+fn rewrite(value: IR, plan: Plan, ~changes: i32) -> IR
   if value.args.len() == 0:
     return value
   if value.kind == "set" and (plan.cells[value.slot] ?? "") != "":
-    return set_slot(value.slot, rewrite(value.args.at(0).args.at(0), plan))
-  if value.kind == "runtime" and (value.name == "read" or value.name == "write"):
+    changes += 1
+    return set_slot(value.slot, rewrite(value.args.at(0).args.at(0), plan, ~changes))
+  if value.kind == "runtime" and (value.name == "read" or value.name == "write" or array_write(value.name)):
     let slot = value.args.at(0)
     if slot.kind == "get" and (plan.cells[slot.slot] ?? "") != "":
+      changes += 1
       if value.name == "read":
         return get_slot(value.span, slot.slot, ty: value.ty)
-      return set_slot(slot.slot, rewrite(value.args.at(1), plan))
+      let input = rewrite(value.args.at(1), plan, ~changes)
+      if array_write(value.name):
+        // Evaluate the operands before reading the current array. Their
+        // expressions may append to or replace the same local.
+        let ty = plan.cells[slot.slot] ?? panic("Missing array local")
+        let array = get_slot(value.span, slot.slot, ty: ty)
+        if value.name == "array_set":
+          let item = rewrite(value.args.at(2), plan, ~changes)
+          return set_slot(slot.slot, operation("array_set_local", value.span, ty: ty, args: [input, item, array]))
+        return set_slot(slot.slot, operation("array_push_local", value.span, ty: ty, args: [input, array]))
+      return set_slot(slot.slot, input)
+  let before = changes
   var node = value
   // Forwarding an observer's loan is independent of inlining. Debug
   // builds keep the call and the source frame without retaining the table.
-  if plan.optimize and value.kind == "call":
+  if value.kind == "call" and plan.wrappers.contains(value.slot):
     let body = plan.functions.at(value.slot).body
     if body.ty == value.ty and forwards(body, value):
+      changes += 1
       node = body
-  var args = Array<IR>()
+  var args = value.args
+  var i = 0
   for item in value.args:
-    args.push(rewrite(item, plan))
+    let mark = changes
+    let next = rewrite(item, plan, ~changes)
+    if changes != mark:
+      args[i] = next
+    i += 1
+  if changes == before:
+    return value
   node.args = args
   node
 
 fn forwards(body: IR, call: IR) -> bool
-  if body.kind != "runtime" or not observer(body.name) or body.args.len() != call.args.len():
+  if body.args.len() != call.args.len():
     return false
   var slot = 0
   for arg in body.args:

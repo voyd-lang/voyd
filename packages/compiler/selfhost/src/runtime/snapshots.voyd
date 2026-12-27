@@ -65,6 +65,20 @@ pub fn define_snapshots(~m: Module) -> void
   define(~m, rt_copy(),
     params: [slot("v", "eqref")],
     results: ["eqref"],
+    body: [
+      // A second snapshot of the same value is constant time. Keep
+      // the iterative traversal out of the common, inlinable path.
+      when_true(test_ref("Obj", local("v")), [
+        when_true(i32_eqz(field("Obj", "shared", of: cast("Obj", local("v")))), [
+          call("record.walk", [local("v")])
+        ])
+      ]),
+      local("v")
+    ]
+  )
+
+  define(~m, "record.walk",
+    params: [slot("v", "eqref")],
     locals: [slot("pending", "eqref"), slot("items", "eqref"), slot("i", "i32")],
     body: [
       assign("pending", call("record.share", [local("v"), null_ref("eq")])),
@@ -89,8 +103,7 @@ pub fn define_snapshots(~m: Module) -> void
             ]
           )
         ]
-      ),
-      local("v")
+      )
     ]
   )
 

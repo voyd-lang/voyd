@@ -2,6 +2,7 @@
 use src::runtime_symbols::{ rt_array_lane, rt_at, rt_box, rt_put, rt_read, rt_unbox }
 use src::runtime::instructions::all
 use src::runtime::declarations::all
+use src::runtime::rings::make_writable
 use src::runtime_schema::all
 
 pub fn define_packed(~m: Module) -> void
@@ -65,7 +66,8 @@ fn numeric(~m: Module, width: String) -> void
     results: [width],
     locals: [slot("ring", "Ring"), slot("items", "array"), slot("i", "i32"), slot("value", width)],
     body: [
-      assign("ring", call("ring.writable", [local("place"), local("source"), num(0)])),
+      assign("ring", cast("Ring", local("source"))),
+      make_writable(append: false),
       assign("i", i32_sub(field("Ring", "length", of: local("ring")), num(1))),
       assign("items", field("Ring", "items", of: local("ring"))),
       set_field("Ring", "length", of: local("ring"), value: local("i")),
@@ -94,16 +96,11 @@ fn numeric(~m: Module, width: String) -> void
 
   define(~m, rt_array_lane("set", width),
     params: [slot("s", "i32"), slot("place", "eqref"), slot("i", "i32"), slot("value", width)],
+    locals: [slot("ring", "Ring")],
     body: [
-      call(rt_array_lane("store", width),
-        [
-          call("ring.writable",
-            [local("place"), call("array.checked", [local("s"), local("place"), local("i")]), num(0)]
-          ),
-          local("i"),
-          local("value")
-        ]
-      )
+      assign("ring", cast("Ring", call("array.checked", [local("s"), local("place"), local("i")]))),
+      make_writable(append: false),
+      call(rt_array_lane("store", width), [local("ring"), local("i"), local("value")])
     ]
   )
 
@@ -111,7 +108,8 @@ fn numeric(~m: Module, width: String) -> void
     params: [slot("place", "eqref"), slot("value", width)],
     locals: [slot("ring", "Ring"), slot("i", "i32")],
     body: [
-      assign("ring", call("ring.writable", [local("place"), call(rt_read(), [local("place")]), num(1)])),
+      assign("ring", cast("Ring", call(rt_read(), [local("place")]))),
+      make_writable(append: true),
       assign("i", field("Ring", "length", of: local("ring"))),
       call(rt_array_lane("store", width), [local("ring"), local("i"), local("value")]),
       set_field("Ring", "length", of: local("ring"), value: i32_add(local("i"), num(1)))

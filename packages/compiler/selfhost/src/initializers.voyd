@@ -23,10 +23,11 @@ pub fn constructor(~types: Types, expr: Expr, {
   let blank = descriptor("", kind: "record", name: "")
   if root == "":
     return known(if context.kind == "record" then: context else: blank)
-  let variant = qualified_variant(~types, expr.name, module: module, span: expr.span, bindings: bindings)
+  let path = resolve(types.graph, module, name: root)
+  let variant = qualified_variant(~types, expr.name, path: path, module: module, span: expr.span, bindings: bindings)
   if variant != "":
     return known(describe(types, variant))
-  let index = type_index(types.graph, resolve(types.graph, module, name: root))
+  let index = type_index(types.graph, path)
   if index < 0:
     fail(~types, expr.span, code: "resolve", message: "Unknown type " + root)
     return known(blank)

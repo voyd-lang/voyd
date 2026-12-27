@@ -1,10 +1,10 @@
 //! Build the reachable graph before binding imports. A cycle of function
-//! declarations is legal. No file, import or specialization survives a build.
+//! declarations is legal. Only syntax is reusable between builds.
 use src::imports::{ bind_imports, publish }
-use src::names::{ after, base_name, parent, separator, type_args }
-use src::parser::parse
-use src::source::{ Diagnostic, SourceFile, error, has_name, origin, part, prefix }
-use src::syntax::{ Decl, Expr }
+use src::module_syntax::{ ParseCache, Reference, absolute, empty_cache, module_syntax }
+use src::names::{ after, base_name, parent, separator }
+use src::source::{ Diagnostic, SourceFile, error, origin, part, prefix }
+use src::syntax::Decl
 
 pub obj Package { name: String, root: String }
 pub obj Request {
@@ -14,18 +14,16 @@ pub obj Request {
 
 pub obj Graph {
   entry: String, sources: Array<SourceFile>, declarations: Array<Decl>, symbols: Dict<String, Array<i32>>,
-  implementations: Array<i32>, methods: Dict<String, Array<i32>>, aliases: Dict<String, String>,
+  type_symbols: Dict<String, i32>, implementations: Array<i32>, methods: Dict<String, Array<i32>>, aliases: Dict<String, String>,
   imported: Dict<String, String>, operations: Dict<String, Array<String>>, exported: Dict<String, bool>,
   names: Dict<String, Array<String>>, roots: Dict<String, String>,
   modules: Dict<String, bool>, docs: Dict<String, String>, extensions: Dict<String, bool>,
-  no_prelude: Dict<String, bool>, trusted: Dict<String, bool>,
+  no_prelude: Dict<String, bool>, trusted: Dict<String, bool>, prelude: Dict<String, String>,
   diagnostics: Array<Diagnostic>
 }
 
-pub obj Reference { module: String, path: String }
-
 pub obj Resolver {
-  graph: Graph, files: Dict<String, SourceFile>, conflicts: Dict<String, bool>,
+  graph: Graph, cache: ParseCache, files: Dict<String, SourceFile>, conflicts: Dict<String, bool>,
   facades: Array<String>, queue: Array<String>, pending: Array<Reference>, entry_file: String
 }
 
@@ -39,13 +37,13 @@ pub fn link(request: Request, library: Array<SourceFile>) -> Graph
 pub fn resolver(request: Request, library: Array<SourceFile>) -> Resolver
   let entry = module_name(request.entry, request)
   let g = Graph {
-    entry, sources: [], declarations: [], implementations: [], symbols: Dict<String, Array<i32>>(), methods: Dict<String, Array<i32>>(),
+    entry, sources: [], declarations: [], type_symbols: Dict<String, i32>(), implementations: [], symbols: Dict<String, Array<i32>>(), methods: Dict<String, Array<i32>>(),
     imported: Dict<String, String>(), operations: Dict<String, Array<String>>(), names: Dict<String, Array<String>>(), roots: Dict<String, String>(),
-    aliases: Dict<String, String>(), exported: Dict<String, bool>(), modules: Dict<String, bool>(),
+    aliases: Dict<String, String>(), exported: Dict<String, bool>(), modules: Dict<String, bool>(), prelude: Dict<String, String>(),
     docs: Dict<String, String>(), extensions: Dict<String, bool>(), no_prelude: Dict<String, bool>(), trusted: Dict<String, bool>(), diagnostics: []
   }
   var state = Resolver {
-    graph: g, files: Dict<String, SourceFile>(), conflicts: Dict<String, bool>(),
+    graph: g, cache: empty_cache(), files: Dict<String, SourceFile>(), conflicts: Dict<String, bool>(),
     facades: [], pending: [], queue: [entry], entry_file: request.entry
   }
   for file in request.files:
@@ -90,7 +88,8 @@ pub fn advance(~state: Resolver) -> Array<Reference>
     let root = package_root(state, module)
     state.graph.roots[module] = root
     state.graph.sources.push(input)
-    let parsed = parse(input, module: module)
+    let syntax = module_syntax(~state.cache, input, module: module, root: root)
+    let parsed = syntax.document.parsed
     if parsed.diagnostics.len() > 0:
       state.graph.diagnostics = parsed.diagnostics
       return []
@@ -101,6 +100,7 @@ pub fn advance(~state: Resolver) -> Array<Reference>
     else:
       if not state.graph.modules.contains("std::prelude"):
         paths.push(Reference { module, path: "std::prelude" })
+    paths.extend(syntax.references)
     for d in parsed.declarations:
       if d.kind == "mod":
         let child = d.module + "::" + d.name
@@ -110,21 +110,8 @@ pub fn advance(~state: Resolver) -> Array<Reference>
           state.graph.no_prelude[child] = true
       let index = state.graph.declarations.len()
       state.graph.declarations.push(d)
-      if d.kind == "use":
-        paths.push(Reference { module: d.module, path: absolute(d.module, d.result, root: root) })
-      else:
+      if d.kind != "use":
         publish(~state.graph, d, index: index)
-      for effect in d.row:
-        load_type(~paths, d.module, ty: effect, root: root)
-      load_type(~paths, d.module, ty: d.result, root: root)
-      load_type(~paths, d.module, ty: d.owner, root: root)
-      load_type(~paths, d.module, ty: d.trait_name, root: root)
-      for bound in d.generics.bounds:
-        load_type(~paths, d.module, ty: bound, root: root)
-      for param in d.params:
-        load_type(~paths, d.module, ty: param.ty, root: root)
-        load_expr(~paths, d.module, value: param.initial, root: root)
-      load_expr(~paths, d.module, value: d.body, root: root)
   paths
 
 pub fn enqueue_paths(~state: Resolver, paths: Array<Reference>) -> void
@@ -147,6 +134,12 @@ pub fn enqueue_paths(~state: Resolver, paths: Array<Reference>) -> void
 pub fn finish(~state: Resolver) -> Graph
   if state.graph.diagnostics.len() == 0:
     bind_imports(~state.graph)
+    // Only index fully bound exports. During discovery the prelude and
+    // its aliases can still change with each new batch of imports.
+    var prelude = Dict<String, String>()
+    for name in state.graph.names["std::prelude"] ?? []:
+      prelude[name] = exported_member(state.graph, "std::prelude", name: name)
+    state.graph.prelude = prelude
   state.graph
 
 fn file_root(root: String) -> String
@@ -188,22 +181,6 @@ fn package_root(state: Resolver, module: String) -> String
       selected = facade
   selected
 
-fn absolute(module: String, name: String, { root: String }) -> String
-  var path = name
-  var scope = module
-  while prefix(path, "super::"):
-    if scope == root:
-      return ""
-    scope = parent(scope)
-    path = after(path, 7)
-  if scope != module:
-    return scope + "::" + path
-  if prefix(path, "self::"):
-    return module + "::" + after(path, 6)
-  if prefix(path, "src::"):
-    return root + "::" + after(path, 5)
-  path
-
 fn load_path(~state: Resolver, reference: Reference, { settled: bool }) -> void
   let path = base_name(reference.path)
   var key = path
@@ -239,20 +216,6 @@ fn load_path(~state: Resolver, reference: Reference, { settled: bool }) -> void
       state.pending.push(reference)
       return
 
-fn load_type(~paths: Array<Reference>, module: String, { ty: String, root: String }) -> void
-  if prefix(ty, "src::") or prefix(ty, "std::") or prefix(ty, "pkg::") or prefix(ty, "self::") or prefix(ty, "super::"):
-    paths.push(Reference { module, path: absolute(module, ty, root: root) })
-  for arg in type_args(ty):
-    load_type(~paths, module, ty: arg, root: root)
-
-fn load_expr(~paths: Array<Reference>, module: String, { value: Expr, root: String }) -> void
-  if has_name(["name", "record", "is", "variant"], value.kind):
-    load_type(~paths, module, ty: value.name, root: root)
-  if value.annotation != "":
-    load_type(~paths, module, ty: value.annotation, root: root)
-  for child in value.items:
-    load_expr(~paths, module, value: child, root: root)
-
 // Only function overloads need separate public and private groups.
 // Aliases of objects, variants and operations retain their original owner.
 pub fn exported_member(g: Graph, scope: String, { name: String }) -> String
@@ -265,9 +228,12 @@ pub fn exported_member(g: Graph, scope: String, { name: String }) -> String
 
 fn local_name(g: Graph, module: String, { name: String }) -> String
   let key = module + "::" + name
-  if g.aliases.contains(key):
-    return g.aliases[key] ?? key
+  match g.aliases[key]
+    Some { value }: return value
+    None: void
   if not g.symbols.contains(key) and not g.operations.contains(key) and not g.no_prelude.contains(module):
+    if not g.prelude.is_empty():
+      return g.prelude[name] ?? key
     let prelude = exported_member(g, "std::prelude", name: name)
     if prelude != "":
       return prelude
@@ -275,17 +241,17 @@ fn local_name(g: Graph, module: String, { name: String }) -> String
 
 pub fn resolve(g: Graph, module: String, { name: String }) -> String
   let cut = separator(name, first: true)
-  let root = g.roots[module] ?? "src"
   if cut < 0:
     if name == "self":
       return module
     if name == "super":
-      return if module == root then: "" else: parent(module)
+      return if module == (g.roots[module] ?? "src") then: "" else: parent(module)
     if name == "src":
-      return root
+      return g.roots[module] ?? "src"
     if name == "std":
       return "std"
     return local_name(g, module, name: name)
+  let root = g.roots[module] ?? "src"
   let first = part(name, start: 0, end: cut)
   var scope = resolve(g, module, name: first)
   var rest = after(name, cut + 2)
@@ -322,8 +288,4 @@ pub fn declarations(g: Graph, key: String) -> Array<i32>
   g.symbols[key] ?? Array<i32>()
 
 pub fn type_index(g: Graph, key: String) -> i32
-  for index in declarations(g, key):
-    let d = g.declarations.at(index)
-    if has_name(["obj", "variant", "union", "type", "trait"], d.kind):
-      return index
-  -1
+  g.type_symbols[key] ?? -1
