@@ -7,6 +7,7 @@ use src::context::{ Body, World, callable, register, save }
 use src::contracts::{ check_bounds, visibility }
 use src::flow::declared
 use src::handlers::continue_call
+use src::ids::{ FunctionId, ModuleId, declaration_id }
 use src::inference::{ infer, infer_from }
 use src::modules::{ declarations, resolve, type_index }
 use src::names::{
@@ -27,11 +28,11 @@ pub fn function_value(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
   let owner = parent(e.name)
   var receiver = ""
   var name = e.name
-  let static = owner != "" and (b.bindings.contains(owner) or type_index(graph, resolve(graph, b.module, name: base_name(owner))) >= 0)
+  let static = owner != "" and (b.bindings.contains(owner) or type_index(graph, resolve(graph, ModuleId { path: b.module }, name: base_name(owner))) >= 0)
   if static:
     receiver = type_for(~w.types, owner, module: b.module, span: e.span, bindings: b.bindings)
     name = leaf(name)
-  let key = resolve(graph, b.module, name: base_name(name))
+  let key = resolve(graph, ModuleId { path: b.module }, name: base_name(name))
   let ids = if static then: graph.methods[base_name(name)] ?? Array<i32>() else: declarations(graph, key)
   let explicit = type_arguments(~w.types, b, raw: name, span: e.span)
   let expected = if base_name(want) == "#fn" then: type_args(want) else: Array<String>()
@@ -42,9 +43,9 @@ pub fn function_value(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
     let decl = graph.declarations.at(index)
     if decl.kind == "let":
       visibility(~w.types, decl, module: b.module, span: e.span)
-      let target = register(~w, index, bindings: Dict<String, String>())
+      let target = register(~w, declaration_id(index), bindings: Dict<String, String>())
       let result = result_type(~w, target)
-      return operation("constant", e.span, ty: result, target: target)
+      return operation("constant", e.span, ty: result, target: target.index)
     if decl.kind != "fn" and (not static or decl.kind != "requirement"):
       continue
     let options = potential(w.types, decl, receiver: receiver, static: static, module: b.module, qualifier: "", expected: expected)
@@ -116,9 +117,9 @@ pub fn function_value(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
   check_bounds(~w.types, chosen, span: e.span, bindings: selected)
   if w.types.diagnostics.len() > 0:
     return dead(e.span)
-  let target = register(~w, id, bindings: selected)
+  let target = register(~w, declaration_id(id), bindings: selected)
   let result = result_type(~w, target)
-  let item = w.targets.at(target)
+  let item = w.targets.at(target.index)
   var signature = Array<String>()
   var pos = 0
   for param in item.decl.params:
@@ -135,12 +136,12 @@ pub fn function_value(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
   let row = resolve_row(~w.types, item.decl.row, explicit: item.decl.explicit_row, module: item.decl.module, span: e.span, bindings: selected)
   if item.state == 0 and (row == "" or has_name(type_args(row), "open")):
     check_target(~w, target)
-  let inferred = value_row(row, w.functions.at(target).effects)
+  let inferred = value_row(row, w.functions.at(target.index).effects)
   let ty = compound(~w.types, "#fn", args: signature, row: inferred)
-  operation("closure", e.span, ty: ty, target: target)
+  operation("closure", e.span, ty: ty, target: target.index)
 
-pub fn result_type(~w: World, target: i32) -> String
-  let fun = w.targets.at(target)
+pub fn result_type(~w: World, target: FunctionId) -> String
+  let fun = w.targets.at(target.index)
   if fun.result == "" or fun.decl.kind == "let":
     return check_target(~w, target)
   fun.result

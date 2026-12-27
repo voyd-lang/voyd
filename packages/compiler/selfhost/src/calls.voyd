@@ -6,6 +6,7 @@ use src::context::{ Body, World, binding }
 use src::contracts::ambiguous_impl
 use src::dispatch::convert_value
 use src::function_values::{ indirect, type_arguments }
+use src::ids::{ ModuleId, SymbolId, declaration_id }
 use src::modules::{ resolve, type_index }
 use src::names::{ base_name, leaf, parent, type_args }
 use src::relations::receivers
@@ -38,7 +39,7 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
     fail(~w.types, span, code: "access", message: "Raw intrinsics are reserved for the trusted library")
     return dead(span)
   var request = false
-  var path = ""
+  var path = SymbolId { key: "" }
   var receiver = ""
   var static = false
   var first = unit(span)
@@ -54,17 +55,17 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
     labels.push("")
     hints.push(receiver)
   else:
-    path = resolve(w.types.graph, b.module, name: base_name(name))
+    path = resolve(w.types.graph, ModuleId { path: b.module }, name: base_name(name))
     let child = qualified_variant(~w.types, name, path: path, module: b.module, span: span, bindings: b.bindings)
     let nominal = type_index(w.types.graph, path)
     if child != "" or (nominal >= 0 and w.types.graph.declarations.at(nominal).kind == "variant"):
       return field_call(~w, ~b, e: e, want: want)
     let owner = parent(name)
-    let origin = if owner == "" then: -1 else: type_index(w.types.graph, resolve(w.types.graph, b.module, name: base_name(owner)))
+    let origin = if owner == "" then: -1 else: type_index(w.types.graph, resolve(w.types.graph, ModuleId { path: b.module }, name: base_name(owner)))
     if owner != "" and (b.bindings.contains(owner) or origin >= 0):
       if
         origin >= 0 and type_args(owner).len() == 0 and w.types.graph.declarations.at(origin).generics.names.len() > 0:
-          let base = nominal_key(w.types.graph, origin)
+          let base = nominal_key(w.types.graph, declaration_id(origin))
           receiver = if base_name(want) == base then: want else: base
         else:
           receiver = type_for(~w.types, owner, module: b.module, span: span, bindings: b.bindings)
@@ -86,7 +87,7 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
     else:
       if nominal >= 0:
         let decl = w.types.graph.declarations.at(nominal)
-        let base = nominal_key(w.types.graph, nominal)
+        let base = nominal_key(w.types.graph, declaration_id(nominal))
         if decl.generics.names.len() > 0 and type_args(name).len() == 0:
           receiver = if base_name(want) == base then: want else: base
         else:
@@ -109,7 +110,7 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
     qualifier = type_for(~w.types, parent(callee.name), module: b.module, span: span, bindings: b.bindings)
   let start = b.vars.len()
   let input = Arguments { first, written, labels, hints, setup: [], pack: None {} }
-  let query = Query { name, path, receiver, static, qualifier, explicit, dot: dot or request, request, span }
+  let query = Query { name, path: path.key, receiver, static, qualifier, explicit, dot: dot or request, request, span }
   var decision = resolve_call(~w, b, query: query, args: input)
   // An explicit trait qualifier chooses the implementation directly
   // when the witness is concrete. Erasing self would lose mutable access.
@@ -136,9 +137,9 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
     if name == "init" and static and nominal_object(w.types, receiver):
       return field_call(~w, ~b, e: e, want: want)
     let prefix_text = if receiver == "" then: "" else: type_text(receiver) + "."
-    let key = resolve(w.types.graph, b.module, name: name)
+    let symbol = resolve(w.types.graph, ModuleId { path: b.module }, name: name)
     let choices = named(w.types, b, name: name, receiver: receiver, static: static)
-    let alias = w.types.graph.operations.contains(key)
+    let alias = w.types.graph.operations.contains(symbol.key)
     if choices.is_empty() and not alias:
       fail(~w.types, span, code: "resolve", message: "Unknown function or method " + prefix_text + name)
       return dead(span)

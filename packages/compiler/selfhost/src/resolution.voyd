@@ -4,6 +4,7 @@
 use src::application::apply
 use src::arguments::{ Arguments, group, refine }
 use src::context::{ Body, World }
+use src::ids::{ SymbolId, declaration_id }
 use src::modules::{ declarations, type_index }
 use src::names::{ leaf, parent }
 use src::selection::{ Candidate, candidates, missing_candidate, named, potential }
@@ -26,10 +27,10 @@ pub fn resolve_call(~w: World, b: Body, { query: Query, args: Arguments }) -> De
   // operations compete on the visible arguments with ordinary functions.
   if query.receiver == "" and not query.dot:
     for path in w.types.graph.operations[query.path] ?? Array<String>():
-      let owner = type_index(w.types.graph, parent(path))
+      let owner = type_index(w.types.graph, SymbolId { key: parent(path) })
       if owner < 0:
         continue
-      let receiver = instantiate(~w.types, owner, args: [], span: query.span)
+      let receiver = instantiate(~w.types, declaration_id(owner), args: [], span: query.span)
       var operation = query
       operation.receiver = receiver
       operation.name = leaf(path)
@@ -79,7 +80,7 @@ fn collect(w: World, b: Body, ~errors: Array<Diagnostic>, {
   // A plain call already resolved its path when checking for constructors.
   // Only a receiver can add methods to the overload set.
   let ids = if not query.dot and not query.static:
-    declarations(w.types.graph, query.path)
+    declarations(w.types.graph, SymbolId { key: query.path })
   else:
     named(w.types, b, name: query.name, receiver: query.receiver, static: query.static)
   var options = direct(w.types, b, query: query, args: args, ids: ids)

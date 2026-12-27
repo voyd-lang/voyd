@@ -1,6 +1,7 @@
 //! Validate the linked type declarations even when they have no callers.
 //! Abstract parameters live only in the proof context. The emitted type
 //! table contains the concrete specializations requested by the program.
+use src::ids::declaration_id
 use src::names::{ base_name, primitive }
 use src::relations::{ Bindings, supported }
 use src::source::{ decimal, has_name }
@@ -36,7 +37,7 @@ pub fn validate_types(~types: Types) -> void
     var args = Array<String>()
     for name in d.generics.names:
       args.push(scope[name] ?? "never")
-    let id = instantiate(~trial, i, args: args, span: d.span)
+    let id = instantiate(~trial, declaration_id(i), args: args, span: d.span)
     if d.kind == "trait" and d.result != "":
       check_dependency(~trial, id, path: [])
   types.diagnostics = trial.diagnostics

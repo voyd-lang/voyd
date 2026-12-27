@@ -1,7 +1,8 @@
 //! Solve the interprocedural effect and access equations before checking
 //! row promises. A recursive call can discover a request after its caller
 //! has finished type checking. The same summaries supply the public ABI.
-use src::call_graph::{ Edge, solve }
+use src::call_graph::{ Edge, Seeds, activate, body, call_edge, empty_seeds, solve, source_vertex, target_vertex }
+use src::ids::{ FunctionId, ModuleId, function_id }
 use src::view::IR
 use src::context::{ Target, World }
 use src::contracts::requirement_scope
@@ -27,7 +28,7 @@ pub fn verify_effects(~w: World, verified: Array<Summary>) -> Array<Summary>
   // change previous calls, so recompute the full program in those cases.
   let scoped = w.prompts.len() > 0 or w.installations.len() > 0 or w.dispatches.len() > 0
   let prior = if scoped then: Array<Summary>() else: verified
-  var sources = Sources { edges: [], seeds: [] }
+  var sources = Sources { edges: [], seeds: empty_seeds() }
   var active = Array<bool>()
   if not scoped and prior.is_empty():
     sources = contributors(w, callbacks)
@@ -80,35 +81,35 @@ pub fn verify_effects(~w: World, verified: Array<Summary>) -> Array<Summary>
 // a handler. Keep all targets in scoped programs and in partial queries.
 // Otherwise, functions outside the reverse reachability of a potential
 // source have empty observable summaries, even in a recursive component.
-obj Sources { edges: Array<Edge>, seeds: Array<i32> }
+obj Sources { edges: Array<Edge>, seeds: Seeds }
 
 fn contributors(w: World, callbacks: Set<String>) -> Sources
   let n = w.functions.len()
-  var graph = Sources { edges: [], seeds: [] }
+  var graph = Sources { edges: [], seeds: empty_seeds() }
   for i in 0..<n:
     let target = w.targets.at(i)
     if target.decl.row.len() > 0:
-      graph.seeds.push(i)
+      activate(~graph.seeds, body(function_id(i)))
     for ty in target.params:
       if callbacks.contains(ty):
-        graph.seeds.push(i)
+        activate(~graph.seeds, body(function_id(i)))
         break
-    visit(~graph, w.functions.at(i).body, caller: i)
+    visit(~graph, w.functions.at(i).body, caller: function_id(i))
   graph
 
-fn visit(~graph: Sources, value: IR, { caller: i32 }) -> void
+fn visit(~graph: Sources, value: IR, { caller: FunctionId }) -> void
   let runtime = value.kind == "runtime"
   let op = value.name
   if value.kind == "call" or (runtime and (op == "constant" or op == "closure")):
-    graph.edges.push(Edge { caller, target: value.slot, indirect: false })
+    graph.edges.push(call_edge(caller, function_id(value.slot)))
   if value.row.len() > 0 or value.limit != "":
-    graph.seeds.push(caller)
+    activate(~graph.seeds, body(caller))
   if runtime:
     if op == "closure":
-      graph.seeds.push(value.slot)
-      graph.seeds.push(caller)
+      activate(~graph.seeds, body(function_id(value.slot)))
+      activate(~graph.seeds, body(caller))
     if op == "invoke" or op == "perform" or op == "resume":
-      graph.seeds.push(caller)
+      activate(~graph.seeds, body(caller))
   for arg in value.args:
     visit(~graph, arg, caller: caller)
 
@@ -154,8 +155,8 @@ fn infer(w: World, ids: Array<i32>, {
     if not dependencies.is_empty():
       var callers = Set<i32>()
       for edge in dependencies:
-        if changed.contains(edge.target):
-          callers.insert(edge.caller)
+        if changed.contains(target_vertex(edge).index):
+          callers.insert(source_vertex(edge).index)
       pending = []
       for id in ids:
         if callers.contains(id):
@@ -188,7 +189,7 @@ fn needs_analysis(w: World) -> bool
     if not row.is_empty() and row.at(0) != "#open":
       return true
   for site in w.dispatches:
-    if not w.types.graph.declarations.at(site.requirement).row.is_empty():
+    if not w.types.graph.declarations.at(site.requirement_index).row.is_empty():
       return true
   for ty in w.types.order:
     let row = row_spec(ty)
@@ -244,21 +245,21 @@ fn exported(g: Graph, d: Decl, { public: bool }) -> bool
     return d.visible and d.module == g.entry
   if d.hidden:
     return false
-  let owner = type_index(g, resolve(g, d.module, name: base_name(d.owner)))
+  let owner = type_index(g, resolve(g, ModuleId { path: d.module }, name: base_name(d.owner)))
   if owner < 0 or not g.declarations.at(owner).visible:
     return false
   if d.module != g.entry:
     var exposed = false
     for member in g.declarations:
       if member.kind == "use" and member.visible and member.module == g.entry:
-        let key = resolve(g, member.module, name: member.name)
+        let key = resolve(g, ModuleId { path: member.module }, name: member.name)
         if type_index(g, key) == owner:
           exposed = true
           break
     if not exposed:
       return false
   if d.trait_name != "":
-    let trait = type_index(g, resolve(g, d.module, name: base_name(d.trait_name)))
+    let trait = type_index(g, resolve(g, ModuleId { path: d.module }, name: base_name(d.trait_name)))
     if trait >= 0 and g.declarations.at(trait).visible:
       return false
   true

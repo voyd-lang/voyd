@@ -9,7 +9,7 @@ use src::binary::{ Runtime, unsigned }
 use src::emit::{ emit, encode_body, pack, vector }
 use src::metadata::site
 use src::segments::{ Flow, Segment, plan }
-use src::source_map::mark
+use src::source_map::{ WasmOffset, mark }
 use src::suspension::{ Transfers, platform }
 use src::view::FunctionView
 use src::wasm::{ Emitter, boxed, constant, has_value, helper, local, opcode, store, unbox }
@@ -160,5 +160,5 @@ fn transfer(~em: Emitter, ~out: ByteBuffer, { p: Flow, part: Segment, depth: i32
     helper(~out, rt, name: rt_push_frame())
   if rt.instrument and exit == "tail":
     helper(~out, rt, name: rt_leave())
-  mark(~em.locations, out.len(), span: value.span)
+  mark(~em.locations, WasmOffset { index: out.len() }, span: value.span)
   forward(~out, rt, name: name)

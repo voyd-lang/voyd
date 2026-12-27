@@ -1,5 +1,6 @@
 //! Build the reachable graph before binding imports. A cycle of function
 //! declarations is legal. Only syntax is reusable between builds.
+use src::ids::{ ModuleId, SymbolId }
 use src::imports::{ bind_imports, publish }
 use src::module_syntax::{ ParseCache, Reference, absolute, empty_cache, module_syntax }
 use src::names::{ after, base_name, parent, separator }
@@ -247,7 +248,12 @@ fn local_name(g: Graph, module: String, { name: String }) -> String
       return prelude
   key
 
-pub fn resolve(g: Graph, module: String, { name: String }) -> String
+// An empty key denotes a hidden or unreachable name. The empty module
+// path, by contrast, is a valid scope for generated declarations.
+pub fn resolve(g: Graph, module: ModuleId, { name: String }) -> SymbolId
+  SymbolId { key: resolve_path(g, module.path, name: name) }
+
+fn resolve_path(g: Graph, module: String, { name: String }) -> String
   let cut = separator(name, first: true)
   if cut < 0:
     if name == "self":
@@ -261,7 +267,7 @@ pub fn resolve(g: Graph, module: String, { name: String }) -> String
     return local_name(g, module, name: name)
   let root = g.roots[module] ?? "src"
   let first = part(name, start: 0, end: cut)
-  var scope = resolve(g, module, name: first)
+  var scope = resolve_path(g, module, name: first)
   var rest = after(name, cut + 2)
   if first == "pkg":
     let stop = separator(rest, first: true)
@@ -292,8 +298,10 @@ pub fn resolve(g: Graph, module: String, { name: String }) -> String
     rest = after(rest, stop + 2)
   ""
 
-pub fn declarations(g: Graph, key: String) -> Array<i32>
-  g.symbols[key] ?? Array<i32>()
+// Tables are packed. A failed lookup is -1 here and must be resolved
+// before constructing a DeclarationId or registering a specialization.
+pub fn declarations(g: Graph, symbol: SymbolId) -> Array<i32>
+  g.symbols[symbol.key] ?? Array<i32>()
 
-pub fn type_index(g: Graph, key: String) -> i32
-  g.type_symbols[key] ?? -1
+pub fn type_index(g: Graph, symbol: SymbolId) -> i32
+  g.type_symbols[symbol.key] ?? -1

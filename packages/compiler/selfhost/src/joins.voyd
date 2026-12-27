@@ -3,6 +3,7 @@
 //! pairwise join would reject some valid programs or depend on order.
 use src::context::{ Body, World }
 use src::dispatch::convert_value
+use src::ids::local_slot
 use src::names::base_name
 use src::source::{ Span, has_name }
 use src::type_text::type_list
@@ -55,7 +56,7 @@ fn common_type(~w: World, b: Body, { choices: Array<String>, span: Span }) -> St
     var scope = b
     for actual in choices:
       if actual != target:
-        let input = get_slot(span, 0, ty: actual)
+        let input = get_slot(span, local_slot(0), ty: actual)
         convert_value(~trial, ~scope, value: input, expected: target)
         if not trial.types.diagnostics.is_empty():
           break

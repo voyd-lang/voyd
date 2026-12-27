@@ -2,6 +2,7 @@
 //! Inline the borrowed body and save the pending value before branching.
 //! For a potentially trapping body, arm a panic-only cleanup and disarm
 //! it before the ordinary call. A panic in cleanup then sees its parent.
+use src::ids::local_slot
 use src::optimize::promote_locals
 use src::source::has_name
 use src::view::{ FunctionView, IR, ProgramCodegenView, dead, get_slot, ir, operation, sequence, set_slot, unit }
@@ -78,7 +79,7 @@ fn capture(~f: FunctionView, ~steps: Array<IR>, closure: IR) -> Array<IR>
     if arg.kind == "get":
       captures.push(arg)
     else:
-      let slot = f.params.len() + f.locals.len()
+      let slot = local_slot(f.params.len() + f.locals.len())
       f.locals.push(arg.ty)
       steps.push(set_slot(slot, arg))
       captures.push(get_slot(arg.span, slot, ty: arg.ty))
@@ -107,7 +108,7 @@ fn finish(~f: FunctionView, body: IR, { cleanup: IR }) -> IR
     return body
   if not has_value(body.ty):
     return sequence([body, cleanup], body.span)
-  let slot = f.params.len() + f.locals.len()
+  let slot = local_slot(f.params.len() + f.locals.len())
   f.locals.push(body.ty)
   sequence([set_slot(slot, body), cleanup, get_slot(body.span, slot, ty: body.ty)], body.span)
 

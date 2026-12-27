@@ -1,6 +1,7 @@
 //! The checked program is the only language input to the Wasm emitter.
 //! Slots and call targets are resolved, including mutable places. A runtime
 //! operation carries its specialization and field tokens explicitly.
+use src::ids::LocalSlot
 use src::source::Span
 use src::types::TypeInfo
 
@@ -33,11 +34,11 @@ pub fn sequence(items: Array<IR>, span: Span) -> IR
     return items.at(0)
   ir("block", span, ty: items.at(items.len() - 1).ty, args: items)
 
-pub fn get_slot(span: Span, slot: i32, { ty: String }) -> IR
-  ir("get", span, ty: ty, slot: slot)
+pub fn get_slot(span: Span, slot: LocalSlot, { ty: String }) -> IR
+  ir("get", span, ty: ty, slot: slot.index)
 
-pub fn set_slot(slot: i32, value: IR) -> IR
-  ir("set", value.span, slot: slot, args: [value])
+pub fn set_slot(slot: LocalSlot, value: IR) -> IR
+  ir("set", value.span, slot: slot.index, args: [value])
 
 pub fn read_place(place: IR, ty: String) -> IR
   operation("read", place.span, ty: ty, args: [place])

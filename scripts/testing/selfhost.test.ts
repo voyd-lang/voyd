@@ -108,6 +108,116 @@ it("forwards scalar callbacks through eligible helpers", () =>
 it("links runtime strings with and without token relocations", () =>
   runtimeStrings(stage.module, stage.normal));
 
+it("keeps compiler IDs, graph vertices and source coordinates distinct", async () => {
+  const compiler = await loadSelfHostedCompiler(stage.rebuilt);
+  const files = Object.fromEntries(
+    ["ids", "call_graph", "source"].map((name) => [
+      name + ".voyd",
+      readFileSync(
+        join(root, "packages/compiler/selfhost/src", name + ".voyd"),
+        "utf8",
+      ),
+    ]),
+  );
+  const imports = `use src::ids::all
+use src::call_graph::{ activate, body, edge, empty_seeds, family_vertex, solve }
+use src::source::{ ByteOffset, Utf16Offset, position_at, source_span, text_slice }
+`;
+  for (const [expected, actual] of [
+    ["FunctionId", "LocalSlot { index: 0 }"],
+    ["VertexId", "FunctionId { index: 0 }"],
+    ["DeclarationId", "TypeId { index: 0 }"],
+    ["FunctionId", "DeclarationId { index: 0 }"],
+    ["ModuleId", 'SymbolId { key: "a" }'],
+    ["Utf16Offset", "ByteOffset { index: 0 }"],
+  ] as const) {
+    const analysis = await compiler.analyze({
+      files,
+      source:
+        imports +
+        `fn wrong() -> ${expected} = ${actual}\npub fn main() -> i32 = 0`,
+    });
+    expect(analysis.diagnostics[0]).toMatchObject({
+      phase: "type",
+      message: expect.stringMatching(
+        new RegExp(expected + ".*" + actual.split(" ")[0]),
+      ),
+    });
+  }
+
+  const source =
+    imports +
+    `
+fn label(scope: ModuleId) -> SymbolId
+  SymbolId { key: scope.path + "::value" }
+
+fn checked(index: i32) -> TypeId
+  assert(index >= 0)
+  TypeId { index }
+
+pub fn main() -> i32
+  let name = label(ModuleId { path: "src" })
+  assert(name.key == "src::value")
+  let caller = function_id(0)
+  let target = function_id(1)
+  var vertices = Dict<i32, i32>()
+  let family = family_vertex(~vertices, -1, functions: 2)
+  assert(family.index == 2)
+  assert(family_vertex(~vertices, -1, functions: 2).index == 2 and vertices.len() == 1)
+  var seeds = empty_seeds()
+  activate(~seeds, body(target))
+  let graph = solve([edge(body(caller), family, indirect: true), edge(family, body(target))], seeds, functions: 2, size: 3)
+  assert(graph.at(0) and graph.at(1) and graph.at(2))
+  let witness: Eq<FunctionId> = caller
+  assert(witness.eq(other: FunctionId { index: 0 }))
+  var slots = Dict<FunctionId, LocalSlot>()
+  slots[caller] = local_slot(41)
+  slots[target] = local_slot(7)
+  let slot = slots[FunctionId { index: 0 }] ?? panic("missing slot")
+
+  let text = "π🍏x"
+  let bytes = text.to_bytes()
+  assert(position_at(bytes, ByteOffset { index: -1 }) is None)
+  assert(position_at(bytes, ByteOffset { index: 1 }) is None)
+  assert(position_at(bytes, ByteOffset { index: 3 }) is None)
+  assert(position_at(bytes, ByteOffset { index: 8 }) is None)
+  let begin = ByteOffset { index: 2 }
+  let end = ByteOffset { index: 6 }
+  assert(text_slice(text, begin, end: end) == "🍏")
+  let a = position_at(bytes, begin) ?? panic("missing start")
+  let b = position_at(bytes, end) ?? panic("missing end")
+  let span = source_span("test", a, end: b)
+  assert(span.start == 1 and span.end == 3)
+  checked(1)
+  checked(slot.index).index + 1`;
+  for (const optimizationLevel of ["none", "voyd"] as const) {
+    const result = await compiler.compile({
+      files,
+      source,
+      optimizationLevel,
+      emitWasmText: optimizationLevel === "voyd",
+    });
+    if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
+    await expect(result.run({ entryName: "main" })).resolves.toBe(42);
+    if (!result.wasmText) continue;
+    const body = (name: string) =>
+      result
+        .wasmText!.split("\n (func ")
+        .find((fn) => fn.split("\n", 1)[0]?.includes("::" + name + " "));
+    const graph = body("call_graph::components");
+    expect(body("call_graph::family_vertex")?.split("\n", 1)[0]).toContain(
+      "(result i32)",
+    );
+    expect(body("call_graph::family_vertex")).not.toContain("struct.new");
+    expect(graph).toContain("call $array.append.i32");
+    expect(graph).toContain("call $array.item.i32");
+    expect(graph).not.toMatch(/struct.new|array\.(?:append|item)\.eqref/);
+    expect(body("checked")?.split("\n", 1)[0]).toContain("(result i32)");
+    expect(body("label")).toBeDefined();
+    expect(body("label")).not.toContain("struct.new");
+  }
+});
+
 it("rechecks reused modules and reports UTF-16 source spans", async () => {
   const { rebuilt, measured } = stage;
   // A changed input must be rechecked even when the module is reused.
@@ -592,6 +702,7 @@ async function incrementalBuilds(stage: string) {
   // the suffix by even one UTF-16 unit requires fresh source positions.
   const middle = (literal: string, doc: string) =>
     [
+      "/// é🍏",
       "fn first() -> i32 = 42",
       `fn text() -> String = "${literal}"`,
       "/// " + doc,
@@ -605,8 +716,14 @@ async function incrementalBuilds(stage: string) {
   let previous = before.analysis.modules[main]!.declarations;
   for (const [literal, doc, reusedDeclarations] of [
     ["é", "before", 3],
-    ["é", "change", 2],
+    // Shared UTF-8 prefixes inside a scalar must not become restarts.
+    ["ë", "before", 3],
+    ["中", "before", 3],
+    ["a", "change", 2],
     ["🍎", "change", 1],
+    // A shifted suffix is no longer reusable from the original buffer.
+    ["🍏", "change", 1],
+    ["πx", "change", 1],
   ] as const) {
     const result = await compare({
       source: middle(literal, doc),
@@ -735,6 +852,14 @@ async function borrowChecks(stage: string) {
 fn change(~d: Dict<i32, i32>) -> i32
   d.set(0, 8)
   0
+obj Index { value: i32 }
+fn lookup(d: Dict<i32, i32>, key: Index) -> i32 = d[key.value] ?? -1
+pub fn wrapped_key() -> i32
+  var d = Dict<i32, i32>().set(0, 2)
+  let a = lookup(d, Index { value: 0 })
+  d.set(0, 4)
+  let b = lookup(d, Index { value: change(~d) })
+  a * 100 + b * 10 + (d[0] ?? 0)
 pub fn observe(flag: bool) -> i32
   var d = Dict<i32, i32>().set(0, 2)
   let keys = [0]
@@ -901,6 +1026,10 @@ pub fn packed(source: Array<i32>) -> bool
   expect(
     await result.measure({ entryName: "observe", args: [true] }),
   ).toMatchObject({
+    value: 248,
+    fullTableCopies: 1,
+  });
+  expect(await result.measure({ entryName: "wrapped_key" })).toMatchObject({
     value: 248,
     fullTableCopies: 1,
   });

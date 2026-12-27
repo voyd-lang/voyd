@@ -1,6 +1,7 @@
 //! Fuse immediate optional elimination and traversal of the intrinsic
 //! cursor. Run before suspension planning so the ordinary frame liveness
 //! rules cover a suspended index, fallback, or loop body.
+use src::ids::local_slot
 use src::names::{ base_name, integer_type, type_args }
 use src::source::{ Span, has_name }
 use src::view::{ FunctionView, IR, ProgramCodegenView, get_slot, ir, operation, select, sequence, set_slot }
@@ -52,7 +53,7 @@ fn reads(s: Scope, slot: i32) -> i32
   s.reads.at(slot)
 
 fn save(~s: Scope, ~items: Array<IR>, { value: IR }) -> IR
-  let slot = s.params + s.locals.len()
+  let slot = local_slot(s.params + s.locals.len())
   s.locals.push(value.ty)
   items.push(set_slot(slot, value))
   get_slot(value.span, slot, ty: value.ty)
@@ -118,7 +119,7 @@ obj Projection { slot: i32, element: String, left: i32 }
 fn project(~p: Projection, node: IR) -> IR
   if intrinsic(node, "field") and node.ty == p.element and (node.labels[0] ?? "") == "value" and is_slot(node.args.at(0), p.slot):
     p.left -= 1
-    return get_slot(node.span, p.slot, ty: p.element)
+    return get_slot(node.span, local_slot(p.slot), ty: p.element)
   if node.args.is_empty():
     return node
   let before = p.left
@@ -195,7 +196,7 @@ fn lookup(~s: Scope, node: IR, { binding: IR, branch: IR }) -> IR
     pop: operation("array_nonempty", span, ty: "bool", args: [operand])
     dict: ir("binary", span, name: ">=", ty: "bool", args: [operand, ir("literal", span, ty: "i32", name: "0")])
     else: operation("array_in_bounds", span, ty: "bool", args: args)
-  let yes = sequence([set_slot(binding.slot, load), result], success.span)
+  let yes = sequence([set_slot(local_slot(binding.slot), load), result], success.span)
   items.push(select(condition, branch.span, yes: yes, no: fallback, ty: branch.ty))
   sequence(items, node.span)
 
@@ -255,16 +256,16 @@ fn traversal(~s: Scope, node: IR, { binding: IR, loop: IR }) -> IR
   let cursor = if range then: owner else: save(~s, ~items, value: ir("literal", span, ty: "i32", name: "0"))
   let load = if range then: cursor else: snapshot_item("array_item", span, element: element, args: [owner, cursor])
   let one = ir("literal", span, ty: cursor.ty, name: "1", bits: 1i64)
-  var advance = set_slot(cursor.slot, ir("binary", span, name: "wrapping_add", ty: cursor.ty, args: [cursor, one]))
+  var advance = set_slot(local_slot(cursor.slot), ir("binary", span, name: "wrapping_add", ty: cursor.ty, args: [cursor, one]))
   var condition = ir("binary", span, name: "<", ty: "bool", args: [cursor, limit])
   // Do not advance past the largest integer at an inclusive end.
   if range and source.labels.at(0) == "inclusive":
     condition.name = "<="
     condition = save(~s, ~items, value: condition)
-    let stop = set_slot(condition.slot, ir("literal", span, ty: "bool", name: "false"))
+    let stop = set_slot(local_slot(condition.slot), ir("literal", span, ty: "bool", name: "false"))
     let last = ir("binary", span, name: "==", ty: "bool", args: [cursor, limit])
     advance = select(last, span, yes: stop, no: advance, ty: "void")
-  var steps = [set_slot(item.slot, load), advance]
+  var steps = [set_slot(local_slot(item.slot), load), advance]
   steps.extend(rest)
   items.push(ir("while", span, args: [condition, sequence(steps, body.span)]))
   sequence(items, node.span)

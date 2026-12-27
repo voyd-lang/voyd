@@ -1,6 +1,7 @@
 //! Extract a public API from the same declarations and bindings as the
 //! compiler. A dependency contributes only its exported names reached from
 //! the entry. Neither function bodies nor constant values are part of a header.
+use src::ids::{ ModuleId, SymbolId }
 use src::modules::{ Graph, declarations, exported_member, resolve, type_index }
 use src::names::{ base_name, primitive }
 use src::source::{ Diagnostic, Span, join_text, part, prefix }
@@ -46,10 +47,10 @@ fn visit(~api: Api, index: Index, { module: String, id: String }) -> void
       let data = member("mod", name, signature: "pub mod " + name, doc: g.docs[key] ?? "")
       items.push(Item { declaration: data, members: [] })
     else:
-      for target in declarations(g, key):
+      for target in declarations(g, SymbolId { key }):
         items.push(describe(index, target, name: name))
       for operation in g.operations[key] ?? Array<String>():
-        for target in declarations(g, operation):
+        for target in declarations(g, SymbolId { key: operation }):
           items.push(describe(index, target, name: name))
   items.extend(index.standalone[module] ?? Array<Item>())
   api.modules.push(Section { id, doc: g.docs[module] ?? "", items })
@@ -73,7 +74,7 @@ fn describe(index: Index, target: i32, { name: String }) -> Item
   if d.kind == "union":
     let owner = d.module + "::" + d.name
     for label in d.body.labels:
-      let id = type_index(g, owner + "::" + label)
+      let id = type_index(g, SymbolId { key: owner + "::" + label })
       if id >= 0:
         members.push(variant(index, g.declarations.at(id)))
   if d.kind == "trait":
@@ -107,7 +108,7 @@ fn extension(~index: Index, id: i32) -> void
   let name = base_name(d.owner)
   if prefix(name, "#"):
     return
-  let owner = type_index(g, resolve(g, d.module, name: name))
+  let owner = type_index(g, resolve(g, ModuleId { path: d.module }, name: name))
   let visible = if owner >= 0 then: g.declarations.at(owner).visible else: primitive(name)
   var methods = Array<Member>()
   var i = id + 1

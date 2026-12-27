@@ -1,4 +1,5 @@
 use src::flow::{ Flow, empty_flow }
+use src::ids::{ DeclarationId, FunctionId, LocalSlot, function_id, local_slot }
 use src::names::{ base_name, includes_type, scalar, type_args }
 use src::source::{ Span, decimal, has_name, join_text }
 use src::syntax::{ Decl, Expr, Parameter }
@@ -27,7 +28,7 @@ pub obj Target {
 }
 
 pub obj Dispatch {
-  trait_id: String, requirement: i32, bindings: Dict<String, String>, span: Span,
+  trait_id: String, requirement_index: i32, bindings: Dict<String, String>, span: Span,
   params: Array<String>,
   table: DispatchTable, checked: i32
 }
@@ -90,17 +91,17 @@ pub fn local_value(local: Local, span: Span) -> IR
     return read_place(slot, local.ty)
   slot
 
-pub fn allocate(~body: Body, ty: String) -> i32
+pub fn allocate(~body: Body, ty: String) -> LocalSlot
   let slot = body.params + body.locals.len()
   body.locals.push(ty)
-  slot
+  local_slot(slot)
 
 pub fn save(~body: Body, ~items: Array<IR>, { value: IR }) -> IR
-  let index = allocate(~body, value.ty)
+  let slot = allocate(~body, value.ty)
   if not body.flow.handlers.is_empty():
-    body.flow.sources[index] = value
-  items.push(set_slot(index, value))
-  get_slot(value.span, index, ty: value.ty)
+    body.flow.sources[slot.index] = value
+  items.push(set_slot(slot, value))
+  get_slot(value.span, slot, ty: value.ty)
 
 pub fn snapshot(value: IR) -> IR
   if scalar(value.ty) or base_name(value.ty) == "#fn" or value.ty == "void" or value.ty == "never" or value.ty == "$place" or value.ty == "String" or value.ty == "Bytes":
@@ -176,11 +177,11 @@ pub fn declare_local(~w: World, ~body: Body, {
     if id >= 0 and w.targets.at(id).origin >= 0:
       for param in w.targets.at(id).decl.params:
         if param.initial.kind != "missing":
-          body.flow.callables[slot] = id
+          body.flow.callables[slot.index] = id
           break
   if closure or not body.flow.handlers.is_empty():
-    body.flow.sources[slot] = initial
-  body.vars.push(Local { name, ty, slot, mutable, span })
+    body.flow.sources[slot.index] = initial
+  body.vars.push(Local { name, ty, slot: slot.index, mutable, span })
   set_slot(slot, initial)
 
 pub fn parameter_type(~types: Types, param: Parameter, {
@@ -199,7 +200,8 @@ pub fn parameter_type(~types: Types, param: Parameter, {
     return library_type(~types, "Optional", args: [ty], span: param.span)
   ty
 
-pub fn register(~w: World, index: i32, { bindings: Dict<String, String>, exports: Array<String> = [] }) -> i32
+pub fn register(~w: World, declaration: DeclarationId, { bindings: Dict<String, String>, exports: Array<String> = [] }) -> FunctionId
+  let index = declaration.index
   let decl = w.types.graph.declarations.at(index)
   // A declaration index alone identifies a non-specialized call.
   // Keep the textual key for type arguments and concrete receivers.
@@ -209,7 +211,7 @@ pub fn register(~w: World, index: i32, { bindings: Dict<String, String>, exports
   if plain:
     let target = w.monomorphic[index] ?? -1
     if target >= 0:
-      return target
+      return function_id(target)
   else:
     for name in decl.generics.names:
       let arg = bindings[name] ?? ""
@@ -221,7 +223,7 @@ pub fn register(~w: World, index: i32, { bindings: Dict<String, String>, exports
     key = decimal(index) + ":" + join_text(args, ",")
     let target = w.indices[key] ?? -1
     if target >= 0:
-      return target
+      return function_id(target)
   // A recursive edge may change specialization. Stop a growing chain
   // before constructing an unbounded family of ever deeper types.
   if decl.generics.names.len() > 0:
@@ -238,7 +240,7 @@ pub fn register(~w: World, index: i32, { bindings: Dict<String, String>, exports
             break
         if growth >= 5:
           fail(~w.types, decl.span, message: "Unbounded recursive specialization of " + decl.name)
-          return cursor
+          return function_id(cursor)
       cursor = w.parents.at(cursor)
   var params = Array<String>()
   for param in decl.params:
@@ -258,12 +260,12 @@ pub fn register(~w: World, index: i32, { bindings: Dict<String, String>, exports
   let target = Target { origin: index, boundary: local_scope(), decl, bindings: scope, params, result: output, exports, state: 0, flow: empty_flow() }
   let id = enqueue(~w, target)
   if plain:
-    w.monomorphic[index] = id
+    w.monomorphic[index] = id.index
   else:
-    w.indices[key] = id
+    w.indices[key] = id.index
   id
 
-pub fn enqueue(~w: World, target: Target) -> i32
+pub fn enqueue(~w: World, target: Target) -> FunctionId
   let index = w.targets.len()
   let d = target.decl
   let id = "$fn." + decimal(index) + "." + d.name
@@ -279,7 +281,7 @@ pub fn enqueue(~w: World, target: Target) -> i32
     id, name: debug_name(d), exports: target.exports, span: d.span, params, locals: [],
     result: target.result, effects: [], suspending: false, body: unit(d.span)
   })
-  index
+  function_id(index)
 
 fn debug_name(d: Decl) -> String
   var name = d.module

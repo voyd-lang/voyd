@@ -5,7 +5,7 @@ use src::metadata::{ Metadata, intern, panic_site }
 use src::names::scalar
 use src::storage::Storage
 use src::source::{ Diagnostic, Span, error }
-use src::source_map::{ Locations, mark }
+use src::source_map::{ Locations, WasmOffset, mark }
 
 pub obj Emitter {
   runtime: Runtime, meta: Metadata, storage: Storage, diagnostics: Array<Diagnostic>,
@@ -81,7 +81,7 @@ pub fn checked(~em: Emitter, ~out: ByteBuffer, { site: i32, span: Span, message:
   out.push(64)
   constant(~out, site)
   constant(~out, token)
-  mark(~em.locations, out.len(), span: span)
+  mark(~em.locations, WasmOffset { index: out.len() }, span: span)
   helper(~out, em.runtime, name: rt_fail())
   out.push(0)
   out.push(11)

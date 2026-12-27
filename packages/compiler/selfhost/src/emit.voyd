@@ -16,7 +16,7 @@ use src::storage::{ constructor, direct_tag, accessor, skip_snapshot }
 use src::scalar::{ arithmetic, bit_unary, checked_offset, convert }
 use src::source::prefix
 use src::names::integer_type
-use src::source_map::mark
+use src::source_map::{ WasmOffset, mark }
 use src::view::{ FunctionView, IR }
 use src::wasm::{
   Emitter, boxed, checked, constant, failed, has_value, helper, local, long, opcode, store, temporary,
@@ -119,7 +119,7 @@ pub fn emit(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool 
   if kind == "helper":
     for arg in args:
       emit(~em, ~out, value: arg, depth: depth)
-    mark(~em.locations, out.len(), span: value.span)
+    mark(~em.locations, WasmOffset { index: out.len() }, span: value.span)
     helper(~out, em.runtime, name: value.name)
     return
   if kind == "vector":
@@ -256,7 +256,7 @@ pub fn emit(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool 
       return
     if call == 18 and em.runtime.instrument:
       helper(~out, em.runtime, name: rt_leave())
-    mark(~em.locations, out.len(), span: value.span)
+    mark(~em.locations, WasmOffset { index: out.len() }, span: value.span)
     opcode(~out, call, operand: em.runtime.function_count + value.slot)
     if ty == "never":
       out.push(0)
@@ -273,12 +273,12 @@ pub fn emit(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool 
       return
     emit(~em, ~out, value: right, depth: depth)
     // Checked arithmetic and conversions mark their panic calls separately.
-    mark(~em.locations, out.len(), span: value.span, call: false)
+    mark(~em.locations, WasmOffset { index: out.len() }, span: value.span, call: false)
     arithmetic(~em, ~out, value: value, ty: left.ty)
     return
   if kind == "convert":
     emit(~em, ~out, value: args.at(0), depth: depth)
-    mark(~em.locations, out.len(), span: value.span, call: false)
+    mark(~em.locations, WasmOffset { index: out.len() }, span: value.span, call: false)
     if value.name == "reinterpret":
       return
     convert(~em, ~out, from: args.at(0).ty, to: ty, span: value.span)
@@ -405,7 +405,7 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
     constant(~out, site(~em.meta, value))
     emit(~em, ~out, value: args.at(0), depth: depth)
     constant(~out, if value.types.is_empty() then: 0 else: intern(~em.meta, value.types.at(0)))
-    mark(~em.locations, out.len(), span: value.span)
+    mark(~em.locations, WasmOffset { index: out.len() }, span: value.span)
     helper(~out, rt, name: rt_trait_receiver())
     unbox(~out, rt, ty: ty)
     return
@@ -519,7 +519,7 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
     failed(~em, value.span, message: "Unsupported runtime operation " + op)
     return
   pack(~em, ~out, args: args, depth: depth)
-  mark(~em.locations, out.len(), span: value.span)
+  mark(~em.locations, WasmOffset { index: out.len() }, span: value.span)
   helper(~out, rt, name: rt_operation(op))
   unbox(~out, rt, ty: ty)
 

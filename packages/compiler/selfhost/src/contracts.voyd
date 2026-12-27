@@ -7,6 +7,7 @@ use src::context::{ Target, World }
 use src::expansion::finite_types
 use src::flow::changed_by
 use src::identifiers::is_identifier
+use src::ids::{ ModuleId, SymbolId }
 use src::modules::{ Graph, resolve, type_index }
 use src::names::{
   after, applied, base_name, bind_names, encode_label, includes_type, substitute, type_args
@@ -134,16 +135,16 @@ fn implementation(~types: Types, index: i32, { previous: Array<i32> }) -> void
     if overlap(types, impl, other: other):
       fail(~types, impl.span, code: "trait", message: "Overlapping implementations of " + type_text(impl.trait_name) + " for " + type_text(impl.owner))
       return
-  var origin = type_index(g, resolve(g, impl.module, name: base_name(impl.trait_name)))
+  var origin = type_index(g, resolve(g, ModuleId { path: impl.module }, name: base_name(impl.trait_name)))
   if origin >= 0 and g.declarations.at(origin).kind == "type":
-    origin = type_index(g, base_name(trait))
+    origin = type_index(g, SymbolId { key: base_name(trait) })
   if origin < 0 or g.declarations.at(origin).kind != "trait":
     fail(~types, impl.span, code: "trait", message: "Expected a trait, found " + type_text(impl.trait_name))
     return
   let declaration = g.declarations.at(origin)
   let bindings = bind_names(declaration.generics.names, type_args(trait))
   if g.trusted.contains(declaration.module):
-    let local = type_index(g, base_name(owner))
+    let local = type_index(g, SymbolId { key: base_name(owner) })
     if local < 0 or g.trusted.contains(g.declarations.at(local).module):
       fail(~types, impl.span, code: "trait", message: "A foreign trait implementation must be owned by a local nominal type")
       return
@@ -244,7 +245,7 @@ pub fn visibility(~types: Types, d: Decl, { module: String, span: Span }) -> voi
   if d.module == module or d.owner == "" or d.visible or g.trusted.contains(d.module):
     return
   let owner = if d.trait_name == "" then: d.owner else: d.trait_name
-  let origin = type_index(g, resolve(g, d.module, name: base_name(owner)))
+  let origin = type_index(g, resolve(g, ModuleId { path: d.module }, name: base_name(owner)))
   if d.hidden or (origin >= 0 and not g.declarations.at(origin).visible):
     fail(~types, span, code: "access", message: "Method " + d.name + " on " + type_text(owner) + " is private")
 

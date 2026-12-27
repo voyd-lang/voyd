@@ -1,6 +1,7 @@
 //! Keep scalar callbacks in native lanes across tail calls. The general
 //! closure and all ordinary calls retain their original representations.
 use src::callback_shape::{ Layout, Shape, layout }
+use src::ids::local_slot
 use src::source::decimal
 use src::suspension::HostCallback
 use src::types::TypeInfo
@@ -122,7 +123,7 @@ fn rewrite(~v: Variants, ~budget: Budget, ~s: Scope, {
         Some { value: field }:
           if field.slot < 0:
             return None {}
-          return Some { value: get_slot(node.span, s.input + field.slot, ty: node.ty) }
+          return Some { value: get_slot(node.span, local_slot(s.input + field.slot), ty: node.ty) }
         None: void
     if node.kind == "get" or node.kind == "set":
       if node.slot == s.input:
@@ -191,12 +192,12 @@ fn unpack(~s: Scope, value: IR, { shape: Shape }) -> IR
   var steps = Array<IR>()
   let first = s.params + s.locals.len()
   for arg in value.args:
-    steps.push(set_slot(s.params + s.locals.len(), arg))
+    steps.push(set_slot(local_slot(s.params + s.locals.len()), arg))
     s.locals.push(arg.ty)
   var lanes = Array<IR>()
   for i in 0..<shape.fields.len():
     let field = shape.fields.at(i)
-    let owner = get_slot(value.span, first + i, ty: field.ty)
+    let owner = get_slot(value.span, local_slot(first + i), ty: field.ty)
     flatten(~lanes, owner, shape: field)
   steps.push(ir("lanes", value.span, args: lanes, ty: "$lanes"))
   sequence(steps, value.span)

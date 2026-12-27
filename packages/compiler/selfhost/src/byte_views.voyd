@@ -1,6 +1,7 @@
 //! An immutable Bytes local used only for reads can hold the backing
 //! array, start and length. Never cache the bytes themselves. The host
 //! may still write through a reference to that array.
+use src::ids::local_slot
 use src::source::has_name
 use src::view::{ FunctionView, IR, get_slot }
 
@@ -71,7 +72,7 @@ fn rewrite(offsets: Dict<i32, i32>, node: IR) -> IR
     let offset = offsets[node.args.at(0).slot] ?? -1
     if offset >= 0:
       if node.name == "bytes_len":
-        return get_slot(node.span, offset + 1, ty: "i32")
+        return get_slot(node.span, local_slot(offset + 1), ty: "i32")
       value.slot = offset
   if node.kind == "set" and offsets.contains(node.slot):
     value.kind = "byte_view"

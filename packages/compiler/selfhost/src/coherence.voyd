@@ -2,6 +2,7 @@
 //! and the trait equal. Neither declaration is privileged. Open their
 //! parameters in separate namespaces before unification.
 use src::alternatives::{ Choice, can_cover, insert_choice }
+use src::ids::SymbolId
 use src::modules::type_index
 use src::names::{ after, base_name, field_key, includes_type, row_spec, substitute, type_args }
 use src::relations::{ Bindings, pattern, supported }
@@ -203,7 +204,7 @@ fn open_type(ty: String) -> bool = ty.contains("$L.") or ty.contains("$R.")
 
 fn satisfies(types: Types, target: String, { constraint: String }) -> bool
   let g = types.graph
-  let index = type_index(g, base_name(target))
+  let index = type_index(g, SymbolId { key: base_name(target) })
   if index < 0:
     return supported(types, target, required: constraint)
   let decl = g.declarations.at(index)
@@ -251,5 +252,5 @@ fn compatible(types: Types, value: String, { other: String }) -> bool
   x == "#fn" and y == "#fn"
 
 fn constraint_type(types: Types, name: String) -> bool
-  let i = type_index(types.graph, name)
+  let i = type_index(types.graph, SymbolId { key: name })
   name == "#record" or (i >= 0 and types.graph.declarations.at(i).kind == "trait")

@@ -22,6 +22,16 @@ Both current paths use one contiguous 200,000-byte i32 element payload on each e
 
 An isolated compiler build replaced the call graph's DFS postorder list with `Array<VertexId>`, where `VertexId` holds one i32. Reverse indexed reads replaced destructive pops. Both appends and reads used i32 helpers and the component walk contained no struct construction. That variant rebuilt itself byte for byte and reproduced the unmodified compiler. Its SHA-256 was `a8af8ebaf9511c453a40c4b992171a510b0572050ca2a4833a3a3f835bcac300`. The trial did not change the bootstrapping sources.
 
+### Compiler IDs and coordinates (V-526)
+
+The compiler now uses the postorder representation above. The [self-host tests](../../../../scripts/testing/selfhost.test.ts) check that its inner walk uses i32 append and read helpers with no record construction. The separate family lookup accepts negative family keys, returns an i32 vertex and uses both packed columns of `Dict<i32, i32>`. A general dictionary of nominal keys and values keeps its record layout for equality, hashing and dispatch. A private wrapper around a String can use the existing Wasm reference directly.
+
+On the [frozen compiler workload](../selfhost-regression/README.md), the V-524 reference executed 9,187,319 WasmGC constructions. The V-523 pin executed 9,256,480 and this build executed 9,201,955. Full table copies stayed at 5,415. The compiler accounts for 150,499 copied entries versus 149,773 at V-524. The runtime objects are unchanged from the pin.
+
+On the reference machine, the initial three-round comparison reported 259.92 ms for a full compile and 195.55 ms for an edit, over the timing limits. Alternating the pinned and changed producers on that same input for 15 measured pairs after five warmups gave median paired changes of +0.5% full and −0.6% edit. A separate repeat of the standard gate passed all compiler metrics at 242.99 ms full and 179.77 ms edit against 235.94 and 175.85 ms. The measurements show timing variation across runs. No threshold or reference changed.
+
+An early version passed each key through a function call. The borrow analysis conservatively copied the graph before evaluating the call, raising full table copies to 10,448. Constructing IDs directly and checking every record initializer for writes restored sharing. A mutating initializer still takes a snapshot.
+
 ## Empty variants (V-516)
 
 [The token loop](../../voyd/tokens.voyd) classifies 50,000 leading bytes from a repeated ten-byte sample. Each of five token categories occurs equally often. Both programs scan the same data, append tags to a reserved array, iterate a snapshot and call a private scoring function. The expected score is 150,000. The earlier producer came from `9360f612`. See the [results](tokens.json).

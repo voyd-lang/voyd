@@ -1,5 +1,6 @@
 //! Intern closed types in declaration order. Reserve the nominal identity
 //! before walking fields so that recursive objects and arrays can refer back.
+use src::ids::{ DeclarationId, ModuleId, SymbolId, TypeId, declaration_id }
 use src::keys::validate_key
 use src::modules::{ Graph, resolve, type_index }
 use src::names::{
@@ -46,6 +47,10 @@ pub fn put_type(~types: Types, info: TypeInfo) -> void
     types.order.push(info.id)
   types.table[info.id] = info
 
+// The handle indexes the insertion order, independently of the source
+// declaration. Each specialization owns a distinct entry.
+pub fn type_key(types: Types, id: TypeId) -> String = types.order.at(id.index)
+
 pub fn describe(types: Types, id: String) -> TypeInfo
   types.table[id] ?? descriptor(id, kind: "unknown", name: id)
 
@@ -65,8 +70,8 @@ pub fn fail(~types: Types, span: Span, { message: String, code: String = "type" 
   if types.diagnostics.len() == 0:
     types.diagnostics.push(error(span, code: code, message: message))
 
-pub fn nominal_key(g: Graph, index: i32) -> String
-  let d = g.declarations.at(index)
+pub fn nominal_key(g: Graph, declaration: DeclarationId) -> String
+  let d = g.declarations.at(declaration.index)
   if prefix(d.module, "std::"):
     return if d.kind == "variant" then: d.owner + "::" + d.name else: d.name
   if d.kind == "variant":
@@ -95,7 +100,7 @@ fn resolve_type(~types: Types, raw: String, { module: String, span: Span, bindin
     let marker = part(raw, start: 0, end: 1)
     return marker + type_for(~types, after(raw, 1), module: module, span: span, bindings: bindings)
   let name = base_name(raw)
-  let path = resolve(types.graph, module, name: name)
+  let path = resolve(types.graph, ModuleId { path: module }, name: name)
   let child = qualified_variant(~types, raw, path: path, module: module, span: span, bindings: bindings)
   if child != "":
     return child
@@ -149,29 +154,29 @@ fn resolve_type(~types: Types, raw: String, { module: String, span: Span, bindin
       return closed
     fail(~types, span, code: "resolve", message: "Unknown type " + name)
     return "never"
-  instantiate(~types, index, args: args, span: span)
+  instantiate(~types, declaration_id(index), args: args, span: span)
 
 // A variant can be named directly or imported through a specialized
 // alias. Instantiate the visible owner, then project its actual member.
 pub fn qualified_variant(~types: Types, raw: String, {
-  path: String, module: String, span: Span, bindings: Dict<String, String>
+  path: SymbolId, module: String, span: Span, bindings: Dict<String, String>
 }) -> String
   let qualifier = parent(raw)
   var index = -1
   if qualifier != "":
-    index = type_index(types.graph, resolve(types.graph, module, name: base_name(qualifier)))
+    index = type_index(types.graph, resolve(types.graph, ModuleId { path: module }, name: base_name(qualifier)))
   let imported = index < 0
   if imported:
-    if path == "" or path == base_name(raw):
+    if path.key == "" or path.key == base_name(raw):
       return ""
-    index = type_index(types.graph, parent(path))
+    index = type_index(types.graph, SymbolId { key: parent(path.key) })
     if index < 0:
       return ""
   let d = types.graph.declarations.at(index)
   if d.kind != "type" and d.kind != "union":
     return ""
   // Ordinary type and function names never need an argument list here.
-  let member = if imported then: leaf(path) else: base_name(leaf(raw))
+  let member = if imported then: leaf(path.key) else: base_name(leaf(raw))
   let owner_args = type_args(qualifier)
   let arguments = if owner_args.is_empty() then: type_args(raw) else: owner_args
   if d.generics.names.len() != arguments.len():
@@ -179,7 +184,7 @@ pub fn qualified_variant(~types: Types, raw: String, {
   var args = Array<String>()
   for arg in arguments:
     args.push(type_for(~types, arg, module: module, span: span, bindings: bindings))
-  let family = instantiate(~types, index, args: args, span: span)
+  let family = instantiate(~types, declaration_id(index), args: args, span: span)
   let info = describe(types, family)
   // Only a union declaration gives its members qualified names. A type
   // alias can forward those names, but cannot create them for a bare sum.
@@ -278,9 +283,10 @@ pub fn compound(~types: Types, name: String, { args: Array<String>, row: String 
   put_type(~types, info)
   id
 
-pub fn instantiate(~types: Types, index: i32, { args: Array<String>, span: Span }) -> String
+pub fn instantiate(~types: Types, declaration: DeclarationId, { args: Array<String>, span: Span }) -> String
+  let index = declaration.index
   let d = types.graph.declarations.at(index)
-  let key = nominal_key(types.graph, index)
+  let key = nominal_key(types.graph, declaration)
   let id = applied(key, args)
   if types.table.contains(id):
     return id
@@ -314,7 +320,7 @@ pub fn instantiate(~types: Types, index: i32, { args: Array<String>, span: Span 
     if base_name(d.result) == "#union":
       var nominal = true
       for member in type_args(d.result):
-        let origin = type_index(types.graph, resolve(types.graph, d.module, name: base_name(member)))
+        let origin = type_index(types.graph, resolve(types.graph, ModuleId { path: d.module }, name: base_name(member)))
         if origin < 0 or not has_name(["obj", "variant"], types.graph.declarations.at(origin).kind):
           nominal = false
       if nominal:
@@ -354,9 +360,9 @@ pub fn instantiate(~types: Types, index: i32, { args: Array<String>, span: Span 
         info.variants.push(member)
     else:
       for name in d.body.labels:
-        let child = type_index(types.graph, d.module + "::" + d.name + "::" + name)
+        let child = type_index(types.graph, SymbolId { key: d.module + "::" + d.name + "::" + name })
         if child >= 0:
-          let member = instantiate(~types, child, args: args, span: span)
+          let member = instantiate(~types, declaration_id(child), args: args, span: span)
           info.variants.push(member)
   if kind == "trait" and d.result != "":
     let parent_id = type_for(~types, d.result, module: d.module, span: span, bindings: bindings)

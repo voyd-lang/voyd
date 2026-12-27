@@ -2,6 +2,7 @@
 //! a host request. Capability IDs are part of the published host ABI.
 use src::attributes::{ label_key, stable_id }
 use src::context::{ Body, RequestSpec, World, parameter_type, register }
+use src::ids::declaration_id
 use src::modules::Graph
 use src::names::{ applied, substitute, type_args }
 use src::relations::{ Bindings, pattern }
@@ -54,7 +55,7 @@ pub fn describe_operation(~w: World, index: i32, {
     if d.body.kind == "missing":
       fail(~w.types, span, code: "trait", message: "Operation " + d.name + " needs a result type")
     else:
-      let target = register(~w, index, bindings: bindings)
+      let target = register(~w, declaration_id(index), bindings: bindings)
       result = check_target(~w, target)
   var args = Array<String>()
   i = owner.generics.names.len()

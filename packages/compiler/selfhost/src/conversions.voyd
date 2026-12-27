@@ -6,6 +6,7 @@ use src::construction::{ none_value, wrap_some }
 use src::context::{ Body, Target, World, body_for, enqueue, local_scope, save, snapshot }
 use src::dispatch::convert_value
 use src::flow::empty_flow
+use src::ids::{ FunctionId, local_slot }
 use src::names::{ after, base_name, field_key, type_args }
 use src::parser::empty_decl
 use src::source::{ Span, decimal, has_name, prefix }
@@ -15,7 +16,7 @@ use src::view::{ IR, dead, get_slot, operation, project, read_place, select, seq
 
 pub fn adapter(~w: World, name: String, {
   params: Array<String>, result: String, span: Span
-}) -> i32
+}) -> FunctionId
   var decl = empty_decl("", span)
   decl.kind = "fn"
   decl.name = name
@@ -27,11 +28,11 @@ pub fn adapter(~w: World, name: String, {
   }
   enqueue(~w, target)
 
-pub fn finish(~w: World, id: i32, { body: Body, result: IR }) -> String
-  var f = w.functions.at(id)
+pub fn finish(~w: World, id: FunctionId, { body: Body, result: IR }) -> String
+  var f = w.functions.at(id.index)
   f.body = result
   f.locals = body.locals
-  w.functions[id] = f
+  w.functions[id.index] = f
   f.id
 
 pub fn function_adapter(~w: World, value: IR, { expected: String }) -> IR
@@ -42,7 +43,7 @@ pub fn function_adapter(~w: World, value: IR, { expected: String }) -> IR
     fail(~w.types, span, message: "Incompatible function arity")
     return dead(span)
   var params = [value.ty]
-  var inputs = [get_slot(span, 0, ty: value.ty)]
+  var inputs = [get_slot(span, local_slot(0), ty: value.ty)]
   var i = 0
   while i + 1 < to.len():
     if to.at(i) != from.at(i):
@@ -57,15 +58,15 @@ pub fn function_adapter(~w: World, value: IR, { expected: String }) -> IR
     if prefix(ty, "?"):
       ty = library_type(~w.types, "Optional", args: [after(ty, 1)], span: span)
     params.push(ty)
-    inputs.push(get_slot(span, i + 1, ty: ty))
+    inputs.push(get_slot(span, local_slot(i + 1), ty: ty))
     i += 1
   let result = to.at(i)
   let id = adapter(~w, "$convert", params: params, result: result, span: span)
-  var b = body_for(w.targets.at(id))
+  var b = body_for(w.targets.at(id.index))
   let call = operation("invoke", span, ty: from.at(i), args: inputs)
   let converted = convert_value(~w, ~b, value: call, expected: result)
   finish(~w, id, body: b, result: converted)
-  operation("closure", span, ty: expected, target: id, args: [value])
+  operation("closure", span, ty: expected, target: id.index, args: [value])
 
 pub fn optional_conversion(~w: World, ~b: Body, { value: IR, element: String }) -> IR
   let span = value.span
@@ -156,18 +157,18 @@ pub fn projection_targets(~w: World, value: IR, { expected: String }) -> Array<S
     if actual == field.ty:
       continue
     let read = adapter(~w, "$project", params: [value.ty], result: field.ty, span: span)
-    var b = body_for(w.targets.at(read))
-    let item = project(get_slot(span, 0, ty: value.ty), field.name, ty: actual, span: span)
+    var b = body_for(w.targets.at(read.index))
+    let item = project(get_slot(span, local_slot(0), ty: value.ty), field.name, ty: actual, span: span)
     let result = convert_value(~w, ~b, value: item, expected: field.ty)
     let read_id = finish(~w, read, body: b, result: result)
     labels.push("read:" + field.name)
     labels.push(read_id)
     if has_name(describe(w.types, actual).parents, field.ty):
       let write = adapter(~w, "$rebind", params: ["$place", field.ty], result: "void", span: span)
-      let context = body_for(w.targets.at(write))
-      let root = get_slot(span, 0, ty: "$place")
+      let context = body_for(w.targets.at(write.index))
+      let root = get_slot(span, local_slot(0), ty: "$place")
       let slot = operation("lens", span, ty: "$place", args: [root], labels: [field.name])
-      let update = get_slot(span, 1, ty: field.ty)
+      let update = get_slot(span, local_slot(1), ty: field.ty)
       let preserved = operation("trait_rebind", span, ty: actual, args: [read_place(slot, actual), update])
       let store = operation("write", span, ty: "void", args: [slot, preserved])
       let write_id = finish(~w, write, body: context, result: store)

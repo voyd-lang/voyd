@@ -4,9 +4,9 @@ use src::cursor::{
   unexpected
 }
 use src::expressions::{ block, expression, line_or_block }
-use src::lexer::{ Lexed, Token, lex, units_for_byte }
+use src::lexer::{ Lexed, Token, lex }
 use src::names::{ leaf, parent }
-use src::source::{ SourceFile, Span, has_name }
+use src::source::{ ByteOffset, SourceFile, Span, Utf16Offset, has_name, units_for_byte }
 use src::syntax::{
   Attribute, AttributeArgument, Decl, Generics, Parameter, Parsed, has_attribute, node
 }
@@ -49,7 +49,7 @@ pub fn reparse(input: SourceFile, previous: Document, { module: String }) -> Doc
   let after = input.source.to_bytes()
   var pos = 0
   var units = 0
-  var offset = 0
+  var offset = ByteOffset { index: 0 }
   var count = 0
   for point in previous.leading:
     let first = point.first
@@ -67,16 +67,19 @@ pub fn reparse(input: SourceFile, previous: Document, { module: String }) -> Doc
       pos += 1
     if pos != boundary + width:
       break
-    offset = boundary
+    offset = ByteOffset { index: boundary }
     count += 1
-  let tail = unchanged_tail(previous, after, prefix: pos, units: units)
+  let tail = unchanged_tail(previous, after, prefix: ByteOffset { index: pos }, units: Utf16Offset { index: units })
   let limit = tail.next + 2
-  let stop = if limit < tail.points.len() then: tail.points.at(limit).first.span.start else: -1
+  let stop = if limit < tail.points.len():
+    Some { value: Utf16Offset { index: tail.points.at(limit).first.span.start } }
+  else:
+    None {}
   let result = if count == 0:
     lex(input, stop: stop)
   else:
     let head = previous.leading.at(count - 1).first
-    lex(input, offset: offset, units: head.span.start, line: head.line, doc: head.doc, stop: stop)
+    lex(input, offset: offset, head: head, stop: stop)
   // A lexical error takes precedence over all parser diagnostics and
   // suppresses the entire declaration list, including the file header.
   if count > 0 and not result.diagnostics.is_empty():
@@ -98,7 +101,7 @@ pub fn reparse(input: SourceFile, previous: Document, { module: String }) -> Doc
 // Spans use absolute UTF-16 offsets. Equal end offsets and an identical
 // byte suffix preserve every span in it, even if the edit changed the
 // number of UTF-8 bytes. Reparse shifted declarations normally.
-fn unchanged_tail(previous: Document, after: Bytes, { prefix: i32, units: i32 }) -> Tail
+fn unchanged_tail(previous: Document, after: Bytes, { prefix: ByteOffset, units: Utf16Offset }) -> Tail
   let points = previous.trailing
   let empty = Tail { points: [], items: [], next: 0 }
   if points.is_empty():
@@ -106,8 +109,8 @@ fn unchanged_tail(previous: Document, after: Bytes, { prefix: i32, units: i32 })
   let before = previous.input.source.to_bytes()
   var matched = 0
   var end = previous.units
-  let old_length = before.len() - prefix
-  let new_length = after.len() - prefix
+  let old_length = before.len() - prefix.index
+  let new_length = after.len() - prefix.index
   while matched < old_length and matched < new_length:
     let c = before.at(before.len() - 1 - matched)
     if c != after.at(after.len() - 1 - matched):
@@ -121,8 +124,8 @@ fn unchanged_tail(previous: Document, after: Bytes, { prefix: i32, units: i32 })
     return empty
   // The prefix and suffix already agree byte for byte. Count only the
   // remaining bytes to check the new UTF-16 position of the suffix.
-  var actual = units
-  var cursor = prefix
+  var actual = units.index
+  var cursor = prefix.index
   let changed_end = after.len() - matched
   while cursor < changed_end:
     actual += units_for_byte(after.at(cursor))

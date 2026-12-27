@@ -171,7 +171,7 @@ pub fn dispatch_call(~frame: Frame, study: Study, {
 }) -> Value
   let dispatch = study.world.dispatches.at(value.slot)
   forward_inputs(~frame, study, formal: dispatch.params, inputs: inputs, start: 1, span: value.span, held: held)
-  let d = study.world.types.graph.declarations.at(dispatch.requirement)
+  let d = study.world.types.graph.declarations.at(dispatch.requirement_index)
   let row = declared_row(study.world.types.graph, d, bindings: dispatch.bindings)
   var events = Array<Event>()
   var result = temporary(value.span)

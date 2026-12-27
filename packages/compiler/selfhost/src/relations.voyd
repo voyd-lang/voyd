@@ -1,5 +1,6 @@
 //! Match implementations against canonical receiver types. Speculative
 //! matching uses only local substitutions, never the caller's diagnostics.
+use src::ids::{ ModuleId, declaration_id }
 use src::keys::derives
 use src::modules::{ Graph, resolve, type_index }
 use src::names::{
@@ -34,11 +35,11 @@ pub fn pattern(g: Graph, d: Decl, { raw: String, depth: i32 = 0 }) -> String
       args.push(label + ":" + pattern(g, d, raw: after(arg, label.byte_len() + 1), depth: depth + 1))
   if prefix(name, "#"):
     return applied(name, args)
-  let index = type_index(g, resolve(g, d.module, name: name))
+  let index = type_index(g, resolve(g, ModuleId { path: d.module }, name: name))
   if index < 0:
     return applied(name, args)
   let decl = g.declarations.at(index)
-  let key = nominal_key(g, index)
+  let key = nominal_key(g, declaration_id(index))
   if decl.kind == "type" and key != "Optional" and key != "Result":
     let rhs = pattern(g, decl, raw: decl.result, depth: depth + 1)
     return substitute(rhs, bind_names(decl.generics.names, args))

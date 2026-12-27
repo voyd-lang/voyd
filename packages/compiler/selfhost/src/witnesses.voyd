@@ -1,6 +1,7 @@
 //! Resolve a proven value witness before classifying call cycles. Keep
 //! mutable receivers behind their lens so replacements rebind every layer.
 use src::definitions::definitions
+use src::ids::local_slot
 use src::view::{ FunctionView, IR, ProgramCodegenView, get_slot, ir, operation, sequence, set_slot }
 
 obj Method {
@@ -75,7 +76,7 @@ fn rewrite(~method: Method, view: ProgramCodegenView, { node: IR }) -> IR
     i = 0
     while i < args.len():
       let arg = args.at(i)
-      let slot = method.params + method.locals.len()
+      let slot = local_slot(method.params + method.locals.len())
       method.locals.push(arg.ty)
       items.push(set_slot(slot, arg))
       args[i] = get_slot(arg.span, slot, ty: arg.ty)

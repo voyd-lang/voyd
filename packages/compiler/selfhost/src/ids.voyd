@@ -1,0 +1,24 @@
+//! Indices are local to one checked program. Only boundary adapters see
+//! the raw integers in the public view, packed tables and runtime records.
+pub obj FunctionId { index: i32 }
+pub obj VertexId { index: i32 }
+pub obj LocalSlot { index: i32 }
+pub obj DeclarationId { index: i32 }
+pub obj TypeId { index: i32 }
+
+// A module path names a search scope. A symbol key names the resulting
+// binding, including its export prefix. Neither is a source identifier.
+pub obj ModuleId { path: String }
+pub obj SymbolId { key: String }
+
+pub fn function_id(index: i32) -> FunctionId
+  assert(index >= 0)
+  FunctionId { index }
+
+pub fn local_slot(index: i32) -> LocalSlot
+  assert(index >= 0)
+  LocalSlot { index }
+
+pub fn declaration_id(index: i32) -> DeclarationId
+  assert(index >= 0)
+  DeclarationId { index }

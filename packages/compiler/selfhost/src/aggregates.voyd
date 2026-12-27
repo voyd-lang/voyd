@@ -4,6 +4,7 @@ use src::aggregate_flow::{ Bindings, Flow, analyze, expanded, lowers }
 use src::aggregate_sources::{ source, sources }
 use src::compact_arrays::pack_arrays
 use src::compact_tags::{ lower_tags, tag_types }
+use src::ids::local_slot
 use src::types::{ TypeInfo, field_index }
 use src::view::{ FunctionView, IR, ProgramCodegenView, get_slot, ir, project, sequence, set_slot }
 
@@ -80,7 +81,7 @@ fn allocate(~s: Scope, flow: Flow, { ty: String, param: bool }) -> void
     s.locals.extend(values)
 
 fn save(~s: Scope, ~steps: Array<IR>, { value: IR }) -> IR
-  let slot = s.params.len() + s.locals.len()
+  let slot = local_slot(s.params.len() + s.locals.len())
   s.locals.push(value.ty)
   steps.push(set_slot(slot, value))
   get_slot(value.span, slot, ty: value.ty)
@@ -101,7 +102,7 @@ fn rewrite(~cursor: Cursor, ~s: Scope, { flow: Flow, node: IR }) -> IR
     if node.kind == "get" and live:
       var fields = Array<IR>()
       for field in shape(flow, node.ty).fields:
-        fields.push(get_slot(node.span, value.slot + fields.len(), ty: field.ty))
+        fields.push(get_slot(node.span, local_slot(value.slot + fields.len()), ty: field.ty))
       return ir("lanes", node.span, ty: node.ty, name: "local", args: fields)
     if node.kind == "set" and expanded(flow, s.bindings.slots.at(node.slot)):
       value.kind = "store_lanes"

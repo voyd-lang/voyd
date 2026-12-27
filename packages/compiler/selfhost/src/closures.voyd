@@ -166,10 +166,10 @@ pub fn close(~w: World, ~b: Body, {
   let id = enqueue(~w, target)
   check_target(~w, id)
   if delimited:
-    let child = w.targets.at(id).flow
+    let child = w.targets.at(id.index).flow
     b.flow.loops = child.loops
     var pos = b.flow.writes.len()
     while pos < child.writes.len():
       invalidate(~b, child.writes.at(pos))
       pos += 1
-  operation("closure", expr.span, ty: "#fn", target: id, args: captures)
+  operation("closure", expr.span, ty: "#fn", target: id.index, args: captures)

@@ -1,6 +1,7 @@
 //! Validate the entire graph, including fields of alternatives that a
 //! particular input never selects. Custom mappings consume no wire depth.
 use src::context::{ World, register }
+use src::ids::declaration_id
 use src::names::{ base_name, scalar, type_args }
 use src::relations::{ bounded, pattern, receivers }
 use src::source::{ Span, prefix }
@@ -92,9 +93,9 @@ pub fn custom(~w: World, ty: String) -> TypeInfo
         if method.kind != "fn" or method.owner == "":
           break
         if method.name == "read":
-          info.reader = register(~w, i, bindings: scope)
+          info.reader = register(~w, declaration_id(i), bindings: scope).index
         if method.name == "write":
-          info.writer = register(~w, i, bindings: scope)
+          info.writer = register(~w, declaration_id(i), bindings: scope).index
         i += 1
       put_type(~w.types, info)
   info

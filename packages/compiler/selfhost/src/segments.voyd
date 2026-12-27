@@ -2,6 +2,7 @@
 //! owns its statements and exactly one exit. Operands evaluated before a
 //! suspension get slots so no value is left on the Wasm operand stack.
 use src::definitions::definitions
+use src::ids::local_slot
 use src::source::Span
 use src::suspension::{ Transfers, transfers }
 use src::view::{ FunctionView, IR, dead, get_slot, set_slot, unit }
@@ -69,11 +70,11 @@ fn store(~p: Flow, value: IR, { slot: i32 }) -> void
   if slot < 0:
     push(~p, value)
   else:
-    push(~p, set_slot(slot, value))
+    push(~p, set_slot(local_slot(slot), value))
 
 fn load(value: IR, slot: i32) -> IR
   if slot >= 0:
-    return get_slot(value.span, slot, ty: value.ty)
+    return get_slot(value.span, local_slot(slot), ty: value.ty)
   if value.ty == "never" then: dead(value.span) else: unit(value.span)
 
 fn operand(~p: Flow, arg: IR) -> IR
@@ -91,7 +92,7 @@ fn lower(~p: Flow, value: IR, { tail: bool }) -> IR
   if p.current < 0:
     return dead(span)
   if kind == "get":
-    return get_slot(span, 4 + value.slot, ty: value.ty)
+    return get_slot(span, local_slot(4 + value.slot), ty: value.ty)
   if kind == "set":
     let input = lower(~p, args.at(0), tail: false)
     store(~p, input, slot: 4 + value.slot)

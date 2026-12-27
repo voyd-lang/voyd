@@ -2,6 +2,7 @@
 //! re-export from a dependency. Provider bindings additionally need unused
 //! operations and overloaded externals, even without a single Wasm entry.
 use src::context::{ World, register }
+use src::ids::{ SymbolId, declaration_id }
 use src::modules::{ declarations, exported_member }
 use src::operations::{ describe_operation, effect_id }
 use src::source::{ Span, has_name }
@@ -20,7 +21,7 @@ pub fn public_api(~w: World) -> Interfaces
     return api
   for name in graph.names[graph.entry] ?? Array<String>():
     let key = exported_member(graph, graph.entry, name: name)
-    let ids = declarations(graph, key)
+    let ids = declarations(graph, SymbolId { key })
     for index in ids:
       let d = graph.declarations.at(index)
       if d.kind == "trait" and (has_attribute(d, "effect") or has_attribute(d, "capability")):
@@ -32,13 +33,13 @@ pub fn public_api(~w: World) -> Interfaces
         if not has_name(api.externals, id):
           api.externals.push(id)
       if ids.len() == 1:
-        let target = register(~w, index, bindings: Dict<String, String>())
-        var fn_view = w.functions.at(target)
+        let target = register(~w, declaration_id(index), bindings: Dict<String, String>())
+        var fn_view = w.functions.at(target.index)
         fn_view.exports.push(name)
-        w.functions[target] = fn_view
-        var spec = w.targets.at(target)
+        w.functions[target.index] = fn_view
+        var spec = w.targets.at(target.index)
         spec.exports.push(name)
-        w.targets[target] = spec
+        w.targets[target.index] = spec
   api
 
 fn capability(~w: World, index: i32, { name: String }) -> Capability
@@ -48,7 +49,7 @@ fn capability(~w: World, index: i32, { name: String }) -> Capability
   if not owner.generics.names.is_empty():
     result.unsupported.push(name)
     return result
-  let trait_id = instantiate(~w.types, index, args: [], span: owner.span)
+  let trait_id = instantiate(~w.types, declaration_id(index), args: [], span: owner.span)
   result.id = effect_id(w.types, trait_id)
   var i = index
   while i + 1 < graph.declarations.len():

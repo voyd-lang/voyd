@@ -1,5 +1,6 @@
 //! Local evidence for a generic call or object literal. Only bind an
 //! unresolved input. The selected signature still checks each conversion.
+use src::ids::ModuleId
 use src::modules::{ resolve, type_index }
 use src::names::{
   after, base_name, bind_names, decode_label, field_key, includes_type, parent, row_spec,
@@ -20,7 +21,7 @@ pub fn infer_from(~bindings: Bindings, types: Types, {
     if has_unknown(formal, generics, bindings: bindings) and not has_name(generics, formal):
       // A concrete argument can supply a trait's type arguments through
       // its implementation, even when its own arguments have other types.
-      let key = resolve(types.graph, decl.module, name: base_name(formal))
+      let key = resolve(types.graph, ModuleId { path: decl.module }, name: base_name(formal))
       let index = type_index(types.graph, key)
       if index >= 0 and types.graph.declarations.at(index).kind == "trait":
         infer_requirement(~bindings, types, d: decl, actual: actual, bound: formal)
@@ -80,7 +81,7 @@ pub fn infer(~bindings: Bindings, types: Types, {
     // Optional and Result retain their family names for lowering. Match
     // against their declared variants just like an ordinary union alias.
     if name == "Optional" or name == "Result":
-      let index = type_index(types.graph, resolve(types.graph, "std::prelude", name: name))
+      let index = type_index(types.graph, resolve(types.graph, ModuleId { path: "std::prelude" }, name: name))
       if index >= 0:
         let d = types.graph.declarations.at(index)
         let family = substitute(pattern(types.graph, d, raw: d.result), bind_names(d.generics.names, args))

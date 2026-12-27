@@ -1,6 +1,7 @@
 //! Overload search is speculative. Do not allocate locals or publish a
 //! specialization until the labels, receiver and known arguments agree.
 use src::context::{ Body, binding }
+use src::ids::{ ModuleId, SymbolId, declaration_id }
 use src::inference::infer_from
 use src::keys::derives
 use src::modules::{ declarations, resolve, type_index }
@@ -61,10 +62,10 @@ pub fn argument_hint(types: Types, body: Body, { value: Expr }) -> String
       args.push(ty)
     return applied("#tuple", args)
   if value.kind == "record" and value.name != "":
-    let key = resolve(types.graph, body.module, name: base_name(value.name))
+    let key = resolve(types.graph, ModuleId { path: body.module }, name: base_name(value.name))
     let index = type_index(types.graph, key)
     if index >= 0 and types.graph.declarations.at(index).generics.names.len() == 0:
-      return nominal_key(types.graph, index)
+      return nominal_key(types.graph, declaration_id(index))
   if value.kind == "field":
     let receiver = argument_hint(types, body, value: value.items.at(0))
     let info = describe(types, receiver)
@@ -73,7 +74,7 @@ pub fn argument_hint(types: Types, body: Body, { value: Expr }) -> String
       return info.fields.at(index).ty
   if value.kind == "call" and value.items.at(0).kind == "name":
     let name = value.items.at(0).name
-    let key = resolve(types.graph, body.module, name: name)
+    let key = resolve(types.graph, ModuleId { path: body.module }, name: name)
     let ids = declarations(types.graph, key)
     if ids.len() > 0:
       let result = types.graph.declarations.at(ids.at(0)).result
@@ -147,10 +148,10 @@ pub fn potential(types: Types, decl: Decl, {
     if not self and describe(types, receiver).kind != "parameter":
       return []
     let owner = decl.module + "::" + decl.owner
-    let index = type_index(graph, owner)
+    let index = type_index(graph, SymbolId { key: owner })
     if index < 0:
       return []
-    let id = nominal_key(graph, index)
+    let id = nominal_key(graph, declaration_id(index))
     let formal = graph.declarations.at(index).generics.names
     for parent in parents(types, receiver):
       if base_name(parent) == id and (qualifier == "" or parent == qualifier):
@@ -189,10 +190,10 @@ pub fn potential(types: Types, decl: Decl, {
   if basic and actual != root:
     return []
   if not basic and not blanket and not prefix(root, "#"):
-    let index = type_index(graph, resolve(graph, decl.module, name: root))
+    let index = type_index(graph, resolve(graph, ModuleId { path: decl.module }, name: root))
     if index < 0:
       return []
-    if graph.declarations.at(index).kind != "type" and nominal_key(graph, index) != actual:
+    if graph.declarations.at(index).kind != "type" and nominal_key(graph, declaration_id(index)) != actual:
       return []
     let origin = graph.declarations.at(index).module
     if decl.module != module and decl.module != origin and not graph.trusted.contains(decl.module) and qualifier == "":
@@ -263,7 +264,7 @@ pub fn named(types: Types, body: Body, { name: String, receiver: String, static:
   if receiver != "":
     choices = graph.methods[name] ?? Array<i32>()
   if not static:
-    let key = resolve(graph, body.module, name: name)
+    let key = resolve(graph, ModuleId { path: body.module }, name: name)
     for index in declarations(graph, key):
       if not choices.contains(index):
         choices.push(index)

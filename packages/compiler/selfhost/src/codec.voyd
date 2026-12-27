@@ -1,6 +1,7 @@
 //! Build typed format entry points and ordinary IR functions for a closed
 //! graph of wire conversions. Reserve each function before following edges.
 //! All values passing between projections use the boxed runtime ABI.
+use src::ids::local_slot
 use src::runtime_symbols::{
   rt_array, rt_at, rt_codec_child, rt_codec_custom, rt_codec_error, rt_codec_limit,
   rt_codec_mismatch, rt_codec_open, rt_conversion, rt_field_type, rt_is_type, rt_item, rt_len,
@@ -32,20 +33,20 @@ pub fn codec(~w: World, op: String, { ty: String, result: String, span: Span, ar
   for arg in args:
     params.push(arg.ty)
   let id = adapter(~w, "$" + op, params: params, result: result, span: span)
-  w.indices[cache] = id
+  w.indices[cache] = id.index
   let target = projection(~w, ty, decode: decode, span: span)
-  var body = body_for(w.targets.at(id))
+  var body = body_for(w.targets.at(id.index))
   var steps = Array<IR>()
   var ignore = num(span, 0)
   if decode:
-    let options = get_slot(span, 1, ty: "DecodeOptions")
+    let options = get_slot(span, local_slot(1), ty: "DecodeOptions")
     let policy = field(options, "unknown_fields")
     ignore = helper(rt_is_type(), [policy, token(span, "IgnoreUnknownFields")], ty: "bool")
   let state = save(~body, ~steps, value: helper(rt_codec_open(), [token(span, format), ignore]))
   let variants = describe(w.types, result).variants
   let ok = variants.at(0)
   let err = variants.at(1)
-  var value = box(get_slot(span, 0, ty: params.at(0)))
+  var value = box(get_slot(span, local_slot(0), ty: params.at(0)))
   if message and decode:
     value = transport(~body, ~steps, op: rt_mp_decode(), input: value, err: err)
   let inputs = [state, value, nil(span), num(span, 0), num(span, 0)]
@@ -56,7 +57,7 @@ pub fn codec(~w: World, op: String, { ty: String, result: String, span: Span, ar
     value = transport(~body, ~steps, op: rt_mp_encode(), input: value, err: err)
   steps.push(reply(ok, "value", value: value))
   finish(~w, id, body: body, result: sequence(steps, span))
-  ir("call", span, ty: result, slot: id, args: args)
+  ir("call", span, ty: result, slot: id.index, args: args)
 
 fn reply(ty: String, key: String, { value: IR }) -> IR
   let span = value.span
@@ -75,12 +76,12 @@ pub fn projection(~w: World, ty: String, { decode: bool, span: Span, wrap: bool 
     return w.indices[key] ?? -1
   let params = ["$state", "$value", "$path", "i32", "i32"]
   let id = adapter(~w, "$codec." + dir, params: params, result: "$value", span: span)
-  w.indices[key] = id
-  var body = body_for(w.targets.at(id))
+  w.indices[key] = id.index
+  var body = body_for(w.targets.at(id.index))
   let p = Projection {
-    state: get_slot(span, 0, ty: "$state"), input: get_slot(span, 1, ty: "$value"),
-    path: get_slot(span, 2, ty: "$path"), depth: get_slot(span, 3, ty: "i32"),
-    tag: get_slot(span, 4, ty: "i32"), decode
+    state: get_slot(span, local_slot(0), ty: "$state"), input: get_slot(span, local_slot(1), ty: "$value"),
+    path: get_slot(span, local_slot(2), ty: "$path"), depth: get_slot(span, local_slot(3), ty: "i32"),
+    tag: get_slot(span, local_slot(4), ty: "i32"), decode
   }
   let limit = helper(rt_codec_limit(), [context(p.state), cursor(p.path), p.depth])
   let guard = exit_if(compare(p.depth, num(span, 128), op: ">"), limit)
@@ -97,7 +98,7 @@ pub fn projection(~w: World, ty: String, { decode: bool, span: Span, wrap: bool 
     else:
       record_body(~w, ~body, p: p, info: info, wrap: wrap)
   finish(~w, id, body: body, result: sequence([guard, conversion], span))
-  id
+  id.index
 
 fn custom_body(~w: World, ~b: Body, { p: Projection, info: TypeInfo }) -> IR
   let span = p.input.span
@@ -146,7 +147,7 @@ fn elements(~w: World, ~b: Body, { p: Projection, info: TypeInfo }) -> IR
     let child = edge(p, id, value: item, path: path)
     let value = checked_value(~b, ~contents, value: child)
     contents.push(helper(rt_put(), [out, index, value], ty: "void"))
-    contents.push(set_slot(index.slot, next(index)))
+    contents.push(set_slot(local_slot(index.slot), next(index)))
   if tuple:
     steps.extend(contents)
   else:

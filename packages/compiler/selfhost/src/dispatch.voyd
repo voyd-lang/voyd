@@ -4,13 +4,14 @@
 use src::context::{ Body, Dispatch, World, parameter_type, register }
 use src::conversions::{ aggregate_view, function_adapter, projection_targets, union_view }
 use src::data::custom
+use src::ids::{ DeclarationId, FunctionId, TypeId, declaration_id }
 use src::keys::key_method
 use src::names::{ base_name, row_spec, substitute, type_args }
 use src::relations::{ Bindings, bounded, parents, pattern, receivers, supported }
 use src::semantics::check_target
 use src::source::{ Span, has_name }
 use src::type_text::type_text
-use src::types::{ assignable, describe, fail, put_type, type_for }
+use src::types::{ assignable, describe, fail, put_type, type_for, type_key }
 use src::view::{ DispatchTable, IR, dead, operation }
 
 pub fn convert_value(~w: World, ~b: Body, { value: IR, expected: String }) -> IR
@@ -53,10 +54,10 @@ pub fn convert_value(~w: World, ~b: Body, { value: IR, expected: String }) -> IR
   fail(~w.types, value.span, message: "Expected " + type_text(expected) + ", found " + type_text(actual))
   dead(value.span)
 
-pub fn dispatch(~w: World, index: i32, {
+pub fn dispatch(~w: World, requirement: DeclarationId, {
   trait_id: String, bindings: Bindings, span: Span, args: Array<IR>
 }) -> IR
-  let d = w.types.graph.declarations.at(index)
+  let d = w.types.graph.declarations.at(requirement.index)
   if d.params.len() == 0 or d.params.at(0).name != "self":
     fail(~w.types, span, code: "resolve", message: "Static requirement " + d.name + " needs a concrete receiver type")
     return dead(span)
@@ -65,8 +66,8 @@ pub fn dispatch(~w: World, index: i32, {
     if d.body.kind == "missing":
       fail(~w.types, span, code: "trait", message: "Missing result type for " + d.name)
       return dead(span)
-    let target = register(~w, index, bindings: bindings)
-    if w.targets.at(target).state == 1:
+    let target = register(~w, requirement, bindings: bindings)
+    if w.targets.at(target.index).state == 1:
       fail(~w.types, span, code: "trait", message: "Recursive default method " + d.name + " needs a result type")
       return dead(span)
     result = check_target(~w, target)
@@ -82,21 +83,25 @@ pub fn dispatch(~w: World, index: i32, {
     let input = parameter_type(~w.types, param, decl: d, bindings: bindings)
     params.push(if param.mutable then: "~" + input else: input)
     i += 1
-  w.dispatches.push(Dispatch { trait_id, requirement: index, bindings, span, params, table, checked: 0 })
+  w.dispatches.push(Dispatch { trait_id, requirement_index: requirement.index, bindings, span, params, table, checked: 0 })
   let mode = if d.params.at(0).mutable then: "mutable" else: ""
   operation("dispatch", span, ty: ty, args: args, labels: [mode], types: [trait_id], target: id)
 
 pub fn finish_tables(~w: World) -> void
   while w.checked_keys < w.types.order.len():
-    let key = w.types.order.at(w.checked_keys)
+    let key = type_key(w.types, TypeId { index: w.checked_keys })
     w.checked_keys += 1
     var info = custom(~w, key)
     if info.kind != "trait":
-      let eq = key_target(~w, key, trait: "Eq")
-      let hash = key_target(~w, key, trait: "Hash")
-      if eq >= 0 or hash >= 0:
-        info.equality = eq
-        info.hash = hash
+      let eq = key_method(w.types, key, trait: "Eq")
+      let hash = key_method(w.types, key, trait: "Hash")
+      // Missing methods stay absent until the checked view, where -1
+      // is the published representation for an unused method slot.
+      if eq is Some:
+        info.equality = register(~w, declaration_id(eq.value.index), bindings: eq.value.bindings).index
+      if hash is Some:
+        info.hash = register(~w, declaration_id(hash.value.index), bindings: hash.value.bindings).index
+      if eq is Some or hash is Some:
         put_type(~w.types, info)
   var i = 0
   while i < w.dispatches.len():
@@ -106,30 +111,24 @@ pub fn finish_tables(~w: World) -> void
       site.checked += 1
       if not supported(w.types, receiver, required: site.trait_id):
         continue
-      let id = lookup(~w, site, receiver: receiver)
-      if id >= 0:
-        site.table.witnesses.push(receiver)
-        site.table.targets.push(id)
+      add_witness(~w, ~site, receiver: receiver)
     w.dispatches[i] = site
     i += 1
 
-fn key_target(~w: World, ty: String, { trait: String }) -> i32
-  let method = key_method(w.types, ty, trait: trait)
-  if method is Some:
-    let selected = method.value
-    return register(~w, selected.index, bindings: selected.bindings)
-  -1
+fn attach(~site: Dispatch, receiver: String, { target: FunctionId }) -> void
+  site.table.witnesses.push(receiver)
+  site.table.targets.push(target.index)
 
-fn lookup(~w: World, site: Dispatch, { receiver: String }) -> i32
+fn add_witness(~w: World, ~site: Dispatch, { receiver: String }) -> void
   let graph = w.types.graph
-  let req = graph.declarations.at(site.requirement)
+  let req = graph.declarations.at(site.requirement_index)
   let methods = graph.methods[req.name] ?? Array<i32>()
   for index in methods:
     let d = graph.declarations.at(index)
     if d.kind != "fn" or d.trait_name == "" or d.params.len() != req.params.len():
       continue
     let linked = w.types.requirements[index] ?? -1
-    if linked >= 0 and linked != site.requirement:
+    if linked >= 0 and linked != site.requirement_index:
       continue
     let trait = pattern(graph, d, raw: d.trait_name)
     if base_name(trait) != base_name(site.trait_id):
@@ -152,9 +151,11 @@ fn lookup(~w: World, site: Dispatch, { receiver: String }) -> i32
           break
         p += 1
       if valid and bounded(w.types, d, bindings: resolved):
-        return register(~w, index, bindings: resolved)
+        let target = register(~w, declaration_id(index), bindings: resolved)
+        attach(~site, receiver, target: target)
+        return
   if req.body.kind != "missing" or base_name(site.trait_id) == "Eq" or base_name(site.trait_id) == "Hash":
     var bindings = site.bindings
     bindings["$self"] = receiver
-    return register(~w, site.requirement, bindings: bindings)
-  -1
+    let target = register(~w, declaration_id(site.requirement_index), bindings: bindings)
+    attach(~site, receiver, target: target)

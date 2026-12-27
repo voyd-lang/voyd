@@ -14,7 +14,7 @@ use src::emit::emit
 use src::metadata::{ intern, literal_slot, site }
 use src::names::{ packed_number, scalar }
 use src::source::has_name
-use src::source_map::mark
+use src::source_map::{ WasmOffset, mark }
 use src::storage::accessor
 use src::view::IR
 use src::wasm::{ Emitter, boxed, checked, constant, has_value, helper, local, opcode, store, temporary, unbox }
@@ -100,7 +100,7 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
           site(~em.meta, value)
       emit(~em, ~out, value: args.at(0), depth: depth)
       emit(~em, ~out, value: args.at(1), depth: depth)
-      mark(~em.locations, out.len(), span: value.span)
+      mark(~em.locations, WasmOffset { index: out.len() }, span: value.span)
     if packed:
       helper(~out, rt, name: rt_array_lane(if op == "array_take_last" then: "take" else: rt_item(), ty))
       return true
@@ -131,7 +131,7 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
     constant(~out, site(~em.meta, value))
     for arg in args:
       emit(~em, ~out, value: arg, depth: depth)
-    mark(~em.locations, out.len(), span: value.span)
+    mark(~em.locations, WasmOffset { index: out.len() }, span: value.span)
     let lane = args.at(1).ty
     helper(~out, rt, name: if scalar(lane) then: rt_array_set_local(lane) else: rt_array_set_ref())
     return true
@@ -153,7 +153,7 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
       emit(~em, ~out, value: arg, depth: depth)
     if not native:
       boxed(~out, rt, ty: item.ty)
-    mark(~em.locations, out.len(), span: value.span)
+    mark(~em.locations, WasmOffset { index: out.len() }, span: value.span)
     if op == "array_set":
       helper(~out, rt, name: if native then: rt_array_lane("set", item.ty) else: rt_array_set())
     else:
@@ -225,7 +225,7 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
     else:
       for arg in args:
         emit(~em, ~out, value: arg, depth: depth)
-    mark(~em.locations, out.len(), span: value.span)
+    mark(~em.locations, WasmOffset { index: out.len() }, span: value.span)
     let action = if
       op == "bytes_at": rt_bytes_at()
       op == "byte_buffer_push": rt_bytes_push()
@@ -240,7 +240,7 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
       for arg in slice.args:
         emit(~em, ~out, value: arg, depth: depth)
       constant(~out, if slice.name == "string_slice_bytes" then: 1 else: 0)
-      mark(~em.locations, out.len(), span: slice.span)
+      mark(~em.locations, WasmOffset { index: out.len() }, span: slice.span)
       helper(~out, rt, name: rt_text_byte_range())
     else:
       constant(~out, intern(~em.meta, ty))
@@ -274,7 +274,7 @@ fn append_field(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> bo
   local(~out, parent)
   helper(~out, em.runtime, name: rt_read())
   opcode(~out, 16, operand: target)
-  mark(~em.locations, out.len(), span: value.span)
+  mark(~em.locations, WasmOffset { index: out.len() }, span: value.span)
   helper(~out, em.runtime, name: name)
   true
 

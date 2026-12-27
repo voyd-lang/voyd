@@ -2,6 +2,7 @@
 //! may fix or permute parameters. Infer against its expanded fields, then
 //! instantiate the original declaration to enforce that alias's bounds.
 use src::declarations::abstract_scope
+use src::ids::{ ModuleId, declaration_id }
 use src::inference::infer
 use src::modules::{ resolve, type_index }
 use src::names::{ applied, base_name, bind_names, includes_type, substitute, type_args }
@@ -23,7 +24,7 @@ pub fn constructor(~types: Types, expr: Expr, {
   let blank = descriptor("", kind: "record", name: "")
   if root == "":
     return known(if context.kind == "record" then: context else: blank)
-  let path = resolve(types.graph, module, name: root)
+  let path = resolve(types.graph, ModuleId { path: module }, name: root)
   let variant = qualified_variant(~types, expr.name, path: path, module: module, span: expr.span, bindings: bindings)
   if variant != "":
     return known(describe(types, variant))
@@ -42,7 +43,7 @@ pub fn constructor(~types: Types, expr: Expr, {
   var params = Array<String>()
   for name in decl.generics.names:
     params.push(scope[name] ?? "never")
-  let ty = instantiate(~trial, index, args: params, span: expr.span)
+  let ty = instantiate(~trial, declaration_id(index), args: params, span: expr.span)
   types.diagnostics = trial.diagnostics
   let shape = describe(trial, ty)
   if shape.kind != "object":
@@ -80,7 +81,7 @@ pub fn specialize(~types: Types, plan: Constructor, { span: Span }) -> TypeInfo
       fail(~types, span, message: "Cannot infer type arguments for " + types.graph.declarations.at(plan.index).name)
       return plan.shape
     args.push(plan.slots[slot] ?? "never")
-  let id = instantiate(~types, plan.index, args: args, span: span)
+  let id = instantiate(~types, declaration_id(plan.index), args: args, span: span)
   describe(types, id)
 
 pub fn include_field(~plan: Constructor, types: Types, { name: String, actual: String }) -> void

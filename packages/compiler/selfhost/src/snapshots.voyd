@@ -1,7 +1,7 @@
 //! Track the consumers of every slot and snapshot across direct calls.
 //! Vertex zero represents retention. A path to it means that the copy
 //! must survive. Read-only recursive components need no depth limit.
-use src::call_graph::{ Edge, solve }
+use src::call_graph::{ Edge, activate, edge, empty_seeds, solve, synthetic }
 use src::definitions::definitions
 use src::names::primitive
 use src::source::has_name
@@ -32,7 +32,10 @@ pub fn elide_snapshots(~view: ProgramCodegenView) -> void
     visit(~graph, ~scope, node: f.body, sink: 0)
     ends.push(graph.next)
     index += 1
-  let retained = solve(graph.edges, [0], functions: graph.next, size: graph.next)
+  // This is a pure dataflow graph. Even the retention root is synthetic.
+  var seeds = empty_seeds()
+  activate(~seeds, synthetic(0, functions: 0))
+  let retained = solve(graph.edges, seeds, functions: 0, size: graph.next)
   var copies = Copies { id: first, retained, removed: 0 }
   var updated = Array<FunctionView>(capacity: count)
   for f in view.functions:
@@ -52,7 +55,7 @@ pub fn elide_snapshots(~view: ProgramCodegenView) -> void
 
 fn connect(~graph: Graph, input: i32, { sink: i32 }) -> void
   if sink >= 0:
-    graph.edges.push(Edge { caller: input, target: sink, indirect: false })
+    graph.edges.push(edge(synthetic(input, functions: 0), synthetic(sink, functions: 0)))
 
 fn candidate(node: IR) -> bool
   node.kind == "runtime" and node.name == "copy" and node.ty == node.args.at(0).ty

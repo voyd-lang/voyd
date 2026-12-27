@@ -1,6 +1,7 @@
 //! Reachable concrete functions are checked in a work queue. A function
 //! with an explicit return type can refer to itself before its body closes.
 use src::application::builtin
+use src::ids::{ FunctionId, SymbolId, declaration_id, function_id, local_slot }
 use src::shapes::link_shapes
 use src::branches::{ bind_pattern, branches, loop_over, optional_access, propagate }
 use src::calls::call
@@ -65,9 +66,9 @@ pub fn analyze(graph: Graph, {
     if w.types.diagnostics.len() > 0:
       break
     if d.kind == "fn" and d.generics.names.len() == 0 and not graph.trusted.contains(d.module):
-      register(~w, i, bindings: Dict<String, String>())
+      register(~w, declaration_id(i), bindings: Dict<String, String>())
     if d.kind == "let" and not graph.trusted.contains(d.module):
-      register(~w, i, bindings: Dict<String, String>())
+      register(~w, declaration_id(i), bindings: Dict<String, String>())
     if d.kind == "test" and not graph.trusted.contains(d.module):
       // Test selection only controls which entries survive reachability.
       // A regular check must still diagnose errors in unselected bodies.
@@ -76,7 +77,7 @@ pub fn analyze(graph: Graph, {
         let entry = "$test." + decimal(w.tests.len())
         w.tests.push(TestInfo { title: d.name, entry, span: d.span })
         exports.push(entry)
-      register(~w, i, bindings: Dict<String, String>(), exports: exports)
+      register(~w, declaration_id(i), bindings: Dict<String, String>(), exports: exports)
 
     i += 1
   let api = public_api(~w)
@@ -104,7 +105,7 @@ fn check_program(~w: World, verified: Array<Summary>) -> Array<Summary>
   var i = verified.len()
   while w.types.diagnostics.len() == 0:
     while i < w.targets.len() and w.types.diagnostics.len() == 0:
-      check_target(~w, i)
+      check_target(~w, function_id(i))
       i += 1
     if w.types.diagnostics.len() > 0:
       break
@@ -143,20 +144,21 @@ fn check_templates(~w: World, verified: Array<Summary>) -> void
     if d.kind == "requirement":
       // The implementation type is unknown. Only the declaring trait and
       // its dependencies are available to a requirement's default body.
-      let owner = type_index(g, d.module + "::" + d.owner)
+      let owner = type_index(g, SymbolId { key: d.module + "::" + d.owner })
       var args = Array<String>()
       for name in g.declarations.at(owner).generics.names:
         args.push(scope[name] ?? "never")
-      let trait_id = instantiate(~trial.types, owner, args: args, span: d.span)
+      let trait_id = instantiate(~trial.types, declaration_id(owner), args: args, span: d.span)
       scope["$self"] = trait_id
       scope["$probe"] = trait_id
-    register(~trial, index, bindings: scope)
+    register(~trial, declaration_id(index), bindings: scope)
     check_program(~trial, verified)
     if trial.types.diagnostics.len() > 0:
       w.types.diagnostics = trial.types.diagnostics
       return
 
-pub fn check_target(~w: World, index: i32) -> String
+pub fn check_target(~w: World, id: FunctionId) -> String
+  let index = id.index
   var target = w.targets.at(index)
   let d = target.decl
   if target.state == 2:
@@ -184,7 +186,7 @@ pub fn check_target(~w: World, index: i32) -> String
     var args = Array<IR>()
     let params = w.functions.at(index).params
     for ty in params:
-      args.push(get_slot(d.span, args.len(), ty: ty))
+      args.push(get_slot(d.span, local_slot(args.len()), ty: ty))
     if
       has_attribute(d, "external"):
         value = foreign(~w, target, args: args)
@@ -232,7 +234,7 @@ fn method_result(~w: World, target: Target, { requirement: i32 }) -> String
   if expected == "":
     var trial = w
     scope["$self"] = type_for(~trial.types, d.owner, module: d.module, span: d.span, bindings: target.bindings)
-    let probe = register(~trial, requirement, bindings: scope)
+    let probe = register(~trial, declaration_id(requirement), bindings: scope)
     expected = check_target(~trial, probe)
     w.types = trial.types
   if expected == "~self":

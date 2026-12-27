@@ -1,6 +1,7 @@
 //! Bind local and exported names to their original declarations. A pass
 //! through the imports can add members to a cyclic group of re-exports.
 //! Repeat until both the public and private overload sets stop growing.
+use src::ids::{ ModuleId, SymbolId }
 use src::modules::{ Graph, declarations, exported_member, resolve, type_index }
 use src::names::{ base_name, leaf, parent }
 use src::relations::pattern
@@ -26,7 +27,7 @@ pub fn publish(~g: Graph, d: Decl, { index: i32 }) -> void
   if d.kind == "mod":
     g.modules[key] = true
   if g.symbols.contains(key):
-    let first = g.declarations.at(declarations(g, key).at(0))
+    let first = g.declarations.at(declarations(g, SymbolId { key }).at(0))
     if d.kind != first.kind or (d.kind != "fn" and d.kind != "requirement"):
       g.diagnostics.push(error(d.span, code: "resolve", message: "Duplicate declaration of " + d.name))
       return
@@ -103,7 +104,7 @@ fn bind_use(~g: Graph, d: Decl) -> i32
     return -1
   let name = leaf(d.result)
   let grouped = name == "all" or name == "self"
-  let target = resolve(g, d.module, name: if grouped then: scope else: d.result)
+  let target = resolve(g, ModuleId { path: d.module }, name: if grouped then: scope else: d.result).key
   if target == "":
     return -1
   if name == "all":
@@ -117,7 +118,7 @@ fn namespace(g: Graph, scope: String) -> String
   base_name(qualified_owner(g, scope))
 
 fn qualified_owner(g: Graph, scope: String) -> String
-  let owner = type_index(g, scope)
+  let owner = type_index(g, SymbolId { key: scope })
   if owner < 0:
     return ""
   let alias = g.declarations.at(owner)
@@ -134,7 +135,7 @@ fn has_member(g: Graph, target: String) -> bool
 fn wildcard(~g: Graph, d: Decl, { scope: String }) -> i32
   let module = g.modules.contains(scope)
   let owner = if module then: scope else: namespace(g, scope)
-  if owner == "" or not module and type_index(g, owner) < 0:
+  if owner == "" or not module and type_index(g, SymbolId { key: owner }) < 0:
     return -1
   if module:
     g.extensions.try_insert(d.module + " " + scope, true)
@@ -142,7 +143,7 @@ fn wildcard(~g: Graph, d: Decl, { scope: String }) -> i32
   for name in g.names[owner] ?? Array<String>():
     let target = if module then: exported_member(g, scope, name: name) else: scope + "::" + name
     // Module wildcards do not put individual trait operations in scope.
-    if module and g.operations.contains(target) and declarations(g, target).len() == 0:
+    if module and g.operations.contains(target) and declarations(g, SymbolId { key: target }).len() == 0:
       continue
     changes += bind(~g, d, name: name, target: target, wildcard_module: module)
   changes
@@ -158,9 +159,9 @@ fn operation_alias(~g: Graph, key: String, { path: String }) -> bool
 
 fn operation(g: Graph, target: String) -> bool
   let path = parent(target)
-  if type_index(g, path) < 0:
+  if type_index(g, SymbolId { key: path }) < 0:
     return false
-  let index = type_index(g, namespace(g, path))
+  let index = type_index(g, SymbolId { key: namespace(g, path) })
   index >= 0 and g.declarations.at(index).kind == "trait"
 
 fn bind(~g: Graph, d: Decl, { name: String, target: String, wildcard_module: bool = false }) -> i32
@@ -168,9 +169,9 @@ fn bind(~g: Graph, d: Decl, { name: String, target: String, wildcard_module: boo
     root_error(~g, name, span: d.name_span)
     return 0
   let key = d.module + "::" + name
-  let ids = declarations(g, target)
+  let ids = declarations(g, SymbolId { key: target })
   let group = ids.len() > 0 and g.declarations.at(ids.at(0)).kind == "fn"
-  let existing = declarations(g, key)
+  let existing = declarations(g, SymbolId { key })
   let previous = g.aliases[key] ?? ""
   let free = existing.len() == 0
   let merge = group and (free or g.declarations.at(existing.at(0)).kind == "fn")

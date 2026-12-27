@@ -2,6 +2,7 @@
 //! disjoint borrows of one object independent, including nested fields.
 use src::context::{ Body, World, binding, snapshot }
 use src::flow::declared
+use src::ids::local_slot
 use src::relations::parents
 use src::source::{ Span, has_name, prefix }
 use src::types::{ Types, describe, fail, field_index }
@@ -67,11 +68,11 @@ pub fn protect_arguments(~inputs: Array<IR>, b: Body, { loans: Array<Place>, sta
     let input = if staged then: item.args.at(0) else: item
     if input.ty != "$place" and (hazard or not independent(input, loans)):
       let saved = snapshot(input)
-      inputs[i] = if staged then: set_slot(item.slot, saved) else: saved
+      inputs[i] = if staged then: set_slot(local_slot(item.slot), saved) else: saved
     hazard = hazard or not read_only(input)
 
 let read_operations = [
-  "read", "field", "lens", "range", "copy", "concat", "array_len", "array_at",
+  "read", "field", "lens", "range", "record", "copy", "concat", "array_len", "array_at",
   "array_get", "bytes_at", "bytes_len", "string_byte_len", "dict_len", "set_len"
 ]
 
@@ -80,6 +81,9 @@ fn read_only(value: IR) -> bool
     return true
   // Inspect the condition and both arms, even when the selected result
   // is a scalar. A write during evaluation still needs the earlier copy.
+  // A plain record construction is also read-only if each initializer
+  // is. In particular a nominal ID after a graph argument cannot mutate
+  // any of its tables just by wrapping the key.
   // Keep calls and operations that can run user code (e.g. Eq or Hash)
   // conservative. Indexed array and byte reads have no such callbacks.
   if value.kind == "runtime":

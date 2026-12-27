@@ -12,6 +12,7 @@ use src::data::{ check_data, is_codec }
 use src::dispatch::{ convert_value, dispatch }
 use src::flow::{ declared, forget }
 use src::function_values::{ function_value, result_type }
+use src::ids::{ declaration_id, function_id }
 use src::inference::{ has_unknown, infer_from }
 use src::modules::declarations
 use src::names::{ base_name, numeric, row_spec, type_args }
@@ -250,7 +251,7 @@ pub fn apply(~w: World, ~b: Body, {
     request:
       setup.push(perform(~w, ~b, index: chosen.index, trait_id: chosen.trait_id, bindings: bindings, span: span, args: args))
     d.kind == "requirement" and (bindings["$self"] ?? "") == chosen.trait_id:
-      setup.push(dispatch(~w, chosen.index, trait_id: chosen.trait_id, bindings: bindings, span: span, args: args))
+      setup.push(dispatch(~w, declaration_id(chosen.index), trait_id: chosen.trait_id, bindings: bindings, span: span, args: args))
     (intrinsic == "shape_of" or intrinsic == "try_shape_of" or is_codec(intrinsic)) and has_parameter(w.types, data):
       // The concrete call supplies the representation and codec graph.
       let ty = type_for(~w.types, d.result, module: d.module, span: span, bindings: bindings)
@@ -273,9 +274,9 @@ pub fn apply(~w: World, ~b: Body, {
         op.row = type_args(resolve_row(~w.types, d.row, explicit: true, module: d.module, span: span, bindings: bindings))
       setup.push(op)
     else:
-      let id = if target >= 0 then: target else: register(~w, chosen.index, bindings: bindings)
+      let id = if target >= 0 then: function_id(target) else: register(~w, declaration_id(chosen.index), bindings: bindings)
       let result = result_type(~w, id)
-      setup.push(ir("call", span, ty: result, slot: id, args: args))
+      setup.push(ir("call", span, ty: result, slot: id.index, args: args))
   if not b.flow.handlers.is_empty() and w.types.diagnostics.is_empty():
     track_requests(~w, ~b, value: setup.at(setup.len() - 1))
   if not request and d.result == "~self" and args.len() > 0:

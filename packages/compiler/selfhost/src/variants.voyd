@@ -4,6 +4,7 @@
 use src::context::{ Body, binding }
 use src::declarations::abstract_scope
 use src::flow::declared
+use src::ids::{ ModuleId, declaration_id }
 use src::inference::infer
 use src::modules::{ resolve, type_index }
 use src::names::{ applied, base_name, parent, type_args }
@@ -56,7 +57,7 @@ fn alternatives(types: Types, id: String) -> Array<String>
 fn family_type(~types: Types, b: Body, { name: String, input: String, span: Span }) -> String
   if b.bindings.contains(name):
     return b.bindings[name] ?? ""
-  let key = resolve(types.graph, b.module, name: base_name(name))
+  let key = resolve(types.graph, ModuleId { path: b.module }, name: base_name(name))
   let index = type_index(types.graph, key)
   if index < 0:
     return ""
@@ -70,7 +71,7 @@ fn family_type(~types: Types, b: Body, { name: String, input: String, span: Span
   var params = Array<String>()
   for param in decl.generics.names:
     params.push(scope[param] ?? "never")
-  let template = instantiate(~trial, index, args: params, span: span)
+  let template = instantiate(~trial, declaration_id(index), args: params, span: span)
   let info = describe(trial, template)
   if info.kind != "union":
     return ""
@@ -82,7 +83,7 @@ fn family_type(~types: Types, b: Body, { name: String, input: String, span: Span
       fail(~types, span, code: "match", message: "Cannot infer a unique specialization of " + name)
       return ""
     args.push(slots[param] ?? "never")
-  instantiate(~types, index, args: args, span: span)
+  instantiate(~types, declaration_id(index), args: args, span: span)
 
 pub fn variant(~types: Types, b: Body, {
   ty: String, name: String, span: Span, original: String = ""
@@ -96,7 +97,7 @@ pub fn variant(~types: Types, b: Body, {
     fail(~types, span, code: "match", message: "Type " + name + " is not an alternative of " + type_text(input))
     return ""
   let g = types.graph
-  let key = resolve(g, b.module, name: base_name(name))
+  let key = resolve(g, ModuleId { path: b.module }, name: base_name(name))
   let qualified = qualified_variant(~types, name, path: key, module: b.module, span: span, bindings: b.bindings)
   let index = type_index(g, key)
   var direct = Array<String>()
@@ -165,7 +166,7 @@ fn contextual_name(types: Types, module: String, { origin: i32, input: String, o
   if not d.visible:
     return false
   let owner = d.module + "::" + d.owner
-  if d.owner != "" and resolve(g, module, name: d.owner) == owner:
+  if d.owner != "" and resolve(g, ModuleId { path: module }, name: d.owner).key == owner:
     return true
   for alias in g.aliases:
     if parent(alias.key) != module:

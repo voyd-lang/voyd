@@ -8,6 +8,7 @@ use src::effect_flow::{ Expression, summarize }
 use src::effects::solve_reachable
 use src::flow::{ Protection, merge_paths, tracked }
 use src::handlers::clause
+use src::ids::{ function_id, local_slot }
 use src::operations::{ declared_row, describe_operation }
 use src::semantics::check_target
 use src::source::{ Span, has_name }
@@ -107,7 +108,7 @@ fn dependencies(b: Body, ~inputs: Array<IR>, ~seen: Array<i32>, { value: IR }) -
     seen.push(value.slot)
     let source = b.flow.sources[value.slot] ?? panic("Missing saved input")
     dependencies(b, ~inputs, ~seen, value: source)
-    inputs.push(set_slot(value.slot, source))
+    inputs.push(set_slot(local_slot(value.slot), source))
   for child in value.args:
     dependencies(b, ~inputs, ~seen, value: child)
 
@@ -124,7 +125,7 @@ fn collect(~w: World, ~ids: Array<i32>, { value: IR }) -> bool
     if w.targets.at(id).state == 1:
       return false
     if w.targets.at(id).state == 0:
-      check_target(~w, id)
+      check_target(~w, function_id(id))
     if w.types.diagnostics.len() > 0:
       return false
     ids.push(id)

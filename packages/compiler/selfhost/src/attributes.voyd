@@ -1,5 +1,6 @@
 //! Reserve identities at declaration time, even for unused providers.
 //! @effect predates relative names and keeps its old signature-derived IDs.
+use src::ids::SymbolId
 use src::json::quoted
 use src::modules::{ Graph, declarations, type_index }
 use src::source::{ Span, has_name, prefix }
@@ -50,7 +51,7 @@ pub fn validate_attributes(~types: Types) -> void
           fail(~types, span, code: "resolve", message: "Unknown attribute @" + name)
     if not instance(d):
       continue
-    let index = type_index(graph, d.module + "::" + d.owner)
+    let index = type_index(graph, SymbolId { key: d.module + "::" + d.owner })
     if index < 0:
       continue
     let owner = graph.declarations.at(index)
@@ -128,7 +129,7 @@ pub fn stable_id(graph: Graph, owner: Decl, { method: Decl }) -> String
   if raw != "":
     return if prefix(raw, ".") then: id + raw else: raw
   let key = owner.module + "::" + owner.name + "::" + method.name
-  if not identifier(method.name) or declarations(graph, key).len() != 1:
+  if not identifier(method.name) or declarations(graph, SymbolId { key }).len() != 1:
     return ""
   id + "." + method.name
 

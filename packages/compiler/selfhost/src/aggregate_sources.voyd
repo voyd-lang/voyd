@@ -60,6 +60,13 @@ fn eligible(info: TypeInfo) -> bool
     return false
   if info.fields.is_empty() or info.fields.len() > 8:
     return false
+  // A single immutable String already has a native reference lane.
+  // Forward it without a second record around the reference. Escaping
+  // values still use the nominal object, including in shared containers.
+  if info.kind == "object" and info.fields.len() == 1:
+    let field = info.fields.at(0)
+    if field.ty == "String" and not field.optional:
+      return true
   for field in info.fields:
     if field.optional or not scalar(field.ty):
       return false

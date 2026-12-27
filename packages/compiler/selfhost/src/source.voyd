@@ -1,8 +1,35 @@
-//! The compiler's public input and diagnostic types. All offsets are UTF-16.
+//! The compiler's public input and diagnostic types. Span is the wire
+//! format shared by diagnostics, the SDK and tools. Both ends count UTF-16.
 pub obj SourceFile { file: String, source: String }
 pub obj Span { file: String, start: i32, end: i32 }
 pub obj Diagnostic { code: String, phase: String, severity: String, message: String, span: Span, expectedEnd?: String }
 pub obj Compilation { success: bool, wasm: Bytes, diagnostics: Array<Diagnostic> }
+
+pub obj ByteOffset { index: i32 }
+pub obj Utf16Offset { index: i32 }
+
+pub fn source_span(file: String, start: Utf16Offset, { end: Utf16Offset }) -> Span
+  assert(start.index >= 0 and start.index <= end.index)
+  Span { file, start: start.index, end: end.index }
+
+pub fn text_slice(source: String, start: ByteOffset, { end: ByteOffset }) -> String
+  part(source, start: start.index, end: end.index)
+
+// Source strings contain valid UTF-8. Count UTF-16 units on the lead
+// byte only. The middle of a scalar is never a valid restart position.
+pub fn units_for_byte(c: i32) -> i32
+  if c < 128 then: 1 else: if c < 192 then: 0 else: if c < 240 then: 1 else: 2
+
+pub fn position_at(data: Bytes, offset: ByteOffset) -> Optional<Utf16Offset>
+  let end = offset.index
+  if end < 0 or end > data.len() or (end < data.len() and units_for_byte(data.at(end)) == 0):
+    return None {}
+  var i = 0
+  var units = 0
+  while i < end:
+    units += units_for_byte(data.at(i))
+    i += 1
+  Some { value: Utf16Offset { index: units } }
 
 pub fn origin(file: String) -> Span = Span { file, start: 0, end: 0 }
 

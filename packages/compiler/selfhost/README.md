@@ -120,6 +120,10 @@ The optional `voyd.tokens` section records a length-prefixed list of string oper
 4. [ProgramCodegenView](src/view.voyd) carries the checked program across the backend boundary. [Optimization](src/optimize.voyd) and [suspension analysis](src/suspension.voyd) operate on that view. The [call graph](src/call_graph.voyd) identifies recursive calls through dynamic dispatch. The [emitter](src/emit.voyd) generates direct Wasm instructions. [Resumable functions](src/resumable.voyd) save live slots across suspension.
 5. The linker writes [metadata](src/metadata.voyd), the [artifact](src/artifact.voyd) and [source maps](src/source_map.voyd). [Export planning](src/embedding.voyd) selects the required ABI helpers. Optimized builds plan [callback entries](src/callbacks.voyd) before emitting user functions so field reads also recognize records constructed only by the host adapter. Node, browser and native hosts use the same output.
 
+[Compiler IDs](src/ids.voyd) distinguish the module being searched from its resolved symbol, a declaration from its specializations, and a function from a local slot or a graph vertex. The first vertices of the suspension graph represent functions. Callback families occupy a separate range. The retention graph uses only synthetic vertices. Check absent indices before creating IDs. Keep sentinel values local to the table, stack or wire format that defines them.
+
+[Source positions](src/source.voyd) use `ByteOffset` for UTF-8 slices and `Utf16Offset` for spans. A restart checks that the byte offset lies at a scalar boundary and maps to the cached position. A mismatch discards the restart. Public span fields remain UTF-16 integers. Generated columns in source maps use a separate byte offset into the Wasm module.
+
 The [identifier tables](src/unicode_ranges.voyd) and [wire path character classes](src/runtime/unicode.voyd) are frozen data. Regenerate them with `node scripts/selfhost/unicode.mjs` when updating the language's Unicode version.
 
 ## Optimize a program
@@ -151,6 +155,8 @@ The [SDK](../../sdk/README.md#self-hosted-compiler) selects the final step. `--o
 ## Private array storage
 
 [Array lowering](src/compact_arrays.voyd) uses [the aggregate flow graph](src/aggregate_flow.voyd) to connect producers, local copies, branches, loops, arguments and results. A closed single-field object with a required numeric field can use a packed array, including closed generic specializations. The array retains its type token. The checked view still controls construction, field visibility and reflection. Element writes project the field once. Reads reconstruct the nominal value wherever normal scalar replacement cannot remove it.
+
+Private calls can also forward an immutable String field directly as one Wasm reference. The compiler's symbol and module IDs use this path. The [graph solver](src/call_graph.voyd) keeps a private `Array<VertexId>` for postorder and stores each edge as a pair of integer indices plus an indirect flag. Its family lookup takes an integer key and returns a vertex over two packed integer dictionary columns.
 
 An unknown producer, a subtype, a mutable loan, a suspended or opaque call, a capture of the array or any unrecognized consumer keeps the connected array flow boxed. Host and codec entry points keep their public layouts. Dictionary keys and values, nested object fields and closure environments still use normal record layouts because these storage sites can escape to generic operations, custom equality or hashing, snapshots and reflection. Individual values read from packed arrays can cross those boundaries. See the [cross-engine comparison](../../../apps/benchmarks/results/representations/README.md).
 

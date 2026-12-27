@@ -1,5 +1,6 @@
 //! Local rewrites over the checked view. No rewriting depends on a source
 //! name. Keep loans, callbacks and frame captures as real shared places.
+use src::ids::local_slot
 use src::names::unsigned_type
 use src::collections::specialize_collections
 use src::snapshots::{ elide_snapshots, observer }
@@ -99,24 +100,24 @@ fn rewrite(value: IR, plan: Plan, ~changes: i32) -> IR
     return value
   if value.kind == "set" and (plan.cells[value.slot] ?? "") != "":
     changes += 1
-    return set_slot(value.slot, rewrite(value.args.at(0).args.at(0), plan, ~changes))
+    return set_slot(local_slot(value.slot), rewrite(value.args.at(0).args.at(0), plan, ~changes))
   if value.kind == "runtime" and (value.name == "read" or value.name == "write" or array_write(value.name)):
     let slot = value.args.at(0)
     if slot.kind == "get" and (plan.cells[slot.slot] ?? "") != "":
       changes += 1
       if value.name == "read":
-        return get_slot(value.span, slot.slot, ty: value.ty)
+        return get_slot(value.span, local_slot(slot.slot), ty: value.ty)
       let input = rewrite(value.args.at(1), plan, ~changes)
       if array_write(value.name):
         // Evaluate the operands before reading the current array. Their
         // expressions may append to or replace the same local.
         let ty = plan.cells[slot.slot] ?? panic("Missing array local")
-        let array = get_slot(value.span, slot.slot, ty: ty)
+        let array = get_slot(value.span, local_slot(slot.slot), ty: ty)
         if value.name == "array_set":
           let item = rewrite(value.args.at(2), plan, ~changes)
-          return set_slot(slot.slot, operation("array_set_local", value.span, ty: ty, args: [input, item, array]))
-        return set_slot(slot.slot, operation("array_push_local", value.span, ty: ty, args: [input, array]))
-      return set_slot(slot.slot, input)
+          return set_slot(local_slot(slot.slot), operation("array_set_local", value.span, ty: ty, args: [input, item, array]))
+        return set_slot(local_slot(slot.slot), operation("array_push_local", value.span, ty: ty, args: [input, array]))
+      return set_slot(local_slot(slot.slot), input)
   let before = changes
   var node = value
   // Forwarding an observer's loan is independent of inlining. Debug

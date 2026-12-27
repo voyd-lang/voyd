@@ -1,7 +1,11 @@
 //! A handled request may still save a continuation. Propagate that fact
 //! across direct calls, witness tables, and first-class function calls
 //! before assigning the concrete Wasm calling conventions.
-use src::call_graph::{ Edge, solve }
+use src::call_graph::{
+  Edge, Seeds, activate, body, call_edge, edge, empty_seeds, family_vertex, has_body,
+  solve, source_vertex, target_vertex
+}
+use src::ids::{ FunctionId, function_id }
 use src::cleanup::lower_cleanup
 use src::source::{ decimal, prefix }
 use src::view::{ DispatchTable, IR, ProgramCodegenView }
@@ -13,9 +17,10 @@ pub obj Transfers {
 }
 
 pub obj HostCallback { index: i32, captures: i32 }
-obj Callback { ty: String, arity: i32, caller: i32, target: i32 }
+obj Callback { ty: String, arity: i32, function_index: i32, invokes: bool }
+
 obj Graph {
-  edges: Array<Edge>, callbacks: Array<Callback>, active: Array<i32>,
+  edges: Array<Edge>, callbacks: Array<Callback>, active: Seeds,
   probe: bool, escapes: Array<i32>, scopes: Array<i32>,
   exposed: Set<String>, pure_external: bool, constants: Set<i32>, methods: Set<String>
 }
@@ -26,11 +31,11 @@ pub fn analyze_suspension(~view: ProgramCodegenView, { probe: bool = true }) -> 
     erased: Dict<i32, bool>(), callbacks: Dict<i32, bool>(), host: [], opaque: Set<i32>(), self_calls: Set<i32>()
   }
   var graph = Graph {
-    edges: [], callbacks: [], active: [], probe, escapes: [], scopes: [], exposed: Set<String>(), pure_external: false,
+    edges: [], callbacks: [], active: empty_seeds(), probe, escapes: [], scopes: [], exposed: Set<String>(), pure_external: false,
     constants: Set<i32>(), methods: Set<String>()
   }
   for f in view.functions:
-    visit(~graph, f.body, caller: result.functions.len(), view: view)
+    visit(~graph, f.body, caller: function_id(result.functions.len()), view: view)
     result.functions.push(false)
 
   // Inputs are invariant, but the result and the row can widen. Group
@@ -51,31 +56,35 @@ pub fn analyze_suspension(~view: ProgramCodegenView, { probe: bool = true }) -> 
     groups[key] = group
     result.family[info.id] = group
     arities[info.id] = i
-  for edge in graph.callbacks:
-    if (arities[edge.ty] ?? -1) != edge.arity:
-      result.erased[edge.arity] = true
+  for binding in graph.callbacks:
+    if (arities[binding.ty] ?? -1) != binding.arity:
+      result.erased[binding.arity] = true
   let count = view.functions.len()
+  // Keep the packed integer dictionary. Family keys can be negative,
+  // whereas every synthetic vertex lies beyond the function table.
   var vertices = Dict<i32, i32>()
-  for edge in graph.callbacks:
-    let key = family(result, edge.ty, arity: edge.arity)
-    let vertex = vertices[key] ?? (count + vertices.len())
-    vertices[key] = vertex
-    if edge.target >= 0:
-      graph.edges.push(Edge { caller: vertex, target: edge.target, indirect: false })
+  for binding in graph.callbacks:
+    let key = family(result, binding.ty, arity: binding.arity)
+    let vertex = family_vertex(~vertices, key, functions: count)
+    let function = body(function_id(binding.function_index))
+    if binding.invokes:
+      graph.edges.push(edge(function, vertex, indirect: true))
+    else:
+      graph.edges.push(edge(vertex, function))
       // Retain the concrete signature for the host ABI. The larger
       // suspension family can include closures with different results.
-      if not graph.pure_external and graph.exposed.contains(edge.ty):
-        let captures = view.functions.at(edge.target).params.len() - edge.arity
-        result.host.push(HostCallback { index: edge.target, captures })
-    else:
-      graph.edges.push(Edge { caller: edge.caller, target: vertex, indirect: true })
+      if not graph.pure_external and graph.exposed.contains(binding.ty):
+        let index = binding.function_index
+        let captures = view.functions.at(index).params.len() - binding.arity
+        result.host.push(HostCallback { index, captures })
   // An outward lexical exit alone needs no suspension when both arms
   // can be inlined. Recompute the real graph only in programs with scopes.
   if not graph.scopes.is_empty():
     let waits = solve(graph.edges, graph.active, functions: count, size: count + vertices.len())
     lower_cleanup(~view, waits, scopes: graph.scopes)
     return analyze_suspension(~view, probe: false)
-  graph.active.extend(graph.escapes)
+  for index in graph.escapes:
+    activate(~graph.active, body(function_id(index)))
   let active = solve(graph.edges, graph.active, functions: count, size: count + vertices.len())
   for vertex in vertices:
     if active.at(vertex.value):
@@ -84,13 +93,15 @@ pub fn analyze_suspension(~view: ProgramCodegenView, { probe: bool = true }) -> 
   // boxed boundary. A family vertex calling a function is a closure
   // target, and an indirect call to a function is a dispatch target.
   result.opaque = graph.constants
-  for edge in graph.edges:
-    if edge.target >= count:
+  for link in graph.edges:
+    let target = target_vertex(link)
+    if not has_body(target, functions: count):
       continue
-    if edge.caller >= count or edge.indirect or active.at(edge.caller):
-      result.opaque.insert(edge.target)
-    if edge.target == edge.caller:
-      result.self_calls.insert(edge.caller)
+    let caller = source_vertex(link)
+    if not has_body(caller, functions: count) or link.indirect or active.at(caller.index):
+      result.opaque.insert(target.index)
+    if target.index == caller.index:
+      result.self_calls.insert(caller.index)
   var i = 0
   while i < view.functions.len():
     if not graph.methods.is_empty() and graph.methods.contains(view.functions.at(i).id):
@@ -106,28 +117,28 @@ pub fn analyze_suspension(~view: ProgramCodegenView, { probe: bool = true }) -> 
 fn family(graph: Transfers, ty: String, { arity: i32 }) -> i32
   if graph.erased.contains(arity) then: arity else: graph.family[ty] ?? arity
 
-fn visit(~graph: Graph, value: IR, { caller: i32, view: ProgramCodegenView }) -> void
+fn visit(~graph: Graph, value: IR, { caller: FunctionId, view: ProgramCodegenView }) -> void
   if value.kind == "call":
-    graph.edges.push(Edge { caller, target: value.slot, indirect: false })
+    graph.edges.push(call_edge(caller, function_id(value.slot)))
   if value.kind == "runtime":
     let op = value.name
     if
       graph.probe and op == "finally":
-        if graph.scopes.is_empty() or graph.scopes.at(graph.scopes.len() - 1) != caller:
-          graph.scopes.push(caller)
+        if graph.scopes.is_empty() or graph.scopes.at(graph.scopes.len() - 1) != caller.index:
+          graph.scopes.push(caller.index)
         for arm in value.args:
-          graph.edges.push(Edge { caller, target: arm.slot, indirect: false })
+          graph.edges.push(call_edge(caller, function_id(arm.slot)))
         return
       op == "escape":
-        graph.escapes.push(caller)
+        graph.escapes.push(caller.index)
       op == "dispatch":
         for target in view.tables.at(value.slot).targets:
-          graph.edges.push(Edge { caller, target, indirect: true })
+          graph.edges.push(call_edge(caller, function_id(target), indirect: true))
       op == "closure":
         let arity = view.functions.at(value.slot).params.len() - value.args.len()
-        graph.callbacks.push(Callback { ty: value.ty, arity, caller: -1, target: value.slot })
+        graph.callbacks.push(Callback { ty: value.ty, arity, function_index: value.slot, invokes: false })
       op == "invoke":
-        graph.callbacks.push(Callback { ty: value.args.at(0).ty, arity: value.args.len() - 1, caller, target: -1 })
+        graph.callbacks.push(Callback { ty: value.args.at(0).ty, arity: value.args.len() - 1, function_index: caller.index, invokes: true })
       op == "constant":
         graph.constants.insert(value.slot)
       op == "trait":
@@ -140,7 +151,7 @@ fn visit(~graph: Graph, value: IR, { caller: i32, view: ProgramCodegenView }) ->
         if op == "external" and view.operations.at(value.slot).effects.is_empty():
           graph.pure_external = true
         if control(value):
-          graph.active.push(caller)
+          activate(~graph.active, body(caller))
           if op == "perform" or platform(op):
             for arg in value.args:
               graph.exposed.insert(arg.ty)

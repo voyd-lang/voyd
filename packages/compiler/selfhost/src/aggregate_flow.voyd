@@ -138,7 +138,16 @@ fn visit(~flow: Flow, node: IR, { own: Bindings, sink: i32 }) -> i32
     var i = 0
     for arg in args:
       let live = if node.kind == "block" then: i == args.len() - 1 else: i > 0
-      visit(~flow, arg, own: own, sink: if live then: id else: 0)
+      // A discarded single-field result still leaves exactly one Wasm
+      // value for drop. It need not force every use of that callee to box.
+      var destination = if live then: id else: 0
+      if not live and node.kind == "block" and not flow.arrays:
+        match flow.input.shapes[arg.ty]
+          Some { value }:
+            if value.fields.len() == 1:
+              destination = -1
+          None: void
+      visit(~flow, arg, own: own, sink: destination)
       i += 1
     return id
   if node.kind == "return":

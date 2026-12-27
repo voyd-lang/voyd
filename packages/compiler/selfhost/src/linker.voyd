@@ -17,7 +17,7 @@ use src::record_code::{ definitions, project_body, access_body, record_names, up
 use src::resumable::{ enter, entry, resumable }
 use src::runtime_link::{ Layout, NamedFunction, link_runtime, mapped }
 use src::source::{ Compilation, Diagnostic, SourceFile, decimal }
-use src::source_map::{ locations, relocate, source_map }
+use src::source_map::{ WasmOffset, locations, relocate, source_map }
 use src::storage::storage
 use src::suspension::analyze_suspension
 use src::view::{ FunctionView, ProgramCodegenView }
@@ -92,7 +92,7 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
     // uninstrumented leaves without a mapped call or panic can be folded
     // into their callers without losing a source location.
     let leaf = optimize and not runtime.instrument and f.exports.is_empty() and not em.locations.has_call
-    relocate(~em.locations, code.len())
+    relocate(~em.locations, WasmOffset { index: code.len() })
     let name = "fn." + decimal(i) + "." + f.name
     let label = if
       f.suspending: "entry." + name
@@ -120,7 +120,7 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
       if em.diagnostics.len() > 0:
         return Compilation { success: false, wasm: "".to_bytes(), diagnostics: em.diagnostics }
       blob(~code, body)
-      relocate(~em.locations, code.len())
+      relocate(~em.locations, WasmOffset { index: code.len() })
     i += 1
 
   // Both direct and resumption bodies have now registered their sites.
@@ -236,7 +236,7 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
   record_names(~debug, runtime, plan: records)
   section(~out, id: 0, payload: debug.as_bytes())
   if not em.locations.code.is_empty():
-    section(~out, id: 0, payload: source_map(em.locations, sources, base: code_start))
+    section(~out, id: 0, payload: source_map(em.locations, sources, base: WasmOffset { index: code_start }))
   Compilation { success: true, wasm: out.as_bytes(), diagnostics: [] }
 
 // In a scalar-only graph the first possible metadata read is the

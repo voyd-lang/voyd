@@ -1,5 +1,6 @@
 //! Operations used by generated codec functions. Only these helpers know
 //! the representation of the private runtime cursor and conversion context.
+use src::ids::local_slot
 use src::runtime_symbols::{
   rt_codec_context, rt_codec_cursor, rt_codec_failed, rt_codec_problem, rt_field
 }
@@ -45,7 +46,7 @@ pub fn failed(state: IR) -> IR
 
 pub fn checked_value(~body: Body, ~steps: Array<IR>, { value: IR }) -> IR
   let result = save(~body, ~steps, value: value)
-  let state = get_slot(value.span, 0, ty: "$state")
+  let state = get_slot(value.span, local_slot(0), ty: "$state")
   steps.push(exit_if(failed(state), nil(value.span)))
   result
 
