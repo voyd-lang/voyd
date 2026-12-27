@@ -87,8 +87,8 @@ pub fn select_field(items: Array<Origin>, path: String) -> Array<Origin>
 pub fn callback_types(types: Types) -> Set<String>
   var parents = Dict<String, Array<String>>()
   var work = Array<String>()
-  for ty in types.order:
-    let info = describe(types, ty)
+  for info in types.order:
+    let ty = info.id
     if info.kind is TypeKind::Function or base_name(ty) == "#fn":
       work.push(ty)
       continue

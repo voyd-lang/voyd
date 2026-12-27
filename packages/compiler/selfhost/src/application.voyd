@@ -17,7 +17,7 @@ use src::ids::{ declaration_id, function_id }
 use src::inference::{ has_unknown, infer_from }
 use src::kinds::{ DeclKind, ExprKind, InstructionKind }
 use src::modules::declarations
-use src::names::{ base_name, numeric, row_spec, type_args }
+use src::names::{ base_name, has_base, numeric, row_spec, type_args }
 use src::numbers::number_parts
 use src::operations::perform
 use src::places::{ Place, borrowed, check_field_store, live_place, overlaps, protect_arguments }
@@ -172,15 +172,14 @@ pub fn apply(~w: World, ~b: Body, {
         fail(~w.types, item.span, code: DiagnosticCode::Access {}, message: "Mutable argument requires writable storage")
         return dead(span)
     else:
-      let base = base_name(value.ty)
-      if param.optional and has_name(["Some", "None", "Optional"], base):
+      if param.optional and has_name(["Some", "None", "Optional"], base_name(value.ty)):
         let optional = library_type(~w.types, "Optional", args: [expected], span: span)
         value = convert_value(~w, ~b, value: value, expected: optional)
       else:
         value = convert_value(~w, ~b, value: value, expected: expected)
         if param.optional:
           value = wrap_some(~w.types, value, ty: expected)
-      let unbounded = base_name(expected) == "#fn" and row_spec(expected) == "" and has_name(generics, param.ty)
+      let unbounded = has_base(expected, "#fn") and row_spec(expected) == "" and has_name(generics, param.ty)
       if unbounded and has_name(["Array", "FixedArray", "Dict", "Ref"], base_name(d.owner)):
         value.limit = "#row"
     if reorder or (i == 0 and d.result == "~self"):

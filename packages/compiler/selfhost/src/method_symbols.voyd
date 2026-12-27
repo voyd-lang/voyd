@@ -1,0 +1,41 @@
+//! Resolve method headers once after import binding. A declaration index
+//! belongs to this graph, including extension visibility and re-exports.
+//! Keep the syntax tree independent of this analysis and its handles.
+use src::ids::{ DeclarationId, ModuleId, SymbolId }
+use src::kinds::DeclKind
+use src::modules::{ Graph, resolve, type_index }
+use src::names::{ base_name, primitive }
+use src::relations::pattern
+use src::source::{ has_name, prefix }
+
+pub obj MethodSymbols { priv entries: Array<MethodSymbol>, by_trait: Dict<String, Array<i32>> }
+pub obj MethodSymbol { root: String, origin: i32, blanket: bool, owner: String, trait_name: String }
+
+pub fn method(symbols: MethodSymbols, id: DeclarationId) -> MethodSymbol
+  symbols.entries.at(id.index)
+
+pub fn method_symbols(g: Graph) -> MethodSymbols
+  let empty = MethodSymbol { root: "", origin: -1, blanket: false, owner: "", trait_name: "" }
+  var entries = Array<MethodSymbol>(capacity: g.declarations.len())
+  var by_trait = Dict<String, Array<i32>>()
+  for decl in g.declarations:
+    if decl.owner == "" or not (decl.kind is DeclKind::Requirement | DeclKind::Function | DeclKind::Implementation):
+      entries.push(empty)
+      continue
+    let root = base_name(decl.owner)
+    let blanket = has_name(decl.generics.names, root)
+    var origin = -1
+    if decl.kind is DeclKind::Requirement:
+      origin = type_index(g, SymbolId { key: decl.module + "::" + decl.owner })
+    else:
+      if not primitive(root) and not blanket and not prefix(root, "#"):
+        origin = type_index(g, resolve(g, ModuleId { path: decl.module }, name: root))
+    let owner = pattern(g, decl, raw: decl.owner)
+    let trait_name = pattern(g, decl, raw: decl.trait_name)
+    if decl.kind is DeclKind::Implementation and decl.trait_name != "":
+      let key = base_name(trait_name)
+      var ids = by_trait[key] ?? Array<i32>()
+      ids.push(entries.len())
+      by_trait[key] = ids
+    entries.push(MethodSymbol { root, origin, blanket, owner, trait_name })
+  MethodSymbols { entries, by_trait }

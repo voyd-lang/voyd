@@ -1,7 +1,7 @@
 //! Dictionary and set operations on the same open-addressed table. A set omits values.
 use src::runtime_symbols::{
   rt_array_wrap, rt_at, rt_box, rt_cell, rt_copy, rt_fail, rt_none, rt_operation, rt_read,
-  rt_read_i32, rt_record, rt_table_index, rt_table_insert, rt_table_item, rt_table_new, rt_table_size,
+  rt_read_i32, rt_record, rt_table_index, rt_table_insert, rt_table_item, rt_table_item_i32, rt_table_new, rt_table_size,
   rt_unbox, rt_vec, rt_write_i32
 }
 use src::runtime::instructions::all
@@ -141,6 +141,21 @@ pub fn define_dictionaries(~m: Module) -> void
     results: ["eqref"],
     body: [
       call("table.load", [field("Table", "values", of: call("table", [local("source")])), local("index")])
+    ]
+  )
+
+  define(~m, rt_table_item_i32(),
+    params: [slot("source", "eqref"), slot("index", "i32")],
+    results: ["i32"],
+    locals: [slot("values", "eqref")],
+    body: [
+      assign("values", field("Table", "values", of: call("table", [local("source")]))),
+      when_true(
+        test_ref("Ints", local("values")),
+        [item("Ints", cast("Ints", local("values")), index: local("index"))],
+        otherwise: [call(rt_unbox("i32"), [call("table.load", [local("values"), local("index")])])],
+        result: "i32"
+      )
     ]
   )
 

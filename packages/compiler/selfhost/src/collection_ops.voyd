@@ -6,7 +6,7 @@ use src::runtime_symbols::{
   rt_array_in_bounds, rt_array_lane, rt_array_op, rt_array_set_local,
   rt_array_push_ref, rt_array_set, rt_array_set_ref, rt_array_wrap, rt_buffer_new, rt_byte_len, rt_bytes_at, rt_bytes_extend,
   rt_bytes_push, rt_copy, rt_empty_array, rt_item, rt_push, rt_read, rt_ring_new, rt_ring_take, rt_size, rt_table_index, rt_table_insert,
-  rt_table_item, rt_table_new, rt_table_size, rt_text_byte_range, rt_text_cast, rt_vector_item
+  rt_table_item, rt_table_item_i32, rt_table_new, rt_table_size, rt_text_byte_range, rt_text_cast, rt_vector_item
 }
 use src::runtime_schema::{ packed_type, bytes_type, kind_array }
 use src::byte_views::span_owner
@@ -175,6 +175,9 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
     emit(~em, ~out, value: args.at(0), depth: depth)
     emit(~em, ~out, value: args.at(1), depth: depth)
     if op == "dict_item":
+      if ty == "i32" and rt.symbols.contains(rt_table_item_i32()):
+        helper(~out, rt, name: rt_table_item_i32())
+        return true
       helper(~out, rt, name: rt_table_item())
       unbox(~out, rt, ty: ty)
     else:

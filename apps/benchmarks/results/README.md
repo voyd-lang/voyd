@@ -5,6 +5,7 @@ These reports record measurements on the named machine and revisions. Each repor
 | Question | Reports |
 | --- | --- |
 | What do nominal IDs and union tags cost in arrays? | [Compact values on both engines](representations/README.md) |
+| What does interning save in the type checker? | [Lookup, substitution and specialization](identities/README.md) |
 | Did the compiler or its generated programs regress? | [Pinned workload and regression policy](selfhost-regression/README.md) |
 | What does synchronous or suspended cleanup cost? | [Cleanup measurements](cleanup/README.md) |
 | How quickly can each SDK rebuild after edits, and how fast is the resulting code? | [Incremental compilation and full application comparisons](selfhost-incremental.md), [earlier runtime port](selfhost-runtime.md) |

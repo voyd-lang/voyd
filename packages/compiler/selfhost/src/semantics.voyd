@@ -30,18 +30,19 @@ use src::joins::join_returns
 use src::keys::key_warnings
 use src::loops::{ loop_body, loop_exit }
 use src::modules::{ Graph, declarations, type_index }
-use src::names::{ base_name, numeric, row_spec, type_args, unsigned_type }
+use src::names::{ base_name, has_base, numeric, row_spec, type_args, unsigned_type }
 use src::numbers::number_value
 use src::operations::declared_row
 use src::operators::{ assign, binary }
 use src::patterns::match_cases
 use src::reachable::reachable
 use src::source::{ Span, decimal }
+use src::specializations::specializations
 use src::tree::{ Expr, attribute, has_attribute, node }
 use src::type_identity::same_type
 use src::type_text::type_text
 use src::types::{
-  TypeDescriptor, Types, compound, describe, fail, field_index, instantiate, library_type, type_for,
+  Types, compound, describe, fail, field_index, instantiate, library_type, type_for,
   types_for, value_row
 }
 use src::variants::type_test
@@ -52,7 +53,8 @@ pub obj Analysis { view: ProgramCodegenView, diagnostics: Array<Issue>, api: Int
 
 pub fn world_for(graph: Graph) -> World
   World {
-    types: types_for(graph), targets: [], monomorphic: Dict<i32, i32>(), indices: Dict<String, i32>(), parents: [],
+    types: types_for(graph), targets: [], monomorphic: Dict<i32, i32>(), instances: specializations<FunctionId>(),
+    codec_indices: Dict<String, i32>(), parents: [],
     current: -1, hinting: false, functions: [], tests: [], witnesses: [], dispatches: [],
     checked_keys: 0, requests: [], installations: [], prompts: []
   }
@@ -87,9 +89,7 @@ pub fn analyze(graph: Graph, {
   let verified = check_program(~w, [])
   if w.types.diagnostics.len() == 0:
     check_templates(~w, verified)
-  var types = Array<TypeDescriptor>()
-  for id in w.types.order:
-    types.push(describe(w.types, id))
+  var types = w.types.order
   link_shapes(w.types, ~types)
   var tables = Array<DispatchTable>()
   for dispatch in w.dispatches:
@@ -276,7 +276,7 @@ pub fn check(~w: World, ~b: Body, {
     if value.ty == "void":
       return value
     return sequence([value, unit(e.span)], e.span)
-  if base_name(want) == "#fn" and has_unknown(want, ["#infer"], bindings: Dict<String, String>()):
+  if has_base(want, "#fn") and has_unknown(want, ["#infer"], bindings: Dict<String, String>()):
     return value
   convert_value(~w, ~b, value: value, expected: want)
 

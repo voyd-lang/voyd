@@ -2,9 +2,9 @@
 //! parameter positions, labels, permissions and effect rows. Keep these
 //! canonical keys separate from the source order used by documentation.
 use src::kinds::TypeKind
-use src::names::{ after, applied, base_name, encode_label, field_key, row_spec, type_args }
+use src::names::{ after, applied, base_name, encode_label, field_key, row_spec }
 use src::source::{ before, has_name, prefix }
-use src::types::{ Types, describe }
+use src::types::{ Types, arguments_of, describe }
 
 pub fn same_type(types: Types, a: String, { other: String }) -> bool
   a == other or identity(types, a) == identity(types, other)
@@ -27,7 +27,7 @@ fn identity(types: Types, ty: String) -> String
   let row = row_spec(ty)
   if row != "":
     items.push(identity(types, row))
-  for arg in type_args(ty):
+  for arg in arguments_of(types, ty):
     let label = field_key(arg)
     if label == "":
       items.push(identity(types, arg))

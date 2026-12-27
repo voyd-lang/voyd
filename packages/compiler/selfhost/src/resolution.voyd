@@ -100,7 +100,8 @@ fn collect(w: World, b: Body, ~errors: Array<Issue>, {
         Err { error }:
           // The method index is shared by every owner. A failed group
           // bypasses direct(), so check its receiver before keeping the error.
-          if errors.is_empty() and not potential(w.types, decl, receiver: query.receiver,
+          let declaration = declaration_id(id)
+          if errors.is_empty() and not potential(w.types, declaration, receiver: query.receiver,
             static: query.static, module: b.module, qualifier: query.qualifier).is_empty():
             errors = error
         Ok { value }:

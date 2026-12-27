@@ -26,15 +26,15 @@ pub fn codec(~w: World, op: String, { ty: String, result: String, span: Span, ar
   let message = op == "encode" or op == "decode"
   let format = if message then: "msgpack" else: if op == "decode_data" or op == "encode_data" then: "data" else: "json"
   let cache = "$codec." + op + ":" + ty
-  if w.indices.contains(cache):
-    return ir(InstructionKind::Call {}, span, ty: result, slot: w.indices[cache] ?? -1, args: args)
+  if w.codec_indices.contains(cache):
+    return ir(InstructionKind::Call {}, span, ty: result, slot: w.codec_indices[cache] ?? -1, args: args)
   // The transport and the strict data API share one recursive wire model.
   type_for(~w.types, "DataValue", module: "std::data", span: span)
   var params = Array<String>()
   for arg in args:
     params.push(arg.ty)
   let id = adapter(~w, "$" + op, params: params, result: result, span: span)
-  w.indices[cache] = id.index
+  w.codec_indices[cache] = id.index
   let target = projection(~w, ty, decode: decode, span: span)
   var body = body_for(w.targets.at(id.index))
   var steps = Array<IR>()
@@ -73,11 +73,11 @@ fn transport(~body: Body, ~steps: Array<IR>, { op: String, input: IR, err: Strin
 pub fn projection(~w: World, ty: String, { decode: bool, span: Span, wrap: bool = false }) -> i32
   let dir = if decode then: "read" else: "write"
   let key = "$codec." + dir + (if wrap then: ".wrapped:" else: ":") + ty
-  if w.indices.contains(key):
-    return w.indices[key] ?? -1
+  if w.codec_indices.contains(key):
+    return w.codec_indices[key] ?? -1
   let params = ["$state", "$value", "$path", "i32", "i32"]
   let id = adapter(~w, "$codec." + dir, params: params, result: "$value", span: span)
-  w.indices[key] = id.index
+  w.codec_indices[key] = id.index
   var body = body_for(w.targets.at(id.index))
   let p = Projection {
     state: get_slot(span, local_slot(0), ty: "$state"), input: get_slot(span, local_slot(1), ty: "$value"),

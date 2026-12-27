@@ -5,15 +5,16 @@ use src::context::{ Body, Dispatch, World, parameter_type, register }
 use src::conversions::{ aggregate_view, function_adapter, projection_targets, union_view }
 use src::data::custom
 use src::diagnostics::DiagnosticCode
-use src::ids::{ DeclarationId, FunctionId, TypeId, declaration_id }
+use src::ids::{ DeclarationId, FunctionId, declaration_id, type_id }
 use src::keys::key_method
 use src::kinds::{ DeclKind, ExprKind, TypeKind }
+use src::method_symbols::method
 use src::names::{ base_name, row_spec, substitute, type_args }
 use src::relations::{ Bindings, bounded, parents, pattern, receivers, supported }
 use src::semantics::check_target
 use src::source::{ Span, has_name }
 use src::type_text::type_text
-use src::types::{ assignable, describe, fail, put_type, type_for, type_key }
+use src::types::{ assignable, describe, fail, put_type, type_at, type_for }
 use src::program::{ IR, dead, operation }
 use src::view::DispatchTable
 
@@ -93,9 +94,11 @@ pub fn dispatch(~w: World, requirement: DeclarationId, {
 
 pub fn finish_tables(~w: World) -> void
   while w.checked_keys < w.types.order.len():
-    let key = type_key(w.types, TypeId { index: w.checked_keys })
+    let id = type_id(w.checked_keys)
+    let descriptor = type_at(w.types, id)
     w.checked_keys += 1
-    var info = custom(~w, key)
+    var info = custom(~w, descriptor)
+    let key = info.id
     if not (info.kind is TypeKind::Trait):
       let eq = key_method(w.types, key, trait: "Eq")
       let hash = key_method(w.types, key, trait: "Hash")
@@ -134,10 +137,11 @@ fn add_witness(~w: World, ~site: Dispatch, { receiver: String }) -> void
     let linked = w.types.requirements[index] ?? -1
     if linked >= 0 and linked != site.requirement_index:
       continue
-    let trait = pattern(graph, d, raw: d.trait_name)
+    let declaration = declaration_id(index)
+    let trait = method(w.types.methods, declaration).trait_name
     if base_name(trait) != base_name(site.trait_id):
       continue
-    for solution in receivers(w.types, d, actual: receiver, required: site.trait_id):
+    for solution in receivers(w.types, declaration, actual: receiver, required: site.trait_id):
       var resolved = solution
       var j = req.generics.names.len() - 1
       var k = d.generics.names.len() - 1
@@ -155,7 +159,7 @@ fn add_witness(~w: World, ~site: Dispatch, { receiver: String }) -> void
           break
         p += 1
       if valid and bounded(w.types, d, bindings: resolved):
-        let target = register(~w, declaration_id(index), bindings: resolved)
+        let target = register(~w, declaration, bindings: resolved)
         attach(~site, receiver, target: target)
         return
   if not (req.body.kind is ExprKind::Missing) or base_name(site.trait_id) == "Eq" or base_name(site.trait_id) == "Hash":

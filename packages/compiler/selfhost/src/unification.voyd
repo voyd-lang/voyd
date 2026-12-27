@@ -8,7 +8,7 @@ use src::names::{
 }
 use src::relations::{ Bindings, supported }
 use src::source::{ has_name, part, prefix }
-use src::types::{ Types, assignable, describe, field_index }
+use src::types::{ Types, arguments_of, assignable, describe, field_index }
 
 pub obj Equation { formal: String, actual: String }
 
@@ -128,7 +128,7 @@ fn settle(~current: State, types: Types, { pair: Equation, search: Search }) -> 
     return true
   if name != base_name(b):
     return false
-  let values = type_args(b)
+  let values = arguments_of(types, b)
   if formals.len() != values.len():
     return false
   if name == "#fn":

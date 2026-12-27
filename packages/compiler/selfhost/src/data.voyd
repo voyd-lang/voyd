@@ -5,7 +5,7 @@ use src::diagnostics::DiagnosticCode
 use src::ids::declaration_id
 use src::kinds::{ DeclKind, TypeKind }
 use src::names::{ base_name, scalar, type_args }
-use src::relations::{ bounded, pattern, receivers }
+use src::relations::{ bounded, receivers }
 use src::source::{ Span, prefix }
 use src::type_text::type_text
 use src::types::{ TypeDescriptor, Types, describe, fail, field_index, has_parameter, put_type, type_for }
@@ -46,7 +46,8 @@ fn visit(~w: World, ty: String, { active: Dict<String, i32>, depth: i32, externa
     return "Data shape exceeds 128 nested types near " + type_text(ty)
   var path = active
   path[ty] = depth
-  let info = custom(~w, ty)
+  let descriptor = describe(w.types, ty)
+  let info = custom(~w, descriptor)
   if info.representation != "":
     return visit(~w, info.representation, active: path, depth: depth, external: external)
   if info.kind is TypeKind::Tuple or base_name(ty) == "Array" or info.kind is TypeKind::Union:
@@ -68,16 +69,16 @@ fn visit(~w: World, ty: String, { active: Dict<String, i32>, depth: i32, externa
       return problem
   ""
 
-pub fn custom(~w: World, ty: String) -> TypeDescriptor
-  var info = describe(w.types, ty)
+pub fn custom(~w: World, descriptor: TypeDescriptor) -> TypeDescriptor
+  let ty = descriptor.id
+  var info = descriptor
   if not (info.kind is TypeKind::Object) or info.representation != "":
     return info
   let g = w.types.graph
-  for index in g.implementations:
+  for index in w.types.methods.by_trait["CustomDto"] ?? Array<i32>():
     let impl = g.declarations.at(index)
-    if impl.trait_name == "" or base_name(pattern(g, impl, raw: impl.trait_name)) != "CustomDto":
-      continue
-    for scope in receivers(w.types, impl, actual: ty):
+    let declaration = declaration_id(index)
+    for scope in receivers(w.types, declaration, actual: ty):
       if not bounded(w.types, impl, bindings: scope):
         continue
       let id = type_for(~w.types, impl.trait_name, module: impl.module, span: impl.span, bindings: scope)

@@ -1,20 +1,21 @@
 //! Overload search is speculative. Do not allocate locals or publish a
 //! specialization until the labels, receiver and known arguments agree.
 use src::context::{ Body, binding }
-use src::ids::{ ModuleId, SymbolId, declaration_id }
+use src::ids::{ DeclarationId, ModuleId, declaration_id }
 use src::inference::infer_from
 use src::keys::derives
 use src::kinds::{ DeclKind, ExprKind, TypeKind }
+use src::method_symbols::method
 use src::modules::{ declarations, resolve, type_index }
 use src::names::{
-  after, applied, base_name, bind_names, field_key, includes_type, integer_type, numeric, primitive, substitute,
-  type_args
+  after, applied, base_name, bind_names, field_key, has_base, includes_type, integer_type,
+  numeric, primitive, substitute, type_args
 }
 use src::numbers::number_parts
 use src::relations::{ Bindings, bounded, parents, pattern, receivers }
 use src::source::{ has_name, prefix }
 use src::tree::{ Decl, Expr }
-use src::types::{ Types, describe, field_index, nominal_key }
+use src::types::{ Types, describe, field_index, has_origin, nominal_key }
 use src::unification::Equation
 
 pub obj Candidate {
@@ -130,11 +131,12 @@ pub fn bind_arguments(d: Decl, labels: Array<String>) -> Array<i32>
 
 pub obj Receiver { bindings: Bindings, rank: i32, trait_id: String }
 
-pub fn potential(types: Types, decl: Decl, {
+pub fn potential(types: Types, declaration: DeclarationId, {
   receiver: String, static: bool, module: String, qualifier: String,
   positions: Array<i32> = [], hints: Array<String> = [], written: Array<Expr> = [],
   expected: Array<String> = []
 }) -> Array<Receiver>
+  let decl = types.graph.declarations.at(declaration.index)
   let empty = Dict<String, String>()
   if decl.owner == "":
     if static or qualifier != "":
@@ -144,14 +146,14 @@ pub fn potential(types: Types, decl: Decl, {
   if self == static or receiver == "":
     return []
   let graph = types.graph
+  let symbol = method(types.methods, declaration)
   var choices = Array<Receiver>()
   if decl.kind is DeclKind::Requirement:
     // An abstract receiver obtains static requirements directly from
     // its bounds. Only instance methods need a dynamic dispatch table.
     if not self and not (describe(types, receiver).kind is TypeKind::Parameter):
       return []
-    let owner = decl.module + "::" + decl.owner
-    let index = type_index(graph, SymbolId { key: owner })
+    let index = symbol.origin
     if index < 0:
       return []
     let id = nominal_key(graph, declaration_id(index))
@@ -172,31 +174,28 @@ pub fn potential(types: Types, decl: Decl, {
     // A concrete conformer can inherit a default body. Preserve the
     // concrete self type while specializing the trait's type parameters.
     if choices.len() == 0 and not (decl.body.kind is ExprKind::Missing):
-      for impl_id in graph.implementations:
+      for impl_id in types.methods.by_trait[id] ?? Array<i32>():
         let implementation = graph.declarations.at(impl_id)
-        if implementation.trait_name == "":
-          continue
-        let trait = pattern(graph, implementation, raw: implementation.trait_name)
-        if base_name(trait) != id:
-          continue
-        for solution in receivers(types, implementation, actual: receiver, required: qualifier):
+        let impl_decl = declaration_id(impl_id)
+        let trait = method(types.methods, impl_decl).trait_name
+        for solution in receivers(types, impl_decl, actual: receiver, required: qualifier):
           let instance = substitute(trait, solution)
           if (qualifier == "" or qualifier == instance) and bounded(types, implementation, bindings: solution):
             var bindings = bind_names(formal, type_args(instance))
             bindings["$self"] = receiver
             choices.push(Receiver { bindings, rank: 30, trait_id: instance })
     return choices
-  let actual = base_name(receiver)
-  let root = base_name(decl.owner)
-  let blanket = has_name(decl.generics.names, root)
+  let root = symbol.root
+  let blanket = symbol.blanket
   let basic = primitive(root)
-  if basic and actual != root:
+  if basic and not has_base(receiver, root):
     return []
   if not basic and not blanket and not prefix(root, "#"):
-    let index = type_index(graph, resolve(graph, ModuleId { path: decl.module }, name: root))
+    let index = symbol.origin
     if index < 0:
       return []
-    if not (graph.declarations.at(index).kind is DeclKind::Alias) and nominal_key(graph, declaration_id(index)) != actual:
+    let owner = declaration_id(index)
+    if not (graph.declarations.at(index).kind is DeclKind::Alias) and not has_origin(types, receiver, declaration: owner):
       return []
     let origin = graph.declarations.at(index).module
     if decl.module != module and decl.module != origin and not graph.trusted.contains(decl.module) and qualifier == "":
@@ -205,7 +204,7 @@ pub fn potential(types: Types, decl: Decl, {
   var evidence = Array<Equation>()
   var keys = Array<String>()
   if receiver.contains("#union") or receiver.contains("#intersection") or decl.owner.contains("#union"):
-    let owner = pattern(graph, decl, raw: decl.owner)
+    let owner = symbol.owner
     var i = -1
     for param in decl.params:
       i += 1
@@ -227,7 +226,7 @@ pub fn potential(types: Types, decl: Decl, {
           ty = after(ty, 1)
         if ty != "#infer":
           evidence.push(Equation { formal, actual: ty })
-  var options = receivers(types, decl, actual: receiver, required: qualifier, evidence: evidence, keys: keys)
+  var options = receivers(types, declaration, actual: receiver, required: qualifier, evidence: evidence, keys: keys)
   if options.len() == 0 and static and type_args(receiver).len() == 0 and type_args(decl.owner).len() > 0:
     options.push(empty)
   for bindings in options:
@@ -236,7 +235,7 @@ pub fn potential(types: Types, decl: Decl, {
       rank += 20
     if not graph.trusted.contains(decl.module):
       rank += 5
-    let id = substitute(pattern(graph, decl, raw: decl.trait_name), bindings)
+    let id = substitute(symbol.trait_name, bindings)
     if qualifier == "" or id == qualifier:
       choices.push(Receiver { bindings, rank, trait_id: id })
   choices
@@ -301,7 +300,8 @@ pub fn candidates(types: Types, body: Body, {
     let positions = bind_arguments(decl, labels)
     if positions.len() > 0 and positions.at(0) == -2:
       continue
-    let options = potential(types, decl, receiver: receiver, static: static, module: body.module,
+    let declaration = declaration_id(index)
+    let options = potential(types, declaration, receiver: receiver, static: static, module: body.module,
       qualifier: qualifier, positions: positions, hints: hints, written: written)
     for option in options:
       var receiver_option = option

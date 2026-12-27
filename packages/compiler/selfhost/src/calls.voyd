@@ -146,9 +146,10 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
       return dead(span)
     var expected = Array<String>()
     for id in choices:
+      let declaration = declaration_id(id)
       let decl = w.types.graph.declarations.at(id)
       if receiver != "" and decl.trait_name != "" and decl.generics.names.len() > 0 and
-        not receivers(w.types, decl, actual: receiver, constrain: false, limit: 1).is_empty():
+        not receivers(w.types, declaration, actual: receiver, constrain: false, limit: 1).is_empty():
         fail(~w.types, span, code: DiagnosticCode::Trait {},
           message: type_text(receiver) + " does not implement " + type_text(decl.trait_name) + " for these arguments")
         return dead(span)
@@ -203,7 +204,7 @@ fn field_call(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
 fn nominal_object(types: Types, ty: String) -> bool
   let info = describe(types, ty)
   for id in types.graph.methods["init"] ?? Array<i32>():
-    let decl = types.graph.declarations.at(id)
-    if receivers(types, decl, actual: ty).len() > 0:
+    let declaration = declaration_id(id)
+    if receivers(types, declaration, actual: ty).len() > 0:
       return false
   info.kind is TypeKind::Object or info.kind is TypeKind::Unknown

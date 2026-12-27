@@ -1,0 +1,123 @@
+//! Every entry builds the same 64 applications before its timed loop.
+//! Each pair of applications shares its declaration and first argument.
+use src::ids::{ TypeId, declaration_id, type_id }
+use src::names::{ applied, substitute, type_args }
+use src::source::decimal
+use src::specializations::{ Specializations, remember_type, specializations, specialized }
+
+obj Sample {
+  keys: Array<String>, copies: Array<String>, ids: Array<TypeId>,
+  args: Array<Array<String>>, bindings: Array<Dict<String, String>>,
+  names: Dict<String, i32>, vectors: Dict<Array<i32>, i32>, instances: Specializations<TypeId>
+}
+
+fn sample() -> Sample
+  let owner = declaration_id(5)
+  var keys = Array<String>()
+  var copies = Array<String>()
+  var ids = Array<TypeId>()
+  var args = Array<Array<String>>()
+  var bindings = Array<Dict<String, String>>()
+  var names = Dict<String, i32>()
+  var vectors = Dict<Array<i32>, i32>()
+  var instances = specializations<TypeId>()
+  for i in 0..64:
+    let first = "src::bench::Token" + decimal(i / 2)
+    let inner = "src::bench::Token" + decimal(i)
+    let second = applied("Array", [inner])
+    let arguments = [first, second]
+    let key = applied("src::bench::Pair", arguments)
+    let id = type_id(i)
+    keys.push(key)
+    copies.push(applied("src::bench::Pair", arguments))
+    ids.push(id)
+    args.push(arguments)
+    bindings.push(Dict<String, String>().set("A", first).set("B", inner))
+    names[key] = i
+    names[first] = 64 + i / 2
+    names[second] = 128 + i
+    vectors[[owner.index, 64 + i / 2, 128 + i]] = i
+    remember_type(~instances, owner, args: arguments, names: names, target: id)
+  Sample { keys, copies, ids, args, bindings, names, vectors, instances }
+
+pub fn lookup_name(n: i32) -> i32
+  let s = sample()
+  var sum = 0
+  for i in 0..n:
+    let index = s.names[s.copies.at(i % 64)] ?? -1
+    sum += s.ids.at(index).index
+  sum
+
+pub fn lookup_id(n: i32) -> i32
+  let s = sample()
+  var sum = 0
+  for i in 0..n:
+    let id = s.ids.at(i % 64)
+    sum += s.ids.at(id.index).index
+  sum
+
+pub fn equal_name(n: i32) -> i32
+  let s = sample()
+  var sum = 0
+  for i in 0..n:
+    if s.keys.at(i % 64) == s.copies.at((i + i % 2) % 64):
+      sum += 1
+  sum
+
+pub fn equal_id(n: i32) -> i32
+  let s = sample()
+  var sum = 0
+  for i in 0..n:
+    if s.ids.at(i % 64).index == s.ids.at((i + i % 2) % 64).index:
+      sum += 1
+  sum
+
+pub fn parse_arguments(n: i32) -> i32
+  let s = sample()
+  var sum = 0
+  for i in 0..n:
+    let args = type_args(s.keys.at(i % 64))
+    sum += args.len()
+  sum
+
+pub fn stored_arguments(n: i32) -> i32
+  let s = sample()
+  var sum = 0
+  for i in 0..n:
+    let args = s.args.at(i % 64)
+    sum += args.len()
+  sum
+
+pub fn substitute_name(n: i32) -> i32
+  let s = sample()
+  var sum = 0
+  for i in 0..n:
+    let key = substitute("src::bench::Pair<A,Array<B>>", s.bindings.at(i % 64))
+    sum += s.names[key] ?? -1
+  sum
+
+pub fn specialize_name(n: i32) -> i32
+  let s = sample()
+  var sum = 0
+  for i in 0..n:
+    let key = applied("src::bench::Pair", s.args.at(i % 64))
+    sum += s.names[key] ?? -1
+  sum
+
+pub fn specialize_vector(n: i32) -> i32
+  let s = sample()
+  let owner = declaration_id(5)
+  var sum = 0
+  for i in 0..n:
+    let args = s.args.at(i % 64)
+    let key = [owner.index, s.names[args.at(0)] ?? -1, s.names[args.at(1)] ?? -1]
+    sum += s.vectors[key] ?? -1
+  sum
+
+pub fn specialize_index(n: i32) -> i32
+  let s = sample()
+  let owner = declaration_id(5)
+  var sum = 0
+  for i in 0..n:
+    sum += specialized(s.instances, owner, args: s.args.at(i % 64), names: s.names)
+  sum

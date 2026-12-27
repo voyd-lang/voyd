@@ -22,3 +22,7 @@ pub fn local_slot(index: i32) -> LocalSlot
 pub fn declaration_id(index: i32) -> DeclarationId
   assert(index >= 0)
   DeclarationId { index }
+
+pub fn type_id(index: i32) -> TypeId
+  assert(index >= 0)
+  TypeId { index }

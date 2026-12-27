@@ -19,7 +19,7 @@ use src::operations::{ declared_row, effect_id }
 use src::source::{ has_name, prefix }
 use src::tree::{ Decl, has_attribute }
 use src::type_text::type_text
-use src::types::{ Types, describe, fail }
+use src::types::{ Types, fail }
 
 pub fn verify_effects(~w: World, verified: Array<Summary>) -> Array<Summary>
   if not needs_analysis(w):
@@ -193,11 +193,10 @@ fn needs_analysis(w: World) -> bool
   for site in w.dispatches:
     if not w.types.graph.declarations.at(site.requirement_index).row.is_empty():
       return true
-  for ty in w.types.order:
-    let row = row_spec(ty)
+  for info in w.types.order:
+    let row = row_spec(info.id)
     if row != "" and type_args(row).len() > 0:
       return true
-    let info = describe(w.types, ty)
     if info.kind is TypeKind::Trait and info.origin >= 0:
       let d = w.types.graph.declarations.at(info.origin)
       if has_attribute(d, "capability") or has_attribute(d, "effect"):

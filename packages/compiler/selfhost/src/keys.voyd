@@ -1,9 +1,11 @@
 //! Derived witnesses are structural. A user implementation closes the
 //! search at that node only. Siblings still need independent witnesses.
 use src::diagnostics::{ DiagnosticCode, Issue }
+use src::ids::declaration_id
 use src::kinds::{ DeclKind, InstructionKind, TypeKind }
+use src::method_symbols::method
 use src::names::{ applied, base_name, primitive }
-use src::relations::{ Bindings, bounded, parents, pattern, receivers }
+use src::relations::{ Bindings, bounded, parents, receivers }
 use src::source::{ Span, has_name }
 use src::type_text::type_text
 use src::types::{ Types, describe, fail }
@@ -54,9 +56,12 @@ pub fn key_method(types: Types, ty: String, { trait: String, depth: i32 = 0 }) -
   let required = applied(trait, [ty])
   for index in g.methods[name] ?? Array<i32>():
     let d = g.declarations.at(index)
-    if not (d.kind is DeclKind::Function) or d.trait_name == "" or base_name(pattern(g, d, raw: d.trait_name)) != trait:
+    if not (d.kind is DeclKind::Function) or d.trait_name == "":
       continue
-    for bindings in receivers(types, d, actual: ty, required: required, depth: depth):
+    let declaration = declaration_id(index)
+    if base_name(method(types.methods, declaration).trait_name) != trait:
+      continue
+    for bindings in receivers(types, declaration, actual: ty, required: required, depth: depth):
       if bounded(types, d, bindings: bindings, depth: depth + 1):
         return Some { value: KeyMethod { index, bindings } }
   None {}

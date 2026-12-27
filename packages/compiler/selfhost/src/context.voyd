@@ -2,7 +2,8 @@ use src::flow::{ Flow, empty_flow }
 use src::ids::{ DeclarationId, FunctionId, LocalSlot, function_id, local_slot }
 use src::kinds::{ ExprKind, InstructionKind }
 use src::names::{ base_name, includes_type, scalar, type_args }
-use src::source::{ Span, decimal, has_name, join_text }
+use src::source::{ Span, decimal, has_name }
+use src::specializations::{ Specializations, remember_function, specialized }
 use src::tree::{ Decl, Expr, Parameter }
 use src::types::{ Types, fail, library_type, resolve_row, type_for }
 use src::program::{ FunctionView, IR, Operation, get_slot, ir, operation, read_place, set_slot, unit }
@@ -47,7 +48,8 @@ pub obj Prompt {
 }
 
 pub obj World {
-  types: Types, targets: Array<Target>, monomorphic: Dict<i32, i32>, indices: Dict<String, i32>,
+  types: Types, targets: Array<Target>, monomorphic: Dict<i32, i32>, instances: Specializations<FunctionId>,
+  codec_indices: Dict<String, i32>,
   parents: Array<i32>, current: i32, hinting: bool,
   functions: Array<FunctionView>, tests: Array<TestInfo>,
   witnesses: Array<String>, dispatches: Array<Dispatch>, checked_keys: i32,
@@ -220,9 +222,8 @@ pub fn register(~w: World, declaration: DeclarationId, { bindings: Dict<String, 
   let index = declaration.index
   let decl = w.types.graph.declarations.at(index)
   // A declaration index alone identifies a non-specialized call.
-  // Keep the textual key for type arguments and concrete receivers.
+  // Otherwise include the ordered parameters and any concrete receiver.
   let plain = decl.generics.names.is_empty() and not bindings.contains("$self")
-  var key = ""
   var args = Array<String>()
   if plain:
     let target = w.monomorphic[index] ?? -1
@@ -236,8 +237,7 @@ pub fn register(~w: World, declaration: DeclarationId, { bindings: Dict<String, 
       args.push(arg)
     if bindings.contains("$self"):
       args.push(bindings["$self"] ?? "")
-    key = decimal(index) + ":" + join_text(args, ",")
-    let target = w.indices[key] ?? -1
+    let target = specialized(w.instances, declaration, args: args, names: w.types.table)
     if target >= 0:
       return function_id(target)
   // A recursive edge may change specialization. Stop a growing chain
@@ -278,7 +278,7 @@ pub fn register(~w: World, declaration: DeclarationId, { bindings: Dict<String, 
   if plain:
     w.monomorphic[index] = id.index
   else:
-    w.indices[key] = id.index
+    remember_function(~w.instances, declaration, args: args, names: w.types.table, target: id)
   id
 
 pub fn enqueue(~w: World, target: Target) -> FunctionId

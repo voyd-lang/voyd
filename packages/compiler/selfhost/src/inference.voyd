@@ -10,7 +10,7 @@ use src::names::{
 use src::relations::{ Bindings, infer_requirement, pattern }
 use src::source::{ has_name, part, prefix }
 use src::tree::Decl
-use src::types::{ Types, describe, field_index }
+use src::types::{ Types, arguments_of, describe, field_index }
 
 pub fn infer_from(~bindings: Bindings, types: Types, {
   decl: Decl, raw: String, actual: String
@@ -95,7 +95,7 @@ pub fn infer(~bindings: Bindings, types: Types, {
     let effects = type_args(row_spec(actual))
     for effect in type_args(row):
       infer_unique(~bindings, types, formal: effect, choices: effects, generics: generics)
-  let inputs = type_args(actual)
+  let inputs = arguments_of(types, actual)
   if args.len() != inputs.len():
     return
   var i = 0

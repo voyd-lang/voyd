@@ -8,7 +8,7 @@ use src::diagnostics::DiagnosticCode
 use src::expansion::finite_types
 use src::flow::changed_by
 use src::identifiers::is_identifier
-use src::ids::{ ModuleId, SymbolId }
+use src::ids::{ ModuleId, SymbolId, declaration_id }
 use src::kinds::{ DeclKind, ExprKind }
 use src::modules::{ Graph, resolve, type_index }
 use src::names::{
@@ -274,7 +274,8 @@ pub fn ambiguous_impl(~types: Types, index: i32, { receiver: String }) -> void
   if d.trait_name == "" or type_args(d.trait_name).len() > 0:
     return
   var count = 0
-  for bindings in receivers(types, d, actual: receiver):
+  let declaration = declaration_id(index)
+  for bindings in receivers(types, declaration, actual: receiver):
     if bounded(types, d, bindings: bindings):
       count += 1
   if count > 1:

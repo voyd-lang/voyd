@@ -3,6 +3,18 @@
 use src::identifiers::is_identifier
 use src::source::{ decoded, digit_value, join_text, part, prefix }
 
+// Compute the reflection key once per bound declaration. Builtins keep
+// their published short names, and variants include their parent.
+pub fn nominal_name(module: String, name: String, { owner: String = "" }) -> String
+  let key = if owner == "" then: name else: owner + "::" + name
+  if prefix(module, "std::") then: key else: module + "::" + key
+
+// Open or speculative names may not yet have a descriptor. Check the
+// delimiter without materializing a substring for each candidate.
+pub fn has_base(name: String, root: String) -> bool
+  let size = root.byte_len()
+  name == root or (name.byte_len() > size and name.to_bytes().at(size) == 60 and prefix(name, root))
+
 pub fn base_name(name: String) -> String
   let data = name.to_bytes()
   var i = 0
@@ -128,7 +140,7 @@ pub fn field_key(field: String) -> String
   ""
 
 pub fn substitute(name: String, bindings: Dict<String, String>) -> String
-  if bindings.len() == 0:
+  if name == "" or bindings.len() == 0:
     return name
   if prefix(name, "?"):
     return "?" + substitute(after(name, 1), bindings)

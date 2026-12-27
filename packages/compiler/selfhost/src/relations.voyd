@@ -1,8 +1,9 @@
 //! Match implementations against canonical receiver types. Speculative
 //! matching uses only local substitutions, never the caller's diagnostics.
-use src::ids::{ ModuleId, declaration_id }
+use src::ids::{ DeclarationId, ModuleId, declaration_id }
 use src::keys::derives
 use src::kinds::{ DeclKind, TypeKind }
+use src::method_symbols::method
 use src::modules::{ Graph, resolve, type_index }
 use src::names::{
   after, applied, base_name, bind_names, decode_label, field_key, includes_type, primitive,
@@ -10,7 +11,7 @@ use src::names::{
 }
 use src::source::{ has_name, prefix }
 use src::tree::Decl
-use src::types::{ Types, describe, field_index, nominal_key }
+use src::types::{ Types, arguments_of, describe, field_index, nominal_key }
 use src::unification::{ Equation, Search, settled, solutions }
 
 pub type Bindings = Dict<String, String>
@@ -52,16 +53,17 @@ pub fn matches(types: Types, formal: String, {
   let search = Search { generics, bounds: [], evidence: [], keys: [], limit: 0, depth: 0 }
   solutions(types, search, equations: [Equation { formal, actual }], bindings: bindings)
 
-pub fn receivers(types: Types, d: Decl, {
+pub fn receivers(types: Types, declaration: DeclarationId, {
   actual: String, required: String = "", depth: i32 = 0,
   given: Bindings = Dict<String, String>(), evidence: Array<Equation> = [],
   keys: Array<String> = [], limit: i32 = 2, constrain: bool = true
 }) -> Array<Bindings>
-  let owner = pattern(types.graph, d, raw: d.owner)
+  let d = types.graph.declarations.at(declaration.index)
+  let symbol = method(types.methods, declaration)
+  let owner = symbol.owner
   var equations = [Equation { formal: owner, actual }]
   if required != "":
-    let trait = pattern(types.graph, d, raw: d.trait_name)
-    equations.push(Equation { formal: trait, actual: required })
+    equations.push(Equation { formal: symbol.trait_name, actual: required })
   let generics = d.generics.names
   var bounds = Array<Equation>()
   if constrain and (owner.contains("#union") or owner.contains("#intersection")):
@@ -97,8 +99,8 @@ pub fn supported(types: Types, actual: String, { required: String, depth: i32 = 
         return false
     return true
   if name == "#fn" and base_name(actual) == "#fn":
-    let source = type_args(actual)
-    let target = type_args(required)
+    let source = arguments_of(types, actual)
+    let target = arguments_of(types, required)
     if source.is_empty() or source.len() != target.len():
       return false
     var i = 0
@@ -136,14 +138,10 @@ pub fn supported(types: Types, actual: String, { required: String, depth: i32 = 
     let inner = type_args(required)
     if inner.len() == 1 and inner.at(0) == actual:
       return derives(types, actual, trait: name, depth: depth + 1)
-  for index in types.graph.implementations:
+  for index in types.methods.by_trait[name] ?? Array<i32>():
     let d = types.graph.declarations.at(index)
-    if d.trait_name == "":
-      continue
-    let trait = pattern(types.graph, d, raw: d.trait_name)
-    if base_name(trait) != name:
-      continue
-    for bindings in receivers(types, d, actual: actual, required: required, depth: depth, limit: 1):
+    let declaration = declaration_id(index)
+    for bindings in receivers(types, declaration, actual: actual, required: required, depth: depth, limit: 1):
       if bounded(types, d, bindings: bindings, depth: depth + 1):
         return true
   false
@@ -212,13 +210,10 @@ fn infer_witness(types: Types, d: Decl, {
     return solutions(types, search, equations: equations, bindings: bindings)
   for value in parents(types, actual):
     result.extend(matches(types, bound, actual: value, generics: d.generics.names, bindings: bindings))
-  for index in types.graph.implementations:
+  for index in types.methods.by_trait[base_name(bound)] ?? Array<i32>():
     let impl = types.graph.declarations.at(index)
-    if impl.trait_name == "":
-      continue
-    let trait = pattern(types.graph, impl, raw: impl.trait_name)
-    if base_name(trait) != base_name(bound):
-      continue
+    let declaration = declaration_id(index)
+    let trait = method(types.methods, declaration).trait_name
     // Trait arguments are invariant. Solve the known ones before searching
     // the receiver, leaving only the unknown positions for inference.
     let args = type_args(trait)
@@ -242,7 +237,7 @@ fn infer_witness(types: Types, d: Decl, {
         dimensions.push("")
       for name in dimensions:
         let keys = if name == "" then: Array<String>() else: [name]
-        for local in receivers(types, impl, actual: actual, given: known, keys: keys, limit: 1):
+        for local in receivers(types, declaration, actual: actual, given: known, keys: keys, limit: 1):
           if local.len() == impl.generics.names.len() and bounded(types, impl, bindings: local):
             let concrete = substitute(trait, local)
             result.extend(matches(types, bound, actual: concrete, generics: d.generics.names, bindings: bindings))

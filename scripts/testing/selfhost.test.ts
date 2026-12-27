@@ -126,19 +126,145 @@ function compilerFiles(...names: string[]): Record<string, string> {
   );
 }
 
+function allCompilerFiles() {
+  return compilerFiles(
+    ...readdirSync(join(root, "packages/compiler/selfhost/src"))
+      .filter((file) => file.endsWith(".voyd"))
+      .map((file) => file.slice(0, -5)),
+  );
+}
+
 function functionBody(wat: string, name: string) {
   return wat
     .split("\n (func ")
     .find((fn) => fn.split("\n", 1)[0]?.includes("::" + name + " "));
 }
 
+it("interns recursive types and ordered specializations within one analysis", async () => {
+  const compiler = await loadSelfHostedCompiler(stage.rebuilt);
+  const source = String.raw`use src::context::register
+use src::ids::{ declaration_id, type_id }
+use src::modules::{ Request, link }
+use src::semantics::world_for
+use src::source::{ SourceFile, origin }
+use src::type_identity::same_type
+use src::types::{ Types, describe, type_at, type_for, types_for }
+
+fn resolve(~types: Types, spelling: String) -> String
+  type_for(~types, spelling, module: types.graph.entry, span: origin("/src/model.voyd"))
+
+pub fn main() -> i32
+  let file = "/src/model.voyd"
+  let source = "#!no_prelude\nobj Node<T> { next: Node<T> }\nobj Pair<A, B> { x: A, y: B }\nobj Other<A, B> { x: A, y: B }\ntype Alias<T> = Pair<i32, T>\ntype Left = { x: i32, y: bool }\ntype Right = { y: bool, x: i32 }\nfn first<A, B>(a: A, b: B) -> A = a"
+  let graph = link(Request { entry: file, root: "/src", files: [SourceFile { file, source }],
+    packages: [], include_tests: false, optimize: true }, [])
+  var w = world_for(graph)
+  let node = resolve(~w.types, "Node<i32>")
+  assert(describe(w.types, node).fields.at(0).ty == node)
+  let pair = resolve(~w.types, "Pair<i32,bool>")
+  let other = resolve(~w.types, "Other<i32,bool>")
+  let repeated = resolve(~w.types, "Pair<i32,i32>")
+  let reverse = resolve(~w.types, "Pair<bool,i32>")
+  assert(not same_type(w.types, pair, other: other))
+  assert(pair != repeated and pair != reverse)
+  let count = w.types.order.len()
+  assert(resolve(~w.types, "Alias<bool>") == pair)
+  assert(resolve(~w.types, "Pair<i32,bool>") == pair and w.types.order.len() == count)
+  let left = resolve(~w.types, "Left")
+  let right = resolve(~w.types, "Right")
+  assert(left != right and same_type(w.types, left, other: right))
+  // The handle is local. Resolving in a different order moves the
+  // descriptor without changing its stable name or argument order.
+  var separate = types_for(graph)
+  assert(resolve(~separate, "Pair<i32,bool>") == pair)
+  let index = separate.table[pair] ?? -1
+  assert(index != (w.types.table[pair] ?? -1))
+  let info = type_at(separate, type_id(index))
+  assert(info.id == pair and info.args == ["i32", "bool"])
+  let decl = declaration_id(graph.declarations.len() - 1)
+  var scope = Dict<String, String>().set("A", "i32").set("B", "bool")
+  let one = register(~w, decl, bindings: scope)
+  scope["B"] = "String"
+  let two = register(~w, decl, bindings: scope)
+  scope["B"] = "bool"
+  assert(one.index != two.index and register(~w, decl, bindings: scope) == one)
+  assert(w.targets.len() == 2 and w.types.diagnostics.is_empty() and separate.diagnostics.is_empty())
+  42`;
+  const result = await compiler.compile({
+    files: allCompilerFiles(),
+    source,
+    optimizationLevel: "voyd",
+    emitWasmText: true,
+  });
+  if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
+  await expect(result.run({ entryName: "main" })).resolves.toBe(42);
+  const lookup = functionBody(result.wasmText!, "types::describe");
+  expect(lookup).toContain("call $table.item.i32");
+  // Check the handle before borrowing the mutable table. Otherwise the
+  // first argument of type_key is a snapshot of the entire table.
+  expect(functionBody(result.wasmText!, "types::instantiate")).toMatch(
+    /::types::type_key\s+\(call \$read\b/,
+  );
+  expect(
+    functionBody(result.wasmText!, "types::type_at")?.split("\n", 1)[0],
+  ).toContain("(param $1 i32)");
+}, 30_000);
+
+it("emits the same nominal types and operation IDs across file and session order", async () => {
+  const a = await loadSelfHostedCompiler(stage.rebuilt);
+  const b = await loadSelfHostedCompiler(stage.rebuilt, {
+    compilerCache: "none",
+  });
+  const source = `use src::left::{ Token as Left, Alias, read }
+use src::right::{ Token as Right, value }
+
+@effect(id: "voyd.tests.clock")
+pub trait Clock
+  @operation(id: "voyd.tests.clock.tick")
+  resume fn tick(self) -> i32
+
+pub fn next(): Clock -> i32 = Clock::tick()
+
+pub fn main() -> i32
+  let left: Alias = Left { x: 40 }
+  let right = Right { x: 2 }
+  read(left) + value(right)`;
+  const left = `pub obj Token<T> { x: T }
+pub type Alias = Token<i32>
+pub fn read(t: Alias) -> i32 = t.x`;
+  const right = `pub obj Token<T> { x: T }
+pub fn value(t: Token<i32>) -> i32 = t.x`;
+  const forward = { source, files: { left, right } };
+  const reversed = { source, files: { right, left } };
+  const wrong = source.replace("read(left)", "read(right)");
+  const error = await a.analyze({ ...forward, source: wrong });
+  expect(error.diagnostics[0]?.message).toMatch(/Token/);
+  expect(error.diagnostics).toEqual(
+    (await b.analyze({ ...reversed, source: wrong })).diagnostics,
+  );
+  const inspection = await a.analyze(forward);
+  expect(inspection.diagnostics).toEqual([]);
+  expect(inspection.view).toEqual((await b.analyze(reversed)).view);
+  expect(
+    inspection.view?.types
+      .filter((t) => t.name === "Token")
+      .map((t) => t.id)
+      .sort(),
+  ).toEqual(["src::left::Token<i32>", "src::right::Token<i32>"]);
+  expect(inspection.view?.operations).toMatchObject([
+    { id: "voyd.tests.clock.tick" },
+  ]);
+  const one = await a.compile(forward);
+  const two = await b.compile(reversed);
+  if (!one.success || !two.success)
+    throw new Error(JSON.stringify([one.diagnostics, two.diagnostics]));
+  expect(Buffer.from(one.wasm).equals(two.wasm)).toBe(true);
+  await expect(one.run({ entryName: "main" })).resolves.toBe(42);
+});
+
 it("restores the checker after a partial pattern, propagation and abandonment", async () => {
   const compiler = await loadSelfHostedCompiler(stage.rebuilt);
-  const files = compilerFiles(
-    ...readdirSync(join(root, "packages/compiler/selfhost/src"))
-      .filter((file) => file.endsWith(".voyd"))
-      .map((file) => file.slice(0, -5)),
-  );
+  const files = allCompilerFiles();
   // Run the actual checker against one reusable Body. A fresh analysis
   // would hide a leaked local or the wrong parent scope.
   const source = String.raw`use src::context::{ Body, binding, body_for, leave_scope, register }
@@ -509,10 +635,6 @@ use src::source::{ ByteOffset, Utf16Offset, position_at, source_span, text_slice
 fn label(scope: ModuleId) -> SymbolId
   SymbolId { key: scope.path + "::value" }
 
-fn checked(index: i32) -> TypeId
-  assert(index >= 0)
-  TypeId { index }
-
 pub fn main() -> i32
   let name = label(ModuleId { path: "src" })
   assert(name.key == "src::value")
@@ -546,8 +668,8 @@ pub fn main() -> i32
   let b = position_at(bytes, end) ?? panic("missing end")
   let span = source_span("test", a, end: b)
   assert(span.start == 1 and span.end == 3)
-  checked(1)
-  checked(slot.index).index + 1`;
+  type_id(1)
+  type_id(slot.index).index + 1`;
   for (const optimizationLevel of ["none", "voyd"] as const) {
     const result = await compiler.compile({
       files,
@@ -567,7 +689,7 @@ pub fn main() -> i32
     expect(graph).toContain("call $array.append.i32");
     expect(graph).toContain("call $array.item.i32");
     expect(graph).not.toMatch(/struct.new|array\.(?:append|item)\.eqref/);
-    expect(body("checked")?.split("\n", 1)[0]).toContain("(result i32)");
+    expect(body("type_id")?.split("\n", 1)[0]).toContain("(result i32)");
     expect(body("label")).toBeDefined();
     expect(body("label")).not.toContain("struct.new");
   }

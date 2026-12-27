@@ -1,16 +1,18 @@
 //! Intern closed types in declaration order. Reserve the nominal identity
 //! before walking fields so that recursive objects and arrays can refer back.
 use src::diagnostics::{ DiagnosticCode, Issue, error }
-use src::ids::{ DeclarationId, ModuleId, SymbolId, TypeId, declaration_id }
+use src::ids::{ DeclarationId, ModuleId, SymbolId, TypeId, declaration_id, type_id }
 use src::keys::validate_key
 use src::kinds::{ DeclKind, TypeKind, type_category }
+use src::method_symbols::{ MethodSymbols, method_symbols }
 use src::modules::{ Graph, resolve, type_index }
 use src::names::{
-  after, applied, base_name, bind_names, decode_label, encode_label, field_key, leaf, parent,
-  primitive, row_spec, substitute, type_args
+  after, applied, base_name, bind_names, decode_label, encode_label, field_key, has_base, leaf,
+  parent, primitive, row_spec, substitute, type_args
 }
 use src::relations::{ pattern, supported }
 use src::source::{ Span, decimal, has_name, part, prefix }
+use src::specializations::{ Specializations, remember_type, specializations, specialized }
 use src::tree::has_attribute
 use src::type_text::type_text
 
@@ -40,13 +42,14 @@ pub fn type_info(info: TypeDescriptor) -> TypeInfo
   }
 
 pub obj Types {
-  graph: Graph, order: Array<String>, table: Dict<String, TypeDescriptor>,
+  graph: Graph, methods: MethodSymbols, order: Array<TypeDescriptor>, table: Dict<String, i32>,
+  applications: Specializations<TypeId>,
   shapes: Array<String>, aliases: Dict<String, String>, requirements: Dict<i32, i32>, diagnostics: Array<Issue>, depth: i32
 }
 
 pub fn types_for(graph: Graph) -> Types
   var types = Types {
-    graph, order: [], shapes: [], table: Dict<String, TypeDescriptor>(), aliases: Dict<String, String>(),
+    graph, methods: method_symbols(graph), applications: specializations<TypeId>(), order: [], shapes: [], table: Dict<String, i32>(), aliases: Dict<String, String>(),
     requirements: Dict<i32, i32>(), diagnostics: graph.diagnostics, depth: 0
   }
   for id in ["void", "bool", "i32", "i64", "u32", "u64", "f32", "f64", "String", "never"]:
@@ -61,23 +64,43 @@ pub fn descriptor(id: String, { kind: TypeKind, name: String, origin: i32 = -1, 
   }
 
 pub fn put_type(~types: Types, info: TypeDescriptor) -> void
-  if not types.table.contains(info.id):
-    types.order.push(info.id)
-  types.table[info.id] = info
+  let existing = types.table[info.id] ?? -1
+  if existing < 0:
+    let id = type_id(types.order.len())
+    types.table[info.id] = id.index
+    types.order.push(info)
+    if info.origin >= 0 and not info.args.is_empty():
+      remember_type(~types.applications, declaration_id(info.origin), args: info.args, names: types.table, target: id)
+  else:
+    types.order[existing] = info
 
-// The handle indexes the insertion order, independently of the source
-// declaration. Each specialization owns a distinct entry.
-pub fn type_key(types: Types, id: TypeId) -> String = types.order.at(id.index)
+pub fn type_at(types: Types, id: TypeId) -> TypeDescriptor = types.order.at(id.index)
+
+pub fn type_key(types: Types, id: TypeId) -> String = type_at(types, id).id
 
 pub fn describe(types: Types, id: String) -> TypeDescriptor
-  types.table[id] ?? descriptor(id, kind: TypeKind::Unknown {}, name: id)
+  let index = types.table[id] ?? -1
+  if index >= 0:
+    let handle = type_id(index)
+    return type_at(types, handle)
+  descriptor(id, kind: TypeKind::Unknown {}, name: id)
+
+pub fn arguments_of(types: Types, key: String) -> Array<String>
+  let index = types.table[key] ?? -1
+  if index < 0:
+    return type_args(key)
+  let handle = type_id(index)
+  let info = type_at(types, handle)
+  if info.kind is TypeKind::Unknown or info.kind is TypeKind::Record or info.kind is TypeKind::Parameter:
+    return type_args(key)
+  info.args
 
 pub fn has_parameter(types: Types, id: String) -> bool
   if describe(types, id).kind is TypeKind::Parameter:
     return true
   if prefix(id, "~") or prefix(id, "?"):
     return has_parameter(types, after(id, 1))
-  for arg in type_args(id):
+  for arg in arguments_of(types, id):
     let key = field_key(arg)
     let ty = if key == "" then: arg else: after(arg, key.byte_len() + 1)
     if has_parameter(types, ty):
@@ -89,12 +112,18 @@ pub fn fail(~types: Types, span: Span, { message: String, code: DiagnosticCode =
     types.diagnostics.push(error(span, code: code, message: message))
 
 pub fn nominal_key(g: Graph, declaration: DeclarationId) -> String
-  let d = g.declarations.at(declaration.index)
-  if prefix(d.module, "std::"):
-    return if d.kind is DeclKind::Variant then: d.owner + "::" + d.name else: d.name
-  if d.kind is DeclKind::Variant:
-    return d.module + "::" + d.owner + "::" + d.name
-  d.module + "::" + d.name
+  g.nominals.at(declaration.index)
+
+// Prefer the bound declaration for closed receivers. Static calls and
+// speculative hints can still refer to an unapplied type.
+pub fn has_origin(types: Types, name: String, { declaration: DeclarationId }) -> bool
+  let index = types.table[name] ?? -1
+  if index >= 0:
+    let handle = type_id(index)
+    let origin = type_at(types, handle).origin
+    if origin >= 0:
+      return declaration.index == origin
+  has_base(name, nominal_key(types.graph, declaration))
 
 pub fn type_for(~types: Types, raw: String, {
   module: String, span: Span, bindings: Dict<String, String> = Dict<String, String>()
@@ -305,6 +334,11 @@ pub fn compound(~types: Types, name: String, { args: Array<String>, row: String 
 
 pub fn instantiate(~types: Types, declaration: DeclarationId, { args: Array<String>, span: Span }) -> String
   let index = declaration.index
+  if not args.is_empty():
+    let found = specialized(types.applications, declaration, args: args, names: types.table)
+    if found >= 0:
+      let handle = type_id(found)
+      return type_key(types, handle)
   let d = types.graph.declarations.at(index)
   let key = nominal_key(types.graph, declaration)
   let id = applied(key, args)
