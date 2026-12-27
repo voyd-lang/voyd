@@ -20,6 +20,7 @@ import {
   type CompileResult,
   type TestEvent,
 } from "@voyd-lang/sdk";
+import { captureWasmFailure } from "../../../../scripts/testing/wasm-stack.js";
 import { loadSelfHostedCompiler } from "@voyd-lang/sdk/selfhost";
 import { createSdk as createBrowserSdk } from "@voyd-lang/sdk/browser";
 import {
@@ -412,22 +413,10 @@ it.each(["none", "voyd", "release"] as const)(
       },
     });
     if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
-    // Vite subtracts its JS wrapper length from first-line columns, including
-    // Wasm byte offsets. Capture the panic with Node's native stack formatter.
-    const formatter = Error.prepareStackTrace;
-    let failure: Error;
-    let raw: string | undefined;
-    try {
-      Reflect.deleteProperty(Error, "prepareStackTrace");
-      const error = await result
-        .run({ entryName: "main" })
-        .catch((cause: Error) => cause);
-      expect(error).toBeInstanceOf(Error);
-      failure = error as Error;
-      raw = failure.stack;
-    } finally {
-      Error.prepareStackTrace = formatter;
-    }
+    const failure = await captureWasmFailure(() =>
+      result.run({ entryName: "main" }),
+    );
+    const raw = failure.stack;
     const stack = formatVoydStack(failure, result.wasm);
     expect(stack).toContain("Integer division by zero");
     expect(stack).toMatch(/at src::inner::invert \(.*inner\.voyd:2:3\)/);

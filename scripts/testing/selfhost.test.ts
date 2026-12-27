@@ -13,6 +13,7 @@ import { readArtifact } from "@voyd-lang/js-host";
 import { createAnalysis } from "@voyd-lang/sdk/analysis/browser";
 import { ABI_SECTION } from "@voyd-lang/lib/abi.js";
 import { concat, wasmSections } from "@voyd-lang/lib/wasm-sections.js";
+import { captureWasmFailure } from "./wasm-stack.js";
 import { formatVoydStack } from "@voyd-lang/sdk";
 import {
   createSelfHostedCompiler,
@@ -853,11 +854,10 @@ pub fn assign_number(n: i32) -> i32
     ["assign_number", -1, "17:3"],
     ["assign_number", 1, "17:3"],
   ] as const) {
-    const error = await release
-      .run({ entryName, args: [argument] })
-      .catch((e: Error) => e);
-    expect(error).toBeInstanceOf(Error);
-    expect(formatVoydStack(error as Error, release.wasm)).toContain(
+    const error = await captureWasmFailure(() =>
+      release.run({ entryName, args: [argument] }),
+    );
+    expect(formatVoydStack(error, release.wasm)).toContain(
       "main.voyd:" + location + ")",
     );
   }
