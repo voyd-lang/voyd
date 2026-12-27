@@ -71,4 +71,6 @@ npm run build --workspace @voyd-lang/markdown
 npx vitest run packages/markdown/host tests/integration/src/markdown.test.ts
 ```
 
+The build script remaps local paths and gives each Wasm crate a stable identifier from its locked package name and version. This keeps host build scripts and procedural macros from changing the output when you build on a different machine.
+
 Commit the generated bindings, `host/portable/renderer.wasm`, `host/portable/renderer.wasm.mjs` and `host/portable/THIRD-PARTY.txt` together with source changes. Append `-- --check` to the renderer build command to compare the resulting bytes without overwriting them.

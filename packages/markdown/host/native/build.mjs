@@ -11,7 +11,9 @@ const target = "wasm32-unknown-unknown";
 const cargoHome = resolve(process.env.CARGO_HOME || join(homedir(), ".cargo"));
 const env = {
   ...process.env,
+  RUSTC_WRAPPER: join(cwd, "portable-rustc.sh"),
   CARGO_ENCODED_RUSTFLAGS: [
+    "-Ccodegen-units=1",
     `--remap-path-prefix=${cargoHome}=/cargo`,
     `--remap-path-prefix=${resolve(cwd, "../../../..")}=/voyd`,
   ].join("\x1f"),
