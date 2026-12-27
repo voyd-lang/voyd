@@ -1,9 +1,9 @@
 //! Fixed-arity helpers consume native lanes. Keep erased inputs legal:
 //! the numeric helpers also accept an ordinary boxed host vector.
 use src::runtime_symbols::{
-  rt_array_append_ref, rt_array_at_ref, rt_array_get, rt_array_in_bounds, rt_array_lane, rt_array_op,
+  rt_array_append_field, rt_array_append_ref, rt_array_at_ref, rt_array_get, rt_array_in_bounds, rt_array_lane, rt_array_op,
   rt_array_push_ref, rt_array_set, rt_array_set_ref, rt_array_wrap, rt_buffer_new, rt_byte_len, rt_bytes_at, rt_bytes_extend,
-  rt_bytes_push, rt_copy, rt_empty_array, rt_item, rt_push, rt_ring_take, rt_size, rt_table_index, rt_table_insert,
+  rt_bytes_push, rt_copy, rt_empty_array, rt_item, rt_push, rt_read, rt_ring_take, rt_size, rt_table_index, rt_table_insert,
   rt_table_item, rt_table_new, rt_table_size, rt_text_byte_range, rt_text_cast, rt_vector_item
 }
 use src::runtime_schema::{ packed_type, bytes_type }
@@ -14,8 +14,9 @@ use src::metadata::{ intern, literal_slot, site }
 use src::names::scalar
 use src::source::has_name
 use src::source_map::mark
+use src::storage::accessor
 use src::view::IR
-use src::wasm::{ Emitter, boxed, checked, constant, helper, local, opcode, store, temporary, unbox }
+use src::wasm::{ Emitter, boxed, checked, constant, has_value, helper, local, opcode, store, temporary, unbox }
 
 pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> bool
   let op = value.name
@@ -117,10 +118,7 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
     helper(~out, rt, name: rt_array_set_ref())
     return true
   if op == "array_push_local":
-    let item = args.at(0)
-    emit(~em, ~out, value: item, depth: depth)
-    if not (em.storage.immutable[item.ty] ?? false):
-      helper(~out, rt, name: rt_copy())
+    append_item(~em, ~out, item: args.at(0), depth: depth)
     emit(~em, ~out, value: args.at(1), depth: depth)
     boxed(~out, rt, ty: "void")
     helper(~out, rt, name: rt_array_append_ref())
@@ -128,6 +126,8 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
   if op == "array_set" or op == "array_push" or op == "deque_push_back":
     let item = args.at(args.len() - 1)
     let native = op != "deque_push_back" and numeric(em, item.ty)
+    if op == "array_push" and em.meta.optimize and append_field(~em, ~out, value: value, depth: depth):
+      return true
     if op == "array_set":
       constant(~out, site(~em.meta, value))
     for arg in args:
@@ -229,6 +229,40 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
       helper(~out, rt, name: rt_text_cast())
     return true
   false
+
+// For an immediate append only the slow path needs an addressable lens.
+// Keep the parent on the stack and read the field after evaluating the
+// item, which may replace the array or its enclosing record.
+fn append_field(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> bool
+  let place = value.args.at(0)
+  if place.kind != "runtime" or place.name != "lens" or place.types.is_empty():
+    return false
+  let item = value.args.at(1)
+  if not has_value(item.ty) or item.ty == "bool":
+    return false
+  let name = rt_array_append_field(if scalar(item.ty) then: item.ty else: "eqref")
+  if not em.runtime.symbols.contains(name):
+    return false
+  let key = place.labels.at(0)
+  let target = accessor(~em.storage, place.types.at(0), key: key, result: "$ref")
+  if target < 0:
+    return false
+  let parent = temporary(~em, "$ref")
+  emit(~em, ~out, value: place.args.at(0), depth: depth)
+  opcode(~out, 34, operand: parent)
+  constant(~out, intern(~em.meta, key))
+  append_item(~em, ~out, item: item, depth: depth)
+  local(~out, parent)
+  helper(~out, em.runtime, name: rt_read())
+  opcode(~out, 16, operand: target)
+  mark(~em.locations, out.len(), span: value.span)
+  helper(~out, em.runtime, name: name)
+  true
+
+fn append_item(~em: Emitter, ~out: ByteBuffer, { item: IR, depth: i32 }) -> void
+  emit(~em, ~out, value: item, depth: depth)
+  if not scalar(item.ty) and not (em.storage.immutable[item.ty] ?? false):
+    helper(~out, em.runtime, name: rt_copy())
 
 // Leave the array and index on the stack for an unchecked load. Mark the
 // panic in the caller so inlining cannot discard the source location.

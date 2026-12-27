@@ -575,6 +575,7 @@ async function borrowChecks(stage: string) {
   const result = await sdk.compile({
     instrument: true,
     optimizationLevel: "voyd",
+    emitWasmText: true,
     source: `fn read(d: Dict<i32, i32>, key: i32) -> i32 = d[key] ?? -1
 fn change(~d: Dict<i32, i32>) -> i32
   d.set(0, 8)
@@ -664,6 +665,22 @@ pub fn collect() -> bool
   first.len() == 1 and first.at(0).len() == 1 and all.len() == 20 and
     all.at(1).len() == 2 and all.at(19).at(19) == 20 and rows.at(0).at(0) == 42
 
+obj Batch { rows: Array<Array<i32>>, cursor: Cursor }
+pub fn append_to_field() -> bool
+  var batch = Batch { rows: [], cursor: Cursor { pos: 0, trail: [9] } }
+  batch.cursor.trail.push(reset(~batch.cursor))
+  var row = [1]
+  batch.rows.push(row)
+  let saved = batch
+  for n in 2..=20:
+    row.push(n)
+    batch.rows.push(row)
+    batch.cursor.trail.push(n)
+  saved.rows.len() == 1 and saved.rows.at(0).len() == 1 and
+    saved.cursor.trail.len() == 2 and saved.cursor.trail.at(0) == 42 and
+    saved.cursor.trail.at(1) == 2 and batch.cursor.trail.at(20) == 20 and
+    batch.rows.at(1).len() == 2 and batch.rows.at(19).at(19) == 20
+
 pub fn replace_at(grow: bool) -> bool
   var labels = ["one"]
   let before = labels
@@ -678,6 +695,8 @@ pub fn replace_at(grow: bool) -> bool
 `,
   });
   if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
+  expect(result.wasmText).toContain("call $array.appendField.i32");
+  expect(result.wasmText).toContain("call $array.appendField.eqref");
   expect(
     await result.measure({ entryName: "observe", args: [true] }),
   ).toMatchObject({
@@ -690,6 +709,7 @@ pub fn replace_at(grow: bool) -> bool
   expect(await result.run({ entryName: "bytes" })).toBe(6 + 0xc3 + 0x8f + 0xa9);
   expect(await result.run({ entryName: "independent" })).toBe(true);
   expect(await result.run({ entryName: "collect" })).toBe(true);
+  expect(await result.run({ entryName: "append_to_field" })).toBe(true);
   for (const grow of [false, true]) {
     expect(await result.run({ entryName: "replace_at", args: [grow] })).toBe(
       true,

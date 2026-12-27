@@ -2,7 +2,7 @@
 use src::runtime_symbols::{ rt_array_append_ref, rt_array_push_ref, rt_box, rt_put, rt_read, rt_unbox, rt_vector_item }
 use src::runtime::instructions::all
 use src::runtime::declarations::all
-use src::runtime::rings::make_writable
+use src::runtime::rings::define_append
 use src::runtime_schema::all
 
 pub fn define_elements(~m: Module) -> void
@@ -249,18 +249,6 @@ pub fn define_elements(~m: Module) -> void
     ]
   )
 
-  // A non-escaping local has no place to update. Return the new ring
-  // directly so growth and the first shared write follow the same rules.
-  define(~m, rt_array_append_ref(),
-    params: [slot("value", "eqref"), slot("source", "eqref"), slot("place", "eqref")],
-    results: ["eqref"],
-    locals: [slot("ring", "Ring"), slot("i", "i32")],
-    body: [
-      assign("ring", call("ring.ref", [local("source")])),
-      make_writable(append: true),
-      assign("i", field("Ring", "length", of: local("ring"))),
-      call(rt_put(), [field("Ring", "items", of: local("ring")), local("i"), local("value")]),
-      set_field("Ring", "length", of: local("ring"), value: i32_add(local("i"), num(1))),
-      local("ring")
-    ]
+  define_append(~m, "eqref",
+    store: call(rt_put(), [field("Ring", "items", of: local("ring")), local("i"), local("value")])
   )

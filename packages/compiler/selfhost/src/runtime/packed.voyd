@@ -1,8 +1,8 @@
 //! Generate one family of native array operations per Wasm numeric lane.
-use src::runtime_symbols::{ rt_array_lane, rt_at, rt_box, rt_put, rt_read, rt_unbox }
+use src::runtime_symbols::{ rt_array_lane, rt_at, rt_box, rt_put, rt_unbox }
 use src::runtime::instructions::all
 use src::runtime::declarations::all
-use src::runtime::rings::make_writable
+use src::runtime::rings::{ define_append, make_writable }
 use src::runtime_schema::all
 
 pub fn define_packed(~m: Module) -> void
@@ -104,14 +104,6 @@ fn numeric(~m: Module, width: String) -> void
     ]
   )
 
-  define(~m, rt_array_lane("push", width),
-    params: [slot("place", "eqref"), slot("value", width)],
-    locals: [slot("ring", "Ring"), slot("i", "i32")],
-    body: [
-      assign("ring", cast("Ring", call(rt_read(), [local("place")]))),
-      make_writable(append: true),
-      assign("i", field("Ring", "length", of: local("ring"))),
-      call(rt_array_lane("store", width), [local("ring"), local("i"), local("value")]),
-      set_field("Ring", "length", of: local("ring"), value: i32_add(local("i"), num(1)))
-    ]
+  define_append(~m, width,
+    store: call(rt_array_lane("store", width), [local("ring"), local("i"), local("value")])
   )
