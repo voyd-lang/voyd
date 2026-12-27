@@ -1,7 +1,6 @@
 //! Local rewrites over the checked view. No rewriting depends on a source
 //! name. Keep loans, callbacks and frame captures as real shared places.
 use src::collections::specialize_collections
-use src::names::scalar
 use src::snapshots::{ elide_snapshots, observer }
 use src::view::{ FunctionView, IR, ProgramCodegenView, get_slot, operation, set_slot }
 use src::wasm::has_value
@@ -76,11 +75,10 @@ fn inspect(~cells: Dict<i32, String>, ~forward: bool, {
       if node.name == "write" and node.args.at(1).ty == ty:
         inspect(~cells, ~forward, node: node.args.at(1), wrappers: wrappers, local_arrays: local_arrays)
         return
-      // Keep packed operations in their native numeric lanes. A
-      // reference element can use the ring returned by the helper.
+      // Packed and reference helpers both return the updated ring.
       if array_write(node.name) and ty != "" and node.ty == "void":
         let item = node.args.at(node.args.len() - 1)
-        if has_value(item.ty) and not scalar(item.ty):
+        if has_value(item.ty) and item.ty != "bool":
           for i in 1..<node.args.len():
             inspect(~cells, ~forward, node: node.args.at(i), wrappers: wrappers, local_arrays: local_arrays)
           return

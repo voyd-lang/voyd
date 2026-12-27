@@ -1,5 +1,5 @@
 //! Choose packed or boxed storage and adapt host-provided element vectors.
-use src::runtime_symbols::{ rt_array_append_ref, rt_array_push_ref, rt_box, rt_put, rt_read, rt_unbox, rt_vector_item }
+use src::runtime_symbols::{ rt_array_append, rt_array_push_ref, rt_box, rt_put, rt_read, rt_unbox, rt_vector_item }
 use src::runtime::instructions::all
 use src::runtime::declarations::all
 use src::runtime::rings::define_append
@@ -245,7 +245,7 @@ pub fn define_elements(~m: Module) -> void
   define(~m, rt_array_push_ref(),
     params: [slot("place", "eqref"), slot("value", "eqref")],
     body: [
-      discard(call(rt_array_append_ref(), [local("value"), call(rt_read(), [local("place")]), local("place")]))
+      discard(call(rt_array_append("eqref"), [local("value"), call(rt_read(), [local("place")]), local("place")]))
     ]
   )
 

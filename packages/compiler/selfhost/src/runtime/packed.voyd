@@ -1,5 +1,5 @@
 //! Generate one family of native array operations per Wasm numeric lane.
-use src::runtime_symbols::{ rt_array_lane, rt_at, rt_box, rt_put, rt_unbox }
+use src::runtime_symbols::{ rt_array_lane, rt_array_set_local, rt_at, rt_box, rt_put, rt_unbox }
 use src::runtime::instructions::all
 use src::runtime::declarations::all
 use src::runtime::rings::{ define_append, make_writable }
@@ -67,7 +67,7 @@ fn numeric(~m: Module, width: String) -> void
     locals: [slot("ring", "Ring"), slot("items", "array"), slot("i", "i32"), slot("value", width)],
     body: [
       assign("ring", cast("Ring", local("source"))),
-      make_writable(append: false),
+      make_writable(local("place"), append: false),
       assign("i", i32_sub(field("Ring", "length", of: local("ring")), num(1))),
       assign("items", field("Ring", "items", of: local("ring"))),
       set_field("Ring", "length", of: local("ring"), value: local("i")),
@@ -94,16 +94,25 @@ fn numeric(~m: Module, width: String) -> void
     ]
   )
 
+  let store = call(rt_array_lane("store", width), [local("ring"), local("i"), local("value")])
   define(~m, rt_array_lane("set", width),
     params: [slot("s", "i32"), slot("place", "eqref"), slot("i", "i32"), slot("value", width)],
     locals: [slot("ring", "Ring")],
     body: [
       assign("ring", cast("Ring", call("array.checked", [local("s"), local("place"), local("i")]))),
-      make_writable(append: false),
-      call(rt_array_lane("store", width), [local("ring"), local("i"), local("value")])
+      make_writable(local("place"), append: false),
+      store
     ]
   )
 
-  define_append(~m, width,
-    store: call(rt_array_lane("store", width), [local("ring"), local("i"), local("value")])
+  define(~m, rt_array_set_local(width),
+    params: [slot("s", "i32"), slot("i", "i32"), slot("value", width), slot("source", "eqref")],
+    results: ["eqref"], locals: [slot("ring", "Ring")],
+    body: [
+      assign("ring", cast("Ring", call("array.checkIndex", [local("s"), local("source"), local("i")]))),
+      make_writable(null_ref("eq"), append: false),
+      store,
+      local("ring")
+    ]
   )
+  define_append(~m, width, store: store)

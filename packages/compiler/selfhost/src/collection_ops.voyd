@@ -1,7 +1,8 @@
 //! Fixed-arity helpers consume native lanes. Keep erased inputs legal:
 //! the numeric helpers also accept an ordinary boxed host vector.
 use src::runtime_symbols::{
-  rt_array_append_field, rt_array_append_ref, rt_array_at_ref, rt_array_get, rt_array_in_bounds, rt_array_lane, rt_array_op,
+  rt_array_append, rt_array_append_field, rt_array_at_ref, rt_array_get,
+  rt_array_in_bounds, rt_array_lane, rt_array_op, rt_array_set_local,
   rt_array_push_ref, rt_array_set, rt_array_set_ref, rt_array_wrap, rt_buffer_new, rt_byte_len, rt_bytes_at, rt_bytes_extend,
   rt_bytes_push, rt_copy, rt_empty_array, rt_item, rt_push, rt_read, rt_ring_take, rt_size, rt_table_index, rt_table_insert,
   rt_table_item, rt_table_new, rt_table_size, rt_text_byte_range, rt_text_cast, rt_vector_item
@@ -115,13 +116,15 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
     for arg in args:
       emit(~em, ~out, value: arg, depth: depth)
     mark(~em.locations, out.len(), span: value.span)
-    helper(~out, rt, name: rt_array_set_ref())
+    let lane = args.at(1).ty
+    helper(~out, rt, name: if scalar(lane) then: rt_array_set_local(lane) else: rt_array_set_ref())
     return true
   if op == "array_push_local":
     append_item(~em, ~out, item: args.at(0), depth: depth)
     emit(~em, ~out, value: args.at(1), depth: depth)
     boxed(~out, rt, ty: "void")
-    helper(~out, rt, name: rt_array_append_ref())
+    let lane = args.at(0).ty
+    helper(~out, rt, name: rt_array_append(if scalar(lane) then: lane else: "eqref"))
     return true
   if op == "array_set" or op == "array_push" or op == "deque_push_back":
     let item = args.at(args.len() - 1)

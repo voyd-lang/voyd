@@ -144,7 +144,11 @@ pub fn element(n: i32) -> String
 pub fn assign(n: i32) -> String
   var labels = ["first"]
   labels[n] = "new"
-  labels.at(0)`,
+  labels.at(0)
+pub fn assign_number(n: i32) -> i32
+  var numbers = [1]
+  numbers[n] = 2
+  numbers.at(0)`,
       emitWasmText: true,
       instrument: true,
     };
@@ -180,6 +184,8 @@ pub fn assign(n: i32) -> String
       ["element", 1, "10:3"],
       ["assign", -1, "13:3"],
       ["assign", 1, "13:3"],
+      ["assign_number", -1, "17:3"],
+      ["assign_number", 1, "17:3"],
     ] as const) {
       const error = await release
         .run({ entryName, args: [argument] })
@@ -723,11 +729,37 @@ pub fn replace_at(grow: bool) -> bool
     "other"
   let expected = if grow then: "updated" else: "other"
   before.len() == 1 and before.at(0) == "one" and labels.at(i) == expected
+
+fn replace_number<T>(first: T, next: T) -> T
+  var numbers = Array<T>()
+  numbers.push(first)
+  let before = numbers
+  numbers[1] = if numbers.len() == 1:
+    numbers.push(first)
+    next
+  else:
+    first
+  if before.len() == 1 then: numbers.at(1) else: first
+
+pub fn packed(source: Array<i32>) -> bool
+  var a = source
+  a[0] = 7
+  a.push(a.at(0))
+  source.at(0) == 1 and a.at(1) == 7 and
+    replace_number(1, 2) == 2 and
+    replace_number(1i64, 9007199254740993i64) == 9007199254740993i64 and
+    replace_number(1.0f32, 2.5f32) == 2.5f32 and
+    replace_number(1.0, 3.25) == 3.25
 `,
   });
   if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
   expect(result.wasmText).toContain("call $array.appendField.i32");
   expect(result.wasmText).toContain("call $array.appendField.eqref");
+  for (const width of ["i32", "i64", "f32", "f64"]) {
+    expect(result.wasmText).toContain(`call $array.append.${width}`);
+    expect(result.wasmText).toContain(`call $array.setLocal.${width}`);
+  }
+  expect(await result.run({ entryName: "packed", args: [[1]] })).toBe(true);
   expect(
     await result.measure({ entryName: "observe", args: [true] }),
   ).toMatchObject({

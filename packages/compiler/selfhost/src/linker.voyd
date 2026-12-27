@@ -1,6 +1,6 @@
 //! Link a checked program and its reachable runtime into a WasmGC module.
 //! Provisional function indices become final once all calls are known.
-use src::runtime_symbols::{ rt_array_append_ref, rt_array_set_ref, rt_at, rt_record_field, rt_resume_state }
+use src::runtime_symbols::{ rt_array_append, rt_array_set_local, rt_at, rt_record_field, rt_resume_state }
 use src::runtime_schema::{ external_stub, project_signature, update_signature, dispatch_tables,
   target_table, resume_table, project_table, update_table, table_offset }
 use src::aggregates::native_functions
@@ -27,7 +27,7 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
   let aliases = export_names(~diagnostics, runtime, functions: view.functions)
   if not diagnostics.is_empty():
     return Compilation { success: false, wasm: "".to_bytes(), diagnostics }
-  let local_arrays = optimize and runtime.symbols.contains(rt_array_append_ref()) and runtime.symbols.contains(rt_array_set_ref())
+  let local_arrays = optimize and runtime.symbols.contains(rt_array_append("i32")) and runtime.symbols.contains(rt_array_set_local("i32"))
   optimize_functions(~view, optimize: optimize, local_arrays: local_arrays)
   let graph = analyze_suspension(~view)
   let native = native_functions(view, optimize: optimize, instrument: runtime.instrument, first: runtime.type_count + view.functions.len() + 2)
