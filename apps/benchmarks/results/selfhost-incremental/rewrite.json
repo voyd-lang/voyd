@@ -1,0 +1,51 @@
+{
+  "compiler": "a98bbce1905166d915745ff22a2dd254d63f5d5d",
+  "comparison": "a08803db6e7024cf3aebdb29ed38766d48d9e052-dirty",
+  "source": "669f24e61f589e174f0b632978729d8db1a16ee4d1566e100d418033ba0fda7d",
+  "files": 110,
+  "loadedFiles": 208,
+  "items": [
+    {
+      "workload": "Rebuild",
+      "optimizationLevel": "release",
+      "seed": "475c275a4e36a8f5cb5419579f38addaebe532e82ee8ec5b370727aa56b6defa",
+      "archived": "475c275a4e36a8f5cb5419579f38addaebe532e82ee8ec5b370727aa56b6defa",
+      "equal": true
+    },
+    {
+      "workload": "Bytecode",
+      "optimizationLevel": "release",
+      "seed": "fe49e7165f7c443631484911aa69687f84582a29d45eaf426d25e2845a6ff54d",
+      "archived": "fe49e7165f7c443631484911aa69687f84582a29d45eaf426d25e2845a6ff54d",
+      "equal": true
+    },
+    {
+      "workload": "Ray",
+      "optimizationLevel": "release",
+      "seed": "e5a2a6bfc462eda71c4eec90278762a4fc659713104e573e3da3ac11c6006679",
+      "archived": "e5a2a6bfc462eda71c4eec90278762a4fc659713104e573e3da3ac11c6006679",
+      "equal": true
+    },
+    {
+      "workload": "app/quotes",
+      "optimizationLevel": "release",
+      "seed": "8d5f21c2f66af9812123122f54411471b1b83ef43c6cd00167ae702ac22f4870",
+      "archived": "8d5f21c2f66af9812123122f54411471b1b83ef43c6cd00167ae702ac22f4870",
+      "equal": true
+    },
+    {
+      "workload": "app/server",
+      "optimizationLevel": "release",
+      "seed": "0a3719a17a4f986730e503b51195d5ef867d599bb8ead0857e8a267b6d378b6c",
+      "archived": "0a3719a17a4f986730e503b51195d5ef867d599bb8ead0857e8a267b6d378b6c",
+      "equal": true
+    },
+    {
+      "workload": "app/bytecode",
+      "optimizationLevel": "release",
+      "seed": "a2de07b1cd2a606f44247edb9b1237256f91f0c2bac9d59eaf5d68fe5419f35e",
+      "archived": "a2de07b1cd2a606f44247edb9b1237256f91f0c2bac9d59eaf5d68fe5419f35e",
+      "equal": true
+    }
+  ]
+}

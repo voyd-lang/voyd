@@ -1,0 +1,184 @@
+# Incremental compilation and generated code
+
+The Voyd compiler rebuilt itself **3.46× as fast** as the TypeScript seed at `voyd` and **1.86× as fast** at `release`. Both SDK caches were off. With [every Binaryen optimization pass disabled](#control-with-all-binaryen-optimization-passes-disabled), compiling the same source took **239 ms in Voyd and 809 ms in TypeScript**.
+
+Voyd saved at least **19%** of median build time in every warm SDK comparison. It also won the five first-use measurements. Generated programs showed smaller and more varied gains. The bytecode workload ran faster on both engines at every input size, while HTTP remained sensitive to host and scheduling costs.
+
+[Reproduction commands](selfhost-incremental/reproduce.md) · [Application suite](selfhost-incremental/applications.md) · [Earlier baseline](selfhost-runtime.md)
+
+We measured on an Apple M5 Ultra with macOS 27.3, Node 26.15.1, V8 14.6.202.34-node.59 and Wasmtime 51.0.0. The compiler revision is `a08803db`. The phase breakdown uses the [linker timing probes](../../../scripts/selfhost/phase-probes.mjs) corrected in `f24737dc`. Only the instrumented run uses them. Changes to reports, CLI templates and an example also account for the dirty marker. Samples record the compiler, source and runtime fingerprints. Reported times are medians unless otherwise indicated. Speedup divides the TypeScript time by the Voyd time. Time saved uses TypeScript as the denominator.
+
+## Building through the SDK
+
+The [rebuild samples](selfhost-incremental/rebuild.json) time a complete SDK compile through executable Wasm, with no parse or post-link cache on either side. The [runner](../../../scripts/selfhost/benchmark.mjs) rotates four combinations through every position, discards four warmups per combination and measures eight calls. Both packaged SDKs were already loaded. Inputs were in memory. Each combination had to produce identical bytes every time. Instrumented runs and output verification were separate from timing.
+
+| Project | Level | TypeScript ms | Voyd ms | Speedup | Time saved |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Compiler | voyd | 948.14 | 274.24 | 3.46× | 71.1% |
+| Compiler | release | 2,991.86 | 1,611.55 | 1.86× | 46.1% |
+| Bytecode | voyd | 49.41 | 6.73 | 7.34× | 86.4% |
+| Bytecode | release | 102.90 | 37.12 | 2.77× | 63.9% |
+| Raytracer | voyd | 43.29 | 5.91 | 7.33× | 86.4% |
+| Raytracer | release | 62.90 | 15.87 | 3.96× | 74.8% |
+
+In all six comparisons the slowest of the eight Voyd builds finished before the fastest TypeScript build.
+
+As a [baseline check](selfhost-incremental/rewrite.json), the TypeScript compiler from `drewy/voyd-rewrite` at `a98bbce1` produced byte-identical release Wasm to the current seed on all six inputs tested. They included the current 110-file compiler, two workloads under the SDK's virtual entry path and three applications under their own paths. This verifies the seed outputs. The timings use the current SDK. The older SDK exposed only `none` and `release`.
+
+Both compilers run language optimizations at `voyd`. The TypeScript backend also assembles and validates with Binaryen and removes unused module elements. The Voyd backend links its own runtime. At `release` both use Binaryen optimization. The self-hosted SDK runs a shorter pass list on the linked module. This compares the two shipping pipelines. The separate zero-pass control below turns off every Binaryen optimization pass.
+
+## First build and edits
+
+The [packaged SDK benchmark](selfhost-incremental/incremental.json) starts each first-use measurement in a fresh process, imports the SDK, loads the compiler and compiles at the default `none` level. Node process startup and input preparation are outside the timer. Each combination ran six times in alternating order. Separate medians for loading and building can differ from the median total.
+
+| First use | Load TS / Voyd ms | Compile TS / Voyd ms | TS total ms | Voyd total ms | Speedup |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Two files | 10.65 / 17.09 | 179.63 / 25.01 | 190.52 | 42.07 | 4.53× |
+| Compiler | 10.83 / 17.13 | 988.42 / 333.65 | 999.11 | 350.87 | 2.85× |
+| 501 files | 10.73 / 16.90 | 211.25 / 50.11 | 222.20 | 67.10 | 3.31× |
+| 1,001 declarations | 10.75 / 17.25 | 195.32 / 42.92 | 206.21 | 60.15 | 3.43× |
+| With shifted spans | 10.82 / 17.22 | 195.99 / 42.87 | 206.82 | 60.03 | 3.45× |
+
+The [edit benchmark](../../../scripts/selfhost/incremental.mjs) rotates six independent SDKs per level. Uncached and edit runs alternate the same two versions. Unchanged runs keep the first version. The two-file program alternates between returning 42 and 43. The compiler edit reverses an equivalent comparison near the end of `source.voyd`. A 501-file editor workspace changes one leaf. Another project has 1,000 numbered functions and a single entry point in one file. The edit changes function 500. The shifted case also changes the length of that line by one character. All edits change the generated bytes. Each cached build had to match the corresponding uncached output. We exclude 24 warmups and measure 60 builds for the small program, then use four warmups and 12 measurements per combination for each larger project.
+
+| Project | Level | Uncached TS / Voyd ms | Unchanged TS / Voyd ms | Edit TS / Voyd ms | Edit speedup |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Two files | none | 7.54 / 4.11 | 2.86 / 0.95 | 2.87 / 0.99 | 2.90× |
+| Two files | voyd | 7.47 / 3.96 | 2.83 / 0.93 | 2.82 / 0.98 | 2.87× |
+| Two files | release | 8.98 / 5.48 | 4.28 / 0.92 | 4.27 / 2.45 | 1.74× |
+| Compiler | none | 642.05 / 218.55 | 595.27 / 157.72 | 588.13 / 159.94 | 3.68× |
+| Compiler | voyd | 856.53 / 237.01 | 793.54 / 175.67 | 814.04 / 175.80 | 4.63× |
+| Compiler | release | 3,127.19 / 1,642.65 | 3,016.78 / 207.85 | 3,025.39 / 1,580.52 | 1.91× |
+| 501 files | none | 21.06 / 15.34 | 14.22 / 7.97 | 14.36 / 7.86 | 1.83× |
+| 501 files | voyd | 20.94 / 13.91 | 14.45 / 6.23 | 13.97 / 6.14 | 2.28× |
+| 501 files | release | 22.18 / 14.63 | 15.62 / 5.99 | 15.54 / 7.31 | 2.12× |
+| 1,001 declarations | none | 14.87 / 11.58 | 5.72 / 3.04 | 12.61 / 3.15 | 4.01× |
+| 1,001 declarations | voyd | 14.64 / 11.41 | 5.48 / 2.83 | 12.60 / 3.01 | 4.19× |
+| 1,001 declarations | release | 15.98 / 12.94 | 7.14 / 2.86 | 14.16 / 4.41 | 3.21× |
+| With shifted spans | none | 14.59 / 11.38 | 5.72 / 3.02 | 12.55 / 5.50 | 2.28× |
+| With shifted spans | voyd | 15.18 / 11.44 | 6.02 / 3.17 | 13.09 / 5.76 | 2.27× |
+| With shifted spans | release | 16.18 / 12.83 | 7.39 / 2.87 | 14.20 / 6.97 | 2.04× |
+
+Every compiler edit parsed one module, reused 127 whole modules and retained 15 declarations inside the edited module. The two-file edit reused 19 modules including the bundled library, plus one declaration. The workspace edit reused 518 modules. The equal-length change retained 1,000 declarations and the offset-changing edit retained 500.
+
+The [parser](../../../packages/compiler/selfhost/src/parser.voyd) restarts at the last unchanged top-level declaration head. It can stop lexing after two declarations of lookahead in a byte-identical suffix. The parser confirms the splice point, documentation, line numbers and UTF-16 positions before reusing declarations and their unresolved references. If the cutoff cannot be confirmed, it retries with a full parse. Edits that move later spans require reparsing those declarations. Syntax reuse lasts within one SDK instance. Source resolution, type checking, optimization and linking run again on every compile. An unchanged release can also reuse the last Binaryen result when all linked bytes match. An unchanged compiler rebuild at the release level takes 208 ms in Voyd. A real edit takes 1,581 ms because Binaryen runs again. The **1.91× release edit speedup** includes this cost.
+
+Voyd had the lower median in **45 of 45 warm comparisons**. The smallest time saving was **19.1%** on the uncached release build of the file with 1,001 declarations (15.98 ms in TypeScript, 12.94 ms in Voyd). In 39 of the 45 comparisons the slowest measured Voyd build took less time than the fastest TypeScript build. The smallest speedup on edits was 1.74× for the two-file project at `release`.
+
+These are single-machine observations. Each warm series shares a process and JIT history. Individual measurements can overlap, especially for small edits. The editor workload measures complete SDK builds on virtual sources. The language server has separate analysis work and its own [editor runner](../../../tests/performance/scripts/language-server.mjs).
+
+### What syntax reuse saves
+
+The [parser control](selfhost-incremental/parse-control.json) keeps the same SDK, in-memory sessions, Wasm runtime, workspace transfer and `voyd` optimizations for all three builds. Two temporary compilers change only how a module is parsed. One always rebuilds the syntax, the next reuses entire unchanged modules, and the shipped compiler also reuses declarations, their unresolved paths and the corresponding SDK index entries. Timings cover the whole build after a real edit, including checking, code generation and WebAssembly compilation. The last column measures what declaration reuse adds to whole-file reuse.
+
+We rotated the order of all three compilers, alternated the same two revisions as above and verified equal output hashes on every build. Each row reports the median of 18 builds after six warmups for the compiler, 120 after 36 for the small example and 36 after 12 for each remaining case.
+
+| Edit | Fresh syntax ms | Whole files ms | Incremental ms | Saved overall | Saved vs whole files |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Two files | 3.603 | 0.905 | 0.845 | 76.6% | 6.7% |
+| Compiler | 238.336 | 180.920 | 175.789 | 26.2% | 2.8% |
+| 501 files | 13.348 | 6.193 | 6.063 | 54.6% | 2.1% |
+| 1,001 declarations | 10.829 | 8.108 | 3.125 | 71.1% | 61.5% |
+| With shifted spans | 10.663 | 8.009 | 5.231 | 50.9% | 34.7% |
+
+Whole-file reuse delivered most of the improvement for the compiler itself. The edited module ends near the change and accounts for very little of the total build. Differences of a few percent in this comparison may come from noise. For the 501-file workspace the edited leaf had no reusable declaration. In the file with 1,001 declarations, keeping the suffix saved an additional 61.5% relative to whole-file caching. Shifting later spans limited that gain to 34.7%.
+
+## Running the emitted compilers
+
+Here both artifacts **execute Voyd compiler code**. The column labels identify which compiler produced the Wasm. Each invocation takes a closed source bundle and runtime object and rebuilds the same 1,722,976-byte stage 3. Timings include a fresh instance, argument transfer and result retrieval. The engine has already compiled the Wasm. Each cell shows the median of nine invocations after three warmups. These calls bypass SDK project discovery, incremental parsing and post-link optimization.
+
+| Engine | Compiler build | TypeScript ms | Voyd ms | Speedup | Time saved |
+| --- | --- | ---: | ---: | ---: | ---: |
+| V8 | voyd | 513.90 | 219.14 | 2.35× | 57.4% |
+| V8 | release | 417.98 | 209.77 | 1.99× | 49.8% |
+| Wasmtime, default heap | voyd | 3,260.33 | 2,077.70 | 1.57× | 36.3% |
+| Wasmtime, default heap | release | 3,033.47 | 1,957.05 | 1.55× | 35.5% |
+| Wasmtime, 256 MiB initial heap | voyd | 1,775.47 | 1,063.62 | 1.67× | 40.1% |
+| Wasmtime, 256 MiB initial heap | release | 1,547.56 | 943.62 | 1.64× | 39.0% |
+
+The [Wasmtime runner](../../../native/crates/runner/examples/selfhost_bench.rs) applies each heap setting to both compilers. The 256 MiB initial heap is specific to this compiler experiment. A [separate host change](selfhost-incremental/applications.md#wasmtime-heap-and-request-handlers) in `3003eaea` requests 256 KiB of total capacity for long-lived HTTP handlers. Compiler rebuilds do not bind HTTP handlers. Heap capacity and resident memory are different measures.
+
+## Control with all Binaryen optimization passes disabled
+
+In a [separate experiment](selfhost-incremental/controls.json), the seed still used Binaryen to assemble and validate Wasm. A process-local wrapper intercepted its one cleanup pass, asserted the pass name and rejected any other optimization. The Voyd SDK used ordinary `voyd` mode. Both caches were off. We alternated all six orders of the three modes over 12 samples after three warmups. Every resulting compiler reproduced stage 3.
+
+| SDK pipeline | Build ms |
+| --- | ---: |
+| TypeScript, ordinary cleanup | 832.97 |
+| TypeScript, zero optimization passes | 809.36 |
+| Voyd, zero Binaryen passes | 238.72 |
+
+This gives a **3.39× speedup** with Binaryen optimization completely disabled. Compare rows within an experiment. Process history, JIT warmup and garbage collection affect absolute times across runs.
+
+### Phase breakdown
+
+The [phase measurements](selfhost-incremental/phases.json) repeat the zero-pass pair with timestamps at TypeScript phase boundaries and direct Wasm calls in a disposable compiler copy. Both sides parsed all 128 modules. Each column shows the median of 12 samples per phase after three warmups. Phase medians need not sum to the median total. Use the uninstrumented control for overall timing.
+
+| Phase | TypeScript ms | Voyd ms |
+| --- | ---: | ---: |
+| SDK, declaration transfer and host boundary | 0.09 | 15.82 |
+| Lex and parse | 54.48 | 45.94 |
+| Module resolution | 44.45 | 8.92 |
+| Semantic analysis | 201.95 | 100.91 |
+| Voyd optimization | 21.22 | 22.20 |
+| Code generation planning | 31.67 | 11.20 |
+| Emission | 50.63 | 14.24 |
+| Runtime assembly and linking | 282.70 | 8.53 |
+| Binaryen validation | 37.96 | — |
+| Serialization and source maps | 92.61 | 8.24 |
+| V8 WebAssembly.compile | 1.40 | 0.96 |
+
+These numbers group equivalent tasks where possible. The two backends divide up the work differently. The TypeScript backend assembles a runtime from text and validates with Binaryen. The Voyd backend reads a prebuilt runtime object and resolves relocations in its linker. V8 validates the result when compiling it. Most of the saving came from runtime assembly and linking, semantic analysis and serialization. The SDK boundary took longer for Voyd because inputs, declarations and outputs cross the Wasm boundary. The language optimizer also took about a millisecond longer. The large runtime saving comes from sharing a runtime object built at bootstrap. Its one-time assembly cost falls outside these SDK timings.
+
+## Where the time goes
+
+Four separately sampled builds per configuration used the [CPU profiler](../../../scripts/selfhost/profile.mjs) with a requested 150 µs interval. Inclusive samples overlap. Percentages use the V8 profiler’s CPU hit counts. The JSON also records the number of timeline entries, which can be higher when V8 logs events between periodic samples.
+
+- In [uncached release builds](selfhost-incremental/release-profile.json), 77.9% of samples were inside SDK post-linking. [Unchanged release builds](selfhost-incremental/release-memory-profile.json) can reuse that result when all linked bytes match.
+- At [`voyd` without reuse](selfhost-incremental/voyd-profile.json), garbage collection accounted for 8.0% of self samples and dictionary probing for 2.5%. At [`voyd` with reuse](selfhost-incremental/voyd-memory-profile.json), those shares were 7.0% and 4.0%. Semantic analysis remains the largest compiler phase.
+- The release pipeline keeps the linked-module inlining limit at 22. A [separate sweep](selfhost-incremental/inlining.csv) at `af32d2c6` using the benchmark file paths found that lowering the limit to 18 saved 7.3 ms on bytecode post-linking, but increased Wasmtime execution time from 2.06 to 2.22 ms. V8 changed by less than 1%. Each execution median pooled four rounds of 168 calls after 112 warmups. The projection and read controls separately prevented inlining the corresponding helpers.
+
+The [instrumented compiler runs](selfhost-incremental/rebuild.json) show why avoiding snapshots matters. Both compiler artifacts processed the same input and recorded 1,662 table growth events and 58 peak live frames. The TypeScript-built compiler copied 6,786,919 entries and allocated 275,903,552 bytes of dictionary storage. The Voyd-built compiler copied 149,730 entries and allocated 18,106,272 bytes. Binaryen preserved each compiler's counters. These [storage counters](../../../packages/compiler/selfhost/src/runtime/counters.voyd) cover dictionaries only.
+
+## Before and after on identical sources
+
+For a [historical control](selfhost-incremental/matched.json), both versions of the self-hosted compiler compiled the same 108 files from `9ad0f9f3`. Each used its matching runtime object and the same current JavaScript host. All outputs matched each version's uninstrumented reference byte for byte. The two versions produce different programs because the backend changed. V8 measurements rotate the four combinations and include 16 samples after four warmups with caches off. Both compilers use language optimization only.
+
+| V8 invocation | Before ms | After ms | Speedup | Time saved |
+| --- | ---: | ---: | ---: | ---: |
+| SDK | 669.86 | 220.52 | 3.04× | 67.1% |
+| Closed compile | 641.36 | 204.75 | 3.13× | 68.1% |
+
+The workload executed **32,291,998 → 8,516,655 allocation instructions**, a reduction of **73.6%**. Separate counters in disposable modules counted WasmGC struct and array construction, including input and output accessors. This measures how many allocation instructions ran. It excludes JavaScript allocation, object sizes and any engine decision to eliminate an allocation. We counted after each construction and verified that instrumentation preserved the compiler result.
+
+The [earlier](selfhost-incremental/allocations-before.json) and [current](selfhost-incremental/allocations-after.json) measurements use identical source bytes. Rebuilding the [current 110-file compiler](selfhost-incremental/allocations.json) executes 9,180,377 construction instructions.
+
+| Instruction | Before | After |
+| --- | ---: | ---: |
+| struct.new | 25,864,064 | 6,200,158 |
+| array.new_fixed | 4,615,025 | 1,212,731 |
+| array.new_default | 1,812,906 | 1,103,763 |
+| array.new_data | 3 | 3 |
+
+### Wasmtime memory and collection
+
+Each of the following medians uses only **two processes per configuration** and is descriptive. Untraced run time covers the closed call after Wasmtime compilation and instantiation. Peak resident memory is the whole process maximum reported by `/usr/bin/time -l`, including engine compilation. Separate [traced runs](../selfhost/gc.rs) count copying collections and time the interval from processing roots through the end of collection. Root discovery is outside that interval. The settings apply to both revisions.
+
+| Initial heap | Version | Untraced ms | Peak RSS MiB | Collections | Traced GC ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Default | Before | 5,047.57 | 395.6 | 548.0 | 3,264.48 |
+| Default | After | 1,973.87 | 233.5 | 152.0 | 1,056.95 |
+| 256 MiB | Before | 2,301.59 | 331.5 | 27.0 | 531.76 |
+| 256 MiB | After | 969.62 | 327.8 | 3.0 | 57.77 |
+
+On the newer compiler, the larger initial heap cut the call from 1,974 to 970 ms and raised peak memory from 234 to 328 MiB. This is why the primary comparison includes the default heap.
+
+## Verification and limits
+
+- The [self-hosting tests](../../../scripts/testing/selfhost.test.ts) cover bootstrap, diagnostics, repeated edits, public declarations and callback behavior. Both the packaged SDK and Wasmtime rebuilt the identical 1,722,976-byte compiler. Both forms of the runtime object also rebuilt byte for byte.
+- The self-hosted run passed the 1,236 shared tests, three stack mapping checks and 46 library tests at each of three levels. On portable Wasmtime, each compiler's output passed 324 debug cases and 324 optimized cases. The installed package, Chromium and native adapter checks passed. Both compilers passed the 35 performance checks. All 80 [storage observations](selfhost-incremental/storage.csv) matched across compilers.
+- Extra development checks compared 38,250 randomized parser edits against fresh parses with the earlier compiler, including Unicode, line endings, damaged syntax and repairs. Another 770 versions covered every compiler file. A separate experiment compared 70 callbacks with zero to six helper arguments and one to five result fields against their exported equivalents, using three inputs per callback, two compilers and two optimization levels.
+- We saw intermittent SIGILL in parallel Node 26 worker threads on Apple Silicon during development. On `bfce2d7e` the first 19 stress runs completed and the 20th crashed. The same group passed 30 consecutive runs with parallel child processes. [The runner](../../../scripts/selfhost/test.mjs) uses that isolation on Darwin arm64. [V-513](https://linear.app/voyd-lang/issue/V-513/investigate-intermittent-sigill-in-parallel-self-hosted-wasm-tests-on) tracks the cause. The suites at `a08803db` and `308b2b1d` passed.
+- The [language server measurement](selfhost-incremental/editor.json) covers 5 edits in 501 files using its own analysis path. A clean analysis took 23.92 ms, post-edit analysis 13.20 ms and hover 0.79 ms. The tool checked each hover and diagnostic against fresh analysis. These timings are separate from the SDK comparisons.
+
+The conformance runs establish agreement on the covered cases. Wall time depends on the engine, hardware, input and process history. The [application measurements](selfhost-incremental/applications.md) include startup time, throughput, latency and code size to show where quicker builds do and do not translate into a faster program.

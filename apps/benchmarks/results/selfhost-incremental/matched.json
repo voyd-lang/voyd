@@ -1,0 +1,345 @@
+{
+  "source": "eae2ae871245d7e785a718badc1ef96208a87517f759adbe92a2046d94ad07a3",
+  "files": 108,
+  "node": "v26.15.1",
+  "compilerCache": "none",
+  "level": "voyd",
+  "variants": [
+    {
+      "variant": "before",
+      "compiler": "56074c1b1bbbbc8b4260085f86871f09ccd691e67d133dcbb05c3fa9819bbae9",
+      "runtime": "8d503e6398acf1670a15ce055f075de196f46dba72896aa393c4cd392ad86c15",
+      "output": "56074c1b1bbbbc8b4260085f86871f09ccd691e67d133dcbb05c3fa9819bbae9",
+      "bytes": 1861993,
+      "allocations": {
+        "struct.new": 25864064,
+        "array.new_fixed": 4615025,
+        "array.new_default": 1812906,
+        "array.new_data": 3
+      },
+      "total": 32291998,
+      "sdk": {
+        "warmups": [
+          800.413833,
+          681.1651670000001,
+          672.628584,
+          682.3149170000006
+        ],
+        "samples": [
+          667.7033749999991,
+          681.8396670000002,
+          680.6373330000006,
+          681.9615000000013,
+          671.626291999999,
+          663.2574170000007,
+          664.4804999999978,
+          678.0615829999988,
+          686.9961670000012,
+          673.1678750000028,
+          667.0150410000024,
+          662.0022500000014,
+          664.1095830000013,
+          675.4777079999985,
+          667.5977920000005,
+          668.0999169999996
+        ],
+        "medianMs": 669.8631044999993
+      },
+      "closed": {
+        "warmups": [
+          665.078459,
+          640.218167,
+          640.5705419999999,
+          637.7126669999998
+        ],
+        "samples": [
+          649.1578330000011,
+          635.6254170000011,
+          638.7282909999994,
+          651.733291999999,
+          644.7784159999992,
+          645.2508330000019,
+          643.9905419999996,
+          635.4206659999982,
+          649.7741249999999,
+          635.9226249999992,
+          637.6139580000017,
+          637.7355839999982,
+          635.7781670000004,
+          646.1183329999985,
+          637.6857080000009,
+          644.4529999999941
+        ],
+        "medianMs": 641.3594164999995
+      },
+      "wasmtime": [
+        {
+          "initialMiB": 0,
+          "traced": true,
+          "calls": 1,
+          "collections": 548,
+          "collectionMs": 3256.142418,
+          "elapsedMs": 5153.964167,
+          "heapCapacity": 335544320
+        },
+        {
+          "initialMiB": 256,
+          "traced": true,
+          "calls": 1,
+          "collections": 27,
+          "collectionMs": 536.346,
+          "elapsedMs": 2425.9123750000003,
+          "heapCapacity": 268435456
+        },
+        {
+          "initialMiB": 0,
+          "traced": true,
+          "calls": 1,
+          "collections": 548,
+          "collectionMs": 3272.812875,
+          "elapsedMs": 5171.919916,
+          "heapCapacity": 335544320
+        },
+        {
+          "initialMiB": 256,
+          "traced": true,
+          "calls": 1,
+          "collections": 27,
+          "collectionMs": 527.1677540000001,
+          "elapsedMs": 2413.735667,
+          "heapCapacity": 268435456
+        },
+        {
+          "initialMiB": 0,
+          "traced": false,
+          "calls": 1,
+          "elapsedMs": 5017.264625,
+          "heapCapacity": 335544320,
+          "maxRssBytes": 414744576
+        },
+        {
+          "initialMiB": 256,
+          "traced": false,
+          "calls": 1,
+          "elapsedMs": 2299.8844169999998,
+          "heapCapacity": 268435456,
+          "maxRssBytes": 347537408
+        },
+        {
+          "initialMiB": 0,
+          "traced": false,
+          "calls": 1,
+          "elapsedMs": 5077.872917,
+          "heapCapacity": 335544320,
+          "maxRssBytes": 414826496
+        },
+        {
+          "initialMiB": 256,
+          "traced": false,
+          "calls": 1,
+          "elapsedMs": 2303.2940000000003,
+          "heapCapacity": 268435456,
+          "maxRssBytes": 347586560
+        }
+      ],
+      "topTypes": {
+        "Location": 6471299,
+        "Vec": 5404389,
+        "Scalar": 5397313,
+        "Ring": 3786041,
+        "TextSpan": 3682963,
+        "src::lexer::Scanner": 1875647,
+        "Record": 1242169,
+        "src::view::IR": 634482,
+        "Bytes": 606985,
+        "Ints": 416560,
+        "src::places::Place": 357332,
+        "src::cursor::Cursor": 329164,
+        "src::effect_values::Access": 321879,
+        "Payload": 299743,
+        "src::unification::Solutions": 280084,
+        "src::lexer::Token": 193203,
+        "src::syntax::Expr": 113100,
+        "KeyWalk": 100203,
+        "src::call_graph::Arc": 95076,
+        "Table": 79412,
+        "src::context::Body": 73777,
+        "src::call_graph::Edge": 47538,
+        "src::arguments::Arguments": 46765,
+        "src::effect_values::Need": 37151,
+        "src::context::World": 37089,
+        "src::types::Types": 33548,
+        "src::alternatives::Choice": 33408,
+        "src::syntax::Decl": 31780
+      }
+    },
+    {
+      "variant": "done",
+      "compiler": "5be7ac1f0feebfce03b8e158fd42db2656da07b8087a353f15bd8c555d0f5535",
+      "runtime": "b72e574da388918d02be27651d9aad1c9a70379ff98fb024e3ae67166b12dce2",
+      "output": "56429ab12b64e9d5aa8dd3b1f1e5756b95920699e33ffa691845fde8d355ce2e",
+      "bytes": 1579607,
+      "allocations": {
+        "struct.new": 6200158,
+        "array.new_fixed": 1212731,
+        "array.new_default": 1103763,
+        "array.new_data": 3
+      },
+      "total": 8516655,
+      "sdk": {
+        "warmups": [
+          327.674667,
+          231.3140840000001,
+          229.38054199999988,
+          222.62125000000015
+        ],
+        "samples": [
+          225.08920899999976,
+          220.56537500000013,
+          220.30254199999945,
+          220.47345799999857,
+          221.85662499999853,
+          225.9339170000003,
+          224.75824999999895,
+          216.25616699999955,
+          220.59970800000156,
+          223.73691599999802,
+          224.1762499999968,
+          215.9642500000009,
+          219.61449999999968,
+          219.8088749999988,
+          218.0087080000012,
+          216.52470899999753
+        ],
+        "medianMs": 220.51941649999935
+      },
+      "closed": {
+        "warmups": [
+          222.17241699999977,
+          213.7371659999999,
+          208.24954200000047,
+          208.8234999999995
+        ],
+        "samples": [
+          203.09033400000044,
+          205.38287500000115,
+          205.1636669999989,
+          205.69174999999996,
+          202.9167499999985,
+          208.7040419999994,
+          201.4590419999986,
+          212.55345899999884,
+          211.86441700000069,
+          207.52400000000125,
+          202.74574999999822,
+          209.80816699999923,
+          204.3285419999993,
+          201.81850000000122,
+          202.54162500000166,
+          204.2487089999995
+        ],
+        "medianMs": 204.7461044999991
+      },
+      "wasmtime": [
+        {
+          "initialMiB": 0,
+          "traced": true,
+          "calls": 1,
+          "collections": 152,
+          "collectionMs": 1046.78033,
+          "elapsedMs": 1989.272583,
+          "heapCapacity": 167772160
+        },
+        {
+          "initialMiB": 256,
+          "traced": true,
+          "calls": 1,
+          "collections": 3,
+          "collectionMs": 58.073251,
+          "elapsedMs": 1009.574209,
+          "heapCapacity": 268435456
+        },
+        {
+          "initialMiB": 0,
+          "traced": true,
+          "calls": 1,
+          "collections": 152,
+          "collectionMs": 1067.1183689999998,
+          "elapsedMs": 2007.9228750000002,
+          "heapCapacity": 167772160
+        },
+        {
+          "initialMiB": 256,
+          "traced": true,
+          "calls": 1,
+          "collections": 3,
+          "collectionMs": 57.472541,
+          "elapsedMs": 1007.4257499999999,
+          "heapCapacity": 268435456
+        },
+        {
+          "initialMiB": 0,
+          "traced": false,
+          "calls": 1,
+          "elapsedMs": 1990.600167,
+          "heapCapacity": 167772160,
+          "maxRssBytes": 243154944
+        },
+        {
+          "initialMiB": 256,
+          "traced": false,
+          "calls": 1,
+          "elapsedMs": 971.729791,
+          "heapCapacity": 268435456,
+          "maxRssBytes": 343834624
+        },
+        {
+          "initialMiB": 0,
+          "traced": false,
+          "calls": 1,
+          "elapsedMs": 1957.13775,
+          "heapCapacity": 167772160,
+          "maxRssBytes": 246530048
+        },
+        {
+          "initialMiB": 256,
+          "traced": false,
+          "calls": 1,
+          "elapsedMs": 967.50325,
+          "heapCapacity": 268435456,
+          "maxRssBytes": 343621632
+        }
+      ],
+      "topTypes": {
+        "Vec": 1811997,
+        "TextSpan": 1128031,
+        "Location": 1101363,
+        "Scalar": 827723,
+        "Record": 695640,
+        "Ring": 638329,
+        "Bytes": 332536,
+        "src::source::Span": 288737,
+        "Payload": 273791,
+        "src::view::IR": 213820,
+        "src::lexer::Token": 193203,
+        "Ints": 171964,
+        "src::syntax::Expr": 108277,
+        "src::places::Place": 86142,
+        "Table": 73431,
+        "src::effect_values::Value": 69402,
+        "src::call_graph::Arc": 53214,
+        "src::call_graph::Edge": 47179,
+        "src::context::Body": 30050,
+        "src::source_map::Mark": 26424,
+        "src::selection::Candidate": 22729,
+        "src::resolution::Decision": 21319,
+        "src::arguments::Arguments": 21240,
+        "KeyWalk": 19569,
+        "src::unification::State": 16350,
+        "src::context::World": 15934,
+        "src::types::Types": 15520,
+        "Ok<src::arguments::Arguments>": 15168
+      }
+    }
+  ]
+}

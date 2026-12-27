@@ -1,0 +1,421 @@
+{
+  "node": "v26.15.1",
+  "level": "voyd",
+  "cache": "memory",
+  "parseStats": {
+    "parsed": 0,
+    "reused": 128,
+    "reusedDeclarations": 0
+  },
+  "compiler": "5be7ac1f0feebfce03b8e158fd42db2656da07b8087a353f15bd8c555d0f5535",
+  "source": "669f24e61f589e174f0b632978729d8db1a16ee4d1566e100d418033ba0fda7d",
+  "runs": 4,
+  "intervalMicros": 150,
+  "samples": 3538,
+  "timelineEntries": 14893,
+  "elapsedMicros": 872644,
+  "self": [
+    {
+      "name": "(garbage collector)",
+      "self": 247,
+      "inclusive": 247
+    },
+    {
+      "name": "table.probe",
+      "self": 142,
+      "inclusive": 151
+    },
+    {
+      "name": "key.compareLiteral",
+      "self": 80,
+      "inclusive": 80
+    },
+    {
+      "name": "key.sameLiteral",
+      "self": 72,
+      "inclusive": 72
+    },
+    {
+      "name": "aggregate_flow::visit",
+      "self": 72,
+      "inclusive": 88
+    },
+    {
+      "name": "readArtifact",
+      "self": 68,
+      "inclusive": 138
+    },
+    {
+      "name": "decodeArtifact",
+      "self": 67,
+      "inclusive": 70
+    },
+    {
+      "name": "copy",
+      "self": 66,
+      "inclusive": 101
+    },
+    {
+      "name": "optimize::inspect",
+      "self": 55,
+      "inclusive": 79
+    },
+    {
+      "name": "read.indirect",
+      "self": 47,
+      "inclusive": 64
+    },
+    {
+      "name": "key.sameText",
+      "self": 47,
+      "inclusive": 47
+    },
+    {
+      "name": "record.share",
+      "self": 47,
+      "inclusive": 59
+    },
+    {
+      "name": "table.hash",
+      "self": 45,
+      "inclusive": 56
+    },
+    {
+      "name": "text.extend",
+      "self": 45,
+      "inclusive": 45
+    },
+    {
+      "name": "ring.repack",
+      "self": 43,
+      "inclusive": 66
+    },
+    {
+      "name": "suspension::visit",
+      "self": 43,
+      "inclusive": 43
+    },
+    {
+      "name": "names::separator",
+      "self": 42,
+      "inclusive": 42
+    },
+    {
+      "name": "semantics::check",
+      "self": 41,
+      "inclusive": 1234
+    },
+    {
+      "name": "reachable::remap",
+      "self": 40,
+      "inclusive": 50
+    },
+    {
+      "name": "read",
+      "self": 39,
+      "inclusive": 76
+    },
+    {
+      "name": "(program)",
+      "self": 39,
+      "inclusive": 39
+    },
+    {
+      "name": "effects::visit",
+      "self": 38,
+      "inclusive": 40
+    },
+    {
+      "name": "table.matches",
+      "self": 37,
+      "inclusive": 37
+    },
+    {
+      "name": "emit::emit",
+      "self": 37,
+      "inclusive": 189
+    },
+    {
+      "name": "modules::local_name",
+      "self": 35,
+      "inclusive": 95
+    },
+    {
+      "name": "storage::inspect",
+      "self": 34,
+      "inclusive": 45
+    },
+    {
+      "name": "context::binding",
+      "self": 33,
+      "inclusive": 33
+    },
+    {
+      "name": "definitions::collect",
+      "self": 33,
+      "inclusive": 40
+    },
+    {
+      "name": "flow::narrow_test",
+      "self": 32,
+      "inclusive": 40
+    },
+    {
+      "name": "snapshots::visit",
+      "self": 32,
+      "inclusive": 59
+    },
+    {
+      "name": "source::has_name",
+      "self": 31,
+      "inclusive": 31
+    },
+    {
+      "name": "reachable::trace",
+      "self": 30,
+      "inclusive": 31
+    },
+    {
+      "name": "snapshots::rewrite",
+      "self": 28,
+      "inclusive": 36
+    },
+    {
+      "name": "relocations::references",
+      "self": 28,
+      "inclusive": 30
+    },
+    {
+      "name": "json::quoted",
+      "self": 28,
+      "inclusive": 49
+    },
+    {
+      "name": "relations::pattern",
+      "self": 27,
+      "inclusive": 110
+    },
+    {
+      "name": "selection::bind_arguments",
+      "self": 27,
+      "inclusive": 31
+    },
+    {
+      "name": "semantics::lower",
+      "self": 25,
+      "inclusive": 586
+    },
+    {
+      "name": "at",
+      "self": 24,
+      "inclusive": 24
+    },
+    {
+      "name": "record.walk",
+      "self": 24,
+      "inclusive": 43
+    }
+  ],
+  "inclusive": [
+    {
+      "name": "(root)",
+      "self": 0,
+      "inclusive": 3538
+    },
+    {
+      "name": "compile",
+      "self": 3,
+      "inclusive": 3048
+    },
+    {
+      "name": "(anonymous)",
+      "self": 1,
+      "inclusive": 2941
+    },
+    {
+      "name": "execute",
+      "self": 0,
+      "inclusive": 2941
+    },
+    {
+      "name": "js-to-wasm:rii:",
+      "self": 1,
+      "inclusive": 2921
+    },
+    {
+      "name": "build",
+      "self": 0,
+      "inclusive": 2908
+    },
+    {
+      "name": "project",
+      "self": 1,
+      "inclusive": 2908
+    },
+    {
+      "name": "#run",
+      "self": 0,
+      "inclusive": 2906
+    },
+    {
+      "name": "start",
+      "self": 0,
+      "inclusive": 2906
+    },
+    {
+      "name": "run",
+      "self": 0,
+      "inclusive": 2906
+    },
+    {
+      "name": "dispatch",
+      "self": 0,
+      "inclusive": 2887
+    },
+    {
+      "name": "entry",
+      "self": 0,
+      "inclusive": 2887
+    },
+    {
+      "name": "compiler::project",
+      "self": 0,
+      "inclusive": 2759
+    },
+    {
+      "name": "semantics::analyze",
+      "self": 1,
+      "inclusive": 1660
+    },
+    {
+      "name": "semantics::check_program",
+      "self": 1,
+      "inclusive": 1454
+    },
+    {
+      "name": "semantics::check_target",
+      "self": 4,
+      "inclusive": 1262
+    },
+    {
+      "name": "semantics::check",
+      "self": 41,
+      "inclusive": 1234
+    },
+    {
+      "name": "semantics::check_block",
+      "self": 7,
+      "inclusive": 1222
+    },
+    {
+      "name": "linker::assemble",
+      "self": 1,
+      "inclusive": 1099
+    },
+    {
+      "name": "compiler::build",
+      "self": 0,
+      "inclusive": 1099
+    },
+    {
+      "name": "calls::call",
+      "self": 8,
+      "inclusive": 868
+    },
+    {
+      "name": "branches::branches",
+      "self": 6,
+      "inclusive": 696
+    },
+    {
+      "name": "semantics::lower",
+      "self": 25,
+      "inclusive": 586
+    },
+    {
+      "name": "loops::loop_body",
+      "self": 3,
+      "inclusive": 472
+    },
+    {
+      "name": "loops::iteration",
+      "self": 0,
+      "inclusive": 465
+    },
+    {
+      "name": "application::apply",
+      "self": 12,
+      "inclusive": 395
+    },
+    {
+      "name": "branches::loop_over",
+      "self": 1,
+      "inclusive": 391
+    },
+    {
+      "name": "resolution::resolve_call",
+      "self": 9,
+      "inclusive": 377
+    },
+    {
+      "name": "optimize::optimize_functions",
+      "self": 2,
+      "inclusive": 366
+    },
+    {
+      "name": "selection::candidates",
+      "self": 14,
+      "inclusive": 352
+    },
+    {
+      "name": "resolution::collect",
+      "self": 6,
+      "inclusive": 351
+    },
+    {
+      "name": "resolution::direct",
+      "self": 6,
+      "inclusive": 308
+    },
+    {
+      "name": "operators::binary",
+      "self": 7,
+      "inclusive": 282
+    },
+    {
+      "name": "(garbage collector)",
+      "self": 247,
+      "inclusive": 247
+    },
+    {
+      "name": "selection::potential",
+      "self": 16,
+      "inclusive": 215
+    },
+    {
+      "name": "emit::function_body",
+      "self": 1,
+      "inclusive": 203
+    },
+    {
+      "name": "emit::emit",
+      "self": 37,
+      "inclusive": 189
+    },
+    {
+      "name": "snapshots::elide_snapshots",
+      "self": 2,
+      "inclusive": 162
+    },
+    {
+      "name": "table.probe",
+      "self": 142,
+      "inclusive": 151
+    },
+    {
+      "name": "effects::verify_effects",
+      "self": 0,
+      "inclusive": 149
+    }
+  ]
+}
