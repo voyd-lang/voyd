@@ -157,6 +157,8 @@ From the repository root, use `npm run test:acceptance` for the acceptance suite
 
 ## Standard library and host grants
 
+`effects.suspension.directory` checks typed directory entries and the ordered requests for listing and creating a directory.
+
 [Library tests](../../packages/std/src/library.test.voyd) cover collections, text, time and typed data. [SDK tests](../../packages/sdk/src/__tests__/sdk.test.ts) exercise grant inspection, isolation and execution limits. [CLI tests](../../apps/cli/src/__tests__/cli-e2e.test.ts) check generated bindings and explicit line I/O. [Adapter tests](../../packages/sdk/src/__tests__/adapters.test.ts) cover external declarations and provider selection.
 
 ## Data and host interop

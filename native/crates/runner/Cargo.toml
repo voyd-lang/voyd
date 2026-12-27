@@ -17,6 +17,9 @@ clap.workspace = true
 # Match Node 26's Unicode 17 general categories for policy identifiers.
 unicode-properties = { version = "=0.1.4", default-features = false, features = ["general-category"] }
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
 [features]
 components = ["voyd-wasmtime/components"]
 default = ["compiler", "components"]

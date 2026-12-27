@@ -267,6 +267,64 @@ pub fn carry(packet: Packet) -> Packet = packet
     expect(cli([...args, "--grants", policy]).stdout.trim()).toBe("hello");
   });
 
+  it("builds static files with separate listing, reading, creation and writing grants", () => {
+    const example = join(repo, "examples/static-files/main.voyd");
+    const wasm = join(cwd, "static-files.wasm");
+    cli(["build", example, "--out", wasm]);
+    const run = ["run", wasm];
+    expect(cli(run, 1).stderr).toContain(
+      "--grant fs.read_dir:<relative-directory>",
+    );
+    const grants = [
+      "--grant",
+      "fs.read_dir:content",
+      "--grant",
+      "fs.read:content",
+      "--grant",
+      "fs.create_dir:dist",
+      "--grant",
+      "fs.write:dist",
+    ];
+    const inspection = cli([
+      "inspect",
+      wasm,
+      "--entry",
+      "main",
+      "--json",
+      ...grants.slice(0, -2),
+    ]);
+    expect(JSON.parse(inspection.stdout).missing).toEqual([
+      { kind: "operation", id: "voyd.std.fs.write", reason: "missing" },
+    ]);
+    const build = () => JSON.parse(cli([...run, ...grants]).stdout);
+    expect(build()).toMatchObject({
+      $variant: "Err",
+      error: { code: "ENOENT" },
+    });
+    const content = join(cwd, "content");
+    mkdirSync(join(content, "folder.md"), { recursive: true });
+    writeFileSync(join(content, "index.md"), "Hello");
+    writeFileSync(join(content, "about.md"), "é");
+    writeFileSync(join(content, "notes.txt"), "ignored");
+    symlinkSync("../static-files.wasm", join(content, "link.md"));
+    expect(build()).toEqual({ $variant: "Ok", value: 2 });
+    const out = join(cwd, "dist");
+    expect(readdirSync(out).sort()).toEqual(["about.html", "index.html"]);
+    expect(readFileSync(join(out, "about.html"), "utf8")).toContain(
+      "Read 2 bytes",
+    );
+    expect(readFileSync(join(out, "index.html"), "utf8")).toContain(
+      "Read 5 bytes",
+    );
+    rmSync(join(out, "about.html"));
+    symlinkSync("../content/index.md", join(out, "about.html"));
+    expect(build()).toMatchObject({
+      $variant: "Err",
+      error: { code: "EACCES" },
+    });
+    expect(readFileSync(join(content, "index.md"), "utf8")).toBe("Hello");
+  });
+
   it("separates granted line I/O from machine-readable measurement output", () => {
     const file = join(cwd, "lines.voyd");
     writeFileSync(

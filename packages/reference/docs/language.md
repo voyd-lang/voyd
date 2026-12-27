@@ -2390,11 +2390,12 @@ Importing a module makes its names visible. A local [implementation](#installing
 | `std::input` | `Input` | `input::read_line()` |
 | `std::output` | `Output` | `print("ready")` |
 | `std::time` | `Time` | `time::sleep(250i64)` |
-| `std::fs` | `Fs` | `fs::read_string("notes.txt")` |
+| `std::fs` | `Fs` | `fs::read_string("content/notes.txt")` |
+| `std::fs` | `Directories` | `fs::read_dir("content")` |
 | `std::env` | `Env` | `env::get("LANG")` |
 | `std::log` | `Log` | `log::info("ready")` |
 
-The CLI supplies `--grant input`, `--grant output` and `--grant time`. Use `--grant time.sleep` if only sleep is needed. For `Fs`, `Env` or `Log`, supply a local implementation or bind a handler in the [SDK](sdk.md#answering-an-operation). The host chooses which files and environment names an implementation can see. For a test, install a local implementation with `with` to supply a reproducible answer.
+The CLI supplies `--grant input`, `--grant output` and `--grant time`. Use `--grant time.sleep` if only sleep is needed. Use `--grant fs.read_dir:content` to list immediate children and `--grant fs.read:content` to read files in that directory. Add `--grant fs.create_dir:dist --grant fs.write:dist` to create an output directory and write its files. Paths start at the working directory. For `Env` or `Log`, supply a local implementation or bind a handler in the [SDK](sdk.md#answering-an-operation). The host chooses which files and environment names an implementation can see. For a test, install a local implementation with `with` to supply a reproducible answer.
 
 ## Data and host interop
 

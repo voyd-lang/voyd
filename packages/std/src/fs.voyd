@@ -1,5 +1,5 @@
-//! Files are accessed only through a supplied Fs implementation.
-//! The host resolves paths relative to the roots it chose to grant.
+//! Fs handles file contents. Directories handles names and directory creation.
+//! The host chooses which paths to grant.
 
 /// A failed file operation. The host supplies a stable code and explanation.
 pub obj IoError { code: String, message: String }
@@ -35,3 +35,24 @@ pub fn write(path: String, text: StringSlice): Fs -> Result<Unit, IoError>
 /// Write an entire string as UTF-8.
 pub fn write(path: String, text: String): Fs -> Result<Unit, IoError>
   write(path, text.as_slice())
+
+/// One child name, without its parent path. Links and special files
+/// have both flags clear. Listing a link never follows its target.
+pub obj DirEntry { name: String, is_file: bool, is_dir: bool }
+
+/// Separate from Fs so file-only implementations need no directory support.
+@capability(id: "voyd.std.fs.directories")
+pub trait Directories
+  @operation(id: "voyd.std.fs.read_dir")
+  fn read_dir(self, path: String) -> Result<Array<DirEntry>, IoError>
+
+  @operation(id: "voyd.std.fs.create_dir")
+  fn create_dir(self, path: String) -> Result<Unit, IoError>
+
+/// List immediate children in ascending UTF-8 byte order, excluding . and ..
+pub fn read_dir(path: String): Directories -> Result<Array<DirEntry>, IoError>
+  Directories::read_dir(path)
+
+/// Ensure one directory exists. Its parent must already exist.
+pub fn create_dir(path: String): Directories -> Result<Unit, IoError>
+  Directories::create_dir(path)

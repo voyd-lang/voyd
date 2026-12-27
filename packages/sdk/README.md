@@ -327,7 +327,8 @@ for direct access to the continuation, source span and cancellation signal.
 generated schema. Use typed bindings for reusable policies. A suffix or a
 display label never dispatches a request. Duplicate grants fail at setup.
 
-The SDK exports `Input`, `Output`, `Env`, `Fs`, `Log` and `Time` descriptors.
+The SDK exports `Input`, `Output`, `Env`, `Fs`, `Directories`, `Log` and `Time` descriptors.
+Use `Directories.readDir(handler)` or `Directories.createDir(handler)` independently of `Fs.read(handler)` and `Fs.write(handler)`.
 They have no access to the host until bound. `grant.input(readLine)` treats
 `null` or `undefined` as end of input. `grant.time(systemClock)` supplies
 real time. Use `grant.time(createDeterministicRuntime())` for a host-driven

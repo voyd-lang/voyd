@@ -249,6 +249,7 @@ their corresponding values. Values must support equality.
 | `std::input` | `Input` | `voyd.std.input.read_line` |
 | `std::time` | `Time` | `voyd.std.time.sleep`, `voyd.std.time.monotonic_now`, `voyd.std.time.system_now` |
 | `std::fs` | `Fs` | `voyd.std.fs.read`, `voyd.std.fs.write` |
+| `std::fs` | `Directories` | `voyd.std.fs.read_dir`, `voyd.std.fs.create_dir` |
 | `std::env` | `Env` | `voyd.std.env.get` |
 | `std::log` | `Log` | `voyd.std.log.write` |
 
@@ -260,3 +261,14 @@ defines its own namespace and access limits. Importing a module grants no
 filesystem or environment access. See [the host representation](../../docs/architecture/data-interop.md)
 for typed arguments and outcomes and [runtime values](../../docs/architecture/runtime-values.md) for
 primitive storage and counters.
+
+### Reading a directory
+
+`fs::read_dir("content")` returns `Result<Array<fs::DirEntry>, fs::IoError>`.
+Each entry carries a base `name`, `is_file` and `is_dir`. The CLI hosts list
+immediate children in ascending UTF-8 byte order, including hidden names
+and excluding `.` and `..`. Links and special files have both flags false.
+Join the directory and name to call `fs::read_string("content/" + entry.name)`.
+`fs::create_dir("dist")` returns `Ok` for an existing directory. Both directory
+calls use `fs::Directories`, leaving file-only `fs::Fs` implementations unchanged.
+See [scoped file access](../../apps/cli/README.md#scoped-file-access) for a runnable example and errors.

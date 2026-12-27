@@ -1989,6 +1989,44 @@
       "modes": ["debug", "optimized"],
       "cases": [
         {
+          "id": "effects.suspension.directory",
+          "title": "typed directory entries survive a second host request",
+          "entryName": "directory",
+          "host": {
+            "effects": {
+              "Directories::read_dir": {
+                "action": "resume",
+                "value": {
+                  "$variant": "Ok",
+                  "value": [
+                    { "name": "index.md", "is_file": true, "is_dir": false }
+                  ]
+                }
+              },
+              "Directories::create_dir": {
+                "action": "resume",
+                "value": { "$variant": "Ok", "value": {} }
+              }
+            }
+          },
+          "interactions": [
+            {
+              "kind": "effect",
+              "label": "Directories::read_dir",
+              "args": ["content"]
+            },
+            {
+              "kind": "effect",
+              "label": "Directories::create_dir",
+              "args": ["dist"]
+            }
+          ],
+          "expect": {
+            "kind": "equals",
+            "value": { "$variant": "Ok", "value": "index.md" }
+          }
+        },
+        {
           "id": "effects.suspension.nested-loops",
           "title": "break and continue resume at the requested position without replay",
           "entryName": "nested_loops",

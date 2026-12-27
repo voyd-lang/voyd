@@ -1,5 +1,67 @@
 [
   {
+    "name": "independent directories for listing, reading, creating and writing",
+    "policy": {
+      "grants": [
+        "fs.read_dir:site/content",
+        "voyd.std.fs.read:site/content",
+        "fs.create_dir:dist",
+        "fs.write:dist"
+      ]
+    },
+    "expected": {
+      "operations": [
+        "voyd.std.fs.read_dir:site/content",
+        "voyd.std.fs.read:site/content",
+        "voyd.std.fs.create_dir:dist",
+        "voyd.std.fs.write:dist"
+      ],
+      "selections": [],
+      "limits": {},
+      "request": { "operations": [], "selections": [], "limits": {} }
+    }
+  },
+  {
+    "name": "unscoped file grant",
+    "policy": { "grants": ["fs.read"] },
+    "expected": null
+  },
+  {
+    "name": "traversal in directory",
+    "policy": { "grants": ["fs.write:site/../dist"] },
+    "expected": null
+  },
+  {
+    "name": "absolute directory",
+    "policy": { "grants": ["fs.create_dir:/dist"] },
+    "expected": null
+  },
+  {
+    "name": "windows path in directory",
+    "policy": { "grants": ["fs.read_dir:C:\\content"] },
+    "expected": null
+  },
+  {
+    "name": "duplicate scoped operation",
+    "policy": { "grants": ["fs.read:content", "voyd.std.fs.read:other"] },
+    "expected": null
+  },
+  {
+    "name": "request directory",
+    "serve": true,
+    "policy": { "request": { "grants": ["fs.read_dir:content"] } },
+    "expected": null
+  },
+  {
+    "name": "delegated file write",
+    "policy": {
+      "grants": [
+        { "kind": "adapter", "adapter": "demo", "grants": ["fs.write:dist"] }
+      ]
+    },
+    "expected": null
+  },
+  {
     "name": "empty policy",
     "policy": {},
     "expected": {
@@ -346,7 +408,7 @@
     "expected": null
   },
   {
-    "name": "known SDK operation without a CLI implementation",
+    "name": "no blanket filesystem grant",
     "policy": {
       "grants": ["voyd.std.fs"]
     },

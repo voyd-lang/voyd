@@ -114,7 +114,13 @@ function describeDenial(
       "Capability  " + operation.effect,
     );
     const grant = standardGrant(operation.id);
-    if (request && grant && !grant.request)
+    if (grant?.directory)
+      lines.push(
+        request || via
+          ? "Filesystem grants are only available directly to the program."
+          : `To grant this operation, use ${prefix} ${grant.names[0]}:<relative-directory>`,
+      );
+    else if (request && grant && !grant.request)
       lines.push("HTTP requests cannot read process stdin.");
     else if (via && grant)
       lines.push(`Delegate ${grant.names[0]} only to ${via} in --grants.`);

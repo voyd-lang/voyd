@@ -1,5 +1,6 @@
 //! The file runner and standalone applications accept the same explicit
 //! permissions. The TS CLI forwards a narrowed file of exact method grants.
+mod filesystem;
 mod wire;
 
 use anyhow::{Context, Result, ensure};
@@ -13,7 +14,8 @@ use wire::{ExecutionLimits, Grant, Policy, Request, Selection};
 
 #[derive(Args)]
 pub struct Permissions {
-    /// Grant output, input, time, time.sleep, adapter:<id> or external:<id>::<method>.
+    /// Grant output, input, time, time.sleep, fs.read_dir:<dir>, fs.read:<dir>,
+    /// fs.create_dir:<dir>, fs.write:<dir>, adapter:<id> or external:<id>::<method>.
     #[arg(long)]
     grant: Vec<String>,
     /// Grant access only to HTTP callbacks.
@@ -161,7 +163,12 @@ impl Policy {
     }
 }
 
-type Operations = Vec<&'static StandardGrant>;
+struct Permission {
+    grant: &'static StandardGrant,
+    directory: Option<String>,
+}
+
+type Operations = Vec<Permission>;
 
 struct Scope {
     operations: Operations,
@@ -195,7 +202,7 @@ impl Scope {
             selections.push(selection.validate(request)?);
         }
         Ok(Self {
-            operations: operations(names, request)?,
+            operations: operations(names, request, false)?,
             selections,
             limits,
         })
@@ -260,7 +267,7 @@ impl Selection {
             functions,
             provider,
             capabilities,
-            grants: operations(grants.unwrap_or_default(), request)?,
+            grants: operations(grants.unwrap_or_default(), request, true)?,
         })
     }
 }
@@ -269,13 +276,29 @@ fn unique(ids: &[String]) -> bool {
     ids.iter().collect::<HashSet<_>>().len() == ids.len()
 }
 
-fn operations(names: Vec<String>, request: bool) -> Result<Operations> {
+fn operations(names: Vec<String>, request: bool, delegated: bool) -> Result<Operations> {
     let mut seen = HashSet::new();
     names
         .into_iter()
         .map(|name| {
+            let (alias, directory) = match name.split_once(':') {
+                Some((alias, root)) => (alias, Some(root)),
+                None => (name.as_str(), None),
+            };
             let grant =
-                standard_grant(&name).with_context(|| format!("Unknown host grant {name}"))?;
+                standard_grant(alias).with_context(|| format!("Unknown host grant {name}"))?;
+            if grant.directory {
+                ensure!(
+                    !request && !delegated,
+                    "Filesystem grants are only available directly to the program"
+                );
+                ensure!(
+                    directory.is_some_and(filesystem::valid_directory),
+                    "Expected {alias}:<relative-directory>"
+                );
+            } else {
+                ensure!(directory.is_none(), "Unknown host grant {name}");
+            }
             ensure!(
                 !request || grant.request,
                 "HTTP requests cannot read process stdin"
@@ -283,7 +306,10 @@ fn operations(names: Vec<String>, request: bool) -> Result<Operations> {
             for id in &grant.operations {
                 ensure!(seen.insert(id), "Duplicate operation grant for {id}");
             }
-            Ok(grant)
+            Ok(Permission {
+                grant,
+                directory: directory.map(str::to_owned),
+            })
         })
         .collect()
 }
@@ -306,7 +332,7 @@ impl Host<'_> {
             delegated.request_scope = request;
             delegated.delegated = true;
             let mut capabilities = binding.capabilities;
-            for grant in &binding.grants {
+            for Permission { grant, .. } in &binding.grants {
                 if !grant.operations.contains(&grant.id) {
                     capabilities.push(grant.id.clone());
                 }
@@ -327,18 +353,24 @@ impl Host<'_> {
     }
 
     fn install(&mut self, target: &mut Grants, grants: Operations) -> Result<()> {
-        for id in grants.iter().flat_map(|grant| &grant.operations) {
-            if !self.standard.has(id) {
-                match id.as_str() {
-                    "voyd.std.input.read_line" => self.standard.input()?,
-                    "voyd.std.output.write" if self.measure => {
-                        self.standard.write_to(std::io::stderr())?
-                    }
-                    "voyd.std.output.write" => self.standard.output()?,
-                    _ => self.standard.clock()?,
-                }
+        for Permission { grant, directory } in grants {
+            if let Some(root) = directory {
+                filesystem::install(target, &grant.id, root)?;
+                continue;
             }
-            target.grant_from(&self.standard, id)?;
+            for id in &grant.operations {
+                if !self.standard.has(id) {
+                    match id.as_str() {
+                        "voyd.std.input.read_line" => self.standard.input()?,
+                        "voyd.std.output.write" if self.measure => {
+                            self.standard.write_to(std::io::stderr())?
+                        }
+                        "voyd.std.output.write" => self.standard.output()?,
+                        _ => self.standard.clock()?,
+                    }
+                }
+                target.grant_from(&self.standard, id)?;
+            }
         }
         Ok(())
     }
@@ -349,10 +381,13 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
 
-    fn ids(operations: Operations) -> Vec<&'static str> {
+    fn ids(operations: Operations) -> Vec<String> {
         operations
             .into_iter()
-            .map(|grant| grant.id.as_str())
+            .map(|Permission { grant, directory }| match directory {
+                Some(root) => format!("{}:{root}", grant.id),
+                None => grant.id.clone(),
+            })
             .collect()
     }
 
