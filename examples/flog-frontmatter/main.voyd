@@ -1,0 +1,19 @@
+use pkg::markdown::{ FrontmatterFailure, markdown, parse_frontmatter }
+use std::vx::all
+
+pub obj PostMetadata { title: String, date: String, tags: Array<String> }
+
+pub fn main(source: String) -> Result<Html<i32>, FrontmatterFailure>
+  let post = parse_frontmatter<PostMetadata>(source)?
+  let meta = post.metadata
+  var tags = Array<Html<i32>>()
+  for tag in meta.tags:
+    let item: Html<i32> = <li>{tag}</li>
+    tags.push(item)
+  let page: Html<i32> = <article>
+    <h1>{meta.title}</h1>
+    <p>{meta.date}</p>
+    <ul>{fragment(tags)}</ul>
+    <Markdown source={post.body} />
+  </article>
+  Ok { value: page }

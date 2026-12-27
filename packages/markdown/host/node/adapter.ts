@@ -6,11 +6,13 @@ const id = "voyd:markdown/renderer@2";
 type Renderer = AdapterImplementation[typeof id]["to_static"];
 export type StaticHtml = ReturnType<Renderer>;
 
-if (
-  provider.contract.interfaces[0]?.fingerprint !==
-  contract.interfaces[0].fingerprint
-)
-  throw new Error("Stale Markdown renderer. Regenerate the provider.");
+for (const { interfaceId, fingerprint } of contract.interfaces) {
+  const actual = provider.contract.interfaces.find(
+    (item) => item.interfaceId === interfaceId,
+  );
+  if (actual?.fingerprint !== fingerprint)
+    throw new Error("Stale Markdown renderer. Regenerate the provider.");
+}
 const render = provider.implementation[id]!.to_static as Renderer;
 
 /** Preserve the synchronous JS helper and its documented limit errors. */

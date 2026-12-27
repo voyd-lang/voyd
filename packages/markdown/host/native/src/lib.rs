@@ -2,6 +2,7 @@
 //! whether the crate is linked directly or compiled as a Wasm component.
 #[path = "../../generated/voyd_adapter.rs"]
 mod bindings;
+mod frontmatter;
 mod source;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -19,6 +20,14 @@ pub fn adapter() -> bindings::Bindings {
 
 struct Renderer;
 impl bindings::Adapter for Renderer {
+    fn split_frontmatter(&self, source: String) -> Result<bindings::SplitFrontmatterResult> {
+        use bindings::SplitFrontmatterResult as Reply;
+        Ok(match frontmatter::split(&source) {
+            Ok(value) => Reply::Ok { value },
+            Err(error) => Reply::Err { error },
+        })
+    }
+
     fn to_static(&self, source: String) -> Result<Vec<Html>> {
         ensure!(
             source.encode_utf16().count() <= 1_000_000,
