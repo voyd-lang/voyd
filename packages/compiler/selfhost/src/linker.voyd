@@ -9,7 +9,7 @@ use src::binary::{ Runtime, blob, leb, section, unsigned }
 use src::callbacks::prepare_callbacks
 use src::embedding::{ embedding, export_names }
 use src::emit::function_body
-use src::metadata::{ Metadata, data_segments, image, metadata }
+use src::metadata::{ Metadata, data_segments, metadata }
 use src::optimize::optimize_functions
 use src::record_code::{ definitions, project_body, access_body, record_names, update_body }
 use src::resumable::{ enter, entry, resumable }
@@ -57,7 +57,7 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
   var code = ByteBuffer()
   var names = Array<NamedFunction>()
   var exports = Array<NamedFunction>()
-  let table_start = runtime.strings.len()
+  let table_start = em.meta.first_function
   var i = 0
   for f in native.functions:
     native_signature(~types, f.params, results: native.results.at(i))
@@ -161,9 +161,8 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
       total += 1
   let sections = runtime.sections
   let external = surface.groups.contains("adapters")
-  let data = image(~em.meta, view)
   let lazy = surface.indirect.is_empty() and not (surface.groups["values"] ?? false) and scalar_only(em.meta, native.functions)
-  let linked = link_runtime(runtime, program: code.as_bytes(), exports: exports, external: external, compact: data.compact, lazy: lazy)
+  let linked = link_runtime(runtime, ~em.meta, view: view, program: code.as_bytes(), exports: exports, external: external, lazy: lazy)
   var out = ByteBuffer()
   out.extend("\0asm\x01\0\0\0".to_bytes())
   // The type section counts recursive groups. Type indices still count
@@ -200,7 +199,7 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
   section(~out, id: 10, payload: extend_vector(linked.code, linked.program, count: total))
   let code_start = out.len() - code.len()
   if linked.segments > 0:
-    section(~out, id: 11, payload: data_segments(data, previous: sections.at(11), count: linked.segments))
+    section(~out, id: 11, payload: data_segments(linked.data, previous: sections.at(11), count: linked.segments))
   section(~out, id: 0, payload: artifact(em.meta, view, instrument: runtime.instrument, aliases: aliases, bindings: prepared.bindings))
   var debug = ByteBuffer()
   blob(~debug, "name".to_bytes())

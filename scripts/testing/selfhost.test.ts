@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
 import { ABI_SECTION } from "@voyd-lang/lib/abi.js";
+import { concat, wasmSections } from "@voyd-lang/lib/wasm-sections.js";
 import { formatVoydStack } from "@voyd-lang/sdk";
 import {
   createSelfHostedCompiler,
@@ -72,6 +73,7 @@ it("reaches an import-free fixed point and can rebuild without the seed", async 
     await incrementalBuilds(rebuilt);
     await borrowChecks(rebuilt);
     await callbackRecords(rebuilt);
+    await runtimeStrings(module, normal);
 
     // A changed input must be rechecked even when the module is reused.
     const compiler = await loadSelfHostedCompiler(rebuilt);
@@ -240,6 +242,44 @@ pub fn assign(n: i32) -> String
     rmSync(dir, { recursive: true, force: true });
   }
 }, 120_000);
+
+async function runtimeStrings(
+  compiler: WebAssembly.Module,
+  normal: Uint8Array,
+) {
+  // Objects built before token relocations use the same executable code
+  // and the full string table. Exercise both with a shared token above
+  // the single-byte signed LEB limit, then call through the panic path.
+  const fixed = concat([
+    normal.subarray(0, 8),
+    ...wasmSections(normal)
+      .filter((s) => s.name !== "voyd.tokens")
+      .map((s) => s.bytes),
+  ]);
+  const values = Array.from({ length: 72 }, (_, i) => "🍏" + i);
+  const message = "Array index out of bounds";
+  values.push(message);
+  const source = `pub fn at(i: i32) -> String
+  let a = ${JSON.stringify(values)}
+  a.at(i)
+
+pub fn check(s: String) -> bool
+  s == "🍏68"`;
+  for (const runtime of [fixed, normal]) {
+    const sdk = createSelfHostedCompiler({ compiler, runtime });
+    const build = await sdk.compile({ source, optimizationLevel: "voyd" });
+    if (!build.success) throw new Error(JSON.stringify(build.diagnostics));
+    expect(Buffer.from(build.wasm).includes("trailing bytes")).toBe(
+      runtime === fixed,
+    );
+    const at = (i: number) => build.run({ entryName: "at", args: [i] });
+    await expect(at(72)).resolves.toBe(message);
+    await expect(at(73)).rejects.toThrow(message);
+    await expect(
+      build.run({ entryName: "check", args: [await at(68)] }),
+    ).resolves.toBe(true);
+  }
+}
 
 // Only the host adapter constructs Lookup and its nested record. A public
 // reader must handle both those layouts and a generic record from the SDK.

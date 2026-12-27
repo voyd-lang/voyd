@@ -4,12 +4,14 @@ use src::binary::{ blob, section, unsigned }
 use src::runtime::declarations::Module
 use src::runtime::encode::{ Pool, body, encode, scope }
 use src::runtime::indices::{ Index, index_of, indices, signature_bytes, signature_index, types, value_type }
-use src::runtime_schema::{ dispatch_tables, table_offset, metadata_start, object_version }
+use src::runtime_schema::{ dispatch_tables, table_offset, metadata_start, object_version, token_section }
 use src::source::{ SourceFile, has_name, prefix }
 
 pub fn assemble(m: Module, library: Array<SourceFile>) -> Bytes
   let index = indices(m)
-  var pool = Pool { names: [""], ids: Dict<String, i32>() }
+  var pool = Pool { names: [""], ids: Dict<String, i32>(), references: ByteBuffer() }
+  var references = ByteBuffer()
+  blob(~references, token_section().to_bytes())
   pool.ids[""] = 0
   var shapes = types(m, index)
   var declarations = ByteBuffer()
@@ -29,6 +31,8 @@ pub fn assemble(m: Module, library: Array<SourceFile>) -> Bytes
     let sig = signature_bytes(inputs, f.results, index: index)
     unsigned(~declarations, signature_index(~shapes, sig))
     blob(~code, body(~pool, f, index: index))
+    blob(~references, pool.references.as_bytes())
+    pool.references = ByteBuffer()
     blob(~exports, symbol(f.name).to_bytes())
     exports.push(0)
     unsigned(~exports, i)
@@ -44,6 +48,8 @@ pub fn assemble(m: Module, library: Array<SourceFile>) -> Bytes
   section(~out, id: 3, payload: declarations.as_bytes())
   section(~out, id: 4, payload: tables())
   section(~out, id: 6, payload: globals(~pool, m, index: index))
+  // Only function bodies have token relocations.
+  assert(pool.references.len() == 0)
   section(~out, id: 7, payload: exports.as_bytes())
   var start = ByteBuffer()
   unsigned(~start, index_of(index.functions, metadata_start()))
@@ -71,6 +77,7 @@ pub fn assemble(m: Module, library: Array<SourceFile>) -> Bytes
   strings.push(object_version())
   strings.extend(pool.names.join(separator: "\0").to_bytes())
   section(~out, id: 0, payload: strings.as_bytes())
+  section(~out, id: 0, payload: references.as_bytes())
   section(~out, id: 0, payload: bundled(library))
   out.as_bytes()
 

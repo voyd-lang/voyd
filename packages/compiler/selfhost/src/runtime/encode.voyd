@@ -7,7 +7,7 @@ use src::runtime::indices::{ Index, add, heap, index_of, value_type }
 use src::runtime::instructions::Inst
 use src::source::prefix
 
-pub obj Pool { names: Array<String>, ids: Dict<String, i32> }
+pub obj Pool { names: Array<String>, ids: Dict<String, i32>, references: ByteBuffer }
 pub obj Scope { index: Index, locals: Dict<String, i32>, labels: Array<String> }
 
 pub fn scope(index: Index) -> Scope
@@ -58,6 +58,9 @@ pub fn encode(~out: ByteBuffer, ~pool: Pool, { ins: Inst, context: Scope }) -> v
     return
   if op == -1:
     out.push(65)
+    // Keep the object executable. The linker can renumber only these
+    // i32.const operands, leaving unrelated integer constants untouched.
+    unsigned(~pool.references, out.len())
     signed(~out, to_i64(intern(~pool, name)))
     return
   if op >= 2 and op <= 4:

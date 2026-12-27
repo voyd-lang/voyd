@@ -1,6 +1,6 @@
 //! WebAssembly byte streams. Counts and indices are unsigned LEB128.
 //! Constants use signed LEB128, including values on a sign boundary.
-use src::runtime_schema::{ object_version, record_parent, vector_type }
+use src::runtime_schema::{ object_version, record_parent, token_section, vector_type }
 use src::source::{ SourceFile, decoded }
 
 pub fn unsigned(~out: ByteBuffer, n: i32) -> void
@@ -58,7 +58,7 @@ pub fn read_blob(input: Bytes, ~pos: i32) -> Bytes
 pub obj Accessor { name: String, group: String }
 
 pub obj Runtime {
-  sections: Array<Bytes>, strings: Array<String>, library: Array<SourceFile>,
+  sections: Array<Bytes>, strings: Array<String>, tokens: Array<Bytes>, library: Array<SourceFile>,
   gc: Dict<String, i32>, type_names: Bytes, function_names: Array<String>,
   symbols: Dict<String, i32>, exports: Array<Accessor>, instrument: bool, type_count: i32, function_count: i32
 }
@@ -71,6 +71,7 @@ pub fn read_runtime(bytes: Bytes) -> Runtime
   while sections.len() < 13:
     sections.push("".to_bytes())
   var strings = Array<String>()
+  var tokens = Array<Bytes>()
   var library = Array<SourceFile>()
   var gc = Dict<String, i32>()
   var type_names = "".to_bytes()
@@ -89,6 +90,9 @@ pub fn read_runtime(bytes: Bytes) -> Runtime
         if offset >= payload.len() or payload.at(offset) != object_version():
           panic("Unsupported Voyd runtime object version")
         strings = split_table(payload, offset + 1)
+      if key == token_section():
+        while offset < payload.len():
+          tokens.push(read_blob(payload, ~offset))
       if key == "name":
         while offset < payload.len():
           let group = leb(payload, ~offset)
@@ -141,9 +145,10 @@ pub fn read_runtime(bytes: Bytes) -> Runtime
   let type_count = leb(sections.at(1), ~cursor)
   cursor = 0
   let function_count = leb(sections.at(3), ~cursor)
+  assert(tokens.is_empty() or tokens.len() == function_count)
   // The boxed vector opcode is also used in resumption frames.
   assert((gc[vector_type()] ?? -1) == 0 and gc.contains(record_parent()))
-  Runtime { sections, strings, library, symbols, gc, type_names, function_names, exports, instrument: symbols.contains("metric.liveFrames"), type_count, function_count }
+  Runtime { sections, strings, tokens, library, symbols, gc, type_names, function_names, exports, instrument: symbols.contains("metric.liveFrames"), type_count, function_count }
 
 fn split_table(bytes: Bytes, offset: i32) -> Array<String>
   var values = Array<String>()

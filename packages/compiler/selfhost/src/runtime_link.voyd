@@ -3,16 +3,20 @@
 //! Reference indices in the program's call tables are adjusted by the
 //! same amount as the direct calls, without changing dispatch tokens.
 use src::runtime_schema::{ metadata_word, metadata_start, narrow }
-use src::binary::{ Runtime, blob, leb, read_blob, unsigned }
+use src::binary::{ Runtime, blob, leb, read_blob, signed, unsigned }
+use src::metadata::{ Image, Metadata, image, intern }
 use src::relocations::{ References, references }
+use src::view::ProgramCodegenView
 
 pub obj NamedFunction { name: String, index: i32 }
 pub obj Layout { indices: Array<i32>, base: i32 }
 pub obj Linked {
-  layout: Layout, functions: Bytes, code: Bytes, program: ByteBuffer, start: Bytes, segments: i32
+  layout: Layout, functions: Bytes, code: Bytes, program: ByteBuffer, start: Bytes, segments: i32, data: Image
 }
 
-pub fn link_runtime(rt: Runtime, { program: Bytes, exports: Array<NamedFunction>, external: bool, compact: bool, lazy: bool }) -> Linked
+pub fn link_runtime(rt: Runtime, ~meta: Metadata, {
+  view: ProgramCodegenView, program: Bytes, exports: Array<NamedFunction>, external: bool, lazy: bool
+}) -> Linked
   let code = rt.sections.at(10)
   let declarations = rt.sections.at(3)
   var cursor = 0
@@ -27,13 +31,6 @@ pub fn link_runtime(rt: Runtime, { program: Bytes, exports: Array<NamedFunction>
     links.push(References { calls: [], segments: 0 })
     live.push(false)
 
-  // Both implementations have identical signatures. Choose the pair
-  // before closing the call graph, with no run-time width branch.
-  if compact:
-    for symbol in [metadata_word(), metadata_start()]:
-      let wide = rt.symbols[symbol] ?? panic("Missing metadata accessor")
-      let narrow = rt.symbols[narrow(symbol)] ?? panic("Missing compact accessor")
-      bodies[wide] = bodies.at(narrow)
   var pos = 0
   let initial = leb(rt.sections.at(8), ~pos)
   var pending = Array<i32>()
@@ -51,12 +48,28 @@ pub fn link_runtime(rt: Runtime, { program: Bytes, exports: Array<NamedFunction>
   while next < pending.len():
     let index = pending.at(next)
     next += 1
-    let body = bodies.at(index)
+    // Renumber strings before scanning for calls. Changes in signed LEB
+    // width can move later operands in the same runtime function.
+    let body = resolve_tokens(~meta, rt, body: bodies.at(index), index: index)
+    bodies[index] = body
     let refs = references(body, program: false)
     links[index] = refs
     if refs.segments > segments:
       segments = refs.segments
     follow(~pending, ~live, bytes: body, calls: refs.calls)
+
+  // Only now is the final image size known. The narrow helpers have
+  // the same dependencies and signatures, but different instruction offsets.
+  let data = image(~meta, view)
+  if data.compact:
+    for symbol in [metadata_word(), metadata_start()]:
+      let wide = rt.symbols[symbol] ?? panic("Missing metadata accessor")
+      let small = rt.symbols[narrow(symbol)] ?? panic("Missing compact accessor")
+      if live.at(wide):
+        assert(rt.tokens.is_empty() or rt.tokens.at(small).len() == 0)
+        let body = bodies.at(small)
+        bodies[wide] = body
+        links[wide] = references(body, program: false)
 
   var layout = Layout { indices: [], base: 0 }
   for needed in live:
@@ -81,8 +94,25 @@ pub fn link_runtime(rt: Runtime, { program: Bytes, exports: Array<NamedFunction>
     unsigned(~start, mapped(layout, initial))
   Linked {
     layout, functions: types.as_bytes(), code: functions.as_bytes(), start: start.as_bytes(),
-    program: relocate(program, layout, calls: user.calls), segments
+    program: relocate(program, layout, calls: user.calls), segments, data
   }
+
+fn resolve_tokens(~meta: Metadata, rt: Runtime, { body: Bytes, index: i32 }) -> Bytes
+  if rt.tokens.is_empty() or rt.tokens.at(index).len() == 0:
+    return body
+  let offsets = rt.tokens.at(index)
+  var out = ByteBuffer()
+  var start = 0
+  var pos = 0
+  while pos < offsets.len():
+    let offset = leb(offsets, ~pos)
+    assert(body.at(offset - 1) == 65)
+    out.extend(body.slice(from: start, len: offset - start))
+    start = offset
+    let text = rt.strings.at(leb(body, ~start))
+    signed(~out, to_i64(intern(~meta, text)))
+  out.extend(body.slice(from: start, len: body.len() - start))
+  out.as_bytes()
 
 // Schedule each helper at most once, even for very large applications.
 fn enqueue(~pending: Array<i32>, ~live: Array<bool>, { index: i32 }) -> void

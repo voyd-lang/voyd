@@ -1,6 +1,7 @@
 //! Private Wasm object format shared by the runtime builder and the linker.
 //! The same functions order integer cells and their named Wasm accessors.
 pub fn object_version() -> i32 = 2
+pub fn token_section() -> String = "voyd.tokens"
 
 pub fn field_columns<T>({ name: T, ty: T, optional: T, hidden: T }) -> Array<T>
   [name, ty, optional, hidden]

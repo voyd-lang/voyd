@@ -140,7 +140,7 @@ fn transfer(~em: Emitter, ~out: ByteBuffer, { p: Flow, part: Segment, depth: i32
     return
   var name = rt_call()
   if value.kind == "call":
-    constant(~out, rt.strings.len() + value.slot)
+    constant(~out, em.meta.first_function + value.slot)
   else:
     let id = site(~em.meta, value)
     constant(~out, id)

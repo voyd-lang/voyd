@@ -15,14 +15,14 @@ pub obj Site {
 
 pub obj Metadata {
   strings: Array<String>, offsets: Array<i32>, indices: Dict<String, i32>, sites: Array<Site>,
-  functions: Array<String>, rows: ByteBuffer, addresses: Dict<Array<i32>, i32>,
+  functions: Array<String>, first_function: i32, rows: ByteBuffer, addresses: Dict<Array<i32>, i32>,
   tables: Array<DispatchTable>, operations: Array<Operation>,
   header: i32, literals: Dict<i32, i32>, packed: Dict<String, String>, optimize: bool
 }
 
 pub fn metadata(runtime: Runtime, view: ProgramCodegenView, { optimize: bool }) -> Metadata
   var m = Metadata {
-    strings: [], offsets: [0], indices: Dict<String, i32>(), sites: [], functions: [], rows: ByteBuffer(),
+    strings: [], offsets: [0], indices: Dict<String, i32>(), sites: [], functions: [], first_function: 0, rows: ByteBuffer(),
     header: header_size(), literals: Dict<i32, i32>(), packed: Dict<String, String>(), optimize,
     addresses: Dict<Array<i32>, i32>(), tables: view.tables, operations: view.operations
   }
@@ -32,9 +32,15 @@ pub fn metadata(runtime: Runtime, view: ProgramCodegenView, { optimize: bool }) 
         let element = t.args.at(0)
         if scalar(element) and element != "bool":
           m.packed[t.id] = element
-  for value in runtime.strings:
-    intern(~m, value)
+  // Old objects have fixed token indices. With relocations we only need
+  // to reserve token zero and can intern live runtime strings at link time.
+  if runtime.tokens.is_empty():
+    for value in runtime.strings:
+      intern(~m, value)
+  else:
+    intern(~m, "")
   // Contiguous tokens allow a single active element segment for dispatch.
+  m.first_function = m.strings.len()
   for f in view.functions:
     intern(~m, f.id)
     m.functions.push(f.id)
