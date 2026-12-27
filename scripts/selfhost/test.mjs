@@ -32,6 +32,11 @@ run(
       (suite) => `packages/compiler/src/codegen/__tests__/${suite}.test.ts`,
     ),
     "apps/site/app/playground/program.test.ts",
+    // Concurrent Wasm tests intermittently hit SIGILL in Node 26 worker
+    // threads on Apple Silicon. Keep parallelism with separate processes.
+    ...(process.platform === "darwin" && process.arch === "arm64"
+      ? ["--pool=forks"]
+      : []),
     "--testTimeout",
     "60000",
     "--hookTimeout",
