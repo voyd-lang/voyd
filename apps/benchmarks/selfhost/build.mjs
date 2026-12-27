@@ -84,9 +84,9 @@ export async function compilerFor(backend = "seed", sdkPath) {
   return (options) => sdk.compile({ ...options, optimizationLevel: backend });
 }
 
-export function linkHosts(folder) {
+export function linkHosts(folder, modes = ["native", "jit"]) {
   const file = join(folder, "compiler.wasm");
-  for (const mode of ["native", "jit"]) {
+  for (const mode of modes) {
     const target = join(root, "build/native");
     const dest = join(folder, mode);
     execFileSync(

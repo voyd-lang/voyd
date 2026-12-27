@@ -47,6 +47,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createSelfHostedCompiler } from "@voyd-lang/sdk/selfhost";
 import { compile, compilerSources } from "./scripts/selfhost/driver.mjs";
+import { compilerVersions } from "./scripts/selfhost/compiler-edit.mjs";
 import { fingerprint } from "./scripts/selfhost/inputs.mjs";
 import { editorProject } from "./tests/performance/scripts/editor-project.mjs";
 import { revision } from "./apps/benchmarks/runner/build.mjs";

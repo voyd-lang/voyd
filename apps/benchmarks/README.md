@@ -41,6 +41,10 @@ The default output is `apps/benchmarks/out/full` or `apps/benchmarks/out/quick`.
 
 Install toolchains for the selected languages and place them on PATH. The first Rust and Swift builds fetch their pinned dependencies. The suite was exercised with Rust 1.99, Swift 6.4, OpenJDK 21 and Go 1.27. On macOS, the runner looks for Homebrew's keg-only `openjdk@21` if `JAVA_HOME` is unset. Set `JAVA_HOME` explicitly to override discovery.
 
+## Compiler regression check
+
+Run `npm run bootstrap:selfhost` after building, then `npm run bench:regression`. The [baseline and update instructions](results/selfhost-regression/README.md) cover full builds, edits, phase costs, storage counters and generated programs on both engines. Use `-- --compiler-only` to skip application builds and local HTTP.
+
 ## Compiler optimization parity
 
 The [incremental compiler report](results/selfhost-incremental.md) covers builds, edits and execution on V8 and Wasmtime. The [runtime port report](results/selfhost-runtime.md) records the earlier baseline.

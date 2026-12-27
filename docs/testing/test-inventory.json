@@ -331,6 +331,12 @@
     "rationale": "The grant generator must reject ambiguous aliases, unsafe limits and changes to a standard capability that broaden a policy without review."
   },
   {
+    "file": "scripts/testing/regression-policy.test.mjs",
+    "owner": "ci-tooling",
+    "disposition": "tooling-local",
+    "rationale": "The benchmark decision rule must detect cumulative slowdowns and missing observations, repeat noisy timings and gate deterministic counts across hosts."
+  },
+  {
     "file": "scripts/testing/selfhost.test.ts",
     "owner": "ci-tooling",
     "disposition": "tooling-local",

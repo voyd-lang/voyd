@@ -11,6 +11,7 @@ import { parseArgs } from "node:util";
 import { revision } from "../../apps/benchmarks/runner/build.mjs";
 import { median } from "../../apps/benchmarks/runner/stats.mjs";
 import { editorProject } from "../../tests/performance/scripts/editor-project.mjs";
+import { compilerVersions } from "./compiler-edit.mjs";
 import { compilerSources } from "./driver.mjs";
 import { fingerprint, readBuild, runtimeInputs } from "./inputs.mjs";
 
@@ -70,22 +71,7 @@ function inputs(project) {
     });
   }
   assert.equal(project, "compiler");
-  const entryPath = request.entry;
-  const files = Object.fromEntries(
-    request.files.map((f) => [f.file, f.source]),
-  );
-  // Reverse an equivalent comparison in the last function of a dependency.
-  // Its generated code changes, its callable behavior stays the same.
-  const path = "/src/source.voyd";
-  const edit = files[path].replace(
-    "a.len() < b.len()\n",
-    "b.len() > a.len()\n",
-  );
-  assert.notEqual(edit, files[path]);
-  return [
-    { entryPath, files },
-    { entryPath, files: { ...files, [path]: edit } },
-  ];
+  return compilerVersions(request);
 }
 
 async function load(compiler, compilerCache) {

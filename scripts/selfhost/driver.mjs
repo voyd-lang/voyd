@@ -6,18 +6,18 @@ import { sourceRoot } from "./inputs.mjs";
 
 export const buildRoot = resolve(import.meta.dirname, "../../build/selfhost");
 
-export function compilerSources() {
+export function compilerSources(directory = sourceRoot) {
   // The source path is in diagnostics, the module ABI and source maps. Never
   // embed a local checkout path or use filesystem iteration order.
   const root = "/src";
-  const files = readdirSync(sourceRoot, { recursive: true })
+  const files = readdirSync(directory, { recursive: true })
     .map((name) => name.replaceAll("\\", "/"))
     // The standalone runtime builder has its own entry and source bundle.
     .filter((name) => name.endsWith(".voyd") && !name.startsWith("runtime/"))
     .sort()
     .map((name) => ({
       file: root + "/" + name,
-      source: readFileSync(join(sourceRoot, name), "utf8"),
+      source: readFileSync(join(directory, name), "utf8"),
     }));
   return {
     entry: root + "/compiler.voyd",

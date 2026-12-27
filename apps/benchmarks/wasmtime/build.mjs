@@ -15,8 +15,8 @@ export const dir = join(
   "build/wasmtime",
   compiler === "voyd" ? "guest" : "guest-selfhost",
 );
-export const readModule = (name) =>
-  new WebAssembly.Module(readFileSync(join(dir, name + ".wasm")));
+export const readModule = (name, folder = dir) =>
+  new WebAssembly.Module(readFileSync(join(folder, name + ".wasm")));
 
 export async function prepare() {
   build("voyd");
