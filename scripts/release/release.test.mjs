@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { expect, it } from "vitest";
 import { validateArchive } from "./archive.mjs";
+import { includeDependency } from "./local-packages.mjs";
 import {
   parseReleaseArgs,
   readTargetPackageJson,
@@ -14,6 +15,28 @@ import {
   replaceStdSourceVersion,
   versionedFiles,
 } from "./versions.mjs";
+
+it("selects optional native packages for the consumer's libc and enforces required dependencies", () => {
+  const binary = {
+    name: "binary",
+    parent: { name: "host", optionalDependencies: { binary: "1" } },
+    manifest: { os: ["linux"], cpu: ["x64"], libc: ["musl"] },
+    environment: { os: "linux", cpu: "x64", libc: "glibc" },
+  };
+  expect(includeDependency(binary)).toBe(false);
+  expect(
+    includeDependency({
+      ...binary,
+      environment: { ...binary.environment, libc: "musl" },
+    }),
+  ).toBe(true);
+  expect(includeDependency({ ...binary, manifest: undefined })).toBe(false);
+  const required = { ...binary, parent: { name: "host" } };
+  expect(() => includeDependency(required)).toThrow(/Unsupported platform/);
+  expect(() => includeDependency({ ...required, manifest: undefined })).toThrow(
+    /Missing installed dependency binary for host/,
+  );
+});
 
 it("selects only registered release targets and rejects malformed options", () => {
   const name = "@voyd-lang/sdk";

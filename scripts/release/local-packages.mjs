@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { constants, cpSync, existsSync, lstatSync } from "node:fs";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { checkPlatform } from "npm-install-checks";
 import { validateArchive } from "./archive.mjs";
 import { readJson, writeJson, releaseTargets, repoRoot } from "./manifest.mjs";
 
@@ -28,14 +29,19 @@ export function installArchives(root, products) {
       const index = local.findIndex((dir) =>
         existsSync(join(dir, dep, "package.json")),
       );
+      const manifest = join(local[index] ?? modules, dep, "package.json");
+      if (
+        !includeDependency({
+          parent: pkg,
+          name: dep,
+          manifest: existsSync(manifest) ? readJson(manifest) : undefined,
+        })
+      )
+        continue;
       if (index >= 0) {
         nested.push(dep);
         collect(join(local[index], dep), local.slice(index));
-      } else if (existsSync(join(modules, dep, "package.json"))) names.add(dep);
-      else if (!Object.hasOwn(pkg.optionalDependencies ?? {}, dep))
-        throw new Error(
-          "Missing installed dependency " + dep + " for " + pkg.name,
-        );
+      } else names.add(dep);
     }
     return nested;
   };
@@ -83,6 +89,26 @@ export function installArchives(root, products) {
   console.log(
     `Installed ${archives.length} Voyd tarballs in an isolated consumer.`,
   );
+}
+
+// npm ci can leave both glibc and musl binaries on disk. Check the installed
+// manifest before promoting an optional package to a required file: dependency
+// or bundling it inside a nested archive.
+export function includeDependency({ parent, name, manifest, environment }) {
+  const optional = Object.hasOwn(parent.optionalDependencies ?? {}, name);
+  if (!manifest) {
+    if (optional) return false;
+    throw new Error(
+      "Missing installed dependency " + name + " for " + parent.name,
+    );
+  }
+  try {
+    checkPlatform(manifest, false, environment);
+    return true;
+  } catch (error) {
+    if (optional && error.code === "EBADPLATFORM") return false;
+    throw error;
+  }
 }
 
 // A file: directory installation omits nested node_modules. Pack a private
