@@ -23,7 +23,7 @@ A bare path checks the source. By default Voyd code has no access to host operat
 | `doc [path]` | Generate HTML or JSON API documentation. |
 | `generate <kind> [path]` | Generate `bindings`, an `adapter` or a browser `registry`. Use `--check` to verify existing output. |
 | `build adapter <module>` | Build a portable component and its JS bindings. |
-| `bootstrap [directory]` | Start a `console`, `web-ssr` or `vx-spa` project with `--template`. |
+| `bootstrap [directory]` | Start a `console`, `web-ssr`, `vx-spa` or `vx-static` project with `--template`. |
 
 Use `--runtime node` (the default) or `--runtime native` with run, serve, test and inspection. Select the entry and pass a JSON array with `--entry plus --args '[8]'`. Encode i64 values as decimal strings and bytes as base64. Use `--opt` or `-o` for release optimization when compiling source. A Wasm file already has its compilation settings. For counters, use `run --measure` on source or on a module built with `--instrument`. Program writes go to stderr when stdout carries a measurement or JSON test report.
 
@@ -40,6 +40,22 @@ An emitted operation runs if control reaches the site. A possible copy depends o
 Source commands use the self-hosted Voyd compiler. In a checkout, `node apps/cli/bin/vt.js` rebuilds it when needed. Installed commands use the version packaged with the SDK. `--runtime` selects the host that runs the resulting program.
 
 Use `--compiler build/selfhost/stage3.wasm` to select a trusted compiler with its matching `runtime.wasm` and `runtime-instrumented.wasm` in the same directory. The former `--compiler bootstrap` option has been retired. To test the pinned seed in a checkout, use `--compiler packages/compiler/selfhost/seed/v1/compiler.wasm`. `doc` also uses the selected compiler for public signatures and comments.
+
+## Build a static site
+
+The `vx-static` starter generates a journal with an index and two posts. Run the following from a checkout after `npm ci`. With an installed CLI, replace `node apps/cli/bin/vt.js` with `voyd`.
+
+```sh
+node apps/cli/bin/vt.js bootstrap journal --template vx-static
+npm --prefix journal install
+npm --prefix journal test
+npm --prefix journal run build
+npm --prefix journal run preview
+```
+
+Edit `src/main.voyd` to change the posts. The build compiles the program to Wasm, calls `pages()` once and renders each VX tree into the `index.html` shell. Put styles and other assets in `public/`. Each build replaces `dist/`, so keep your source files outside it.
+
+Open `dist/index.html` directly or publish the contents of `dist/` on a static host. Readers need no JavaScript or Wasm. `npm run dev` builds once and starts the preview. Run `npm run build` again after edits.
 
 ## Choosing grants
 

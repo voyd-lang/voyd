@@ -1,9 +1,11 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -317,6 +319,60 @@ pub fn main(): (input::Input, output::Output, time::Time) -> void
     );
     expect(JSON.parse(measured.stdout).peakLiveFrames).toBeGreaterThan(0);
     expect(measured.stderr).toContain("lines reader::missing\n");
+  });
+
+  it("builds linked static pages from the generated VX starter without a browser runtime", () => {
+    const app = join(cwd, "journal");
+    cli([
+      "bootstrap",
+      app,
+      "--template",
+      "vx-static",
+      ...(dist ? ["--published"] : []),
+    ]);
+    const { devDependencies, scripts } = JSON.parse(
+      readFileSync(join(app, "package.json"), "utf8"),
+    );
+    for (const name of [
+      "@voyd-lang/cli",
+      "@voyd-lang/sdk",
+      "@voyd-lang/vx-dom",
+    ]) {
+      expect(devDependencies[name]).toMatch(dist ? /^\^/ : /^file:/);
+    }
+    expect(scripts.compile).toMatch(dist ? /^voyd / : /^vt /);
+    expect(Boolean(devDependencies.tsx)).toBe(!dist);
+    expect(scripts.build.includes("voyd-source")).toBe(!dist);
+
+    // Run the starter's own build offline against this checkout's installed packages.
+    symlinkSync(
+      join(repo, "node_modules"),
+      join(app, "node_modules"),
+      "junction",
+    );
+    const npm = process.env.npm_execpath;
+    execFileSync(
+      npm ? process.execPath : "npm",
+      [...(npm ? [npm] : []), "run", "build"],
+      {
+        cwd: app,
+        timeout: 45_000,
+      },
+    );
+    const output = join(app, "dist");
+    expect(readdirSync(output).sort()).toEqual([
+      "driftwood.html",
+      "first-ferry.html",
+      "index.html",
+      "style.css",
+    ]);
+    const index = readFileSync(join(output, "index.html"), "utf8");
+    expect(index).toContain("<title>Salt &amp; Pine</title>");
+    expect(index).toContain('<a href="first-ferry.html">The first ferry</a>');
+    expect(index).not.toContain("<script");
+    const post = readFileSync(join(output, "first-ferry.html"), "utf8");
+    expect(post).toContain("<h1>The first ferry</h1>");
+    expect(post).toContain('href="index.html"');
   });
 
   it("runs a fresh starter with an explicit stdout grant and displays source diagnostics", () => {

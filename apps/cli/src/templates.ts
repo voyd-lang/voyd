@@ -1,3 +1,5 @@
+import { staticFiles } from "./static-template.js";
+
 const consoleSource = `fn greeting(name: String) -> String
   "Hello, \${name}!"
 
@@ -131,7 +133,24 @@ export const templates = {
       preview: "vite preview",
     }),
     instructions:
-      "Recompile after editing src/main.voyd with npm run compile. Build a static site with npm run build.",
+      "Recompile after editing src/main.voyd with npm run compile. Build the browser app with npm run build.",
+  },
+  "vx-static": {
+    files: staticFiles,
+    scripts: (cli: string, checkout: boolean) => ({
+      compile: `${cli} build src --opt --out app.wasm`,
+      build: checkout
+        ? "npm run compile && node --conditions=voyd-source --import tsx render.mjs"
+        : "npm run compile && node render.mjs",
+      dev: "npm run build && vite preview",
+      preview: "vite preview",
+    }),
+    instructions: `
+Edit the posts in \`src/main.voyd\`. The \`pages()\` function returns a title, filename and VX view for each page.
+Use lowercase letters, digits and hyphens before \`.html\`. Keep one \`index.html\` page.
+
+Run \`npm run build\` after edits. The build runs Voyd once, renders the views into the HTML shell and copies \`public/\` into a fresh \`dist/\`.
+Open \`dist/index.html\` directly or use \`npm run preview\`. Deploy only \`dist/\`. The pages work without JavaScript or Wasm.`,
   },
 };
 

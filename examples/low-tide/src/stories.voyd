@@ -1,0 +1,75 @@
+//! The first story is the cover. Keep the rest in reverse publication order.
+
+pub obj Story {
+  slug: String,
+  title: String,
+  section: String,
+  date: String,
+  deck: String,
+  paragraphs: Array<String>
+}
+
+pub fn stories() -> Array<Story>
+  [
+    Story {
+      slug: "bell-point",
+      title: "The last light at Bell Point",
+      section: "Essay",
+      date: "Oct 18, 2026",
+      deck: "On the evening the lighthouse went dark, half the town climbed the hill to watch. The other half took to the water.",
+      paragraphs: [
+        "I took the hill. I’d had enough of boats that autumn, and besides, you could see all the boats from the hill.",
+        "By five, the path was worn through to the white roots of the spruces. Someone had brought a folding table and set it on the one patch of level ground beside the oil house. There was coffee in a blue enamel pot. There was a cake with a lighthouse on it, precariously tall.",
+        "The actual lighthouse had been empty for eleven years. A little gray box in the lantern room took care of things. On this, its last evening, the box put the light on a good twenty minutes before anybody expected it. We cheered as if an old friend had made a difficult landing.",
+        "One flash every nine seconds. When I was small I could get from the foot of my bed to the bathroom and back in the dark between flashes. For a while I believed the light came through my window to check that I was asleep.",
+        "Down in the channel the new buoy began to blink. It was green, and so low on the water that a passing boat could swallow it whole. The two lights worked together for nearly an hour.",
+        "Nobody got a photograph of the moment. We all waited for the next flash, and by the time we knew it wasn’t coming, the moment was nine seconds old.",
+        "Then, one by one, the boats turned their cabin lights on. From the hill we could see right into their little yellow rooms. A man washing a cup. A child standing on a bench. Somebody reaching up, quite close to us it seemed, to pull a curtain across the glass."
+      ]
+    },
+    Story {
+      slug: "moorings",
+      title: "A boat for two streets",
+      section: "Harbor life",
+      date: "Oct 11, 2026",
+      deck: "For thirty years a red dinghy has been the shortest way home from the bakery.",
+      paragraphs: [
+        "From the back door of Pike’s Bakery you can read the numbers on the houses across the inlet. To get to them on foot you must walk a mile and a quarter, past the ice works, over the bridge and back along the opposite bank.",
+        "Or you can take the red boat.",
+        "It belongs, according to the little brass plate on the stern, to the residents of Salt Street and Upper Salt Street. The two streets held a supper in 1996 and raised enough money to buy it secondhand. The oars came from the school gym.",
+        "There was originally just the one boat. The problem, apparent by lunchtime on the first day, was that it was always on the other side. By evening someone had contributed a smaller white tender and a long loop of rope.",
+        "Now you pull the rope hand over hand until a boat arrives. The bakery keeps an old flour tin full of clean rags by the steps for wiping down the seats.",
+        "This morning I rode across with a loaf still too hot for its paper sleeve. Halfway over, my neighbor Joan passed in the white boat. We stopped to talk. For the better part of twenty minutes the shortest way home was also the longest."
+      ]
+    },
+    Story {
+      slug: "heron",
+      title: "The heron’s office hours",
+      section: "Field notes",
+      date: "Sep 27, 2026",
+      deck: "An appointment at the edge of the salt marsh, kept almost daily since August.",
+      paragraphs: [
+        "I began writing down the time the heron came to the culvert because I thought it came at seven. The first three entries in my notebook are 7.05, 7.42 and 8.36.",
+        "By Friday I had missed it altogether. On Saturday I went to town for a new washer for the kitchen tap and there it was, up to its knees in the ditch at half past ten.",
+        "My brother, who works the ferry, looked at the notebook and asked why I was keeping a tide table.",
+        "There’s a shallow bowl in the mud just under the road. As the creek drains, the last of the little silver fish go round and round in it. For ten minutes, perhaps fifteen, a heron can stand absolutely still and have its breakfast come to it.",
+        "I put the tide book on the windowsill beside the kettle. These days I know when to look up from my desk. Yesterday the bowl was empty and the bird stood there anyway, looking gravely at its feet.",
+        "I stayed at the window until it left. I’d come to think of those minutes as part of my working day, too."
+      ]
+    },
+    Story {
+      slug: "red-shed",
+      title: "The red shed on the bluff",
+      section: "Places",
+      date: "Sep 13, 2026",
+      deck: "Inside a little building that has been moving inland, a few feet at a time, for as long as anyone remembers.",
+      paragraphs: [
+        "The first thing you notice inside the net shed is the row of dates written in pencil along the door frame. They look like the marks you’d make to keep track of a growing child. Beside each date, in a variety of hands, is a distance in feet.",
+        "The last one reads six.",
+        "Every few winters the bluff gives up another slice of itself to the sea. And every few summers the Dyer family comes out with two jacks, a handful of iron pipes and a very old green tractor to roll the shed a little farther into the meadow.",
+        "Last week I went along to help. My job was to collect the pipes as they came out the back and lay them down in front. Even with a long stop for lunch we were done by two.",
+        "We opened the door. Nothing inside had shifted. On the bench a small pyramid of cork floats still stood, four on the bottom, three on the next row, two, then one.",
+        "Outside, a pale rectangle of flattened grass marked the old address. In its middle, where the floorboards had let in a line of light, was a single yellow flower."
+      ]
+    }
+  ]

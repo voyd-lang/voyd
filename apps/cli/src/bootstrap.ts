@@ -82,15 +82,16 @@ const manifest = (
       scripts: {
         test: `${cli} test src --fail-empty-tests`,
         check: `${cli} check src`,
-        ...templates[template].scripts(cli),
+        ...templates[template].scripts(cli, !!checkout),
       },
       devDependencies: {
         "@voyd-lang/cli": spec("apps/cli"),
-        ...(template === "vx-spa" && {
+        ...((template === "vx-spa" || template === "vx-static") && {
           "@voyd-lang/sdk": spec("packages/sdk"),
           "@voyd-lang/vx-dom": spec("packages/vx-dom"),
           vite: "^7.3.5",
         }),
+        ...(template === "vx-static" && checkout && { tsx: "^4.20.4" }),
       },
     }) + "\n"
   );

@@ -62,7 +62,7 @@ node apps/cli/bin/vt.js inspect example.voyd --wat --opt
 
 ## Build something
 
-Run `node apps/cli/bin/vt.js bootstrap my-project --template console` to create a starter in a new directory. The other templates are `web-ssr` and `vx-spa`. From the starter directory run `npm install`, then `npm test`. Use `--help` for the command's options. The [SDK](packages/sdk/README.md) also accepts in-memory source, exposes typed calls and reports diagnostics at the original source spans.
+Run `node apps/cli/bin/vt.js bootstrap my-project --template console` to create a starter in a new directory. Choose `web-ssr` for an HTTP server, `vx-spa` for an interactive browser app or [`vx-static`](apps/cli/README.md#build-a-static-site) to generate linked HTML pages at build time. From the starter directory run `npm install`, then `npm test`. Use `--help` for the command's options. The [SDK](packages/sdk/README.md) also accepts in-memory source, exposes typed calls and reports diagnostics at the original source spans.
 
 - [Language reference](packages/reference/docs/language.md) and [quick reference](docs/agent-voyd-quick-reference.md)
 - [Install the VS Code extension or start the language server](docs/editor.md)

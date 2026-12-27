@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import { Argument, Command, InvalidArgumentError, Option } from "commander";
 import type { ExecutionLimits } from "@voyd-lang/sdk/grants";
+import { templates } from "./templates.js";
 
 // Keep the original JSON for subprocesses. Serializing parsed numbers
 // again would silently turn a floating-point -0 into 0.
@@ -396,7 +397,7 @@ const addBootstrapCommand = (cli: Command) => {
     .argument("[directory]", "project directory", ".")
     .addOption(
       new Option("--template <name>", "starter template")
-        .choices(["console", "web-ssr", "vx-spa"])
+        .choices(Object.keys(templates))
         .default("console"),
     )
     .option("--dry-run", "list files without writing")
