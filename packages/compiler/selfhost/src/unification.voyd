@@ -2,6 +2,7 @@
 //! solved before unordered alternatives. Matching an alternative can add
 //! new constraints, but never changes a sibling's substitution.
 use src::alternatives::{ Choice, can_cover, insert_choice }
+use src::kinds::TypeKind
 use src::names::{
   after, base_name, decode_label, field_key, includes_type, row_spec, substitute, type_args
 }
@@ -99,7 +100,7 @@ fn settle(~current: State, types: Types, { pair: Equation, search: Search }) -> 
   let formals = type_args(a)
   if name == "#record":
     let info = describe(types, b)
-    if info.fields.len() != formals.len() or info.kind != "record":
+    if info.fields.len() != formals.len() or not (info.kind is TypeKind::Record):
       return false
     for field in formals:
       let label = field_key(field)
@@ -117,7 +118,7 @@ fn settle(~current: State, types: Types, { pair: Equation, search: Search }) -> 
       if name != "#union":
         return false
       let info = describe(types, b)
-      values = if info.kind == "union" then: info.variants else: [b]
+      values = if info.kind is TypeKind::Union then: info.variants else: [b]
     var terms = Array<Choice>()
     for formal in formals:
       terms.push(Choice { formal, possible: [], priority: 0 })
@@ -163,9 +164,9 @@ fn allowed(types: Types, search: Search, { bindings: Bindings }) -> bool
     if assignable(types, pair.actual, expected: expected) or base_name(expected) == "#fn":
       continue
     let info = describe(types, expected)
-    if info.kind == "unknown" or info.kind == "parameter":
+    if info.kind is TypeKind::Unknown or info.kind is TypeKind::Parameter:
       continue
-    if info.kind == "trait" and supported(types, pair.actual, required: expected):
+    if info.kind is TypeKind::Trait and supported(types, pair.actual, required: expected):
       continue
     return false
   true

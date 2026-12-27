@@ -4,6 +4,7 @@ use src::context::{ Body, binding }
 use src::ids::{ ModuleId, SymbolId, declaration_id }
 use src::inference::infer_from
 use src::keys::derives
+use src::kinds::{ DeclKind, ExprKind, TypeKind }
 use src::modules::{ declarations, resolve, type_index }
 use src::names::{
   after, applied, base_name, bind_names, field_key, includes_type, integer_type, numeric, primitive, substitute,
@@ -12,7 +13,7 @@ use src::names::{
 use src::numbers::number_parts
 use src::relations::{ Bindings, bounded, parents, pattern, receivers }
 use src::source::{ has_name, prefix }
-use src::syntax::{ Decl, Expr }
+use src::tree::{ Decl, Expr }
 use src::types::{ Types, describe, field_index, nominal_key }
 use src::unification::Equation
 
@@ -24,55 +25,57 @@ pub fn missing_candidate() -> Candidate
   Candidate { index: -1, score: -1, trait_id: "", ambiguous: false, positions: [], bindings: Dict<String, String>() }
 
 pub fn hint(body: Body, value: Expr) -> String
-  if value.kind == "loan" or (value.kind == "block" and value.items.len() == 1) or value.kind == "unary":
+  let kind = value.kind
+  if kind == ExprKind::Loan {} or (kind == ExprKind::Block {} and value.items.len() == 1) or kind == ExprKind::Unary {}:
     return hint(body, value.items.at(0))
-  if value.kind == "name":
+  if kind == ExprKind::Name {}:
     let index = binding(body, value.name)
     if index >= 0:
       return body.vars.at(index).ty
-  if value.kind == "number":
+  if kind == ExprKind::Number {}:
     return number_parts(value.name).ty
-  if value.kind == "string" or value.kind == "text":
+  if kind == ExprKind::StringLiteral {} or kind == ExprKind::Text {}:
     return "String"
-  if value.kind == "bool":
+  if kind == ExprKind::Boolean {}:
     return "bool"
-  if value.kind == "void":
+  if kind == ExprKind::Void {}:
     return "void"
   ""
 
 pub fn argument_hint(types: Types, body: Body, { value: Expr }) -> String
-  if value.kind == "binary" and has_name(["..", "..=", "..<"], value.name):
+  let kind = value.kind
+  if kind == ExprKind::Binary {} and has_name(["..", "..=", "..<"], value.name):
     let a = argument_hint(types, body, value: value.items.at(0))
     let b = argument_hint(types, body, value: value.items.at(1))
     let ty = if a != "" then: a else: if b != "" then: b else: "i32"
     return applied("Range", [ty])
-  if value.kind == "binary" and has_name(["+", "-", "*", "/", "%"], value.name):
+  if kind == ExprKind::Binary {} and has_name(["+", "-", "*", "/", "%"], value.name):
     let left = argument_hint(types, body, value: value.items.at(0))
     if left != "":
       return left
     return argument_hint(types, body, value: value.items.at(1))
-  if value.kind == "tuple":
+  if kind == ExprKind::Tuple {}:
     var args = Array<String>()
     for part in value.items:
       var ty = argument_hint(types, body, value: part)
-      if ty == "" and part.kind == "number":
+      if ty == "" and part.kind is ExprKind::Number:
         ty = if number_parts(part.name).whole then: "i32" else: "f64"
       if ty == "":
         return ""
       args.push(ty)
     return applied("#tuple", args)
-  if value.kind == "record" and value.name != "":
+  if kind == ExprKind::Record {} and value.name != "":
     let key = resolve(types.graph, ModuleId { path: body.module }, name: base_name(value.name))
     let index = type_index(types.graph, key)
     if index >= 0 and types.graph.declarations.at(index).generics.names.len() == 0:
       return nominal_key(types.graph, declaration_id(index))
-  if value.kind == "field":
+  if kind == ExprKind::Field {}:
     let receiver = argument_hint(types, body, value: value.items.at(0))
     let info = describe(types, receiver)
     let index = field_index(info, value.name)
     if index >= 0:
       return info.fields.at(index).ty
-  if value.kind == "call" and value.items.at(0).kind == "name":
+  if kind == ExprKind::Call {} and value.items.at(0).kind is ExprKind::Name:
     let name = value.items.at(0).name
     let key = resolve(types.graph, ModuleId { path: body.module }, name: name)
     let ids = declarations(types.graph, key)
@@ -120,7 +123,7 @@ pub fn bind_arguments(d: Decl, labels: Array<String>) -> Array<i32>
   i = prefix_count
   while i < positions.len():
     let param = d.params.at(i)
-    if positions.at(i) < 0 and not param.optional and param.initial.kind == "missing":
+    if positions.at(i) < 0 and not param.optional and param.initial.kind is ExprKind::Missing:
       return [-2]
     i += 1
   positions
@@ -142,10 +145,10 @@ pub fn potential(types: Types, decl: Decl, {
     return []
   let graph = types.graph
   var choices = Array<Receiver>()
-  if decl.kind == "requirement":
+  if decl.kind is DeclKind::Requirement:
     // An abstract receiver obtains static requirements directly from
     // its bounds. Only instance methods need a dynamic dispatch table.
-    if not self and describe(types, receiver).kind != "parameter":
+    if not self and not (describe(types, receiver).kind is TypeKind::Parameter):
       return []
     let owner = decl.module + "::" + decl.owner
     let index = type_index(graph, SymbolId { key: owner })
@@ -168,7 +171,7 @@ pub fn potential(types: Types, decl: Decl, {
         choices.push(Receiver { bindings, rank: 20, trait_id })
     // A concrete conformer can inherit a default body. Preserve the
     // concrete self type while specializing the trait's type parameters.
-    if choices.len() == 0 and decl.body.kind != "missing":
+    if choices.len() == 0 and not (decl.body.kind is ExprKind::Missing):
       for impl_id in graph.implementations:
         let implementation = graph.declarations.at(impl_id)
         if implementation.trait_name == "":
@@ -193,7 +196,7 @@ pub fn potential(types: Types, decl: Decl, {
     let index = type_index(graph, resolve(graph, ModuleId { path: decl.module }, name: root))
     if index < 0:
       return []
-    if graph.declarations.at(index).kind != "type" and nominal_key(graph, declaration_id(index)) != actual:
+    if not (graph.declarations.at(index).kind is DeclKind::Alias) and nominal_key(graph, declaration_id(index)) != actual:
       return []
     let origin = graph.declarations.at(index).module
     if decl.module != module and decl.module != origin and not graph.trusted.contains(decl.module) and qualifier == "":
@@ -241,21 +244,21 @@ pub fn potential(types: Types, decl: Decl, {
 // Tuple members can disambiguate independently. A literal needing a
 // contextual type cannot rule out, for example, an i64 alternative.
 fn collect_evidence(~evidence: Array<Equation>, formal: String, { actual: String, arg: Expr }) -> void
-  if actual == "" or actual == "never" or formal == "" or arg.kind == "lambda":
+  if actual == "" or actual == "never" or formal == "" or arg.kind is ExprKind::Lambda:
     return
   if base_name(formal) == "#tuple" and base_name(actual) == "#tuple":
     let inputs = type_args(formal)
     let values = type_args(actual)
-    if inputs.len() == values.len() and (arg.kind != "tuple" or inputs.len() == arg.items.len()):
+    if inputs.len() == values.len() and (not (arg.kind is ExprKind::Tuple) or inputs.len() == arg.items.len()):
       var i = 0
       for input in inputs:
-        let item = if arg.kind == "tuple" then: arg.items.at(i) else: arg
+        let item = if arg.kind is ExprKind::Tuple then: arg.items.at(i) else: arg
         collect_evidence(~evidence, input, actual: values.at(i), arg: item)
         i += 1
     return
-  if arg.kind == "number" and number_parts(arg.name).ty == "":
+  if arg.kind is ExprKind::Number and number_parts(arg.name).ty == "":
     return
-  if has_name(["name", "record", "string", "bool", "void", "number"], arg.kind):
+  if (arg.kind is ExprKind::Name | ExprKind::Record | ExprKind::StringLiteral | ExprKind::Boolean | ExprKind::Void | ExprKind::Number):
     evidence.push(Equation { formal, actual })
 
 pub fn named(types: Types, body: Body, { name: String, receiver: String, static: bool }) -> Array<i32>
@@ -293,7 +296,7 @@ pub fn candidates(types: Types, body: Body, {
   var result = Array<Candidate>()
   for index in choices:
     let decl = graph.declarations.at(index)
-    if decl.kind != "requirement" and (request or decl.kind != "fn"):
+    if not (decl.kind is DeclKind::Requirement) and (request or not (decl.kind is DeclKind::Function)):
       continue
     let positions = bind_arguments(decl, labels)
     if positions.len() > 0 and positions.at(0) == -2:
@@ -342,7 +345,7 @@ fn score(types: Types, decl: Decl, {
     if pos < 0:
       continue
     let arg = written.at(pos)
-    if param.mutable != (arg.kind == "loan") and not (pos == 0 and receiver != "" and not static):
+    if param.mutable != (arg.kind is ExprKind::Loan) and not (pos == 0 and receiver != "" and not static):
       return missing_candidate()
     var ty = hints.at(pos)
     if param.optional and (base_name(ty) == "Optional" or base_name(ty) == "Some"):
@@ -353,7 +356,7 @@ fn score(types: Types, decl: Decl, {
     var known = bindings[formal] ?? formal
     if ty != "" and known == formal and not primitive(formal) and not has_name(generics, formal):
       known = substitute(pattern(types.graph, decl, raw: formal), bindings)
-    if arg.kind == "lambda" and base_name(known) == "#fn":
+    if arg.kind is ExprKind::Lambda and base_name(known) == "#fn":
       let arity = type_args(known).len()
       if arg.items.len() > arity:
         return missing_candidate()
@@ -383,14 +386,14 @@ fn score(types: Types, decl: Decl, {
               return missing_candidate()
             k += 1
       if bindings.contains(formal) and known != ty and not param.optional and
-        describe(types, known).kind == "object" and describe(types, ty).kind == "object":
+        describe(types, known).kind is TypeKind::Object and describe(types, ty).kind is TypeKind::Object:
         return missing_candidate()
       if base_name(known) == base_name(ty):
         rank += 2
       if not bindings.contains(formal):
         infer_from(~bindings, types, decl: decl, raw: formal, actual: ty)
-    let literal = if arg.kind == "unary" and arg.name == "-" then: arg.items.at(0) else: arg
-    if literal.kind == "number" and ty == "":
+    let literal = if arg.kind is ExprKind::Unary and arg.name == "-" then: arg.items.at(0) else: arg
+    if literal.kind is ExprKind::Number and ty == "":
       let parts = number_parts(literal.name)
       if not parts.whole and integer_type(known):
         return missing_candidate()

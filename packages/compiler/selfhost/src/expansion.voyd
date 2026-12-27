@@ -2,10 +2,11 @@
 //! cycle is infinite only if some step also wraps it in a new constructor.
 //! Build this graph symbolically before opening any recursive fields.
 use src::ids::{ ModuleId, SymbolId }
+use src::kinds::DeclKind
 use src::modules::{ Graph, resolve, type_index }
 use src::names::{ after, base_name, field_key, row_spec, type_args }
-use src::source::{ Span, decimal, has_name, prefix }
-use src::syntax::Decl
+use src::source::{ Span, decimal, prefix }
+use src::tree::Decl
 use src::types::{ Types, fail }
 
 obj Edge { from: String, to: String, span: Span }
@@ -20,13 +21,13 @@ pub fn finite_types(~types: Types) -> void
     index += 1
     if g.trusted.contains(d.module) or d.generics.names.len() == 0:
       continue
-    if not has_name(["obj", "type", "variant", "trait", "union"], d.kind):
+    if not (d.kind is DeclKind::Object | DeclKind::Alias | DeclKind::Variant | DeclKind::Trait | DeclKind::Union):
       continue
-    let origin = if d.kind == "variant" then: type_index(g, SymbolId { key: d.module + "::" + d.owner }) else: index
+    let origin = if d.kind is DeclKind::Variant then: type_index(g, SymbolId { key: d.module + "::" + d.owner }) else: index
     var site = Site { decl: d, origin, span: d.span }
     for bound in d.generics.bounds:
       collect(~flow, g, site: site, ty: bound)
-    if d.kind == "type" or d.kind == "trait":
+    if d.kind is DeclKind::Alias or d.kind is DeclKind::Trait:
       collect(~flow, g, site: site, ty: d.result)
     for field in d.params:
       site.span = field.span
@@ -57,7 +58,7 @@ fn collect(~flow: Flow, g: Graph, { site: Site, ty: String }) -> void
   if args.len() == 0:
     return
   var target = type_index(g, resolve(g, ModuleId { path: site.decl.module }, name: base_name(ty)))
-  if target >= 0 and g.declarations.at(target).kind == "variant":
+  if target >= 0 and g.declarations.at(target).kind is DeclKind::Variant:
     let d = g.declarations.at(target)
     target = type_index(g, SymbolId { key: d.module + "::" + d.owner })
   var i = 0

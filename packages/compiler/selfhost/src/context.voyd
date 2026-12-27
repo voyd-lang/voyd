@@ -1,13 +1,12 @@
 use src::flow::{ Flow, empty_flow }
 use src::ids::{ DeclarationId, FunctionId, LocalSlot, function_id, local_slot }
+use src::kinds::{ ExprKind, InstructionKind }
 use src::names::{ base_name, includes_type, scalar, type_args }
 use src::source::{ Span, decimal, has_name, join_text }
-use src::syntax::{ Decl, Expr, Parameter }
+use src::tree::{ Decl, Expr, Parameter }
 use src::types::{ Types, fail, library_type, resolve_row, type_for }
-use src::view::{
-  DispatchTable, FunctionView, IR, Operation, TestInfo, get_slot, ir, operation, read_place,
-  set_slot, unit
-}
+use src::program::{ FunctionView, IR, Operation, get_slot, ir, operation, read_place, set_slot, unit }
+use src::view::{ DispatchTable, TestInfo }
 
 pub obj Boundary { active: bool, borrowed: bool, result: String, loop: bool }
 
@@ -20,7 +19,7 @@ pub fn returning(b: Body, value: IR, { span: Span }) -> IR
   // A caller that retains the result snapshots it at the storage boundary.
   if b.boundary.active:
     return operation("escape", span, ty: "never", args: [value], labels: ["return"])
-  ir("return", span, ty: "never", args: [value])
+  ir(InstructionKind::Return {}, span, ty: "never", args: [value])
 
 pub obj Target {
   origin: i32, decl: Decl, boundary: Boundary, bindings: Dict<String, String>, params: Array<String>,
@@ -86,7 +85,7 @@ pub fn binding(body: Body, name: String) -> i32
 
 pub fn local_value(local: Local, span: Span) -> IR
   let ty = if local.mutable then: "$place" else: local.ty
-  let slot = ir("get", span, ty: ty, slot: local.slot, name: local.name)
+  let slot = ir(InstructionKind::Load {}, span, ty: ty, slot: local.slot, name: local.name)
   if local.mutable:
     return read_place(slot, local.ty)
   slot
@@ -111,9 +110,9 @@ pub fn snapshot(value: IR) -> IR
   operation("copy", value.span, ty: value.ty, args: [value])
 
 fn fresh(value: IR) -> bool
-  if value.kind == "block" and not value.args.is_empty():
+  if value.kind is InstructionKind::Block and not value.args.is_empty():
     return fresh(value.args.at(value.args.len() - 1))
-  if value.kind == "runtime":
+  if value.kind is InstructionKind::Runtime:
     if has_name(["array", "array_new", "array_capacity_new", "dict_new", "dict_capacity_new",
       "set_new", "deque_new", "byte_buffer_new", "fixed_new", "ref_new", "copy", "array_at",
       "array_slice", "fixed_copy", "dict_keys", "dict_values", "record", "tuple", "finally"], value.name):
@@ -125,22 +124,22 @@ fn fresh(value: IR) -> bool
 // A chain on a fresh receiver can move its result into the destination.
 // Following a borrowed place through the same chain still needs a copy.
 fn temporary_place(value: IR) -> bool
-  if value.kind == "runtime" and value.name == "cell":
+  if value.kind is InstructionKind::Runtime and value.name == "cell":
     return true
-  if value.kind != "block" or value.args.is_empty():
+  if not (value.kind is InstructionKind::Block) or value.args.is_empty():
     return false
   let last = value.args.at(value.args.len() - 1)
-  if last.kind != "get":
+  if not (last.kind is InstructionKind::Load):
     return false
   for item in value.args:
-    if item.kind == "set" and item.slot == last.slot:
+    if item.kind is InstructionKind::Store and item.slot == last.slot:
       return temporary_place(item.args.at(0))
   false
 
 pub fn as_place(value: IR) -> IR
-  if value.kind == "runtime" and value.name == "read":
+  if value.kind is InstructionKind::Runtime and value.name == "read":
     return value.args.at(0)
-  if value.kind == "runtime" and value.name == "field":
+  if value.kind is InstructionKind::Runtime and value.name == "field":
     let parent = as_place(value.args.at(0))
     if parent.ty == "$place":
       return operation("lens", value.span, ty: "$place", args: [parent], labels: value.labels, types: [value.args.at(0).ty])
@@ -152,11 +151,11 @@ pub fn as_place(value: IR) -> IR
 pub fn callable(body: Body, value: IR) -> i32
   if value.limit != "" and not has_name(type_args(value.limit), "open"):
     return -1
-  if value.kind == "get":
+  if value.kind is InstructionKind::Load:
     return body.flow.callables[value.slot] ?? -1
-  if value.kind == "block" and not value.args.is_empty():
+  if value.kind is InstructionKind::Block and not value.args.is_empty():
     return callable(body, value.args.at(value.args.len() - 1))
-  if value.kind == "runtime":
+  if value.kind is InstructionKind::Runtime:
     if value.name == "closure" and value.args.is_empty():
       return value.slot
     if value.name == "read":
@@ -169,14 +168,20 @@ pub fn declare_local(~w: World, ~body: Body, {
   if name != "_" and binding(body, name) >= body.scope:
     fail(~w.types, span, message: "Duplicate local binding " + name)
   let input = snapshot(value)
-  let initial = if mutable then: operation("cell", span, ty: "$place", args: [input]) else: input
+  // A mutable union can start with one narrower variant. Preserve the
+  // checked storage type independently of the initial value's runtime tag.
+  let initial = if mutable:
+    let storage = if ty == input.ty then: Array<String>() else: [ty]
+    operation("cell", span, ty: "$place", args: [input], types: storage)
+  else:
+    input
   let slot = allocate(~body, initial.ty)
-  let closure = not mutable and value.kind == "runtime" and value.name == "closure"
+  let closure = not mutable and value.kind is InstructionKind::Runtime and value.name == "closure"
   if base_name(ty) == "#fn":
     let id = callable(body, value)
     if id >= 0 and w.targets.at(id).origin >= 0:
       for param in w.targets.at(id).decl.params:
-        if param.initial.kind != "missing":
+        if not (param.initial.kind is ExprKind::Missing):
           body.flow.callables[slot.index] = id
           break
   if closure or not body.flow.handlers.is_empty():

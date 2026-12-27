@@ -7,13 +7,14 @@ use src::effect_values::{
   issue, mapped, observe, pack, record_need, select_field, specialize, substitute_sources,
   temporary
 }
+use src::kinds::TypeKind
 use src::names::{ after, base_name, field_key, row_spec, type_args }
 use src::operations::declared_row
 use src::places::Place
 use src::source::{ Span, has_name, prefix }
 use src::type_text::type_text
 use src::types::{ Types, describe }
-use src::view::IR
+use src::program::IR
 
 pub obj Study {
   world: World, summaries: Array<Summary>, callbacks: Set<String>, scoped: bool,
@@ -149,7 +150,7 @@ fn open_input(types: Types, ty: String, { field: String }) -> bool
     let row = row_spec(ty)
     return row == "" or has_name(type_args(row), "open")
   let info = describe(types, ty)
-  if info.kind != "record" and info.kind != "tuple":
+  if not (info.kind is TypeKind::Record) and not (info.kind is TypeKind::Tuple):
     return false
   for member in info.fields:
     let path = "." + member.name + (if member.optional then: ".value" else: "")

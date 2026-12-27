@@ -1,0 +1,52 @@
+//! A code determines its phase and severity. Only the public results
+//! contain display strings. Speculative checks keep the original code.
+use src::source::{ Diagnostic, Span }
+
+pub union DiagnosticCode
+  Access
+  ConstantHash
+  Effect
+  Emit
+  EmitExport
+  Match
+  Overload
+  Parse
+  ParseDepth
+  Resolve
+  Trait
+  Type
+
+pub obj Issue { code: DiagnosticCode, message: String, span: Span, expected_end?: String }
+
+pub fn error(span: Span, { code: DiagnosticCode, message: String, expected_end?: String }) -> Issue
+  Issue { code, message, span, expected_end }
+
+pub fn is_error(issue: Issue) -> bool
+  not (issue.code is DiagnosticCode::ConstantHash)
+
+pub fn public_diagnostics(issues: Array<Issue>) -> Array<Diagnostic>
+  var result = Array<Diagnostic>(capacity: issues.len())
+  for issue in issues:
+    result.push(diagnostic(issue))
+  result
+
+fn diagnostic(issue: Issue) -> Diagnostic
+  match issue.code
+    Access: present(issue, code: "access", phase: "type")
+    ConstantHash: present(issue, code: "constant-hash", phase: "type")
+    Effect: present(issue, code: "effect", phase: "type")
+    Emit: present(issue, code: "emit", phase: "emit")
+    EmitExport: present(issue, code: "emit.export", phase: "emit")
+    Match: present(issue, code: "match", phase: "type")
+    Overload: present(issue, code: "overload", phase: "type")
+    Parse: present(issue, code: "parse", phase: "parse")
+    ParseDepth: present(issue, code: "parse.depth", phase: "parse")
+    Resolve: present(issue, code: "resolve", phase: "resolve")
+    Trait: present(issue, code: "trait", phase: "type")
+    Type: present(issue, code: "type", phase: "type")
+
+fn present(issue: Issue, { code: String, phase: String }) -> Diagnostic
+  let severity = if is_error(issue) then: "error" else: "warning"
+  Diagnostic {
+    code, phase, severity, message: issue.message, span: issue.span, expectedEnd: issue.expected_end
+  }

@@ -1,17 +1,14 @@
-//! Immutable syntax. Only source names occur here. The semantic pass owns
-//! specialized types, local slots, and the choice of call targets.
+//! Stable parser results. Convert the internal tree only at the public
+//! parse_file entry. Normal compilation works directly on the typed tree.
+use src::diagnostics::public_diagnostics
+use src::kinds::{ ContinuationMode, declaration_name, expression_name }
+use src::tree::{ Decl as TreeDecl, Expr as TreeExpr, Parameter as TreeParameter, Parsed as Tree }
 use src::source::{ Diagnostic, Span }
 
 pub obj Expr {
   kind: String, span: Span, name: String, annotation: String,
   items: Array<Expr>, labels: Array<String>, label_spans: Array<Span>
 }
-
-pub fn node(kind: String, span: Span, {
-  name: String = "", annotation: String = "",
-  items: Array<Expr> = [], labels: Array<String> = [], label_spans: Array<Span> = []
-}) -> Expr
-  Expr { kind, span, name, annotation, items, labels, label_spans }
 
 pub obj Parameter {
   name: String, label: String, ty: String, span: Span,
@@ -23,25 +20,11 @@ pub obj Generics { names: Array<String>, bounds: Array<String>, spans: Array<Spa
 pub obj AttributeArgument { key: String, value: String }
 pub obj Attribute { name: String, span: Span, args: Array<AttributeArgument> }
 
-pub fn find_attribute(decl: Decl, name: String) -> Optional<Attribute>
-  for attr in decl.attributes:
-    if attr.name == name:
-      return Some { value: attr }
-  None {}
-
-pub fn has_attribute(decl: Decl, name: String) -> bool
-  find_attribute(decl, name) is Some<Attribute>
-
 pub fn arg_value(attr: Attribute, key: String) -> String
   for arg in attr.args:
     if arg.key == key:
       return arg.value
   ""
-
-pub fn attribute(decl: Decl, name: String, { key: String = "id" }) -> String
-  match find_attribute(decl, name)
-    Some { value }: arg_value(value, key)
-    None: ""
 
 pub obj Decl {
   kind: String, name: String, span: Span, name_span: Span, header: Span, module: String, doc: String,
@@ -52,3 +35,36 @@ pub obj Decl {
 }
 
 pub obj Parsed { doc: String, declarations: Array<Decl>, diagnostics: Array<Diagnostic>, no_prelude: bool }
+
+pub fn parsed_file(tree: Tree) -> Parsed
+  var declarations = Array<Decl>(capacity: tree.declarations.len())
+  for item in tree.declarations:
+    declarations.push(declaration(item))
+  Parsed { doc: tree.doc, no_prelude: tree.no_prelude, diagnostics: public_diagnostics(tree.diagnostics), declarations }
+
+fn declaration(d: TreeDecl) -> Decl
+  var params = Array<Parameter>(capacity: d.params.len())
+  for p in d.params:
+    params.push(parameter(p))
+  Decl {
+    kind: declaration_name(d.kind), name: d.name, span: d.span, name_span: d.name_span,
+    header: d.header, module: d.module, doc: d.doc, visible: d.visible, hidden: d.hidden,
+    owner: d.owner, trait_name: d.trait_name, generics: d.generics, params, result: d.result,
+    row: d.row, explicit_row: d.explicit_row, resume: d.mode is ContinuationMode::Resume,
+    body: expression(d.body), attributes: d.attributes
+  }
+
+fn parameter(p: TreeParameter) -> Parameter
+  Parameter {
+    name: p.name, label: p.label, ty: p.ty, span: p.span, mutable: p.mutable,
+    optional: p.optional, visible: p.visible, initial: expression(p.initial), doc: p.doc
+  }
+
+fn expression(e: TreeExpr) -> Expr
+  var items = Array<Expr>(capacity: e.items.len())
+  for child in e.items:
+    items.push(expression(child))
+  Expr {
+    kind: expression_name(e.kind), span: e.span, name: e.name, annotation: e.annotation,
+    items, labels: e.labels, label_spans: e.label_spans
+  }

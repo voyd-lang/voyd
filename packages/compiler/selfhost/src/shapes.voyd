@@ -4,9 +4,10 @@
 use src::construction::{ none_value, wrap_some }
 use src::context::{ Body, World, save, snapshot }
 use src::data::{ check_data, primitive_data, variant_tag, wrapped }
+use src::kinds::{ InstructionKind, TypeKind }
 use src::source::{ Span, decimal }
-use src::types::{ Field, TypeInfo, Types, describe, field_index }
-use src::view::{ IR, ir, operation, sequence, unit }
+use src::types::{ Field, TypeDescriptor, Types, describe, field_index }
+use src::program::{ IR, ir, operation, sequence, unit }
 
 obj Definition { ty: String, key: String, used: bool, value: IR }
 obj Graph {
@@ -34,7 +35,7 @@ pub fn shape(~w: World, ~b: Body, { ty: String, span: Span, probe: bool }) -> IR
   graph.steps.push(value)
   sequence(graph.steps, span)
 
-fn text(span: Span, value: String) -> IR = ir("literal", span, ty: "String", name: value)
+fn text(span: Span, value: String) -> IR = ir(InstructionKind::Literal {}, span, ty: "String", name: value)
 
 fn record(span: Span, ty: String, { labels: Array<String>, args: Array<IR> }) -> IR
   operation("record", span, ty: ty, labels: labels, args: args)
@@ -82,19 +83,19 @@ fn visit(~g: Graph, types: Types, { ty: String }) -> IR
   g.definitions[index] = entry
   value
 
-fn build(~g: Graph, types: Types, { info: TypeInfo }) -> IR
+fn build(~g: Graph, types: Types, { info: TypeDescriptor }) -> IR
   let span = g.span
-  if info.kind == "builtin" and info.name == "Array":
+  if info.kind is TypeKind::Builtin and info.name == "Array":
     let child = visit(~g, types, ty: info.args.at(0))
     return record(span, "ArrayShape", labels: ["element"], args: [child])
-  if info.kind == "tuple":
+  if info.kind is TypeKind::Tuple:
     var items = Array<IR>()
     for ty in info.args:
       items.push(visit(~g, types, ty: ty))
     let tuple = array(types, span, owner: "TupleShape", field: "items", items: items)
     return record(span, "TupleShape", labels: ["items"], args: [tuple])
   var args = [text(span, info.name), documentation(span, info.doc)]
-  if info.kind == "union":
+  if info.kind is TypeKind::Union:
     var variants = Array<IR>()
     for id in info.variants:
       let member = describe(types, id)
@@ -107,7 +108,7 @@ fn build(~g: Graph, types: Types, { info: TypeInfo }) -> IR
   args.push(fields(~g, types, info: info, variant: false))
   record(span, "RecordShape", labels: ["name", "documentation", "fields"], args: args)
 
-fn fields(~g: Graph, types: Types, { info: TypeInfo, variant: bool }) -> IR
+fn fields(~g: Graph, types: Types, { info: TypeDescriptor, variant: bool }) -> IR
   let span = g.span
   var members = info.fields
   if variant and wrapped(info):
@@ -115,7 +116,7 @@ fn fields(~g: Graph, types: Types, { info: TypeInfo, variant: bool }) -> IR
   var items = Array<IR>()
   for member in members:
     let node = visit(~g, types, ty: member.ty)
-    let flag = ir("literal", span, ty: "bool", name: if member.optional then: "true" else: "false")
+    let flag = ir(InstructionKind::Literal {}, span, ty: "bool", name: if member.optional then: "true" else: "false")
     let values = [text(span, member.name), node, flag, documentation(span, member.doc)]
     items.push(record(span, "ShapeField", labels: ["name", "shape", "optional", "documentation"], args: values))
   let owner = if variant then: "ShapeVariant" else: "RecordShape"
@@ -133,7 +134,7 @@ fn register(~a: Aliases, id: String) -> String
     a.pending.push(id)
   a.names[id] ?? ""
 
-pub fn link_shapes(types: Types, ~result: Array<TypeInfo>) -> void
+pub fn link_shapes(types: Types, ~result: Array<TypeDescriptor>) -> void
   var aliases = Aliases { names: Dict<String, String>(), pending: [] }
   for id in types.shapes:
     register(~aliases, id)
@@ -142,24 +143,24 @@ pub fn link_shapes(types: Types, ~result: Array<TypeInfo>) -> void
     let id = aliases.pending.at(i)
     i += 1
     var info = describe(types, id)
-    if info.kind == "unknown":
+    if info.kind is TypeKind::Unknown:
       continue
     info.canonical = id
     info.id = aliases.names[id] ?? ""
     if info.representation != "":
       info.representation = register(~aliases, info.representation)
     else:
-      if info.kind == "union":
+      if info.kind is TypeKind::Union:
         var variants = Array<String>()
         for member in info.variants:
           variants.push(register(~aliases, member))
         info.variants = variants
-      if info.kind == "tuple" or (info.kind == "builtin" and info.name == "Array"):
+      if info.kind is TypeKind::Tuple or (info.kind is TypeKind::Builtin and info.name == "Array"):
         var args = Array<String>()
         for ty in info.args:
           args.push(register(~aliases, ty))
         info.args = args
-      if info.kind == "object" or info.kind == "record":
+      if info.kind is TypeKind::Object or info.kind is TypeKind::Record:
         var fields = Array<Field>()
         for field in info.fields:
           var next = field

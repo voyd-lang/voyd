@@ -2,11 +2,14 @@ use src::cursor::{
   Cursor, advance, at, continuation, current, done, eat, end_list, enter, expect, expect_inline,
   extent, follows, identifier, look, newline, report, same_line, unexpected
 }
+use src::diagnostics::{ DiagnosticCode, Issue }
 use src::identifiers::is_identifier
-use src::lexer::Token
+use src::kinds::ExprKind
+use src::lexer::{ Token, TokenKind }
 use src::names::encode_label
-use src::source::{ Diagnostic, Span, has_name, join_text }
-use src::syntax::{ Generics, Parameter, node }
+use src::source::{ Span, has_name, join_text }
+use src::syntax::Generics
+use src::tree::{ Parameter, node }
 
 pub fn parse_type(~p: Cursor) -> String
   if not enter(~p):
@@ -92,7 +95,7 @@ fn function_parameter(~p: Cursor, { labeled: bool }) -> String
     let name = identifier(~p)
     if labeled:
       label = encode_label(name) + ":"
-      if current(p).kind == "word":
+      if current(p).kind is TokenKind::Word:
         advance(~p)
     if eat(~p, "?"):
       if mutable:
@@ -179,14 +182,14 @@ fn specialization(~p: Cursor, { value: bool }) -> String
   let items = type_list(~p, ">")
   let after = current(p)
   let keyword = has_name(["then", "else", "is", "and", "or"], after.text)
-  let operand = (after.kind == "word" and not keyword) or after.kind == "number" or after.kind == "quoted"
+  let operand = (after.kind is TokenKind::Word and not keyword) or after.kind is TokenKind::Number or after.kind is TokenKind::Quoted
   let invalid = operand or at(p, "\"") or at(p, "=") or at(p, "-") or at(p, "+")
   if value and (p.diagnostics.len() > 0 or items.len() == 0 or (not newline(p) and invalid)):
-    if not p.diagnostics.is_empty() and p.diagnostics.at(0).code == "parse.depth":
+    if not p.diagnostics.is_empty() and p.diagnostics.at(0).code is DiagnosticCode::ParseDepth:
       return ""
     p.pos = start
     p.split = split
-    p.diagnostics = Array<Diagnostic>()
+    p.diagnostics = Array<Issue>()
     return ""
   if items.len() == 0:
     unexpected(~p, "Expected a type argument")
@@ -202,7 +205,7 @@ pub fn argument_start(p: Cursor) -> Span
   while i > 0:
     i -= 1
     let token = p.tokens.at(i)
-    if token.kind != "syntax":
+    if not (token.kind is TokenKind::Syntax):
       continue
     if token.text == ">":
       nested += 1
@@ -216,7 +219,7 @@ pub fn path(~p: Cursor, { value: bool }) -> String
   let span = current(p).span
   var name = identifier(~p)
   if not value and not is_identifier(name):
-    report(~p, span, code: "resolve", message: "Unknown type " + name)
+    report(~p, span, code: DiagnosticCode::Resolve {}, message: "Unknown type " + name)
   var args = specialization(~p, value: value)
   var owner_args = false
   while follows(p, "::"):
@@ -257,11 +260,12 @@ pub fn parse_fields(~p: Cursor, { public: bool, structural: bool }) -> Array<Par
     let name = identifier(~p)
     for field in fields:
       if field.name == name:
-        report(~p, span, code: "type", message: "Duplicate field " + name)
+        report(~p, span, code: DiagnosticCode::Type {}, message: "Duplicate field " + name)
     let optional = eat(~p, "?")
     expect(~p, ":")
     let ty = parse_type(~p)
-    fields.push(Parameter { name, label: name, ty, span: extent(p, start), mutable: false, optional, visible, initial: node("missing", span), doc })
+    fields.push(Parameter { name, label: name, ty, span: extent(p, start), mutable: false, optional, visible,
+      initial: node(ExprKind::Missing {}, span), doc })
     if not eat(~p, ",") and (structural or not newline(p)):
       break
   end_list(~p, opening, close: "}")

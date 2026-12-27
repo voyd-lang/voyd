@@ -4,14 +4,16 @@
 use src::application::apply
 use src::arguments::{ Arguments, group, refine }
 use src::context::{ Body, World }
+use src::diagnostics::{ DiagnosticCode, Issue }
 use src::ids::{ SymbolId, declaration_id }
+use src::kinds::{ DeclKind, ExprKind, InstructionKind, expression_name }
 use src::modules::{ declarations, type_index }
 use src::names::{ leaf, parent }
 use src::selection::{ Candidate, candidates, missing_candidate, named, potential }
-use src::source::{ Diagnostic, Span, has_name }
-use src::syntax::{ Expr, node }
+use src::source::{ Span, has_name }
+use src::tree::{ Expr, node }
 use src::types::{ Types, fail, instantiate }
-use src::view::ir
+use src::program::ir
 
 pub obj Query {
   name: String, path: String, receiver: String, static: bool, qualifier: String,
@@ -21,7 +23,7 @@ pub obj Decision { chosen: Candidate, args: Arguments, request: bool }
 
 pub fn resolve_call(~w: World, b: Body, { query: Query, args: Arguments }) -> Decision
   let missing = Decision { chosen: missing_candidate(), args, request: query.request }
-  var errors = Array<Diagnostic>()
+  var errors = Array<Issue>()
   var options = collect(w, b, ~errors, query: query, args: args)
   // Different traits can export the same operation alias. Imported
   // operations compete on the visible arguments with ordinary functions.
@@ -45,7 +47,7 @@ pub fn resolve_call(~w: World, b: Body, { query: Query, args: Arguments }) -> De
   if options.len() == 1:
     return options.at(0)
   for arg in args.written:
-    if arg.kind == "lambda":
+    if arg.kind is ExprKind::Lambda:
       check_jumps(~w.types, arg, loop: false)
   var best = missing
   var fallback = missing
@@ -65,16 +67,16 @@ pub fn resolve_call(~w: World, b: Body, { query: Query, args: Arguments }) -> De
   if best.chosen.index < 0 then: fallback else: best
 
 fn request_arguments(args: Arguments, query: Query) -> Arguments
-  var written = [node("name", query.span, name: query.name)]
+  var written = [node(ExprKind::Name {}, query.span, name: query.name)]
   var labels = [""]
   var hints = [query.receiver]
   written.extend(args.written)
   labels.extend(args.labels)
   hints.extend(args.hints)
-  let first = ir("receiver", query.span, ty: query.receiver)
+  let first = ir(InstructionKind::Receiver {}, query.span, ty: query.receiver)
   Arguments { written, labels, hints, first, pack: None {}, setup: [] }
 
-fn collect(w: World, b: Body, ~errors: Array<Diagnostic>, {
+fn collect(w: World, b: Body, ~errors: Array<Issue>, {
   query: Query, args: Arguments
 }) -> Array<Decision>
   // A plain call already resolved its path when checking for constructors.
@@ -92,7 +94,7 @@ fn collect(w: World, b: Body, ~errors: Array<Diagnostic>, {
   if not args.labels.is_empty() and args.labels.at(args.labels.len() - 1) == "" and (options.is_empty() or ids.len() > 1):
     for id in ids:
       let decl = w.types.graph.declarations.at(id)
-      if decl.kind != "requirement" and (query.request or decl.kind != "fn"):
+      if not (decl.kind is DeclKind::Requirement) and (query.request or not (decl.kind is DeclKind::Function)):
         continue
       match group(w, b, args: args, decl: decl, dot: query.dot)
         Err { error }:
@@ -125,15 +127,16 @@ fn applicable(w: World, b: Body, { option: Decision, query: Query }) -> bool
     dot: query.dot or option.request, span: query.span, want: "", request: option.request, pack: args.pack, probe: true)
   // Access and effect checks belong to the selected call.
   for error in trial.types.diagnostics:
-    if not has_name(["access", "effect"], error.code):
+    if not (error.code is DiagnosticCode::Access or error.code is DiagnosticCode::Effect):
       return false
   true
 
 fn check_jumps(~types: Types, expr: Expr, { loop: bool }) -> void
-  if (expr.kind == "break" or expr.kind == "continue") and not loop:
-    fail(~types, expr.span, message: expr.kind + " outside a loop")
+  let kind = expr.kind
+  if (kind == ExprKind::Break {} or kind == ExprKind::Continue {}) and not loop:
+    fail(~types, expr.span, message: expression_name(expr.kind) + " outside a loop")
   var i = 0
   for child in expr.items:
     i += 1
-    let body = i == expr.items.len() and (expr.kind == "for" or expr.kind == "while")
-    check_jumps(~types, child, loop: body or (loop and expr.kind != "lambda"))
+    let body = i == expr.items.len() and (kind == ExprKind::For {} or kind == ExprKind::While {})
+    check_jumps(~types, child, loop: body or (loop and kind != ExprKind::Lambda {}))

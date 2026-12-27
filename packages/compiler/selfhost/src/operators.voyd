@@ -3,25 +3,27 @@
 use src::calls::call
 use src::comparison::equality
 use src::context::{ Body, World, as_place, binding, save, snapshot }
+use src::diagnostics::DiagnosticCode
 use src::dispatch::convert_value
 use src::flow::{ Guard, changed, checkpoint, declared, forget, merge_paths, narrow_test, restore }
+use src::kinds::{ ExprKind, InstructionKind, TypeKind }
 use src::literals::{ default_literal, numeric_hint }
 use src::names::{ base_name, numeric, scalar }
 use src::places::{ borrowed, check_field_store, live_place }
 use src::semantics::check
 use src::source::{ Span, part }
-use src::syntax::{ Expr, node }
+use src::tree::{ Expr, node }
 use src::types::{ describe, fail, library_type }
-use src::view::{ IR, dead, ir, operation, project, read_place, select, sequence, unit }
+use src::program::{ IR, dead, ir, operation, project, read_place, select, sequence, unit }
 
 pub fn assign(~w: World, ~b: Body, { e: Expr }) -> IR
   let left = e.items.at(0)
   let right = e.items.at(1)
-  if left.kind == "tuple" and e.name == "=":
+  if left.kind is ExprKind::Tuple and e.name == "=":
     var steps = Array<IR>()
     let input = check(~w, ~b, e: right)
     let tuple = describe(w.types, input.ty)
-    if tuple.kind != "tuple" or tuple.fields.len() != left.items.len():
+    if not (tuple.kind is TypeKind::Tuple) or tuple.fields.len() != left.items.len():
       fail(~w.types, e.span, message: "Tuple assignment has different arity")
       return dead(e.span)
     let saved = save(~b, ~steps, value: snapshot(input))
@@ -32,30 +34,30 @@ pub fn assign(~w: World, ~b: Body, { e: Expr }) -> IR
       let place = as_place(current)
       let field = tuple.fields.at(pos)
       if place.ty != "$place":
-        fail(~w.types, dest.span, code: "access", message: "Tuple assignment requires writable storage")
+        fail(~w.types, dest.span, code: DiagnosticCode::Access {}, message: "Tuple assignment requires writable storage")
       let part = project(saved, field.name, ty: field.ty, span: e.span)
-      let index = if dest.kind == "name" then: binding(b, dest.name) else: -1
+      let index = if dest.kind is ExprKind::Name then: binding(b, dest.name) else: -1
       let expected = if index >= 0 then: declared(b, b.vars.at(index)) else: current.ty
       let assigned = convert_value(~w, ~b, value: part, expected: expected)
       forget(~b, w.types, index: index)
       steps.push(operation("write", dest.span, ty: "void", args: [place, snapshot(assigned)]))
       pos += 1
     return sequence(steps, e.span)
-  if left.kind == "index" and e.name == "=":
-    let member = node("field", left.span, name: "subscript_set", items: [left.items.at(0)])
+  if left.kind is ExprKind::Index and e.name == "=":
+    let member = node(ExprKind::Field {}, left.span, name: "subscript_set", items: [left.items.at(0)])
     let args = [member, left.items.at(1), right]
-    let access = node("call", left.span, items: args, labels: ["", ""])
+    let access = node(ExprKind::Call {}, left.span, items: args, labels: ["", ""])
     return call(~w, ~b, e: access, want: "void")
   let current = check(~w, ~b, e: left)
   var place = as_place(current)
   if place.ty != "$place":
-    fail(~w.types, e.span, code: "access", message: "Assignment requires writable storage")
+    fail(~w.types, e.span, code: DiagnosticCode::Access {}, message: "Assignment requires writable storage")
     return dead(e.span)
   check_field_store(~w, current)
   let path = borrowed(b, current)
   var steps = Array<IR>()
   var expected = current.ty
-  let index = if left.kind == "name" and e.name == "=" then: binding(b, left.name) else: -1
+  let index = if left.kind is ExprKind::Name and e.name == "=" then: binding(b, left.name) else: -1
   if index >= 0:
     expected = declared(b, b.vars.at(index))
   var value = unit(e.span)
@@ -80,8 +82,8 @@ pub fn assign(~w: World, ~b: Body, { e: Expr }) -> IR
   sequence(steps, e.span)
 
 fn local_path(place: IR) -> bool
-  place.kind == "get" or
-    (place.kind == "runtime" and place.name == "lens" and local_path(place.args.at(0)))
+  place.kind is InstructionKind::Load or
+    (place.kind is InstructionKind::Runtime and place.name == "lens" and local_path(place.args.at(0)))
 
 pub fn binary(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
   let op = e.name
@@ -98,7 +100,7 @@ pub fn binary(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
     if not writes.is_empty():
       b.flow.guards.push(Guard { span: e.span, replaced: writes })
       merge_paths(~b, writes)
-    let fixed = ir("literal", e.span, ty: "bool", name: if op == "or" then: "true" else: "false")
+    let fixed = ir(InstructionKind::Literal {}, e.span, ty: "bool", name: if op == "or" then: "true" else: "false")
     if op == "or":
       return select(first, e.span, yes: fixed, no: second, ty: "bool")
     return select(first, e.span, yes: second, no: fixed, ty: "bool")
@@ -122,13 +124,13 @@ pub fn binary(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
     var bound = ""
     if base_name(context.id) == "Range" and context.args.len() == 1:
       bound = context.args.at(0)
-    if bound == "" and a.kind != "missing" and c.kind != "missing":
+    if bound == "" and not (a.kind is ExprKind::Missing) and not (c.kind is ExprKind::Missing):
       bound = numeric_hint(w, b, items: e.items)
-    let left = if a.kind == "missing" then: unit(a.span) else: check(~w, ~b, e: a, want: bound)
-    let hint_type = if a.kind == "missing" then: bound else: left.ty
-    let right = if c.kind == "missing" then: unit(c.span) else: check(~w, ~b, e: c, want: hint_type)
-    var element = if a.kind == "missing" then: right.ty else: left.ty
-    if a.kind == "missing" and c.kind == "missing":
+    let left = if a.kind is ExprKind::Missing then: unit(a.span) else: check(~w, ~b, e: a, want: bound)
+    let hint_type = if a.kind is ExprKind::Missing then: bound else: left.ty
+    let right = if c.kind is ExprKind::Missing then: unit(c.span) else: check(~w, ~b, e: c, want: hint_type)
+    var element = if a.kind is ExprKind::Missing then: right.ty else: left.ty
+    if a.kind is ExprKind::Missing and c.kind is ExprKind::Missing:
       element = if bound == "" then: "i32" else: bound
     if not numeric(element):
       fail(~w.types, e.span, message: "Range requires numeric bounds")
@@ -153,8 +155,8 @@ fn apply_operator(~w: World, ~b: Body, { e: Expr, op: String, left: IR, want: St
   if op == "==" or op == "!=":
     return equality(~w, ~b, left: left, right: other, op: op, span: span)
   if not scalar(left.ty) and left.ty != "String":
-    let member = node("field", span, name: op, items: [e.items.at(0)])
-    let invocation = node("call", span, items: [member, other], labels: [""])
+    let member = node(ExprKind::Field {}, span, name: op, items: [e.items.at(0)])
+    let invocation = node(ExprKind::Call {}, span, items: [member, other], labels: [""])
     return call(~w, ~b, e: invocation, want: want, receiver_value: left)
   let right = check(~w, ~b, e: other, want: left.ty)
   if right.ty == "never":
@@ -168,4 +170,4 @@ fn apply_operator(~w: World, ~b: Body, { e: Expr, op: String, left: IR, want: St
   if not numeric(left.ty) and not (comparison and left.ty == "bool"):
     fail(~w.types, span, message: "Operator " + op + " expects numeric arguments")
   let ty = if comparison then: "bool" else: left.ty
-  ir("binary", span, name: op, ty: ty, args: args)
+  ir(InstructionKind::Binary {}, span, name: op, ty: ty, args: args)

@@ -1,48 +1,50 @@
 //! Bind local and exported names to their original declarations. A pass
 //! through the imports can add members to a cyclic group of re-exports.
 //! Repeat until both the public and private overload sets stop growing.
+use src::diagnostics::{ DiagnosticCode, error }
 use src::ids::{ ModuleId, SymbolId }
+use src::kinds::DeclKind
 use src::modules::{ Graph, declarations, exported_member, resolve, type_index }
 use src::names::{ base_name, leaf, parent }
 use src::relations::pattern
-use src::source::{ Span, decimal, error, has_name }
-use src::syntax::Decl
+use src::source::{ Span, decimal, has_name }
+use src::tree::Decl
 
 pub fn publish(~g: Graph, d: Decl, { index: i32 }) -> void
-  if d.kind == "impl":
+  if d.kind is DeclKind::Implementation:
     g.implementations.push(index)
     return
-  if d.kind == "test":
+  if d.kind is DeclKind::Test:
     return
-  if d.kind == "requirement" or (d.kind == "fn" and d.owner != ""):
+  if d.kind is DeclKind::Requirement or (d.kind is DeclKind::Function and d.owner != ""):
     insert(~g.methods, d.name, id: index)
-    if d.kind != "requirement":
+    if not (d.kind is DeclKind::Requirement):
       return
-  let member = d.kind == "variant" or d.kind == "requirement"
+  let member = d.kind is DeclKind::Variant or d.kind is DeclKind::Requirement
   if not member and reserved(d.name):
     root_error(~g, d.name, span: d.name_span)
     return
   let scope = if member then: d.module + "::" + d.owner else: d.module
   let key = scope + "::" + d.name
-  if d.kind == "mod":
+  if d.kind is DeclKind::Module:
     g.modules[key] = true
   if g.symbols.contains(key):
     let first = g.declarations.at(declarations(g, SymbolId { key }).at(0))
-    if d.kind != first.kind or (d.kind != "fn" and d.kind != "requirement"):
-      g.diagnostics.push(error(d.span, code: "resolve", message: "Duplicate declaration of " + d.name))
+    if d.kind != first.kind or (not (d.kind is DeclKind::Function) and not (d.kind is DeclKind::Requirement)):
+      g.diagnostics.push(error(d.span, code: DiagnosticCode::Resolve {}, message: "Duplicate declaration of " + d.name))
       return
   insert(~g.symbols, key, id: index)
   // Only functions form overload groups. A type is indexed once at
   // its canonical declaration, even when imported under several names.
-  if has_name(["obj", "variant", "union", "type", "trait"], d.kind):
+  if (d.kind is DeclKind::Object | DeclKind::Variant | DeclKind::Union | DeclKind::Alias | DeclKind::Trait):
     g.type_symbols[key] = index
   if member:
-    if d.kind == "variant" or has_receiver(d):
+    if d.kind is DeclKind::Variant or has_receiver(d):
       expose(~g, scope, name: d.name)
   else:
     if d.visible:
       expose(~g, scope, name: d.name)
-      if d.kind == "fn":
+      if d.kind is DeclKind::Function:
         insert(~g.symbols, "$" + key, id: index)
 
 fn has_receiver(d: Decl) -> bool
@@ -52,7 +54,7 @@ fn reserved(name: String) -> bool
   has_name(["src", "std", "pkg", "self", "super"], name)
 
 fn root_error(~g: Graph, name: String, { span: Span }) -> void
-  g.diagnostics.push(error(span, code: "resolve", message: "'" + name + "' is reserved as a module path root"))
+  g.diagnostics.push(error(span, code: DiagnosticCode::Resolve {}, message: "'" + name + "' is reserved as a module path root"))
 
 fn insert(~index: Dict<String, Array<i32>>, key: String, { id: i32 }) -> bool
   var ids = index[key] ?? Array<i32>()
@@ -75,7 +77,7 @@ pub fn bind_imports(~g: Graph, { complete: bool = true }) -> void
   var i = -1
   for d in g.declarations:
     i += 1
-    if d.kind == "use":
+    if d.kind is DeclKind::Import:
       imports.push(i)
   var changed = true
   var missing = -1
@@ -94,7 +96,7 @@ pub fn bind_imports(~g: Graph, { complete: bool = true }) -> void
   if complete and missing >= 0:
     let d = g.declarations.at(missing)
     let message = "Cannot resolve '" + d.result + "'. Check the module path and that the name is exported from its package"
-    g.diagnostics.push(error(d.span, code: "resolve", message: message))
+    g.diagnostics.push(error(d.span, code: DiagnosticCode::Resolve {}, message: message))
 
 // Negative means that a later pass may still discover the selection.
 // A successful wildcard can have an empty set of public names.
@@ -122,9 +124,9 @@ fn qualified_owner(g: Graph, scope: String) -> String
   if owner < 0:
     return ""
   let alias = g.declarations.at(owner)
-  if alias.kind == "type":
+  if alias.kind is DeclKind::Alias:
     return pattern(g, alias, raw: alias.result)
-  if alias.kind == "trait" or alias.kind == "union":
+  if alias.kind is DeclKind::Trait or alias.kind is DeclKind::Union:
     return scope
   ""
 
@@ -162,7 +164,7 @@ fn operation(g: Graph, target: String) -> bool
   if type_index(g, SymbolId { key: path }) < 0:
     return false
   let index = type_index(g, SymbolId { key: namespace(g, path) })
-  index >= 0 and g.declarations.at(index).kind == "trait"
+  index >= 0 and g.declarations.at(index).kind is DeclKind::Trait
 
 fn bind(~g: Graph, d: Decl, { name: String, target: String, wildcard_module: bool = false }) -> i32
   if reserved(name):
@@ -170,17 +172,17 @@ fn bind(~g: Graph, d: Decl, { name: String, target: String, wildcard_module: boo
     return 0
   let key = d.module + "::" + name
   let ids = declarations(g, SymbolId { key: target })
-  let group = ids.len() > 0 and g.declarations.at(ids.at(0)).kind == "fn"
+  let group = ids.len() > 0 and g.declarations.at(ids.at(0)).kind is DeclKind::Function
   let existing = declarations(g, SymbolId { key })
   let previous = g.aliases[key] ?? ""
   let free = existing.len() == 0
-  let merge = group and (free or g.declarations.at(existing.at(0)).kind == "fn")
+  let merge = group and (free or g.declarations.at(existing.at(0)).kind is DeclKind::Function)
   var paths = if wildcard_module then: Array<String>() else: g.operations[target] ?? Array<String>()
   if not wildcard_module and operation(g, target):
     paths = [target]
-  let methods = paths.len() > 0 and (free or g.declarations.at(existing.at(0)).kind == "fn")
+  let methods = paths.len() > 0 and (free or g.declarations.at(existing.at(0)).kind is DeclKind::Function)
   if (previous != "" and previous != target) or (not free and target != key and not merge and not methods):
-    g.diagnostics.push(error(d.span, code: "resolve", message: "Duplicate binding '" + name + "' in module scope"))
+    g.diagnostics.push(error(d.span, code: DiagnosticCode::Resolve {}, message: "Duplicate binding '" + name + "' in module scope"))
     return 0
   var changed = false
   for path in paths:

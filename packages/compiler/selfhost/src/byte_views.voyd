@@ -2,14 +2,16 @@
 //! array, start and length. Never cache the bytes themselves. The host
 //! may still write through a reference to that array.
 use src::ids::local_slot
+use src::kinds::InstructionKind
 use src::source::has_name
-use src::view::{ FunctionView, IR, get_slot }
+use src::program::{ FunctionView, IR, get_slot }
 
 // Immediate reads of an immutable span observe the same storage, offset
 // and length through all three conversions. Preserve the conversion when
 // the result escapes (its dynamic type matters) or there is a range check.
 pub fn span_owner(node: IR) -> IR
-  if node.kind == "runtime" and (node.name == "string_to_bytes" or node.name == "string_as_slice" or node.name == "string_to_string"):
+  if node.kind is InstructionKind::Runtime and (node.name == "string_to_bytes" or
+    node.name == "string_as_slice" or node.name == "string_to_string"):
     return span_owner(node.args.at(0))
   node
 
@@ -36,18 +38,19 @@ pub fn cache_views(f: FunctionView) -> FunctionView
   next
 
 fn reading(node: IR) -> bool
-  node.kind == "runtime" and (node.name == "bytes_at" or node.name == "bytes_len") and node.args.at(0).kind == "get" and node.args.at(0).ty == "Bytes"
+  node.kind is InstructionKind::Runtime and (node.name == "bytes_at" or node.name == "bytes_len") and
+    node.args.at(0).kind is InstructionKind::Load and node.args.at(0).ty == "Bytes"
 
 fn inspect(~reads: Dict<i32, i32>, node: IR) -> void
   if reads.is_empty():
     return
-  if node.kind == "set" and reads.contains(node.slot):
+  if node.kind is InstructionKind::Store and reads.contains(node.slot):
     let init = node.args.at(0)
     inspect(~reads, init)
     if node.ty == "void" and init.ty == "Bytes" and (reads[node.slot] ?? -2) == -1:
       // A single syntactic read can execute on every loop iteration.
       // Eliminating a span conversion already pays for the cached view.
-      reads[node.slot] = if init.kind == "runtime" and init.name == "string_to_bytes" then: 1 else: 0
+      reads[node.slot] = if init.kind is InstructionKind::Runtime and init.name == "string_to_bytes" then: 1 else: 0
     else:
       reads.remove(node.slot)
     return
@@ -59,7 +62,7 @@ fn inspect(~reads: Dict<i32, i32>, node: IR) -> void
       if node.args.len() > 1:
         inspect(~reads, node.args.at(1))
       return
-  if node.kind == "get":
+  if node.kind is InstructionKind::Load:
     reads.remove(node.slot)
   for child in node.args:
     inspect(~reads, child)
@@ -74,8 +77,8 @@ fn rewrite(offsets: Dict<i32, i32>, node: IR) -> IR
       if node.name == "bytes_len":
         return get_slot(node.span, local_slot(offset + 1), ty: "i32")
       value.slot = offset
-  if node.kind == "set" and offsets.contains(node.slot):
-    value.kind = "byte_view"
+  if node.kind is InstructionKind::Store and offsets.contains(node.slot):
+    value.kind = InstructionKind::ByteView {}
     value.bits = to_i64(offsets[node.slot] ?? -1)
   var args = Array<IR>()
   for arg in node.args:

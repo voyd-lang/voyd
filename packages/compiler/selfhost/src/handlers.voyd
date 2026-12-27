@@ -9,32 +9,36 @@ use src::context::{
 use src::continuations::check_clause
 use src::conversions::{ adapter, finish }
 use src::declarations::abstract_scope
+use src::diagnostics::DiagnosticCode
 use src::dispatch::dispatch
 use src::effect_values::Summary
 use src::flow::merge_paths
 use src::handler_selection::{ coverage, select_clauses }
 use src::ids::{ declaration_id, local_slot }
+use src::kinds::{
+  ContinuationMode, ExprKind, InstructionKind, TypeKind, expression_name, instruction_name, mode_name
+}
 use src::names::{ applied, base_name, type_args }
 use src::operations::{ describe_operation, register_operation }
 use src::semantics::check
 use src::source::has_name
 use src::storage_requests::protect
-use src::syntax::Expr
+use src::tree::Expr
 use src::type_text::type_text
 use src::types::{ Types, describe, fail, type_for }
-use src::view::{ IR, dead, get_slot, ir, operation, read_place, select, sequence, unit }
+use src::program::{ IR, dead, get_slot, ir, operation, read_place, select, sequence, unit }
 
 pub fn handle(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
-  if e.kind == "finally":
+  if e.kind is ExprKind::Finally:
     return finalized(~w, ~b, e: e, want: want)
-  let installing = e.kind == "with"
+  let installing = e.kind is ExprKind::With
   var setup = Array<IR>()
   var trait_id = ""
   var receiver = unit(e.span)
   if installing:
     trait_id = type_for(~w.types, e.name, module: b.module, span: e.span, bindings: b.bindings)
-    if describe(w.types, trait_id).kind != "trait":
-      fail(~w.types, e.span, code: "effect", message: "Expected a trait after with")
+    if not (describe(w.types, trait_id).kind is TypeKind::Trait):
+      fail(~w.types, e.span, code: DiagnosticCode::Effect {}, message: "Expected a trait after with")
       return dead(e.span)
     let value = check(~w, ~b, e: e.items.at(0), want: trait_id)
     receiver = save(~b, ~setup, value: operation("cell", e.span, ty: "$place", args: [snapshot(value)]))
@@ -109,22 +113,24 @@ fn save_exits(value: IR) -> IR
   node.args = []
   for child in value.args:
     let saved = save_exits(child)
-    node.args.push(if value.kind == "runtime" and value.name == "escape" then: snapshot(saved) else: saved)
+    node.args.push(if value.kind is InstructionKind::Runtime and value.name == "escape" then: snapshot(saved) else: saved)
   node
 
 // This check also covers unreachable statements. A nested function or
 // handler clause owns its own return, and a nested loop owns its exits.
 fn check_exits(~types: Types, e: Expr, { loops: i32 }) -> void
-  if e.kind == "lambda" or e.kind == "handler":
+  let kind = e.kind
+  if kind == ExprKind::Lambda {} or kind == ExprKind::Handler {}:
     return
-  if e.kind == "return" or e.kind == "propagate" or (loops == 0 and (e.kind == "break" or e.kind == "continue")):
-    let name = if e.kind == "propagate" then: "?" else: e.kind
-    fail(~types, e.span, code: "effect", message: "Cannot exit finally with " + name + ". Handle the outcome inside cleanup")
+  if kind == ExprKind::Return {} or kind == ExprKind::Propagate {} or (loops == 0 and
+    (kind == ExprKind::Break {} or kind == ExprKind::Continue {})):
+    let name = if kind == ExprKind::Propagate {} then: "?" else: expression_name(e.kind)
+    fail(~types, e.span, code: DiagnosticCode::Effect {}, message: "Cannot exit finally with " + name + ". Handle the outcome inside cleanup")
     return
   var i = 0
   for child in e.items:
     i += 1
-    let loop = (e.kind == "while" or e.kind == "for") and i == e.items.len()
+    let loop = (kind == ExprKind::While {} or kind == ExprKind::For {}) and i == e.items.len()
     check_exits(~types, child, loops: if loop then: loops + 1 else: loops)
 
 // Materialize only the specializations that reach this particular
@@ -174,7 +180,7 @@ fn materialize(~w: World, ~site: Prompt, { spec: RequestSpec }) -> void
     w.current = caller
     return
   if not site.open and has_name(site.complete, spec.trait_id):
-    fail(~w.types, site.span, code: "effect", message: "Incomplete handler, missing specialization " + spec.operation.id)
+    fail(~w.types, site.span, code: DiagnosticCode::Effect {}, message: "Incomplete handler, missing specialization " + spec.operation.id)
 
 // Unused families are still checked with abstract arguments. Discard
 // these targets so a type parameter never enters executable code.
@@ -199,10 +205,10 @@ fn verify_unused(~w: World) -> void
 
 pub fn clause(~w: World, ~b: Body, { arm: Expr, spec: RequestSpec, answer: String }) -> IR
   let op = spec.operation
-  let mode = op.mode
+  let mode = mode_name(op.mode)
   let handle = arm.items.at(0)
   if handle.name != mode:
-    fail(~w.types, handle.span, code: "effect", message: "Expected a " + mode + " continuation for " + op.label)
+    fail(~w.types, handle.span, code: DiagnosticCode::Effect {}, message: "Expected a " + mode + " continuation for " + op.label)
     return dead(handle.span)
   let tag = applied("#" + mode, [op.result, answer])
   var params = [parameter(mode, handle.span, ty: tag)]
@@ -210,15 +216,15 @@ pub fn clause(~w: World, ~b: Body, { arm: Expr, spec: RequestSpec, answer: Strin
   for ty in op.params:
     let input = arm.items.at(i + 1)
     let mutable = w.types.graph.declarations.at(spec.index).params.at(i + 1).mutable
-    if mutable != (input.kind == "var"):
-      fail(~w.types, input.span, code: "access", message: "Handler parameter access must match the operation")
+    if mutable != (input.kind is ExprKind::Var):
+      fail(~w.types, input.span, code: DiagnosticCode::Access {}, message: "Handler parameter access must match the operation")
     params.push(parameter(input.name, input.span, ty: ty, mutable: mutable))
     i += 1
-  let result = if op.mode == "resume" then: answer else: op.result
+  let result = if op.mode is ContinuationMode::Resume then: answer else: op.result
   let expr = arm.items.at(arm.items.len() - 1)
   let closure = close(~w, ~b, expr: expr, params: params, result: result, borrow: true, name: "$" + mode)
   if w.types.diagnostics.len() == 0:
-    check_clause(~w.types, arm, body: w.functions.at(closure.slot).body)
+    check_clause(~w.types, arm, mode: op.mode, body: w.functions.at(closure.slot).body)
   closure
 
 pub fn continue_call(~w: World, ~b: Body, { e: Expr, callee: IR }) -> IR
@@ -226,11 +232,11 @@ pub fn continue_call(~w: World, ~b: Body, { e: Expr, callee: IR }) -> IR
   let input = params.at(0)
   let count = e.items.len() - 1
   if count > 1 or (count == 0 and input != "void"):
-    fail(~w.types, e.span, code: "effect", message: "Expected one " + type_text(input) + " continuation argument")
+    fail(~w.types, e.span, code: DiagnosticCode::Effect {}, message: "Expected one " + type_text(input) + " continuation argument")
     return dead(e.span)
   let value = if count == 0 then: unit(e.span) else: check(~w, ~b, e: e.items.at(1), want: input)
   if base_name(callee.ty) == "#tail":
-    return ir("block", e.span, ty: value.ty, args: [value], name: "tail")
+    return ir(InstructionKind::Block {}, e.span, ty: value.ty, args: [value], name: "tail")
   var args = [callee]
   if input != "void":
     args.push(value)
@@ -239,13 +245,13 @@ pub fn continue_call(~w: World, ~b: Body, { e: Expr, callee: IR }) -> IR
       args.push(value)
   operation("resume", e.span, ty: params.at(1), args: args)
 
-fn escape_type(body: IR, kind: String) -> String
-  if body.kind == "runtime" and body.name == "escape" and body.labels.at(0) == kind:
+fn escape_type(body: IR, label: String) -> String
+  if body.kind is InstructionKind::Runtime and body.name == "escape" and body.labels.at(0) == label:
     if not body.types.is_empty():
       return body.types.at(0)
     return if body.args.len() > 0 then: body.args.at(0).ty else: "void"
   for child in body.args:
-    let ty = escape_type(child, kind)
+    let ty = escape_type(child, label)
     if ty != "":
       return ty
   ""
@@ -260,14 +266,15 @@ fn delimit(~b: Body, prompt: IR, { body: IR }) -> IR
   var result = operation("escape_value", span, ty: prompt.ty, args: [saved])
   var scoped = false
   var outward = Array<String>()
-  for kind in ["return", "break", "continue"]:
-    let ty = escape_type(body, kind)
+  for kind in [InstructionKind::Return {}, InstructionKind::Break {}, InstructionKind::Continue {}]:
+    let label = instruction_name(kind)
+    let ty = escape_type(body, label)
     if ty == "":
       continue
     scoped = true
-    let test = operation("is_escape", span, ty: "bool", args: [saved], labels: [kind])
+    let test = operation("is_escape", span, ty: "bool", args: [saved], labels: [label])
     var exit = ir(kind, span, ty: "never")
-    if kind == "return":
+    if kind is InstructionKind::Return:
       let output = return_type(b)
       if output == "":
         b.returned.push(ty)
@@ -275,9 +282,9 @@ fn delimit(~b: Body, prompt: IR, { body: IR }) -> IR
       exit = returning(b, value, span: span)
     else:
       if b.loops == 0:
-        exit = operation("escape", span, ty: "never", labels: [kind])
-    if exit.kind == "runtime":
-      outward.push(kind)
+        exit = operation("escape", span, ty: "never", labels: [label])
+    if exit.kind is InstructionKind::Runtime:
+      outward.push(label)
     result = select(test, span, yes: exit, no: result, ty: prompt.ty)
   if not scoped:
     return prompt
@@ -285,7 +292,7 @@ fn delimit(~b: Body, prompt: IR, { body: IR }) -> IR
   if prompt.name == "finally":
     // Retain the lexical destination when direct lowering bypasses
     // the boxed outcome and its tests.
-    return ir("block", span, ty: prompt.ty, name: "cleanup_exits", args: steps, labels: outward)
+    return ir(InstructionKind::Block {}, span, ty: prompt.ty, name: "cleanup_exits", args: steps, labels: outward)
   sequence(steps, span)
 
 pub fn finish_installations(~w: World) -> void
@@ -322,13 +329,13 @@ fn installed_callback(~w: World, spec: RequestSpec, { receiver: IR }) -> IR
 
 pub fn install_targets(value: IR, sites: Array<Installation>, { prompts: Array<Prompt> }) -> IR
   var node = value
-  if value.kind == "runtime" and value.name == "prompt":
+  if value.kind is InstructionKind::Runtime and value.name == "prompt":
     let prompt = prompts.at(value.slot)
     node.labels = prompt.ids
     node.args = prompt.callbacks
     return node
   var args = Array<IR>()
-  if value.kind == "runtime" and value.name == "with":
+  if value.kind is InstructionKind::Runtime and value.name == "with":
     let site = sites.at(value.slot)
     node.labels = site.ids
     args.push(value.args.at(0))

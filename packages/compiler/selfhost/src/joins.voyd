@@ -4,11 +4,12 @@
 use src::context::{ Body, World }
 use src::dispatch::convert_value
 use src::ids::local_slot
+use src::kinds::{ InstructionKind, TypeKind }
 use src::names::base_name
 use src::source::{ Span, has_name }
 use src::type_text::type_list
 use src::types::{ compound, describe, fail, library_type }
-use src::view::{ IR, get_slot }
+use src::program::{ IR, get_slot }
 
 pub fn join_values(~w: World, ~b: Body, ~values: Array<IR>, { span: Span }) -> String
   var choices = Array<String>()
@@ -48,7 +49,7 @@ fn common_type(~w: World, b: Body, { choices: Array<String>, span: Span }) -> St
   var objects = true
   for target in choices:
     let kind = describe(w.types, target).kind
-    if kind != "object" and kind != "union":
+    if not (kind is TypeKind::Object) and not (kind is TypeKind::Union):
       objects = false
     // An unsuccessful conversion may allocate temporary slots, witnesses
     // or function adapters. Publish those only for the chosen result.
@@ -78,13 +79,13 @@ fn common_type(~w: World, b: Body, { choices: Array<String>, span: Span }) -> St
 // function. This walk sees only returns from the current function.
 fn convert_returns(~w: World, ~b: Body, { value: IR, expected: String }) -> IR
   var item = value
-  let escaping = item.kind == "runtime" and item.name == "escape" and item.labels.at(0) == "return"
+  let escaping = item.kind is InstructionKind::Runtime and item.name == "escape" and item.labels.at(0) == "return"
   if escaping:
     item.types = [expected]
   var i = 0
   while i < item.args.len():
     let child = convert_returns(~w, ~b, value: item.args.at(i), expected: expected)
-    if (item.kind == "return" or escaping) and child.ty != expected:
+    if (item.kind is InstructionKind::Return or escaping) and child.ty != expected:
       item.args[i] = convert_value(~w, ~b, value: child, expected: expected)
     else:
       item.args[i] = child

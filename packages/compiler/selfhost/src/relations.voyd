@@ -2,13 +2,14 @@
 //! matching uses only local substitutions, never the caller's diagnostics.
 use src::ids::{ ModuleId, declaration_id }
 use src::keys::derives
+use src::kinds::{ DeclKind, TypeKind }
 use src::modules::{ Graph, resolve, type_index }
 use src::names::{
   after, applied, base_name, bind_names, decode_label, field_key, includes_type, primitive,
   row_spec, substitute, type_args
 }
 use src::source::{ has_name, prefix }
-use src::syntax::Decl
+use src::tree::Decl
 use src::types::{ Types, describe, field_index, nominal_key }
 use src::unification::{ Equation, Search, settled, solutions }
 
@@ -40,7 +41,7 @@ pub fn pattern(g: Graph, d: Decl, { raw: String, depth: i32 = 0 }) -> String
     return applied(name, args)
   let decl = g.declarations.at(index)
   let key = nominal_key(g, declaration_id(index))
-  if decl.kind == "type" and key != "Optional" and key != "Result":
+  if decl.kind is DeclKind::Alias and key != "Optional" and key != "Result":
     let rhs = pattern(g, decl, raw: decl.result, depth: depth + 1)
     return substitute(rhs, bind_names(decl.generics.names, args))
   applied(key, args)
@@ -114,10 +115,10 @@ pub fn supported(types: Types, actual: String, { required: String, depth: i32 = 
         if not has_name(type_args(limit), bound):
           return false
     return supported(types, source.at(i), required: target.at(i), depth: depth + 1)
-  if name == "#record" or describe(types, required).kind == "record":
+  if name == "#record" or describe(types, required).kind is TypeKind::Record:
     let source = describe(types, actual)
     let target = describe(types, required)
-    if target.kind == "record":
+    if target.kind is TypeKind::Record:
       for field in target.fields:
         let i = field_index(source, field.name)
         if i < 0 or not supported(types, source.fields.at(i).ty, required: field.ty, depth: depth + 1):

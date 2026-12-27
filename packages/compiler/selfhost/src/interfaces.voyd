@@ -3,12 +3,13 @@
 //! operations and overloaded externals, even without a single Wasm entry.
 use src::context::{ World, register }
 use src::ids::{ SymbolId, declaration_id }
+use src::kinds::{ DeclKind, declaration_name }
 use src::modules::{ declarations, exported_member }
 use src::operations::{ describe_operation, effect_id }
 use src::source::{ Span, has_name }
-use src::syntax::{ Decl, attribute, has_attribute }
+use src::tree::{ Decl, attribute, has_attribute }
 use src::types::instantiate
-use src::view::Operation
+use src::view::{ Operation, public_operation }
 
 pub obj Member { name: String, arguments: Array<String>, operation: Operation }
 pub obj Capability { name: String, id: String, operations: Array<Member>, unsupported: Array<String> }
@@ -24,9 +25,9 @@ pub fn public_api(~w: World) -> Interfaces
     let ids = declarations(graph, SymbolId { key })
     for index in ids:
       let d = graph.declarations.at(index)
-      if d.kind == "trait" and (has_attribute(d, "effect") or has_attribute(d, "capability")):
+      if d.kind is DeclKind::Trait and (has_attribute(d, "effect") or has_attribute(d, "capability")):
         api.capabilities.push(capability(~w, index, name: name))
-      if d.kind != "fn" or not d.generics.names.is_empty():
+      if not (d.kind is DeclKind::Function) or not d.generics.names.is_empty():
         continue
       if has_attribute(d, "external"):
         let id = attribute(d, "external") + "::" + d.name
@@ -55,7 +56,7 @@ fn capability(~w: World, index: i32, { name: String }) -> Capability
   while i + 1 < graph.declarations.len():
     i += 1
     let method = graph.declarations.at(i)
-    if method.kind != "requirement":
+    if not (method.kind is DeclKind::Requirement):
       break
     if method.params.is_empty() or method.params.at(0).name != "self":
       continue
@@ -72,7 +73,7 @@ fn capability(~w: World, index: i32, { name: String }) -> Capability
       result.unsupported.push(method.name)
       continue
     let op = describe_operation(~w, i, trait_id: trait_id, bindings: Dict<String, String>(), span: method.span)
-    result.operations.push(Member { name: method.name, arguments, operation: op })
+    result.operations.push(Member { name: method.name, arguments, operation: public_operation(op) })
   result
 
 /// A compact immutable index for the SDK. Full syntax is available through
@@ -86,7 +87,7 @@ pub fn index_declarations(items: Array<Decl>) -> Array<Declaration>
   var entries = Array<Declaration>(capacity: items.len())
   for d in items:
     entries.push(Declaration {
-      module: d.module, name: d.name, kind: d.kind, owner: d.owner,
+      module: d.module, name: d.name, kind: declaration_name(d.kind), owner: d.owner,
       span: d.span, name_span: d.name_span, visible: d.visible, hidden: d.hidden, doc: d.doc
     })
   entries

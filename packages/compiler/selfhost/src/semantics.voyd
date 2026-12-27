@@ -1,7 +1,9 @@
 //! Reachable concrete functions are checked in a work queue. A function
 //! with an explicit return type can refer to itself before its body closes.
 use src::application::builtin
+use src::diagnostics::{ DiagnosticCode, Issue }
 use src::ids::{ FunctionId, SymbolId, declaration_id, function_id, local_slot }
+use src::kinds::{ DeclKind, ExprKind, InstructionKind, TypeKind, expression_name }
 use src::shapes::link_shapes
 use src::branches::{ bind_pattern, branches, loop_over, optional_access, propagate }
 use src::calls::call
@@ -34,21 +36,19 @@ use src::operations::declared_row
 use src::operators::{ assign, binary }
 use src::patterns::match_cases
 use src::reachable::reachable
-use src::source::{ Diagnostic, Span, decimal }
-use src::syntax::{ Expr, attribute, has_attribute, node }
+use src::source::{ Span, decimal }
+use src::tree::{ Expr, attribute, has_attribute, node }
 use src::type_identity::same_type
 use src::type_text::type_text
 use src::types::{
-  TypeInfo, Types, compound, describe, fail, field_index, instantiate, library_type, type_for,
+  TypeDescriptor, Types, compound, describe, fail, field_index, instantiate, library_type, type_for,
   types_for, value_row
 }
 use src::variants::type_test
-use src::view::{
-  DispatchTable, IR, Operation, ProgramCodegenView, TestInfo, dead, get_slot, ir, operation,
-  project, sequence, unit
-}
+use src::program::{ IR, Operation, ProgramCodegenView, dead, get_slot, ir, operation, project, sequence, unit }
+use src::view::{ DispatchTable, TestInfo }
 
-pub obj Analysis { view: ProgramCodegenView, diagnostics: Array<Diagnostic>, api: Interfaces }
+pub obj Analysis { view: ProgramCodegenView, diagnostics: Array<Issue>, api: Interfaces }
 
 pub fn analyze(graph: Graph, {
   include_tests: bool, all_tests: bool = false, fold_literals: bool = false
@@ -65,11 +65,11 @@ pub fn analyze(graph: Graph, {
   for d in graph.declarations:
     if w.types.diagnostics.len() > 0:
       break
-    if d.kind == "fn" and d.generics.names.len() == 0 and not graph.trusted.contains(d.module):
+    if d.kind is DeclKind::Function and d.generics.names.len() == 0 and not graph.trusted.contains(d.module):
       register(~w, declaration_id(i), bindings: Dict<String, String>())
-    if d.kind == "let" and not graph.trusted.contains(d.module):
+    if d.kind is DeclKind::Constant and not graph.trusted.contains(d.module):
       register(~w, declaration_id(i), bindings: Dict<String, String>())
-    if d.kind == "test" and not graph.trusted.contains(d.module):
+    if d.kind is DeclKind::Test and not graph.trusted.contains(d.module):
       // Test selection only controls which entries survive reachability.
       // A regular check must still diagnose errors in unselected bodies.
       var exports = Array<String>()
@@ -84,7 +84,7 @@ pub fn analyze(graph: Graph, {
   let verified = check_program(~w, [])
   if w.types.diagnostics.len() == 0:
     check_templates(~w, verified)
-  var types = Array<TypeInfo>()
+  var types = Array<TypeDescriptor>()
   for id in w.types.order:
     types.push(describe(w.types, id))
   link_shapes(w.types, ~types)
@@ -136,12 +136,12 @@ fn check_templates(~w: World, verified: Array<Summary>) -> void
   var index = -1
   for d in g.declarations:
     index += 1
-    let generic = d.kind == "fn" and d.generics.names.len() > 0
-    if g.trusted.contains(d.module) or (not generic and d.kind != "requirement"):
+    let generic = d.kind is DeclKind::Function and d.generics.names.len() > 0
+    if g.trusted.contains(d.module) or (not generic and not (d.kind is DeclKind::Requirement)):
       continue
     var trial = w
     var scope = abstract_scope(~trial.types, d, index: index)
-    if d.kind == "requirement":
+    if d.kind is DeclKind::Requirement:
       // The implementation type is unknown. Only the declaring trait and
       // its dependencies are available to a requirement's default body.
       let owner = type_index(g, SymbolId { key: d.module + "::" + d.owner })
@@ -164,10 +164,10 @@ pub fn check_target(~w: World, id: FunctionId) -> String
   if target.state == 2:
     return target.result
   if target.state == 1:
-    if target.result == "" or d.kind == "let":
-      let constant = d.kind == "let"
+    if target.result == "" or d.kind is DeclKind::Constant:
+      let constant = d.kind is DeclKind::Constant
       let message = if constant then: "Cyclic initializer for " else: "Recursive inferred result type in "
-      fail(~w.types, d.span, code: if constant then: "resolve" else: "type", message: message + d.name)
+      fail(~w.types, d.span, code: if constant then: DiagnosticCode::Resolve {} else: DiagnosticCode::Type {}, message: message + d.name)
       return "never"
     return target.result
   target.state = 1
@@ -182,7 +182,7 @@ pub fn check_target(~w: World, id: FunctionId) -> String
   if target.origin >= 0 and not w.types.graph.trusted.contains(d.module):
     check_defaults(~w, target)
   var value = unit(d.span)
-  if d.body.kind == "missing":
+  if d.body.kind is ExprKind::Missing:
     var args = Array<IR>()
     let params = w.functions.at(index).params
     for ty in params:
@@ -192,10 +192,11 @@ pub fn check_target(~w: World, id: FunctionId) -> String
         value = foreign(~w, target, args: args)
       has_attribute(d, "intrinsic"):
         value = builtin(attribute(d, "intrinsic"), d.span, ty: target.result, args: args)
-      d.kind == "requirement" and (target.bindings.contains("$probe") or describe(w.types, target.bindings["$self"] ?? "").kind == "parameter"):
+      d.kind is DeclKind::Requirement and (target.bindings.contains("$probe") or
+        describe(w.types, target.bindings["$self"] ?? "").kind is TypeKind::Parameter):
         value = operation("abstract", d.span, ty: target.result, args: args)
         value.row = declared_row(w.types.graph, d, bindings: target.bindings)
-      d.kind == "requirement" and (d.name == "eq" or d.name == "hash"):
+      d.kind is DeclKind::Requirement and (d.name == "eq" or d.name == "hash"):
         let op = if d.name == "eq" then: "equal" else: "hash_value"
         value = operation(op, d.span, ty: target.result, args: args, types: [target.params.at(0)])
       else:
@@ -204,8 +205,9 @@ pub fn check_target(~w: World, id: FunctionId) -> String
     let chain = d.result == "~self"
     value = check(~w, ~body, e: d.body, want: target.result, discard: target.result == "void", hint_only: chain)
     if chain and value.ty != "void" and value.ty != "never":
-      if d.body.kind != "name" or d.body.name != "self":
-        fail(~w.types, value.span, code: "access", message: "A chain must finish like a void method and cannot return a different receiver")
+      if not (d.body.kind is ExprKind::Name) or d.body.name != "self":
+        fail(~w.types, value.span, code: DiagnosticCode::Access {},
+          message: "A chain must finish like a void method and cannot return a different receiver")
       value = sequence([value, unit(value.span)], value.span)
   if target.boundary.active and not body.returned.is_empty():
     join_returns(~w, ~body, ~value, span: d.span)
@@ -240,7 +242,8 @@ fn method_result(~w: World, target: Target, { requirement: i32 }) -> String
   if expected == "~self":
     expected = "void"
   if target.result != "" and not same_type(w.types, target.result, other: expected):
-    fail(~w.types, d.span, code: "trait", message: "Result of " + d.name + " must match its trait requirement of " + type_text(expected))
+    fail(~w.types, d.span, code: DiagnosticCode::Trait {},
+      message: "Result of " + d.name + " must match its trait requirement of " + type_text(expected))
   expected
 
 pub fn check(~w: World, ~b: Body, {
@@ -252,7 +255,7 @@ pub fn check(~w: World, ~b: Body, {
   let value = lower(~w, ~b, e: e, want: expected, discard: discard)
   // A chain used as a statement commits the call without reading back
   // the final receiver. Other results keep their type until checked.
-  if discard and e.kind == "call" and value.kind == "runtime" and value.name == "read":
+  if discard and e.kind is ExprKind::Call and value.kind is InstructionKind::Runtime and value.name == "read":
     return sequence([value.args.at(0), unit(e.span)], e.span)
   if hint_only or value.ty == "never" or w.types.diagnostics.len() > 0:
     return value
@@ -266,130 +269,137 @@ pub fn check(~w: World, ~b: Body, {
 
 fn lower(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -> IR
   let span = e.span
+  match e.kind
+    Element: markup_call(~w, ~b, e: e, want: want)
+    Child: markup_call(~w, ~b, e: e, want: want)
+    Number: number_value(~w.types, e.name, span: span, want: want)
+    Void: unit(span)
+    Boolean: ir(InstructionKind::Literal {}, span, ty: "bool", name: e.name)
+    StringLiteral: ir(InstructionKind::Literal {}, span, ty: "String", name: e.name)
+    Text:
+      var args = Array<IR>()
+      for part_value in e.items:
+        args.push(snapshot(check(~w, ~b, e: part_value)))
+      operation("text", span, ty: "String", args: args)
+    Name:
+      let index = binding(b, e.name)
+      if index >= 0:
+        let local = b.vars.at(index)
+        var value = local_value(local, span)
+        if local.mutable and declared(b, local) != local.ty:
+          var storage = value.args.at(0)
+          storage.types = [declared(b, local)]
+          value.args[0] = storage
+        return value
+      function_value(~w, ~b, e: e, want: want)
+    Block: check_block(~w, ~b, e: e, want: want, discard: discard)
+    Let: bind_local(~w, ~b, e: e, mutable: false)
+    Var: bind_local(~w, ~b, e: e, mutable: true)
+    Assign: assign(~w, ~b, e: e)
+    Call:
+      if e.items.at(0).kind is ExprKind::OptionalAccess:
+        return optional_access(~w, ~b, e: e, want: want)
+      call(~w, ~b, e: e, want: want)
+    Lambda: lambda(~w, ~b, e: e, want: want)
+    Index:
+      let member = node(ExprKind::Field {}, span, name: "subscript_get", items: [e.items.at(0)])
+      let access = node(ExprKind::Call {}, span, items: [member, e.items.at(1)], labels: [""])
+      call(~w, ~b, e: access, want: want)
+    Field:
+      let source = check(~w, ~b, e: e.items.at(0))
+      checked_field(~w.types, source, name: e.name, span: span, module: b.module)
+    OptionalAccess: optional_access(~w, ~b, e: e, want: want)
+    Try: handle(~w, ~b, e: e, want: want)
+    With: handle(~w, ~b, e: e, want: want)
+    Finally: handle(~w, ~b, e: e, want: want)
+    Propagate: propagate(~w, ~b, e: e)
+    Record: construct(~w, ~b, e: e, want: want)
+    ArrayLiteral: array_literal(~w, ~b, e: e, want: want)
+    Tuple: tuple_literal(~w, ~b, e: e, want: want)
+    If: branches(~w, ~b, e: e, want: want, discard: discard)
+    Match: match_cases(~w, ~b, e: e, want: want, discard: discard)
+    Is:
+      let source = check(~w, ~b, e: e.items.at(0))
+      type_test(~w.types, b, source: source, expr: e)
+    Unary:
+      let item = e.items.at(0)
+      if item.kind is ExprKind::Number and e.name != "not":
+        let text = if e.name == "-" then: "-" + item.name else: item.name
+        return number_value(~w.types, text, span: span, want: want)
+      let hint_type = if e.name == "not" then: "bool" else: want
+      let arg = check(~w, ~b, e: item, want: hint_type, hint_only: true)
+      if arg.ty == "never":
+        return arg
+      if e.name != "not" and not numeric(arg.ty):
+        let member = node(ExprKind::Field {}, span, name: e.name, items: [item])
+        return call(~w, ~b, e: node(ExprKind::Call {}, span, items: [member]), want: want, receiver_value: arg)
+      if e.name == "-" and unsigned_type(arg.ty):
+        fail(~w.types, span, message: "Cannot negate an unsigned integer")
+      if e.name == "not" and arg.ty != "bool":
+        fail(~w.types, span, message: "Expected a boolean")
+      if e.name == "+":
+        return arg
+      ir(InstructionKind::Unary {}, span, ty: arg.ty, name: e.name, args: [arg])
+    Binary: binary(~w, ~b, e: e, want: want)
+    While:
+      let loop = loop_body(~w, ~b, expr: e.items.at(1), condition: e.items.at(0))
+      let condition = loop.test
+      let endless = condition.ty == "never" or (condition.kind is InstructionKind::Literal and condition.name == "true")
+      let ty = if endless and not loop.edges.can_break then: "never" else: "void"
+      ir(InstructionKind::While {}, span, ty: ty, args: [condition, loop.body])
+    For: loop_over(~w, ~b, e: e)
+    Continue: loop_transfer(~w, ~b, e: e)
+    Break: loop_transfer(~w, ~b, e: e)
+    Return:
+      let result = return_type(b)
+      let value = check(~w, ~b, e: e.items.at(0), want: result)
+      if result == "":
+        b.returned.push(value.ty)
+      returning(b, value, span: span)
+    Bind: misplaced(~w.types, e)
+    Else: misplaced(~w.types, e)
+    GroupField: misplaced(~w.types, e)
+    Handler: misplaced(~w.types, e)
+    Loan: misplaced(~w.types, e)
+    Missing: misplaced(~w.types, e)
+    Variant: misplaced(~w.types, e)
+    Variants: misplaced(~w.types, e)
+
+fn bind_local(~w: World, ~b: Body, { e: Expr, mutable: bool }) -> IR
+  let span = e.span
+  let ty = type_for(~w.types, e.annotation, module: b.module, span: span, bindings: b.bindings)
+  var initial = check(~w, ~b, e: e.items.at(1), want: ty)
+  if row_spec(ty) != "":
+    initial.limit = row_spec(ty)
+  if initial.ty == "never":
+    return initial
+  var declared = if ty == "" then: initial.ty else: ty
+  if base_name(ty) == "#fn" and base_name(initial.ty) == "#fn":
+    let bound = row_spec(ty)
+    let actual = row_spec(initial.ty)
+    if bound == "" or (actual != "" and bound == "#row<open>"):
+      declared = initial.ty
+    else:
+      let row = value_row(bound, type_args(actual))
+      declared = compound(~w.types, "#fn", args: type_args(ty), row: row)
+  let pattern = e.items.at(0)
+  return bind_pattern(~w, ~b, pattern: pattern, value: initial, ty: declared, mutable: mutable)
+
+fn loop_transfer(~w: World, ~b: Body, { e: Expr }) -> IR
+  let span = e.span
   let kind = e.kind
-  if kind == "element" or kind == "child":
-    return markup_call(~w, ~b, e: e, want: want)
-  if kind == "number":
-    return number_value(~w.types, e.name, span: span, want: want)
-  if kind == "void":
-    return unit(span)
-  if kind == "bool" or kind == "string":
-    let ty = if kind == "string" then: "String" else: "bool"
-    return ir("literal", span, ty: ty, name: e.name)
-  if kind == "text":
-    var args = Array<IR>()
-    for part_value in e.items:
-      args.push(snapshot(check(~w, ~b, e: part_value)))
-    return operation("text", span, ty: "String", args: args)
-  if kind == "name":
-    let index = binding(b, e.name)
-    if index >= 0:
-      let local = b.vars.at(index)
-      var value = local_value(local, span)
-      if local.mutable and declared(b, local) != local.ty:
-        var storage = value.args.at(0)
-        storage.types = [declared(b, local)]
-        value.args[0] = storage
-      return value
-    return function_value(~w, ~b, e: e, want: want)
-  if kind == "block":
-    return check_block(~w, ~b, e: e, want: want, discard: discard)
-  if kind == "let" or kind == "var":
-    let ty = type_for(~w.types, e.annotation, module: b.module, span: span, bindings: b.bindings)
-    var initial = check(~w, ~b, e: e.items.at(1), want: ty)
-    if row_spec(ty) != "":
-      initial.limit = row_spec(ty)
-    if initial.ty == "never":
-      return initial
-    var declared = if ty == "" then: initial.ty else: ty
-    if base_name(ty) == "#fn" and base_name(initial.ty) == "#fn":
-      let bound = row_spec(ty)
-      let actual = row_spec(initial.ty)
-      if bound == "" or (actual != "" and bound == "#row<open>"):
-        declared = initial.ty
-      else:
-        let row = value_row(bound, type_args(actual))
-        declared = compound(~w.types, "#fn", args: type_args(ty), row: row)
-    let pattern = e.items.at(0)
-    return bind_pattern(~w, ~b, pattern: pattern, value: initial, ty: declared, mutable: kind == "var")
-  if kind == "assign":
-    return assign(~w, ~b, e: e)
-  if kind == "call":
-    if e.items.at(0).kind == "optional":
-      return optional_access(~w, ~b, e: e, want: want)
-    return call(~w, ~b, e: e, want: want)
-  if kind == "lambda":
-    return lambda(~w, ~b, e: e, want: want)
-  if kind == "index":
-    let member = node("field", span, name: "subscript_get", items: [e.items.at(0)])
-    let access = node("call", span, items: [member, e.items.at(1)], labels: [""])
-    return call(~w, ~b, e: access, want: want)
-  if kind == "field":
-    let source = check(~w, ~b, e: e.items.at(0))
-    return checked_field(~w.types, source, name: e.name, span: span, module: b.module)
-  if kind == "optional":
-    return optional_access(~w, ~b, e: e, want: want)
-  if kind == "try" or kind == "with" or kind == "finally":
-    return handle(~w, ~b, e: e, want: want)
-  if kind == "propagate":
-    return propagate(~w, ~b, e: e)
-  if kind == "record":
-    return construct(~w, ~b, e: e, want: want)
-  if kind == "array":
-    return array_literal(~w, ~b, e: e, want: want)
-  if kind == "tuple":
-    return tuple_literal(~w, ~b, e: e, want: want)
-  if kind == "if":
-    return branches(~w, ~b, e: e, want: want, discard: discard)
-  if kind == "match":
-    return match_cases(~w, ~b, e: e, want: want, discard: discard)
-  if kind == "is":
-    let source = check(~w, ~b, e: e.items.at(0))
-    return type_test(~w.types, b, source: source, expr: e)
-  if kind == "unary":
-    let item = e.items.at(0)
-    if item.kind == "number" and e.name != "not":
-      let text = if e.name == "-" then: "-" + item.name else: item.name
-      return number_value(~w.types, text, span: span, want: want)
-    let hint_type = if e.name == "not" then: "bool" else: want
-    let arg = check(~w, ~b, e: item, want: hint_type, hint_only: true)
-    if arg.ty == "never":
-      return arg
-    if e.name != "not" and not numeric(arg.ty):
-      let member = node("field", span, name: e.name, items: [item])
-      return call(~w, ~b, e: node("call", span, items: [member]), want: want, receiver_value: arg)
-    if e.name == "-" and unsigned_type(arg.ty):
-      fail(~w.types, span, message: "Cannot negate an unsigned integer")
-    if e.name == "not" and arg.ty != "bool":
-      fail(~w.types, span, message: "Expected a boolean")
-    if e.name == "+":
-      return arg
-    return ir("unary", span, ty: arg.ty, name: e.name, args: [arg])
-  if kind == "binary":
-    return binary(~w, ~b, e: e, want: want)
-  if kind == "while":
-    let loop = loop_body(~w, ~b, expr: e.items.at(1), condition: e.items.at(0))
-    let condition = loop.test
-    let endless = condition.ty == "never" or (condition.kind == "literal" and condition.name == "true")
-    let ty = if endless and not loop.edges.can_break then: "never" else: "void"
-    return ir("while", span, ty: ty, args: [condition, loop.body])
-  if kind == "for":
-    return loop_over(~w, ~b, e: e)
-  if kind == "continue" or kind == "break":
-    loop_exit(~b, kind)
-    if b.loops == 0:
-      if b.boundary.loop:
-        return operation("escape", span, ty: "never", labels: [kind])
-      fail(~w.types, span, message: kind + " outside a loop")
-    return ir(kind, span, ty: "never")
-  if kind == "return":
-    let result = return_type(b)
-    let value = check(~w, ~b, e: e.items.at(0), want: result)
-    if result == "":
-      b.returned.push(value.ty)
-    return returning(b, value, span: span)
-  fail(~w.types, span, message: "Unsupported expression " + kind)
-  dead(span)
+  loop_exit(~b, kind)
+  if b.loops == 0:
+    if b.boundary.loop:
+      return operation("escape", span, ty: "never", labels: [expression_name(kind)])
+    fail(~w.types, span, message: expression_name(kind) + " outside a loop")
+  let exit = if kind is ExprKind::Break then: InstructionKind::Break {} else: InstructionKind::Continue {}
+  ir(exit, span, ty: "never")
+
+// Pattern nodes and handler heads need their enclosing expression.
+fn misplaced(~types: Types, e: Expr) -> IR
+  fail(~types, e.span, message: "Unsupported expression " + expression_name(e.kind))
+  dead(e.span)
 
 fn check_block(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -> IR
   let parent = b.scope
@@ -416,7 +426,7 @@ pub fn checked_field(~types: Types, value: IR, { name: String, span: Span, modul
     return dead(span)
   let field = info.fields.at(index)
   if not field.visible and info.origin >= 0 and types.graph.declarations.at(info.origin).module != module:
-    fail(~types, span, code: "access", message: "Field " + name + " is private")
+    fail(~types, span, code: DiagnosticCode::Access {}, message: "Field " + name + " is private")
   var ty = field.ty
   if field.optional:
     ty = library_type(~types, "Optional", args: [ty], span: span)
@@ -429,7 +439,7 @@ fn check_defaults(~w: World, target: Target) -> void
   let d = target.decl
   var i = 0
   for param in d.params:
-    if param.initial.kind != "missing":
+    if not (param.initial.kind is ExprKind::Missing):
       var decl = d
       decl.name = "$default"
       decl.span = param.span

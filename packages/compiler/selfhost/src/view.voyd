@@ -1,53 +1,15 @@
-//! The checked program is the only language input to the Wasm emitter.
-//! Slots and call targets are resolved, including mutable places. A runtime
-//! operation carries its specialization and field tokens explicitly.
-use src::ids::LocalSlot
+//! Public inspection records. Rebuild string categories only for a caller
+//! that requests a full checked view, keeping the Wasm host schema stable.
+use src::kinds::{ InstructionKind, instruction_name, mode_name }
+use src::program::{ IR as Instruction, Operation as CheckedOperation, ProgramCodegenView as Program }
 use src::source::Span
-use src::types::TypeInfo
+use src::types::{ TypeInfo, type_info }
 
 pub obj IR {
   kind: String, ty: String, span: Span, name: String, slot: i32,
   args: Array<IR>, labels: Array<String>, types: Array<String>,
   row: Array<String>, limit: String, bits: i64
 }
-
-pub fn ir(kind: String, span: Span, {
-  ty: String = "void", name: String = "", slot: i32 = -1, bits: i64 = 0i64,
-  args: Array<IR> = [], labels: Array<String> = [], types: Array<String> = []
-}) -> IR
-  IR { kind, ty, span, name, slot, args, labels, types, bits, row: [], limit: "" }
-
-pub fn unit(span: Span) -> IR = ir("literal", span)
-
-pub fn dead(span: Span) -> IR = ir("unreachable", span, ty: "never")
-
-pub fn operation(op: String, span: Span, {
-  ty: String, args: Array<IR> = [], labels: Array<String> = [],
-  types: Array<String> = [], target: i32 = -1
-}) -> IR
-  ir("runtime", span, ty: ty, name: op, args: args, labels: labels, types: types, slot: target)
-
-pub fn sequence(items: Array<IR>, span: Span) -> IR
-  if items.len() == 0:
-    return unit(span)
-  if items.len() == 1:
-    return items.at(0)
-  ir("block", span, ty: items.at(items.len() - 1).ty, args: items)
-
-pub fn get_slot(span: Span, slot: LocalSlot, { ty: String }) -> IR
-  ir("get", span, ty: ty, slot: slot.index)
-
-pub fn set_slot(slot: LocalSlot, value: IR) -> IR
-  ir("set", value.span, slot: slot.index, args: [value])
-
-pub fn read_place(place: IR, ty: String) -> IR
-  operation("read", place.span, ty: ty, args: [place])
-
-pub fn project(value: IR, field: String, { ty: String, span: Span }) -> IR
-  operation("field", span, ty: ty, args: [value], labels: [field])
-
-pub fn select(condition: IR, span: Span, { yes: IR, no: IR, ty: String }) -> IR
-  ir("if", span, ty: ty, args: [condition, yes, no])
 
 pub obj FunctionView {
   id: String, name: String, exports: Array<String>, span: Span,
@@ -77,3 +39,43 @@ pub obj ProgramCodegenView {
   functions: Array<FunctionView>, types: Array<TypeInfo>, tests: Array<TestInfo>, tables: Array<DispatchTable>, operations: Array<Operation>,
   requirements: Array<EntryRequirements>
 }
+
+pub fn public_program(program: Program) -> ProgramCodegenView
+  var types = Array<TypeInfo>(capacity: program.types.len())
+  for info in program.types:
+    types.push(type_info(info))
+  var functions = Array<FunctionView>(capacity: program.functions.len())
+  for f in program.functions:
+    functions.push(FunctionView {
+      id: f.id, name: f.name, exports: f.exports, span: f.span, params: f.params,
+      locals: f.locals, result: f.result, effects: f.effects, suspending: f.suspending,
+      body: instruction(f.body)
+    })
+  ProgramCodegenView {
+    functions, types, tests: program.tests, tables: program.tables, operations: public_operations(program.operations),
+    requirements: program.requirements
+  }
+
+fn instruction(node: Instruction) -> IR
+  var args = Array<IR>(capacity: node.args.len())
+  for child in node.args:
+    args.push(instruction(child))
+  // The declared storage type guides promotion only inside the compiler.
+  let types = if node.kind is InstructionKind::Runtime and node.name == "cell" then: Array<String>() else: node.types
+  IR {
+    kind: instruction_name(node.kind), name: node.name, ty: node.ty, span: node.span, slot: node.slot,
+    bits: node.bits, args, labels: node.labels, types, row: node.row, limit: node.limit
+  }
+
+pub fn public_operation(op: CheckedOperation) -> Operation
+  Operation {
+    id: op.id, label: op.label, effect: op.effect, params: op.params, result: op.result,
+    mutable: op.mutable, mode: mode_name(op.mode), external: op.external, effects: op.effects,
+    ports: public_operations(op.ports)
+  }
+
+fn public_operations(operations: Array<CheckedOperation>) -> Array<Operation>
+  var items = Array<Operation>(capacity: operations.len())
+  for op in operations:
+    items.push(public_operation(op))
+  items

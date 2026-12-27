@@ -1,10 +1,11 @@
 //! Refinements attach to a binding, not its spelling. A write through a
 //! wider loan ends the refinement. An exiting arm cannot affect its siblings.
 use src::context::{ Body, Local, binding }
+use src::kinds::{ ExprKind, InstructionKind, TypeKind }
 use src::source::{ Span, has_name }
-use src::syntax::Expr
+use src::tree::Expr
 use src::types::{ Types, compound, describe }
-use src::view::IR
+use src::program::IR
 
 // A declaration span survives lifting into a prompt even though its slot
 // number changes. The log contains only writes on the current path.
@@ -72,16 +73,16 @@ pub fn tracked(types: Types, b: Body, { local: Local }) -> bool
   // Keep recording writes on a loop's second pass, even when a back
   // edge already erased the initial callback or variant.
   let kind = describe(types, declared(b, local)).kind
-  kind == "fn" or kind == "union"
+  kind is TypeKind::Function or kind is TypeKind::Union
 
 pub fn forget(~b: Body, types: Types, { index: i32 }) -> void
   if index >= 0 and tracked(types, b, local: b.vars.at(index)):
     invalidate(~b, b.vars.at(index).span)
 
 pub fn changed_by(e: Expr, name: String) -> bool
-  if e.kind == "loan" or e.kind == "assign":
+  if e.kind is ExprKind::Loan or e.kind is ExprKind::Assign:
     let dest = e.items.at(0)
-    if dest.kind == "name" and dest.name == name:
+    if dest.kind is ExprKind::Name and dest.name == name:
       return true
   for item in e.items:
     if changed_by(item, name):
@@ -89,7 +90,7 @@ pub fn changed_by(e: Expr, name: String) -> bool
   false
 
 pub fn narrow_test(~types: Types, ~b: Body, { condition: Expr, test: IR, truth: bool = true }) -> void
-  if condition.kind != "is" and condition.kind != "unary" and condition.kind != "binary":
+  if not (condition.kind is ExprKind::Is) and not (condition.kind is ExprKind::Unary) and not (condition.kind is ExprKind::Binary):
     return
   let vars = b.vars
   var i = 0
@@ -99,7 +100,7 @@ pub fn narrow_test(~types: Types, ~b: Body, { condition: Expr, test: IR, truth: 
     if binding(b, local.name) != index:
       continue
     let info = describe(types, local.ty)
-    if info.kind != "union":
+    if not (info.kind is TypeKind::Union):
       continue
     var remaining = Array<String>()
     for id in info.variants:
@@ -112,11 +113,11 @@ pub fn narrow_test(~types: Types, ~b: Body, { condition: Expr, test: IR, truth: 
     b.vars.push(narrowed)
 
 fn possible(condition: Expr, test: IR, { local: Local, id: String, truth: bool, guards: Array<Guard> }) -> bool
-  if condition.kind == "is" and condition.items.at(0).kind == "name" and condition.items.at(0).name == local.name:
+  if condition.kind is ExprKind::Is and condition.items.at(0).kind is ExprKind::Name and condition.items.at(0).name == local.name:
     return test.labels.len() == 0 or has_name(test.labels, id) == truth
-  if condition.kind == "unary" and condition.name == "not" and test.args.len() > 0:
+  if condition.kind is ExprKind::Unary and condition.name == "not" and test.args.len() > 0:
     return possible(condition.items.at(0), test.args.at(0), local: local, id: id, truth: not truth, guards: guards)
-  if condition.kind == "binary" and (condition.name == "and" or condition.name == "or") and test.kind == "if":
+  if condition.kind is ExprKind::Binary and (condition.name == "and" or condition.name == "or") and test.kind is InstructionKind::If:
     let both = condition.name == "and"
     var left = possible(condition.items.at(0), test.args.at(0), local: local, id: id, truth: truth, guards: guards)
     for guard in guards:

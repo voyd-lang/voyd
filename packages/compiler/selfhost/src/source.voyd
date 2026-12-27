@@ -36,16 +36,6 @@ pub fn origin(file: String) -> Span = Span { file, start: 0, end: 0 }
 pub fn through(first: Span, last: Span) -> Span
   Span { file: first.file, start: first.start, end: last.end }
 
-pub fn error(span: Span, { code: String, message: String, expected_end?: String }) -> Diagnostic
-  var phase = "type"
-  if code == "parse" or prefix(code, "parse."):
-    phase = "parse"
-  if code == "resolve" or prefix(code, "resolve."):
-    phase = "resolve"
-  if code == "emit" or prefix(code, "emit."):
-    phase = "emit"
-  Diagnostic { code, phase, message, span, severity: "error", expectedEnd: expected_end }
-
 pub fn prefix(text: String, head: String) -> bool
   if text.byte_len() < head.byte_len():
     return false

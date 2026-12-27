@@ -1,5 +1,6 @@
 //! Link a checked program and its reachable runtime into a WasmGC module.
 //! Provisional function indices become final once all calls are known.
+use src::diagnostics::{ Issue, public_diagnostics }
 use src::runtime_symbols::{ rt_array_append, rt_array_set_local, rt_at, rt_record_field, rt_resume_state }
 use src::runtime_schema::{ external_stub, project_signature, update_signature, dispatch_tables,
   target_table, resume_table, project_table, update_table, table_offset }
@@ -16,19 +17,19 @@ use src::optimize::optimize_functions
 use src::record_code::{ definitions, project_body, access_body, record_names, update_body }
 use src::resumable::{ enter, entry, resumable }
 use src::runtime_link::{ Layout, NamedFunction, link_runtime, mapped }
-use src::source::{ Compilation, Diagnostic, SourceFile, decimal }
+use src::source::{ Compilation, SourceFile, decimal }
 use src::source_map::{ WasmOffset, locations, relocate, source_map }
 use src::storage::storage
 use src::suspension::analyze_suspension
-use src::view::{ FunctionView, ProgramCodegenView }
+use src::program::{ FunctionView, ProgramCodegenView }
 use src::wasm::{ Emitter, boxed, constant, has_value, helper, local, opcode, unbox, wasm_type }
 
 pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool, sources: Array<SourceFile>, report?: Ref<Array<Cost>> }) -> Compilation
   var view = program
-  var diagnostics = Array<Diagnostic>()
+  var diagnostics = Array<Issue>()
   let aliases = export_names(~diagnostics, runtime, functions: view.functions)
   if not diagnostics.is_empty():
-    return Compilation { success: false, wasm: "".to_bytes(), diagnostics }
+    return Compilation { success: false, wasm: "".to_bytes(), diagnostics: public_diagnostics(diagnostics) }
   let local_arrays = optimize and runtime.symbols.contains(rt_array_append("i32")) and runtime.symbols.contains(rt_array_set_local("i32"))
   optimize_functions(~view, optimize: optimize, local_arrays: local_arrays)
   let graph = analyze_suspension(~view)
@@ -86,7 +87,7 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
     else:
       function_body(~em, f, index: i, self_call: i >= functions.len() or graph.self_calls.contains(i))
     if em.diagnostics.len() > 0:
-      return Compilation { success: false, wasm: "".to_bytes(), diagnostics: em.diagnostics }
+      return Compilation { success: false, wasm: "".to_bytes(), diagnostics: public_diagnostics(em.diagnostics) }
     blob(~code, body)
     // The SDK protects fn.* frames during post-link inlining. Only
     // uninstrumented leaves without a mapped call or panic can be folded
@@ -118,7 +119,7 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
       unsigned(~indices, type_index + count + 1)
       let body = resumable(~em, f, graph: graph, token: table_start + i)
       if em.diagnostics.len() > 0:
-        return Compilation { success: false, wasm: "".to_bytes(), diagnostics: em.diagnostics }
+        return Compilation { success: false, wasm: "".to_bytes(), diagnostics: public_diagnostics(em.diagnostics) }
       blob(~code, body)
       relocate(~em.locations, WasmOffset { index: code.len() })
     i += 1

@@ -1,7 +1,8 @@
-use src::lexer::Token
-use src::source::{ Diagnostic, Span, error, through }
+use src::diagnostics::{ DiagnosticCode, Issue, error }
+use src::lexer::{ Token, TokenKind, matches_spelling }
+use src::source::{ Span, through }
 
-pub obj Cursor { tokens: Array<Token>, pos: i32, split: i32, diagnostics: Array<Diagnostic>, depth: i32 }
+pub obj Cursor { tokens: Array<Token>, pos: i32, split: i32, diagnostics: Array<Issue>, depth: i32 }
 
 pub fn look(p: Cursor, by: i32) -> Token
   let index = p.pos + by
@@ -27,7 +28,7 @@ pub fn at(p: Cursor, value: String) -> bool
   if done(p):
     return false
   let item = current(p)
-  item.text == value and item.kind != "piece" and item.kind != "quoted"
+  item.text == value and matches_spelling(item.kind)
 
 pub fn newline(p: Cursor) -> bool
   p.pos == 0 or p.tokens.at(p.pos).line > p.tokens.at(p.pos - 1).line
@@ -35,7 +36,7 @@ pub fn newline(p: Cursor) -> bool
 pub fn follows(p: Cursor, value: String) -> bool
   not newline(p) and at(p, value)
 
-pub fn report(~p: Cursor, span: Span, { message: String, code: String = "parse", expected_end?: String }) -> void
+pub fn report(~p: Cursor, span: Span, { message: String, code: DiagnosticCode = DiagnosticCode::Parse {}, expected_end?: String }) -> void
   if p.diagnostics.len() == 0:
     p.diagnostics.push(error(span, code: code, message: message, expected_end: expected_end))
 
@@ -98,10 +99,10 @@ pub fn continuation(~p: Cursor, operator: Token, { indent: i32 = operator.indent
 
 pub fn identifier(~p: Cursor) -> String
   let t = current(p)
-  if t.kind != "word" and t.kind != "quoted":
+  if not (t.kind is TokenKind::Word) and not (t.kind is TokenKind::Quoted):
     unexpected(~p, "Expected a name")
     return ""
-  if t.kind == "quoted" and t.text.contains("::"):
+  if t.kind is TokenKind::Quoted and t.text.contains("::"):
     unexpected(~p, "An individual name cannot contain a path separator")
     return ""
   advance(~p).text
@@ -125,7 +126,7 @@ pub fn enter(~p: Cursor) -> bool
     return false
   if p.depth >= 256:
     let span = current(p).span
-    report(~p, span, code: "parse.depth", message: "Syntax nesting exceeds 256 levels")
+    report(~p, span, code: DiagnosticCode::ParseDepth {}, message: "Syntax nesting exceeds 256 levels")
     return false
   p.depth += 1
   true

@@ -1,38 +1,40 @@
 //! Path-sensitive checks for one-shot continuations. A live path has
 //! either not resumed (1), resumed already (2), or joined both states (3).
 //! A tail call, return or resolved never-producing call removes a path.
+use src::diagnostics::DiagnosticCode
+use src::kinds::{ ContinuationMode, ExprKind, InstructionKind, mode_name }
 use src::source::{ Span, has_name }
-use src::syntax::Expr
+use src::tree::Expr
 use src::types::{ Types, fail }
-use src::view::IR
+use src::program::IR
 
 obj Flow {
-  mode: String, mutable: Array<String>, exits: Dict<i32, i32>,
+  mode: ContinuationMode, mutable: Array<String>, exits: Dict<i32, i32>,
   breaks: i32, continues: i32, calls: Dict<i32, i32>
 }
 
-pub fn check_clause(~types: Types, arm: Expr, { body: IR }) -> void
+pub fn check_clause(~types: Types, arm: Expr, { body: IR, mode: ContinuationMode }) -> void
   let handle = arm.items.at(0)
   var flow = Flow {
-    mode: handle.name, mutable: [], exits: Dict<i32, i32>(), breaks: 0,
+    mode, mutable: [], exits: Dict<i32, i32>(), breaks: 0,
     continues: 0, calls: Dict<i32, i32>()
   }
   var i = 1
   while i + 1 < arm.items.len():
     let param = arm.items.at(i)
-    if param.kind == "var":
+    if param.kind is ExprKind::Var:
       flow.mutable.push(param.name)
     i += 1
   collect(~flow, body)
   let remaining = visit(~types, ~flow, e: arm.items.at(i), paths: 1, final: true)
-  if flow.mode == "tail" and remaining != 0:
-    fail(~types, handle.span, code: "effect", message: "Every normal path must end with tail. Call tail on every path")
+  if flow.mode is ContinuationMode::Tail and remaining != 0:
+    fail(~types, handle.span, code: DiagnosticCode::Effect {}, message: "Every normal path must end with tail. Call tail on every path")
 
 fn collect(~flow: Flow, value: IR) -> void
   // Control transfers generated for a delimited scope have the same
   // span as the whole expression. They only exit on one branch. The
   // syntax walk handles transfers and joins, so collect only calls.
-  let call = value.kind == "call" or (value.kind == "runtime" and value.name != "escape")
+  let call = value.kind is InstructionKind::Call or (value.kind is InstructionKind::Runtime and value.name != "escape")
   if call and value.ty == "never":
     flow.exits[value.span.start] = value.span.end
   for child in value.args:
@@ -42,7 +44,7 @@ fn join(a: i32, b: i32) -> i32
   if a == b or b == 0 then: a else: if a == 0 then: b else: 3
 
 fn expired(~types: Types, span: Span) -> void
-  fail(~types, span, code: "access", message: "A mutable operation argument cannot be accessed after resume")
+  fail(~types, span, code: DiagnosticCode::Access {}, message: "A mutable operation argument cannot be accessed after resume")
 
 fn visit(~types: Types, ~flow: Flow, { e: Expr, paths: i32, final: bool = false }) -> i32
   if types.diagnostics.len() > 0:
@@ -55,41 +57,41 @@ fn visit(~types: Types, ~flow: Flow, { e: Expr, paths: i32, final: bool = false 
 fn walk(~types: Types, ~flow: Flow, { e: Expr, paths: i32, final: bool }) -> i32
   var state = paths
   let kind = e.kind
-  if kind == "name":
+  if kind == ExprKind::Name {}:
     if e.name == "tail" or e.name == "resume":
-      fail(~types, e.span, code: "effect", message: "A continuation cannot escape its handler")
+      fail(~types, e.span, code: DiagnosticCode::Effect {}, message: "A continuation cannot escape its handler")
     if state >= 2 and has_name(flow.mutable, e.name):
       expired(~types, e.span)
     return state
-  if kind == "lambda":
+  if kind == ExprKind::Lambda {}:
     captures(~types, e, inputs: flow.mutable, consumed: state >= 2, nested: false)
     return state
-  if kind == "return" or kind == "propagate":
-    state = visit(~types, ~flow, e: e.items.at(0), paths: state, final: kind == "return")
-    if state != 0 and flow.mode == "tail":
-      fail(~types, e.span, code: "effect", message: "Cannot return without calling tail")
-    return if kind == "return" then: 0 else: state
-  if kind == "break":
+  if kind == ExprKind::Return {} or kind == ExprKind::Propagate {}:
+    state = visit(~types, ~flow, e: e.items.at(0), paths: state, final: kind == ExprKind::Return {})
+    if state != 0 and flow.mode is ContinuationMode::Tail:
+      fail(~types, e.span, code: DiagnosticCode::Effect {}, message: "Cannot return without calling tail")
+    return if kind == ExprKind::Return {} then: 0 else: state
+  if kind == ExprKind::Break {}:
     flow.breaks = join(flow.breaks, state)
     return 0
-  if kind == "continue":
+  if kind == ExprKind::Continue {}:
     flow.continues = join(flow.continues, state)
     return 0
-  if kind == "if":
+  if kind == ExprKind::If {}:
     var i = 0
     var result = 0
     while i + 1 < e.items.len():
       let test = e.items.at(i)
       state = visit(~types, ~flow, e: test, paths: state)
-      let yes = if test.kind == "bool" and test.name == "false" then: 0 else: state
+      let yes = if test.kind is ExprKind::Boolean and test.name == "false" then: 0 else: state
       result = join(result, visit(~types, ~flow, e: e.items.at(i + 1), paths: yes, final: final))
-      if test.kind == "bool" and test.name == "true":
+      if test.kind is ExprKind::Boolean and test.name == "true":
         state = 0
       i += 2
     if i < e.items.len():
       state = visit(~types, ~flow, e: e.items.at(i), paths: state, final: final)
     return join(result, state)
-  if kind == "match":
+  if kind == ExprKind::Match {}:
     state = visit(~types, ~flow, e: e.items.at(0), paths: state)
     var i = 2
     var result = 0
@@ -97,10 +99,10 @@ fn walk(~types: Types, ~flow: Flow, { e: Expr, paths: i32, final: bool }) -> i32
       result = join(result, visit(~types, ~flow, e: e.items.at(i), paths: state, final: final))
       i += 2
     return result
-  if kind == "for" or kind == "while":
+  if kind == ExprKind::For {} or kind == ExprKind::While {}:
     let last = e.items.len() - 1
     let test = e.items.at(last - 1)
-    if kind == "for":
+    if kind == ExprKind::For {}:
       state = visit(~types, ~flow, e: test, paths: state)
     let outer_break = flow.breaks
     let outer_continue = flow.continues
@@ -110,11 +112,11 @@ fn walk(~types: Types, ~flow: Flow, { e: Expr, paths: i32, final: bool }) -> i32
     var exit = 0
     while state != previous:
       previous = state
-      if kind == "while":
+      if kind == ExprKind::While {}:
         state = visit(~types, ~flow, e: test, paths: state)
-      if test.kind != "bool" or test.name != "true":
+      if not (test.kind is ExprKind::Boolean) or test.name != "true":
         exit = join(exit, state)
-      if test.kind == "bool" and test.name == "false":
+      if test.kind is ExprKind::Boolean and test.name == "false":
         state = 0
       let next = visit(~types, ~flow, e: e.items.at(last), paths: state)
       state = join(previous, join(next, flow.continues))
@@ -122,7 +124,7 @@ fn walk(~types: Types, ~flow: Flow, { e: Expr, paths: i32, final: bool }) -> i32
     flow.breaks = outer_break
     flow.continues = outer_continue
     return exit
-  if kind == "try":
+  if kind == ExprKind::Try {}:
     state = visit(~types, ~flow, e: e.items.at(0), paths: state, final: final)
     var i = 1
     while i < e.items.len():
@@ -133,9 +135,9 @@ fn walk(~types: Types, ~flow: Flow, { e: Expr, paths: i32, final: bool }) -> i32
         captures(~types, arm.items.at(arm.items.len() - 1), inputs: flow.mutable, consumed: true, nested: true)
       i += 1
     return state
-  if kind == "call":
+  if kind == ExprKind::Call {}:
     let callee = e.items.at(0)
-    let direct = callee.kind == "name" and (callee.name == "tail" or callee.name == "resume")
+    let direct = callee.kind is ExprKind::Name and (callee.name == "tail" or callee.name == "resume")
     if not direct:
       state = visit(~types, ~flow, e: callee, paths: state)
     var i = 1
@@ -143,7 +145,7 @@ fn walk(~types: Types, ~flow: Flow, { e: Expr, paths: i32, final: bool }) -> i32
     while i < e.items.len():
       let arg = e.items.at(i)
       state = visit(~types, ~flow, e: arg, paths: state)
-      if arg.kind == "loan" and has_name(flow.mutable, arg.items.at(0).name):
+      if arg.kind is ExprKind::Loan and has_name(flow.mutable, arg.items.at(0).name):
         held = true
       i += 1
     if held and state >= 2:
@@ -151,27 +153,27 @@ fn walk(~types: Types, ~flow: Flow, { e: Expr, paths: i32, final: bool }) -> i32
     if not direct:
       flow.calls[e.span.start] = state
       return state
-    if callee.name != flow.mode:
-      fail(~types, callee.span, code: "effect", message: "This clause only binds " + flow.mode)
-    if flow.mode == "tail":
+    if callee.name != mode_name(flow.mode):
+      fail(~types, callee.span, code: DiagnosticCode::Effect {}, message: "This clause only binds " + mode_name(flow.mode))
+    if flow.mode is ContinuationMode::Tail:
       if not final:
-        fail(~types, e.span, code: "effect", message: "Calling tail must be the final action")
+        fail(~types, e.span, code: DiagnosticCode::Effect {}, message: "Calling tail must be the final action")
       return 0
     if state >= 2:
-      fail(~types, e.span, code: "effect", message: "A continuation cannot resume twice")
+      fail(~types, e.span, code: DiagnosticCode::Effect {}, message: "A continuation cannot resume twice")
     return if state == 0 then: 0 else: 2
-  if kind == "binary" and has_name(["and", "or", "??"], e.name):
+  if kind == ExprKind::Binary {} and has_name(["and", "or", "??"], e.name):
     state = visit(~types, ~flow, e: e.items.at(0), paths: state)
     return join(state, visit(~types, ~flow, e: e.items.at(1), paths: state))
   var i = 0
   for child in e.items:
     i += 1
-    let last = final and (kind == "block" or kind == "with") and i == e.items.len()
+    let last = final and (kind == ExprKind::Block {} or kind == ExprKind::With {}) and i == e.items.len()
     state = visit(~types, ~flow, e: child, paths: state, final: last)
   state
 
 fn after_resume(flow: Flow, e: Expr, { name: String }) -> bool
-  if e.kind == "call" and e.items.at(0).name == name and (flow.calls[e.span.start] ?? 0) >= 2:
+  if e.kind is ExprKind::Call and e.items.at(0).name == name and (flow.calls[e.span.start] ?? 0) >= 2:
     return true
   for child in e.items:
     if after_resume(flow, child, name: name):
@@ -179,9 +181,9 @@ fn after_resume(flow: Flow, e: Expr, { name: String }) -> bool
   false
 
 fn captures(~types: Types, e: Expr, { inputs: Array<String>, consumed: bool, nested: bool }) -> void
-  if e.kind == "name":
+  if e.kind is ExprKind::Name:
     if not nested and (e.name == "tail" or e.name == "resume"):
-      fail(~types, e.span, code: "effect", message: "A closure cannot capture a continuation")
+      fail(~types, e.span, code: DiagnosticCode::Effect {}, message: "A closure cannot capture a continuation")
     if consumed and has_name(inputs, e.name):
       expired(~types, e.span)
   for child in e.items:

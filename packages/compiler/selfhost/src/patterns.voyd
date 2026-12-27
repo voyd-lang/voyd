@@ -1,32 +1,35 @@
 //! Compile each pattern into guarded projections. Coverage works on the
 //! same tests used for execution, including tests below a tuple or object.
 use src::context::{ Body, World, binding, declare_local, save }
+use src::diagnostics::DiagnosticCode
 use src::flow::{ changed, checkpoint, declared, merge_paths, restore }
 use src::joins::join_values
+use src::kinds::{ ExprKind, InstructionKind, TypeKind }
 use src::literals::numeric_hint
 use src::names::encode_label
 use src::semantics::{ check, checked_field }
 use src::source::{ Span, decimal, has_name }
-use src::syntax::Expr
+use src::tree::Expr
 use src::type_text::type_text
 use src::types::{ compound, describe, fail, field_index }
 use src::variants::{ shape, variant }
-use src::view::{ IR, dead, ir, operation, select, sequence }
+use src::program::{ IR, dead, ir, operation, select, sequence }
 
 obj Tag { path: String, options: Array<String>, choice: String }
 obj Arm { tags: Array<Tag>, tests: Array<IR>, setup: Array<IR> }
 
 fn plan(~w: World, ~b: Body, ~arm: Arm, { pattern: Expr, value: IR, path: String, original: String = "" }) -> void
-  if pattern.kind == "else":
+  let kind = pattern.kind
+  if kind == ExprKind::Else {}:
     return
-  if pattern.kind == "bind":
+  if kind == ExprKind::Bind {}:
     bind(~w, ~b, ~arm, name: pattern.name, value: value, span: pattern.span)
     return
   var current = value
-  if pattern.kind == "variant" and pattern.name != "":
+  if kind == ExprKind::Variant {} and pattern.name != "":
     let name = variant(~w.types, b, ty: value.ty, name: pattern.name, span: pattern.span, original: original)
     if name == "":
-      fail(~w.types, pattern.span, code: "match", message: "Unexpected pattern " + pattern.name + " for " + type_text(value.ty))
+      fail(~w.types, pattern.span, code: DiagnosticCode::Match {}, message: "Unexpected pattern " + pattern.name + " for " + type_text(value.ty))
       return
     let options = describe(w.types, shape(w.types, value.ty)).variants
     if not options.is_empty():
@@ -34,24 +37,25 @@ fn plan(~w: World, ~b: Body, ~arm: Arm, { pattern: Expr, value: IR, path: String
       arm.tests.push(operation("is", pattern.span, ty: "bool", args: [value], labels: [name], types: options))
     current.ty = name
   let info = describe(w.types, shape(w.types, current.ty))
-  if pattern.kind == "variant" and pattern.name == "" and info.kind != "record" and info.kind != "object" and info.name != "#intersection":
-    fail(~w.types, pattern.span, code: "match", message: "Expected a record or object for this pattern")
+  if kind == ExprKind::Variant {} and pattern.name == "" and not (info.kind is TypeKind::Record) and
+    not (info.kind is TypeKind::Object) and info.name != "#intersection":
+    fail(~w.types, pattern.span, code: DiagnosticCode::Match {}, message: "Expected a record or object for this pattern")
     return
-  if pattern.kind == "tuple" and (info.kind != "tuple" or pattern.items.len() != info.fields.len()):
-    fail(~w.types, pattern.span, code: "match", message: "Tuple pattern does not match " + type_text(current.ty))
+  if kind == ExprKind::Tuple {} and (not (info.kind is TypeKind::Tuple) or pattern.items.len() != info.fields.len()):
+    fail(~w.types, pattern.span, code: DiagnosticCode::Match {}, message: "Tuple pattern does not match " + type_text(current.ty))
     return
   if pattern.annotation != "":
     bind(~w, ~b, ~arm, name: pattern.annotation, value: current, span: pattern.span)
   var fields = Array<String>()
   var i = 0
   for part in pattern.items:
-    let key = if pattern.kind == "tuple" then: decimal(i) else: pattern.labels.at(i)
+    let key = if kind == ExprKind::Tuple {} then: decimal(i) else: pattern.labels.at(i)
     if has_name(fields, key):
-      fail(~w.types, part.span, code: "match", message: "Duplicate pattern field " + key)
+      fail(~w.types, part.span, code: DiagnosticCode::Match {}, message: "Duplicate pattern field " + key)
       return
     fields.push(key)
     if field_index(info, key) < 0:
-      fail(~w.types, part.span, code: "match", message: "Unknown field " + key + " on " + type_text(current.ty))
+      fail(~w.types, part.span, code: DiagnosticCode::Match {}, message: "Unknown field " + key + " on " + type_text(current.ty))
       return
     let field = checked_field(~w.types, current, name: key, span: part.span, module: b.module)
     plan(~w, ~b, ~arm, pattern: part, value: field, path: path + "." + encode_label(key))
@@ -61,7 +65,7 @@ fn bind(~w: World, ~b: Body, ~arm: Arm, { name: String, value: IR, span: Span })
   if name == "_":
     return
   if binding(b, name) >= b.scope:
-    fail(~w.types, span, code: "match", message: "Duplicate pattern binding " + name)
+    fail(~w.types, span, code: DiagnosticCode::Match {}, message: "Duplicate pattern binding " + name)
     return
   arm.setup.push(declare_local(~w, ~b, name: name, ty: value.ty, span: span, value: value, mutable: false))
 
@@ -106,8 +110,8 @@ fn missing(rows: Array<Array<Tag>>) -> String
   ""
 
 fn guard(arm: Arm, span: Span) -> IR
-  var test = ir("literal", span, ty: "bool", name: "true")
-  let no = ir("literal", span, ty: "bool", name: "false")
+  var test = ir(InstructionKind::Literal {}, span, ty: "bool", name: "true")
+  let no = ir(InstructionKind::Literal {}, span, ty: "bool", name: "false")
   var i = arm.tests.len() - 1
   while i >= 0:
     let item = arm.tests.at(i)
@@ -119,7 +123,7 @@ pub fn match_cases(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }
   let subject = e.items.at(0)
   let source = check(~w, ~b, e: subject)
   let info = describe(w.types, shape(w.types, source.ty))
-  let subject_index = if subject.kind == "name" then: binding(b, subject.name) else: -1
+  let subject_index = if subject.kind is ExprKind::Name then: binding(b, subject.name) else: -1
   let original = if subject_index < 0 then: source.ty else: declared(b, b.vars.at(subject_index))
   var setup = Array<IR>()
   let stored = save(~b, ~setup, value: source)
@@ -147,7 +151,7 @@ pub fn match_cases(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }
     var arm = Arm { tags: [], tests: [], setup: [] }
     var narrowed = ""
     var input = stored
-    if info.kind == "union" and not rows.is_empty() and (pattern.kind == "else" or pattern.kind == "bind"):
+    if info.kind is TypeKind::Union and not rows.is_empty() and (pattern.kind is ExprKind::Else or pattern.kind is ExprKind::Bind):
       // A preceding nested pattern may leave some of a variant unhandled.
       // Give the fallback and its binding the uncovered alternatives.
       var remaining = Array<String>()
@@ -162,7 +166,7 @@ pub fn match_cases(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }
       return dead(e.span)
     if arm.tags.len() > 0 and arm.tags.at(0).path == "":
       narrowed = arm.tags.at(0).choice
-    if narrowed != "" and subject.kind == "name":
+    if narrowed != "" and subject.kind is ExprKind::Name:
       let index = binding(b, subject.name)
       if index >= 0 and index < start:
         var local = b.vars.at(index)
@@ -181,7 +185,7 @@ pub fn match_cases(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }
   merge_paths(~b, writes)
   let gap = missing(rows)
   if gap != "":
-    fail(~w.types, e.span, code: "match", message: "Non-exhaustive match. Missing " + gap)
+    fail(~w.types, e.span, code: DiagnosticCode::Match {}, message: "Non-exhaustive match. Missing " + gap)
   if ty == "":
     ty = join_values(~w, ~b, ~values, span: e.span)
   var result = dead(e.span)

@@ -6,7 +6,7 @@ The seed also provides tooling. [Analysis](../../packages/compiler/src/analysis.
 
 ## Obligations of semantics
 
-The checked program is the full language input to the backend. See `ProgramCodegenView` in [Voyd](../../packages/compiler/selfhost/src/view.voyd) and [TypeScript](../../packages/compiler/src/semantics/codegen-view/index.ts).
+The checked program is the full language input to the backend. See `ProgramCodegenView` in [Voyd](../../packages/compiler/selfhost/src/program.voyd) and [TypeScript](../../packages/compiler/src/semantics/codegen-view/index.ts).
 
 - Resolve names and visibility, check generic constraints, prove exhaustiveness, select overloads and prepare arguments in written order. Explicit defaults apply at the call site.
 - Infer effect requirements through recursive calls and check them against exported signatures. Resolve trait dispatch, scoped handlers and continuations. Each operation carries a stable identity and signature.

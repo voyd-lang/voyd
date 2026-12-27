@@ -1,5 +1,6 @@
 //! Fixed-arity helpers consume native lanes. Keep erased inputs legal:
 //! the numeric helpers also accept an ordinary boxed host vector.
+use src::kinds::InstructionKind
 use src::runtime_symbols::{
   rt_array_append, rt_array_append_field, rt_array_at_ref, rt_array_get,
   rt_array_in_bounds, rt_array_lane, rt_array_op, rt_array_set_local,
@@ -16,7 +17,7 @@ use src::names::{ packed_number, scalar }
 use src::source::has_name
 use src::source_map::{ WasmOffset, mark }
 use src::storage::accessor
-use src::view::IR
+use src::program::IR
 use src::wasm::{ Emitter, boxed, checked, constant, has_value, helper, local, opcode, store, temporary, unbox }
 
 pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> bool
@@ -254,7 +255,7 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
 // item, which may replace the array or its enclosing record.
 fn append_field(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> bool
   let place = value.args.at(0)
-  if place.kind != "runtime" or place.name != "lens" or place.types.is_empty():
+  if not (place.kind is InstructionKind::Runtime) or place.name != "lens" or place.types.is_empty():
     return false
   let item = value.args.at(1)
   if not has_value(item.ty) or item.ty == "bool":
@@ -301,7 +302,7 @@ fn checked_index(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> v
   local(~out, index)
 
 fn slice_op(node: IR) -> bool
-  node.kind == "runtime" and (node.name == "string_slice_bytes" or node.name == "bytes_slice")
+  node.kind is InstructionKind::Runtime and (node.name == "string_slice_bytes" or node.name == "bytes_slice")
 
 fn numeric(em: Emitter, ty: String) -> bool
   em.meta.optimize and packed_number(ty)

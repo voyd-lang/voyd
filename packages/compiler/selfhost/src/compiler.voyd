@@ -3,6 +3,7 @@
 //! The caller supplies source text and a trusted, source-independent runtime.
 use src::binary::{ Runtime, read_runtime }
 use src::costs::Cost
+use src::diagnostics::{ is_error, public_diagnostics }
 use src::documentation::{ Documentation, document }
 use src::interfaces::{ Declaration, Interfaces, index_declarations }
 use src::linker::assemble
@@ -12,8 +13,8 @@ use src::modules::{ Request, link }
 use src::parser::{ Document, parse, reparse }
 use src::semantics::{ Analysis, analyze }
 use src::source::{ Compilation, Diagnostic, SourceFile }
-use src::syntax::Parsed
-use src::view::ProgramCodegenView
+use src::syntax::{ Parsed, parsed_file }
+use src::view::{ ProgramCodegenView, public_program }
 
 let last_document = Ref<Optional<Document>>(None {})
 
@@ -22,7 +23,7 @@ pub fn parse_file(input: SourceFile) -> Parsed
     Some { value }:
       if value.input.file == input.file:
         if value.input.source == input.source:
-          return value.parsed
+          return parsed_file(value.parsed)
         reparse(input, value, module: "src")
       else:
         parse(input, module: "src")
@@ -30,7 +31,7 @@ pub fn parse_file(input: SourceFile) -> Parsed
   if document.parsed.diagnostics.is_empty():
     last_document.update() do(~slot):
       slot = Some { value: document }
-  document.parsed
+  parsed_file(document.parsed)
 
 pub fn compile(request: Request, runtime: Bytes) -> Compilation
   let rt = read_runtime(runtime)
@@ -143,7 +144,7 @@ pub fn inspect_project(request: Request, runtime: Bytes, all_tests: bool): Sourc
   let graph = load(request, rt.library).graph
   let analysis = analyze(graph, include_tests: request.include_tests, all_tests: all_tests)
   Inspection {
-    view: analysis.view, api: analysis.api, diagnostics: analysis.diagnostics,
+    view: public_program(analysis.view), api: analysis.api, diagnostics: public_diagnostics(analysis.diagnostics),
     declarations: index_declarations(graph.declarations), sources: graph.sources
   }
 
@@ -152,11 +153,12 @@ pub fn document_project(request: Request, runtime: Bytes, namespace: String): So
   let rt = project_runtime(runtime)
   let graph = load(request, rt.library).graph
   let analysis = analyze(graph, include_tests: request.include_tests)
-  document(graph, namespace: namespace, diagnostics: analysis.diagnostics)
+  document(graph, namespace: namespace, diagnostics: public_diagnostics(analysis.diagnostics))
 
 fn build(request: Request, rt: Runtime, { analysis: Analysis, sources: Array<SourceFile>, report?: Ref<Array<Cost>> }) -> Compilation
-  if analysis.diagnostics.len() > 0 and analysis.diagnostics.at(0).severity == "error":
-    return Compilation { success: false, wasm: "".to_bytes(), diagnostics: analysis.diagnostics }
+  if analysis.diagnostics.len() > 0 and is_error(analysis.diagnostics.at(0)):
+    return Compilation { success: false, wasm: "".to_bytes(), diagnostics: public_diagnostics(analysis.diagnostics) }
   var result = assemble(analysis.view, rt, optimize: request.optimize, sources: sources, report: report)
-  result.diagnostics.extend(analysis.diagnostics)
+  if not analysis.diagnostics.is_empty():
+    result.diagnostics.extend(public_diagnostics(analysis.diagnostics))
   result

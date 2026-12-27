@@ -2,8 +2,10 @@
 //! row promises. A recursive call can discover a request after its caller
 //! has finished type checking. The same summaries supply the public ABI.
 use src::call_graph::{ Edge, Seeds, activate, body, call_edge, empty_seeds, solve, source_vertex, target_vertex }
+use src::diagnostics::DiagnosticCode
 use src::ids::{ FunctionId, ModuleId, function_id }
-use src::view::IR
+use src::kinds::{ DeclKind, InstructionKind, TypeKind }
+use src::program::IR
 use src::context::{ Target, World }
 use src::contracts::requirement_scope
 use src::effect_calls::Study
@@ -15,7 +17,7 @@ use src::modules::{ Graph, resolve, type_index }
 use src::names::{ base_name, row_spec, type_args }
 use src::operations::{ declared_row, effect_id }
 use src::source::{ has_name, prefix }
-use src::syntax::{ Decl, has_attribute }
+use src::tree::{ Decl, has_attribute }
 use src::type_text::type_text
 use src::types::{ Types, describe, fail }
 
@@ -43,7 +45,7 @@ pub fn verify_effects(~w: World, verified: Array<Summary>) -> Array<Summary>
   let solved = infer(w, ids, callbacks: callbacks, prior: prior, dependencies: sources.edges, complete: true, scoped: scoped)
   if solved is None:
     let span = w.functions.at(ids.at(0)).span
-    fail(~w.types, span, code: "effect", message: "Recursive effect inference did not converge")
+    fail(~w.types, span, code: DiagnosticCode::Effect {}, message: "Recursive effect inference did not converge")
     return []
   let study = solved ?? panic("Expected solved effects")
   if w.prompts.len() > 0 and expand_handlers(~w, study.summaries):
@@ -70,7 +72,7 @@ pub fn verify_effects(~w: World, verified: Array<Summary>) -> Array<Summary>
         continue
       let problem = unsafe_cleanup(w, effect)
       if problem != "":
-        fail(~w.types, event.span, code: "effect", message: problem)
+        fail(~w.types, event.span, code: DiagnosticCode::Effect {}, message: problem)
         return []
     fn_view.effects = checked_row(~w.types, target, summary: result)
     w.functions[i] = fn_view
@@ -98,9 +100,9 @@ fn contributors(w: World, callbacks: Set<String>) -> Sources
   graph
 
 fn visit(~graph: Sources, value: IR, { caller: FunctionId }) -> void
-  let runtime = value.kind == "runtime"
+  let runtime = value.kind is InstructionKind::Runtime
   let op = value.name
-  if value.kind == "call" or (runtime and (op == "constant" or op == "closure")):
+  if value.kind is InstructionKind::Call or (runtime and (op == "constant" or op == "closure")):
     graph.edges.push(call_edge(caller, function_id(value.slot)))
   if value.row.len() > 0 or value.limit != "":
     activate(~graph.seeds, body(caller))
@@ -196,7 +198,7 @@ fn needs_analysis(w: World) -> bool
     if row != "" and type_args(row).len() > 0:
       return true
     let info = describe(w.types, ty)
-    if info.kind == "trait" and info.origin >= 0:
+    if info.kind is TypeKind::Trait and info.origin >= 0:
       let d = w.types.graph.declarations.at(info.origin)
       if has_attribute(d, "capability") or has_attribute(d, "effect"):
         return true
@@ -208,7 +210,7 @@ fn checked_row(~types: Types, target: Target, { summary: Summary }) -> Array<Str
   let g = types.graph
   let d = target.decl
   let row = declared_row(g, d, bindings: target.bindings)
-  let limit = d.explicit_row or d.kind == "requirement"
+  let limit = d.explicit_row or d.kind is DeclKind::Requirement
   let api = exported(g, d, public: target.exports.len() > 0)
   let requirement = trait_row(types, target)
   var result = Array<String>()
@@ -221,10 +223,12 @@ fn checked_row(~types: Types, target: Target, { summary: Summary }) -> Array<Str
       result.push(external)
     let inferred = not has_name(row, id)
     if (limit and inferred and not has_name(row, "open")) or (not has_name(requirement, id) and not has_name(requirement, "open")):
-      fail(~types, event.span, code: "effect", message: "Effect " + type_text(id) + " is outside the declared effect row of " + d.name)
+      fail(~types, event.span, code: DiagnosticCode::Effect {},
+        message: "Effect " + type_text(id) + " is outside the declared effect row of " + d.name)
       return result
     if api and inferred and event.effect.input < 0:
-      fail(~types, d.name_span, code: "effect", message: "Exported function " + d.name + " must declare effect " + type_text(id))
+      fail(~types, d.name_span, code: DiagnosticCode::Effect {},
+        message: "Exported function " + d.name + " must declare effect " + type_text(id))
       return result
   result
 
@@ -237,7 +241,7 @@ fn trait_row(types: Types, target: Target) -> Array<String>
   declared_row(types.graph, req, bindings: scope)
 
 fn exported(g: Graph, d: Decl, { public: bool }) -> bool
-  if d.kind != "fn" or prefix(d.name, "$") or g.trusted.contains(d.module):
+  if not (d.kind is DeclKind::Function) or prefix(d.name, "$") or g.trusted.contains(d.module):
     return false
   if public:
     return true
@@ -251,7 +255,7 @@ fn exported(g: Graph, d: Decl, { public: bool }) -> bool
   if d.module != g.entry:
     var exposed = false
     for member in g.declarations:
-      if member.kind == "use" and member.visible and member.module == g.entry:
+      if member.kind is DeclKind::Import and member.visible and member.module == g.entry:
         let key = resolve(g, ModuleId { path: member.module }, name: member.name)
         if type_index(g, key) == owner:
           exposed = true

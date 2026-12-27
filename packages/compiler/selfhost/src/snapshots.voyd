@@ -3,9 +3,10 @@
 //! must survive. Read-only recursive components need no depth limit.
 use src::call_graph::{ Edge, activate, edge, empty_seeds, solve, synthetic }
 use src::definitions::definitions
+use src::kinds::InstructionKind
 use src::names::primitive
 use src::source::has_name
-use src::view::{ FunctionView, IR, ProgramCodegenView }
+use src::program::{ FunctionView, IR, ProgramCodegenView }
 
 obj Graph {
   edges: Array<Edge>, bases: Array<i32>, next: i32
@@ -58,12 +59,13 @@ fn connect(~graph: Graph, input: i32, { sink: i32 }) -> void
     graph.edges.push(edge(synthetic(input, functions: 0), synthetic(sink, functions: 0)))
 
 fn candidate(node: IR) -> bool
-  node.kind == "runtime" and node.name == "copy" and node.ty == node.args.at(0).ty
+  node.kind is InstructionKind::Runtime and node.name == "copy" and node.ty == node.args.at(0).ty
 
 // A sink of -1 observes its input without retaining it. Optional getters
 // have their own snapshot at the extraction boundary.
 fn visit(~graph: Graph, ~scope: Scope, { node: IR, sink: i32 }) -> void
-  if node.kind == "get":
+  let kind = node.kind
+  if kind == InstructionKind::Load {}:
     connect(~graph, scope.base + node.slot, sink: sink)
     return
   if node.args.is_empty():
@@ -75,7 +77,7 @@ fn visit(~graph: Graph, ~scope: Scope, { node: IR, sink: i32 }) -> void
     connect(~graph, id, sink: if immutable(~scope, node.args.at(0)) then: sink else: 0)
     receiver = id
   else:
-    if node.kind == "runtime":
+    if kind == InstructionKind::Runtime {}:
       if node.name == "field":
         receiver = if primitive(node.ty) then: -1 else: sink
       else:
@@ -85,28 +87,29 @@ fn visit(~graph: Graph, ~scope: Scope, { node: IR, sink: i32 }) -> void
   for arg in node.args:
     i += 1
     var dest = 0
-    if node.kind == "call":
+    if kind == InstructionKind::Call {}:
       dest = graph.bases.at(node.slot) + i
-    if node.kind == "set":
+    if kind == InstructionKind::Store {}:
       dest = scope.base + node.slot
-    if node.kind == "block":
+    if kind == InstructionKind::Block {}:
       dest = if i == node.args.len() - 1 then: sink else: -1
-    if node.kind == "if":
+    if kind == InstructionKind::If {}:
       dest = if i == 0 then: -1 else: sink
-    if node.kind == "runtime" and i == 0:
+    if kind == InstructionKind::Runtime {} and i == 0:
       dest = receiver
     visit(~graph, ~scope, node: arg, sink: dest)
 
 // A parameter is protected by its caller. Never borrow a writable place
 // even when all its consumers only read, since a later argument can write.
 fn immutable(~scope: Scope, node: IR) -> bool
+  let kind = node.kind
   if node.ty == "never":
     return true
-  if node.kind == "if":
+  if kind == InstructionKind::If {}:
     return immutable(~scope, node.args.at(1)) and immutable(~scope, node.args.at(2))
-  if node.kind == "block" and not node.args.is_empty():
+  if kind == InstructionKind::Block {} and not node.args.is_empty():
     return immutable(~scope, node.args.at(node.args.len() - 1))
-  if node.kind == "get":
+  if kind == InstructionKind::Load {}:
     if node.ty == "$place":
       return false
     if node.slot < scope.params:
@@ -115,12 +118,12 @@ fn immutable(~scope: Scope, node: IR) -> bool
       scope.stable[node.slot] = false
       match scope.definitions[node.slot]
         Some { value }:
-          if value.kind != "unreachable":
+          if not (value.kind is InstructionKind::Unreachable):
             let stable = immutable(~scope, value)
             scope.stable[node.slot] = stable
         None: void
     return scope.stable[node.slot] ?? false
-  if node.kind != "runtime":
+  if kind != InstructionKind::Runtime {}:
     return false
   node.name == "copy" or ((node.name == "field" or node.name == "array_item") and immutable(~scope, node.args.at(0)))
 

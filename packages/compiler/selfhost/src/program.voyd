@@ -1,0 +1,69 @@
+//! The checked program is the only language input to the Wasm emitter.
+//! Slots and call targets are resolved, including mutable places. A runtime
+//! operation carries its specialization and field tokens explicitly.
+use src::ids::LocalSlot
+use src::kinds::{ ContinuationMode, InstructionKind }
+use src::source::Span
+use src::types::TypeDescriptor
+use src::view::{ DispatchTable, EntryRequirements, TestInfo }
+
+pub obj IR {
+  kind: InstructionKind, ty: String, span: Span, name: String, slot: i32,
+  args: Array<IR>, labels: Array<String>, types: Array<String>,
+  row: Array<String>, limit: String, bits: i64
+}
+
+pub fn ir(kind: InstructionKind, span: Span, {
+  ty: String = "void", name: String = "", slot: i32 = -1, bits: i64 = 0i64,
+  args: Array<IR> = [], labels: Array<String> = [], types: Array<String> = []
+}) -> IR
+  IR { kind, ty, span, name, slot, args, labels, types, bits, row: [], limit: "" }
+
+pub fn unit(span: Span) -> IR = ir(InstructionKind::Literal {}, span)
+
+pub fn dead(span: Span) -> IR = ir(InstructionKind::Unreachable {}, span, ty: "never")
+
+pub fn operation(op: String, span: Span, {
+  ty: String, args: Array<IR> = [], labels: Array<String> = [],
+  types: Array<String> = [], target: i32 = -1
+}) -> IR
+  ir(InstructionKind::Runtime {}, span, ty: ty, name: op, args: args, labels: labels, types: types, slot: target)
+
+pub fn sequence(items: Array<IR>, span: Span) -> IR
+  if items.len() == 0:
+    return unit(span)
+  if items.len() == 1:
+    return items.at(0)
+  ir(InstructionKind::Block {}, span, ty: items.at(items.len() - 1).ty, args: items)
+
+pub fn get_slot(span: Span, slot: LocalSlot, { ty: String }) -> IR
+  ir(InstructionKind::Load {}, span, ty: ty, slot: slot.index)
+
+pub fn set_slot(slot: LocalSlot, value: IR) -> IR
+  ir(InstructionKind::Store {}, value.span, slot: slot.index, args: [value])
+
+pub fn read_place(place: IR, ty: String) -> IR
+  operation("read", place.span, ty: ty, args: [place])
+
+pub fn project(value: IR, field: String, { ty: String, span: Span }) -> IR
+  operation("field", span, ty: ty, args: [value], labels: [field])
+
+pub fn select(condition: IR, span: Span, { yes: IR, no: IR, ty: String }) -> IR
+  ir(InstructionKind::If {}, span, ty: ty, args: [condition, yes, no])
+
+pub obj FunctionView {
+  id: String, name: String, exports: Array<String>, span: Span,
+  params: Array<String>, locals: Array<String>, result: String,
+  effects: Array<String>, suspending: bool, body: IR
+}
+
+pub obj Operation {
+  id: String, label: String, effect: String, params: Array<String>,
+  result: String, mutable: bool, mode: ContinuationMode,
+  external: String, effects: Array<String>, ports: Array<Operation>
+}
+
+pub obj ProgramCodegenView {
+  functions: Array<FunctionView>, types: Array<TypeDescriptor>, tests: Array<TestInfo>, tables: Array<DispatchTable>, operations: Array<Operation>,
+  requirements: Array<EntryRequirements>
+}

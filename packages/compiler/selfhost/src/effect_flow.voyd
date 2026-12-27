@@ -9,11 +9,12 @@ use src::effect_values::{
   Access, Frame, Origin, Summary, Value, add_place, concrete, demand, empty_summary, erase_target,
   include, issue, observe, parameters, select_field, temporary
 }
+use src::kinds::InstructionKind
 use src::names::{ base_name, type_args }
 use src::places::{ Place, overlaps }
 use src::source::{ decimal, has_name, prefix }
 use src::type_text::type_text
-use src::view::IR
+use src::program::IR
 
 pub obj Expression { value: IR, locals: Array<String>, inputs: Array<IR> }
 
@@ -70,7 +71,7 @@ fn step(~frame: Frame, study: Study, { value: IR, read: bool }) -> Value
   let span = value.span
   let kind = value.kind
   let op = value.name
-  if kind == "get":
+  if kind == InstructionKind::Load {}:
     var result = frame.slots.at(value.slot)
     if result.place.slot < 0:
       result.place.slot = value.slot
@@ -83,22 +84,22 @@ fn step(~frame: Frame, study: Study, { value: IR, read: bool }) -> Value
       observe(~frame, result.place, write: false)
     return result
   var result = temporary(span)
-  if kind == "set":
+  if kind == InstructionKind::Store {}:
     let child = value.args.at(0)
     var next = evaluate(~frame, study, value: child)
     if child.ty == "$place":
       observe(~frame, next.place, write: false)
-      if child.kind == "runtime" and child.name == "lens" and next.place.narrowed:
+      if child.kind is InstructionKind::Runtime and child.name == "lens" and next.place.narrowed:
         add_place(~frame.prepared, next.place)
     else:
       next.place = temporary(span).place
     frame.slots[value.slot] = next
     return result
-  if kind == "block":
+  if kind == InstructionKind::Block {}:
     for item in value.args:
       result = evaluate(~frame, study, value: item)
     return result
-  if kind == "if" or kind == "while":
+  if kind == InstructionKind::If {} or kind == InstructionKind::While {}:
     evaluate(~frame, study, value: value.args.at(0))
     let saved = frame.slots
     let pending = frame.pending
@@ -109,7 +110,7 @@ fn step(~frame: Frame, study: Study, { value: IR, read: bool }) -> Value
     frame.slots = saved
     frame.pending = pending
     frame.prepared = before
-    if kind == "if":
+    if kind == InstructionKind::If {}:
       let no = evaluate(~frame, study, value: value.args.at(2))
       include(~result.sources, no.sources)
       if value.args.at(2).ty == "never":
@@ -126,7 +127,7 @@ fn step(~frame: Frame, study: Study, { value: IR, read: bool }) -> Value
         frame.slots[i] = item
       i += 1
     return result
-  if kind == "runtime" and (op == "prompt" or op == "with" or op == "finally"):
+  if kind == InstructionKind::Runtime {} and (op == "prompt" or op == "with" or op == "finally"):
     var captures = Array<Array<Value>>()
     for closure in value.args:
       var args = Array<Value>()
@@ -134,7 +135,7 @@ fn step(~frame: Frame, study: Study, { value: IR, read: bool }) -> Value
         args.push(evaluate(~frame, study, value: arg, read: false))
       captures.push(args)
     return scoped(~frame, study, value: value, captures: captures)
-  if kind == "runtime" and has_name(["read", "copy", "cell", "field", "lens"], op):
+  if kind == InstructionKind::Runtime {} and has_name(["read", "copy", "cell", "field", "lens"], op):
     result = evaluate(~frame, study, value: value.args.at(0), read: false)
     result.place.span = span
     if op == "lens" or op == "field":
@@ -149,12 +150,12 @@ fn step(~frame: Frame, study: Study, { value: IR, read: bool }) -> Value
   var inputs = Array<Value>()
   var held = Array<Place>()
   for child in value.args:
-    let arg = evaluate(~frame, study, value: child, read: kind != "runtime" or op != "closure")
+    let arg = evaluate(~frame, study, value: child, read: not (kind == InstructionKind::Runtime {}) or op != "closure")
     inputs.push(arg)
     if child.ty == "$place":
       // The address is accessed now even when a later argument resumes
       // the suspended call before the actual write takes place.
-      if kind == "call" or (kind == "runtime" and has_name(["dispatch", "invoke", "perform"], op)):
+      if kind == InstructionKind::Call {} or (kind == InstructionKind::Runtime {} and has_name(["dispatch", "invoke", "perform"], op)):
         observe(~frame, arg.place, write: false)
       add_place(~held, arg.place)
   if held.len() > 0 and frame.prepared.len() > 0:
@@ -167,14 +168,14 @@ fn step(~frame: Frame, study: Study, { value: IR, read: bool }) -> Value
       if not used:
         remaining.push(path)
     frame.prepared = remaining
-  if kind == "return" or (kind == "runtime" and op == "escape" and inputs.len() > 0):
+  if kind == InstructionKind::Return {} or (kind == InstructionKind::Runtime {} and op == "escape" and inputs.len() > 0):
     include(~frame.result.outputs, inputs.at(0).sources)
-  if kind == "call" or kind == "runtime" and has_name(["dispatch", "invoke", "perform"], op):
+  if kind == InstructionKind::Call {} or kind == InstructionKind::Runtime {} and has_name(["dispatch", "invoke", "perform"], op):
     for path in held:
       observe(~frame, path, write: true)
-  if kind == "call" or (kind == "runtime" and op == "constant"):
+  if kind == InstructionKind::Call {} or (kind == InstructionKind::Runtime {} and op == "constant"):
     return call_target(~frame, study, id: value.slot, span: span, inputs: inputs, held: held)
-  if kind != "runtime":
+  if not (kind == InstructionKind::Runtime {}):
     return result
   if op == "closure":
     return callback(~frame, study, value: value, inputs: inputs)

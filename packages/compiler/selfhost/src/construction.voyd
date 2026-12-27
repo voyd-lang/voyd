@@ -1,22 +1,24 @@
 use src::context::{ Body, World, snapshot }
 use src::conversions::optional_conversion
+use src::diagnostics::DiagnosticCode
 use src::dispatch::convert_value
 use src::initializers::{ constructor, field_hint, include_field, specialize }
 use src::joins::join_values
+use src::kinds::TypeKind
 use src::literals::numeric_hint
 use src::names::{ base_name, row_spec }
 use src::semantics::check
 use src::source::{ Span, has_name }
-use src::syntax::Expr
+use src::tree::Expr
 use src::types::{
-  Field, TypeInfo, Types, compound, describe, fail, field_index, library_type, structural
+  Field, TypeDescriptor, Types, compound, describe, fail, field_index, library_type, structural
 }
-use src::view::{ IR, dead, operation }
+use src::program::{ IR, dead, operation }
 
 pub fn array_literal(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
   let context = describe(w.types, want)
   var ty = ""
-  if context.kind == "builtin" and context.name == "Array" and context.args.len() == 1:
+  if context.kind is TypeKind::Builtin and context.name == "Array" and context.args.len() == 1:
     ty = context.args.at(0)
   if ty == "":
     ty = numeric_hint(w, b, items: e.items)
@@ -41,7 +43,7 @@ pub fn tuple_literal(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
   var args = Array<String>()
   var i = 0
   for item in e.items:
-    let expected = if context.kind == "tuple" then: context.args[i] ?? "" else: ""
+    let expected = if context.kind is TypeKind::Tuple then: context.args[i] ?? "" else: ""
     let value = check(~w, ~b, e: item, want: expected)
     values.push(snapshot(value))
     args.push(if expected == "" then: value.ty else: expected)
@@ -62,8 +64,8 @@ pub fn construct(~w: World, ~b: Body, {
 }) -> IR
   var plan = constructor(~w.types, e, module: b.module, bindings: b.bindings, want: want)
   let object = e.name != ""
-  if object and plan.shape.kind != "object":
-    fail(~w.types, e.span, code: "access", message: "Only nominal object fields may be constructed directly")
+  if object and not (plan.shape.kind is TypeKind::Object):
+    fail(~w.types, e.span, code: DiagnosticCode::Access {}, message: "Only nominal object fields may be constructed directly")
     return dead(e.span)
   // Check each initializer once. Keep even an overridden value in the IR
   // because its evaluation may perform work visible to later initializers.
@@ -94,7 +96,7 @@ pub fn construct(~w: World, ~b: Body, {
       include_field(~plan, w.types, name: key, actual: value.ty)
     else:
       let spread = describe(w.types, value.ty)
-      if spread.kind != "record" and spread.kind != "object" and spread.name != "#intersection":
+      if not (spread.kind is TypeKind::Record) and not (spread.kind is TypeKind::Object) and spread.name != "#intersection":
         fail(~w.types, item.span, message: "Spread requires object fields")
         return dead(e.span)
       for member in spread.fields:
@@ -157,6 +159,6 @@ pub fn construct(~w: World, ~b: Body, {
   let ty = if object then: target.id else: structural(~w.types, layout)
   operation("record", e.span, ty: ty, args: args, labels: labels)
 
-fn visible(~types: Types, owner: TypeInfo, { field: Field, module: String, span: Span }) -> void
+fn visible(~types: Types, owner: TypeDescriptor, { field: Field, module: String, span: Span }) -> void
   if not field.visible and owner.origin >= 0 and types.graph.declarations.at(owner.origin).module != module:
-    fail(~types, span, code: "access", message: "Field " + field.name + " is private")
+    fail(~types, span, code: DiagnosticCode::Access {}, message: "Field " + field.name + " is private")

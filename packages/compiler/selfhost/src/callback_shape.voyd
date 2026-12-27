@@ -1,9 +1,10 @@
 //! Version 1 of the optional scalar and request callback conventions.
 //! Keep the traversal and limits aligned with lib/scalar-entry.ts. The
 //! same closure always retains its general argument-vector entry.
+use src::kinds::TypeKind
 use src::source::has_name
-use src::types::TypeInfo
-use src::view::FunctionView
+use src::types::TypeDescriptor
+use src::program::FunctionView
 
 pub obj Shape {
   ty: String, slot: i32, vector: i32, names: Array<String>, fields: Array<Shape>
@@ -15,9 +16,9 @@ pub obj Layout {
   output: Shape, results: Array<String>
 }
 
-obj Traversal { types: Dict<String, TypeInfo>, arrays: Array<Column>, remaining: i32 }
+obj Traversal { types: Dict<String, TypeDescriptor>, arrays: Array<Column>, remaining: i32 }
 
-pub fn layout(types: Dict<String, TypeInfo>, f: FunctionView, { captures: i32 }) -> Optional<Layout>
+pub fn layout(types: Dict<String, TypeDescriptor>, f: FunctionView, { captures: i32 }) -> Optional<Layout>
   let arity = f.params.len() - captures
   if arity < 0 or arity > 1:
     return None {}
@@ -46,13 +47,13 @@ fn visit(~state: Traversal, ~lanes: Array<String>, { ty: String, depth: i32, arr
     return None {}
   // Arrays may occur in the input tree. Their rows are fixed shapes
   // sharing the input's node budget, each with its own set of lanes.
-  if arrays and info.kind == "builtin" and info.name == "Array" and info.args.len() == 1:
+  if arrays and info.kind is TypeKind::Builtin and info.name == "Array" and info.args.len() == 1:
     var fields = Array<String>()
     let element = visit(~state, ~fields, ty: info.args.at(0), depth: 0, arrays: false)?
     result.vector = state.arrays.len()
     state.arrays.push(Column { ty, element, lanes: fields })
     return Some { value: result }
-  if (info.kind != "object" and info.kind != "record") or info.fields.is_empty():
+  if (not (info.kind is TypeKind::Object) and not (info.kind is TypeKind::Record)) or info.fields.is_empty():
     return None {}
   for field in info.fields:
     if not field.visible or field.optional:

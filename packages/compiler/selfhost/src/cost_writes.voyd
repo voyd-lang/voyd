@@ -2,10 +2,11 @@
 //! gets shorter (or stays equal) when a loan is forwarded into a callee.
 //! Remember (callee, parameter, field) so recursive calls terminate.
 use src::definitions::definitions
+use src::kinds::InstructionKind
 use src::names::after
 use src::places::{ Place, location, overlaps }
 use src::source::{ Span, decimal, has_name, prefix }
-use src::view::{ FunctionView, IR }
+use src::program::{ FunctionView, IR }
 
 pub obj Write { path: Place, callee: i32, param: i32, span: Span }
 pub obj Writes { bodies: Array<Array<Write>> }
@@ -27,7 +28,7 @@ fn collect(~items: Array<Write>, node: IR, { bindings: Dict<i32, IR> }) -> void
 // A staged receiver may be an alias of a loan. Follow only
 // single-assignment places, never a new cell holding a copied value.
 pub fn origin(node: IR, bindings: Dict<i32, IR>) -> Place
-  if node.kind == "block" and not node.args.is_empty():
+  if node.kind is InstructionKind::Block and not node.args.is_empty():
     return origin(node.args.at(node.args.len() - 1), bindings)
   var path = location(node)
   var left = bindings.len()
@@ -48,9 +49,9 @@ pub fn origin(node: IR, bindings: Dict<i32, IR>) -> Place
 pub fn mutations(~items: Array<Write>, node: IR, { bindings: Dict<i32, IR> }) -> void
   if node.args.is_empty():
     return
-  let op = if node.kind == "runtime" then: node.name else: ""
-  if node.kind == "call" or op == "dispatch" or op == "invoke" or op == "external":
-    let callee = if node.kind == "call" then: node.slot else: -1
+  let op = if node.kind is InstructionKind::Runtime then: node.name else: ""
+  if node.kind is InstructionKind::Call or op == "dispatch" or op == "invoke" or op == "external":
+    let callee = if node.kind is InstructionKind::Call then: node.slot else: -1
     var param = 0
     for arg in node.args:
       if arg.ty == "$place":

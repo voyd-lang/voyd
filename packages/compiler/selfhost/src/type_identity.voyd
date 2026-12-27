@@ -1,6 +1,7 @@
 //! Declaration matching ignores field and union order, but preserves
 //! parameter positions, labels, permissions and effect rows. Keep these
 //! canonical keys separate from the source order used by documentation.
+use src::kinds::TypeKind
 use src::names::{ after, applied, base_name, encode_label, field_key, row_spec, type_args }
 use src::source::{ before, has_name, prefix }
 use src::types::{ Types, describe }
@@ -16,9 +17,9 @@ fn identity(types: Types, ty: String) -> String
   let base = base_name(ty)
   let info = describe(types, ty)
   var items = Array<String>()
-  if info.kind == "union" and not info.variants.is_empty():
+  if info.kind is TypeKind::Union and not info.variants.is_empty():
     return applied("#union", info.variants.sorted(by: before))
-  if info.kind == "record" and base != "#record":
+  if info.kind is TypeKind::Record and base != "#record":
     for field in info.fields:
       let marker = if field.optional then: "?:" else: ":"
       items.push(encode_label(field.name) + marker + identity(types, field.ty))

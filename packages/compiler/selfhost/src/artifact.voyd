@@ -3,10 +3,12 @@
 use src::binary::blob
 use src::callbacks::Binding
 use src::json::{ names, quoted }
+use src::kinds::{ TypeKind, mode_name, type_category }
 use src::metadata::{ Metadata, Site }
 use src::source::{ Span, decimal }
-use src::types::TypeInfo
-use src::view::{ FunctionView, Operation, ProgramCodegenView, Requirements }
+use src::types::TypeDescriptor
+use src::program::{ FunctionView, Operation, ProgramCodegenView }
+use src::view::Requirements
 
 fn location(span: Span) -> String
   "{\"file\":" + quoted(span.file) + ",\"start\":" + decimal(span.start) + ",\"end\":" + decimal(span.end) + "}"
@@ -14,7 +16,7 @@ fn location(span: Span) -> String
 fn operation_json(op: Operation) -> String
   var result = "{\"id\":" + quoted(op.id) + ",\"label\":" + quoted(op.label)
   result += ",\"effect\":" + quoted(op.effect) + ",\"params\":" + names(op.params)
-  result += ",\"mode\":" + quoted(op.mode) + ",\"result\":" + quoted(op.result)
+  result += ",\"mode\":" + quoted(mode_name(op.mode)) + ",\"result\":" + quoted(op.result)
   if op.mutable:
     result += ",\"mutable\":true"
   if op.external != "":
@@ -52,8 +54,8 @@ fn site_json(s: Site, operations: Array<Operation>) -> String
     result += "}"
   result + "}"
 
-fn description(info: TypeInfo, functions: Array<FunctionView>) -> String
-  var result = "{\"name\":" + quoted(info.name) + ",\"kind\":" + quoted(info.kind)
+fn description(info: TypeDescriptor, functions: Array<FunctionView>) -> String
+  var result = "{\"name\":" + quoted(info.name) + ",\"kind\":" + quoted(type_category(info.kind))
   if info.canonical != "":
     result += ",\"canonical\":" + quoted(info.canonical)
   if info.doc != "":
@@ -68,9 +70,9 @@ fn description(info: TypeInfo, functions: Array<FunctionView>) -> String
     result += ",\"write\":" + quoted(functions.at(info.writer).id) + "}"
   if info.args.len() > 0:
     result += ",\"args\":" + names(info.args)
-  if info.kind == "union":
+  if info.kind is TypeKind::Union:
     result += ",\"variants\":" + names(info.variants)
-  if info.kind == "object" or info.kind == "record" or info.kind == "tuple":
+  if info.kind is TypeKind::Object or info.kind is TypeKind::Record or info.kind is TypeKind::Tuple:
     result += ",\"fields\":["
     var first = true
     for field in info.fields:

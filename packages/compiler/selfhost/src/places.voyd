@@ -1,19 +1,21 @@
 //! A mutable path is rooted in a particular slot. Field components make
 //! disjoint borrows of one object independent, including nested fields.
 use src::context::{ Body, World, binding, snapshot }
+use src::diagnostics::DiagnosticCode
 use src::flow::declared
 use src::ids::local_slot
+use src::kinds::{ InstructionKind, TypeKind }
 use src::relations::parents
 use src::source::{ Span, has_name, prefix }
 use src::types::{ Types, describe, fail, field_index }
-use src::view::{ IR, set_slot }
+use src::program::{ IR, set_slot }
 
 pub obj Place { slot: i32, name: String, field: String, span: Span, narrowed: bool }
 
 pub fn location(value: IR) -> Place
-  if value.kind == "get":
+  if value.kind is InstructionKind::Load:
     return Place { slot: value.slot, name: value.name, field: "", span: value.span, narrowed: false }
-  if value.kind == "runtime" and has_name(["lens", "field", "read", "copy"], value.name):
+  if value.kind is InstructionKind::Runtime and has_name(["lens", "field", "read", "copy"], value.name):
     var place = location(value.args.at(0))
     if value.name == "lens" or value.name == "field":
       place.field += "." + value.labels.at(0)
@@ -38,20 +40,20 @@ pub fn live_place(~types: Types, b: Body, { path: Place }) -> void
   if path.narrowed:
     let i = binding(b, path.name)
     if i >= 0 and b.vars.at(i).ty == declared(b, b.vars.at(i)):
-      fail(~types, path.span, code: "access", message: "The variant of " + path.name + " may have changed during evaluation")
+      fail(~types, path.span, code: DiagnosticCode::Access {}, message: "The variant of " + path.name + " may have changed during evaluation")
 
 pub fn check_field_store(~w: World, value: IR) -> void
-  if value.kind != "runtime" or value.name != "field":
+  if not (value.kind is InstructionKind::Runtime) or value.name != "field":
     return
   let owner = value.args.at(0).ty
-  if describe(w.types, owner).kind != "trait":
+  if not (describe(w.types, owner).kind is TypeKind::Trait):
     return
   let field = value.labels.at(0)
   for witness in w.witnesses:
     let info = describe(w.types, witness)
     let pos = field_index(info, field)
     if pos >= 0 and not has_name(parents(w.types, info.fields.at(pos).ty), value.ty):
-      fail(~w.types, value.span, code: "access", message: "The concrete field " + field + " can have a narrower type")
+      fail(~w.types, value.span, code: DiagnosticCode::Access {}, message: "The concrete field " + field + " can have a narrower type")
 
 // Parameters are read-only unless explicitly lent. An argument can use
 // the original value when subsequent evaluation cannot mutate its storage
@@ -77,7 +79,8 @@ let read_operations = [
 ]
 
 fn read_only(value: IR) -> bool
-  if value.kind == "get" or value.kind == "literal":
+  let kind = value.kind
+  if kind == InstructionKind::Load {} or kind == InstructionKind::Literal {}:
     return true
   // Inspect the condition and both arms, even when the selected result
   // is a scalar. A write during evaluation still needs the earlier copy.
@@ -86,11 +89,12 @@ fn read_only(value: IR) -> bool
   // any of its tables just by wrapping the key.
   // Keep calls and operations that can run user code (e.g. Eq or Hash)
   // conservative. Indexed array and byte reads have no such callbacks.
-  if value.kind == "runtime":
+  if kind == InstructionKind::Runtime {}:
     if not has_name(read_operations, value.name):
       return false
   else:
-    if value.kind != "unary" and value.kind != "binary" and value.kind != "if" and value.kind != "block":
+    if kind != InstructionKind::Unary {} and kind != InstructionKind::Binary {} and
+      kind != InstructionKind::If {} and kind != InstructionKind::Block {}:
       return false
   for arg in value.args:
     if not read_only(arg):

@@ -6,7 +6,7 @@ use src::runtime_schema::{ metadata_word, metadata_start, narrow }
 use src::binary::{ Runtime, blob, leb, read_blob, signed, unsigned }
 use src::metadata::{ Image, Metadata, image, intern }
 use src::relocations::{ References, references }
-use src::view::ProgramCodegenView
+use src::program::ProgramCodegenView
 
 pub obj NamedFunction { name: String, index: i32 }
 pub obj Layout { indices: Array<i32>, base: i32 }

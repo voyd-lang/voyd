@@ -1,13 +1,35 @@
 //! Layout stays on the following token. Delimiters and blocks can therefore
 //! apply different newline rules without inserting synthetic indentation.
+use src::diagnostics::{ DiagnosticCode, Issue, error }
 use src::identifiers::is_identifier
 use src::source::{
-  ByteOffset, Diagnostic, SourceFile, Span, Utf16Offset, decoded, digit_value, error,
-  has_name, join_text, position_at, source_span, text_slice, units_for_byte
+  ByteOffset, SourceFile, Span, Utf16Offset, decoded, digit_value, has_name, join_text,
+  position_at, source_span, text_slice, units_for_byte
 }
 
-pub obj Token { kind: String, text: String, span: Span, line: i32, indent: i32, doc: String, module_doc: String }
-pub obj Lexed { tokens: Array<Token>, diagnostics: Array<Diagnostic>, truncated: bool }
+// Categories have no payload. Exact text, layout and documentation
+// belong to each token and survive reuse at declaration boundaries.
+pub union TokenKind
+  Syntax
+  Word
+  Quoted
+  Number
+  Piece
+  Markup
+  Eof
+
+pub fn matches_spelling(kind: TokenKind) -> bool
+  match kind
+    Syntax: true
+    Word: true
+    Number: true
+    Markup: true
+    Piece: false
+    Quoted: false
+    Eof: false
+
+pub obj Token { kind: TokenKind, text: String, span: Span, line: i32, indent: i32, doc: String, module_doc: String }
+pub obj Lexed { tokens: Array<Token>, diagnostics: Array<Issue>, truncated: bool }
 
 // An incremental restart is always at the first token of a top-level
 // declaration. Its leading documentation has already been scanned.
@@ -38,7 +60,7 @@ pub fn lex(input: SourceFile, {
   var s = Scanner {
     input, data, doc, module_docs: [], doc_line: if doc == "" then: -1 else: line - 1, pos: offset.index,
     units, line, indent: 0, margin: true, line_start: units, tabbed: false,
-    tokens: Array<Token>(capacity: capacity), diagnostics: Array<Diagnostic>()
+    tokens: Array<Token>(capacity: capacity), diagnostics: Array<Issue>()
   }
   if offset.index == 0 and peek(s, 0) == 239 and peek(s, 1) == 187 and peek(s, 2) == 191:
     s.pos = 3
@@ -46,19 +68,19 @@ pub fn lex(input: SourceFile, {
     s.line_start = 1
   let truncated = scan(~s, depth: 0, stop: limit)
   let end = Utf16Offset { index: s.units }
-  emit(~s, kind: "eof", text: "", start: end)
+  emit(~s, kind: TokenKind::Eof {}, text: "", start: end)
   Lexed { tokens: s.tokens, diagnostics: s.diagnostics, truncated }
 
 // The parser discards stale checkpoints and restarts the whole file.
 fn stale(span: Span) -> Lexed
-  let issue = error(span, code: "parse", message: "Invalid source checkpoint")
+  let issue = error(span, code: DiagnosticCode::Parse {}, message: "Invalid source checkpoint")
   Lexed { tokens: [], diagnostics: [issue], truncated: false }
 
 // Keep the paired counters flat in the hot scanner. All slices take byte
 // offsets, and only positions in UTF-16 may cross into the token stream.
 obj Scanner {
   input: SourceFile, data: Bytes, doc: String, module_docs: Array<String>, doc_line: i32, pos: i32, units: i32, line: i32, indent: i32,
-  margin: bool, line_start: i32, tabbed: bool, tokens: Array<Token>, diagnostics: Array<Diagnostic>
+  margin: bool, line_start: i32, tabbed: bool, tokens: Array<Token>, diagnostics: Array<Issue>
 }
 
 fn peek(s: Scanner, offset: i32) -> i32
@@ -80,10 +102,10 @@ fn invalid(~s: Scanner, { start: Utf16Offset, message: String, width: i32 = -1 }
     var span = location(s, start)
     if width >= 0:
       span.end = start.index + width
-    let d = error(span, code: "parse", message: message)
+    let d = error(span, code: DiagnosticCode::Parse {}, message: message)
     s.diagnostics.push(d)
 
-fn emit(~s: Scanner, { kind: String, text: String, start: Utf16Offset }) -> void
+fn emit(~s: Scanner, { kind: TokenKind, text: String, start: Utf16Offset }) -> void
   let doc = if s.doc_line + 1 == s.line then: s.doc else: ""
   let module_doc = if s.module_docs.is_empty() then: "" else: join_text(s.module_docs, "\n")
   let token = Token { kind, text, span: location(s, start), line: s.line, indent: s.indent, doc, module_doc }
@@ -184,7 +206,7 @@ fn scan(~s: Scanner, { depth: i32, tag: bool = false, stop: i32 = -1 }) -> bool
       continue
     if s.tabbed or s.indent % 2 != 0:
       let span = source_span(s.input.file, Utf16Offset { index: s.line_start }, end: Utf16Offset { index: s.line_start + s.indent })
-      s.diagnostics.push(error(span, code: "parse", message: "Indentation must use two spaces per block"))
+      s.diagnostics.push(error(span, code: DiagnosticCode::Parse {}, message: "Indentation must use two spaces per block"))
       return false
     if s.margin:
       // Only the outermost scan receives a checkpoint. An edit can move
@@ -192,7 +214,7 @@ fn scan(~s: Scanner, { depth: i32, tag: bool = false, stop: i32 = -1 }) -> bool
       if start.index == stop and s.indent == 0 and braces == 0:
         return true
       s.margin = false
-    var kind = "syntax"
+    var kind: TokenKind = TokenKind::Syntax {}
     if c == 60 and peek(s, 0) != 61 and starts_markup(s):
       markup(~s, depth: depth, start: start)
       continue
@@ -213,13 +235,13 @@ fn scan(~s: Scanner, { depth: i32, tag: bool = false, stop: i32 = -1 }) -> bool
         return false
       let name = text_slice(source, ByteOffset { index: from.index + 1 }, end: ByteOffset { index: s.pos })
       step(~s)
-      emit(~s, kind: "quoted", text: name, start: start)
+      emit(~s, kind: TokenKind::Quoted {}, text: name, start: start)
       continue
     if identifier:
-      kind = "word"
+      kind = TokenKind::Word {}
     else:
       if digit(c):
-        kind = "number"
+        kind = TokenKind::Number {}
         let last = s.tokens.len() - 1
         let projection = last >= 0 and (s.tokens.at(last).text == "." or s.tokens.at(last).text == "?.")
         number(~s, first: c, projection: projection, start: start)
@@ -296,7 +318,7 @@ fn digits(~s: Scanner, { radix: i32, started: bool = false }) -> bool
     seen = true
 
 fn literal(~s: Scanner, { start: Utf16Offset, depth: i32 }) -> void
-  emit(~s, kind: "syntax", text: "\"", start: start)
+  emit(~s, kind: TokenKind::Syntax {}, text: "\"", start: start)
   var bytes = ByteBuffer()
   var first = Utf16Offset { index: s.units }
   while s.pos < s.data.len() and s.diagnostics.len() == 0:
@@ -306,13 +328,13 @@ fn literal(~s: Scanner, { start: Utf16Offset, depth: i32 }) -> void
       break
     if c == 34 or (c == 36 and peek(s, 1) == 123):
       let text = decoded(bytes.as_bytes())
-      emit(~s, kind: "piece", text: text, start: first)
+      emit(~s, kind: TokenKind::Piece {}, text: text, start: first)
       step(~s)
       if c == 34:
-        emit(~s, kind: "syntax", text: "\"", start: before)
+        emit(~s, kind: TokenKind::Syntax {}, text: "\"", start: before)
         return
       step(~s)
-      emit(~s, kind: "syntax", text: "$" + "{", start: before)
+      emit(~s, kind: TokenKind::Syntax {}, text: "$" + "{", start: before)
       // Leave incomplete interpolations to the parser. A nested call
       // or index expression may have a more specific missing delimiter.
       if not scan(~s, depth: depth + 1):
@@ -389,9 +411,9 @@ fn starts_markup(s: Scanner) -> bool
   let last = s.tokens.at(s.tokens.len() - 1)
   if last.line != s.line:
     return true
-  if last.kind == "word":
+  if last.kind is TokenKind::Word:
     return has_name(["return", "if", "match", "while", "in", "not", "and", "or"], last.text)
-  last.kind == "syntax" and has_name([
+  last.kind is TokenKind::Syntax and has_name([
     "(", "[", "{", ",", ":", "=>", "=", "+=", "-=", "*=", "/=", "%=",
     "+", "-", "*", "/", "%", "??", "==", "!=", "<", ">", "<=", ">=", "..", "..<", "..="
   ], last.text)
@@ -423,7 +445,7 @@ fn markup(~s: Scanner, { depth: i32, start: Utf16Offset }) -> void
   if depth >= 128:
     invalid(~s, start: start, message: "Markup nesting limit exceeded")
     return
-  emit(~s, kind: "syntax", text: "<", start: start)
+  emit(~s, kind: TokenKind::Syntax {}, text: "<", start: start)
   scan(~s, depth: depth + 1, tag: true)
   if s.tokens.len() >= 2 and s.tokens.at(s.tokens.len() - 2).text == "/":
     return
@@ -433,7 +455,7 @@ fn markup(~s: Scanner, { depth: i32, start: Utf16Offset }) -> void
       s.margin = false
       step(~s)
       if peek(s, 0) == 47:
-        emit(~s, kind: "syntax", text: "<", start: mark)
+        emit(~s, kind: TokenKind::Syntax {}, text: "<", start: mark)
         scan(~s, depth: depth + 1, tag: true)
         return
       if peek(s, 0) == 33 and peek(s, 1) == 45 and peek(s, 2) == 45:
@@ -451,11 +473,11 @@ fn markup(~s: Scanner, { depth: i32, start: Utf16Offset }) -> void
     if peek(s, 0) == 123:
       s.margin = false
       step(~s)
-      emit(~s, kind: "syntax", text: "{", start: mark)
+      emit(~s, kind: TokenKind::Syntax {}, text: "{", start: mark)
       scan(~s, depth: depth + 1)
       continue
     let from = ByteOffset { index: s.pos }
     while s.pos < s.data.len() and peek(s, 0) != 60 and peek(s, 0) != 123:
       raw_step(~s)
     let text = text_slice(s.input.source, from, end: ByteOffset { index: s.pos })
-    emit(~s, kind: "markup", text: text, start: mark)
+    emit(~s, kind: TokenKind::Markup {}, text: text, start: mark)

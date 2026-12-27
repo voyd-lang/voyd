@@ -3,18 +3,20 @@
 //! can use its short name when the containing family is in scope.
 use src::context::{ Body, binding }
 use src::declarations::abstract_scope
+use src::diagnostics::DiagnosticCode
 use src::flow::declared
 use src::ids::{ ModuleId, declaration_id }
 use src::inference::infer
+use src::kinds::{ DeclKind, ExprKind, TypeKind }
 use src::modules::{ resolve, type_index }
 use src::names::{ applied, base_name, parent, type_args }
 use src::relations::{ bounded, matches, pattern }
 use src::source::{ Span, has_name }
-use src::syntax::Expr
+use src::tree::Expr
 use src::type_identity::same_type
 use src::type_text::type_text
 use src::types::{ Types, describe, fail, instantiate, qualified_variant, type_for }
-use src::view::{ IR, dead, operation }
+use src::program::{ IR, dead, operation }
 
 pub fn type_test(~types: Types, b: Body, { source: IR, expr: Expr }) -> IR
   if source.ty == "never":
@@ -23,7 +25,7 @@ pub fn type_test(~types: Types, b: Body, { source: IR, expr: Expr }) -> IR
   let input = shape(types, source.ty)
   let options = alternatives(types, input)
   let subject = expr.items.at(0)
-  let index = if subject.kind == "name" then: binding(b, subject.name) else: -1
+  let index = if subject.kind is ExprKind::Name then: binding(b, subject.name) else: -1
   let original = if index < 0 then: input else: declared(b, b.vars.at(index))
   let names = if base_name(expr.name) == "#union" then: type_args(expr.name) else: [expr.name]
   var selected = Array<String>()
@@ -34,25 +36,25 @@ pub fn type_test(~types: Types, b: Body, { source: IR, expr: Expr }) -> IR
     if not types.diagnostics.is_empty():
       return dead(expr.span)
     for member in alternatives(types, target):
-      if not has_name(options, member) or not has_name(["object", "parameter"], describe(types, member).kind):
-        fail(~types, span, code: "match", message: "Type " + type_text(raw) + " is not an alternative of " + type_text(input))
+      if not has_name(options, member) or not (describe(types, member).kind is TypeKind::Object | TypeKind::Parameter):
+        fail(~types, span, code: DiagnosticCode::Match {}, message: "Type " + type_text(raw) + " is not an alternative of " + type_text(input))
         return dead(expr.span)
       if not has_name(selected, member):
         selected.push(member)
   if selected.is_empty():
-    fail(~types, span, code: "match", message: "No matching alternatives for " + expr.name)
+    fail(~types, span, code: DiagnosticCode::Match {}, message: "No matching alternatives for " + expr.name)
     return dead(expr.span)
   operation("is", expr.span, ty: "bool", args: [source], labels: selected, types: options)
 
 pub fn shape(types: Types, id: String) -> String
   let info = describe(types, id)
-  if info.kind == "parameter" and not info.parents.is_empty():
+  if info.kind is TypeKind::Parameter and not info.parents.is_empty():
     return info.parents.at(0)
   id
 
 fn alternatives(types: Types, id: String) -> Array<String>
   let info = describe(types, id)
-  if info.kind == "union" then: info.variants else: [id]
+  if info.kind is TypeKind::Union then: info.variants else: [id]
 
 fn family_type(~types: Types, b: Body, { name: String, input: String, span: Span }) -> String
   if b.bindings.contains(name):
@@ -62,7 +64,7 @@ fn family_type(~types: Types, b: Body, { name: String, input: String, span: Span
   if index < 0:
     return ""
   let decl = types.graph.declarations.at(index)
-  if decl.kind != "union" and decl.kind != "type":
+  if not (decl.kind is DeclKind::Union) and not (decl.kind is DeclKind::Alias):
     return ""
   if not type_args(name).is_empty() or decl.generics.names.is_empty():
     return type_for(~types, name, module: b.module, span: span, bindings: b.bindings)
@@ -73,14 +75,14 @@ fn family_type(~types: Types, b: Body, { name: String, input: String, span: Span
     params.push(scope[param] ?? "never")
   let template = instantiate(~trial, declaration_id(index), args: params, span: span)
   let info = describe(trial, template)
-  if info.kind != "union":
+  if not (info.kind is TypeKind::Union):
     return ""
   var slots = Dict<String, String>()
   infer(~slots, types, formal: applied("#union", info.variants), actual: input, generics: params)
   var args = Array<String>()
   for param in params:
     if not slots.contains(param):
-      fail(~types, span, code: "match", message: "Cannot infer a unique specialization of " + name)
+      fail(~types, span, code: DiagnosticCode::Match {}, message: "Cannot infer a unique specialization of " + name)
       return ""
     args.push(slots[param] ?? "never")
   instantiate(~types, declaration_id(index), args: args, span: span)
@@ -92,9 +94,9 @@ pub fn variant(~types: Types, b: Body, {
   let options = alternatives(types, input)
   if b.bindings.contains(name):
     let member = b.bindings[name] ?? ""
-    if has_name(options, member) and has_name(["object", "parameter"], describe(types, member).kind):
+    if has_name(options, member) and (describe(types, member).kind is TypeKind::Object | TypeKind::Parameter):
       return member
-    fail(~types, span, code: "match", message: "Type " + name + " is not an alternative of " + type_text(input))
+    fail(~types, span, code: DiagnosticCode::Match {}, message: "Type " + name + " is not an alternative of " + type_text(input))
     return ""
   let g = types.graph
   let key = resolve(g, ModuleId { path: b.module }, name: base_name(name))
@@ -107,13 +109,13 @@ pub fn variant(~types: Types, b: Body, {
     args.push(type_for(~types, raw, module: b.module, span: span, bindings: b.bindings))
   for id in options:
     let choice = describe(types, id)
-    if choice.kind != "object":
+    if not (choice.kind is TypeKind::Object):
       continue
     if qualified != "":
       if qualified == id:
         return id
       continue
-    if index >= 0 and g.declarations.at(index).kind == "type":
+    if index >= 0 and g.declarations.at(index).kind is DeclKind::Alias:
       let d = g.declarations.at(index)
       let target = pattern(g, d, raw: d.result)
       if base_name(target) == base_name(id):
@@ -133,9 +135,9 @@ pub fn variant(~types: Types, b: Body, {
   if choices.len() == 1:
     return choices.at(0)
   if choices.is_empty():
-    fail(~types, span, code: "match", message: "No visible variant " + name + " matches " + type_text(input))
+    fail(~types, span, code: DiagnosticCode::Match {}, message: "No visible variant " + name + " matches " + type_text(input))
   else:
-    fail(~types, span, code: "match", message: "Ambiguous variant " + name + ". Specify the family or type arguments")
+    fail(~types, span, code: DiagnosticCode::Match {}, message: "Ambiguous variant " + name + ". Specify the family or type arguments")
   ""
 
 fn reordered(names: Array<String>, slots: Dict<String, String>) -> Array<String>

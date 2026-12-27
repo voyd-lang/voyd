@@ -3,14 +3,15 @@
 use src::context::{ Body, World, snapshot }
 use src::dispatch::convert_value
 use src::keys::derives
+use src::kinds::{ ExprKind, InstructionKind, TypeKind }
 use src::names::{ primitive, scalar }
 use src::semantics::check
-use src::source::{ Span, has_name }
-use src::syntax::Expr
+use src::source::Span
+use src::tree::Expr
 use src::type_identity::same_type
 use src::type_text::type_text
 use src::types::{ describe, fail }
-use src::view::{ IR, dead, ir, operation, sequence }
+use src::program::{ IR, dead, ir, operation, sequence }
 
 pub fn equality(~w: World, ~b: Body, { left: IR, right: Expr, op: String, span: Span }) -> IR
   let hint = comparison_hint(w, b, lhs: left, expr: right)
@@ -23,21 +24,21 @@ pub fn equality(~w: World, ~b: Body, { left: IR, right: Expr, op: String, span: 
   let a = convert_value(~w, ~b, value: left, expected: common)
   let c = convert_value(~w, ~b, value: other, expected: common)
   if scalar(common):
-    return ir("binary", span, name: op, ty: "bool", args: [a, c])
+    return ir(InstructionKind::Binary {}, span, name: op, ty: "bool", args: [a, c])
   if not derives(w.types, common, trait: "Eq"):
     fail(~w.types, span, message: "There is no equality implementation for " + common)
     return dead(span)
   let test = operation("equal", span, ty: "bool", args: [snapshot(a), c], types: [common])
   if op == "!=":
-    return ir("unary", span, name: "not", ty: "bool", args: [test])
+    return ir(InstructionKind::Unary {}, span, name: "not", ty: "bool", args: [test])
   test
 
 // Preserve contextual literals unless the right side itself supplies the
 // only view that can represent both operands.
 fn comparison_hint(w: World, b: Body, { lhs: IR, expr: Expr }) -> String
-  if primitive(lhs.ty) or w.hinting or not has_name(["if", "match", "tuple", "record"], expr.kind):
+  if primitive(lhs.ty) or w.hinting or not (expr.kind is ExprKind::If | ExprKind::Match | ExprKind::Tuple | ExprKind::Record):
     return lhs.ty
-  if expr.kind == "record" and expr.name != "":
+  if expr.kind is ExprKind::Record and expr.name != "":
     return lhs.ty
   var trial = w
   var scope = b
@@ -75,9 +76,9 @@ fn comparison_type(~w: World, b: Body, { lhs: IR, rhs: IR, span: Span }) -> Stri
     return "never"
   let a = describe(w.types, lhs.ty)
   let c = describe(w.types, rhs.ty)
-  if a.kind == "union" and c.kind == "object":
+  if a.kind is TypeKind::Union and c.kind is TypeKind::Object:
     return lhs.ty
-  if c.kind == "union" and a.kind == "object":
+  if c.kind is TypeKind::Union and a.kind is TypeKind::Object:
     return rhs.ty
   if a.name == "#intersection" and c.name != "#intersection":
     return rhs.ty

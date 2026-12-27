@@ -1,11 +1,13 @@
 //! Derived witnesses are structural. A user implementation closes the
 //! search at that node only. Siblings still need independent witnesses.
+use src::diagnostics::{ DiagnosticCode, Issue }
+use src::kinds::{ DeclKind, InstructionKind, TypeKind }
 use src::names::{ applied, base_name, primitive }
 use src::relations::{ Bindings, bounded, parents, pattern, receivers }
-use src::source::{ Diagnostic, Span, has_name }
+use src::source::{ Span, has_name }
 use src::type_text::type_text
 use src::types::{ Types, describe, fail }
-use src::view::{ FunctionView, IR }
+use src::program::{ FunctionView, IR }
 
 pub fn validate_key(~types: Types, ty: String, { span: Span }) -> void
   if not derives(types, ty, trait: "Eq") or not derives(types, ty, trait: "Hash"):
@@ -15,15 +17,15 @@ pub fn derives(types: Types, ty: String, { trait: String, path: Array<String> = 
   if primitive(ty) or has_name(path, ty):
     return true
   let info = describe(types, ty)
-  if info.kind == "parameter":
+  if info.kind is TypeKind::Parameter:
     return has_name(parents(types, ty), applied(trait, [ty]))
-  if info.kind == "trait" or info.kind == "fn" or depth > 24:
+  if info.kind is TypeKind::Trait or info.kind is TypeKind::Function or depth > 24:
     return false
   if key_method(types, ty, trait: trait, depth: depth) is Some:
     return true
   var nested = path
   nested.push(ty)
-  if info.kind == "builtin":
+  if info.kind is TypeKind::Builtin:
     // A Ref compares and hashes by identity, independently of its contents.
     if info.name == "Ref":
       return true
@@ -52,7 +54,7 @@ pub fn key_method(types: Types, ty: String, { trait: String, depth: i32 = 0 }) -
   let required = applied(trait, [ty])
   for index in g.methods[name] ?? Array<i32>():
     let d = g.declarations.at(index)
-    if d.kind != "fn" or d.trait_name == "" or base_name(pattern(g, d, raw: d.trait_name)) != trait:
+    if not (d.kind is DeclKind::Function) or d.trait_name == "" or base_name(pattern(g, d, raw: d.trait_name)) != trait:
       continue
     for bindings in receivers(types, d, actual: ty, required: required, depth: depth):
       if bounded(types, d, bindings: bindings, depth: depth + 1):
@@ -61,16 +63,16 @@ pub fn key_method(types: Types, ty: String, { trait: String, depth: i32 = 0 }) -
 
 // Follow selected sites after witness resolution. A custom equality without
 // a matching hash is correct only with a constant fallback at that node.
-pub fn key_warnings(types: Types, functions: Array<FunctionView>) -> Array<Diagnostic>
+pub fn key_warnings(types: Types, functions: Array<FunctionView>) -> Array<Issue>
   var warnings = Warnings { types, visited: Dict<String, bool>(), items: [] }
   for f in functions:
     inspect(~warnings, f.body)
   warnings.items
 
-obj Warnings { types: Types, visited: Dict<String, bool>, items: Array<Diagnostic> }
+obj Warnings { types: Types, visited: Dict<String, bool>, items: Array<Issue> }
 
 fn inspect(~warnings: Warnings, value: IR) -> void
-  if value.kind == "runtime" and not value.types.is_empty() and has_name([
+  if value.kind is InstructionKind::Runtime and not value.types.is_empty() and has_name([
     "hash_value", "dict_new", "dict_capacity_new", "set_new", "dict_set",
     "dict_try_insert", "dict_vacant", "dict_update", "dict_update_or_insert",
     "dict_get", "dict_contains", "dict_remove", "set_contains", "set_insert", "set_remove"
@@ -90,9 +92,9 @@ fn visit(~warnings: Warnings, ty: String, { span: Span }) -> void
     let message = name + " implements Eq without Hash. Its derived hash is constant, " +
       "so table lookups can take linear time. Implement Hash<" + name +
       "> using the fields compared by Eq, for example self.id.hash(into: into)."
-    warnings.items.push(Diagnostic { code: "constant-hash", phase: "type", severity: "warning", span, message })
+    warnings.items.push(Issue { code: DiagnosticCode::ConstantHash {}, span, message })
     return
-  if info.kind == "tuple" or info.kind == "builtin":
+  if info.kind is TypeKind::Tuple or info.kind is TypeKind::Builtin:
     for arg in info.args:
       visit(~warnings, arg, span: span)
   for field in info.fields:

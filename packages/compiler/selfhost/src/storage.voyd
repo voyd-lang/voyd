@@ -1,10 +1,11 @@
 //! Only closed value layouts prove that a copy has no mutable storage to
 //! mark shared. Structural views can hide extra fields. A recursive edge
 //! is provisionally mutable until its entire shape has been inspected.
+use src::kinds::{ InstructionKind, TypeKind }
 use src::source::has_name
 use src::names::scalar
-use src::types::{ TypeInfo, field_index }
-use src::view::{ IR, ProgramCodegenView }
+use src::types::{ TypeDescriptor, field_index }
+use src::program::{ IR, ProgramCodegenView }
 
 pub obj Layout {
   id: i32, ty: String, keys: Array<String>, lanes: Array<String>,
@@ -14,7 +15,7 @@ pub obj Layout {
 pub obj Accessor { layout: i32, index: i32, lane: String, write: bool }
 
 pub obj Storage {
-  types: Dict<String, TypeInfo>, immutable: Dict<String, bool>, tags: Dict<String, Array<String>>,
+  types: Dict<String, TypeDescriptor>, immutable: Dict<String, bool>, tags: Dict<String, Array<String>>,
   layouts: Array<Layout>, families: Dict<String, Array<i32>>, lenses: bool,
   accessors: Array<Accessor>, accesses: Array<i32>, first_heap: i32, first_accessor: i32
 }
@@ -26,7 +27,7 @@ pub fn skip_snapshot(immutable: Dict<String, bool>, value: IR) -> bool
 
 pub fn storage(view: ProgramCodegenView, { optimize: bool }) -> Storage
   var plan = Storage {
-    types: Dict<String, TypeInfo>(), immutable: Dict<String, bool>(), tags: Dict<String, Array<String>>(),
+    types: Dict<String, TypeDescriptor>(), immutable: Dict<String, bool>(), tags: Dict<String, Array<String>>(),
     layouts: [], families: Dict<String, Array<i32>>(), lenses: false, accessors: [],
     accesses: [], first_heap: 0, first_accessor: 0
   }
@@ -38,7 +39,7 @@ pub fn storage(view: ProgramCodegenView, { optimize: bool }) -> Storage
       plan.types[info.id] = info
     for info in view.types:
       closed(~plan, info.id)
-      if info.kind == "union" and info.args.is_empty() and info.canonical == "" and nominal(plan, aliases, members: info.variants):
+      if info.kind is TypeKind::Union and info.args.is_empty() and info.canonical == "" and nominal(plan, aliases, members: info.variants):
         plan.tags[info.id] = info.variants
     for f in view.functions:
       inspect(~plan, f.body)
@@ -55,20 +56,20 @@ fn closed(~plan: Storage, id: String) -> bool
       plan.immutable[id] = safe
       safe
 
-fn immutable(~plan: Storage, info: TypeInfo) -> bool
-  if info.kind == "object":
+fn immutable(~plan: Storage, info: TypeDescriptor) -> bool
+  if info.kind is TypeKind::Object:
     for field in info.fields:
       if not closed(~plan, field.ty):
         return false
     return true
-  if info.kind == "union":
+  if info.kind is TypeKind::Union:
     for member in info.variants:
       if not closed(~plan, member):
         return false
     return true
-  if info.kind == "builtin":
+  if info.kind is TypeKind::Builtin:
     return has_name(["Bytes", "StringSlice", "Ref"], info.name)
-  info.kind == "primitive" or info.kind == "fn"
+  info.kind is TypeKind::Primitive or info.kind is TypeKind::Function
 
 // Erased generic constructors, codecs and reflected aliases allow more
 // than one run-time token for a member and require canonical lookup.
@@ -77,7 +78,8 @@ fn nominal(plan: Storage, aliases: Set<String>, { members: Array<String> }) -> b
     match plan.types[id]
       None: return false
       Some { value }:
-        if value.kind != "object" or not value.args.is_empty() or value.representation != "" or value.canonical != "" or aliases.contains(id):
+        if not (value.kind is TypeKind::Object) or not value.args.is_empty() or
+          value.representation != "" or value.canonical != "" or aliases.contains(id):
           return false
   true
 
@@ -87,7 +89,7 @@ pub fn direct_tag(plan: Storage, ty: String, { member: String }) -> bool
     Some { value }: has_name(value, member)
 
 fn inspect(~plan: Storage, node: IR) -> void
-  if node.kind == "runtime":
+  if node.kind is InstructionKind::Runtime:
     if node.name == "lens":
       plan.lenses = true
     if node.name == "record":
@@ -110,7 +112,7 @@ pub fn register(~plan: Storage, ty: String, { keys: Array<String> }) -> i32
     let info = match plan.types[ty]
       Some { value }: value
       None: return -1
-    if (info.kind != "object" and info.kind != "record") or keys.len() != info.fields.len():
+    if (not (info.kind is TypeKind::Object) and not (info.kind is TypeKind::Record)) or keys.len() != info.fields.len():
       return -1
     var lanes = Array<String>()
     var canonical = true
@@ -178,7 +180,7 @@ pub fn accessor(~plan: Storage, ty: String, { key: String, result: String, write
   let info = match plan.types[ty]
     Some { value }: value
     None: return -1
-  let variants = if info.kind == "union" then: info.variants else: [ty]
+  let variants = if info.kind is TypeKind::Union then: info.variants else: [ty]
   let lane = if scalar(result) then: result else: "$ref"
   for variant in variants:
     let family = plan.families[variant] ?? Array<i32>()

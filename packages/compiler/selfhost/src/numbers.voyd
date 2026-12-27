@@ -1,8 +1,9 @@
 use src::float_literal::float_bits
+use src::kinds::InstructionKind
 use src::names::{ after, integer_type, numeric }
 use src::source::{ Span, decoded, digit_value, prefix }
 use src::types::{ Types, fail }
-use src::view::{ IR, ir }
+use src::program::{ IR, ir }
 
 pub obj Integer { value: i64, ok: bool }
 pub obj NumberParts { ty: String, text: String, whole: bool, based: bool }
@@ -107,4 +108,4 @@ pub fn number_value(~types: Types, raw: String, { span: Span, want: String }) ->
     bits = float_bits(parts.text, narrow: ty == "f32")
     if bits < 0i64:
       fail(~types, span, message: "Numeric literal outside " + ty + " range")
-  ir("literal", span, ty: ty, name: parts.text, bits: bits)
+  ir(InstructionKind::Literal {}, span, ty: ty, name: parts.text, bits: bits)

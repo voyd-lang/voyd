@@ -2,15 +2,17 @@
 //! Follow those edges after the dispatch and key tables have been completed.
 //! A cycle in ordinary functions is fine unless it re-enters a constant.
 use src::context::World
+use src::diagnostics::DiagnosticCode
+use src::kinds::{ DeclKind, InstructionKind }
 use src::source::{ has_name, prefix }
 use src::types::{ describe, fail }
-use src::view::IR
+use src::program::IR
 
 pub fn check_initializers(~w: World) -> void
   var i = 0
   for target in w.targets:
-    if target.decl.kind == "let" and cyclic(w, i):
-      fail(~w.types, target.decl.span, code: "resolve", message: "Cyclic initialization of " + target.decl.name)
+    if target.decl.kind is DeclKind::Constant and cyclic(w, i):
+      fail(~w.types, target.decl.span, code: DiagnosticCode::Resolve {}, message: "Cyclic initialization of " + target.decl.name)
       return
     i += 1
 
@@ -29,10 +31,10 @@ fn cyclic(w: World, root: i32) -> bool
   false
 
 fn dependencies(w: World, ~todo: Array<i32>, { value: IR, invoke: bool }) -> void
-  var consume = value.kind == "call"
-  if value.kind == "call":
+  var consume = value.kind is InstructionKind::Call
+  if value.kind is InstructionKind::Call:
     todo.push(value.slot)
-  if value.kind == "runtime":
+  if value.kind is InstructionKind::Runtime:
     let name = value.name
     if name == "constant" or (name == "closure" and invoke):
       todo.push(value.slot)

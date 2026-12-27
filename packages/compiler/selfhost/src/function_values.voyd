@@ -5,10 +5,12 @@ use src::arguments::{ Arguments, as_record, group }
 use src::closures::parameter
 use src::context::{ Body, World, callable, register, save }
 use src::contracts::{ check_bounds, visibility }
+use src::diagnostics::DiagnosticCode
 use src::flow::declared
 use src::handlers::continue_call
 use src::ids::{ FunctionId, ModuleId, declaration_id }
 use src::inference::{ infer, infer_from }
+use src::kinds::{ DeclKind, InstructionKind, TypeKind }
 use src::modules::{ declarations, resolve, type_index }
 use src::names::{
   after, base_name, decode_label, encode_label, field_key, leaf, parent, substitute, type_args
@@ -18,10 +20,10 @@ use src::relations::{ infer_bounds, parents, pattern }
 use src::selection::{ Candidate, bind_arguments, potential }
 use src::semantics::{ check, check_target }
 use src::source::{ Span, decimal, has_name, prefix }
-use src::syntax::Expr
+use src::tree::Expr
 use src::type_text::type_text
 use src::types::{ Types, compound, describe, fail, resolve_row, type_for, value_row }
-use src::view::{ IR, dead, operation, sequence }
+use src::program::{ IR, dead, operation, sequence }
 
 pub fn function_value(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
   let graph = w.types.graph
@@ -41,12 +43,12 @@ pub fn function_value(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
   var selected = Dict<String, String>()
   for index in ids:
     let decl = graph.declarations.at(index)
-    if decl.kind == "let":
+    if decl.kind is DeclKind::Constant:
       visibility(~w.types, decl, module: b.module, span: e.span)
       let target = register(~w, declaration_id(index), bindings: Dict<String, String>())
       let result = result_type(~w, target)
       return operation("constant", e.span, ty: result, target: target.index)
-    if decl.kind != "fn" and (not static or decl.kind != "requirement"):
+    if not (decl.kind is DeclKind::Function) and (not static or not (decl.kind is DeclKind::Requirement)):
       continue
     let options = potential(w.types, decl, receiver: receiver, static: static, module: b.module, qualifier: "", expected: expected)
     for option in options:
@@ -106,10 +108,10 @@ pub fn function_value(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
         selected = bindings
         best = score
         id = index
-        if decl.kind == "requirement":
+        if decl.kind is DeclKind::Requirement:
           selected["$self"] = receiver
   if id < 0:
-    let code = if ids.len() == 0 then: "resolve" else: "overload"
+    let code = if ids.len() == 0 then: DiagnosticCode::Resolve {} else: DiagnosticCode::Overload {}
     fail(~w.types, e.span, code: code, message: "Cannot resolve a unique function or constant " + e.name + " in this scope")
     return dead(e.span)
   let chosen = graph.declarations.at(id)
@@ -142,7 +144,7 @@ pub fn function_value(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
 
 pub fn result_type(~w: World, target: FunctionId) -> String
   let fun = w.targets.at(target.index)
-  if fun.result == "" or fun.decl.kind == "let":
+  if fun.result == "" or fun.decl.kind is DeclKind::Constant:
     return check_target(~w, target)
   fun.result
 
@@ -159,7 +161,7 @@ pub fn indirect(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
   if base_name(callee.ty) == "#tail" or base_name(callee.ty) == "#resume":
     return continue_call(~w, ~b, e: e, callee: callee)
   let info = describe(w.types, callee.ty)
-  if info.kind != "fn" or info.args.is_empty():
+  if not (info.kind is TypeKind::Function) or info.args.is_empty():
     fail(~w.types, e.span, message: "Expected a function, found " + type_text(callee.ty))
     return dead(e.span)
   let start = b.vars.len()
@@ -176,11 +178,11 @@ pub fn indirect(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
       bindings = target.bindings
   var args = Arguments { written: as_record(e).items, labels: e.labels, hints: [], first: callee, setup: [], pack: None {} }
   // Even a known mutable binding can be reassigned by an argument.
-  if callee.kind != "get":
+  if not (callee.kind is InstructionKind::Load):
     args.first = save(~b, ~args.setup, value: callee)
   if id < 0:
     // Reuse the named call path for grouping, labels, optionals and loans.
-    decl.kind = "fn"
+    decl.kind = DeclKind::Function {}
     decl.result = info.args.at(info.args.len() - 1)
     var pos = 0
     while pos + 1 < info.args.len():
@@ -204,7 +206,7 @@ pub fn indirect(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
         return dead(e.span)
     positions = bind_arguments(decl, args.labels)
   if positions.len() > 0 and positions.at(0) == -2:
-    fail(~w.types, e.span, code: "overload", message: "Invalid callback argument count or labels")
+    fail(~w.types, e.span, code: DiagnosticCode::Overload {}, message: "Invalid callback argument count or labels")
     return dead(e.span)
   let choice = Candidate { index: id, positions, bindings, score: 0, ambiguous: false, trait_id: "" }
   args.setup.push(apply(~w, ~b, chosen: choice, written: args.written, first: args.first, dot: false,

@@ -1,24 +1,25 @@
 //! Select public entry names and accessor groups. Internal function IDs
 //! stay in the artifact, even when they need no dynamic table entry.
 use src::binary::Runtime
+use src::diagnostics::{ DiagnosticCode, Issue, error }
 use src::metadata::Metadata
 use src::names::scalar
-use src::source::{ Diagnostic, decimal, error, prefix }
-use src::view::{ FunctionView, ProgramCodegenView }
+use src::source::{ decimal, prefix }
+use src::program::{ FunctionView, ProgramCodegenView }
 use src::wasm::has_value
 
 // A quoted identifier can coincide with a runtime export. Reserve every
 // accessor, independent of the build mode and the selected groups.
-pub fn export_names(~diagnostics: Array<Diagnostic>, runtime: Runtime, { functions: Array<FunctionView> }) -> Dict<String, String>
+pub fn export_names(~diagnostics: Array<Issue>, runtime: Runtime, { functions: Array<FunctionView> }) -> Dict<String, String>
   var used = Dict<String, bool>()
   var aliases = Dict<String, String>()
   for f in functions:
     for name in f.exports:
       if name == "" or name.contains("\0"):
-        diagnostics.push(error(f.span, code: "emit.export", message: "Invalid Wasm export name"))
+        diagnostics.push(error(f.span, code: DiagnosticCode::EmitExport {}, message: "Invalid Wasm export name"))
         return aliases
       if not used.try_insert(name, true):
-        diagnostics.push(error(f.span, code: "emit.export", message: "Duplicate Wasm export name " + name))
+        diagnostics.push(error(f.span, code: DiagnosticCode::EmitExport {}, message: "Duplicate Wasm export name " + name))
         return aliases
   var reserved = Dict<String, bool>()
   for symbol in runtime.exports:

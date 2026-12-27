@@ -3,9 +3,10 @@
 //! For a potentially trapping body, arm a panic-only cleanup and disarm
 //! it before the ordinary call. A panic in cleanup then sees its parent.
 use src::ids::local_slot
+use src::kinds::{ InstructionKind, transfer_kind }
 use src::optimize::promote_locals
 use src::source::has_name
-use src::view::{ FunctionView, IR, ProgramCodegenView, dead, get_slot, ir, operation, sequence, set_slot, unit }
+use src::program::{ FunctionView, IR, ProgramCodegenView, dead, get_slot, ir, operation, sequence, set_slot, unit }
 use src::wasm::has_value
 
 pub fn lower_cleanup(~view: ProgramCodegenView, waits: Array<bool>, { scopes: Array<i32> }) -> void
@@ -21,8 +22,8 @@ pub fn lower_cleanup(~view: ProgramCodegenView, waits: Array<bool>, { scopes: Ar
     view.functions[index] = promote_locals(f, functions: [], wrappers: Set<i32>(), local_arrays: false)
 
 fn rewrite(~view: ProgramCodegenView, ~f: FunctionView, { value: IR, waits: Array<bool> }) -> IR
-  let exits = value.kind == "block" and value.name == "cleanup_exits"
-  if exits or (value.kind == "runtime" and value.name == "finally"):
+  let exits = value.kind is InstructionKind::Block and value.name == "cleanup_exits"
+  if exits or (value.kind is InstructionKind::Runtime and value.name == "finally"):
     let scope = if exits then: value.args.at(0).args.at(0) else: value
     let body = scope.args.at(0)
     let cleanup = scope.args.at(1)
@@ -39,7 +40,7 @@ fn rewrite(~view: ProgramCodegenView, ~f: FunctionView, { value: IR, waits: Arra
       saved.args = capture(~f, ~steps, cleanup)
       if guard:
         steps.push(operation("guard_finally", value.span, ty: "void", args: [saved]))
-      action = ir("call", cleanup.span, slot: cleanup.slot, args: saved.args)
+      action = ir(InstructionKind::Call {}, cleanup.span, slot: cleanup.slot, args: saved.args)
       if guard:
         action = sequence([operation("leave_finally", value.span, ty: "void"), action], value.span)
     else:
@@ -76,7 +77,7 @@ fn bind(~f: FunctionView, ~steps: Array<IR>, { closure: IR, target: FunctionView
 fn capture(~f: FunctionView, ~steps: Array<IR>, closure: IR) -> Array<IR>
   var captures = Array<IR>()
   for arg in closure.args:
-    if arg.kind == "get":
+    if arg.kind is InstructionKind::Load:
       captures.push(arg)
     else:
       let slot = local_slot(f.params.len() + f.locals.len())
@@ -87,17 +88,17 @@ fn capture(~f: FunctionView, ~steps: Array<IR>, closure: IR) -> Array<IR>
 
 fn substitute(~f: FunctionView, value: IR, { binding: Binding, cleanup: IR, outward: Array<String> }) -> IR
   var node = value
-  if value.kind == "get" or value.kind == "set":
+  if value.kind is InstructionKind::Load or value.kind is InstructionKind::Store:
     if value.slot < binding.captures.len():
       return binding.captures.at(value.slot)
     node.slot += binding.offset
   node.args = []
   for arg in value.args:
     node.args.push(substitute(~f, arg, binding: binding, cleanup: cleanup, outward: outward))
-  if value.kind == "runtime" and value.name == "escape":
+  if value.kind is InstructionKind::Runtime and value.name == "escape":
     let label = value.labels.at(0)
     if not has_name(outward, label):
-      node = ir(label, value.span, ty: "never", args: node.args)
+      node = ir(transfer_kind(label), value.span, ty: "never", args: node.args)
     if node.args.is_empty():
       return sequence([cleanup, node], value.span)
     node.args = [finish(~f, node.args.at(0), cleanup: cleanup)]
@@ -116,15 +117,16 @@ fn finish(~f: FunctionView, body: IR, { cleanup: IR }) -> IR
 // Ordinary movement between known locals cannot raise a Voyd panic.
 fn can_panic(value: IR) -> bool
   let kind = value.kind
-  if kind == "runtime":
+  if kind == InstructionKind::Runtime {}:
     if not has_name(["escape", "read", "write", "cell", "copy"], value.name):
       return true
   else:
-    if kind == "binary":
+    if kind == InstructionKind::Binary {}:
       if not has_name(["==", "!=", "<", ">", "<=", ">="], value.name):
         return true
     else:
-      if not has_name(["literal", "get", "set", "if", "block", "while", "break", "continue"], kind):
+      if not (kind is InstructionKind::Literal | InstructionKind::Load | InstructionKind::Store | InstructionKind::If |
+        InstructionKind::Block | InstructionKind::While | InstructionKind::Break | InstructionKind::Continue):
         return true
   for arg in value.args:
     if can_panic(arg):

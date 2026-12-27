@@ -7,8 +7,10 @@ use src::call_graph::{
 }
 use src::ids::{ FunctionId, function_id }
 use src::cleanup::lower_cleanup
+use src::kinds::{ InstructionKind, TypeKind }
 use src::source::{ decimal, prefix }
-use src::view::{ DispatchTable, IR, ProgramCodegenView }
+use src::program::{ IR, ProgramCodegenView }
+use src::view::DispatchTable
 
 pub obj Transfers {
   functions: Array<bool>, tables: Array<DispatchTable>,
@@ -44,7 +46,7 @@ pub fn analyze_suspension(~view: ProgramCodegenView, { probe: bool = true }) -> 
   var groups = Dict<String, i32>()
   var arities = Dict<String, i32>()
   for info in view.types:
-    if info.kind != "fn" or info.args.is_empty():
+    if not (info.kind is TypeKind::Function) or info.args.is_empty():
       continue
     var key = ""
     var i = 0
@@ -118,9 +120,9 @@ fn family(graph: Transfers, ty: String, { arity: i32 }) -> i32
   if graph.erased.contains(arity) then: arity else: graph.family[ty] ?? arity
 
 fn visit(~graph: Graph, value: IR, { caller: FunctionId, view: ProgramCodegenView }) -> void
-  if value.kind == "call":
+  if value.kind is InstructionKind::Call:
     graph.edges.push(call_edge(caller, function_id(value.slot)))
-  if value.kind == "runtime":
+  if value.kind is InstructionKind::Runtime:
     let op = value.name
     if
       graph.probe and op == "finally":
@@ -168,9 +170,9 @@ fn control(value: IR) -> bool
   platform(op) or op == "perform" or op == "prompt" or op == "with" or op == "finally" or op == "resume" or op == "escape"
 
 pub fn transfers(graph: Transfers, value: IR) -> bool
-  if value.kind == "call":
+  if value.kind is InstructionKind::Call:
     return graph.functions.at(value.slot)
-  if value.kind != "runtime":
+  if not (value.kind is InstructionKind::Runtime):
     return false
   let op = value.name
   if op == "invoke":

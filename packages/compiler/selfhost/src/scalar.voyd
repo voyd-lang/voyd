@@ -1,7 +1,8 @@
 //! Native scalar instructions consume their operands exactly once.
+use src::kinds::InstructionKind
 use src::names::{ integer_type, unsigned_type }
 use src::source::{ Span, has_name }
-use src::view::IR
+use src::program::IR
 use src::wasm::{ Emitter, constant, failed, guard, local, long, opcode, store, temporary }
 
 pub fn arithmetic(~em: Emitter, ~out: ByteBuffer, { value: IR, ty: String }) -> void
@@ -53,7 +54,7 @@ pub fn arithmetic(~em: Emitter, ~out: ByteBuffer, { value: IR, ty: String }) -> 
   if has_name(["wrapping_add", "wrapping_sub", "wrapping_mul"], op):
     out.push(instr)
     return
-  if em.meta.optimize and offset >= 3 and value.args.at(1).kind == "literal":
+  if em.meta.optimize and offset >= 3 and value.args.at(1).kind is InstructionKind::Literal:
     // A known nonzero divisor cannot trap, except min / -1.
     let divisor = value.args.at(1).bits
     if divisor != 0i64 and (natural or offset == 5 or divisor != -1i64):

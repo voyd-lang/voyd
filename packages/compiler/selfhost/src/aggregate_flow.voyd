@@ -2,9 +2,10 @@
 //! All members of a connected component must agree on one representation,
 //! including loop back edges, branch joins and mutually recursive calls.
 use src::aggregate_sources::{ Sources, constructor }
-use src::types::{ TypeInfo, field_index }
+use src::kinds::{ InstructionKind, TypeKind }
+use src::types::{ TypeDescriptor, field_index }
 use src::source::has_name
-use src::view::{ IR, ProgramCodegenView }
+use src::program::{ IR, ProgramCodegenView }
 
 pub obj Region { ty: String, parent: i32, size: i32, boxed: bool, fresh: bool }
 pub obj Bindings { params: i32, slots: Array<i32>, result: i32 }
@@ -120,28 +121,29 @@ fn join(~flow: Flow, a: i32, { b: i32 }) -> void
   flow.regions[child] = other
 
 fn visit(~flow: Flow, node: IR, { own: Bindings, sink: i32 }) -> i32
+  let kind = node.kind
   let id = region(~flow, node.ty)
   if sink >= 0 and node.ty != "never":
     join(~flow, id, b: sink)
   let args = node.args
-  if node.kind == "get":
+  if kind == InstructionKind::Load {}:
     join(~flow, id, b: own.slots.at(node.slot))
     return id
-  if node.kind == "set":
+  if kind == InstructionKind::Store {}:
     let slot = own.slots.at(node.slot)
     if node.slot < own.params or node.ty != "void":
       mark(~flow, slot)
       mark(~flow, id)
     visit(~flow, args.at(0), own: own, sink: slot)
     return id
-  if node.kind == "block" or node.kind == "if":
+  if kind == InstructionKind::Block {} or kind == InstructionKind::If {}:
     var i = 0
     for arg in args:
-      let live = if node.kind == "block" then: i == args.len() - 1 else: i > 0
+      let live = if kind == InstructionKind::Block {} then: i == args.len() - 1 else: i > 0
       // A discarded single-field result still leaves exactly one Wasm
       // value for drop. It need not force every use of that callee to box.
       var destination = if live then: id else: 0
-      if not live and node.kind == "block" and not flow.arrays:
+      if not live and kind == InstructionKind::Block {} and not flow.arrays:
         match flow.input.shapes[arg.ty]
           Some { value }:
             if value.fields.len() == 1:
@@ -150,10 +152,10 @@ fn visit(~flow: Flow, node: IR, { own: Bindings, sink: i32 }) -> i32
       visit(~flow, arg, own: own, sink: destination)
       i += 1
     return id
-  if node.kind == "return":
+  if kind == InstructionKind::Return {}:
     visit(~flow, args.at(0), own: own, sink: own.result)
     return id
-  if node.kind == "call":
+  if kind == InstructionKind::Call {}:
     let target = flow.bindings.at(node.slot)
     var i = 0
     for arg in args:
@@ -167,7 +169,7 @@ fn visit(~flow: Flow, node: IR, { own: Bindings, sink: i32 }) -> i32
     else:
       join(~flow, id, b: target.result)
     return id
-  if flow.arrays and node.kind == "runtime":
+  if flow.arrays and kind == InstructionKind::Runtime {}:
     if id > 0:
       let shape = flow.input.shapes[node.ty] ?? panic("Missing array element")
       if node.name == "array" or node.name == "array_new" or node.name == "array_capacity_new":
@@ -192,7 +194,7 @@ fn visit(~flow: Flow, node: IR, { own: Bindings, sink: i32 }) -> i32
         for i in 1..<args.len():
           visit(~flow, args.at(i), own: own, sink: 0)
         return id
-  if not flow.arrays and node.kind == "runtime" and node.name == "field" and args.len() == 1:
+  if not flow.arrays and kind == InstructionKind::Runtime {} and node.name == "field" and args.len() == 1:
     let owner = args.at(0)
     let part = visit(~flow, owner, own: own, sink: -1)
     if part > 0:
@@ -202,9 +204,9 @@ fn visit(~flow: Flow, node: IR, { own: Bindings, sink: i32 }) -> i32
         mark(~flow, part)
     mark(~flow, id)
     return id
-  if node.kind == "runtime" and node.name == "constant" and flow.input.literals.contains(node.slot):
+  if kind == InstructionKind::Runtime {} and node.name == "constant" and flow.input.literals.contains(node.slot):
     flow.constants.insert(flow.ends.len())
-  if id > 0 and node.kind == "runtime":
+  if id > 0 and kind == InstructionKind::Runtime {}:
     if node.name == "copy" and args.len() == 1:
       visit(~flow, args.at(0), own: own, sink: id)
       return id
@@ -219,8 +221,8 @@ fn visit(~flow: Flow, node: IR, { own: Bindings, sink: i32 }) -> i32
     visit(~flow, arg, own: own, sink: 0)
   id
 
-fn stores(shape: TypeInfo, ty: String) -> bool
-  ty == shape.id or (shape.kind == "union" and has_name(shape.variants, ty))
+fn stores(shape: TypeDescriptor, ty: String) -> bool
+  ty == shape.id or (shape.kind is TypeKind::Union and has_name(shape.variants, ty))
 
 fn scalar_source(~flow: Flow, node: IR, { id: i32 }) -> void
   if constructor(flow.input, node):
@@ -228,5 +230,5 @@ fn scalar_source(~flow: Flow, node: IR, { id: i32 }) -> void
   else:
     // A nominal constant can be unpacked after its guarded read.
     let shape = flow.input.shapes[node.ty] ?? panic("Missing record type")
-    if node.name != "constant" or not node.args.is_empty() or shape.kind != "object":
+    if node.name != "constant" or not node.args.is_empty() or not (shape.kind is TypeKind::Object):
       mark(~flow, id)

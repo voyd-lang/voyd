@@ -1,11 +1,12 @@
 //! Local rewrites over the checked view. No rewriting depends on a source
 //! name. Keep loans, callbacks and frame captures as real shared places.
 use src::ids::local_slot
+use src::kinds::InstructionKind
 use src::names::unsigned_type
 use src::collections::specialize_collections
 use src::snapshots::{ elide_snapshots, observer }
-use src::view::{ FunctionView, IR, ProgramCodegenView, get_slot, operation, set_slot }
-use src::wasm::has_value
+use src::program::{ FunctionView, IR, ProgramCodegenView, get_slot, operation, set_slot }
+use src::wasm::{ has_value, wasm_type }
 use src::witnesses::specialize_traits
 
 pub fn optimize_functions(~view: ProgramCodegenView, { optimize: bool, local_arrays: bool }) -> void
@@ -19,7 +20,7 @@ pub fn optimize_functions(~view: ProgramCodegenView, { optimize: bool, local_arr
   if optimize:
     var i = 0
     for f in functions:
-      if f.body.kind == "runtime" and observer(f.body.name):
+      if f.body.kind is InstructionKind::Runtime and observer(f.body.name):
         wrappers.insert(i)
       i += 1
   var updated = Array<FunctionView>(capacity: functions.len())
@@ -56,30 +57,35 @@ fn array_write(name: String) -> bool = name == "array_push" or name == "array_se
 fn inspect(~cells: Dict<i32, String>, ~forward: bool, {
   node: IR, wrappers: Set<i32>, local_arrays: bool
 }) -> void
-  if node.kind == "call" and wrappers.contains(node.slot):
+  let kind = node.kind
+  if kind == InstructionKind::Call {} and wrappers.contains(node.slot):
     forward = true
   if cells.is_empty() and (forward or wrappers.is_empty()):
     return
-  if node.kind == "get":
+  if kind == InstructionKind::Load {}:
     cells.remove(node.slot)
     return
-  if node.kind == "set" and cells.contains(node.slot):
+  if kind == InstructionKind::Store {} and cells.contains(node.slot):
     let init = node.args.at(0)
     inspect(~cells, ~forward, node: init, wrappers: wrappers, local_arrays: local_arrays)
-    if init.kind == "runtime" and init.name == "cell" and (cells[node.slot] ?? "-") == "":
-      let ty = init.args.at(0).ty
-      if ty != "$place" and has_value(ty):
+    if init.kind is InstructionKind::Runtime and init.name == "cell" and (cells[node.slot] ?? "-") == "":
+      let initial = init.args.at(0).ty
+      let ty = if init.types.is_empty() then: initial else: init.types.at(0)
+      if ty != "$place" and has_value(ty) and wasm_type(initial) == wasm_type(ty):
         cells[node.slot] = ty
         return
     cells.remove(node.slot)
     return
-  if node.kind == "runtime" and (node.name == "read" or node.name == "write" or (local_arrays and array_write(node.name))):
+  if kind == InstructionKind::Runtime {} and (node.name == "read" or node.name == "write" or (local_arrays and array_write(node.name))):
     let slot = node.args.at(0)
-    if slot.kind == "get":
+    if slot.kind is InstructionKind::Load:
       let ty = cells[slot.slot] ?? ""
       if node.name == "read" and node.ty == ty:
         return
-      if node.name == "write" and node.args.at(1).ty == ty:
+      // Semantics has already checked assignability. Subtype stores
+      // can use this slot when their representation agrees. Lowering
+      // inserts any required tag conversion based on the declared slot.
+      if node.name == "write" and ty != "" and wasm_type(node.args.at(1).ty) == wasm_type(ty):
         inspect(~cells, ~forward, node: node.args.at(1), wrappers: wrappers, local_arrays: local_arrays)
         return
       // Packed and reference helpers both return the updated ring.
@@ -98,12 +104,12 @@ obj Plan { cells: Dict<i32, String>, functions: Array<FunctionView>, wrappers: S
 fn rewrite(value: IR, plan: Plan, ~changes: i32) -> IR
   if value.args.len() == 0:
     return value
-  if value.kind == "set" and (plan.cells[value.slot] ?? "") != "":
+  if value.kind is InstructionKind::Store and (plan.cells[value.slot] ?? "") != "":
     changes += 1
     return set_slot(local_slot(value.slot), rewrite(value.args.at(0).args.at(0), plan, ~changes))
-  if value.kind == "runtime" and (value.name == "read" or value.name == "write" or array_write(value.name)):
+  if value.kind is InstructionKind::Runtime and (value.name == "read" or value.name == "write" or array_write(value.name)):
     let slot = value.args.at(0)
-    if slot.kind == "get" and (plan.cells[slot.slot] ?? "") != "":
+    if slot.kind is InstructionKind::Load and (plan.cells[slot.slot] ?? "") != "":
       changes += 1
       if value.name == "read":
         return get_slot(value.span, local_slot(slot.slot), ty: value.ty)
@@ -122,7 +128,7 @@ fn rewrite(value: IR, plan: Plan, ~changes: i32) -> IR
   var node = value
   // Forwarding an observer's loan is independent of inlining. Debug
   // builds keep the call and the source frame without retaining the table.
-  if value.kind == "call" and plan.wrappers.contains(value.slot):
+  if value.kind is InstructionKind::Call and plan.wrappers.contains(value.slot):
     let body = plan.functions.at(value.slot).body
     if body.ty == value.ty and forwards(body, value):
       changes += 1
@@ -145,7 +151,7 @@ fn forwards(body: IR, call: IR) -> bool
     return false
   var slot = 0
   for arg in body.args:
-    if arg.kind != "get" or arg.slot != slot or arg.ty != call.args.at(slot).ty:
+    if not (arg.kind is InstructionKind::Load) or arg.slot != slot or arg.ty != call.args.at(slot).ty:
       return false
     slot += 1
   true

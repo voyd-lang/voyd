@@ -1,12 +1,14 @@
 //! Reflection tables for the shared WasmGC runtime. Each address is a word
 //! offset to a length-prefixed row. Row zero is the empty vector.
+use src::kinds::{ ContinuationMode, TypeKind, type_category }
 use src::runtime_schema::{ field_columns, header_size, kind_scalar, kind_text, kind_void, roots, signature_columns, site_columns, type_columns }
 use src::binary::{ Runtime, blob, leb, read_blob, unsigned, word }
 use src::names::{ after, base_name, packed_number, scalar }
 use src::numbers::integer
 use src::source::{ Span, prefix }
-use src::types::TypeInfo
-use src::view::{ DispatchTable, FunctionView, IR, Operation, ProgramCodegenView }
+use src::types::TypeDescriptor
+use src::program::{ FunctionView, IR, Operation, ProgramCodegenView }
+use src::view::DispatchTable
 
 pub obj Site {
   op: String, span: Span, ty: String, inputs: Array<String>,
@@ -28,7 +30,7 @@ pub fn metadata(runtime: Runtime, view: ProgramCodegenView, { optimize: bool }) 
   }
   if optimize:
     for t in view.types:
-      if t.kind == "builtin" and (t.name == "Array" or t.name == "FixedArray") and t.args.len() == 1:
+      if t.kind is TypeKind::Builtin and (t.name == "Array" or t.name == "FixedArray") and t.args.len() == 1:
         let element = t.args.at(0)
         if packed_number(element):
           m.packed[t.id] = element
@@ -170,7 +172,7 @@ fn site_table(~m: Metadata) -> i32
       id = op.id
       label = op.label
       mutable = flag(op.mutable)
-      resumes = flag(op.mode == "resume")
+      resumes = flag(op.mode is ContinuationMode::Resume)
     let columns = site_columns<i32>(
       ty: intern(~m, s.ty), reply: reply, name: intern(~m, s.name), inputs: tokens(~m, s.inputs),
       operation: intern(~m, s.op), args: tokens(~m, s.types), fields: tokens(~m, s.names),
@@ -181,9 +183,9 @@ fn site_table(~m: Metadata) -> i32
     records.push(sparse(~m, columns))
   row(~m, records)
 
-fn variants(~m: Metadata, info: TypeInfo) -> i32
+fn variants(~m: Metadata, info: TypeDescriptor) -> i32
   var members = info.variants
-  if info.kind == "object":
+  if info.kind is TypeKind::Object:
     members = [info.id]
   var pairs = Array<i32>()
   for name in members:
@@ -198,7 +200,7 @@ fn variants(~m: Metadata, info: TypeInfo) -> i32
         pairs.push(intern(~m, name))
   row(~m, pairs)
 
-fn type_table(~m: Metadata, types: Array<TypeInfo>) -> i32
+fn type_table(~m: Metadata, types: Array<TypeDescriptor>) -> i32
   var entries = Array<i32>()
   for info in types:
     let key = intern(~m, info.id)
@@ -214,7 +216,7 @@ fn type_table(~m: Metadata, types: Array<TypeInfo>) -> i32
     let equality = if info.equality < 0 then: 0 else: m.indices[m.functions.at(info.equality)] ?? 0
     let hash = if info.hash < 0 then: 0 else: m.indices[m.functions.at(info.hash)] ?? 0
     let values = type_columns<i32>(
-      name: intern(~m, info.name), kind: intern(~m, info.kind), args: tokens(~m, info.args),
+      name: intern(~m, info.name), kind: intern(~m, type_category(info.kind)), args: tokens(~m, info.args),
       fields: row(~m, fields), variants: variants(~m, info), canonical: intern(~m, info.canonical),
       equality: equality, hash: hash, element: intern(~m, m.packed[info.id] ?? "")
     )

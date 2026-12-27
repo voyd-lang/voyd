@@ -2,19 +2,21 @@
 //! and children then follow ordinary argument order and generic inference.
 use src::application::apply
 use src::context::{ Body, World, snapshot }
+use src::diagnostics::DiagnosticCode
 use src::dispatch::convert_value
 use src::inference::has_unknown
+use src::kinds::{ DeclKind, ExprKind }
 use src::names::{ base_name, scalar }
 use src::relations::pattern
 use src::selection::{ Candidate, bind_arguments }
 use src::semantics::check
 use src::source::{ Span, decimal }
-use src::syntax::{ Decl, Expr, attribute, has_attribute, node }
+use src::tree::{ Decl, Expr, attribute, has_attribute, node }
 use src::types::{ Types, describe, fail, type_for }
-use src::view::{ IR, dead, operation, unit }
+use src::program::{ IR, dead, operation, unit }
 
 pub fn markup_call(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
-  if e.kind == "child":
+  if e.kind is ExprKind::Child:
     return text_child(~w, ~b, e: e.items.at(0), want: want)
   let index = constructor(~w.types, b.module, tag: e.name, span: e.span, text: false)
   if index < 0:
@@ -27,10 +29,10 @@ pub fn markup_call(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
     let label = attribute_label(key)
     let span = e.label_spans[i] ?? e.items.at(i).span
     if label == "children":
-      fail(~w.types, span, code: "overload", message: "Supply children inside <" + e.name + ">")
+      fail(~w.types, span, code: DiagnosticCode::Overload {}, message: "Supply children inside <" + e.name + ">")
       return dead(span)
     if labels.contains(label):
-      fail(~w.types, span, code: "overload", message: "Duplicate attribute " + label + " on <" + e.name + ">")
+      fail(~w.types, span, code: DiagnosticCode::Overload {}, message: "Duplicate attribute " + label + " on <" + e.name + ">")
       return dead(span)
     labels.push(label)
     var known = false
@@ -38,7 +40,7 @@ pub fn markup_call(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
       if param.label == label:
         known = true
     if not known:
-      fail(~w.types, span, code: "overload", message: "Unknown attribute " + key + " on <" + e.name + ">")
+      fail(~w.types, span, code: DiagnosticCode::Overload {}, message: "Unknown attribute " + key + " on <" + e.name + ">")
       return dead(span)
     items.push(e.items.at(i))
     i += 1
@@ -55,7 +57,7 @@ pub fn markup_call(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
         fail(~w.types, param.span, message: "Element children must be an ordinary Array parameter")
         return dead(e.span)
   if accepts:
-    items.push(node("array", e.span, items: children))
+    items.push(node(ExprKind::ArrayLiteral {}, e.span, items: children))
     labels.push("children")
   else:
     if children.len() > 0:
@@ -78,10 +80,10 @@ fn attribute_label(key: String) -> String
 // Embedded expressions are evaluated once. A directly compatible child
 // bypasses @text, even if it is a string or number.
 fn text_child(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
-  let contextual = e.kind == "call" or e.kind == "record" or returns_markup(e)
+  let contextual = e.kind is ExprKind::Call or e.kind is ExprKind::Record or returns_markup(e)
   let hint = if contextual then: want else: ""
   var value = check(~w, ~b, e: e, want: hint, hint_only: true)
-  if value.ty == "never" or e.kind == "element" or not w.types.diagnostics.is_empty():
+  if value.ty == "never" or e.kind is ExprKind::Element or not w.types.diagnostics.is_empty():
     return value
   if want != "":
     if value.ty == want:
@@ -112,7 +114,7 @@ fn builder(~types: Types, index: i32, { labels: Array<String>, span: Span }) -> 
   let positions = bind_arguments(d, labels)
   let valid = (positions[0] ?? 0) != -2
   if not valid:
-    fail(~types, span, code: "overload", message: "Missing or unexpected argument to " + d.name)
+    fail(~types, span, code: DiagnosticCode::Overload {}, message: "Missing or unexpected argument to " + d.name)
   Candidate {
     index: if valid then: index else: -1, score: 0, trait_id: "", ambiguous: false,
     positions, bindings: Dict<String, String>()
@@ -131,22 +133,23 @@ fn result_context(types: Types, d: Decl, { want: String }) -> String
   context
 
 fn returns_markup(e: Expr) -> bool
-  if e.kind == "element":
+  let kind = e.kind
+  if kind == ExprKind::Element {}:
     return true
   let n = e.items.len()
   if n == 0:
     return false
-  if e.kind == "block" or e.kind == "with":
+  if kind == ExprKind::Block {} or kind == ExprKind::With {}:
     return returns_markup(e.items.at(n - 1))
-  if e.kind == "try" or e.kind == "finally":
+  if kind == ExprKind::Try {} or kind == ExprKind::Finally {}:
     return returns_markup(e.items.at(0))
-  if e.kind == "match" or e.kind == "if":
-    var i = if e.kind == "match" then: 2 else: 1
+  if kind == ExprKind::Match {} or kind == ExprKind::If {}:
+    var i = if kind == ExprKind::Match {} then: 2 else: 1
     while i < n:
       if returns_markup(e.items.at(i)):
         return true
       i += 2
-    if e.kind == "if" and n % 2 == 1:
+    if kind == ExprKind::If {} and n % 2 == 1:
       return returns_markup(e.items.at(n - 1))
   false
 
@@ -157,7 +160,7 @@ fn constructor(~types: Types, module: String, { tag: String, text: bool, span: S
   for d in g.declarations:
     let index = i
     i += 1
-    if d.kind != "fn" or d.owner != "":
+    if not (d.kind is DeclKind::Function) or d.owner != "":
       continue
     let matches = if text then: has_attribute(d, "text") else: (attribute(d, "element", key: "name")) == tag
     if not matches:
@@ -165,9 +168,9 @@ fn constructor(~types: Types, module: String, { tag: String, text: bool, span: S
     if module != d.module and not g.imported.contains(module + " " + decimal(index)):
       continue
     if selected >= 0:
-      fail(~types, span, code: "overload", message: "Ambiguous markup constructor for " + tag)
+      fail(~types, span, code: DiagnosticCode::Overload {}, message: "Ambiguous markup constructor for " + tag)
       return -1
     selected = index
   if selected < 0:
-    fail(~types, span, code: "resolve", message: "No visible markup constructor for " + tag)
+    fail(~types, span, code: DiagnosticCode::Resolve {}, message: "No visible markup constructor for " + tag)
   selected

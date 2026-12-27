@@ -1,11 +1,13 @@
 //! Build the reachable graph before binding imports. A cycle of function
 //! declarations is legal. Only syntax is reusable between builds.
+use src::diagnostics::{ DiagnosticCode, Issue, error }
 use src::ids::{ ModuleId, SymbolId }
 use src::imports::{ bind_imports, publish }
+use src::kinds::DeclKind
 use src::module_syntax::{ ParseCache, Reference, absolute, empty_cache, module_syntax }
 use src::names::{ after, base_name, parent, separator }
-use src::source::{ Diagnostic, SourceFile, error, origin, part, prefix }
-use src::syntax::Decl
+use src::source::{ SourceFile, origin, part, prefix }
+use src::tree::Decl
 
 pub obj Package { name: String, root: String }
 pub obj Request {
@@ -20,7 +22,7 @@ pub obj Graph {
   names: Dict<String, Array<String>>, roots: Dict<String, String>,
   modules: Dict<String, bool>, docs: Dict<String, String>, extensions: Dict<String, bool>,
   no_prelude: Dict<String, bool>, trusted: Dict<String, bool>, prelude: Dict<String, String>,
-  diagnostics: Array<Diagnostic>
+  diagnostics: Array<Issue>
 }
 
 pub obj Resolver {
@@ -83,16 +85,17 @@ pub fn advance(~state: Resolver) -> Array<Reference>
       continue
     if not state.files.contains(module):
       let span = origin(state.entry_file)
-      state.graph.diagnostics.push(error(span, code: "resolve", message: "Cannot resolve entry module '" + state.entry_file + "'"))
+      state.graph.diagnostics.push(error(span, code: DiagnosticCode::Resolve {},
+        message: "Cannot resolve entry module '" + state.entry_file + "'"))
       return []
     let input = state.files[module] ?? panic("Absent module")
     if state.conflicts.contains(module):
       var site = origin(input.file)
       for d in state.graph.declarations:
-        if d.kind == "use" and prefix(absolute(d.module, d.result, root: state.graph.roots[d.module] ?? "src"), module + "::"):
+        if d.kind is DeclKind::Import and prefix(absolute(d.module, d.result, root: state.graph.roots[d.module] ?? "src"), module + "::"):
           site = d.span
           break
-      state.graph.diagnostics.push(error(site, code: "resolve", message: "Ambiguous module " + module))
+      state.graph.diagnostics.push(error(site, code: DiagnosticCode::Resolve {}, message: "Ambiguous module " + module))
       return []
     let root = package_root(state, module)
     state.graph.roots[module] = root
@@ -111,7 +114,7 @@ pub fn advance(~state: Resolver) -> Array<Reference>
         paths.push(Reference { module, path: "std::prelude" })
     paths.extend(syntax.references)
     for d in parsed.declarations:
-      if d.kind == "mod":
+      if d.kind is DeclKind::Module:
         let child = d.module + "::" + d.name
         state.graph.roots[child] = root
         state.graph.docs[child] = d.doc
@@ -119,7 +122,7 @@ pub fn advance(~state: Resolver) -> Array<Reference>
           state.graph.no_prelude[child] = true
       let index = state.graph.declarations.len()
       state.graph.declarations.push(d)
-      if d.kind != "use":
+      if not (d.kind is DeclKind::Import):
         publish(~state.graph, d, index: index)
   paths
 

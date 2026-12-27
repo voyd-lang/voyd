@@ -1,10 +1,12 @@
 //! Each callable leaf keeps its provenance through projection, storage and
 //! returns. A symbolic leaf refers to one input path. Substitution at a
 //! call site replaces just that leaf and retains operation-level masks.
+use src::diagnostics::{ DiagnosticCode, Issue, error }
+use src::kinds::TypeKind
 use src::names::{ after, base_name, primitive, row_spec, type_args }
 use src::places::Place
-use src::source::{ Diagnostic, Span, decimal, error, has_name, prefix }
-use src::types::{ TypeInfo, Types, describe }
+use src::source::{ Span, decimal, has_name, prefix }
+use src::types::{ TypeDescriptor, Types, describe }
 
 pub obj Origin {
   field: String, input: i32, member: String, trait_id: String,
@@ -26,7 +28,7 @@ pub obj Need { prompt: i32, effect: Origin, original: Origin }
 pub obj Summary {
   needs: Array<Need>,
   events: Array<Event>, outputs: Array<Origin>, accesses: Array<Access>,
-  issues: Array<Diagnostic>, pending: bool
+  issues: Array<Issue>, pending: bool
 }
 pub obj Frame {
   slots: Array<Value>, result: Summary, pending: bool, checking: bool, prepared: Array<Place>,
@@ -47,7 +49,7 @@ pub fn temporary(span: Span) -> Value
 pub fn concrete(trait_id: String, { operation: String = "" }) -> Origin
   Origin { field: "", input: -1, member: "", trait_id, operation, mask: [], cleanup: "" }
 
-pub fn issue(~frame: Frame, span: Span, { message: String, code: String = "effect" }) -> void
+pub fn issue(~frame: Frame, span: Span, { message: String, code: DiagnosticCode = DiagnosticCode::Effect {} }) -> void
   if frame.checking and frame.result.issues.len() == 0:
     frame.result.issues.push(error(span, code: code, message: message))
 
@@ -87,7 +89,7 @@ pub fn callback_types(types: Types) -> Set<String>
   var work = Array<String>()
   for ty in types.order:
     let info = describe(types, ty)
-    if info.kind == "fn" or base_name(ty) == "#fn":
+    if info.kind is TypeKind::Function or base_name(ty) == "#fn":
       work.push(ty)
       continue
     for field in info.fields:
@@ -105,8 +107,8 @@ pub fn callback_types(types: Types) -> Set<String>
     i += 1
   active
 
-fn array_type(info: TypeInfo) -> bool
-  info.kind == "builtin" and (info.name == "Array" or info.name == "FixedArray")
+fn array_type(info: TypeDescriptor) -> bool
+  info.kind is TypeKind::Builtin and (info.name == "Array" or info.name == "FixedArray")
 
 fn edge(~parents: Dict<String, Array<String>>, parent: String, { child: String }) -> void
   if not primitive(child):
@@ -120,7 +122,7 @@ pub fn parameters(types: Types, ty: String, {
   if not active.contains(ty) or has_name(seen, ty):
     return result
   let info = describe(types, ty)
-  if info.kind == "fn" or base_name(ty) == "#fn":
+  if info.kind is TypeKind::Function or base_name(ty) == "#fn":
     let row = row_spec(ty)
     let bounds = type_args(row)
     if row == "" or has_name(bounds, "open"):

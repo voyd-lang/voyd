@@ -1,6 +1,7 @@
 //! Local evidence for a generic call or object literal. Only bind an
 //! unresolved input. The selected signature still checks each conversion.
 use src::ids::ModuleId
+use src::kinds::{ DeclKind, TypeKind }
 use src::modules::{ resolve, type_index }
 use src::names::{
   after, base_name, bind_names, decode_label, field_key, includes_type, parent, row_spec,
@@ -8,7 +9,7 @@ use src::names::{
 }
 use src::relations::{ Bindings, infer_requirement, pattern }
 use src::source::{ has_name, part, prefix }
-use src::syntax::Decl
+use src::tree::Decl
 use src::types::{ Types, describe, field_index }
 
 pub fn infer_from(~bindings: Bindings, types: Types, {
@@ -23,7 +24,7 @@ pub fn infer_from(~bindings: Bindings, types: Types, {
       // its implementation, even when its own arguments have other types.
       let key = resolve(types.graph, ModuleId { path: decl.module }, name: base_name(formal))
       let index = type_index(types.graph, key)
-      if index >= 0 and types.graph.declarations.at(index).kind == "trait":
+      if index >= 0 and types.graph.declarations.at(index).kind is DeclKind::Trait:
         infer_requirement(~bindings, types, d: decl, actual: actual, bound: formal)
 
 pub fn has_unknown(formal: String, generics: Array<String>, { bindings: Bindings }) -> bool
@@ -73,7 +74,7 @@ pub fn infer(~bindings: Bindings, types: Types, {
     return
   if name == "#union":
     let source = describe(types, actual)
-    let choices = if source.kind == "union" then: source.variants else: [actual]
+    let choices = if source.kind is TypeKind::Union then: source.variants else: [actual]
     for item in args:
       infer_unique(~bindings, types, formal: item, choices: choices, generics: generics)
     return

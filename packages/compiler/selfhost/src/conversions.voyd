@@ -4,21 +4,23 @@
 use src::closures::parameter
 use src::construction::{ none_value, wrap_some }
 use src::context::{ Body, Target, World, body_for, enqueue, local_scope, save, snapshot }
+use src::diagnostics::DiagnosticCode
 use src::dispatch::convert_value
 use src::flow::empty_flow
 use src::ids::{ FunctionId, local_slot }
+use src::kinds::{ DeclKind, TypeKind }
 use src::names::{ after, base_name, field_key, type_args }
 use src::parser::empty_decl
 use src::source::{ Span, decimal, has_name, prefix }
 use src::type_text::type_text
 use src::types::{ describe, fail, field_index, library_type }
-use src::view::{ IR, dead, get_slot, operation, project, read_place, select, sequence }
+use src::program::{ IR, dead, get_slot, operation, project, read_place, select, sequence }
 
 pub fn adapter(~w: World, name: String, {
   params: Array<String>, result: String, span: Span
 }) -> FunctionId
   var decl = empty_decl("", span)
-  decl.kind = "fn"
+  decl.kind = DeclKind::Function {}
   decl.name = name
   for ty in params:
     decl.params.push(parameter("$" + decimal(decl.params.len()), span, ty: ty))
@@ -110,7 +112,7 @@ pub fn aggregate_view(~w: World, ~b: Body, { value: IR, expected: String }) -> I
   let source = describe(w.types, value.ty)
   let target = describe(w.types, expected)
   let span = value.span
-  let tuple = target.kind == "tuple"
+  let tuple = target.kind is TypeKind::Tuple
   if tuple and source.fields.len() != target.fields.len():
     fail(~w.types, span, message: "Expected " + type_text(expected) + ", found " + type_text(value.ty))
     return dead(span)
@@ -125,7 +127,7 @@ pub fn aggregate_view(~w: World, ~b: Body, { value: IR, expected: String }) -> I
       return dead(span)
     let original = source.fields.at(pos)
     if not original.visible and source.origin >= 0 and w.types.graph.declarations.at(source.origin).module != b.module:
-      fail(~w.types, span, code: "access", message: "Field " + field.name + " is private")
+      fail(~w.types, span, code: DiagnosticCode::Access {}, message: "Field " + field.name + " is private")
       return dead(span)
     if original.optional != field.optional:
       fail(~w.types, span, message: "Field " + field.name + " cannot change between required and optional")

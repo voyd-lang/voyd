@@ -3,13 +3,14 @@ use src::cursor::{
   extent, follows, identifier, indented, line_end, look, newline, report, same_line, take_head,
   unexpected
 }
+use src::diagnostics::DiagnosticCode
 use src::expressions::{ block, expression, line_or_block }
-use src::lexer::{ Lexed, Token, lex }
+use src::kinds::{ ContinuationMode, DeclKind, ExprKind }
+use src::lexer::{ Lexed, Token, TokenKind, lex }
 use src::names::{ leaf, parent }
-use src::source::{ ByteOffset, SourceFile, Span, Utf16Offset, has_name, units_for_byte }
-use src::syntax::{
-  Attribute, AttributeArgument, Decl, Generics, Parameter, Parsed, has_attribute, node
-}
+use src::source::{ ByteOffset, SourceFile, Span, Utf16Offset, units_for_byte }
+use src::syntax::{ Attribute, AttributeArgument, Generics }
+use src::tree::{ Decl, Parameter, Parsed, has_attribute, node }
 use src::type_syntax::{ annotation, generics, parse_fields, parse_row, parse_type, record_alias }
 
 // Record only declaration boundaries, never a second copy of the token
@@ -183,15 +184,15 @@ fn declarations(~p: Cursor, input: SourceFile, {
 
 pub fn empty_decl(module: String, span: Span) -> Decl
   Decl {
-    kind: "", name: "", span, name_span: span, header: span, module, doc: "", visible: false, hidden: false, owner: "", trait_name: "",
+    kind: DeclKind::Empty {}, name: "", span, name_span: span, header: span, module, doc: "", visible: false, hidden: false, owner: "", trait_name: "",
     generics: Generics { names: [], bounds: [], spans: [] }, params: [], result: "", row: [], explicit_row: false,
-    resume: false, body: node("missing", span), attributes: []
+    mode: ContinuationMode::Tail {}, body: node(ExprKind::Missing {}, span), attributes: []
   }
 
 fn constant_string(~p: Cursor) -> String
   expect(~p, "\"")
   let part = advance(~p)
-  if part.kind != "piece" or not at(p, "\""):
+  if not (part.kind is TokenKind::Piece) or not at(p, "\""):
     unexpected(~p, "Expected a constant string")
     return ""
   advance(~p)
@@ -222,7 +223,7 @@ fn modifiers(~p: Cursor, module: String, { method: bool }) -> Decl
     let span = extent(p, start)
     let duplicate = (name == "effect" and has_attribute(info, "capability")) or (name == "capability" and has_attribute(info, "effect"))
     if duplicate or has_attribute(info, name):
-      report(~p, span, code: "type", message: "Duplicate attribute @" + name)
+      report(~p, span, code: DiagnosticCode::Type {}, message: "Duplicate attribute @" + name)
     info.attributes.push(Attribute { name, span, args })
     if newline(p) and current(p).indent != head.indent:
       unexpected(~p, "Align the attribute with its declaration")
@@ -250,7 +251,7 @@ fn declaration(~p: Cursor, ~out: Array<Decl>, { module: String }) -> void
     imports(~p, ~out, info: info, prefix: "")
     return
   if take_head(~p, "test"):
-    decl.kind = "test"
+    decl.kind = DeclKind::Test {}
     decl.name = constant_string(~p)
     expect_inline(~p, ":")
     decl.body = block(~p, first)
@@ -259,7 +260,7 @@ fn declaration(~p: Cursor, ~out: Array<Decl>, { module: String }) -> void
     out.push(decl)
     return
   if take_head(~p, "impl"):
-    decl.kind = "impl"
+    decl.kind = DeclKind::Implementation {}
     decl.generics = generics(~p)
     same_line(~p)
     var target = current(p).span
@@ -282,14 +283,20 @@ fn declaration(~p: Cursor, ~out: Array<Decl>, { module: String }) -> void
     unexpected(~p, "Module-level variables are not permitted. Use 'let' for a constant")
     return
   let kind = advance(~p)
-  if not has_name(["mod", "let", "obj", "type", "trait", "union"], kind.text):
-    report(~p, kind.span, message: "Unexpected '" + kind.text + "'. Expected a declaration")
-    return
+  decl.kind = if
+    kind.text == "mod": DeclKind::Module {}
+    kind.text == "let": DeclKind::Constant {}
+    kind.text == "obj": DeclKind::Object {}
+    kind.text == "type": DeclKind::Alias {}
+    kind.text == "trait": DeclKind::Trait {}
+    kind.text == "union": DeclKind::Union {}
+    else:
+      report(~p, kind.span, message: "Unexpected '" + kind.text + "'. Expected a declaration")
+      return
   same_line(~p)
-  decl.kind = kind.text
   decl.name_span = current(p).span
   decl.name = identifier(~p)
-  if decl.kind == "mod":
+  if decl.kind is DeclKind::Module:
     if current(p).module_doc != "":
       decl.doc = current(p).module_doc
     decl.header = extent(p, first.span)
@@ -302,7 +309,7 @@ fn declaration(~p: Cursor, ~out: Array<Decl>, { module: String }) -> void
       p.depth -= 1
       line_end(~p)
     return
-  if decl.kind == "let":
+  if decl.kind is DeclKind::Constant:
     decl.result = annotation(~p)
     decl.header = extent(p, first.span)
     expect_inline(~p, "=")
@@ -310,7 +317,7 @@ fn declaration(~p: Cursor, ~out: Array<Decl>, { module: String }) -> void
   else:
     decl.generics = generics(~p)
     decl.header = extent(p, first.span)
-    if decl.kind == "type":
+    if decl.kind is DeclKind::Alias:
       expect_inline(~p, "=")
       let sign = look(p, -1)
       continuation(~p, sign)
@@ -321,9 +328,9 @@ fn declaration(~p: Cursor, ~out: Array<Decl>, { module: String }) -> void
       else:
         decl.result = parse_type(~p)
       decl.header = extent(p, first.span)
-    if decl.kind == "obj":
+    if decl.kind is DeclKind::Object:
       decl.params = parse_fields(~p, public: info.visible, structural: false)
-    if decl.kind == "trait":
+    if decl.kind is DeclKind::Trait:
       decl.result = annotation(~p)
       decl.owner = decl.name
       decl.span = extent(p, first.span)
@@ -331,12 +338,12 @@ fn declaration(~p: Cursor, ~out: Array<Decl>, { module: String }) -> void
       out.push(decl)
       methods(~p, ~out, first: first, owner: decl)
       return
-    if decl.kind == "union":
+    if decl.kind is DeclKind::Union:
       indented(~p, first.indent)
       var names = Array<String>()
       while not done(p) and newline(p) and current(p).indent == first.indent + 2:
         var variant = empty_decl(info.module, current(p).span)
-        variant.kind = "variant"
+        variant.kind = DeclKind::Variant {}
         variant.doc = current(p).doc
         variant.owner = decl.name
         variant.name = identifier(~p)
@@ -347,14 +354,14 @@ fn declaration(~p: Cursor, ~out: Array<Decl>, { module: String }) -> void
         names.push(variant.name)
         out.push(variant)
         line_end(~p)
-      decl.body = node("variants", extent(p, first.span), labels: names)
+      decl.body = node(ExprKind::Variants {}, extent(p, first.span), labels: names)
   decl.span = extent(p, first.span)
   out.push(decl)
 
 fn methods(~p: Cursor, ~out: Array<Decl>, { first: Token, owner: Decl }) -> void
   if done(p) or current(p).indent <= first.indent:
     return
-  let trait = owner.kind == "trait"
+  let trait = owner.kind is DeclKind::Trait
   indented(~p, first.indent)
   while not done(p) and newline(p) and current(p).indent == first.indent + 2:
     var info = modifiers(~p, owner.module, method: not trait)
@@ -368,11 +375,11 @@ fn methods(~p: Cursor, ~out: Array<Decl>, { first: Token, owner: Decl }) -> void
 fn function_decl(~p: Cursor, info: Decl, { requirement: bool }) -> Decl
   let first = current(p)
   var decl = info
-  decl.kind = if requirement then: "requirement" else: "fn"
+  decl.kind = if requirement then: DeclKind::Requirement {} else: DeclKind::Function {}
   if take_head(~p, "resume"):
     if not requirement:
       report(~p, first.span, message: "Only a trait operation can be declared 'resume fn'")
-    decl.resume = true
+    decl.mode = ContinuationMode::Resume {}
   expect(~p, "fn")
   same_line(~p)
   decl.name_span = current(p).span
@@ -439,7 +446,7 @@ fn parameter(~p: Cursor, { labeled: bool }) -> Parameter
   let mutable = eat(~p, "~")
   var name = identifier(~p)
   let label = if labeled then: name else: ""
-  if labeled and current(p).kind == "word":
+  if labeled and current(p).kind is TokenKind::Word:
     name = advance(~p).text
   let optional = eat(~p, "?")
   if mutable and optional:
@@ -447,7 +454,7 @@ fn parameter(~p: Cursor, { labeled: bool }) -> Parameter
   let ty = if eat(~p, ":") then: parse_type(~p) else: ""
   if ty == "" and name != "self":
     report(~p, start, message: "Expected a type for parameter '" + name + "'")
-  var initial = node("missing", start)
+  var initial = node(ExprKind::Missing {}, start)
   if eat(~p, "="):
     initial = expression(~p)
     if optional:
@@ -474,14 +481,14 @@ fn imports(~p: Cursor, ~out: Array<Decl>, { info: Decl, prefix: String }) -> voi
     let name = identifier(~p)
     let full = prefix + name
     if follows(p, "::"):
-      if token.kind == "quoted":
+      if token.kind is TokenKind::Quoted:
         report(~p, start, message: "Only the final imported name may be quoted")
       let separator = advance(~p)
       continuation(~p, separator)
       imports(~p, ~out, info: info, prefix: full + "::")
     else:
       var decl = info
-      decl.kind = "use"
+      decl.kind = DeclKind::Import {}
       let grouped = name == "self" and prefix != ""
       let renamed = follows(p, "as") and take_head(~p, "as")
       decl.name_span = if renamed then: current(p).span else: start
@@ -489,6 +496,6 @@ fn imports(~p: Cursor, ~out: Array<Decl>, { info: Decl, prefix: String }) -> voi
       decl.result = full
       decl.span = extent(p, info.span)
       if renamed and name == "all":
-        report(~p, decl.span, code: "resolve", message: "A wildcard import cannot have one alias")
+        report(~p, decl.span, code: DiagnosticCode::Resolve {}, message: "A wildcard import cannot have one alias")
       out.push(decl)
   p.depth -= 1

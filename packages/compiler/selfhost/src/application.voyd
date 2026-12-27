@@ -9,11 +9,13 @@ use src::context::{
 }
 use src::contracts::{ check_bounds, visibility }
 use src::data::{ check_data, is_codec }
+use src::diagnostics::DiagnosticCode
 use src::dispatch::{ convert_value, dispatch }
 use src::flow::{ declared, forget }
 use src::function_values::{ function_value, result_type }
 use src::ids::{ declaration_id, function_id }
 use src::inference::{ has_unknown, infer_from }
+use src::kinds::{ DeclKind, ExprKind, InstructionKind }
 use src::modules::declarations
 use src::names::{ base_name, numeric, row_spec, type_args }
 use src::numbers::number_parts
@@ -25,11 +27,11 @@ use src::semantics::{ check, checked_field }
 use src::shapes::shape
 use src::source::{ Span, has_name }
 use src::storage_requests::track_requests
-use src::syntax::{ Decl, Expr, attribute }
+use src::tree::{ Decl, Expr, attribute }
 use src::type_identity::same_type
 use src::type_text::type_text
 use src::types::{ fail, has_parameter, library_type, resolve_row, type_for }
-use src::view::{ IR, dead, ir, operation, read_place, sequence, unit }
+use src::program::{ IR, dead, ir, operation, read_place, sequence, unit }
 
 pub fn apply(~w: World, ~b: Body, {
   chosen: Candidate, written: Array<Expr>, first: IR, dot: bool, span: Span, want: String,
@@ -40,7 +42,7 @@ pub fn apply(~w: World, ~b: Body, {
   let params = d.params
   let generics = d.generics.names
   var bindings = chosen.bindings
-  if d.kind == "requirement" and chosen.trait_id != "" and not w.types.table.contains(chosen.trait_id):
+  if d.kind is DeclKind::Requirement and chosen.trait_id != "" and not w.types.table.contains(chosen.trait_id):
     // Inferred witnesses can introduce nested types, e.g. a collection's
     // iteration item. Intern them before typing the method's result.
     type_for(~w.types, chosen.trait_id, module: d.module, span: span)
@@ -53,7 +55,7 @@ pub fn apply(~w: World, ~b: Body, {
     position += 1
     if index >= 0 and has_name(generics, param.ty) and not bindings.contains(param.ty):
       let item = written.at(index)
-      if item.kind == "number":
+      if item.kind is ExprKind::Number:
         let number = number_parts(item.name)
         let fallback = if number.whole then: "i32" else: "f64"
         bindings[param.ty] = if number.ty == "" then: fallback else: number.ty
@@ -99,8 +101,8 @@ pub fn apply(~w: World, ~b: Body, {
       i += 1
       continue
     let item = written.at(i)
-    if not (dot and i == 0) and param.mutable != (item.kind == "loan"):
-      fail(~w.types, item.span, code: "access", message: "Argument permissions do not match")
+    if not (dot and i == 0) and param.mutable != (item.kind is ExprKind::Loan):
+      fail(~w.types, item.span, code: DiagnosticCode::Access {}, message: "Argument permissions do not match")
       return dead(span)
     var value = first
     var expected = ""
@@ -112,20 +114,20 @@ pub fn apply(~w: World, ~b: Body, {
         type_for(~w.types, param.ty, module: d.module, span: param.span, bindings: bindings)
     // A contextual result may still bind the element type of an empty
     // array. Its shape is enough to test a generic overload here.
-    if probe and expected == "" and base_name(param.ty) == "Array" and item.kind == "array" and item.items.is_empty():
+    if probe and expected == "" and base_name(param.ty) == "Array" and item.kind is ExprKind::ArrayLiteral and item.items.is_empty():
       inputs.push(unit(item.span))
       i += 1
       continue
     if group_index >= 0 and i >= group_index:
       value = checked_field(~w.types, group_value, name: param.label, span: item.span, module: b.module)
     if (group_index < 0 or i < group_index) and (not (dot or checked_first) or i != 0):
-      let arg = if item.kind == "loan" then: item.items.at(0) else: item
+      let arg = if item.kind is ExprKind::Loan then: item.items.at(0) else: item
       let partial = expected == "" and base_name(param.ty) == "#fn"
       if
-        arg.kind == "lambda" and (partial or (probe and base_name(expected) == "#fn")):
+        arg.kind is ExprKind::Lambda and (partial or (probe and base_name(expected) == "#fn")):
           let hint = if partial then: partial_signature(~w.types, param.ty, decl: d, bindings: bindings) else: expected
           value = lambda(~w, ~b, e: arg, want: hint, selecting: probe)
-        partial and arg.kind == "name" and binding(b, arg.name) < 0:
+        partial and arg.kind is ExprKind::Name and binding(b, arg.name) < 0:
           let hint = partial_signature(~w.types, param.ty, decl: d, bindings: bindings)
           value = function_value(~w, ~b, e: arg, want: hint)
         else:
@@ -145,28 +147,29 @@ pub fn apply(~w: World, ~b: Body, {
       expected = type_for(~w.types, param.ty, module: d.module, span: param.span, bindings: bindings)
     if param.mutable:
       var storage = value.ty
-      let root = if item.kind == "loan" then: item.items.at(0) else: item
-      if root.kind == "name":
+      let root = if item.kind is ExprKind::Loan then: item.items.at(0) else: item
+      if root.kind is ExprKind::Name:
         let slot = binding(b, root.name)
         if slot >= 0:
           storage = declared(b, b.vars.at(slot))
           forget(~b, w.types, index: slot)
       if expected != "" and not same_type(w.types, storage, other: expected):
-        fail(~w.types, span, code: "access", message: "Mutable storage has type " + type_text(value.ty) + ", expected " + type_text(expected))
+        fail(~w.types, span, code: DiagnosticCode::Access {},
+          message: "Mutable storage has type " + type_text(value.ty) + ", expected " + type_text(expected))
         return dead(span)
       let original = value
       check_field_store(~w, value)
       let place = borrowed(b, value)
       for prior in loans:
         if overlaps(place, prior):
-          fail(~w.types, span, code: "access", message: "Overlapping mutable arguments for " + place.name)
+          fail(~w.types, span, code: DiagnosticCode::Access {}, message: "Overlapping mutable arguments for " + place.name)
           return dead(span)
       loans.push(place)
       value = as_place(value)
-      if value.ty != "$place" and dot and i == 0 and has_name(["record", "call", "array", "tuple"], item.kind):
+      if value.ty != "$place" and dot and i == 0 and (item.kind is ExprKind::Record | ExprKind::Call | ExprKind::ArrayLiteral | ExprKind::Tuple):
         value = operation("cell", span, ty: "$place", args: [snapshot(original)])
       if value.ty != "$place":
-        fail(~w.types, item.span, code: "access", message: "Mutable argument requires writable storage")
+        fail(~w.types, item.span, code: DiagnosticCode::Access {}, message: "Mutable argument requires writable storage")
         return dead(span)
     else:
       let base = base_name(value.ty)
@@ -250,7 +253,7 @@ pub fn apply(~w: World, ~b: Body, {
       setup.push(operation("invoke", span, ty: parts.at(parts.len() - 1), args: invocation))
     request:
       setup.push(perform(~w, ~b, index: chosen.index, trait_id: chosen.trait_id, bindings: bindings, span: span, args: args))
-    d.kind == "requirement" and (bindings["$self"] ?? "") == chosen.trait_id:
+    d.kind is DeclKind::Requirement and (bindings["$self"] ?? "") == chosen.trait_id:
       setup.push(dispatch(~w, declaration_id(chosen.index), trait_id: chosen.trait_id, bindings: bindings, span: span, args: args))
     (intrinsic == "shape_of" or intrinsic == "try_shape_of" or is_codec(intrinsic)) and has_parameter(w.types, data):
       // The concrete call supplies the representation and codec graph.
@@ -259,7 +262,7 @@ pub fn apply(~w: World, ~b: Body, {
     intrinsic == "shape_of" or intrinsic == "try_shape_of":
       let ty = type_for(~w.types, d.result, module: d.module, span: span, bindings: bindings)
       let built = shape(~w, ~b, ty: data, span: span, probe: intrinsic == "try_shape_of")
-      setup.push(ir("block", span, ty: ty, args: [built]))
+      setup.push(ir(InstructionKind::Block {}, span, ty: ty, args: [built]))
     is_codec(intrinsic):
       let ty = type_for(~w.types, d.result, module: d.module, span: span, bindings: bindings)
       setup.push(codec(~w, intrinsic, ty: data, result: ty, span: span, args: args))
@@ -276,7 +279,7 @@ pub fn apply(~w: World, ~b: Body, {
     else:
       let id = if target >= 0 then: function_id(target) else: register(~w, declaration_id(chosen.index), bindings: bindings)
       let result = result_type(~w, id)
-      setup.push(ir("call", span, ty: result, slot: id.index, args: args))
+      setup.push(ir(InstructionKind::Call {}, span, ty: result, slot: id.index, args: args))
   if not b.flow.handlers.is_empty() and w.types.diagnostics.is_empty():
     track_requests(~w, ~b, value: setup.at(setup.len() - 1))
   if not request and d.result == "~self" and args.len() > 0:
@@ -286,17 +289,17 @@ pub fn apply(~w: World, ~b: Body, {
 
 pub fn builtin(op: String, span: Span, { ty: String, args: Array<IR> }) -> IR
   if has_name(["abs", "ceil", "floor", "trunc", "nearest", "sqrt"], op):
-    return ir("unary", span, ty: ty, name: op, args: args)
+    return ir(InstructionKind::Unary {}, span, ty: ty, name: op, args: args)
   if op == "min" or op == "max":
-    return ir("binary", span, ty: ty, name: op, args: args)
+    return ir(InstructionKind::Binary {}, span, ty: ty, name: op, args: args)
   if numeric(op) or op == "reinterpret":
-    return ir("convert", span, ty: ty, name: op, args: args)
+    return ir(InstructionKind::Convert {}, span, ty: ty, name: op, args: args)
   if has_name(["bit_not", "count_ones", "leading_zeros", "trailing_zeros"], op):
-    return ir("unary", span, ty: ty, name: op, args: args)
+    return ir(InstructionKind::Unary {}, span, ty: ty, name: op, args: args)
   if has_name(["bit_and", "bit_or", "bit_xor", "shift_left", "shift_right_logical", "shift_right_arithmetic"], op):
-    return ir("binary", span, ty: ty, name: op, args: args)
+    return ir(InstructionKind::Binary {}, span, ty: ty, name: op, args: args)
   if op == "wrapping_add" or op == "wrapping_sub" or op == "wrapping_mul":
-    return ir("binary", span, ty: ty, name: op, args: args)
+    return ir(InstructionKind::Binary {}, span, ty: ty, name: op, args: args)
   if ty == "~self":
     return operation(op, span, ty: "void", args: args)
   operation(op, span, ty: ty, args: args)

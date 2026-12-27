@@ -1,6 +1,7 @@
 //! A resumption function takes (parent, pc, environment, answer). The
 //! entry environment contains the arguments. Later environments contain
 //! only the live slots of the destination segment, in its recorded order.
+use src::kinds::InstructionKind
 use src::runtime_symbols::{
   rt_apply, rt_at, rt_call, rt_control, rt_enter, rt_leave, rt_push_frame, rt_request,
   rt_resume_state
@@ -8,10 +9,10 @@ use src::runtime_symbols::{
 use src::binary::{ Runtime, unsigned }
 use src::emit::{ emit, encode_body, pack, vector }
 use src::metadata::site
-use src::segments::{ Flow, Segment, plan }
+use src::segments::{ Exit, Flow, Segment, plan }
 use src::source_map::{ WasmOffset, mark }
 use src::suspension::{ Transfers, platform }
-use src::view::FunctionView
+use src::program::{ FunctionView, IR }
 use src::wasm::{ Emitter, boxed, constant, has_value, helper, local, opcode, store, unbox }
 
 pub fn entry(rt: Runtime, f: FunctionView, { token: i32 }) -> Bytes
@@ -115,31 +116,36 @@ fn restore(~out: ByteBuffer, rt: Runtime, { ty: String, index: i32, slot: i32 })
     store(~out, slot)
 
 fn transfer(~em: Emitter, ~out: ByteBuffer, { p: Flow, part: Segment, depth: i32, token: i32 }) -> void
-  let rt = em.runtime
-  let exit = part.exit
-  let value = part.value
-  if exit == "jump" or exit == "branch":
-    constant(~out, part.yes)
-    if exit == "branch":
-      constant(~out, part.no)
-      emit(~em, ~out, value: value, depth: 0)
+  match part.exit
+    Open: out.push(0)
+    Jump { target }:
+      constant(~out, target)
+      store(~out, 1)
+      opcode(~out, 12, operand: depth)
+    Branch { test, yes, no }:
+      constant(~out, yes)
+      constant(~out, no)
+      emit(~em, ~out, value: test, depth: 0)
       out.push(27)
-    store(~out, 1)
-    opcode(~out, 12, operand: depth)
-    return
-  if exit == "trap" or exit == "return":
-    local(~out, 0)
-    emit(~em, ~out, value: value, depth: 0)
-    if exit == "trap" or value.ty == "never":
-      out.push(0)
-    else:
-      boxed(~out, rt, ty: value.ty)
-      if rt.instrument:
-        helper(~out, rt, name: rt_leave())
-      forward(~out, rt, name: rt_resume_state())
-    return
+      store(~out, 1)
+      opcode(~out, 12, operand: depth)
+    Complete { value }:
+      local(~out, 0)
+      emit(~em, ~out, value: value, depth: 0)
+      if value.ty == "never":
+        out.push(0)
+      else:
+        boxed(~out, em.runtime, ty: value.ty)
+        if em.runtime.instrument:
+          helper(~out, em.runtime, name: rt_leave())
+        forward(~out, em.runtime, name: rt_resume_state())
+    Tail { call }: send(~em, ~out, value: call, p: p, token: token)
+    Suspend { call, next }: send(~em, ~out, value: call, p: p, token: token, next: next)
+
+fn send(~em: Emitter, ~out: ByteBuffer, { value: IR, p: Flow, token: i32, next?: i32 }) -> void
+  let rt = em.runtime
   var name = rt_call()
-  if value.kind == "call":
+  if value.kind is InstructionKind::Call:
     constant(~out, em.meta.first_function + value.slot)
   else:
     let id = site(~em.meta, value)
@@ -147,10 +153,10 @@ fn transfer(~em: Emitter, ~out: ByteBuffer, { p: Flow, part: Segment, depth: i32
     name = if platform(value.name) then: rt_request() else: rt_control(value.name)
   pack(~em, ~out, args: value.args, depth: 0)
   local(~out, 0)
-  if exit == "suspend":
-    let live = p.blocks.at(part.yes).live
+  if next is Some:
+    let live = p.blocks.at(next.value).live
     constant(~out, token)
-    constant(~out, part.yes)
+    constant(~out, next.value)
     for slot in live:
       let ty = p.locals.at(slot - 4)
       if has_value(ty):
@@ -158,7 +164,7 @@ fn transfer(~em: Emitter, ~out: ByteBuffer, { p: Flow, part: Segment, depth: i32
       boxed(~out, rt, ty: ty)
     vector(~out, live.len())
     helper(~out, rt, name: rt_push_frame())
-  if rt.instrument and exit == "tail":
+  if rt.instrument and next is None:
     helper(~out, rt, name: rt_leave())
   mark(~em.locations, WasmOffset { index: out.len() }, span: value.span)
   forward(~out, rt, name: name)

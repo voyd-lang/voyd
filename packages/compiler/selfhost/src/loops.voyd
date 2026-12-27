@@ -2,10 +2,11 @@
 //! loop head. Check those edges separately from exits and early returns.
 use src::context::{ Body, World }
 use src::flow::{ Iteration, changed, checkpoint, declared, merge_paths, narrow_test, restore }
+use src::kinds::{ ExprKind, InstructionKind }
 use src::semantics::check
 use src::source::Span
-use src::syntax::Expr
-use src::view::{ IR, ir }
+use src::tree::Expr
+use src::program::{ IR, ir }
 
 pub obj CheckedLoop { test: IR, body: IR, edges: Iteration }
 
@@ -26,12 +27,12 @@ pub fn loop_body(~w: World, ~b: Body, { expr: Expr, condition?: Expr }) -> Check
   merge_paths(~b, result.edges.repeats)
   result
 
-pub fn loop_exit(~b: Body, kind: String) -> void
+pub fn loop_exit(~b: Body, kind: ExprKind) -> void
   let pos = b.flow.loops.len() - 1
   if pos < 0:
     return
   var state = b.flow.loops.at(pos)
-  if kind == "continue":
+  if kind == ExprKind::Continue {}:
     changed(~state.repeats, b, after: state.start)
   else:
     state.can_break = true
@@ -47,7 +48,7 @@ fn refined(b: Body) -> bool
 fn iteration(~w: World, ~b: Body, { expr: Expr, condition: Optional<Expr> }) -> CheckedLoop
   let start = b.flow.writes.len()
   let pos = b.flow.loops.len()
-  var test = ir("literal", expr.span, name: "true", ty: "bool")
+  var test = ir(InstructionKind::Literal {}, expr.span, name: "true", ty: "bool")
   if condition is Some:
     let guard = condition.value
     test = check(~w, ~b, e: guard, want: "bool")
@@ -60,7 +61,7 @@ fn iteration(~w: World, ~b: Body, { expr: Expr, condition: Optional<Expr> }) -> 
   let code = check(~w, ~b, e: expr, discard: true)
   b.loops -= 1
   if code.ty != "never":
-    loop_exit(~b, "continue")
+    loop_exit(~b, ExprKind::Continue {})
   let edges = b.flow.loops.at(pos)
   b.flow.loops.truncate(to: pos)
   CheckedLoop { test, body: code, edges }

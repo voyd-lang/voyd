@@ -1,14 +1,15 @@
 //! Wasm encoding shared by expression, control-flow and module emission.
+use src::diagnostics::{ DiagnosticCode, Issue, error }
 use src::runtime_symbols::{ rt_box, rt_fail, rt_unbox }
 use src::binary::{ Runtime, signed, unsigned }
 use src::metadata::{ Metadata, intern, panic_site }
 use src::names::scalar
 use src::storage::Storage
-use src::source::{ Diagnostic, Span, error }
+use src::source::Span
 use src::source_map::{ Locations, WasmOffset, mark }
 
 pub obj Emitter {
-  runtime: Runtime, meta: Metadata, storage: Storage, diagnostics: Array<Diagnostic>,
+  runtime: Runtime, meta: Metadata, storage: Storage, diagnostics: Array<Issue>,
   locals: Array<String>, params: i32, locations: Locations, recur: i32, nesting: i32
 }
 
@@ -67,7 +68,7 @@ pub fn unbox(~out: ByteBuffer, rt: Runtime, { ty: String }) -> void
 
 pub fn failed(~em: Emitter, span: Span, { message: String }) -> void
   if em.diagnostics.len() == 0:
-    em.diagnostics.push(error(span, code: "emit", message: message))
+    em.diagnostics.push(error(span, code: DiagnosticCode::Emit {}, message: message))
 
 pub fn guard(~em: Emitter, ~out: ByteBuffer, { span: Span, message: String = "Integer overflow" }) -> void
   let site = panic_site(~em.meta, span, message: message)

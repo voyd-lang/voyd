@@ -1,18 +1,19 @@
 //! Plan the boundary between plain scalar records and the shared object
 //! ABI. Only non-escaping flows can change representation. A method used
 //! through a value, host entry or continuation keeps its public signature.
+use src::kinds::{ InstructionKind, TypeKind }
 use src::names::scalar
-use src::types::TypeInfo
-use src::view::{ FunctionView, IR, ProgramCodegenView, operation }
+use src::types::TypeDescriptor
+use src::program::{ FunctionView, IR, ProgramCodegenView, operation }
 
 pub obj Sources {
-  shapes: Dict<String, TypeInfo>, fixed: Set<i32>,
+  shapes: Dict<String, TypeDescriptor>, fixed: Set<i32>,
   constructors: Dict<i32, Array<String>>, literals: Dict<i32, IR>
 }
 
 pub fn sources(view: ProgramCodegenView, { opaque: Set<i32>, instrument: bool }) -> Sources
   var s = Sources {
-    shapes: Dict<String, TypeInfo>(), fixed: opaque,
+    shapes: Dict<String, TypeDescriptor>(), fixed: opaque,
     constructors: Dict<i32, Array<String>>(), literals: Dict<i32, IR>()
   }
   for info in view.types:
@@ -23,7 +24,8 @@ pub fn sources(view: ProgramCodegenView, { opaque: Set<i32>, instrument: bool })
         s.fixed.insert(id)
   var i = 0
   for f in view.functions:
-    if f.suspending or f.result == "$lanes" or not f.exports.is_empty() or (f.body.kind == "runtime" and f.body.name == "external"):
+    if f.suspending or f.result == "$lanes" or not f.exports.is_empty() or
+      (f.body.kind is InstructionKind::Runtime and f.body.name == "external"):
       s.fixed.insert(i)
     i += 1
   // Frame counters must still see forwarding calls and initializers.
@@ -35,7 +37,7 @@ pub fn sources(view: ProgramCodegenView, { opaque: Set<i32>, instrument: bool })
     if s.fixed.contains(i) or not f.locals.is_empty() or not f.effects.is_empty():
       continue
     let value = f.body
-    if value.kind != "runtime" or value.ty != f.result or value.args.len() != f.params.len():
+    if not (value.kind is InstructionKind::Runtime) or value.ty != f.result or value.args.len() != f.params.len():
       continue
     if not constructor(s, value) or not forwards(f):
       continue
@@ -55,15 +57,15 @@ pub fn sources(view: ProgramCodegenView, { opaque: Set<i32>, instrument: bool })
         s.literals[i] = source(s, value)
   s
 
-fn eligible(info: TypeInfo) -> bool
-  if info.kind != "object" and info.kind != "record":
+fn eligible(info: TypeDescriptor) -> bool
+  if not (info.kind is TypeKind::Object) and not (info.kind is TypeKind::Record):
     return false
   if info.fields.is_empty() or info.fields.len() > 8:
     return false
   // A single immutable String already has a native reference lane.
   // Forward it without a second record around the reference. Escaping
   // values still use the nominal object, including in shared containers.
-  if info.kind == "object" and info.fields.len() == 1:
+  if info.kind is TypeKind::Object and info.fields.len() == 1:
     let field = info.fields.at(0)
     if field.ty == "String" and not field.optional:
       return true
@@ -75,12 +77,12 @@ fn eligible(info: TypeInfo) -> bool
 fn forwards(f: FunctionView) -> bool
   var i = 0
   for arg in f.body.args:
-    if arg.kind != "get" or arg.slot != i or arg.ty != f.params.at(i):
+    if not (arg.kind is InstructionKind::Load) or arg.slot != i or arg.ty != f.params.at(i):
       return false
     i += 1
   true
 
-fn literal(value: IR) -> bool = value.kind == "literal" and scalar(value.ty)
+fn literal(value: IR) -> bool = value.kind is InstructionKind::Literal and scalar(value.ty)
 
 fn literals(args: Array<IR>) -> bool
   for arg in args:
@@ -91,9 +93,9 @@ fn literals(args: Array<IR>) -> bool
 // A constructor is eligible per call. Keeping a boxed instance elsewhere
 // does not force an allocation here. Never fold a guarded initializer.
 pub fn source(s: Sources, node: IR) -> IR
-  if node.kind == "call" and s.constructors.contains(node.slot):
+  if node.kind is InstructionKind::Call and s.constructors.contains(node.slot):
     return operation("record", node.span, ty: node.ty, args: node.args, labels: s.constructors[node.slot] ?? Array<String>())
-  if node.kind == "runtime" and node.name == "constant" and node.args.is_empty():
+  if node.kind is InstructionKind::Runtime and node.name == "constant" and node.args.is_empty():
     let init = s.literals[node.slot] ?? node
     if init.ty == node.ty:
       return init
@@ -103,7 +105,7 @@ pub fn constructor(s: Sources, node: IR) -> bool
   if not s.shapes.contains(node.ty):
     return false
   let record = source(s, node)
-  if record.kind != "runtime" or record.name != "record":
+  if not (record.kind is InstructionKind::Runtime) or record.name != "record":
     return false
   let info = s.shapes[node.ty] ?? panic("Missing aggregate shape")
   if record.args.len() != info.fields.len() or record.labels.len() != info.fields.len():

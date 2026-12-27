@@ -2,15 +2,17 @@
 //! a host request. Capability IDs are part of the published host ABI.
 use src::attributes::{ label_key, stable_id }
 use src::context::{ Body, RequestSpec, World, parameter_type, register }
+use src::diagnostics::DiagnosticCode
 use src::ids::declaration_id
+use src::kinds::ExprKind
 use src::modules::Graph
 use src::names::{ applied, substitute, type_args }
 use src::relations::{ Bindings, pattern }
 use src::semantics::check_target
 use src::source::{ Span, has_name, join_text }
-use src::syntax::{ Decl, attribute, has_attribute }
+use src::tree::{ Decl, attribute, has_attribute }
 use src::types::{ Types, describe, fail, type_for }
-use src::view::{ IR, Operation, operation }
+use src::program::{ IR, Operation, operation }
 
 pub fn effect_id(types: Types, trait_id: String) -> String
   let info = describe(types, trait_id)
@@ -52,8 +54,8 @@ pub fn describe_operation(~w: World, index: i32, {
   if result == "~self":
     result = "void"
   if result == "":
-    if d.body.kind == "missing":
-      fail(~w.types, span, code: "trait", message: "Operation " + d.name + " needs a result type")
+    if d.body.kind is ExprKind::Missing:
+      fail(~w.types, span, code: DiagnosticCode::Trait {}, message: "Operation " + d.name + " needs a result type")
     else:
       let target = register(~w, declaration_id(index), bindings: bindings)
       result = check_target(~w, target)
@@ -71,7 +73,7 @@ pub fn describe_operation(~w: World, index: i32, {
     id = applied(stable, all)
   Operation {
     id, label: trait_id + "::" + d.name, effect, params, result,
-    mutable: d.params.at(0).mutable, mode: if d.resume then: "resume" else: "tail",
+    mutable: d.params.at(0).mutable, mode: d.mode,
     external: "", effects: [], ports: []
   }
 
@@ -84,7 +86,7 @@ pub fn register_operation(~w: World, index: i32, {
   for spec in w.requests:
     if spec.operation.id == id:
       if spec.index != index:
-        fail(~w.types, span, code: "effect", message: "Duplicate operation ID " + id)
+        fail(~w.types, span, code: DiagnosticCode::Effect {}, message: "Duplicate operation ID " + id)
       return i
     i += 1
   w.requests.push(RequestSpec { operation: op, index, trait_id, bindings })

@@ -3,11 +3,12 @@
 //! parameters in separate namespaces before unification.
 use src::alternatives::{ Choice, can_cover, insert_choice }
 use src::ids::SymbolId
+use src::kinds::DeclKind
 use src::modules::type_index
 use src::names::{ after, base_name, field_key, includes_type, row_spec, substitute, type_args }
 use src::relations::{ Bindings, pattern, supported }
 use src::source::{ decimal, has_name, prefix }
-use src::syntax::Decl
+use src::tree::Decl
 use src::types::{ Types, type_for }
 
 obj Pair { left: String, right: String }
@@ -253,4 +254,4 @@ fn compatible(types: Types, value: String, { other: String }) -> bool
 
 fn constraint_type(types: Types, name: String) -> bool
   let i = type_index(types.graph, SymbolId { key: name })
-  name == "#record" or (i >= 0 and types.graph.declarations.at(i).kind == "trait")
+  name == "#record" or (i >= 0 and types.graph.declarations.at(i).kind is DeclKind::Trait)

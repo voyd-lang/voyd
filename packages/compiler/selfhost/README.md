@@ -117,8 +117,10 @@ The optional `voyd.tokens` section records a length-prefixed list of string oper
 1. [Lexing](src/lexer.voyd) tracks UTF-16 offsets while scanning UTF-8. [Parsing](src/parser.voyd) handles layout, declarations, expressions and markup. [Module resolution](src/modules.voyd) loads the reachable graph.
 2. [Declaration checks](src/contracts.voyd) validate the signatures and bounds used by [overload resolution](src/resolution.voyd) and [generic inference](src/inference.voyd). The [semantic pass](src/semantics.voyd) specializes function bodies, checks access and infers [effects](src/effects.voyd).
 3. [Flow analysis](src/flow.voyd) tracks [variant tests](src/variants.voyd), writes in [loops](src/loops.voyd) and [handler access to storage](src/storage_requests.voyd). [Joins](src/joins.voyd) determine a common result type for branches and returns. [Reachability](src/reachable.voyd) computes requirements separately for each exported entry.
-4. [ProgramCodegenView](src/view.voyd) carries the checked program across the backend boundary. [Optimization](src/optimize.voyd) and [suspension analysis](src/suspension.voyd) operate on that view. The [call graph](src/call_graph.voyd) identifies recursive calls through dynamic dispatch. The [emitter](src/emit.voyd) generates direct Wasm instructions. [Resumable functions](src/resumable.voyd) save live slots across suspension.
+4. [ProgramCodegenView](src/program.voyd) carries the checked program across the backend boundary. [Optimization](src/optimize.voyd) and [suspension analysis](src/suspension.voyd) operate on that view. The [call graph](src/call_graph.voyd) identifies recursive calls through dynamic dispatch. The [emitter](src/emit.voyd) generates direct Wasm instructions. [Resumable functions](src/resumable.voyd) save live slots across suspension.
 5. The linker writes [metadata](src/metadata.voyd), the [artifact](src/artifact.voyd) and [source maps](src/source_map.voyd). [Export planning](src/embedding.voyd) selects the required ABI helpers. Optimized builds plan [callback entries](src/callbacks.voyd) before emitting user functions so field reads also recognize records constructed only by the host adapter. Node, browser and native hosts use the same output.
+
+The lexer, [syntax tree](src/tree.voyd) and checked program use [closed categories](src/kinds.voyd) for compiler decisions. Keep source spellings, runtime symbols and host operation IDs as data. The [parser result](src/syntax.voyd), [inspection view](src/view.voyd) and [diagnostics](src/diagnostics.voyd) convert these categories to stable SDK fields at the public boundary. A normal build skips the two recursive projections. [Control-flow segments](src/segments.voyd) use a payload for each exit so that only a suspension carries a saved resume target.
 
 [Compiler IDs](src/ids.voyd) distinguish the module being searched from its resolved symbol, a declaration from its specializations, and a function from a local slot or a graph vertex. The first vertices of the suspension graph represent functions. Callback families occupy a separate range. The retention graph uses only synthetic vertices. Check absent indices before creating IDs. Keep sentinel values local to the table, stack or wire format that defines them.
 
@@ -128,7 +130,7 @@ The [identifier tables](src/unicode_ranges.voyd) and [wire path character classe
 
 ## Optimize a program
 
-The compiler's `optimize` flag enables the Voyd passes. These passes use the [checked view](src/view.voyd) to make decisions about representation, ownership, dispatch and control flow.
+The compiler's `optimize` flag enables the Voyd passes. These passes use the [checked view](src/program.voyd) to make decisions about representation, ownership, dispatch and control flow.
 
 | Decision | Implementation |
 | --- | --- |

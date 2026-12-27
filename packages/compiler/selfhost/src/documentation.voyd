@@ -2,10 +2,11 @@
 //! compiler. A dependency contributes only its exported names reached from
 //! the entry. Neither function bodies nor constant values are part of a header.
 use src::ids::{ ModuleId, SymbolId }
+use src::kinds::{ DeclKind, declaration_name }
 use src::modules::{ Graph, declarations, exported_member, resolve, type_index }
 use src::names::{ base_name, primitive }
 use src::source::{ Diagnostic, Span, join_text, part, prefix }
-use src::syntax::Decl
+use src::tree::Decl
 
 pub obj Documentation { entry: String, modules: Array<Section>, diagnostics: Array<Diagnostic> }
 pub obj Section { id: String, doc: String, items: Array<Item> }
@@ -71,17 +72,17 @@ fn describe(index: Index, target: i32, { name: String }) -> Item
     for field in d.params:
       if field.visible:
         members.push(member("field", field.name, signature: clean(source(index, field.span)), doc: field.doc))
-  if d.kind == "union":
+  if d.kind is DeclKind::Union:
     let owner = d.module + "::" + d.name
     for label in d.body.labels:
       let id = type_index(g, SymbolId { key: owner + "::" + label })
       if id >= 0:
         members.push(variant(index, g.declarations.at(id)))
-  if d.kind == "trait":
+  if d.kind is DeclKind::Trait:
     var i = target + 1
     while i < g.declarations.len():
       let method = g.declarations.at(i)
-      if method.kind != "requirement":
+      if not (method.kind is DeclKind::Requirement):
         break
       members.push(declaration(index, method, name: method.name))
       i += 1
@@ -114,7 +115,7 @@ fn extension(~index: Index, id: i32) -> void
   var i = id + 1
   while i < g.declarations.len():
     let method = g.declarations.at(i)
-    if method.kind != "fn" or method.owner == "":
+    if not (method.kind is DeclKind::Function) or method.owner == "":
       break
     if method.visible or (visible and not method.hidden and d.trait_name == ""):
       methods.push(declaration(index, method, name: method.name))
@@ -132,7 +133,7 @@ fn extension(~index: Index, id: i32) -> void
     index.standalone[d.module] = items
 
 fn declaration(index: Index, d: Decl, { name: String }) -> Member
-  if d.kind == "obj" or d.kind == "variant":
+  if d.kind is DeclKind::Object or d.kind is DeclKind::Variant:
     var signature = "pub obj " + name
     var params = Array<String>()
     for span in d.generics.spans:
@@ -140,7 +141,7 @@ fn declaration(index: Index, d: Decl, { name: String }) -> Member
     if not params.is_empty():
       signature += "<" + join_text(params, ", ") + ">"
     return member("object", name, signature: signature, doc: d.doc)
-  var kind = d.kind
+  var kind = declaration_name(d.kind)
   if kind == "type":
     kind = "alias"
   if kind == "let":

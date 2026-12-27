@@ -1,9 +1,10 @@
 //! Syntax and reference discovery depend only on the current file and its
 //! namespace. Resolving those references always uses the new file system.
+use src::kinds::{ DeclKind, ExprKind }
 use src::names::{ after, parent, type_args }
 use src::parser::{ Document, parse, reparse }
 use src::source::{ SourceFile, prefix }
-use src::syntax::Expr
+use src::tree::Expr
 
 pub obj Reference { module: String, path: String }
 pub obj ModuleSyntax {
@@ -52,7 +53,7 @@ pub fn module_syntax(~cache: ParseCache, input: SourceFile, { module: String, ro
     for i in first..<(parsed.declarations.len() - suffix):
       let d = parsed.declarations.at(i)
       offsets.push(paths.len())
-      if d.kind == "use":
+      if d.kind is DeclKind::Import:
         paths.push(Reference { module: d.module, path: absolute(d.module, d.result, root: root) })
       for effect in d.row:
         load_type(~paths, d.module, ty: effect, root: root)
@@ -117,7 +118,7 @@ fn qualified(ty: String) -> bool
 
 fn load_expr(~paths: Array<Reference>, module: String, { value: Expr, root: String }) -> void
   let kind = value.kind
-  if kind == "name" or kind == "record" or kind == "is" or kind == "variant":
+  if kind == ExprKind::Name {} or kind == ExprKind::Record {} or kind == ExprKind::Is {} or kind == ExprKind::Variant {}:
     load_type(~paths, module, ty: value.name, root: root)
   if value.annotation != "":
     load_type(~paths, module, ty: value.annotation, root: root)

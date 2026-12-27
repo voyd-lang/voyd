@@ -2,9 +2,10 @@
 //! cursor. Run before suspension planning so the ordinary frame liveness
 //! rules cover a suspended index, fallback, or loop body.
 use src::ids::local_slot
+use src::kinds::InstructionKind
 use src::names::{ base_name, integer_type, type_args }
 use src::source::{ Span, has_name }
-use src::view::{ FunctionView, IR, ProgramCodegenView, get_slot, ir, operation, select, sequence, set_slot }
+use src::program::{ FunctionView, IR, ProgramCodegenView, get_slot, ir, operation, select, sequence, set_slot }
 
 obj Scope {
   params: i32, locals: Array<String>, reads: Array<i32>, writes: Array<i32>,
@@ -30,9 +31,9 @@ pub fn specialize_collections(~view: ProgramCodegenView, { optimize: bool }) -> 
   view.functions = updated
 
 fn candidate(node: IR, { optimize: bool }) -> bool
-  if node.kind == "block" and node.args.len() == 2 and node.args.at(0).kind == "set":
+  if node.kind is InstructionKind::Block and node.args.len() == 2 and node.args.at(0).kind is InstructionKind::Store:
     let end = node.args.at(1).kind
-    if end == "while" or (optimize and end == "if"):
+    if end == InstructionKind::While {} or (optimize and end == InstructionKind::If {}):
       return true
   for item in node.args:
     if candidate(item, optimize: optimize):
@@ -40,9 +41,9 @@ fn candidate(node: IR, { optimize: bool }) -> bool
   false
 
 fn count(~s: Scope, node: IR) -> void
-  if node.kind == "get":
+  if node.kind is InstructionKind::Load:
     s.reads[node.slot] = s.reads.at(node.slot) + 1
-  if node.kind == "set":
+  if node.kind is InstructionKind::Store:
     s.writes[node.slot] = s.writes.at(node.slot) + 1
   for arg in node.args:
     count(~s, arg)
@@ -74,19 +75,19 @@ fn rewrite(~s: Scope, node: IR) -> IR
   var value = node
   if before != s.changes:
     value.args = items
-  if node.kind != "block" or items.len() != 2 or items.at(0).kind != "set":
+  if not (node.kind is InstructionKind::Block) or items.len() != 2 or not (items.at(0).kind is InstructionKind::Store):
     return value
   let branch = items.at(1)
-  if branch.kind == "if" and s.optimize:
+  if branch.kind is InstructionKind::If and s.optimize:
     return lookup(~s, value, binding: items.at(0), branch: branch)
-  if branch.kind == "while":
+  if branch.kind is InstructionKind::While:
     return traversal(~s, value, binding: items.at(0), loop: branch)
   value
 
 fn intrinsic(node: IR, name: String, { arity: i32 = 1 }) -> bool
-  node.kind == "runtime" and node.name == name and node.args.len() == arity
+  node.kind is InstructionKind::Runtime and node.name == name and node.args.len() == arity
 
-fn is_slot(node: IR, slot: i32) -> bool = node.kind == "get" and node.slot == slot
+fn is_slot(node: IR, slot: i32) -> bool = node.kind is InstructionKind::Load and node.slot == slot
 
 fn variant(node: IR, slot: i32) -> String
   if intrinsic(node, "is") and is_slot(node.args.at(0), slot) and node.labels.len() == 1:
@@ -96,11 +97,11 @@ fn variant(node: IR, slot: i32) -> String
 // Follow a subscript only when its selected body is a pure forwarding
 // wrapper. Other methods, even on a built-in type, must keep their calls.
 fn getter(s: Scope, node: IR) -> IR
-  if node.kind != "call" or node.args.len() != 2:
+  if not (node.kind is InstructionKind::Call) or node.args.len() != 2:
     return node
   let f = s.functions.at(node.slot)
   let read = f.body
-  if not f.effects.is_empty() or read.kind != "runtime" or read.ty != node.ty or read.args.len() != 2:
+  if not f.effects.is_empty() or not (read.kind is InstructionKind::Runtime) or read.ty != node.ty or read.args.len() != 2:
     return node
   var i = 0
   for arg in read.args:
@@ -169,7 +170,8 @@ fn lookup(~s: Scope, node: IR, { binding: IR, branch: IR }) -> IR
   // regardless of whether Some or None occurs first.
   let other = if missing then: some else: "None"
   var rest = branch.args.at(2)
-  if rest.kind == "if" and variant(rest.args.at(0), binding.slot) == other and rest.args.at(2).kind == "unreachable":
+  if rest.kind is InstructionKind::If and variant(rest.args.at(0), binding.slot) == other and
+    rest.args.at(2).kind is InstructionKind::Unreachable:
     rest = rest.args.at(1)
     p.left -= 1
   let success = if missing then: rest else: branch.args.at(1)
@@ -194,7 +196,7 @@ fn lookup(~s: Scope, node: IR, { binding: IR, branch: IR }) -> IR
     else: snapshot_item("array_item", span, element: element, args: args)
   let condition = if
     pop: operation("array_nonempty", span, ty: "bool", args: [operand])
-    dict: ir("binary", span, name: ">=", ty: "bool", args: [operand, ir("literal", span, ty: "i32", name: "0")])
+    dict: ir(InstructionKind::Binary {}, span, name: ">=", ty: "bool", args: [operand, ir(InstructionKind::Literal {}, span, ty: "i32", name: "0")])
     else: operation("array_in_bounds", span, ty: "bool", args: args)
   let yes = sequence([set_slot(local_slot(binding.slot), load), result], success.span)
   items.push(select(condition, branch.span, yes: yes, no: fallback, ty: branch.ty))
@@ -218,7 +220,7 @@ fn traversal(~s: Scope, node: IR, { binding: IR, loop: IR }) -> IR
   if not intrinsic(cell, "cell") or not intrinsic(cell.args.at(0), "iter") or reads(s, binding.slot) != 1:
     return node
   let source = cell.args.at(0).args.at(0)
-  let range = source.kind == "runtime" and source.name == "range" and source.args.len() == 2
+  let range = source.kind is InstructionKind::Runtime and source.name == "range" and source.args.len() == 2
   var element = if range then: type_args(source.ty)[0] ?? "" else: array_element(source.ty)
   if range:
     if base_name(source.ty) != "Range" or not integer_type(element):
@@ -229,13 +231,17 @@ fn traversal(~s: Scope, node: IR, { binding: IR, loop: IR }) -> IR
     if not s.optimize or element == "":
       return node
   let body = loop.args.at(1)
-  if loop.args.at(0).kind != "literal" or loop.args.at(0).name != "true" or body.kind != "block" or body.args.len() < 3:
+  if not (loop.args.at(0).kind is InstructionKind::Literal) or loop.args.at(0).name != "true" or
+    not (body.kind is InstructionKind::Block) or body.args.len() < 3:
     return node
   let item = body.args.at(0)
   let done = body.args.at(1)
-  if item.kind != "set" or not intrinsic(item.args.at(0), "next") or not is_slot(item.args.at(0).args.at(0), binding.slot):
+  if not (item.kind is InstructionKind::Store) or not intrinsic(item.args.at(0), "next") or
+    not is_slot(item.args.at(0).args.at(0), binding.slot):
     return node
-  if done.kind != "if" or variant(done.args.at(0), item.slot) != "None" or done.args.at(1).kind != "break" or done.args.at(2).kind != "literal" or done.args.at(2).ty != "void":
+  if not (done.kind is InstructionKind::If) or variant(done.args.at(0), item.slot) != "None" or
+    not (done.args.at(1).kind is InstructionKind::Break) or
+    not (done.args.at(2).kind is InstructionKind::Literal) or done.args.at(2).ty != "void":
     return node
   var p = Projection { slot: item.slot, element, left: reads(s, item.slot) - 1 }
   var rest = Array<IR>()
@@ -253,19 +259,19 @@ fn traversal(~s: Scope, node: IR, { binding: IR, loop: IR }) -> IR
   let owner = save(~s, ~items, value: first)
   let end = if range then: source.args.at(1) else: operation("array_len", span, ty: "i32", args: [owner])
   let limit = save(~s, ~items, value: end)
-  let cursor = if range then: owner else: save(~s, ~items, value: ir("literal", span, ty: "i32", name: "0"))
+  let cursor = if range then: owner else: save(~s, ~items, value: ir(InstructionKind::Literal {}, span, ty: "i32", name: "0"))
   let load = if range then: cursor else: snapshot_item("array_item", span, element: element, args: [owner, cursor])
-  let one = ir("literal", span, ty: cursor.ty, name: "1", bits: 1i64)
-  var advance = set_slot(local_slot(cursor.slot), ir("binary", span, name: "wrapping_add", ty: cursor.ty, args: [cursor, one]))
-  var condition = ir("binary", span, name: "<", ty: "bool", args: [cursor, limit])
+  let one = ir(InstructionKind::Literal {}, span, ty: cursor.ty, name: "1", bits: 1i64)
+  var advance = set_slot(local_slot(cursor.slot), ir(InstructionKind::Binary {}, span, name: "wrapping_add", ty: cursor.ty, args: [cursor, one]))
+  var condition = ir(InstructionKind::Binary {}, span, name: "<", ty: "bool", args: [cursor, limit])
   // Do not advance past the largest integer at an inclusive end.
   if range and source.labels.at(0) == "inclusive":
     condition.name = "<="
     condition = save(~s, ~items, value: condition)
-    let stop = set_slot(local_slot(condition.slot), ir("literal", span, ty: "bool", name: "false"))
-    let last = ir("binary", span, name: "==", ty: "bool", args: [cursor, limit])
+    let stop = set_slot(local_slot(condition.slot), ir(InstructionKind::Literal {}, span, ty: "bool", name: "false"))
+    let last = ir(InstructionKind::Binary {}, span, name: "==", ty: "bool", args: [cursor, limit])
     advance = select(last, span, yes: stop, no: advance, ty: "void")
   var steps = [set_slot(local_slot(item.slot), load), advance]
   steps.extend(rest)
-  items.push(ir("while", span, args: [condition, sequence(steps, body.span)]))
+  items.push(ir(InstructionKind::While {}, span, args: [condition, sequence(steps, body.span)]))
   sequence(items, node.span)

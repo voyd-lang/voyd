@@ -2,12 +2,13 @@
 //! synchronous import. Capability-bearing calls return one-shot requests.
 use src::context::{ RequestSpec, Target, World }
 use src::data::{ adapter_data, check_data }
+use src::kinds::{ ContinuationMode, DeclKind }
 use src::names::{ bind_names, type_args }
 use src::operations::{ describe_operation, effect_id }
 use src::source::{ before, has_name }
-use src::syntax::{ attribute, has_attribute }
+use src::tree::{ attribute, has_attribute }
 use src::types::{ describe, resolve_row }
-use src::view::{ IR, Operation, dead, operation }
+use src::program::{ IR, Operation, dead, operation }
 
 pub fn foreign(~w: World, target: Target, { args: Array<IR> }) -> IR
   let d = target.decl
@@ -29,7 +30,7 @@ pub fn foreign(~w: World, target: Target, { args: Array<IR> }) -> IR
   let label = id + "::" + d.name
   let op = Operation {
     id: label, label, effect: effects[0] ?? "", effects, external: id,
-    params: target.params, result: target.result, mutable: false, mode: "tail",
+    params: target.params, result: target.result, mutable: false, mode: ContinuationMode::Tail {},
     ports: members.sorted(by: (a, b) => before(a.id, b.id))
   }
   let index = w.requests.len()
@@ -50,7 +51,7 @@ fn ports(~w: World, trait_id: String) -> Array<Operation>
   while i + 1 < g.declarations.len():
     i += 1
     let d = g.declarations.at(i)
-    if d.kind != "requirement" or d.owner != owner.name:
+    if not (d.kind is DeclKind::Requirement) or d.owner != owner.name:
       break
     if d.params.is_empty() or d.params.at(0).name != "self" or d.result == "":
       continue

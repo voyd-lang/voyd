@@ -1,10 +1,10 @@
 //! Trace references after all witness tables and callback bodies are known.
 //! An HTTP handler starts a new capability scope. The expressions computing
 //! its captures still execute in the registering scope.
+use src::kinds::InstructionKind
 use src::source::{ has_name, prefix }
-use src::view::{
-  DispatchTable, EntryRequirements, FunctionView, IR, ProgramCodegenView, Requirements
-}
+use src::program::{ FunctionView, IR, ProgramCodegenView }
+use src::view::{ DispatchTable, EntryRequirements, Requirements }
 
 obj Links {
   calls: Array<i32>, routes: Array<i32>, indirect: Array<String>,
@@ -26,11 +26,11 @@ pub fn reachable(~view: ProgramCodegenView, { externals: Array<String>, fold_lit
     // A call to a nullary literal has no operands, side effects or trap
     // sites. Substitute it while remapping so its target can be pruned.
     // Function values, table references and exports still keep it alive.
-    if fold_literals and f.body.kind == "literal" and f.body.ty == f.result and f.params.is_empty() and f.effects.is_empty():
+    if fold_literals and f.body.kind is InstructionKind::Literal and f.body.ty == f.result and f.params.is_empty() and f.effects.is_empty():
       edges.literals[i] = f.body
     if not f.exports.is_empty():
       pending.push(i)
-    if f.body.kind == "runtime" and f.body.name == "external" and has_name(externals, view.operations.at(f.body.slot).id):
+    if f.body.kind is InstructionKind::Runtime and f.body.name == "external" and has_name(externals, view.operations.at(f.body.slot).id):
       pending.push(i)
     i += 1
   for info in view.types:
@@ -71,12 +71,12 @@ pub fn reachable(~view: ProgramCodegenView, { externals: Array<String>, fold_lit
     compact(~view, live, edges: edges)
 
 fn trace(~links: Links, value: IR, { edges: Edges }) -> void
-  if value.kind == "call":
+  if value.kind is InstructionKind::Call:
     if value.args.is_empty() and edges.literals.contains(value.slot):
       links.fold = true
     else:
       links.calls.push(value.slot)
-  if value.kind == "runtime":
+  if value.kind is InstructionKind::Runtime:
     let op = value.name
     if op == "perform" or op == "external":
       links.requests.push(value.slot)
@@ -97,7 +97,7 @@ fn trace(~links: Links, value: IR, { edges: Edges }) -> void
       links.services.push(op)
       if has_name(["web_get", "web_post", "web_put", "web_delete", "web_patch"], op):
         let handler = value.args.at(1)
-        if handler.kind == "runtime" and handler.name == "closure":
+        if handler.kind is InstructionKind::Runtime and handler.name == "closure":
           links.routes.push(handler.slot)
           links.closures.push(Closure { ty: handler.ty, target: handler.slot })
           trace(~links, value.args.at(0), edges: edges)
@@ -220,9 +220,10 @@ fn compact(~view: ProgramCodegenView, live: Dict<i32, bool>, { edges: Edges }) -
     i += 1
 
 fn remap(value: IR, ~changes: i32, { map: Array<i32>, literals: Dict<i32, IR> }) -> IR
-  if value.args.is_empty() and value.kind != "call" and value.kind != "runtime":
+  let kind = value.kind
+  if value.args.is_empty() and kind != InstructionKind::Call {} and kind != InstructionKind::Runtime {}:
     return value
-  if value.kind == "call" and value.args.is_empty():
+  if kind == InstructionKind::Call {} and value.args.is_empty():
     match literals[value.slot]
       Some { value: body }:
         var result = body
@@ -231,7 +232,7 @@ fn remap(value: IR, ~changes: i32, { map: Array<i32>, literals: Dict<i32, IR> })
         return result
       None: void
   var node = value
-  if value.kind == "call" or value.kind == "runtime" and (value.name == "constant" or value.name == "closure"):
+  if kind == InstructionKind::Call {} or kind == InstructionKind::Runtime {} and (value.name == "constant" or value.name == "closure"):
     let slot = map.at(value.slot)
     if slot != value.slot:
       node.slot = slot

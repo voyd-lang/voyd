@@ -1,26 +1,28 @@
 //! A fieldless variant's type token is its entire value. Use the same
 //! token in every family so widening and reordering need no remapping.
 //! Retain the original signatures for hosts, callbacks and continuations.
-use src::types::TypeInfo
-use src::view::{ FunctionView, IR, ProgramCodegenView, ir, operation }
+use src::kinds::{ InstructionKind, TypeKind }
+use src::types::TypeDescriptor
+use src::program::{ FunctionView, IR, ProgramCodegenView, ir, operation }
 
-pub obj Tags { types: Dict<String, TypeInfo>, simple: Set<String> }
+pub obj Tags { types: Dict<String, TypeDescriptor>, simple: Set<String> }
 
-pub fn tag_types(types: Array<TypeInfo>) -> Tags
-  var tags = Tags { types: Dict<String, TypeInfo>(), simple: Set<String>() }
-  var empty = Dict<String, TypeInfo>()
+pub fn tag_types(types: Array<TypeDescriptor>) -> Tags
+  var tags = Tags { types: Dict<String, TypeDescriptor>(), simple: Set<String>() }
+  var empty = Dict<String, TypeDescriptor>()
   var blocked = Set<String>()
   for t in types:
     if t.canonical != "":
       blocked.insert(t.canonical)
     for parent in t.parents:
       blocked.insert(parent)
-    if t.kind == "object" and t.fields.is_empty() and t.args.is_empty() and t.canonical == "" and t.representation == "":
+    if t.kind is TypeKind::Object and t.fields.is_empty() and t.args.is_empty() and t.canonical == "" and t.representation == "":
       empty[t.id] = t
   if empty.is_empty():
     return tags
   for t in types:
-    if t.kind != "union" or not t.args.is_empty() or t.canonical != "" or t.representation != "" or t.variants.is_empty() or blocked.contains(t.id):
+    if not (t.kind is TypeKind::Union) or not t.args.is_empty() or t.canonical != "" or
+      t.representation != "" or t.variants.is_empty() or blocked.contains(t.id):
       continue
     var closed = true
     for member in t.variants:
@@ -80,7 +82,8 @@ pub fn lower_tags(~view: ProgramCodegenView, tags: Tags, { fixed: Set<i32> }) ->
 // or a direct call flows straight through a match. A dynamic read can be
 // unpacked once, and an escaping result can be reified at that use.
 fn rewrite(~changes: i32, node: IR, { scope: Scope, lane: bool }) -> IR
-  let op = if node.kind == "runtime" then: node.name else: ""
+  let kind = node.kind
+  let op = if kind == InstructionKind::Runtime {} then: node.name else: ""
   let args = node.args
   if op == "unbox_tag" or op == "box_tag" or (op == "copy" and scope.tags.types.contains(node.ty)):
     changes += 1
@@ -96,20 +99,20 @@ fn rewrite(~changes: i32, node: IR, { scope: Scope, lane: bool }) -> IR
     if lane:
       return item
     return operation("box_tag", node.span, ty: node.ty, args: [item])
-  let direct = node.kind == "call" and not scope.fixed.contains(node.slot)
+  let direct = kind == InstructionKind::Call {} and not scope.fixed.contains(node.slot)
   let test = op == "is" and scope.tags.types.contains(args.at(0).ty) and tagged_members(scope.tags, node.labels)
   let equal = op == "equal" and not node.types.is_empty() and scope.tags.simple.contains(node.types.at(0))
-  let branch = node.kind == "if" or node.kind == "block"
-  let native = (node.kind == "get" and scope.locals.contains(node.slot)) or (branch and lane) or
+  let branch = kind == InstructionKind::If {} or kind == InstructionKind::Block {}
+  let native = (kind == InstructionKind::Load {} and scope.locals.contains(node.slot)) or (branch and lane) or
     (direct and scope.tags.types.contains(scope.functions.at(node.slot).result))
   var value = node
   for i in 0..<args.len():
     let want = if
       direct: scope.tags.types.contains(scope.functions.at(node.slot).params.at(i))
-      node.kind == "return": scope.result
-      node.kind == "set": scope.locals.contains(node.slot)
-      node.kind == "if": lane and i != 0
-      node.kind == "block": lane and i == args.len() - 1
+      kind == InstructionKind::Return {}: scope.result
+      kind == InstructionKind::Store {}: scope.locals.contains(node.slot)
+      kind == InstructionKind::If {}: lane and i != 0
+      kind == InstructionKind::Block {}: lane and i == args.len() - 1
       else: test or equal
     let before = changes
     let child = rewrite(~changes, args.at(i), scope: scope, lane: want)
@@ -120,7 +123,7 @@ fn rewrite(~changes: i32, node: IR, { scope: Scope, lane: bool }) -> IR
     value.name = "tag_is"
   if equal:
     changes += 1
-    return ir("binary", node.span, name: "==", ty: "bool", args: value.args)
+    return ir(InstructionKind::Binary {}, node.span, name: "==", ty: "bool", args: value.args)
   if node.ty == "never":
     return value
   if native:
@@ -139,6 +142,6 @@ fn tagged_members(tags: Tags, names: Array<String>) -> bool
     match tags.types[name]
       None: return false
       Some { value }:
-        if value.kind != "object":
+        if not (value.kind is TypeKind::Object):
           return false
   not names.is_empty()

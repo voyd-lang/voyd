@@ -4,9 +4,11 @@ use src::arguments::{ Arguments, as_record }
 use src::construction::construct
 use src::context::{ Body, World, binding }
 use src::contracts::ambiguous_impl
+use src::diagnostics::DiagnosticCode
 use src::dispatch::convert_value
 use src::function_values::{ indirect, type_arguments }
 use src::ids::{ ModuleId, SymbolId, declaration_id }
+use src::kinds::{ DeclKind, ExprKind, InstructionKind, TypeKind }
 use src::modules::{ resolve, type_index }
 use src::names::{ base_name, leaf, parent, type_args }
 use src::relations::receivers
@@ -14,29 +16,29 @@ use src::resolution::{ Query, resolve_call }
 use src::selection::{ argument_hint, named }
 use src::semantics::check
 use src::source::{ has_name, join_text, prefix }
-use src::syntax::Expr
+use src::tree::Expr
 use src::type_text::type_text
 use src::types::{ Types, describe, fail, field_index, nominal_key, qualified_variant, type_for }
-use src::view::{ IR, dead, ir, sequence, unit }
+use src::program::{ IR, dead, ir, sequence, unit }
 
 pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR }) -> IR
   let callee = e.items.at(0)
   let span = e.span
-  let dot = callee.kind == "field"
+  let dot = callee.kind is ExprKind::Field
   var position = 0
   for label in e.labels:
     if label != "":
       for prior in 0..<position:
         if e.labels.at(prior) == label:
           let site = e.label_spans[position] ?? span
-          fail(~w.types, site, code: "overload", message: "Duplicate argument label " + label)
+          fail(~w.types, site, code: DiagnosticCode::Overload {}, message: "Duplicate argument label " + label)
           return dead(span)
     position += 1
-  if (callee.kind != "name" and not dot) or (callee.kind == "name" and binding(b, callee.name) >= 0):
+  if (not (callee.kind is ExprKind::Name) and not dot) or (callee.kind is ExprKind::Name and binding(b, callee.name) >= 0):
     return indirect(~w, ~b, e: e, want: want)
   var name = if dot then: leaf(callee.name) else: callee.name
   if prefix(name, "__"):
-    fail(~w.types, span, code: "access", message: "Raw intrinsics are reserved for the trusted library")
+    fail(~w.types, span, code: DiagnosticCode::Access {}, message: "Raw intrinsics are reserved for the trusted library")
     return dead(span)
   var request = false
   var path = SymbolId { key: "" }
@@ -58,7 +60,7 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
     path = resolve(w.types.graph, ModuleId { path: b.module }, name: base_name(name))
     let child = qualified_variant(~w.types, name, path: path, module: b.module, span: span, bindings: b.bindings)
     let nominal = type_index(w.types.graph, path)
-    if child != "" or (nominal >= 0 and w.types.graph.declarations.at(nominal).kind == "variant"):
+    if child != "" or (nominal >= 0 and w.types.graph.declarations.at(nominal).kind is DeclKind::Variant):
       return field_call(~w, ~b, e: e, want: want)
     let owner = parent(name)
     let origin = if owner == "" then: -1 else: type_index(w.types.graph, resolve(w.types.graph, ModuleId { path: b.module }, name: base_name(owner)))
@@ -72,14 +74,14 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
       static = true
       name = leaf(name)
       let owner_info = describe(w.types, receiver)
-      if owner_info.kind == "trait" and owner_info.origin >= 0:
+      if owner_info.kind is TypeKind::Trait and owner_info.origin >= 0:
         let requirements = w.types.graph.methods[base_name(name)] ?? Array<i32>()
         for id in requirements:
           let d = w.types.graph.declarations.at(id)
-          if d.kind == "requirement" and d.owner == owner_info.name and d.params.len() > 0 and d.params.at(0).name == "self":
+          if d.kind is DeclKind::Requirement and d.owner == owner_info.name and d.params.len() > 0 and d.params.at(0).name == "self":
             request = true
             static = false
-            first = ir("receiver", span, ty: receiver)
+            first = ir(InstructionKind::Receiver {}, span, ty: receiver)
             written.push(callee)
             labels.push("")
             hints.push(receiver)
@@ -114,7 +116,7 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
   var decision = resolve_call(~w, b, query: query, args: input)
   // An explicit trait qualifier chooses the implementation directly
   // when the witness is concrete. Erasing self would lose mutable access.
-  if decision.chosen.index < 0 and qualifier != "" and describe(w.types, qualifier).kind == "trait" and receiver != qualifier:
+  if decision.chosen.index < 0 and qualifier != "" and describe(w.types, qualifier).kind is TypeKind::Trait and receiver != qualifier:
     first = convert_value(~w, ~b, value: first, expected: qualifier)
     receiver = first.ty
     var erased = input
@@ -131,8 +133,8 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
   if candidate.index < 0:
     if dot and field_index(describe(w.types, receiver), name) >= 0:
       return indirect(~w, ~b, e: e, want: want)
-    if static and describe(w.types, receiver).kind == "trait":
-      fail(~w.types, span, code: "resolve", message: "Static requirement " + name + " needs a concrete receiver type")
+    if static and describe(w.types, receiver).kind is TypeKind::Trait:
+      fail(~w.types, span, code: DiagnosticCode::Resolve {}, message: "Static requirement " + name + " needs a concrete receiver type")
       return dead(span)
     if name == "init" and static and nominal_object(w.types, receiver):
       return field_call(~w, ~b, e: e, want: want)
@@ -141,14 +143,15 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
     let choices = named(w.types, b, name: name, receiver: receiver, static: static)
     let alias = w.types.graph.operations.contains(symbol.key)
     if choices.is_empty() and not alias:
-      fail(~w.types, span, code: "resolve", message: "Unknown function or method " + prefix_text + name)
+      fail(~w.types, span, code: DiagnosticCode::Resolve {}, message: "Unknown function or method " + prefix_text + name)
       return dead(span)
     var expected = Array<String>()
     for id in choices:
       let decl = w.types.graph.declarations.at(id)
       if receiver != "" and decl.trait_name != "" and decl.generics.names.len() > 0 and
         not receivers(w.types, decl, actual: receiver, constrain: false, limit: 1).is_empty():
-        fail(~w.types, span, code: "trait", message: type_text(receiver) + " does not implement " + type_text(decl.trait_name) + " for these arguments")
+        fail(~w.types, span, code: DiagnosticCode::Trait {},
+          message: type_text(receiver) + " does not implement " + type_text(decl.trait_name) + " for these arguments")
         return dead(span)
       for param in decl.params:
         if param.label != "" and not has_name(expected, param.label):
@@ -159,7 +162,7 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
       if label != "" and not alias and not has_name(expected, label):
         let help = if expected.is_empty() then: "This call takes positional arguments" else: "Available labels are " + join_text(expected, ", ")
         let message = "Unknown argument label " + label + " for " + name + ". " + help
-        fail(~w.types, e.label_spans.at(n), code: "overload", message: message)
+        fail(~w.types, e.label_spans.at(n), code: DiagnosticCode::Overload {}, message: message)
         return dead(span)
       n += 1
     var arguments = Array<String>()
@@ -170,11 +173,12 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
       arguments.push(prefix + type_text(hints.at(j)))
       j += 1
     let target = prefix_text + name + "(" + join_text(arguments, ", ") + ")"
-    fail(~w.types, span, code: "overload", message: "No matching call to " + target + ". Check the argument labels, count and type arguments")
+    fail(~w.types, span, code: DiagnosticCode::Overload {},
+      message: "No matching call to " + target + ". Check the argument labels, count and type arguments")
     return dead(span)
   if candidate.ambiguous:
     ambiguous_impl(~w.types, candidate.index, receiver: receiver)
-    fail(~w.types, span, code: "overload", message: "Ambiguous call to " + name)
+    fail(~w.types, span, code: DiagnosticCode::Overload {}, message: "Ambiguous call to " + name)
     return dead(span)
   let invocation = apply(~w, ~b, chosen: candidate, written: args.written, first: args.first,
     dot: dot or request, span: span, want: want, request: request, pack: args.pack)
@@ -187,7 +191,7 @@ fn field_call(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
   var i = 0
   for label in e.labels:
     i += 1
-    if label == "" or e.items.at(i).kind == "loan":
+    if label == "" or e.items.at(i).kind is ExprKind::Loan:
       fail(~w.types, e.span, message: "Field construction requires labeled value arguments")
       return dead(e.span)
   construct(~w, ~b, e: as_record(e), want: want)
@@ -198,4 +202,4 @@ fn nominal_object(types: Types, ty: String) -> bool
     let decl = types.graph.declarations.at(id)
     if receivers(types, decl, actual: ty).len() > 0:
       return false
-  info.kind == "object" or info.kind == "unknown"
+  info.kind is TypeKind::Object or info.kind is TypeKind::Unknown

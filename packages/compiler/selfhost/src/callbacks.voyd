@@ -5,7 +5,7 @@ use src::callback_lanes::Variants
 use src::callback_shape::Layout
 use src::source::decimal
 use src::suspension::HostCallback
-use src::view::{ FunctionView, ProgramCodegenView }
+use src::program::{ FunctionView, ProgramCodegenView }
 use src::wasm::Emitter
 
 pub obj Binding {

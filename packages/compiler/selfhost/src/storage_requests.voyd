@@ -9,10 +9,11 @@ use src::effects::solve_reachable
 use src::flow::{ Protection, merge_paths, tracked }
 use src::handlers::clause
 use src::ids::{ function_id, local_slot }
+use src::kinds::InstructionKind
 use src::operations::{ declared_row, describe_operation }
 use src::semantics::check_target
 use src::source::{ Span, has_name }
-use src::view::{ IR, set_slot }
+use src::program::{ IR, set_slot }
 
 pub fn protect(w: World, ~b: Body, { arms: Array<Clause>, trait_id: String, answer: String }) -> void
   let prior = b.flow.handlers.len()
@@ -67,10 +68,11 @@ fn replacements(w: World, b: Body, { choice: Clause, answer: String }) -> Array<
   writes
 
 pub fn track_requests(~w: World, ~b: Body, { value: IR }) -> void
-  if value.kind == "runtime" and value.name == "perform":
+  if value.kind is InstructionKind::Runtime and value.name == "perform":
     apply_request(w, ~b, spec: w.requests.at(value.slot))
     return
-  if value.kind != "call" and (value.kind != "runtime" or not has_name(["dispatch", "invoke"], value.name)):
+  if not (value.kind is InstructionKind::Call) and (not (value.kind is InstructionKind::Runtime) or
+    not has_name(["dispatch", "invoke"], value.name)):
     return
   var ids = Array<i32>()
   // An edge back to the function under construction can introduce new
@@ -104,7 +106,7 @@ pub fn track_requests(~w: World, ~b: Body, { value: IR }) -> void
 // A call can read a previously bound callback or a temporary introduced
 // for reordered arguments. Replay only the referenced initializers.
 fn dependencies(b: Body, ~inputs: Array<IR>, ~seen: Array<i32>, { value: IR }) -> void
-  if value.kind == "get" and not seen.contains(value.slot) and b.flow.sources.contains(value.slot):
+  if value.kind is InstructionKind::Load and not seen.contains(value.slot) and b.flow.sources.contains(value.slot):
     seen.push(value.slot)
     let source = b.flow.sources[value.slot] ?? panic("Missing saved input")
     dependencies(b, ~inputs, ~seen, value: source)
@@ -114,9 +116,9 @@ fn dependencies(b: Body, ~inputs: Array<IR>, ~seen: Array<i32>, { value: IR }) -
 
 fn collect(~w: World, ~ids: Array<i32>, { value: IR }) -> bool
   var called = Array<i32>()
-  if value.kind == "call" or (value.kind == "runtime" and (value.name == "constant" or value.name == "closure")):
+  if value.kind is InstructionKind::Call or (value.kind is InstructionKind::Runtime and (value.name == "constant" or value.name == "closure")):
     called.push(value.slot)
-  if value.kind == "runtime" and value.name == "dispatch":
+  if value.kind is InstructionKind::Runtime and value.name == "dispatch":
     finish_tables(~w)
     called.extend(w.dispatches.at(value.slot).table.targets)
   for id in called:

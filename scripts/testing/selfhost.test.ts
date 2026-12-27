@@ -108,10 +108,9 @@ it("forwards scalar callbacks through eligible helpers", () =>
 it("links runtime strings with and without token relocations", () =>
   runtimeStrings(stage.module, stage.normal));
 
-it("keeps compiler IDs, graph vertices and source coordinates distinct", async () => {
-  const compiler = await loadSelfHostedCompiler(stage.rebuilt);
-  const files = Object.fromEntries(
-    ["ids", "call_graph", "source"].map((name) => [
+function compilerFiles(...names: string[]): Record<string, string> {
+  return Object.fromEntries(
+    names.map((name) => [
       name + ".voyd",
       readFileSync(
         join(root, "packages/compiler/selfhost/src", name + ".voyd"),
@@ -119,6 +118,127 @@ it("keeps compiler IDs, graph vertices and source coordinates distinct", async (
       ),
     ]),
   );
+}
+
+function functionBody(wat: string, name: string) {
+  return wat
+    .split("\n (func ")
+    .find((fn) => fn.split("\n", 1)[0]?.includes("::" + name + " "));
+}
+
+it("keeps the real scanner's changing token kind in a scalar local", async () => {
+  const compiler = await loadSelfHostedCompiler(stage.rebuilt);
+  const files = compilerFiles(
+    "lexer",
+    "source",
+    "diagnostics",
+    "identifiers",
+    "unicode_ranges",
+  );
+  const imports = `use src::lexer::{ TokenKind, lex, matches_spelling }
+use src::source::SourceFile
+`;
+  const incomplete = await compiler.analyze({
+    files,
+    source:
+      imports +
+      `
+pub fn main(kind: TokenKind) -> i32
+  match kind
+    Syntax: 0`,
+  });
+  expect(incomplete.diagnostics[0]).toMatchObject({
+    code: "match",
+    phase: "type",
+    severity: "error",
+    message: expect.stringMatching(/Non-exhaustive match.*TokenKind::/),
+  });
+
+  const source =
+    imports +
+    String.raw`
+pub fn main() -> i32
+  let source = "//! file\r\n/// 🍏\r\nπ 'if' = 42 \"if\""
+  let result = lex(SourceFile { file: "sample", source })
+  assert(result.diagnostics.is_empty())
+  let tokens = result.tokens
+  let first = tokens.at(0)
+  assert(first.kind is TokenKind::Word and first.text == "π")
+  assert(first.doc == "🍏" and first.module_doc == "file")
+  assert(first.span.start == 18 and first.span.end == 19 and first.line == 3)
+  let quoted = tokens.at(1)
+  assert(quoted.kind is TokenKind::Quoted and quoted.text == "if")
+  assert(not matches_spelling(quoted.kind))
+  assert(tokens.at(2).kind is TokenKind::Syntax)
+  let number = tokens.at(3)
+  assert(number.kind is TokenKind::Number and number.text == "42")
+  assert(matches_spelling(number.kind))
+  assert(tokens.at(5).kind is TokenKind::Piece)
+  assert(tokens.at(7).kind is TokenKind::Eof)
+  42`;
+  for (const optimizationLevel of ["none", "voyd"] as const) {
+    const result = await compiler.compile({
+      files,
+      source,
+      optimizationLevel,
+      emitWasmText: optimizationLevel === "voyd",
+    });
+    if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
+    await expect(result.run({ entryName: "main" })).resolves.toBe(42);
+    if (optimizationLevel !== "voyd") continue;
+    const wat = result.wasmText!;
+    expect(
+      functionBody(wat, "lexer::matches_spelling")?.split("\n", 1)[0],
+    ).toContain("(param $0 i32)");
+    expect(functionBody(wat, "lexer::emit")?.split("\n", 1)[0]).toContain(
+      "(param $1 i32)",
+    );
+    const scan = functionBody(wat, "lexer::scan");
+    expect(scan).toBeDefined();
+    expect(scan).not.toContain("call $cell");
+  }
+});
+
+it("projects syntax, checked categories and continuation modes onto the host schema", async () => {
+  const compiler = await loadSelfHostedCompiler(stage.rebuilt);
+  const source = `pub trait Clock
+  fn read(self) -> i32
+  resume fn stop(self) -> i32
+
+/// Read a clock.
+pub fn main(): Clock -> i32 = Clock::read() + Clock::stop()`;
+  const parsed = await compiler.parse({ file: "clock.voyd", source });
+  expect(parsed.diagnostics).toEqual([]);
+  expect(parsed.declarations).toMatchObject([
+    { kind: "trait", name: "Clock" },
+    { kind: "requirement", name: "read", resume: false },
+    { kind: "requirement", name: "stop", resume: true },
+    {
+      kind: "fn",
+      name: "main",
+      doc: "Read a clock.",
+      body: { kind: "binary", name: "+" },
+    },
+  ]);
+  const { view, diagnostics } = await compiler.analyze({ source });
+  expect(diagnostics).toEqual([]);
+  expect(view?.operations).toMatchObject([
+    { label: expect.stringMatching(/Clock::read$/), mode: "tail" },
+    { label: expect.stringMatching(/Clock::stop$/), mode: "resume" },
+  ]);
+  expect(view?.types.find((ty) => ty.name === "Clock")?.kind).toBe("trait");
+  expect(
+    view?.functions.find((fn) => fn.exports.includes("main"))?.body,
+  ).toMatchObject({
+    kind: "binary",
+    name: "+",
+    args: [{ kind: "runtime" }, { kind: "runtime" }],
+  });
+});
+
+it("keeps compiler IDs, graph vertices and source coordinates distinct", async () => {
+  const compiler = await loadSelfHostedCompiler(stage.rebuilt);
+  const files = compilerFiles("ids", "call_graph", "source");
   const imports = `use src::ids::all
 use src::call_graph::{ activate, body, edge, empty_seeds, family_vertex, solve }
 use src::source::{ ByteOffset, Utf16Offset, position_at, source_span, text_slice }
@@ -200,10 +320,7 @@ pub fn main() -> i32
     if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
     await expect(result.run({ entryName: "main" })).resolves.toBe(42);
     if (!result.wasmText) continue;
-    const body = (name: string) =>
-      result
-        .wasmText!.split("\n (func ")
-        .find((fn) => fn.split("\n", 1)[0]?.includes("::" + name + " "));
+    const body = (name: string) => functionBody(result.wasmText!, name);
     const graph = body("call_graph::components");
     expect(body("call_graph::family_vertex")?.split("\n", 1)[0]).toContain(
       "(result i32)",
@@ -254,7 +371,9 @@ it("rechecks reused modules and reports UTF-16 source spans", async () => {
     source: unfinished,
   });
   expect(partial.diagnostics[0]).toMatchObject({
+    code: "parse",
     phase: "parse",
+    severity: "error",
     span: {
       file: "editing.voyd",
       start: unfinished.indexOf("["),
@@ -770,11 +889,11 @@ async function incrementalBuilds(stage: string) {
       c: "pub fn value() -> i32 = 3",
     },
   });
-  for (const body of ["src::b::value()", "0", "src::b::value()"]) {
+  for (const body of ["src::b::value()", "0", "1 - 1", "src::b::value()"]) {
     const result = await compare(paths(body));
     if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
     await expect(result.run({ entryName: "main" })).resolves.toBe(
-      body === "0" ? 4 : 6,
+      body === "src::b::value()" ? 6 : 4,
     );
   }
   expect(await warm.parseCacheStats()).toMatchObject({ reusedDeclarations: 4 });

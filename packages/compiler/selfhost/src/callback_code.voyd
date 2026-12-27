@@ -6,7 +6,7 @@ use src::emit::{ encode_body, vector }
 use src::metadata::intern
 use src::record_code::{ construct, header }
 use src::storage::{ register, accessor }
-use src::view::FunctionView
+use src::program::FunctionView
 use src::wasm::{ Emitter, boxed, constant, helper, local, opcode, store, unbox }
 
 pub obj Auxiliary { name: String, params: Array<String>, results: Array<String>, body: Bytes }

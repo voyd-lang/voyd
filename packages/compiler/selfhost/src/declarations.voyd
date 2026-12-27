@@ -1,11 +1,13 @@
 //! Validate the linked type declarations even when they have no callers.
 //! Abstract parameters live only in the proof context. The emitted type
 //! table contains the concrete specializations requested by the program.
+use src::diagnostics::DiagnosticCode
 use src::ids::declaration_id
+use src::kinds::{ DeclKind, TypeKind }
 use src::names::{ base_name, primitive }
 use src::relations::{ Bindings, supported }
 use src::source::{ decimal, has_name }
-use src::syntax::Decl
+use src::tree::Decl
 use src::types::{ Types, describe, descriptor, fail, instantiate, put_type, type_for }
 
 pub fn validate_types(~types: Types) -> void
@@ -16,7 +18,7 @@ pub fn validate_types(~types: Types) -> void
     i += 1
     if graph.trusted.contains(d.module) or trial.diagnostics.len() > 0:
       continue
-    if d.kind == "impl":
+    if d.kind is DeclKind::Implementation:
       let scope = abstract_scope(~trial, d, index: i)
       let receiver = type_for(~trial, d.owner, module: d.module, span: d.span, bindings: scope)
       let trait = type_for(~trial, d.trait_name, module: d.module, span: d.span, bindings: scope)
@@ -25,20 +27,20 @@ pub fn validate_types(~types: Types) -> void
       for dependency in describe(trial, trait).parents:
         if not supported(trial, receiver, required: dependency):
           let message = d.trait_name + " requires " + dependency + " for the same receiver"
-          fail(~trial, d.span, code: "trait", message: message)
+          fail(~trial, d.span, code: DiagnosticCode::Trait {}, message: message)
           break
       continue
-    if not has_name(["obj", "type", "trait", "union"], d.kind):
+    if not (d.kind is DeclKind::Object | DeclKind::Alias | DeclKind::Trait | DeclKind::Union):
       continue
     if primitive(d.name):
-      fail(~trial, d.name_span, code: "resolve", message: "Cannot redefine primitive type " + d.name)
+      fail(~trial, d.name_span, code: DiagnosticCode::Resolve {}, message: "Cannot redefine primitive type " + d.name)
       break
     let scope = abstract_scope(~trial, d, index: i)
     var args = Array<String>()
     for name in d.generics.names:
       args.push(scope[name] ?? "never")
     let id = instantiate(~trial, declaration_id(i), args: args, span: d.span)
-    if d.kind == "trait" and d.result != "":
+    if d.kind is DeclKind::Trait and d.result != "":
       check_dependency(~trial, id, path: [])
   types.diagnostics = trial.diagnostics
 
@@ -50,14 +52,14 @@ fn check_dependency(~types: Types, id: String, { path: Array<String> }) -> void
     return
   let d = types.graph.declarations.at(info.origin)
   if has_name(path, base_name(id)):
-    fail(~types, d.span, code: "trait", message: "Cyclic trait dependency involving " + d.name)
+    fail(~types, d.span, code: DiagnosticCode::Trait {}, message: "Cyclic trait dependency involving " + d.name)
     return
   var parents = path
   parents.push(base_name(id))
   for parent in info.parents:
     let target = describe(types, parent)
-    if target.kind != "trait":
-      fail(~types, d.span, code: "trait", message: "A trait dependency must name a trait")
+    if not (target.kind is TypeKind::Trait):
+      fail(~types, d.span, code: DiagnosticCode::Trait {}, message: "A trait dependency must name a trait")
       return
     check_dependency(~types, parent, path: parents)
 
@@ -72,7 +74,7 @@ pub fn abstract_scope(~types: Types, d: Decl, {
       continue
     let id = "$" + decimal(index) + "." + name
     scope[name] = id
-    put_type(~types, descriptor(id, kind: "parameter", name: name))
+    put_type(~types, descriptor(id, kind: TypeKind::Parameter {}, name: name))
   var i = -1
   for name in d.generics.names:
     i += 1

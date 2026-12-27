@@ -4,15 +4,18 @@
 use src::context::{ Body, Dispatch, World, parameter_type, register }
 use src::conversions::{ aggregate_view, function_adapter, projection_targets, union_view }
 use src::data::custom
+use src::diagnostics::DiagnosticCode
 use src::ids::{ DeclarationId, FunctionId, TypeId, declaration_id }
 use src::keys::key_method
+use src::kinds::{ DeclKind, ExprKind, TypeKind }
 use src::names::{ base_name, row_spec, substitute, type_args }
 use src::relations::{ Bindings, bounded, parents, pattern, receivers, supported }
 use src::semantics::check_target
 use src::source::{ Span, has_name }
 use src::type_text::type_text
 use src::types::{ assignable, describe, fail, put_type, type_for, type_key }
-use src::view::{ DispatchTable, IR, dead, operation }
+use src::program::{ IR, dead, operation }
+use src::view::DispatchTable
 
 pub fn convert_value(~w: World, ~b: Body, { value: IR, expected: String }) -> IR
   let actual = value.ty
@@ -22,14 +25,14 @@ pub fn convert_value(~w: World, ~b: Body, { value: IR, expected: String }) -> IR
     return value
   let target = describe(w.types, expected)
   let source = describe(w.types, actual)
-  if target.kind == "fn" and source.kind == "fn":
+  if target.kind is TypeKind::Function and source.kind is TypeKind::Function:
     if target.args == source.args:
       var result = value
       if row_spec(expected) != "":
         result.limit = row_spec(expected)
       return result
     return function_adapter(~w, value, expected: expected)
-  if target.kind == "trait":
+  if target.kind is TypeKind::Trait:
     if has_name(parents(w.types, actual), expected):
       var forwarded = value
       forwarded.ty = expected
@@ -39,15 +42,16 @@ pub fn convert_value(~w: World, ~b: Body, { value: IR, expected: String }) -> IR
         w.witnesses.push(actual)
       let targets = projection_targets(~w, value, expected: expected)
       return operation("trait", value.span, ty: expected, args: [value], types: [actual], labels: targets)
-    fail(~w.types, value.span, code: "trait", message: "Missing implementation of " + type_text(expected) + " for " + type_text(actual))
+    fail(~w.types, value.span, code: DiagnosticCode::Trait {},
+      message: "Missing implementation of " + type_text(expected) + " for " + type_text(actual))
     return dead(value.span)
-  if source.kind == "trait" and has_name(source.parents, expected):
+  if source.kind is TypeKind::Trait and has_name(source.parents, expected):
     return operation("trait_payload", value.span, ty: expected, args: [value])
-  if target.kind == "record" and source.kind == "union":
+  if target.kind is TypeKind::Record and source.kind is TypeKind::Union:
     return union_view(~w, ~b, value: value, expected: expected)
-  if target.kind == "record" and has_name(["record", "object", "trait"], source.kind):
+  if target.kind is TypeKind::Record and (source.kind is TypeKind::Record | TypeKind::Object | TypeKind::Trait):
     return aggregate_view(~w, ~b, value: value, expected: expected)
-  if target.kind == "tuple" and source.kind == "tuple":
+  if target.kind is TypeKind::Tuple and source.kind is TypeKind::Tuple:
     return aggregate_view(~w, ~b, value: value, expected: expected)
   if assignable(w.types, actual, expected: expected):
     return value
@@ -59,16 +63,16 @@ pub fn dispatch(~w: World, requirement: DeclarationId, {
 }) -> IR
   let d = w.types.graph.declarations.at(requirement.index)
   if d.params.len() == 0 or d.params.at(0).name != "self":
-    fail(~w.types, span, code: "resolve", message: "Static requirement " + d.name + " needs a concrete receiver type")
+    fail(~w.types, span, code: DiagnosticCode::Resolve {}, message: "Static requirement " + d.name + " needs a concrete receiver type")
     return dead(span)
   var result = type_for(~w.types, d.result, module: d.module, span: span, bindings: bindings)
   if result == "":
-    if d.body.kind == "missing":
-      fail(~w.types, span, code: "trait", message: "Missing result type for " + d.name)
+    if d.body.kind is ExprKind::Missing:
+      fail(~w.types, span, code: DiagnosticCode::Trait {}, message: "Missing result type for " + d.name)
       return dead(span)
     let target = register(~w, requirement, bindings: bindings)
     if w.targets.at(target.index).state == 1:
-      fail(~w.types, span, code: "trait", message: "Recursive default method " + d.name + " needs a result type")
+      fail(~w.types, span, code: DiagnosticCode::Trait {}, message: "Recursive default method " + d.name + " needs a result type")
       return dead(span)
     result = check_target(~w, target)
   let ty = if result == "~self" then: "void" else: result
@@ -92,7 +96,7 @@ pub fn finish_tables(~w: World) -> void
     let key = type_key(w.types, TypeId { index: w.checked_keys })
     w.checked_keys += 1
     var info = custom(~w, key)
-    if info.kind != "trait":
+    if not (info.kind is TypeKind::Trait):
       let eq = key_method(w.types, key, trait: "Eq")
       let hash = key_method(w.types, key, trait: "Hash")
       // Missing methods stay absent until the checked view, where -1
@@ -125,7 +129,7 @@ fn add_witness(~w: World, ~site: Dispatch, { receiver: String }) -> void
   let methods = graph.methods[req.name] ?? Array<i32>()
   for index in methods:
     let d = graph.declarations.at(index)
-    if d.kind != "fn" or d.trait_name == "" or d.params.len() != req.params.len():
+    if not (d.kind is DeclKind::Function) or d.trait_name == "" or d.params.len() != req.params.len():
       continue
     let linked = w.types.requirements[index] ?? -1
     if linked >= 0 and linked != site.requirement_index:
@@ -154,7 +158,7 @@ fn add_witness(~w: World, ~site: Dispatch, { receiver: String }) -> void
         let target = register(~w, declaration_id(index), bindings: resolved)
         attach(~site, receiver, target: target)
         return
-  if req.body.kind != "missing" or base_name(site.trait_id) == "Eq" or base_name(site.trait_id) == "Hash":
+  if not (req.body.kind is ExprKind::Missing) or base_name(site.trait_id) == "Eq" or base_name(site.trait_id) == "Hash":
     var bindings = site.bindings
     bindings["$self"] = receiver
     let target = register(~w, declaration_id(site.requirement_index), bindings: bindings)

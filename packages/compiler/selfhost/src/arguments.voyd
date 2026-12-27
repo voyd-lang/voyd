@@ -3,15 +3,17 @@
 //! including extra fields, after all preceding arguments and before defaults.
 use src::construction::construct
 use src::context::{ Body, World }
+use src::diagnostics::{ DiagnosticCode, Issue, error }
 use src::inference::has_unknown
+use src::kinds::{ ExprKind, TypeKind }
 use src::names::{ applied, base_name, type_args }
 use src::relations::Bindings
 use src::selection::{ argument_hint, bind_arguments }
 use src::semantics::check
-use src::source::{ Diagnostic, error, has_name }
-use src::syntax::{ Decl, Expr, node }
+use src::source::has_name
+use src::tree::{ Decl, Expr, node }
 use src::types::{ Types, describe, type_for }
-use src::view::IR
+use src::program::IR
 
 pub obj Pack { index: i32, item: Expr }
 
@@ -22,12 +24,12 @@ pub obj Arguments {
 
 // Reject incompatible labels before speculating on the expression's
 // type. Only an actual type probe needs a private copy of the world.
-pub fn group(w: World, b: Body, { args: Arguments, decl: Decl, dot: bool }) -> Result<Arguments, Array<Diagnostic>>
+pub fn group(w: World, b: Body, { args: Arguments, decl: Decl, dot: bool }) -> Result<Arguments, Array<Issue>>
   let pos = args.written.len() - 1
   if pos < (if dot then: 1 else: 0) or args.labels.at(pos) != "":
     return Ok { value: args }
   let item = args.written.at(pos)
-  if item.kind == "loan" or item.kind == "lambda":
+  if item.kind is ExprKind::Loan or item.kind is ExprKind::Lambda:
     return Ok { value: args }
   var labels = args.labels
   labels.truncate(to: pos)
@@ -37,7 +39,7 @@ pub fn group(w: World, b: Body, { args: Arguments, decl: Decl, dot: bool }) -> R
   expanded.labels = labels
   expanded.written.truncate(to: pos)
   expanded.hints.truncate(to: pos)
-  if item.kind == "record" and item.name == "" and not has_name(item.labels, ""):
+  if item.kind is ExprKind::Record and item.name == "" and not has_name(item.labels, ""):
     var i = -1
     for key in item.labels:
       i += 1
@@ -53,21 +55,22 @@ pub fn group(w: World, b: Body, { args: Arguments, decl: Decl, dot: bool }) -> R
     if not trial.types.diagnostics.is_empty():
       return Err { error: trial.types.diagnostics }
     let info = describe(trial.types, value.ty)
-    if info.kind != "object" and info.kind != "record" and info.name != "#intersection":
-      return Err { error: [error(item.span, code: "overload", message: "A group of labeled arguments requires a record or object")] }
+    if not (info.kind is TypeKind::Object) and not (info.kind is TypeKind::Record) and info.name != "#intersection":
+      return Err { error: [error(item.span, code: DiagnosticCode::Overload {},
+        message: "A group of labeled arguments requires a record or object")] }
     for field in info.fields:
       if accepts_field(decl, field.name, used: labels):
         expanded.labels.push(field.name)
-        expanded.written.push(node("group_field", item.span, name: field.name))
+        expanded.written.push(node(ExprKind::GroupField {}, item.span, name: field.name))
         expanded.hints.push(field.ty)
   let positions = bind_arguments(decl, expanded.labels)
   if positions.len() > 0 and positions.at(0) == -2:
     var missing = ""
     for param in decl.params:
-      if param.label != "" and not param.optional and param.initial.kind == "missing" and not has_name(expanded.labels, param.label):
+      if param.label != "" and not param.optional and param.initial.kind is ExprKind::Missing and not has_name(expanded.labels, param.label):
         missing = param.label
     if missing != "":
-      return Err { error: [error(item.span, code: "overload", message: "Missing argument label " + missing)] }
+      return Err { error: [error(item.span, code: DiagnosticCode::Overload {}, message: "Missing argument label " + missing)] }
     return Ok { value: args }
   expanded.pack = Some { value: Pack { index: pos, item } }
   Ok { value: expanded }
@@ -101,7 +104,7 @@ pub fn check_group(~w: World, ~b: Body, {
   pack: Pack, decl: Decl, bindings: Bindings, positions: Array<i32>
 }) -> IR
   let item = pack.item
-  if item.kind != "record" or item.name != "":
+  if not (item.kind is ExprKind::Record) or item.name != "":
     return check(~w, ~b, e: item)
   var hints = Dict<String, String>()
   var i = -1
@@ -134,11 +137,11 @@ pub fn refine(w: World, b: Body, { args: Arguments }) -> Array<String>
   var hints = args.hints
   var i = 0
   for item in args.written:
-    let arg = if item.kind == "loan" then: item.items.at(0) else: item
+    let arg = if item.kind is ExprKind::Loan then: item.items.at(0) else: item
     // Unsuffixed literals and callback parameters get their types from the
     // candidate. All other expressions, including ??, can supply evidence.
-    let contextual = arg.kind == "lambda" or arg.kind == "number" or
-      (arg.kind == "unary" and arg.items.at(0).kind == "number")
+    let contextual = arg.kind is ExprKind::Lambda or arg.kind is ExprKind::Number or
+      (arg.kind is ExprKind::Unary and arg.items.at(0).kind is ExprKind::Number)
     if hints.at(i) == "" and not contextual:
       var trial = w
       var scope = b
@@ -154,4 +157,4 @@ pub fn as_record(e: Expr) -> Expr
   while i < e.items.len():
     items.push(e.items.at(i))
     i += 1
-  node("record", e.span, name: e.items.at(0).name, items: items, labels: e.labels)
+  node(ExprKind::Record {}, e.span, name: e.items.at(0).name, items: items, labels: e.labels)

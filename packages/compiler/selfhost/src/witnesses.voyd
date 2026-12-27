@@ -2,7 +2,8 @@
 //! mutable receivers behind their lens so replacements rebind every layer.
 use src::definitions::definitions
 use src::ids::local_slot
-use src::view::{ FunctionView, IR, ProgramCodegenView, get_slot, ir, operation, sequence, set_slot }
+use src::kinds::InstructionKind
+use src::program::{ FunctionView, IR, ProgramCodegenView, get_slot, ir, operation, sequence, set_slot }
 
 obj Method {
   params: i32, locals: Array<String>, definitions: Dict<i32, IR>, witnesses: Dict<i32, String>
@@ -25,7 +26,7 @@ pub fn specialize_traits(~view: ProgramCodegenView) -> void
   view.functions = functions
 
 fn dispatches(node: IR) -> bool
-  if node.kind == "runtime" and node.name == "dispatch" and node.labels.at(0) != "mutable":
+  if node.kind is InstructionKind::Runtime and node.name == "dispatch" and node.labels.at(0) != "mutable":
     return true
   for child in node.args:
     if dispatches(child):
@@ -40,7 +41,7 @@ fn rewrite(~method: Method, view: ProgramCodegenView, { node: IR }) -> IR
   for arg in node.args:
     args.push(rewrite(~method, view, node: arg))
   value.args = args
-  if node.kind != "runtime" or node.name != "dispatch" or node.labels.at(0) == "mutable":
+  if not (node.kind is InstructionKind::Runtime) or node.name != "dispatch" or node.labels.at(0) == "mutable":
     return value
   if args.at(0).ty == "$place":
     return value
@@ -65,7 +66,7 @@ fn rewrite(~method: Method, view: ProgramCodegenView, { node: IR }) -> IR
     let arg = args.at(i)
     if arg.ty != f.params.at(i):
       return value
-    if search and arg.kind != "get" and arg.kind != "literal":
+    if search and not (arg.kind is InstructionKind::Load) and not (arg.kind is InstructionKind::Literal):
       stage = true
     i += 1
 
@@ -85,13 +86,13 @@ fn rewrite(~method: Method, view: ProgramCodegenView, { node: IR }) -> IR
   if search:
     types.push(witness)
   args[0] = operation("trait_receiver", node.span, ty: witness, args: [args.at(0)], types: types)
-  items.push(ir("call", node.span, ty: node.ty, slot: target, args: args))
+  items.push(ir(InstructionKind::Call {}, node.span, ty: node.ty, slot: target, args: args))
   sequence(items, node.span)
 
 // A singleton table fixes the implementation, but the matching wrapper
 // may be nested. Only an exact outer witness skips the run-time search.
 fn outer(~method: Method, node: IR) -> String
-  if node.kind == "get" and node.slot >= method.params:
+  if node.kind is InstructionKind::Load and node.slot >= method.params:
     if not method.witnesses.contains(node.slot):
       method.witnesses[node.slot] = ""
       match method.definitions[node.slot]
@@ -100,13 +101,13 @@ fn outer(~method: Method, node: IR) -> String
           method.witnesses[node.slot] = name
         None: void
     return method.witnesses[node.slot] ?? ""
-  if node.kind == "block" and not node.args.is_empty():
+  if node.kind is InstructionKind::Block and not node.args.is_empty():
     return outer(~method, node.args.at(node.args.len() - 1))
-  if node.kind == "if":
+  if node.kind is InstructionKind::If:
     let yes = outer(~method, node.args.at(1))
     if yes != "" and yes == outer(~method, node.args.at(2)):
       return yes
-  if node.kind == "runtime":
+  if node.kind is InstructionKind::Runtime:
     if node.name == "copy":
       return outer(~method, node.args.at(0))
     if node.name == "trait":

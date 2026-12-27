@@ -4,14 +4,15 @@ use src::cursor::{
   Cursor, advance, at, current, done, eat, enter, expect, extent, identifier, look, report
 }
 use src::expressions::{ expression, string_literal }
-use src::lexer::encode_scalar
+use src::kinds::ExprKind
+use src::lexer::{ TokenKind, encode_scalar }
 use src::source::{ Span, decoded, digit_value, has_name, part, scalar_at }
-use src::syntax::{ Expr, node }
+use src::tree::{ Expr, node }
 
 pub fn element(~p: Cursor) -> Expr
   let start = current(p).span
   if not enter(~p):
-    return node("missing", start)
+    return node(ExprKind::Missing {}, start)
   expect(~p, "<")
   let name = markup_name(~p)
   var attrs = Array<String>()
@@ -32,21 +33,21 @@ pub fn element(~p: Cursor) -> Expr
         items.push(expression(~p))
         expect(~p, "}")
     else:
-      items.push(node("bool", span, name: "true"))
+      items.push(node(ExprKind::Boolean {}, span, name: "true"))
   if done(p):
     report(~p, start, message: "Unclosed opening tag <" + name + ">", expected_end: "/>")
   var closed = eat(~p, "/")
   expect(~p, ">")
   while not closed and not done(p):
     let t = current(p)
-    if t.kind == "markup":
+    if t.kind is TokenKind::Markup:
       advance(~p)
       let value = text(t.text)
       if value != "":
-        items.push(node("child", t.span, items: [node("string", t.span, name: value)]))
+        items.push(node(ExprKind::Child {}, t.span, items: [node(ExprKind::StringLiteral {}, t.span, name: value)]))
       continue
     let next = look(p, 1)
-    if at(p, "<") and next.kind == "syntax" and next.text == "/" and t.span.end == next.span.start:
+    if at(p, "<") and next.kind is TokenKind::Syntax and next.text == "/" and t.span.end == next.span.start:
       advance(~p)
       advance(~p)
       let label = current(p).span
@@ -63,12 +64,12 @@ pub fn element(~p: Cursor) -> Expr
       expect(~p, "{")
       let value = expression(~p)
       expect(~p, "}")
-      items.push(node("child", value.span, items: [value]))
+      items.push(node(ExprKind::Child {}, value.span, items: [value]))
   if not closed:
     let suffix = "</" + name + ">"
     report(~p, start, message: "Expected closing tag " + suffix, expected_end: suffix)
   p.depth -= 1
-  node("element", extent(p, start), name: name, items: items, labels: attrs, label_spans: spans)
+  node(ExprKind::Element {}, extent(p, start), name: name, items: items, labels: attrs, label_spans: spans)
 
 fn markup_name(~p: Cursor) -> String
   var name = identifier(~p)

@@ -4,22 +4,24 @@ use src::context::{
   Body, Boundary, Target, World, as_place, enqueue, local_scope, local_value, return_type,
   snapshot
 }
+use src::diagnostics::DiagnosticCode
 use src::flow::{ changed_by, declared, empty_flow, invalidate }
+use src::kinds::{ DeclKind, ExprKind, InstructionKind }
 use src::names::{ after, base_name, field_key, type_args }
 use src::parser::empty_decl
 use src::semantics::check_target
 use src::source::{ Span, has_name, prefix }
-use src::syntax::{ Expr, Parameter, node }
+use src::tree::{ Expr, Parameter, node }
 use src::types::{ compound, fail, library_type, resolve_row, type_for, value_row }
-use src::view::{ IR, dead, operation }
+use src::program::{ IR, dead, operation }
 
 pub fn parameter(name: String, span: Span, { ty: String, mutable: bool = false }) -> Parameter
-  Parameter { name, label: "", span, ty, mutable, optional: false, visible: true, initial: node("missing", span), doc: "" }
+  Parameter { name, label: "", span, ty, mutable, optional: false, visible: true, initial: node(ExprKind::Missing {}, span), doc: "" }
 
 pub fn references(expr: Expr, key: String) -> bool
-  if expr.kind == "name":
+  if expr.kind is ExprKind::Name:
     return expr.name == key
-  if expr.kind == "handler":
+  if expr.kind is ExprKind::Handler:
     // The nested clause owns its handle and parameters.
     var i = 0
     while i + 1 < expr.items.len():
@@ -27,11 +29,11 @@ pub fn references(expr: Expr, key: String) -> bool
         return false
       i += 1
     return references(expr.items.at(i), key)
-  if expr.kind == "block":
+  if expr.kind is ExprKind::Block:
     for item in expr.items:
       if references(item, key):
         return true
-      if (item.kind == "let" or item.kind == "var") and item.items.at(0).name == key:
+      if (item.kind is ExprKind::Let or item.kind is ExprKind::Var) and item.items.at(0).name == key:
         return false
     return false
   for child in expr.items:
@@ -45,7 +47,7 @@ pub fn lambda(~w: World, ~b: Body, { e: Expr, want: String, selecting: bool = fa
   if base_name(want) != "#fn":
     expected = Array<String>()
   if expected.len() > 0 and n >= expected.len():
-    fail(~w.types, e.span, code: "overload", message: "Too many callback parameters")
+    fail(~w.types, e.span, code: DiagnosticCode::Overload {}, message: "Too many callback parameters")
     return dead(e.span)
   var result = if expected.len() == 0 then: "" else: expected.at(expected.len() - 1)
   if result == "#infer":
@@ -62,11 +64,11 @@ pub fn lambda(~w: World, ~b: Body, { e: Expr, want: String, selecting: bool = fa
       raw = after(raw, label.byte_len() + 1)
     let by_ref = prefix(raw, "~")
     let omitted = prefix(raw, "?")
-    let slot = if i < n then: e.items.at(i) else: node("let", e.span, name: "_")
-    let mutable = if i < n then: slot.kind == "var" else: by_ref
+    let slot = if i < n then: e.items.at(i) else: node(ExprKind::Let {}, e.span, name: "_")
+    let mutable = if i < n then: slot.kind is ExprKind::Var else: by_ref
     let optional = if i < n then: slot.labels.len() > 0 else: omitted
     if expected.len() > 0 and ((not selecting and mutable != by_ref) or optional != omitted):
-      fail(~w.types, e.span, code: "access", message: "Callback parameter permissions do not match")
+      fail(~w.types, e.span, code: DiagnosticCode::Access {}, message: "Callback parameter permissions do not match")
       return dead(e.span)
     var ty = if by_ref or omitted then: after(raw, 1) else: raw
     if slot.annotation != "":
@@ -107,7 +109,7 @@ pub fn close(~w: World, ~b: Body, {
   expr: Expr, params: Array<Parameter>, result: String, borrow: bool, name: String, delimited: bool = false
 }) -> IR
   var decl = empty_decl(b.module, expr.span)
-  decl.kind = "fn"
+  decl.kind = DeclKind::Function {}
   decl.name = name
   decl.body = expr
   decl.result = result
@@ -131,10 +133,10 @@ pub fn close(~w: World, ~b: Body, {
       continue
     seen.push(local.name)
     if name == "$finally" and (base_name(local.ty) == "#resume" or base_name(local.ty) == "#tail"):
-      fail(~w.types, expr.span, code: "effect", message: "Cannot use an outer continuation in finally")
+      fail(~w.types, expr.span, code: DiagnosticCode::Effect {}, message: "Cannot use an outer continuation in finally")
       return dead(expr.span)
     if not borrow and local.mutable and local.slot < b.params and w.current >= 0 and w.targets.at(w.current).origin >= 0:
-      fail(~w.types, expr.span, code: "access", message: "A closure cannot capture mutable access to " + local.name)
+      fail(~w.types, expr.span, code: DiagnosticCode::Access {}, message: "A closure cannot capture mutable access to " + local.name)
     let mutable = local.mutable and borrow
     let value = local_value(local, expr.span)
     var capture = if mutable then: as_place(value) else: snapshot(value)
@@ -145,7 +147,7 @@ pub fn close(~w: World, ~b: Body, {
       flow.callables[types.len()] = b.flow.callables[local.slot] ?? -1
     if borrow and b.flow.sources.contains(local.slot):
       let source = b.flow.sources[local.slot] ?? capture
-      if source.kind == "runtime" and source.name == "closure":
+      if source.kind is InstructionKind::Runtime and source.name == "closure":
         // The target survives lifting. Its capture slots belong to the outer frame.
         flow.sources[types.len()] = operation("closure", source.span, ty: source.ty, target: source.slot)
     let ty = if mutable then: declared(b, local) else: local.ty

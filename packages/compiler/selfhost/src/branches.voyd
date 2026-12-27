@@ -3,31 +3,32 @@ use src::construction::{ none_value, wrap_some }
 use src::context::{ Body, Local, World, declare_local, local_value, return_type, returning, save }
 use src::flow::{ changed, checkpoint, merge_paths, narrow_test, restore }
 use src::joins::join_values
+use src::kinds::{ DeclKind, ExprKind, InstructionKind, TypeKind }
 use src::literals::numeric_hint
 use src::loops::loop_body
 use src::names::{ base_name, parent }
 use src::selection::choose
 use src::semantics::{ check, checked_field }
 use src::source::{ Span, decimal }
-use src::syntax::{ Expr, node }
+use src::tree::{ Expr, node }
 use src::type_text::type_text
 use src::types::{ assignable, describe, fail, library_type, type_for }
-use src::view::{ IR, dead, ir, operation, project, select, sequence, unit }
+use src::program::{ IR, dead, ir, operation, project, select, sequence, unit }
 
 pub fn bind_pattern(~w: World, ~b: Body, {
   pattern: Expr, value: IR, ty: String, mutable: bool
 }) -> IR
-  if pattern.kind == "bind":
+  if pattern.kind is ExprKind::Bind:
     return declare_local(~w, ~b, name: pattern.name, ty: ty, span: pattern.span, value: value, mutable: mutable)
   var items = Array<IR>()
   let source = save(~b, ~items, value: value)
   let info = describe(w.types, ty)
-  if pattern.kind == "tuple" and (info.kind != "tuple" or info.fields.len() != pattern.items.len()):
+  if pattern.kind is ExprKind::Tuple and (not (info.kind is TypeKind::Tuple) or info.fields.len() != pattern.items.len()):
     fail(~w.types, pattern.span, message: "Tuple pattern does not match " + type_text(ty))
     return dead(pattern.span)
   var i = 0
   for child in pattern.items:
-    let key = if pattern.kind == "tuple" then: decimal(i) else: pattern.labels.at(i)
+    let key = if pattern.kind is ExprKind::Tuple then: decimal(i) else: pattern.labels.at(i)
     let field = checked_field(~w.types, source, name: key, span: child.span, module: b.module)
     let step = bind_pattern(~w, ~b, pattern: child, value: field, ty: field.ty, mutable: mutable)
     items.push(step)
@@ -65,7 +66,7 @@ pub fn branches(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -
       let condition = e.items.at(i)
       let test = check(~w, ~b, e: condition, want: "bool")
       tests.push(test)
-      if condition.kind == "bool":
+      if condition.kind is ExprKind::Boolean:
         if condition.name == "true":
           remaining = false
         else:
@@ -110,7 +111,7 @@ pub fn loop_over(~w: World, ~b: Body, { e: Expr }) -> IR
   let method = w.types.graph.declarations.at(choice.index)
   var cursor = unit(span)
   var direct = false
-  if method.kind == "fn" and method.module == "std::traits":
+  if method.kind is DeclKind::Function and method.module == "std::traits":
     let info = describe(w.types, source.ty)
     var ty = info.args[0] ?? ""
     if base_name(info.id) == "Dict":
@@ -138,7 +139,7 @@ pub fn loop_over(~w: World, ~b: Body, { e: Expr }) -> IR
   var items = Array<IR>()
   let item = save(~b, ~items, value: next)
   let done = operation("is", span, ty: "bool", args: [item], labels: ["None"])
-  items.push(select(done, span, yes: ir("break", span, ty: "never"), no: unit(span), ty: "void"))
+  items.push(select(done, span, yes: ir(InstructionKind::Break {}, span, ty: "never"), no: unit(span), ty: "void"))
   let value = project(item, "value", ty: ty, span: span)
   let parent = b.scope
   let count = b.vars.len()
@@ -148,12 +149,12 @@ pub fn loop_over(~w: World, ~b: Body, { e: Expr }) -> IR
   items.push(loop.body)
   b.vars.truncate(to: count)
   b.scope = parent
-  let condition = ir("literal", span, name: "true", ty: "bool")
-  setup.push(ir("while", span, args: [condition, sequence(items, span)]))
+  let condition = ir(InstructionKind::Literal {}, span, name: "true", ty: "bool")
+  setup.push(ir(InstructionKind::While {}, span, args: [condition, sequence(items, span)]))
   sequence(setup, span)
 
 pub fn optional_access(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
-  let method = e.kind == "call"
+  let method = e.kind is ExprKind::Call
   let member = if method then: e.items.at(0) else: e
   let value = check(~w, ~b, e: member.items.at(0))
   let info = describe(w.types, value.ty)
@@ -170,10 +171,10 @@ pub fn optional_access(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
     let count = b.vars.len()
     var setup = Array<IR>()
     let saved = save(~b, ~setup, value: payload)
-    let ref = node("name", e.span, name: "$payload")
+    let ref = node(ExprKind::Name {}, e.span, name: "$payload")
     b.vars.push(Local { name: ref.name, slot: saved.slot, ty: saved.ty, span: e.span, mutable: false })
     var application = e
-    application.items[0] = node("field", member.span, name: member.name, items: [ref])
+    application.items[0] = node(ExprKind::Field {}, member.span, name: member.name, items: [ref])
     setup.push(check(~w, ~b, e: application))
     field = sequence(setup, e.span)
     b.vars.truncate(to: count)
