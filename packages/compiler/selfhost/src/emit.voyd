@@ -13,9 +13,9 @@ use src::collection_ops::{ collection, fixed }
 use src::metadata::{ intern, literal_slot, site }
 use src::record_code::{ construct, header }
 use src::storage::{ constructor, direct_tag, accessor }
-use src::scalar::{ arithmetic, checked_offset, convert }
+use src::scalar::{ arithmetic, bit_unary, checked_offset, convert }
 use src::source::prefix
-use src::names::scalar
+use src::names::{ integer_type, scalar }
 use src::source_map::mark
 use src::view::{ FunctionView, IR }
 use src::wasm::{
@@ -279,6 +279,8 @@ pub fn emit(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool 
   if kind == "convert":
     emit(~em, ~out, value: args.at(0), depth: depth)
     mark(~em.locations, out.len(), span: value.span, call: false)
+    if value.name == "reinterpret":
+      return
     convert(~em, ~out, from: args.at(0).ty, to: ty, span: value.span)
     return
   if kind == "unary":
@@ -288,6 +290,9 @@ pub fn emit(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool 
     if negate and ty == "i64":
       long(~out, 0i64)
     emit(~em, ~out, value: args.at(0), depth: depth)
+    if not negate and integer_type(args.at(0).ty):
+      bit_unary(~out, value.name, ty: args.at(0).ty)
+      return
     if value.name == "not":
       out.push(69)
     if ty == "f32" or ty == "f64":
@@ -312,8 +317,8 @@ fn literal(~em: Emitter, ~out: ByteBuffer, { value: IR }) -> void
   if ty == "bool":
     constant(~out, if value.name == "true" then: 1 else: 0)
     return
-  if ty == "i32" or ty == "i64":
-    out.push(if ty == "i32" then: 65 else: 66)
+  if integer_type(ty):
+    out.push(if wasm_type(ty) == 127 then: 65 else: 66)
     signed(~out, value.bits)
     return
   if ty == "String":

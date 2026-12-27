@@ -305,6 +305,8 @@ const keywords = [
   "pkg",
   "i32",
   "i64",
+  "u32",
+  "u64",
   "f32",
   "f64",
   "void",

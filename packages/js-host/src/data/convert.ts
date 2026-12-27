@@ -310,13 +310,22 @@ function scalar(type: Scalar, value: unknown, path: string): unknown {
         value <= 0x7fff_ffff
         ? value | 0
         : mismatch(path, type, value);
+    case "u32":
+      return typeof value === "number" &&
+        Number.isInteger(value) &&
+        value >= 0 &&
+        value <= 0xffff_ffff
+        ? value >>> 0
+        : mismatch(path, type, value);
+    case "u64":
     case "i64": {
       const integer =
         typeof value === "number" && Number.isSafeInteger(value)
           ? BigInt(value)
           : value;
       return typeof integer === "bigint" &&
-        BigInt.asIntN(64, integer) === integer
+        (type === "u64" ? BigInt.asUintN : BigInt.asIntN)(64, integer) ===
+          integer
         ? integer
         : mismatch(path, type, value);
     }

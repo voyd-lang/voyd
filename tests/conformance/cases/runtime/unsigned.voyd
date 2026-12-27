@@ -1,0 +1,106 @@
+use std::json
+use std::msgpack
+use std::meta::{ shape_of, U32Shape, U64Shape }
+
+fn largest() -> u64 = 18_446_744_073_709_551_615
+
+pub fn bounds() -> bool
+  let small: u32 = 0xffff_ffff
+  let high = 0x8000000000000000u64
+  let max = largest()
+  small == 4294967295u32 and small > 0x7fffffffu32 and 0 <= small and
+    small >= 2147483648 and high < max and high > 9223372036854775807u64 and
+    0xffff_ffff_ffff_ffffu64 == max and 0b1010u32 == 10 and
+    small / 2 == 2147483647 and small % 3 == 0 and max / high == 1 and max % high == high - 1 and
+    high + (high - 1) == max and max * 1 == max and max * 0 == 0 and 65535u32 * 65537 == small
+
+pub fn bits() -> bool
+  let top = shift_left(1u32, 31)
+  let high = shift_left(1u64, 63)
+  let mask = bit_not(0u64)
+  let lo = bit_and(mask, 255u64)
+  let a = bit_or(lo, high)
+  top == 2147483648u32 and high == 9223372036854775808u64 and
+    bit_xor(a, high) == 255 and bit_not(-1i32) == 0 and bit_not(0i64) == -1i64 and
+    bit_and(0xffu32, 15u32) == bit_or(7u32, 8u32) and bit_xor(-1i32, -1i32) == 0 and
+    shift_right_arithmetic(top, 31) == 4294967295u32 and shift_right_logical(top, 31) == 1 and
+    shift_right_logical(-1i32, 1) == 2147483647 and shift_right_arithmetic(-2i32, 1) == -1 and
+    shift_right_arithmetic(high, 63) == mask and shift_right_logical(high, 63) == 1 and
+    shift_right_logical(-1i64, 1) == 9223372036854775807i64 and
+    shift_left(1i32, 32) == 1 and shift_right_logical(high, 64) == high and
+    shift_right_arithmetic(-1024i64, 65) == -512 and shift_left(1u32, -1) == top and
+    shift_left(1u64, -1) == high and shift_left(1i64, 64) == 1
+
+pub fn counts() -> bool
+  count_ones(0u32) == 0 and count_ones(-1i32) == 32 and count_ones(-1i64) == 64 and
+    count_ones(0xf000_0000_0000_000fu64) == 8 and leading_zeros(0u32) == 32 and
+    trailing_zeros(0i32) == 32 and leading_zeros(0i64) == 64 and trailing_zeros(0u64) == 64 and
+    leading_zeros(8u64) == 60 and trailing_zeros(0x80000000u32) == 31
+
+pub fn wrapping() -> bool
+  let a = 4294967295u32
+  let b = largest()
+  wrapping_add(a, 1u32) == 0 and wrapping_sub(0u32, 1u32) == a and wrapping_mul(a, a) == 1 and
+    wrapping_add(b, 1u64) == 0 and wrapping_sub(0u64, 1u64) == b and wrapping_mul(b, b) == 1
+
+pub fn conversions() -> bool
+  let a = bits_u32(-1i32)
+  let b = bits_u64(-1i64)
+  bits_i32(a) == -1 and bits_i64(b) == -1 and a == 4294967295 and b == largest() and
+    to_i64(a) == 4294967295 and to_u64(a) == 4294967295 and to_u32(to_u64(a)) == a and
+    to_i32(2147483647u32) == 2147483647 and to_i64(9223372036854775807u64) == 9223372036854775807 and
+    to_f32(2147483648u32) == 2147483648f32 and to_f64(b) == 18446744073709551616.0 and
+    to_u32(4294967295.99) == a and to_u64(9223372036854775808f32) == 9223372036854775808u64 and
+    to_u32(-0.9) == 0 and to_u64(42i32) == 42 and to_u32(42i64) == 42
+
+pub fn containers() -> bool
+  let high = 0xffffffffu32
+  let max = largest()
+  var map = Dict<u64, u32>()
+  map[max] = high
+  var values = [1u32, high]
+  values.push(7u32)
+  let present: Optional<u64> = Some { value: max }
+  let decoded = present ?? 0u64
+  var count = 0
+  for n in 4294967294u32..=high:
+    count += 1
+  let last = (18446744073709551614u64..=max).collect()
+  if count != 2 or last.len() != 2 or last.at(1) != max:
+    return false
+  let text = "${high},${decoded}"
+  (map[max] ?? 0u32) == values.at(1) and values.at(2) == 7 and
+    text == "4294967295,18446744073709551615" and
+    (shape_of<u32>().root is U32Shape) and (shape_of<u64>().root is U64Shape)
+
+pub obj Words { low: u32, high: u64 }
+
+fn require<T, E>(input: Result<T, E>) -> T
+  match input
+    Ok { value }: value
+    Err: panic("Codec failed")
+
+pub fn codecs() -> bool
+  let words = Words { low: 4294967295, high: largest() }
+  let text = require(json::encode(words))
+  let bytes = require(msgpack::encode(words))
+  let first = require(json::decode<Words>(text))
+  let second = require(msgpack::decode<Words>(bytes))
+  text == "{\"low\":4294967295,\"high\":\"18446744073709551615\"}" and
+    first.low == words.low and first.high == words.high and second.low == words.low and second.high == words.high and
+    (json::decode<u64>("\"18446744073709551616\"") is Err) and
+    (json::decode<u32>("4294967296") is Err) and (json::decode<u32>("-1") is Err)
+
+pub fn add_overflow() -> u32 = 4294967295u32 + 1
+pub fn sub_underflow() -> u32 = 0u32 - 1
+pub fn mul_overflow() -> u32 = 4294967295u32 * 4294967295u32
+pub fn wide_add_overflow() -> u64 = largest() + 1
+pub fn wide_sub_underflow() -> u64 = 0u64 - 1
+pub fn wide_mul_overflow() -> u64 = 4294967296u64 * 4294967296u64
+pub fn zero_divisor() -> u64 = largest() / 0
+pub fn negative_source() -> u64 = to_u64(-1i64)
+pub fn signed_target() -> i32 = to_i32(2147483648u32)
+pub fn signed_wide_target() -> i64 = to_i64(largest())
+pub fn narrow_target() -> u32 = to_u32(4294967296u64)
+pub fn float_limit() -> u64 = to_u64(18446744073709551616.0)
+pub fn float_negative() -> u32 = to_u32(-1.1f32)

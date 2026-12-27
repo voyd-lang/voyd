@@ -1,5 +1,5 @@
 //! Strict JSON text and typed data conversion.
-//! Typed output uses decimal strings for i64 and standard Base64 strings for Bytes.
+//! Typed output uses decimal strings for i64 and u64 and standard Base64 strings for Bytes.
 
 pub use std::json::reader::parse
 pub use std::json::writer::stringify

@@ -1,5 +1,5 @@
 //! Primitive leaves called by the compiler-generated codec for each concrete type.
-use src::runtime_symbols::{ rt_conversion, rt_field, rt_record1, rt_type, rt_unbox }
+use src::runtime_symbols::{ rt_box, rt_conversion, rt_field, rt_record1, rt_type, rt_unbox }
 use src::runtime::instructions::all
 use src::runtime::declarations::all
 
@@ -84,6 +84,34 @@ pub fn define_conversions(~m: Module) -> void
       call("codec.coerce", [local("c"), local("p"), local("v"), token("DataI64"), token("i64")])
     ]
   )
+
+  // DataValue has signed integers. All u32 values fit a DataI64.
+  // Preserve all 64 bits with a decimal string or a MessagePack uint64.
+  let params = [slot("c", "Codec"), slot("v", "eqref"), slot("p", "?CodecPath")]
+  define(~m, rt_conversion("write", "u32"),
+    params: params, results: ["eqref"],
+    body: [
+      call(rt_record1(),
+        [token("DataI64"), token("value"), call(rt_box("i64"), [i64_extend_i32_u(call(rt_unbox("u32"), [local("v")]))])]
+      )
+    ]
+  )
+  define(~m, rt_conversion("write", "u64"),
+    params: params, results: ["eqref"],
+    body: [
+      when_true(call("codec.msgpack", [local("c")]),
+        [give(call(rt_record1(), [token("DataU64"), token("value"), local("v")]))]
+      ),
+      call(rt_record1(),
+        [token("DataString"), token("value"), call("formatMagnitude", [call(rt_unbox("u64"), [local("v")]), num(0)])]
+      )
+    ]
+  )
+  for ty in ["u32", "u64"]:
+    define(~m, rt_conversion("read", ty),
+      params: params, results: ["eqref"],
+      body: [call("codec.unsigned", [local("c"), local("p"), local("v"), token(ty)])]
+    )
 
   define(~m, rt_conversion("write", "f32"),
     params: [slot("c", "Codec"), slot("v", "eqref"), slot("p", "?CodecPath")],

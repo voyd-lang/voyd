@@ -88,6 +88,13 @@ impl<'a> Turn<'a> {
                     .ok_or_else(|| mismatch(path))
             };
             match id {
+                "u64" => {
+                    let n = tag("$u64").or_else(|_| tag("$i64"))?;
+                    if !n.is_string() {
+                        return Err(mismatch(path));
+                    }
+                    return self.box_u64(data::u64_value(n, path)? as i64);
+                }
                 "i64" => {
                     let n = tag("$i64")?;
                     if !n.is_string() {
@@ -120,6 +127,8 @@ impl<'a> Turn<'a> {
         if let Some(val) = native(id, v, path)? {
             return match (id, val) {
                 ("bool", Val::I32(x)) => self.box_bool(x),
+                ("u32", Val::I32(x)) => self.box_u32(x),
+                ("u64", Val::I64(x)) => self.box_u64(x),
                 (_, Val::I32(x)) => self.box_i32(x),
                 (_, Val::I64(x)) => self.box_i64(x),
                 (_, Val::F32(x)) => self.box_f32(f32::from_bits(x)),
@@ -278,6 +287,16 @@ impl<'a> Turn<'a> {
             "void" => return Ok(Value::Null),
             "bool" => return Ok(Value::Bool(self.unbox_bool(v)? != 0)),
             "i32" => return Ok(Value::from(self.unbox_i32(v)?)),
+            "u32" => return Ok(Value::from(self.unbox_i32(v)? as u32)),
+            "u64" if TYPED => {
+                let n = self.unbox_i64(v)? as u64;
+                return Ok(if n > i64::MAX as u64 {
+                    json!({"$u64":n.to_string()})
+                } else {
+                    json!({"$i64":n.to_string()})
+                });
+            }
+            "u64" => return Ok(Value::String((self.unbox_i64(v)? as u64).to_string())),
             "i64" if TYPED => return Ok(json!({"$i64":self.unbox_i64(v)?.to_string()})),
             "Bytes" if TYPED => return Ok(json!({"$bytes":self.read_bytes(v)?})),
             "f32" if TYPED => return typed_float(f64::from(self.unbox_f32(v)?)),
@@ -405,6 +424,8 @@ pub fn native(id: &str, v: &Value, path: &str) -> Result<Option<Val>> {
     Ok(Some(match id {
         "bool" => Val::I32(v.as_bool().ok_or_else(|| mismatch(path))? as i32),
         "i32" => Val::I32(data::i32_value(v, path)?),
+        "u32" => Val::I32(data::u32_value(v, path)? as i32),
+        "u64" => Val::I64(data::u64_value(v, path)? as i64),
         "i64" => Val::I64(data::i64_value(v, path)?),
         "f32" => {
             let n = real()? as f32;

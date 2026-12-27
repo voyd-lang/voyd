@@ -16,6 +16,7 @@
   (import "voyd" "$len" (func $len (param eqref) (result i32)))
   (import "voyd" "$at" (func $at (param eqref i32) (result eqref)))
   (import "voyd" "$box.i32" (func $box (param i32) (result eqref)))
+  (import "voyd" "$unbox.i64" (func $long (param eqref) (result i64)))
   (import "voyd" "$unbox.i32" (func $int (param eqref) (result i32)))
   (import "voyd" "$unbox.bool" (func $bool (param eqref) (result i32)))
 
@@ -43,6 +44,7 @@
   (func (export "cancel")
     (global.set $previous (call $current))
     (call $cancel (global.get $previous)))
+  (func (export "i64") (result i64) (call $long (call $current)))
   (func (export "i32") (result i32) (call $int (call $current)))
   (func (export "bool") (result i32) (call $bool (call $current)))
   (func (export "void")

@@ -2,7 +2,7 @@
 //! offset to a length-prefixed row. Row zero is the empty vector.
 use src::runtime_schema::{ field_columns, header_size, kind_scalar, kind_text, kind_void, roots, signature_columns, site_columns, type_columns }
 use src::binary::{ Runtime, blob, leb, read_blob, unsigned, word }
-use src::names::{ after, base_name, scalar }
+use src::names::{ after, base_name, packed_number, scalar }
 use src::numbers::integer
 use src::source::{ Span, prefix }
 use src::types::TypeInfo
@@ -30,7 +30,7 @@ pub fn metadata(runtime: Runtime, view: ProgramCodegenView, { optimize: bool }) 
     for t in view.types:
       if t.kind == "builtin" and (t.name == "Array" or t.name == "FixedArray") and t.args.len() == 1:
         let element = t.args.at(0)
-        if scalar(element) and element != "bool":
+        if packed_number(element):
           m.packed[t.id] = element
   // Old objects have fixed token indices. With relocations we only need
   // to reserve token zero and can intern live runtime strings at link time.

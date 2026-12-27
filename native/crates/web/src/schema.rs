@@ -142,6 +142,8 @@ fn scalar(id: &str) -> Result<Value> {
         "String" => json!({"type":"string"}),
         "bool" => json!({"type":"boolean"}),
         "i32" => json!({"type":"integer","format":"int32"}),
+        "u32" => json!({"type":"integer","format":"uint32","minimum":0,"maximum":4294967295u32}),
+        "u64" => json!({"type":"string","format":"uint64","pattern":"^[0-9]+$"}),
         "i64" => json!({"type":"string","format":"int64","pattern":"^-?[0-9]+$"}),
         "f32" => json!({"type":"number","format":"float"}),
         "f64" => json!({"type":"number","format":"double"}),

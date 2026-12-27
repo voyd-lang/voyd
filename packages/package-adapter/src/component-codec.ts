@@ -35,6 +35,11 @@ export function codec(type: Schema, lower: boolean): Convert {
       return (v) => (typeof v === "boolean" ? v : fail());
     case "i32":
       return (v) => (typeof v === "number" && (v | 0) === v ? v : fail());
+    case "u32":
+      return (v) => (typeof v === "number" && v >>> 0 === v ? v : fail());
+    case "u64":
+      return (v) =>
+        typeof v === "bigint" && BigInt.asUintN(64, v) === v ? v : fail();
     case "i64":
       return (v) =>
         typeof v === "bigint" && BigInt.asIntN(64, v) === v ? v : fail();
@@ -150,6 +155,10 @@ export function typedList(kind: string) {
       return Int32Array;
     case "i64":
       return BigInt64Array;
+    case "u32":
+      return Uint32Array;
+    case "u64":
+      return BigUint64Array;
     case "f32":
       return Float32Array;
     case "f64":

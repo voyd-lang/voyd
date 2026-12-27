@@ -27,7 +27,7 @@ use src::joins::join_returns
 use src::keys::key_warnings
 use src::loops::{ loop_body, loop_exit }
 use src::modules::{ Graph, declarations, type_index }
-use src::names::{ base_name, numeric, row_spec, type_args }
+use src::names::{ base_name, numeric, row_spec, type_args, unsigned_type }
 use src::numbers::number_value
 use src::operations::declared_row
 use src::operators::{ assign, binary }
@@ -356,6 +356,8 @@ fn lower(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -> IR
     if e.name != "not" and not numeric(arg.ty):
       let member = node("field", span, name: e.name, items: [item])
       return call(~w, ~b, e: node("call", span, items: [member]), want: want, receiver_value: arg)
+    if e.name == "-" and unsigned_type(arg.ty):
+      fail(~w.types, span, message: "Cannot negate an unsigned integer")
     if e.name == "not" and arg.ty != "bool":
       fail(~w.types, span, message: "Expected a boolean")
     if e.name == "+":

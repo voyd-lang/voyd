@@ -32,6 +32,10 @@ use std::time
 use std::task
 pub fn main() -> i32 = 21 * 2
 pub fn plus(n: i32) -> i32 = n + 1
+pub fn high(n: u32) -> u32 = n
+pub fn full(n: u64) -> u64 = n
+pub obj Packet { tag: u32, items: Array<u64> }
+pub fn packet(p: Packet) -> Packet = p
 pub fn negative(n: f64) -> bool = 1.0 / n < 0.0
 pub fn ratio(n: f64) -> { amount: f64 } = { amount: n }
 pub fn spin() -> void
@@ -94,6 +98,30 @@ assert.equal(
   ).trim(),
   "9",
 );
+
+// Compare JSON numbers, decimal strings and nested boxes on the same binary.
+for (const runtime of ["native", "node"]) {
+  const invoke = (entry, value) =>
+    cli(
+      "run",
+      emitted,
+      "--runtime",
+      runtime,
+      "--entry",
+      entry,
+      "--args",
+      JSON.stringify([value]),
+    ).trim();
+  const packet = { tag: 4294967295, items: ["0", "18446744073709551615"] };
+  assert.equal(JSON.parse(invoke("high", packet.tag)), packet.tag);
+  assert.equal(invoke("full", packet.items[1]), packet.items[1]);
+  assert.deepEqual(JSON.parse(invoke("packet", packet)), packet);
+  assert.throws(() => invoke("high", -1), /TypeMismatch|u32/);
+  assert.throws(
+    () => invoke("full", "18446744073709551616"),
+    /TypeMismatch|u64/,
+  );
+}
 
 // Simulate a stale ABI declaration while retaining the standard operation ID.
 const stale = join(dir, "stale.wasm");

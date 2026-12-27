@@ -54,6 +54,10 @@ export function bindComponent(
             throw new TypeError("Unexpected void argument");
           case "bool":
             return (value) => !!w["$unbox.bool"](value);
+          case "u32":
+            return (value) => w["$unbox.i32"](value) >>> 0;
+          case "u64":
+            return (value) => BigInt.asUintN(64, w["$unbox.i64"](value));
           case "Bytes":
           case "String":
             return (value, budget) => {

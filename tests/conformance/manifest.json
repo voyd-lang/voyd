@@ -2887,6 +2887,193 @@
       ]
     },
     {
+      "id": "runtime.unsigned",
+      "entry": "cases/runtime/unsigned.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "runtime.unsigned.bounds",
+          "title": "unsigned literals, ordering, division and products preserve their full magnitude",
+          "entryName": "bounds",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "runtime.unsigned.bits",
+          "title": "bitwise operations select fill bits and reduce shift counts modulo word width",
+          "entryName": "bits",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "runtime.unsigned.counts",
+          "title": "bit counts return i32 and count a full width of zeros",
+          "entryName": "counts",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "runtime.unsigned.wrapping",
+          "title": "explicit unsigned arithmetic wraps modulo the width",
+          "entryName": "wrapping",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "runtime.unsigned.conversions",
+          "title": "checked conversions preserve magnitude and bit casts preserve the representation",
+          "entryName": "conversions",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "runtime.unsigned.containers",
+          "title": "collections, display and reflection retain unsigned type identity",
+          "entryName": "containers",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "runtime.unsigned.codecs",
+          "title": "JSON and MessagePack preserve the full unsigned ranges and reject out-of-range values",
+          "entryName": "codecs",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "runtime.unsigned.add-overflow",
+          "title": "u32 addition past the maximum panics",
+          "entryName": "add_overflow",
+          "expect": {
+            "kind": "panic",
+            "reason": "overflow"
+          }
+        },
+        {
+          "id": "runtime.unsigned.sub-underflow",
+          "title": "u32 subtraction below zero panics",
+          "entryName": "sub_underflow",
+          "expect": {
+            "kind": "panic",
+            "reason": "overflow"
+          }
+        },
+        {
+          "id": "runtime.unsigned.mul-overflow",
+          "title": "a u32 product cannot silently truncate",
+          "entryName": "mul_overflow",
+          "expect": {
+            "kind": "panic",
+            "reason": "overflow"
+          }
+        },
+        {
+          "id": "runtime.unsigned.wide-add-overflow",
+          "title": "u64 addition past the maximum panics",
+          "entryName": "wide_add_overflow",
+          "expect": {
+            "kind": "panic",
+            "reason": "overflow"
+          }
+        },
+        {
+          "id": "runtime.unsigned.wide-sub-underflow",
+          "title": "u64 subtraction below zero panics",
+          "entryName": "wide_sub_underflow",
+          "expect": {
+            "kind": "panic",
+            "reason": "overflow"
+          }
+        },
+        {
+          "id": "runtime.unsigned.wide-mul-overflow",
+          "title": "a u64 product that wraps to zero panics",
+          "entryName": "wide_mul_overflow",
+          "expect": {
+            "kind": "panic",
+            "reason": "overflow"
+          }
+        },
+        {
+          "id": "runtime.unsigned.zero-divisor",
+          "title": "unsigned division by zero panics",
+          "entryName": "zero_divisor",
+          "expect": {
+            "kind": "panic",
+            "reason": "division by zero"
+          }
+        },
+        {
+          "id": "runtime.unsigned.negative-source",
+          "title": "converting a negative i64 to u64 panics",
+          "entryName": "negative_source",
+          "expect": {
+            "kind": "panic",
+            "reason": "overflow"
+          }
+        },
+        {
+          "id": "runtime.unsigned.signed-target",
+          "title": "a high-bit u32 cannot convert to i32",
+          "entryName": "signed_target",
+          "expect": {
+            "kind": "panic",
+            "reason": "overflow"
+          }
+        },
+        {
+          "id": "runtime.unsigned.signed-wide-target",
+          "title": "a high-bit u64 cannot convert to i64",
+          "entryName": "signed_wide_target",
+          "expect": {
+            "kind": "panic",
+            "reason": "overflow"
+          }
+        },
+        {
+          "id": "runtime.unsigned.narrow-target",
+          "title": "u64 narrowing checks its upper bound",
+          "entryName": "narrow_target",
+          "expect": {
+            "kind": "panic",
+            "reason": "overflow"
+          }
+        },
+        {
+          "id": "runtime.unsigned.float-limit",
+          "title": "conversion checks the exclusive upper bound of u64",
+          "entryName": "float_limit",
+          "expect": {
+            "kind": "panic",
+            "reason": "overflow"
+          }
+        },
+        {
+          "id": "runtime.unsigned.float-negative",
+          "title": "negative truncated values cannot become u32",
+          "entryName": "float_negative",
+          "expect": {
+            "kind": "panic",
+            "reason": "overflow"
+          }
+        }
+      ]
+    },
+    {
       "id": "runtime.wide-values",
       "entry": "cases/runtime/wide-values.voyd",
       "modes": ["debug", "optimized"],
@@ -3705,6 +3892,91 @@
             "code": "type",
             "at": "let second: Server<i32> = first",
             "mentions": ["Server", "Client"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.unsigned-mixed",
+      "entry": "cases/typing/unsigned-mixed.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.unsigned-mixed.rejected",
+          "title": "an integer operand with explicit signedness requires a conversion",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "1i64",
+            "mentions": ["u64", "i64"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.unsigned-narrow",
+      "entry": "cases/typing/unsigned-narrow.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.unsigned-narrow.rejected",
+          "title": "one past the largest u32 is rejected",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "4294967296u32",
+            "mentions": ["u32", "range"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.unsigned-negation",
+      "entry": "cases/typing/unsigned-negation.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.unsigned-negation.rejected",
+          "title": "an unsigned variable cannot be negated",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "-n",
+            "mentions": ["negate", "unsigned"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.unsigned-negative",
+      "entry": "cases/typing/unsigned-negative.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.unsigned-negative.rejected",
+          "title": "an unsigned suffix rejects negative literals",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "-1u32",
+            "mentions": ["u32", "range"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.unsigned-wide",
+      "entry": "cases/typing/unsigned-wide.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.unsigned-wide.rejected",
+          "title": "the expected u64 type checks oversized decimal literals",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "18446744073709551616",
+            "mentions": ["u64", "range"]
           }
         }
       ]

@@ -235,6 +235,10 @@ function scalarReader(plan: Plan, path: string): Parse {
       const read = numberReader(plan.scalar);
       return (text) => read(text) ?? invalid();
     }
+    case "u32":
+      return (text) => (/^\d+$/.test(text) ? Number(text) : invalid());
+    case "u64":
+      return (text) => (/^\d{1,20}$/.test(text) ? BigInt(text) : invalid());
     case "i64":
       return (text) => (/^-?\d{1,19}$/.test(text) ? BigInt(text) : invalid());
     case "Bytes":

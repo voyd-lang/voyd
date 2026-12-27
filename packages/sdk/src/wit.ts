@@ -87,6 +87,8 @@ const renderInterface = (name: string, functions: FunctionContract[]) => {
         return "s32";
       case "i64":
         return "s64";
+      case "u32":
+      case "u64":
       case "f32":
       case "f64":
       case "bool":

@@ -82,6 +82,10 @@ pub fn define_writer(~m: Module) -> void
         [tail_call("mp.integer", [local("w"), i64_extend_i32_s(call(rt_unbox("i32"), [local("value")]))])]
       ),
       when_true(
+        i32_eq(local("type"), token("DataU64")),
+        [tail_call("mp.number", [local("w"), num(0xcf), num(8), call(rt_unbox("u64"), [local("value")])])]
+      ),
+      when_true(
         i32_eq(local("type"), token("DataI64")),
         [
           assign("n", call(rt_unbox("i64"), [local("value")])),

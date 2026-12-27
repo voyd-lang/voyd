@@ -1,7 +1,7 @@
 //! Fuse immediate optional elimination and traversal of the intrinsic
 //! cursor. Run before suspension planning so the ordinary frame liveness
 //! rules cover a suspended index, fallback, or loop body.
-use src::names::{ base_name, type_args }
+use src::names::{ base_name, integer_type, type_args }
 use src::source::{ Span, has_name }
 use src::view::{ FunctionView, IR, ProgramCodegenView, get_slot, ir, operation, select, sequence, set_slot }
 
@@ -220,7 +220,7 @@ fn traversal(~s: Scope, node: IR, { binding: IR, loop: IR }) -> IR
   let range = source.kind == "runtime" and source.name == "range" and source.args.len() == 2
   var element = if range then: type_args(source.ty)[0] ?? "" else: array_element(source.ty)
   if range:
-    if base_name(source.ty) != "Range" or (element != "i32" and element != "i64"):
+    if base_name(source.ty) != "Range" or not integer_type(element):
       return node
     if source.args.at(0).ty != element or source.args.at(1).ty != element or not has_name(["inclusive", "exclusive"], source.labels[0] ?? ""):
       return node
@@ -257,7 +257,7 @@ fn traversal(~s: Scope, node: IR, { binding: IR, loop: IR }) -> IR
   let one = ir("literal", span, ty: cursor.ty, name: "1", bits: 1i64)
   var advance = set_slot(cursor.slot, ir("binary", span, name: "wrapping_add", ty: cursor.ty, args: [cursor, one]))
   var condition = ir("binary", span, name: "<", ty: "bool", args: [cursor, limit])
-  // Do not advance past the largest signed integer at an inclusive end.
+  // Do not advance past the largest integer at an inclusive end.
   if range and source.labels.at(0) == "inclusive":
     condition.name = "<="
     condition = save(~s, ~items, value: condition)

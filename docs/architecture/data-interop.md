@@ -40,6 +40,8 @@ Object and variant fields [inherit their type's visibility](../../packages/refer
 | Voyd | JavaScript and MessagePack | Typed JSON |
 | --- | --- | --- |
 | `bool`, `i32`, `f32`, `f64` | Boolean or number, with signed integer range checks and f32 rounding | Boolean or finite number |
+| `u32` | Integer number in the range 0 through 4,294,967,295 | Nonnegative integer |
+| `u64` | Unsigned 64-bit `bigint`, also accepting nonnegative safe integer numbers | Decimal string on output, also accepting nonnegative safe integers on input |
 | `i64` | Signed 64-bit `bigint`, also accepting safe integer numbers | Decimal string on output, also accepting exact signed integers on input |
 | `String` | Unicode string | Unicode string |
 | `Bytes` | Copied `Uint8Array` or MessagePack binary data | Canonical padded Base64 |
@@ -49,7 +51,7 @@ Object and variant fields [inherit their type's visibility](../../packages/refer
 
 A missing optional field becomes `None`. A present property becomes `Some` after validation. A supplied null counts as a value. A standalone optional follows the union convention, for example `{ $variant: "Some", value: 42 }`. A unique variant uses its short name. Alternatives sharing a name use their full specialized IDs.
 
-`std::json::decode` distinguishes integer tokens from floating-point tokens. For an `i32` field, `1` succeeds while `1.0` and `1e0` are floating-point inputs and fail with `TypeMismatch`. An `i64` field also accepts a quoted signed decimal integer. When JavaScript has already parsed JSON, the original token spelling is unavailable. The host checks that the resulting number is a safe integer in range.
+`std::json::decode` distinguishes integer tokens from floating-point tokens. For an `i32` field, `1` succeeds while `1.0` and `1e0` are floating-point inputs and fail with `TypeMismatch`. An `i64` field also accepts a quoted signed decimal integer. A quoted `u64` accepts one to twenty decimal digits without a sign, checked against the maximum value. The structural `DataValue` representation uses `DataI64` for `u32` and decimal `DataString` for `u64`. MessagePack preserves full-width `u64` values with the uint64 encoding. When JavaScript has already parsed JSON, the original token spelling is unavailable. The host checks that the resulting number is a safe integer in range.
 
 MessagePack retains the sign of floating-point zero. The encoder writes negative zero as an IEEE 754 float and leaves surrounding integer widths and binary data independent of that choice. Signed integer types have a single zero.
 

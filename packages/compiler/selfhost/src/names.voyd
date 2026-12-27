@@ -155,8 +155,16 @@ pub fn bind_names(names: Array<String>, args: Array<String>) -> Dict<String, Str
     i += 1
   result
 
-pub fn numeric(ty: String) -> bool
+pub fn unsigned_type(ty: String) -> bool = ty == "u32" or ty == "u64"
+
+pub fn integer_type(ty: String) -> bool = ty == "i32" or ty == "i64" or unsigned_type(ty)
+
+// Packed arrays need a distinct heap per scalar tag so that erased
+// operations such as $item can reconstruct the correct boxed type.
+pub fn packed_number(ty: String) -> bool
   ty == "i32" or ty == "f64" or ty == "i64" or ty == "f32"
+
+pub fn numeric(ty: String) -> bool = packed_number(ty) or unsigned_type(ty)
 
 pub fn scalar(ty: String) -> bool = ty == "bool" or numeric(ty)
 

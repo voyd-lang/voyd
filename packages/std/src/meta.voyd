@@ -17,6 +17,8 @@ pub obj ShapeDefinition {
 pub obj BoolShape {}
 pub obj I32Shape {}
 pub obj I64Shape {}
+pub obj U32Shape {}
+pub obj U64Shape {}
 pub obj F32Shape {}
 pub obj F64Shape {}
 pub obj StringShape {}
@@ -55,7 +57,7 @@ pub obj UnionShape {
 /// Follow this key in the containing Shape's definitions.
 pub obj RefShape { key: String }
 
-pub type ShapeNode = BoolShape | I32Shape | I64Shape | F32Shape | F64Shape | StringShape | BytesShape | UnitShape | ArrayShape | TupleShape | RecordShape | UnionShape | RefShape
+pub type ShapeNode = BoolShape | I32Shape | I64Shape | U32Shape | U64Shape | F32Shape | F64Shape | StringShape | BytesShape | UnitShape | ArrayShape | TupleShape | RecordShape | UnionShape | RefShape
 
 /// Describes the representation seen by a codec or the host.
 @intrinsic(id: "shape_of")

@@ -64,6 +64,8 @@ export class Bridge {
     if (!suspending) {
       if (type === "bool") return Boolean(value);
       if (type === "void") return undefined;
+      if (type === "u32") return (value as number) >>> 0;
+      if (type === "u64") return BigInt.asUintN(64, value as bigint);
       if (numeric.has(type)) return toHost(ctx, type, value);
     }
     const w = this.#wasm;
@@ -131,6 +133,8 @@ export class Bridge {
     const read: ((ref: unknown) => unknown)[] = [];
     for (const type of types) {
       if (type === "bool") read.push((ref) => Boolean(w["$unbox.bool"](ref)));
+      else if (type === "u32" || type === "u64")
+        read.push((ref) => this.#scalar(ref, type));
       else if (
         type === "i32" ||
         type === "i64" ||
@@ -184,10 +188,12 @@ export class Bridge {
       case "boolean":
         return w["$box.bool"](Number(value));
       case "number":
+        if (type === "u32") return w["$box.u32"](value);
         if (type === "f32") return w["$box.f32"](value);
         if (type === "f64") return w["$box.f64"](value);
         return w["$box.i32"](value);
       case "bigint":
+        if (type === "u64") return w["$box.u64"](value);
         return w["$box.i64"](value);
       case "string":
         return this.#text("String", encoder.encode(value));
@@ -328,6 +334,9 @@ export class Bridge {
   }
 
   #scalar(value: unknown, type: string) {
+    if (type === "u32") return this.#wasm["$unbox.i32"](value) >>> 0;
+    if (type === "u64")
+      return BigInt.asUintN(64, this.#wasm["$unbox.i64"](value));
     if (type === "bool") return Boolean(this.#wasm["$unbox.bool"](value));
     if (type === "i32" || type === "i64" || type === "f32" || type === "f64")
       return this.#wasm[`$unbox.${type}`](value);
@@ -366,7 +375,7 @@ export class Bridge {
   }
 }
 
-const numeric = new Set(["i32", "i64", "f32", "f64"]);
+const numeric = new Set(["i32", "i64", "u32", "u64", "f32", "f64"]);
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 

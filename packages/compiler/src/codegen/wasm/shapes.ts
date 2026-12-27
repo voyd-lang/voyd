@@ -214,6 +214,8 @@ const scalarShapes: Record<Scalar, string> = {
   bool: "BoolShape",
   i32: "I32Shape",
   i64: "I64Shape",
+  u32: "U32Shape",
+  u64: "U64Shape",
   f32: "F32Shape",
   f64: "F64Shape",
   String: "StringShape",

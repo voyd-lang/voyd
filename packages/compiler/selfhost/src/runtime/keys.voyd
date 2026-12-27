@@ -499,7 +499,7 @@ pub fn define_keys(~m: Module) -> void
         [when_true(i32_ne(local("t"), call(rt_type(), [local("b")])), [give(num(0))])]
       ),
       when_true(
-        i32_eq(local("t"), token("i32")),
+        i32_or(i32_eq(local("t"), token("i32")), i32_eq(local("t"), token("u32"))),
         [
           assign("n", call(rt_unbox("i32"), [local("a")])),
           when_true(local("hashing"), [give(call("key.integer", [local("n")]))]),
@@ -515,7 +515,7 @@ pub fn define_keys(~m: Module) -> void
         ]
       ),
       when_true(
-        i32_eq(local("t"), token("i64")),
+        i32_or(i32_eq(local("t"), token("i64")), i32_eq(local("t"), token("u64"))),
         [
           when_true(local("hashing"), [give(call("key.wide", [call(rt_unbox("i64"), [local("a")])]))]),
           give(i64_eq(call(rt_unbox("i64"), [local("a")]), call(rt_unbox("i64"), [local("b")])))

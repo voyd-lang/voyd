@@ -126,6 +126,32 @@ pub fn '$metric.liveFrames'() -> i32 = 42`,
   },
 );
 
+it("round-trips unsigned JS values through native lanes and boxed fields", async () => {
+  const sdk = await loadSelfHostedCompiler(process.env.VOYD_SELFHOST_COMPILER);
+  const result = await sdk.compile({
+    source: `pub obj Payload { tag: u32, items: Array<u64> }
+pub fn narrow(n: u32) -> u32 = n
+pub fn wide(n: u64) -> u64 = n
+pub fn copy_payload(data: Payload) -> Payload = data`,
+  });
+  if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
+  const tag = 0xffff_ffff;
+  const items = [0n, 1n << 63n, (1n << 64n) - 1n];
+  const invoke = (entryName: string, value: unknown) =>
+    result.run({ entryName, args: [value] });
+  await expect(invoke("narrow", tag)).resolves.toBe(tag);
+  await expect(invoke("wide", items[2])).resolves.toBe(items[2]);
+  await expect(invoke("wide", 42)).resolves.toBe(42n);
+  await expect(invoke("copy_payload", { tag, items })).resolves.toEqual({
+    tag,
+    items,
+  });
+  for (const n of [-1, tag + 1, 0.5])
+    await expect(invoke("narrow", n)).rejects.toThrow(/u32/);
+  for (const n of [-1n, 1n << 64n, Number.MAX_SAFE_INTEGER + 1])
+    await expect(invoke("wide", n)).rejects.toThrow(/u64/);
+});
+
 it.each(["none", "voyd", "release"] as const)(
   "maps a panic and its callers to the compiled source graph (%s)",
   async (optimizationLevel) => {

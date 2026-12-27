@@ -152,6 +152,18 @@ pub fn define_values(~m: Module) -> void
     body: [field("Scalar", "bits", of: cast("Scalar", local("v")))]
   )
 
+  define(~m, rt_box("u32"),
+    params: [slot("v", "i32")],
+    results: ["eqref"],
+    body: [construct("Scalar", [token("u32"), i64_extend_i32_u(local("v"))])]
+  )
+
+  define(~m, rt_box("u64"),
+    params: [slot("v", "i64")],
+    results: ["eqref"],
+    body: [construct("Scalar", [token("u64"), local("v")])]
+  )
+
   define(~m, rt_box("f32"),
     params: [slot("v", "f32")],
     results: ["eqref"],

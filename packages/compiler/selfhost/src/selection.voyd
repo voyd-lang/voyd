@@ -5,7 +5,7 @@ use src::inference::infer_from
 use src::keys::derives
 use src::modules::{ declarations, resolve, type_index }
 use src::names::{
-  after, applied, base_name, bind_names, field_key, includes_type, numeric, primitive, substitute,
+  after, applied, base_name, bind_names, field_key, includes_type, integer_type, numeric, primitive, substitute,
   type_args
 }
 use src::numbers::number_parts
@@ -391,7 +391,7 @@ fn score(types: Types, decl: Decl, {
     let literal = if arg.kind == "unary" and arg.name == "-" then: arg.items.at(0) else: arg
     if literal.kind == "number" and ty == "":
       let parts = number_parts(literal.name)
-      if not parts.whole and (known == "i32" or known == "i64"):
+      if not parts.whole and integer_type(known):
         return missing_candidate()
       if known == (if parts.whole then: "i32" else: "f64"):
         rank += 3

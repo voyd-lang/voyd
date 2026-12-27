@@ -1,6 +1,6 @@
 //! Ranges carry typed endpoints. An omitted endpoint is useful for slicing.
 
 /// Endpoint information created by the range operators.
-/// Bounded i32 and i64 ranges support the Sequence methods.
+/// Bounded integer ranges support the Sequence methods.
 @intrinsic(id: "range")
 pub obj Range<T> {}

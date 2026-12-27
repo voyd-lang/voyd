@@ -1,5 +1,5 @@
 use src::float_literal::float_bits
-use src::names::{ after, numeric }
+use src::names::{ after, integer_type, numeric }
 use src::source::{ Span, decoded, digit_value, prefix }
 use src::types::{ Types, fail }
 use src::view::{ IR, ir }
@@ -17,7 +17,7 @@ pub fn number_parts(raw: String) -> NumberParts
   var ty = ""
   if end > start + 3:
     let tail = after(raw, end - 3)
-    if numeric(tail) and (not hex or tail == "i32" or tail == "i64"):
+    if numeric(tail) and (not hex or integer_type(tail)):
       ty = tail
       end -= 3
   var whole = true
@@ -34,7 +34,7 @@ pub fn number_parts(raw: String) -> NumberParts
 
 // Accumulate a nonpositive number so that the most negative literal has
 // a representation even while parsing its magnitude.
-pub fn integer(raw: String) -> Integer
+pub fn integer(raw: String, { unsigned_width: i32 = 0 }) -> Integer
   let data = raw.to_bytes()
   let bad = Integer { value: 0i64, ok: false }
   if data.len() == 0:
@@ -52,6 +52,28 @@ pub fn integer(raw: String) -> Integer
       pos += 2
   if pos == data.len():
     return bad
+  if unsigned_width > 0:
+    if negative:
+      return bad
+    // Two base-2^32 digits keep every intermediate in the bootstrap
+    // language's signed i64 range, including decimal 18446744073709551615.
+    let radix = 4294967296i64
+    var high = 0i64
+    var low = 0i64
+    while pos < data.len():
+      let digit = to_i64(digit_value(data.at(pos)))
+      if digit < 0i64 or digit >= base:
+        return bad
+      low = low * base + digit
+      high = high * base + low / radix
+      low = low % radix
+      if high >= radix or (unsigned_width == 32 and high != 0i64):
+        return bad
+      pos += 1
+    // Wasm constant immediates always use signed LEB128.
+    if unsigned_width == 32 and low > 2147483647i64:
+      low -= radix
+    return Integer { value: wrapping_add(wrapping_mul(high, radix), low), ok: true }
   let limit = if negative then: -9223372036854775808i64 else: -9223372036854775807i64
   var value = 0i64
   while pos < data.len():
@@ -73,8 +95,9 @@ pub fn number_value(~types: Types, raw: String, { span: Span, want: String }) ->
   if ty == "":
     ty = if parts.whole then: "i32" else: "f64"
   var bits = 0i64
-  if ty == "i32" or ty == "i64":
-    let parsed = integer(parts.text)
+  if integer_type(ty):
+    let width = if ty == "u32" then: 32 else: if ty == "u64" then: 64 else: 0
+    let parsed = integer(parts.text, unsigned_width: width)
     if not parts.whole:
       fail(~types, span, message: "Fractional value cannot be used as " + ty)
     if not parsed.ok or (ty == "i32" and (parsed.value < -2147483648i64 or parsed.value > 2147483647i64)):

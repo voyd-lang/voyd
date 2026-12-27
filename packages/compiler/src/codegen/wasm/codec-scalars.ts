@@ -2,7 +2,7 @@ import type { Scalar } from "@voyd-lang/lib/data-plan.js";
 import type { Projection } from "./codec.js";
 import type { Names } from "./contract.js";
 
-const tags: Record<Scalar, string> = {
+const tags: Record<Exclude<Scalar, "u32" | "u64">, string> = {
   void: "DataNull",
   bool: "DataBool",
   i32: "DataI32",
@@ -14,6 +14,8 @@ const tags: Record<Scalar, string> = {
 };
 
 export function scalarBody(graph: Projection, scalar: Scalar): string {
+  if (scalar === "u32" || scalar === "u64")
+    throw new Error("Unsigned codecs require the Voyd compiler");
   const { r } = graph;
   const tag = r.id(tags[scalar]);
   const value = r.id("value");

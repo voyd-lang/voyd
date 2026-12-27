@@ -16,4 +16,9 @@ pub use std::string::{ StringSlice, from_utf8, Utf8Error }
 pub use std::output
 pub use std::output::print
 pub use std::test::{ assert, panic }
-pub use std::number::{ to_i32, to_i64, to_f32, to_f64, wrapping_add, wrapping_sub, wrapping_mul }
+pub use std::number::{
+  u32, u64, to_i32, to_i64, to_u32, to_u64, to_f32, to_f64,
+  bits_i32, bits_i64, bits_u32, bits_u64, wrapping_add, wrapping_sub, wrapping_mul,
+  bit_and, bit_or, bit_xor, bit_not, shift_left, shift_right_logical, shift_right_arithmetic,
+  count_ones, leading_zeros, trailing_zeros
+}

@@ -1,5 +1,6 @@
 //! Local rewrites over the checked view. No rewriting depends on a source
 //! name. Keep loans, callbacks and frame captures as real shared places.
+use src::names::unsigned_type
 use src::collections::specialize_collections
 use src::snapshots::{ elide_snapshots, observer }
 use src::view::{ FunctionView, IR, ProgramCodegenView, get_slot, operation, set_slot }
@@ -78,7 +79,7 @@ fn inspect(~cells: Dict<i32, String>, ~forward: bool, {
       // Packed and reference helpers both return the updated ring.
       if array_write(node.name) and ty != "" and node.ty == "void":
         let item = node.args.at(node.args.len() - 1)
-        if has_value(item.ty) and item.ty != "bool":
+        if has_value(item.ty) and item.ty != "bool" and not unsigned_type(item.ty):
           for i in 1..<node.args.len():
             inspect(~cells, ~forward, node: node.args.at(i), wrappers: wrappers, local_arrays: local_arrays)
           return

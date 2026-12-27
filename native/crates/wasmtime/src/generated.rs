@@ -54,4 +54,6 @@ bindings! {
     cancel: "$cancel", Local => ();
     fork: "$fork", Local => Local;
     task_result: "$taskResult", (i32, i32, Local) => Local;
+    box_u32: "$box.u32", i32 => Local;
+    box_u64: "$box.u64", i64 => Local;
 }

@@ -87,6 +87,7 @@ pub fn embedding(m: Metadata, view: ProgramCodegenView) -> Surface
     index += 1
   groups[""] = true
   groups["values"] = values or callbacks or outcomes
+  groups["unsigned"] = values or callbacks or outcomes
   groups["callbacks"] = callbacks
   groups["outcomes"] = outcomes
   Surface { groups, indirect, project_records: records and containers }

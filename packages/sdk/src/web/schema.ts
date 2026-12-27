@@ -124,6 +124,15 @@ const primitiveSchema = (scalar: Scalar): Schema => {
       return { type: "boolean" };
     case "i32":
       return { type: "integer", format: "int32" };
+    case "u32":
+      return {
+        type: "integer",
+        format: "uint32",
+        minimum: 0,
+        maximum: 4294967295,
+      };
+    case "u64":
+      return { type: "string", pattern: "^[0-9]+$", format: "uint64" };
     // Keep all signed 64 bits when JSON is consumed by JavaScript.
     case "i64":
       return { type: "string", pattern: "^-?[0-9]+$", format: "int64" };

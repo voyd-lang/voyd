@@ -155,12 +155,18 @@ def execute(store, instance, driver, artifact, case, trace):
     name = case["entryName"]
     signature = artifact["exports"][name]
     entry = instance.exports(store)[signature.get("wasmName", name)]
-    if signature["params"] or signature["result"] not in ("i32", "bool", "void"):
+    result = signature["result"]
+    if signature["params"] or result not in ("i32", "i64", "u32", "u64", "bool", "void"):
         raise TypeError(f"Expected scalar entry, got {signature}")
     if not signature.get("suspending"):
-        return entry(store)
-    with link_entry(store, instance, driver, entry) as step:
-        return drive(step, signature["result"], artifact, case, trace)
+        value = entry(store)
+    else:
+        with link_entry(store, instance, driver, entry) as step:
+            lane = {"u32": "i32", "u64": "i64"}.get(result, result)
+            value = drive(step, lane, artifact, case, trace)
+    if result in ("u32", "u64"):
+        return value % (1 << int(result[1:]))
+    return value
 
 
 @contextmanager

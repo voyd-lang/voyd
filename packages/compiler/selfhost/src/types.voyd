@@ -30,7 +30,7 @@ pub fn types_for(graph: Graph) -> Types
     graph, order: [], shapes: [], table: Dict<String, TypeInfo>(), aliases: Dict<String, String>(),
     requirements: Dict<i32, i32>(), diagnostics: graph.diagnostics, depth: 0
   }
-  for id in ["void", "bool", "i32", "i64", "f32", "f64", "String", "never"]:
+  for id in ["void", "bool", "i32", "i64", "u32", "u64", "f32", "f64", "String", "never"]:
     let info = descriptor(id, kind: "primitive", name: id)
     put_type(~types, info)
   types

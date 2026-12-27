@@ -164,6 +164,10 @@ pub fn define_display(~m: Module) -> void
         [give(call("formatInt", [call(rt_unbox("i64"), [local("v")])]))]
       ),
       when_true(
+        i32_or(i32_eq(local("type"), token("u32")), i32_eq(local("type"), token("u64"))),
+        [give(call("formatMagnitude", [call(rt_unbox("i64"), [local("v")]), num(0)]))]
+      ),
+      when_true(
         i32_eq(local("type"), token("f32")),
         [give(call("formatFloat", [f64_promote_f32(call(rt_unbox("f32"), [local("v")]))]))]
       ),
@@ -174,12 +178,18 @@ pub fn define_display(~m: Module) -> void
   define(~m, "formatInt",
     params: [slot("n", "i64")],
     results: ["eqref"],
-    locals: [slot("digits", "Bytes"), slot("i", "i32"), slot("negative", "i32")],
+    body: [call("formatMagnitude", [local("n"), i64_lt_s(local("n"), wide(0i64))])]
+  )
+
+  define(~m, "formatMagnitude",
+    params: [slot("n", "i64"), slot("negative", "i32")],
+    results: ["eqref"],
+    locals: [slot("digits", "Bytes"), slot("i", "i32")],
     body: [
       assign("digits", allocate(bytes_type(), num(20))),
       assign("i", num(20)),
       when_true(
-        tee("negative", i64_lt_s(local("n"), wide(0i64))),
+        local("negative"),
         [assign("n", i64_sub(wide(0i64), local("n")))]
       ),
       repeat("more",

@@ -71,3 +71,286 @@ pub fn wrapping_sub(left: i64, right: i64) -> i64
 /// Multiply modulo the width of an i64.
 @intrinsic(id: "wrapping_mul")
 pub fn wrapping_mul(left: i64, right: i64) -> i64
+
+// The declarations use ordinary intrinsic object syntax so an earlier
+// bootstrap compiler can read the library without using unsigned values.
+
+/// An unsigned 32-bit integer with checked arithmetic.
+@intrinsic(id: "u32")
+pub obj u32 {}
+
+/// An unsigned 64-bit integer with checked arithmetic.
+@intrinsic(id: "u64")
+pub obj u64 {}
+
+/// Convert to i32, trapping on overflow.
+@intrinsic(id: "i32")
+pub fn to_i32(value: u32) -> i32
+
+/// Convert to i32, trapping on overflow.
+@intrinsic(id: "i32")
+pub fn to_i32(value: u64) -> i32
+
+/// Convert to i64, trapping on overflow.
+@intrinsic(id: "i64")
+pub fn to_i64(value: u32) -> i64
+
+/// Convert to i64, trapping on overflow.
+@intrinsic(id: "i64")
+pub fn to_i64(value: u64) -> i64
+
+/// Convert to u32, trapping on overflow.
+@intrinsic(id: "u32")
+pub fn to_u32(value: i32) -> u32
+
+/// Convert to u32, trapping on overflow.
+@intrinsic(id: "u32")
+pub fn to_u32(value: i64) -> u32
+
+/// Convert to u32, trapping on overflow.
+@intrinsic(id: "u32")
+pub fn to_u32(value: u64) -> u32
+
+/// Convert to u32, trapping on overflow.
+@intrinsic(id: "u32")
+pub fn to_u32(value: f32) -> u32
+
+/// Convert to u32, trapping on overflow.
+@intrinsic(id: "u32")
+pub fn to_u32(value: f64) -> u32
+
+/// Convert to u64, trapping on overflow.
+@intrinsic(id: "u64")
+pub fn to_u64(value: i32) -> u64
+
+/// Convert to u64, trapping on overflow.
+@intrinsic(id: "u64")
+pub fn to_u64(value: i64) -> u64
+
+/// Convert to u64, trapping on overflow.
+@intrinsic(id: "u64")
+pub fn to_u64(value: u32) -> u64
+
+/// Convert to u64, trapping on overflow.
+@intrinsic(id: "u64")
+pub fn to_u64(value: f32) -> u64
+
+/// Convert to u64, trapping on overflow.
+@intrinsic(id: "u64")
+pub fn to_u64(value: f64) -> u64
+
+/// Round to f32.
+@intrinsic(id: "f32")
+pub fn to_f32(value: u32) -> f32
+
+/// Round to f32.
+@intrinsic(id: "f32")
+pub fn to_f32(value: u64) -> f32
+
+/// Round to f64.
+@intrinsic(id: "f64")
+pub fn to_f64(value: u32) -> f64
+
+/// Round to f64.
+@intrinsic(id: "f64")
+pub fn to_f64(value: u64) -> f64
+
+/// Preserve the 32 bits and change their signedness.
+@intrinsic(id: "reinterpret")
+pub fn bits_i32(value: u32) -> i32
+
+/// Bitwise intersection.
+@intrinsic(id: "bit_and")
+pub fn bit_and(left: i32, right: i32) -> i32
+
+/// Bitwise union.
+@intrinsic(id: "bit_or")
+pub fn bit_or(left: i32, right: i32) -> i32
+
+/// Bitwise exclusive or.
+@intrinsic(id: "bit_xor")
+pub fn bit_xor(left: i32, right: i32) -> i32
+
+/// Complement every bit.
+@intrinsic(id: "bit_not")
+pub fn bit_not(value: i32) -> i32
+
+/// Shift left with zero fill. Count is taken modulo 32.
+@intrinsic(id: "shift_left")
+pub fn shift_left(value: i32, count: i32) -> i32
+
+/// Shift right with zero fill. Count is taken modulo 32.
+@intrinsic(id: "shift_right_logical")
+pub fn shift_right_logical(value: i32, count: i32) -> i32
+
+/// Shift right copying the high bit. Count is taken modulo 32.
+@intrinsic(id: "shift_right_arithmetic")
+pub fn shift_right_arithmetic(value: i32, count: i32) -> i32
+
+/// Count set bits.
+@intrinsic(id: "count_ones")
+pub fn count_ones(value: i32) -> i32
+
+/// Count zero bits from the high end.
+@intrinsic(id: "leading_zeros")
+pub fn leading_zeros(value: i32) -> i32
+
+/// Count zero bits from the low end.
+@intrinsic(id: "trailing_zeros")
+pub fn trailing_zeros(value: i32) -> i32
+
+/// Preserve the 64 bits and change their signedness.
+@intrinsic(id: "reinterpret")
+pub fn bits_i64(value: u64) -> i64
+
+/// Bitwise intersection.
+@intrinsic(id: "bit_and")
+pub fn bit_and(left: i64, right: i64) -> i64
+
+/// Bitwise union.
+@intrinsic(id: "bit_or")
+pub fn bit_or(left: i64, right: i64) -> i64
+
+/// Bitwise exclusive or.
+@intrinsic(id: "bit_xor")
+pub fn bit_xor(left: i64, right: i64) -> i64
+
+/// Complement every bit.
+@intrinsic(id: "bit_not")
+pub fn bit_not(value: i64) -> i64
+
+/// Shift left with zero fill. Count is taken modulo 64.
+@intrinsic(id: "shift_left")
+pub fn shift_left(value: i64, count: i32) -> i64
+
+/// Shift right with zero fill. Count is taken modulo 64.
+@intrinsic(id: "shift_right_logical")
+pub fn shift_right_logical(value: i64, count: i32) -> i64
+
+/// Shift right copying the high bit. Count is taken modulo 64.
+@intrinsic(id: "shift_right_arithmetic")
+pub fn shift_right_arithmetic(value: i64, count: i32) -> i64
+
+/// Count set bits.
+@intrinsic(id: "count_ones")
+pub fn count_ones(value: i64) -> i32
+
+/// Count zero bits from the high end.
+@intrinsic(id: "leading_zeros")
+pub fn leading_zeros(value: i64) -> i32
+
+/// Count zero bits from the low end.
+@intrinsic(id: "trailing_zeros")
+pub fn trailing_zeros(value: i64) -> i32
+
+/// Preserve the 32 bits and change their signedness.
+@intrinsic(id: "reinterpret")
+pub fn bits_u32(value: i32) -> u32
+
+/// Add modulo 2^32.
+@intrinsic(id: "wrapping_add")
+pub fn wrapping_add(left: u32, right: u32) -> u32
+
+/// Subtract modulo 2^32.
+@intrinsic(id: "wrapping_sub")
+pub fn wrapping_sub(left: u32, right: u32) -> u32
+
+/// Multiply modulo 2^32.
+@intrinsic(id: "wrapping_mul")
+pub fn wrapping_mul(left: u32, right: u32) -> u32
+
+/// Bitwise intersection.
+@intrinsic(id: "bit_and")
+pub fn bit_and(left: u32, right: u32) -> u32
+
+/// Bitwise union.
+@intrinsic(id: "bit_or")
+pub fn bit_or(left: u32, right: u32) -> u32
+
+/// Bitwise exclusive or.
+@intrinsic(id: "bit_xor")
+pub fn bit_xor(left: u32, right: u32) -> u32
+
+/// Complement every bit.
+@intrinsic(id: "bit_not")
+pub fn bit_not(value: u32) -> u32
+
+/// Shift left with zero fill. Count is taken modulo 32.
+@intrinsic(id: "shift_left")
+pub fn shift_left(value: u32, count: i32) -> u32
+
+/// Shift right with zero fill. Count is taken modulo 32.
+@intrinsic(id: "shift_right_logical")
+pub fn shift_right_logical(value: u32, count: i32) -> u32
+
+/// Shift right copying the high bit. Count is taken modulo 32.
+@intrinsic(id: "shift_right_arithmetic")
+pub fn shift_right_arithmetic(value: u32, count: i32) -> u32
+
+/// Count set bits.
+@intrinsic(id: "count_ones")
+pub fn count_ones(value: u32) -> i32
+
+/// Count zero bits from the high end.
+@intrinsic(id: "leading_zeros")
+pub fn leading_zeros(value: u32) -> i32
+
+/// Count zero bits from the low end.
+@intrinsic(id: "trailing_zeros")
+pub fn trailing_zeros(value: u32) -> i32
+
+/// Preserve the 64 bits and change their signedness.
+@intrinsic(id: "reinterpret")
+pub fn bits_u64(value: i64) -> u64
+
+/// Add modulo 2^64.
+@intrinsic(id: "wrapping_add")
+pub fn wrapping_add(left: u64, right: u64) -> u64
+
+/// Subtract modulo 2^64.
+@intrinsic(id: "wrapping_sub")
+pub fn wrapping_sub(left: u64, right: u64) -> u64
+
+/// Multiply modulo 2^64.
+@intrinsic(id: "wrapping_mul")
+pub fn wrapping_mul(left: u64, right: u64) -> u64
+
+/// Bitwise intersection.
+@intrinsic(id: "bit_and")
+pub fn bit_and(left: u64, right: u64) -> u64
+
+/// Bitwise union.
+@intrinsic(id: "bit_or")
+pub fn bit_or(left: u64, right: u64) -> u64
+
+/// Bitwise exclusive or.
+@intrinsic(id: "bit_xor")
+pub fn bit_xor(left: u64, right: u64) -> u64
+
+/// Complement every bit.
+@intrinsic(id: "bit_not")
+pub fn bit_not(value: u64) -> u64
+
+/// Shift left with zero fill. Count is taken modulo 64.
+@intrinsic(id: "shift_left")
+pub fn shift_left(value: u64, count: i32) -> u64
+
+/// Shift right with zero fill. Count is taken modulo 64.
+@intrinsic(id: "shift_right_logical")
+pub fn shift_right_logical(value: u64, count: i32) -> u64
+
+/// Shift right copying the high bit. Count is taken modulo 64.
+@intrinsic(id: "shift_right_arithmetic")
+pub fn shift_right_arithmetic(value: u64, count: i32) -> u64
+
+/// Count set bits.
+@intrinsic(id: "count_ones")
+pub fn count_ones(value: u64) -> i32
+
+/// Count zero bits from the high end.
+@intrinsic(id: "leading_zeros")
+pub fn leading_zeros(value: u64) -> i32
+
+/// Count zero bits from the low end.
+@intrinsic(id: "trailing_zeros")
+pub fn trailing_zeros(value: u64) -> i32

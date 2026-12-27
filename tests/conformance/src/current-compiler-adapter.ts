@@ -1,11 +1,11 @@
 import {
-  createSdk,
   grant,
   VoydPanic,
   type CompileOptions,
   type CompileResult,
   type EffectHandler,
 } from "@voyd-lang/sdk";
+import { loadSelfHostedCompiler } from "@voyd-lang/sdk/selfhost";
 import type {
   ConformanceCompileResult,
   ConformanceCompilerAdapter,
@@ -13,8 +13,9 @@ import type {
   ConformanceHostInteraction,
 } from "./compiler-adapter.js";
 
-export const createCurrentCompilerAdapter = (): ConformanceCompilerAdapter =>
-  createSdkCompilerAdapter(createSdk());
+export const createCurrentCompilerAdapter =
+  async (): Promise<ConformanceCompilerAdapter> =>
+    createSdkCompilerAdapter(await loadSelfHostedCompiler());
 
 /** Keep host behavior and diagnostics identical across compiler stages. */
 export function createSdkCompilerAdapter(sdk: {

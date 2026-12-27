@@ -8,6 +8,7 @@ import {
   callbackExports,
   outcomeExports,
   panicExports,
+  unsignedExports,
   valueExports,
 } from "@voyd-lang/lib/wasm-exports.js";
 import { runWasm } from "@voyd-lang/sdk/js-host";
@@ -44,6 +45,7 @@ export async function assembleRuntime(wasm) {
     const groups = {
       "": panicExports,
       values: valueExports,
+      unsigned: unsignedExports,
       adapters: adapterExports,
       callbacks: callbackExports,
       outcomes: outcomeExports,

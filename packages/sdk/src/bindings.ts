@@ -59,8 +59,10 @@ const ts = (type: VoydDtoSchema): string => {
   switch (type.kind) {
     case "bool":
       return "boolean";
+    case "u64":
     case "i64":
       return "bigint";
+    case "u32":
     case "i32":
     case "f32":
     case "f64":

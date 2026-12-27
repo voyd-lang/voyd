@@ -165,6 +165,8 @@ fn check_type(schema: &Schema, ty: Type) -> Result<()> {
         (Schema::Bool, Type::Bool)
         | (Schema::I32, Type::S32)
         | (Schema::I64, Type::S64)
+        | (Schema::U32, Type::U32)
+        | (Schema::U64, Type::U64)
         | (Schema::F32, Type::Float32)
         | (Schema::F64, Type::Float64)
         | (Schema::String, Type::String) => Ok(()),

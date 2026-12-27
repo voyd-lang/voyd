@@ -54,10 +54,10 @@
         { "name": "keyword.operator.word.voyd", "match": "\\b(?:and|or|not|as|is|in)\\b" },
         { "name": "storage.modifier.voyd", "match": "\\b(?:pub|priv|use|impl)\\b" },
         { "name": "storage.type.voyd", "match": "\\b(?:fn|obj|type|union|trait|mod|let|var|test)\\b" },
-        { "name": "support.type.primitive.voyd", "match": "\\b(?:i32|i64|f32|f64|bool|void)\\b" },
+        { "name": "support.type.primitive.voyd", "match": "\\b(?:i32|i64|u32|u64|f32|f64|bool|void)\\b" },
         { "name": "constant.language.boolean.voyd", "match": "\\b(?:true|false)\\b" },
-        { "name": "constant.numeric.voyd", "match": "\\b0(?:[xX][\\da-fA-F](?:_?[\\da-fA-F])*|[bB][01](?:_?[01])*)(?:i(?:32|64))?\\b" },
-        { "name": "constant.numeric.voyd", "match": "\\b\\d(?:_?\\d)*(?:\\.\\d(?:_?\\d)*)?(?:[Ee][+-]?\\d(?:_?\\d)*)?(?:[if](?:32|64))?\\b" },
+        { "name": "constant.numeric.voyd", "match": "\\b0(?:[xX][\\da-fA-F](?:_?[\\da-fA-F])*|[bB][01](?:_?[01])*)(?:[iu](?:32|64))?\\b" },
+        { "name": "constant.numeric.voyd", "match": "\\b\\d(?:_?\\d)*(?:\\.\\d(?:_?\\d)*)?(?:[Ee][+-]?\\d(?:_?\\d)*)?(?:[iuf](?:32|64))?\\b" },
         { "name": "variable.language.voyd", "match": "\\b(?:self|super|src|std|pkg)\\b" }
       ]
     },

@@ -26,6 +26,11 @@ function jsonOutput(value: unknown, path: string): unknown {
 
 /** Convert JSON-only encodings before the ordinary DTO checks run. */
 export function jsonInput(type: Scalar, value: unknown, path: string): unknown {
+  if (type === "u64" && typeof value === "string") {
+    if (!/^\d{1,20}$/.test(value))
+      mismatch(path, "an unsigned decimal integer", value);
+    return BigInt(value);
+  }
   if (type === "i64" && typeof value === "string") {
     if (!/^-?\d{1,19}$/.test(value))
       mismatch(path, "a signed decimal integer", value);

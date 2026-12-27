@@ -56,6 +56,8 @@ fn visit(~g: Graph, types: Types, { ty: String }) -> IR
       ty == "bool": "Bool"
       ty == "i32": "I32"
       ty == "i64": "I64"
+      ty == "u32": "U32"
+      ty == "u64": "U64"
       ty == "f32": "F32"
       ty == "f64": "F64"
       ty == "void": "Unit"

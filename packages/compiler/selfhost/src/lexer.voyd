@@ -247,7 +247,7 @@ fn number(~s: Scanner, { first: i32, projection: bool, start: i32 }) -> void
         if peek(s, 0) == 45 or peek(s, 0) == 43:
           step(~s)
         valid = digits(~s, radix: 10)
-    if peek(s, 0) == 105 or (not based and peek(s, 0) == 102):
+    if peek(s, 0) == 105 or peek(s, 0) == 117 or (not based and peek(s, 0) == 102):
       let a = peek(s, 1)
       let b = peek(s, 2)
       if (a == 51 and b == 50) or (a == 54 and b == 52):

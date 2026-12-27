@@ -234,6 +234,20 @@ impl Member {
                 Ok(v)
             }
             "bool" => Ok(s.parse::<bool>().map_err(|_| invalid())?.into()),
+            "u32" | "u64" => {
+                if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err(invalid());
+                }
+                if self.scalar == "u64" {
+                    if s.len() > 20 {
+                        return Err(invalid());
+                    }
+                    return Ok(Value::String(s.into()));
+                }
+                Ok(Value::from(s.parse::<u32>().map_err(|_| {
+                    bad(format!("TypeMismatch at {}", self.path))
+                })?))
+            }
             "i32" | "i64" => {
                 if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
                     return Err(invalid());

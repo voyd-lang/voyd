@@ -180,3 +180,11 @@ impl Sequence<i32> for Range<i32>
 impl Sequence<i64> for Range<i64>
   fn iter(self) -> Iterator<i64>
     range_cursor(self)
+
+impl Sequence<u32> for Range<u32>
+  fn iter(self) -> Iterator<u32>
+    range_cursor(self)
+
+impl Sequence<u64> for Range<u64>
+  fn iter(self) -> Iterator<u64>
+    range_cursor(self)

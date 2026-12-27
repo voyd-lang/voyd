@@ -288,8 +288,12 @@ pub fn builtin(op: String, span: Span, { ty: String, args: Array<IR> }) -> IR
     return ir("unary", span, ty: ty, name: op, args: args)
   if op == "min" or op == "max":
     return ir("binary", span, ty: ty, name: op, args: args)
-  if numeric(op):
-    return ir("convert", span, ty: ty, args: args)
+  if numeric(op) or op == "reinterpret":
+    return ir("convert", span, ty: ty, name: op, args: args)
+  if has_name(["bit_not", "count_ones", "leading_zeros", "trailing_zeros"], op):
+    return ir("unary", span, ty: ty, name: op, args: args)
+  if has_name(["bit_and", "bit_or", "bit_xor", "shift_left", "shift_right_logical", "shift_right_arithmetic"], op):
+    return ir("binary", span, ty: ty, name: op, args: args)
   if op == "wrapping_add" or op == "wrapping_sub" or op == "wrapping_mul":
     return ir("binary", span, ty: ty, name: op, args: args)
   if ty == "~self":

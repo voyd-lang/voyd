@@ -58,6 +58,7 @@ Source files end in `.voyd`. Write Markdown in `///` comments immediately above 
 | Type | Example | Meaning |
 | --- | --- | --- |
 | `i32`, `i64` | `42`, `42i64` | Signed 32-bit and 64-bit integers |
+| `u32`, `u64` | `0xffff_ffffu32`, `42u64` | Unsigned 32-bit and 64-bit integers |
 | `f32`, `f64` | `1.5f32`, `1.5` | 32-bit and 64-bit floating-point numbers |
 | `bool` | `true`, `false` | A truth value |
 | `String` | `"Ada"` | UTF-8 text |
@@ -66,7 +67,13 @@ Source files end in `.voyd`. Write Markdown in `///` comments immediately above 
 
 Integer literals default to `i32` and floating-point literals to `f64`. A suffix selects a type explicitly. An expected type can also select a type for a literal that fits, as in `let n: i64 = 42`. Converting a number that already has a type requires an explicit conversion.
 
-Integer division truncates toward zero. For example, `7 / 3` is `2` and the remainder `7 % 3` is `1`. Integer overflow and integer division by zero cause a [panic](#panics) in both debug and release builds. This includes dividing the most negative signed integer by `-1`. Use explicit wrapping operations when overflow is intentional.
+Integer division truncates toward zero. For example, `7 / 3` is `2` and the remainder `7 % 3` is `1`. Integer overflow and integer division by zero cause a [panic](#panics) in both debug and release builds. This includes dividing the most negative signed integer by `-1`. For intentional wraparound, `wrapping_add`, `wrapping_sub` and `wrapping_mul` keep the low 32 or 64 bits.
+
+Unsigned integers range from zero through 4,294,967,295 for `u32` and 18,446,744,073,709,551,615 for `u64`. A decimal, hexadecimal or binary literal outside its type's range is a compile error. Arithmetic and comparisons require operands of the same type. Unsigned comparison, division and remainder use the nonnegative magnitude. Subtracting below zero panics. Unsigned integers have no unary minus.
+
+Use `to_i32`, `to_i64`, `to_u32` or `to_u64` to convert a value. These operations panic if the result is out of range. For floating-point inputs, they truncate toward zero first and reject infinities and NaN. `to_f32` and `to_f64` round to the nearest representable value with ties to even. Use `bits_u32`, `bits_i32`, `bits_u64` or `bits_i64` to preserve the bits when switching signedness at the same width. For example, `bits_u32(-1)` is `4294967295u32`.
+
+All four integer types support `bit_and`, `bit_or`, `bit_xor` and `bit_not`. The second argument to `shift_left`, `shift_right_logical` and `shift_right_arithmetic` is an `i32` distance modulo the word width. Shifting by the width leaves the value unchanged. A distance of `-1` shifts by 31 or 63. Left and logical right shifts fill with zeros. Arithmetic right shift copies the top bit, including for unsigned values. Shifted-out bits are discarded. `count_ones`, `leading_zeros` and `trailing_zeros` return an `i32`. For an all-zero word both zero counts return its width.
 
 ### Strings
 
@@ -2030,7 +2037,7 @@ pub fn main() -> String
     Err: "invalid profile"
 ```
 
-A syntax error carries a UTF-8 byte offset. A valid document with the wrong shape produces a data error with a field path. Typed JSON writes `i64` as a decimal string and `Bytes` as Base64. An omitted optional field is distinct from a field containing JSON `null`.
+A syntax error carries a UTF-8 byte offset. A valid document with the wrong shape produces a data error with a field path. Typed JSON writes `i64` and `u64` as decimal strings and `Bytes` as Base64. An omitted optional field is distinct from a field containing JSON `null`.
 
 ### Publishing host operations
 
@@ -2051,7 +2058,7 @@ Pin the ID with `@operation(id: ".read")` before renaming the method or adding o
 
 ### JavaScript and external packages
 
-An **attribute** is a compiler-recognized annotation beginning with `@`. The JavaScript SDK calls compatible exported functions with ordinary JavaScript values. It validates arguments and results at the WebAssembly boundary. A Voyd `i64` result arrives as a JavaScript `bigint`, and `Bytes` arrives as a `Uint8Array`.
+An **attribute** is a compiler-recognized annotation beginning with `@`. The JavaScript SDK calls compatible exported functions with ordinary JavaScript values. It validates arguments and results at the WebAssembly boundary. A Voyd `i64` or `u64` result arrives as a JavaScript `bigint`, and `Bytes` arrives as a `Uint8Array`.
 
 An external declaration has a signature and no Voyd body. Its `@external` identifier names an interface and major version. The host supplies the corresponding adapter.
 

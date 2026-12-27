@@ -10,7 +10,7 @@ import {
   OutcomeStatus,
   TaskStatus,
 } from "../../packages/lib/src/lib/abi.ts";
-import { runtimeExports } from "../../packages/lib/src/lib/wasm-exports.ts";
+import { hostExports } from "../../packages/lib/src/lib/wasm-exports.ts";
 
 const path = new URL("../../packages/lib/src/lib/abi.ts", import.meta.url);
 const tree = ts.createSourceFile(
@@ -99,7 +99,7 @@ ${enums.join("\n")}`,
 );
 const abiType = (t) =>
   ({ eqref: "Local", externref: "HostRef", void: "()" })[t] ?? t;
-const calls = Object.entries(runtimeExports).map(([symbol, signature]) => {
+const calls = Object.entries(hostExports).map(([symbol, signature]) => {
   const name =
     symbol === "$type"
       ? "type_id"

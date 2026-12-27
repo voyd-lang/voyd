@@ -35,6 +35,13 @@ export const panicExports = {
   $byte: ["eqref", "i32", "i32"],
 } as const;
 
+/** Additional boxes used by the Voyd compiler. Both signednesses use
+ * the same bit-preserving Wasm unbox operation at each width. */
+export const unsignedExports = {
+  "$box.u32": ["i32", "eqref"],
+  "$box.u64": ["i64", "eqref"],
+} as const;
+
 export const valueExports = {
   "$box.bool": ["i32", "eqref"],
   "$box.i32": ["i32", "eqref"],
@@ -82,6 +89,8 @@ export const runtimeExports = {
   ...outcomeExports,
 } as const;
 
+export const hostExports = { ...runtimeExports, ...unsignedExports } as const;
+
 type Native = {
   i32: number;
   i64: bigint;
@@ -98,12 +107,12 @@ type Callable<Signature> = Signature extends readonly [
   ? (...args: { [I in keyof Args]: Native[Args[I]] }) => Native[Result]
   : never;
 export type RuntimeExports = {
-  [Name in keyof typeof runtimeExports]: Callable<
-    (typeof runtimeExports)[Name]
-  >;
+  [Name in keyof typeof hostExports]: Callable<(typeof hostExports)[Name]>;
 };
 export type ValueExports = Pick<
   RuntimeExports,
-  keyof typeof valueExports | keyof typeof panicExports
+  | keyof typeof valueExports
+  | keyof typeof panicExports
+  | keyof typeof unsignedExports
 > &
   Partial<Pick<RuntimeExports, keyof typeof adapterExports>>;

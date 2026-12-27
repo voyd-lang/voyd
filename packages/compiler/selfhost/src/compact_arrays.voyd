@@ -2,7 +2,7 @@
 //! its nominal type token. Only its private, proven operations see lanes.
 use src::aggregate_flow::{ Flow, analyze, expanded, lowers }
 use src::aggregate_sources::Sources
-use src::names::numeric
+use src::names::packed_number
 use src::types::TypeInfo
 use src::view::{ FunctionView, IR, ProgramCodegenView, operation, project }
 
@@ -24,7 +24,7 @@ pub fn pack_arrays(~view: ProgramCodegenView, input: Sources, { tags: Dict<Strin
         // A subtype could carry extra fields or a distinct runtime type.
         if value.kind != "object" or parents.contains(value.id) or value.fields.len() != 1:
           continue
-        if numeric(value.fields.at(0).ty) and value.representation == "" and value.canonical == "":
+        if packed_number(value.fields.at(0).ty) and value.representation == "" and value.canonical == "":
           shapes[info.id] = value
   if shapes.is_empty():
     return

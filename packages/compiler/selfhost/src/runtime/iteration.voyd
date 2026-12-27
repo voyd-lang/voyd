@@ -111,28 +111,32 @@ pub fn define_iteration(~m: Module) -> void
     ]
   )
 
-  define(~m, "cursor.bound",
-    params: [slot("value", "eqref"), slot("wide", "i32")],
-    results: ["i64"],
+  define(~m, "cursor.position",
+    params: [slot("type", "i32"), slot("n", "i64")],
+    results: ["eqref"],
     body: [
-      when_true(
-        local("wide"),
-        [call(rt_unbox("i64"), [local("value")])],
-        otherwise: [i64_extend_i32_s(call(rt_unbox("i32"), [local("value")]))],
-        result: "i64"
-      )
+      when_true(i32_eq(local("type"), token("u32")), [give(call(rt_box("u32"), [i32_wrap_i64(local("n"))]))]),
+      when_true(i32_eq(local("type"), token("u64")), [give(call(rt_box("u64"), [local("n")]))]),
+      when_true(i32_eq(local("type"), token("i64")), [give(call(rt_box("i64"), [local("n")]))]),
+      call(rt_box("i32"), [i32_wrap_i64(local("n"))])
     ]
   )
 
   define(~m, "cursor.range",
     params: [slot("s", "i32"), slot("place", "eqref"), slot("range", "eqref"), slot("index", "eqref")],
     results: ["eqref"],
-    locals: [slot("wide", "i32"), slot("n", "i64"), slot("end", "i64")],
+    locals: [slot("type", "i32"), slot("n", "i64"), slot("end", "i64")],
     body: [
-      assign("wide", i32_eq(call(rt_type(), [local("index")]), token("i64"))),
-      assign("n", call("cursor.bound", [local("index"), local("wide")])),
-      assign("end", call("cursor.bound", [call(rt_field(), [local("range"), token("end")]), local("wide")])),
-      when_true(i64_gt_s(local("n"), local("end")), [give(call(rt_none(), []))]),
+      // Scalar boxes already extend i32 with its sign and u32 with zeros.
+      assign("type", call(rt_type(), [local("index")])),
+      assign("n", call(rt_unbox("i64"), [local("index")])),
+      assign("end", call(rt_unbox("i64"), [call(rt_field(), [local("range"), token("end")])])),
+      when_true(
+        choose(i64_gt_u(local("n"), local("end")), i64_gt_s(local("n"), local("end")),
+          condition: i32_eq(local("type"), token("u64"))
+        ),
+        [give(call(rt_none(), []))]
+      ),
       when_true(
         i64_eq(local("n"), local("end")),
         [
@@ -147,12 +151,7 @@ pub fn define_iteration(~m: Module) -> void
           call("advance",
             [
               local("place"),
-              when_true(
-                local("wide"),
-                [call(rt_box("i64"), [local("n")])],
-                otherwise: [call(rt_box("i32"), [i32_wrap_i64(local("n"))])],
-                result: "eqref"
-              ),
+              call("cursor.position", [local("type"), local("n")]),
               num(0)
             ]
           )

@@ -5,7 +5,10 @@ import type { VxRenderFrame } from "./types.js";
  * contain data that JSON would otherwise erase, coerce or reject. */
 export function encodeHydrationData(frame: VxRenderFrame): string {
   return JSON.stringify(frame, (_name, value: unknown) => {
-    if (typeof value === "bigint") return { $i64: value.toString() };
+    if (typeof value === "bigint")
+      return value > 0x7fff_ffff_ffff_ffffn
+        ? { $u64: value.toString() }
+        : { $i64: value.toString() };
     if (value instanceof Uint8Array) return { $bytes: Array.from(value) };
     if (typeof value === "number" && !Number.isFinite(value))
       return { $float: String(value) };
@@ -30,6 +33,10 @@ function decodeValue(_name: string, value: unknown): unknown {
     const integer = BigInt(fields.$i64);
     if (BigInt.asIntN(64, integer) === integer) return integer;
   }
+  if (typeof fields.$u64 === "string" && /^\d{1,20}$/.test(fields.$u64)) {
+    const integer = BigInt(fields.$u64);
+    if (BigInt.asUintN(64, integer) === integer) return integer;
+  }
   if (Array.isArray(fields.$bytes) && fields.$bytes.every(validByte)) {
     return Uint8Array.from(fields.$bytes);
   }
@@ -39,7 +46,12 @@ function decodeValue(_name: string, value: unknown): unknown {
   ) {
     return Number(fields.$float);
   }
-  if ("$i64" in fields || "$bytes" in fields || "$float" in fields) {
+  if (
+    "$u64" in fields ||
+    "$i64" in fields ||
+    "$bytes" in fields ||
+    "$float" in fields
+  ) {
     throw new TypeError("vx-dom invalid typed value in hydration message");
   }
   return value;

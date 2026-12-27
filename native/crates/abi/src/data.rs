@@ -44,7 +44,7 @@ pub fn field_path(path: &str, key: &str) -> String {
 pub fn primitive(id: &str) -> bool {
     matches!(
         id,
-        "i32" | "i64" | "bool" | "f32" | "f64" | "void" | "String" | "Bytes"
+        "i32" | "i64" | "u32" | "u64" | "bool" | "f32" | "f64" | "void" | "String" | "Bytes"
     )
 }
 
@@ -67,6 +67,28 @@ pub fn i64_value(v: &Value, path: &str) -> Result<i64> {
         && n.fract() == 0.
     {
         return Ok(n as i64);
+    }
+    Err(mismatch(path))
+}
+pub fn u32_value(v: &Value, path: &str) -> Result<u32> {
+    let n = v.as_f64().ok_or_else(|| mismatch(path))?;
+    if f64::from(n as u32) != n {
+        return Err(mismatch(path));
+    }
+    Ok(n as u32)
+}
+pub fn u64_value(v: &Value, path: &str) -> Result<u64> {
+    if let Some(s) = v.as_str()
+        && s.len() <= 20
+        && s.bytes().all(|c| c.is_ascii_digit())
+    {
+        return s.parse().map_err(|_| mismatch(path));
+    }
+    if let Some(n) = v.as_f64()
+        && (0.0..=9_007_199_254_740_991.).contains(&n)
+        && n.fract() == 0.
+    {
+        return Ok(n as u64);
     }
     Err(mismatch(path))
 }

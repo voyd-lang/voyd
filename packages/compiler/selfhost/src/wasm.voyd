@@ -14,8 +14,8 @@ pub obj Emitter {
 
 pub fn wasm_type(ty: String) -> i32
   if
-    ty == "i32" or ty == "bool": 127
-    ty == "i64": 126
+    ty == "i32" or ty == "u32" or ty == "bool": 127
+    ty == "i64" or ty == "u64": 126
     ty == "f32": 125
     ty == "f64": 124
     ty == "void" or ty == "never": 64

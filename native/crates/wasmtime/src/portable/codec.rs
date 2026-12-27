@@ -35,6 +35,8 @@ pub(super) enum Shape {
     Bool,
     I32,
     I64,
+    U32,
+    U64,
     F32,
     F64,
     Text,
@@ -88,8 +90,8 @@ impl Budget {
     // one slot per element, plus any nested text, buffers and lists.
     fn list(&mut self, element: &Shape, count: usize) -> Result<()> {
         let width = match element {
-            Shape::I32 | Shape::F32 => 4,
-            Shape::I64 | Shape::F64 => 8,
+            Shape::I32 | Shape::U32 | Shape::F32 => 4,
+            Shape::I64 | Shape::U64 | Shape::F64 => 8,
             Shape::Custom { representation, .. } => return self.list(representation, count),
             _ => 1,
         };
@@ -127,7 +129,9 @@ impl Shape {
             "void" => Self::Void,
             "bool" => Self::Bool,
             "i32" => Self::I32,
+            "u32" => Self::U32,
             "i64" => Self::I64,
+            "u64" => Self::U64,
             "f32" => Self::F32,
             "f64" => Self::F64,
             "String" => Self::Text,
@@ -193,7 +197,9 @@ impl Shape {
         Ok(match self {
             Self::Void => bail!("Unexpected void argument"),
             Self::Bool => Val::Bool(t.unbox_bool(v)? != 0),
+            Self::U32 => Val::U32(t.unbox_i32(v)? as u32),
             Self::I32 => Val::S32(t.unbox_i32(v)?),
+            Self::U64 => Val::U64(t.unbox_i64(v)? as u64),
             Self::I64 => Val::S64(t.unbox_i64(v)?),
             Self::F32 => Val::Float32(t.unbox_f32(v)?),
             Self::F64 => Val::Float64(t.unbox_f64(v)?),
@@ -284,7 +290,9 @@ impl Shape {
     pub fn lift<'a>(&'a self, t: &mut Turn<'_>, value: Val, scope: &mut Lift<'a>) -> Result<Local> {
         match (self, value) {
             (Self::Bool, Val::Bool(n)) => t.box_bool(n.into()),
+            (Self::U32, Val::U32(n)) => t.box_u32(n as i32),
             (Self::I32, Val::S32(n)) => t.box_i32(n),
+            (Self::U64, Val::U64(n)) => t.box_u64(n as i64),
             (Self::I64, Val::S64(n)) => t.box_i64(n),
             (Self::F32, Val::Float32(n)) => t.box_f32(n),
             (Self::F64, Val::Float64(n)) => t.box_f64(n),

@@ -366,6 +366,8 @@ pub fn scalar(id: &str, value: &Val) -> Result<Value> {
     Ok(match (id, value) {
         ("i32", Val::I32(v)) => Value::from(*v),
         ("bool", Val::I32(v @ (0 | 1))) => Value::Bool(*v != 0),
+        ("u32", Val::I32(v)) => Value::from(*v as u32),
+        ("u64", Val::I64(v)) => Value::String((*v as u64).to_string()),
         ("i64", Val::I64(v)) => Value::String(v.to_string()),
         ("f32", Val::F32(v)) => decimal(f64::from(f32::from_bits(*v)))?,
         ("f64", Val::F64(v)) => decimal(f64::from_bits(*v))?,

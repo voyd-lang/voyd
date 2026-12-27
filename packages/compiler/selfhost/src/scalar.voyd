@@ -1,11 +1,13 @@
 //! Native scalar instructions consume their operands exactly once.
+use src::names::{ integer_type, unsigned_type }
 use src::source::{ Span, has_name }
 use src::view::IR
 use src::wasm::{ Emitter, constant, failed, guard, local, long, opcode, store, temporary }
 
 pub fn arithmetic(~em: Emitter, ~out: ByteBuffer, { value: IR, ty: String }) -> void
   let op = value.name
-  let wide = ty == "i64"
+  let wide = ty == "i64" or ty == "u64"
+  let natural = unsigned_type(ty)
   let floating = ty == "f32" or ty == "f64"
   if floating and (op == "min" or op == "max"):
     let first = if ty == "f32" then: 150 else: 164
@@ -18,7 +20,7 @@ pub fn arithmetic(~em: Emitter, ~out: ByteBuffer, { value: IR, ty: String }) -> 
       ty == "f32": 91
       wide: 81
       else: 70
-    out.push(first + comparison)
+    out.push(first + comparison + (if natural and comparison >= 2 then: 1 else: 0))
     return
   let offset = if
     op == "+" or op == "wrapping_add": 0
@@ -28,30 +30,49 @@ pub fn arithmetic(~em: Emitter, ~out: ByteBuffer, { value: IR, ty: String }) -> 
     op == "%": 5
     else: -1
   if offset < 0 or (floating and offset == 5):
+    let bit = if
+      op == "bit_and": 0
+      op == "bit_or": 1
+      op == "bit_xor": 2
+      op == "shift_left": 3
+      op == "shift_right_arithmetic": 4
+      op == "shift_right_logical": 5
+      else: -1
+    if bit >= 0:
+      // Wasm masks the shift distance to the low 5 or 6 bits.
+      if wide and bit >= 3:
+        out.push(173)
+      out.push((if wide then: 131 else: 113) + bit)
+      return
     failed(~em, value.span, message: "Unknown scalar operator " + op)
     return
   if floating:
     out.push((if ty == "f32" then: 146 else: 160) + offset)
     return
-  let instr = (if wide then: 124 else: 106) + offset
+  let instr = (if wide then: 124 else: 106) + offset + (if natural and offset >= 3 then: 1 else: 0)
   if has_name(["wrapping_add", "wrapping_sub", "wrapping_mul"], op):
     out.push(instr)
     return
   if em.meta.optimize and offset >= 3 and value.args.at(1).kind == "literal":
     // A known nonzero divisor cannot trap, except min / -1.
     let divisor = value.args.at(1).bits
-    if divisor != 0i64 and (offset == 5 or divisor != -1i64):
+    if divisor != 0i64 and (natural or offset == 5 or divisor != -1i64):
       out.push(instr)
       return
   let right = temporary(~em, ty)
   store(~out, right)
   if not wide and offset < 3:
     // Widen before the operation. Even a full i32 product fits in i64.
-    out.push(172)
+    let extend = if natural then: 173 else: 172
+    out.push(extend)
     local(~out, right)
-    out.push(172)
+    out.push(extend)
     out.push(124 + offset)
-    narrow(~em, ~out, span: value.span)
+    if natural:
+      checked_unsigned(~em, ~out, maximum: 4294967295i64, span: value.span)
+      out.push(167)
+    else:
+      narrow(~em, ~out, span: value.span)
     return
   let left = temporary(~em, ty)
   store(~out, left)
@@ -59,7 +80,7 @@ pub fn arithmetic(~em: Emitter, ~out: ByteBuffer, { value: IR, ty: String }) -> 
     local(~out, right)
     out.push(if wide then: 80 else: 69)
     guard(~em, ~out, span: value.span, message: "Integer division by zero")
-    if offset == 3:
+    if offset == 3 and not natural:
       check_min(~em, ~out, left: left, right: right, wide: wide, span: value.span)
     local(~out, left)
     local(~out, right)
@@ -78,14 +99,24 @@ pub fn arithmetic(~em: Emitter, ~out: ByteBuffer, { value: IR, ty: String }) -> 
     out.push(69)
     out.push(4)
     out.push(64)
-    check_min(~em, ~out, left: left, right: right, wide: true, span: value.span)
+    if not natural:
+      check_min(~em, ~out, left: left, right: right, wide: true, span: value.span)
     local(~out, result)
     local(~out, right)
-    out.push(127)
+    out.push(if natural then: 128 else: 127)
     local(~out, left)
     out.push(82)
     guard(~em, ~out, span: value.span)
     out.push(11)
+    local(~out, result)
+    return
+  if natural:
+    // An unsigned sum cannot be smaller than either operand. A
+    // subtraction needs a borrow exactly when left < right.
+    local(~out, if offset == 0 then: result else: left)
+    local(~out, if offset == 0 then: left else: right)
+    out.push(84)
+    guard(~em, ~out, span: value.span)
   else:
     // Addition overflows when both signs differ from the result.
     // Subtraction overflows when the input signs differ and the result
@@ -101,6 +132,21 @@ pub fn arithmetic(~em: Emitter, ~out: ByteBuffer, { value: IR, ty: String }) -> 
     out.push(83)
     guard(~em, ~out, span: value.span)
   local(~out, result)
+
+pub fn bit_unary(~out: ByteBuffer, op: String, { ty: String }) -> void
+  let wide = ty == "i64" or ty == "u64"
+  if op == "bit_not":
+    if wide:
+      long(~out, -1i64)
+      out.push(133)
+    else:
+      constant(~out, -1)
+      out.push(115)
+    return
+  let count = if op == "leading_zeros" then: 0 else: if op == "trailing_zeros" then: 1 else: 2
+  out.push((if wide then: 121 else: 103) + count)
+  if wide:
+    out.push(167)
 
 // A constant increment or decrement can cross only one signed limit.
 // Compute the threshold in i64, including for x - (-2147483648).
@@ -157,22 +203,44 @@ fn narrow(~em: Emitter, ~out: ByteBuffer, { span: Span }) -> void
   local(~out, saved)
   out.push(167)
 
+// Input is a zero-extended magnitude. A negative signed source or
+// underflowed subtraction compares above every permitted limit here.
+fn checked_unsigned(~em: Emitter, ~out: ByteBuffer, { maximum: i64, span: Span }) -> void
+  let saved = temporary(~em, "i64")
+  opcode(~out, 34, operand: saved)
+  long(~out, maximum)
+  out.push(86)
+  guard(~em, ~out, span: span)
+  local(~out, saved)
+
 pub fn convert(~em: Emitter, ~out: ByteBuffer, { from: String, to: String, span: Span }) -> void
   if from == to:
     return
-  if to == "i32" and from == "i64":
-    narrow(~em, ~out, span: span)
+  let natural = unsigned_type(to)
+  let narrow_target = to == "i32" or to == "u32"
+  if integer_type(from):
+    let source_unsigned = unsigned_type(from)
+    let wide = from == "i64" or from == "u64"
+    if to == "f32" or to == "f64":
+      let base = if to == "f32" then: 178 else: 183
+      out.push(base + (if wide then: 2 else: 0) + (if source_unsigned then: 1 else: 0))
+      return
+    if not wide:
+      out.push(if source_unsigned then: 173 else: 172)
+    if from == "i64" and to == "i32":
+      narrow(~em, ~out, span: span)
+      return
+    if to == "u32":
+      checked_unsigned(~em, ~out, maximum: 4294967295i64, span: span)
+    if to == "i32":
+      checked_unsigned(~em, ~out, maximum: 2147483647i64, span: span)
+    if (to == "u64" and not source_unsigned) or (to == "i64" and from == "u64"):
+      checked_unsigned(~em, ~out, maximum: 9223372036854775807i64, span: span)
+    if narrow_target:
+      out.push(167)
     return
-  if to == "i64" and from == "i32":
-    out.push(172)
-    return
-  if to == "f32":
-    let op = if from == "i32" then: 178 else: if from == "i64" then: 180 else: 182
-    out.push(op)
-    return
-  if to == "f64":
-    let op = if from == "i32" then: 183 else: if from == "i64" then: 185 else: 187
-    out.push(op)
+  if to == "f32" or to == "f64":
+    out.push(if to == "f32" then: 182 else: 187)
     return
   // Truncate before checking the half-open interval. NaNs fail both
   // comparisons. Powers of two are representable at either precision.
@@ -181,17 +249,23 @@ pub fn convert(~em: Emitter, ~out: ByteBuffer, { from: String, to: String, span:
   out.push(if single then: 143 else: 157)
   opcode(~out, 34, operand: saved)
   let minimum = if to == "i32" then: -2147483648i64 else: -9223372036854775808i64
-  long(~out, minimum)
+  long(~out, if natural then: 0i64 else: minimum)
   out.push(if single then: 180 else: 185)
   out.push(if single then: 96 else: 102)
   local(~out, saved)
-  long(~out, minimum)
-  out.push(if single then: 180 else: 185)
-  out.push(if single then: 140 else: 154)
+  if natural:
+    // Unsigned 2^64 - 1 rounds to the exclusive upper bound at
+    // both floating-point precisions.
+    long(~out, if narrow_target then: 4294967296i64 else: -1i64)
+    out.push(if single then: 181 else: 186)
+  else:
+    long(~out, minimum)
+    out.push(if single then: 180 else: 185)
+    out.push(if single then: 140 else: 154)
   out.push(if single then: 93 else: 99)
   out.push(113)
   out.push(69)
   guard(~em, ~out, span: span)
   local(~out, saved)
-  let op = if to == "i32" then: 168 else: 174
+  let op = (if narrow_target then: 168 else: 174) + (if natural then: 1 else: 0)
   out.push(if single then: op else: op + 2)

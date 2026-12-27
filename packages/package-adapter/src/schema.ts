@@ -5,6 +5,8 @@ export type VoydDtoSchema =
         | "bool"
         | "i32"
         | "i64"
+        | "u32"
+        | "u64"
         | "f32"
         | "f64"
         | "void"
@@ -49,6 +51,8 @@ export function canonicalSchema(root: VoydDtoSchema): VoydDtoSchema {
       case "bool":
       case "i32":
       case "i64":
+      case "u32":
+      case "u64":
       case "f32":
       case "f64":
       case "void":
