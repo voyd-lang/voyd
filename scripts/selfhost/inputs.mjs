@@ -29,8 +29,10 @@ export function runtimeInputs() {
     ...runtimeFiles().map((name) => "packages/compiler/selfhost/src/" + name),
     "scripts/library-sources.mjs",
     "packages/{std,web}/src/**/*.voyd",
-    "packages/lib/src/lib/{compiler-assets,wasm-exports}.ts",
-    "scripts/selfhost/{bootstrap,driver,inputs,runtime}.mjs",
+    "packages/lib/src/lib/{compiler-assets,compiler-files,wasm-exports}.ts",
+    "packages/compiler/selfhost/seed/current.json",
+    "packages/compiler/selfhost/seed/**/{build.json,*.wasm}",
+    "scripts/selfhost/{bootstrap,driver,inputs,runtime,seed}.mjs",
   ];
   const files = globSync(patterns, { cwd: root })
     .map((file) => file.replaceAll("\\", "/"))

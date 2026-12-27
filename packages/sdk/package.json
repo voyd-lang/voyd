@@ -91,7 +91,7 @@
     "./package.json": "./package.json"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && vite build -c ../../vite.config.ts && node --conditions=voyd-source --import tsx ../../scripts/selfhost/bootstrap.mjs --install --out dist/selfhost",
+    "build": "tsc -p tsconfig.build.json && vite build -c ../../vite.config.ts && node --conditions=voyd-source --import tsx --import ../../scripts/testing/selfhost-only.mjs ../../scripts/selfhost/bootstrap.mjs --install --out dist/selfhost",
     "clean": "rm -rf dist",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run --config ../../vitest.config.ts src",

@@ -1,4 +1,4 @@
-// Compare the same source, host, and workload across the two backends.
+// Compare the same source, host, and workload across the pinned and rebuilt compilers.
 // Keep wall time descriptive. Correctness and deterministic counters have
 // separate checks so machine load cannot make an otherwise valid build fail.
 import assert from "node:assert/strict";
@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { cpus, release } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { createSdk } from "@voyd-lang/sdk";
+import { pinned } from "./seed.mjs";
 import { wasmSections } from "@voyd-lang/lib/wasm-sections.js";
 import { loadSelfHostedCompiler } from "@voyd-lang/sdk/selfhost";
 import { generate } from "../../apps/benchmarks/selfhost/corpus.mjs";
@@ -28,16 +28,16 @@ const {
 });
 const stage = join(buildRoot, "stage3.wasm");
 const compiler = await loadSelfHostedCompiler(stage, { compilerCache: "none" });
-const seedSdk = createSdk({ compilerCache: "none" });
+const seedSdk = await loadSelfHostedCompiler(pinned, { compilerCache: "none" });
 const variants = [
   {
-    name: "TypeScript release",
+    name: "Pinned Voyd + Binaryen",
     sdk: seedSdk,
     optimizationLevel: "release",
   },
   { name: "Voyd", sdk: compiler, optimizationLevel: "voyd" },
   { name: "Voyd + Binaryen", sdk: compiler, optimizationLevel: "release" },
-  { name: "TypeScript Voyd", sdk: seedSdk, optimizationLevel: "voyd" },
+  { name: "Pinned Voyd", sdk: seedSdk, optimizationLevel: "voyd" },
 ];
 const request = compilerSources();
 const seed = readFileSync(join(buildRoot, "stage1.wasm"));
@@ -213,9 +213,9 @@ async function benchmark({ workload, options, prepare, warmup, samples }) {
         row.bytes = program.wasm.length;
         row.codeBytes = codeSize(program.wasm);
         row.sha256 = fingerprint(program.wasm);
-        if (workload === "Rebuild" && i < 2)
+        if (workload === "Rebuild" && row.optimizationLevel === "voyd")
           assert(
-            (i === 0 ? seed : canonical).equals(program.wasm),
+            (i === 3 ? seed : canonical).equals(program.wasm),
             "Rebuild differs from bootstrap stage",
           );
         targets[i] = prepare(program);
@@ -291,27 +291,12 @@ async function benchmark({ workload, options, prepare, warmup, samples }) {
       }
     }
   }
-  // Binaryen must preserve each backend's observations. The guest can
-  // avoid snapshots that the seed still takes in the import binder.
+  // Check Binaryen on each compiler separately. Changes to the compiler
+  // itself are measured on frozen inputs by bench:regression.
   const [seedRelease, guest, guestRelease, seedVoyd] = rows;
   assert.deepEqual(seedRelease.counts, seedVoyd.counts);
   assert.deepEqual(guestRelease.counts, guest.counts);
-  if (workload === "Rebuild") {
-    const savings = [
-      "copiedEntries",
-      "fullTableCopies",
-      "allocatedBytes",
-      "peakLiveBytes",
-    ];
-    for (const key of Object.keys(seedVoyd.counts)) {
-      if (savings.includes(key))
-        assert(
-          guest.counts[key] < seedVoyd.counts[key],
-          key + " did not improve",
-        );
-      else assert.equal(guest.counts[key], seedVoyd.counts[key], key);
-    }
-  } else assert.deepEqual(guest.counts, seedVoyd.counts);
+  if (workload !== "Rebuild") assert.deepEqual(guest.counts, seedVoyd.counts);
   for (const row of rows) {
     row.medianBuildMs = median(row.buildMs);
     row.medianMs = median(row.samplesMs);

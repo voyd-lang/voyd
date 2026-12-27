@@ -1,18 +1,13 @@
-import {
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-  renameSync,
-  existsSync,
-} from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { mkdirSync, writeFileSync, renameSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
-import { fingerprint, readBuild, runtimeInputs } from "./inputs.mjs";
+import { fingerprint, runtimeInputs } from "./inputs.mjs";
 import { strict as assert } from "node:assert";
 import {
   compilerModule,
   validateRuntimeObjects,
 } from "@voyd-lang/lib/compiler-assets.js";
+import { readSeed, seedRoot, checkSources, checkFeatures } from "./seed.mjs";
 import { runtimeSources, assembleRuntime } from "./runtime.mjs";
 import { buildRoot, compilerSources, compile, diagnostics } from "./driver.mjs";
 
@@ -24,12 +19,27 @@ const { values } = parseArgs({
   },
 });
 const out = resolve(values.out);
+if (out === seedRoot || out.startsWith(seedRoot + sep))
+  throw new Error(
+    "Keep the pinned seeds intact. Use a separate --out directory and verify the replacement before pinning.",
+  );
 const request = compilerSources();
 const builder = runtimeSources();
-const { seed, runtime, instrumented, inputs } = await bootstrap();
+const previous = await readSeed(values.from && resolve(values.from));
+console.log("Verified bootstrap compiler " + previous.hash);
+await checkFeatures(previous);
+await checkSources(previous.compiler, [request, builder]);
+// The old compiler must see its own matching runtime for both translations.
+// Even a byte-identical source tree is translated from scratch.
+const translate = async (project) =>
+  buildWith(previous.compiler, previous.runtime, project);
+const seed = await translate(request);
+const assembler = await translate(builder);
+const { runtime, instrumented } = await assembleRuntime(assembler);
+const inputs = runtimeInputs();
 validateRuntimeObjects(runtime, instrumented);
 const first = compilerModule(seed);
-report(values.from ? "seed" : "stage1", seed);
+report("stage1", seed);
 const second = await rebuild(first, "stage2");
 const third = await rebuild(second.module, "stage3");
 assert.ok(Buffer.from(second.wasm).equals(third.wasm), "Stage 2 and 3 differ");
@@ -48,12 +58,13 @@ assert.ok(
   "Instrumented runtime rebuild differs",
 );
 console.log("Both Voyd runtime objects are byte-identical after self-hosting.");
+await checkFeatures({ compiler: third.module, runtime, instrumented });
 
 // Keep the previous working compiler intact if a stage fails. Installed
 // packages only need the fixed point and its runtime objects.
 mkdirSync(out, { recursive: true });
 if (!values.install) {
-  if (!values.from) persist("stage1", seed);
+  persist("stage1", seed);
   persist("stage2", second.wasm);
 } else {
   // Consumers can feed this file straight to sdk.compile. Keep it out
@@ -61,7 +72,11 @@ if (!values.install) {
   // Rebuilds use the compiler's own output as the canonical fixed point.
   persist(
     "sources",
-    JSON.stringify({ ...compilerOptions(), optimizationLevel: "voyd" }),
+    JSON.stringify({
+      entryPath: request.entry,
+      files: Object.fromEntries(request.files.map((f) => [f.file, f.source])),
+      optimizationLevel: "voyd",
+    }),
     ".json",
   );
 }
@@ -73,6 +88,8 @@ persist(
   JSON.stringify(
     {
       inputs,
+      seed: previous.hash,
+      stage1: fingerprint(seed),
       sources: fingerprint(JSON.stringify(request)),
       compiler: fingerprint(third.wasm),
       runtime: fingerprint(runtime),
@@ -84,68 +101,15 @@ persist(
   ".json",
 );
 
-async function bootstrap() {
-  if (values.from) {
-    const root = dirname(resolve(values.from));
-    const runtime = readFileSync(join(root, "runtime.wasm"));
-    const path = join(root, "runtime-instrumented.wasm");
-    const previous = readBuild(values.from);
-    const seed = readFileSync(values.from);
-    const sameBuild = previous.compiler === fingerprint(seed);
-    if (sameBuild) {
-      assert.equal(
-        fingerprint(runtime),
-        previous.runtime,
-        "The selected compiler's runtime has changed",
-      );
-      if (previous.instrumented && existsSync(path))
-        assert.equal(
-          fingerprint(readFileSync(path)),
-          previous.instrumented,
-          "The selected compiler's instrumented runtime has changed",
-        );
-    }
-    // Use the old compiler with its own matching runtime to translate
-    // current sources. A changed linker may expect a new object layout.
-    const compiler = compilerModule(seed);
-    const current =
-      sameBuild && previous.sources === fingerprint(JSON.stringify(request))
-        ? seed
-        : await buildWith(compiler, runtime, request);
-    const assembler = await buildWith(compiler, runtime, builder);
-    return {
-      seed: current,
-      inputs: runtimeInputs(),
-      ...(await assembleRuntime(assembler)),
-    };
-  }
-  const { createSdk } = await import("@voyd-lang/sdk/browser");
-  const sdk = createSdk({ compilerCache: "none" });
-  async function translate(project) {
-    const result = await sdk.compile(compilerOptions(project));
-    if (!result.success) throw new Error(diagnostics(project, result));
-    return result.wasm;
-  }
-  const seed = await translate(request);
-  const assembler = await translate(builder);
-  return {
-    seed,
-    inputs: runtimeInputs(),
-    ...(await assembleRuntime(assembler)),
-  };
-}
-
-function compilerOptions(project = request) {
-  return {
-    entryPath: project.entry,
-    files: Object.fromEntries(project.files.map((f) => [f.file, f.source])),
-    optimizationLevel: project === request ? "release" : "voyd",
-  };
-}
-
 async function buildWith(compiler, runtime, project) {
   const result = await compile({ compiler, runtime, request: project });
-  if (!result.success) throw new Error(diagnostics(project, result));
+  if (!result.success)
+    throw new Error(
+      "Could not translate " +
+        project.entry +
+        ". Check source compatibility with the verified seed.\n" +
+        diagnostics(project, result),
+    );
   return result.wasm;
 }
 

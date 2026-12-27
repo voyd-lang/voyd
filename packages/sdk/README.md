@@ -67,6 +67,8 @@ Both SDKs accept `optimizationLevel`. An explicit level takes precedence over th
 
 In the self-hosted SDK, Node and browser builds load [Binaryen on demand](src/selfhost/post-link.ts) for release builds or Wasm text inspection. The optimizer works on the fully linked module. It preserves the public ABI and rebuilds source locations for the final instruction offsets. `wasm`, `wasmText`, `module`, `run` and `measure` all refer to that final build. The TypeScript seed also uses Binaryen to assemble its modules at every level.
 
+The [checkout bootstrap](../compiler/selfhost/seed/README.md) uses a versioned Voyd seed. Packaged builds include a `build.json` manifest. Node verifies the compiler and runtime hashes before loading those files. When selecting an explicit standalone compiler path, an adjacent manifest is binding. If there is no manifest, supply trusted matching assets. A seed used to bootstrap a checkout always requires its complete manifest and both runtime objects.
+
 To reproduce the installed compiler in Node, import the exact virtual source tree as SDK compile options. This input selects `"voyd"` so the rebuild uses only the compiler and its matching runtime. It is separate from the Wasm assets and loads only when requested.
 
 ```js

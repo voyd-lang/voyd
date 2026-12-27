@@ -15,11 +15,13 @@ The example returns `42`. The [bootstrap driver](../../../scripts/selfhost/boots
 
 | Stage | Compiler used | Input | Output |
 | --- | --- | --- | --- |
-| 1 | TypeScript seed through the SDK | [Compiler](src/compiler.voyd) and [runtime builder](src/runtime/builder.voyd) | `stage1.wasm` and the two runtime objects produced by running the builder |
+| 1 | [Pinned Voyd compiler](seed/current.json) with its own verified runtime | [Compiler](src/compiler.voyd) and [runtime builder](src/runtime/builder.voyd) | `stage1.wasm` and the two runtime objects produced by running the builder |
 | 2 | `stage1.wasm` | Same sources and `runtime.wasm` | `stage2.wasm` |
 | 3 | `stage2.wasm` | Same sources and `runtime.wasm` | `stage3.wasm` |
 
-Every stage must be valid Wasm, expose `compile` and have no imports. Stages 2 and 3 must be byte-identical. Stage 3 must also recompile the runtime builder and reproduce both runtime objects byte-for-byte before the driver publishes the build. The seed uses a different backend so its output can differ. The [driver](../../../scripts/selfhost/driver.mjs) sorts the files and assigns paths under `/src` because file paths occur in the emitted source locations. Compiling from a physical checkout path produces different locations.
+Every stage must be valid Wasm, expose `compile` and have no imports. Stages 2 and 3 must be byte-identical. Stage 3 must also recompile the runtime builder and reproduce both runtime objects byte-for-byte before the driver publishes the build. Stage 1 may differ when the current compiler changes how code is generated. The [driver](../../../scripts/selfhost/driver.mjs) sorts the files and assigns paths under `/src` because file paths occur in the emitted source locations. Compiling from a physical checkout path produces different locations.
+
+The [seed guide](seed/README.md) records the origin, hashes, update procedure and recovery steps. The cold path reads the checked-in seed, independently translates both projects and checks all bundled source files. The source host uses `tsx` to load its JavaScript tooling. The [import guard](../../../scripts/testing/selfhost-only.mjs) rejects a dependency on the TypeScript Voyd compiler or Binaryen.
 
 After `npm run build`, this rebuild uses plain Node, the SDK host and a previously built compiler. It does not load the TypeScript compiler, tsx or Binaryen.
 
@@ -50,13 +52,13 @@ Use a new output path. Supply `--root` when the source root differs from the ent
 
 ## Use a stage
 
-The source CLI checks the compiler sources and runtime inputs against the last verified build. A previously verified compiler and its ordinary runtime can rebuild both projects after a compiler or runtime edit. A cold checkout with no usable pair requires the TypeScript seed. Keep a working pair when changing the private object format. After editing std or web, run `npm run bundle:sources` first. Use `npm run bootstrap:selfhost` to force a fresh seed build.
+The source CLI checks both the compiler sources and the runtime inputs against the last verified build. A cold or stale checkout rebuilds from the pinned seed. After editing std or web, run `npm run bundle:sources` first. Use `npm run bootstrap:selfhost` to force a complete rebuild. An explicit `--from` requires the compiler, both runtime objects and `build.json` from one verified build.
 
-The installed CLI uses the compiler packaged with the SDK. [Rebuilding from the npm package](../../sdk/README.md#self-hosted-compiler) uses its separate `sources.json` input. This contains the compiler sources with the same virtual paths used by the bootstrap. The separate runtime builder lives in the repository. Installed compilers link the shipped runtime objects. To compare a particular stage with the seed, run
+The installed CLI uses the compiler packaged with the SDK. [Rebuilding from the npm package](../../sdk/README.md#self-hosted-compiler) uses its separate `sources.json` input. This contains the compiler sources with the same virtual paths used by the bootstrap. The separate runtime builder lives in the repository. Installed compilers link the shipped runtime objects. To compare a particular stage with the pinned compiler, run
 
 ```sh
 node apps/cli/bin/vt.js check example.voyd --compiler build/selfhost/stage3.wasm
-node apps/cli/bin/vt.js check example.voyd --compiler bootstrap
+node apps/cli/bin/vt.js check example.voyd --compiler packages/compiler/selfhost/seed/v1/compiler.wasm
 ```
 
 Use only trusted compiler and runtime files. Pass the compiler path with `runtime.wasm` beside it. Measured builds also need `runtime-instrumented.wasm`. The [SDK guide](../../sdk/README.md#self-hosted-compiler) covers disk and in-memory compilation. The existing [analysis API](../README.md) remains available to tools that need editor navigation or the original TypeScript syntax tree.

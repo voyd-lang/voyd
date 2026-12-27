@@ -13,7 +13,13 @@ import {
 
 const root = resolve(import.meta.dirname, "../..");
 const bootstrap = "scripts/selfhost/bootstrap.mjs";
-const sourceFlags = ["--conditions=voyd-source", "--import", "tsx"];
+const sourceFlags = [
+  "--conditions=voyd-source",
+  "--import",
+  "tsx",
+  "--import",
+  "./scripts/testing/selfhost-only.mjs",
+];
 
 // Build once for the entire file. Tests load their own compiler sessions
 // from the independent rebuild and never write to that stage.
@@ -41,35 +47,37 @@ function bootstrapCompiler(dir: string) {
   const file = join(dir, "stage3.wasm");
   const bytes = readFileSync(file);
   const module = new WebAssembly.Module(bytes);
-  // The previous compiler only needs its matching ordinary runtime.
-  // Both objects must be regenerated from source without the seed.
+  // Both runtime objects are required for a verified bootstrap set.
   const normal = readFileSync(join(dir, "runtime.wasm"));
   const measured = readFileSync(join(dir, "runtime-instrumented.wasm"));
-  rmSync(join(dir, "runtime-instrumented.wasm"));
   const other = join(dir, "rebuilt");
-  run(
-    "--import",
-    "./scripts/testing/selfhost-only.mjs",
-    bootstrap,
-    "--from",
-    file,
-    "--out",
-    other,
-  );
+  run(bootstrap, "--from", file, "--out", other);
   const rebuilt = join(other, "stage3.wasm");
   return { file, bytes, module, normal, measured, other, rebuilt };
 }
 
-it("reaches an import-free fixed point and can rebuild without the seed", () => {
+it("reaches an import-free fixed point from the pinned seed and a verified local build", () => {
   const { bytes, module, normal, measured, other, rebuilt } = stage;
   expect(bytes.includes(Buffer.from(root))).toBe(false);
   expect(bytes.equals(readFileSync(join(dir, "stage2.wasm")))).toBe(true);
-  expect(bytes.equals(readFileSync(join(dir, "stage1.wasm")))).toBe(false);
+  const folder = join(root, "packages/compiler/selfhost/seed");
+  const pin = JSON.parse(readFileSync(join(folder, "current.json"), "utf8"));
+  const seed = JSON.parse(
+    readFileSync(join(folder, pin.version, "build.json"), "utf8"),
+  );
+  const build = JSON.parse(readFileSync(join(dir, "build.json"), "utf8"));
+  expect(build.seed).toBe(seed.compiler);
+  expect(
+    WebAssembly.Module.imports(
+      new WebAssembly.Module(readFileSync(join(dir, "stage1.wasm"))),
+    ),
+  ).toEqual([]);
   expect(WebAssembly.Module.imports(module)).toEqual([]);
   expect(WebAssembly.Module.exports(module).map((e) => e.name)).toEqual(
     expect.arrayContaining([
       "compile",
       "compile_project",
+      "compile_explained",
       "compile_workspace",
       "compile_changes",
       "compile_edits",
@@ -229,6 +237,42 @@ pub fn assign_number(n: i32) -> i32
     expect(formatVoydStack(error as Error, release.wasm)).toContain(
       "main.voyd:" + location + ")",
     );
+  }
+});
+
+it("rejects a substituted compiler, a damaged measurement object and invalid manifests before publication", async () => {
+  const { file, other, rebuilt, bytes, normal } = stage;
+  for (const [name, replacement, message] of [
+    ["stage3.wasm", normal, /selected compiler has changed/],
+    ["runtime-instrumented.wasm", normal, /instrumented runtime has changed/],
+    ["build.json", "{", /Malformed compiler manifest/],
+    ["build.json", "{}", /Incomplete compiler manifest/],
+  ] as const) {
+    const path = join(dir, name);
+    const original = readFileSync(path);
+    try {
+      writeFileSync(path, replacement);
+      await expect(loadSelfHostedCompiler(file)).rejects.toThrow(message);
+      expect(() => run(bootstrap, "--from", file, "--out", other)).toThrow(
+        message,
+      );
+    } finally {
+      writeFileSync(path, original);
+    }
+    expect(readFileSync(rebuilt).equals(bytes)).toBe(true);
+    expect(readFileSync(join(other, "runtime.wasm")).equals(normal)).toBe(true);
+  }
+  const measured = join(dir, "runtime-instrumented.wasm");
+  rmSync(measured);
+  try {
+    expect(() => run(bootstrap, "--from", file, "--out", other)).toThrow(
+      /Missing runtime-instrumented.*Restore the compiler/,
+    );
+    await expect(loadSelfHostedCompiler(file)).rejects.toThrow(
+      /Missing runtime-instrumented/,
+    );
+  } finally {
+    writeFileSync(measured, stage.measured);
   }
 });
 

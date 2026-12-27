@@ -1,5 +1,5 @@
 // Installed CLIs use the packaged compiler. The source CLI follows edits
-// to the Voyd implementation, rebuilding it with the last verified stage.
+// to the Voyd implementation, rebuilding stale outputs from the pinned seed.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -11,7 +11,6 @@ export function developmentCompiler() {
   const shipped = join(root, "packages/sdk/dist/selfhost/compiler.wasm");
   const inputs = runtimeInputs();
   const sources = fingerprint(JSON.stringify(compilerSources()));
-  let from;
   for (const path of [stage, shipped]) {
     const build = readBuild(path);
     if (!matches(path, build.compiler)) continue;
@@ -22,9 +21,7 @@ export function developmentCompiler() {
     )
       continue;
     if (build.inputs === inputs && build.sources === sources) return path;
-    from ??= path;
   }
-  // A matching older pair can rebuild both the compiler and the runtime.
   // Keep stdout binary-safe for "build --out -".
   execFileSync(
     process.execPath,
@@ -32,8 +29,9 @@ export function developmentCompiler() {
       "--conditions=voyd-source",
       "--import",
       "tsx",
+      "--import",
+      "./scripts/testing/selfhost-only.mjs",
       "scripts/selfhost/bootstrap.mjs",
-      ...(from ? ["--from", from] : []),
     ],
     { cwd: root, stdio: ["ignore", "pipe", "inherit"] },
   );

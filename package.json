@@ -23,7 +23,7 @@
     "generate:vx": "node --import tsx scripts/vx.mjs",
     "prepare": "npm run bundle:sources",
     "prebootstrap:selfhost": "npm run bundle:sources",
-    "bootstrap:selfhost": "node --conditions=voyd-source --import tsx scripts/selfhost/bootstrap.mjs",
+    "bootstrap:selfhost": "node --conditions=voyd-source --import tsx --import ./scripts/testing/selfhost-only.mjs scripts/selfhost/bootstrap.mjs",
     "test:selfhost": "node scripts/selfhost/test.mjs",
     "prebuild": "npm run bundle:sources",
     "build": "turbo run build",

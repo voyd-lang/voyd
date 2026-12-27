@@ -12,6 +12,8 @@ run([
   "--conditions=voyd-source",
   "--import",
   "tsx",
+  "--import",
+  "./scripts/testing/selfhost-only.mjs",
   "scripts/selfhost/bootstrap.mjs",
 ]);
 run(["scripts/selfhost/program-tests.mjs"]);

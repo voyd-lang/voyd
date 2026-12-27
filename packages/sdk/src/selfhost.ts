@@ -1,6 +1,4 @@
-import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { readCompilerFiles } from "@voyd-lang/lib/compiler-files.js";
 import { fileURLToPath } from "node:url";
 import { webHost } from "./node-host.js";
 import { loadNodeSources } from "./node-sources.js";
@@ -25,56 +23,18 @@ export async function loadSelfHostedCompiler(
   { compilerCache }: CreateSdkOptions = {},
 ) {
   const entry = path ?? (await defaultCompiler());
-  const root = dirname(resolve(entry));
-  const file = (name: string) => readFile(resolve(root, name));
-  const [compiler, runtime, stamp] = await Promise.all([
-    readFile(entry),
-    file("runtime.wasm"),
-    file("build.json").catch(optional),
-  ]);
-  const build = stamp && buildFor(stamp, compiler);
-  const instrumentedRuntime =
-    build?.instrumented === null
-      ? undefined
-      : await file("runtime-instrumented.wasm").catch(optional);
-  if (build && digest(runtime) !== build.runtime)
-    throw new Error("The selected compiler's runtime has changed");
-  if (
-    build &&
-    instrumentedRuntime &&
-    digest(instrumentedRuntime) !== build.instrumented
-  )
-    throw new Error("The selected compiler's instrumented runtime has changed");
+  const { compiler, runtime, instrumentedRuntime } = await readCompilerFiles(
+    entry,
+    {
+      allowStandalone: path !== undefined,
+    },
+  );
   return createSelfHostedCompiler({
     compiler,
     runtime,
     instrumentedRuntime,
     compilerCache,
   });
-}
-
-function optional(error: NodeJS.ErrnoException): undefined {
-  if (error.code !== "ENOENT") throw error;
-  return undefined;
-}
-
-const digest = (bytes: Uint8Array) =>
-  createHash("sha256").update(bytes).digest("hex");
-
-// Stages can be copied as standalone files. Only use a sibling build
-// manifest when it belongs to this particular compiler.
-function buildFor(stamp: Buffer, compiler: Uint8Array) {
-  try {
-    const build = JSON.parse(stamp.toString("utf8")) as {
-      compiler?: string;
-      runtime?: string;
-      instrumented?: string | null;
-    } | null;
-    return build?.compiler === digest(compiler) ? build : undefined;
-  } catch (error) {
-    if (error instanceof SyntaxError) return undefined;
-    throw error;
-  }
 }
 
 async function defaultCompiler(): Promise<string> {

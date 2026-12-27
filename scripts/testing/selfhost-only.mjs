@@ -8,7 +8,11 @@ registerHooks({
       throw new Error("Unexpected bootstrap dependency " + specifier);
     }
     const resolved = next(specifier, context);
-    if (resolved.url.includes("/packages/compiler/src/")) {
+    if (
+      /(?:\/packages\/compiler\/(?:src|dist)|\/node_modules\/@voyd-lang\/compiler)\//.test(
+        resolved.url,
+      )
+    ) {
       throw new Error("Unexpected compiler import " + resolved.url);
     }
     return resolved;

@@ -27,6 +27,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/scripts/selfhost/**",
+        "$TURBO_ROOT$/packages/compiler/selfhost/seed/**",
         "$TURBO_ROOT$/packages/compiler/selfhost/src/**"
       ],
       "outputs": ["dist/**"]

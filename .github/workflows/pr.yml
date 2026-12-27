@@ -59,8 +59,18 @@ jobs:
           node-version: "26.x"
           cache: npm
       - run: npm ci --include=optional
+      - name: Bootstrap from the checked-in Voyd seed before building packages
+        run: |
+          test ! -e build/selfhost
+          test ! -e packages/sdk/dist/selfhost
+          npm run bootstrap:selfhost
       - run: npm run check
       - run: npm run build
+      - name: Compare SDK assets with the clean bootstrap
+        run: |
+          cmp build/selfhost/stage3.wasm packages/sdk/dist/selfhost/compiler.wasm
+          cmp build/selfhost/runtime.wasm packages/sdk/dist/selfhost/runtime.wasm
+          cmp build/selfhost/runtime-instrumented.wasm packages/sdk/dist/selfhost/runtime-instrumented.wasm
       - name: Run workspace, acceptance, CLI and distribution checks
         run: npm test
       - name: Check the self-hosted compiler against the language and integration suites
