@@ -58,6 +58,7 @@ pub fn same_header(a: Decl, b: Decl) -> bool
     header.header = b.header
     header.name_span = b.name_span
     header.params = b.params
+    header.params_end = b.params_end
   header.span = b.span
   header.body = b.body
   header.doc = b.doc

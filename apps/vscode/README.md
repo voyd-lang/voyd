@@ -22,6 +22,9 @@ fn tick(): (Clock) -> i64
   a local variable to see visible fields and methods.
 - Open **Problems** for compiler diagnostics. A missing name can offer a
   quick fix when a sibling module exports it.
+- Remove `: (Clock)` from `tick`. With the cursor in the function, choose
+  **Refactor… → Make inferred effects explicit** to put it back. The same
+  action is a quick fix for an exported function missing its effect row.
 - Use **Find All References** or **Rename Symbol** on a source identifier.
   Rename checks the edited project and preserves imported aliases.
   Bundled library sources open read-only.
@@ -30,6 +33,16 @@ fn tick(): (Clock) -> i64
 
 Syntax highlighting also works in Markdown fences marked `voyd`. The editor
 uses two spaces per indentation level.
+
+## When the CLI and editor disagree
+
+The extension ships its own analyzer. Updating the global CLI leaves the
+installed extension unchanged. For example, version 0.3.0 can report that
+`links` and `site` are immutable in a valid `vx-static` starter.
+
+Check the installed Voyd Language version in **Extensions**. Update it to
+match your CLI, then run **Developer: Reload Window**. For a local checkout,
+use the steps below to install the analyzer from the same revision.
 
 ## Build from source
 

@@ -7,6 +7,8 @@ export type Analysis = Readonly<{
   modules: Readonly<Record<string, Module>>;
   definitions: readonly Definition[];
   references: readonly Reference[];
+  /** Checked functions with no written effect row. */
+  inferredEffects: readonly InferredEffects[];
   /** Explicit imports. A scope with a prelude additionally sees the
    * exports of std::prelude, unless shadowed by its own bindings. */
   imports: readonly Import[];
@@ -14,6 +16,14 @@ export type Analysis = Readonly<{
   /** Present only if the checker reached the requested receiver. */
   members?: readonly ReceiverMember[];
   diagnostics: readonly Diagnostic[];
+}>;
+
+export type InferredEffects = Readonly<{
+  /** Full declaration and insertion point after the parameter list. */
+  span: Span;
+  offset: number;
+  /** Source spellings, including a trailing open for forwarded callbacks. */
+  effects: readonly string[];
 }>;
 
 export type Module = Readonly<{

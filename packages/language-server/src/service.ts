@@ -9,8 +9,8 @@ import {
   type TextDocumentPositionParams,
 } from "vscode-languageserver/node";
 import { TextDocument } from "vscode-languageserver-textdocument";
+import { codeActions } from "./code-actions.js";
 import { completionsAtPosition } from "./completion.js";
-import { autoImportActions } from "./imports.js";
 import {
   definitionsAtPosition,
   typeDefinitionsAtPosition,
@@ -45,7 +45,12 @@ export function startServer(connection: Connection) {
       documentSymbolProvider: true,
       completionProvider: { triggerCharacters: [".", ":", "<", "/"] },
       renameProvider: { prepareProvider: true },
-      codeActionProvider: { codeActionKinds: [CodeActionKind.QuickFix] },
+      codeActionProvider: {
+        codeActionKinds: [
+          CodeActionKind.QuickFix,
+          CodeActionKind.RefactorRewrite,
+        ],
+      },
     },
     serverInfo: { name: "Voyd" },
   }));
@@ -76,15 +81,9 @@ export function startServer(connection: Connection) {
   connection.onDocumentSymbol(({ textDocument: { uri } }) =>
     documentSymbols(workspace.project(uri), uri),
   );
-  connection.onCodeAction(({ textDocument: { uri }, context }) => {
-    if (context.only && !context.only.includes(CodeActionKind.QuickFix))
-      return [];
-    return autoImportActions({
-      analysis: workspace.project(uri),
-      documentUri: uri,
-      diagnostics: context.diagnostics,
-    });
-  });
+  connection.onCodeAction((params) =>
+    codeActions(workspace.project(params.textDocument.uri), params),
+  );
   connection.onRequest("voyd/readLibrary", (uri: string) => {
     if (!uri.startsWith("voyd-library:")) return null;
     const file = toFilePath(uri);
