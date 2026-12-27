@@ -183,6 +183,8 @@ pub fn emit(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool 
     for arg in args:
       i += 1
       let last = i == args.len()
+      if not last and arg.kind == "literal" and em.meta.optimize and not em.runtime.instrument:
+        continue
       emit(~em, ~out, value: arg, depth: depth, tail: i - 1 == result)
       if not last and has_value(arg.ty):
         out.push(26)

@@ -29,10 +29,13 @@ pub obj Resolver {
 
 pub fn link(request: Request, library: Array<SourceFile>) -> Graph
   var state = resolver(request, library)
+  resolve_files(~state)
+  finish(~state)
+
+pub fn resolve_files(~state: Resolver) -> void
   while state.queue.len() > 0:
     let paths = advance(~state)
     enqueue_paths(~state, paths)
-  finish(~state)
 
 pub fn resolver(request: Request, library: Array<SourceFile>) -> Resolver
   let entry = module_name(request.entry, request)
@@ -62,6 +65,11 @@ pub fn add_file(~state: Resolver, module: String, { file: SourceFile }) -> void
     let previous = state.files[module] ?? file
     if previous.file != file.file:
       state.conflicts[module] = true
+      // Match candidate order even for an unordered virtual tree. If
+      // there is no import span, diagnose the entry or the ordinary file
+      // before its same-named facade.
+      if file.file == state.entry_file or (previous.file != state.entry_file and previous.file.ends_with("/pkg.voyd")):
+        state.files[module] = file
 
 // Visit one breadth-first layer. A host-backed resolver can batch reads
 // between layers. The in-memory compiler supplies the same files up front.

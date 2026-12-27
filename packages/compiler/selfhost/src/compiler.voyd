@@ -5,7 +5,7 @@ use src::binary::{ Runtime, read_runtime }
 use src::documentation::{ Documentation, document }
 use src::interfaces::{ Declaration, Interfaces, index_declarations }
 use src::linker::assemble
-use src::loader::{ Sources, load, parse_stats }
+use src::loader::{ LoadedGraph, Sources, load, load_workspace, parse_stats }
 use src::module_syntax::ParseStats
 use src::modules::{ Request, link }
 use src::parser::{ Document, parse, reparse }
@@ -34,7 +34,7 @@ pub fn parse_file(input: SourceFile) -> Parsed
 pub fn compile(request: Request, runtime: Bytes) -> Compilation
   let rt = read_runtime(runtime)
   let graph = link(request, rt.library)
-  let analysis = analyze(graph, include_tests: request.include_tests)
+  let analysis = analyze(graph, include_tests: request.include_tests, fold_literals: request.optimize and not rt.instrument)
   build(request, rt, analysis: analysis, sources: graph.sources)
 
 pub obj Project {
@@ -66,23 +66,43 @@ fn project_runtime(bytes: Bytes) -> Runtime
 
 /// Resolve dependencies on demand using a caller-provided file reader.
 pub fn compile_project(request: Request, runtime: Bytes, all_tests: bool): Sources -> Project
-  project(request, runtime, all_tests: all_tests, changes: false).project
+  let rt = project_runtime(runtime)
+  let loaded = load(request, rt.library)
+  project(request, rt, loaded: loaded, all_tests: all_tests, changes: false).project
 
-pub obj Changes { project: Project, unchanged: Array<String> }
+pub obj IndexEdit { file: String, prefix: i32, suffix: i32 }
+pub obj Changes { project: Project, unchanged: Array<String>, edits: Array<IndexEdit> }
 
 /// For an SDK with the last complete index. Only syntax contributes to
 /// the index. Always rebuild the program, diagnostics and host contracts.
 pub fn compile_changes(request: Request, runtime: Bytes, all_tests: bool): Sources -> Changes
-  project(request, runtime, all_tests: all_tests, changes: true)
-
-fn project(request: Request, runtime: Bytes, { all_tests: bool, changes: bool }): Sources -> Changes
   let rt = project_runtime(runtime)
   let loaded = load(request, rt.library)
+  project(request, rt, loaded: loaded, all_tests: all_tests, changes: true)
+
+/// Opt into keeping the unchanged ends of a partially reparsed file.
+/// Callers of compile_changes still get every entry in a changed file.
+pub fn compile_edits(request: Request, runtime: Bytes, all_tests: bool): Sources -> Changes
+  let rt = project_runtime(runtime)
+  let loaded = load(request, rt.library)
+  project(request, rt, loaded: loaded, all_tests: all_tests, changes: true, partial: true)
+
+/// Use the same closed graph as the bootstrap entry, with a reusable
+/// parse cache and the full public SDK result.
+pub fn compile_workspace(request: Request, runtime: Bytes, all_tests: bool, changes: bool) -> Changes
+  let rt = project_runtime(runtime)
+  let loaded = load_workspace(request, rt.library)
+  project(request, rt, loaded: loaded, all_tests: all_tests, changes: changes, partial: true)
+
+fn project(request: Request, rt: Runtime, {
+  loaded: LoadedGraph, all_tests: bool, changes: bool, partial: bool = false
+}) -> Changes
   let graph = loaded.graph
-  let analysis = analyze(graph, include_tests: request.include_tests, all_tests: all_tests)
+  let analysis = analyze(graph, include_tests: request.include_tests, all_tests: all_tests, fold_literals: request.optimize and not rt.instrument)
   let output = build(request, rt, analysis: analysis, sources: graph.sources)
   var unchanged = Array<String>()
-  var skip = Set<String>()
+  var edits = Array<IndexEdit>()
+  var items = graph.declarations
   if changes:
     // The SDK groups declarations by file. Multiple module identities
     // in one file must never be spliced into a previous file index.
@@ -91,11 +111,19 @@ fn project(request: Request, runtime: Bytes, { all_tests: bool, changes: bool })
       files.insert(source.file)
     if files.len() == graph.sources.len():
       unchanged = loaded.unchanged
-      for file in unchanged:
-        skip.insert(file)
-  let index = index_declarations(graph, skip: skip)
+      items = []
+      for doc in loaded.changed:
+        let declarations = doc.parsed.declarations
+        if partial and doc.reused > 0:
+          let prefix = doc.reused_prefix
+          let suffix = doc.reused - prefix
+          edits.push(IndexEdit { file: doc.input.file, prefix, suffix })
+          items.extend(declarations[prefix..(declarations.len() - suffix)])
+        else:
+          items.extend(declarations)
+  let index = index_declarations(items)
   let project = Project { output, api: analysis.api, declarations: index, sources: graph.sources }
-  Changes { project, unchanged }
+  Changes { project, unchanged, edits }
 
 /// Inspect checked code with the same resolver and semantics as compilation.
 pub fn inspect_project(request: Request, runtime: Bytes, all_tests: bool): Sources -> Inspection
@@ -104,7 +132,7 @@ pub fn inspect_project(request: Request, runtime: Bytes, all_tests: bool): Sourc
   let analysis = analyze(graph, include_tests: request.include_tests, all_tests: all_tests)
   Inspection {
     view: analysis.view, api: analysis.api, diagnostics: analysis.diagnostics,
-    declarations: index_declarations(graph), sources: graph.sources
+    declarations: index_declarations(graph.declarations), sources: graph.sources
   }
 
 /// Collect public signatures and documentation without emitting Wasm.

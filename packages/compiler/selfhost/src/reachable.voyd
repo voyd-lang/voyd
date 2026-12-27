@@ -8,18 +8,26 @@ use src::view::{
 
 obj Links {
   calls: Array<i32>, routes: Array<i32>, indirect: Array<String>,
-  requests: Array<i32>, services: Array<String>, closures: Array<Closure>
+  requests: Array<i32>, services: Array<String>, closures: Array<Closure>, fold: bool
 }
 
 obj Closure { ty: String, target: i32 }
-obj Edges { links: Array<Links>, ids: Dict<String, i32>, tables: Array<DispatchTable> }
+obj Edges {
+  links: Array<Links>, ids: Dict<String, i32>, tables: Array<DispatchTable>,
+  literals: Dict<i32, IR>
+}
 
-pub fn reachable(~view: ProgramCodegenView, { externals: Array<String> }) -> void
-  var edges = Edges { links: [], ids: Dict<String, i32>(), tables: view.tables }
+pub fn reachable(~view: ProgramCodegenView, { externals: Array<String>, fold_literals: bool }) -> void
+  var edges = Edges { links: [], ids: Dict<String, i32>(), tables: view.tables, literals: Dict<i32, IR>() }
   var pending = Array<i32>()
   var i = 0
   for f in view.functions:
     edges.ids[f.id] = i
+    // A call to a nullary literal has no operands, side effects or trap
+    // sites. Substitute it while remapping so its target can be pruned.
+    // Function values, table references and exports still keep it alive.
+    if fold_literals and f.body.kind == "literal" and f.body.ty == f.result and f.params.is_empty() and f.effects.is_empty():
+      edges.literals[i] = f.body
     if not f.exports.is_empty():
       pending.push(i)
     if f.body.kind == "runtime" and f.body.name == "external" and has_name(externals, view.operations.at(f.body.slot).id):
@@ -29,9 +37,11 @@ pub fn reachable(~view: ProgramCodegenView, { externals: Array<String> }) -> voi
     for id in [info.reader, info.writer, info.equality, info.hash]:
       if id >= 0:
         pending.push(id)
+  var fold = false
   for f in view.functions:
-    var links = Links { calls: [], routes: [], indirect: [], requests: [], services: [], closures: [] }
+    var links = Links { calls: [], routes: [], indirect: [], requests: [], services: [], closures: [], fold: false }
     trace(~links, f.body, edges: edges)
+    fold = fold or links.fold
     edges.links.push(links)
   var live = Dict<i32, bool>()
   var callbacks = Dict<String, Array<i32>>()
@@ -57,12 +67,15 @@ pub fn reachable(~view: ProgramCodegenView, { externals: Array<String> }) -> voi
         entries.push(row)
     i += 1
   view.requirements = entries
-  if live.len() < view.functions.len():
+  if fold or live.len() < view.functions.len():
     compact(~view, live, edges: edges)
 
 fn trace(~links: Links, value: IR, { edges: Edges }) -> void
   if value.kind == "call":
-    links.calls.push(value.slot)
+    if value.args.is_empty() and edges.literals.contains(value.slot):
+      links.fold = true
+    else:
+      links.calls.push(value.slot)
   if value.kind == "runtime":
     let op = value.name
     if op == "perform" or op == "external":
@@ -178,9 +191,9 @@ fn compact(~view: ProgramCodegenView, live: Dict<i32, bool>, { edges: Edges }) -
     // A changed function index alone does not affect the function body.
     let links = edges.links.at(i)
     var f = input
-    if moved(links.calls, map) or moved(links.routes, map):
+    if links.fold or moved(links.calls, map) or moved(links.routes, map):
       var changes = 0
-      f.body = remap(input.body, map, ~changes)
+      f.body = remap(input.body, ~changes, map: map, literals: edges.literals)
     kept.push(f)
   view.functions = kept
   i = 0
@@ -206,9 +219,17 @@ fn compact(~view: ProgramCodegenView, live: Dict<i32, bool>, { edges: Edges }) -
     view.tables[i] = table
     i += 1
 
-fn remap(value: IR, map: Array<i32>, ~changes: i32) -> IR
+fn remap(value: IR, ~changes: i32, { map: Array<i32>, literals: Dict<i32, IR> }) -> IR
   if value.args.is_empty() and value.kind != "call" and value.kind != "runtime":
     return value
+  if value.kind == "call" and value.args.is_empty():
+    match literals[value.slot]
+      Some { value: body }:
+        var result = body
+        result.span = value.span
+        changes += 1
+        return result
+      None: void
   var node = value
   if value.kind == "call" or value.kind == "runtime" and (value.name == "constant" or value.name == "closure"):
     let slot = map.at(value.slot)
@@ -221,7 +242,7 @@ fn remap(value: IR, map: Array<i32>, ~changes: i32) -> IR
     var i = 0
     for child in value.args:
       let mark = changes
-      let next = remap(child, map, ~changes)
+      let next = remap(child, ~changes, map: map, literals: literals)
       if changes != mark:
         args[i] = next
       i += 1

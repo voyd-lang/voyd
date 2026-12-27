@@ -36,6 +36,9 @@ it("reaches an import-free fixed point and can rebuild without the seed", async 
       expect.arrayContaining([
         "compile",
         "compile_project",
+        "compile_workspace",
+        "compile_changes",
+        "compile_edits",
         "inspect_project",
         "document_project",
         "parse_file",
@@ -248,7 +251,9 @@ async function incrementalBuilds(stage: string) {
   const options = (n: number) => ({ source, files: { util: util(n) } });
   const compare = async (input: Parameters<typeof warm.compile>[0]) => {
     const a = await warm.compile(input);
-    const b = await cold.compile(input);
+    // A package search path forces ordinary lazy discovery, even when
+    // every reachable source happens to be in the virtual tree.
+    const b = await cold.compile({ ...input, pkgDirs: ["./unused-packages"] });
     expect(a.diagnostics).toEqual(b.diagnostics);
     expect(a.analysis.sources).toEqual(b.analysis.sources);
     expect(a.analysis.modules).toEqual(b.analysis.modules);
@@ -341,6 +346,13 @@ async function incrementalBuilds(stage: string) {
     ).success,
   ).toBe(false);
   expect((await compare({ source, files: {} })).success).toBe(false);
+  // With a qualified expression there is no import site to use for the
+  // ambiguity. The ordinary file wins even when its facade arrived first.
+  const ambiguous = await compare({
+    source: "pub fn main() -> i32 = src::util::answer()",
+    files: { "util/pkg": util(3), util: util(4) },
+  });
+  expect(ambiguous.diagnostics[0]?.span.file).toMatch(/\/util\.voyd$/);
   await compare({ source: "pub fn main() -> i32 = 0" });
   await compare(options(2));
   expect(await warm.parseCacheStats()).toMatchObject({ parsed: 2 });
@@ -389,14 +401,29 @@ async function incrementalBuilds(stage: string) {
       "pub fn next() -> i32 = first()",
       "pub fn main() -> i32 = next()",
     ].join("\r\n");
-  await compare({ source: middle("a", "before") });
+  const before = await compare({ source: middle("a", "before") });
+  const main = Object.keys(before.analysis.modules).find((path) =>
+    path.endsWith("/main.voyd"),
+  )!;
+  let previous = before.analysis.modules[main]!.declarations;
   for (const [literal, doc, reusedDeclarations] of [
     ["é", "before", 3],
     ["é", "change", 2],
     ["🍎", "change", 1],
   ] as const) {
-    const result = await compare({ source: middle(literal, doc) });
+    const result = await compare({
+      source: middle(literal, doc),
+      // Exercise index edits across both closed and host-backed builds.
+      ...(reusedDeclarations === 2 ? { pkgDirs: ["./unused-packages"] } : {}),
+    });
     expect(result.success).toBe(true);
+    const current = result.analysis.modules[main]!.declarations;
+    expect(Object.isFrozen(current)).toBe(true);
+    expect(current[0]).toBe(previous[0]);
+    expect(current[1]).not.toBe(previous[1]);
+    expect(current[2] === previous[2]).toBe(reusedDeclarations === 3);
+    expect(current[3] === previous[3]).toBe(reusedDeclarations > 1);
+    previous = current;
     expect(await warm.parseCacheStats()).toMatchObject({
       parsed: 1,
       reusedDeclarations,
@@ -427,6 +454,47 @@ async function incrementalBuilds(stage: string) {
   const edited = await compare({ ...release, ...options(3) });
   if (!edited.success) throw new Error(JSON.stringify(edited.diagnostics));
   expect(await edited.run({ entryName: "main" })).toBe(43);
+
+  const closed = await compare({
+    source,
+    files: {
+      "util/pkg": "pub use self::nested::answer",
+      "util/nested": util(2),
+      unused: "not a module",
+      "unused/pkg": "also unreferenced",
+    },
+  });
+  if (!closed.success) throw new Error(JSON.stringify(closed.diagnostics));
+  expect(
+    Object.keys(closed.analysis.sources).some((file) =>
+      file.includes("/unused"),
+    ),
+  ).toBe(false);
+  expect(await closed.run({ entryName: "main" })).toBe(42);
+  expect(
+    (
+      await compare({
+        ...options(2),
+        files: { util: util(2), unused: "\ud800" },
+      })
+    ).success,
+  ).toBe(true);
+
+  // Literal calls can disappear from optimized code. A measurement
+  // still needs their frames, and an exported literal remains callable.
+  const constants = {
+    source:
+      "fn base() -> i32 = 40\npub fn two() -> i32 = 2\npub fn main() -> i32 = base() + two()",
+    optimizationLevel: "voyd" as const,
+    emitWasmText: true,
+  };
+  for (const instrument of [false, true]) {
+    const result = await compare({ ...constants, instrument });
+    if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
+    expect(result.wasmText?.includes("::base ")).toBe(instrument);
+    expect(await result.run({ entryName: "two" })).toBe(2);
+    expect(await result.run({ entryName: "main" })).toBe(42);
+  }
 }
 
 async function borrowChecks(stage: string) {

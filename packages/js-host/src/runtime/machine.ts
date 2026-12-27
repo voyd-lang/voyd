@@ -350,7 +350,7 @@ export class Invocation implements Context {
     );
     const result = this.machine.entry(this, signature.wasmName ?? name, inputs);
     return signature.suspending
-      ? drive(this, result, (value) => bridge.unpack(value))
-      : bridge.fromNative(result, signature.result);
+      ? drive(this, result, (value) => value)
+      : result;
   }
 }

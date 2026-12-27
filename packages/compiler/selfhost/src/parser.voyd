@@ -16,7 +16,7 @@ use src::type_syntax::{ annotation, generics, parse_fields, parse_row, parse_typ
 // stream. A single declaration can expand to several imports or methods.
 pub obj Checkpoint { first: Token, count: i32 }
 pub obj Document {
-  input: SourceFile, parsed: Parsed, units: i32, reused: i32,
+  input: SourceFile, parsed: Parsed, units: i32, reused: i32, reused_prefix: i32,
   leading: Array<Checkpoint>, trailing: Array<Checkpoint>
 }
 
@@ -151,7 +151,7 @@ fn declarations(~p: Cursor, input: SourceFile, {
   // successive edits retain at most two source buffers.
   if reused == 0:
     trailing = checkpoints
-  Document { input, parsed, units: end_offset(p.tokens), reused, leading: checkpoints, trailing }
+  Document { input, parsed, units: end_offset(p.tokens), reused, reused_prefix: prefix.declarations.len(), leading: checkpoints, trailing }
 
 pub fn empty_decl(module: String, span: Span) -> Decl
   Decl {

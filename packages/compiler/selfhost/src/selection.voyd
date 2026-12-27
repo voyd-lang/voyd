@@ -85,15 +85,28 @@ pub fn argument_hint(types: Types, body: Body, { value: Expr }) -> String
   hint(body, value)
 
 pub fn bind_arguments(d: Decl, labels: Array<String>) -> Array<i32>
-  var positions = Array<i32>()
+  if labels.len() > d.params.len():
+    return [-2]
+  if d.params.is_empty():
+    return []
+  var positions = Array<i32>(capacity: d.params.len())
   var i = 0
+  // Start with the longest prefix already in declaration order. No
+  // search or defaults are needed when it covers the whole signature.
+  while i < labels.len() and d.params.at(i).label == labels.at(i):
+    positions.push(i)
+    i += 1
+  if i == d.params.len():
+    return positions
+  let prefix_count = i
   while i < d.params.len():
     positions.push(-1)
     i += 1
-  var written = 0
-  for label in labels:
+  var written = prefix_count
+  while written < labels.len():
+    let label = labels.at(written)
     var found = false
-    var j = 0
+    var j = prefix_count
     while j < d.params.len():
       if positions.at(j) < 0 and d.params.at(j).label == label:
         positions[j] = written
@@ -103,7 +116,7 @@ pub fn bind_arguments(d: Decl, labels: Array<String>) -> Array<i32>
     if not found:
       return [-2]
     written += 1
-  i = 0
+  i = prefix_count
   while i < positions.len():
     let param = d.params.at(i)
     if positions.at(i) < 0 and not param.optional and param.initial.kind == "missing":

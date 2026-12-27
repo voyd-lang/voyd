@@ -4,7 +4,7 @@
 use src::application::apply
 use src::arguments::{ Arguments, group, refine }
 use src::context::{ Body, World }
-use src::modules::{ resolve, type_index }
+use src::modules::{ declarations, type_index }
 use src::names::{ leaf, parent }
 use src::selection::{ Candidate, candidates, missing_candidate, named }
 use src::source::{ Diagnostic, Span, has_name }
@@ -13,7 +13,7 @@ use src::types::{ Types, fail, instantiate }
 use src::view::ir
 
 pub obj Query {
-  name: String, receiver: String, static: bool, qualifier: String,
+  name: String, path: String, receiver: String, static: bool, qualifier: String,
   explicit: Array<String>, dot: bool, request: bool, span: Span
 }
 pub obj Decision { chosen: Candidate, args: Arguments, request: bool }
@@ -25,8 +25,7 @@ pub fn resolve_call(~w: World, b: Body, { query: Query, args: Arguments }) -> De
   // Different traits can export the same operation alias. Imported
   // operations compete on the visible arguments with ordinary functions.
   if query.receiver == "" and not query.dot:
-    let key = resolve(w.types.graph, b.module, name: query.name)
-    for path in w.types.graph.operations[key] ?? Array<String>():
+    for path in w.types.graph.operations[query.path] ?? Array<String>():
       let owner = type_index(w.types.graph, parent(path))
       if owner < 0:
         continue
@@ -77,7 +76,12 @@ fn request_arguments(args: Arguments, query: Query) -> Arguments
 fn collect(w: World, b: Body, ~errors: Array<Diagnostic>, {
   query: Query, args: Arguments
 }) -> Array<Decision>
-  let ids = named(w.types, b, name: query.name, receiver: query.receiver, static: query.static)
+  // A plain call already resolved its path when checking for constructors.
+  // Only a receiver can add methods to the overload set.
+  let ids = if not query.dot and not query.static:
+    declarations(w.types.graph, query.path)
+  else:
+    named(w.types, b, name: query.name, receiver: query.receiver, static: query.static)
   var options = direct(w.types, b, query: query, args: args, ids: ids)
   if options.len() > 1 and has_name(args.hints, ""):
     var refined = args

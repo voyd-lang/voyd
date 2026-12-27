@@ -1,6 +1,6 @@
 //! Link a checked program and its reachable runtime into a WasmGC module.
 //! Provisional function indices become final once all calls are known.
-use src::runtime_symbols::{ rt_array_append_ref, rt_array_set_ref, rt_at, rt_resume_state }
+use src::runtime_symbols::{ rt_array_append_ref, rt_array_set_ref, rt_at, rt_record_field, rt_resume_state }
 use src::runtime_schema::{ external_stub, project_signature, update_signature, dispatch_tables,
   target_table, resume_table, project_table, update_table, table_offset }
 use src::aggregates::native_functions
@@ -100,7 +100,9 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
   // Both direct and resumption bodies have now registered their sites.
   let surface = embedding(em.meta, view)
   for symbol in runtime.exports:
-    if surface.groups[symbol.group] ?? false:
+    // A typed host reader can project result fields without allocating
+    // the keys and values vectors used by the dynamic reader.
+    if (surface.groups[symbol.group] ?? false) or (surface.project_records and symbol.name == rt_record_field()):
       let id = runtime.symbols[symbol.name] ?? panic("Missing runtime export")
       exports.push(NamedFunction { name: "$" + symbol.name, index: id })
   let prepared = prepare_callbacks(~em, view, optimize: optimize)

@@ -1,8 +1,4 @@
-import type {
-  CompileOptions as Inputs,
-  Diagnostic,
-  SourceFile,
-} from "@voyd-lang/compiler";
+import type { Diagnostic, SourceFile } from "@voyd-lang/compiler";
 import {
   compilerModule,
   validateRuntimeObjects,
@@ -39,6 +35,7 @@ import {
   normalizePath,
   SourceError,
   useParseCache,
+  type SourceInputs as Inputs,
   type SourceLoader,
 } from "./sources.js";
 import type { RunIsolated } from "./sandbox.js";
@@ -66,7 +63,12 @@ export function createSelfHostedCore(
   const session = useParseCache(inputs)
     ? createCompilerSession(wasm)
     : undefined;
-  const incremental = session && readArtifact(wasm).exports.compile_changes;
+  const entries = readArtifact(wasm).exports;
+  const incremental =
+    session && (entries.compile_edits || entries.compile_changes);
+  const update = entries.compile_edits
+    ? ("compile_edits" as const)
+    : ("compile_changes" as const);
   const postLinkCache: PostLinkCache | undefined = session ? {} : undefined;
   let lastIndex: SelfHostedAnalysis["modules"] | undefined;
   let generation = 0;
@@ -89,10 +91,14 @@ export function createSelfHostedCore(
     const entry = inputs.entryPath;
     const root = inputs.sourceRoot!;
     sources[entry] = inputs.source!;
+    const workspace =
+      entryName === "compile_project" && entries.compile_workspace
+        ? workspaceFiles(inputs)
+        : undefined;
     const request = {
       entry,
       root,
-      files: [{ file: entry, source: inputs.source }],
+      files: workspace ?? [{ file: entry, source: inputs.source }],
       packages: [],
       include_tests: inputs.includeTests ?? false,
       optimize: inputs.optimize ?? false,
@@ -103,36 +109,34 @@ export function createSelfHostedCore(
     const current = ++generation;
     const previous = entryName === "compile_project" ? lastIndex : undefined;
     lastIndex = undefined;
-    const invocation = {
-      entryName: previous ? ("compile_changes" as const) : entryName,
-      args: [
-        request,
-        object,
-        entryName === "document_project"
-          ? namespace
-          : inputs.testScope === "all",
-      ],
-      grants: [reader(inputs, sources)],
-    };
+    const invocation = workspace
+      ? {
+          entryName: "compile_workspace" as const,
+          args: [request, object, inputs.testScope === "all", !!previous],
+        }
+      : {
+          entryName: previous ? update : entryName,
+          args: [
+            request,
+            object,
+            entryName === "document_project"
+              ? namespace
+              : inputs.testScope === "all",
+          ],
+          grants: [reader(inputs, sources)],
+        };
     const raw = session
       ? await session(invocation)
       : await runWasm({ ...invocation, wasm });
     if (entryName !== "compile_project") return raw;
-    const reused = new Map<string, SelfHostedAnalysis["modules"][string]>();
-    let project: Project;
-    if (previous) {
-      const changes = raw as { project: Project; unchanged: string[] };
-      project = changes.project;
-      for (const file of changes.unchanged) {
-        if (!Object.hasOwn(previous, file))
-          throw new Error(`Missing declaration index for ${file}`);
-        reused.set(file, previous[file]!);
-      }
-    } else {
-      project = raw as Project;
-    }
+    const changes = previous || workspace ? (raw as Changes) : undefined;
+    const project = changes?.project ?? (raw as Project);
     const { output, api } = project;
-    const analysis = analysisOf(project, output.diagnostics, reused);
+    const analysis = analysisOf(
+      project,
+      output.diagnostics,
+      previous && changes ? { previous, changes } : undefined,
+    );
     if (
       incremental &&
       generation === current &&
@@ -282,39 +286,102 @@ type Checked = Graph & { diagnostics: Diagnostic[]; view: SelfHostedView };
 type Project = Graph & {
   output: { success: boolean; wasm: Uint8Array; diagnostics: Diagnostic[] };
 };
+type Changes = {
+  project: Project;
+  unchanged: string[];
+  edits?: { file: string; prefix: number; suffix: number }[];
+};
 
 function analysisOf(
   graph: Graph,
   diagnostics: Diagnostic[],
-  reused?: ReadonlyMap<string, SelfHostedAnalysis["modules"][string]>,
+  cache?: { previous: SelfHostedAnalysis["modules"]; changes: Changes },
 ): SelfHostedAnalysis {
   // The host can probe both a facade and an ordinary module. Only the
   // graph selected by the compiler belongs to the analysis.
-  const sources = Object.fromEntries(
-    graph.sources.map(({ file, source }) => [file, source]),
-  );
+  const sources: Record<string, string> = Object.create(null);
+  const modules: Record<string, SelfHostedAnalysis["modules"][string]> =
+    Object.create(null);
   const byFile = new Map<string, Declaration[]>();
-  for (const file of Object.keys(sources)) byFile.set(file, []);
+  const unchanged = new Set(cache?.changes.unchanged);
+  for (const { file, source } of graph.sources) {
+    sources[file] = source;
+    if (cache && unchanged.has(file)) {
+      if (!Object.hasOwn(cache.previous, file))
+        throw new Error(`Missing declaration index for ${file}`);
+      modules[file] = cache.previous[file]!;
+    } else {
+      const declarations: Declaration[] = [];
+      byFile.set(file, declarations);
+      modules[file] = Object.freeze({ declarations });
+    }
+  }
   for (const item of graph.declarations) {
     Object.freeze(item.span);
     Object.freeze(item.name_span);
     byFile.get(item.span.file)?.push(Object.freeze(item));
   }
-  const modules = Object.freeze(
-    Object.fromEntries(
-      [...byFile].map(([file, entries]) => [
-        file,
-        reused?.get(file) ??
-          Object.freeze({ declarations: Object.freeze(entries) }),
-      ]),
-    ),
-  );
-  return { sources, diagnostics, modules };
+  // Only the parser can establish where a declaration group starts and
+  // whether UTF-16 spans still agree. Splice exactly its two ranges.
+  if (cache) {
+    for (const { file, prefix, suffix } of cache.changes.edits ?? []) {
+      const old = cache.previous[file]?.declarations;
+      const changed = byFile.get(file);
+      if (
+        !old ||
+        !changed ||
+        prefix < 0 ||
+        suffix < 0 ||
+        prefix + suffix > old.length
+      )
+        throw new Error(`Invalid declaration edit for ${file}`);
+      const declarations = old
+        .slice(0, prefix)
+        .concat(changed, old.slice(old.length - suffix));
+      modules[file] = Object.freeze({
+        declarations: Object.freeze(declarations),
+      });
+    }
+  }
+  for (const entries of byFile.values()) Object.freeze(entries);
+  // File names are data, including any keys inherited from Object.
+  Object.setPrototypeOf(sources, Object.prototype);
+  Object.setPrototypeOf(modules, Object.prototype);
+  return { sources, diagnostics, modules: Object.freeze(modules) };
 }
 
 type Lookup = { module: string; package_name: string; path: string };
 type File = { file: string; source: string; module: string };
 const identifier = /^[\p{ID_Start}_][\p{ID_Continue}_]*$/u;
+const modulePath = (path: string) =>
+  path.endsWith(".voyd") &&
+  path
+    .slice(0, -5)
+    .split("/")
+    .every((part) => identifier.test(part));
+
+// Send small virtual trees once instead of round-tripping candidate paths
+// for every possible import. Bound speculative transfer of unused sources.
+// Fall back to individual probes for non-module paths and package layouts.
+function workspaceFiles(inputs: Inputs): SourceFile[] | undefined {
+  if (!inputs.workspace) return;
+  const root = inputs.sourceRoot!;
+  const prefix = root.endsWith("/") ? root : root + "/";
+  const files = [{ file: inputs.entryPath, source: inputs.source! }];
+  let budget = 1024 * 1024;
+  for (const [file, source] of inputs.workspace) {
+    if (file === inputs.entryPath) continue;
+    // An unused editor buffer must not introduce a host encoding error.
+    if (typeof source !== "string" || /[\ud800-\udfff]/u.test(source)) return;
+    budget -= file.length + source.length;
+    if (budget < 0 || !file.startsWith(prefix)) return;
+    const path = file.slice(prefix.length);
+    if (path.startsWith("pkg/") || path.includes("/pkg/") || !modulePath(path))
+      return;
+    files.push({ file, source });
+  }
+  return files;
+}
 
 function reader(inputs: Inputs, sources: Record<string, string>) {
   const roots = new Map<string, string | undefined>([["", inputs.sourceRoot]]);
@@ -326,14 +393,7 @@ function reader(inputs: Inputs, sources: Record<string, string>) {
       for (const { module, package_name: name, path } of lookups) {
         // Quoted source identifiers can contain punctuation. They are
         // never filesystem components, even when used in a qualified name.
-        if (
-          !path.endsWith(".voyd") ||
-          !path
-            .slice(0, -5)
-            .split("/")
-            .every((part) => identifier.test(part))
-        )
-          continue;
+        if (!modulePath(path)) continue;
         if (!roots.has(name)) {
           if (!/^[\p{L}_][\p{L}\p{N}_-]*$/u.test(name)) continue;
           const root = Object.hasOwn(inputs.packages ?? {}, name)

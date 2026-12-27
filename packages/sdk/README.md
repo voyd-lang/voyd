@@ -82,9 +82,9 @@ const url = new URL(import.meta.resolve("@voyd-lang/sdk/selfhost/compiler.wasm")
 assert(readFileSync(url).equals(result.wasm));
 ```
 
-For a trusted local stage, pass its Wasm path to `loadSelfHostedCompiler(path)`. The loader reads the runtime files beside it. Each project call gets a new read-only source grant. The compiler cannot run the project's package adapters.
+For a trusted local stage, pass its Wasm path to `loadSelfHostedCompiler(path)`. The loader reads the runtime files beside it. The SDK can send a small, closed virtual file tree in one batch. Builds that need source lookups get a fresh read-only grant for the current project. The compiler cannot run the project's package adapters.
 
-Keep a compiler around to reuse parsed modules and the decoded runtime. Each build still reads the current sources, resolves imports, type checks and emits fresh code. The parser can reuse unchanged top-level declarations before and after an edit when their positions and documentation still match. A syntax error leaves the previous valid parse available for the next edit. Consecutive successful builds can also share frozen declaration indexes for unchanged files.
+Keep a compiler around to reuse parsed modules and the decoded runtime. Each build still reads the current sources, resolves imports, type checks and emits fresh code. The parser can reuse unchanged top-level declarations before and after an edit when their positions and documentation still match. A syntax error leaves the previous valid parse available for the next edit. Consecutive successful builds can also share frozen declaration indexes for unchanged files and frozen declaration entries outside the edited region.
 
 In release mode the SDK keeps one previous Binaryen input and output. A byte-for-byte match of the entire newly linked module, including its metadata and source map, lets the SDK return a fresh copy of the optimized bytes. A request for Wasm text always runs Binaryen.
 

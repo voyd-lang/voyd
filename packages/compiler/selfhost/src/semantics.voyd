@@ -49,9 +49,11 @@ use src::view::{
 
 pub obj Analysis { view: ProgramCodegenView, diagnostics: Array<Diagnostic>, api: Interfaces }
 
-pub fn analyze(graph: Graph, { include_tests: bool, all_tests: bool = false }) -> Analysis
+pub fn analyze(graph: Graph, {
+  include_tests: bool, all_tests: bool = false, fold_literals: bool = false
+}) -> Analysis
   var w = World {
-    types: types_for(graph), targets: [], indices: Dict<String, i32>(), parents: [],
+    types: types_for(graph), targets: [], monomorphic: Dict<i32, i32>(), indices: Dict<String, i32>(), parents: [],
     current: -1, hinting: false, functions: [], tests: [], witnesses: [], dispatches: [],
     checked_keys: 0, requests: [], installations: [], prompts: []
   }
@@ -94,7 +96,7 @@ pub fn analyze(graph: Graph, { include_tests: bool, all_tests: bool = false }) -
   var view = ProgramCodegenView { functions: w.functions, types, tests: w.tests, tables, operations, requirements: [] }
   if w.types.diagnostics.len() == 0:
     w.types.diagnostics = key_warnings(w.types, w.functions)
-    reachable(~view, externals: api.externals)
+    reachable(~view, externals: api.externals, fold_literals: fold_literals)
   Analysis { view, diagnostics: w.types.diagnostics, api }
 
 fn check_program(~w: World, verified: Array<Summary>) -> Array<Summary>

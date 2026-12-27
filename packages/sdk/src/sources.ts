@@ -29,7 +29,11 @@ export function useParseCache({ compilerCache = "memory" }: CreateSdkOptions) {
   return compilerCache === "memory";
 }
 
-export type SourceLoader = (options: CompileOptions) => CompilerOptions;
+export type SourceInputs = CompilerOptions & {
+  /** Complete virtual source tree with no package or filesystem fallback. */
+  workspace?: ReadonlyMap<string, string>;
+};
+export type SourceLoader = (options: CompileOptions) => SourceInputs;
 
 export const loadMemorySources: SourceLoader = (options) => {
   const entry = entryFile(options);
@@ -58,11 +62,13 @@ export const loadSources = ({
   options,
   entryPath,
   sourceRoot,
+  filesystem = false,
 }: {
   options: CompileOptions;
   entryPath: string;
   sourceRoot: string;
-}): CompilerOptions => {
+  filesystem?: boolean;
+}): SourceInputs => {
   if (options.roots?.std !== undefined) {
     throw new SourceError(
       entryPath,
@@ -103,6 +109,10 @@ export const loadSources = ({
     entryPath,
     sourceRoot,
     source: files.get(entryPath),
+    workspace:
+      !filesystem && pkgDirs.length === 0 && Object.keys(packages).length === 0
+        ? files
+        : undefined,
     readFile: (path) => files.get(normalizePath(path)),
     packages,
     resolvePackage(name) {
@@ -147,6 +157,15 @@ const withExtension = (file: string): string =>
 
 /** Normalize virtual paths the same way on the playground and on disk. */
 export const normalizePath = (input: string, root = "/"): string => {
+  // Editor workspaces repeatedly supply already normalized absolute paths.
+  if (
+    input.startsWith("/") &&
+    !input.endsWith("/") &&
+    !input.includes("\\") &&
+    !input.includes("//") &&
+    !input.includes("/.")
+  )
+    return input;
   const path = input.replaceAll("\\", "/");
   const absolute =
     path.startsWith("/") || /^[a-z]:\//i.test(path) ? path : `${root}/${path}`;

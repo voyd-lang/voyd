@@ -22,13 +22,15 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
   let callee = e.items.at(0)
   let span = e.span
   let dot = callee.kind == "field"
-  var seen = Array<String>()
+  var position = 0
   for label in e.labels:
-    if label != "" and has_name(seen, label):
-      let site = e.label_spans[seen.len()] ?? span
-      fail(~w.types, site, code: "overload", message: "Duplicate argument label " + label)
-      return dead(span)
-    seen.push(label)
+    if label != "":
+      for prior in 0..<position:
+        if e.labels.at(prior) == label:
+          let site = e.label_spans[position] ?? span
+          fail(~w.types, site, code: "overload", message: "Duplicate argument label " + label)
+          return dead(span)
+    position += 1
   if (callee.kind != "name" and not dot) or (callee.kind == "name" and binding(b, callee.name) >= 0):
     return indirect(~w, ~b, e: e, want: want)
   var name = if dot then: leaf(callee.name) else: callee.name
@@ -36,6 +38,7 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
     fail(~w.types, span, code: "access", message: "Raw intrinsics are reserved for the trusted library")
     return dead(span)
   var request = false
+  var path = ""
   var receiver = ""
   var static = false
   var first = unit(span)
@@ -51,7 +54,7 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
     labels.push("")
     hints.push(receiver)
   else:
-    let path = resolve(w.types.graph, b.module, name: base_name(name))
+    path = resolve(w.types.graph, b.module, name: base_name(name))
     let child = qualified_variant(~w.types, name, path: path, module: b.module, span: span, bindings: b.bindings)
     let nominal = type_index(w.types.graph, path)
     if child != "" or (nominal >= 0 and w.types.graph.declarations.at(nominal).kind == "variant"):
@@ -106,7 +109,7 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
     qualifier = type_for(~w.types, parent(callee.name), module: b.module, span: span, bindings: b.bindings)
   let start = b.vars.len()
   let input = Arguments { first, written, labels, hints, setup: [], pack: None {} }
-  let query = Query { name, receiver, static, qualifier, explicit, dot: dot or request, request, span }
+  let query = Query { name, path, receiver, static, qualifier, explicit, dot: dot or request, request, span }
   var decision = resolve_call(~w, b, query: query, args: input)
   // An explicit trait qualifier chooses the implementation directly
   // when the witness is concrete. Erasing self would lose mutable access.

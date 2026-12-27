@@ -47,7 +47,7 @@ pub obj Prompt {
 }
 
 pub obj World {
-  types: Types, targets: Array<Target>, indices: Dict<String, i32>,
+  types: Types, targets: Array<Target>, monomorphic: Dict<i32, i32>, indices: Dict<String, i32>,
   parents: Array<i32>, current: i32, hinting: bool,
   functions: Array<FunctionView>, tests: Array<TestInfo>,
   witnesses: Array<String>, dispatches: Array<Dispatch>, checked_keys: i32,
@@ -201,17 +201,27 @@ pub fn parameter_type(~types: Types, param: Parameter, {
 
 pub fn register(~w: World, index: i32, { bindings: Dict<String, String>, exports: Array<String> = [] }) -> i32
   let decl = w.types.graph.declarations.at(index)
+  // A declaration index alone identifies a non-specialized call.
+  // Keep the textual key for type arguments and concrete receivers.
+  let plain = decl.generics.names.is_empty() and not bindings.contains("$self")
+  var key = ""
   var args = Array<String>()
-  for name in decl.generics.names:
-    let arg = bindings[name] ?? ""
-    if arg == "":
-      fail(~w.types, decl.span, message: "Cannot infer type argument " + name)
-    args.push(arg)
-  if bindings.contains("$self"):
-    args.push(bindings["$self"] ?? "")
-  let key = decimal(index) + ":" + join_text(args, ",")
-  if w.indices.contains(key):
-    return w.indices[key] ?? -1
+  if plain:
+    let target = w.monomorphic[index] ?? -1
+    if target >= 0:
+      return target
+  else:
+    for name in decl.generics.names:
+      let arg = bindings[name] ?? ""
+      if arg == "":
+        fail(~w.types, decl.span, message: "Cannot infer type argument " + name)
+      args.push(arg)
+    if bindings.contains("$self"):
+      args.push(bindings["$self"] ?? "")
+    key = decimal(index) + ":" + join_text(args, ",")
+    let target = w.indices[key] ?? -1
+    if target >= 0:
+      return target
   // A recursive edge may change specialization. Stop a growing chain
   // before constructing an unbounded family of ever deeper types.
   if decl.generics.names.len() > 0:
@@ -247,7 +257,10 @@ pub fn register(~w: World, index: i32, { bindings: Dict<String, String>, exports
     i += 1
   let target = Target { origin: index, boundary: local_scope(), decl, bindings: scope, params, result: output, exports, state: 0, flow: empty_flow() }
   let id = enqueue(~w, target)
-  w.indices[key] = id
+  if plain:
+    w.monomorphic[index] = id
+  else:
+    w.indices[key] = id
   id
 
 pub fn enqueue(~w: World, target: Target) -> i32

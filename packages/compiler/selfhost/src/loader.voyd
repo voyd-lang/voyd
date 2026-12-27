@@ -2,9 +2,10 @@
 //! locates a package root and reads the requested relative source files.
 use src::module_syntax::{ ModuleSyntax, ParseStats, Reference }
 use src::modules::{
-  Graph, Request, Resolver, add_file, advance, enqueue_paths, finish, resolver
+  Graph, Request, Resolver, add_file, advance, enqueue_paths, finish, resolve_files, resolver
 }
 use src::names::base_name
+use src::parser::Document
 use src::source::{ SourceFile, prefix }
 
 pub obj Lookup { module: String, package_name: String, path: String }
@@ -22,7 +23,15 @@ let stats = Ref(ParseStats { parsed: 0, reused: 0, reused_declarations: 0 })
 
 pub fn parse_stats() -> ParseStats = stats.get()
 
-pub obj LoadedGraph { graph: Graph, unchanged: Array<String> }
+pub obj LoadedGraph { graph: Graph, unchanged: Array<String>, changed: Array<Document> }
+
+/// A closed workspace needs no candidate lookups across the host boundary.
+/// As in a bootstrap build, only the reachable files are parsed.
+pub fn load_workspace(request: Request, library: Array<SourceFile>) -> LoadedGraph
+  var state = resolver(request, library)
+  state.cache.previous = syntax.get()
+  resolve_files(~state)
+  complete(~state)
 
 pub fn load(request: Request, library: Array<SourceFile>): Sources -> LoadedGraph
   var state = resolver(request, library)
@@ -45,6 +54,9 @@ pub fn load(request: Request, library: Array<SourceFile>): Sources -> LoadedGrap
     if state.queue.is_empty():
       break
     paths = advance(~state)
+  complete(~state)
+
+fn complete(~state: Resolver) -> LoadedGraph
   let current = state.cache.current
   let counts = state.cache.stats
   stats.update() do(~last):
@@ -53,7 +65,7 @@ pub fn load(request: Request, library: Array<SourceFile>): Sources -> LoadedGrap
     syntax.update() do(~last):
       last = current
   let graph = finish(~state)
-  LoadedGraph { graph, unchanged: state.cache.unchanged }
+  LoadedGraph { graph, unchanged: state.cache.unchanged, changed: state.cache.changed }
 
 fn candidates(~pending: Array<Lookup>, ~seen: Dict<String, bool>, {
   path: String, state: Resolver

@@ -51,6 +51,71 @@ export const toHost = (ctx: Context, type: string, value: unknown): unknown =>
     direction: "out",
   });
 
+/** Read plain records and arrays directly into their public representation.
+ * Only the bridge supplies these raw references. Other shapes, including
+ * user-defined conversions, use the full checked graph at the same path. */
+export function projectOutput(
+  ctx: Context,
+  type: string,
+  guest: {
+    root: unknown;
+    unpack: (value: unknown) => unknown;
+    array: (value: unknown) => unknown[] | undefined;
+    record: (
+      value: unknown,
+      plan: RecordPlan,
+    ) => Record<string, unknown> | undefined;
+  },
+) {
+  function read(
+    plan: Plan,
+    ref: unknown,
+    { path, depth }: Pick<Cursor, "path" | "depth">,
+  ): unknown {
+    checkDepth(depth, path);
+    if (plan.kind === "primitive")
+      return scalar(plan.scalar, guest.unpack(ref), path);
+    if (plan.kind === "array") {
+      const items = guest.array(ref);
+      if (items) {
+        for (let i = 0; i < items.length; i++) {
+          items[i] = read(plan.element, items[i], {
+            path: `${path}[${i}]`,
+            depth: depth + 1,
+          });
+        }
+        return items;
+      }
+    }
+    if (
+      plan.kind === "record" &&
+      !plan.fields.some((field) => field.optional)
+    ) {
+      const fields = guest.record(ref, plan);
+      if (fields) {
+        for (const field of plan.fields) {
+          fields[field.name] = read(field.type, fields[field.name], {
+            path: fieldPath(path, field.name),
+            depth: depth + 1,
+          });
+        }
+        return fields;
+      }
+    }
+    return convert(ctx, {
+      plan,
+      path,
+      depth,
+      direction: "out",
+      value: guest.unpack(ref),
+    });
+  }
+  return read(planFor(ctx.artifact.types, type), guest.root, {
+    path: "$",
+    depth: 0,
+  });
+}
+
 type Cursor = {
   plan: Plan;
   value: unknown;

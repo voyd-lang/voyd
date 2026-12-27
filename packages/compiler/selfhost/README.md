@@ -72,6 +72,8 @@ Call the guest through the [Voyd host ABI](../../../docs/architecture/wasm-abi.m
 | `compile` | A closed `Request` and runtime bytes | Success flag, Wasm bytes and diagnostics |
 | `compile_project` | Request, runtime bytes and the all-tests flag | Compilation, public host contracts, declarations and sources |
 | `compile_changes` | Same as `compile_project` | Project with declarations for changed files and a list of unchanged files whose declarations the caller already holds |
+| `compile_edits` | Same as `compile_project` | Changes with the declaration counts to retain at both ends of each edited file |
+| `compile_workspace` | Same as `compile_project`, plus a flag indicating whether the caller has the previous index | Same result as `compile_edits` for a closed source tree, with a full index when the flag is false |
 | `inspect_project` | Same as `compile_project` | Checked program, diagnostics and public contracts |
 | `document_project` | Request, runtime bytes and a namespace string | Public [signatures and comments](src/documentation.voyd) by module, with diagnostics |
 
@@ -83,7 +85,9 @@ The [loader](src/loader.voyd) retains [syntax and unresolved references](src/mod
 
 For an edit, the [parser](src/parser.voyd) restarts the [lexer](src/lexer.voyd) at the last unchanged top-level head, including its documentation and UTF-16 position. It reuses earlier declarations and lexes to the end of the file. A lexical error falls back to a full parse to preserve diagnostic precedence. When the new parser reaches a matching declaration boundary in a byte-identical suffix, it can also reuse that suffix if the UTF-16 offsets, line and comments agree. Shifted spans are parsed again. Keeping checkpoints from one original prefix and suffix bounds each edited file to two source buffers even when lexemes are slices. A separate single-document slot serves `parse_file`.
 
-The [SDK](../../sdk/src/selfhost-core.ts) requests `compile_changes` only with the previous successful project's complete declaration index. It reuses frozen entries for matching files, skips removed modules and falls back to a full index when several modules map to one file. Parallel builds lease independent instances. Each call gets new grants. Pass `compilerCache: "none"` to disable the session, or use `npm run bench:incremental` after building to compare fresh, unchanged and edited projects.
+The [SDK](../../sdk/src/selfhost-core.ts) transfers small, closed virtual projects in one call to `compile_workspace`. The resolver visits the same reachable files as the file reader. Disk access, packages, non-module paths and large virtual trees use batched candidate lookups. Each such call gets a new source grant.
+
+Only a complete index from the immediately preceding successful compile can receive edits. The compiler supplies the counts of unchanged declarations at the start and end of each changed file. The SDK keeps those frozen entries, inserts the new middle and drops removed files. Several modules mapping to one file force a full index. Older compilers with `compile_changes` support reuse of whole modules. Parallel builds lease independent instances. Pass `compilerCache: "none"` to disable the session, or use `npm run bench:incremental` after building to compare fresh, unchanged and edited projects.
 
 ## Runtime assembly and linking
 
@@ -117,6 +121,7 @@ The compiler's `optimize` flag enables the Voyd passes. These passes use the [ch
 
 | Decision | Implementation |
 | --- | --- |
+| Replace a direct, argument-free call to a literal before pruning unused functions, preserving measured frames and indirect references | [Reachability](src/reachable.voyd) |
 | Resolve known witnesses, fuse consumed lookups and pops, and lower cursors and ranges | [Witnesses](src/witnesses.voyd), [collections](src/collections.voyd) |
 | Drop unnecessary snapshots across calls and promote unaliased places | [Escape graph](src/snapshots.voyd), [local rewrites](src/optimize.voyd) |
 | Flatten private record flows through branches, loops, calls and multiple results | [Producers](src/aggregate_sources.voyd), [flow](src/aggregate_flow.voyd), [rewriting](src/aggregates.voyd) |
@@ -125,6 +130,8 @@ The compiler's `optimize` flag enables the Voyd passes. These passes use the [ch
 | Specialize callback entry points, compact the reflection image and defer scalar initialization | [Callbacks](src/callback_code.voyd), [metadata](src/metadata.voyd), [linker](src/linker.voyd) |
 
 Direct assignments can use a native field store on an unshared record in a direct cell. The runtime checks ownership after evaluating the right-hand side. Closed records skipped by snapshot traversal, indirect lenses, shared records, other field orders and generic host values use the ordinary update path.
+
+When an exported result might contain records, the [linker](src/linker.voyd) also exposes the runtime's existing `$recordField` accessor. For a matching record type with required fields the [JavaScript host](../../js-host/src/runtime/bridge.ts) reads each field by token, avoiding temporary key and value vectors. Other records, custom conversions and older modules without this accessor still go through the graph reader.
 
 The [SDK](../../sdk/README.md#self-hosted-compiler) selects the final step. `--opt-level voyd` produces the guest's linked bytes. Bootstrap and the standalone Wasmtime compiler use this path. `--opt` and `--opt-level release` also run [Binaryen](../../sdk/src/selfhost/post-link.ts) on those bytes in the host. The linker has already pruned the runtime. Binaryen inlines small helpers and eligible leaf functions, then simplifies locals and removes redundant instructions. Functions with mapped calls and checked failures retain their source frames. The guest can always rebuild itself without a host optimizer.
 

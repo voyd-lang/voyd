@@ -59,7 +59,11 @@ pub fn apply(~w: World, ~b: Body, {
   visibility(~w.types, d, module: b.module, span: span)
   if w.types.diagnostics.len() > 0:
     return dead(span)
-  var inputs = Array<IR>()
+  // Reuse checked parameter types for direct, non-generic calls. Optional
+  // parameters need the unwrapped contextual type at the call site.
+  let plain = signature is None and generics.is_empty() and bindings.is_empty()
+  let target = if plain then: w.monomorphic[chosen.index] ?? -1 else: -1
+  var inputs = Array<IR>(capacity: written.len())
   var loans = Array<Place>()
   var setup = Array<IR>()
   let group_index = pack?.index ?? -1
@@ -83,9 +87,11 @@ pub fn apply(~w: World, ~b: Body, {
       group_value = save(~b, ~setup, value: record)
       if i == written.len():
         break
-    var pos = 0
-    while chosen.positions.at(pos) != i:
-      pos += 1
+    var pos = i
+    if reorder:
+      pos = 0
+      while chosen.positions.at(pos) != i:
+        pos += 1
     let param = params.at(pos)
     if request and i == 0:
       inputs.push(first)
@@ -97,8 +103,12 @@ pub fn apply(~w: World, ~b: Body, {
       return dead(span)
     var value = first
     var expected = ""
-    if param.ty != "" and not has_unknown(param.ty, generics, bindings: bindings):
-      expected = type_for(~w.types, param.ty, module: d.module, span: param.span, bindings: bindings)
+    let infer = param.ty != "" and has_unknown(param.ty, generics, bindings: bindings)
+    if param.ty != "" and not infer:
+      expected = if target >= 0 and not param.optional:
+        w.targets.at(target).params.at(pos)
+      else:
+        type_for(~w.types, param.ty, module: d.module, span: param.span, bindings: bindings)
     // A contextual result may still bind the element type of an empty
     // array. Its shape is enough to test a generic overload here.
     if probe and expected == "" and base_name(param.ty) == "Array" and item.kind == "array" and item.items.is_empty():
@@ -126,7 +136,7 @@ pub fn apply(~w: World, ~b: Body, {
       setup.extend(inputs)
       setup.push(value)
       return sequence(setup, span)
-    if param.ty != "" and has_unknown(param.ty, generics, bindings: bindings):
+    if infer:
       var actual = value.ty
       if param.optional and has_name(["Some", "Optional"], base_name(actual)):
         actual = type_args(actual).at(0)
@@ -193,34 +203,36 @@ pub fn apply(~w: World, ~b: Body, {
     protect_arguments(~setup, b, loans: loans, staged: true)
   else:
     protect_arguments(~inputs, b, loans: loans)
-  var args = Array<IR>()
-  let start = b.vars.len()
-  let module = b.module
-  let scope = b.bindings
-  i = if request then: 1 else: 0
-  while i < params.len():
-    let pos = chosen.positions.at(i)
-    let param = params.at(i)
-    var value = unit(span)
-    if pos >= 0:
-      value = inputs.at(pos)
-    else:
-      if param.optional:
-        value = none_value(~w.types, span)
+  var args = inputs
+  if reorder or request:
+    args = Array<IR>(capacity: params.len())
+    let start = b.vars.len()
+    let module = b.module
+    let scope = b.bindings
+    i = if request then: 1 else: 0
+    while i < params.len():
+      let pos = chosen.positions.at(i)
+      let param = params.at(i)
+      var value = unit(span)
+      if pos >= 0:
+        value = inputs.at(pos)
       else:
-        let ty = parameter_type(~w.types, param, decl: d, bindings: bindings)
-        b.module = d.module
-        b.bindings = bindings
-        value = snapshot(check(~w, ~b, e: param.initial, want: ty))
-      value = save(~b, ~setup, value: value)
-    if reorder:
-      let ty = if param.mutable then: parameter_type(~w.types, param, decl: d, bindings: bindings) else: value.ty
-      b.vars.push(Local { name: param.name, slot: value.slot, ty, mutable: param.mutable, span: param.span })
-    args.push(value)
-    i += 1
-  b.vars.truncate(to: start)
-  b.module = module
-  b.bindings = scope
+        if param.optional:
+          value = none_value(~w.types, span)
+        else:
+          let ty = parameter_type(~w.types, param, decl: d, bindings: bindings)
+          b.module = d.module
+          b.bindings = bindings
+          value = snapshot(check(~w, ~b, e: param.initial, want: ty))
+        value = save(~b, ~setup, value: value)
+      if reorder:
+        let ty = if param.mutable then: parameter_type(~w.types, param, decl: d, bindings: bindings) else: value.ty
+        b.vars.push(Local { name: param.name, slot: value.slot, ty, mutable: param.mutable, span: param.span })
+      args.push(value)
+      i += 1
+    b.vars.truncate(to: start)
+    b.module = module
+    b.bindings = scope
   let intrinsic = attribute(d, "intrinsic")
   let data = bindings["T"] ?? ""
   if (is_codec(intrinsic) or intrinsic == "shape_of") and not check_data(~w, data, op: intrinsic, span: span):
@@ -261,9 +273,9 @@ pub fn apply(~w: World, ~b: Body, {
         op.row = type_args(resolve_row(~w.types, d.row, explicit: true, module: d.module, span: span, bindings: bindings))
       setup.push(op)
     else:
-      let target = register(~w, chosen.index, bindings: bindings)
-      let result = result_type(~w, target)
-      setup.push(ir("call", span, ty: result, slot: target, args: args))
+      let id = if target >= 0 then: target else: register(~w, chosen.index, bindings: bindings)
+      let result = result_type(~w, id)
+      setup.push(ir("call", span, ty: result, slot: id, args: args))
   if not b.flow.handlers.is_empty() and w.types.diagnostics.is_empty():
     track_requests(~w, ~b, value: setup.at(setup.len() - 1))
   if not request and d.result == "~self" and args.len() > 0:

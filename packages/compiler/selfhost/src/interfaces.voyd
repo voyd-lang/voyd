@@ -2,10 +2,10 @@
 //! re-export from a dependency. Provider bindings additionally need unused
 //! operations and overloaded externals, even without a single Wasm entry.
 use src::context::{ World, register }
-use src::modules::{ Graph, declarations, exported_member }
+use src::modules::{ declarations, exported_member }
 use src::operations::{ describe_operation, effect_id }
 use src::source::{ Span, has_name }
-use src::syntax::{ attribute, has_attribute }
+use src::syntax::{ Decl, attribute, has_attribute }
 use src::types::instantiate
 use src::view::Operation
 
@@ -81,11 +81,9 @@ pub obj Declaration {
   span: Span, name_span: Span, visible: bool, hidden: bool, doc: String
 }
 
-pub fn index_declarations(graph: Graph, { skip: Set<String> = Set<String>() }) -> Array<Declaration>
-  var entries = Array<Declaration>()
-  for d in graph.declarations:
-    if skip.contains(d.span.file):
-      continue
+pub fn index_declarations(items: Array<Decl>) -> Array<Declaration>
+  var entries = Array<Declaration>(capacity: items.len())
+  for d in items:
     entries.push(Declaration {
       module: d.module, name: d.name, kind: d.kind, owner: d.owner,
       span: d.span, name_span: d.name_span, visible: d.visible, hidden: d.hidden, doc: d.doc

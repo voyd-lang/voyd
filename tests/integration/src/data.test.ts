@@ -27,6 +27,12 @@ pub obj Node<T> {
 
 pub fn forward(chain: Node<i64>) -> Node<i64> = chain
 
+pub obj Row { __proto__: i32, constructor: String, contents: Bytes }
+
+pub fn rows(contents: Bytes) -> Array<Row>
+  let row = Row { contents, constructor: "value", __proto__: 42 }
+  [row, row]
+
 type Roots = { numbers: Node<i32>, texts: Node<String> }
 
 pub fn graph() -> Shape
@@ -263,6 +269,22 @@ describe.each([false, true])("data through Wasm (optimize=%s)", (optimize) => {
     await expect(
       program.run({ entryName: "forward", args: [chain] }),
     ).resolves.toStrictEqual(chain);
+  });
+
+  it("projects distinct rows with ordinary own keys in declaration order", async () => {
+    const contents = Uint8Array.of(7, 8);
+    const rows = await program.run<{ contents: Uint8Array }[]>({
+      entryName: "rows",
+      args: [contents],
+    });
+    const expected = { ["__proto__"]: 42, constructor: "value", contents };
+    expect(rows).toStrictEqual([expected, expected]);
+    expect(Object.keys(rows[0]!)).toEqual(Object.keys(expected));
+    expect(Object.getPrototypeOf(rows[0]!)).toBe(Object.prototype);
+    expect(rows[0]).not.toBe(rows[1]);
+    rows[0]!.contents[0] = 9;
+    expect(rows[1]!.contents[0]).toBe(7);
+    expect(contents[0]).toBe(7);
   });
 
   it("preserves an adapter contract when equivalent aliases appear in another order", async () => {

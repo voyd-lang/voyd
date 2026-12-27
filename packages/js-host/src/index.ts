@@ -103,7 +103,9 @@ export function createCompilerSession(input: WebAssembly.Module) {
     request: Pick<WasmRunOptions, "args" | "grants"> & {
       entryName:
         | "compile_project"
+        | "compile_workspace"
         | "compile_changes"
+        | "compile_edits"
         | "inspect_project"
         | "document_project"
         | "parse_file"
@@ -251,7 +253,7 @@ async function execute(options: WasmRunOptions, task: Task, machine: Machine) {
         : fromHost(ctx, type, args[i]),
     );
     const raw = await ctx.execute(entryName, signature, inputs);
-    return toHost(ctx, signature.result, raw);
+    return machine.bridge.result(ctx, raw, signature);
   } catch (error) {
     throw located(error, signature.span);
   }

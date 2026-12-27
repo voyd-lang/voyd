@@ -37,7 +37,7 @@ export const loadNodeSources: SourceLoader = (options) => {
         : detectSrcRootForPath(entry)),
   );
   const entryPath = absolute(virtual ? path.resolve(sourceRoot, entry) : entry);
-  const inputs = loadSources({ options, entryPath, sourceRoot });
+  const inputs = loadSources({ options, entryPath, sourceRoot, filesystem });
   const packageRoots = new Set(Object.values(inputs.packages ?? {}));
   const pkgDirs = packageDirectories(options, sourceRoot);
   const resolvePackage = createPackageResolver({

@@ -11,13 +11,13 @@ pub obj ParseStats { parsed: i32, reused: i32, reused_declarations: i32 }
 
 pub obj ParseCache {
   previous: Dict<String, ModuleSyntax>, current: Dict<String, ModuleSyntax>,
-  unchanged: Array<String>, stats: ParseStats
+  unchanged: Array<String>, changed: Array<Document>, stats: ParseStats
 }
 
 pub fn empty_cache() -> ParseCache
   ParseCache {
     previous: Dict<String, ModuleSyntax>(), current: Dict<String, ModuleSyntax>(),
-    unchanged: [], stats: ParseStats { parsed: 0, reused: 0, reused_declarations: 0 }
+    unchanged: [], changed: [], stats: ParseStats { parsed: 0, reused: 0, reused_declarations: 0 }
   }
 
 pub fn module_syntax(~cache: ParseCache, input: SourceFile, { module: String, root: String }) -> ModuleSyntax
@@ -37,6 +37,7 @@ pub fn module_syntax(~cache: ParseCache, input: SourceFile, { module: String, ro
   let parsed = document.parsed
   var paths = Array<Reference>()
   if parsed.diagnostics.is_empty():
+    cache.changed.push(document)
     for d in parsed.declarations:
       if d.kind == "use":
         paths.push(Reference { module: d.module, path: absolute(d.module, d.result, root: root) })
