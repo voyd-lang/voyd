@@ -100,10 +100,16 @@ const checkCase = async (
   });
   expect(run.interactions).toEqual(item.interactions ?? []);
 
-  if (expectation.kind === "panic") {
-    if (run.success) throw new Error(`Expected panic for ${item.id}`);
-    expect(run.trap.name).toBe("VoydPanic");
-    expect(run.trap.message.toLowerCase()).toContain(expectation.reason);
+  if (expectation.kind === "panic" || expectation.kind === "cancelled") {
+    if (run.success)
+      throw new Error(`Expected ${expectation.kind} for ${item.id}`);
+    if (expectation.kind === "cancelled") {
+      expect(run.trap.name).toBe("CancelledRunError");
+    } else {
+      expect(run.trap.name).toBe("VoydPanic");
+      expect(run.trap.message.toLowerCase()).toContain(expectation.reason);
+    }
+    expect(run.trap.suppressed ?? []).toEqual(expectation.suppressed ?? []);
     return;
   }
   if (expectation.kind !== "equals")

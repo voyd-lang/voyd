@@ -4,7 +4,12 @@ import {
   RequestCancellation,
   signalFor,
 } from "./cancellation.js";
-import { CancelledRunError, ExecutionLimitError } from "./errors.js";
+import {
+  CancelledRunError,
+  ExecutionLimitError,
+  VoydPanic,
+  suppress,
+} from "./errors.js";
 import type { Invocation } from "./machine.js";
 import type { RequestGrants, RunStats } from "./options.js";
 import { waitFor } from "./suspension.js";
@@ -12,7 +17,7 @@ import { waitFor } from "./suspension.js";
 export type TaskResult =
   | { kind: "ok"; value: unknown }
   | { kind: "error"; error: unknown }
-  | { kind: "cancel"; reason: unknown };
+  | { kind: "cancel"; reason: unknown; error?: CancelledRunError };
 
 // A scheduled join and publication are separate turns, even when no
 // children remain. Share the already resolved promise across these waits.
@@ -107,7 +112,7 @@ export class TaskGroup {
   }
 
   async run(work: (root: Task) => unknown) {
-    const root = new Task(this, this.cancellation);
+    const root = new Task(this, this.cancellation, true);
     const result = await root.start(work).result;
     if (result.kind !== "ok") this.#detached?.forEach((task) => task.cancel());
     while (this.#detached?.size) {
@@ -115,6 +120,10 @@ export class TaskGroup {
     }
     this.#done = true;
     if (this.#exceeded) throw this.#exceeded;
+    if (result.kind === "cancel" && result.error?.suppressed.length) {
+      if (this.#ended) throw result.error.suppressed[0];
+      throw result.error;
+    }
     if (this.#ended) return this.#ended.value;
     checkCancelled(this.cancellation);
     if (result.kind === "error") throw result.error;
@@ -131,14 +140,20 @@ export class TaskGroup {
     void child.result.then((result) => {
       detached.delete(child);
       if (result.kind !== "error") return;
-      this.failures.push(result.error);
-      try {
-        this.grants.onDetachedFailure?.(result.error);
-      } catch (observerError) {
-        this.failures.push(observerError);
-      }
+      this.report(result.error);
     });
     return child;
+  }
+
+  // A cancelled child has no error payload in the language. Use the
+  // same observation channel as other failures with no live recipient.
+  report(error: unknown) {
+    this.failures.push(error);
+    try {
+      this.grants.onDetachedFailure?.(error);
+    } catch (observerError) {
+      this.failures.push(observerError);
+    }
   }
 }
 
@@ -164,6 +179,7 @@ export class Task {
   constructor(
     readonly group: TaskGroup,
     signal: Cancellation,
+    private readonly root = false,
   ) {
     if (signal instanceof RequestCancellation) this.cancellation = signal;
     else {
@@ -248,9 +264,18 @@ export class Task {
         this.#children.forEach((child) => child.cancel(error));
         await Promise.all([...this.#children].map((child) => child.result));
       } else if (this.#scheduled) await nextTurn;
-      outcome = this.cancellation.aborted
-        ? { kind: "cancel", reason: this.cancellation.reason }
-        : { kind: "error", error };
+      if (this.cancellation.aborted) {
+        const reason = this.cancellation.reason;
+        const cancelled =
+          error instanceof CancelledRunError
+            ? error
+            : new CancelledRunError(reason);
+        if (error instanceof VoydPanic) suppress(cancelled, error);
+        if (!this.root)
+          for (const failure of cancelled.suppressed)
+            this.group.report(failure);
+        outcome = { kind: "cancel", reason, error: cancelled };
+      } else outcome = { kind: "error", error };
     }
 
     if (this.#scheduled) await nextTurn;

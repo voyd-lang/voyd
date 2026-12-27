@@ -125,6 +125,8 @@ From the repository root, use `npm run test:acceptance` for the acceptance suite
 
 ## Handlers
 
+- [`effects.finally`](../../tests/conformance/cases/effects/finally.voyd) checks saved results, early exits, handler scope, abandonment, ordered panics and cooperative cancellation across release waits. The `effects.finally-*` rejections cover outward exits, effect rows, loans, unresolved callbacks and escapes through [tail handlers](../../tests/conformance/cases/effects/finally-tail-chain.voyd), [generic providers](../../tests/conformance/cases/effects/finally-provider.voyd) and [installed implementations](../../tests/conformance/cases/effects/finally-installed.voyd).
+
 - `effects.handlers.lexical-continuations` runs a resumable clause through nested scopes. `effects.overloaded-exit`, `effects.resumed-exit` and `effects.shadowed-exit` ensure a non-returning sibling declaration cannot hide a missing or repeated continuation.
 
 - `effects.generic-operation.callback` exercises one handler for multiple types invoked through a function parameter. `effects.generic-operation.specialized` and `effects.missing-specialization` test specialization-specific interception, forwarding to a scoped value and missing coverage.

@@ -126,6 +126,31 @@ pub fn '$metric.liveFrames'() -> i32 = 42`,
   },
 );
 
+it("preserves cleanup errors and their spans across the worker protocol", async () => {
+  const sdk = await loadSelfHostedCompiler(process.env.VOYD_SELFHOST_COMPILER);
+  const result = await sdk.compile({
+    source: `pub fn main() -> i32
+  try
+    panic("body")
+  finally:
+    panic("release")`,
+  });
+  if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
+  await expect(
+    result.run({ entryName: "main", isolation: "worker" }),
+  ).rejects.toMatchObject({
+    name: "VoydPanic",
+    message: "body",
+    suppressed: [
+      {
+        name: "VoydPanic",
+        message: "release",
+        span: { start: expect.any(Number) },
+      },
+    ],
+  });
+});
+
 it("round-trips unsigned JS values through native lanes and boxed fields", async () => {
   const sdk = await loadSelfHostedCompiler(process.env.VOYD_SELFHOST_COMPILER);
   const result = await sdk.compile({

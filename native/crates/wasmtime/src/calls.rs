@@ -58,7 +58,7 @@ impl Machine for Guest {
     fn begin(&mut self, callback: &Callback, args: &[Value]) -> Result<Outcome<Handle>> {
         callback.check(&self.link.owner)?;
         match &callback.entry {
-            Some(entry) => self.turn(|t| entry.start(t, &callback.closure.captures, args)),
+            Some(entry) => self.transfer(|t| entry.start(t, &callback.closure.captures, args)),
             None => self.apply(&callback.closure, args, callback.input.as_deref()),
         }
     }
@@ -72,7 +72,7 @@ impl Machine for Guest {
     ) -> Result<Outcome<Handle>> {
         callback.check(&self.link.owner)?;
         let entry = callback.entry.as_ref().context("Missing scalar entry")?;
-        self.turn(|t| entry.start_scalars(t, &callback.closure.captures, input))
+        self.transfer(|t| entry.start_scalars(t, &callback.closure.captures, input))
     }
     fn project(&mut self, callback: &Callback, value: Handle) -> Result<Handle> {
         callback.check(&self.link.owner)?;
@@ -102,7 +102,7 @@ impl Machine for Guest {
         self.link.meta.clone()
     }
     fn start(&mut self, entry: &str, args: &[Value]) -> Result<Outcome<Handle>> {
-        self.turn(|t| {
+        self.transfer(|t| {
             let sig = t.meta.entry(entry)?;
             ensure!(
                 args.len() == sig.params.len(),
@@ -146,7 +146,7 @@ impl Machine for Guest {
         args: &[Value],
         input_shape: Option<&str>,
     ) -> Result<Outcome<Handle>> {
-        self.turn(|t| {
+        self.transfer(|t| {
             let sig = t.meta.function(closure.target)?;
             let captures = t.local(&closure.captures)?;
             let n = t.len(captures)? as usize;
@@ -243,7 +243,7 @@ impl Machine for Guest {
         })
     }
     fn fork(&mut self, token: &Handle) -> Result<Outcome<Handle>> {
-        self.turn(|t| {
+        self.transfer(|t| {
             let request = t.local(token)?;
             let value = t.fork(request)?;
             t.outcome(value, true)
@@ -255,7 +255,7 @@ impl Machine for Guest {
         site: usize,
         answer: Reply<Handle>,
     ) -> Result<Outcome<Handle>> {
-        self.turn(|t| {
+        self.transfer(|t| {
             let request = t.local(token)?;
             let site_info = t.meta.site(site)?;
             let ty = &site_info.ty;
@@ -287,6 +287,25 @@ impl Machine for Guest {
             };
             let next = t.resume((request, reply))?;
             t.outcome(next, true)
+        })
+    }
+    fn cancel_after(&mut self, token: &Handle) -> Result<()> {
+        self.turn(|t| {
+            let request = t.local(token)?;
+            t.cancel_after(request)
+        })
+    }
+    fn abandon(&mut self, token: &Handle) -> Result<Outcome<Handle>> {
+        self.transfer(|t| {
+            let request = t.local(token)?;
+            if t.status(request)? == outcome_status::REQUEST {
+                if t.api.abandon.is_some() {
+                    let outcome = t.abandon(request)?;
+                    return t.outcome(outcome, true);
+                }
+                t.cancel(request)?;
+            }
+            Ok(Outcome::Done(Handle::default()))
         })
     }
     fn cancel(&mut self, token: &Handle) -> Result<()> {
@@ -352,6 +371,8 @@ impl Turn<'_> {
                 Ok(Outcome::Waiting {
                     token: handle,
                     site: index,
+                    cleaning: self.api.cleaning.is_some() && self.cleaning(value)? != 0,
+                    failure: None,
                 })
             }
             _ => bail!("Continuation has already been consumed"),

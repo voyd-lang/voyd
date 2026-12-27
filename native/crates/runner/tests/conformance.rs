@@ -63,10 +63,18 @@ async fn check(program: &Program, case: &Value, name: &str) -> Result<()> {
             let trace = trace.clone();
             let end = rule["action"] == "end";
             let value = rule["value"].clone();
+            let cancel = rule["cancelAt"]
+                .as_u64()
+                .map(|at| (grants.cancellation(), at));
             grants.control(ids.into_iter().next().unwrap(), move |args| {
                 trace
                     .borrow_mut()
                     .push(json!({"kind":"effect","args":args,"label":label}));
+                if let Some((token, at)) = &cancel
+                    && trace.borrow().len() as u64 == *at
+                {
+                    token.cancel();
+                }
                 std::future::ready(Ok(if end {
                     Action::End(value.clone())
                 } else {
@@ -78,14 +86,33 @@ async fn check(program: &Program, case: &Value, name: &str) -> Result<()> {
     let runtime = Runtime::new(program.instantiate()?);
     let value = runtime.run(name, &[], grants, None).await;
     let expected = &case["expect"];
-    if expected["kind"] == "panic" {
-        let error = format!("{:#}", value.expect_err("Expected panic"));
-        ensure!(
-            error
-                .to_lowercase()
-                .contains(expected["reason"].as_str().unwrap()),
-            "{error}"
-        );
+    if expected["kind"] == "panic" || expected["kind"] == "cancelled" {
+        let error = value.expect_err("Expected failure");
+        let error = match error.downcast::<voyd_runtime::CleanupFailure>() {
+            Ok(failure) => {
+                let expected = expected["suppressed"]
+                    .as_array()
+                    .context("Unexpected cleanup failure")?;
+                assert_eq!(failure.suppressed.len(), expected.len());
+                for (err, message) in failure.suppressed.iter().zip(expected) {
+                    assert!(format!("{err:#}").contains(message.as_str().unwrap()));
+                }
+                format!("{:#}", failure.primary)
+            }
+            Err(error) => {
+                ensure!(
+                    expected["suppressed"].is_null(),
+                    "Missing cleanup failures: {error:#}"
+                );
+                format!("{error:#}")
+            }
+        };
+        let reason = if expected["kind"] == "cancelled" {
+            "cancelled voyd task"
+        } else {
+            expected["reason"].as_str().unwrap()
+        };
+        ensure!(error.to_lowercase().contains(reason), "{error}");
     } else {
         let value = value?;
         ensure!(

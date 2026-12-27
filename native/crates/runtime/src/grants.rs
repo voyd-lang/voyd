@@ -11,6 +11,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 use voyd_abi::{Metadata, Operation, adapter::Port, data};
 
 #[derive(serde::Deserialize)]
@@ -56,6 +57,7 @@ pub(crate) enum Response {
 #[derive(Clone, Default)]
 pub struct Grants {
     handlers: Rc<HashMap<String, Handler>>,
+    pub(crate) cancellation: Option<CancellationToken>,
     pub adapters: crate::Adapters,
     pub max_tasks: Option<usize>,
     pub max_output_bytes: Option<usize>,
@@ -63,6 +65,12 @@ pub struct Grants {
     pub delegated: bool,
 }
 impl Grants {
+    /// Signal cooperative cancellation without dropping the runtime future.
+    /// Each run gets a child token so a guest exit cannot cancel another run.
+    pub fn cancellation(&mut self) -> CancellationToken {
+        self.cancellation.get_or_insert_default().clone()
+    }
+
     /// A synchronous operation does not yield a scheduling turn.
     pub fn grant_sync(
         &mut self,

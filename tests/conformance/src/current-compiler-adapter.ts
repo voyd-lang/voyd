@@ -5,6 +5,7 @@ import {
   type CompileResult,
   type EffectHandler,
 } from "@voyd-lang/sdk";
+import { CancelledRunError } from "@voyd-lang/sdk/js-host";
 import { loadSelfHostedCompiler } from "@voyd-lang/sdk/selfhost";
 import type {
   ConformanceCompileResult,
@@ -51,6 +52,7 @@ export function createSdkCompilerAdapter(sdk: {
         program: {
           async run({ entryName, host }) {
             const interactions: ConformanceHostInteraction[] = [];
+            const owner = new AbortController();
             try {
               const grants = Object.entries(host?.effects ?? {}).map(
                 ([label, response]) => {
@@ -66,11 +68,20 @@ export function createSdkCompilerAdapter(sdk: {
                     throw new Error("Expected one operation for " + label);
                   return grant.handler(
                     matches[0]!.id,
-                    createEffectHandler({ label, response, interactions }),
+                    createEffectHandler({
+                      label,
+                      response,
+                      interactions,
+                      owner,
+                    }),
                   );
                 },
               );
-              const value = await result.run({ entryName, grants });
+              const value = await result.run({
+                entryName,
+                grants,
+                signal: owner.signal,
+              });
               return { success: true, value, interactions };
             } catch (error) {
               return {
@@ -90,20 +101,28 @@ const createEffectHandler = ({
   label,
   response,
   interactions,
+  owner,
 }: {
+  owner: AbortController;
   label: string;
   response: ConformanceEffectResponse;
   interactions: ConformanceHostInteraction[];
 }): EffectHandler =>
   ((
     control: {
+      signal: AbortSignal;
       resume(value?: unknown): unknown;
       end(value?: unknown): unknown;
     },
     ...args: unknown[]
   ) => {
     interactions.push({ kind: "effect", label, args });
-    return control[response.action](response.value);
+    if (response.cancelAt === interactions.length) {
+      owner.abort("cancelled at host wait");
+      if (control.signal.aborted) return new Promise(() => {});
+    }
+    const answer = control[response.action](response.value);
+    return response.cancelAt === undefined ? answer : Promise.resolve(answer);
   }) as EffectHandler;
 
 export const normalizeRuntimeTrap = (
@@ -111,10 +130,22 @@ export const normalizeRuntimeTrap = (
 ): {
   name: string;
   message: string;
+  suppressed?: string[];
   span?: { file: string; start: number; end: number };
 } => {
-  if (error instanceof VoydPanic) {
-    return { name: error.name, message: error.message, span: error.span };
+  if (error instanceof VoydPanic || error instanceof CancelledRunError) {
+    return {
+      name: error.name,
+      message: error.message,
+      span: error instanceof VoydPanic ? error.span : undefined,
+      ...(error.suppressed.length
+        ? {
+            suppressed: error.suppressed.map((e) =>
+              e instanceof Error ? e.message : String(e),
+            ),
+          }
+        : {}),
+    };
   }
   if (error instanceof WebAssembly.RuntimeError)
     return { name: error.name, message: error.message };

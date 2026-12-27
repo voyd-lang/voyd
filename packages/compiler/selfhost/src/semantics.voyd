@@ -327,7 +327,7 @@ fn lower(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -> IR
     return checked_field(~w.types, source, name: e.name, span: span, module: b.module)
   if kind == "optional":
     return optional_access(~w, ~b, e: e, want: want)
-  if kind == "try" or kind == "with":
+  if kind == "try" or kind == "with" or kind == "finally":
     return handle(~w, ~b, e: e, want: want)
   if kind == "propagate":
     return propagate(~w, ~b, e: e)

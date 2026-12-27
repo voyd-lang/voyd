@@ -42,6 +42,16 @@ export const unsignedExports = {
   "$box.u64": ["i64", "eqref"],
 } as const;
 
+/** Suspendable unwinding is optional. Old modules keep their void cancel
+ * and resetPanic accessors. New modules expose these as one group. */
+export const cleanupExports = {
+  $detach: ["eqref"],
+  $unwindPanic: ["eqref", "eqref"],
+  $abandon: ["eqref", "eqref"],
+  $cleaning: ["eqref", "i32"],
+  $cancelAfter: ["eqref", "void"],
+} as const;
+
 export const valueExports = {
   "$box.bool": ["i32", "eqref"],
   "$box.i32": ["i32", "eqref"],
@@ -89,7 +99,11 @@ export const runtimeExports = {
   ...outcomeExports,
 } as const;
 
-export const hostExports = { ...runtimeExports, ...unsignedExports } as const;
+export const hostExports = {
+  ...runtimeExports,
+  ...unsignedExports,
+  ...cleanupExports,
+} as const;
 
 type Native = {
   i32: number;

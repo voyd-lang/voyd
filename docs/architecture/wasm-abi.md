@@ -73,12 +73,12 @@ A production driver checks each outcome in a loop. A wait can finish immediately
 | `$site(request)` | Index into `artifact.sites`. Inspect `op`, the operation contract, input types, result type and source span. |
 | `$args(request)` | Opaque vector. Read its length with `$len` and each boxed operand with `$at`. |
 | `$resume(request, answer)` | Consume the request and continue until the next outcome. Supply a boxed value for the declared result. |
-| `$cancel(request)` | Consume the request and unwind suspended scopes. No further user instructions run on that stack. |
+| `$cancel(request)` | Hard release of a live request. This skips guest cleanup. For cooperative cancellation use the [cleanup protocol](#failure-and-cleanup) when present. |
 | `$pending(request)` | Count enclosing local resumable clauses for diagnostics. This walks the saved stack. |
 | `$fork(request)` | For a spawn or detach request, start its child once and return the child's first outcome. The parent request stays live until answered with an opaque task handle or cancelled. |
 | `$taskResult(site, status, payload)` | Construct an await result for a completed value, error message or cancellation. The status values are 0, 1 and 2 respectively. |
 
-Keep each handle with its originating instance. A second use or consumption in a different instance traps. An invalid primitive reply traps before consumption, leaving the request available for correction or cancellation. A trap inside resumed user code has already consumed the request. Check the status before cancelling after a failed resume. Never take a request twice. A host that terminates a computation with its own answer must cancel its outstanding request.
+Keep each handle with its originating instance. A second use or consumption in a different instance traps. An invalid primitive reply traps before consumption, leaving the request available for correction or cancellation. A trap inside resumed user code has already consumed the request. Check the status before cancelling after a failed resume. Never take a request twice. A host that terminates a computation with its own answer must dispose of its outstanding request and drive any cleanup to completion.
 
 ## Values and imports
 
@@ -112,7 +112,7 @@ A second optional entry, `artifact.functions[target].request` version 1, separat
 
 1. Use [`requestPlan`](../../packages/lib/src/lib/scalar-entry.ts) with `request.captures`. It uses the scalar traversal above and additionally permits arrays in the input. An element must be a scalar or a fixed tree of required public scalar fields. Its paths start at the element. The element shares the input's 64-node budget. Nested arrays and arrays in results stay on the ordinary ABI.
 2. Read the export names from the entry. For each array, allocate a fresh `$vec(length)` in the same instance. Initialize every zero-based index exactly once with `writers[i](vector, index, ...elementScalars)`. The writer constructs the row in Wasm, including its nested records. Supply an empty vector for an empty array. The embedding owns the vectors only during initialization and relinquishes them when starting the callback.
-3. Call `start(captures, ...scalarInputs, ...vectors)` once. Use the usual outcome protocol for a suspending signature. Service each request under the current request's grants. On cancellation abandon the live request with `$cancel`. A closed entry returns the boxed answer directly.
+3. Call `start(captures, ...scalarInputs, ...vectors)` once. Use the usual outcome protocol for a suspending signature. Service each request under the current request's grants. On cancellation use the [cleanup protocol](#failure-and-cleanup). A closed entry returns the boxed answer directly.
 4. Invoke `project(answer)` exactly once on the final answer. Its native results use the same order as `callback.scalar`. Neither an operation handle nor a cancelled continuation is an answer. A trap, invalid reply or failed projection ends that invocation. Never retry user code through another entry.
 
 The native web host can decode a required JSON body directly into the scalar layout when it is the only request field. It checks the full document, required fields, uniqueness and lane types before writing a vector or calling a handler. A mismatch or an escaped field name goes through the standard JSON parser for decoded-key checks and precise diagnostics. No fallback is allowed after guest execution starts.
@@ -123,7 +123,21 @@ Only the continuation backend defines how to start and resume a suspended comput
 
 ## Failure and cleanup
 
-On a trap, inspect `$panicSite()`. A nonnegative index marks a Voyd panic. Read `$panicMessage()` as a string and use the site's span. Preserve an unmarked engine trap or host exception as such. Call `$resetPanic()` before reentering after a trap or throwing import. This releases active guards, pending initializers and current frames, preserving independently suspended tasks.
+On a trap, inspect `$panicSite()`. A nonnegative index marks a Voyd panic. Read `$panicMessage()` as a string and use the site's span. Preserve an unmarked engine trap or host exception as such. Save the error before clearing the panic state. In a module without cleanup, use `$resetPanic()` before reentry after a trap or throwing import and `$cancel(request)` to abandon a live request.
+
+Modules that need unwindable cleanup supply five optional exports together. Each return from `$abandon`, `$unwindPanic` or `$resume` is an ordinary outcome. Keep the pending failure on the host while servicing further waits.
+
+| Export | Driver action |
+| --- | --- |
+| `$cleaning(request) -> i32` | A nonzero result means this wait belongs to cleanup. Use the same grants with an independent cancellation signal and explicit I/O bounds. |
+| `$abandon(request) -> eqref` | Consume a live body wait on cooperative cancellation or service failure. Drive cleanup from the returned outcome. |
+| `$cancelAfter(request)` | For a cancelled owner and a shielded wait, mark cancellation for delivery after the outermost active cleanup. Answer the current wait normally. |
+| `$detach() -> eqref` | After reading a panic, detach the active stack, keep it rooted and call `$resetPanic()`. Other tasks' parked stacks remain intact. |
+| `$unwindPanic(stack) -> eqref` | When the detached stack is non-null, start or continue unwinding. Repeat the trap protocol if another cleanup panics. |
+
+An armed frame becomes a pending outcome **before** cleanup starts. The stack retains enclosing handlers, remaining finalizers and the point at which to deliver a saved value or exit. Once a failed operation's scope is consumed, release its loans and initializer guards. A handler returning without resuming drives the same unwind up to its own prompt. Synchronous bodies and cleanup use direct branches where possible. A potentially panicking body retains a guard until the saved outcome is ready.
+
+Keep the first panic or cancellation primary and attach any later failures in execution order. The Rust runtime exposes `CleanupFailure` with `primary` and `suppressed`. Signal `Grants::cancellation()` and await the run to drain guest cleanup. Dropping a driver future or terminating the engine is a hard stop.
 
 Instrumentation adds `$metric.*` exports. The live count includes user frames saved in requests. It excludes administrative handler markers. A tail transfer releases the caller after evaluating its operands. The [measurement guide](runtime-values.md) describes the storage counters.
 

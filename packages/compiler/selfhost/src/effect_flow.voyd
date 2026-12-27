@@ -126,7 +126,7 @@ fn step(~frame: Frame, study: Study, { value: IR, read: bool }) -> Value
         frame.slots[i] = item
       i += 1
     return result
-  if kind == "runtime" and (op == "prompt" or op == "with"):
+  if kind == "runtime" and (op == "prompt" or op == "with" or op == "finally"):
     var captures = Array<Array<Value>>()
     for closure in value.args:
       var args = Array<Value>()

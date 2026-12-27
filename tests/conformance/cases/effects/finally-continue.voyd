@@ -1,0 +1,7 @@
+pub fn main() -> i32
+  while true:
+    try
+      break
+    finally:
+      continue
+  42

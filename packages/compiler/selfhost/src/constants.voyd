@@ -38,7 +38,7 @@ fn dependencies(w: World, ~todo: Array<i32>, { value: IR, invoke: bool }) -> voi
       todo.push(value.slot)
     if name == "dispatch":
       todo.extend(w.dispatches.at(value.slot).table.targets)
-    consume = has_name(["invoke", "prompt", "with", "dispatch", "dict_update", "dict_update_or_insert", "ref_update"], name)
+    consume = has_name(["invoke", "prompt", "with", "finally", "dispatch", "dict_update", "dict_update_or_insert", "ref_update"], name)
     if (prefix(name, "dict_") or prefix(name, "set_")) and value.args.len() > 1:
       let key = describe(w.types, value.args.at(1).ty)
       if key.equality >= 0:

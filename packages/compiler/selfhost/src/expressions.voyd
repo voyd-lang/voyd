@@ -446,6 +446,12 @@ fn handled(~p: Cursor, first: Token) -> Expr
   var items = [block(~p, first)]
   while not done(p) and newline(p) and current(p).indent == first.indent and current(p).kind == "word":
     let head = current(p)
+    if at(p, "finally") and (look(p, 1).text == ":" or look(p, 1).line > head.line):
+      // The cleanup is one lexical scope outside all sibling clauses.
+      let inner = if items.len() == 1 and name == "" then: items.at(0) else: node("try", extent(p, first.span), name: name, items: items)
+      advance(~p)
+      let cleanup = if newline(p) then: block(~p, head) else: clause(~p, head)
+      return node("finally", extent(p, first.span), items: [inner, cleanup])
     var trial = p
     let op = path(~trial, value: true)
     if parent(op) == "" or not follows(trial, "("):

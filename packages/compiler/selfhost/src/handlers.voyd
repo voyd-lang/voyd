@@ -20,10 +20,12 @@ use src::source::has_name
 use src::storage_requests::protect
 use src::syntax::Expr
 use src::type_text::type_text
-use src::types::{ describe, fail, type_for }
+use src::types::{ Types, describe, fail, type_for }
 use src::view::{ IR, dead, get_slot, ir, operation, read_place, select, sequence, unit }
 
 pub fn handle(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
+  if e.kind == "finally":
+    return finalized(~w, ~b, e: e, want: want)
   let installing = e.kind == "with"
   var setup = Array<IR>()
   var trait_id = ""
@@ -80,6 +82,50 @@ pub fn handle(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
   setup.push(delimit(~b, prompt, body: fn_view.body))
   sequence(setup, e.span)
 
+// Reuse the same borrowed captures and exit tags as a delimited body.
+// Cleanup always observes the outer scope, even for a returning body.
+fn finalized(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
+  let last = e.items.at(1)
+  check_exits(~w.types, last, loops: 0)
+  if not w.types.diagnostics.is_empty():
+    return dead(e.span)
+  let body = close(~w, ~b, expr: e.items.at(0), params: [], result: want, borrow: true, name: "$protected", delimited: true)
+  if not w.types.diagnostics.is_empty():
+    return dead(e.span)
+  let cleanup = close(~w, ~b, expr: last, params: [], result: "void", borrow: true, name: "$finally", delimited: true)
+  var target = w.functions.at(body.slot)
+  // Cleanup can mutate the original collection before the caller retains
+  // the result. Snapshot at the actual boundary, including early returns.
+  target.body = snapshot(save_exits(target.body))
+  w.functions[body.slot] = target
+  let scope = operation("finally", e.span, ty: target.result, args: [body, cleanup])
+  delimit(~b, scope, body: target.body)
+
+fn save_exits(value: IR) -> IR
+  if value.args.is_empty():
+    return value
+  var node = value
+  node.args = []
+  for child in value.args:
+    let saved = save_exits(child)
+    node.args.push(if value.kind == "runtime" and value.name == "escape" then: snapshot(saved) else: saved)
+  node
+
+// This check also covers unreachable statements. A nested function or
+// handler clause owns its own return, and a nested loop owns its exits.
+fn check_exits(~types: Types, e: Expr, { loops: i32 }) -> void
+  if e.kind == "lambda" or e.kind == "handler":
+    return
+  if e.kind == "return" or e.kind == "propagate" or (loops == 0 and (e.kind == "break" or e.kind == "continue")):
+    let name = if e.kind == "propagate" then: "?" else: e.kind
+    fail(~types, e.span, code: "effect", message: "Cannot exit finally with " + name + ". Handle the outcome inside cleanup")
+    return
+  var i = 0
+  for child in e.items:
+    i += 1
+    let loop = (e.kind == "while" or e.kind == "for") and i == e.items.len()
+    check_exits(~types, child, loops: if loop then: loops + 1 else: loops)
+
 // Materialize only the specializations that reach this particular
 // prompt. A new callback can itself introduce requests or dispatches.
 pub fn expand_handlers(~w: World, rows: Array<Summary>) -> bool
@@ -87,7 +133,7 @@ pub fn expand_handlers(~w: World, rows: Array<Summary>) -> bool
   for row in rows:
     for need in row.needs:
       let operation_id = need.effect.operation
-      if operation_id == "":
+      if operation_id == "" or need.prompt < 0:
         continue
       let index = need.prompt
       var site = w.prompts.at(index)
@@ -212,6 +258,7 @@ fn delimit(~b: Body, prompt: IR, { body: IR }) -> IR
   let saved = save(~b, ~steps, value: raw)
   var result = operation("escape_value", span, ty: prompt.ty, args: [saved])
   var scoped = false
+  var outward = Array<String>()
   for kind in ["return", "break", "continue"]:
     let ty = escape_type(body, kind)
     if ty == "":
@@ -228,10 +275,16 @@ fn delimit(~b: Body, prompt: IR, { body: IR }) -> IR
     else:
       if b.loops == 0:
         exit = operation("escape", span, ty: "never", labels: [kind])
+    if exit.kind == "runtime":
+      outward.push(kind)
     result = select(test, span, yes: exit, no: result, ty: prompt.ty)
   if not scoped:
     return prompt
   steps.push(result)
+  if prompt.name == "finally":
+    // Retain the lexical destination when direct lowering bypasses
+    // the boxed outcome and its tests.
+    return ir("block", span, ty: prompt.ty, name: "cleanup_exits", args: steps, labels: outward)
   sequence(steps, span)
 
 pub fn finish_installations(~w: World) -> void

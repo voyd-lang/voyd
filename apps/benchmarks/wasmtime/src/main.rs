@@ -15,7 +15,7 @@ fn main() -> Result<()> {
         "assemble" if args.len() == 3 => std::fs::write(&args[2], wat::parse_file(&args[1])?)?,
         "http" if args.len() == 5 || args.len() == 6 => http::run(&args[1..])?,
         "engine" if args.len() >= 7 => engines::run(&args[1..])?,
-        "scalar" if args.len() == 5 => scalar(&args[1..])?,
+        "scalar" if args.len() == 5 || args.len() == 6 => scalar(&args[1..])?,
         _ => anyhow::bail!("expected assemble, http, scalar or engine"),
     }
     Ok(())
@@ -27,8 +27,15 @@ fn scalar(args: &[String]) -> Result<()> {
     let engine = engine("copying")?;
     let module = Module::from_file(&engine, &args[0])?;
     let mut store = Store::new(&engine, ());
-    let instance = Instance::new(&mut store, &module, &[])?;
-    let exec = instance.get_typed_func::<i32, i32>(&mut store, &args[1])?;
+    // An optional Wasm-to-Wasm driver supplies deterministic replies.
+    // The application still owns every allocation counter.
+    let (instance, entry) = if let Some(path) = args.get(4) {
+        instantiate(&mut store, &module, &Module::from_file(&engine, path)?)?
+    } else {
+        let app = Instance::new(&mut store, &module, &[])?;
+        (app, app)
+    };
+    let exec = entry.get_typed_func::<i32, i32>(&mut store, &args[1])?;
     let n = args[2].parse::<i32>()?;
     let mut samples = vec![];
     let mut sums = vec![];

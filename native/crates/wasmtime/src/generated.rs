@@ -56,4 +56,9 @@ bindings! {
     task_result: "$taskResult", (i32, i32, Local) => Local;
     box_u32: "$box.u32", i32 => Local;
     box_u64: "$box.u64", i64 => Local;
+    detach: "$detach", () => Local;
+    unwind_panic: "$unwindPanic", Local => Local;
+    abandon: "$abandon", Local => Local;
+    cleaning: "$cleaning", Local => i32;
+    cancel_after: "$cancelAfter", Local => ();
 }

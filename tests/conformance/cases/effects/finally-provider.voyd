@@ -1,0 +1,17 @@
+trait Stop
+  resume fn stop(self) -> i32
+
+trait Database
+  fn release(self) -> i32
+
+fn scope<T>(f: fn() -> T) -> i32
+  try
+    try
+      42
+    finally:
+      f()
+  Database::release(tail):
+    tail(Stop::stop())
+
+pub fn main(): Stop -> i32
+  scope(() => Database::release())

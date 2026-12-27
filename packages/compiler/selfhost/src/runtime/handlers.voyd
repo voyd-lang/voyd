@@ -273,46 +273,47 @@ pub fn define_handlers(~m: Module) -> void
     ]
   )
 
-  define(~m, "finishClause",
-    params: [slot("k", "eqref")],
-    results: ["eqref"],
-    locals: [slot("token", "?Token"), slot("next", "eqref")],
-    body: [
-      assign("token", call("token", [call("env", [local("k")])])),
-      when_true(field("Token", "used", of: local("token")), [give(call("parent", [local("k")]))]),
-      assign("next", call("parent", [field("Token", "prompt", of: local("token"))])),
-      call("abandonClause", [local("k")]),
-      call("unwind", [call("parent", [local("k")]), local("next")]),
-      local("next")
-    ]
-  )
+  for cleanup in [false, true]:
+    define(~m, if cleanup then: "finishClause" + ".cleanup" else: "finishClause",
+      params: [slot("k", "eqref")],
+      results: ["eqref"],
+      locals: [slot("token", "?Token"), slot("next", "eqref")],
+      body: [
+        assign("token", call("token", [call("env", [local("k")])])),
+        when_true(field("Token", "used", of: local("token")), [give(call("parent", [local("k")]))]),
+        assign("next", call("parent", [field("Token", "prompt", of: local("token"))])),
+        call("abandonClause", [local("k")]),
+        measured(not cleanup, call("unwind", [call("parent", [local("k")]), local("next")])),
+        local("next")
+      ]
+    )
 
-  define(~m, rt_control("escape"),
-    params: [slot("s", "i32"), slot("a", "eqref"), slot("k", "eqref")],
-    results: ["eqref"],
-    locals: [slot("p", "eqref"), slot("next", "eqref"), slot("value", "eqref")],
-    body: [
-      assign("p", call("handlers", [local("k")])),
-      block("found",
-        [
-          repeat("lookup",
-            [
-              when_true(is_null(local("p")), [trap()]),
-              jump_if("found", i32_eq(call("siteName", [call("pc", [local("p")])]), token("delimited"))),
-              assign("p", call("outer", [local("p")])),
-              jump("lookup")
-            ]
-          )
-        ]
-      ),
-      assign("next", field("Delimiter", "exit", of: call("delimiter", [local("p")]))),
-      call("unwind", [local("k"), local("next")]),
-      when_true(call(rt_len(), [local("a")]), [assign("value", call(rt_at(), [local("a"), num(0)]))]),
-      tail_call(rt_resume_state(),
-        [local("next"), call("obj", [num(kind_escape), call("siteName", [local("s")]), local("value")])]
-      )
-    ]
-  )
+  for cleanup in [false, true]:
+    define(~m, if cleanup then: rt_control("escape") + ".cleanup" else: rt_control("escape"),
+      params: [slot("s", "i32"), slot("a", "eqref"), slot("k", "eqref")],
+      results: ["eqref"],
+      locals: [slot("p", "eqref"), slot("next", "eqref"), slot("value", "eqref")],
+      body: [
+        assign("p", call("handlers", [local("k")])),
+        block("found",
+          [
+            repeat("lookup",
+              [
+                when_true(is_null(local("p")), [trap()]),
+                jump_if("found", i32_eq(call("siteName", [call("pc", [local("p")])]), token("delimited"))),
+                assign("p", call("outer", [local("p")])),
+                jump("lookup")
+              ]
+            )
+          ]
+        ),
+        assign("next", field("Delimiter", "exit", of: call("delimiter", [local("p")]))),
+        measured(not cleanup, call("unwind", [local("k"), local("next")])),
+        when_true(call(rt_len(), [local("a")]), [assign("value", call(rt_at(), [local("a"), num(0)]))]),
+        assign("value", call("obj", [num(kind_escape), call("siteName", [local("s")]), local("value")])),
+        if cleanup then: tail_call("unwindTo", [local("k"), local("next"), local("value")]) else: tail_call(rt_resume_state(), [local("next"), local("value")])
+      ]
+    )
 
   define(~m, rt_operation("is_escape"),
     params: [slot("s", "i32"), slot("a", "eqref")],

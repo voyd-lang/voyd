@@ -16,6 +16,8 @@ export type ConformanceCompileRequest = {
 
 export type ConformanceEffectResponse = {
   action: "resume" | "end";
+  /** Cancel the invocation while this one-based interaction is pending. */
+  cancelAt?: number;
   value?: unknown;
 };
 
@@ -37,7 +39,7 @@ export type ConformanceRunResult =
     }
   | {
       success: false;
-      trap: { name: string; message: string };
+      trap: { name: string; message: string; suppressed?: string[] };
       interactions: ConformanceHostInteraction[];
     };
 

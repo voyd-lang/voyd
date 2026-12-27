@@ -1,0 +1,131 @@
+//! A lexical cleanup needs a continuation only if either arm can wait.
+//! Inline the borrowed body and save the pending value before branching.
+//! For a potentially trapping body, arm a panic-only cleanup and disarm
+//! it before the ordinary call. A panic in cleanup then sees its parent.
+use src::optimize::promote_locals
+use src::source::has_name
+use src::view::{ FunctionView, IR, ProgramCodegenView, dead, get_slot, ir, operation, sequence, set_slot, unit }
+use src::wasm::has_value
+
+pub fn lower_cleanup(~view: ProgramCodegenView, waits: Array<bool>, { scopes: Array<i32> }) -> void
+  // A borrowed block has one lexical owner and is enqueued after it.
+  // Rewrite inner scopes before copying their body into an outer one.
+  var i = scopes.len()
+  while i > 0:
+    i -= 1
+    let index = scopes.at(i)
+    var f = view.functions.at(index)
+    let body = rewrite(~view, ~f, value: f.body, waits: waits)
+    f.body = body
+    view.functions[index] = promote_locals(f, functions: [], wrappers: Set<i32>(), local_arrays: false)
+
+fn rewrite(~view: ProgramCodegenView, ~f: FunctionView, { value: IR, waits: Array<bool> }) -> IR
+  let exits = value.kind == "block" and value.name == "cleanup_exits"
+  if exits or (value.kind == "runtime" and value.name == "finally"):
+    let scope = if exits then: value.args.at(0).args.at(0) else: value
+    let body = scope.args.at(0)
+    let cleanup = scope.args.at(1)
+    if waits.at(body.slot) or waits.at(cleanup.slot):
+      return value
+    var steps = Array<IR>()
+    let target = view.functions.at(body.slot)
+    let frame = bind(~f, ~steps, closure: body, target: target)
+    let guard = can_panic(target.body)
+    var action = unit(value.span)
+    if guard or exits:
+      // Evaluate snapshots once at scope entry. Both paths share them.
+      var saved = cleanup
+      saved.args = capture(~f, ~steps, cleanup)
+      if guard:
+        steps.push(operation("guard_finally", value.span, ty: "void", args: [saved]))
+      action = ir("call", cleanup.span, slot: cleanup.slot, args: saved.args)
+      if guard:
+        action = sequence([operation("leave_finally", value.span, ty: "void"), action], value.span)
+    else:
+      let handler = view.functions.at(cleanup.slot)
+      let binding = bind(~f, ~steps, closure: cleanup, target: handler)
+      action = substitute(~f, handler.body, binding: binding, cleanup: unit(value.span), outward: [])
+    let content = substitute(~f, target.body, binding: frame, cleanup: action, outward: value.labels)
+    if exits:
+      // Its outward transfers are meaningful only in the owning function.
+      var unused = target
+      unused.body = dead(target.span)
+      unused.locals = []
+      view.functions[body.slot] = unused
+    steps.push(finish(~f, content, cleanup: action))
+    var result = sequence(steps, value.span)
+    result.ty = value.ty
+    return result
+  if value.args.is_empty():
+    return value
+  var node = value
+  node.args = []
+  for arg in value.args:
+    node.args.push(rewrite(~view, ~f, value: arg, waits: waits))
+  node
+
+obj Binding { captures: Array<IR>, offset: i32 }
+
+fn bind(~f: FunctionView, ~steps: Array<IR>, { closure: IR, target: FunctionView }) -> Binding
+  let captures = capture(~f, ~steps, closure)
+  let offset = f.params.len() + f.locals.len() - captures.len()
+  f.locals.extend(target.locals)
+  Binding { captures, offset }
+
+fn capture(~f: FunctionView, ~steps: Array<IR>, closure: IR) -> Array<IR>
+  var captures = Array<IR>()
+  for arg in closure.args:
+    if arg.kind == "get":
+      captures.push(arg)
+    else:
+      let slot = f.params.len() + f.locals.len()
+      f.locals.push(arg.ty)
+      steps.push(set_slot(slot, arg))
+      captures.push(get_slot(arg.span, slot, ty: arg.ty))
+  captures
+
+fn substitute(~f: FunctionView, value: IR, { binding: Binding, cleanup: IR, outward: Array<String> }) -> IR
+  var node = value
+  if value.kind == "get" or value.kind == "set":
+    if value.slot < binding.captures.len():
+      return binding.captures.at(value.slot)
+    node.slot += binding.offset
+  node.args = []
+  for arg in value.args:
+    node.args.push(substitute(~f, arg, binding: binding, cleanup: cleanup, outward: outward))
+  if value.kind == "runtime" and value.name == "escape":
+    let label = value.labels.at(0)
+    if not has_name(outward, label):
+      node = ir(label, value.span, ty: "never", args: node.args)
+    if node.args.is_empty():
+      return sequence([cleanup, node], value.span)
+    node.args = [finish(~f, node.args.at(0), cleanup: cleanup)]
+  node
+
+fn finish(~f: FunctionView, body: IR, { cleanup: IR }) -> IR
+  if body.ty == "never":
+    return body
+  if not has_value(body.ty):
+    return sequence([body, cleanup], body.span)
+  let slot = f.params.len() + f.locals.len()
+  f.locals.push(body.ty)
+  sequence([set_slot(slot, body), cleanup, get_slot(body.span, slot, ty: body.ty)], body.span)
+
+// Be conservative about arithmetic, bounds, calls and unknown operations.
+// Ordinary movement between known locals cannot raise a Voyd panic.
+fn can_panic(value: IR) -> bool
+  let kind = value.kind
+  if kind == "runtime":
+    if not has_name(["escape", "read", "write", "cell", "copy"], value.name):
+      return true
+  else:
+    if kind == "binary":
+      if not has_name(["==", "!=", "<", ">", "<=", ">="], value.name):
+        return true
+    else:
+      if not has_name(["literal", "get", "set", "if", "block", "while", "break", "continue"], kind):
+        return true
+  for arg in value.args:
+    if can_panic(arg):
+      return true
+  false

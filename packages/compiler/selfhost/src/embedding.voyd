@@ -54,6 +54,9 @@ pub fn embedding(m: Metadata, view: ProgramCodegenView) -> Surface
     if info.reader >= 0 or info.writer >= 0:
       callbacks = true
   for site in m.sites:
+    if site.op == "finally" or site.op == "guard_finally":
+      groups["cleanup"] = true
+      outcomes = true
     if site.op == "external":
       values = true
       if view.operations.at(site.request).effects.is_empty():

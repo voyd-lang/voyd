@@ -19,6 +19,14 @@ pub fn parameter(name: String, span: Span, { ty: String, mutable: bool = false }
 pub fn references(expr: Expr, key: String) -> bool
   if expr.kind == "name":
     return expr.name == key
+  if expr.kind == "handler":
+    // The nested clause owns its handle and parameters.
+    var i = 0
+    while i + 1 < expr.items.len():
+      if expr.items.at(i).name == key:
+        return false
+      i += 1
+    return references(expr.items.at(i), key)
   if expr.kind == "block":
     for item in expr.items:
       if references(item, key):
@@ -122,6 +130,9 @@ pub fn close(~w: World, ~b: Body, {
     if has_name(seen, local.name) or not references(expr, local.name):
       continue
     seen.push(local.name)
+    if name == "$finally" and (base_name(local.ty) == "#resume" or base_name(local.ty) == "#tail"):
+      fail(~w.types, expr.span, code: "effect", message: "Cannot use an outer continuation in finally")
+      return dead(expr.span)
     if not borrow and local.mutable and local.slot < b.params and w.current >= 0 and w.targets.at(w.current).origin >= 0:
       fail(~w.types, expr.span, code: "access", message: "A closure cannot capture mutable access to " + local.name)
     let mutable = local.mutable and borrow

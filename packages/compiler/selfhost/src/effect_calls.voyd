@@ -15,7 +15,10 @@ use src::type_text::type_text
 use src::types::{ Types, describe }
 use src::view::IR
 
-pub obj Study { world: World, summaries: Array<Summary>, callbacks: Set<String>, scoped: bool }
+pub obj Study {
+  world: World, summaries: Array<Summary>, callbacks: Set<String>, scoped: bool,
+  cleanup: bool, resolved: Array<Need>
+}
 
 pub fn instantiated(summary: Summary, inputs: Array<Value>) -> Summary
   var result = summary
@@ -24,7 +27,7 @@ pub fn instantiated(summary: Summary, inputs: Array<Value>) -> Summary
   for item in summary.needs:
     if item.effect.input >= 0:
       for effect in specialize(item.effect, inputs):
-        result.needs.push(Need { prompt: item.prompt, effect })
+        result.needs.push(Need { prompt: item.prompt, effect, original: item.original })
   result.events = []
   result.accesses = []
   for access in summary.accesses:
@@ -75,7 +78,21 @@ pub fn call_target(~frame: Frame, study: Study, {
   result
 
 pub fn callback(~frame: Frame, study: Study, { value: IR, inputs: Array<Value> }) -> Value
-  let summary = instantiated(study.summaries.at(value.slot), inputs)
+  let callee = study.summaries.at(value.slot)
+  var summary = instantiated(callee, inputs)
+  // Explicit parameters of a first-class function are not captures.
+  // Keep their cleanup obligations when the target becomes opaque.
+  if study.cleanup:
+    for event in callee.events:
+      if event.effect.cleanup != "" and event.effect.input >= inputs.len():
+        var unknown = event
+        unknown.effect.input = -1
+        summary.events.push(unknown)
+    for need in callee.needs:
+      if need.effect.input >= inputs.len():
+        var unknown = need
+        unknown.effect.input = -1
+        summary.needs.push(unknown)
   for need in summary.needs:
     record_need(~frame, need)
   var result = temporary(value.span)
@@ -83,7 +100,14 @@ pub fn callback(~frame: Frame, study: Study, { value: IR, inputs: Array<Value> }
   if target.decl.explicit_row:
     let row = declared_row(study.world.types.graph, target.decl, bindings: target.bindings)
     for effect in row:
-      if effect != "open":
+      // As for direct calls, a known operation satisfies its row. Adding
+      // the whole trait here would also invent unrelated resumable calls.
+      var found = false
+      for event in summary.events:
+        if event.effect.trait_id == effect:
+          found = true
+          break
+      if effect != "open" and not found:
         include(~result.sources, [concrete(effect)])
   for event in summary.events:
     include(~result.sources, [event.effect])

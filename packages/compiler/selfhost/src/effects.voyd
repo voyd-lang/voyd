@@ -7,6 +7,7 @@ use src::context::{ Target, World }
 use src::contracts::requirement_scope
 use src::effect_calls::Study
 use src::effect_flow::summarize
+use src::effect_scopes::unsafe_cleanup
 use src::effect_values::{ Summary, callback_types, empty_summary }
 use src::handlers::expand_handlers
 use src::modules::{ Graph, resolve, type_index }
@@ -60,6 +61,16 @@ pub fn verify_effects(~w: World, verified: Array<Summary>) -> Array<Summary>
     let result = study.summaries.at(i)
     let target = w.targets.at(i)
     var fn_view = w.functions.at(i)
+    // Private callback parameters become concrete at their callers.
+    // Public parameters must also be safe for arbitrary host inputs.
+    for event in result.events:
+      let effect = event.effect
+      if effect.cleanup == "" or (effect.input >= 0 and target.exports.is_empty()):
+        continue
+      let problem = unsafe_cleanup(w, effect)
+      if problem != "":
+        fail(~w.types, event.span, code: "effect", message: problem)
+        return []
     fn_view.effects = checked_row(~w.types, target, summary: result)
     w.functions[i] = fn_view
   study.summaries
@@ -111,7 +122,13 @@ fn infer(w: World, ids: Array<i32>, {
   callbacks: Set<String>, prior: Array<Summary> = [], dependencies: Array<Edge> = [],
   complete: bool = false, scoped: bool = true
 }) -> Optional<Study>
-  var study = Study { world: w, summaries: prior, callbacks, scoped }
+  var cleanup = false
+  if complete:
+    for target in w.targets:
+      if target.decl.name == "$finally":
+        cleanup = true
+        break
+  var study = Study { world: w, summaries: prior, callbacks, scoped, cleanup, resolved: [] }
   while study.summaries.len() < w.functions.len():
     study.summaries.push(empty_summary())
   var pass = 0
@@ -124,7 +141,13 @@ fn infer(w: World, ids: Array<i32>, {
         study.summaries[i] = summary
         changed.insert(i)
     if changed.is_empty():
-      return Some { value: study }
+      // A callback may reach a handler through another function. Resolve
+      // its operation at the caller, then follow the supplying clause at
+      // the original prompt. Grow only at a fixed point, never from a
+      // provisional overestimate of a callback's row.
+      if not cleanup or not scoped or not resolve_inputs(~study):
+        return Some { value: study }
+      pending = ids
     // In a closed direct graph, calls, constants and closure creation
     // are the only consumers of another summary. Keep the original order
     // within a round. Partial graphs and handler scopes use full rounds.
@@ -141,10 +164,26 @@ fn infer(w: World, ids: Array<i32>, {
     if pass > ids.len() * 3 + 16:
       return None {}
 
+fn resolve_inputs(~study: Study) -> bool
+  let before = study.resolved.len()
+  var i = -1
+  for summary in study.summaries:
+    i += 1
+    for item in summary.needs:
+      if item.original.input < 0:
+        continue
+      if item.effect.input >= 0 and study.world.targets.at(i).exports.is_empty():
+        continue
+      if not study.resolved.contains(item):
+        study.resolved.push(item)
+  study.resolved.len() > before
+
 fn needs_analysis(w: World) -> bool
   if w.requests.len() > 0 or w.prompts.len() > 0:
     return true
   for target in w.targets:
+    if target.decl.name == "$finally":
+      return true
     let row = target.decl.row
     if not row.is_empty() and row.at(0) != "#open":
       return true

@@ -32,6 +32,48 @@ impl std::fmt::Display for InvalidInput {
 }
 impl std::error::Error for InvalidInput {}
 
+/// Preserve the initiating failure and the order of subsequent panics.
+#[derive(Debug)]
+pub struct CleanupFailure {
+    pub primary: anyhow::Error,
+    pub suppressed: Vec<anyhow::Error>,
+}
+
+impl std::fmt::Display for CleanupFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:#}", self.primary)?;
+        for failure in &self.suppressed {
+            write!(f, "\nDuring finally: {failure:#}")?;
+        }
+        Ok(())
+    }
+}
+impl std::error::Error for CleanupFailure {}
+
+pub fn suppress(primary: anyhow::Error, next: anyhow::Error) -> anyhow::Error {
+    let mut failure = primary
+        .downcast::<CleanupFailure>()
+        .unwrap_or_else(|primary| CleanupFailure {
+            primary,
+            suppressed: Vec::new(),
+        });
+    match next.downcast::<CleanupFailure>() {
+        Ok(more) => {
+            failure.suppressed.push(more.primary);
+            failure.suppressed.extend(more.suppressed);
+        }
+        Err(error) => failure.suppressed.push(error),
+    }
+    failure.into()
+}
+
+fn remember(failure: &mut Option<anyhow::Error>, error: anyhow::Error) {
+    *failure = Some(match failure.take() {
+        Some(first) => suppress(first, error),
+        None => error,
+    });
+}
+
 pub(crate) enum Exit<V> {
     Done(V),
     Ended(Value),
@@ -81,6 +123,13 @@ impl<M: Machine> Runtime<M> {
         grants: Grants,
         services: Option<Rc<dyn Primitives<M>>>,
     ) -> Result<Value> {
+        ensure!(
+            !grants
+                .cancellation
+                .as_ref()
+                .is_some_and(|token| token.is_cancelled()),
+            "Cancelled Voyd task"
+        );
         let result = &self.metadata.entry(entry)?.result;
         let runtime = self.scoped(&grants);
         let first = runtime.turn(|m| m.start(entry, args))?;
@@ -156,23 +205,64 @@ impl<M: Machine> Context<M> {
     }
 
     pub(crate) async fn drive(&self, mut step: Outcome<M::Handle>) -> Result<M::Handle> {
+        let mut primary = None;
         loop {
-            let (token, index) = match step {
-                Outcome::Done(v) => return Ok(v),
-                Outcome::Waiting { token, site } => (token, site),
+            let (token, index, cleaning) = match step {
+                Outcome::Done(v) => {
+                    return match primary {
+                        Some(error) => Err(error),
+                        None => Ok(v),
+                    };
+                }
+                Outcome::Waiting {
+                    token,
+                    site,
+                    cleaning,
+                    failure,
+                } => {
+                    if let Some(error) = failure {
+                        remember(&mut primary, error);
+                    }
+                    (token, site, cleaning)
+                }
             };
             let mut pending = Pending {
                 runtime: &self.runtime,
                 token: Some(&token),
             };
             let site = self.runtime.metadata.site(index)?;
-            let reply = self
-                .service(index, site, &token)
-                .await
-                .with_context(|| format!("{} at {}", site.op, site.span))?;
-            ensure!(!self.task.cancel.is_cancelled(), "Cancelled Voyd task");
-            step = self.runtime.turn(|m| m.resume(&token, index, reply))?;
+            // Cancel only the platform wait. Dropping the entire driver
+            // here would also discard cleanup and its next suspension.
+            let cancel = &self.task.cancel;
+            let reply = if cleaning {
+                self.service(index, site, &token).await
+            } else {
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => Err(anyhow::anyhow!("Cancelled Voyd task")),
+                    reply = self.service(index, site, &token) => reply,
+                }
+            };
+            let reply = reply.with_context(|| format!("{} at {}", site.op, site.span));
+            if cleaning && cancel.is_cancelled() {
+                primary.get_or_insert_with(|| anyhow::anyhow!("Cancelled Voyd task"));
+                self.runtime.turn(|m| m.cancel_after(&token))?;
+            }
+            let next = reply.and_then(|answer| {
+                ensure!(cleaning || !cancel.is_cancelled(), "Cancelled Voyd task");
+                self.runtime.turn(|m| m.resume(&token, index, answer))
+            });
             pending.token = None;
+            step = match next {
+                Ok(next) => next,
+                Err(error) => {
+                    remember(&mut primary, error);
+                    match self.runtime.turn(|m| m.abandon(&token)) {
+                        Ok(next) => next,
+                        Err(error) => return Err(suppress(primary.unwrap(), error)),
+                    }
+                }
+            };
         }
     }
 
@@ -198,7 +288,6 @@ impl<M: Machine> Context<M> {
                 answer
             }
         };
-        ensure!(!self.task.cancel.is_cancelled(), "Cancelled Voyd task");
         Ok(match action? {
             Action::Resume(v) => v,
             Action::End(v) => {

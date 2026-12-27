@@ -13,7 +13,7 @@ const sdk = await fixtureCompiler();
 const builds = [];
 for (const suite of loadConformanceManifest().suites) {
   const cases = suite.cases.filter(({ expect }) =>
-    ["equals", "panic"].includes(expect.kind),
+    ["equals", "panic", "cancelled"].includes(expect.kind),
   );
   if (!cases.length) continue;
   for (const mode of suite.modes) {

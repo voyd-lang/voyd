@@ -325,6 +325,829 @@
       ]
     },
     {
+      "id": "effects.finally",
+      "entry": "cases/effects/finally.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.finally.normal",
+          "title": "the saved value precedes restoration",
+          "entryName": "normal",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.finally.early-return",
+          "title": "an outward return preserves the value computed in the scope",
+          "entryName": "early_return",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.finally.loops",
+          "title": "outward break and continue run cleanup and local loop exits stay local",
+          "entryName": "loops",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.finally.propagation",
+          "title": "propagating a failure preserves its payload through cleanup",
+          "entryName": "propagation",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.finally.abandoned",
+          "title": "a declined resumption restores nested scopes once in reverse order",
+          "entryName": "abandoned",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.finally.local-handler",
+          "title": "a handler inside cleanup can finish early even through a callback",
+          "entryName": "local_handler",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.finally.visibility",
+          "title": "cleanup can use enclosing handlers and cannot see the enclosed one",
+          "entryName": "visibility",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.finally.failed-release",
+          "title": "a suspended tail release can return Err without replacing a body Err",
+          "entryName": "failed_release",
+          "host": {
+            "effects": {
+              "Resource::step": {
+                "action": "resume",
+                "value": 14
+              }
+            }
+          },
+          "interactions": [
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                1
+              ]
+            },
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                2
+              ]
+            },
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                3
+              ]
+            }
+          ],
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.finally.cancel-body",
+          "title": "cancelling the suspended body awaits all finalizers",
+          "entryName": "cancel_body",
+          "host": {
+            "effects": {
+              "Resource::step": {
+                "action": "resume",
+                "value": 14
+              }
+            }
+          },
+          "interactions": [
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                1
+              ]
+            },
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                2
+              ]
+            },
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                3
+              ]
+            }
+          ],
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "effects.finally.cancel-cleanup",
+          "title": "cancellation during suspended cleanup skips later body work",
+          "entryName": "cancel_cleanup",
+          "host": {
+            "effects": {
+              "Resource::step": {
+                "action": "resume",
+                "value": 14
+              }
+            }
+          },
+          "interactions": [
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                1
+              ]
+            },
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                2
+              ]
+            },
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                3
+              ]
+            }
+          ],
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "effects.finally.body-panic",
+          "title": "a body panic survives suspended cleanup",
+          "entryName": "body_panic",
+          "host": {
+            "effects": {
+              "Resource::step": {
+                "action": "resume",
+                "value": 14
+              }
+            }
+          },
+          "interactions": [
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                1
+              ]
+            },
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                2
+              ]
+            },
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                3
+              ]
+            }
+          ],
+          "expect": {
+            "kind": "panic",
+            "reason": "body failure"
+          }
+        },
+        {
+          "id": "effects.finally.cleanup-panic",
+          "title": "a cleanup panic replaces an ordinary result and outer cleanup runs",
+          "entryName": "cleanup_panic",
+          "host": {
+            "effects": {
+              "Resource::step": {
+                "action": "resume",
+                "value": 14
+              }
+            }
+          },
+          "interactions": [
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                1
+              ]
+            },
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                2
+              ]
+            },
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                3
+              ]
+            }
+          ],
+          "expect": {
+            "kind": "panic",
+            "reason": "inner failure"
+          }
+        },
+        {
+          "id": "effects.finally.failures",
+          "title": "nested cleanup panics are attached in order to the initiating panic",
+          "entryName": "failures",
+          "host": {
+            "effects": {
+              "Resource::step": {
+                "action": "resume",
+                "value": 14
+              }
+            }
+          },
+          "interactions": [
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                1
+              ]
+            },
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                2
+              ]
+            },
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                3
+              ]
+            }
+          ],
+          "expect": {
+            "kind": "panic",
+            "reason": "body failure",
+            "suppressed": [
+              "inner failure",
+              "outer failure"
+            ]
+          }
+        },
+        {
+          "id": "effects.finally.cancel-before",
+          "title": "cooperative cancellation remains primary when cleanup fails",
+          "entryName": "will_cancel",
+          "host": {
+            "effects": {
+              "Resource::step": {
+                "action": "resume",
+                "value": 14,
+                "cancelAt": 1
+              }
+            }
+          },
+          "interactions": [
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                1
+              ]
+            },
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                2
+              ]
+            },
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                3
+              ]
+            },
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                4
+              ]
+            }
+          ],
+          "expect": {
+            "kind": "cancelled",
+            "suppressed": [
+              "inner failure"
+            ]
+          }
+        },
+        {
+          "id": "effects.finally.cancel-during",
+          "title": "cancellation between two release waits preserves the next wait and reports its panic",
+          "entryName": "will_cancel",
+          "host": {
+            "effects": {
+              "Resource::step": {
+                "action": "resume",
+                "value": 14,
+                "cancelAt": 2
+              }
+            }
+          },
+          "interactions": [
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                1
+              ]
+            },
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                2
+              ]
+            },
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                3
+              ]
+            },
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                4
+              ]
+            }
+          ],
+          "expect": {
+            "kind": "cancelled",
+            "suppressed": [
+              "inner failure"
+            ]
+          }
+        },
+        {
+          "id": "effects.finally.deferred-return",
+          "title": "suspended finalizers preserve the pending return",
+          "entryName": "deferred_return",
+          "host": {
+            "effects": {
+              "Resource::step": {
+                "action": "resume",
+                "value": 14
+              }
+            }
+          },
+          "interactions": [
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                1
+              ]
+            },
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                2
+              ]
+            },
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                3
+              ]
+            }
+          ],
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.finally.declined",
+          "title": "a handler that waits and declines the continuation starts suspended cleanup",
+          "entryName": "declined",
+          "host": {
+            "effects": {
+              "Resource::step": {
+                "action": "resume",
+                "value": 14
+              }
+            }
+          },
+          "interactions": [
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                1
+              ]
+            },
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                2
+              ]
+            },
+            {
+              "kind": "effect",
+              "label": "Resource::step",
+              "args": [
+                3
+              ]
+            }
+          ],
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.finally.ordinary-handler",
+          "title": "a tail operation outside cleanup may still invoke a resumable operation",
+          "entryName": "ordinary_handler",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.finally.direct-failure",
+          "title": "a synchronous panic guard runs both failing cleanups exactly once",
+          "entryName": "direct_failure",
+          "expect": {
+            "kind": "panic",
+            "reason": "division by zero",
+            "suppressed": [
+              "first cleanup",
+              "last cleanup"
+            ]
+          }
+        },
+        {
+          "id": "effects.finally.saved-array",
+          "title": "cleanup writes cannot change the saved normal or early collection result",
+          "entryName": "saved_array",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.finally.shadowed",
+          "title": "a local handler owns its own continuation inside cleanup",
+          "entryName": "shadowed",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.finally-break",
+      "entry": "cases/effects/finally-break.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.finally-break.rejected",
+          "title": "cleanup cannot break an enclosing loop",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "effect",
+            "at": "finally:\n      break",
+            "mentions": ["finally", "break"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.finally-continue",
+      "entry": "cases/effects/finally-continue.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.finally-continue.rejected",
+          "title": "cleanup cannot continue an enclosing loop",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "effect",
+            "at": "continue",
+            "mentions": ["finally", "continue"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.finally-dispatch",
+      "entry": "cases/effects/finally-dispatch.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.finally-dispatch.rejected",
+          "title": "a trait method implementation cannot let cleanup escape",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "effect",
+            "at": "release(Bad {})",
+            "mentions": ["finally", "Stop::stop"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.finally-forward",
+      "entry": "cases/effects/finally-forward.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.finally-forward.rejected",
+          "title": "a clause forwarding an operation needs containment inside cleanup",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "effect",
+            "at": "resume(Stop::stop())",
+            "mentions": ["finally", "Stop::stop"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.finally-generic",
+      "entry": "cases/effects/finally-generic.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.finally-generic.rejected",
+          "title": "a handler outside generic cleanup cannot discard it",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "effect",
+            "at": "      f()",
+            "mentions": ["finally", "Stop::stop"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.finally-indirect",
+      "entry": "cases/effects/finally-indirect.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.finally-indirect.rejected",
+          "title": "a helper cannot hide resumable cleanup",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "effect",
+            "at": "    stop()",
+            "mentions": ["finally", "Stop::stop"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.finally-installed",
+      "entry": "cases/effects/finally-installed.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.finally-installed.rejected",
+          "title": "installed implementation effects are checked in cleanup",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "effect",
+            "at": "with Loan = Bad {}",
+            "mentions": ["Loan::close", "Stop::stop"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.finally-loan",
+      "entry": "cases/effects/finally-loan.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.finally-loan.rejected",
+          "title": "exclusive arguments remain on loan to suspending cleanup",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "access",
+            "at": "n += 1",
+            "mentions": ["exclusive access"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.finally-opaque",
+      "entry": "cases/effects/finally-opaque.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.finally-opaque.rejected",
+          "title": "returning a higher order function preserves its unresolved cleanup",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "effect",
+            "at": "choose()(() => Stop::stop())",
+            "mentions": ["finally", "unknown callback"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.finally-propagate",
+      "entry": "cases/effects/finally-propagate.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.finally-propagate.rejected",
+          "title": "cleanup must handle failure locally",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "effect",
+            "at": "x?",
+            "mentions": ["finally", "?"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.finally-provider",
+      "entry": "cases/effects/finally-provider.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.finally-provider.rejected",
+          "title": "a generic request follows its outer tail provider",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "effect",
+            "at": "scope(() => Database::release())",
+            "mentions": ["Database::release", "Stop::stop"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.finally-resumable",
+      "entry": "cases/effects/finally-resumable.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.finally-resumable.rejected",
+          "title": "a resumable request cannot escape cleanup",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "effect",
+            "at": "Stop::stop()",
+            "mentions": ["finally", "Stop::stop", "inside finally"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.finally-resume",
+      "entry": "cases/effects/finally-resume.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.finally-resume.rejected",
+          "title": "cleanup cannot invoke its enclosing handler continuation",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "effect",
+            "at": "resume(5)",
+            "mentions": ["continuation", "finally"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.finally-return",
+      "entry": "cases/effects/finally-return.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.finally-return.rejected",
+          "title": "cleanup cannot replace the protected result by returning",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "effect",
+            "at": "return 3",
+            "mentions": ["finally", "return"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.finally-row",
+      "entry": "cases/effects/finally-row.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.finally-row.rejected",
+          "title": "cleanup participates in checking an explicit effect row",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "effect",
+            "at": "Database::release()",
+            "mentions": ["Database", "declared effect row"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.finally-tail-chain",
+      "entry": "cases/effects/finally-tail-chain.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.finally-tail-chain.rejected",
+          "title": "two tail providers cannot hide abandonment by a third handler",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "effect",
+            "at": "tail(Stop::stop())",
+            "mentions": ["Database::release", "Stop::stop", "inside finally"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.finally-unknown",
+      "entry": "cases/effects/finally-unknown.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.finally-unknown.rejected",
+          "title": "a public open callback cannot prove completion",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "effect",
+            "at": "    f()",
+            "mentions": ["finally", "unknown callback"]
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.fixed-array",
       "entry": "cases/effects/fixed-array.voyd",
       "modes": ["debug", "optimized"],

@@ -189,7 +189,11 @@ pub(crate) async fn drive_group<M: Machine>(
     services: Option<Rc<dyn Primitives<M>>>,
 ) -> Result<Exit<M::Handle>> {
     let jobs = Rc::new(Queue::default());
-    let cancel = CancellationToken::new();
+    let cancel = grants
+        .cancellation
+        .as_ref()
+        .map(CancellationToken::child_token)
+        .unwrap_or_default();
     let root = Context {
         runtime,
         task: Task::new(cancel.child_token(), Weak::new()),
@@ -210,7 +214,7 @@ pub(crate) async fn drive_group<M: Machine>(
     let mut main = pin!(async {
         let value = root.drive(step).await?;
         root.task.join().await?;
-        Ok(Exit::Done(value))
+        Ok::<_, anyhow::Error>(Exit::Done(value))
     });
     let mut work = FuturesUnordered::new();
     let mut answer = None;
@@ -232,19 +236,24 @@ pub(crate) async fn drive_group<M: Machine>(
                 break;
             }
         }
-        // A caught or detached child failure cannot suppress a run limit.
-        if let Some((name, maximum)) = root.group.exceeded.get() {
-            return Poll::Ready(Err(anyhow::anyhow!(
-                "Voyd execution exceeded {name} ({maximum})"
-            )));
-        }
         root.group.turns.wake();
-        if let Some(value) = root.group.ended.take() {
-            return Poll::Ready(Ok(Exit::Ended(value)));
-        }
+        // End and limit failures cancel the group. Its suspended tasks
+        // must drain their finalizers before the caller can drop the store.
         if work.is_empty()
             && let Some(result) = answer.take()
         {
+            if let Some((name, maximum)) = root.group.exceeded.get() {
+                return Poll::Ready(Err(anyhow::anyhow!(
+                    "Voyd execution exceeded {name} ({maximum})"
+                )));
+            }
+            if let Some(value) = root.group.ended.take()
+                && !result
+                    .as_ref()
+                    .is_err_and(|e| e.is::<crate::CleanupFailure>())
+            {
+                return Poll::Ready(Ok(Exit::Ended(value)));
+            }
             return Poll::Ready(result);
         }
         Poll::Pending
@@ -327,15 +336,16 @@ impl<M: Machine> Context<M> {
             Ok::<_, anyhow::Error>(value)
         };
         let cancel = &self.task.cancel;
-        let result = tokio::select! {
-            biased;
-            _=cancel.cancelled()=>return Completion::Cancelled,
-            result=run=>result,
-        };
+        let result = run.await;
         // Returning a value doesn't end the cancellation window until the
         // join turn. Failure cancels attached descendants, never detached work.
         self.group.turns.join().await;
         if cancel.is_cancelled() {
+            if let Err(error) = result
+                && error.is::<crate::CleanupFailure>()
+            {
+                eprintln!("Voyd cleanup during cancellation failed: {error:#}");
+            }
             return Completion::Cancelled;
         }
         match result {

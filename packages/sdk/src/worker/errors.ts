@@ -9,7 +9,14 @@ import {
 import type { Answer } from "./protocol.js";
 
 /** Structured cloning an Error drops spans, limit details and operation IDs. */
-export function failure(error: unknown) {
+export function failure(error: unknown): Failure {
+  const details = describe(error);
+  if (error instanceof VoydPanic || error instanceof CancelledRunError)
+    return { ...details, suppressed: error.suppressed.map(describe) };
+  return details;
+}
+
+function describe(error: unknown) {
   if (!(error instanceof Error))
     return {
       name: "Error",
@@ -39,12 +46,15 @@ export function failure(error: unknown) {
   return details;
 }
 
-export type Failure = ReturnType<typeof failure>;
+type Details = ReturnType<typeof describe>;
+export type Failure = Details & { suppressed?: Details[] };
 
 export function restore(info: Failure): Error {
   const { message, name, stack, span } = info;
   const error = construct();
   if (stack) error.stack = stack;
+  if (error instanceof VoydPanic || error instanceof CancelledRunError)
+    error.suppressed.push(...(info.suppressed ?? []).map(restore));
   if (span && !("span" in error))
     Object.defineProperty(error, "span", { value: span, configurable: true });
   return error;

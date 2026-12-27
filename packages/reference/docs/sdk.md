@@ -93,6 +93,21 @@ loop. Browser policies must allow blob workers. Host callbacks still run in
 the host's realm. Use trusted adapters, control the compiler inputs and
 arrange a separate memory limit for untrusted workloads.
 
+## Cooperative cancellation
+
+For an in-process managed run, `run.cancel(reason)` or an abort signal interrupts
+a body wait. The outcome settles after the run finishes its `finally` blocks.
+The host gives cleanup operations a separate live `control.signal`. Bound each
+release operation with its own timeout. For example, a handler using `fetch`
+can pass `AbortSignal.any([control.signal, AbortSignal.timeout(2000)])`.
+A hard worker deadline or terminating an isolated worker can stop execution
+before cleanup runs.
+
+`VoydPanic.suppressed` and `CancelledRunError.suppressed` list additional
+cleanup failures in order. A cancelled child still returns `Cancelled`. The
+host reports its otherwise unobserved cleanup failures through
+`onDetachedFailure` and the run's `detachedFailures`.
+
 ## Answering an operation
 
 A grant can answer one operation by its exact ID. The program below

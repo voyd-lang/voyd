@@ -17,6 +17,7 @@ use anyhow::{Result, ensure};
 use bindings::{Bindings, Turn};
 use std::rc::Rc;
 use voyd_abi::Metadata;
+use voyd_runtime::{Outcome, suppress};
 use wasmtime::error::Context;
 use wasmtime::{AsContextMut, Collector, Config, Engine, Instance, Module, RootScope, Store};
 
@@ -176,29 +177,85 @@ impl Guest {
         self.store.gc_heap_capacity()
     }
 
+    fn transfer(
+        &mut self,
+        work: impl FnOnce(&mut Turn<'_>) -> Result<Outcome<Handle>>,
+    ) -> Result<Outcome<Handle>> {
+        let mut roots = RootScope::new(&mut self.store);
+        let mut turn = self.link.turn(roots.as_context_mut());
+        let mut step = work(&mut turn);
+        let mut primary = None;
+        loop {
+            match step {
+                Ok(mut outcome @ Outcome::Waiting { .. }) => {
+                    if let Outcome::Waiting {
+                        ref mut failure, ..
+                    } = outcome
+                    {
+                        *failure = primary;
+                    }
+                    return Ok(outcome);
+                }
+                Ok(done) => {
+                    return match primary {
+                        Some(error) => Err(error),
+                        None => Ok(done),
+                    };
+                }
+                Err(error) => {
+                    let failure = turn.failure(error);
+                    let failure = match primary {
+                        Some(first) => suppress(first, failure),
+                        None => failure,
+                    };
+                    let state = if turn.api.detach.is_some() {
+                        turn.detach(())?
+                    } else {
+                        None
+                    };
+                    if turn.api.reset_panic.is_some() {
+                        turn.reset_panic(())?;
+                    }
+                    if state.is_none() {
+                        return Err(failure);
+                    }
+                    primary = Some(failure);
+                    step = turn.unwind_panic(state).and_then(|v| turn.outcome(v, true));
+                }
+            }
+        }
+    }
+
     fn turn<R>(&mut self, work: impl FnOnce(&mut Turn<'_>) -> Result<R>) -> Result<R> {
         let mut roots = RootScope::new(&mut self.store);
         let mut turn = self.link.turn(roots.as_context_mut());
         match work(&mut turn) {
             Ok(result) => Ok(result),
             Err(error) => {
-                let panic = turn.panic_site(()).ok().filter(|i| *i >= 0).map(|i| {
-                    let message = turn
-                        .panic_message(())
-                        .and_then(|v| turn.string(v))
-                        .unwrap_or_else(|_| "Voyd panic".into());
-                    let span = turn
-                        .meta
-                        .site(i as usize)
-                        .map(|s| s.span.to_string())
-                        .unwrap_or_default();
-                    anyhow::anyhow!(message).context(format!("Voyd panic at {span}"))
-                });
+                let error = turn.failure(error);
                 if turn.api.reset_panic.is_some() {
                     turn.reset_panic(())?;
                 }
-                Err(panic.unwrap_or(error))
+                Err(error)
             }
         }
+    }
+}
+
+impl Turn<'_> {
+    fn failure(&mut self, error: anyhow::Error) -> anyhow::Error {
+        let Some(i) = self.panic_site(()).ok().filter(|i| *i >= 0) else {
+            return error;
+        };
+        let message = self
+            .panic_message(())
+            .and_then(|v| self.string(v))
+            .unwrap_or_else(|_| "Voyd panic".into());
+        let span = self
+            .meta
+            .site(i as usize)
+            .map(|s| s.span.to_string())
+            .unwrap_or_default();
+        anyhow::anyhow!(message).context(format!("Voyd panic at {span}"))
     }
 }

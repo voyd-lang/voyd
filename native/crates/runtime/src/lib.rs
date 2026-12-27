@@ -14,7 +14,12 @@ pub struct Closure<V> {
 
 pub enum Outcome<V> {
     Done(V),
-    Waiting { token: V, site: usize },
+    Waiting {
+        token: V,
+        site: usize,
+        cleaning: bool,
+        failure: Option<anyhow::Error>,
+    },
 }
 
 /// One-shot engine continuation. The scheduler sees only owned operation
@@ -105,15 +110,19 @@ pub trait Machine: 'static {
     fn closure(&mut self, token: &Self::Handle, index: usize) -> Result<Closure<Self::Handle>>;
     fn task(&mut self, token: &Self::Handle) -> Result<TaskId>;
     fn fork(&mut self, token: &Self::Handle) -> Result<Outcome<Self::Handle>>;
-    /// On failure the caller checks liveness with `cancel` before dropping.
+    /// A failed reply may leave a live request for the driver to abandon.
     fn resume(
         &mut self,
         token: &Self::Handle,
         site: usize,
         answer: Reply<Self::Handle>,
     ) -> Result<Outcome<Self::Handle>>;
-    /// Abandon a live request, allowing a consumed token after a trap.
+    /// Hard release on host termination. Cooperative exits use abandon.
     fn cancel(&mut self, token: &Self::Handle) -> Result<()>;
+    /// Abandon a live request, allowing a consumed token after a trap.
+    fn abandon(&mut self, token: &Self::Handle) -> Result<Outcome<Self::Handle>>;
+    /// Finish the current cleanup before delivering cancellation.
+    fn cancel_after(&mut self, token: &Self::Handle) -> Result<()>;
 }
 
 pub mod adapters;
@@ -121,5 +130,5 @@ pub use adapters::{Adapter, AdapterGrant, Adapters, Registry};
 mod driver;
 mod grants;
 mod tasks;
-pub use driver::{Context, InvalidInput, Primitives, Runtime};
+pub use driver::{CleanupFailure, Context, InvalidInput, Primitives, Runtime, suppress};
 pub use grants::{Action, Grants, StandardGrant, standard_grant};

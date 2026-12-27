@@ -14,6 +14,7 @@ export class ExecutionLimitError extends Error {
 
 export class VoydPanic extends Error {
   readonly name = "VoydPanic";
+  readonly suppressed: unknown[] = [];
   constructor(
     message: string,
     readonly span: Span,
@@ -41,9 +42,32 @@ export class UnhandledCapabilityError extends Error {
 
 export class CancelledRunError extends Error {
   readonly name = "CancelledRunError";
+  readonly suppressed: unknown[] = [];
   constructor(readonly reason?: unknown) {
     super("Run cancelled", { cause: reason });
   }
+}
+
+/** An unwind may need another host reply before its original error can be
+ * delivered. This wrapper never crosses the public SDK boundary. */
+export class Unwinding {
+  constructor(
+    readonly primary: unknown,
+    readonly outcome: unknown,
+  ) {}
+}
+
+export function suppress(primary: unknown, error: unknown) {
+  if (primary === error) return primary;
+  if (primary instanceof VoydPanic || primary instanceof CancelledRunError) {
+    primary.suppressed.push(error);
+    if (error instanceof VoydPanic)
+      primary.suppressed.push(...error.suppressed);
+    return primary;
+  }
+  return new AggregateError([primary, error], "Voyd cleanup failed", {
+    cause: primary,
+  });
 }
 
 export function located(error: unknown, span: Span): unknown {

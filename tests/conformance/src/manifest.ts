@@ -65,7 +65,8 @@ export type DiagnosticExpectation = {
 type Expectation =
   | DiagnosticExpectation
   | { kind: "equals"; value: unknown }
-  | { kind: "panic"; reason: string }
+  | { kind: "cancelled"; suppressed?: string[] }
+  | { kind: "panic"; reason: string; suppressed?: string[] }
   | {
       kind: "wasm";
       functions: string[];

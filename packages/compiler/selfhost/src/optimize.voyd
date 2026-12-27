@@ -23,27 +23,32 @@ pub fn optimize_functions(~view: ProgramCodegenView, { optimize: bool, local_arr
       i += 1
   var updated = Array<FunctionView>(capacity: functions.len())
   for f in functions:
-    var cells = Dict<i32, String>()
-    var slot = f.params.len()
-    for ty in f.locals:
-      if ty == "$place":
-        cells[slot] = ""
-      slot += 1
-    // Only rebuild a tree with at least one proven substitution.
-    var forward = false
-    if not cells.is_empty() or not wrappers.is_empty():
-      inspect(~cells, ~forward, node: f.body, wrappers: wrappers, local_arrays: local_arrays)
-    var promote = false
-    var next = f
-    for entry in cells:
-      if entry.value != "":
-        promote = true
-        next.locals[entry.key - f.params.len()] = entry.value
-    if forward or promote:
-      var changes = 0
-      next.body = rewrite(f.body, Plan { cells, functions, wrappers }, ~changes)
-    updated.push(next)
+    updated.push(promote_locals(f, functions: functions, wrappers: wrappers, local_arrays: local_arrays))
   view.functions = updated
+
+pub fn promote_locals(f: FunctionView, {
+  functions: Array<FunctionView>, wrappers: Set<i32>, local_arrays: bool
+}) -> FunctionView
+  var cells = Dict<i32, String>()
+  var slot = f.params.len()
+  for ty in f.locals:
+    if ty == "$place":
+      cells[slot] = ""
+    slot += 1
+  // Only rebuild a tree with at least one proven substitution.
+  var forward = false
+  if not cells.is_empty() or not wrappers.is_empty():
+    inspect(~cells, ~forward, node: f.body, wrappers: wrappers, local_arrays: local_arrays)
+  var promote = false
+  var next = f
+  for entry in cells:
+    if entry.value != "":
+      promote = true
+      next.locals[entry.key - f.params.len()] = entry.value
+  if forward or promote:
+    var changes = 0
+    next.body = rewrite(f.body, Plan { cells, functions, wrappers }, ~changes)
+  next
 
 fn array_write(name: String) -> bool = name == "array_push" or name == "array_set"
 

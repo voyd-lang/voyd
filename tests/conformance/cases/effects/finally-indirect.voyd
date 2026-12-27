@@ -1,0 +1,10 @@
+trait Stop
+  resume fn stop(self) -> i32
+
+fn stop(): Stop -> i32 = Stop::stop()
+
+pub fn main(): Stop -> i32
+  try
+    42
+  finally:
+    stop()

@@ -1,0 +1,20 @@
+;; Optional companion for modules with finalizers. Keep the detached
+;; stack rooted while clearing the guest's panic and forcing collections.
+(module
+  (import "driver" "current" (func $current (result eqref)))
+  (import "driver" "replace" (func $replace (param eqref)))
+  (import "voyd" "$detach" (func $detach (result eqref)))
+  (import "voyd" "$resetPanic" (func $reset))
+  (import "voyd" "$unwindPanic" (func $unwind (param eqref) (result eqref)))
+  (import "voyd" "$cleaning" (func $cleaning (param eqref) (result i32)))
+  (import "voyd" "$cancelAfter" (func $defer (param eqref)))
+  (import "voyd" "$abandon" (func $abandon (param eqref) (result eqref)))
+  (func (export "unwind")
+    (local $k eqref)
+    (local.set $k (call $detach))
+    (call $reset)
+    (call $replace (call $unwind (local.get $k))))
+  (func (export "interrupt") (result i32)
+    (if (result i32) (call $cleaning (call $current))
+      (then (call $defer (call $current)) (i32.const 1))
+      (else (call $replace (call $abandon (call $current))) (i32.const 0)))))

@@ -2,6 +2,7 @@
 //! across direct calls, witness tables, and first-class function calls
 //! before assigning the concrete Wasm calling conventions.
 use src::call_graph::{ Edge, solve }
+use src::cleanup::lower_cleanup
 use src::source::{ decimal, prefix }
 use src::view::{ DispatchTable, IR, ProgramCodegenView }
 
@@ -15,16 +16,17 @@ pub obj HostCallback { index: i32, captures: i32 }
 obj Callback { ty: String, arity: i32, caller: i32, target: i32 }
 obj Graph {
   edges: Array<Edge>, callbacks: Array<Callback>, active: Array<i32>,
+  probe: bool, escapes: Array<i32>, scopes: Array<i32>,
   exposed: Set<String>, pure_external: bool, constants: Set<i32>, methods: Set<String>
 }
 
-pub fn analyze_suspension(~view: ProgramCodegenView) -> Transfers
+pub fn analyze_suspension(~view: ProgramCodegenView, { probe: bool = true }) -> Transfers
   var result = Transfers {
     functions: [], tables: view.tables, family: Dict<String, i32>(),
     erased: Dict<i32, bool>(), callbacks: Dict<i32, bool>(), host: [], opaque: Set<i32>(), self_calls: Set<i32>()
   }
   var graph = Graph {
-    edges: [], callbacks: [], active: [], exposed: Set<String>(), pure_external: false,
+    edges: [], callbacks: [], active: [], probe, escapes: [], scopes: [], exposed: Set<String>(), pure_external: false,
     constants: Set<i32>(), methods: Set<String>()
   }
   for f in view.functions:
@@ -67,6 +69,13 @@ pub fn analyze_suspension(~view: ProgramCodegenView) -> Transfers
         result.host.push(HostCallback { index: edge.target, captures })
     else:
       graph.edges.push(Edge { caller: edge.caller, target: vertex, indirect: true })
+  // An outward lexical exit alone needs no suspension when both arms
+  // can be inlined. Recompute the real graph only in programs with scopes.
+  if not graph.scopes.is_empty():
+    let waits = solve(graph.edges, graph.active, functions: count, size: count + vertices.len())
+    lower_cleanup(~view, waits, scopes: graph.scopes)
+    return analyze_suspension(~view, probe: false)
+  graph.active.extend(graph.escapes)
   let active = solve(graph.edges, graph.active, functions: count, size: count + vertices.len())
   for vertex in vertices:
     if active.at(vertex.value):
@@ -103,6 +112,14 @@ fn visit(~graph: Graph, value: IR, { caller: i32, view: ProgramCodegenView }) ->
   if value.kind == "runtime":
     let op = value.name
     if
+      graph.probe and op == "finally":
+        if graph.scopes.is_empty() or graph.scopes.at(graph.scopes.len() - 1) != caller:
+          graph.scopes.push(caller)
+        for arm in value.args:
+          graph.edges.push(Edge { caller, target: arm.slot, indirect: false })
+        return
+      op == "escape":
+        graph.escapes.push(caller)
       op == "dispatch":
         for target in view.tables.at(value.slot).targets:
           graph.edges.push(Edge { caller, target, indirect: true })
@@ -137,7 +154,7 @@ fn control(value: IR) -> bool
   let op = value.name
   if op == "external":
     return value.row.len() > 0
-  platform(op) or op == "perform" or op == "prompt" or op == "with" or op == "resume" or op == "escape"
+  platform(op) or op == "perform" or op == "prompt" or op == "with" or op == "finally" or op == "resume" or op == "escape"
 
 pub fn transfers(graph: Transfers, value: IR) -> bool
   if value.kind == "call":

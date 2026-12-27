@@ -6,6 +6,7 @@ import { join } from "node:path";
 import {
   adapterExports,
   callbackExports,
+  cleanupExports,
   outcomeExports,
   panicExports,
   unsignedExports,
@@ -48,6 +49,7 @@ export async function assembleRuntime(wasm) {
       unsigned: unsignedExports,
       adapters: adapterExports,
       callbacks: callbackExports,
+      cleanup: cleanupExports,
       outcomes: outcomeExports,
     };
     const expected = Object.entries(groups).flatMap(([group, entries]) =>

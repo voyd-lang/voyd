@@ -4,6 +4,7 @@ import type {
   RuntimeExports,
   callbackExports,
   outcomeExports,
+  cleanupExports,
 } from "@voyd-lang/lib/wasm-exports.js";
 import type {
   Artifact,
@@ -18,7 +19,7 @@ import type {
 import type { RequestLifetime } from "../request-scope.js";
 import { checkCancelled, RequestCancellation } from "./cancellation.js";
 import { Bridge } from "./bridge.js";
-import { located, VoydPanic } from "./errors.js";
+import { located, suppress, Unwinding, VoydPanic } from "./errors.js";
 import type { NativeAdapters } from "./native.js";
 import type { RequestGrants } from "./options.js";
 import { drive } from "./requests.js";
@@ -31,16 +32,21 @@ type Scope = {
   task: Task;
   sync: boolean;
   end?: (result: unknown) => never;
+  shield?: AbortSignal;
 };
 
 // Only these transfers may execute Voyd code and call back into adapters.
-type Transfer = keyof typeof callbackExports | "$fork" | "$resume";
-type Accessor = Exclude<keyof typeof outcomeExports, Transfer>;
+type Transfer = keyof typeof callbackExports | "$fork" | "$resume" | "$abandon";
+type Accessor = Exclude<
+  keyof typeof outcomeExports | keyof typeof cleanupExports,
+  Transfer
+>;
 
 /** One instance per run. The module owns all data, continuations and counters.
  * Distinct tasks and incoming web requests can drive it independently. */
 export class Machine {
   readonly bridge: Bridge;
+  readonly cleanup: boolean;
   readonly #fixed: Pick<
     RuntimeExports,
     "$status" | "$site" | "$args" | "$resume"
@@ -51,6 +57,7 @@ export class Machine {
     private readonly exports: WebAssembly.Exports = Object.create(null),
     private readonly bindings?: NativeAdapters,
   ) {
+    this.cleanup = typeof exports.$detach === "function";
     this.bridge = new Bridge(artifact, exports);
     this.#fixed = exports as unknown as RuntimeExports;
   }
@@ -160,7 +167,8 @@ export class Machine {
   }
 
   resume(ctx: Invocation, handle: unknown, answer: unknown) {
-    if (this.bindings) return this.enter(ctx, "$resume", handle, answer);
+    if (this.bindings || this.cleanup)
+      return this.enter(ctx, "$resume", handle, answer);
     try {
       return this.#fixed.$resume(handle, answer);
     } catch (error) {
@@ -197,7 +205,9 @@ export class Machine {
     try {
       return fn(...args);
     } catch (error) {
-      throw this.trap(error);
+      const failure = this.trap(error);
+      if (failure instanceof Unwinding) return failure;
+      throw failure;
     }
   }
 
@@ -209,6 +219,30 @@ export class Machine {
   }
 
   private trap(error: unknown): unknown {
+    const primary = this.readTrap(error);
+    if (!this.cleanup) {
+      this.exported("$resetPanic")();
+      return primary;
+    }
+    let failure = primary;
+    for (;;) {
+      // Detach first. The reset must leave the currently unwinding chain
+      // alone, and a second panic must see only the remaining scopes.
+      const state = this.exported("$detach")();
+      this.exported("$resetPanic")();
+      if (state == null) return failure;
+      try {
+        const outcome = this.exported("$unwindPanic")(state);
+        if (this.#fixed.$status(outcome) === OutcomeStatus.Request)
+          return new Unwinding(failure, outcome);
+        return failure;
+      } catch (next) {
+        failure = suppress(failure, this.readTrap(next));
+      }
+    }
+  }
+
+  private readTrap(error: unknown): unknown {
     try {
       // Only a marked language panic is translated. Preserve native frames
       // so the SDK can resolve original call sites through the source map.
@@ -221,10 +255,8 @@ export class Machine {
       if (error.stack)
         panic.stack = error.stack.replace(/^[^\n]*/, () => String(panic));
       return panic;
-    } finally {
-      // A native stack limit can surface as a RangeError. It still exits
-      // all active scopes, including any outstanding shared update.
-      this.exported("$resetPanic")();
+    } catch {
+      return error;
     }
   }
 }
@@ -232,6 +264,7 @@ export class Machine {
 /** A task's grants stay on the host. No execution context crosses into Wasm. */
 export class Invocation implements Context {
   readonly artifact: Artifact;
+  #shielded?: Invocation;
 
   constructor(
     readonly machine: Machine,
@@ -245,11 +278,21 @@ export class Invocation implements Context {
   }
 
   get cancellation() {
-    return this.scope.task.cancellation;
+    return this.scope.shield ?? this.scope.task.cancellation;
   }
 
   get signal() {
-    return this.scope.task.signal;
+    return this.scope.shield ?? this.scope.task.signal;
+  }
+
+  /** The service receives an independent signal. The owner still records
+   * cancellation for delivery at the outermost cleanup boundary. */
+  shielded(): Invocation {
+    if (this.scope.shield) return this;
+    return (this.#shielded ??= new Invocation(this.machine, {
+      ...this.scope,
+      shield: new AbortController().signal,
+    }));
   }
 
   panic(span: Span, message: string): never {
@@ -307,6 +350,7 @@ export class Invocation implements Context {
     return new Invocation(this.machine, {
       task,
       sync: true,
+      shield: this.scope.shield,
       grants: { policy: grants.policy },
     });
   }
@@ -334,7 +378,11 @@ export class Invocation implements Context {
    * A child can return any language value, including a closure or a Ref.
    * Keep it in Wasm even when the task result passes through the scheduler. */
   async fork(request: unknown, task: Task) {
-    const child = new Invocation(this.machine, { ...this.scope, task });
+    const child = new Invocation(this.machine, {
+      ...this.scope,
+      task,
+      shield: undefined,
+    });
     const outcome = this.machine.enter(child, "$fork", request);
     // The parent request is still live during $fork. Queue the child's
     // first platform action so nested spawns never recurse in JavaScript.

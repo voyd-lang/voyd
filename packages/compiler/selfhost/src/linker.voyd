@@ -176,7 +176,7 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
   let sections = runtime.sections
   let external = surface.groups.contains("adapters")
   let lazy = surface.indirect.is_empty() and not (surface.groups["values"] ?? false) and scalar_only(em.meta, native.functions)
-  let linked = link_runtime(runtime, ~em.meta, view: view, program: code.as_bytes(), exports: exports, external: external, lazy: lazy)
+  let linked = link_runtime(runtime, ~em.meta, view: view, program: code.as_bytes(), exports: exports, external: external, lazy: lazy, cleanup: surface.groups.contains("cleanup"))
   var out = ByteBuffer()
   out.extend("\0asm\x01\0\0\0".to_bytes())
   // The type section counts recursive groups. Type indices still count

@@ -13,6 +13,7 @@ use src::runtime::references::define_references
 use src::runtime::requests::define_requests
 use src::runtime::transfers::define_transfers
 use src::runtime::frames::define_frames
+use src::runtime::finalizers::define_finalizers
 use src::runtime::handlers::define_handlers
 use src::runtime::inheritance::define_inheritance
 use src::runtime::records::define_records
@@ -55,6 +56,7 @@ fn populate(~m: Module) -> void
   define_requests(~m)
   define_transfers(~m)
   define_frames(~m)
+  define_finalizers(~m)
   define_handlers(~m)
   define_inheritance(~m)
   define_records(~m)

@@ -1,13 +1,11 @@
 // Compare checked results, executed GC instructions and warm call times
 // using one optimized application per compiler. No in-process SDK overhead.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { join } from "node:path";
 import { loadSelfHostedCompiler } from "@voyd-lang/sdk/selfhost";
-import { binary } from "../../apps/benchmarks/wasmtime/build.mjs";
-import { allocationProbe } from "./allocation-probe.mjs";
+import { buildRunner, measureKernels, wasmtime } from "./kernels.mjs";
 import { buildRoot } from "./driver.mjs";
 import { fingerprint } from "./inputs.mjs";
 
@@ -30,19 +28,7 @@ const report = {
   programs: {},
 };
 mkdirSync(values.out, { recursive: true });
-execFileSync(
-  "cargo",
-  [
-    "build",
-    "--release",
-    "--locked",
-    "--manifest-path",
-    "apps/benchmarks/wasmtime/Cargo.toml",
-    "--target-dir",
-    "apps/benchmarks/build/wasmtime",
-  ],
-  { stdio: "inherit" },
-);
+buildRunner();
 for (const [id, stage] of Object.entries({
   before: values.before,
   current: values.stage,
@@ -66,41 +52,15 @@ for (const [id, stage] of Object.entries({
     });
     assert(result.success, JSON.stringify(result.diagnostics));
     const { wasm } = result;
-    const { instrumented, names } = allocationProbe(wasm);
     const file = join(values.out, id + "-" + name);
-    writeFileSync(file + ".wasm", wasm);
-    writeFileSync(file + "-probe.wasm", instrumented);
-    const data = { wasm: fingerprint(wasm), source: fingerprint(source) };
-    for (const entry of ["raw", "packed"]) {
-      const probe = new WebAssembly.Instance(
-        new WebAssembly.Module(instrumented),
-      ).exports;
-      assert.equal(probe[entry](n), expected);
-      const counts = Object.fromEntries(
-        names.map((k) => [k, Number(probe["@" + k].value)]),
-      );
-      const checked = wasmtime(file + "-probe.wasm", entry, 1);
-      assert.deepEqual(checked.sums, [expected]);
-      assert.deepEqual(checked.counts, counts);
-      const exec = new WebAssembly.Instance(new WebAssembly.Module(wasm))
-        .exports[entry];
-      const times = [];
-      for (let i = 0; i < warmup + samples; i++) {
-        const start = performance.now();
-        const answer = exec(n);
-        times.push((performance.now() - start) * 1000);
-        assert.equal(answer, expected);
-      }
-      const native = wasmtime(file + ".wasm", entry, warmup + samples);
-      assert.deepEqual(native.sums, Array(warmup + samples).fill(expected));
-      data[entry] = {
-        expected,
-        counts,
-        v8MedianUs: median(times),
-        wasmtimeMedianUs: median(native.us),
-        wasmtimeHeapCapacity: native.heapCapacity,
-      };
-    }
+    const data = measureKernels({
+      source,
+      wasm,
+      file,
+      warmup,
+      samples,
+      entries: { raw: { n, expected }, packed: { n, expected } },
+    });
     if (id === "current") {
       // Capacity checks may have different constant setup costs. Require
       // flat allocation counts when doubling the number of elements.
@@ -120,16 +80,3 @@ for (const [id, stage] of Object.entries({
 const output = JSON.stringify(report, null, 2);
 writeFileSync(join(values.out, "results.json"), output + "\n");
 console.log(output);
-
-function wasmtime(path, entry, runs, size = n) {
-  return JSON.parse(
-    execFileSync(binary, ["scalar", path, entry, String(size), String(runs)], {
-      encoding: "utf8",
-    }),
-  );
-}
-
-function median(times) {
-  const sorted = times.slice(warmup).sort((a, b) => a - b);
-  return Number(sorted[Math.floor(sorted.length / 2)].toFixed(2));
-}

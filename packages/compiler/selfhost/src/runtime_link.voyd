@@ -15,7 +15,7 @@ pub obj Linked {
 }
 
 pub fn link_runtime(rt: Runtime, ~meta: Metadata, {
-  view: ProgramCodegenView, program: Bytes, exports: Array<NamedFunction>, external: bool, lazy: bool
+  view: ProgramCodegenView, program: Bytes, exports: Array<NamedFunction>, external: bool, lazy: bool, cleanup: bool
 }) -> Linked
   let code = rt.sections.at(10)
   let declarations = rt.sections.at(3)
@@ -30,6 +30,14 @@ pub fn link_runtime(rt: Runtime, ~meta: Metadata, {
     bodies.push(read_blob(code, ~cursor))
     links.push(References { calls: [], segments: 0 })
     live.push(false)
+
+  // Only applications with finalizers need a resumable unwind. Keep the
+  // ordinary resumer and its call graph unchanged for other programs.
+  var alternatives = Dict<i32, i32>()
+  if cleanup:
+    for symbol in ["resumeState", "control.escape", "request"]:
+      let index = rt.symbols[symbol] ?? panic("Missing runtime control function")
+      alternatives[index] = rt.symbols[symbol + ".cleanup"] ?? panic("Missing runtime cleanup function")
 
   var pos = 0
   let initial = leb(rt.sections.at(8), ~pos)
@@ -50,7 +58,8 @@ pub fn link_runtime(rt: Runtime, ~meta: Metadata, {
     next += 1
     // Renumber strings before scanning for calls. Changes in signed LEB
     // width can move later operands in the same runtime function.
-    let body = resolve_tokens(~meta, rt, body: bodies.at(index), index: index)
+    let source = if cleanup then: alternatives[index] ?? index else: index
+    let body = resolve_tokens(~meta, rt, body: bodies.at(source), index: source)
     bodies[index] = body
     let refs = references(body, program: false)
     links[index] = refs

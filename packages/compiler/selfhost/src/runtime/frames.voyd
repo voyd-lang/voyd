@@ -95,60 +95,67 @@ pub fn define_frames(~m: Module) -> void
     ]
   )
 
-  define(~m, rt_resume_state(),
-    params: [slot("k", "eqref"), slot("v", "eqref")],
-    results: ["eqref"],
-    locals: [slot("code", "i32"), slot("next", "eqref")],
-    body: [
-      repeat("pop",
-        [
-          set_global("active", local("k")),
-          when_true(is_null(local("k")), [give(local("v"))]),
-          assign("code", call("code", [local("k")])),
-          assign("next", call("parent", [local("k")])),
-          when_true(
-            i32_gt_s(local("code"), num(0)),
-            [
-              set_global("active", local("next")),
-              dispatch(resume_table(), "Resume",
-                args: [
-                  local("next"),
-                  call("pc", [local("k")]),
-                  call("env", [local("k")]),
-                  local("v"),
-                  local("code")
-                ]
-              )
-            ]
-          ),
-          when_true(i32_eq(local("code"), num(-8)), [set_global("active", local("next")), give(local("v"))]),
-          when_true(i32_eq(local("code"), num(-3)), [assign("next", call("finishClause", [local("k")]))]),
-          when_true(i32_eq(local("code"), num(-5)), [call("release", [local("k")])]),
-          when_true(
-            i32_eq(local("code"), num(-6)),
-            [
-              assign("v",
-                call("finishUpdate", [call("pc", [local("k")]), call("env", [local("k")]), local("v")])
-              ),
-              set_global("active", local("next")),
-              give(local("v"))
-            ]
-          ),
-          when_true(
-            i32_eq(local("code"), num(-7)),
-            [
-              call("publishConstant", [call("pc", [local("k")]), local("v")]),
-              set_global("active", local("next")),
-              give(local("v"))
-            ]
-          ),
-          assign("k", local("next")),
-          jump("pop")
-        ]
-      ),
-      trap()
-    ]
-  )
+  for cleanup in [false, true]:
+    define(~m, if cleanup then: rt_resume_state() + ".cleanup" else: rt_resume_state(),
+      params: [slot("k", "eqref"), slot("v", "eqref")],
+      results: ["eqref"],
+      locals: [slot("code", "i32"), slot("next", "eqref")],
+      body: [
+        repeat("pop",
+          [
+            set_global("active", local("k")),
+            when_true(is_null(local("k")), [give(local("v"))]),
+            assign("code", call("code", [local("k")])),
+            assign("next", call("parent", [local("k")])),
+            when_true(
+              i32_gt_s(local("code"), num(0)),
+              [
+                set_global("active", local("next")),
+                dispatch(resume_table(), "Resume",
+                  args: [
+                    local("next"),
+                    call("pc", [local("k")]),
+                    call("env", [local("k")]),
+                    local("v"),
+                    local("code")
+                  ]
+                )
+              ]
+            ),
+            when_true(i32_eq(local("code"), num(-8)), [set_global("active", local("next")), give(local("v"))]),
+            measured(cleanup, when_true(i32_lt_s(local("code"), num(-8)), [
+              tail_call("finishScope", [local("k"), local("next"), local("v")])
+            ])),
+            when_true(i32_eq(local("code"), num(-3)), [
+              assign("next", call(if cleanup then: "finishClause.cleanup" else: "finishClause", [local("k")])),
+              measured(cleanup, tail_call("unwindTo", [call("parent", [local("k")]), local("next"), local("v")]))
+            ]),
+            when_true(i32_eq(local("code"), num(-5)), [call("release", [local("k")])]),
+            when_true(
+              i32_eq(local("code"), num(-6)),
+              [
+                assign("v",
+                  call("finishUpdate", [call("pc", [local("k")]), call("env", [local("k")]), local("v")])
+                ),
+                set_global("active", local("next")),
+                give(local("v"))
+              ]
+            ),
+            when_true(
+              i32_eq(local("code"), num(-7)),
+              [
+                call("publishConstant", [call("pc", [local("k")]), local("v")]),
+                set_global("active", local("next")),
+                give(local("v"))
+              ]
+            ),
+            assign("k", local("next")),
+            jump("pop")
+          ]
+        ),
+        trap()
+      ]
+    )
 
   define(~m, "unwind",
     params: [slot("k", "eqref"), slot("stop", "eqref")],

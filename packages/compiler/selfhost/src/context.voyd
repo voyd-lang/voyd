@@ -115,7 +115,7 @@ fn fresh(value: IR) -> bool
   if value.kind == "runtime":
     if has_name(["array", "array_new", "array_capacity_new", "dict_new", "dict_capacity_new",
       "set_new", "deque_new", "byte_buffer_new", "fixed_new", "ref_new", "copy", "array_at",
-      "array_slice", "fixed_copy", "dict_keys", "dict_values", "record", "tuple"], value.name):
+      "array_slice", "fixed_copy", "dict_keys", "dict_values", "record", "tuple", "finally"], value.name):
       return true
     if value.name == "read" and temporary_place(value.args.at(0)):
       return true

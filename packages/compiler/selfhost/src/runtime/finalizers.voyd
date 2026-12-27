@@ -1,0 +1,154 @@
+//! An armed frame (-9) owns a borrowed cleanup. Replace it with a pending
+//! transfer (-10) before running any user code. The parent still contains
+//! the outer handlers and the remaining finalizers, even after a trap.
+use src::runtime_symbols::{ rt_at, rt_control, rt_operation, rt_push_frame, rt_resume_state, rt_vec }
+use src::runtime::instructions::all
+use src::runtime::declarations::all
+
+pub fn define_finalizers(~m: Module) -> void
+  structure(~m, "Pending",
+    fields: [slot("stop", "eqref"), slot("value", "eqref"), slot("cancel", "i32", mutable: true)]
+  )
+
+  // The ordinary delimiter implements outward return, break, continue
+  // and propagation. A handler on this try is inside the protected body.
+  define(~m, rt_control("finally"),
+    params: [slot("s", "i32"), slot("a", "eqref"), slot("k", "eqref")],
+    results: ["eqref"],
+    body: [
+      assign("k", call(rt_push_frame(), [
+        local("k"), num(-9), local("s"), call(rt_at(), [local("a"), num(1)])
+      ])),
+      when_true(i32_eq(call("siteName", [local("s")]), token("delimited")), [
+        tail_call("startBody", [local("s"), local("a"), local("k"), num(-1)])
+      ]),
+      tail_call("invoke", [call(rt_at(), [local("a"), num(0)]), call(rt_vec(), [num(0)]), local("k")])
+    ]
+  )
+
+  // Direct synchronous calls only need the cleanup on the panic path.
+  define(~m, rt_operation("guard_finally"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    body: [
+      set_global("active", call(rt_push_frame(), [
+        global("active"), num(-9), local("s"), call(rt_at(), [local("a"), num(0)])
+      ])),
+      null_ref("eq")
+    ]
+  )
+  define(~m, rt_operation("leave_finally"),
+    params: [slot("s", "i32"), slot("a", "eqref")],
+    results: ["eqref"],
+    body: [set_global("active", call("parent", [global("active")])), null_ref("eq")]
+  )
+
+  define(~m, "startCleanup",
+    params: [slot("k", "eqref"), slot("stop", "eqref"), slot("value", "eqref")],
+    results: ["eqref"],
+    locals: [slot("next", "eqref"), slot("frame", "eqref")],
+    body: [
+      assign("next", call("parent", [local("k")])),
+      assign("frame", construct("Frame", [
+        local("next"), num(-10), num(0),
+        construct("Pending", [local("stop"), local("value"), num(0)]),
+        call("handlers", [local("next")]), i32_or(call("scope", [local("next")]), num(8))
+      ])),
+      set_global("active", local("frame")),
+      tail_call("invoke", [call("env", [local("k")]), call(rt_vec(), [num(0)]), local("frame")])
+    ]
+  )
+
+  define(~m, "finishScope",
+    params: [slot("k", "eqref"), slot("next", "eqref"), slot("v", "eqref")],
+    results: ["eqref"], locals: [slot("saved", "?Pending")],
+    body: [
+      when_true(i32_eq(call("code", [local("k")]), num(-9)), [
+        tail_call("startCleanup", [local("k"), local("next"), local("v")])
+      ]),
+      assign("saved", cast("Pending", call("env", [local("k")]))),
+      when_true(field("Pending", "cancel", of: local("saved")), [
+        tail_call("unwindTo", [local("next"), null_ref("eq"), null_ref("eq")])
+      ]),
+      tail_call("unwindTo", [
+        local("next"), field("Pending", "stop", of: local("saved")), field("Pending", "value", of: local("saved"))
+      ])
+    ]
+  )
+
+  // Release skipped operations and outstanding loans up to the next
+  // cleanup. Each cleanup resumes this walk with its own saved outcome.
+  define(~m, "unwindTo",
+    params: [slot("k", "eqref"), slot("stop", "eqref"), slot("value", "eqref")],
+    results: ["eqref"], locals: [slot("p", "eqref")],
+    body: [
+      assign("p", local("k")),
+      block("done", [
+        repeat("scan", [
+          jump_if("done", same_ref(local("p"), local("stop"))),
+          when_true(i32_eq(call("code", [local("p")]), num(-9)), [
+            call("unwind", [local("k"), local("p")]),
+            tail_call("startCleanup", [local("p"), local("stop"), local("value")])
+          ]),
+          assign("p", call("parent", [local("p")])),
+          jump("scan")
+        ])
+      ]),
+      call("unwind", [local("k"), local("stop")]),
+      tail_call(rt_resume_state(), [local("stop"), local("value")])
+    ]
+  )
+
+  // The host saves the current panic before resetting it. Detach the
+  // active chain so resetting cannot drop the frames we still need.
+  define(~m, "detach",
+    results: ["eqref"], locals: [slot("k", "eqref")],
+    body: [assign("k", global("active")), set_global("active", null_ref("eq")), local("k")]
+  )
+  define(~m, "unwindPanic",
+    params: [slot("k", "eqref")], results: ["eqref"], locals: [slot("p", "eqref")],
+    body: [
+      // resetPanic removed the native activation that trapped. Restore
+      // only the suspended callers, which unwind will subsequently pop.
+      measured(m.instrument, assign("p", local("k"))),
+      measured(m.instrument, block("done", [
+        repeat("restore", [
+          jump_if("done", is_null(local("p"))),
+          when_true(i32_gt_s(call("code", [local("p")]), num(0)), [
+            set_global("live", i32_add(global("live"), num(1)))
+          ]),
+          assign("p", call("parent", [local("p")])),
+          jump("restore")
+        ])
+      ])),
+      tail_call("unwindTo", [local("k"), null_ref("eq"), null_ref("eq")])
+    ]
+  )
+
+  define(~m, "abandon",
+    params: [slot("q", "eqref")], results: ["eqref"],
+    body: [tail_call("unwindTo", [call("take", [local("q")]), null_ref("eq"), null_ref("eq")])]
+  )
+  define(~m, "cleaning",
+    params: [slot("q", "eqref")], results: ["i32"],
+    body: [i32_and(call("scope", [field("Request", "state", of: call("liveRequest", [local("q")]))]), num(8))]
+  )
+  // Cancellation while suspended in nested cleanup takes effect at the
+  // outermost pending boundary. Never discard the rest of an active cleanup.
+  define(~m, "cancelAfter",
+    params: [slot("q", "eqref")], locals: [slot("p", "eqref"), slot("saved", "?Pending")],
+    body: [
+      assign("p", field("Request", "state", of: call("liveRequest", [local("q")]))),
+      block("done", [
+        repeat("scan", [
+          jump_if("done", is_null(local("p"))),
+          when_true(i32_eq(call("code", [local("p")]), num(-10)), [
+            assign("saved", cast("Pending", call("env", [local("p")])))
+          ]),
+          assign("p", call("parent", [local("p")])),
+          jump("scan")
+        ])
+      ]),
+      set_field("Pending", "cancel", of: local("saved"), value: num(1))
+    ]
+  )

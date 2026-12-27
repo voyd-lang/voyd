@@ -11,7 +11,7 @@ Read in order or jump to a topic below. Examples are fragments unless marked as 
 | Calling code | [Functions](#functions) · [Labels](#argument-labels) · [Defaults](#default-arguments) · [Closures](#closures) · [Methods](#methods) · [UFCS](#uniform-function-call-syntax) · [Overloading](#overloading) |
 | Managing state | [Mutation and sharing](#mutation-and-sharing) · [Mutable parameters](#mutable-parameters) · [Chaining](#chaining) · [Shared storage](#shared-storage) |
 | Organizing code | [Modules and visibility](#modules-and-visibility) · [Traits](#traits) · [Generic implementations](#generic-implementations) · [Trait objects](#trait-objects) · [Equality and hashing](#equality-and-hashing) |
-| Supplying behavior | [Effects](#effects) · [Operation imports](#importing-operations) · [Effect inference](#effect-inference) · [Handlers](#handlers) · [Suspension](#suspension) |
+| Supplying behavior | [Effects](#effects) · [Operation imports](#importing-operations) · [Effect inference](#effect-inference) · [Handlers](#handlers) · [Cleanup](#cleanup-with-finally) · [Suspension](#suspension) |
 | Working with collections | [Collections](#collections) · [Updating two elements](#updating-two-elements) · [Iteration](#iteration) |
 | Running a program | [Runtime and tests](#runtime-and-tests) · [Standard library](#standard-library) · [Data and host interop](#data-and-host-interop) · [Web routes](#web-routes) · [HTML and VX](#html-and-vx) |
 
@@ -1725,6 +1725,28 @@ let instant = at_time(42i64) do:
   current_time()
 // instant is 42
 ```
+
+### Cleanup with finally
+
+Align `finally:` with `try`, after any handler clauses. A `try` with cleanup needs no handlers. The body and the clauses share one cleanup. The cleanup can use enclosing handlers. The clauses on its own `try` are already out of scope.
+
+```voyd
+fn scoped(~level: i32) -> i32
+  let previous = level
+  try
+    level += 1
+    level
+  finally:
+    level = previous
+```
+
+Calling `scoped` with a level of 41 produces 42 and restores the level to 41. The body saves its result before cleanup runs. The same rule preserves an explicit `Err`, a `return`, an outward `break` or `continue`, and propagation with `?`. These exits cannot leave the cleanup itself. A loop or function defined inside cleanup can still use its own exits.
+
+A pause keeps the scope open. When a handler finishes without resuming the body, the abandoned scopes run their finalizers from the inside out. Cooperative cancellation and a Voyd panic that the host can unwind follow the same order. Each cleanup starts once. It can suspend and pick up where it left off. Cancellation during cleanup waits until it finishes. Give I/O an explicit timeout so release cannot wait indefinitely. Killing a worker or process, dropping the host driver, or losing the engine can prevent cleanup.
+
+Cleanup contributes to effect inference and follows the usual exclusive access rules. A tail operation can wait and return a `Result`. Match a failed release locally and continue cleanup. A resumable operation needs a handler **inside** cleanup, possibly in a helper, so an early finish returns to cleanup. This applies through callbacks, trait implementations, forwarding and the handlers that supply tail operations. For example, if the handler for `Database::release` calls a resumable `Abort::stop` before `tail`, handle that stop inside the release implementation. An outer handler could otherwise discard the rest of cleanup. The compiler rejects a path it cannot establish is safe.
+
+A panic during cleanup replaces an ordinary result. If a panic or cancellation is already pending, it stays primary and later failures are reported in order. Remaining outer finalizers still run where unwinding is possible. See the [SDK cancellation contract](sdk.md#cooperative-cancellation) for host behavior.
 
 ### Suspension
 

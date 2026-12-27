@@ -188,18 +188,20 @@ pub fn define_inheritance(~m: Module) -> void
     ]
   )
 
-  define(~m, rt_request(),
-    params: [slot("s", "i32"), slot("a", "eqref"), slot("k", "eqref")],
-    results: ["eqref"],
-    body: [
-      when_true(
-        call("scope", [local("k")]),
-        [call(rt_fail(), [local("s"), token("Cannot suspend within a synchronous callback")])]
-      ),
-      set_global("active", null_ref("eq")),
-      tail_call("makeRequest", [local("s"), local("a"), local("k")])
-    ]
-  )
+  for cleanup in [false, true]:
+    let scope = call("scope", [local("k")])
+    define(~m, if cleanup then: rt_request() + ".cleanup" else: rt_request(),
+      params: [slot("s", "i32"), slot("a", "eqref"), slot("k", "eqref")],
+      results: ["eqref"],
+      body: [
+        when_true(
+          if cleanup then: i32_and(scope, num(7)) else: scope,
+          [call(rt_fail(), [local("s"), token("Cannot suspend within a synchronous callback")])]
+        ),
+        set_global("active", null_ref("eq")),
+        tail_call("makeRequest", [local("s"), local("a"), local("k")])
+      ]
+    )
 
   define(~m, "cancelState",
     params: [slot("k", "eqref")],

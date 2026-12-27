@@ -6,6 +6,7 @@ import type {
 import { requestPlan } from "@voyd-lang/lib/scalar-entry.js";
 import type { RequestCallback } from "../contract.js";
 import type { Invocation } from "./machine.js";
+import { Unwinding } from "./errors.js";
 import { drive } from "./requests.js";
 import { prepareArguments, prepareArrayWriter } from "./scalar-callback.js";
 import { checkCancelled, checkRequest } from "./cancellation.js";
@@ -85,7 +86,9 @@ export function bindRequestCallback({
     try {
       return Reflect.apply(start, undefined, args);
     } catch (error) {
-      throw onTrap(error);
+      const failure = onTrap(error);
+      if (failure instanceof Unwinding) return failure;
+      throw failure;
     }
   }
   function finish(answer: unknown): readonly number[] {

@@ -27,10 +27,11 @@ The workspace test command targets `src`. The root `npm test` wrapper runs the a
 | --- | --- |
 | `equals` | Run `entryName` and compare its returned `value`. |
 | `panic` | Run `entryName` and require a `VoydPanic` containing the lowercase `reason`. Raw Wasm traps and host failures remain distinct. |
+| `cancelled` | Require cooperative cancellation after all finalizers finish. Both failure kinds compare `suppressed` in order, defaulting to an empty list. |
 | `diagnostic` | Require rejection with the specified `code` and a span overlapping a unique `at` fragment. Set `file` for a sibling module, `exact` for a precise range and `mentions` for identifying text. The runner compares diagnostics across modes. |
 | `wasm` | Inspect the compiled module for required `functions`, optional `forbiddenFunctions`, forbidden export kinds and forbidden import modules. |
 
-A runnable case may supply `host.effects` keyed by operation label. Each response specifies `resume` or `end` and an optional value. The runner compares the complete ordered `interactions` trace, including arguments. It expects no requests when the trace is omitted. Use [integration tests](../../tests/integration/src) for live scheduling, cancellation, lifecycle and external adapters.
+A runnable case may supply `host.effects` keyed by operation label. Each response specifies `resume` or `end` and an optional value. Set `cancelAt` to the one-based interaction number to cancel the run during that wait. The runner compares the complete ordered `interactions` trace, including arguments. It expects no requests when the trace is omitted. Use [integration tests](../../tests/integration/src) for live scheduling, cancellation, lifecycle and external adapters.
 
 ## Use another compiler
 

@@ -122,6 +122,8 @@ fn symbol(name: String) -> String
     return "$" + name
   if has_name(["recordField", "unit", "record1"], name):
     return "$" + name + ":adapters"
+  if has_name(["detach", "unwindPanic", "abandon", "cleaning", "cancelAfter"], name):
+    return "$" + name + ":cleanup"
   if name == "box.u32" or name == "box.u64":
     return "$" + name + ":unsigned"
   if has_name(["apply", "sync"], name):

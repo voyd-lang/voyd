@@ -18,6 +18,7 @@ from wasmtime import (
 
 
 HERE = Path(__file__).resolve().parent
+CANCELLED = object()
 
 
 def main():
@@ -121,23 +122,36 @@ def read_artifact(path):
 def check_case(store, instance, driver, artifact, case):
     expected = case["expect"]
     trace = []
+    panics = []
     try:
-        value = execute(store, instance, driver, artifact, case, trace)
-    except Trap as error:
+        value = execute(store, instance, driver, artifact, case, trace, panics)
+    except Trap:
         exports = instance.exports(store)
-        index = exports["$panicSite"](store)
-        if index < 0:
+        if exports["$panicSite"](store) < 0:
             raise
-        span = artifact["sites"][index]["span"]
-        message = panic_message(store, instance)
-        exports["$resetPanic"](store)
-        if exports["$panicSite"](store) != -1:
+        if "$unwindPanic" in exports:
+            # A direct entry cannot suspend, but its panic guard may run
+            # synchronous cleanup. Only the unwind bridge is called here.
+            with link_entry(store, instance, driver, exports["$detach"], panics) as step:
+                panics.append(panic_message(store, instance))
+                step("unwind")
+                if step("status") != 0:
+                    raise AssertionError("Direct cleanup suspended")
+        else:
+            panics.append(panic_message(store, instance))
+            exports["$resetPanic"](store)
+    if expected["kind"] == "cancelled":
+        if value is not CANCELLED or panics != expected.get("suppressed", []):
+            raise AssertionError(f"Expected cancellation, got {value}, {panics}")
+    elif panics:
+        if instance.exports(store)["$panicSite"](store) != -1:
             raise AssertionError("Panic state did not reset")
-        if expected["kind"] != "panic" or expected["reason"] not in message.lower():
-            raise AssertionError(f"{message} at {span}") from error
-    else:
-        if expected["kind"] == "panic" or value != expected["value"]:
-            raise AssertionError(f"Expected {expected}, got {value}")
+        if expected["kind"] != "panic" or expected["reason"] not in panics[0].lower():
+            raise AssertionError(f"Unexpected panic {panics}")
+        if expected.get("suppressed", []) != panics[1:]:
+            raise AssertionError(f"Unexpected cleanup failures {panics[1:]}")
+    elif expected["kind"] == "panic" or value != expected["value"]:
+        raise AssertionError(f"Expected {expected}, got {value}")
     if trace != case.get("interactions", []):
         raise AssertionError(f"Unexpected effect trace {trace}")
 
@@ -151,7 +165,7 @@ def panic_message(store, instance):
         return bytes(bridge["byte"](store, i) for i in range(size)).decode("utf-8")
 
 
-def execute(store, instance, driver, artifact, case, trace):
+def execute(store, instance, driver, artifact, case, trace, panics):
     name = case["entryName"]
     signature = artifact["exports"][name]
     entry = instance.exports(store)[signature.get("wasmName", name)]
@@ -161,46 +175,70 @@ def execute(store, instance, driver, artifact, case, trace):
     if not signature.get("suspending"):
         value = entry(store)
     else:
-        with link_entry(store, instance, driver, entry) as step:
+        with link_entry(store, instance, driver, entry, panics) as step:
             lane = {"u32": "i32", "u64": "i64"}.get(result, result)
-            value = drive(step, lane, artifact, case, trace)
+            value = drive(step, lane, artifact, case, trace, panics)
+            if value is CANCELLED:
+                return value
+            if panics:
+                return None
     if result in ("u32", "u64"):
         return value % (1 << int(result[1:]))
     return value
 
 
 @contextmanager
-def link_entry(store, instance, driver, entry):
+def link_entry(store, instance, driver, entry, panics=None):
     with Linker(store.engine) as linker:
         linker.define(store, "entry", "call", entry)
         linker.define_instance(store, "voyd", instance)
-        bridge = linker.instantiate(store, driver).exports(store)
+        linked = linker.instantiate(store, driver)
+        bridge = dict(linked.exports(store))
+        exports = instance.exports(store)
+        if "$unwindPanic" in exports:
+            linker.define_instance(store, "driver", linked)
+            cleanup = Module.from_file(store.engine, HERE / "cleanup.wat")
+            bridge.update(linker.instantiate(store, cleanup).exports(store))
 
         def step(name, *args):
             # Any engine-owned roots from the previous call are gone. Pending
             # requests and opaque task handles must survive a collection here.
             if name == "status":
                 store.gc()
-            return bridge[name](store, *args)
+            while True:
+                try:
+                    return bridge[name](store, *args)
+                except Trap:
+                    if (panics is None or "unwind" not in bridge
+                            or exports["$panicSite"](store) < 0):
+                        raise
+                    panics.append(panic_message(store, instance))
+                    name, args = "unwind", ()
 
         yield step
 
 
-def drive(step, result_type, artifact, case, trace):
+def drive(step, result_type, artifact, case, trace, panics):
     """The probe runs the parent to await, then advances the requested child."""
     slot = 0
     tasks = {}
+    cancelled = set()
     parents = []
     step("start")
     while True:
         status = step("status")
         if status == 0:
             if not parents:
-                return step(result_type)
+                if slot in cancelled:
+                    return CANCELLED
+                return None if panics else step(result_type)
             child = slot
             slot = parents.pop()
             step("select", slot)
-            step("join", child)
+            if child in cancelled:
+                step("cancelled")
+            else:
+                step("join", child)
             check_consumed(step)
             continue
         if status != 1:
@@ -217,6 +255,13 @@ def drive(step, result_type, artifact, case, trace):
             step("grant_handle", artifact["strings"].index(site["type"]), handle)
         elif op == "task_yield":
             step("yield")
+        elif op == "task_cancel":
+            child = tasks[step("handle")]
+            step("select", child)
+            step("interrupt")
+            cancelled.add(child)
+            step("select", slot)
+            step("accepted")
         elif op == "task_await":
             parents.append(slot)
             slot = tasks[step("handle")]
@@ -224,6 +269,10 @@ def drive(step, result_type, artifact, case, trace):
             continue
         elif op == "perform":
             response = grant(step, case, site["operation"], trace)
+            if response.get("cancelAt") == len(trace):
+                cancelled.add(slot)
+                if not step("interrupt"):
+                    continue
             if response["action"] == "end":
                 step("cancel")
                 check_consumed(step)
