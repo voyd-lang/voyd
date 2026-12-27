@@ -6,8 +6,8 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run --config ../../vitest.config.ts selfhost/__tests__",
-    "test:w": "vitest --config ../../vitest.config.ts selfhost/__tests__"
+    "test": "vitest run --config ../../vitest.config.ts __tests__",
+    "test:w": "vitest --config ../../vitest.config.ts __tests__"
   },
   "dependencies": {
     "@voyd-lang/lib": "^0.3.1",

@@ -8,7 +8,7 @@ import {
 } from "@voyd-lang/lib/compiler-assets.js";
 import { readCompilerFiles } from "@voyd-lang/lib/compiler-files.js";
 import { createCompilerSession, grant, runWasm } from "@voyd-lang/sdk/js-host";
-import pin from "../../packages/compiler/selfhost/seed/current.json" with { type: "json" };
+import pin from "../../packages/compiler/seed/current.json" with { type: "json" };
 import { librarySources } from "../library-sources.mjs";
 import { compile, diagnostics } from "./driver.mjs";
 import { root } from "./inputs.mjs";
@@ -16,7 +16,7 @@ import { root } from "./inputs.mjs";
 const { version, manifestHash } = pin;
 assert.match(version, /^v[1-9][0-9]*$/, "Invalid pinned seed version");
 assert.match(manifestHash, /^[0-9a-f]{64}$/, "Missing pinned seed digest");
-export const seedRoot = join(root, "packages/compiler/selfhost/seed");
+export const seedRoot = join(root, "packages/compiler/seed");
 export const pinned = join(seedRoot, version, "compiler.wasm");
 
 // Never execute the seed before validating the complete, versioned set.

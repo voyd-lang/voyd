@@ -69,7 +69,7 @@ it("reaches an import-free fixed point from the pinned seed and a verified local
   const { bytes, module, normal, measured, other, rebuilt } = stage;
   expect(bytes.includes(Buffer.from(root))).toBe(false);
   expect(bytes.equals(readFileSync(join(dir, "stage2.wasm")))).toBe(true);
-  const folder = join(root, "packages/compiler/selfhost/seed");
+  const folder = join(root, "packages/compiler/seed");
   const pin = JSON.parse(readFileSync(join(folder, "current.json"), "utf8"));
   const seed = JSON.parse(
     readFileSync(join(folder, pin.version, "build.json"), "utf8"),
@@ -153,17 +153,14 @@ function compilerFiles(...names: string[]): Record<string, string> {
   return Object.fromEntries(
     names.map((name) => [
       name + ".voyd",
-      readFileSync(
-        join(root, "packages/compiler/selfhost/src", name + ".voyd"),
-        "utf8",
-      ),
+      readFileSync(join(root, "packages/compiler/src", name + ".voyd"), "utf8"),
     ]),
   );
 }
 
 function allCompilerFiles() {
   return compilerFiles(
-    ...readdirSync(join(root, "packages/compiler/selfhost/src"))
+    ...readdirSync(join(root, "packages/compiler/src"))
       .filter((file) => file.endsWith(".voyd"))
       .map((file) => file.slice(0, -5)),
   );

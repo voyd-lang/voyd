@@ -33,7 +33,7 @@ node --conditions=voyd-source --import tsx scripts/selfhost/identities.mjs
 npm run bench:regression
 ```
 
-The [benchmark](../../voyd/identities.voyd) uses the checkout’s [specialization index](../../../../packages/compiler/selfhost/src/specializations.voyd) and name parser. Each entry constructs the same 64 applications and executes 4,096 iterations. Half the equality comparisons succeed. Each declaration and first-argument pair has two distinct tails. The [driver](../../../../scripts/selfhost/identities.mjs) verifies answers and allocation counts on both hosts, then measures uninstrumented calls. The [raw results](results.json) include compiler, source and Wasm digests. Times are median microseconds per call over 51 samples after 20 warmups. Shared setup costs are included.
+The [benchmark](../../voyd/identities.voyd) uses the checkout’s [specialization index](../../../../packages/compiler/src/specializations.voyd) and name parser. Each entry constructs the same 64 applications and executes 4,096 iterations. Half the equality comparisons succeed. Each declaration and first-argument pair has two distinct tails. The [driver](../../../../scripts/selfhost/identities.mjs) verifies answers and allocation counts on both hosts, then measures uninstrumented calls. The [raw results](results.json) include compiler, source and Wasm digests. Times are median microseconds per call over 51 samples after 20 warmups. Shared setup costs are included.
 
 | Operation | V8 μs | Wasmtime μs | Constructions |
 | --- | ---: | ---: | ---: |

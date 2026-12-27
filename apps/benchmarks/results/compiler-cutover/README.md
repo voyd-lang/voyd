@@ -106,12 +106,12 @@ four host scenarios and eight ordered interactions.
   for capabilities and grants.
 - The sum of distinct mapped source positions per common release project
   fell from 4,628 to 1,680. The Voyd emitter marks calls, checked operations
-  and return expressions. The [code generation tests](../../../../packages/compiler/selfhost/__tests__)
+  and return expressions. The [code generation tests](../../../../packages/compiler/__tests__)
   check exact instruction offsets for constants and locals. Both SDKs
   recovered the same three stack locations across modules with CRLF and
   Unicode input at all three levels.
 
-A clean build from [v1](../../../../packages/compiler/selfhost/seed/README.md)
+A clean build from [v1](../../../../packages/compiler/seed/README.md)
 produced identical stages 2 and 3. A temporary v2 candidate from `045b6d51`
 and a recovery build from the restored v1 lock reproduced the same compiler,
 analysis module and both runtime objects. The release lock stays on v1.
