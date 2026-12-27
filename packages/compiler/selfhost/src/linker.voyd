@@ -38,7 +38,8 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
   if not variants.functions.is_empty():
     lowered.functions.extend(variants.functions)
   let count = lowered.functions.len()
-  var native = native_functions(lowered, optimize: optimize, instrument: runtime.instrument, first: runtime.type_count + count + 2)
+  var native = native_functions(lowered, opaque: graph.opaque, optimize: optimize,
+    instrument: runtime.instrument, first: runtime.type_count + count + 2)
   for i in 0..<variants.results.len():
     native.results[view.functions.len() + i] = variants.results.at(i)
   lowered.functions = native.functions
@@ -70,7 +71,12 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
   for f in native.functions:
     native_signature(~types, f.params, results: native.results.at(i))
     unsigned(~indices, type_index + i)
-    let body = if f.suspending then: entry(runtime, f, token: table_start + i) else: function_body(~em, f, index: i)
+    // Scalar variants are added after building the graph. Check their
+    // bodies directly for any newly retargeted recursive tail calls.
+    let body = if f.suspending:
+      entry(runtime, f, token: table_start + i)
+    else:
+      function_body(~em, f, index: i, self_call: i >= functions.len() or graph.self_calls.contains(i))
     if em.diagnostics.len() > 0:
       return Compilation { success: false, wasm: "".to_bytes(), diagnostics: em.diagnostics }
     blob(~code, body)

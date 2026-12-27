@@ -23,14 +23,14 @@ use src::wasm::{
   unbox, wasm_type
 }
 
-pub fn function_body(~em: Emitter, input: FunctionView, { index: i32 }) -> Bytes
+pub fn function_body(~em: Emitter, input: FunctionView, { index: i32, self_call: bool }) -> Bytes
   let f = if em.meta.optimize then: cache_views(input) else: input
   em.locals = f.locals
   em.params = f.params.len()
   var out = ByteBuffer()
   if em.runtime.instrument:
     helper(~out, em.runtime, name: rt_enter())
-  if recursive(f.body, index, tail: true):
+  if self_call and recursive(f.body, index, tail: true):
     em.recur = index
     out.push(3)
     out.push(64)

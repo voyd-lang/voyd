@@ -12,14 +12,14 @@ pub obj Native {
 obj Cursor { next: i32, blocks: Array<Array<String>>, first: i32, indices: Dict<String, i32> }
 obj Scope { bindings: Bindings, slots: Array<i32>, params: Array<String>, locals: Array<String> }
 
-pub fn native_functions(view: ProgramCodegenView, { optimize: bool, instrument: bool, first: i32 }) -> Native
+pub fn native_functions(view: ProgramCodegenView, { opaque: Set<i32>, optimize: bool, instrument: bool, first: i32 }) -> Native
   var native = Native { functions: [], results: [], blocks: [] }
   if not optimize:
     for f in view.functions:
       native.results.push(result(f))
     native.functions = view.functions
     return native
-  let flow = analyze(view, instrument: instrument)
+  let flow = analyze(view, opaque: opaque, instrument: instrument)
   var cursor = Cursor { next: flow.first, blocks: [], first, indices: Dict<String, i32>() }
   var index = 0
   for f in view.functions:

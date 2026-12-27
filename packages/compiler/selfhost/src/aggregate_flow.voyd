@@ -12,8 +12,8 @@ pub obj Flow {
   ends: Array<i32>, constants: Set<i32>
 }
 
-pub fn analyze(view: ProgramCodegenView, { instrument: bool }) -> Flow
-  let input = sources(view, instrument: instrument)
+pub fn analyze(view: ProgramCodegenView, { opaque: Set<i32>, instrument: bool }) -> Flow
+  let input = sources(view, opaque: opaque, instrument: instrument)
   // Zero is the boxed boundary. A projection uses sink -1 because it
   // consumes just one scalar and never retains the record itself.
   let boxed = Region { ty: "", parent: 0, size: 0, boxed: true, fresh: false }

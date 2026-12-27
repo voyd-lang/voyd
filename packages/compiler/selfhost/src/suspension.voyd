@@ -8,22 +8,25 @@ use src::view::{ DispatchTable, IR, ProgramCodegenView }
 pub obj Transfers {
   functions: Array<bool>, tables: Array<DispatchTable>,
   family: Dict<String, i32>, erased: Dict<i32, bool>, callbacks: Dict<i32, bool>,
-  host: Array<HostCallback>
+  host: Array<HostCallback>, opaque: Set<i32>, self_calls: Set<i32>
 }
 
 pub obj HostCallback { index: i32, captures: i32 }
 obj Callback { ty: String, arity: i32, caller: i32, target: i32 }
 obj Graph {
   edges: Array<Edge>, callbacks: Array<Callback>, active: Array<i32>,
-  exposed: Set<String>, pure_external: bool
+  exposed: Set<String>, pure_external: bool, constants: Set<i32>, methods: Set<String>
 }
 
 pub fn analyze_suspension(~view: ProgramCodegenView) -> Transfers
   var result = Transfers {
     functions: [], tables: view.tables, family: Dict<String, i32>(),
-    erased: Dict<i32, bool>(), callbacks: Dict<i32, bool>(), host: []
+    erased: Dict<i32, bool>(), callbacks: Dict<i32, bool>(), host: [], opaque: Set<i32>(), self_calls: Set<i32>()
   }
-  var graph = Graph { edges: [], callbacks: [], active: [], exposed: Set<String>(), pure_external: false }
+  var graph = Graph {
+    edges: [], callbacks: [], active: [], exposed: Set<String>(), pure_external: false,
+    constants: Set<i32>(), methods: Set<String>()
+  }
   for f in view.functions:
     visit(~graph, f.body, caller: result.functions.len(), view: view)
     result.functions.push(false)
@@ -68,8 +71,21 @@ pub fn analyze_suspension(~view: ProgramCodegenView) -> Transfers
   for vertex in vertices:
     if active.at(vertex.value):
       result.callbacks[vertex.key] = true
+  // The same edges tell aggregate lowering which calls go through a
+  // boxed boundary. A family vertex calling a function is a closure
+  // target, and an indirect call to a function is a dispatch target.
+  result.opaque = graph.constants
+  for edge in graph.edges:
+    if edge.target >= count:
+      continue
+    if edge.caller >= count or edge.indirect or active.at(edge.caller):
+      result.opaque.insert(edge.target)
+    if edge.target == edge.caller:
+      result.self_calls.insert(edge.caller)
   var i = 0
   while i < view.functions.len():
+    if not graph.methods.is_empty() and graph.methods.contains(view.functions.at(i).id):
+      result.opaque.insert(i)
     if active.at(i):
       result.functions[i] = true
       var f = view.functions.at(i)
@@ -95,6 +111,13 @@ fn visit(~graph: Graph, value: IR, { caller: i32, view: ProgramCodegenView }) ->
         graph.callbacks.push(Callback { ty: value.ty, arity, caller: -1, target: value.slot })
       op == "invoke":
         graph.callbacks.push(Callback { ty: value.args.at(0).ty, arity: value.args.len() - 1, caller, target: -1 })
+      op == "constant":
+        graph.constants.insert(value.slot)
+      op == "trait":
+        var i = 1
+        while i < value.labels.len():
+          graph.methods.insert(value.labels.at(i))
+          i += 2
       else:
         // Even a pure external import can observe task-local state.
         if op == "external" and view.operations.at(value.slot).effects.is_empty():

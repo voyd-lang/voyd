@@ -10,9 +10,9 @@ pub obj Sources {
   constructors: Dict<i32, Array<String>>, literals: Dict<i32, IR>
 }
 
-pub fn sources(view: ProgramCodegenView, { instrument: bool }) -> Sources
+pub fn sources(view: ProgramCodegenView, { opaque: Set<i32>, instrument: bool }) -> Sources
   var s = Sources {
-    shapes: Dict<String, TypeInfo>(), fixed: Set<i32>(),
+    shapes: Dict<String, TypeInfo>(), fixed: opaque,
     constructors: Dict<i32, Array<String>>(), literals: Dict<i32, IR>()
   }
   for info in view.types:
@@ -21,14 +21,10 @@ pub fn sources(view: ProgramCodegenView, { instrument: bool }) -> Sources
     for id in [info.equality, info.hash, info.reader, info.writer]:
       if id >= 0:
         s.fixed.insert(id)
-  var ids = Dict<String, i32>()
-  for f in view.functions:
-    ids[f.id] = ids.len()
   var i = 0
   for f in view.functions:
     if f.suspending or f.result == "$lanes" or not f.exports.is_empty() or (f.body.kind == "runtime" and f.body.name == "external"):
       s.fixed.insert(i)
-    opaque(~s.fixed, f.body, segmented: f.suspending, ids: ids, view: view)
     i += 1
   // Frame counters must still see forwarding calls and initializers.
   if instrument:
@@ -68,23 +64,6 @@ fn eligible(info: TypeInfo) -> bool
     if field.optional or not scalar(field.ty):
       return false
   true
-
-fn opaque(~fixed: Set<i32>, node: IR, { segmented: bool, ids: Dict<String, i32>, view: ProgramCodegenView }) -> void
-  if node.kind == "call" and segmented:
-    fixed.insert(node.slot)
-  if node.kind == "runtime":
-    if node.name == "constant" or node.name == "closure":
-      fixed.insert(node.slot)
-    if node.name == "dispatch":
-      for target in view.tables.at(node.slot).targets:
-        fixed.insert(target)
-    if node.name == "trait":
-      var i = 1
-      while i < node.labels.len():
-        fixed.insert(ids[node.labels.at(i)] ?? -1)
-        i += 2
-  for arg in node.args:
-    opaque(~fixed, arg, segmented: segmented, ids: ids, view: view)
 
 fn forwards(f: FunctionView) -> bool
   var i = 0
