@@ -3,7 +3,6 @@ import { registerHooks } from "node:module";
 import { decode } from "@jridgewell/sourcemap-codec";
 import {
   WasmReader,
-  wasmSections,
   inlineSourceMap,
   u32,
   section,
@@ -11,6 +10,7 @@ import {
   blob,
   utf8,
 } from "@voyd-lang/lib/wasm-sections.js";
+import { observeInstances, probeModule } from "./wasm-probes.mjs";
 
 let events, active;
 export function mark(name) {
@@ -138,15 +138,7 @@ export function finish(ms) {
 // The new table has one void callback per phase. The SDK still executes
 // the same code and resolves the same source files as in an ordinary build.
 export function instrument(bytes) {
-  const parts = wasmSections(bytes);
-  const get = (id) => parts.find((s) => (s.name ?? s.id) === id);
-  const read = (id) => new WasmReader(get(id).payload);
-  function append(id, item) {
-    const r = read(id),
-      n = r.u32();
-    get(id).bytes = section(id, [u32(n + 1), r.bytes.subarray(r.offset), item]);
-    return n;
-  }
+  const { get, read, append, build } = probeModule(bytes);
   const names = new Map();
   const r = read("name");
   assert.equal(r.u32(), 1);
@@ -198,34 +190,16 @@ export function instrument(bytes) {
   }
   const table = append(4, Uint8Array.of(0x70, 0, callbacks.length));
   append(7, concat([blob(utf8("__phases")), Uint8Array.of(1), u32(table)]));
-  const code = get(10),
-    input = new WasmReader(bytes, code.payload.byteOffset - bytes.byteOffset);
-  const count = input.u32(),
-    bodies = [u32(count)];
-  let next = 0;
-  for (let n = 0; n < count; n++) {
-    const size = input.u32(),
-      end = input.offset + size,
-      pieces = [];
-    while (next < marks.length && marks[next].offset < end) {
-      const { offset, id } = marks[next++];
-      assert(offset >= input.offset && id < 64);
-      pieces.push(
-        bytes.subarray(input.offset, offset),
+  const compiler = build(
+    marks.map(({ offset, id }) => {
+      assert(id < 64);
+      const instructions = concat([
         Uint8Array.of(0x41, id, 0x11),
         u32(voidType),
         u32(table),
-      );
-      input.offset = offset;
-    }
-    pieces.push(bytes.subarray(input.offset, end));
-    bodies.push(blob(concat(pieces)));
-    input.offset = end;
-  }
-  assert.equal(next, marks.length);
-  code.bytes = section(10, bodies);
-  const compiler = new WebAssembly.Module(
-    concat([bytes.subarray(0, 8), ...parts.map((s) => s.bytes)]),
+      ]);
+      return { offset, instructions };
+    }),
   );
   // Re-export the JS callback as a Wasm function for the funcref table.
   const name = blob(utf8("f"));
@@ -242,13 +216,8 @@ export function instrument(bytes) {
       new WebAssembly.Instance(wrapper, { m: { f: () => mark(key) } }).exports
         .f,
   );
-  const Base = WebAssembly.Instance;
-  WebAssembly.Instance = class extends Base {
-    constructor(mod, imports) {
-      super(mod, imports);
-      if (mod === compiler)
-        fns.forEach((f, i) => this.exports.__phases.set(i, f));
-    }
-  };
+  observeInstances(compiler, (fields) =>
+    fns.forEach((f, i) => fields.__phases.set(i, f)),
+  );
   return compiler;
 }

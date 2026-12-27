@@ -53,6 +53,8 @@ Use `-- --project workspace` to isolate the editor suite's 501-file graph. The o
 
 The development command `npm run bench:selfhost` resolves current TypeScript sources with `tsx`. To measure the packaged SDKs, run `npm run build`, `npm run bootstrap:selfhost` and then `node scripts/selfhost/benchmark.mjs --wasmtime`. Run `node scripts/selfhost/phases.mjs` for the separate comparison with every Binaryen optimization pass disabled. Repeat with `--profile` for phase timings. The probes check the built JavaScript and instrument a disposable Wasm module in that process. They have no effect on the SDK benchmark.
 
+After the bootstrap, `node scripts/selfhost/allocations.mjs` uses Cargo and the workspace's Wasm parser to count struct and array constructions in one closed compiler rebuild. It compares the output of the instrumented copy with the original. To compare revisions on identical inputs, pass a directory containing `stage3.wasm` and `runtime.wasm` with `--stage` and a saved JSON [compiler request](../../scripts/selfhost/driver.mjs) with `--request`. The totals count executed instructions, independent of how the engine stores or eliminates an object.
+
 Application targets retain the historical `voyd` name for the TypeScript compiler. The `-selfhost` suffix switches to Voyd. In the server suite, `node-wasm` runs on Node V8, `native` on a Wasmtime AOT image and `native-jit` on Wasmtime JIT. Use distinct output directories to keep both compilers' observations.
 
 ```sh
