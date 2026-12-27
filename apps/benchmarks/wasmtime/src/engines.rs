@@ -6,12 +6,26 @@ pub fn run(args: &[String]) -> Result<()> {
     if matches!(args[2].as_str(), "cart" | "json") {
         return crate::guest::replay(dir, &args[1], &args[2..]);
     }
-    let engine = engine(&args[1])?;
     let ray = args[2] == "ray";
+    let jit = ray && args[1] == "copying-jit";
+    let engine = engine(if jit { "copying" } else { &args[1] })?;
+    // Use the same compilation path for the application and its bridge.
+    // Both are ready before the first frame starts.
+    let load = |name: &str| {
+        let path = dir.join(format!("{name}.wasm"));
+        if !jit {
+            return compile(&engine, &path);
+        }
+        let bytes = std::fs::read(path)?;
+        let start = Instant::now();
+        let module = Module::new(&engine, &bytes)?;
+        let compile_ms = start.elapsed().as_secs_f64() * 1000.;
+        Ok((module, json!({"wasm":bytes.len(),"compileMs":compile_ms})))
+    };
     let input = if ray { "ray" } else { "kernels" };
     let bridge = if ray { "ray" } else { "engine" };
-    let (module, stats) = compile(&engine, &dir.join(format!("{input}.wasm")))?;
-    let (helper, helper_stats) = compile(&engine, &dir.join(format!("{bridge}-bridge.wasm")))?;
+    let (module, stats) = load(input)?;
+    let (helper, helper_stats) = load(&format!("{bridge}-bridge"))?;
     let mut store = Store::new(&engine, ());
     let start = Instant::now();
     let (instance, adapter) = instantiate(&mut store, &module, &helper)?;

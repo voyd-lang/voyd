@@ -131,6 +131,14 @@ export function finish(ms) {
   assert.equal(times.filter(([, name]) => name === "v8").length, 1);
   for (const phase of ["semantics", "plan", "optimize"])
     assert.equal(times.filter(([, name]) => name === phase).length, 1, phase);
+  // A nonzero runtime total can come from reading the object alone.
+  // Verify that the linker and its nested metadata build were both timed.
+  if (active === "voyd") {
+    const runtime = times
+      .map(([, name]) => name)
+      .filter((name) => keys[name] === "runtime");
+    assert.deepEqual(runtime, ["read", "link", "image", "link"]);
+  }
   return { phases, parsed, detail };
 }
 
@@ -164,11 +172,11 @@ export function instrument(bytes) {
     "linker.voyd": {
       "suspension::analyze_suspension": ["plan"],
       "storage::storage": [null, "emit"],
-      "metadata::image": ["image", "link"],
-      "runtime_link::link_runtime": [null, "serialize"],
+      "runtime_link::link_runtime": ["link", "serialize"],
       "artifact::artifact": ["artifact", "serialize"],
       "source_map::source_map": ["map", "serialize"],
     },
+    "runtime_link.voyd": { "metadata::image": ["image", "link"] },
   };
   const marks = [],
     callbacks = [];

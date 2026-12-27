@@ -94,7 +94,7 @@ export function frames({ quick, rounds, save, out }) {
   const profile = quick
     ? { width: 96, height: 54, warmup: 2, samples: 4 }
     : { width: 320, height: 180, warmup: 60, samples: 60 };
-  const engines = ["v8", ...collectors];
+  const engines = ["v8", ...collectors, "copying-jit"];
   for (let round = 0; round < rounds; round++) {
     for (const engine of round % 2 ? engines.toReversed() : engines) {
       const target =

@@ -314,7 +314,9 @@ node apps/benchmarks/wasmtime/run.mjs memory
 node apps/benchmarks/wasmtime/run.mjs requests --rounds 4
 ```
 
-Add `--quick` to a measurement command for a correctness smoke test. Results go to `out/wasmtime/full` or `out/wasmtime/quick` under the benchmark directory. Supply a separate `--out` per run to retain data. One round visits each selected target once. Even-numbered passes run in reverse order. The ray command uses the steady camera protocol plus a shorter optimized/default control. The memory command samples V8 heap allocation separately from the performance runs.
+Add `--quick` to a measurement command for a correctness smoke test. Results go to `out/wasmtime/full` or `out/wasmtime/quick` under the benchmark directory. Supply a separate `--out` per run to retain data. One round visits each selected target once. Even-numbered passes run in reverse order.
+
+The ray command uses the steady camera protocol plus a shorter optimized/default control. Wasmtime's `copying`, `drc` and `null` runs precompile and reload the module and its bridge. The `copying-jit` run compiles the same Wasm directly with the copying collector. These setup costs are recorded separately from frame time. The memory command samples V8 heap allocation separately from the performance runs.
 
 `requests` accepts the usual `--cases`, `--json-format` and `--concurrency` options. Use `--targets javascript,voyd,rust,packed,both,drc` for a subset. JavaScript and Voyd use the existing Node launchers. The original Rust and Wasmtime experiment targets share a Hyper listener and account services. The Rust control has its own pricing implementation. The other native processes execute the Voyd handlers.
 
