@@ -2,8 +2,15 @@
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
+import { voydTargets } from "../runner/compiler.mjs";
 
 const root = resolve(import.meta.dirname, "../../..");
+// The adapter workflow uses the public CLI, which defaults to self-hosting.
+// Switch only the application compiler, keeping the provider identical.
+const compiler = process.env.VOYD_BENCH_COMPILER ?? "voyd-selfhost";
+if (!voydTargets.includes(compiler))
+  throw Error("Expected " + voydTargets.join(" or "));
+const flags = compiler === "voyd" ? ["--compiler", "bootstrap"] : [];
 const out = join(root, "apps/benchmarks/build/adapters");
 const pkg = join(out, "node_modules/values");
 mkdirSync(pkg, { recursive: true });
@@ -28,7 +35,7 @@ cli(
   "--out",
   join(pkg, "values.wasm"),
 );
-cli("build", "main.voyd", "-o", "--out", "app.wasm");
+cli("build", "main.voyd", "-o", ...flags, "--out", "app.wasm");
 // Isolate the Node startup cost for packages that ship only the component.
 // Keep the same program, component bytes and other granted interfaces.
 const generated = join(out, "generated");
@@ -47,6 +54,7 @@ for (const mode of ["aot", "jit"])
     "build",
     "main.voyd",
     "-o",
+    ...flags,
     "--out",
     mode,
     "--target",

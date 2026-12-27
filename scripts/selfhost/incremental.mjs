@@ -6,11 +6,13 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { cpus, release } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { revision } from "../../apps/benchmarks/runner/build.mjs";
 import { median } from "../../apps/benchmarks/runner/stats.mjs";
-import { buildRoot, compilerSources } from "./driver.mjs";
-import { fingerprint } from "./inputs.mjs";
+import { editorProject } from "../../tests/performance/scripts/editor-project.mjs";
+import { compilerSources } from "./driver.mjs";
+import { fingerprint, readBuild, runtimeInputs } from "./inputs.mjs";
 
 const { values } = parseArgs({
   options: {
@@ -22,7 +24,9 @@ const { values } = parseArgs({
 });
 const request = compilerSources();
 const compilers = ["TypeScript", "Voyd"];
-const projects = ["tiny", "compiler"];
+const projects = ["tiny", "compiler", "workspace", "declarations", "shifted"];
+if (values.project && !projects.includes(values.project))
+  throw Error("Expected --project " + projects.join(", "));
 
 function inputs(project) {
   if (project === "tiny")
@@ -34,6 +38,37 @@ function inputs(project) {
         "/src/lib.voyd": `fn offset() -> i32 = 2\npub fn answer() -> i32 = offset() + ${value - 2}\n`,
       },
     }));
+  if (project === "workspace") {
+    const { entryPath, modules, openDocuments, file, leaf } = editorProject();
+    const last = modules.at(-1);
+    // Edit the last leaf so the return value changes. No declaration
+    // inside this single-function file survives the edit.
+    return [0, 1].map((version) => ({
+      entryPath,
+      files: {
+        ...Object.fromEntries(openDocuments),
+        [file(last)]: leaf(last, version),
+      },
+    }));
+  }
+  if (project === "declarations" || project === "shifted") {
+    // Identical programs except for a space in the edited expression.
+    // The space moves every later source span by one UTF-16 unit.
+    const declarations = Array.from(
+      { length: 1_000 },
+      (_, i) =>
+        `/// Example function ${i}\nfn answer_${i}(n: i32) -> i32 = n + ${i}`,
+    );
+    declarations.push("pub fn main() -> i32 = answer_500(0)");
+    return [0, 1].map((version) => {
+      const gap = project === "shifted" && version ? " " : "";
+      declarations[500] = `/// Example function 500\nfn answer_500(n: i32) -> i32 = n + ${gap}${version}`;
+      return {
+        entryPath: "/src/main.voyd",
+        files: { "/src/main.voyd": declarations.join("\n") + "\n" },
+      };
+    });
+  }
   assert.equal(project, "compiler");
   const entryPath = request.entry;
   const files = Object.fromEntries(
@@ -86,9 +121,17 @@ if (values.child) {
   process.exit(0);
 }
 
-const canonical = readFileSync(join(buildRoot, "stage3.wasm"));
+// A package build installs its own verified fixed point. A separate
+// development bootstrap may be absent, or belong to a different checkout.
+const installed = fileURLToPath(
+  import.meta.resolve("@voyd-lang/sdk/selfhost/compiler.wasm"),
+);
+const build = readBuild(installed);
+const canonical = readFileSync(installed);
 assert(
-  canonical.equals(readFileSync("packages/sdk/dist/selfhost/compiler.wasm")),
+  build.compiler === fingerprint(canonical) &&
+    build.sources === fingerprint(JSON.stringify(request)) &&
+    build.inputs === runtimeInputs(),
   "Run npm run build to refresh the packaged compiler",
 );
 const report = {
@@ -119,7 +162,7 @@ function order(rows, round) {
   return round % 2 ? pair.reverse() : pair;
 }
 
-for (const project of projects) {
+for (const project of values.project ? [values.project] : projects) {
   const versions = inputs(project);
   const cold = compilers.map((compiler) => ({ compiler, project, runs: [] }));
   for (let i = 0; i < (values.quick ? 1 : 6); i++) {
@@ -177,8 +220,12 @@ for (const project of projects) {
         const hash = digest(result);
         if (!hashes.has(key)) {
           hashes.set(key, hash);
-          if (project === "tiny") {
-            assert.equal(await result.run({ entryName: "main" }), 42 + version);
+          if (project !== "compiler") {
+            const base = project === "tiny" ? 42 : 0;
+            assert.equal(
+              await result.run({ entryName: "main" }),
+              base + version,
+            );
           } else if (row.compiler === "Voyd" && level === "voyd" && !version) {
             assert(canonical.equals(result.wasm), "Fixed point changed");
           }
@@ -197,7 +244,16 @@ for (const project of projects) {
           const counts = await row.sdk.parseCacheStats();
           assert.equal(counts.parsed, row.mode === "edit" ? 1 : 0);
           assert(counts.reused > 0);
-          if (counts.parsed) assert(counts.reusedDeclarations > 0);
+          if (counts.parsed) {
+            const expected = {
+              workspace: 0,
+              declarations: 1_000,
+              shifted: 500,
+            }[project];
+            if (expected !== undefined)
+              assert.equal(counts.reusedDeclarations, expected);
+            else assert(counts.reusedDeclarations > 0);
+          }
           row.cache ??= counts;
           assert.deepEqual(counts, row.cache);
         }

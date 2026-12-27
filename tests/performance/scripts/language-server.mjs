@@ -9,6 +9,7 @@ import {
   hoverAtPosition,
   toFileUri,
 } from "@voyd-lang/language-server";
+import { editorProject } from "./editor-project.mjs";
 
 const count = positiveInteger("VOYD_LS_PERF_LEAF_COUNT", 500);
 const runs = positiveInteger("VOYD_LS_PERF_EDIT_RUNS", 5);
@@ -18,17 +19,9 @@ const root = mkdtempSync(join(tmpdir(), "voyd-editor-bench-")).replaceAll(
   "/",
 );
 try {
-  const modules = Array.from({ length: count }, (_, i) => "leaf_" + i);
-  const source = [
-    ...modules.map((name) => "use src::" + name + "::" + name),
-    "pub fn main() -> i32",
-    ...modules.map((name) => "  " + name + "()"),
-  ].join("\n");
-  const entryPath = root + "/src/main.voyd";
+  const { modules, source, entryPath, file, leaf, openDocuments } =
+    editorProject({ root, count, functionsPerLeaf });
   const uri = toFileUri(entryPath);
-  const file = (name) => root + "/src/" + name + ".voyd";
-  const openDocuments = new Map([[entryPath, source]]);
-  modules.forEach((name) => openDocuments.set(file(name), leaf(name, 0)));
   const workspace = new Workspace();
   openDocuments.forEach((text, modulePath) =>
     workspace.update(toFileUri(modulePath), text),
@@ -89,18 +82,6 @@ try {
   );
 } finally {
   rmSync(root, { recursive: true, force: true });
-}
-
-function leaf(name, revision) {
-  const others = Array.from(
-    { length: functionsPerLeaf - 1 },
-    (_, i) => "pub fn " + name + "_extra_" + i + "() -> i32\n  " + i + "\n",
-  );
-  return [
-    "/// revision " + revision,
-    "pub fn " + name + "() -> i32 = " + revision,
-    ...others,
-  ].join("\n");
 }
 
 function positiveInteger(key, fallback) {

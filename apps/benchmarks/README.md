@@ -32,7 +32,7 @@ The default output is `apps/benchmarks/out/full` or `apps/benchmarks/out/quick`.
 
 | Target | Build and execution | HTTP stack |
 | --- | --- | --- |
-| Voyd | Local SDK, optimized WasmGC on Node 26 | Voyd `pkg::web` and Node SDK |
+| Voyd (`voyd` or `voyd-selfhost`) | TypeScript seed or self-hosted compiler, optimized WasmGC on Node 26 | Voyd `pkg::web` and Node SDK |
 | JavaScript | ES modules on the same Node and V8 as Voyd | Node `http`, `URLSearchParams` and `JSON.stringify` |
 | Rust | Cargo release build with `Cargo.lock` | Axum and Serde on current-thread Tokio |
 | Swift | SwiftPM release build with `Package.resolved` | SwiftNIO with one event loop and Foundation JSON |
@@ -43,19 +43,38 @@ Install toolchains for the selected languages and place them on PATH. The first 
 
 ## Compiler optimization parity
 
-The [runtime port report](results/selfhost-runtime.md) compares matched SDK builds, cold and warm defaults, execution speed and CPU profiles.
+The [incremental compiler report](results/selfhost-incremental.md) covers builds, edits and execution on V8 and Wasmtime. The [runtime port report](results/selfhost-runtime.md) records the earlier baseline.
 
-`npm run bench:selfhost` builds the full compiler, the bytecode workload and the raytracer through both SDKs at the `voyd` and `release` levels. It disables the seed parse cache, rotates the build order, excludes four warmups, and measures eight builds per combination. It checks results and instrumented counters separately from timing. Use `npm run bench:selfhost -- --quick` for a smoke test. Raw samples go to `apps/benchmarks/out/selfhost-parity/`.
+`npm run bench:selfhost` builds the full compiler, the bytecode workload and the raytracer through both SDKs at the `voyd` and `release` levels. It disables both SDK caches, rotates the build order, excludes four warmups, and measures eight builds per combination. It checks results and instrumented counters separately from timing. Use `-- --quick` for a smoke test. Add `-- --wasmtime` to run all four emitted compilers on Wasmtime with its default heap and a 256 MiB initial heap. Every measured compiler invocation must reproduce stage 3. Raw samples go to `apps/benchmarks/out/selfhost-parity/`.
+
+Run `npm run build` then `npm run bench:incremental` to compare the packaged SDKs. This uses fresh Node processes for first-use costs and separate SDKs for uncached, unchanged and single-file edit runs at each level. It checks every output against the corresponding uncached build and records parse hits in `out/incremental/incremental.json`. To collect a separate CPU profile, run `node --conditions=voyd-source --import tsx scripts/selfhost/profile.mjs --level voyd --cache none`. Use `--cache memory` for unchanged builds.
+
+Use `-- --project workspace` to isolate the editor suite's 501-file graph. The other projects are `tiny` (two files), `compiler` (the bootstrap sources), `declarations` (a middle edit in one file with 1,001 functions) and `shifted` (the same edit with one additional space that moves the later source spans). All five run by default.
+
+The development command `npm run bench:selfhost` resolves current TypeScript sources with `tsx`. To measure the packaged SDKs, run `npm run build`, `npm run bootstrap:selfhost` and then `node scripts/selfhost/benchmark.mjs --wasmtime`. Run `node scripts/selfhost/phases.mjs` for the separate comparison with every Binaryen optimization pass disabled. Repeat with `--profile` for phase timings. The probes check the built JavaScript and instrument a disposable Wasm module in that process. They have no effect on the SDK benchmark.
+
+Application targets retain the historical `voyd` name for the TypeScript compiler. The `-selfhost` suffix switches to Voyd. In the server suite, `node-wasm` runs on Node V8, `native` on a Wasmtime AOT image and `native-jit` on Wasmtime JIT. Use distinct output directories to keep both compilers' observations.
+
+```sh
+npm run bench -- --workload ray --steady --languages voyd,voyd-selfhost,javascript,rust,swift,java,go
+npm run bench -- --workload server --languages voyd,voyd-selfhost,native,native-selfhost,native-jit,native-jit-selfhost,javascript,rust,swift,java,go
+npm run bench:server -- --targets node-wasm,node-wasm-selfhost,native,native-selfhost,native-jit,native-jit-selfhost,rust,rust-poll,javascript,go
+```
+
+For the experimental Wasmtime driver, set `VOYD_BENCH_COMPILER=voyd` or `VOYD_BENCH_COMPILER=voyd-selfhost` for both `build` and each measurement. The driver keeps the two sets of guest binaries separate.
 
 For the V8 and Wasmtime comparison, install the [native prerequisites](../../native/README.md) and run these commands after the parity benchmark.
 
 ```sh
-node apps/benchmarks/selfhost/stages.mjs save parity-seed seed
-node apps/benchmarks/selfhost/stages.mjs save parity-voyd voyd
-node apps/benchmarks/selfhost/stages.mjs save parity-release release
-node apps/benchmarks/selfhost/run.mjs --compare parity-seed,parity-voyd,parity-release --rounds 6 --out apps/benchmarks/out/selfhost-parity/engines
-node apps/benchmarks/selfhost/run.mjs --compare parity-seed,parity-voyd,parity-release --rounds 6 --through compile --out apps/benchmarks/out/selfhost-parity/through-compile
+for mode in seed release seed-voyd voyd; do
+  node apps/benchmarks/selfhost/stages.mjs save parity-$mode $mode
+done
+stages=parity-seed,parity-release,parity-seed-voyd,parity-voyd
+node apps/benchmarks/selfhost/run.mjs --compare "$stages" --rounds 4 --all-sizes --out apps/benchmarks/out/selfhost-parity/engines
+node apps/benchmarks/selfhost/run.mjs --compare "$stages" --rounds 4 --all-sizes --through compile --out apps/benchmarks/out/selfhost-parity/through-compile
 ```
+
+`seed` and `release` use the TypeScript and Voyd compilers at release level. `seed-voyd` and `voyd` run the respective compilers with Voyd optimizations only. The TypeScript seed still uses Binaryen for assembly and unused-element cleanup. Add `--matrix` to the callback runner below to compare all four builds on all three engines.
 
 Run `node apps/benchmarks/selfhost/requests.mjs` to compare typed HTTP callbacks on Node and native Wasmtime. It needs loopback sockets and the native prerequisites. It checks the generated callback entries, runs the same [mixed workload](#effectful-and-json-requests) on each build, and verifies every response and customer lookup. Use `--quick` for smoke checks.
 
