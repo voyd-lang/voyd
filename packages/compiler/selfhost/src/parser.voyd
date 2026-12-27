@@ -42,8 +42,8 @@ fn start(input: SourceFile, result: Lexed, { module: String, tail: Tail }) -> Do
   declarations(~p, input, module: module, prefix: parsed, points: [], tail: tail)
 
 // Restart at the last top-level head wholly inside the unchanged prefix.
-// Re-lex from there to EOF so changes to layout, interpolation, nested
-// markup and comments cannot leave stale tokens or hide lexical errors.
+// Leave two complete declarations of lookahead in an unchanged suffix.
+// A speculative stop is valid only if the parser splices the old tail.
 pub fn reparse(input: SourceFile, previous: Document, { module: String }) -> Document
   let before = previous.input.source.to_bytes()
   let after = input.source.to_bytes()
@@ -69,41 +69,66 @@ pub fn reparse(input: SourceFile, previous: Document, { module: String }) -> Doc
       break
     offset = boundary
     count += 1
-  if count == 0:
-    let result = lex(input)
-    return start(input, result, module: module, tail: unchanged_tail(previous, after, result: result))
-  let point = previous.leading.at(count - 1)
-  let head = point.first
-  let result = lex(input, offset: offset, units: head.span.start, line: head.line, doc: head.doc)
+  let tail = unchanged_tail(previous, after, prefix: pos, units: units)
+  let limit = tail.next + 2
+  let stop = if limit < tail.points.len() then: tail.points.at(limit).first.span.start else: -1
+  let result = if count == 0:
+    lex(input, stop: stop)
+  else:
+    let head = previous.leading.at(count - 1).first
+    lex(input, offset: offset, units: head.span.start, line: head.line, doc: head.doc, stop: stop)
   // A lexical error takes precedence over all parser diagnostics and
   // suppresses the entire declaration list, including the file header.
-  if not result.diagnostics.is_empty():
+  if count > 0 and not result.diagnostics.is_empty():
     return parse(input, module: module)
-  var p = cursor(result)
-  var prefix = previous.parsed
-  prefix.declarations = prefix.declarations[0..point.count]
-  declarations(~p, input, module: module, prefix: prefix, points: previous.leading[0..count],
-    tail: unchanged_tail(previous, after, result: result))
+  var document = if count == 0:
+    start(input, result, module: module, tail: tail)
+  else:
+    var p = cursor(result)
+    var prefix = previous.parsed
+    let point = previous.leading.at(count - 1)
+    prefix.declarations = prefix.declarations[0..point.count]
+    declarations(~p, input, module: module, prefix: prefix, points: previous.leading[0..count], tail: tail)
+  if result.truncated:
+    if document.reused == document.reused_prefix:
+      return parse(input, module: module)
+    document.units = previous.units
+  document
 
 // Spans use absolute UTF-16 offsets. Equal end offsets and an identical
 // byte suffix preserve every span in it, even if the edit changed the
 // number of UTF-8 bytes. Reparse shifted declarations normally.
-fn unchanged_tail(previous: Document, after: Bytes, { result: Lexed }) -> Tail
+fn unchanged_tail(previous: Document, after: Bytes, { prefix: i32, units: i32 }) -> Tail
   let points = previous.trailing
-  if points.is_empty() or not result.diagnostics.is_empty() or previous.units != end_offset(result.tokens):
-    return Tail { points: [], items: [], next: 0 }
+  let empty = Tail { points: [], items: [], next: 0 }
+  if points.is_empty():
+    return empty
   let before = previous.input.source.to_bytes()
   var matched = 0
-  var units = previous.units
-  while matched < before.len() and matched < after.len():
+  var end = previous.units
+  let old_length = before.len() - prefix
+  let new_length = after.len() - prefix
+  while matched < old_length and matched < new_length:
     let c = before.at(before.len() - 1 - matched)
     if c != after.at(after.len() - 1 - matched):
       break
-    units -= units_for_byte(c)
+    end -= units_for_byte(c)
     matched += 1
   var next = 0
-  while next < points.len() and points.at(next).first.span.start < units:
+  while next < points.len() and points.at(next).first.span.start < end:
     next += 1
+  if next == points.len():
+    return empty
+  // The prefix and suffix already agree byte for byte. Count only the
+  // remaining bytes to check the new UTF-16 position of the suffix.
+  var actual = units
+  var cursor = prefix
+  let changed_end = after.len() - matched
+  while cursor < changed_end:
+    actual += units_for_byte(after.at(cursor))
+    cursor += 1
+  if actual != end:
+    return empty
   Tail { points, items: previous.parsed.declarations, next }
 
 fn end_offset(tokens: Array<Token>) -> i32 = tokens.at(tokens.len() - 1).span.end

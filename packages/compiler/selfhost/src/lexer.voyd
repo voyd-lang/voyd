@@ -6,25 +6,28 @@ use src::source::{
 }
 
 pub obj Token { kind: String, text: String, span: Span, line: i32, indent: i32, doc: String, module_doc: String }
-pub obj Lexed { tokens: Array<Token>, diagnostics: Array<Diagnostic> }
+pub obj Lexed { tokens: Array<Token>, diagnostics: Array<Diagnostic>, truncated: bool }
 
 // An incremental restart is always at the first token of a top-level
 // declaration. Its leading documentation has already been scanned.
-pub fn lex(input: SourceFile, { offset: i32 = 0, units: i32 = 0, line: i32 = 1, doc: String = "" }) -> Lexed
+pub fn lex(input: SourceFile, {
+  offset: i32 = 0, units: i32 = 0, line: i32 = 1, doc: String = "", stop: i32 = -1
+}) -> Lexed
   let data = input.source.to_bytes()
+  let capacity = if stop > units then: (stop - units) / 4 else: (data.len() - offset) / 4
   var s = Scanner {
     input, data, doc, module_docs: [], doc_line: if doc == "" then: -1 else: line - 1, pos: offset,
     units, line, indent: 0, margin: true, line_start: units, tabbed: false,
-    tokens: Array<Token>(capacity: (data.len() - offset) / 4), diagnostics: Array<Diagnostic>()
+    tokens: Array<Token>(capacity: capacity), diagnostics: Array<Diagnostic>()
   }
   if offset == 0 and peek(s, 0) == 239 and peek(s, 1) == 187 and peek(s, 2) == 191:
     s.pos = 3
     s.units = 1
     s.line_start = 1
-  scan(~s, depth: 0)
+  let truncated = scan(~s, depth: 0, stop: stop)
   let end = s.units
   emit(~s, kind: "eof", text: "", start: end)
-  Lexed { tokens: s.tokens, diagnostics: s.diagnostics }
+  Lexed { tokens: s.tokens, diagnostics: s.diagnostics, truncated }
 
 obj Scanner {
   input: SourceFile, data: Bytes, doc: String, module_docs: Array<String>, doc_line: i32, pos: i32, units: i32, line: i32, indent: i32,
@@ -118,7 +121,7 @@ fn spaces(~s: Scanner) -> void
   s.pos = i
   s.units += count
 
-fn scan(~s: Scanner, { depth: i32, tag: bool = false }) -> bool
+fn scan(~s: Scanner, { depth: i32, tag: bool = false, stop: i32 = -1 }) -> bool
   let data = s.data
   let source = s.input.source
   var braces = 0
@@ -161,6 +164,10 @@ fn scan(~s: Scanner, { depth: i32, tag: bool = false }) -> bool
       s.diagnostics.push(error(span, code: "parse", message: "Indentation must use two spaces per block"))
       return false
     if s.margin:
+      // Only the outermost scan receives a checkpoint. An edit can move
+      // it inside a string, markup or a block. Keep scanning in that case.
+      if start == stop and s.indent == 0 and braces == 0:
+        return true
       s.margin = false
     var kind = "syntax"
     if c == 60 and peek(s, 0) != 61 and starts_markup(s):

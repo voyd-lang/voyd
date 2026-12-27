@@ -513,6 +513,37 @@ async function incrementalBuilds(stage: string) {
     expect(await warm.parse(input)).toEqual(await cold.parse(input));
   }
 
+  // The lexer can stop before the end of this common suffix. Keep the
+  // dependency list aligned when the middle loses or gains references.
+  const paths = (body: string) => ({
+    source: [
+      "fn first() -> i32 = src::a::value()",
+      "fn edit() -> i32 = " + body.padEnd(20),
+      "fn last() -> i32 = src::c::value()",
+      "fn sum() -> i32 = first() + edit() + last()",
+      "pub fn main() -> i32 = sum()",
+    ].join("\n"),
+    files: {
+      a: "pub fn value() -> i32 = 1",
+      b: "pub fn value() -> i32 = 2",
+      c: "pub fn value() -> i32 = 3",
+    },
+  });
+  for (const body of ["src::b::value()", "0", "src::b::value()"]) {
+    const result = await compare(paths(body));
+    if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
+    await expect(result.run({ entryName: "main" })).resolves.toBe(
+      body === "0" ? 4 : 6,
+    );
+  }
+  expect(await warm.parseCacheStats()).toMatchObject({ reusedDeclarations: 4 });
+  // An unfinished group, interpolation, or markup can swallow the old
+  // boundary. Diagnostics must come from the complete updated file.
+  for (const body of ["0", "(", '"${', "<article>", "0\n", "0"]) {
+    const input = { file, source: paths(body).source };
+    expect(await warm.parse(input)).toEqual(await cold.parse(input));
+  }
+
   // The previous release can skip Binaryen only on identical linked
   // bytes. Neither caller mutations nor a WAT request can use stale data.
   const release = { ...options(2), optimizationLevel: "release" as const };

@@ -6,7 +6,9 @@ use src::source::{ SourceFile, prefix }
 use src::syntax::Expr
 
 pub obj Reference { module: String, path: String }
-pub obj ModuleSyntax { root: String, document: Document, references: Array<Reference> }
+pub obj ModuleSyntax {
+  root: String, document: Document, references: Array<Reference>, offsets: Array<i32>
+}
 pub obj ParseStats { parsed: i32, reused: i32, reused_declarations: i32 }
 
 pub obj ParseCache {
@@ -36,9 +38,20 @@ pub fn module_syntax(~cache: ParseCache, input: SourceFile, { module: String, ro
     None: parse(input, module: module)
   let parsed = document.parsed
   var paths = Array<Reference>()
+  var offsets = Array<i32>()
   if parsed.diagnostics.is_empty():
     cache.changed.push(document)
-    for d in parsed.declarations:
+    // Keep unresolved paths in declaration order. The loader resolves
+    // them against the current workspace, even for a reused declaration.
+    let first = document.reused_prefix
+    let suffix = document.reused - first
+    if first > 0:
+      let old = cache.previous[module] ?? panic("Missing parsed prefix")
+      offsets.extend(old.offsets[0..first])
+      paths.extend(old.references[0..old.offsets.at(first)])
+    for i in first..<(parsed.declarations.len() - suffix):
+      let d = parsed.declarations.at(i)
+      offsets.push(paths.len())
       if d.kind == "use":
         paths.push(Reference { module: d.module, path: absolute(d.module, d.result, root: root) })
       for effect in d.row:
@@ -52,7 +65,16 @@ pub fn module_syntax(~cache: ParseCache, input: SourceFile, { module: String, ro
         load_type(~paths, d.module, ty: param.ty, root: root)
         load_expr(~paths, d.module, value: param.initial, root: root)
       load_expr(~paths, d.module, value: d.body, root: root)
-  let result = ModuleSyntax { root, document, references: paths }
+    if suffix > 0:
+      let old = cache.previous[module] ?? panic("Missing parsed suffix")
+      let start = old.offsets.len() - 1 - suffix
+      let at = old.offsets.at(start)
+      let delta = paths.len() - at
+      paths.extend(old.references[at..old.references.len()])
+      for i in start..<(old.offsets.len() - 1):
+        offsets.push(old.offsets.at(i) + delta)
+    offsets.push(paths.len())
+  let result = ModuleSyntax { root, document, references: paths, offsets }
   cache.stats.reused_declarations += document.reused
   cache.stats.parsed += 1
   cache.current[module] = result
@@ -75,10 +97,23 @@ pub fn absolute(module: String, name: String, { root: String }) -> String
   path
 
 fn load_type(~paths: Array<Reference>, module: String, { ty: String, root: String }) -> void
+  if not qualified(ty):
+    return
   if prefix(ty, "src::") or prefix(ty, "std::") or prefix(ty, "pkg::") or prefix(ty, "self::") or prefix(ty, "super::"):
     paths.push(Reference { module, path: absolute(module, ty, root: root) })
   for arg in type_args(ty):
     load_type(~paths, module, ty: arg, root: root)
+
+// A path can occur inside a type argument. Avoid splitting unqualified
+// names. The shortest possible namespace prefix is "src::".
+fn qualified(ty: String) -> bool
+  if ty.byte_len() < 5:
+    return false
+  let bytes = ty.to_bytes()
+  for i in 0..<(bytes.len() - 1):
+    if bytes.at(i) == 58 and bytes.at(i + 1) == 58:
+      return true
+  false
 
 fn load_expr(~paths: Array<Reference>, module: String, { value: Expr, root: String }) -> void
   let kind = value.kind
