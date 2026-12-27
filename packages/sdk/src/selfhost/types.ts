@@ -23,7 +23,22 @@ export type SelfHostedInspection = SelfHostedAnalysis & {
   api?: { capabilities: PublicCapabilities; externals: string[] };
 };
 
-export type SelfHostedResult = CompileResult<SelfHostedAnalysis>;
+/** A static decision in the lowered program before optional Wasm post-link.
+ * Emitted operations run if reached. These are not runtime counts. */
+export type PerformanceCost = {
+  kind: "snapshot" | "copy" | "escape" | "closure" | "boxing" | "suspension";
+  certainty: "emitted" | "possible" | "avoided";
+  owner: string;
+  ty: string;
+  span: Span;
+  reason: string;
+  related: Span[];
+};
+
+export type SelfHostedResult = CompileResult<SelfHostedAnalysis> & {
+  /** Present on successful builds that requested explainCosts. */
+  costs?: PerformanceCost[];
+};
 
 export type SelfHostedDeclaration = {
   module: string;

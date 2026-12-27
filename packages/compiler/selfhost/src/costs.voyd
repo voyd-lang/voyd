@@ -1,0 +1,225 @@
+//! Static decisions at the Voyd emitter boundary. Visit lowered bodies
+//! only on request. A source site is not an execution or allocation count.
+use src::cost_writes::{ Write, Writes, may_write, mutations, origin, write_graph }
+use src::definitions::definitions
+use src::places::{ Place, overlaps }
+use src::names::{ base_name, primitive, type_args }
+use src::source::{ Span, decimal, has_name, prefix }
+use src::snapshots::observer
+use src::storage::skip_snapshot
+use src::suspension::{ Transfers, transfers }
+use src::view::{ FunctionView, IR, ProgramCodegenView }
+
+pub obj Cost {
+  kind: String, certainty: String, owner: String, ty: String,
+  span: Span, reason: String, related: Array<Span>
+}
+
+obj Plan {
+  functions: Array<FunctionView>, writes: Writes, graph: Transfers, immutable: Dict<String, bool>,
+  packed: Dict<String, String>, optimize: bool
+}
+obj Snapshot { path: Place, span: Span, ty: String }
+obj Scope {
+  owner: String, bindings: Dict<i32, IR>, costs: Array<Cost>, pending: Array<Snapshot>, kept: Array<Span>
+}
+
+pub fn explain(checked: ProgramCodegenView, lowered: ProgramCodegenView, {
+  graph: Transfers, logical: Array<FunctionView>, immutable: Dict<String, bool>, packed: Dict<String, String>, optimize: bool
+}) -> Array<Cost>
+  let plan = Plan { functions: lowered.functions, writes: write_graph(logical), graph, immutable, packed, optimize }
+  var result = Array<Cost>()
+  var index = 0
+  for f in lowered.functions:
+    var scope = Scope { owner: f.name, bindings: definitions(f.body), costs: [], pending: [], kept: [] }
+    visit(~scope, plan, node: f.body, sink: "return")
+    if optimize and index < checked.functions.len():
+      removed(~scope, checked.functions.at(index).body)
+    result.extend(scope.costs)
+    index += 1
+  result
+
+fn report(~scope: Scope, node: IR, {
+  kind: String, reason: String, certainty: String = "emitted", related: Array<Span> = []
+}) -> void
+  scope.costs.push(Cost {
+    kind, certainty, owner: scope.owner, ty: node.ty, span: node.span, reason, related
+  })
+
+fn collection(ty: String) -> bool
+  has_name(["Array", "FixedArray", "Deque", "Dict", "Set", "ByteBuffer"], base_name(ty))
+
+// Compare only explicit collection snapshots. A newly inlined body may
+// introduce other operations and several instantiations may share a span.
+fn removed(~scope: Scope, node: IR) -> void
+  if node.kind == "runtime" and node.name == "copy" and collection(node.ty) and not scope.kept.contains(node.span):
+    report(~scope, node, kind: "snapshot", certainty: "avoided",
+      reason: "No snapshot helper remains after lowering. Read-only uses can borrow stable inputs.")
+  for arg in node.args:
+    removed(~scope, arg)
+
+fn visit(~scope: Scope, plan: Plan, { node: IR, sink: String }) -> void
+  let op = if node.kind == "runtime" then: node.name else: ""
+  let branch = node.kind == "if" or node.kind == "select_lanes"
+  let count = node.args.len()
+  if branch:
+    visit(~scope, plan, node: node.args.at(0), sink: "")
+    let before = scope.pending
+    visit(~scope, plan, node: node.args.at(1), sink: sink)
+    let yes = scope.pending
+    scope.pending = before
+    visit(~scope, plan, node: node.args.at(2), sink: sink)
+    for entry in yes:
+      if not scope.pending.contains(entry):
+        scope.pending.push(entry)
+    return
+  for i in 0..<count:
+    let child = if
+      node.kind == "block" and i + 1 == count: sink
+      node.kind == "return": "return"
+      op == "closure": "capture"
+      op == "external" or op == "perform": "request"
+      else: ""
+    visit(~scope, plan, node: node.args.at(i), sink: child)
+  if node.kind == "block" or node.kind == "return" or node.kind == "lanes":
+    return
+  if sink != "" and not primitive(node.ty) and node.ty != "$place" and node.ty != "Bytes":
+    let reason = if
+      sink == "capture": "The closure retains this value in its environment."
+      sink == "request": "The request passes this value outside the current frame."
+      else: "The result passes this value to the caller."
+    report(~scope, node, kind: "escape", reason: reason)
+  if node.kind == "call" or op != "":
+    if (node.kind != "call" or node.slot < plan.graph.functions.len()) and transfers(plan.graph, node):
+      suspension(~scope, plan, node: node)
+    if node.kind == "call" or observer(op):
+      borrows(~scope, node)
+  if op == "closure":
+    var captures = Array<Span>()
+    for arg in node.args:
+      captures.push(arg.span)
+    let label = if count == 1 then: " captured value." else: " captured values."
+    report(~scope, node, kind: "closure", related: captures,
+      reason: "The first-class function needs a closure object with " + decimal(count) + label)
+  if op == "copy" and not skip_snapshot(plan.immutable, node):
+    let source = node.args.at(0)
+    let direct = collection(node.ty)
+    if direct:
+      scope.kept.push(node.span)
+    let path = origin(source, scope.bindings)
+    let reason = if
+      not direct: "The value may contain mutable storage. The snapshot helper checks it for sharing."
+      not plan.optimize: "Snapshot elimination is disabled. The helper protects this value from later mutation."
+      source.kind == "runtime" and source.name == "read": "A read from a writable place must preserve its value across later changes."
+      else: "Borrowing was not proven safe. A retained value or an unstable source needs a snapshot."
+    report(~scope, node, kind: "snapshot", reason: reason)
+    if path.slot >= 0:
+      scope.pending.push(Snapshot { path, span: node.span, ty: node.ty })
+  if op != "":
+    storage(~scope, plan, node: node)
+  if not scope.pending.is_empty() or node.kind == "set" or op == "write":
+    writes(~scope, node, op: op, graph: plan.writes)
+
+// Some reads are already non-aliasing in argument planning. These have
+// no copy node even in the checked view. Omit staged and computed inputs.
+fn borrows(~scope: Scope, node: IR) -> void
+  for arg in node.args:
+    let read = arg.kind == "runtime" and (arg.name == "field" or arg.name == "read")
+    if not read and (arg.kind != "get" or arg.name == ""):
+      continue
+    if not collection(arg.ty):
+      continue
+    let source = origin(arg, scope.bindings)
+    if source.slot < 0:
+      continue
+    var loan = false
+    for other in node.args:
+      if other.ty == "$place":
+        if overlaps(source, origin(other, scope.bindings)):
+          return
+        loan = true
+    if not read and not loan:
+      continue
+    let reason = if loan:
+      "The mutable arguments refer to disjoint places. The call borrows this input without a snapshot."
+    else:
+      "The read uses the original storage directly. There is no snapshot at this argument."
+    report(~scope, arg, kind: "snapshot", certainty: "avoided", reason: reason)
+    scope.kept.push(arg.span)
+
+fn suspension(~scope: Scope, plan: Plan, { node: IR }) -> void
+  if node.kind == "call":
+    let target = plan.functions.at(node.slot)
+    report(~scope, node, kind: "suspension", related: [target.span],
+      reason: "The callee " + target.name + " uses the resumable calling convention.")
+    return
+  let reason = if
+    node.name == "dispatch": "A witness in this dispatch table can suspend."
+    node.name == "invoke": "The callback family needs resumable dispatch for a possible suspension or indirect cycle."
+    node.name == "finally": "The protected expression or its cleanup can suspend."
+    else: "The " + node.name + " operation transfers control through the continuation protocol."
+  report(~scope, node, kind: "suspension", reason: reason)
+
+fn storage(~scope: Scope, plan: Plan, { node: IR }) -> void
+  let op = node.name
+  if has_name(["dict_new", "dict_capacity_new", "set_new"], op):
+    var i = 0
+    for ty in node.types:
+      let name = if i == 0 then: "key" else: "value"
+      if ty == "i32":
+        report(~scope, node, kind: "boxing", certainty: "avoided",
+          reason: "The table stores its i32 " + name + " column in packed slots.")
+      else:
+        report(~scope, node, kind: "boxing",
+          reason: "The " + ty + " " + name + " column uses reference slots. Only i32 table columns are packed.")
+      i += 1
+    return
+  if not has_name(["array", "array_new", "array_capacity_new", "packed_array", "packed_capacity", "fixed_new", "deque_new"], op):
+    return
+  let special = op == "packed_array" or op == "packed_capacity"
+  let width = if special then: node.types.at(0) else: plan.packed[node.ty] ?? ""
+  if width != "":
+    report(~scope, node, kind: "boxing", certainty: "avoided",
+      reason: "The element layout is known. Packed " + width + " storage avoids per-element boxes.")
+    return
+  let element = type_args(node.ty)[0] ?? node.ty
+  let reason = if
+    not plan.optimize: "Packing is disabled. Elements use reference slots."
+    op == "deque_new": "Deque storage uses reference slots."
+    else: "No packed layout was proven for " + element + " across all uses. Elements use reference slots."
+  report(~scope, node, kind: "boxing", reason: reason)
+
+// A replacement severs the connection. A promoted array update stores
+// the result of the mutation back into its slot, so keep that connection.
+fn writes(~scope: Scope, node: IR, { op: String, graph: Writes }) -> void
+  if node.kind == "set" or op == "write":
+    let init = node.args.at(node.args.len() - 1)
+    if init.kind == "runtime" and (init.name == "array_push_local" or init.name == "array_set_local"):
+      return
+    let path = if node.kind == "set":
+      Place { slot: node.slot, name: "", field: "", span: node.span, narrowed: false }
+    else:
+      origin(node.args.at(0), scope.bindings)
+    var keep = Array<Snapshot>()
+    for item in scope.pending:
+      if item.path.slot != path.slot or (item.path.field != path.field and not prefix(item.path.field, path.field + ".")):
+        keep.push(item)
+    scope.pending = keep
+    // Sharing also matters when the destination itself is mutable.
+    let saved = if init.kind == "runtime" and init.name == "cell" then: init.args.at(0) else: init
+    if saved.kind == "runtime" and saved.name == "copy" and collection(saved.ty) and path.slot >= 0:
+      scope.pending.push(Snapshot { path, span: saved.span, ty: saved.ty })
+    return
+  var sites = Array<Write>()
+  mutations(~sites, node, bindings: scope.bindings)
+  for site in sites:
+    for item in scope.pending:
+      if may_write(graph, item.path, edge: site):
+        let reason = if site.param >= 0:
+          "The later call takes a mutable loan. A write to shared storage may copy it."
+        else:
+          "The later mutation may copy backing storage if it is still shared."
+        scope.costs.push(Cost {
+          kind: "copy", certainty: "possible", owner: scope.owner, ty: item.ty, span: item.span,
+          reason, related: [site.span]
+        })

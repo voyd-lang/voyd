@@ -3,7 +3,7 @@ import type { ScopeInspection } from "@voyd-lang/sdk";
 import { inspectArtifact } from "@voyd-lang/sdk/js-host";
 import type { ExecutionOptions } from "./commands.js";
 import { compilerFor } from "./compiler.js";
-import { checkDiagnostics } from "./diagnostics.js";
+import { annotate, checkDiagnostics } from "./diagnostics.js";
 import { entryFile, json, printValue } from "./files.js";
 import { loadProgram, compileSource } from "./execute.js";
 import { inspectionPolicy, key, planGrants } from "./grants.js";
@@ -13,6 +13,7 @@ type InspectOptions = ExecutionOptions & {
   entry?: string;
   ast?: boolean;
   ir?: boolean;
+  costs?: boolean;
   abi?: boolean;
   wat?: boolean;
   json?: boolean;
@@ -39,6 +40,37 @@ export async function inspect(path: string, options: InspectOptions) {
     }
     const { parse } = await import("@voyd-lang/sdk/compiler");
     return console.log(json(parse(input)));
+  }
+  if (options.costs) {
+    const program = await compileSource(entryFile(path), options, {
+      explainCosts: true,
+    });
+    if (!("costs" in program) || !program.costs)
+      throw new Error("--costs requires a compiler that supports cost reports");
+    if (options.json) return console.log(json(program.costs));
+    const sources = program.analysis.sources;
+    console.log(
+      "Voyd lowering decisions before Wasm post-link. Emitted operations run if reached.",
+    );
+    for (const cost of program.costs) {
+      console.log(
+        annotate(
+          cost.span,
+          `[${cost.certainty} ${cost.kind}] ${cost.owner} (${cost.ty}) ${cost.reason}`,
+          sources,
+        ),
+      );
+      for (const span of cost.related) {
+        const label =
+          cost.kind === "copy"
+            ? "possible later write"
+            : cost.kind === "closure"
+              ? "captured here"
+              : "callee";
+        console.log(annotate(span, label, sources));
+      }
+    }
+    return;
   }
   if (options.ir) {
     const file = entryFile(path);

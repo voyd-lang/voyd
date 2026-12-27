@@ -2,6 +2,7 @@
 //! Compilation owns parsing, resolution, checking, lowering and Wasm emission.
 //! The caller supplies source text and a trusted, source-independent runtime.
 use src::binary::{ Runtime, read_runtime }
+use src::costs::Cost
 use src::documentation::{ Documentation, document }
 use src::interfaces::{ Declaration, Interfaces, index_declarations }
 use src::linker::assemble
@@ -94,12 +95,23 @@ pub fn compile_workspace(request: Request, runtime: Bytes, all_tests: bool, chan
   let loaded = load_workspace(request, rt.library)
   project(request, rt, loaded: loaded, all_tests: all_tests, changes: changes, partial: true)
 
+pub obj Explained { project: Project, costs: Array<Cost> }
+
+/// Use the ordinary compilation pipeline. Only this entry allocates a
+/// report, and it never changes the index or the emitted module format.
+pub fn compile_explained(request: Request, runtime: Bytes, all_tests: bool, workspace: bool): Sources -> Explained
+  let rt = project_runtime(runtime)
+  let loaded = if workspace then: load_workspace(request, rt.library) else: load(request, rt.library)
+  let report = Ref<Array<Cost>>([])
+  let result = project(request, rt, loaded: loaded, all_tests: all_tests, changes: false, report: report)
+  Explained { project: result.project, costs: report.get() }
+
 fn project(request: Request, rt: Runtime, {
-  loaded: LoadedGraph, all_tests: bool, changes: bool, partial: bool = false
+  loaded: LoadedGraph, all_tests: bool, changes: bool, partial: bool = false, report?: Ref<Array<Cost>>
 }) -> Changes
   let graph = loaded.graph
   let analysis = analyze(graph, include_tests: request.include_tests, all_tests: all_tests, fold_literals: request.optimize and not rt.instrument)
-  let output = build(request, rt, analysis: analysis, sources: graph.sources)
+  let output = build(request, rt, analysis: analysis, sources: graph.sources, report: report)
   var unchanged = Array<String>()
   var edits = Array<IndexEdit>()
   var items = graph.declarations
@@ -142,9 +154,9 @@ pub fn document_project(request: Request, runtime: Bytes, namespace: String): So
   let analysis = analyze(graph, include_tests: request.include_tests)
   document(graph, namespace: namespace, diagnostics: analysis.diagnostics)
 
-fn build(request: Request, rt: Runtime, { analysis: Analysis, sources: Array<SourceFile> }) -> Compilation
+fn build(request: Request, rt: Runtime, { analysis: Analysis, sources: Array<SourceFile>, report?: Ref<Array<Cost>> }) -> Compilation
   if analysis.diagnostics.len() > 0 and analysis.diagnostics.at(0).severity == "error":
     return Compilation { success: false, wasm: "".to_bytes(), diagnostics: analysis.diagnostics }
-  var result = assemble(analysis.view, rt, optimize: request.optimize, sources: sources)
+  var result = assemble(analysis.view, rt, optimize: request.optimize, sources: sources, report: report)
   result.diagnostics.extend(analysis.diagnostics)
   result

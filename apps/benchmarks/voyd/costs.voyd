@@ -1,0 +1,45 @@
+//! A snapshot of one binding followed by a conditional table mutation.
+fn size(xs: Dict<String, i32>) -> i32
+  let alias = xs
+  alias.len()
+
+pub fn snapshot(write: bool) -> i32
+  var table = Dict<String, i32>()
+  table["a"] = 7
+  let saved = table
+  if write:
+    table["b"] = 5
+  10 * size(saved) + size(table)
+
+fn increment(by: i32) -> fn(i32) -> i32
+  (x: i32) => x + by
+
+pub fn captured(n: i32) -> i32
+  let add = increment(n)
+  add(1)
+
+pub fn direct(n: i32) -> i32
+  n + 1
+
+pub fn scoped(n: i32) -> i32
+  var state = n
+  try
+    state
+  finally:
+    state = 0
+
+obj Item { index: i32, label: String }
+
+pub fn items(n: i32) -> i32
+  let boxed = [Item { index: n, label: "name" }]
+  let packed = [n, 2]
+  boxed.at(0).index + packed.at(1)
+
+@effect(id: "bench.pause")
+pub trait Pause
+  @operation(id: "bench.pause.wait")
+  fn wait(self) -> i32
+
+fn pause(): Pause -> i32 = Pause::wait()
+
+pub fn waiting(): Pause -> i32 = pause() + 1

@@ -83,7 +83,11 @@ export async function execute(
   }
 }
 
-type EmitOptions = { instrument?: boolean; emitWasmText?: boolean };
+type EmitOptions = {
+  explainCosts?: boolean;
+  instrument?: boolean;
+  emitWasmText?: boolean;
+};
 
 export async function loadProgram(
   path: string,
@@ -98,7 +102,8 @@ export async function loadProgram(
       options.opt ||
       options.optLevel ||
       options.pkgDir.length ||
-      emit.emitWasmText)
+      emit.emitWasmText ||
+      emit.explainCosts)
   )
     throw new Error(
       "Source compilation options cannot be used with an existing .wasm file",

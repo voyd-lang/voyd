@@ -23,6 +23,7 @@ import { host, program } from "./program.js";
 import type { PostLinkCache } from "./selfhost/post-link.js";
 import type { CompileOptions, CreateSdkOptions } from "./shared.js";
 import type {
+  PerformanceCost,
   SelfHostedAnalysis,
   SelfHostedDeclaration as Declaration,
   SelfHostedInspection,
@@ -77,12 +78,16 @@ export function createSelfHostedCore(
     inputs,
     sources,
     namespace = "",
+    explainCosts = false,
   }: {
     entryName: "compile_project" | "inspect_project" | "document_project";
     inputs: Inputs;
     sources: Record<string, string>;
     namespace?: string;
+    explainCosts?: boolean;
   }) {
+    if (explainCosts && !entries.compile_explained)
+      throw new TypeError("This compiler does not support cost reports");
     const object = inputs.instrument ? instrumentedRuntime : runtime;
     if (!object)
       throw new TypeError(
@@ -107,30 +112,41 @@ export function createSelfHostedCore(
     // index. An inspection, a failed load or a parallel checkout starts
     // with a full transfer. The guest alone decides which files match.
     const current = ++generation;
-    const previous = entryName === "compile_project" ? lastIndex : undefined;
+    const previous =
+      !explainCosts && entryName === "compile_project" ? lastIndex : undefined;
     lastIndex = undefined;
-    const invocation = workspace
+    const invocation = explainCosts
       ? {
-          entryName: "compile_workspace" as const,
-          args: [request, object, inputs.testScope === "all", !!previous],
-        }
-      : {
-          entryName: previous ? update : entryName,
-          args: [
-            request,
-            object,
-            entryName === "document_project"
-              ? namespace
-              : inputs.testScope === "all",
-          ],
+          entryName: "compile_explained" as const,
+          args: [request, object, inputs.testScope === "all", !!workspace],
           grants: [reader(inputs, sources)],
-        };
+        }
+      : workspace
+        ? {
+            entryName: "compile_workspace" as const,
+            args: [request, object, inputs.testScope === "all", !!previous],
+          }
+        : {
+            entryName: previous ? update : entryName,
+            args: [
+              request,
+              object,
+              entryName === "document_project"
+                ? namespace
+                : inputs.testScope === "all",
+            ],
+            grants: [reader(inputs, sources)],
+          };
     const raw = session
       ? await session(invocation)
       : await runWasm({ ...invocation, wasm });
     if (entryName !== "compile_project") return raw;
-    const changes = previous || workspace ? (raw as Changes) : undefined;
-    const project = changes?.project ?? (raw as Project);
+    const explained = explainCosts
+      ? (raw as { project: Project; costs: PerformanceCost[] })
+      : undefined;
+    const changes =
+      !explained && (previous || workspace) ? (raw as Changes) : undefined;
+    const project = explained?.project ?? changes?.project ?? (raw as Project);
     const { output, api } = project;
     const analysis = analysisOf(
       project,
@@ -144,7 +160,7 @@ export function createSelfHostedCore(
       Object.keys(analysis.modules).length === project.sources.length
     )
       lastIndex = analysis.modules;
-    return { output, api, analysis };
+    return { output, api, analysis, costs: explained?.costs };
   }
   return {
     ...host(isolate),
@@ -209,7 +225,9 @@ export function createSelfHostedCore(
         return { diagnostics: [error.diagnostic], sources, modules: {} };
       }
     },
-    async compile(options: CompileOptions): Promise<SelfHostedResult> {
+    async compile(
+      options: CompileOptions & { explainCosts?: boolean },
+    ): Promise<SelfHostedResult> {
       const sources: Record<string, string> = Object.create(null);
       try {
         const inputs = load(options);
@@ -217,12 +235,15 @@ export function createSelfHostedCore(
           output: result,
           api,
           analysis,
+          costs,
         } = (await project({
           entryName: "compile_project",
+          explainCosts: options.explainCosts,
           inputs,
           sources,
         })) as Pick<Project, "output" | "api"> & {
           analysis: SelfHostedAnalysis;
+          costs?: PerformanceCost[];
         };
         const { diagnostics } = result;
         if (!result.success) return { success: false, diagnostics, analysis };
@@ -249,6 +270,7 @@ export function createSelfHostedCore(
           diagnostics,
           analysis,
           artifact,
+          ...(costs && { costs }),
           tests: artifact.tests,
           get capabilities() {
             return bindCapabilities(api.capabilities, artifact);

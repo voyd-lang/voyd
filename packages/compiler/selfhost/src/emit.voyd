@@ -12,10 +12,10 @@ use src::byte_views::{ cache_views, span_owner }
 use src::collection_ops::{ collection, fixed }
 use src::metadata::{ intern, literal_slot, site }
 use src::record_code::{ construct, header }
-use src::storage::{ constructor, direct_tag, accessor }
+use src::storage::{ constructor, direct_tag, accessor, skip_snapshot }
 use src::scalar::{ arithmetic, bit_unary, checked_offset, convert }
 use src::source::prefix
-use src::names::{ integer_type, scalar }
+use src::names::integer_type
 use src::source_map::mark
 use src::view::{ FunctionView, IR }
 use src::wasm::{
@@ -411,7 +411,7 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
     return
   if op == "read" or op == "copy" or op == "cell":
     let first = args.at(0)
-    if op == "copy" and first.ty == ty and (scalar(ty) or (em.storage.immutable[ty] ?? false)):
+    if op == "copy" and skip_snapshot(em.storage.immutable, value):
       emit(~em, ~out, value: first, depth: depth)
       return
     // Count only snapshots that survive lowering. The copy helper does

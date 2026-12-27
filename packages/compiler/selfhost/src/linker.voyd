@@ -8,6 +8,7 @@ use src::artifact::artifact
 use src::binary::{ Runtime, blob, leb, section, unsigned }
 use src::callbacks::prepare_callbacks
 use src::callback_lanes::plan_callbacks
+use src::costs::{ Cost, explain }
 use src::embedding::{ embedding, export_names }
 use src::emit::function_body
 use src::metadata::{ Metadata, data_segments, metadata }
@@ -22,7 +23,7 @@ use src::suspension::analyze_suspension
 use src::view::{ FunctionView, ProgramCodegenView }
 use src::wasm::{ Emitter, boxed, constant, has_value, helper, local, opcode, unbox, wasm_type }
 
-pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool, sources: Array<SourceFile> }) -> Compilation
+pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool, sources: Array<SourceFile>, report?: Ref<Array<Cost>> }) -> Compilation
   var view = program
   var diagnostics = Array<Diagnostic>()
   let aliases = export_names(~diagnostics, runtime, functions: view.functions)
@@ -47,6 +48,13 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, { optimize: bool,
     runtime, meta: metadata(runtime, view, optimize: optimize), storage: storage(lowered, optimize: optimize),
     diagnostics: [], locals: [], params: 0, locations: locations(), recur: -1, nesting: 0
   }
+  match report
+    Some { value }:
+      let costs = explain(program, lowered, graph: graph, logical: view.functions, immutable: em.storage.immutable,
+        packed: em.meta.packed, optimize: optimize)
+      value.update() do(~slot):
+        slot = costs
+    None: void
   let functions = view.functions
   let type_index = runtime.type_count
   let base = runtime.function_count

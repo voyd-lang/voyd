@@ -109,6 +109,24 @@ console.log(await program.run({ entryName: "main" })); // 42
 
 For measured builds, also supply `instrumentedRuntimeUrl` for `@voyd-lang/sdk/selfhost/runtime-instrumented.wasm`. When the bytes are already loaded, both SDK entries accept `createSelfHostedCompiler({ compiler, runtime, instrumentedRuntime })`. The browser uses only the supplied sources and omits the Node HTTP listener. Requesting `emitWasmText` loads Binaryen to disassemble the output.
 
+### Explain compiler costs
+
+Pass `explainCosts: true` to the self-hosted compiler to include source-level decisions in a successful build. The default result omits `costs`. Ordinary diagnostics and Wasm output are unchanged.
+
+```js
+const result = await sdk.compile({
+  source: "pub fn main() -> i32 = [1, 2, 3].len()",
+  optimizationLevel: "voyd",
+  explainCosts: true,
+});
+if (result.success) {
+  for (const { kind, certainty, span, reason, related } of result.costs)
+    console.log(kind, certainty, span, reason, related);
+}
+```
+
+A [report](../../apps/benchmarks/results/costs/README.md) describes decisions after Voyd lowering, before optional Wasm post-link. `emitted` means the operation is present if execution reaches that point. `possible` indicates a conditional cost, and `avoided` records a saving. For a possible copy, `span` identifies the snapshot and `related` identifies a later mutation. For a closure or a direct resumable call, related spans point to captures or the callee. Offsets are UTF-16 in `result.analysis.sources`. Use `instrument: true` with `measure` separately for runtime counts.
+
 ## Debug a run
 
 The Node entry exports `formatVoydStack`. Pass the bytes or compiled module

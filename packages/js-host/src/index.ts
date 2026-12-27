@@ -103,6 +103,7 @@ export function createCompilerSession(input: WebAssembly.Module) {
     request: Pick<WasmRunOptions, "args" | "grants"> & {
       entryName:
         | "compile_project"
+        | "compile_explained"
         | "compile_workspace"
         | "compile_changes"
         | "compile_edits"

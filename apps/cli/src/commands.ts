@@ -117,6 +117,7 @@ export function createCli(): Command {
   const views = {
     ast: "parsed source tree",
     ir: "typed program",
+    costs: "compiler cost report for Voyd source",
     abi: "Wasm interface and source spans",
     wat: "Wasm text from source",
   };

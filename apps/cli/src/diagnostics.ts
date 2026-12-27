@@ -167,7 +167,11 @@ export const locate = (span: Span, source: string) => {
   return { file: span.file, line, column, text, width };
 };
 
-const annotate = (span: Span, message: string, sources?: Sources): string => {
+export const annotate = (
+  span: Span,
+  message: string,
+  sources?: Sources,
+): string => {
   // A separately supplied Wasm module controls its metadata. Only read
   // source locations originating from the compiler invoked in this run.
   const location = `${span.file}@${span.start} ${message}`;

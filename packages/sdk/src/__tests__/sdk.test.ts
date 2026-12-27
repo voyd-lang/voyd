@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -125,6 +125,116 @@ pub fn '$metric.liveFrames'() -> i32 = 42`,
     ).resolves.toBe("file.voyd");
   },
 );
+
+it("keeps cost reporting separate from diagnostics, program bytes and execution", async () => {
+  const sdk = await loadSelfHostedCompiler(process.env.VOYD_SELFHOST_COMPILER);
+  const source = await readFile(
+    new URL("../../../../apps/benchmarks/voyd/costs.voyd", import.meta.url),
+    "utf8",
+  );
+  for (const optimizationLevel of ["none", "voyd", "release"] as const) {
+    const options = { source, optimizationLevel };
+    const plain = await sdk.compile(options);
+    const reported = await sdk.compile({ ...options, explainCosts: true });
+    if (!plain.success || !reported.success)
+      throw new Error(
+        JSON.stringify([plain.diagnostics, reported.diagnostics]),
+      );
+    expect(plain).not.toHaveProperty("costs");
+    expect(reported.diagnostics).toEqual(plain.diagnostics);
+    expect(Buffer.from(reported.wasm).equals(plain.wasm)).toBe(true);
+    for (const program of [plain, reported]) {
+      await expect(
+        program.run({ entryName: "snapshot", args: [true] }),
+      ).resolves.toBe(12);
+      await expect(
+        program.run({ entryName: "captured", args: [41] }),
+      ).resolves.toBe(42);
+    }
+    const costs = reported.costs!;
+    const copies = costs.filter((row) => row.kind === "copy");
+    expect(copies).toHaveLength(1);
+    const [copy] = copies;
+    expect(copy.certainty).toBe("possible");
+    expect(source.slice(copy.span.start, copy.span.end)).toBe("table");
+    const [write] = copy.related;
+    expect(source.slice(write.start, write.end)).toBe('table["b"]');
+    expect(costs).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "snapshot",
+          certainty: "emitted",
+          span: copy.span,
+        }),
+        expect.objectContaining({
+          kind: "escape",
+          owner: expect.stringMatching(/::increment$/),
+        }),
+        expect.objectContaining({
+          kind: "suspension",
+          owner: expect.stringMatching(/::waiting$/),
+          related: [expect.any(Object)],
+        }),
+        expect.objectContaining({
+          kind: "boxing",
+          ty: expect.stringContaining("Item"),
+          certainty: "emitted",
+        }),
+        expect.objectContaining({
+          kind: "boxing",
+          ty: "Array<i32>",
+          certainty: optimizationLevel === "none" ? "emitted" : "avoided",
+        }),
+        expect.objectContaining({
+          kind: "snapshot",
+          owner: expect.stringMatching(/::size$/),
+          certainty: optimizationLevel === "none" ? "emitted" : "avoided",
+        }),
+      ]),
+    );
+    // The lexical cleanup was inlined. Only the returned closure survives.
+    expect(
+      costs.filter((row) => row.kind === "closure").map((row) => row.owner),
+    ).toEqual([expect.stringMatching(/::increment$/)]);
+  }
+  const invalid = await sdk.compile({
+    source: "pub fn f() -> i32 = missing",
+    explainCosts: true,
+  });
+  expect(invalid.success).toBe(false);
+  expect(invalid).not.toHaveProperty("costs");
+  expect(await sdk.compile({ source })).not.toHaveProperty("costs");
+});
+
+it("locates a possible copy through forwarded loans without blaming a sibling write", async () => {
+  const sdk = await loadSelfHostedCompiler(process.env.VOYD_SELFHOST_COMPILER);
+  const source = `obj Pair { left: Dict<i32, i32>, right: Dict<i32, i32> }
+fn insert(~xs: Dict<i32, i32>) -> void
+  xs[2] = 42
+fn update(~pair: Pair) -> void
+  insert(~pair.left)
+fn other(~pair: Pair) -> void
+  insert(~pair.right)
+pub fn main() -> i32
+  var state = Pair { left: Dict<i32, i32>(), right: Dict<i32, i32>() }
+  let saved = state.left
+  other(~state)
+  update(~state)
+  saved.len() + state.left.len()`;
+  const result = await sdk.compile({
+    source,
+    optimizationLevel: "voyd",
+    explainCosts: true,
+  });
+  if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
+  const copies = result.costs!.filter((row) => row.kind === "copy");
+  expect(
+    copies.map((row) =>
+      row.related.map((span) => source.slice(span.start, span.end)),
+    ),
+  ).toEqual([["update(~state)"]]);
+  await expect(result.run({ entryName: "main" })).resolves.toBe(1);
+});
 
 it("preserves cleanup errors and their spans across the worker protocol", async () => {
   const sdk = await loadSelfHostedCompiler(process.env.VOYD_SELFHOST_COMPILER);

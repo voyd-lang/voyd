@@ -73,6 +73,7 @@ Call the guest through the [Voyd host ABI](../../../docs/architecture/wasm-abi.m
 | `compile_project` | Request, runtime bytes and the all-tests flag | Compilation, public host contracts, declarations and sources |
 | `compile_changes` | Same as `compile_project` | Project with declarations for changed files and a list of unchanged files whose declarations the caller already holds |
 | `compile_edits` | Same as `compile_project` | Changes with the declaration counts to retain at both ends of each edited file |
+| `compile_explained` | Same as `compile_project`, plus a flag selecting a closed workspace | Full project and the optional compiler cost report, collected after aggregate lowering |
 | `compile_workspace` | Same as `compile_project`, plus a flag indicating whether the caller has the previous index | Same result as `compile_edits` for a closed source tree, with a full index when the flag is false |
 | `inspect_project` | Same as `compile_project` | Checked program, diagnostics and public contracts |
 | `document_project` | Request, runtime bytes and a namespace string | Public [signatures and comments](src/documentation.voyd) by module, with diagnostics |

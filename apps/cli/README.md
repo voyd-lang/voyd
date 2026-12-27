@@ -29,6 +29,12 @@ Use `--runtime node` (the default) or `--runtime native` with run, serve, test a
 
 Use `--opt-level voyd` to stop after Voyd optimizations and linking. `--opt-level release` adds the SDK's Binaryen pass and is equivalent to `--opt`. The default is `--opt-level none`.
 
+## Explain generated costs
+
+Run `voyd inspect src --costs --opt-level voyd` to see the source sites of snapshots, possible copies, escaping values, closures, collection layouts and resumable calls. Use the same optimization level as the build you are investigating. Add `--json` for machine-readable decisions with UTF-16 offsets.
+
+An emitted operation runs if control reaches the site. A possible copy depends on sharing and a later mutation. An avoided cost shows where the compiler could borrow or use packed storage. The report describes Voyd lowering before Wasm post-link. It does not run the program. See the [examples and counter checks](../benchmarks/results/costs/README.md).
+
 ## Select a compiler
 
 Source commands use the self-hosted Voyd compiler. In a checkout, `node apps/cli/bin/vt.js` rebuilds it when needed. Installed commands use the version packaged with the SDK. `--runtime` selects the host that runs the resulting program.

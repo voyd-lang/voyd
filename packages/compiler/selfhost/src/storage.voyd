@@ -19,6 +19,11 @@ pub obj Storage {
   accessors: Array<Accessor>, accesses: Array<i32>, first_heap: i32, first_accessor: i32
 }
 
+/// Shared by emission and opt-in cost reporting after aggregate lowering.
+pub fn skip_snapshot(immutable: Dict<String, bool>, value: IR) -> bool
+  let ty = value.ty
+  value.args.at(0).ty == ty and (scalar(ty) or (immutable[ty] ?? false))
+
 pub fn storage(view: ProgramCodegenView, { optimize: bool }) -> Storage
   var plan = Storage {
     types: Dict<String, TypeInfo>(), immutable: Dict<String, bool>(), tags: Dict<String, Array<String>>(),
