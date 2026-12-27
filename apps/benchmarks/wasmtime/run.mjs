@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { cpus, release } from "node:os";
 import { parseArgs } from "node:util";
-import { prepare } from "./build.mjs";
+import { compiler, prepare } from "./build.mjs";
 import { frames, kernels, memory } from "./engines.mjs";
 import { root, revision } from "../runner/build.mjs";
 const { values, positionals } = parseArgs({
@@ -52,6 +52,7 @@ const meta = {
   quick,
   rounds,
   action,
+  compiler,
   options: values,
 };
 const save = (results) =>

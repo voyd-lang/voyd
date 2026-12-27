@@ -2,6 +2,7 @@
 // Keep wall time descriptive. Correctness and deterministic counters have
 // separate checks so machine load cannot make an otherwise valid build fail.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { cpus, release } from "node:os";
 import { join } from "node:path";
@@ -17,15 +18,16 @@ import { buildRoot, compilerSources } from "./driver.mjs";
 import { fingerprint } from "./inputs.mjs";
 
 const {
-  values: { quick, out },
+  values: { quick, out, wasmtime },
 } = parseArgs({
   options: {
     quick: { type: "boolean", default: false },
+    wasmtime: { type: "boolean", default: false },
     out: { type: "string", default: "apps/benchmarks/out/selfhost-parity" },
   },
 });
 const stage = join(buildRoot, "stage3.wasm");
-const compiler = await loadSelfHostedCompiler(stage);
+const compiler = await loadSelfHostedCompiler(stage, { compilerCache: "none" });
 const seedSdk = createSdk({ compilerCache: "none" });
 const variants = [
   {
@@ -244,9 +246,72 @@ async function benchmark({ workload, options, prepare, warmup, samples }) {
     const measured = await build(variant, options, true);
     rows[i].counts = await prepare(measured).counters();
   }
-  for (const row of rows.slice(1)) {
-    assert.deepEqual(row.counts, rows[0].counts, row.name + " counters differ");
+  if (wasmtime && workload === "Rebuild") {
+    mkdirSync(out, { recursive: true });
+    const modules = builds.map(({ wasm }, index) => {
+      const path = join(out, "compiler-" + index + ".wasm");
+      writeFileSync(path, wasm);
+      return path;
+    });
+    for (const [key, flags] of [
+      ["wasmtime", []],
+      ["wasmtimeDefault", ["--heap-mib", "0"]],
+    ]) {
+      const timings = JSON.parse(
+        execFileSync(
+          "cargo",
+          [
+            "run",
+            "--locked",
+            "--release",
+            "--manifest-path",
+            "native/Cargo.toml",
+            "-p",
+            "voyd-runner",
+            "--example",
+            "selfhost_bench",
+            "--",
+            ...flags,
+            stage,
+            String(warmup),
+            String(samples),
+            ...modules,
+          ],
+          {
+            input: JSON.stringify(request),
+            encoding: "utf8",
+            stdio: ["pipe", "pipe", "inherit"],
+          },
+        ),
+      );
+      assert.equal(timings.length, rows.length);
+      for (const [i, timing] of timings.entries()) {
+        assert.equal(timing.samplesMs.length, samples);
+        rows[i][key] = { ...timing, medianMs: median(timing.samplesMs) };
+      }
+    }
   }
+  // Binaryen must preserve each backend's observations. The guest can
+  // avoid snapshots that the seed still takes in the import binder.
+  const [seedRelease, guest, guestRelease, seedVoyd] = rows;
+  assert.deepEqual(seedRelease.counts, seedVoyd.counts);
+  assert.deepEqual(guestRelease.counts, guest.counts);
+  if (workload === "Rebuild") {
+    const savings = [
+      "copiedEntries",
+      "fullTableCopies",
+      "allocatedBytes",
+      "peakLiveBytes",
+    ];
+    for (const key of Object.keys(seedVoyd.counts)) {
+      if (savings.includes(key))
+        assert(
+          guest.counts[key] < seedVoyd.counts[key],
+          key + " did not improve",
+        );
+      else assert.equal(guest.counts[key], seedVoyd.counts[key], key);
+    }
+  } else assert.deepEqual(guest.counts, seedVoyd.counts);
   for (const row of rows) {
     row.medianBuildMs = median(row.buildMs);
     row.medianMs = median(row.samplesMs);
@@ -261,6 +326,10 @@ async function benchmark({ workload, options, prepare, warmup, samples }) {
       code: row.codeBytes,
       buildMs: +row.medianBuildMs.toFixed(2),
       runMs: +row.medianMs.toFixed(3),
+      ...(row.wasmtime && {
+        wasmtimeMs: +row.wasmtime.medianMs.toFixed(3),
+        wasmtimeDefaultMs: +row.wasmtimeDefault.medianMs.toFixed(3),
+      }),
       relative: +row.relativeToSeed.toFixed(3),
       copies: row.counts?.fullTableCopies,
     })),

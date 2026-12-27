@@ -61,9 +61,9 @@ pub fn measure(source: String) -> i32
 
 // Reload the exact same SDK and optimization mode for snapshot timing.
 export async function compilerFor(backend = "seed", sdkPath) {
-  if (!["seed", "voyd", "release"].includes(backend))
-    throw Error("Expected seed, voyd or release");
-  const seed = backend === "seed";
+  if (!["seed", "seed-voyd", "voyd", "release"].includes(backend))
+    throw Error("Expected seed, seed-voyd, voyd or release");
+  const seed = backend === "seed" || backend === "seed-voyd";
   const specifier = sdkPath
     ? pathToFileURL(join(sdkPath, seed ? "node.js" : "selfhost.js"))
     : seed
@@ -72,9 +72,15 @@ export async function compilerFor(backend = "seed", sdkPath) {
   const api = await import(specifier);
   if (seed) {
     const sdk = api.createSdk({ compilerCache: "none" });
-    return (options) => sdk.compile({ ...options, optimize: true });
+    return (options) =>
+      sdk.compile({
+        ...options,
+        optimizationLevel: backend === "seed" ? "release" : "voyd",
+      });
   }
-  const sdk = await api.loadSelfHostedCompiler();
+  const sdk = await api.loadSelfHostedCompiler(undefined, {
+    compilerCache: "none",
+  });
   return (options) => sdk.compile({ ...options, optimizationLevel: backend });
 }
 

@@ -28,7 +28,14 @@ pub enum Collection {
 }
 impl Collection {
     fn engine(self) -> Result<Engine> {
+        self.engine_with_heap(0)
+    }
+
+    fn engine_with_heap(self, initial_bytes: u64) -> Result<Engine> {
         let mut config = Config::new();
+        if initial_bytes > 0 {
+            config.gc_heap_initial_size(initial_bytes);
+        }
         config
             .wasm_gc(true)
             .wasm_function_references(true)
@@ -49,8 +56,20 @@ pub struct Program {
 impl Program {
     #[cfg(feature = "compiler")]
     pub fn compile(wasm: &[u8], collection: Collection) -> Result<Self> {
+        Self::compile_with_initial_heap(wasm, collection, 0)
+    }
+
+    /// Start each instance with a GC heap sized for the expected live data.
+    /// This is a starting capacity in bytes, not a limit on growth.
+    /// Pass zero to retain Wasmtime's default.
+    #[cfg(feature = "compiler")]
+    pub fn compile_with_initial_heap(
+        wasm: &[u8],
+        collection: Collection,
+        initial_bytes: u64,
+    ) -> Result<Self> {
         let meta = Rc::new(Metadata::parse(voyd_abi::section(wasm)?)?);
-        let module = Module::new(&collection.engine()?, wasm)?;
+        let module = Module::new(&collection.engine_with_heap(initial_bytes)?, wasm)?;
         Self::checked(module, meta)
     }
 

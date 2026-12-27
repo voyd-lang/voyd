@@ -11,11 +11,15 @@ use std::{
     path::{Path, PathBuf},
 };
 use voyd_abi::data;
-use voyd_runner::{Collection, Grants, Program, Runtime};
+use voyd_runner::{Grants, Runtime};
+
+mod compiler_heap;
 
 #[derive(Parser)]
 #[command(about = "Reproduce the compiler, or compile a project with --entry and --out")]
 struct Options {
+    #[command(flatten)]
+    heap: compiler_heap::CompilerHeap,
     /// Trusted compiler with runtime.wasm in the same directory.
     #[arg(default_value = "build/selfhost/stage3.wasm")]
     stage: PathBuf,
@@ -45,7 +49,7 @@ async fn main() -> Result<()> {
     let compiler = fs::read(&opts.stage).with_context(|| opts.stage.display().to_string())?;
     let runtime = fs::read(opts.stage.with_file_name("runtime.wasm"))?;
     let runtime = Value::String(data::base64(&runtime));
-    let program = Program::compile(&compiler, Collection::Copying)?;
+    let program = opts.heap.compile(&compiler, opts.entry.is_none())?;
     let host = Runtime::new(program.instantiate()?);
     if let (Some(entry), Some(out)) = (&opts.entry, &opts.out) {
         let (request, grants) = project(&opts, entry)?;
@@ -96,6 +100,11 @@ fn read_sources(dir: &Path, root: &str, files: &mut Vec<Value>) -> Result<()> {
         let file = format!("{root}/{}", entry.file_name().to_string_lossy());
         let kind = entry.file_type()?;
         if kind.is_dir() {
+            // Match compilerSources(). The runtime builder is a separate
+            // program, supplied here as the already assembled object.
+            if file == "/src/runtime" {
+                continue;
+            }
             read_sources(&entry.path(), &file, files)?;
         } else if kind.is_file() && file.ends_with(".voyd") {
             files.push(json!({"file":file, "source":fs::read_to_string(entry.path())?}));

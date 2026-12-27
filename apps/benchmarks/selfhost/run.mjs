@@ -16,6 +16,7 @@ const { values } = parseArgs({
     java: { type: "boolean" },
     steady: { type: "boolean" },
     compare: { type: "string" },
+    "all-sizes": { type: "boolean" },
     profile: { type: "boolean" },
     rounds: { type: "string" },
     through: { type: "string" },
@@ -50,12 +51,12 @@ const folder = [
 const out = resolve(values.out ?? join(root, "out/selfhost", folder));
 mkdirSync(out, { recursive: true });
 const seeds = [73, 197];
-const cases = (quick ? [16] : versions ? [1024] : [256, 512, 1024]).map(
-  (groups) => ({
-    bindings: groups * 4,
-    inputs: seeds.map((seed) => generate(groups, seed)),
-  }),
-);
+const cases = (
+  quick ? [16] : versions && !values["all-sizes"] ? [1024] : [256, 512, 1024]
+).map((groups) => ({
+  bindings: groups * 4,
+  inputs: seeds.map((seed) => generate(groups, seed)),
+}));
 const warmups = quick ? 2 : steady ? 512 : 24;
 const samples = quick ? 4 : steady ? 512 : 32;
 const java = values.java ? build("java", "selfhost") : undefined;
@@ -93,10 +94,11 @@ const meta = {
   seeds,
   wasm: Object.fromEntries(
     Object.entries(builds).map(
-      ([name, { wasm, revision, metrics, source }]) => [
+      ([name, { wasm, revision, metrics, source, backend }]) => [
         name,
         {
           bytes: wasm.length,
+          backend,
           sha256: sha256(wasm),
           sourceSha256: source && sha256(source),
           revision,

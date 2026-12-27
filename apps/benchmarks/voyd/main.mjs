@@ -1,9 +1,12 @@
-import { createSdk } from "@voyd-lang/sdk";
+import { benchmarkSdk, voydTargets } from "../runner/compiler.mjs";
 import { join } from "node:path";
 import { measureFrames } from "../runner/node-ray.mjs";
 
-const mode = process.argv[2];
-const sdk = createSdk();
+const args = process.argv.slice(2);
+const sdk = await benchmarkSdk(
+  voydTargets.includes(args[0]) ? args.shift() : "voyd",
+);
+const mode = args.shift();
 const options = {
   entryPath: join(import.meta.dirname, mode + ".voyd"),
   optimize: true,
@@ -25,9 +28,13 @@ if (mode === "server") {
   if (WebAssembly.Module.imports(module).length)
     throw new Error("Expected a self-contained renderer");
   const { render, $byteLen, $byte } = new WebAssembly.Instance(module).exports;
-  measureFrames(render, (pixels) => {
-    const rgb = Buffer.alloc($byteLen(pixels));
-    for (let j = 0; j < rgb.length; j++) rgb[j] = $byte(pixels, j);
-    return rgb;
-  });
+  measureFrames(
+    render,
+    (pixels) => {
+      const rgb = Buffer.alloc($byteLen(pixels));
+      for (let j = 0; j < rgb.length; j++) rgb[j] = $byte(pixels, j);
+      return rgb;
+    },
+    args,
+  );
 }

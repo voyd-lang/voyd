@@ -19,14 +19,24 @@ async fn serve() -> Result<()> {
     let settings = std::env::args()
         .nth(1)
         .context("Missing accounts configuration")?;
-    let accounts = Rc::new(Accounts::open(&settings)?);
-    let mut audit = signal(SignalKind::user_defined1())?;
     let runtime = Runtime::new(voyd_image::program()?.instantiate()?);
-    let web = Web::new(WebOptions {
+    let options = WebOptions {
         port: Some(0),
-        request: grants(&accounts)?,
         listening: Box::new(|address| println!("READY {}", address.port())),
         ..WebOptions::default()
+    };
+    // The quote service in the cross-language suite has no account I/O.
+    if settings == "server" {
+        runtime
+            .run("main", &[], Grants::default(), Some(Web::new(options)))
+            .await?;
+        return Ok(());
+    }
+    let accounts = Rc::new(Accounts::open(&settings)?);
+    let mut audit = signal(SignalKind::user_defined1())?;
+    let web = Web::new(WebOptions {
+        request: grants(&accounts)?,
+        ..options
     });
     let run = runtime.run("main", &[], Grants::default(), Some(web));
     tokio::pin!(run);

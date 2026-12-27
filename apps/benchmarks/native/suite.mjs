@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { root } from "../runner/build.mjs";
-import { defaults } from "./target.mjs";
+import { defaults, selfhostTargets } from "./target.mjs";
 
 const { values } = parseArgs({
   options: {
@@ -18,7 +18,7 @@ const { values } = parseArgs({
 });
 if (values.help) {
   console.log(
-    "npm run bench:server -- [--quick] [--targets native,rust,rust-poll,javascript,node-wasm,native-jit,go] [--rounds 2] [--seed 73] [--out DIR]",
+    `npm run bench:server -- [--quick] [--targets ${[...defaults, ...selfhostTargets, "go"].join(",")}] [--rounds 2] [--seed 73] [--out DIR]`,
   );
   process.exit(0);
 }

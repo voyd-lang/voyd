@@ -122,5 +122,8 @@ if (process.argv[1] === import.meta.filename) {
   const [, , command, name, mode] = process.argv;
   if (command === "save" && name) await save(name, mode);
   else if (command === "compile" && name) await compile(name, mode === "quick");
-  else throw Error("Expected save NAME [seed|voyd|release] or compile NAME");
+  else
+    throw Error(
+      "Expected save NAME [seed|seed-voyd|voyd|release] or compile NAME",
+    );
 }

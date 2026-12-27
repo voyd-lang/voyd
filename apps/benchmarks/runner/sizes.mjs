@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { withAccounts } from "../requests/run.mjs";
 import { root } from "./build.mjs";
+import { benchmarkSdk, voydTargets } from "./compiler.mjs";
 import { ray } from "./ray.mjs";
 import { server } from "./server.mjs";
 
@@ -13,7 +14,7 @@ export async function sizes({ run, out, target }) {
   const rows = [];
   run.esbuild = version;
   for (const [name, result] of Object.entries(run.results)) {
-    const node = name === "javascript" || name === "voyd";
+    const node = name === "javascript" || voydTargets.includes(name);
     const workloads = node ? ["server", "ray", "requests"] : ["server", "ray"];
     for (const workload of workloads) {
       const pair = {};
@@ -59,9 +60,9 @@ function executable(launch) {
 const platform = { platform: "node", format: "esm", target: "node26" };
 
 async function nodePackage({ dir, name, workload, optimized }) {
-  const voyd = name === "voyd";
+  const voyd = voydTargets.includes(name);
   const app = voyd
-    ? await compileWasm(workload, optimized)
+    ? await compileWasm(name, workload, optimized)
     : await javascript(workload, optimized);
   const entry = voyd ? (workload === "ray" ? "ray" : "web") : "javascript";
   const output = join(dir, "run.mjs");
@@ -99,9 +100,9 @@ async function nodePackage({ dir, name, workload, optimized }) {
   return { launch: { name, command: process.execPath, args: [output] }, size };
 }
 
-async function compileWasm(workload, optimize) {
-  const { createSdk } = await import("@voyd-lang/sdk");
-  const result = await createSdk().compile({
+async function compileWasm(name, workload, optimize) {
+  const sdk = await benchmarkSdk(name);
+  const result = await sdk.compile({
     entryPath: join(root, "voyd", workload + ".voyd"),
     optimize,
   });

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { linkRequests, nativeTarget } from "../native/target.mjs";
 import { withAccounts } from "../requests/run.mjs";
@@ -13,7 +13,12 @@ import { median } from "../runner/stats.mjs";
 import { compilerFor } from "./build.mjs";
 
 const { values } = parseArgs({
-  options: { quick: { type: "boolean" }, rounds: { type: "string" } },
+  options: {
+    quick: { type: "boolean" },
+    rounds: { type: "string" },
+    out: { type: "string" },
+    matrix: { type: "boolean" },
+  },
 });
 const rounds = Number(values.rounds ?? (values.quick ? 1 : 6));
 assert(Number.isSafeInteger(rounds) && rounds > 0, "Expected positive rounds");
@@ -25,13 +30,17 @@ const profile = {
   jsonFormat: "compact",
   ...(values.quick && { warmup: 200, requests: 500, samples: 2 }),
 };
-const out = join(root, "out/selfhost-parity");
+const out = resolve(values.out ?? join(root, "out/selfhost-parity"));
 const folder = (name) => join(root, "build/selfhost-requests", name);
 const entryPath = join(root, "voyd/requests.voyd");
 const source = readFileSync(entryPath, "utf8");
 const hash = (data) => createHash("sha256").update(data).digest("hex");
-const engines = ["node-wasm", "native"];
-const backends = ["seed", "voyd", "release"];
+const engines = values.matrix
+  ? ["node-wasm", "native", "native-jit"]
+  : ["node-wasm", "native"];
+const backends = values.matrix
+  ? ["seed", "release", "seed-voyd", "voyd"]
+  : ["seed", "voyd", "release"];
 const builds = {};
 build("voyd");
 for (const backend of backends) {
@@ -69,7 +78,7 @@ await withAccounts(
       const order = backends.map(
         (_, i) => backends[(round + i) % backends.length],
       );
-      // Run every permutation once per six rounds.
+      // Alternate direction to balance execution order.
       if (round % 2) order.reverse();
       for (const engine of round % 2 ? engines.toReversed() : engines) {
         for (const backend of order) {

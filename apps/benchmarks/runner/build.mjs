@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { voydTargets } from "./compiler.mjs";
 
 export const root = resolve(import.meta.dirname, "..");
 const bin = join(root, "build");
@@ -27,7 +28,9 @@ export const builders = { voyd, javascript, rust, swift, java, go };
 export function build(name, workload = "server", optimized = true) {
   mkdirSync(bin, { recursive: true });
   try {
-    const [version, command, ...args] = builders[name](workload, optimized);
+    const [version, command, ...args] = voydTargets.includes(name)
+      ? voyd(name)
+      : builders[name](workload, optimized);
     return { name, version, command, args };
   } catch (cause) {
     throw new Error(
@@ -47,14 +50,14 @@ function version(command, args = ["--version"]) {
   )[0];
 }
 
-function voyd() {
+function voyd(name) {
   run(process.execPath, ["scripts/bundle-sources.mjs"], repo);
   run(
     join(repo, "node_modules/.bin/turbo"),
     ["run", "build", "--filter=@voyd-lang/sdk...", "--output-logs=errors-only"],
     repo,
   );
-  return nodeTarget("voyd/main.mjs");
+  return [...nodeTarget("voyd/main.mjs"), name];
 }
 
 function javascript() {

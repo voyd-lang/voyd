@@ -3,6 +3,8 @@ import { cpus, release } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { builders, build, revision, root } from "./build.mjs";
+import { voydTargets } from "./compiler.mjs";
+import { prepareQuotes, quoteTargets } from "../native/target.mjs";
 import { fullServerProfile, steadyServerProfile, server } from "./server.mjs";
 import { ray } from "./ray.mjs";
 import { requests, settings } from "../requests/run.mjs";
@@ -29,8 +31,9 @@ const { values } = parseArgs({
 
 if (values.help) {
   console.log(
-    `npm run bench -- [--quick] [--workload all|server|ray|requests|sizes] [--languages ${Object.keys(builders).join(",")}] [--clients 1|2|4] [--out DIR]
+    `npm run bench -- [--quick] [--workload all|server|ray|requests|sizes] [--languages ${Object.keys(builders).join(",")},voyd-selfhost] [--clients 1|2|4] [--out DIR]
   --workload ray [--steady]
+  --workload server [--languages ${quoteTargets.join(",")}]
   --workload requests [--steady] [--cases local,effect,file,upstream,json,cart,checkout,mixed,sync] [--seed N] [--rate REQUESTS_PER_SECOND] [--concurrency 8] [--upstream-ms 0] [--json-format compact|reordered|pretty] [--rounds 1 | --observe counters|full]`,
   );
   process.exit(0);
@@ -38,8 +41,13 @@ if (values.help) {
 
 const extended = values.workload === "requests";
 const sizing = values.workload === "sizes";
-const available = extended ? ["voyd", "javascript"] : Object.keys(builders);
-const names = values.languages?.split(",") ?? available;
+const defaults = extended ? ["voyd", "javascript"] : Object.keys(builders);
+const available = [
+  ...defaults,
+  "voyd-selfhost",
+  ...(values.workload === "server" ? quoteTargets : []),
+];
+const names = values.languages?.split(",") ?? defaults;
 if (
   new Set(names).size !== names.length ||
   names.some((name) => !available.includes(name))
@@ -115,11 +123,12 @@ const out = values.out
 mkdirSync(out, { recursive: true });
 
 const results = Object.fromEntries(names.map((name) => [name, {}]));
-const nodeTargets = new Map();
+const cachedTargets = new Map();
 function target(name, workload, optimized) {
-  if (nodeTargets.has(name)) return nodeTargets.get(name);
+  if (cachedTargets.has(name)) return cachedTargets.get(name);
   const built = build(name, workload, optimized);
-  if (name === "voyd" || name === "javascript") nodeTargets.set(name, built);
+  if (voydTargets.includes(name) || name === "javascript")
+    cachedTargets.set(name, built);
   results[name].version = built.version;
   return built;
 }
@@ -155,6 +164,12 @@ if (sizing) {
 } else await standard();
 
 async function standard() {
+  if (names.some((name) => quoteTargets.includes(name))) {
+    for (const [name, target] of await prepareQuotes(names)) {
+      cachedTargets.set(name, target);
+      results[name].version = target.version;
+    }
+  }
   const jobs = Object.entries({ server, ray })
     .filter(
       ([workload]) => values.workload === "all" || workload === values.workload,

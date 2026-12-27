@@ -16,6 +16,7 @@
     "bench:server": "node apps/benchmarks/native/suite.mjs",
     "prebench:selfhost": "npm run bootstrap:selfhost",
     "bench:selfhost": "node --conditions=voyd-source --import tsx scripts/selfhost/benchmark.mjs",
+    "bench:incremental": "node scripts/selfhost/incremental.mjs",
     "bundle:sources": "node scripts/bundle-sources.mjs",
     "generate:grants": "node --conditions=voyd-source --import tsx scripts/standard-grants.mjs",
     "generate:vx": "node --import tsx scripts/vx.mjs",

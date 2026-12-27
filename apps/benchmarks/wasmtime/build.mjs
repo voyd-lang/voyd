@@ -2,9 +2,19 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { build, root } from "../runner/build.mjs";
+import { benchmarkSdk, voydTargets } from "../runner/compiler.mjs";
 
 export const binary = join(root, "build/wasmtime/release/voyd-wasmtime-bench");
-export const dir = join(root, "build/wasmtime/guest");
+// The engine drivers start separate V8 processes. All of them must see
+// the same compiler's artifacts, even when both builds are on disk.
+export const compiler = process.env.VOYD_BENCH_COMPILER ?? "voyd";
+if (!voydTargets.includes(compiler))
+  throw Error("Expected " + voydTargets.join(" or "));
+export const dir = join(
+  root,
+  "build/wasmtime",
+  compiler === "voyd" ? "guest" : "guest-selfhost",
+);
 export const readModule = (name) =>
   new WebAssembly.Module(readFileSync(join(dir, name + ".wasm")));
 
@@ -23,8 +33,7 @@ export async function prepare() {
     ],
     { cwd: root, stdio: "inherit" },
   );
-  const { createSdk } = await import("@voyd-lang/sdk");
-  const sdk = createSdk();
+  const sdk = await benchmarkSdk(compiler);
   mkdirSync(dir, { recursive: true });
   for (const name of ["kernels", "ray", "ray-default", "requests"]) {
     const source =

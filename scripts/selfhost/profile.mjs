@@ -10,10 +10,11 @@ import { buildRoot, compilerSources } from "./driver.mjs";
 import { fingerprint } from "./inputs.mjs";
 
 const {
-  values: { level, out },
+  values: { level, out, cache },
 } = parseArgs({
   options: {
     level: { type: "string", default: "voyd" },
+    cache: { type: "string", default: "none" },
     out: { type: "string", default: "apps/benchmarks/out/selfhost-parity" },
   },
 });
@@ -23,7 +24,8 @@ assert(
 );
 const file = join(buildRoot, "stage3.wasm");
 const bytes = readFileSync(file);
-const sdk = await loadSelfHostedCompiler(file);
+const sdk = await loadSelfHostedCompiler(file, { compilerCache: cache });
+const name = cache === "none" ? level : level + "-" + cache;
 const request = compilerSources();
 const options = {
   entryPath: request.entry,
@@ -59,7 +61,7 @@ try {
 for (const wasm of outputs)
   assert(reference.equals(wasm), "Compiler output changed");
 mkdirSync(out, { recursive: true });
-writeFileSync(join(out, level + ".cpuprofile"), JSON.stringify(profile));
+writeFileSync(join(out, name + ".cpuprofile"), JSON.stringify(profile));
 
 // Combine occurrences under different callers. Count each function once
 // per sample in the inclusive column, including on recursive call paths.
@@ -79,7 +81,7 @@ for (const id of profile.samples) {
   ) {
     const frame = nodes.get(current).callFrame;
     const name =
-      frame.functionName.replace(/^(entry\.)?fn\.\d+\.src::/, "") ||
+      frame.functionName.replace(/^(?:(?:entry|leaf)\.)?fn\.\d+\.src::/, "") ||
       "(anonymous)";
     if (seen.has(name)) continue;
     seen.add(name);
@@ -95,6 +97,8 @@ const top = (column) =>
 const summary = {
   node: process.version,
   level,
+  cache,
+  parseStats: await sdk.parseCacheStats(),
   compiler: fingerprint(bytes),
   source: fingerprint(JSON.stringify(request)),
   runs,
@@ -104,7 +108,7 @@ const summary = {
   inclusive: top("inclusive"),
 };
 writeFileSync(
-  join(out, level + "-profile.json"),
+  join(out, name + "-profile.json"),
   JSON.stringify(summary, null, 2) + "\n",
 );
 console.table(
