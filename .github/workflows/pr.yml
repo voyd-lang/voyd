@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  native:
+  native-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -40,21 +40,64 @@ jobs:
         run: |
           cargo fmt --all --check
           cargo clippy --locked --workspace --all-targets -- -D warnings
-      - name: Verify the Voyd compiler in Wasmtime
+
+  native:
+    name: ${{ matrix.suite }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [native, adapters]
+    env:
+      CARGO_BUILD_BUILD_DIR: ${{ github.workspace }}/native/target
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26.x"
+          cache: npm
+      - run: npm ci --include=optional
+      # Select the toolchain before restoring dependencies. Never switch
+      # compilers in the middle of a release build.
+      - name: Install the adapter toolchain
+        if: matrix.suite == 'adapters'
         run: |
-          npm run bootstrap:selfhost
-          cargo run --locked --release --manifest-path native/Cargo.toml -p voyd-runner --example selfhost
-      - name: Run native fixtures built by the Voyd compiler
+          rustup toolchain install 1.99.1 --profile minimal --target wasm32-unknown-unknown
+          echo "RUSTUP_TOOLCHAIN=1.99.1" >> "$GITHUB_ENV"
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: native
+          key: ${{ matrix.suite }}-release
+          cache-bin: false
+      - run: npm run bootstrap:selfhost
+      - name: Verify the Voyd compiler in Wasmtime
+        if: matrix.suite == 'native'
+        run: cargo run --locked --release --manifest-path native/Cargo.toml -p voyd-runner --example selfhost
+      - name: Build the native runner
+        run: cargo build --locked --release --manifest-path native/Cargo.toml -p voyd-runner --bin voyd-native
+      - name: Check automatic runner discovery before reusing the built runner
+        if: matrix.suite == 'native'
+        run: |
+          result=$(node apps/cli/bin/vt.js run example.voyd --runtime native)
+          test "$result" = 42
+      - name: Run the ${{ matrix.suite }} suite with the freshly built runner
         env:
+          VOYD_NATIVE_RUNNER: ${{ github.workspace }}/native/target/release/voyd-native
           VOYD_SELFHOST_COMPILER: ${{ github.workspace }}/build/selfhost/stage3.wasm
-        run: npm run test:native
-      - name: Exercise the provider author workflow
-        env:
-          RUSTUP_TOOLCHAIN: 1.99.1
-          VOYD_SELFHOST_COMPILER: ${{ github.workspace }}/build/selfhost/stage3.wasm
-        run: npm run test:adapters
+        run: npm run test:${{ matrix.suite }}
       - name: Verify the mixed workload on the native host
+        if: matrix.suite == 'native'
         run: node apps/benchmarks/wasmtime/run.mjs native --quick --targets native
+      # Registry projects contain temporary provider paths. Even empty
+      # registry directories would interfere with atomic project creation.
+      - name: Keep generated registries out of the dependency cache
+        run: |
+          if [ -d native/target/registries ]; then
+            mv native/target/registries "$RUNNER_TEMP/registries"
+          fi
+
   correctness:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -108,12 +151,13 @@ jobs:
 
   # The main branch ruleset requires this exact check name.
   test:
-    needs: [native, correctness]
+    needs: [native-checks, native, correctness]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Require both test jobs to succeed
+      - name: Require every test job to succeed
         run: |
+          test "${{ needs.native-checks.result }}" = success
           test "${{ needs.native.result }}" = success
           test "${{ needs.correctness.result }}" = success

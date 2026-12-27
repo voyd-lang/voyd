@@ -46,7 +46,9 @@ cargo test --manifest-path native/Cargo.toml --locked -p voyd-runner --lib
 
 The [pull request workflow](../../.github/workflows/pr.yml) runs the deterministic gates. Tests use temporary directories and loopback servers. The browser lane needs Chrome installed, or set `VOYD_BROWSER` to a Chromium executable. Add `VOYD_BROWSER_TEST=1` to the distribution command to also run the packaged browser SDK and verify that the compiler reproduces itself in Chrome.
 
-The [native target](../../native/README.md) has a separate CI lane. Install Rust 1.97 or newer with Cargo, rustfmt, Clippy and a linker. The first run downloads and compiles the locked crates. `npm run test:native` checks generated ABI and VX bindings, compiles portable programs with the SDK, runs Cargo tests and exercises CLI builds. It uses a temporary directory and loopback ports. The HTTP checks reuse the Node integration programs in `tests/integration/fixtures/web`. The final CI smoke command runs the mixed workload through the standalone image with explicit Rust account grants.
+The [native target](../../native/README.md) needs Rust 1.97 or newer with Cargo, rustfmt, Clippy and a linker. The first run downloads and compiles the locked crates. `npm run test:native` checks generated ABI and VX bindings, compiles portable programs with the SDK, runs Cargo tests and exercises CLI builds. It uses a temporary directory and loopback ports. The HTTP checks reuse the Node integration programs in `tests/integration/fixtures/web`. The final CI smoke command runs the mixed workload through the standalone image with explicit Rust account grants.
+
+CI runs the native suite, adapter suite and renderer and lint checks in parallel. Each release job caches Rust dependencies separately and builds its own runner from the current checkout. CI exercises automatic runner creation before setting `VOYD_NATIVE_RUNNER` for repeated invocations. Linked providers and standalone images still go through Cargo. The required `test` check waits for all of these jobs and the correctness suite.
 
 ```sh
 cargo fmt --manifest-path native/Cargo.toml --all --check
