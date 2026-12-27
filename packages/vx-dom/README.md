@@ -36,9 +36,39 @@ fn draft() -> Html<Msg>
   <button on_click={Msg::Save {}}>Save</button>
 ```
 
-## Boundary decisions
+## Components
 
-The compiler lowers markup to ordinary annotated functions in the importing module. This lets editor navigation follow a tag to its builder and an attribute to its parameter. The function signature controls which attributes and children are allowed.
+Define a module function whose name starts with an uppercase letter and contains no underscores. Declare its result as `Html<Msg>` or a type alias for it.
+
+```voyd
+use std::vx::all
+
+fn PageHeader<Msg>({ title: String }) -> Html<Msg>
+  <header><h1>{title}</h1></header>
+
+pub fn article(title: String) -> Html<i32>
+  <article><PageHeader title={title} /></article>
+```
+
+The parent supplies `i32` for `Msg`. The equivalent direct call is `PageHeader<i32>(title: title)`. The editor follows a tag to its declaration and an attribute to its parameter.
+
+Export a component with `pub` and import it by name, by wildcard or with an UpperCamelCase alias. Only the imported spelling is in scope. Methods and private functions in other modules stay out of the search. Two eligible declarations for one tag are ambiguous before the compiler checks props. Use distinct import aliases to choose between them.
+
+To migrate, remove `@element(name: "...")` and give the function and tag the same UpperCamelCase name. Custom lowercase, hyphenated and namespaced tag mappings are gone. Standard HTML tags keep their lowercase spelling. For direct calls and selective imports, change `vx_article` to `HtmlArticle`, `vx_h1` to `HtmlH1`, and so on. The Markdown component is now imported with `use pkg::markdown::Markdown`. The `@text()` conversion hook remains available.
+
+## Static HTML from Voyd
+
+The [static blog](../../examples/static-blog.voyd) renders typed posts and Markdown with no site-specific JavaScript. Run these commands from a built checkout to generate two linked pages.
+
+```sh
+mkdir -p build/blog
+node apps/cli/bin/vt.js run examples/static-blog.voyd --grant vx --grant external:voyd:markdown/renderer@2::to_static > build/blog/index.html
+node apps/cli/bin/vt.js run examples/static-blog.voyd --entry about --grant vx --grant external:voyd:markdown/renderer@2::to_static > build/blog/about.html
+```
+
+`render_static(tree)` requires `VxRenderer`. It returns `Ok` with an HTML fragment or `Err` with a string explaining the failure. Both Node and native Wasmtime validate the tree and escape text and attributes with their existing VX renderer. The tree, including any messages, must support typed JSON encoding. The output contains no hydration data or event payloads. The example escapes the title separately and supplies its own document shell. The `vx` grant alone gives no file access. SDK callers can supply `grants: [vxRenderer()]` from `@voyd-lang/sdk`.
+
+## Boundary decisions
 
 VX uses an ordinary Voyd union with three variants. `Text` carries a string, `Fragment` groups siblings, and `Element` carries the tag, typed attributes, children, events and an optional key. The SDK transfers these values using its data codec. For example, Save crosses the boundary as `{ $variant: "Save" }`. An event contains a data value so that a server-rendered view can cross a process boundary without retaining server closures. The application explicitly chooses where updates run.
 
@@ -103,7 +133,7 @@ The renderer checks the entire tree before writing to the DOM. It accepts only s
 
 ## Defining an independent element library
 
-The compiler resolves a single visible `@element(name: "...")` function per tag. Attributes become labeled arguments in source order, with hyphens mapped to underscores. To allow child content, include a labeled `children: Array<T>` parameter. Omitting that parameter forbids child content. The visible `@text()` function handles values that need conversion to the child type. These functions participate in normal visibility, type and effect checks.
+For an independent library, declare an UpperCamelCase function that returns the same type as an `@text()` function in its module. Attributes become labeled arguments in source order, with hyphens mapped to underscores. To allow child content, include a labeled `children: Array<T>` parameter. Omitting that parameter forbids child content. The visible `@text()` function handles values that need conversion to the child type. These functions participate in normal visibility, type and effect checks.
 
 ```voyd
 pub obj Piece { label: String, action: i32 }
@@ -112,15 +142,14 @@ pub obj Piece { label: String, action: i32 }
 fn phrase(value: String) -> Piece
   Piece { label: value, action: 0 }
 
-@element(name: "button")
-fn action({ on_click: i32, children: Array<Piece> }) -> Piece
+fn Action({ on_click: i32, children: Array<Piece> }) -> Piece
   var label = ""
   for child in children:
     label = label + child.label
   Piece { label, action: on_click }
 
 pub fn main() -> Piece
-  <button on_click={7}>Step {2}</button>
+  <Action on_click={7}>Step {2}</Action>
 ```
 
 This module returns a `Piece` with label `Step 2` and action `7`. It has no dependency on VX or a DOM renderer.

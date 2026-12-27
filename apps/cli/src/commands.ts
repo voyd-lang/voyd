@@ -271,7 +271,7 @@ function authority(command: Command) {
     )
     .addHelpText(
       "after",
-      "\n  Grants start empty. Use --grant output, --grant input or --grant time.sleep.\n  The time grant includes sleep, monotonic_now and system_now.\n  Use --grant external:<interface>::<method> for one pure method or\n  --grant adapter:<interface> for pure methods on that interface.\n  Put approvals for effectful methods in --grants <file>. A file replaces\n  inline grants and limits. Inspect the program before granting access.",
+      "\n  Grants start empty. Use --grant output, --grant input, --grant vx or --grant time.sleep.\n  The time grant includes sleep, monotonic_now and system_now.\n  Use --grant external:<interface>::<method> for one pure method or\n  --grant adapter:<interface> for pure methods on that interface.\n  Put approvals for effectful methods in --grants <file>. A file replaces\n  inline grants and limits. Inspect the program before granting access.",
     )
     .addOption(
       new Option(

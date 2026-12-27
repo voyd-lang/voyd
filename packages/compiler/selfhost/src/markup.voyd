@@ -1,4 +1,4 @@
-//! A tag is resolved against visible @element declarations by semantics.
+//! A tag is resolved against visible constructors by semantics.
 //! The parser preserves attributes and embedded expressions in source order.
 use src::cursor::{
   Cursor, advance, at, current, done, eat, enter, expect, extent, identifier, look, report

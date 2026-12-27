@@ -33,3 +33,8 @@ export const Fs = defineCapability("voyd.std.fs", {
   ["write"]: defineOperation<[path: string, bytes: Uint8Array], { $variant: "Ok"; "value": Record<string, never> } | { $variant: "Err"; "error": { "code": string; "message": string } }>({"id":"voyd.std.fs.write","effect":"voyd.std.fs","mode":"tail","params":[{"kind":"string"},{"kind":"bytes"}],"result":{"kind":"union","variants":[{"name":"Ok","fields":[{"name":"value","schema":{"kind":"record","fields":[]}}]},{"name":"Err","fields":[{"name":"error","schema":{"kind":"record","fields":[{"name":"code","schema":{"kind":"string"}},{"name":"message","schema":{"kind":"string"}}]}}]}]}}),
 });
 export type FsHandlers = CapabilityImplementation<typeof Fs.operations>;
+
+export const VxRenderer = defineCapability("voyd.std.vx", {
+  ["render"]: defineOperation<[treeJson: string], { $variant: "Ok"; "value": string } | { $variant: "Err"; "error": string }>({"id":"voyd.std.vx.render","effect":"voyd.std.vx","mode":"tail","params":[{"kind":"string"}],"result":{"kind":"union","variants":[{"name":"Ok","fields":[{"name":"value","schema":{"kind":"string"}}]},{"name":"Err","fields":[{"name":"error","schema":{"kind":"string"}}]}]}}),
+});
+export type VxRendererHandlers = CapabilityImplementation<typeof VxRenderer.operations>;

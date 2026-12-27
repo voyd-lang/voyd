@@ -174,6 +174,9 @@ From the repository root, use `npm run test:acceptance` for the acceptance suite
 
 ## HTML and VX
 
+- `runtime.components.local` and `runtime.components.imported` check ordinary calls, overload filtering, aliases, labeled props, children and contextual message types.
+- `typing.component-hidden.rejected`, `typing.component-collision.rejected` and `typing.component-lowercase.rejected` cover component visibility, ambiguity and lowercase tags.
+- `typing.component-result.rejected`, `typing.component-message.rejected`, `typing.component-prop.rejected` and `typing.removed-element.rejected` cover invalid return types, incompatible message types, attribute locations and the removed decorator.
 - `runtime.markup.direct` and `runtime.markup.converted` check direct children, character entities and single evaluation of embedded expressions passed to a text constructor.
 - `runtime.generic-view.nested` checks contextual message typing through nested fragments in a generic wrapper.
 - [harness 855–870](../../tests/conformance/acceptance/language.test.ts#L855-L870) checks typed messages and rejects a mismatched control. `syntax.unclosed-element.rejected` checks malformed markup. [VX tests](../../tests/integration/src/vx.test.ts) execute a different element library in source order and hydrate compiled controls in both modes. The Chromium case is separate from the default DOM tests.

@@ -1,6 +1,6 @@
 import { sdk } from "../../sdk.js";
 import { join } from "node:path";
-import { type CompileSuccessResult } from "@voyd-lang/sdk";
+import { vxRenderer, type CompileSuccessResult } from "@voyd-lang/sdk";
 import {
   createVoydVxAppRuntime,
   hydrateVxApp,
@@ -157,6 +157,40 @@ it.each([false, true])(
   },
 );
 
+it("renders static VX through a grant and reports policy failures to Voyd", async () => {
+  const program = await compile(
+    `
+use std::vx::all
+
+fn page(href: String) -> Html<String>
+  <article>
+    <a href={href} title={"A & B"}>{"<post>"}</a>
+    <button on_click={"private message"} disabled>Save</button>
+  </article>
+
+pub fn main(href: String): VxRenderer -> Result<String, String>
+  render_static(page(href))
+`,
+    true,
+  );
+  const call = { entryName: "main", args: ["about.html"] };
+  await expect(program.run(call)).rejects.toMatchObject({
+    name: "UnhandledCapabilityError",
+  });
+  const grants = [vxRenderer()];
+  await expect(program.run({ ...call, grants })).resolves.toEqual({
+    $variant: "Ok",
+    value:
+      '<article><a title="A &amp; B" href="about.html">&lt;post&gt;</a><button disabled>Save</button></article>',
+  });
+  await expect(
+    program.run({ ...call, grants, args: ["javascript:alert(1)"] }),
+  ).resolves.toEqual({
+    $variant: "Err",
+    error: expect.stringContaining("unsupported link protocol"),
+  });
+});
+
 it("lowers a different element library through ordinary functions in source order", async () => {
   const program = await compile(
     `
@@ -167,14 +201,13 @@ mod pieces
   pub fn phrase(value: String) -> Piece
     Piece { label: value, action: 0 }
 
-  @element(name: "button")
-  pub fn action({ on_click: i32, children: Array<Piece> }) -> Piece
+  pub fn Action({ on_click: i32, children: Array<Piece> }) -> Piece
     var label = ""
     for child in children:
       label = label + child.label
     Piece { label, action: on_click }
 
-use self::pieces::{ Piece, phrase as caption, action as build }
+use self::pieces::{ Piece, phrase as caption, Action as Build }
 
 fn next(~n: i32) -> i32
   n += 1
@@ -182,7 +215,7 @@ fn next(~n: i32) -> i32
 
 pub fn main() -> Piece
   var sequence = 0
-  <button on_click={next(~sequence)}>Step {next(~sequence)}</button>
+  <Build on_click={next(~sequence)}>Step {next(~sequence)}</Build>
 `,
     false,
   );

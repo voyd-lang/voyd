@@ -8,7 +8,7 @@ import { renderNodeToString } from "@voyd-lang/vx-dom";
 import { expect, it } from "vitest";
 
 const source = `
-use pkg::markdown::{ StaticHtml, markdown, to_static, from_static }
+use pkg::markdown::{ StaticHtml, Markdown, to_static, from_static }
 use std::vx::all
 
 pub fn view(source: String) -> Html<i32>

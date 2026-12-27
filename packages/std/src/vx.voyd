@@ -1,6 +1,8 @@
 //! Typed HTML views. An event stores one value of the application's message type.
 //! The host can render the same value to HTML or reconcile it with a live DOM.
 
+use std::json
+
 /// A tree of text, sibling nodes, and elements with typed event messages.
 pub union Html<Msg>
   Text { value: String }
@@ -25,6 +27,23 @@ pub obj VxInput {
   value: String,
   checked: bool
 }
+
+/// Render a validated HTML fragment without scripts or hydration data.
+pub fn render_static<Msg>(tree: Html<Msg>): VxRenderer -> Result<String, String>
+  // Host operation schemas are nonrecursive. Carry the recursive VX tree
+  // through the standard typed JSON codec, including its variant tags.
+  match json::encode<Html<Msg>>(tree)
+    Ok { value }: VxRenderer::render(value)
+    Err { error }:
+      match error
+        json::JsonError { message }: Err { error: message }
+        std::data::DecodeError { message }: Err { error: message }
+
+/// The host validates the encoded tree with the same policy as a VX web page.
+@capability(id: "voyd.std.vx")
+pub trait VxRenderer
+  @operation(id: "voyd.std.vx.render")
+  fn render(self, tree_json: String) -> Result<String, String>
 
 /// Group a variable number of children without adding an element.
 pub fn fragment<Msg>(children: Array<Html<Msg>>) -> Html<Msg>
@@ -69,8 +88,7 @@ pub obj VxAttrs {
 }
 
 /// Build the `<section>` element.
-@element(name: "section")
-pub fn vx_section<Msg>({
+pub fn HtmlSection<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -78,8 +96,7 @@ pub fn vx_section<Msg>({
   element("section", attrs: attrs, children: children, key: key)
 
 /// Build the `<article>` element.
-@element(name: "article")
-pub fn vx_article<Msg>({
+pub fn HtmlArticle<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -87,8 +104,7 @@ pub fn vx_article<Msg>({
   element("article", attrs: attrs, children: children, key: key)
 
 /// Build the `<header>` element.
-@element(name: "header")
-pub fn vx_header<Msg>({
+pub fn HtmlHeader<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -96,8 +112,7 @@ pub fn vx_header<Msg>({
   element("header", attrs: attrs, children: children, key: key)
 
 /// Build the `<footer>` element.
-@element(name: "footer")
-pub fn vx_footer<Msg>({
+pub fn HtmlFooter<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -105,8 +120,7 @@ pub fn vx_footer<Msg>({
   element("footer", attrs: attrs, children: children, key: key)
 
 /// Build the `<main>` element.
-@element(name: "main")
-pub fn vx_main<Msg>({
+pub fn HtmlMain<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -114,8 +128,7 @@ pub fn vx_main<Msg>({
   element("main", attrs: attrs, children: children, key: key)
 
 /// Build the `<nav>` element.
-@element(name: "nav")
-pub fn vx_nav<Msg>({
+pub fn HtmlNav<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -123,8 +136,7 @@ pub fn vx_nav<Msg>({
   element("nav", attrs: attrs, children: children, key: key)
 
 /// Build the `<aside>` element.
-@element(name: "aside")
-pub fn vx_aside<Msg>({
+pub fn HtmlAside<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -132,8 +144,7 @@ pub fn vx_aside<Msg>({
   element("aside", attrs: attrs, children: children, key: key)
 
 /// Build the `<div>` element.
-@element(name: "div")
-pub fn vx_div<Msg>({
+pub fn HtmlDiv<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -141,8 +152,7 @@ pub fn vx_div<Msg>({
   element("div", attrs: attrs, children: children, key: key)
 
 /// Build the `<h1>` element.
-@element(name: "h1")
-pub fn vx_h1<Msg>({
+pub fn HtmlH1<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -150,8 +160,7 @@ pub fn vx_h1<Msg>({
   element("h1", attrs: attrs, children: children, key: key)
 
 /// Build the `<h2>` element.
-@element(name: "h2")
-pub fn vx_h2<Msg>({
+pub fn HtmlH2<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -159,8 +168,7 @@ pub fn vx_h2<Msg>({
   element("h2", attrs: attrs, children: children, key: key)
 
 /// Build the `<h3>` element.
-@element(name: "h3")
-pub fn vx_h3<Msg>({
+pub fn HtmlH3<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -168,8 +176,7 @@ pub fn vx_h3<Msg>({
   element("h3", attrs: attrs, children: children, key: key)
 
 /// Build the `<h4>` element.
-@element(name: "h4")
-pub fn vx_h4<Msg>({
+pub fn HtmlH4<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -177,8 +184,7 @@ pub fn vx_h4<Msg>({
   element("h4", attrs: attrs, children: children, key: key)
 
 /// Build the `<h5>` element.
-@element(name: "h5")
-pub fn vx_h5<Msg>({
+pub fn HtmlH5<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -186,8 +192,7 @@ pub fn vx_h5<Msg>({
   element("h5", attrs: attrs, children: children, key: key)
 
 /// Build the `<h6>` element.
-@element(name: "h6")
-pub fn vx_h6<Msg>({
+pub fn HtmlH6<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -195,8 +200,7 @@ pub fn vx_h6<Msg>({
   element("h6", attrs: attrs, children: children, key: key)
 
 /// Build the `<p>` element.
-@element(name: "p")
-pub fn vx_p<Msg>({
+pub fn HtmlP<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -204,8 +208,7 @@ pub fn vx_p<Msg>({
   element("p", attrs: attrs, children: children, key: key)
 
 /// Build the `<span>` element.
-@element(name: "span")
-pub fn vx_span<Msg>({
+pub fn HtmlSpan<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -213,8 +216,7 @@ pub fn vx_span<Msg>({
   element("span", attrs: attrs, children: children, key: key)
 
 /// Build the `<strong>` element.
-@element(name: "strong")
-pub fn vx_strong<Msg>({
+pub fn HtmlStrong<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -222,8 +224,7 @@ pub fn vx_strong<Msg>({
   element("strong", attrs: attrs, children: children, key: key)
 
 /// Build the `<em>` element.
-@element(name: "em")
-pub fn vx_em<Msg>({
+pub fn HtmlEm<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -231,8 +232,7 @@ pub fn vx_em<Msg>({
   element("em", attrs: attrs, children: children, key: key)
 
 /// Build the `<small>` element.
-@element(name: "small")
-pub fn vx_small<Msg>({
+pub fn HtmlSmall<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -240,8 +240,7 @@ pub fn vx_small<Msg>({
   element("small", attrs: attrs, children: children, key: key)
 
 /// Build the `<b>` element.
-@element(name: "b")
-pub fn vx_b<Msg>({
+pub fn HtmlB<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -249,8 +248,7 @@ pub fn vx_b<Msg>({
   element("b", attrs: attrs, children: children, key: key)
 
 /// Build the `<i>` element.
-@element(name: "i")
-pub fn vx_i<Msg>({
+pub fn HtmlI<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -258,8 +256,7 @@ pub fn vx_i<Msg>({
   element("i", attrs: attrs, children: children, key: key)
 
 /// Build the `<ul>` element.
-@element(name: "ul")
-pub fn vx_ul<Msg>({
+pub fn HtmlUl<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -267,8 +264,7 @@ pub fn vx_ul<Msg>({
   element("ul", attrs: attrs, children: children, key: key)
 
 /// Build the `<ol>` element.
-@element(name: "ol")
-pub fn vx_ol<Msg>({
+pub fn HtmlOl<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   start?: i32,
   key?: String, children: Array<Html<Msg>>
@@ -277,8 +273,7 @@ pub fn vx_ol<Msg>({
   element("ol", attrs: attrs, children: children, key: key)
 
 /// Build the `<li>` element.
-@element(name: "li")
-pub fn vx_li<Msg>({
+pub fn HtmlLi<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -286,8 +281,7 @@ pub fn vx_li<Msg>({
   element("li", attrs: attrs, children: children, key: key)
 
 /// Build the `<blockquote>` element.
-@element(name: "blockquote")
-pub fn vx_blockquote<Msg>({
+pub fn HtmlBlockquote<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -295,8 +289,7 @@ pub fn vx_blockquote<Msg>({
   element("blockquote", attrs: attrs, children: children, key: key)
 
 /// Build the `<del>` element.
-@element(name: "del")
-pub fn vx_del<Msg>({
+pub fn HtmlDel<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -304,8 +297,7 @@ pub fn vx_del<Msg>({
   element("del", attrs: attrs, children: children, key: key)
 
 /// Build the `<table>` element.
-@element(name: "table")
-pub fn vx_table<Msg>({
+pub fn HtmlTable<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -313,8 +305,7 @@ pub fn vx_table<Msg>({
   element("table", attrs: attrs, children: children, key: key)
 
 /// Build the `<thead>` element.
-@element(name: "thead")
-pub fn vx_thead<Msg>({
+pub fn HtmlThead<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -322,8 +313,7 @@ pub fn vx_thead<Msg>({
   element("thead", attrs: attrs, children: children, key: key)
 
 /// Build the `<tbody>` element.
-@element(name: "tbody")
-pub fn vx_tbody<Msg>({
+pub fn HtmlTbody<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -331,8 +321,7 @@ pub fn vx_tbody<Msg>({
   element("tbody", attrs: attrs, children: children, key: key)
 
 /// Build the `<tr>` element.
-@element(name: "tr")
-pub fn vx_tr<Msg>({
+pub fn HtmlTr<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -340,8 +329,7 @@ pub fn vx_tr<Msg>({
   element("tr", attrs: attrs, children: children, key: key)
 
 /// Build the `<th>` element.
-@element(name: "th")
-pub fn vx_th<Msg>({
+pub fn HtmlTh<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   align?: String,
   key?: String, children: Array<Html<Msg>>
@@ -350,8 +338,7 @@ pub fn vx_th<Msg>({
   element("th", attrs: attrs, children: children, key: key)
 
 /// Build the `<td>` element.
-@element(name: "td")
-pub fn vx_td<Msg>({
+pub fn HtmlTd<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   align?: String,
   key?: String, children: Array<Html<Msg>>
@@ -360,8 +347,7 @@ pub fn vx_td<Msg>({
   element("td", attrs: attrs, children: children, key: key)
 
 /// Build the `<pre>` element.
-@element(name: "pre")
-pub fn vx_pre<Msg>({
+pub fn HtmlPre<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -369,8 +355,7 @@ pub fn vx_pre<Msg>({
   element("pre", attrs: attrs, children: children, key: key)
 
 /// Build the `<code>` element.
-@element(name: "code")
-pub fn vx_code<Msg>({
+pub fn HtmlCode<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -378,8 +363,7 @@ pub fn vx_code<Msg>({
   element("code", attrs: attrs, children: children, key: key)
 
 /// Build the `<label>` element.
-@element(name: "label")
-pub fn vx_label<Msg>({
+pub fn HtmlLabel<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
@@ -387,8 +371,7 @@ pub fn vx_label<Msg>({
   element("label", attrs: attrs, children: children, key: key)
 
 /// Build the `<br>` element.
-@element(name: "br")
-pub fn vx_br<Msg>({
+pub fn HtmlBr<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String
 }) -> Html<Msg>
@@ -396,8 +379,7 @@ pub fn vx_br<Msg>({
   element<Msg>("br", attrs: attrs, children: [], key: key)
 
 /// Build the `<hr>` element.
-@element(name: "hr")
-pub fn vx_hr<Msg>({
+pub fn HtmlHr<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   key?: String
 }) -> Html<Msg>
@@ -405,8 +387,7 @@ pub fn vx_hr<Msg>({
   element<Msg>("hr", attrs: attrs, children: [], key: key)
 
 /// Build the `<button>` element.
-@element(name: "button")
-pub fn vx_button<Msg>({
+pub fn HtmlButton<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   disabled?: bool, type?: String, name?: String, value?: String,
   on_click?: Msg,
@@ -416,8 +397,7 @@ pub fn vx_button<Msg>({
   element("button", attrs: attrs, children: children, key: key, events: listen("click", on_click))
 
 /// Build the `<form>` element.
-@element(name: "form")
-pub fn vx_form<Msg>({
+pub fn HtmlForm<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   on_submit?: Msg,
   key?: String, children: Array<Html<Msg>>
@@ -426,8 +406,7 @@ pub fn vx_form<Msg>({
   element("form", attrs: attrs, children: children, key: key, events: listen("submit", on_submit))
 
 /// Build the `<input>` element.
-@element(name: "input")
-pub fn vx_input<Msg>({
+pub fn HtmlInput<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   disabled?: bool, type?: String, name?: String, value?: String, placeholder?: String, checked?: bool,
   on_input?: Msg,
@@ -437,8 +416,7 @@ pub fn vx_input<Msg>({
   element<Msg>("input", attrs: attrs, children: [], key: key, events: listen("input", on_input))
 
 /// Build the `<textarea>` element.
-@element(name: "textarea")
-pub fn vx_textarea<Msg>({
+pub fn HtmlTextarea<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   disabled?: bool, name?: String, value?: String, placeholder?: String,
   on_input?: Msg,
@@ -448,8 +426,7 @@ pub fn vx_textarea<Msg>({
   element("textarea", attrs: attrs, children: children, key: key, events: listen("input", on_input))
 
 /// Build the `<a>` element.
-@element(name: "a")
-pub fn vx_a<Msg>({
+pub fn HtmlA<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String, data_id?: String,
   href?: String,
   on_click?: Msg,

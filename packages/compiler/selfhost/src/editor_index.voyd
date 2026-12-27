@@ -6,6 +6,7 @@ use src::diagnostics::{ is_error, public_diagnostics }
 use src::editor_bindings::{ Binding, Links, Reference, References, bindings, declared_type, link, paths }
 use src::editor_records::{ Records, StructuralField, empty_records, field_source, record_types }
 use src::editor_tokens::{ name_token, needs_tokens, variant_span }
+use src::elements::element_name
 use src::incremental::Update
 use src::kinds::{ DeclKind, declaration_name }
 use src::lexer::{ Token, lex }
@@ -15,7 +16,7 @@ use src::names::{ base_name, primitive }
 use src::observations::{ Choices, Inferred, LocalInfo, Trace, members }
 use src::revisions::Revision
 use src::source::{ Diagnostic, SourceFile, Span, origin }
-use src::tree::{ Decl, attribute }
+use src::tree::Decl
 use src::type_text::type_text
 
 pub obj Index {
@@ -170,7 +171,7 @@ fn declaration(~sites: Sites, g: Graph, {
   let result = if d.result == "" or primitive(d.result) then: d.result else: type_text(d.result)
   Entry {
     kind: declaration_name(d.kind), name: d.name, module: d.module, span, token: d.name_span,
-    header_end: d.header.end, visible, owner, doc: d.doc, element: attribute(d, "element", key: "name"),
+    header_end: d.header.end, visible, owner, doc: d.doc, element: element_name(g, d),
     result, params, target
   }
 
