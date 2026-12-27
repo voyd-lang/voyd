@@ -76,6 +76,22 @@ async function checkWiki(page) {
 }
 
 async function checkReference(page) {
+  await page.goto("docs/");
+  const article = page.getByRole("article");
+  await article
+    .getByRole("link", { name: "First function in the playground" })
+    .click();
+  const example = page.getByRole("combobox", { name: "Example" });
+  await page.locator(".monaco-editor").waitFor();
+  assert.equal(await example.inputValue(), "first");
+  await button(page, "▶ Run").click();
+  await page
+    .getByLabel("Program output")
+    .getByText("42", { exact: true })
+    .waitFor();
+  await button(page, "Run tests").click();
+  await page.getByText("1 of 1 tests passed").waitFor();
+
   await page.goto("docs/?p=language");
   await page
     .getByRole("link", { name: "Mutable parameters", exact: true })
@@ -84,10 +100,26 @@ async function checkReference(page) {
     .getByRole("heading", { name: "Mutable parameters", exact: true })
     .waitFor();
   await page.goto("docs/?p=language");
-  const article = page.getByRole("article");
   await article.getByRole("link", { name: "Standard library" }).click();
   await article.getByRole("link", { name: "host grant" }).click();
   await article.getByRole("heading", { name: "Host access" }).waitFor();
+  await article.getByRole("link", { name: "effect", exact: true }).click();
+  await article
+    .getByRole("heading", { name: "Effects", exact: true })
+    .waitFor();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page
+    .getByRole("combobox", { name: "On this page" })
+    .selectOption("effect-inference");
+  await page.waitForURL("**#effect-inference");
+  await page
+    .getByLabel("Chapter", { exact: true })
+    .selectOption("standard-library");
+  await article.getByRole("link", { name: "standard library API" }).click();
+  await page.getByText("std::vx", { exact: true }).first().waitFor();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto("docs/");
   await page.getByRole("link", { name: "Std Docs" }).click();
   await page.getByText("std::vx", { exact: true }).first().waitFor();
 }

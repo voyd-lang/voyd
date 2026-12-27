@@ -1,0 +1,176 @@
+// #region describe
+trait Describe
+  fn describe(self) -> String
+// #endregion
+
+// #region user
+obj User { name: String }
+
+impl Describe for User
+  fn describe(self) -> String
+    self.name
+
+test "describe a user":
+  let user = User { name: "Ada" }
+  assert(user.describe() == "Ada")
+// #endregion
+
+// #region team
+obj Team { title: String }
+
+impl Describe for Team
+  fn describe(self) -> String
+    self.title
+
+fn caption(item: Describe) -> String
+  item.describe()
+
+test "choose a description at runtime":
+  let user = User { name: "Ada" }
+  assert(caption(user) == "Ada")
+  assert(caption(Team { title: "Research" }) == "Research")
+// #endregion
+
+// #region tagged
+fn tagged<T: Describe>(item: T) -> (T, String)
+  (item, item.describe())
+
+test "keep the type of the author":
+  let user = User { name: "Ada" }
+  let (author, label) = tagged(user)
+  assert(author.name == "Ada" and label == "Ada")
+// #endregion
+
+// #region article
+obj Article { id: i32, title: String }
+
+impl Describe for Article
+  fn describe(self) -> String
+    self.title
+
+fn index_entry<T: Describe & { id: i32 }>(item: T) -> String
+  "${item.id} / ${item.describe()}"
+
+test "index an article":
+  let article = Article { id: 7, title: "Voyd" }
+  assert(index_entry(article) == "7 / Voyd")
+// #endregion
+
+// #region labeled
+trait Labeled: Describe
+  fn number(self) -> i32
+
+impl Labeled for Article
+  fn number(self) -> i32
+    self.id
+
+fn label(item: Labeled) -> String
+  "${item.number()} / ${item.describe()}"
+// #endregion
+
+// #region greeting
+trait Greeting
+  fn greet(self) -> String
+    "Hello"
+
+impl Greeting for User
+  fn greet(self) -> String
+    "Hello, ${self.name}"
+// #endregion
+
+obj Point { x: i32, y: i32 }
+
+// #region origin
+trait Origin
+  fn origin_value() -> Point
+
+impl Origin for Point
+  fn origin_value() -> Point
+    Point { x: 0, y: 0 }
+
+fn start<T: Origin>() -> Point
+  T::origin_value()
+
+test "start at the origin":
+  assert(start<Point>() == Point { x: 0, y: 0 })
+// #endregion
+
+obj Parcel<T> { value: T }
+
+// #region unpack
+trait Unpack<T>
+  fn unpack(self) -> T
+// #endregion
+
+// #region parcels
+impl<T> Unpack<T> for Parcel<T>
+  fn unpack(self) -> T
+    self.value
+
+test "unpack two kinds of parcel":
+  assert(Parcel<i32> { value: 7 }.unpack() == 7)
+  assert(Parcel<String> { value: "Hi" }.unpack() == "Hi")
+// #endregion
+
+// #region blanket
+trait Quoted
+  fn quoted(self) -> String
+
+impl<T: Describe> Quoted for T
+  fn quoted(self) -> String
+    "[${self.describe()}]"
+
+test "quote any description":
+  let user = User { name: "Ada" }
+  assert(user.quoted() == "[Ada]")
+  assert(Team { title: "Research" }.quoted() == "[Research]")
+// #endregion
+
+// #region resize
+trait Resizable
+  fn resize(~self, size: i32) -> void
+  fn size(self) -> i32
+
+obj Tile { width: i32 }
+
+impl Resizable for Tile
+  fn resize(~self, size: i32) -> void
+    self.width = size
+
+  fn size(self) -> i32
+    self.width
+
+test "resize one copy":
+  var tile: Resizable = Tile { width: 8 }
+  let saved = tile
+  tile.resize(16)
+  assert(saved.size() == 8 and tile.size() == 16)
+// #endregion
+
+// #region key
+obj AccountKey { id: i32, label: String }
+
+impl Eq<AccountKey> for AccountKey
+  fn eq(self, { other: AccountKey }) -> bool
+    self.id == other.id
+
+impl Hash<AccountKey> for AccountKey
+  fn hash(self, { into: std::traits::Hasher }) -> void
+    self.id.hash(into: into)
+// #endregion
+
+test "account key":
+  let first = AccountKey { id: 1, label: "A" }
+  let second = AccountKey { id: 1, label: "B" }
+  let keys = Dict<AccountKey, i32>().set(first, 7)
+  assert((keys[second] ?? 0) == 7)
+
+test "nan":
+  // #region nan
+  let nan = 0.0 / 0.0
+  var readings = Dict<f64, i32>()
+  readings.set(0.0, 1).set(-0.0, 2)
+  readings.set(nan, 3).set(-nan, 4)
+  assert(readings.len() == 2)
+  assert((readings[nan] ?? 0) == 4)
+  // #endregion

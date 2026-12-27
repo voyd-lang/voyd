@@ -1,0 +1,5 @@
+use std::input
+
+pub fn main(): (input::Input, output::Output) -> void
+  let name = input::read_line() ?? "guest"
+  print("Hello, ${name}")

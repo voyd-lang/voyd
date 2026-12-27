@@ -1,0 +1,13 @@
+// #region identity
+type XY = { x: i32, y: i32 }
+
+obj Point {
+  x: i32,
+  y: i32
+}
+
+let point = Point { x: 3, y: 4 }
+let position: XY = point
+let coordinates = { x: 3, y: 4 }
+let other: Point = coordinates    // error, a structural value has no Point identity
+// #endregion

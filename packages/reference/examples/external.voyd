@@ -1,0 +1,2 @@
+@external(id: "example:markdown/renderer@1")
+pub fn render_html(source: String) -> String

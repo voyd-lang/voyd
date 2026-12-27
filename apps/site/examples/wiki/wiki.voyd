@@ -24,7 +24,7 @@ pub union Msg
 pub fn init() -> Model
   let intro = Page {
     title: "Getting started",
-    body: "Choose a page or create one. Edit its title and text, then save the draft. Changes last until you reload this tab."
+    body: "Choose a page or create one. Edit its title and text, then save the draft. Changes last until you leave or reload this page."
   }
   let state = Page {
     title: "Value semantics",

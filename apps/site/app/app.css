@@ -442,9 +442,19 @@ body {
   line-height: 1.6;
 }
 
-.home-tooling-card span {
+.home-feature-link {
   display: inline-block;
-  margin-top: 1rem;
+  margin-top: 1.75rem;
+  color: var(--home-accent-strong);
+  font-weight: 700;
+  text-underline-offset: 0.25em;
+}
+
+.home-feature-link:hover {
+  text-decoration: underline;
+}
+
+.home-tooling-card span {
   color: var(--home-accent);
   font-size: 0.8rem;
   font-weight: 750;
@@ -569,5 +579,31 @@ body {
 }
 
 .docs-article table {
-  margin-block: 0;
+  margin-block: 1rem;
+}
+
+.docs-article :is(p, li, h1, h2, h3) {
+  overflow-wrap: anywhere;
+}
+
+.docs-article :not(pre) > code {
+  border-radius: 0.25em;
+  padding: 0.1em 0.25em;
+  background: var(--site-surface-soft);
+  font-weight: 500;
+}
+
+.docs-article a {
+  text-underline-offset: 0.2em;
+}
+
+.docs-article .shiki {
+  margin-bottom: 1.25rem;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  line-height: 1.5rem;
+}
+
+.docs-article .shiki code {
+  font-size: clamp(0.8rem, 1.2vw, 0.875rem);
 }

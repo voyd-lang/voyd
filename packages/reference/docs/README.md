@@ -1,14 +1,52 @@
 # Getting started
 
-Voyd compiles to WebAssembly. Start in the [playground](/playground) with the
-**Values** example, or run this complete program in a local checkout.
+Voyd is a statically typed language that compiles to WebAssembly. You can
+run a program and its tests in the browser without installing anything.
 
-## A program and a test
+## Run your first function
 
-Save the following as `src/main.voyd`. Each block is indented by two spaces.
+Open [First function in the playground](/playground?example=first)
+and choose **Run**. Start with the two functions at the top of the file.
 
+<!-- example: first.voyd -->
 ```voyd
-obj Score { priv points: i32 }
+fn award(points: i32, bonus: i32) -> i32
+  points + bonus
+
+pub fn main() -> i32
+  award(35, 7)
+
+test "adding points":
+  assert(award(35, 7) == 42)
+```
+
+The result is `42`. Start reading at `main`. The playground calls it with
+no arguments. `pub` makes the function available outside the file.
+Inside `main`, the program calls `award`
+with two signed 32-bit integers (`i32`). The type after `->` tells you
+what each function returns.
+
+Indent the body by two spaces. Its last expression supplies the answer.
+The playground displays that value for you. The program itself hasn't
+written any text.
+
+## Check a change
+
+The last block in the example is a test. Choose **Run tests** to run it.
+
+The test passes when the two sides of `==` are equal. Change `+` to `-`
+in `award` and run the test again. Select the failure location to jump
+to the assertion. **Run** now returns `28`.
+
+## Update a value
+
+Switch to [Values in the playground](/playground?example=values).
+This version keeps the points in a `Score` object. Before running it,
+predict what will happen to `saved` when `award` changes `score`.
+
+<!-- example: values.voyd -->
+```voyd
+obj Score { points: i32 }
 
 fn award(~score: Score, points: i32) -> void
   score.points += points
@@ -24,31 +62,60 @@ test "adding points":
   assert(main() == 42)
 ```
 
-`obj` means **object**. Fields and methods inherit the type's visibility by
-default. Here `priv` makes the privacy of `points` explicit, so the field stays
-private even if you export `Score`. The `pub` on `main` exports the entry point.
-The `~` on `award` gives the function temporary write access to `score`.
-The copy in `saved` retains its original value.
+- `obj` defines a type with one field. `score.points` reads that field.
+- `var` makes `score` writable. `let saved = score` keeps a snapshot.
+- `~` on the parameter and the argument gives `award` temporary permission
+  to change the caller's score. `+=` adds to the field. The function
+  returns `void` because its work is the update.
+
+The assertion succeeds. The saved score still holds `35` and `main`
+returns `42`. Remove `~` from the call to see how the compiler catches
+a missing permission.
 
 ## Run it locally
 
-Use Node 26 and npm 11. From the repository root, install the locked
-dependencies, then run the source CLI. The emitted module uses WebAssembly
-GC and tail calls. The CLI supplies the host services granted to a run.
+Use Node 26 and npm 11. From the root of a [Voyd checkout](https://github.com/voyd-lang/voyd),
+install the dependencies once and try the included example.
 
 ```bash
 npm ci
-node apps/cli/bin/vt.js run src/main.voyd
-node apps/cli/bin/vt.js test src/main.voyd
+node apps/cli/bin/vt.js run example.voyd
 ```
 
-The first program prints `42` as its return value. Change `35` to `36` only
-in the constructor and run the test again. The failing assertion points to the
-line that checked the saved score.
+The first run builds the compiler if needed. The command prints `42`.
+Save the complete score program above as `score.voyd` at the repository
+root. Check the types, run the entry point and run the test separately.
+
+```bash
+node apps/cli/bin/vt.js check score.voyd
+node apps/cli/bin/vt.js run score.voyd
+node apps/cli/bin/vt.js test score.voyd
+```
+
+These commands use your checkout. If you installed a snapshot with
+`npm run install:global`, `voyd run score.voyd` uses that snapshot.
+
+## Start a project
+
+To create a console app in a new directory, run these commands from the
+same checkout. The generated project links to this checkout.
+
+```bash
+node apps/cli/bin/vt.js bootstrap hello --template console
+npm --prefix hello install
+npm --prefix hello test
+npm --prefix hello run dev
+```
+
+Edit `hello/src/main.voyd`. The starter prints a greeting. Its `dev`
+command grants the program [permission to write text](language.md#a-complete-program). For a web project,
+choose `web-ssr` for a server, `vx-spa` for an interactive browser app or
+`vx-static` to generate HTML files at build time.
 
 ## Next steps
 
-Use the [language reference](language.md) to explore value semantics, traits,
-effects, collections and HTML. Open the [wiki](/wiki) to edit a page, then
-follow its source link to see how VX turns input events into typed messages. The
-[SDK guide](sdk.md) shows how to call a Voyd function from JavaScript.
+- [Read the language reference](language.md) for syntax, examples and rules.
+- [Compare copies and shared storage](language.md#mutation-and-sharing) to decide when to use `var`, `~` or `Ref`.
+- [Try labels and output](/playground?example=labels) to see how a function names arguments and prints text.
+- [Run the counter](/playground?example=counter) to see how a click updates a view.
+- [Call Voyd from JavaScript](sdk.md) to compile a program and supply host operations.

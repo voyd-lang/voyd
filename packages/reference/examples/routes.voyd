@@ -1,0 +1,18 @@
+use pkg::web::all
+
+type UserRequest = {
+  params: { id: i32 },
+  query: { verbose?: bool }
+}
+
+fn user_routes(): Routes -> void
+  get("/users/:id") do(req: UserRequest):
+    json({ id: req.params.id, verbose: req.query.verbose ?? false })
+
+pub fn main(): HttpServer -> void
+  serve(port: 3000) do:
+    get("/health") do:
+      "ok"
+
+    group("/api") do:
+      user_routes()

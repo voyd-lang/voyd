@@ -1,0 +1,4 @@
+pub fn main() -> i32
+  let width = 6
+  let height = 7
+  width * height

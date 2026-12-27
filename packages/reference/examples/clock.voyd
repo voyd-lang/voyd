@@ -1,0 +1,89 @@
+// #region trait
+trait Clock
+  fn now(self) -> i64
+
+obj FixedClock { time: i64 }
+
+impl Clock for FixedClock
+  fn now(self) -> i64
+    self.time
+
+fn explicit_time(clock: Clock) -> i64
+  clock.now()
+
+test "pass a clock directly":
+  let clock = FixedClock { time: 42i64 }
+  assert(explicit_time(clock) == 42i64)
+// #endregion
+
+// #region install
+fn current_time(): Clock -> i64
+  Clock::now()
+
+test "supply a clock for a block":
+  let clock = FixedClock { time: 42i64 }
+  with Clock = clock
+    assert(current_time() == 42i64)
+// #endregion
+
+// #region inference
+fn read_time() -> i64
+  Clock::now()
+
+fn next_second() -> i64
+  read_time() + 1i64
+
+fn sample() -> i64
+  with Clock = FixedClock { time: 41i64 }
+    next_second()
+// #endregion
+
+// #region forwarding
+fn run_once<T>(work: fn() -> T) -> T
+  work()
+
+fn constant(): () -> i64
+  run_once(() => 42i64)
+
+fn now(): Clock -> i64
+  run_once(() => Clock::now())
+// #endregion
+
+// #region timestamp
+trait Timestamp
+  fn stamp(self): Clock -> i64
+
+obj Live {}
+obj Frozen {}
+
+impl Timestamp for Live
+  fn stamp(self) -> i64
+    Clock::now()
+
+impl Timestamp for Frozen
+  fn stamp(self) -> i64
+    42i64
+
+fn read_stamp(source: Timestamp): Clock -> i64
+  source.stamp()
+// #endregion
+
+// #region defaults
+fn recorded(at: i64 = Clock::now()): Clock -> i64
+  at
+
+test "override the timestamp":
+  with Clock = FixedClock { time: 42i64 }
+    assert(recorded() == 42i64)
+    assert(recorded(7i64) == 7i64)
+// #endregion
+
+// #region test
+test "the installed clock supplies the time":
+  with Clock = FixedClock { time: 42i64 }
+    assert(current_time() == 42i64)
+// #endregion
+
+test "inferred clock":
+  assert(sample() == 42i64)
+  assert(constant() == 42i64)

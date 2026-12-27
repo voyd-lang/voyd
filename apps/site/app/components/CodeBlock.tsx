@@ -15,9 +15,11 @@ export const highlighter = await createHighlighterCore({
 export default function CodeBlock({
   code,
   lang = "voyd",
+  showLanguage = false,
 }: {
   code: string;
   lang?: string;
+  showLanguage?: boolean;
 }) {
   const [copyLabel, setCopyLabel] = useState("Copy");
   const html = highlighter.codeToHtml(code, {
@@ -47,6 +49,15 @@ export default function CodeBlock({
 
   return (
     <div className="relative w-full">
+      {showLanguage && (
+        <div className="rounded-t bg-[#1c2127] px-4 py-3 font-mono text-xs text-[#c9d1d9]">
+          {lang === "sh" || lang === "bash"
+            ? "Shell"
+            : lang === "typescript"
+              ? "TypeScript"
+              : "Voyd"}
+        </div>
+      )}
       <div dangerouslySetInnerHTML={{ __html: html }} />
       <button
         type="button"

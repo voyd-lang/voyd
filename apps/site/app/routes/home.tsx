@@ -5,7 +5,8 @@ import { Link } from "react-router";
 import CodeBlock from "../components/CodeBlock";
 import server from "../../examples/server.voyd?raw";
 import clock from "../../examples/clock.voyd?raw";
-import values from "../../examples/values.voyd?raw";
+import host from "../../../../packages/reference/examples/host.ts?raw";
+import values from "../../../../packages/reference/examples/values.voyd?raw";
 import labels from "../../examples/labels.voyd?raw";
 
 export const prerender = true;
@@ -13,7 +14,7 @@ export const prerender = true;
 export function meta({}: Route.MetaArgs) {
   const title = "Voyd Programming Language";
   const description =
-    "Voyd is a statically typed language that compiles to WebAssembly, with typed effects and a full-stack web framework.";
+    "Voyd is a statically typed language that compiles to WebAssembly, with value semantics, typed effects and explicit control over host access.";
 
   return [
     { title },
@@ -33,7 +34,7 @@ export function meta({}: Route.MetaArgs) {
 
 type Feature = {
   id: string;
-  number: string;
+  link: { to: string; text: string };
   label: string;
   title: string;
   description: ReactNode;
@@ -58,75 +59,15 @@ type HeroStar = {
 
 const FEATURES: Feature[] = [
   {
-    id: "web-stack",
-    number: "01",
-    label: "The web stack",
-    title: "From URL to typed request",
-    description: (
-      <>
-        Write a route as a function. The web package uses the request type to
-        read the path and query, check values and describe the route in OpenAPI.
-      </>
-    ),
-    points: [
-      {
-        title: "Decode once per request",
-        detail:
-          "Route registration prepares the decoder. Malformed input stops before the handler runs.",
-      },
-      {
-        title: "Make absence explicit",
-        detail:
-          "Use an optional field and choose a fallback when a query parameter is missing.",
-      },
-      {
-        title: "Render a view",
-        detail: "The VX library uses typed messages for interactive HTML.",
-      },
-    ],
-    codeLabel: "server.voyd",
-    code: server,
-  },
-  {
-    id: "effects",
-    number: "02",
-    label: "Effects",
-    title: "Bring your own clock",
-    description: (
-      <>
-        A trait defines the operation. A function that calls it can ask the
-        surrounding program to supply the answer. Here the handler picks a fixed
-        time so the test can run anywhere.
-      </>
-    ),
-    points: [
-      {
-        title: "Declare a capability",
-        detail: "A Clock in the signature tells callers what to provide.",
-      },
-      {
-        title: "Handle it locally",
-        detail:
-          "A handler can supply an answer or ask another service for one.",
-      },
-      {
-        title: "Keep the caller simple",
-        detail: "Once main supplies the time, its caller needs no clock.",
-      },
-    ],
-    codeLabel: "clock.voyd",
-    code: clock,
-  },
-  {
     id: "types",
-    number: "03",
+    link: { to: "/playground?example=values", text: "Run the score example" },
     label: "Values",
     title: "Keep a snapshot",
     description: (
       <>
-        Assigning an object, array or dictionary gives you an independent value.
-        Save a score, update the current one, and the earlier score stays the
-        same.
+        Save a score before awarding a bonus. The current score changes to 42
+        and the saved score stays at 35. Objects, arrays and dictionaries all
+        follow this rule.
       </>
     ),
     points: [
@@ -136,11 +77,13 @@ const FEATURES: Feature[] = [
       },
       {
         title: "Lend write access",
-        detail: "The tilde marks the argument a function may change.",
+        detail:
+          "A tilde marks the parameter and the argument that the function can change.",
       },
       {
         title: "Share changes deliberately",
-        detail: "Use a Ref when two holders should observe the same updates.",
+        detail:
+          "A Ref is a shared cell. Copies of its handle see the same updates.",
       },
     ],
     codeLabel: "values.voyd",
@@ -148,13 +91,14 @@ const FEATURES: Feature[] = [
   },
   {
     id: "syntax",
-    number: "04",
+    link: { to: "/playground?example=labels", text: "Try labels and output" },
     label: "Functions",
-    title: "Name the roles",
+    title: "Name your arguments",
     description: (
       <>
-        Labels let callers see which number is the starting point. The function
-        body can use different names for those parameters.
+        The labels <code>from</code> and <code>to</code> tell you which way to
+        measure the distance. Inside the function those same values are called{" "}
+        <code>start</code> and <code>end</code>.
       </>
     ),
     points: [
@@ -164,19 +108,84 @@ const FEATURES: Feature[] = [
       },
       {
         title: "Print a result",
-        detail: "Embed a typed expression directly inside a string.",
+        detail:
+          "The program inserts the distance into a string. The playground grants permission to print it.",
       },
       {
         title: "Test the function",
-        detail: "Run native tests in the browser or from the command line.",
+        detail:
+          "Choose Run tests to verify that both argument orders give the same distance.",
       },
     ],
     codeLabel: "labels.voyd",
     code: labels,
   },
   {
+    id: "effects",
+    link: { to: "/playground?example=clock", text: "Try the clock handler" },
+    label: "Effects",
+    title: "Bring your own clock",
+    description: (
+      <>
+        How do you test a function that depends on the time? Let it ask for the
+        time and give it a fixed answer in the test. Voyd calls this kind of
+        request an effect.
+      </>
+    ),
+    points: [
+      {
+        title: "Declare a capability",
+        detail:
+          "Clock lists the operations a caller must supply. Here there’s just one, now().",
+      },
+      {
+        title: "Handle it locally",
+        detail:
+          "In main, tail(0i64) answers the request with zero seconds since the Unix epoch. The addition continues with that value.",
+      },
+      {
+        title: "Keep the caller simple",
+        detail:
+          "The result is always 86,400 seconds. The test needs no access to the system clock.",
+      },
+    ],
+    codeLabel: "clock.voyd",
+    code: clock,
+  },
+  {
+    id: "web-stack",
+    link: { to: "/docs?p=web-routes", text: "Serve a group of routes locally" },
+    label: "The web stack",
+    title: "From URL to typed request",
+    description: (
+      <>
+        Ask for <code>/users/42</code> and the handler receives an integer ID.
+        Add <code>?verbose=true</code> and it receives a Boolean too.
+      </>
+    ),
+    points: [
+      {
+        title: "Validate the request",
+        detail:
+          "Route registration prepares the decoder. Malformed input stops before the handler runs.",
+      },
+      {
+        title: "Make absence explicit",
+        detail:
+          "Use an optional field and choose a fallback when a query parameter is missing.",
+      },
+      {
+        title: "Describe the API",
+        detail:
+          "Run the server with --openapi to expose the route description at /openapi.json.",
+      },
+    ],
+    codeLabel: "server.voyd",
+    code: server,
+  },
+  {
     id: "embedding",
-    number: "05",
+    link: { to: "/docs?p=sdk", text: "Read the SDK guide" },
     label: "Embedding",
     title: "Run Voyd from JavaScript",
     description: (
@@ -188,37 +197,24 @@ const FEATURES: Feature[] = [
     ),
     points: [
       {
-        title: "Compile in a worker",
+        title: "Bundle for the browser",
         detail:
-          "Use the browser entry point to keep your interface responsive.",
+          "Use the browser entry with an ES module bundler. For large programs, run compilation in a worker.",
       },
       {
         title: "See where compilation failed",
-        detail: "Diagnostics include the source file and the offending span.",
+        detail:
+          "Diagnostics identify the file and the range of source text to highlight.",
       },
       {
         title: "Reuse compiled code",
-        detail: "Run an exported function with new arguments on each call.",
+        detail:
+          "This call returns 42. Call double again with different arguments without recompiling.",
       },
     ],
     codeLabel: "host.ts",
     lang: "typescript",
-    code: `import { createSdk } from "@voyd-lang/sdk/browser";
-
-const sdk = createSdk();
-const result = await sdk.compile({
-  source: "pub fn double(n: i32) -> i32 = n * 2",
-});
-
-if (result.success) {
-  const answer = await result.run({
-    entryName: "double",
-    args: [21],
-  });
-  console.log(answer);
-} else {
-  console.error(result.diagnostics);
-}`,
+    code: host,
   },
 ];
 
@@ -250,22 +246,25 @@ const HERO_STARS: HeroStar[] = Array.from({ length: 220 }, (_, index) => {
 const TOOLING = [
   {
     title: "Test runner",
+    href: "/docs?p=runtime-and-tests#tests",
     detail:
-      "List native tests, filter by title and view failures at their source locations.",
+      "List Voyd tests, filter by title and view failures at their source locations.",
   },
   {
     title: "Documentation",
+    href: "/std/",
     detail:
       "Generate HTML or JSON API docs directly from the declarations in your source.",
   },
   {
     title: "Editor tooling",
+    href: "/docs?p=runtime-and-tests#editor-support",
     detail:
       "Inspect types, jump to definitions and get diagnostics in VS Code.",
-    href: "https://marketplace.visualstudio.com/items?itemName=voyd-lang.voyd-vscode",
   },
   {
-    title: "One public SDK",
+    title: "JavaScript SDK",
+    href: "/docs?p=sdk",
     detail:
       "Compile, run and test with the same public API in Node and your browser.",
   },
@@ -281,6 +280,7 @@ export default function Home() {
           <FeatureSection
             key={feature.id}
             feature={feature}
+            number={index + 1}
             reverse={index % 2 === 1}
           />
         ))}
@@ -302,8 +302,8 @@ const Hero = () => {
       <div className="home-hero-inner">
         <h1>Voyd</h1>
         <p className="home-hero-lede">
-          Voyd is a statically typed language that compiles to WebAssembly. Use
-          typed effects to build servers, browser apps and the logic they share.
+          Voyd is a statically typed language that compiles to WebAssembly. Run
+          the same code in a browser, on Node.js or in a standalone executable.
         </p>
         <div className="home-actions">
           <Link to="/docs" className="home-button home-button-primary">
@@ -346,9 +346,11 @@ const HeroStars = () => {
 
 const FeatureSection = ({
   feature,
+  number,
   reverse,
 }: {
   feature: Feature;
+  number: number;
   reverse: boolean;
 }) => {
   return (
@@ -359,7 +361,7 @@ const FeatureSection = ({
     >
       <div className="home-feature-copy">
         <p className="home-feature-label">
-          <span>{feature.number}</span>
+          <span>{String(number).padStart(2, "0")}</span>
           {feature.label}
         </p>
         <h2>{feature.title}</h2>
@@ -372,6 +374,9 @@ const FeatureSection = ({
             </div>
           ))}
         </dl>
+        <Link to={feature.link.to} className="home-feature-link">
+          {feature.link.text} <span aria-hidden="true">→</span>
+        </Link>
       </div>
 
       <CodePanel
@@ -414,36 +419,24 @@ const ToolingSection = () => {
         <p className="home-kicker">Tooling</p>
         <h2>Tools for everyday development</h2>
         <p>
-          Voyd includes the everyday tools needed to build, test, document, and
-          maintain a project.
+          The compiler is written in Voyd. The CLI and playground use it to
+          check your source and build WebAssembly modules.
         </p>
       </div>
       <div className="home-tooling-grid">
-        {TOOLING.map((item) => {
-          const content = (
-            <>
-              <h3>{item.title}</h3>
-              <p>{item.detail}</p>
-              {item.href ? <span>Open extension ↗</span> : null}
-            </>
-          );
-
-          return item.href ? (
-            <a
-              key={item.title}
-              href={item.href}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="home-tooling-card home-tooling-link"
-            >
-              {content}
-            </a>
-          ) : (
-            <div key={item.title} className="home-tooling-card">
-              {content}
-            </div>
-          );
-        })}
+        {TOOLING.map((item) => (
+          <Link
+            key={item.title}
+            to={item.href}
+            reloadDocument={item.href === "/std/"}
+            className="home-tooling-card home-tooling-link"
+          >
+            <h3>
+              {item.title} <span aria-hidden="true">→</span>
+            </h3>
+            <p>{item.detail}</p>
+          </Link>
+        ))}
       </div>
     </section>
   );

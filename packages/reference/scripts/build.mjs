@@ -6,6 +6,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { resolve } from "node:path";
+import { directory, files, loadExamples, renderExamples } from "./examples.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const overview = resolve(root, "docs/language.md");
@@ -15,11 +16,25 @@ const sources = [guide, overview, sdk];
 const read = (file) => readFileSync(file, "utf8").replaceAll("\r\n", "\n");
 
 function build() {
-  const chapters = [
-    { slug: "", body: read(guide) },
-    ...languageChapters(read(overview)),
-    { slug: "sdk", body: read(sdk) },
-  ];
+  const examples = loadExamples();
+  const chapters = referenceChapters((file) => {
+    const markdown = read(file);
+    const rendered = renderExamples(markdown, examples, file);
+    if (rendered !== markdown) {
+      if (process.argv.includes("--generate")) writeFileSync(file, rendered);
+      else if (
+        process.argv.includes("--validate") ||
+        process.argv.includes("--check")
+      ) {
+        throw Error(
+          "Stale examples in " +
+            file +
+            ". Run npm -w @voyd-lang/reference run generate:examples.",
+        );
+      }
+    }
+    return rendered.replace(/^<!-- example: .* -->\n/gm, "");
+  });
   validateLinks(chapters);
   const docs = chapters.map(({ slug, body }, order) => ({
     slug,
@@ -76,8 +91,8 @@ function build() {
 
 // Chapters share one Markdown source. Keep references between their sections
 // working after splitting the long overview into independently navigable pages.
-function languageChapters(markdown) {
-  const sections = markdown.split(/(?=^## )/m);
+function referenceChapters(render) {
+  const sections = render(overview).split(/(?=^## )/m);
   const pages = sections.map((body, i) => ({
     slug: i === 0 ? "language" : anchor(/^## (.+)$/m.exec(body)[1]),
     body: body.replace(/^##/gm, "#"),
@@ -89,9 +104,15 @@ function languageChapters(markdown) {
       owners.set(id, slug);
     }
   }
-  return pages.map(({ slug, body }) => ({
+  const chapters = [
+    { slug: "", body: render(guide) },
+    ...pages,
+    { slug: "sdk", body: render(sdk) },
+  ];
+  return chapters.map(({ slug, body }) => ({
     slug,
-    body: body.replace(/\]\(#([\w-]+)\)/g, (match, id) => {
+    body: body.replace(/\]\((language\.md)?#([\w-]+)\)/g, (match, page, id) => {
+      if (!page && (slug === "" || slug === "sdk")) return match;
       const target = owners.get(id);
       if (!target) throw Error("Unknown reference heading: " + id);
       return target === slug ? match : "](" + target + ".md#" + id + ")";
@@ -147,7 +168,9 @@ function write(name, value) {
 build();
 if (process.argv.includes("--watch")) {
   const snapshot = () =>
-    sources.map((path) => statSync(path).mtimeMs).join(",");
+    [...sources, ...files().map((name) => resolve(directory, name))]
+      .map((path) => path + ":" + statSync(path).mtimeMs)
+      .join(",");
   let last = snapshot();
   setInterval(() => {
     try {

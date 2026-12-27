@@ -1,0 +1,2 @@
+// src/pkg.voyd
+pub use self::geometry::{ Point, origin }

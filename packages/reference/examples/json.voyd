@@ -1,0 +1,8 @@
+use std::json
+
+type Profile = { id: i32, nickname?: String }
+
+pub fn main() -> String
+  match json::decode<Profile>("{\"id\":7}")
+    Ok { value }: value.nickname ?? "guest"
+    Err: "invalid profile"

@@ -28,6 +28,13 @@ export default function Wiki() {
           Open the source in the playground
         </Link>
       </header>
+      <p>
+        Try editing a page, then choose Cancel to restore it. Saved drafts stay
+        in memory until you leave or reload this page.{" "}
+        <Link to="/docs?p=html-and-vx" className="underline">
+          How VX handles input
+        </Link>
+      </p>
       {!current?.response && <p role="status">Compiling the wiki…</p>}
       {current?.response?.kind === "failure" && (
         <p role="alert">{current.response.problems[0]?.message}</p>

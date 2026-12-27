@@ -1,0 +1,6 @@
+pub fn main() -> i32
+  var counts = Dict<String, i32>()
+  for word in ["red", "blue", "red"]:
+    let previous = counts[word] ?? 0
+    counts[word] = previous + 1
+  counts["red"] ?? 0

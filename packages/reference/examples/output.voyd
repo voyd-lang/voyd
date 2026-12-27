@@ -1,0 +1,6 @@
+// src/main.voyd
+fn square(n: i32) = n * n
+
+pub fn main(): output::Output -> void
+  let answer = square(6) + 6
+  print("The answer is ${answer}")

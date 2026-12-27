@@ -1,8 +1,9 @@
 import { useRef, useState } from "react";
 import { Link } from "react-router";
 import { usePageQuery } from "../use-page-query";
-import counter from "../../examples/counter.voyd?raw";
-import values from "../../examples/values.voyd?raw";
+import first from "../../../../packages/reference/examples/first.voyd?raw";
+import counter from "../../../../packages/reference/examples/counter.voyd?raw";
+import values from "../../../../packages/reference/examples/values.voyd?raw";
 import clock from "../../examples/clock.voyd?raw";
 import labels from "../../examples/labels.voyd?raw";
 import wiki from "../../examples/wiki/wiki.voyd?raw";
@@ -24,6 +25,7 @@ export function meta() {
 
 const examples = [
   { id: "counter", title: "VX counter", code: counter },
+  { id: "first", title: "First function", code: first },
   { id: "values", title: "Values", code: values },
   { id: "clock", title: "Clock handler", code: clock },
   { id: "labels", title: "Labels and output", code: labels },
@@ -60,7 +62,7 @@ export default function Playground() {
     <main className="playground">
       <header className="playground-heading">
         <h1>Playground</h1>
-        <Link to="/docs" className="underline">
+        <Link to="/docs?p=language" className="underline">
           Language guide
         </Link>
       </header>
@@ -170,10 +172,16 @@ export default function Playground() {
         </section>
       </div>
       <footer className="playground-note">
-        Voyd runs in a browser worker with text output enabled. Export{" "}
-        <code>main()</code> for a return value or <code>init()</code>,{" "}
-        <code>update()</code> and <code>view()</code> for an interactive VX
-        view. Edits last until you reload or leave the playground.
+        The playground allows text output. Run HTTP servers{" "}
+        <Link to="/docs?p=web-routes" className="underline">
+          locally
+        </Link>
+        . Export <code>main()</code> for a return value or <code>init()</code>,{" "}
+        <code>update()</code> and <code>view()</code> for an interactive{" "}
+        <Link to="/docs?p=html-and-vx" className="underline">
+          VX view
+        </Link>
+        . Edits last until you reload or leave the playground.
       </footer>
     </main>
   );

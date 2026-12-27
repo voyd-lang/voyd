@@ -8,14 +8,17 @@ import {
 } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import { Link, useLocation, useNavigate } from "react-router";
+import type { Route } from "./+types/docs";
 import { usePageQuery } from "../use-page-query";
 import rehypeSlug from "rehype-slug";
 import remarkGfm from "remark-gfm";
 import CodeBlock from "../components/CodeBlock";
 
-export function meta() {
+export function meta({ location }: Route.MetaArgs) {
+  const slug = new URLSearchParams(location.search).get("p") ?? "";
+  const title = getReferenceDoc(slug)?.title ?? "Documentation";
   return [
-    { title: "Voyd documentation" },
+    { title: title + " · Voyd" },
     {
       name: "description",
       content:
@@ -64,7 +67,7 @@ export default function Docs() {
   }, [doc, hash]);
 
   return (
-    <main className="mx-auto flex w-full max-w-6xl gap-8 px-4 py-10 text-[var(--foreground)]">
+    <main className="mx-auto flex w-full max-w-7xl justify-center gap-8 px-4 py-10 text-[var(--foreground)]">
       <aside className="sticky top-20 hidden h-[calc(100vh-6rem)] w-56 shrink-0 overflow-auto pr-2 md:block">
         <nav aria-label="Chapters">
           <SectionLabel>Contents</SectionLabel>
@@ -79,23 +82,8 @@ export default function Docs() {
             </Link>
           ))}
         </nav>
-        {headings.length > 0 && (
-          <nav aria-label="On this page" className="mt-6">
-            <SectionLabel>On this page</SectionLabel>
-            {headings.map((heading) => (
-              <a
-                href={"#" + heading.id}
-                key={heading.id}
-                className="docs-link"
-                aria-current={heading.id === active ? "location" : undefined}
-              >
-                {heading.textContent}
-              </a>
-            ))}
-          </nav>
-        )}
       </aside>
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 max-w-[46rem] flex-1">
         <select
           aria-label="Chapter"
           value={doc.slug}
@@ -108,6 +96,25 @@ export default function Docs() {
             </option>
           ))}
         </select>
+        {headings.length > 0 && (
+          <select
+            aria-label="On this page"
+            value=""
+            onChange={(event) =>
+              navigate(chapterHref(doc.slug) + "#" + event.target.value)
+            }
+            className="mb-6 w-full rounded-md border border-[var(--site-border)] bg-[var(--site-surface)] p-3 xl:hidden"
+          >
+            <option value="" disabled>
+              On this page
+            </option>
+            {headings.map((heading) => (
+              <option key={heading.id} value={heading.id}>
+                {heading.textContent}
+              </option>
+            ))}
+          </select>
+        )}
         <article
           ref={article}
           className="docs-article prose max-w-none min-w-0 text-[var(--foreground)] prose-headings:text-[var(--foreground)] prose-p:text-[var(--foreground)] prose-li:text-[var(--foreground)] prose-strong:text-[var(--foreground)] prose-a:text-[var(--foreground)] prose-a:underline prose-a:decoration-[var(--site-text-muted)] prose-blockquote:text-[var(--site-text-muted)] prose-code:text-[var(--foreground)] prose-code:before:content-none prose-code:after:content-none"
@@ -134,6 +141,26 @@ export default function Docs() {
           )}
         </nav>
       </div>
+      {headings.length > 0 && (
+        <nav
+          aria-label="On this page"
+          className="sticky top-20 hidden h-[calc(100vh-6rem)] w-52 shrink-0 overflow-auto xl:block"
+        >
+          <SectionLabel>On this page</SectionLabel>
+          {headings.map((heading) => (
+            <a
+              href={"#" + heading.id}
+              key={heading.id}
+              className={
+                heading.tagName === "H3" ? "docs-link pl-5" : "docs-link"
+              }
+              aria-current={heading.id === active ? "location" : undefined}
+            >
+              {heading.textContent}
+            </a>
+          ))}
+        </nav>
+      )}
     </main>
   );
 }
@@ -155,6 +182,7 @@ const components: Components = {
       <CodeBlock
         code={String(children.props.children ?? "").replace(/\n$/, "")}
         lang={lang}
+        showLanguage
       />
     );
   },
@@ -166,7 +194,12 @@ const components: Components = {
     );
   },
   a({ href = "", children }) {
-    if (href.startsWith("/")) return <Link to={href}>{children}</Link>;
+    if (href.startsWith("/"))
+      return (
+        <Link reloadDocument={href === "/std/"} to={href}>
+          {children}
+        </Link>
+      );
     const chapter = /^([\w-]+)\.md(#.*)?$/.exec(href);
     if (chapter)
       return (
