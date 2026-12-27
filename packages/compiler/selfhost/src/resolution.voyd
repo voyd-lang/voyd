@@ -6,7 +6,7 @@ use src::arguments::{ Arguments, group, refine }
 use src::context::{ Body, World }
 use src::modules::{ declarations, type_index }
 use src::names::{ leaf, parent }
-use src::selection::{ Candidate, candidates, missing_candidate, named }
+use src::selection::{ Candidate, candidates, missing_candidate, named, potential }
 use src::source::{ Diagnostic, Span, has_name }
 use src::syntax::{ Expr, node }
 use src::types::{ Types, fail, instantiate }
@@ -91,11 +91,14 @@ fn collect(w: World, b: Body, ~errors: Array<Diagnostic>, {
   if not args.labels.is_empty() and args.labels.at(args.labels.len() - 1) == "" and (options.is_empty() or ids.len() > 1):
     for id in ids:
       let decl = w.types.graph.declarations.at(id)
-      if decl.kind != "fn" and decl.kind != "requirement":
+      if decl.kind != "requirement" and (query.request or decl.kind != "fn"):
         continue
       match group(w, b, args: args, decl: decl, dot: query.dot)
         Err { error }:
-          if errors.is_empty():
+          // The method index is shared by every owner. A failed group
+          // bypasses direct(), so check its receiver before keeping the error.
+          if errors.is_empty() and not potential(w.types, decl, receiver: query.receiver,
+            static: query.static, module: b.module, qualifier: query.qualifier).is_empty():
             errors = error
         Ok { value }:
           if value.pack is Some:

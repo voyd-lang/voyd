@@ -58,7 +58,7 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
     let child = qualified_variant(~w.types, name, path: path, module: b.module, span: span, bindings: b.bindings)
     let nominal = type_index(w.types.graph, path)
     if child != "" or (nominal >= 0 and w.types.graph.declarations.at(nominal).kind == "variant"):
-      return construct(~w, ~b, e: as_record(e), want: want)
+      return field_call(~w, ~b, e: e, want: want)
     let owner = parent(name)
     let origin = if owner == "" then: -1 else: type_index(w.types.graph, resolve(w.types.graph, b.module, name: base_name(owner)))
     if owner != "" and (b.bindings.contains(owner) or origin >= 0):
@@ -134,7 +134,7 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
       fail(~w.types, span, code: "resolve", message: "Static requirement " + name + " needs a concrete receiver type")
       return dead(span)
     if name == "init" and static and nominal_object(w.types, receiver):
-      return construct(~w, ~b, e: as_record(e), want: want)
+      return field_call(~w, ~b, e: e, want: want)
     let prefix_text = if receiver == "" then: "" else: type_text(receiver) + "."
     let key = resolve(w.types.graph, b.module, name: name)
     let choices = named(w.types, b, name: name, receiver: receiver, static: static)
@@ -180,6 +180,16 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
   b.vars.truncate(to: start)
   args.setup.push(invocation)
   sequence(args.setup, span)
+
+fn field_call(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
+  // Empty labels denote spreads only in brace syntax.
+  var i = 0
+  for label in e.labels:
+    i += 1
+    if label == "" or e.items.at(i).kind == "loan":
+      fail(~w.types, e.span, message: "Field construction requires labeled value arguments")
+      return dead(e.span)
+  construct(~w, ~b, e: as_record(e), want: want)
 
 fn nominal_object(types: Types, ty: String) -> bool
   let info = describe(types, ty)

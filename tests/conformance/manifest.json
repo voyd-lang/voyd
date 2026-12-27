@@ -3674,6 +3674,24 @@
       ]
     },
     {
+      "id": "typing.field-constructor",
+      "entry": "cases/typing/field-constructor.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.field-constructor.rejected",
+          "title": "a positional record cannot supply the labels of a fieldwise constructor",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "Position(coords)",
+            "exact": true,
+            "mentions": ["labeled value arguments"]
+          }
+        }
+      ]
+    },
+    {
       "id": "typing.hidden-constructor",
       "entry": "cases/typing/hidden-constructor.voyd",
       "modes": ["debug", "optimized"],
