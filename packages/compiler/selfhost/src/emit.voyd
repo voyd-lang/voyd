@@ -1,7 +1,7 @@
 //! Structured Wasm instruction selection. Values stay in native lanes until
 //! a polymorphic runtime operation or a dynamic callback needs a boxed vector.
 use src::runtime_symbols::{
-  rt_byte_len, rt_cell, rt_read, rt_copy, rt_write, rt_concat,
+  rt_byte_len, rt_cell, rt_read, rt_copy, rt_write, rt_concat, rt_concat_four, rt_concat_three,
   rt_bytes_view, rt_cell_i32, rt_enter, rt_field, rt_field_lens, rt_is_type, rt_key_same_literal, rt_key_same_text,
   rt_leave, rt_operation, rt_read_i32, rt_source_literal, rt_trait_receiver, rt_type,
   rt_unique_record, rt_write_field, rt_write_i32
@@ -417,11 +417,31 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
     helper(~out, rt, name: if op == "cell" then: rt_cell() else: if op == "read" then: rt_read() else: rt_copy())
     unbox(~out, rt, ty: ty)
     return
-  if op == "write" or op == "concat":
+  if op == "concat":
+    let left = args.at(0)
+    var name = rt_concat()
+    if em.meta.optimize and concatenation(left) and rt.symbols.contains(rt_concat_four()):
+      // Flatten only adjacent operands. A nested call or a block still
+      // evaluates at exactly its original point in the expression.
+      let first = left.args.at(0)
+      if concatenation(first):
+        name = rt_concat_four()
+        for arg in first.args:
+          emit(~em, ~out, value: arg, depth: depth)
+      else:
+        name = rt_concat_three()
+        emit(~em, ~out, value: first, depth: depth)
+      emit(~em, ~out, value: left.args.at(1), depth: depth)
+    else:
+      emit(~em, ~out, value: left, depth: depth)
+    emit(~em, ~out, value: args.at(1), depth: depth)
+    helper(~out, rt, name: name)
+    return
+  if op == "write":
     let place = args.at(0)
     // An immediate assignment only needs the parent and field key.
     // Retained lenses and staged loans still use real locations.
-    if op == "write" and em.meta.optimize and place.kind == "runtime" and place.name == "lens" and rt.symbols.contains(rt_write_field()):
+    if em.meta.optimize and place.kind == "runtime" and place.name == "lens" and rt.symbols.contains(rt_write_field()):
       emit(~em, ~out, value: place.args.at(0), depth: depth)
       if not place.types.is_empty() and rt.symbols.contains(rt_unique_record()):
         let target = accessor(~em.storage, place.types.at(0), key: place.labels.at(0), result: args.at(1).ty, write: true)
@@ -436,11 +456,11 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
       return
     emit(~em, ~out, value: place, depth: depth)
     emit(~em, ~out, value: args.at(1), depth: depth)
-    if op == "write" and args.at(1).ty == "i32":
+    if args.at(1).ty == "i32":
       helper(~out, rt, name: rt_write_i32())
       return
     boxed(~out, rt, ty: args.at(1).ty)
-    helper(~out, rt, name: if op == "write" then: rt_write() else: rt_concat())
+    helper(~out, rt, name: rt_write())
     return
   if op == "field" or op == "lens" or op == "is":
     emit(~em, ~out, value: args.at(0), depth: depth)
@@ -531,3 +551,5 @@ fn tag_chain(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool
     if value.ty == "never":
       out.push(0)
   true
+
+fn concatenation(value: IR) -> bool = value.kind == "runtime" and value.name == "concat"

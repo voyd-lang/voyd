@@ -694,6 +694,17 @@ pub fn compare(value: String) -> bool
   slice == "é🍏" and "é🍏" == value and value == slice and
     value != "é🍎" and value != "" and "λ" == "λ" and "" == ""
 
+fn advance_text(~s: String) -> String
+  let prior = s
+  s += "é"
+  prior
+
+pub fn joined(input: String) -> String
+  var s = input
+  let a = advance_text(~s) + "" + advance_text(~s)
+  let b = s + "🍏" + a + advance_text(~s)
+  a + "|" + b
+
 pub fn bytes() -> i32
   let s = "abcé🍏z".slice(bytes: 3, len: 6)
   let view = s.to_string().to_bytes()
@@ -786,6 +797,15 @@ pub fn packed(source: Array<i32>) -> bool
   if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
   expect(result.wasmText).toContain("call $array.appendField.i32");
   expect(result.wasmText).toContain("call $array.appendField.eqref");
+  expect(result.wasmText).toContain("call $concat.three");
+  expect(result.wasmText).toContain("call $concat.four");
+  for (const input of ["", "α", "longer than the initial buffer"]) {
+    const left = input + input + "é";
+    const right = input + "éé";
+    expect(await result.run({ entryName: "joined", args: [input] })).toBe(
+      left + "|" + right + "🍏" + left + right,
+    );
+  }
   for (const width of ["i32", "i64", "f32", "f64"]) {
     expect(result.wasmText).toContain(`call $array.append.${width}`);
     expect(result.wasmText).toContain(`call $array.setLocal.${width}`);

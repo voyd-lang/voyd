@@ -1,7 +1,7 @@
 //! Byte and text operations. Keep views within their logical range when storage is shared.
 use src::runtime_symbols::{
   rt_at, rt_box, rt_buffer_new, rt_byte_len, rt_bytes_at, rt_bytes_extend, rt_bytes_push, rt_bytes_view,
-  rt_concat, rt_fail, rt_none, rt_operation, rt_read, rt_text_cast, rt_unbox, rt_write
+  rt_concat, rt_concat_four, rt_concat_three, rt_fail, rt_none, rt_operation, rt_read, rt_text_cast, rt_unbox, rt_write
 }
 use src::runtime::instructions::all
 use src::runtime::declarations::all
@@ -226,26 +226,9 @@ pub fn define_text(~m: Module) -> void
     ]
   )
 
-  define(~m, rt_concat(),
-    params: [slot("x", "eqref"), slot("y", "eqref")],
-    results: ["eqref"],
-    locals: [slot("left", "i32"), slot("right", "i32"), slot("result", "TextSpan")],
-    body: [
-      assign("left", call(rt_byte_len(), [local("x")])),
-      assign("right", call(rt_byte_len(), [local("y")])),
-      when_true(i32_eqz(local("left")), [give(local("y"))]),
-      when_true(i32_eqz(local("right")), [give(local("x"))]),
-      assign("result",
-        call("text.extend",
-          [token("String"), call("text.span", [local("x")]), i32_add(local("left"), local("right"))]
-        )
-      ),
-      call("copyBytes",
-        [field("TextSpan", "bytes", of: local("result")), local("left"), local("y"), num(0), local("right")]
-      ),
-      local("result")
-    ]
-  )
+  define_concat(~m, rt_concat(), parts: ["x", "y"])
+  define_concat(~m, rt_concat_three(), parts: ["x", "y", "z"])
+  define_concat(~m, rt_concat_four(), parts: ["x", "y", "z", "w"])
 
   define(~m, rt_operation("concat"),
     params: [slot("s", "i32"), slot("a", "eqref")],
@@ -343,3 +326,28 @@ pub fn define_text(~m: Module) -> void
       local("v")
     ]
   )
+
+// Extend the first string once, then copy each remaining span in order.
+fn define_concat(~m: Module, name: String, { parts: Array<String> }) -> void
+  var params = Array<Slot>()
+  var locals = [slot("result", "TextSpan")]
+  var body = Array<Inst>()
+  for key in parts:
+    params.push(slot(key, "eqref"))
+    locals.push(slot(key + ".len", "i32"))
+    body.push(assign(key + ".len", call(rt_byte_len(), [local(key)])))
+  if parts.len() == 2:
+    body.push(when_true(i32_eqz(local("x.len")), [give(local("y"))]))
+    body.push(when_true(i32_eqz(local("y.len")), [give(local("x"))]))
+  var total = local("x.len")
+  var copies = Array<Inst>()
+  let dest = field("TextSpan", "bytes", of: local("result"))
+  for i in 1..<parts.len():
+    let key = parts.at(i)
+    let size = local(key + ".len")
+    copies.push(call("copyBytes", [dest, total, local(key), num(0), size]))
+    total = i32_add(total, size)
+  body.push(assign("result", call("text.extend", [token("String"), call("text.span", [local("x")]), total])))
+  body.extend(copies)
+  body.push(local("result"))
+  define(~m, name, params: params, results: ["eqref"], locals: locals, body: body)
