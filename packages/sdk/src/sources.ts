@@ -1,7 +1,4 @@
-import type {
-  CompileOptions as CompilerOptions,
-  Diagnostic,
-} from "@voyd-lang/compiler";
+import type { Diagnostic } from "./diagnostics.js";
 import type { CompileOptions, CreateSdkOptions } from "./shared.js";
 
 export class SourceError extends Error {
@@ -29,7 +26,12 @@ export function useParseCache({ compilerCache = "memory" }: CreateSdkOptions) {
   return compilerCache === "memory";
 }
 
-export type SourceInputs = CompilerOptions & {
+export type SourceInputs = CompileOptions & {
+  entryPath: string;
+  sourceRoot: string;
+  optimizeWasm?: boolean;
+  readFile?: (path: string) => string | undefined;
+  resolvePackage?: (name: string) => string | undefined;
   /** Complete virtual source tree with no package or filesystem fallback. */
   workspace?: ReadonlyMap<string, string>;
 };

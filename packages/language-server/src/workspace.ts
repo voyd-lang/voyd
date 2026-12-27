@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
-import type { CompileOptions } from "@voyd-lang/compiler/analysis.js";
+import { createAnalysisSession } from "@voyd-lang/sdk/analysis";
 import { detectSrcRootForPath } from "@voyd-lang/lib/resolve-package.js";
 import {
   analyzeProject,
@@ -10,11 +10,11 @@ import {
 } from "./project.js";
 
 /** One editor session. A query reuses analysis only until an editor or disk
- * event. The compiler independently verifies contents on AST cache hits. */
+ * event. The analyzer independently verifies disk and overlay content. */
 export class Workspace {
   readonly #documents = new Map<string, string>();
   readonly #projects = new Map<string, ProjectAnalysis>();
-  readonly #parseCache: NonNullable<CompileOptions["parseCache"]> = new Map();
+  readonly #session = createAnalysisSession();
 
   update(uri: string, source: string) {
     this.#documents.set(toFilePath(uri), source);
@@ -23,7 +23,7 @@ export class Workspace {
 
   close(uri: string) {
     this.#documents.delete(toFilePath(uri));
-    if (!this.#documents.size) this.#parseCache.clear();
+    if (!this.#documents.size) this.#session.clear();
     this.invalidate();
   }
 
@@ -47,7 +47,7 @@ export class Workspace {
     const analysis = analyzeProject({
       entryPath,
       openDocuments: this.#documents,
-      parseCache: this.#parseCache,
+      session: this.#session,
     });
     this.#projects.set(entryPath, analysis);
     return analysis;

@@ -2,8 +2,9 @@
 
 ## Run from a clean checkout
 
-Run these commands at the repository root. The install step generates the
-compiler's bundled library sources. After changing those sources, run
+Run these commands at the repository root with Node 26 and npm 11. Use
+VS Code [1.88](https://code.visualstudio.com/updates/v1_88#_electron-28-update)
+or newer for the WasmGC analyzer. After changing bundled sources, run
 `npm run bundle:sources` before rebuilding.
 
 ```sh
@@ -69,9 +70,11 @@ fn first_title(items: Array<Ticket>) -> Optional<String>
 
 ## Decisions and limits
 
-- The server uses the compiler's `analysis.js` API, the shared package resolver
-  and the same source reader as the SDK. It checks open text ahead of disk
-  contents. It never starts Binaryen, executes the program or loads a host adapter.
+- The server opens a synchronous [SDK analysis session](../packages/sdk/README.md#editor-analysis).
+  The [Voyd analyzer](../packages/compiler/selfhost/src/analysis.voyd) checks open
+  text ahead of disk contents through the SDK source reader and package resolver.
+  The installed extension ships the verified analyzer and standard library.
+  Queries never emit Wasm, start Binaryen, execute the program or load a host adapter.
 - VS Code starts the bundled server over IPC. Both the VSIX and the site use
   the grammar in `packages/lib/assets`. The extension serves compiler-bundled
   source over a read-only `voyd-library:` URI. Other LSP clients need a content
@@ -104,13 +107,13 @@ fn first_title(items: Array<Ticket>) -> Optional<String>
   can use a copy in which spaces replace that operator. These edits never
   enter the diagnostic stream or a rename.
 - An editor change, close or file watcher event invalidates project results.
-  The next query checks the graph again. Byte-identical source text can reuse
-  its parsed tree, declaration text, path tokens and line offsets. Each analysis
-  resolves imports and infers types from the current graph. Inferred signatures
-  use the declaration’s own generic parameters across calls at different types.
-  Semantic checking is synchronous, and
-  compiler diagnostics stop at the first blocking error per graph. Large edits
-  can delay the next query while this check runs.
+  Each query after a change validates source reads, including missing files.
+  The [incremental checker](../packages/compiler/selfhost/README.md#semantic-dependencies)
+  reuses compatible signatures and independent bodies. An edit that moves a
+  token requires new locations. Inferred signatures use the declaration's own
+  generic parameters. Closing the last document releases the analysis session.
+  Semantic checking is synchronous and stops at the first blocking error per
+  graph. A large edit can delay the next query.
 
 ## Verify
 
@@ -147,7 +150,7 @@ The test sends actual editor commands for hover, trait and generic result
 completion, definition and type navigation, a read-only library document,
 and error recovery on an incremental edit. It
 requires a report from inside each extension host. Both modes passed locally
-with VS Code 1.151.1 on macOS arm64.
+with the shipped analyzer in VS Code 1.88.0 on macOS arm64.
 
 ## Opt-in latency benchmark
 
@@ -163,18 +166,13 @@ Each edit changes a dependency's code and documentation. The benchmark
 compares diagnostics and hovers with a clean analysis and checks that hover
 shows the new revision. The 1.5× gate compares median clean and post-edit
 analysis times. Peak RSS covers the benchmark process holding both analyses.
-The retired coordinator's worker and cache counters have no equivalent here.
+Measure the retained project separately, with no simultaneous clean analysis.
 
-Local measurements used Node 26.15.1 on macOS at `bd2e4dcd`.
-Timing and peak memory vary with the machine and compiler revision.
+```sh
+VOYD_LS_PERF_LEAF_COUNT=1100 VOYD_LS_PERF_FUNCTIONS=90 VOYD_LS_PERF_EDIT_RUNS=15 node --expose-gc --conditions=voyd-source --import tsx tests/performance/scripts/language-server.mjs --retained
+```
 
-| Entry and leaf modules | Functions in leaves | Median clean | Median post-edit | Median hover | Speedup | Peak RSS |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 501 | 42,500 | 329 ms | 166 ms | 3.0 ms | 1.98× | 1,046 MiB |
-| 1,101 | 99,000 | 792 ms | 413 ms | 7.1 ms | 1.92× | 2,693 MiB |
-
-Before caching syntax, median post-edit times on these workloads were 233 ms
-and 556 ms. To measure the built language server, first run `npm run build`,
-then use the same environment variables with
-`node tests/performance/scripts/language-server.mjs`. That run measured
-139 ms and 314 ms after edits, with speedups of 1.87× and 1.91×.
+The [editor comparison](../apps/benchmarks/results/editor-analysis/README.md)
+includes the previous server, cold latency, post-edit medians and memory
+after closing the workspace. To measure built packages, run `npm run build`
+and omit `--conditions=voyd-source --import tsx`.

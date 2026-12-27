@@ -7,6 +7,7 @@ use src::dispatch::convert_value
 use src::inference::has_unknown
 use src::kinds::{ DeclKind, ExprKind }
 use src::names::{ base_name, scalar }
+use src::observations::reference
 use src::relations::pattern
 use src::selection::{ Candidate, bind_arguments }
 use src::semantics::check
@@ -22,6 +23,8 @@ pub fn markup_call(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
   if index < 0:
     return dead(e.span)
   let d = w.types.graph.declarations.at(index)
+  if w.trace.active:
+    reference(~w.trace, e.span, name: e.name, target: d.name_span)
   var items = Array<Expr>()
   var labels = Array<String>()
   var i = 0
@@ -38,6 +41,8 @@ pub fn markup_call(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
     var known = false
     for param in d.params:
       if param.label == label:
+        if w.trace.active:
+          reference(~w.trace, span, name: key, target: param.span)
         known = true
     if not known:
       fail(~w.types, span, code: DiagnosticCode::Overload {}, message: "Unknown attribute " + key + " on <" + e.name + ">")

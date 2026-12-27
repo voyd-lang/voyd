@@ -2,7 +2,7 @@
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
-import { voydTargets } from "../runner/compiler.mjs";
+import { benchmarkSeed, voydTargets } from "../runner/compiler.mjs";
 
 const root = resolve(import.meta.dirname, "../../..");
 // The adapter workflow uses the public CLI, which defaults to self-hosting.
@@ -10,7 +10,7 @@ const root = resolve(import.meta.dirname, "../../..");
 const compiler = process.env.VOYD_BENCH_COMPILER ?? "voyd-selfhost";
 if (!voydTargets.includes(compiler))
   throw Error("Expected " + voydTargets.join(" or "));
-const flags = compiler === "voyd" ? ["--compiler", "bootstrap"] : [];
+const flags = compiler === "voyd" ? ["--compiler", await benchmarkSeed()] : [];
 const out = join(root, "apps/benchmarks/build/adapters");
 const pkg = join(out, "node_modules/values");
 mkdirSync(pkg, { recursive: true });

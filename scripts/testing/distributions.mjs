@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
+  existsSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -16,7 +17,12 @@ import { installArchives } from "../release/local-packages.mjs";
 import { readJson, repoRoot, writeJson } from "../release/manifest.mjs";
 import { run } from "./run.mjs";
 
-const products = ["@voyd-lang/cli", "@voyd-lang/sdk", "@voyd-lang/markdown"];
+const products = [
+  "@voyd-lang/cli",
+  "@voyd-lang/sdk",
+  "@voyd-lang/language-server",
+  "@voyd-lang/markdown",
+];
 const renderer = "voyd:markdown/renderer@2";
 const capabilityProgram = `@capability(id:"sample.lookup")
 pub trait Lookup
@@ -43,11 +49,15 @@ const root = mkdtempSync(join(realpathSync(tmpdir()), "voyd-distribution-"));
 try {
   checkGlobalCli();
   installArchives(root, products);
+  assert(
+    !existsSync(join(root, "node_modules/@voyd-lang/compiler")),
+    "Unexpected legacy compiler dependency",
+  );
   writeConsumers();
   checkConsumers();
   await checkBrowser();
   console.log(
-    "Verified the global and local CLI, Markdown adapter, SDK and Vite browser imports.",
+    "Verified the global and local CLI, language server, Markdown adapter, SDK and Vite browser imports.",
   );
 } finally {
   rmSync(root, { recursive: true, force: true });
@@ -223,12 +233,23 @@ export async function render(source: string, files: Record<string, string>) {
   writeFileSync(
     join(root, "selfhost.mts"),
     `import { createSelfHostedCompiler } from "@voyd-lang/sdk/selfhost/browser";
+import { loadAnalysis } from "@voyd-lang/sdk/analysis/browser";
+import analysisUrl from "@voyd-lang/sdk/selfhost/analysis.wasm?url";
 import compilerUrl from "@voyd-lang/sdk/selfhost/compiler.wasm?url";
 import runtimeUrl from "@voyd-lang/sdk/selfhost/runtime.wasm?url";
 import sources from "@voyd-lang/sdk/selfhost/sources.json";
 
 const read = async (url: string) => new Uint8Array(await (await fetch(url)).arrayBuffer());
 export async function rebuild() {
+  const editor = (await loadAnalysis(analysisUrl)).createAnalysisSession();
+  const entryPath = "/src/main.voyd";
+  const text = "/// 🪐\\nfn next(n: i32) -> i32 = n + 1\\npub fn main() -> i32 = next(41)";
+  for (const source of [text, text.replace("41","40")]) {
+    const result = editor.analyze({ entryPath, source });
+    const use = result.references.find(ref => ref.span.start === source.lastIndexOf("next"));
+    if (result.diagnostics.length || use?.definition.start !== source.indexOf("next"))
+      throw new Error("Incorrect browser navigation");
+  }
   const [compiler, runtime] = await Promise.all([read(compilerUrl), read(runtimeUrl)]);
   const sdk = createSelfHostedCompiler({ compiler, runtime });
   const result = await sdk.compile({ ...sources, optimizationLevel: "voyd" });
@@ -256,6 +277,31 @@ const result = await compiler.compile(sources);
 if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
 const file = new URL(import.meta.resolve("@voyd-lang/sdk/selfhost/compiler.wasm"));
 assert(readFileSync(file).equals(result.wasm), "Installed SDK produced a different compiler");
+`,
+  );
+  writeFileSync(
+    join(root, "editor.mts"),
+    `import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import { analyze, createAnalysisSession } from "@voyd-lang/sdk/analysis";
+import { Workspace, toFileUri, definitionsAtPosition } from "@voyd-lang/language-server";
+
+const entryPath = resolve("editor.voyd").replaceAll("\\\\", "/");
+const uri = toFileUri(entryPath);
+const text = "fn next(n: i32) -> i32 = n + 1\\npub fn main() -> i32 = next(41)";
+const project = createAnalysisSession();
+const workspace = new Workspace();
+for (const source of [text, text.replace("41","40")]) {
+  const snapshot = project.analyze({entryPath,source});
+  assert.deepEqual(snapshot,analyze({entryPath,source}));
+  workspace.update(uri, source);
+  const analysis = workspace.project(uri);
+  assert.deepEqual(analysis.diagnostics, []);
+  const position = analysis.documents.get(entryPath)!.positionAt(source.lastIndexOf("next"));
+  const [definition] = definitionsAtPosition({analysis,uri,position});
+  assert.deepEqual(definition?.range.start,{line:0,character:3});
+}
+workspace.close(uri);
 `,
   );
   writeFileSync(
@@ -349,6 +395,15 @@ function checkConsumers() {
     [
       "--import",
       join(repoRoot, "scripts/testing/selfhost-only.mjs"),
+      "editor.mts",
+    ],
+    options,
+  );
+  execFileSync(
+    process.execPath,
+    [
+      "--import",
+      join(repoRoot, "scripts/testing/selfhost-only.mjs"),
       "rebuild.mjs",
     ],
     options,
@@ -371,6 +426,7 @@ function checkConsumers() {
       "--types",
       "node",
       "--allowImportingTsExtensions",
+      "editor.mts",
       "consumer.mts",
     ],
     options,
@@ -429,6 +485,7 @@ async function checkBrowser() {
   const modules = chunks.flatMap((chunk) => Object.keys(chunk.modules));
   assert(modules.some((m) => m.endsWith("/host/portable/renderer.wasm.mjs")));
   assert(!modules.some((m) => m.includes("/@bytecodealliance/")));
+  assert(!modules.some((m) => m.includes("/@voyd-lang/compiler/")));
   const selfhost = chunks.find(
     (chunk) => chunk.isEntry && chunk.exports.includes("rebuild"),
   );

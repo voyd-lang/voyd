@@ -4,6 +4,9 @@ use src::application::builtin
 use src::diagnostics::{ DiagnosticCode, Issue }
 use src::ids::{ FunctionId, SymbolId, declaration_id, function_id, local_slot }
 use src::kinds::{ DeclKind, ExprKind, InstructionKind, TypeKind, expression_name }
+use src::observations::{
+  Trace, enter_body, frame, inferred, inspect_receiver, observations, reference, replay_frame
+}
 use src::shapes::link_shapes
 use src::branches::{ bind_pattern, branches, loop_over, optional_access, propagate }
 use src::calls::call
@@ -50,11 +53,11 @@ use src::variants::type_test
 use src::program::{ IR, Operation, ProgramCodegenView, Replacement, dead, get_slot, ir, operation, project, sequence, unit }
 use src::view::{ DispatchTable, TestInfo }
 
-pub obj Analysis { view: ProgramCodegenView, diagnostics: Array<Issue>, api: Interfaces }
+pub obj Analysis { view: ProgramCodegenView, diagnostics: Array<Issue>, api: Interfaces, trace: Trace }
 
 pub fn world_for(graph: Graph) -> World
   World {
-    types: types_for(graph), targets: [], monomorphic: Dict<i32, i32>(), instances: specializations<FunctionId>(),
+    trace: observations(), types: types_for(graph), targets: [], monomorphic: Dict<i32, i32>(), instances: specializations<FunctionId>(),
     codec_indices: Dict<String, i32>(), parents: [],
     current: -1, hinting: false, functions: [], tests: [], witnesses: [], dispatches: [],
     checked_keys: 0, requests: [], installations: [], prompts: []
@@ -74,14 +77,15 @@ pub fn signatures(~w: World, { include_tests: bool, all_tests: bool }) -> Interf
   validate(~w)
   if w.types.diagnostics.len() == 0:
     validate_types(~w.types)
+  let unbound = Dict<String, String>()
   var i = 0
   for d in graph.declarations:
     if w.types.diagnostics.len() > 0:
       break
     if d.kind is DeclKind::Function and d.generics.names.len() == 0 and not graph.trusted.contains(d.module):
-      register(~w, declaration_id(i), bindings: Dict<String, String>())
+      register(~w, declaration_id(i), bindings: unbound)
     if d.kind is DeclKind::Constant and not graph.trusted.contains(d.module):
-      register(~w, declaration_id(i), bindings: Dict<String, String>())
+      register(~w, declaration_id(i), bindings: unbound)
     if d.kind is DeclKind::Test and not graph.trusted.contains(d.module):
       // Test selection only controls which entries survive reachability.
       // A regular check must still diagnose errors in unselected bodies.
@@ -90,15 +94,24 @@ pub fn signatures(~w: World, { include_tests: bool, all_tests: bool }) -> Interf
         let entry = "$test." + decimal(w.tests.len())
         w.tests.push(TestInfo { title: d.name, entry, span: d.span })
         exports.push(entry)
-      register(~w, declaration_id(i), bindings: Dict<String, String>(), exports: exports)
+      register(~w, declaration_id(i), bindings: unbound, exports: exports)
 
     i += 1
   public_api(~w)
 
-pub fn checked_analysis(~w: World, api: Interfaces, { fold_literals: bool, replay: Array<Replacement> = [] }) -> Analysis
-  let verified = check_program(~w, [], replay: replay)
+pub fn checked_analysis(~w: World, api: Interfaces, {
+  fold_literals: bool, replay: Array<Replacement> = [], previous?: Trace
+}) -> Analysis
+  let verified = check_program(~w, [], replay: replay, previous: previous)
   if w.types.diagnostics.len() == 0:
     check_templates(~w, verified)
+  if w.trace.enabled:
+    // The editor needs the checked queue for dependency analysis, but
+    // no pruned exports, linked shapes or backend reachability analysis.
+    if w.types.diagnostics.is_empty():
+      w.types.diagnostics = key_warnings(w.types, w.functions)
+    let empty = ProgramCodegenView { functions: [], types: [], tests: [], tables: [], operations: [], requirements: [] }
+    return Analysis { view: empty, diagnostics: w.types.diagnostics, api, trace: w.trace }
   var types = w.types.order
   link_shapes(w.types, ~types)
   var tables = Array<DispatchTable>()
@@ -111,9 +124,9 @@ pub fn checked_analysis(~w: World, api: Interfaces, { fold_literals: bool, repla
   if w.types.diagnostics.len() == 0:
     w.types.diagnostics = key_warnings(w.types, w.functions)
     reachable(~view, externals: api.externals, fold_literals: fold_literals)
-  Analysis { view, diagnostics: w.types.diagnostics, api }
+  Analysis { view, diagnostics: w.types.diagnostics, api, trace: w.trace }
 
-fn check_program(~w: World, verified: Array<Summary>, { replay: Array<Replacement> = [] }) -> Array<Summary>
+fn check_program(~w: World, verified: Array<Summary>, { replay: Array<Replacement> = [], previous?: Trace }) -> Array<Summary>
   var cursor = 0
   var result = Array<Summary>()
   var i = verified.len()
@@ -124,6 +137,11 @@ fn check_program(~w: World, verified: Array<Summary>, { replay: Array<Replacemen
       if cursor < replay.len() and replay.at(cursor).index == i:
         if w.targets.at(i).state == 0:
           reuse(~w, i, checked: replay.at(cursor).previous)
+          match previous
+            Some { value }:
+              let span = w.targets.at(i).decl.span
+              replay_frame(~w.trace, value, span: span)
+            None: void
         cursor += 1
       check_target(~w, function_id(i))
       i += 1
@@ -172,7 +190,12 @@ fn check_templates(~w: World, verified: Array<Summary>) -> void
       scope["$self"] = trait_id
       scope["$probe"] = trait_id
     register(~trial, declaration_id(index), bindings: scope)
+    if trial.trace.enabled:
+      trial.trace.template = index
     check_program(~trial, verified)
+    if trial.trace.enabled:
+      w.trace = trial.trace
+      w.trace.template = -1
     if trial.types.diagnostics.len() > 0:
       w.types.diagnostics = trial.types.diagnostics
       return
@@ -191,11 +214,25 @@ pub fn check_target(~w: World, id: FunctionId) -> String
       return "never"
     return target.result
   let caller = w.current
+  let active = w.trace.active
+  let scope = w.trace.scope
   try
     w.current = index
-    check_body(~w, index, input: target)
+    if w.trace.enabled:
+      let first_local = w.trace.locals.len()
+      let first_use = w.trace.references.len()
+      enter_body(~w, target)
+      let result = check_body(~w, index, input: target)
+      if w.trace.active and target.origin >= 0:
+        frame(~w.trace, d.span, first_local: first_local, first_use: first_use)
+      result
+    else:
+      check_body(~w, index, input: target)
   finally:
     w.current = caller
+    if w.trace.enabled:
+      w.trace.active = active
+      w.trace.scope = scope
     // A discarded check must not leave a false recursion marker.
     if w.targets.at(index).state == 1:
       w.targets[index] = target
@@ -252,6 +289,8 @@ fn check_body(~w: World, index: i32, { input: Target }) -> String
   w.functions[index] = fn_view
   if target.origin < 0:
     target.flow = body.flow
+  if w.trace.active:
+    inferred(~w, target)
   target.state = 2
   w.targets[index] = target
   target.result
@@ -295,6 +334,12 @@ pub fn check(~w: World, ~b: Body, {
     return sequence([value, unit(e.span)], e.span)
   if has_base(want, "#fn") and has_unknown(want, ["#infer"], bindings: Dict<String, String>()):
     return value
+  if want != "" and want != "void" and (e.kind is ExprKind::Let | ExprKind::Var):
+    // The initializer may have the correct type. It is the complete
+    // declaration used as a value that has type void.
+    var binding = value
+    binding.span = e.span
+    return convert_value(~w, ~b, value: binding, expected: want)
   convert_value(~w, ~b, value: value, expected: want)
 
 fn lower(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -> IR
@@ -315,6 +360,8 @@ fn lower(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -> IR
       let index = binding(b, e.name)
       if index >= 0:
         let local = b.vars.at(index)
+        if w.trace.active:
+          reference(~w.trace, span, name: e.name, target: local.span)
         var value = local_value(local, span)
         if local.mutable and declared(b, local) != local.ty:
           var storage = value.args.at(0)
@@ -337,6 +384,8 @@ fn lower(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -> IR
       call(~w, ~b, e: access, want: want)
     Field:
       let source = check(~w, ~b, e: e.items.at(0))
+      if w.trace.active:
+        inspect_receiver(~w, e, ty: source.ty, module: b.module)
       checked_field(~w.types, source, name: e.name, span: span, module: b.module)
     OptionalAccess: optional_access(~w, ~b, e: e, want: want)
     Try: handle(~w, ~b, e: e, want: want)
@@ -350,7 +399,7 @@ fn lower(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -> IR
     Match: match_cases(~w, ~b, e: e, want: want, discard: discard)
     Is:
       let source = check(~w, ~b, e: e.items.at(0))
-      type_test(~w.types, b, source: source, expr: e)
+      type_test(~w, b, source: source, expr: e)
     Unary:
       let item = e.items.at(0)
       if item.kind is ExprKind::Number and e.name != "not":
@@ -434,8 +483,11 @@ fn misplaced(~types: Types, e: Expr) -> IR
 fn check_block(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -> IR
   let parent = b.scope
   let count = b.vars.len()
+  let scope = w.trace.scope
   try
     b.scope = count
+    if w.trace.active:
+      w.trace.scope = e.span
     var items = Array<IR>()
     var i = 0
     for expr in e.items:
@@ -447,6 +499,8 @@ fn check_block(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) ->
         break
     sequence(items, e.span)
   finally:
+    if w.trace.active:
+      w.trace.scope = scope
     leave_scope(~b, count: count, parent: parent)
 
 pub fn checked_field(~types: Types, value: IR, { name: String, span: Span, module: String }) -> IR

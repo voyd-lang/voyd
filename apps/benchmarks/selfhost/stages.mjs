@@ -6,8 +6,9 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { root, revision } from "../runner/build.mjs";
+import { benchmarkSeed } from "../runner/compiler.mjs";
 import { median } from "../runner/stats.mjs";
 import { commands, prepare, compilerFor } from "./build.mjs";
 import { generate } from "./corpus.mjs";
@@ -66,14 +67,19 @@ async function save(name, backend = "seed") {
     join(import.meta.dirname, "compiler.voyd"),
     join(folder, "compiler.voyd"),
   );
-  for (const pkg of ["compiler", "lib", "sdk"]) {
+  for (const pkg of ["js-host", "lib", "sdk"]) {
     const from = resolve(root, "../../packages", pkg);
     const to = join(folder, "node_modules/@voyd-lang", pkg);
     mkdirSync(to, { recursive: true });
     for (const path of ["dist", "package.json"])
       cpSync(join(from, path), join(to, path), { recursive: true });
   }
-  const stage = { revision: revision(), backend, metrics };
+  const seed = backend === "seed" || backend === "seed-voyd";
+  if (seed)
+    cpSync(dirname(await benchmarkSeed()), join(folder, "seed"), {
+      recursive: true,
+    });
+  const stage = { revision: revision(), backend, metrics, seed };
   writeFileSync(
     join(folder, "stage.json"),
     JSON.stringify(stage, null, 2) + "\n",
@@ -85,12 +91,13 @@ async function save(name, backend = "seed") {
 // Binaryen and WebAssembly.compile. Import and filesystem I/O stay outside.
 async function compile(name, quick) {
   const folder = directory(name);
-  const { backend } = JSON.parse(
+  const { backend, seed } = JSON.parse(
     readFileSync(join(folder, "stage.json"), "utf8"),
   );
   const buildProgram = await compilerFor(
     backend,
     join(folder, "node_modules/@voyd-lang/sdk/dist"),
+    seed ? join(folder, "seed/compiler.wasm") : undefined,
   );
   const entryPath = join(import.meta.dirname, "compiler.voyd");
   // Legacy builds can still be timed if the working copy reproduces them.

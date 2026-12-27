@@ -100,6 +100,8 @@ fn function_parameter(~p: Cursor, { labeled: bool }) -> String
     if eat(~p, "?"):
       if mutable:
         report(~p, start, message: "A mutable parameter cannot be optional")
+      if not labeled:
+        p.positional.push(encode_label(name))
       marker = "?"
     expect(~p, ":")
   label + marker + parse_type(~p)

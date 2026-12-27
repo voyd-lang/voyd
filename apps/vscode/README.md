@@ -1,7 +1,9 @@
 # Voyd for VS Code
 
-Open a `.voyd` file in a trusted workspace to start the bundled language server. The
-extension includes the compiler's analyzer and the standard library sources.
+Use VS Code [1.88](https://code.visualstudio.com/updates/v1_88#_electron-28-update)
+or newer for WebAssembly GC support. Open a `.voyd` file in a trusted workspace
+to start the bundled language server. The extension includes the Voyd analyzer
+and standard library sources.
 Editing a file does not build or run your program. In Restricted Mode you
 get syntax highlighting and indentation. The language server waits for
 workspace trust before reading project dependencies.

@@ -11,7 +11,7 @@ python3 apps/benchmarks/adapters/run.py --sizes > sizes.csv
 node apps/benchmarks/adapters/allocations.mjs > allocations.csv
 ```
 
-The build uses the CLI's self-hosted compiler by default. To compare application compilers with identical providers, build first with `VOYD_BENCH_COMPILER=voyd` for TypeScript. Save the calibrated observations, rebuild with `VOYD_BENCH_COMPILER=voyd-selfhost`, then use `--match` with the first CSV. Each build replaces the application and both native images.
+The build uses the CLI's self-hosted compiler by default. To compare application compilers with identical providers, build first with `VOYD_BENCH_COMPILER=voyd` for the verified bootstrap seed. Save the calibrated observations, rebuild with `VOYD_BENCH_COMPILER=voyd-selfhost`, then use `--match` with the first CSV. Each build replaces the application and both native images.
 
 Use `--quick` on the Python command for a smoke run. Full runs launch each combination of host and case in a fresh process six times, reversing the order each round. Calibration targets 350 ms per batch to resolve differences with the guest's millisecond clock. Warmup uses 25% of the timed iterations. A single optimized Voyd application prepares inputs, calls the selected provider in a loop, checks results and reports elapsed milliseconds. The cold case measures process wall time for a single scalar call. Native processes are standalone images. Node runs the built CLI with a precompiled application. CPU and peak RSS include startup, warmup and shutdown. The Python driver collects child usage with wait4.
 

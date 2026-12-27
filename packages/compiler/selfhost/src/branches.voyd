@@ -7,6 +7,7 @@ use src::kinds::{ DeclKind, ExprKind, InstructionKind, TypeKind }
 use src::literals::numeric_hint
 use src::loops::loop_body
 use src::names::{ base_name, parent }
+use src::observations::{ field_use, inspect_receiver }
 use src::selection::choose
 use src::semantics::{ check, checked_field }
 use src::source::{ Span, decimal }
@@ -29,6 +30,8 @@ pub fn bind_pattern(~w: World, ~b: Body, {
   var i = 0
   for child in pattern.items:
     let key = if pattern.kind is ExprKind::Tuple then: decimal(i) else: pattern.labels.at(i)
+    if w.trace.active:
+      field_use(~w, pattern, index: i, owner: describe(w.types, source.ty).origin)
     let field = checked_field(~w.types, source, name: key, span: child.span, module: b.module)
     let step = bind_pattern(~w, ~b, pattern: child, value: field, ty: field.ty, mutable: mutable)
     items.push(step)
@@ -146,13 +149,18 @@ pub fn loop_over(~w: World, ~b: Body, { e: Expr }) -> IR
   let value = project(item, "value", ty: ty, span: span)
   let parent = b.scope
   let count = b.vars.len()
+  let scope = w.trace.scope
   try
     b.scope = count
+    if w.trace.active:
+      w.trace.scope = e.items.at(2).span
     items.push(bind_pattern(~w, ~b, pattern: e.items.at(0), value: value, ty: ty, mutable: false))
     let loop = loop_body(~w, ~b, expr: e.items.at(2))
     items.push(loop.body)
   finally:
     leave_scope(~b, count: count, parent: parent)
+    if w.trace.active:
+      w.trace.scope = scope
   let condition = ir(InstructionKind::Literal {}, span, name: "true", ty: "bool")
   setup.push(ir(InstructionKind::While {}, span, args: [condition, sequence(items, span)]))
   sequence(setup, span)
@@ -170,6 +178,8 @@ pub fn optional_access(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
   let missing = operation("is", e.span, ty: "bool", args: [stored], labels: ["None"])
   let payload = project(stored, "value", ty: info.args.at(0), span: e.span)
   var field = unit(e.span)
+  if w.trace.active:
+    inspect_receiver(~w, member, ty: info.args.at(0), module: b.module, call: method)
   if method:
     // The receiver and all arguments after ?. are evaluated only in Some.
     let count = b.vars.len()

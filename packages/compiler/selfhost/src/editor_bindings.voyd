@@ -1,0 +1,180 @@
+//! Project the linker's final names, including alias chains, wildcard
+//! imports and overload groups. Physical files and inline modules have
+//! different anchors, but both can be followed through re-exports.
+use src::editor_tokens::{ position, spelled }
+use src::ids::{ ModuleId, SymbolId }
+use src::imports::namespace
+use src::kinds::DeclKind
+use src::lexer::{ Token, TokenKind }
+use src::modules::{ Graph, declarations, resolve, type_index }
+use src::names::{ base_name, leaf, parent, primitive }
+use src::source::{ Span, has_name, origin, prefix }
+use src::tree::Decl
+
+pub obj Binding {
+  scope: String, name: String, definition: Span, module: String, visible: bool
+}
+
+pub obj Links {
+  graph: Graph, anchors: Dict<String, Span>, bindings: Array<Binding>
+}
+
+pub fn bindings(~links: Links) -> void
+  let g = links.graph
+  var seen = Set<String>()
+  // Visit imports in source order. A wildcard contributes the exporting
+  // module's declaration order, independently of dictionary layout.
+  for d in g.declarations:
+    if not (d.kind is DeclKind::Import):
+      continue
+    if leaf(d.result) != "all":
+      binding(~links, ~seen, scope: d.module, name: d.name)
+      continue
+    let path = resolve(g, ModuleId { path: d.module }, name: parent(d.result)).key
+    let owner = if g.modules.contains(path) then: path else: namespace(g, path)
+    for name in g.names[owner] ?? Array<String>():
+      binding(~links, ~seen, scope: d.module, name: name)
+
+fn binding(~links: Links, ~seen: Set<String>, { scope: String, name: String }) -> void
+  let g = links.graph
+  let key = scope + "::" + name
+  if seen.contains(key):
+    return
+  seen.insert(key)
+  match g.aliases[key]
+    Some { value }:
+      let target = anchor(links, value)
+      add(~links, key, target: target, path: value)
+    None: void
+  for index in declarations(g, SymbolId { key }):
+    let d = g.declarations.at(index)
+    if d.kind is DeclKind::Function and (d.module != scope or d.name != name):
+      let published = declarations(g, SymbolId { key: "$" + key }).contains(index)
+      add(~links, key, target: d.name_span, path: "", published: published)
+  for path in g.operations[key] ?? Array<String>():
+    let target = anchor(links, path)
+    add(~links, key, target: target, path: "")
+
+fn add(~links: Links, key: String, { target: Span, path: String, published: bool = true }) -> void
+  if target.file == "":
+    return
+  let scope = parent(key)
+  let module = if links.graph.modules.contains(path) then: path else: ""
+  let visible = published and links.graph.exported.contains(key)
+  if visible or not links.graph.trusted.contains(scope):
+    links.bindings.push(Binding { scope, module, name: leaf(key), definition: target, visible })
+
+fn anchor(links: Links, key: String) -> Span
+  let ids = declarations(links.graph, SymbolId { key })
+  if ids.len() > 0:
+    return links.graph.declarations.at(ids.at(0)).name_span
+  if not links.anchors.contains(key) and key != "":
+    let owner = namespace(links.graph, parent(key))
+    if owner != "":
+      let methods = declarations(links.graph, SymbolId { key: owner + "::" + leaf(key) })
+      if methods.len() == 1:
+        return links.graph.declarations.at(methods.at(0)).name_span
+  links.anchors[key] ?? origin("")
+
+pub fn declared_type(g: Graph, d: Decl, { name: String }) -> Span
+  if name == "" or prefix(name, "#") or primitive(name) or has_name(d.generics.names, name):
+    return origin("")
+  let index = type_index(g, resolve(g, ModuleId { path: d.module }, name: base_name(name)))
+  if index < 0 then: origin("") else: g.declarations.at(index).name_span
+
+pub obj Reference { span: Span, definition: Span }
+
+pub obj References { items: Array<Reference>, seen: Set<Span> }
+
+pub fn link(~refs: References, span: Span, { definition: Span }) -> void
+  if definition.file == "" or span.file == "" or span == definition or refs.seen.contains(span):
+    return
+  refs.seen.insert(span)
+  refs.items.push(Reference { span, definition })
+
+// The last segment of a call comes from overload selection. The path
+// leading up to it and written types can use the declaration environment.
+// No body identifiers are looked up as unqualified values here.
+pub fn paths(~refs: References, links: Links, {
+  tokens: Array<Token>, d: Decl, span: Span, parameters: Set<Span>
+}) -> void
+  if d.kind is DeclKind::Module:
+    return
+  if d.kind is DeclKind::Import:
+    import_path(~refs, links, d: d, tokens: tokens)
+    return
+  let g = links.graph
+  let scope = ModuleId { path: d.module }
+  var i = position(tokens, span.start)
+  while i + 1 < tokens.len():
+    let token = tokens.at(i)
+    if token.span.start >= span.end:
+      break
+    let first = i
+    i += 1
+    if not spelled(token) or token.kind is TokenKind::Number or parameters.contains(token.span) or
+      (token.span == d.name_span and not (d.kind is DeclKind::Implementation)):
+      continue
+    if first > 0 and has_name([".", "?.", "::"], tokens.at(first - 1).text):
+      continue
+    var name = token.text
+    if has_name(d.generics.names, name):
+      continue
+    var current = token
+    var qualified = false
+    while i + 1 < tokens.len() and tokens.at(i).text == "::" and spelled(tokens.at(i + 1)):
+      if qualified or not has_name(["src", "pkg", "std", "super", "self"], name):
+        let key = resolve(g, scope, name: name)
+        link(~refs, current.span, definition: anchor(links, key.key))
+      qualified = true
+      current = tokens.at(i + 1)
+      name += "::" + current.text
+      i += 2
+    if i >= tokens.len():
+      break
+    // Type uses occur in headers, annotations, type applications,
+    // patterns, type tests and constructors.
+    let next = tokens.at(i).text
+    let previous = if first > 0 then: tokens.at(first - 1).text else: ""
+    if not qualified and token.span.start >= d.header.end and
+      not (d.kind is DeclKind::Object | DeclKind::Variant | DeclKind::Implementation) and
+      not has_name(["is", ":", "->", "<", ",", "|", "&", "as"], previous) and
+      not has_name(["{", "<", ">", "::"], next):
+      continue
+    if not qualified and (next == ":" or next == "?") and previous != "is":
+      continue
+    let target = declared_type(g, d, name: name)
+    link(~refs, current.span, definition: target)
+
+fn import_path(~refs: References, links: Links, { d: Decl, tokens: Array<Token> }) -> void
+  let scope = ModuleId { path: d.module }
+  let parts = d.result.split(on: "::")
+  var end = position(tokens, d.name_span.start)
+  let renamed = end > 0 and tokens.at(end - 1).text == "as"
+  if renamed:
+    end -= 2
+  // Grouped imports share prefixes. Walk toward the root without
+  // treating the aliases and other group members as path segments.
+  var k = parts.len()
+  var path = d.result
+  var depth = 0
+  while end >= 0 and k > 0:
+    let token = tokens.at(end)
+    end -= 1
+    if token.span.start < d.span.start:
+      break
+    if token.text == "}":
+      depth += 1
+    if token.text == "{" and depth > 0:
+      depth -= 1
+    if depth > 0 or not spelled(token) or token.text != parts.at(k - 1).to_string():
+      continue
+    let name = if token.text == "self" and k > 1 then: parent(path) else: path
+    if k > 1 or not has_name(["src", "pkg", "std", "self", "super"], name):
+      let symbol = resolve(links.graph, scope, name: name)
+      let target = anchor(links, symbol.key)
+      link(~refs, token.span, definition: target)
+      if renamed and k == parts.len():
+        link(~refs, d.name_span, definition: target)
+    k -= 1
+    path = parent(path)

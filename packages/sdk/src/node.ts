@@ -1,12 +1,13 @@
 import { isolate } from "./worker/node.js";
+import { deferredCompiler } from "./deferred.js";
 import {
-  createCore,
   type Analysis,
   type CreateSdkOptions,
   type VoydSdk as Core,
 } from "./shared.js";
 import { serveWebModule, webHost } from "./node-host.js";
-import { loadNodeSources } from "./node-sources.js";
+import { createSelfHostedCompiler } from "./selfhost.js";
+import { packagedInputs } from "./packaged.js";
 import type { ServeWebAppOptions, ServeWebAppResult } from "./web.js";
 
 export type VoydSdk<A = Analysis> = Core<A> & {
@@ -15,7 +16,13 @@ export type VoydSdk<A = Analysis> = Core<A> & {
 };
 
 export const createSdk = (options: CreateSdkOptions = {}): VoydSdk => {
-  const core = createCore(loadNodeSources, options, isolate);
+  const settings = { compilerCache: options.compilerCache };
+  const core = deferredCompiler({
+    options: settings,
+    isolate,
+    load: async () =>
+      createSelfHostedCompiler({ ...(await packagedInputs()), ...settings }),
+  });
   return { ...core, ...webHost(core.compile) };
 };
 

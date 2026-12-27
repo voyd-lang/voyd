@@ -2,7 +2,10 @@ use src::diagnostics::{ DiagnosticCode, Issue, error }
 use src::lexer::{ Token, TokenKind, matches_spelling }
 use src::source::{ Span, through }
 
-pub obj Cursor { tokens: Array<Token>, pos: i32, split: i32, diagnostics: Array<Issue>, depth: i32 }
+pub obj Cursor {
+  tokens: Array<Token>, pos: i32, split: i32, diagnostics: Array<Issue>, depth: i32,
+  positional: Array<String>
+}
 
 pub fn look(p: Cursor, by: i32) -> Token
   let index = p.pos + by
@@ -100,7 +103,8 @@ pub fn continuation(~p: Cursor, operator: Token, { indent: i32 = operator.indent
 pub fn identifier(~p: Cursor) -> String
   let t = current(p)
   if not (t.kind is TokenKind::Word) and not (t.kind is TokenKind::Quoted):
-    unexpected(~p, "Expected a name")
+    let reason = if done(p) then: "Expected a name, found end of file" else: "Expected a name"
+    unexpected(~p, reason)
     return ""
   if t.kind is TokenKind::Quoted and t.text.contains("::"):
     unexpected(~p, "An individual name cannot contain a path separator")

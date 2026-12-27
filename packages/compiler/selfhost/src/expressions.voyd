@@ -209,8 +209,10 @@ fn record(~p: Cursor, start: Span, { ty: String }) -> Expr
   expect(~p, "{")
   var items = Array<Expr>()
   var labels = Array<String>()
+  var spans = Array<Span>()
   while not done(p) and not at(p, "}"):
     let span = current(p).span
+    spans.push(span)
     if eat(~p, "..."):
       labels.push("")
       items.push(expression(~p))
@@ -224,7 +226,7 @@ fn record(~p: Cursor, start: Span, { ty: String }) -> Expr
     if not eat(~p, ","):
       break
   end_list(~p, opening, close: "}")
-  node(ExprKind::Record {}, extent(p, start), name: ty, items: items, labels: labels)
+  node(ExprKind::Record {}, extent(p, start), name: ty, items: items, labels: labels, label_spans: spans)
 
 fn postfix(~p: Cursor, base: Expr, { callbacks: bool, indent: i32 }) -> Expr
   var left = base
@@ -353,13 +355,14 @@ fn lambda_parameters(~p: Cursor) -> Array<Expr>
 fn lambda_parameter(~p: Cursor) -> Expr
   let start = current(p).span
   let mutable = eat(~p, "~")
+  let token = current(p).span
   let name = identifier(~p)
   let optional = eat(~p, "?")
   if mutable and optional:
     report(~p, start, message: "A mutable parameter cannot be optional")
   let ty = if eat(~p, ":") then: parse_type(~p) else: ""
   let kind = if mutable then: ExprKind::Var {} else: ExprKind::Let {}
-  node(kind, start, name: name, annotation: ty, labels: if optional then: ["?"] else: [])
+  node(kind, token, name: name, annotation: ty, labels: if optional then: ["?"] else: [])
 
 fn conditional(~p: Cursor, head: Token) -> Expr
   var parts = Array<Expr>()
@@ -397,6 +400,7 @@ fn pattern(~p: Cursor, { matching: bool }) -> Expr
   value
 
 fn pattern_inner(~p: Cursor, start: Span, { matching: bool }) -> Expr
+  var spans = Array<Span>()
   var children = Array<Expr>()
   var labels = Array<String>()
   if eat(~p, "("):
@@ -429,6 +433,7 @@ fn pattern_inner(~p: Cursor, start: Span, { matching: bool }) -> Expr
       let span = current(p).span
       let key = identifier(~p)
       labels.push(key)
+      spans.push(span)
       if eat(~p, ":"):
         children.push(pattern(~p, matching: matching))
       else:
@@ -437,7 +442,7 @@ fn pattern_inner(~p: Cursor, start: Span, { matching: bool }) -> Expr
         break
     end_list(~p, opening, close: "}")
   let alias = if matching and name != "" and follows(p, "as") and take_head(~p, "as") then: identifier(~p) else: ""
-  node(ExprKind::Variant {}, extent(p, start), name: name, annotation: alias, items: children, labels: labels)
+  node(ExprKind::Variant {}, extent(p, start), name: name, annotation: alias, items: children, labels: labels, label_spans: spans)
 
 fn cases(~p: Cursor, head: Token, { value: Expr }) -> Expr
   var parts = [value]

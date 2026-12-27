@@ -1,4 +1,4 @@
-import { parse, type Diagnostic } from "@voyd-lang/compiler/analysis.js";
+import { parse, type Diagnostic } from "@voyd-lang/sdk/analysis";
 import { markupAt } from "./markup.js";
 import { toFilePath, type Cursor, type ProjectAnalysis } from "./project.js";
 

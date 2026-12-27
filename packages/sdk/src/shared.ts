@@ -1,11 +1,11 @@
+import type { Artifact } from "@voyd-lang/lib/abi.js";
+import type { Diagnostic } from "./diagnostics.js";
 import type {
-  Analysis,
-  Artifact,
-  CompileOptions as CompilerOptions,
-  CompileResult as CompilerResult,
-} from "@voyd-lang/compiler";
+  SelfHostedAnalysis as Analysis,
+  PerformanceCost,
+} from "./selfhost/types.js";
 import {
-  externalContracts,
+  type externalContracts,
   type ManagedRun,
   type Metrics,
   type SandboxOptions,
@@ -14,18 +14,12 @@ import {
   type RunOptions,
 } from "@voyd-lang/js-host";
 import { type TestRunOptions, type TestRunSummary } from "./tests.js";
-import { type Executable, type RunIsolated, type Sandbox } from "./sandbox.js";
+import { type Executable, type Sandbox } from "./sandbox.js";
 export type { Sandbox, Executable, SandboxTestOptions } from "./sandbox.js";
-import { host, program } from "./program.js";
-import { SourceError, useParseCache, type SourceLoader } from "./sources.js";
-import {
-  capabilityDeclarations,
-  publicExternals,
-  type CapabilityDeclaration,
-} from "./bindings.js";
-export type { CapabilityDeclaration } from "./bindings.js";
-
-export type { Analysis, Artifact, Diagnostic, Span } from "@voyd-lang/compiler";
+import type { CapabilityDeclaration } from "./bindings.js";
+export type { CapabilityDeclaration, Analysis, Artifact };
+export type { Diagnostic, Span, SourceFile } from "./diagnostics.js";
+export type * from "./selfhost/types.js";
 export type { EffectHandler, RunOptions } from "@voyd-lang/js-host";
 export { VoydPanic } from "@voyd-lang/js-host";
 export type { Operation, Metrics } from "@voyd-lang/lib/abi.js";
@@ -46,16 +40,15 @@ export type ModuleRoots = {
   std?: string;
   pkgDirs?: string[];
 };
-export type CompileOptions = Pick<
-  CompilerOptions,
-  | "source"
-  | "packages"
-  | "optimize"
-  | "includeTests"
-  | "testScope"
-  | "emitWasmText"
-  | "instrument"
-> & {
+export type CompileOptions = {
+  source?: string;
+  packages?: Record<string, string>;
+  optimize?: boolean;
+  includeTests?: boolean;
+  testScope?: "entry" | "all";
+  emitWasmText?: boolean;
+  instrument?: boolean;
+  explainCosts?: boolean;
   entryPath?: string;
   /** In-memory files keyed by paths relative to the source root. */
   files?: Record<string, string>;
@@ -65,10 +58,13 @@ export type CompileOptions = Pick<
   optimizationLevel?: OptimizationLevel;
 };
 export type CreateSdkOptions = { compilerCache?: "memory" | "none" };
-export type CompileSuccessResult<A = Analysis> = Omit<
-  Extract<CompilerResult, { success: true }>,
-  "analysis"
-> & {
+export type CompileSuccessResult<A = Analysis> = {
+  success: true;
+  wasm: Uint8Array;
+  wasmText?: string;
+  artifact: Artifact;
+  diagnostics: Diagnostic[];
+  costs?: PerformanceCost[];
   analysis: A;
   tests: Artifact["tests"];
   /** Compiled instructions shared across fresh instances. */
@@ -87,93 +83,35 @@ export type CompileSuccessResult<A = Analysis> = Omit<
   measure(options: RunOptions): Promise<Metrics & { value: unknown }>;
   runTests(options?: TestRunOptions): Promise<TestRunSummary>;
 };
-export type CompileFailureResult<A = Analysis> = Omit<
-  Extract<CompilerResult, { success: false }>,
-  "analysis"
-> & { analysis: A };
+export type CompileFailureResult<A = Analysis> = {
+  success: false;
+  diagnostics: Diagnostic[];
+  analysis: A;
+};
 export type CompileResult<A = Analysis> =
   | CompileSuccessResult<A>
   | CompileFailureResult<A>;
-export type VoydSdk<A = Analysis> = {
+type Compiler = ReturnType<
+  typeof import("./selfhost-core.js").createSelfHostedCore
+>;
+export type VoydSdk<A = Analysis> = Pick<
+  Compiler,
+  | "check"
+  | "analyze"
+  | "parse"
+  | "document"
+  | "parseCacheStats"
+  | "semanticCacheStats"
+> &
+  RuntimeHost & {
+    compile(options: CompileOptions): Promise<CompileResult<A>>;
+  };
+export type RuntimeHost = {
   sandbox(options?: SandboxOptions): Sandbox;
   inspect(program: Executable, options?: InspectOptions): Promise<Inspection>;
-  compile(options: CompileOptions): Promise<CompileResult<A>>;
   run<T = unknown>(
     options: RunOptions & { wasm: Uint8Array | WebAssembly.Module },
   ): Promise<T>;
-};
-
-export const createCore = (
-  load: SourceLoader,
-  options: CreateSdkOptions,
-  isolate: RunIsolated,
-): VoydSdk => {
-  // Keep the parsed modules of the last reachable graph. Rebuild all resolved
-  // types and code on every invocation, including after a private body edit.
-  const parseCache: CompilerOptions["parseCache"] = useParseCache(options)
-    ? new Map()
-    : undefined;
-  return {
-    ...host(isolate),
-    async compile(request) {
-      try {
-        const inputs = load(request);
-        const { compile } = await import("@voyd-lang/compiler");
-        const result = compile({ ...inputs, parseCache });
-        if (parseCache) {
-          for (const [file, { module }] of parseCache) {
-            if (Object.hasOwn(result.analysis.modules, file))
-              freezeSyntax(module);
-            else parseCache.delete(file);
-          }
-        }
-        return result.success ? executable(result, isolate) : result;
-      } catch (error) {
-        if (error instanceof SourceError) return failure(error);
-        throw error;
-      }
-    },
-  };
-};
-
-// The public analysis and the parser cache share syntax. Client code should
-// never be able to mutate the following build through an earlier result.
-const freezeSyntax = (value: unknown): void => {
-  if (!value || typeof value !== "object" || Object.isFrozen(value)) return;
-  Object.freeze(value);
-  Object.values(value).forEach(freezeSyntax);
-};
-
-const failure = (error: SourceError): CompileFailureResult => {
-  const diagnostics = [error.diagnostic];
-  return {
-    success: false,
-    diagnostics,
-    analysis: { diagnostics, modules: {}, references: [], definitions: [] },
-  };
-};
-
-const executable = async (
-  result: Extract<CompilerResult, { success: true }>,
-  isolate: RunIsolated,
-): Promise<CompileSuccessResult> => {
-  const { artifact, wasm } = result;
-  const module = await WebAssembly.compile(wasm as Uint8Array<ArrayBuffer>);
-  return {
-    ...result,
-    tests: artifact.tests,
-    ...program(module, isolate),
-    get capabilities() {
-      return capabilityDeclarations(result);
-    },
-    get external() {
-      const functions = externalContracts(artifact);
-      return {
-        functions,
-        declarations: publicExternals(result.analysis, functions),
-      };
-    },
-  };
 };
 
 export { restrictVoydPackageAdapter } from "@voyd-lang/package-adapter";

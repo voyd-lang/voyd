@@ -169,6 +169,8 @@ function inspectExtension() {
   for (const entry of [
     "dist/extension.js",
     "dist/server.js",
+    "dist/selfhost/analysis.wasm",
+    "dist/selfhost/build.json",
     "language-configuration.json",
     ...pkg.contributes.grammars.map((grammar) =>
       grammar.path.replace(/^\.\//, ""),

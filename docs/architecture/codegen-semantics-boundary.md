@@ -2,7 +2,7 @@
 
 The [self-hosted compiler](../../packages/compiler/selfhost/README.md) and the TypeScript seed enforce the same separation between semantic decisions and Wasm emission. Both emit the [same host ABI](wasm-abi.md). Their in-memory representations of the checked program are specific to each implementation.
 
-The seed also provides tooling. [Analysis](../../packages/compiler/src/analysis.ts) reads source through a file resolver, loads trusted library sources from the generated bundle and links modules. The language server consumes this same analysis without loading Binaryen. The [pipeline](../../packages/compiler/src/pipeline.ts) only emits after a successful check.
+The [editor analyzer](../../packages/compiler/selfhost/src/analysis.voyd) loads source through a synchronous project reader and uses the same parser, linker and incremental checker. It exposes [source facts](../../packages/sdk/src/analysis/model.ts) without the Wasm emitter. The language server uses this API. The TypeScript implementation remains a reference for migration checks.
 
 ## Obligations of semantics
 

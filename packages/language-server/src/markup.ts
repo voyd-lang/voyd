@@ -1,19 +1,15 @@
-import {
-  parse,
-  type Definition,
-  type Span,
-} from "@voyd-lang/compiler/analysis.js";
+import { parse, type Definition, type Span } from "@voyd-lang/sdk/analysis";
 import {
   CompletionItemKind as Kind,
   type CompletionItem,
   type Range,
-} from "vscode-languageserver/lib/node/main.js";
+} from "vscode-languageserver/node";
 import type { TextDocument } from "vscode-languageserver-textdocument";
 import { declarationAt, sourceText, type Declaration } from "./declarations.js";
 import type { ProjectAnalysis } from "./project.js";
 
 type Element = {
-  fn: Extract<Declaration, { kind: "fn" }>;
+  fn: Declaration;
   definition: Definition;
 };
 type Markup = {
@@ -63,9 +59,9 @@ export function markupAt(
   const probe = "fn probe() = <" + head + "/>";
   try {
     const decl = parse({ file: doc.uri, source: probe }).declarations[0];
-    if (decl?.kind !== "fn" || decl.body?.kind !== "html") return;
+    if (decl?.kind !== "fn" || decl.body?.kind !== "element") return;
     const supplied = new Set(
-      decl.body.attrs.map((attr) => attr.name.replaceAll("-", "_")),
+      decl.body.labels.map((label) => label.replaceAll("-", "_")),
     );
     return { start, prefix, range, tag: decl.body.name, supplied };
   } catch (error) {
@@ -134,13 +130,11 @@ function visibleElements(analysis: ProjectAnalysis, definitions: Definition[]) {
     if (definition.kind !== "function") continue;
     const fn = declarationAt(analysis, definition.span);
     if (fn?.kind !== "fn") continue;
-    for (const attr of fn.attrs) {
-      const name = attr.name === "element" && attr.args.name;
-      if (!name) continue;
-      const previous = elements.get(name);
-      if (previous === undefined) elements.set(name, { fn, definition });
-      else if (previous?.fn !== fn) elements.set(name, null);
-    }
+    const name = fn.element;
+    if (!name) continue;
+    const previous = elements.get(name);
+    if (previous === undefined) elements.set(name, { fn, definition });
+    else if (previous?.fn !== fn) elements.set(name, null);
   }
   return elements;
 }

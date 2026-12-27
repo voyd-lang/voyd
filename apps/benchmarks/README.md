@@ -32,7 +32,7 @@ The default output is `apps/benchmarks/out/full` or `apps/benchmarks/out/quick`.
 
 | Target | Build and execution | HTTP stack |
 | --- | --- | --- |
-| Voyd (`voyd` or `voyd-selfhost`) | TypeScript seed or self-hosted compiler, optimized WasmGC on Node 26 | Voyd `pkg::web` and Node SDK |
+| Voyd (`voyd` or `voyd-selfhost`) | Pinned Voyd seed or current self-hosted compiler, optimized WasmGC on Node 26 | Voyd `pkg::web` and Node SDK |
 | JavaScript | ES modules on the same Node and V8 as Voyd | Node `http`, `URLSearchParams` and `JSON.stringify` |
 | Rust | Cargo release build with `Cargo.lock` | Axum and Serde on current-thread Tokio |
 | Swift | SwiftPM release build with `Package.resolved` | SwiftNIO with one event loop and Foundation JSON |
@@ -59,7 +59,7 @@ The development command `npm run bench:selfhost` resolves current TypeScript sou
 
 After the bootstrap, `node scripts/selfhost/allocations.mjs` uses Cargo and the workspace's Wasm parser to count struct and array constructions in one closed compiler rebuild. It compares the output of the instrumented copy with the original. To compare revisions on identical inputs, pass a directory containing `stage3.wasm` and `runtime.wasm` with `--stage` and a saved JSON [compiler request](../../scripts/selfhost/driver.mjs) with `--request`. The totals count executed instructions, independent of how the engine stores or eliminates an object.
 
-Application targets retain the historical `voyd` name for the TypeScript compiler. The `-selfhost` suffix switches to Voyd. In the server suite, `node-wasm` runs on Node V8, `native` on a Wasmtime AOT image and `native-jit` on Wasmtime JIT. Use distinct output directories to keep both compilers' observations.
+Application benchmarks use `voyd` for the [verified bootstrap seed](../../packages/compiler/selfhost/README.md). The `-selfhost` suffix selects the current compiler through the ordinary SDK. Reports from before V-531 used the TypeScript compiler as their control. Keep those results separate. In the server suite, `node-wasm` runs on Node V8, `native` on a Wasmtime AOT image and `native-jit` on Wasmtime JIT. Use distinct output directories to keep both compilers' observations.
 
 ```sh
 npm run bench -- --workload ray --steady --languages voyd,voyd-selfhost,javascript,rust,swift,java,go
@@ -80,7 +80,7 @@ node apps/benchmarks/selfhost/run.mjs --compare "$stages" --rounds 4 --all-sizes
 node apps/benchmarks/selfhost/run.mjs --compare "$stages" --rounds 4 --all-sizes --through compile --out apps/benchmarks/out/selfhost-parity/through-compile
 ```
 
-`seed` and `release` use the TypeScript and Voyd compilers at release level. `seed-voyd` and `voyd` run the respective compilers with Voyd optimizations only. The TypeScript seed still uses Binaryen for assembly and unused-element cleanup. Add `--matrix` to the callback runner below to compare all four builds on all three engines.
+`seed` and `release` use the pinned and current Voyd compilers at release level. `seed-voyd` and `voyd` run the respective compilers with Voyd optimizations only. A seed snapshot includes its original compiler and both runtime objects. To reproduce a historical TypeScript snapshot, use its original checkout. Add `--matrix` to the callback runner below to compare all four builds on all three engines.
 
 Run `node apps/benchmarks/selfhost/requests.mjs` to compare typed HTTP callbacks on Node and native Wasmtime. It needs loopback sockets and the native prerequisites. It checks the generated callback entries, runs the same [mixed workload](#effectful-and-json-requests) on each build, and verifies every response and customer lookup. Use `--quick` for smoke checks.
 

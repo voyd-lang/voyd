@@ -5,7 +5,7 @@ use src::closures::parameter
 use src::construction::{ none_value, wrap_some }
 use src::context::{ Body, Target, World, body_for, enqueue, local_scope, save, snapshot }
 use src::diagnostics::DiagnosticCode
-use src::dispatch::convert_value
+use src::dispatch::{ convert_value, mismatch }
 use src::flow::empty_flow
 use src::ids::{ FunctionId, local_slot }
 use src::kinds::{ DeclKind, TypeKind }
@@ -114,7 +114,8 @@ pub fn aggregate_view(~w: World, ~b: Body, { value: IR, expected: String }) -> I
   let span = value.span
   let tuple = target.kind is TypeKind::Tuple
   if tuple and source.fields.len() != target.fields.len():
-    fail(~w.types, span, message: "Expected " + type_text(expected) + ", found " + type_text(value.ty))
+    let message = mismatch(w, expected, actual: value.ty)
+    fail(~w.types, span, message: message)
     return dead(span)
   var setup = Array<IR>()
   let saved = save(~b, ~setup, value: value)

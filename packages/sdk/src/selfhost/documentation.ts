@@ -1,4 +1,4 @@
-import type { Diagnostic } from "@voyd-lang/compiler";
+import type { Diagnostic } from "../diagnostics.js";
 import type {
   DocumentationItem,
   DocumentationMember,

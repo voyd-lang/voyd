@@ -8,6 +8,7 @@ use src::diagnostics::DiagnosticCode
 use src::flow::{ changed_by, declared, empty_flow, invalidate }
 use src::kinds::{ DeclKind, ExprKind, InstructionKind }
 use src::names::{ after, base_name, field_key, type_args }
+use src::observations::record_local
 use src::parser::empty_decl
 use src::semantics::check_target
 use src::source::{ Span, has_name, prefix }
@@ -158,6 +159,11 @@ pub fn close(~w: World, ~b: Body, {
     types.push(ty)
     decl.params.push(parameter(local.name, local.span, ty: ty, mutable: mutable))
   for param in params:
+    // Captures keep their outer token. Only the written parameters
+    // introduce local bindings scoped to this lambda or handler.
+    if w.trace.active:
+      record_local(~w, param.name, ty: param.ty, span: param.span,
+        mutable: param.mutable, parameter: true, scope: expr.span)
     decl.params.push(param)
     types.push(param.ty)
   var boundary = local_scope()

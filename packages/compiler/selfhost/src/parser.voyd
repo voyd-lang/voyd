@@ -138,7 +138,7 @@ fn unchanged_tail(previous: Document, after: Bytes, { prefix: ByteOffset, units:
 fn end_offset(tokens: Array<Token>) -> i32 = tokens.at(tokens.len() - 1).span.end
 
 fn cursor(result: Lexed) -> Cursor
-  Cursor { tokens: result.tokens, pos: 0, split: -1, diagnostics: result.diagnostics, depth: 0 }
+  Cursor { tokens: result.tokens, pos: 0, split: -1, diagnostics: result.diagnostics, depth: 0, positional: [] }
 
 fn declarations(~p: Cursor, input: SourceFile, {
   module: String, prefix: Parsed, points: Array<Checkpoint>, tail: Tail
@@ -182,10 +182,12 @@ fn declarations(~p: Cursor, input: SourceFile, {
     trailing = checkpoints
   Document { input, parsed, units: end_offset(p.tokens), reused, reused_prefix: prefix.declarations.len(), leading: checkpoints, trailing }
 
+let unnamed = Array<String>()
+
 pub fn empty_decl(module: String, span: Span) -> Decl
   Decl {
     kind: DeclKind::Empty {}, name: "", span, name_span: span, header: span, module, doc: "", visible: false, hidden: false, owner: "", trait_name: "",
-    generics: Generics { names: [], bounds: [], spans: [] }, params: [], result: "", row: [], explicit_row: false,
+    generics: Generics { names: [], bounds: [], spans: [] }, params: [], result: "", result_names: unnamed, row: [], explicit_row: false,
     mode: ContinuationMode::Tail {}, body: node(ExprKind::Missing {}, span), attributes: []
   }
 
@@ -252,7 +254,9 @@ fn declaration(~p: Cursor, ~out: Array<Decl>, { module: String }) -> void
     return
   if take_head(~p, "test"):
     decl.kind = DeclKind::Test {}
+    let title = current(p)
     decl.name = constant_string(~p)
+    decl.name_span = extent(p, title.span)
     expect_inline(~p, ":")
     decl.body = block(~p, first)
     decl.result = "void"
@@ -399,7 +403,13 @@ fn function_decl(~p: Cursor, info: Decl, { requirement: bool }) -> Decl
       expect_inline(~p, "self")
       decl.result = "~self"
     else:
+      // Positional names have no bearing on type identity. Retain the
+      // written optional names for rendering this particular result.
+      if not p.positional.is_empty():
+        p.positional = []
       decl.result = parse_type(~p)
+      if not p.positional.is_empty():
+        decl.result_names = p.positional
   decl.header = extent(p, info.span)
   if follows(p, "="):
     let sign = advance(~p)

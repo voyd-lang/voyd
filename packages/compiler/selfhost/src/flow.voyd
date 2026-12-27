@@ -22,8 +22,11 @@ pub obj Iteration { start: i32, repeats: Array<Span>, exits: Array<Span>, can_br
 pub obj Guard { span: Span, replaced: Array<Span> }
 pub obj Path { vars: Array<Local>, mark: i32, callables: Dict<i32, i32> }
 
-pub fn empty_flow() -> Flow
-  Flow { writes: [], observed: [], refined: [], sources: Dict<i32, IR>(), callables: Dict<i32, i32>(), handlers: [], preview: false, guards: [], loops: [] }
+// Every ordinary target starts from the same immutable value. The
+// first write in a body takes its own copy of the affected collection.
+let initial_flow = Flow { writes: [], observed: [], refined: [], sources: Dict<i32, IR>(), callables: Dict<i32, i32>(), handlers: [], preview: false, guards: [], loops: [] }
+
+pub fn empty_flow() -> Flow = initial_flow
 
 pub fn checkpoint(b: Body) -> Path = Path { vars: b.vars, mark: b.flow.writes.len(), callables: b.flow.callables }
 

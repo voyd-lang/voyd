@@ -3,7 +3,7 @@ import {
   readArtifact,
   type RunOptions,
 } from "@voyd-lang/js-host";
-import type { CompileSuccessResult, VoydSdk } from "./shared.js";
+import type { CompileSuccessResult, RuntimeHost } from "./shared.js";
 import {
   createSandbox,
   direct,
@@ -12,7 +12,7 @@ import {
 } from "./sandbox.js";
 
 /** Host services are independent of the compiler that produced the input. */
-export function host(isolate: RunIsolated): Omit<VoydSdk, "compile"> {
+export function host(isolate: RunIsolated): RuntimeHost {
   return {
     sandbox: (options = {}) => createSandbox(options, isolate),
     inspect: (program, selection) =>

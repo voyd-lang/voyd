@@ -1,0 +1,102 @@
+//! Only the editor needs individual tokens after parsing. Resolve
+//! locations in UTF-16 here and discard the lexical stream after indexing.
+//! A failed search (including a synthesized argument) has no source token.
+use src::kinds::{ DeclKind, ExprKind }
+use src::names::primitive
+use src::tree::{ Decl, Expr }
+use src::lexer::{ Token, TokenKind, lex }
+use src::source::{ SourceFile, Span, origin }
+
+// Equivalence of parsed expressions does not imply equivalence of
+// token locations. Quoting a name, or moving spaces within a parameter,
+// can leave the wider syntax span unchanged. Check the original tokens
+// before reusing the previous snapshot's navigation and local scopes.
+pub fn same_locations(before: Array<SourceFile>, after: Array<SourceFile>) -> bool
+  if before.len() != after.len():
+    return false
+  var index = -1
+  for next in after:
+    index += 1
+    let old = before.at(index)
+    if old.file != next.file:
+      return false
+    if old.source == next.source:
+      continue
+    let a = lex(old).tokens
+    let b = lex(next).tokens
+    if a.len() != b.len():
+      return false
+    for i in 0..<a.len():
+      let first = a.at(i)
+      let second = b.at(i)
+      if first.kind != second.kind or first.span != second.span:
+        return false
+      if spelled(first) and first.text != second.text and not (first.kind is TokenKind::Number):
+        return false
+  true
+
+// Declaration names already have exact tokens. Re-scan a file only
+// when a parameter, a written type or a body can add a navigation site.
+pub fn needs_tokens(declarations: Array<Decl>) -> bool
+  for d in declarations:
+    if not (d.kind is DeclKind::Function | DeclKind::Constant) or d.owner != "" or
+      not d.generics.names.is_empty() or not d.row.is_empty() or not d.params.is_empty() or
+      (d.result != "" and not primitive(d.result)) or has_names(d.body):
+      return true
+  false
+
+fn has_names(e: Expr) -> bool
+  if not (e.kind is ExprKind::Number | ExprKind::Boolean | ExprKind::StringLiteral | ExprKind::Void |
+    ExprKind::Binary | ExprKind::Unary | ExprKind::Block | ExprKind::If | ExprKind::Return):
+    return true
+  for item in e.items:
+    if has_names(item):
+      return true
+  false
+
+pub fn position(tokens: Array<Token>, offset: i32) -> i32
+  var lo = 0
+  var hi = tokens.len()
+  while lo < hi:
+    let mid = lo + (hi - lo) / 2
+    if tokens.at(mid).span.start < offset:
+      lo = mid + 1
+    else:
+      hi = mid
+  lo
+
+pub fn spelled(t: Token) -> bool
+  t.kind is TokenKind::Word | TokenKind::Quoted | TokenKind::Markup | TokenKind::Number
+
+pub fn name_token(tokens: Array<Token>, span: Span, { name: String, last: bool = false }) -> Span
+  var result = origin("")
+  var i = position(tokens, span.start)
+  while i < tokens.len():
+    let t = tokens.at(i)
+    if t.span.end > span.end:
+      break
+    if t.text == name and spelled(t):
+      result = t.span
+      if not last:
+        return result
+    i += 1
+  result
+
+pub fn contains_span(outer: Span, inner: Span) -> bool
+  outer.file == inner.file and outer.start <= inner.start and outer.end >= inner.end
+
+pub fn variant_span(tokens: Array<Token>, name: Span) -> Span
+  let i = position(tokens, name.end)
+  if i >= tokens.len() or tokens.at(i).text != "{":
+    return name
+  var depth = 0
+  for j in i..<tokens.len():
+    let token = tokens.at(j)
+    if token.kind is TokenKind::Syntax:
+      if token.text == "{":
+        depth += 1
+      if token.text == "}":
+        depth -= 1
+        if depth == 0:
+          return Span { file: name.file, start: name.start, end: token.span.end }
+  name

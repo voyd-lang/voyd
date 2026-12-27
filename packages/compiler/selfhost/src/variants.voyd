@@ -1,7 +1,7 @@
 //! Resolve the alternatives selected by an is-test or a match pattern.
 //! A test can name a smaller union. Patterns choose a single object and
 //! can use its short name when the containing family is in scope.
-use src::context::{ Body, binding }
+use src::context::{ Body, World, binding }
 use src::declarations::abstract_scope
 use src::diagnostics::DiagnosticCode
 use src::flow::declared
@@ -10,6 +10,7 @@ use src::inference::infer
 use src::kinds::{ DeclKind, ExprKind, TypeKind }
 use src::modules::{ resolve, type_index }
 use src::names::{ applied, base_name, parent, type_args }
+use src::observations::variant_use
 use src::relations::{ bounded, matches, pattern }
 use src::source::{ Span, has_name }
 use src::tree::Expr
@@ -18,31 +19,33 @@ use src::type_text::type_text
 use src::types::{ Types, describe, fail, instantiate, qualified_variant, type_for }
 use src::program::{ IR, dead, operation }
 
-pub fn type_test(~types: Types, b: Body, { source: IR, expr: Expr }) -> IR
+pub fn type_test(~w: World, b: Body, { source: IR, expr: Expr }) -> IR
   if source.ty == "never":
     return source
   let span = expr.label_spans[0] ?? expr.span
-  let input = shape(types, source.ty)
-  let options = alternatives(types, input)
+  let input = shape(w.types, source.ty)
+  let options = alternatives(w.types, input)
   let subject = expr.items.at(0)
   let index = if subject.kind is ExprKind::Name then: binding(b, subject.name) else: -1
   let original = if index < 0 then: input else: declared(b, b.vars.at(index))
   let names = if base_name(expr.name) == "#union" then: type_args(expr.name) else: [expr.name]
   var selected = Array<String>()
   for raw in names:
-    var target = family_type(~types, b, name: raw, input: input, span: span)
+    var target = family_type(~w.types, b, name: raw, input: input, span: span)
     if target == "":
-      target = variant(~types, b, ty: input, name: raw, span: span, original: original)
-    if not types.diagnostics.is_empty():
+      target = variant(~w.types, b, ty: input, name: raw, span: span, original: original)
+    if not w.types.diagnostics.is_empty():
       return dead(expr.span)
-    for member in alternatives(types, target):
-      if not has_name(options, member) or not (describe(types, member).kind is TypeKind::Object | TypeKind::Parameter):
-        fail(~types, span, code: DiagnosticCode::Match {}, message: "Type " + type_text(raw) + " is not an alternative of " + type_text(input))
+    if w.trace.active:
+      variant_use(~w, raw, ty: target, span: span)
+    for member in alternatives(w.types, target):
+      if not has_name(options, member) or not (describe(w.types, member).kind is TypeKind::Object | TypeKind::Parameter):
+        fail(~w.types, span, code: DiagnosticCode::Match {}, message: "Type " + type_text(raw) + " is not an alternative of " + type_text(input))
         return dead(expr.span)
       if not has_name(selected, member):
         selected.push(member)
   if selected.is_empty():
-    fail(~types, span, code: DiagnosticCode::Match {}, message: "No matching alternatives for " + expr.name)
+    fail(~w.types, span, code: DiagnosticCode::Match {}, message: "No matching alternatives for " + expr.name)
     return dead(expr.span)
   operation("is", expr.span, ty: "bool", args: [source], labels: selected, types: options)
 

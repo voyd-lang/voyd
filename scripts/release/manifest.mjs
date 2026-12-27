@@ -58,6 +58,7 @@ export const releaseTargets = {
     required: [
       "dist/selfhost/build.json",
       "dist/selfhost/compiler.wasm",
+      "dist/selfhost/analysis.wasm",
       "dist/selfhost/sources.json",
       "dist/selfhost/runtime.wasm",
       "dist/selfhost/runtime-instrumented.wasm",

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { createConnection } from "vscode-languageserver/lib/node/main.js";
+import { createConnection } from "vscode-languageserver/node";
 import { startServer } from "./service.js";
 
 startServer(

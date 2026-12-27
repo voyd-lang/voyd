@@ -20,7 +20,7 @@ import { Invocation, Machine } from "./runtime/machine.js";
 import { NativeAdapters } from "./runtime/native.js";
 import type { ManagedRun, WasmRunOptions } from "./runtime/options.js";
 import { checkCancelled } from "./runtime/cancellation.js";
-import { type Task, TaskGroup } from "./runtime/task.js";
+import { Task, TaskGroup } from "./runtime/task.js";
 
 export { RequestLifetime, type RequestScope } from "./request-scope.js";
 export type {
@@ -136,6 +136,58 @@ export function createCompilerSession(input: WebAssembly.Module) {
   };
 }
 
+/** Only for the trusted editor module. Its sole host operation reads a
+ * batch of sources on the current turn. No task, grant or failed machine
+ * can escape an analysis. General-purpose programs use runManaged. */
+export function createAnalysisSession(wasm: WebAssembly.Module) {
+  if (WebAssembly.Module.imports(wasm).length)
+    throw new TypeError("The analyzer must have no Wasm imports");
+  const artifact = readArtifact(wasm);
+  for (const entry of [
+    "analyze_project",
+    "parse_file",
+    "init_library",
+    "semantic_cache_stats",
+    "parse_cache_stats",
+  ])
+    if (!Object.hasOwn(artifact.exports, entry))
+      throw new TypeError("Missing analyzer entry " + entry);
+  const machine = new Machine(artifact, new WebAssembly.Instance(wasm).exports);
+  let active = false;
+  let failed = false;
+  return (
+    request: Pick<WasmRunOptions, "args" | "grants"> & {
+      entryName:
+        | "analyze_project"
+        | "parse_file"
+        | "init_library"
+        | "parse_cache_stats"
+        | "semantic_cache_stats";
+    },
+  ) => {
+    if (active || failed)
+      throw new Error("The analysis instance is unavailable");
+    const options = prepare({ ...request, wasm });
+    const group = new TaskGroup(options);
+    const task = new Task(group, group.cancellation, true);
+    active = true;
+    try {
+      const { ctx, signature, raw } = invoke(options, task, machine);
+      if (raw instanceof Promise || group.spawnedTasks) {
+        group.cancel();
+        if (raw instanceof Promise) void raw.catch(() => {});
+        throw new TypeError("Analysis requires synchronous source reads");
+      }
+      return machine.bridge.result(ctx, raw, signature);
+    } catch (error) {
+      failed = true;
+      throw located(error, artifact.exports[request.entryName]!.span);
+    } finally {
+      active = false;
+    }
+  };
+}
+
 export async function measureWasm(
   request: WasmRunOptions,
 ): Promise<Metrics & { value: unknown }> {
@@ -230,6 +282,15 @@ async function instantiate(wasm: WasmRunOptions["wasm"], signal: AbortSignal) {
 }
 
 async function execute(options: WasmRunOptions, task: Task, machine: Machine) {
+  const { ctx, signature, raw } = invoke(options, task, machine);
+  try {
+    return machine.bridge.result(ctx, await raw, signature);
+  } catch (error) {
+    throw located(error, signature.span);
+  }
+}
+
+function invoke(options: WasmRunOptions, task: Task, machine: Machine) {
   const { entryName, args = [] } = options;
   checkCancelled(task.signal);
   const { artifact } = machine;
@@ -257,8 +318,7 @@ async function execute(options: WasmRunOptions, task: Task, machine: Machine) {
         ? prepareJsonDecoder(ctx, type)(args[i])
         : fromHost(ctx, type, args[i]),
     );
-    const raw = await ctx.execute(entryName, signature, inputs);
-    return machine.bridge.result(ctx, raw, signature);
+    return { ctx, signature, raw: ctx.execute(entryName, signature, inputs) };
   } catch (error) {
     throw located(error, signature.span);
   }

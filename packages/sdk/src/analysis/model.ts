@@ -1,0 +1,103 @@
+import type { Diagnostic, Span } from "../diagnostics.js";
+
+/** A source snapshot. All offsets are half-open UTF-16 ranges. The
+ * compiler resolves uses, overloads, visibility and member types. */
+export type Analysis = Readonly<{
+  sources: Readonly<Record<string, string>>;
+  modules: Readonly<Record<string, Module>>;
+  definitions: readonly Definition[];
+  references: readonly Reference[];
+  /** Explicit imports. A scope with a prelude additionally sees the
+   * exports of std::prelude, unless shadowed by its own bindings. */
+  imports: readonly Import[];
+  exports: Readonly<Record<string, readonly Binding[]>>;
+  /** Present only if the checker reached the requested receiver. */
+  members?: readonly ReceiverMember[];
+  diagnostics: readonly Diagnostic[];
+}>;
+
+export type Module = Readonly<{
+  name: string;
+  span: Span;
+  doc?: string;
+  prelude: boolean;
+  /** All declaration and local tokens in this file, including inline modules. */
+  definitions: readonly Definition[];
+  declarations: readonly Declaration[];
+}>;
+
+/** Declaration outlines omit bodies. Children are the members of an
+ * inline module, trait, implementation or union, in source order. */
+export type Declaration = Readonly<{
+  kind:
+    | "fn"
+    | "let"
+    | "test"
+    | "obj"
+    | "type"
+    | "mod"
+    | "trait"
+    | "impl"
+    | "requirement"
+    | "union"
+    | "variant";
+  name: string;
+  nameSpan: Span;
+  span: Span;
+  visible: boolean;
+  doc?: string;
+  element?: string;
+  /** Resolved declaration token of an alias or implementation target. */
+  target?: Span;
+  params: readonly Parameter[];
+  declarations: readonly Declaration[];
+}>;
+
+export type Parameter = Readonly<{
+  name: string;
+  label: string;
+  span: Span;
+  nameSpan: Span;
+  type: string;
+  doc?: string;
+  optional: boolean;
+  visible: boolean;
+}>;
+
+export type Definition = Readonly<{
+  name: string;
+  kind:
+    | "function"
+    | "type"
+    | "trait"
+    | "field"
+    | "parameter"
+    | "variable"
+    | "module"
+    | "method"
+    | "constant";
+  span: Span;
+  scope: Span;
+  signature: string;
+  doc?: string;
+  owner?: string;
+  static?: boolean;
+  type?: string;
+  typeDefinition?: Span;
+  exported?: boolean;
+}>;
+
+export type Reference = Readonly<{ span: Span; definition: Span }>;
+export type Binding = Readonly<{
+  name: string;
+  definition: Span;
+  module?: string;
+}>;
+export type Import = Binding & Readonly<{ scope: Span }>;
+export type ReceiverMember = Readonly<{
+  kind: "method" | "field";
+  name: string;
+  type?: string;
+  optional?: boolean;
+  declaration?: Span;
+}>;

@@ -3,6 +3,7 @@ import { join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { fingerprint, runtimeInputs } from "./inputs.mjs";
 import { strict as assert } from "node:assert";
+import { blob, concat, section, utf8 } from "@voyd-lang/lib/wasm-sections.js";
 import {
   compilerModule,
   validateRuntimeObjects,
@@ -60,6 +61,30 @@ assert.ok(
 console.log("Both Voyd runtime objects are byte-identical after self-hosting.");
 await checkFeatures({ compiler: third.module, runtime, instrumented });
 
+// Link only the front end for editor clients. Copy the trusted source
+// section, without shipping a runtime object or the backend to the editor.
+const editor = { ...request, entry: "/src/analysis.voyd" };
+const analysis = await buildWith(third.module, runtime, editor);
+const comparison = await buildWith(second.module, runtime, editor);
+assert(Buffer.from(analysis).equals(comparison), "Analyzer rebuild differs");
+const [library] = WebAssembly.Module.customSections(
+  new WebAssembly.Module(runtime),
+  "voyd.library",
+);
+const analyzer = concat([
+  analysis,
+  section(0, [blob(utf8("voyd.library")), new Uint8Array(library)]),
+]);
+const module = new WebAssembly.Module(analyzer);
+assert.deepEqual(WebAssembly.Module.imports(module), []);
+const names = new Set(
+  WebAssembly.Module.exports(module).map(({ name }) => name),
+);
+for (const name of ["init_library", "parse_file", "analyze_project"])
+  assert(names.has(name), "Missing analyzer entry " + name);
+assert(!names.has("compile"), "Analyzer unexpectedly exports the compiler");
+report("analysis", analyzer);
+
 // Keep the previous working compiler intact if a stage fails. Installed
 // packages only need the fixed point and its runtime objects.
 mkdirSync(out, { recursive: true });
@@ -80,6 +105,7 @@ if (!values.install) {
     ".json",
   );
 }
+persist("analysis", analyzer);
 persist("runtime", runtime);
 persist("runtime-instrumented", instrumented);
 persist(values.install ? "compiler" : "stage3", third.wasm);
@@ -92,6 +118,7 @@ persist(
       stage1: fingerprint(seed),
       sources: fingerprint(JSON.stringify(request)),
       compiler: fingerprint(third.wasm),
+      analysis: fingerprint(analyzer),
       runtime: fingerprint(runtime),
       instrumented: fingerprint(instrumented),
     },

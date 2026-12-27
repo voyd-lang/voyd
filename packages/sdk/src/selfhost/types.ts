@@ -1,4 +1,4 @@
-import type { Diagnostic, Span } from "@voyd-lang/compiler";
+import type { Diagnostic, Span } from "../diagnostics.js";
 import type { Operation } from "@voyd-lang/lib/abi.js";
 import type { PublicCapabilities } from "../bindings.js";
 import type { CompileResult } from "../shared.js";
@@ -35,10 +35,7 @@ export type PerformanceCost = {
   related: Span[];
 };
 
-export type SelfHostedResult = CompileResult<SelfHostedAnalysis> & {
-  /** Present on successful builds that requested explainCosts. */
-  costs?: PerformanceCost[];
-};
+export type SelfHostedResult = CompileResult<SelfHostedAnalysis>;
 
 export type SelfHostedDeclaration = {
   module: string;

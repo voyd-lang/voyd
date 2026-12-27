@@ -9,6 +9,8 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { readArtifact } from "@voyd-lang/js-host";
+import { createAnalysis } from "@voyd-lang/sdk/analysis/browser";
 import { ABI_SECTION } from "@voyd-lang/lib/abi.js";
 import { concat, wasmSections } from "@voyd-lang/lib/wasm-sections.js";
 import { formatVoydStack } from "@voyd-lang/sdk";
@@ -103,6 +105,35 @@ it("reaches an import-free fixed point from the pinned seed and a verified local
   expect(
     measured.equals(readFileSync(join(other, "runtime-instrumented.wasm"))),
   ).toBe(true);
+});
+
+it("rebuilds the import-free analyzer without a Wasm emitter or linker", () => {
+  const bytes = readFileSync(join(dir, "analysis.wasm"));
+  expect(bytes.equals(readFileSync(join(stage.other, "analysis.wasm")))).toBe(
+    true,
+  );
+  const analyzer = new WebAssembly.Module(bytes);
+  expect(WebAssembly.Module.imports(analyzer)).toEqual([]);
+  const { functions, exports, requirements } = readArtifact(analyzer);
+  expect(Object.keys(exports).sort()).toEqual([
+    "analyze_project",
+    "init_library",
+    "parse_cache_stats",
+    "parse_file",
+    "semantic_cache_stats",
+  ]);
+  expect(requirements?.analyze_project?.operations).toEqual([
+    "voyd.compiler.sources.read",
+  ]);
+  const sources = new Set(Object.values(functions).map((fn) => fn.span.file));
+  expect(sources.has("/src/semantics.voyd")).toBe(true);
+  for (const name of ["compiler", "wasm", "linker", "runtime_link", "relink"])
+    expect(sources.has("/src/" + name + ".voyd")).toBe(false);
+  const { analyze } = createAnalysis(analyzer);
+  expect(analyze({ source: "pub fn main() -> i32 = 42" }).diagnostics).toEqual(
+    [],
+  );
+  expect(() => createAnalysis(stage.module)).toThrow(/analyzer library/);
 });
 
 it("matches fresh builds after edits, failures and overlapping requests", () =>

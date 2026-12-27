@@ -38,7 +38,7 @@ pub fn attribute(decl: Decl, name: String, { key: String = "id" }) -> String
 pub obj Decl {
   kind: DeclKind, name: String, span: Span, name_span: Span, header: Span, module: String, doc: String,
   visible: bool, hidden: bool, owner: String, trait_name: String,
-  generics: Generics, params: Array<Parameter>, result: String,
+  generics: Generics, params: Array<Parameter>, result: String, result_names: Array<String>,
   row: Array<String>, explicit_row: bool, mode: ContinuationMode,
   body: Expr, attributes: Array<Attribute>
 }

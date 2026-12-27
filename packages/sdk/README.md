@@ -43,7 +43,9 @@ discovery, individual starts and results, and the final summary.
 
 ## Self-hosted compiler
 
-The SDK ships a compiler written in Voyd and two matching Wasm runtime objects. The CLI and browser playground use these by default. Load the compiler once, then use it for as many independent builds as you need.
+Node, the browser SDK, the CLI and the playground use the compiler written in Voyd. The SDK ships that compiler and two matching Wasm runtime objects. `createSdk()` returns synchronously. Its first compiler request loads the guest, and concurrent requests share that initialization. Running an existing Wasm program requires no compiler load. The browser bundle keeps the compiler bytes in a lazy chunk.
+
+To await compiler availability before your first request, use the explicit loader.
 
 ```js
 import { loadSelfHostedCompiler } from "@voyd-lang/sdk/selfhost";
@@ -57,7 +59,7 @@ if (!program.success) throw new Error(JSON.stringify(program.diagnostics));
 console.log(await program.run({ entryName: "main" })); // 42
 ```
 
-Both SDKs accept `optimizationLevel`. An explicit level takes precedence over the legacy `optimize` flag.
+Both loaders accept builds with `optimizationLevel`. An explicit level takes precedence over the legacy `optimize` flag.
 
 | Level | CLI equivalent | Result |
 | --- | --- | --- |
@@ -98,9 +100,9 @@ After a project call, `await sdk.parseCacheStats()` reports `parsed` and `reused
 
 `await sdk.semanticCacheStats()` reports the latest session's `signatures`, `reusedSignatures`, `checkedBodies`, `reusedBodies`, `invalidatedBodies`, `emitted` and `reusedEmission`. A body outside the invalidated group can still require checking if it allocates specializations or contributes other state. Emission counts refer to reachable program functions before Binaryen. Check-only calls report zero for both emission counts. Availability follows the same rules as parse statistics.
 
-Compilation, execution, inspection, sandbox, test and web server options match the SDK examples. The compiler-specific analysis data differs. A build returns a declaration index, sources and diagnostics. Use `await sdk.parse({ file, source })` for syntax and `await sdk.document(options)` for public declarations and comments. The original `createSdk()` API retains the TypeScript compiler, its parse cache and editor analysis.
+A build returns a declaration index, sources and diagnostics. Use `await sdk.parse({ file, source })` for syntax, including diagnostics for a partial file, and `await sdk.document(options)` for public declarations and comments. [Editor queries](#editor-analysis) have their own synchronous API.
 
-For in-memory builds in a browser or worker, use the browser loader. With Vite, import the published Wasm assets as URLs.
+To manage compiler asset URLs yourself in a browser or worker, use the explicit browser loader. With Vite, import the published Wasm assets as URLs.
 
 ```js
 import { loadSelfHostedCompiler } from "@voyd-lang/sdk/selfhost/browser";
@@ -170,10 +172,70 @@ entry or looking for `src/pkg.voyd` and `pkg.voyd`. Node also checks ancestor
 For source strings and file maps, disk lookup is disabled unless the caller
 supplies a source root or explicit package paths. A supplied `source` overrides
 the entry in `files`. The compiler bundles its trusted standard library and
-rejects `roots.std` overrides. By default the SDK caches parsed syntax from
-the previous build by path and content. Every compile resolves dependencies,
-checks the program and emits fresh code. Use `createSdk({ compilerCache: "none" })`
-to disable the parse cache.
+rejects `roots.std` overrides. The compiler reuses results only after validating
+current inputs and dependencies. Use `createSdk({ compilerCache: "none" })`
+to disable reuse between requests.
+
+## Editor analysis
+
+Use `@voyd-lang/sdk/analysis` for navigation and diagnostics in Node.
+Importing it synchronously reads and verifies the dedicated analyzer. The
+analyzer includes the standard library and has no Wasm backend. It does
+not execute the project. Each call returns an immutable snapshot with
+half-open UTF-16 ranges, including in CRLF and non-ASCII text.
+
+```js
+import { createAnalysisSession } from "@voyd-lang/sdk/analysis";
+
+const session = createAnalysisSession();
+const entryPath = "/src/main.voyd";
+const source = "obj Box { value: i32 }\nfn read(b: Box) -> i32 = b.value";
+const snapshot = session.analyze({
+  entryPath,
+  source,
+  memberAt: { file: entryPath, start: source.lastIndexOf("value") },
+});
+console.log(snapshot.members?.map(item => item.name)); // ["value"]
+console.log(snapshot.references.at(-1)?.definition); // declaration token
+session.clear();
+```
+
+The [source model](src/analysis/model.ts) exposes modules, declaration outlines,
+definitions, inferred signatures, scope ranges, resolved references, imports,
+exports and diagnostics. A file module uses an empty range at offset zero.
+Pass the start of a member token to inspect its receiver. An unresolved call
+can contribute candidates. Inspect diagnostics before applying an edit.
+
+Use `analyze(options)` for a fresh check or keep one session per workspace.
+`session.stats()` reports module and body reuse when a cached guest is idle.
+`clear()` releases the previous project. Supply `files` for an in-memory tree,
+or `entryPath`, `sourceRoot` and a synchronous `readFile(path)` for an overlay.
+An absent path returns `undefined`. A synchronous `resolvePackage(name)` can
+supply package roots. The next request probes the new reader again.
+
+Browser tools can await a trusted analyzer URL once, then query synchronously.
+With a precompiled `WebAssembly.Module`, call `createAnalysis(module)` on the
+same entry point. Put large checks in a worker.
+
+```js
+import { loadAnalysis } from "@voyd-lang/sdk/analysis/browser";
+import url from "@voyd-lang/sdk/selfhost/analysis.wasm?url";
+
+const editor = await loadAnalysis(url);
+const session = editor.createAnalysisSession();
+console.log(session.analyze({ source: "fn answer() = 42" }).diagnostics); // []
+```
+
+### Migrating tools
+
+| Earlier use | Current API |
+| --- | --- |
+| `@voyd-lang/compiler/analysis.js` or `result.analysis.definitions` | Import `analyze`, `createAnalysisSession`, `bundledSources` and editor types from `@voyd-lang/sdk/analysis`. Build summaries use a smaller model. |
+| TypeScript parser nodes | Use the [Voyd syntax result](src/selfhost/types.ts). The Node analysis entry and `@voyd-lang/sdk/compiler` expose synchronous `parse`, which throws `ParseError` with a `diagnostic` on failure. `sdk.parse` and the browser `parse` helper return promises with syntax and diagnostics. |
+| Direct compiler exports | `@voyd-lang/sdk/compiler` offers async `compile` and synchronous editor helpers. Use `await sdk.analyze(options)` for the checked program view or `await sdk.check(options)` for a build summary. |
+| `capabilityDeclarations` and `publicExternals` from `sdk/bindings` | Read `result.capabilities` and `result.external.declarations` on a successful compilation. |
+| `createDocumentationModel({ analysis, ... })` | Use `(await sdk.document(options)).model` or `(await generateDocumentation(options)).model`. The HTML and JSON renderers accept that model. |
+| `compiler: "bootstrap"` or `--compiler bootstrap` | Omit the selector for the packaged compiler. Use a trusted stage path to select a specific build. |
 
 ## Browser and Deno
 
@@ -377,9 +439,8 @@ The [CLI](https://github.com/voyd-lang/voyd/blob/main/apps/cli/README.md) uses t
   `{ entryPath, format: "html" }` or `{ entryPath, format: "json" }` and
   inspect `diagnostics` before publishing `content`. A directory entry
   selects `pkg.voyd` or `main.voyd` in that directory or its `src` child.
-  It uses the self-hosted compiler. Set `compiler` to a trusted Wasm stage
-  path or `"bootstrap"` to select the TypeScript seed.
-- `@voyd-lang/sdk/compiler` exposes the compiler's parser, analyzer and emitter.
+  Set `compiler` to a trusted Wasm stage path to override the packaged compiler.
+- `@voyd-lang/sdk/compiler` offers the [direct helpers](#migrating-tools).
   `@voyd-lang/sdk/js-host` exposes the Wasm host, clock implementations and
   package adapter constructors.
 
@@ -387,7 +448,7 @@ The [CLI](https://github.com/voyd-lang/voyd/blob/main/apps/cli/README.md) uses t
 
 After `npm ci`, run `npm run test:distributions` at the repository root to
 build and install the Voyd tarballs in a temporary project. The check uses
-the installed CLI, Markdown provider, SDK entry points, TypeScript declarations
+the installed CLI, language server, Markdown provider, SDK entry points, TypeScript declarations
 and Vite development and production builds. Run
 `VOYD_BROWSER_TEST=1 npm run test:distributions` to execute the production
 bundle in a fresh Chrome profile as well. Set `VOYD_BROWSER` to the path of a

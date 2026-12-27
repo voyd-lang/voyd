@@ -1,0 +1,353 @@
+{
+  "node": "v26.15.1",
+  "v8": "14.6.202.34-node.59",
+  "analyzer": "94869407d9a5978f75d36771c9842605e587eea045f8af9c70c7368f2ff0d051",
+  "typescript": {
+    "latency": [
+      {
+        "modules": 501,
+        "functionsPerLeaf": 1,
+        "edits": 5,
+        "initialMs": 51.658874999999995,
+        "medianCleanMs": 27.326833000000022,
+        "medianPostEditMs": 15.694499999999977,
+        "medianHoverMs": 0.9244579999999587,
+        "speedup": 1.7411725763802646,
+        "peakRssMiB": 243.640625
+      },
+      {
+        "modules": 501,
+        "functionsPerLeaf": 85,
+        "edits": 5,
+        "initialMs": 401.516958,
+        "medianCleanMs": 346.77154100000007,
+        "medianPostEditMs": 170.77700000000004,
+        "medianHoverMs": 2.9031660000000556,
+        "speedup": 2.030551778049737,
+        "peakRssMiB": 1094.203125
+      },
+      {
+        "modules": 1101,
+        "functionsPerLeaf": 90,
+        "edits": 5,
+        "initialMs": 864.1291659999999,
+        "medianCleanMs": 824.7003750000001,
+        "medianPostEditMs": 456.94391700000006,
+        "medianHoverMs": 6.786291999999776,
+        "speedup": 1.8048174936093964,
+        "peakRssMiB": 2630.25
+      }
+    ],
+    "retained": [
+      {
+        "modules": 501,
+        "functionsPerLeaf": 1,
+        "before": {
+          "heapUsed": 14059736,
+          "external": 5005553,
+          "arrayBuffers": 2241687,
+          "rss": 97239040
+        },
+        "first": {
+          "heapUsed": 24372448,
+          "external": 5036948,
+          "arrayBuffers": 2241687,
+          "rss": 134201344
+        },
+        "after": [
+          {
+            "edits": 5,
+            "heapUsed": 24680552,
+            "external": 5036948,
+            "arrayBuffers": 2241687,
+            "rss": 205176832
+          },
+          {
+            "edits": 10,
+            "heapUsed": 24786408,
+            "external": 5036948,
+            "arrayBuffers": 2241687,
+            "rss": 206209024
+          },
+          {
+            "edits": 15,
+            "heapUsed": 24799960,
+            "external": 5036948,
+            "arrayBuffers": 2241687,
+            "rss": 206323712
+          }
+        ],
+        "closed": {
+          "heapUsed": 16035136,
+          "external": 5036948,
+          "arrayBuffers": 2241687,
+          "rss": 205733888
+        }
+      },
+      {
+        "modules": 501,
+        "functionsPerLeaf": 85,
+        "before": {
+          "heapUsed": 15727024,
+          "external": 5005553,
+          "arrayBuffers": 2241687,
+          "rss": 103858176
+        },
+        "first": {
+          "heapUsed": 101619448,
+          "external": 5036948,
+          "arrayBuffers": 2241687,
+          "rss": 361725952
+        },
+        "after": [
+          {
+            "edits": 5,
+            "heapUsed": 101937152,
+            "external": 5036948,
+            "arrayBuffers": 2241687,
+            "rss": 572571648
+          },
+          {
+            "edits": 10,
+            "heapUsed": 102099672,
+            "external": 5036948,
+            "arrayBuffers": 2241687,
+            "rss": 578060288
+          },
+          {
+            "edits": 15,
+            "heapUsed": 100492864,
+            "external": 5031967,
+            "arrayBuffers": 2241687,
+            "rss": 577486848
+          }
+        ],
+        "closed": {
+          "heapUsed": 16084576,
+          "external": 5031967,
+          "arrayBuffers": 2241687,
+          "rss": 574717952
+        }
+      },
+      {
+        "modules": 1101,
+        "functionsPerLeaf": 90,
+        "before": {
+          "heapUsed": 18202200,
+          "external": 5005553,
+          "arrayBuffers": 2241687,
+          "rss": 106987520
+        },
+        "first": {
+          "heapUsed": 212243240,
+          "external": 5036948,
+          "arrayBuffers": 2241687,
+          "rss": 614809600
+        },
+        "after": [
+          {
+            "edits": 5,
+            "heapUsed": 212463904,
+            "external": 5036948,
+            "arrayBuffers": 2241687,
+            "rss": 1110212608
+          },
+          {
+            "edits": 10,
+            "heapUsed": 212681728,
+            "external": 5036948,
+            "arrayBuffers": 2241687,
+            "rss": 1106837504
+          },
+          {
+            "edits": 15,
+            "heapUsed": 211083720,
+            "external": 5031967,
+            "arrayBuffers": 2241687,
+            "rss": 1108426752
+          }
+        ],
+        "closed": {
+          "heapUsed": 18597136,
+          "external": 5031967,
+          "arrayBuffers": 2241687,
+          "rss": 1102446592
+        }
+      }
+    ]
+  },
+  "voyd": {
+    "latency": [
+      {
+        "modules": 501,
+        "functionsPerLeaf": 1,
+        "edits": 5,
+        "initialMs": 87.180375,
+        "medianCleanMs": 47.87549999999999,
+        "medianPostEditMs": 10.408166999999992,
+        "medianHoverMs": 0.10958300000004328,
+        "speedup": 4.599801290659539,
+        "peakRssMiB": 264.09375
+      },
+      {
+        "modules": 501,
+        "functionsPerLeaf": 85,
+        "edits": 5,
+        "initialMs": 703.961667,
+        "medianCleanMs": 593.6968750000001,
+        "medianPostEditMs": 15.47708300000022,
+        "medianHoverMs": 0.20116700000016863,
+        "speedup": 38.35973968738112,
+        "peakRssMiB": 1479.40625
+      },
+      {
+        "modules": 1101,
+        "functionsPerLeaf": 90,
+        "edits": 5,
+        "initialMs": 1545.067875,
+        "medianCleanMs": 1471.6490419999996,
+        "medianPostEditMs": 32.85387499999979,
+        "medianHoverMs": 0.2349580000009155,
+        "speedup": 44.79377370249351,
+        "peakRssMiB": 2823
+      }
+    ],
+    "retained": [
+      {
+        "modules": 501,
+        "functionsPerLeaf": 1,
+        "before": {
+          "heapUsed": 13707768,
+          "external": 5114826,
+          "arrayBuffers": 2241904,
+          "rss": 107528192
+        },
+        "first": {
+          "heapUsed": 25631600,
+          "external": 5146229,
+          "arrayBuffers": 2241912,
+          "rss": 157253632
+        },
+        "after": [
+          {
+            "edits": 5,
+            "heapUsed": 25803080,
+            "external": 5146229,
+            "arrayBuffers": 2241912,
+            "rss": 191381504
+          },
+          {
+            "edits": 10,
+            "heapUsed": 26324400,
+            "external": 5146229,
+            "arrayBuffers": 2241912,
+            "rss": 193724416
+          },
+          {
+            "edits": 15,
+            "heapUsed": 26021040,
+            "external": 5146229,
+            "arrayBuffers": 2241912,
+            "rss": 197378048
+          }
+        ],
+        "closed": {
+          "heapUsed": 16346448,
+          "external": 5146221,
+          "arrayBuffers": 2241904,
+          "rss": 197378048
+        }
+      },
+      {
+        "modules": 501,
+        "functionsPerLeaf": 85,
+        "before": {
+          "heapUsed": 15374280,
+          "external": 5114826,
+          "arrayBuffers": 2241904,
+          "rss": 113999872
+        },
+        "first": {
+          "heapUsed": 202565304,
+          "external": 5146229,
+          "arrayBuffers": 2241912,
+          "rss": 527859712
+        },
+        "after": [
+          {
+            "edits": 5,
+            "heapUsed": 202805808,
+            "external": 5146229,
+            "arrayBuffers": 2241912,
+            "rss": 519487488
+          },
+          {
+            "edits": 10,
+            "heapUsed": 203116248,
+            "external": 5146229,
+            "arrayBuffers": 2241912,
+            "rss": 515932160
+          },
+          {
+            "edits": 15,
+            "heapUsed": 203315672,
+            "external": 5146229,
+            "arrayBuffers": 2241912,
+            "rss": 517750784
+          }
+        ],
+        "closed": {
+          "heapUsed": 21945224,
+          "external": 5146221,
+          "arrayBuffers": 2241904,
+          "rss": 506970112
+        }
+      },
+      {
+        "modules": 1101,
+        "functionsPerLeaf": 90,
+        "before": {
+          "heapUsed": 17848776,
+          "external": 5114826,
+          "arrayBuffers": 2241904,
+          "rss": 119128064
+        },
+        "first": {
+          "heapUsed": 461522912,
+          "external": 5146229,
+          "arrayBuffers": 2241912,
+          "rss": 982237184
+        },
+        "after": [
+          {
+            "edits": 5,
+            "heapUsed": 461800896,
+            "external": 5146229,
+            "arrayBuffers": 2241912,
+            "rss": 985153536
+          },
+          {
+            "edits": 10,
+            "heapUsed": 462182304,
+            "external": 5146229,
+            "arrayBuffers": 2241912,
+            "rss": 985956352
+          },
+          {
+            "edits": 15,
+            "heapUsed": 462426408,
+            "external": 5146229,
+            "arrayBuffers": 2241912,
+            "rss": 986775552
+          }
+        ],
+        "closed": {
+          "heapUsed": 36987408,
+          "external": 5146221,
+          "arrayBuffers": 2241904,
+          "rss": 953434112
+        }
+      }
+    ]
+  }
+}

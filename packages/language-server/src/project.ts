@@ -3,11 +3,12 @@ import {
   analyze,
   bundledSources,
   type Analysis,
-  type CompileOptions,
+  type AnalysisOptions,
+  type AnalysisSession,
   type Definition,
   type Module,
   type Span,
-} from "@voyd-lang/compiler/analysis.js";
+} from "@voyd-lang/sdk/analysis";
 import {
   createPackageResolver,
   createSourceReader,
@@ -18,7 +19,7 @@ import {
   type Diagnostic,
   type Position,
   type Range,
-} from "vscode-languageserver/lib/node/main.js";
+} from "vscode-languageserver/node";
 import { TextDocument } from "vscode-languageserver-textdocument";
 import { URI } from "vscode-uri";
 
@@ -26,8 +27,8 @@ export type ProjectOptions = {
   entryPath: string;
   openDocuments?: ReadonlyMap<string, string>;
   roots?: { src?: string; pkgDirs?: readonly string[] };
-  parseCache?: CompileOptions["parseCache"];
-  memberAt?: CompileOptions["memberAt"];
+  session?: AnalysisSession;
+  memberAt?: AnalysisOptions["memberAt"];
 };
 
 export type ProjectAnalysis = Pick<
@@ -50,7 +51,7 @@ export type ProjectAnalysis = Pick<
   isEditable: (file: string) => boolean;
   withSources: (
     updates: ReadonlyMap<string, string>,
-    memberAt?: CompileOptions["memberAt"],
+    memberAt?: AnalysisOptions["memberAt"],
   ) => ProjectAnalysis;
 };
 
@@ -97,7 +98,7 @@ export function analyzeProject(options: ProjectOptions): ProjectAnalysis {
     exports,
     modules,
     diagnostics,
-  } = analyze({
+  } = (options.session?.analyze ?? analyze)({
     entryPath,
     sourceRoot,
     readFile,
@@ -106,11 +107,11 @@ export function analyzeProject(options: ProjectOptions): ProjectAnalysis {
       if (dir) packages.push(dir);
       return dir;
     },
-    parseCache: options.parseCache,
     memberAt: options.memberAt,
     includeTests: true,
   });
   const documents = projectDocuments(modules, sources);
+  let byDeclaration: ReadonlyMap<string, Definition> | undefined;
   return {
     entryPath,
     sourceRoot,
@@ -124,13 +125,17 @@ export function analyzeProject(options: ProjectOptions): ProjectAnalysis {
     exports,
     modules,
     diagnostics,
-    byDeclaration: declarationIndex(definitions, modules),
+    get byDeclaration() {
+      return (byDeclaration ??= declarationIndex(modules));
+    },
     diagnosticsByUri: projectDiagnostics(diagnostics, documents),
     isEditable: (file) =>
       file.startsWith(sourceRoot + "/") && !packageRoot(file),
     withSources: (updates, memberAt) =>
       analyzeProject({
         ...options,
+        // Recovery and rename are isolated from the live workspace.
+        session: undefined,
         memberAt,
         openDocuments: new Map([...openDocuments, ...updates]),
       }),
@@ -151,31 +156,46 @@ function projectDocuments(
   return documents;
 }
 
-function declarationIndex(
-  definitions: Definition[],
-  modules: Analysis["modules"],
-) {
+// Build token lookups only for files visited by a query. The editor
+// can reuse the exact same immutable module after a change elsewhere.
+const indexes = new WeakMap<Module, ReadonlyMap<string, Definition>>();
+
+export function definitionFor(analysis: ProjectAnalysis, span: Span) {
+  const module = analysis.modules[span.file];
+  return module && fileIndex(module).get(spanKey(span));
+}
+
+function fileIndex(mod: Module) {
+  const cached = indexes.get(mod);
+  if (cached) return cached;
   const byDeclaration = new Map<string, Definition>();
-  for (const definition of definitions)
+  for (const definition of mod.definitions)
     byDeclaration.set(spanKey(definition.span), definition);
-  for (const [file, mod] of Object.entries(modules)) {
-    // File modules are anchored at offset zero, without a declaration token.
-    const span = { file, start: 0, end: 0 };
-    const leaf = file.split(/::|\//).at(-1)!;
-    const name =
-      leaf === "pkg.voyd"
-        ? path.basename(path.dirname(file))
-        : leaf.replace(/\.voyd$/, "");
-    byDeclaration.set(spanKey(span), {
-      name,
-      span,
-      kind: "module",
-      scope: mod.span,
-      signature: "mod " + name,
-      doc: mod.doc,
-    });
-  }
+  const file = mod.span.file;
+  // File modules are anchored at offset zero, without a declaration token.
+  const span = { file, start: 0, end: 0 };
+  const leaf = file.split(/::|\//).at(-1)!;
+  const name =
+    leaf === "pkg.voyd"
+      ? path.basename(path.dirname(file))
+      : leaf.replace(/\.voyd$/, "");
+  byDeclaration.set(spanKey(span), {
+    name,
+    span,
+    kind: "module",
+    scope: mod.span,
+    signature: "mod " + name,
+    doc: mod.doc,
+  });
+  indexes.set(mod, byDeclaration);
   return byDeclaration;
+}
+
+function declarationIndex(modules: Analysis["modules"]) {
+  const index = new Map<string, Definition>();
+  for (const mod of Object.values(modules))
+    for (const [key, definition] of fileIndex(mod)) index.set(key, definition);
+  return index;
 }
 
 function projectDiagnostics(
@@ -237,7 +257,7 @@ export const spanKey = (span: Span) =>
 export const covers = (span: Span, file: string, offset: number) =>
   span.file === file && span.start <= offset && offset <= span.end;
 
-// The compiler reuses a parsed module only for byte-identical content.
+// A reused module belongs to the same immutable source snapshot.
 // Its lifetime also bounds the cache of UTF-16 line offsets.
 const snapshots = new WeakMap<Module, TextDocument>();
 

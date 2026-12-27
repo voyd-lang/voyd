@@ -15,6 +15,7 @@ use src::modules::{ declarations, resolve, type_index }
 use src::names::{
   after, base_name, decode_label, encode_label, field_key, leaf, parent, substitute, type_args
 }
+use src::observations::resolved_call
 use src::parser::empty_decl
 use src::relations::{ infer_bounds, parents, pattern }
 use src::selection::{ Candidate, bind_arguments, potential }
@@ -45,6 +46,8 @@ pub fn function_value(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
     let declaration = declaration_id(index)
     let decl = graph.declarations.at(index)
     if decl.kind is DeclKind::Constant:
+      if w.trace.active:
+        resolved_call(~w, e, index: index)
       visibility(~w.types, decl, module: b.module, span: e.span)
       let target = register(~w, declaration, bindings: Dict<String, String>())
       let result = result_type(~w, target)
@@ -112,10 +115,14 @@ pub fn function_value(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
         if decl.kind is DeclKind::Requirement:
           selected["$self"] = receiver
   if id < 0:
-    let code = if ids.len() == 0 then: DiagnosticCode::Resolve {} else: DiagnosticCode::Overload {}
-    fail(~w.types, e.span, code: code, message: "Cannot resolve a unique function or constant " + e.name + " in this scope")
+    if ids.is_empty():
+      fail(~w.types, e.span, code: DiagnosticCode::Resolve {}, message: "Unknown name " + e.name + " in this scope")
+    else:
+      fail(~w.types, e.span, code: DiagnosticCode::Overload {}, message: "Cannot resolve a unique function or constant " + e.name + " in this scope")
     return dead(e.span)
   let chosen = graph.declarations.at(id)
+  if w.trace.active:
+    resolved_call(~w, e, index: id)
   visibility(~w.types, chosen, module: b.module, span: e.span)
   check_bounds(~w.types, chosen, span: e.span, bindings: selected)
   if w.types.diagnostics.len() > 0:

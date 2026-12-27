@@ -1,0 +1,42 @@
+//! Standalone editor front end. This entry only reaches the loader,
+//! parser and checker. The SDK supplies the verified library once.
+use src::diagnostics::is_error
+use src::editor_index::{ Index, editor_index }
+use src::editor_loader::editor_project
+use src::editor_tokens::same_locations
+use src::incremental::{ Settings, Stats, last_stats, update_analysis }
+use src::loader::{ Sources, parse_stats }
+use src::module_syntax::ParseStats
+use src::modules::Request
+use src::parser::parse
+use src::source::{ SourceFile, Span }
+use src::syntax::{ Parsed, parsed_file }
+
+let library = Ref(Array<SourceFile>())
+let indexed = Ref(Array<SourceFile>())
+
+pub fn init_library(files: Array<SourceFile>) -> void
+  library.update() do(~slot):
+    slot = files
+
+pub fn parse_file(input: SourceFile) -> Parsed
+  parsed_file(parse(input, module: "src").parsed)
+
+pub fn parse_cache_stats() -> ParseStats = parse_stats()
+pub fn semantic_cache_stats() -> Stats = last_stats()
+
+pub obj Options {
+  workspace: bool, all_tests: bool, changes: bool, member: Span
+}
+
+pub fn analyze_project(request: Request, options: Options): Sources -> Index
+  let files = library.get()
+  let loaded = editor_project(request, files, workspace: options.workspace)
+  let graph = loaded.graph
+  let settings = Settings { include_tests: request.include_tests, all_tests: options.all_tests, fold_literals: false, editor: options.member }
+  let update = update_analysis(graph, settings, revision: loaded.revision)
+  let delta = options.changes and update.local and same_locations(indexed.get(), graph.sources)
+  let issues = update.analysis.diagnostics
+  indexed.update() do(~sources):
+    sources = if issues.is_empty() or not is_error(issues.at(0)) then: graph.sources else: []
+  editor_index(loaded, update, delta: delta, changes: options.changes)

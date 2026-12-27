@@ -9,7 +9,7 @@ type Sources = Analysis["sources"];
 export class InvocationFailure extends Error {
   constructor(
     cause: unknown,
-    readonly sources: Sources,
+    readonly sources: Sources | undefined,
     readonly wasm: Uint8Array,
   ) {
     super("Voyd execution failed", { cause });

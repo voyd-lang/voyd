@@ -13,7 +13,7 @@
   },
   "publisher": "voyd-lang",
   "engines": {
-    "vscode": "^1.74.0"
+    "vscode": "^1.88.0"
   },
   "main": "./dist/extension.js",
   "capabilities": {

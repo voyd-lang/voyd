@@ -1,14 +1,15 @@
-import type { Definition, Span } from "@voyd-lang/compiler/analysis.js";
+import type { Definition, Span } from "@voyd-lang/sdk/analysis";
 import type {
   Hover,
   Location,
   Range,
   TextEdit,
   WorkspaceEdit,
-} from "vscode-languageserver/lib/node/main.js";
+} from "vscode-languageserver/node";
 import { TextDocument } from "vscode-languageserver-textdocument";
 import {
   covers,
+  definitionFor,
   spanKey,
   toFilePath,
   toRange,
@@ -17,10 +18,7 @@ import {
 } from "./project.js";
 
 type Occurrence = { span: Span; definition: Definition };
-type Navigation = {
-  byFile: Map<string, Occurrence[]>;
-  bySymbol: Map<string, Map<string, Span>>;
-};
+type Site = { span: Span; definition: Span };
 
 export function definitionsAtPosition(request: Cursor): Location[] {
   const cursor = readableCursor(request);
@@ -164,9 +162,12 @@ function symbolAt({ analysis, position, uri }: Cursor): Occurrence | undefined {
   const doc = analysis.documents.get(file);
   if (!doc) return;
   const offset = doc.offsetAt(position);
-  return navigation(analysis)
-    .byFile.get(file)
-    ?.find(({ span }) => covers(span, file, offset));
+  const site = sites(analysis, file).find(({ span }) =>
+    covers(span, file, offset),
+  );
+  if (!site) return;
+  const definition = definitionFor(analysis, site.definition);
+  return definition && { span: site.span, definition };
 }
 
 // While a member name is missing the parser cannot return this file's tree.
@@ -195,53 +196,39 @@ function readableCursor(cursor: Cursor): Cursor {
   return { ...cursor, analysis: candidate };
 }
 
-// Navigation is built only on the first request for each immutable analysis.
-const indexes = new WeakMap<ProjectAnalysis, Navigation>();
+// A hover needs the touched file and its single target, even if a
+// thousand other imports occur before the requested name.
+const indexes = new WeakMap<ProjectAnalysis, Map<string, Site[]>>();
+
+function sites(analysis: ProjectAnalysis, file: string) {
+  let files = indexes.get(analysis);
+  if (!files) indexes.set(analysis, (files = new Map()));
+  const existing = files.get(file);
+  if (existing) return existing;
+  const items: Site[] = (analysis.modules[file]?.definitions ?? []).map(
+    ({ span }) => ({ span, definition: span }),
+  );
+  for (const reference of analysis.references)
+    if (reference.span.file === file) items.push(reference);
+  // Prefer narrow name tokens over enclosing type and invocation spans.
+  items.sort((a, b) => a.span.end - a.span.start - (b.span.end - b.span.start));
+  files.set(file, items);
+  return items;
+}
 
 function occurrences(
   analysis: ProjectAnalysis,
   definition: Definition,
 ): Span[] {
-  const references = navigation(analysis).bySymbol.get(
-    spanKey(definition.span),
-  );
-  return [definition.span, ...(references?.values() ?? [])];
-}
-
-function navigation(analysis: ProjectAnalysis): Navigation {
-  const existing = indexes.get(analysis);
-  if (existing) return existing;
-  const index: Navigation = { byFile: new Map(), bySymbol: new Map() };
-  const add = (span: Span, definition: Definition) => {
-    const file = index.byFile.get(span.file) ?? [];
-    file.push({ span, definition });
-    index.byFile.set(span.file, file);
-  };
-  analysis.definitions.forEach((definition) =>
-    add(definition.span, definition),
-  );
-  for (const { span, definition: target } of analysis.references) {
-    const symbol = spanKey(target);
-    const definition = analysis.byDeclaration.get(symbol);
+  const token = definition.span;
+  const result = [token];
+  for (const { span, definition: target } of analysis.references)
     if (
-      !definition ||
-      !analysis.documents.has(span.file) ||
-      !analysis.documents.has(target.file)
+      target.file === token.file &&
+      target.start === token.start &&
+      target.end === token.end &&
+      analysis.documents.has(span.file)
     )
-      continue;
-    const refs = index.bySymbol.get(symbol) ?? new Map<string, Span>();
-    const key = spanKey(span);
-    if (key === symbol || refs.has(key)) continue;
-    refs.set(key, span);
-    index.bySymbol.set(symbol, refs);
-    add(span, definition);
-  }
-  // Prefer narrow name tokens over enclosing type and invocation spans.
-  index.byFile.forEach((items) =>
-    items.sort(
-      (a, b) => a.span.end - a.span.start - (b.span.end - b.span.start),
-    ),
-  );
-  indexes.set(analysis, index);
-  return index;
+      result.push(span);
+  return result;
 }

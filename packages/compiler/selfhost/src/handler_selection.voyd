@@ -5,6 +5,7 @@ use src::diagnostics::DiagnosticCode
 use src::inference::{ has_unknown, infer_from }
 use src::kinds::{ DeclKind, TypeKind }
 use src::names::{ base_name, bind_names, leaf, parent }
+use src::observations::resolved_call
 use src::relations::bounded
 use src::source::{ Span, has_name }
 use src::tree::{ Decl, Expr }
@@ -23,6 +24,8 @@ pub fn select_clauses(~w: World, b: Body, { e: Expr }) -> Array<Clause>
       fail(~w.types, arm.span, code: DiagnosticCode::Effect {}, message: "Ambiguous handler for " + arm.name + ". Add parameter types")
       return []
     let choice = choices.at(0)
+    if w.trace.active:
+      resolved_call(~w, arm, index: choice.index)
     let decl = w.types.graph.declarations.at(choice.index)
     for previous in arms:
       if overlaps(previous, choice, decl: decl):

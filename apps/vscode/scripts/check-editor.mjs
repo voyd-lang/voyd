@@ -52,7 +52,9 @@ try {
       name: "editor-check",
       publisher: "voyd-lang",
       version: "1.0.0",
-      engines: { vscode: "^1.74.0" },
+      engines: JSON.parse(
+        readFileSync(join(import.meta.dirname, "../package.json"), "utf8"),
+      ).engines,
     }),
   );
   writeFileSync(

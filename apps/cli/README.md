@@ -39,7 +39,7 @@ An emitted operation runs if control reaches the site. A possible copy depends o
 
 Source commands use the self-hosted Voyd compiler. In a checkout, `node apps/cli/bin/vt.js` rebuilds it when needed. Installed commands use the version packaged with the SDK. `--runtime` selects the host that runs the resulting program.
 
-Use `--compiler build/selfhost/stage3.wasm` to select a trusted compiler with its matching `runtime.wasm` and `runtime-instrumented.wasm` in the same directory. Use `--compiler bootstrap` for the TypeScript seed. `doc` also uses the selected compiler for public signatures and comments.
+Use `--compiler build/selfhost/stage3.wasm` to select a trusted compiler with its matching `runtime.wasm` and `runtime-instrumented.wasm` in the same directory. The former `--compiler bootstrap` option has been retired. To test the pinned seed in a checkout, use `--compiler packages/compiler/selfhost/seed/v1/compiler.wasm`. `doc` also uses the selected compiler for public signatures and comments.
 
 ## Choosing grants
 

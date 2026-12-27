@@ -116,7 +116,7 @@ fn bind_use(~g: Graph, d: Decl) -> i32
       return -1
   bind(~g, d, name: d.name, target: target)
 
-fn namespace(g: Graph, scope: String) -> String
+pub fn namespace(g: Graph, scope: String) -> String
   base_name(qualified_owner(g, scope))
 
 fn qualified_owner(g: Graph, scope: String) -> String

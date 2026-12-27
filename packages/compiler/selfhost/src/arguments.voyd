@@ -157,4 +157,4 @@ pub fn as_record(e: Expr) -> Expr
   while i < e.items.len():
     items.push(e.items.at(i))
     i += 1
-  node(ExprKind::Record {}, e.span, name: e.items.at(0).name, items: items, labels: e.labels)
+  node(ExprKind::Record {}, e.span, name: e.items.at(0).name, items: items, labels: e.labels, label_spans: e.label_spans)

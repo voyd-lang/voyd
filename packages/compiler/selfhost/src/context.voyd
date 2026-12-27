@@ -2,6 +2,7 @@ use src::flow::{ Flow, empty_flow }
 use src::ids::{ DeclarationId, FunctionId, LocalSlot, function_id, local_slot }
 use src::kinds::{ ExprKind, InstructionKind }
 use src::names::{ base_name, includes_type, scalar, type_args }
+use src::observations::{ Trace, record_local }
 use src::source::{ Span, decimal, has_name }
 use src::specializations::{ Specializations, remember_function, specialized }
 use src::tree::{ Decl, Expr, Parameter }
@@ -11,7 +12,9 @@ use src::view::{ DispatchTable, TestInfo }
 
 pub obj Boundary { active: bool, borrowed: bool, result: String, loop: bool }
 
-pub fn local_scope() -> Boundary = Boundary { active: false, borrowed: false, result: "", loop: false }
+let plain_boundary = Boundary { active: false, borrowed: false, result: "", loop: false }
+
+pub fn local_scope() -> Boundary = plain_boundary
 
 pub fn return_type(b: Body) -> String = if b.boundary.active then: b.boundary.result else: b.result
 
@@ -48,6 +51,7 @@ pub obj Prompt {
 }
 
 pub obj World {
+  trace: Trace,
   types: Types, targets: Array<Target>, monomorphic: Dict<i32, i32>, instances: Specializations<FunctionId>,
   codec_indices: Dict<String, i32>,
   parents: Array<i32>, current: i32, hinting: bool,
@@ -199,6 +203,8 @@ pub fn declare_local(~w: World, ~body: Body, {
           break
   if closure or not body.flow.handlers.is_empty():
     body.flow.sources[slot.index] = initial
+  if w.trace.active:
+    record_local(~w, name, ty: ty, span: span, mutable: mutable, parameter: false, source: value.span)
   body.vars.push(Local { name, ty, slot: slot.index, mutable, span })
   set_slot(slot, initial)
 

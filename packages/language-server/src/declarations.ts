@@ -1,10 +1,10 @@
-import type { Module, Span } from "@voyd-lang/compiler/analysis.js";
+import type { Module, Span } from "@voyd-lang/sdk/analysis";
 import { spanKey, type ProjectAnalysis } from "./project.js";
 
 export type Declaration = Module["declarations"][number];
 
-// Exports point at whole declarations. Definitions point at their tokens.
-// Index both locations on demand, keeping the index with the parsed source.
+// A method's implementation carries its resolved target declaration.
+// Keep the lookup index with the immutable declaration outline.
 const declarations = new WeakMap<Module, Map<string, Declaration>>();
 
 export function declarationAt(
@@ -17,15 +17,14 @@ export function declarationAt(
   if (saved) return saved.get(spanKey(span));
   const index = new Map<string, Declaration>();
   const visit = (decl: Declaration) => {
-    if (decl.kind === "use") return;
     if (decl.kind === "impl") {
-      for (const method of decl.methods)
+      for (const method of decl.declarations)
         index.set(spanKey(method.nameSpan ?? method.span), decl);
       return;
     }
     index.set(spanKey(decl.span), decl);
     if (decl.nameSpan) index.set(spanKey(decl.nameSpan), decl);
-    if (decl.kind === "mod") decl.declarations.forEach(visit);
+    decl.declarations.forEach(visit);
   };
   ast.declarations.forEach(visit);
   declarations.set(ast, index);

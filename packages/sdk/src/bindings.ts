@@ -103,17 +103,6 @@ export type CapabilityDeclaration = {
   }[];
 };
 
-export function publicExternals(
-  analysis: CompileSuccessResult["analysis"],
-  functions: VoydExternalFunctionContract[],
-) {
-  const ids = new Set<string>();
-  for (const fn of analysis.view?.functions ?? []) {
-    if (fn.exportedExternal) ids.add(fn.exportedExternal);
-  }
-  return selectExternals(ids, functions);
-}
-
 export function selectExternals(
   ids: ReadonlySet<string>,
   functions: VoydExternalFunctionContract[],
@@ -125,19 +114,16 @@ export function selectExternals(
 
 /** Bind from public declarations, including unused methods. Never infer a
  * provider's interface from the subset of operations used by a caller. */
-export function capabilityDeclarations({
-  analysis,
-  artifact,
-}: Pick<
-  CompileSuccessResult,
-  "analysis" | "artifact"
->): CapabilityDeclaration[] {
-  return bindCapabilities(analysis.view?.capabilities ?? [], artifact);
-}
-
-export type PublicCapabilities = NonNullable<
-  NonNullable<CompileSuccessResult["analysis"]["view"]>["capabilities"]
->;
+export type PublicCapabilities = {
+  name: string;
+  id: string;
+  unsupported: string[];
+  operations: {
+    name: string;
+    arguments: string[];
+    operation: import("@voyd-lang/lib/abi.js").Operation;
+  }[];
+}[];
 
 export function bindCapabilities(
   capabilities: PublicCapabilities,

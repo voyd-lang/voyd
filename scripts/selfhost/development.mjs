@@ -16,6 +16,7 @@ export function developmentCompiler() {
     if (!matches(path, build.compiler)) continue;
     const sibling = (name) => join(dirname(path), name);
     if (
+      !matches(sibling("analysis.wasm"), build.analysis) ||
       !matches(sibling("runtime.wasm"), build.runtime) ||
       !matches(sibling("runtime-instrumented.wasm"), build.instrumented)
     )

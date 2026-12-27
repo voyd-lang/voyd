@@ -36,6 +36,19 @@
       "import": "./dist/component.js",
       "default": "./dist/component.js"
     },
+    "./analysis": {
+      "types": "./dist/analysis.d.ts",
+      "voyd-source": "./src/analysis.ts",
+      "import": "./dist/analysis.js",
+      "default": "./dist/analysis.js"
+    },
+    "./analysis/browser": {
+      "types": "./dist/analysis/browser.d.ts",
+      "voyd-source": "./src/analysis/browser.ts",
+      "import": "./dist/analysis/browser.js",
+      "default": "./dist/analysis/browser.js"
+    },
+    "./selfhost/analysis.wasm": "./dist/selfhost/analysis.wasm",
     "./compiler": {
       "types": "./dist/compiler.d.ts",
       "voyd-source": "./src/compiler.ts",
@@ -91,7 +104,7 @@
     "./package.json": "./package.json"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && vite build -c ../../vite.config.ts && node --conditions=voyd-source --import tsx --import ../../scripts/testing/selfhost-only.mjs ../../scripts/selfhost/bootstrap.mjs --install --out dist/selfhost",
+    "build": "tsc -p tsconfig.build.json && node --conditions=voyd-source --import tsx --import ../../scripts/testing/selfhost-only.mjs ../../scripts/selfhost/bootstrap.mjs --install --out dist/selfhost && vite build -c ../../vite.config.ts",
     "clean": "rm -rf dist",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run --config ../../vitest.config.ts src",
@@ -102,7 +115,6 @@
   "dependencies": {
     "@bytecodealliance/jco-transpile": "0.26.0",
     "@jridgewell/sourcemap-codec": "^1.5.5",
-    "@voyd-lang/compiler": "^0.3.1",
     "@voyd-lang/js-host": "^0.3.1",
     "@voyd-lang/lib": "^0.3.1",
     "@voyd-lang/package-adapter": "^0.3.1",

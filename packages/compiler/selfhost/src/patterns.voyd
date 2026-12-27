@@ -7,6 +7,7 @@ use src::joins::join_values
 use src::kinds::{ ExprKind, InstructionKind, TypeKind }
 use src::literals::numeric_hint
 use src::names::encode_label
+use src::observations::{ field_use, variant_use }
 use src::semantics::{ check, checked_field }
 use src::source::{ Span, decimal, has_name }
 use src::tree::Expr
@@ -31,6 +32,8 @@ fn plan(~w: World, ~b: Body, ~arm: Arm, { pattern: Expr, value: IR, path: String
     if name == "":
       fail(~w.types, pattern.span, code: DiagnosticCode::Match {}, message: "Unexpected pattern " + pattern.name + " for " + type_text(value.ty))
       return
+    if w.trace.active:
+      variant_use(~w, pattern.name, ty: name, span: pattern.span)
     let options = describe(w.types, shape(w.types, value.ty)).variants
     if not options.is_empty():
       arm.tags.push(Tag { path, options, choice: name })
@@ -57,6 +60,8 @@ fn plan(~w: World, ~b: Body, ~arm: Arm, { pattern: Expr, value: IR, path: String
     if field_index(info, key) < 0:
       fail(~w.types, part.span, code: DiagnosticCode::Match {}, message: "Unknown field " + key + " on " + type_text(current.ty))
       return
+    if w.trace.active:
+      field_use(~w, pattern, index: i, owner: info.origin)
     let field = checked_field(~w.types, current, name: key, span: part.span, module: b.module)
     plan(~w, ~b, ~arm, pattern: part, value: field, path: path + "." + encode_label(key))
     i += 1
@@ -147,8 +152,11 @@ pub fn match_cases(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }
     let expr = e.items.at(i + 1)
     let start = b.vars.len()
     let outer = b.scope
+    let scope = w.trace.scope
     try
       b.scope = start
+      if w.trace.active:
+        w.trace.scope = expr.span
       var arm = Arm { tags: [], tests: [], setup: [] }
       var narrowed = ""
       var input = stored
@@ -183,6 +191,8 @@ pub fn match_cases(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }
     finally:
       restore(~b, before)
       b.scope = outer
+      if w.trace.active:
+        w.trace.scope = scope
     i += 2
   merge_paths(~b, writes)
   let gap = missing(rows)

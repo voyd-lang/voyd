@@ -3,6 +3,7 @@ import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { build, root } from "../runner/build.mjs";
+import { benchmarkSeed } from "../runner/compiler.mjs";
 
 export async function prepare(profile, { backend = "seed", snapshot } = {}) {
   build("voyd");
@@ -60,28 +61,27 @@ pub fn measure(source: String) -> i32
 }
 
 // Reload the exact same SDK and optimization mode for snapshot timing.
-export async function compilerFor(backend = "seed", sdkPath) {
+export async function compilerFor(backend = "seed", sdkPath, savedSeed) {
   if (!["seed", "seed-voyd", "voyd", "release"].includes(backend))
     throw Error("Expected seed, seed-voyd, voyd or release");
   const seed = backend === "seed" || backend === "seed-voyd";
-  const specifier = sdkPath
-    ? pathToFileURL(join(sdkPath, seed ? "node.js" : "selfhost.js"))
-    : seed
-      ? "@voyd-lang/sdk"
-      : "@voyd-lang/sdk/selfhost";
-  const api = await import(specifier);
-  if (seed) {
-    const sdk = api.createSdk({ compilerCache: "none" });
-    return (options) =>
-      sdk.compile({
-        ...options,
-        optimizationLevel: backend === "seed" ? "release" : "voyd",
-      });
-  }
-  const sdk = await api.loadSelfHostedCompiler(undefined, {
-    compilerCache: "none",
-  });
-  return (options) => sdk.compile({ ...options, optimizationLevel: backend });
+  const api = await import(
+    sdkPath
+      ? pathToFileURL(join(sdkPath, "selfhost.js"))
+      : "@voyd-lang/sdk/selfhost"
+  );
+  if (seed && sdkPath && !savedSeed)
+    throw Error("A pre-migration seed snapshot requires its original checkout");
+  const sdk = await api.loadSelfHostedCompiler(
+    seed ? (savedSeed ?? (await benchmarkSeed())) : undefined,
+    { compilerCache: "none" },
+  );
+  const optimizationLevel = seed
+    ? backend === "seed"
+      ? "release"
+      : "voyd"
+    : backend;
+  return (options) => sdk.compile({ ...options, optimizationLevel });
 }
 
 export function linkHosts(folder, modes = ["native", "jit"]) {

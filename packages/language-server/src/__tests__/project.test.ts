@@ -752,6 +752,131 @@ describe("Voyd editor analysis", () => {
     ).toBe(true);
   });
 
+  it("recomputes navigation, rename and completion on Unicode edits and incomplete calls", () => {
+    const workspace = new Workspace();
+    workspace.update(toFileUri(model), library);
+    const initial = [
+      "/// 🪐",
+      "obj Counter { total: i32 }",
+      "impl Counter",
+      "  fn read(self) -> Counter = self",
+      "pub fn main() -> i32",
+      "  let read = Counter { total: 4 }",
+      "  read.read().read().total",
+    ].join("\r\n");
+    for (const source of [
+      initial,
+      initial.replace("4", "7"),
+      initial.replace("🪐", "🪐 café"),
+      initial.slice(0, -5),
+      initial,
+    ]) {
+      workspace.update(uri, source);
+      const analysis = workspace.project(uri);
+      const fresh = project(source);
+      const doc = analysis.documents.get(entryPath)!;
+      const cursor = (offset: number) => ({
+        analysis,
+        uri,
+        position: doc.positionAt(offset),
+      });
+      const call = source.lastIndexOf("read()");
+      const member = source.lastIndexOf(".") + 1;
+      expect(analysis.diagnosticsByUri).toEqual(
+        fresh.analysis.diagnosticsByUri,
+      );
+      expect(hoverAtPosition(cursor(call))).toEqual(
+        hoverAtPosition(fresh.at(call)),
+      );
+      expect(definitionsAtPosition(cursor(call))).toEqual(
+        definitionsAtPosition(fresh.at(call)),
+      );
+      expect(completionsAtPosition(cursor(member))).toEqual(
+        completionsAtPosition(fresh.at(member)),
+      );
+      if (source.endsWith(".")) {
+        expect(analysis.diagnostics.length).toBeGreaterThan(0);
+        expect(
+          completionsAtPosition(cursor(member)).map((item) => item.label),
+        ).toContain("total");
+        continue;
+      }
+      expect(analysis.diagnostics).toEqual([]);
+      expect(definitionsAtPosition(cursor(call))[0]?.range.start).toEqual(
+        doc.positionAt(source.indexOf("read(")),
+      );
+      const changes = renameAtPosition({ ...cursor(call), newName: "load" });
+      expect(changes).toEqual(
+        renameAtPosition({ ...fresh.at(call), newName: "load" }),
+      );
+      expect(changes?.changes?.[uri]).toHaveLength(3);
+      expect(
+        renameAtPosition({ ...cursor(member), newName: "amount" })?.changes?.[
+          uri
+        ],
+      ).toHaveLength(3);
+    }
+  });
+
+  it("targets a mutable callback name and the selected library parameter", () => {
+    const source = [
+      "pub fn main() -> i32",
+      "  let value = Ref(4)",
+      "  value.update() do(~count):",
+      "    count += 2",
+      '  "a".slice(bytes: 0, len: 1).byte_len() + value.get()',
+    ].join("\n");
+    const { analysis, at, doc } = project(source);
+    expect(analysis.diagnostics).toEqual([]);
+    const local = at(source.lastIndexOf("count"));
+    expect(definitionsAtPosition(local)[0]?.range.start).toEqual(
+      doc.positionAt(source.indexOf("count")),
+    );
+    expect(
+      renameAtPosition({ ...local, newName: "next" })?.changes?.[uri],
+    ).toHaveLength(2);
+    const label = at(source.indexOf("bytes:"));
+    expect(definitionsAtPosition(label)[0]?.uri).toMatch(/^voyd-library:/);
+    expect(hoverAtPosition(label)?.contents).toMatchObject({
+      value: expect.stringContaining("bytes: i32"),
+    });
+    expect(prepareRenameAtPosition(label)).toBeNull();
+  });
+
+  it("limits pattern bindings to one branch and resolves short variants and explicit labels", () => {
+    const source = [
+      "use src::model::Stage",
+      "fn build({ count: i32 }) -> Stage = Stage::Sent { amount: count }",
+      "pub fn main() -> i32",
+      "  let stage = build(count: 4)",
+      "  if stage is Sent:",
+      "    match stage",
+      "      Sent { amount: n }: n",
+      "  else:",
+      "    0",
+    ].join("\n");
+    const { analysis, at, doc } = project(source);
+    expect(analysis.diagnostics).toEqual([]);
+    const definition = (offset: number) =>
+      definitionsAtPosition(at(offset))[0]?.range.start;
+    expect(definition(source.lastIndexOf("count"))).toEqual(
+      doc.positionAt(source.indexOf("count")),
+    );
+    for (const offset of [source.indexOf("Sent:"), source.lastIndexOf("Sent")])
+      expect(definition(offset)).toEqual({ line: 2, character: 2 });
+    expect(definition(source.lastIndexOf("amount"))).toEqual(
+      definition(source.indexOf("amount")),
+    );
+    expect(definition(source.indexOf("amount"))).toEqual({
+      line: 2,
+      character: 9,
+    });
+    const binding = analysis.definitions.find(
+      (d) => d.name === "n" && d.span.file === entryPath,
+    )!;
+    expect(source.slice(binding.scope.start, binding.scope.end)).toBe("n");
+  });
+
   it("uses the importing application when a package in the same directory omits the module", () => {
     const workspace = new Workspace();
     const dir = root + "/app/src";

@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import {
   generateDocumentation,
@@ -14,7 +15,11 @@ it("reports source resolution failures without publishing a partial module", asy
   expect(model.modules).toEqual([]);
 });
 
-it.each([undefined, "bootstrap"])(
+// Keep the trusted-stage override on a different compiler build.
+const compilerPath = fileURLToPath(
+  new URL("../../../compiler/selfhost/seed/v1/compiler.wasm", import.meta.url),
+);
+it.each([undefined, compilerPath])(
   "documents only reachable exports and public signatures with compiler %s",
   async (compiler) => {
     const { content, model, diagnostics } = await generateDocumentation({

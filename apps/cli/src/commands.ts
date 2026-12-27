@@ -238,7 +238,7 @@ function packages(command: Command) {
 function compiler(command: Command) {
   return command.option(
     "--compiler <compiler>",
-    "select a trusted compiler .wasm with adjacent runtime.wasm, or 'bootstrap' for the TypeScript seed",
+    "select a trusted compiler .wasm with adjacent runtime.wasm",
   );
 }
 function source(command: Command) {

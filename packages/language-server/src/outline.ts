@@ -1,8 +1,5 @@
-import type { Module, Span } from "@voyd-lang/compiler/analysis.js";
-import {
-  SymbolKind,
-  type DocumentSymbol,
-} from "vscode-languageserver/lib/node/main.js";
+import type { Module, Span } from "@voyd-lang/sdk/analysis";
+import { SymbolKind, type DocumentSymbol } from "vscode-languageserver/node";
 import { type ProjectAnalysis, toFilePath, toRange } from "./project.js";
 
 type Declaration = Module["declarations"][number];
@@ -31,47 +28,52 @@ export function documentSymbols(
   const method = (item: Name) => symbol(item, SymbolKind.Method);
   const outline = (decl: Declaration): DocumentSymbol[] => {
     switch (decl.kind) {
-      case "use":
+      case "requirement":
+      case "variant":
         return [];
       case "mod":
         return [
           symbol(decl, SymbolKind.Module, decl.declarations.flatMap(outline)),
         ];
+      case "test":
       case "fn":
         return [
           symbol(
             {
               ...decl,
-              name: decl.test ? 'test "' + decl.test + '"' : decl.name,
+              name:
+                decl.kind === "test" ? 'test "' + decl.name + '"' : decl.name,
             },
             SymbolKind.Function,
           ),
         ];
-      case "const":
+      case "let":
         return [symbol(decl, SymbolKind.Constant)];
       case "trait":
-        return [symbol(decl, SymbolKind.Interface, decl.methods.map(method))];
+        return [
+          symbol(decl, SymbolKind.Interface, decl.declarations.map(method)),
+        ];
       case "impl": {
         const name = doc.getText(toRange(doc, decl.span)).split(/\r?\n/)[0]!;
         return [
           symbol(
-            { ...decl, name, nameSpan: decl.target.span },
+            { ...decl, name },
             SymbolKind.Namespace,
-            decl.methods.map(method),
+            decl.declarations.map(method),
           ),
         ];
       }
-      case "alias":
+      case "type":
         return [symbol(decl, SymbolKind.TypeParameter)];
-      case "object":
-        return [symbol(decl, SymbolKind.Struct, decl.fields.map(field))];
+      case "obj":
+        return [symbol(decl, SymbolKind.Struct, decl.params.map(field))];
       case "union":
         return [
           symbol(
             decl,
             SymbolKind.Enum,
-            decl.variants.map((variant) =>
-              symbol(variant, SymbolKind.EnumMember, variant.fields.map(field)),
+            decl.declarations.map((variant) =>
+              symbol(variant, SymbolKind.EnumMember, variant.params.map(field)),
             ),
           ),
         ];

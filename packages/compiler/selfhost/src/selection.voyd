@@ -134,7 +134,7 @@ pub obj Receiver { bindings: Bindings, rank: i32, trait_id: String }
 pub fn potential(types: Types, declaration: DeclarationId, {
   receiver: String, static: bool, module: String, qualifier: String,
   positions: Array<i32> = [], hints: Array<String> = [], written: Array<Expr> = [],
-  expected: Array<String> = []
+  expected: Array<String> = [], derived: bool = true
 }) -> Array<Receiver>
   let decl = types.graph.declarations.at(declaration.index)
   let empty = Dict<String, String>()
@@ -165,7 +165,7 @@ pub fn potential(types: Types, declaration: DeclarationId, {
         choices.push(Receiver { bindings, rank: 110, trait_id: parent })
     // Derived Eq and Hash go through the requirement's real labels,
     // argument types and permissions, just like an explicit implementation.
-    if choices.is_empty() and decl.module == "std::traits" and (id == "Eq" or id == "Hash"):
+    if derived and choices.is_empty() and decl.module == "std::traits" and (id == "Eq" or id == "Hash"):
       let trait_id = applied(id, [receiver])
       if (qualifier == "" or qualifier == trait_id) and derives(types, receiver, trait: id):
         var bindings = bind_names(formal, [receiver])

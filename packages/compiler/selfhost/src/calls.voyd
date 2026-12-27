@@ -11,6 +11,7 @@ use src::ids::{ ModuleId, SymbolId, declaration_id }
 use src::kinds::{ DeclKind, ExprKind, InstructionKind, TypeKind }
 use src::modules::{ resolve, type_index }
 use src::names::{ base_name, leaf, parent, type_args }
+use src::observations::{ argument_uses, inspect_receiver, resolved_call }
 use src::relations::receivers
 use src::resolution::{ Query, resolve_call }
 use src::selection::{ argument_hint, named }
@@ -53,6 +54,8 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
     let source = callee.items.at(0)
     first = receiver_value ?? check(~w, ~b, e: source)
     receiver = first.ty
+    if w.trace.active:
+      inspect_receiver(~w, callee, ty: receiver, module: b.module, call: true)
     written.push(source)
     labels.push("")
     hints.push(receiver)
@@ -180,6 +183,10 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
     ambiguous_impl(~w.types, candidate.index, receiver: receiver)
     fail(~w.types, span, code: DiagnosticCode::Overload {}, message: "Ambiguous call to " + name)
     return dead(span)
+  if w.trace.active:
+    resolved_call(~w, callee, index: candidate.index)
+    if not e.label_spans.is_empty():
+      argument_uses(~w, e, index: candidate.index, positions: candidate.positions, dot: dot or request)
   // Argument expressions can introduce bindings, including in calls
   // with no defaults or labels. Only their slots survive the call.
   let start = b.vars.len()

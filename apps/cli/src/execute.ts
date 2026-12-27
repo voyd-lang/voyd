@@ -141,7 +141,15 @@ export async function compileSource(
 
 export async function check(path: string, options: SourceOptions) {
   const input = entryFile(path);
-  await compileSource(input, options);
+  if (extname(input) === ".wasm")
+    throw new Error("Expected Voyd source. Use inspect for compiled Wasm.");
+  const compiler = await compilerFor(options.compiler);
+  const result = await compiler.check({
+    entryPath: input,
+    pkgDirs: options.pkgDir,
+    optimizationLevel: options.opt ? "release" : options.optLevel,
+  });
+  checkDiagnostics(result.diagnostics, result.sources);
   console.log(`Checked ${input}`);
 }
 

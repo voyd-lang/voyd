@@ -28,6 +28,7 @@ After `npm run build`, this rebuild uses plain Node, the SDK host and a previous
 ```sh
 node scripts/selfhost/bootstrap.mjs --from build/selfhost/stage3.wasm --out build/rebuilt
 cmp build/selfhost/stage3.wasm build/rebuilt/stage3.wasm
+cmp build/selfhost/analysis.wasm build/rebuilt/analysis.wasm
 cmp build/selfhost/runtime.wasm build/rebuilt/runtime.wasm
 cmp build/selfhost/runtime-instrumented.wasm build/rebuilt/runtime-instrumented.wasm
 ```
@@ -61,7 +62,7 @@ node apps/cli/bin/vt.js check example.voyd --compiler build/selfhost/stage3.wasm
 node apps/cli/bin/vt.js check example.voyd --compiler packages/compiler/selfhost/seed/v1/compiler.wasm
 ```
 
-Use only trusted compiler and runtime files. Pass the compiler path with `runtime.wasm` beside it. Measured builds also need `runtime-instrumented.wasm`. The [SDK guide](../../sdk/README.md#self-hosted-compiler) covers disk and in-memory compilation. The existing [analysis API](../README.md) remains available to tools that need editor navigation or the original TypeScript syntax tree.
+Use only trusted compiler and runtime files. Pass the compiler path with `runtime.wasm` beside it. Measured builds also need `runtime-instrumented.wasm`. The [SDK guide](../../sdk/README.md#self-hosted-compiler) covers disk and in-memory compilation. Tools needing editor navigation can use the [SDK analysis API](../../sdk/README.md#editor-analysis).
 
 ## Compiler boundary
 
@@ -110,6 +111,26 @@ A [local edit](src/local_edits.voyd) can preserve the rest of the checked graph.
 The [incremental linker](src/relink.voyd) retains one successful pre-Binaryen module with function offsets, site numbers, tokens and the runtime relocation table. For an isolated value edit it emits the old and new checked functions, verifies the old relocated bytes against the module, and requires identical widths, runtime references, locations, sites, locals and source line starts. Any mismatch triggers a complete link. Inspection, check-only calls, failed builds and changes of runtime or build settings prevent reuse of the previous image. Cost reports use the full pipeline.
 
 See the [edit measurements](../../../apps/benchmarks/results/semantic-edits/README.md) for the limits of these paths and check-only versus executable timings.
+
+### Editor analysis
+
+[analysis.voyd](src/analysis.voyd) is a separate entry point. Stages 2 and 3
+must emit identical analyzer bytes. The bootstrap appends the verified
+`voyd.library` section and records the result in `build.json`. The installed
+analyzer takes only the source reader capability. Its program excludes Wasm
+emission, linking and post-link optimization.
+
+The [editor loader](src/editor_loader.voyd) replays source probes in traversal
+order against the current reader. A changed earlier layer forces resolution
+before following more dependencies. [Observations](src/observations.voyd)
+record local scopes, inferred results, selected overloads and member candidates
+during checking. Speculative candidates can contribute to completion, while
+navigation uses committed choices. [The index](src/editor_index.voyd) resolves
+token ranges, aliases and structural field origins. The SDK can retain unchanged
+file outlines. It reuses all previous body locations only for a local edit whose
+binding names and token ranges still agree. An error discards the successful
+semantic snapshot. [The SDK](../../sdk/src/analysis/model.ts) exposes immutable
+source facts without depending on compiler-private IDs or checked IR.
 
 ## Runtime assembly and linking
 

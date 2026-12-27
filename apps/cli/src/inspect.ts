@@ -33,19 +33,15 @@ export async function inspect(path: string, options: InspectOptions) {
       );
     const input = { file, source: await readFile(file, "utf8") };
     const compiler = await compilerFor(options.compiler);
-    if ("parse" in compiler) {
-      const tree = await compiler.parse(input);
-      checkDiagnostics(tree.diagnostics, { [file]: input.source });
-      return console.log(json(tree));
-    }
-    const { parse } = await import("@voyd-lang/sdk/compiler");
-    return console.log(json(parse(input)));
+    const tree = await compiler.parse(input);
+    checkDiagnostics(tree.diagnostics, { [file]: input.source });
+    return console.log(json(tree));
   }
   if (options.costs) {
     const program = await compileSource(entryFile(path), options, {
       explainCosts: true,
     });
-    if (!("costs" in program) || !program.costs)
+    if (!program.costs)
       throw new Error("--costs requires a compiler that supports cost reports");
     if (options.json) return console.log(json(program.costs));
     const sources = program.analysis.sources;
@@ -77,10 +73,7 @@ export async function inspect(path: string, options: InspectOptions) {
     if (file.endsWith(".wasm")) throw new Error("--ir requires Voyd source");
     const compiler = await compilerFor(options.compiler);
     const inputs = { entryPath: file, pkgDirs: options.pkgDir };
-    const analysis =
-      "analyze" in compiler
-        ? await compiler.analyze(inputs)
-        : (await compiler.compile(inputs)).analysis;
+    const analysis = await compiler.analyze(inputs);
     checkDiagnostics(analysis.diagnostics, analysis.sources);
     return console.log(json(analysis.view));
   }

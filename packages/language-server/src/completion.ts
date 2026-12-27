@@ -3,11 +3,11 @@ import {
   type Definition,
   type Module,
   type Span,
-} from "@voyd-lang/compiler/analysis.js";
+} from "@voyd-lang/sdk/analysis";
 import {
   CompletionItemKind as Kind,
   type CompletionItem,
-} from "vscode-languageserver/lib/node/main.js";
+} from "vscode-languageserver/node";
 import {
   completionContext,
   type CompletionContext as Context,
@@ -18,6 +18,7 @@ import { localModuleNames } from "./imports.js";
 import { isName } from "./navigation.js";
 import {
   covers,
+  definitionFor,
   spanKey,
   type Cursor,
   type ProjectAnalysis,
@@ -82,7 +83,7 @@ function visibleBindings(
   { analysis, file, offset }: Context,
   scope: Span | undefined,
 ): Binding[] {
-  const local = analysis.definitions
+  const local = (analysis.modules[file]?.definitions ?? [])
     .filter((d) => {
       if (d.owner) return false;
       if (d.kind === "variable" || d.kind === "parameter")
@@ -95,12 +96,20 @@ function visibleBindings(
     .map((definition) => ({ name: definition.name, definition }));
   const imported = (analysis.imports ?? []).flatMap((item) => {
     if (item.scope !== scope) return [];
-    const definition = analysis.byDeclaration.get(spanKey(item.definition));
+    const definition = definitionFor(analysis, item.definition);
     return definition
       ? [{ name: item.name, definition, module: item.module }]
       : [];
   });
-  return [...local, ...imported];
+  const prelude = analysis.modules[file]?.prelude
+    ? (analysis.exports["std::prelude"] ?? []).flatMap((item) => {
+        const definition = definitionFor(analysis, item.definition);
+        return definition
+          ? [{ name: item.name, definition, module: item.module }]
+          : [];
+      })
+    : [];
+  return [...local, ...imported, ...prelude];
 }
 
 function memberCompletions(
@@ -112,8 +121,7 @@ function memberCompletions(
   if (operator !== "::")
     return (analysis.members ?? []).map((member) => {
       const { name, declaration, type, optional } = member;
-      const definition =
-        declaration && analysis.byDeclaration.get(spanKey(declaration));
+      const definition = declaration && definitionFor(analysis, declaration);
       if (member.kind === "method" && definition)
         return completion({ name, definition });
       const token = /^\d+$/.test(name)
@@ -152,6 +160,8 @@ function memberCompletions(
       return false;
     return sameOwner || extendsType(analysis, item, type);
   });
+  // Prefer extensions in this scope to methods from another module.
+  members.sort((a, b) => Number(b.scope === scope) - Number(a.scope === scope));
   return members.map((definition) =>
     completion({ name: definition.name, definition }),
   );
@@ -177,9 +187,8 @@ function extendsType(
 ) {
   if (item.kind !== "method" || type.kind === "trait") return false;
   const decl = declarationAt(analysis, item.span);
-  if (decl?.kind !== "impl" || decl.target.kind !== "name") return false;
-  const span = decl.target.nameSpan ?? decl.target.span;
-  const target = referencedDefinition(analysis, span.file, span.start);
+  if (decl?.kind !== "impl" || !decl.target) return false;
+  const target = definitionFor(analysis, decl.target);
   return (
     target && spanKey(unwrapAlias(analysis, target).span) === spanKey(type.span)
   );
@@ -193,7 +202,7 @@ function referencedDefinition(
   const reference = analysis.references.find(
     (r) => r.span.file === file && r.span.start === start,
   );
-  return reference && analysis.byDeclaration.get(spanKey(reference.definition));
+  return reference && definitionFor(analysis, reference.definition);
 }
 
 function unwrapAlias(analysis: ProjectAnalysis, subject: Definition) {
@@ -201,9 +210,8 @@ function unwrapAlias(analysis: ProjectAnalysis, subject: Definition) {
   while (subject.kind === "type" && !visited.has(subject)) {
     visited.add(subject);
     const decl = declarationAt(analysis, subject.span);
-    if (decl?.kind !== "alias" || decl.type.kind !== "name") break;
-    const span = decl.type.nameSpan ?? decl.type.span;
-    const target = referencedDefinition(analysis, span.file, span.start);
+    if (decl?.kind !== "type" || !decl.target) break;
+    const target = definitionFor(analysis, decl.target);
     if (!target) break;
     subject = target;
   }
@@ -216,8 +224,7 @@ function moduleMembers(analysis: ProjectAnalysis, binding: Binding): Binding[] {
     // file. The compiler's export list determines the names in scope here.
     return (analysis.exports?.[binding.module] ?? []).flatMap(
       ({ name, definition: span, module }) => {
-        const token = declarationAt(analysis, span)?.nameSpan ?? span;
-        const definition = analysis.byDeclaration.get(spanKey(token));
+        const definition = definitionFor(analysis, span);
         return definition ? [{ name, definition, module }] : [];
       },
     );

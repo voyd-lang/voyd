@@ -13,7 +13,7 @@ use src::names::{ base_name, row_spec, substitute, type_args }
 use src::relations::{ Bindings, bounded, parents, pattern, receivers, supported }
 use src::semantics::check_target
 use src::source::{ Span, has_name }
-use src::type_text::type_text
+use src::type_text::{ result_text, type_text }
 use src::types::{ assignable, describe, fail, put_type, type_at, type_for }
 use src::program::{ IR, dead, operation }
 use src::view::DispatchTable
@@ -56,8 +56,21 @@ pub fn convert_value(~w: World, ~b: Body, { value: IR, expected: String }) -> IR
     return aggregate_view(~w, ~b, value: value, expected: expected)
   if assignable(w.types, actual, expected: expected):
     return value
-  fail(~w.types, value.span, message: "Expected " + type_text(expected) + ", found " + type_text(actual))
+  let message = mismatch(w, expected, actual: actual)
+  fail(~w.types, value.span, message: message)
   dead(value.span)
+
+pub fn mismatch(w: World, expected: String, { actual: String }) -> String
+  var names = Array<String>()
+  if w.current >= 0:
+    let target = w.targets.at(w.current)
+    if target.result == expected:
+      names = target.decl.result_names
+  let message = "Expected " + result_text(expected, names) + " but found " + type_text(actual)
+  if describe(w.types, expected).kind is TypeKind::Record and
+    not (describe(w.types, actual).kind is TypeKind::Object | TypeKind::Record | TypeKind::Union | TypeKind::Trait):
+    return message + ". A structural view needs a value with visible fields"
+  message
 
 pub fn dispatch(~w: World, requirement: DeclarationId, {
   trait_id: String, bindings: Bindings, span: Span, args: Array<IR>

@@ -38,9 +38,9 @@
     "prepublishOnly": "node ../../scripts/release/enforce-workspace-release.mjs"
   },
   "dependencies": {
-    "@voyd-lang/compiler": "^0.3.1",
     "@voyd-lang/lib": "^0.3.1",
-    "vscode-languageserver": "^9.0.1",
+    "@voyd-lang/sdk": "^0.3.1",
+    "vscode-languageserver": "^10.1.2",
     "vscode-languageserver-textdocument": "^1.0.12",
     "vscode-uri": "^3.0.8"
   }

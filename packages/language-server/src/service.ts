@@ -1,4 +1,4 @@
-import { bundledSources } from "@voyd-lang/compiler/analysis.js";
+import { bundledSources } from "@voyd-lang/sdk/analysis";
 import {
   CodeActionKind,
   DiagnosticSeverity,
@@ -7,7 +7,7 @@ import {
   type Connection,
   type Diagnostic,
   type TextDocumentPositionParams,
-} from "vscode-languageserver/lib/node/main.js";
+} from "vscode-languageserver/node";
 import { TextDocument } from "vscode-languageserver-textdocument";
 import { completionsAtPosition } from "./completion.js";
 import { autoImportActions } from "./imports.js";

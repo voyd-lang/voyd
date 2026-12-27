@@ -26,21 +26,32 @@ let stats = Ref(ParseStats { parsed: 0, reused: 0, reused_declarations: 0 })
 pub fn parse_stats() -> ParseStats = stats.get()
 
 pub obj LoadedGraph {
-  graph: Graph, unchanged: Array<String>, changed: Array<Document>, revision: Optional<Revision>
+  graph: Graph, documents: Dict<String, ModuleSyntax>,
+  unchanged: Array<String>, changed: Array<Document>, revision: Optional<Revision>
 }
+
+pub obj Batch { queries: Array<Lookup>, files: Array<Loaded> }
+pub obj Probed { result: LoadedGraph, batches: Array<Batch> }
+
+pub fn reopen(request: Request, library: Array<SourceFile>) -> Optional<LoadedGraph>
+  var parsed = empty_cache()
+  parsed.previous = syntax.get()
+  match revisit(~parsed, request, library: library)
+    Some { value }:
+      publish(parsed, valid: true)
+      Some { value: LoadedGraph {
+        graph: value.graph, documents: parsed.current,
+        unchanged: parsed.unchanged, changed: parsed.changed,
+        revision: Some { value: value.revision }
+      } }
+    None: None {}
 
 /// A closed workspace needs no candidate lookups across the host boundary.
 /// As in a bootstrap build, only the reachable files are parsed.
 pub fn load_workspace(request: Request, library: Array<SourceFile>, { cache: bool = false }) -> LoadedGraph
   if cache:
-    var parsed = empty_cache()
-    parsed.previous = syntax.get()
-    match revisit(~parsed, request, library: library)
-      Some { value }:
-        publish(parsed, valid: true)
-        return LoadedGraph {
-          graph: value.graph, unchanged: parsed.unchanged, changed: parsed.changed, revision: Some { value: value.revision }
-        }
+    match reopen(request, library)
+      Some { value }: return value
       None: void
   else:
     clear()
@@ -53,7 +64,11 @@ pub fn load_workspace(request: Request, library: Array<SourceFile>, { cache: boo
   result
 
 pub fn load(request: Request, library: Array<SourceFile>): Sources -> LoadedGraph
+  probe(request, library, record: false).result
+
+pub fn probe(request: Request, library: Array<SourceFile>, { record: bool }): Sources -> Probed
   clear()
+  var batches = Array<Batch>()
   var state = resolver(request, library)
   state.cache.previous = syntax.get()
   var seen = Dict<String, bool>()
@@ -64,6 +79,8 @@ pub fn load(request: Request, library: Array<SourceFile>): Sources -> LoadedGrap
       candidates(~pending, ~seen, path: path.path, state: state)
     if pending.len() > 0:
       let found = Sources::read(pending)
+      if record:
+        batches.push(Batch { queries: pending, files: found })
       for input in found:
         let file = SourceFile { file: input.file, source: input.source }
         add_file(~state, input.module, file: file)
@@ -74,7 +91,7 @@ pub fn load(request: Request, library: Array<SourceFile>): Sources -> LoadedGrap
     if state.queue.is_empty():
       break
     paths = advance(~state)
-  complete(~state)
+  Probed { result: complete(~state), batches }
 
 fn publish(cache: ParseCache, { valid: bool }) -> void
   let current = cache.current
@@ -88,7 +105,7 @@ fn publish(cache: ParseCache, { valid: bool }) -> void
 fn complete(~state: Resolver) -> LoadedGraph
   publish(state.cache, valid: state.graph.diagnostics.is_empty())
   let graph = finish(~state)
-  LoadedGraph { graph, unchanged: state.cache.unchanged, changed: state.cache.changed, revision: None {} }
+  LoadedGraph { graph, documents: state.cache.current, unchanged: state.cache.unchanged, changed: state.cache.changed, revision: None {} }
 
 fn candidates(~pending: Array<Lookup>, ~seen: Dict<String, bool>, {
   path: String, state: Resolver

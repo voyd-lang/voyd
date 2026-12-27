@@ -1,12 +1,12 @@
 import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { parse } from "@voyd-lang/compiler/analysis.js";
+import { parse } from "@voyd-lang/sdk/analysis";
 import {
   CodeActionKind,
   type CodeAction,
   type Diagnostic,
   type TextEdit,
-} from "vscode-languageserver/lib/node/main.js";
+} from "vscode-languageserver/node";
 import { TextDocument } from "vscode-languageserver-textdocument";
 import { isName } from "./navigation.js";
 import { normalize, toFilePath, type ProjectAnalysis } from "./project.js";
@@ -28,9 +28,13 @@ export function autoImportActions({
   const doc = analysis.documents.get(file);
   if (!doc || !analysis.isEditable(file)) return [];
   const missing = diagnostics.flatMap((diagnostic) => {
+    const message =
+      typeof diagnostic.message === "string"
+        ? diagnostic.message
+        : diagnostic.message.value;
     if (
       diagnostic.source !== "voyd" ||
-      !/unknown|not found|no matching|unresolved/i.test(diagnostic.message)
+      !/unknown|not found|no matching|unresolved|cannot resolve/i.test(message)
     )
       return [];
     const name = /^[\p{ID_Start}_][\p{ID_Continue}_]*/u.exec(
@@ -162,7 +166,14 @@ function exportedNames(analysis: ProjectAnalysis, file: string): Set<string> {
     const module = analysis.modules[file] ?? parse({ file, source });
     return new Set(
       module.declarations
-        .filter((decl) => decl.pub && decl.kind !== "impl")
+        .filter(
+          (decl) =>
+            decl.visible &&
+            decl.kind !== "impl" &&
+            decl.kind !== "variant" &&
+            decl.kind !== "requirement" &&
+            (decl.kind !== "fn" || !("owner" in decl) || !decl.owner),
+        )
         .map((decl) => decl.name),
     );
   } catch {

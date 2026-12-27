@@ -22,11 +22,117 @@ import {
 } from "@voyd-lang/sdk";
 import { loadSelfHostedCompiler } from "@voyd-lang/sdk/selfhost";
 import { createSdk as createBrowserSdk } from "@voyd-lang/sdk/browser";
+import {
+  analyze,
+  createAnalysisSession,
+  parse,
+  ParseError,
+  type AnalysisOptions,
+} from "@voyd-lang/sdk/analysis";
 
 const success = (result: CompileResult) => {
   if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
   return result;
 };
+
+describe("synchronous editor sessions", () => {
+  const entryPath = "/src/main.voyd";
+  const source = "use pkg::prices::read\npub fn main() -> i32 = read()";
+  const packageFile = "/vendor/pkg.voyd";
+  const original = "pub fn read() -> i32 = 42";
+  const overlay = (dependency?: string): AnalysisOptions => ({
+    entryPath,
+    sourceRoot: "/src",
+    source,
+    resolvePackage: (name) => (name === "prices" ? "/vendor" : undefined),
+    readFile: (file) => (file === packageFile ? dependency : undefined),
+  });
+
+  it("revalidates reader results, including disappeared and newly available sources", () => {
+    const session = createAnalysisSession();
+    const first = session.analyze(overlay(original));
+    expect(first.diagnostics).toEqual([]);
+    expect(Object.isFrozen(first.modules[entryPath]?.definitions)).toBe(true);
+    const revised = original.replace("42", "17");
+    for (const dependency of [
+      revised,
+      original + "0",
+      undefined,
+      original.replace("42", "true"),
+      original,
+    ]) {
+      const options = overlay(dependency);
+      const result = session.analyze(options);
+      expect(result).toEqual(analyze(options));
+      if (dependency === revised)
+        expect(session.stats()).toMatchObject({
+          parsed: 1,
+          checkedBodies: 1,
+          reusedBodies: 1,
+        });
+      if (!dependency) expect(result.diagnostics[0]?.phase).toBe("resolve");
+    }
+    expect(first.sources[packageFile]).toBe(original);
+    session.clear();
+    expect(session.stats()).toBeUndefined();
+  });
+
+  it("keeps nested queries isolated and recovers after a reader fails", () => {
+    const session = createAnalysisSession();
+    const options = overlay(original);
+    const inner = { entryPath, source: "fn independent() = false" };
+    const outer = session.analyze({
+      ...options,
+      readFile(file) {
+        if (file === packageFile)
+          expect(session.analyze(inner)).toEqual(analyze(inner));
+        return options.readFile!(file);
+      },
+    });
+    expect(outer).toEqual(analyze(options));
+    expect(session.analyze(inner)).toEqual(analyze(inner));
+    expect(() =>
+      session.analyze({
+        ...options,
+        readFile() {
+          throw new Error("closed overlay");
+        },
+      }),
+    ).toThrow("closed overlay");
+    expect(session.stats()).toBeUndefined();
+    expect(session.analyze(options)).toEqual(outer);
+  });
+
+  it("agrees with async SDK parsing and checking across edits inside UTF-16 spans", async () => {
+    const sdk = createSdk();
+    const session = createAnalysisSession();
+    const source =
+      "/// 🪐\r\nfn size(value: i32) -> i32 = value\r\npub fn main() -> i32 = size(1)";
+    expect(parse({ file: entryPath, source })).toEqual(
+      await sdk.parse({ file: entryPath, source }),
+    );
+    expect(() => parse({ file: entryPath, source: "fn ???" })).toThrow(
+      ParseError,
+    );
+    for (const current of [
+      source,
+      source.replace("value:", "value :"),
+      source.replace("1)", "true)"),
+      source,
+    ]) {
+      const options = { entryPath, source: current };
+      const result = session.analyze(options);
+      expect(result).toEqual(analyze(options));
+      expect(result.diagnostics).toEqual(
+        (await sdk.check(options)).diagnostics,
+      );
+      const use = result.references.find(
+        (r) => r.span.start === current.indexOf("value\r"),
+      );
+      expect(use?.definition.start).toBe(current.indexOf("value"));
+    }
+  });
+});
 
 it("reports a constant structural hash once at the key use without blocking compilation", async () => {
   const source = `obj Key { id: i32, label: String }
@@ -384,11 +490,13 @@ it("invalidates a warm module when a file appears, changes, or disappears", asyn
     });
   expect((await compile()).success).toBe(false);
   const first = success(await compile(1));
-  // A consumer inspecting the parse tree cannot corrupt the cached program.
+  // A consumer inspecting the public index cannot corrupt the cached program.
   const entry = Object.keys(first.analysis.modules).find((file) =>
     file.endsWith("/main.voyd"),
   )!;
-  expect(() => first.analysis.modules[entry]!.declarations.pop()).toThrow();
+  expect(() =>
+    Array.prototype.pop.call(first.analysis.modules[entry]!.declarations),
+  ).toThrow();
   const second = success(await compile(2));
   await expect(first.run({ entryName: "main" })).resolves.toBe(1);
   await expect(second.run({ entryName: "main" })).resolves.toBe(2);

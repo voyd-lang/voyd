@@ -1,0 +1,221 @@
+//! Editor projection of the checked graph. Publish no body trees, queue
+//! slots or code generation types. Reused local edits cannot change any
+//! binding or its span, so only changed source sheets need to cross the ABI.
+use src::contracts::method_visible
+use src::diagnostics::{ is_error, public_diagnostics }
+use src::editor_bindings::{ Binding, Links, Reference, References, bindings, declared_type, link, paths }
+use src::editor_records::{ Records, StructuralField, empty_records, field_source, record_types }
+use src::editor_tokens::{ name_token, needs_tokens, variant_span }
+use src::incremental::Update
+use src::kinds::{ DeclKind, declaration_name }
+use src::lexer::{ Token, lex }
+use src::loader::LoadedGraph
+use src::modules::Graph
+use src::names::{ base_name, primitive }
+use src::observations::{ Choices, Inferred, LocalInfo, Trace, members }
+use src::revisions::Revision
+use src::source::{ Diagnostic, SourceFile, Span, origin }
+use src::tree::{ Decl, attribute }
+use src::type_text::type_text
+
+pub obj Index {
+  delta: bool, reuse: bool, diagnostics: Array<Diagnostic>, files: Array<Sheet>,
+  bindings: Array<Binding>, references: Array<Reference>, fields: Array<StructuralField>,
+  locals: Array<LocalInfo>, inferred: Array<Inferred>, choices: Choices
+}
+
+pub obj Sheet {
+  input: SourceFile, module: String, doc: String, prelude: bool,
+  valid: bool, declarations: Array<Entry>
+}
+
+pub obj Entry {
+  module: String, name: String, kind: String, span: Span, token: Span, header_end: i32,
+  owner: String, visible: bool, doc: String, result: String,
+  element: String, params: Array<Param>, target?: Span
+}
+
+pub obj Param {
+  name: String, label: String, span: Span, token: Span, ty: String,
+  doc: String, visible: bool, optional: bool
+}
+
+obj Sites {
+  records: Records, tokens: Dict<String, Array<Token>>, parameters: Set<Span>
+}
+
+pub fn editor_index(loaded: LoadedGraph, update: Update, { delta: bool, changes: bool }) -> Index
+  let graph = loaded.graph
+  let checked = update.analysis
+  let trace = checked.trace
+  // A compatible revision keeps every module and declaration header.
+  // Recompute all semantic facts on a wider edit. Unchanged declaration
+  // outlines with explicit results still belong to the same sources.
+  let reuse = changes and loaded.revision is Some<Revision>
+  let valid = checked.diagnostics.is_empty() or not is_error(checked.diagnostics.at(0))
+  var choices = members(trace, success: valid)
+  var result = Index {
+    delta, reuse, diagnostics: public_diagnostics(checked.diagnostics), files: [], bindings: [],
+    locals: [], references: [], inferred: [], fields: [], choices
+  }
+  var sites = Sites {
+    records: empty_records(), tokens: Dict<String, Array<Token>>(), parameters: Set<Span>()
+  }
+  var links = Links { graph, anchors: Dict<String, Span>(), bindings: [] }
+  var changed = Set<String>()
+  if delta or reuse:
+    for doc in loaded.changed:
+      changed.insert(doc.input.file)
+  var names = Dict<String, String>()
+  for item in loaded.documents:
+    names[item.value.document.input.file] = item.key
+  for input in graph.sources:
+    if delta and not changed.contains(input.file):
+      continue
+    let module = names[input.file] ?? ""
+    let trusted = graph.trusted.contains(module)
+    let parsed = graph.modules.contains(module)
+    var sheet = Sheet {
+      input, module, valid: parsed, doc: graph.docs[module] ?? "", declarations: [],
+      prelude: not trusted and not graph.no_prelude.contains(module)
+    }
+    if parsed:
+      links.anchors[module] = origin(input.file)
+      let file = loaded.documents[module] ?? panic("Missing editor source")
+      let declarations = file.document.parsed.declarations
+      var send = not reuse or changed.contains(input.file)
+      if not send:
+        for d in declarations:
+          if d.result == "" and (d.kind is DeclKind::Function | DeclKind::Requirement | DeclKind::Constant):
+            send = true
+            break
+      let scan = needs_tokens(declarations)
+      if not send and not scan:
+        continue
+      let tokens = if scan then: lex(input).tokens else: Array<Token>()
+      if not trusted and not delta and scan:
+        sites.tokens[input.file] = tokens
+      for d in declarations:
+        if not (d.kind is DeclKind::Import):
+          let entry = declaration(~sites, graph, d: d, tokens: tokens, collect: not delta and not trusted)
+          if send:
+            sheet.declarations.push(entry)
+      if not send:
+        continue
+    result.files.push(sheet)
+  if delta:
+    return result
+  bindings(~links)
+  result.bindings = links.bindings
+  var refs = References { items: [], seen: Set<Span>() }
+  result.locals = locals(~sites, trace, graph: graph)
+  uses(~sites, ~refs, trace: trace)
+  for d in graph.declarations:
+    if graph.trusted.contains(d.module):
+      continue
+    let tokens = sites.tokens[d.span.file] ?? Array<Token>()
+    if tokens.is_empty():
+      continue
+    let span = if
+      d.kind is DeclKind::Variant: variant_span(tokens, d.span)
+      d.kind is DeclKind::Union: d.header
+      else: d.span
+    paths(~refs, links, tokens: tokens, d: d, span: span, parameters: sites.parameters)
+  for i in 0..<choices.members.len():
+    var item = choices.members.at(i)
+    item.declaration = sites.records.tokens[item.declaration] ?? item.declaration
+    choices.members[i] = item
+  result.choices = choices
+  result.references = refs.items
+  result.inferred = trace.inferred
+  result.fields = sites.records.fields
+  result
+
+fn declaration(~sites: Sites, g: Graph, {
+  d: Decl, tokens: Array<Token>, collect: bool
+}) -> Entry
+  let method = d.kind is DeclKind::Requirement or (d.kind is DeclKind::Function and d.owner != "")
+  let visible = if method then: method_visible(g, d, module: "") else: d.visible
+  let span = if
+    d.kind is DeclKind::Module: d.header
+    d.kind is DeclKind::Variant: variant_span(tokens, d.name_span)
+    else: d.span
+  var params = Array<Param>()
+  for p in d.params:
+    let token = name_token(tokens, p.span, name: p.name)
+    params.push(Param {
+      name: p.name, label: p.label, span: p.span, token, ty: type_text(p.ty),
+      doc: p.doc, visible: p.visible, optional: p.optional
+    })
+    sites.records.tokens[p.span] = token
+    if collect:
+      sites.parameters.insert(token)
+      if p.ty.contains("#record"):
+        record_types(~sites.records, tokens, span: p.span, owner: p.span)
+      else:
+        let nominal = declared_type(g, d, name: p.ty)
+        if nominal.file != "":
+          sites.records.origins[p.span] = nominal
+  if collect and not d.params.is_empty() and d.kind is DeclKind::Alias:
+    sites.records.members[d.name_span] = d.params
+  var target: Optional<Span> = None {}
+  if d.kind is DeclKind::Alias | DeclKind::Implementation:
+    let ty = if d.kind is DeclKind::Alias then: d.result else: d.owner
+    let declaration = declared_type(g, d, name: ty)
+    if declaration.file != "":
+      target = Some { value: declaration }
+      if collect and d.kind is DeclKind::Alias:
+        sites.records.origins[d.name_span] = declaration
+  let owner = if d.kind is DeclKind::Trait then: "" else: base_name(d.owner)
+  let result = if d.result == "" or primitive(d.result) then: d.result else: type_text(d.result)
+  Entry {
+    kind: declaration_name(d.kind), name: d.name, module: d.module, span, token: d.name_span,
+    header_end: d.header.end, visible, owner, doc: d.doc, element: attribute(d, "element", key: "name"),
+    result, params, target
+  }
+
+fn locals(~sites: Sites, trace: Trace, { graph: Graph }) -> Array<LocalInfo>
+  var result = Array<LocalInfo>()
+  var seen = Set<Span>()
+  for local in trace.locals:
+    let tokens = sites.tokens[local.span.file] ?? Array<Token>()
+    let token = sites.records.tokens[local.span] ?? name_token(tokens, local.span, name: local.name)
+    if token.file != "" and not seen.contains(token):
+      seen.insert(token)
+      sites.records.tokens[local.span] = token
+      if local.source.file != "":
+        sites.records.origins[local.span] = local.source
+      var info = local
+      info.span = token
+      result.push(info)
+  // A named argument can point into a trait or library signature, even
+  // when the editor never visits its body. Prefer the checked parameter
+  // above whenever the body supplied an instantiated type and scope.
+  for d in graph.declarations:
+    if d.params.is_empty() or not (d.kind is DeclKind::Function | DeclKind::Requirement):
+      continue
+    for p in d.params:
+      let token = sites.records.tokens[p.span] ?? origin("")
+      if token.file == "" or p.name == "_" or seen.contains(token):
+        continue
+      result.push(LocalInfo {
+        span: token, name: p.name, scope: d.span, ty: type_text(p.ty),
+        nominal: declared_type(graph, d, name: p.ty),
+        parameter: true, mutable: p.mutable, source: origin("")
+      })
+  result
+
+fn uses(~sites: Sites, ~refs: References, { trace: Trace }) -> void
+  var i = -1
+  for item in trace.references:
+    i += 1
+    let tokens = sites.tokens[item.span.file] ?? Array<Token>()
+    let token = name_token(tokens, item.span, name: item.name, last: item.receiver.file != "")
+    if token.file == "":
+      continue
+    var target = item.target
+    if target.file == "" and item.receiver.file != "":
+      target = field_source(sites.records, trace, use_site: item, until: i)
+    if target.file != "":
+      sites.records.origins[item.span] = target
+      link(~refs, token, definition: sites.records.tokens[target] ?? target)

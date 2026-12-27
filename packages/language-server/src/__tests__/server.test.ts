@@ -8,7 +8,7 @@ import {
   IPCMessageWriter,
   type ProtocolConnection,
   type PublishDiagnosticsParams,
-} from "vscode-languageserver/lib/node/main.js";
+} from "vscode-languageserver/node";
 
 // The same client exercises the source server and both packaged entry points.
 it("publishes versioned diagnostics, clears them on an incremental edit and answers navigation requests", async () => {

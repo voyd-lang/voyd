@@ -1,5 +1,5 @@
 import { readCompilerFiles } from "@voyd-lang/lib/compiler-files.js";
-import { fileURLToPath } from "node:url";
+import { defaultCompiler } from "./packaged.js";
 import { webHost } from "./node-host.js";
 import { loadNodeSources } from "./node-sources.js";
 import {
@@ -22,6 +22,10 @@ export async function loadSelfHostedCompiler(
   path?: string,
   { compilerCache }: CreateSdkOptions = {},
 ) {
+  if (path === "bootstrap")
+    throw new Error(
+      "The TypeScript bootstrap option has been retired. Omit it to use the packaged Voyd compiler or select a trusted compiler.wasm path.",
+    );
   const entry = path ?? (await defaultCompiler());
   const { compiler, runtime, instrumentedRuntime } = await readCompilerFiles(
     entry,
@@ -35,18 +39,4 @@ export async function loadSelfHostedCompiler(
     instrumentedRuntime,
     compilerCache,
   });
-}
-
-async function defaultCompiler(): Promise<string> {
-  // Source builds track the checkout. An installed SDK always uses its
-  // own verified compiler regardless of the current working directory.
-  if (import.meta.url.endsWith(".ts")) {
-    const script = new URL(
-      "../../../scripts/selfhost/development.mjs",
-      import.meta.url,
-    );
-    const { developmentCompiler } = await import(script.href);
-    return developmentCompiler();
-  }
-  return fileURLToPath(new URL("./selfhost/compiler.wasm", import.meta.url));
 }
