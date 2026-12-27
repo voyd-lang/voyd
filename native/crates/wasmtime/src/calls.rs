@@ -44,7 +44,16 @@ impl Machine for Guest {
         input: Option<&str>,
         output: &str,
     ) -> Result<Callback> {
-        self.turn(|t| Callback::bind(t, closure, input, output))
+        let callback = self.turn(|t| Callback::bind(t, closure, input, output))?;
+        // Bound handlers keep their captures alive across requests. A small
+        // copying heap can collect on every call without deciding to grow.
+        // Leave growth to Wasmtime if the host declines this reservation.
+        const CALLBACK_HEAP_BYTES: usize = 256 * 1024;
+        let extra = CALLBACK_HEAP_BYTES.saturating_sub(self.heap_capacity());
+        if extra > 0 {
+            let _ = self.store.gc_heap_grow(extra as u64);
+        }
+        Ok(callback)
     }
     fn begin(&mut self, callback: &Callback, args: &[Value]) -> Result<Outcome<Handle>> {
         callback.check(&self.link.owner)?;

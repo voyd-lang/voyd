@@ -48,6 +48,11 @@ async fn check(file: PathBuf, mismatch: bool) -> Result<()> {
     }
     let client = async {
         let addr = ready.await?;
+        let capacity = runtime.turn(|guest| Ok(guest.heap_capacity()))?;
+        ensure!(
+            capacity >= 256 * 1024,
+            "Only {capacity} bytes of GC heap after binding request handlers"
+        );
         let status = tokio::task::spawn_blocking(move || {
             std::process::Command::new("node")
                 .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.."))

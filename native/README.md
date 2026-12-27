@@ -177,4 +177,6 @@ portable WasmGC + voyd.2
 
 One HTTP/1.1 listener owns a long-lived instance on a single Tokio thread. In-flight requests can overlap during I/O and share captured `Ref` state. Each invocation owns its task group, including child results, cancellation and outstanding operations. A child failure the application never observes fails its attached group. There is no transparent replication of application state across cores. Use process isolation for hard limits or untrusted workloads.
 
+When binding a request handler, the host asks Wasmtime for at least 256 KiB of total GC heap capacity. This leaves room for temporary objects alongside long-lived captures. The reservation is best effort, shared across handlers in that instance, and leaves larger heaps alone.
+
 See [the native benchmark report](../apps/benchmarks/results/native-performance.md) for throughput and memory, [testing](../docs/testing/README.md) for the cross-host checks and [the decision log](../docs/architecture/decisions/hosts.md#wasmtime) for tradeoffs.
