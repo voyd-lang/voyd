@@ -4,6 +4,7 @@ These reports record measurements on the named machine and revisions. Each repor
 
 | Question | Reports |
 | --- | --- |
+| How did the compiler migration affect SDK clients and generated code? | [Compiler cutover](compiler-cutover/README.md) |
 | What do nominal IDs and union tags cost in arrays? | [Compact values on both engines](representations/README.md) |
 | What does interning save in the type checker? | [Lookup, substitution and specialization](identities/README.md) |
 | Did the compiler or its generated programs regress? | [Pinned workload and regression policy](selfhost-regression/README.md) |
@@ -18,5 +19,12 @@ These reports record measurements on the named machine and revisions. Each repor
 | How do asynchronous requests, rendering and artifact sizes compare? | [Application workloads](request-performance.md), [mixed HTTP](mixed-performance.md) |
 | How much does the engine or host change the result? | [Wasmtime and V8](wasmtime-performance.md), [native host](native-performance.md), [Go comparison](go-performance.md) |
 | What does crossing a package boundary cost? | [Portable components and prebuilt bindings](adapter-performance.md) |
+
+For historical TypeScript comparisons, run the commands with the scripts and
+lockfile from the report’s revision. Use `ff80f8c4` for the earlier optimizer
+experiments, `d96a14db` for parity, `9ad0f9f3` for the runtime, and
+`a08803db` for incremental compilation. The last SDK with the TypeScript
+compiler as its default is `e5bca588`. The current regression check keeps
+the [original frozen input and thresholds](selfhost-regression/README.md).
 
 Run `python3 apps/benchmarks/adapters/report.py` from the repository root to validate the [adapter samples](adapters) and reproduce their summary. See the [adapter workload](../adapters/README.md) to repeat the measurements.

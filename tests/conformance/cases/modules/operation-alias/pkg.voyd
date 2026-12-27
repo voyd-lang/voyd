@@ -1,0 +1,9 @@
+use self::ports::all
+use self::ports::fetch as read_number
+use Numbers::all
+
+pub fn main() -> i32
+  try
+    read_number() + read(20)
+  Numbers::read(tail): tail(21)
+  Numbers::read(tail, offset: i32): tail(offset + 1)

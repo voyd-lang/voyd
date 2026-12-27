@@ -32,9 +32,7 @@ execFileSync(
     "tests/conformance/src/conformance.test.ts",
     "tests/conformance/acceptance/language.test.ts",
     "tests/integration/src",
-    ...["aggregates", "collections", "storage", "emit"].map(
-      (suite) => `packages/compiler/src/codegen/__tests__/${suite}.test.ts`,
-    ),
+    "packages/compiler/selfhost/__tests__",
     "apps/site/app/playground/program.test.ts",
     ...(pool ? [`--pool=${pool}`] : []),
     "--testTimeout",

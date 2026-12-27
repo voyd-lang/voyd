@@ -58,6 +58,8 @@ export type DiagnosticExpectation = {
   at: string;
   file?: string;
   exact?: boolean;
+  /** Separate detection paths must agree on one report of this error. */
+  single?: boolean;
   /** Identify the intended rule when a diagnostic category covers several causes. */
   mentions?: string[];
 };

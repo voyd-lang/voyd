@@ -48,8 +48,11 @@ pub fn verify_effects(~w: World, verified: Array<Summary>) -> Array<Summary>
     fail(~w.types, span, code: DiagnosticCode::Effect {}, message: "Recursive effect inference did not converge")
     return []
   let study = solved ?? panic("Expected solved effects")
-  if w.prompts.len() > 0 and expand_handlers(~w, study.summaries):
-    return []
+  if not w.prompts.is_empty():
+    // Expansion can reject a specialization without adding a callback.
+    // Discard the provisional scope errors in either case.
+    if expand_handlers(~w, study.summaries) or not w.types.diagnostics.is_empty():
+      return []
   // Each round replaces its provisional diagnostics. Only publish
   // issues from the fixed point, in the original verification order.
   for i in ids:

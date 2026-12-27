@@ -58,12 +58,12 @@ The largest jump is between parsing and checked bytecode. Resolution, type check
 
 ### Why a read leads to copying
 
-The [argument planner](../../../packages/compiler/src/semantics/arguments.ts) preserves values if subsequent argument evaluation or a mutable parameter might change them. In this workload it emits a snapshot before both of these calls.
+The [argument planner](https://github.com/voyd-lang/voyd/blob/ff80f8c4c397a4b9a074528d78130c3bdcb3dedf/packages/compiler/src/semantics/arguments.ts) preserves values if subsequent argument evaluation or a mutable parameter might change them. In this workload it emits a snapshot before both of these calls.
 
 - In `symbols.contains(decl.key)`, the field access is a later argument that the planner treats as potentially effectful.
 - In `emit(tree.nodes, symbols, ~code, at: decl.root)`, the separate code buffer is mutable and the last argument is another field access.
 
-The [snapshot helper](../../../packages/compiler/src/codegen/wasm/records-snapshots.ts) marks the dictionary as shared. The following `symbols.set` then [allocates and copies its backing columns](../../../packages/compiler/src/codegen/wasm/tables-storage.ts). No old symbol table is needed. A full copy per insertion accounts for the exact `n × (n − 1) / 2` entry count.
+The [snapshot helper](https://github.com/voyd-lang/voyd/blob/ff80f8c4c397a4b9a074528d78130c3bdcb3dedf/packages/compiler/src/codegen/wasm/records-snapshots.ts) marks the dictionary as shared. The following `symbols.set` then [allocates and copies its backing columns](https://github.com/voyd-lang/voyd/blob/ff80f8c4c397a4b9a074528d78130c3bdcb3dedf/packages/compiler/src/codegen/wasm/tables-storage.ts). No old symbol table is needed. A full copy per insertion accounts for the exact `n × (n − 1) / 2` entry count.
 
 | Bindings | Full copies | Entries copied | Table allocation bytes |
 | ---: | ---: | ---: | ---: |
@@ -77,7 +77,7 @@ These are [instrumented table counters](../../../docs/architecture/runtime-value
 
 The [profiling build](../selfhost/build.mjs) makes two changes for the `table` variant. It reads `decl.key` into a local before checking for a duplicate and passes an exclusive loan of the dictionary through recursive emission. The emitter still only reads the dictionary. **Either change alone still produced 4,096 full copies.** Together they produced zero, with 6,138 entries copied during ten growths and 327,520 bytes of cumulative table storage.
 
-The `combined` variant also reads `inst.arg` into a local before indexing the VM's locals array. In the release Wasm, the original `locals[inst.arg]` calls `$copy` on the array. The [next append](../../../packages/compiler/src/codegen/wasm/collections-storage.ts) repacks shared storage. Staging the index removes that snapshot from the emitted code. The table counters above do not count array copies.
+The `combined` variant also reads `inst.arg` into a local before indexing the VM's locals array. In the release Wasm, the original `locals[inst.arg]` calls `$copy` on the array. The [next append](https://github.com/voyd-lang/voyd/blob/ff80f8c4c397a4b9a074528d78130c3bdcb3dedf/packages/compiler/src/codegen/wasm/collections-storage.ts) repacks shared storage. Staging the index removes that snapshot from the emitted code. The table counters above do not count array copies.
 
 | Voyd target | Baseline ms | Table ms | Combined ms | Combined speedup | Combined time relative to JS |
 | --- | ---: | ---: | ---: | ---: | ---: |

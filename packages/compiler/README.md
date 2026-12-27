@@ -1,28 +1,60 @@
-# Compiler entry points
+# The Voyd compiler
 
-Use [the SDK](../sdk/README.md) to compile, run, test or serve an application. The SDK manages disk or in-memory module loading, program lifetimes, data conversion and grants. The CLI and browser playground both use the SDK.
+The [compiler](selfhost/src/compiler.voyd), [editor analyzer](selfhost/src/analysis.voyd)
+and [runtime builder](selfhost/src/runtime/builder.voyd) are Voyd programs.
+Use Node 26 and npm 11 at the repository root. `npm ci` followed by
+`npm run build` builds the toolchain from the [pinned seed](selfhost/seed/README.md).
+For the three-stage build, independent Wasmtime check and incremental
+compiler design, see [reproducing the compiler](selfhost/README.md).
 
-The CLI uses the [compiler written in Voyd](selfhost/README.md). Its Wasm entry points are available through [the self-hosted SDK](../sdk/README.md#self-hosted-compiler). This package also provides the TypeScript compiler used to seed the first stage and support editor analysis.
+## Migrating compiler clients
 
-For tooling, [the compiler API](src/api.ts) separates analysis from emission. Import `parse` and `analyze` from `@voyd-lang/compiler/analysis.js` in clients that need no backend. Import `compile` from `@voyd-lang/compiler` to produce the module. The caller supplies an entry path and source text or a file reader. Missing files return `undefined`. Paths use forward slashes. `resolvePackage` maps a package name to its source directory. Trusted library text comes only from the compiler's own bundle.
+Install [`@voyd-lang/sdk`](../sdk/README.md). The `@voyd-lang/compiler`
+package, including its `*.js` subpaths, is retired. This workspace is
+private and contains the compiler sources and [code generation tests](selfhost/__tests__).
+The CLI, browser playground and language server use the SDK.
+
+| Former API | Replacement |
+| --- | --- |
+| `compile` from the package root or `pipeline.js` | `await createSdk().compile(options)` or `await compile(options)` from `@voyd-lang/sdk/compiler`. Keep a single SDK for repeated builds. |
+| `analyze`, `parse` and `bundledSources` from `analysis.js` | Use `@voyd-lang/sdk/analysis` for synchronous Node queries. Use `createAnalysisSession()` to share state between edits. |
+| `api.js`, `source.js` and parser types | Import build types from `@voyd-lang/sdk` and editor types and `ParseError` from `@voyd-lang/sdk/analysis`. Syntax and checked views follow the [Voyd schema](../sdk/src/selfhost/types.ts). |
+| `analysis.view` | `(await sdk.analyze(options)).view` returns the checked program. `await sdk.check(options)` gives a smaller summary. Neither emits a program. |
+| `optimize: true, optimizeWasm: false` | `optimizationLevel: "voyd"`. Choose `"release"` for SDK Binaryen optimization and `"none"` for unoptimized code. |
+| `--compiler bootstrap` | Omit the option for the default compiler. Pass `--compiler build/selfhost/stage3.wasm` to select a verified local build with matching runtime files. |
+
+Backend internals such as `codegen/index.js` have no standalone package
+API. Pass source to the SDK. It handles loading, compilation, data conversion,
+host grants and execution. See [SDK migration](../sdk/README.md#migrating-tools) for browser
+clients, bindings and documentation generation.
 
 ```js
-import { analyze } from "@voyd-lang/compiler/analysis.js";
-const analysis = analyze({
+import { createSdk } from "@voyd-lang/sdk";
+import { analyze } from "@voyd-lang/sdk/analysis";
+
+const input = {
   entryPath: "/src/main.voyd",
   source: "pub fn main() -> i32 = 42",
-});
-console.log(analysis.diagnostics, analysis.definitions);
+};
+const editor = analyze(input);
+const local = editor.definitions.filter((d) => d.span.file === input.entryPath);
+console.log(editor.diagnostics, local);
+const sdk = createSdk();
+const result = await sdk.compile(input);
+if (result.success) console.log(await result.run({ entryName: "main" }));
 ```
 
-Diagnostics and navigation refer to half-open UTF-16 source offsets. The parse cache keys each file by path and exact source. Every request relinks dependencies and rechecks signatures, access, effects and bodies. [The backend contract](../../docs/architecture/codegen-semantics-boundary.md) describes what crosses from that check to Binaryen.
-
-For [member visibility](../reference/docs/language.md#visibility-and-exports), use `exported` on the field or method in `analysis.definitions`. It includes the visibility inherited from the owning type. A parsed `impl` method records only explicit modifiers because the type can be declared in another file. Use `analysis.exports` for the names each module exports.
-
-Use `node --conditions=voyd-source --import tsx` to resolve local TypeScript sources while working on this repository. Published consumers use the ordinary package exports, including when a bundler enables its development condition.
+Diagnostics and navigation use half-open UTF-16 offsets in the original file.
+For [member visibility](../reference/docs/language.md#visibility-and-exports),
+use `exported` in `editor.definitions`. It includes visibility inherited from
+the owning type. See the [checked program boundary](../../docs/architecture/codegen-semantics-boundary.md)
+for the data passed to code generation.
 
 ## Inspect a program
 
-From the repository root, run `node apps/cli/bin/vt.js inspect example.voyd --ast` for the parsed source. Use `--ir` for the checked program, `--abi` for the [host contract](../../docs/architecture/wasm-abi.md) and `--wat --opt` for optimized instructions.
-
-The compiler reports the first blocking diagnostic from an analysis. Source offsets belong to the original file, including when a dependency fails. See [type checking and call resolution](../../docs/architecture/decisions/typing.md) and [effect inference](../../docs/architecture/decisions/effects.md) for the rules behind the checked program.
+Run `node apps/cli/bin/vt.js inspect example.voyd --ast` at the repository
+root. Use `--ir` for the checked program, `--abi` for the
+[host contract](../../docs/architecture/wasm-abi.md) and `--wat --opt` for optimized
+instructions. The [typing](../../docs/architecture/decisions/typing.md) and
+[effect](../../docs/architecture/decisions/effects.md) decisions explain how
+the compiler selects calls and checks requirements.

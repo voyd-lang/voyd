@@ -201,6 +201,7 @@ fn package_root(state: Resolver, module: String) -> String
 
 fn load_path(~state: Resolver, reference: Reference, { settled: bool }) -> void
   let path = base_name(reference.path)
+  let root = state.graph.roots[reference.module] ?? "src"
   var key = path
   var choices = Array<String>()
   while key != "" and key != "pkg":
@@ -210,8 +211,11 @@ fn load_path(~state: Resolver, reference: Reference, { settled: bool }) -> void
           state.queue.push(key)
         return
       choices.push(key)
+    // An enclosing package can hide physical children from its callers.
+    // It cannot intercept a nested facade's own references.
+    if key == root:
+      break
     key = parent(key)
-  let root = state.graph.roots[reference.module] ?? "src"
   var i = choices.len()
   while i > 0:
     i -= 1

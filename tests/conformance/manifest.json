@@ -1541,7 +1541,8 @@
             "kind": "diagnostic",
             "at": "try",
             "code": "effect",
-            "mentions": ["missing"]
+            "single": true,
+            "mentions": ["missing specialization", "::value<String>"]
           }
         }
       ]
@@ -2275,6 +2276,72 @@
             "kind": "diagnostic",
             "code": "resolve",
             "at": "use src::math::calc::internal"
+          }
+        }
+      ]
+    },
+    {
+      "id": "modules.initializer-callback-cycle",
+      "entry": "cases/modules/initializer-callback-cycle.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "modules.initializer-callback-cycle.rejected",
+          "title": "an invoked callback reaches the initializer through its actual witness",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "let seed: i32 = apply(() => get(BackEdge {}))",
+            "mentions": ["seed"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "modules.initializer-storage-cycle",
+      "entry": "cases/modules/initializer-storage-cycle.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "modules.initializer-storage-cycle.rejected",
+          "title": "a callback stored through a mutable field invokes a captured array element during initialization",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "let seed: i32 = compute()",
+            "mentions": ["seed"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "modules.initializer-targets",
+      "entry": "cases/modules/initializer-targets.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "modules.initializer-targets.selected",
+          "title": "only invoked closures and the selected implementation can read the initializing constant",
+          "entryName": "main",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        }
+      ]
+    },
+    {
+      "id": "modules.nested-facade",
+      "entry": "cases/modules/operation-alias/pkg.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "modules.nested-facade.reexport",
+          "title": "a child package resolves its own imports beneath a parent package facade",
+          "entryName": "main",
+          "expect": {
+            "kind": "equals",
+            "value": 42
           }
         }
       ]

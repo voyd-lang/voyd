@@ -6,12 +6,11 @@ import { buildRoot, compilerSources } from "./driver.mjs";
 import { fingerprint } from "./inputs.mjs";
 import { median } from "../../apps/benchmarks/runner/stats.mjs";
 import { revision } from "../../apps/benchmarks/runner/build.mjs";
-import binaryen from "binaryen";
+import { readSeed, pinned } from "./seed.mjs";
+import { createSelfHostedCompiler } from "@voyd-lang/sdk/selfhost";
 import { parseArgs } from "node:util";
 
-// Run this comparison separately from the SDK benchmark. Suppress the
-// seed's final dead-code cleanup for the strict control. Validation,
-// assembly, source maps and all Voyd passes still run on each build.
+// Measure the two bootstrap paths without Binaryen or cache hits.
 const {
   values: { profile, quick, out },
 } = parseArgs({
@@ -33,34 +32,26 @@ const options = {
   optimizationLevel: "voyd",
 };
 const probes = profile ? await import("./phase-probes.mjs") : null;
-const { createSdk } = await import("@voyd-lang/sdk");
-const { createSelfHostedCompiler } = await import("@voyd-lang/sdk/selfhost");
-const ts = createSdk({ compilerCache: "none" });
-const guest = createSelfHostedCompiler({
-  compilerCache: "none",
-  compiler: profile ? probes.instrument(bytes) : bytes,
-  runtime,
-});
-let mode = null,
-  assembly = 0,
-  cleanup = 0;
-const parseText = binaryen.parseText;
-binaryen.parseText = (...args) => {
-  if (mode) probes?.mark("assembleText");
-  const mod = parseText(...args);
-  if (mode) probes?.mark("runtime");
-  if (mode) {
-    assembly++;
-    const passes = mod.runPasses;
-    mod.optimize = () => assert.fail("Unexpected Binaryen optimization");
-    mod.runPasses = (list) => {
-      assert.deepEqual(list, ["remove-unused-module-elements"]);
-      cleanup++;
-      if (mode === "standard") return passes(list);
-    };
-  }
-  return mod;
-};
+const seed = await readSeed();
+const seedBytes = readFileSync(pinned);
+assert.equal(fingerprint(seedBytes), seed.hash);
+const controls = [
+  {
+    name: "seed",
+    compiler: seedBytes,
+    runtime: seed.runtime,
+    expected: readFileSync(join(buildRoot, "stage1.wasm")),
+  },
+  { name: "voyd", compiler: bytes, runtime, expected: bytes },
+].map(({ name, compiler, runtime, expected }) => ({
+  name,
+  expected,
+  sdk: createSelfHostedCompiler({
+    compilerCache: "none",
+    compiler: probes ? probes.instrument(compiler) : compiler,
+    runtime,
+  }),
+}));
 const results = {
   revision: revision(),
   node: process.version,
@@ -68,6 +59,8 @@ const results = {
   os: process.platform + " " + release(),
   cpu: cpus()[0].model,
   compiler: fingerprint(bytes),
+  seed: seed.hash,
+  seedRuntime: fingerprint(seed.runtime),
   source: fingerprint(JSON.stringify(request)),
   runtime: fingerprint(runtime),
   files: request.files.length,
@@ -78,45 +71,25 @@ const results = {
   warmups: [],
   samples: [],
 };
-const names = profile ? ["strict", "voyd"] : ["strict", "voyd", "standard"];
-const orders =
-  names.length === 3
-    ? [
-        [0, 1, 2],
-        [2, 1, 0],
-        [1, 2, 0],
-        [0, 2, 1],
-        [2, 0, 1],
-        [1, 0, 2],
-      ]
-    : [
-        [0, 1],
-        [1, 0],
-      ];
+const orders = [controls, controls.toReversed()];
 const warmup = quick ? 0 : 3;
 const runs = quick ? 1 : 12;
 const first = new Map();
 for (let round = -warmup; round < runs; round++) {
-  for (const index of orders[
-    (round + orders.length * warmup) % orders.length
+  for (const { name: mode, sdk, expected } of orders[
+    (round + warmup) % orders.length
   ]) {
-    mode = names[index];
-    assembly = 0;
-    cleanup = 0;
-    const sdk = mode === "voyd" ? guest : ts;
-    probes?.start(mode);
+    probes?.start();
     const start = performance.now();
     const output = await sdk.compile(options);
     const ms = performance.now() - start;
     const timings = probes?.finish(ms);
     if (!output.success) throw Error(JSON.stringify(output.diagnostics));
-    assert.equal(assembly, mode === "voyd" ? 0 : 1);
-    assert.equal(cleanup, assembly);
     if (timings)
       assert.equal(timings.parsed, Object.keys(output.analysis.sources).length);
     const { wasm, module } = output;
     assert.deepEqual(WebAssembly.Module.imports(module), []);
-    if (mode === "voyd") assert(bytes.equals(wasm));
+    assert(expected.equals(wasm), mode + " differs from bootstrap");
     const artifact = {
       bytes: wasm.length,
       sha256: fingerprint(wasm),
@@ -130,14 +103,8 @@ for (let round = -warmup; round < runs; round++) {
     const sample = { round, mode, ms, ...timings };
     results[round < 0 ? "warmups" : "samples"].push(sample);
     console.log(JSON.stringify(sample));
-    mode = null;
   }
 }
-if (first.has("standard"))
-  assert.deepEqual(
-    first.get("strict").artifact,
-    first.get("standard").artifact,
-  );
 for (const [name, program] of first) {
   const result = await program.run({
     entryName: "compile",
@@ -146,7 +113,7 @@ for (const [name, program] of first) {
   assert.equal(result.success, true, JSON.stringify(result.diagnostics));
   assert(bytes.equals(result.wasm), name + " failed to reproduce stage 3");
 }
-const rows = names.map((name) => {
+const rows = controls.map(({ name }) => {
   const samples = results.samples.filter((s) => s.mode === name);
   return {
     name,

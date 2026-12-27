@@ -2,7 +2,7 @@
 
 Use Node 26 and npm 11 at the repository root. On a fresh checkout run `npm ci`, then `npm run build` before `npm test`. The Markdown tests load the built package adapter through a JavaScript import.
 
-Root install, build, check and test refresh the bundled std and web sources and the SDK execution worker. After editing these inputs, run `npm run bundle:sources` before isolated checks. When changing a standard host contract, refresh the bundle first, then run `npm run generate:grants` to update [the generated bindings](../../packages/js-host/src/grants/standard.generated.ts).
+Root install, build, check and test refresh the SDK execution worker. The [runtime builder](../../packages/compiler/selfhost/README.md#runtime-assembly-and-linking) bundles std and web directly from source. After editing these inputs, run `npm run bundle:sources` before isolated checks. The source CLI rebuilds stale compiler assets. Run `npm run build` to refresh installed SDK outputs. When changing a standard host contract, refresh the bundle first, then run `npm run generate:grants` to update [the generated bindings](../../packages/js-host/src/grants/standard.generated.ts).
 
 ## Policy bindings
 
@@ -37,7 +37,7 @@ cargo test --manifest-path native/Cargo.toml --locked -p voyd-runner --lib
 | `npm run test:native` | Build the Rust Wasmtime host, run cross-host conformance, effects, HTTP, CLI and standalone image checks |
 | `npm run test:adapters` | Generate and compile a provider, then run one Voyd test suite on Node and native with portable and linked implementations |
 | `npm run test:portable` | Run production modules in Wasmtime with stack switching disabled, including native tests, executable conformance cases and an external adapter |
-| `npm run test:codegen` | Backend unit cases, also included in compiler tests |
+| `npm run test:codegen` | [Backend checks](../../packages/compiler/selfhost/__tests__) against SDK output, also included in `npm test` |
 | `npm run build` | Build the Voyd compiler, JavaScript, declarations, site and editor bundles |
 | `npm run test:dist` | Rebuild CLI and editor dependencies and exercise both compiled products |
 | `npm run test:distributions` | Install local npm archives into an isolated consumer and verify CLI, SDK and Vite resolution without a registry |
@@ -101,7 +101,7 @@ node apps/cli/bin/vt.js test tests/conformance/acceptance/language.voyd --exact 
 node apps/cli/bin/vt.js test packages/std/src --opt --fail-empty-tests
 npx vitest run tests/conformance/src -t 'effects.open-subset'
 npx vitest run tests/integration/src/application.test.ts
-npm test --workspace @voyd-lang/compiler
+npm run test:codegen
 ```
 
 [Ownership](ownership.md) explains which layer protects a given contract. [Conformance](conformance.md) covers the manifest, portable fixtures and adapters. Before adding a new source file, look for an existing suite that can share the same compilation or setup. Batch several public functions in a single fixture if their setup is the same. Reserve sweeps, large generated projects and timing comparisons for opt-in commands.

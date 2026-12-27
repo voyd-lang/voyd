@@ -134,7 +134,7 @@ source facts without depending on compiler-private IDs or checked IR.
 
 ## Runtime assembly and linking
 
-The [runtime builder](src/runtime/builder.voyd) is a second Voyd program. The [bootstrap host](../../../scripts/selfhost/runtime.mjs) supplies the standard library and web sources, calls its `runtime` entry with measurement disabled and enabled, then validates both modules against the published host exports. The compiler and builder share the same byte encoders, [layout](src/runtime_schema.voyd) and [helper names](src/runtime_symbols.voyd). The TypeScript seed retains its own backend for the initial translation and parity checks.
+The [runtime builder](src/runtime/builder.voyd) is a second Voyd program. The [bootstrap host](../../../scripts/selfhost/runtime.mjs) supplies the standard library and web sources, calls its `runtime` entry with measurement disabled and enabled, then validates both modules against the published host exports. The compiler and builder share the same byte encoders, [layout](src/runtime_schema.voyd) and [helper names](src/runtime_symbols.voyd).
 
 - Define the runtime once using [Wasm instructions](src/runtime/instructions.voyd) and [module declarations](src/runtime/declarations.voyd). The [assembler](src/runtime/assembly.voyd) resolves names, interns signatures and strings, and writes WasmGC sections directly. Each object is an import-free Wasm module independent of the application.
 - For a reflection change, edit the shared column order once. The [compiler](src/metadata.voyd) passes the row values by name. The [runtime](src/runtime/layout.voyd) passes the corresponding accessor names through the same functions.
@@ -210,9 +210,9 @@ An unknown producer, a subtype, a mutable loan, a suspended or opaque call, a ca
 
 ## Verify a change
 
-`npm run test:selfhost` builds the three stages and runs the existing conformance manifest, measured acceptance, SDK integration, browser worker examples and package tests. Integration includes local HTTP listeners. The [tooling regression](../../../scripts/testing/selfhost.test.ts) also rebuilds in a new process with imports of the seed and Binaryen blocked.
+`npm run test:selfhost` builds the three stages and runs the existing conformance manifest, measured acceptance, SDK integration, browser worker examples and package tests. Integration includes local HTTP listeners. The [tooling regression](../../../scripts/testing/selfhost.test.ts) also rebuilds in a new process with imports of the retired compiler and Binaryen blocked.
 
-The same code generation fixtures exercise the TypeScript seed under `npm test` and the Voyd compiler under `npm run test:selfhost`. Source-based checks exercise ordinary, Voyd-optimized and release builds. For optimized language cases, the [test adapter](../../../scripts/selfhost/conformance.ts) compares results, host interactions, failures and measured counters before and after Binaryen. `npm run bench:selfhost` checks the fixed point, bytecode workload and renderer against the seed. See the [current compiler and runtime profiles](../../../apps/benchmarks/results/selfhost-runtime.md) and the [earlier cross-engine measurements](../../../apps/benchmarks/results/selfhost-parity.md).
+The [code generation fixtures](__tests__) run through the SDK in `npm test` and through the rebuilt stage in `npm run test:selfhost`. Use `npm run test:codegen` for a focused run. Source-based checks exercise ordinary, Voyd-optimized and release builds. For optimized language cases, the [test adapter](../../../scripts/selfhost/conformance.ts) compares results, host interactions, failures and measured counters before and after Binaryen. `npm run bench:selfhost` checks the fixed point, bytecode workload and renderer against the seed. See the [current compiler and runtime profiles](../../../apps/benchmarks/results/selfhost-runtime.md) and the [earlier cross-engine measurements](../../../apps/benchmarks/results/selfhost-parity.md).
 
 The [additional suites](../../../docs/testing/README.md) have separate host prerequisites. To compile their fixtures with a particular stage, run
 
@@ -224,4 +224,4 @@ VOYD_SELFHOST_COMPILER="$PWD/build/selfhost/stage3.wasm" npm run test:adapters
 VOYD_BROWSER_TEST=1 npm run test:distributions
 ```
 
-The distribution check installs the npm archives into a temporary consumer and rebuilds the compiler from the published sources with seed imports blocked. With Chrome enabled it repeats the build in the browser and compares every byte.
+The distribution check installs the npm archives into a temporary consumer and rebuilds the compiler from the published sources without the retired compiler. With Chrome enabled it repeats the build in the browser and compares every byte.

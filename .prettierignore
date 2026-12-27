@@ -3,7 +3,6 @@
 **/build/
 **/.react-router/
 **/.turbo/
-packages/compiler/src/library.generated.ts
 packages/sdk/src/worker.generated.ts
 packages/markdown/host/generated/
 package-lock.json

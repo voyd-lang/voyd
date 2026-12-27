@@ -76,12 +76,17 @@ pub fn key_warnings(types: Types, functions: Array<FunctionView>) -> Array<Issue
 
 obj Warnings { types: Types, visited: Dict<String, bool>, items: Array<Issue> }
 
+// A constructor uses the key type but calls no witness. An optimized
+// lookup may keep only the index primitive in the checked program.
+pub fn uses_key(op: String) -> bool
+  has_name([
+    "dict_set", "dict_try_insert", "dict_vacant", "dict_update", "dict_update_or_insert",
+    "dict_get", "dict_index", "dict_contains", "dict_remove", "set_contains", "set_insert", "set_remove"
+  ], op)
+
 fn inspect(~warnings: Warnings, value: IR) -> void
-  if value.kind is InstructionKind::Runtime and not value.types.is_empty() and has_name([
-    "hash_value", "dict_new", "dict_capacity_new", "set_new", "dict_set",
-    "dict_try_insert", "dict_vacant", "dict_update", "dict_update_or_insert",
-    "dict_get", "dict_contains", "dict_remove", "set_contains", "set_insert", "set_remove"
-  ], value.name):
+  if value.kind is InstructionKind::Runtime and not value.types.is_empty() and
+    (has_name(["hash_value", "dict_new", "dict_capacity_new", "set_new"], value.name) or uses_key(value.name)):
     visit(~warnings, value.types.at(0), span: value.span)
   for child in value.args:
     inspect(~warnings, child)

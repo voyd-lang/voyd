@@ -25,7 +25,7 @@ The [engine probes](../wasmtime/kernels.voyd) use the same release binaries, sca
 
 The scalar row includes the host loop and the engine's optimizations of it. It cannot establish a universal crossing cost. The last two rows copy input bytes, run the generated codecs and real price handlers, copy the response and compare every byte against the client oracle. They include distinct JS and Rust driver costs. They exclude HTTP and the Node SDK's request machinery.
 
-The point recurrence exposed a compiler error before timing. Updating an early scalarized field could overwrite an input of a later field. [The emitter](../../../packages/compiler/src/codegen/function.ts) now snapshots multivalue assignments. The benchmark and an existing compiler regression fixture check old-value reads.
+The point recurrence exposed a compiler error before timing. Updating an early scalarized field could overwrite an input of a later field. [The emitter](https://github.com/voyd-lang/voyd/blob/1d82f5bba726bbbd5b9953517f7fce69a90fa343/packages/compiler/src/codegen/function.ts) now snapshots multivalue assignments. The benchmark and an existing compiler regression fixture check old-value reads.
 
 Deferred reference counting (DRC) costs much more in reference-heavy loops. Disabling reclamation leaves most of the copying collector's cost in place. It still pays for allocation, layout, checks and generated instructions, and carries different barriers. This experiment cannot attribute that residual cost to one mechanism. Scalarized records come relatively close to V8 on this machine.
 
@@ -127,7 +127,7 @@ A separate diagnostic used 10 warmup and 12 timed frames and sampled the change 
 | JavaScript | 17.88 | 204.86 |
 | Voyd optimized | 8.33 | 0.67 |
 
-Disabling only [aggregate planning](../../../packages/compiler/src/codegen/aggregates.ts) made this program 13.4× slower. Uninstrumented short controls took 527.20 ms default and 8.33 ms optimized. The same ablation with Wasmtime copying and the short protocol slowed rendering from 19.09 to 619.75 ms per frame, a 32.5× difference. This isolates a large contribution from the current compiler. It does not establish how a historical pre-rewrite build behaved or predict other JS implementations.
+Disabling only [aggregate planning](https://github.com/voyd-lang/voyd/blob/1d82f5bba726bbbd5b9953517f7fce69a90fa343/packages/compiler/src/codegen/aggregates.ts) made this program 13.4× slower. Uninstrumented short controls took 527.20 ms default and 8.33 ms optimized. The same ablation with Wasmtime copying and the short protocol slowed rendering from 19.09 to 619.75 ms per frame, a 32.5× difference. This isolates a large contribution from the current compiler. It does not establish how a historical pre-rewrite build behaved or predict other JS implementations.
 
 ## Reproduction
 

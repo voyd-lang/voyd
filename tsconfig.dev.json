@@ -7,8 +7,6 @@
     "paths": {
       "@voyd-lang/lib": ["packages/lib/src/lib/index.ts"],
       "@voyd-lang/lib/*": ["packages/lib/src/lib/*"],
-      "@voyd-lang/compiler": ["packages/compiler/src/pipeline.ts"],
-      "@voyd-lang/compiler/*": ["packages/compiler/src/*"],
       "@voyd-lang/sdk": ["packages/sdk/src/node.ts"],
       "@voyd-lang/sdk/*": [
         "packages/sdk/src/*/index.ts",

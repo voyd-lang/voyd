@@ -108,9 +108,13 @@ describe("synchronous editor sessions", () => {
     const session = createAnalysisSession();
     const source =
       "/// 🪐\r\nfn size(value: i32) -> i32 = value\r\npub fn main() -> i32 = size(1)";
-    expect(parse({ file: entryPath, source })).toEqual(
-      await sdk.parse({ file: entryPath, source }),
-    );
+    const syntax = parse({ file: entryPath, source });
+    expect(syntax).toEqual(await sdk.parse({ file: entryPath, source }));
+    expect(syntax.declarations[0]).toMatchObject({
+      name: "size",
+      doc: "🪐",
+      name_span: { file: entryPath, start: 11, end: 15 },
+    });
     expect(() => parse({ file: entryPath, source: "fn ???" })).toThrow(
       ParseError,
     );

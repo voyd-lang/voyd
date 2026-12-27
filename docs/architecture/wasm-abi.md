@@ -4,6 +4,8 @@ Voyd emits a WebAssembly module that owns its values, code, handlers and suspend
 
 The [metadata contract](../../packages/lib/src/lib/abi.ts) is UTF-8 JSON in a single `voyd.2` custom section. The [export signatures](../../packages/lib/src/lib/wasm-exports.ts) describe parameter types followed by the result. Recompile artifacts from earlier section versions. The external package adapter contract has its own version.
 
+Treat a composite `TypeId` as a key into that artifact’s `types` table. Spellings for tuples, functions and aliases can differ between compiler versions. Read entry requirements from `artifact.requirements` or the SDK’s `inspect` method. Grant access using the published capability and operation IDs. Inferring IDs from type names or a displayed effect row can give a different result for a renamed or explicitly identified capability.
+
 ## Try it
 
 Run `node apps/cli/bin/vt.js build example.voyd --out /tmp/example.wasm`. Instantiating that file with an empty import object and calling `main()` yields the native `i32` value 42. Use `--abi` to see the corresponding metadata.

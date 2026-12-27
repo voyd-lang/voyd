@@ -67,7 +67,7 @@ Both loaders accept builds with `optimizationLevel`. An explicit level takes pre
 | `"voyd"` | `--opt-level voyd` | Language-specific optimizations and linking |
 | `"release"` or `optimize: true` | `--opt` or `--opt-level release` | The same optimized program followed by Binaryen |
 
-In the self-hosted SDK, Node and browser builds load [Binaryen on demand](src/selfhost/post-link.ts) for release builds or Wasm text inspection. The optimizer works on the fully linked module. It preserves the public ABI and rebuilds source locations for the final instruction offsets. `wasm`, `wasmText`, `module`, `run` and `measure` all refer to that final build. The TypeScript seed also uses Binaryen to assemble its modules at every level.
+In the self-hosted SDK, Node and browser builds load [Binaryen on demand](src/selfhost/post-link.ts) for release builds or Wasm text inspection. The optimizer works on the fully linked module. It preserves the public ABI and rebuilds source locations for the final instruction offsets. `wasm`, `wasmText`, `module`, `run` and `measure` all refer to that final build.
 
 The [checkout bootstrap](../compiler/selfhost/seed/README.md) uses a versioned Voyd seed. Packaged builds include a `build.json` manifest. Node verifies the compiler and runtime hashes before loading those files. When selecting an explicit standalone compiler path, an adjacent manifest is binding. If there is no manifest, supply trusted matching assets. A seed used to bootstrap a checkout always requires its complete manifest and both runtime objects.
 
@@ -227,6 +227,8 @@ console.log(session.analyze({ source: "fn answer() = 42" }).diagnostics); // []
 ```
 
 ### Migrating tools
+
+The standalone `@voyd-lang/compiler` package and its deep imports have been retired. See the [compiler migration guide](../compiler/README.md#migrating-compiler-clients) for source options, return types and an example.
 
 | Earlier use | Current API |
 | --- | --- |

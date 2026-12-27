@@ -369,8 +369,12 @@ function checkConsumers() {
         cli,
         ...args,
       ],
-      { cwd: root, encoding: "utf8" },
+      { cwd: root, encoding: "utf8", stdio: "pipe" },
     );
+  assert.throws(
+    () => run("check", "main.voyd", "--compiler", "bootstrap"),
+    /bootstrap option has been retired/,
+  );
   const output = run("run", "main.voyd", "--grant", "adapter:" + renderer);
   assert.equal(output.trim(), "2");
   assert.equal(

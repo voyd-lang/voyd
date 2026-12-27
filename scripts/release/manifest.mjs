@@ -49,9 +49,6 @@ export const releaseTargets = {
   }),
   "@voyd-lang/vx-dom": npm("packages/vx-dom"),
   "@voyd-lang/lib": npm("packages/lib", { tsRoot: "src/lib" }),
-  "@voyd-lang/compiler": npm("packages/compiler", {
-    required: ["dist/library.generated.js"],
-  }),
   "@voyd-lang/js-host": npm("packages/js-host"),
   "@voyd-lang/sdk": npm("packages/sdk", {
     bundle: "dist/browser/",

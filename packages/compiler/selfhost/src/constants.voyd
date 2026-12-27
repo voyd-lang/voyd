@@ -1,56 +1,316 @@
-//! Initializations may call functions, use witnesses, or execute callbacks.
-//! Follow those edges after the dispatch and key tables have been completed.
-//! A cycle in ordinary functions is fine unless it re-enters a constant.
+//! A module constant may construct a closure without invoking it. Follow
+//! concrete callback and witness values only if the conservative graph
+//! contains a path back to the initializer.
 use src::context::World
 use src::diagnostics::DiagnosticCode
-use src::kinds::{ DeclKind, InstructionKind }
-use src::source::{ has_name, prefix }
-use src::types::{ describe, fail }
+use src::ids::{ FunctionId, function_id }
+use src::kinds::{ DeclKind, InstructionKind, TypeKind }
+use src::initializer_values::{ Origin, dereference, elements, field, include, write }
+use src::keys::uses_key
+use src::names::base_name
 use src::program::IR
+use src::source::{ has_name, prefix }
+use src::types::{ Types, describe, fail }
 
 pub fn check_initializers(~w: World) -> void
   var i = 0
   for target in w.targets:
-    if target.decl.kind is DeclKind::Constant and cyclic(w, i):
+    if target.decl.kind is DeclKind::Constant and cyclic(w, function_id(i)):
       fail(~w.types, target.decl.span, code: DiagnosticCode::Resolve {}, message: "Cyclic initialization of " + target.decl.name)
       return
     i += 1
 
-fn cyclic(w: World, root: i32) -> bool
-  var todo = [root]
-  var seen = Dict<i32, bool>()
+obj Edges { targets: Array<i32>, indirect: bool }
+
+fn cyclic(w: World, root: FunctionId) -> bool
+  var edges = Edges { targets: [root.index], indirect: false }
+  var seen = Set<i32>()
   var i = 0
-  while i < todo.len():
-    let id = todo.at(i)
+  while i < edges.targets.len():
+    let id = edges.targets.at(i)
+    if i > 0 and id == root.index:
+      if not edges.indirect:
+        return true
+      var trace = Trace { root, cycle: false, active: [], handlers: [], cached: Dict<i32, Array<Origin>>() }
+      enter(~trace, w, target: root, inputs: [])
+      return trace.cycle
     i += 1
-    if i > 1 and id == root:
-      return true
-    if not seen.try_insert(id, true):
+    if seen.contains(id):
       continue
-    dependencies(w, ~todo, value: w.functions.at(id).body, invoke: false)
+    seen.insert(id)
+    dependencies(~edges, w, value: w.functions.at(id).body)
   false
 
-fn dependencies(w: World, ~todo: Array<i32>, { value: IR, invoke: bool }) -> void
-  var consume = value.kind is InstructionKind::Call
+fn dependencies(~edges: Edges, w: World, { value: IR }) -> void
   if value.kind is InstructionKind::Call:
-    todo.push(value.slot)
+    edges.targets.push(value.slot)
   if value.kind is InstructionKind::Runtime:
-    let name = value.name
-    if name == "constant" or (name == "closure" and invoke):
-      todo.push(value.slot)
-    if name == "dispatch":
-      todo.extend(w.dispatches.at(value.slot).table.targets)
-    consume = has_name(["invoke", "prompt", "with", "finally", "dispatch", "dict_update", "dict_update_or_insert", "ref_update"], name)
-    if (prefix(name, "dict_") or prefix(name, "set_")) and value.args.len() > 1:
-      let key = describe(w.types, value.args.at(1).ty)
-      if key.equality >= 0:
-        todo.push(key.equality)
-      if key.hash >= 0:
-        todo.push(key.hash)
-    if name == "equal" or name == "hash_value":
-      let key = describe(w.types, value.types[0] ?? "")
-      let id = if name == "equal" then: key.equality else: key.hash
-      if id >= 0:
-        todo.push(id)
+    let op = value.name
+    if op == "closure" or op == "dispatch":
+      edges.indirect = true
+    if op == "constant" or op == "closure":
+      edges.targets.push(value.slot)
+    if op == "dispatch":
+      edges.targets.extend(w.dispatches.at(value.slot).table.targets)
+    implicit(~edges.targets, w.types, site: value)
   for arg in value.args:
-    dependencies(w, ~todo, value: arg, invoke: consume or (invoke and value.name == "copy"))
+    dependencies(~edges, w, value: arg)
+
+// Key and codec helpers call user code through type metadata, even on
+// nested fields. Stop at the selected witness or a previously seen type.
+fn implicit(~out: Array<i32>, types: Types, { site: IR }) -> void
+  let op = site.name
+  let key = uses_key(op)
+  if not key and op != "equal" and op != "hash_value" and not prefix(op, "encode") and not prefix(op, "decode"):
+    return
+  let subject = if key then: site.args.at(1).ty else: site.types[0] ?? ""
+  if subject == "":
+    return
+  var pending = [subject]
+  var visited = Set<String>()
+  while not pending.is_empty():
+    let ty = pending.pop() ?? panic("missing dependency")
+    if visited.contains(ty) or base_name(ty) == "Ref":
+      continue
+    visited.insert(ty)
+    let info = describe(types, ty)
+    if key or op == "equal" or op == "hash_value":
+      if op != "equal" and info.hash >= 0:
+        out.push(info.hash)
+        if op == "hash_value":
+          continue
+      if info.equality >= 0:
+        if op != "hash_value":
+          out.push(info.equality)
+        continue
+    else:
+      let codec = if prefix(op, "encode") then: info.writer else: info.reader
+      if codec >= 0:
+        out.push(codec)
+        pending.push(info.representation)
+        continue
+    if info.kind is TypeKind::Builtin or info.kind is TypeKind::Tuple:
+      pending.extend(info.args)
+    pending.extend(info.variants)
+    for field in info.fields:
+      pending.push(field.ty)
+
+obj Frame { slots: Array<Array<Origin>>, results: Array<Origin> }
+obj Scope { ids: Array<String>, callbacks: Array<Array<Origin>>, prompt: bool }
+obj Active { target: FunctionId, callbacks: Array<i32>, receivers: Array<String> }
+obj Trace {
+  root: FunctionId, cycle: bool, active: Array<Active>, handlers: Array<Scope>,
+  cached: Dict<i32, Array<Origin>>
+}
+
+// Recursive functions can forward the same callback repeatedly. Only
+// specialize on distinct possible targets and receivers per argument.
+// A captured Ref can reach its own closure, so also bound the walk.
+fn context(target: FunctionId, inputs: Array<Array<Origin>>) -> Active
+  var callbacks = Array<i32>()
+  var receivers = Array<String>()
+  for input in inputs:
+    var pending = input
+    var seen = Array<Origin>()
+    var functions = Set<i32>()
+    var types = Set<String>()
+    while not pending.is_empty():
+      let item = pending.pop() ?? panic("missing initializer input")
+      if seen.contains(item):
+        continue
+      seen.push(item)
+      match item
+        Callback { target: id, captures }:
+          if not functions.contains(id.index):
+            functions.insert(id.index)
+            callbacks.push(id.index)
+          for captured in captures:
+            pending.extend(captured)
+        Witness { name, payload }:
+          if not types.contains(name):
+            types.insert(name)
+            receivers.push(name)
+          pending.extend(payload)
+        Fields { items }:
+          for field in items:
+            pending.extend(field)
+        Cell { contents }: pending.extend(contents.get())
+        Lens { parents }: pending.extend(parents)
+    callbacks.push(-1)
+    receivers.push("")
+  Active { target, callbacks, receivers }
+
+fn enter(~trace: Trace, w: World, { target: FunctionId, inputs: Array<Array<Origin>> }) -> Array<Origin>
+  if trace.cycle:
+    return []
+  var cache = trace.handlers.is_empty()
+  for input in inputs:
+    if not input.is_empty():
+      cache = false
+  if cache:
+    match trace.cached[target.index]
+      Some { value }: return value
+      None: void
+  let caller = context(target, inputs)
+  if trace.active.contains(caller):
+    return []
+  trace.active.push(caller)
+  try
+    let f = w.functions.at(target.index)
+    var frame = Frame { slots: inputs, results: [] }
+    while frame.slots.len() < f.params.len() + f.locals.len():
+      frame.slots.push([])
+    let last = evaluate(~trace, ~frame, w, value: f.body)
+    include(~frame.results, last)
+    // A call can allocate a new reference or close over a mutable slot.
+    // Memoize empty results only, never the identity of a returned cell.
+    if cache and frame.results.is_empty():
+      trace.cached[target.index] = frame.results
+    frame.results
+  finally:
+    trace.active.pop()
+
+fn evaluate(~trace: Trace, ~frame: Frame, w: World, { value: IR }) -> Array<Origin>
+  if trace.cycle:
+    return []
+  let kind = value.kind
+  if kind is InstructionKind::Load:
+    return frame.slots.at(value.slot)
+  if kind is InstructionKind::Store:
+    let saved = evaluate(~trace, ~frame, w, value: value.args.at(0))
+    frame.slots[value.slot] = saved
+    return []
+  if kind is InstructionKind::Block:
+    var result = Array<Origin>()
+    for child in value.args:
+      result = evaluate(~trace, ~frame, w, value: child)
+    return result
+  if kind is InstructionKind::If or kind is InstructionKind::While:
+    evaluate(~trace, ~frame, w, value: value.args.at(0))
+    let saved = frame.slots
+    var result = evaluate(~trace, ~frame, w, value: value.args.at(1))
+    let yes = frame.slots
+    frame.slots = saved
+    if kind is InstructionKind::If:
+      let other = evaluate(~trace, ~frame, w, value: value.args.at(2))
+      include(~result, other)
+    for i in 0..<yes.len():
+      if not yes.at(i).is_empty():
+        var kept = frame.slots.at(i)
+        include(~kept, yes.at(i))
+        frame.slots[i] = kept
+    return result
+  var inputs = Array<Array<Origin>>()
+  for child in value.args:
+    inputs.push(evaluate(~trace, ~frame, w, value: child))
+  if kind is InstructionKind::Return:
+    if not inputs.is_empty():
+      include(~frame.results, inputs.at(0))
+    return []
+  if kind is InstructionKind::Call:
+    return enter(~trace, w, target: function_id(value.slot), inputs: inputs)
+  if kind is InstructionKind::Runtime:
+    return runtime(~trace, w, site: value, inputs: inputs)
+  []
+
+fn invoke(~trace: Trace, w: World, { callbacks: Array<Origin>, args: Array<Array<Origin>> }) -> Array<Origin>
+  var outputs = Array<Origin>()
+  for callback in callbacks:
+    if callback is Origin::Callback:
+      var inputs = callback.captures
+      inputs.extend(args)
+      include(~outputs, enter(~trace, w, target: callback.target, inputs: inputs))
+  outputs
+
+fn runtime(~trace: Trace, w: World, { site: IR, inputs: Array<Array<Origin>> }) -> Array<Origin>
+  let op = site.name
+  if op == "constant":
+    let target = function_id(site.slot)
+    if target == trace.root:
+      trace.cycle = true
+      return []
+    return enter(~trace, w, target: target, inputs: [])
+  if op == "closure":
+    return [Origin::Callback { target: function_id(site.slot), captures: inputs }]
+  let first = inputs[0] ?? Array<Origin>()
+  if op == "trait":
+    return [Origin::Witness { name: site.types.at(0), payload: first }]
+  if op == "invoke":
+    return invoke(~trace, w, callbacks: first, args: inputs[1..])
+  if op == "cell" or op == "ref_new":
+    return [Origin::Cell { contents: Ref(first) }]
+  if op == "read" or op == "ref_get":
+    return dereference(first)
+  if op == "write":
+    write(first, inputs.at(1))
+    return []
+  if op == "lens":
+    return [Origin::Lens { parents: first, label: site.labels.at(0) }]
+  if op == "dispatch":
+    let table = w.dispatches.at(site.slot).table
+    var result = Array<Origin>()
+    var known = false
+    for item in dereference(first):
+      if item is Origin::Witness:
+        for i in 0..<table.witnesses.len():
+          if table.witnesses.at(i) == item.name:
+            known = true
+            var args = inputs
+            args[0] = item.payload
+            include(~result, enter(~trace, w, target: function_id(table.targets.at(i)), inputs: args))
+    if not known:
+      for id in table.targets:
+        include(~result, enter(~trace, w, target: function_id(id), inputs: inputs))
+    return result
+  if op == "copy" or op == "escape_value" or op == "escape":
+    return first
+  if op == "tuple" or op == "record" or op == "array":
+    return [Origin::Fields { labels: site.labels, items: inputs }]
+  if op == "field" or op == "trait_payload":
+    return field(first, site.labels[0] ?? "")
+  if op == "finally":
+    let body = invoke(~trace, w, callbacks: first, args: [])
+    invoke(~trace, w, callbacks: inputs.at(1), args: [])
+    return body
+  if op == "prompt" or op == "with":
+    trace.handlers.push(Scope { ids: site.labels, callbacks: inputs[1..], prompt: op == "prompt" })
+    try
+      return invoke(~trace, w, callbacks: first, args: [])
+    finally:
+      trace.handlers.pop()
+  if op == "perform":
+    let id = w.requests.at(site.slot).operation.id
+    var cursor = trace.handlers.len()
+    while cursor > 0:
+      cursor -= 1
+      let group = trace.handlers.at(cursor)
+      for i in 0..<group.ids.len():
+        if group.ids.at(i) == id:
+          var args = inputs
+          let previous = trace.handlers
+          try
+            if group.prompt:
+              trace.handlers = previous[0..cursor]
+              args.insert([], at: 0)
+            return invoke(~trace, w, callbacks: group.callbacks.at(i), args: args)
+          finally:
+            trace.handlers = previous
+  var calls = Array<i32>()
+  implicit(~calls, w.types, site: site)
+  for id in calls:
+    enter(~trace, w, target: function_id(id), inputs: [])
+  if has_name(["array_push", "array_set", "array_insert", "dict_set", "dict_try_insert"], op):
+    let item = inputs.at(if op == "array_push" or op == "array_insert" then: 1 else: 2)
+    write(first, [Origin::Fields { labels: ["*"], items: [item] }])
+  if has_name(["array_at", "array_item", "array_take_last", "dict_item"], op):
+    return elements(first, site)
+  if has_name(["array_get", "fixed_get", "array_pop", "dict_get"], op):
+    return [Origin::Fields { labels: ["value"], items: [elements(first, site)] }]
+  if op == "ref_update" or op == "ref_try_update":
+    return invoke(~trace, w, callbacks: inputs.at(1), args: [first])
+  if op == "dict_update" or op == "array_update":
+    invoke(~trace, w, callbacks: inputs.at(2), args: [[]])
+  if op == "dict_update_or_insert":
+    let initial = invoke(~trace, w, callbacks: inputs.at(2), args: [])
+    invoke(~trace, w, callbacks: inputs.at(3), args: [initial])
+  []

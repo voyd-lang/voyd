@@ -1,4 +1,4 @@
-// Both bootstrap paths bundle exactly the same ordered standard sources.
+// The runtime builder and seed verification use the same ordered standard sources.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";

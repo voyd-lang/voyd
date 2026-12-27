@@ -63,6 +63,9 @@ jobs:
         run: |
           test ! -e build/selfhost
           test ! -e packages/sdk/dist/selfhost
+          test ! -e packages/compiler/src
+          test ! -e packages/compiler/dist
+          test ! -e node_modules/@voyd-lang/compiler
           npm run bootstrap:selfhost
       - run: npm run check
       - run: npm run build
@@ -82,7 +85,6 @@ jobs:
           source "$RUNNER_TEMP/wasmtime/bin/activate"
           python3 -m pip install wasmtime==51.0.0
           npm run test:portable
-          VOYD_SELFHOST_COMPILER="$PWD/build/selfhost/stage3.wasm" npm run test:portable
       - name: Inspect standalone npm consumers
         run: npm run test:distributions
         env:

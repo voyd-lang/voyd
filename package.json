@@ -42,7 +42,7 @@
     "test:uncached": "node scripts/testing/run-test-suite.mjs --force",
     "test:tooling": "vitest run scripts/release scripts/testing",
     "test:affected": "node scripts/testing/run-test-suite.mjs --affected",
-    "test:codegen": "npm run --workspace @voyd-lang/compiler test:codegen --",
+    "test:codegen": "npm test --workspace @voyd-lang/codegen-tests --",
     "test:acceptance": "node scripts/testing/acceptance.mjs",
     "test:acceptance:measure": "node scripts/testing/acceptance.mjs --measure",
     "test:perf": "npm --workspace @voyd-lang/performance-tests run test:perf",

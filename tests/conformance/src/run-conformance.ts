@@ -146,8 +146,7 @@ const checkDiagnostic = (
       ? span.start === start && span.end === end
       : span.start < end && (span.end > start || span.start === start);
   });
-  expect(
-    matches,
-    JSON.stringify({ requirement, diagnostics }),
-  ).not.toHaveLength(0);
+  const actual = expect(matches, JSON.stringify({ requirement, diagnostics }));
+  if (requirement.single) actual.toHaveLength(1);
+  else actual.not.toHaveLength(0);
 };

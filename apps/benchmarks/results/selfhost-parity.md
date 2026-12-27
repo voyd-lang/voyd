@@ -77,7 +77,7 @@ The table reports medians of six processes, pooling timed requests within each p
 
 ## Regression checks
 
-Run `npm test` for the seed and `npm run test:selfhost` for the self-hosted compiler. The [shared fixtures](../../../packages/compiler/src/codegen/__tests__/fixture.ts) exercise source programs at each level. They check Wasm structure before inlining, observable behavior and counters. Tests that construct TypeScript IR directly still exercise the seed. The [conformance adapter](../../../scripts/selfhost/conformance.ts) replays optimized cases before and after Binaryen and compares normalized outcomes, host interactions and measurements.
+At `d96a14db`, run `npm test` for the TypeScript seed and `npm run test:selfhost` for the self-hosted compiler. The [shared fixtures](https://github.com/voyd-lang/voyd/blob/d96a14db4b8c77d8b298d484985121e1940e42e2/packages/compiler/src/codegen/__tests__/fixture.ts) exercise source programs at each level. They check Wasm structure before inlining, observable behavior and counters. Tests that construct TypeScript IR directly still exercise the seed. The [conformance adapter](../../../scripts/selfhost/conformance.ts) replays optimized cases before and after Binaryen and compares normalized outcomes, host interactions and measurements.
 
 The [storage tests](../../../tests/performance/README.md#storage-and-stack-depth) matched on all 80 counter rows for this build. To repeat the comparison after bootstrap, run
 

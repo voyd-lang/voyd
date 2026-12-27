@@ -45,7 +45,7 @@ export function optimizeBinaryenModule(
     }
     // The Voyd linker has already pruned the module, specialized storage
     // and folded the IR. Clean up lowered locals once, after inlining has
-    // introduced its own. The seed still needs the general -O1 pipeline.
+    // introduced its own. Unlinked modules use the general -O1 pipeline.
     if (!options.linked) module.optimize();
     module.runPasses(["inlining", "simplify-locals-nostructure", "vacuum"]);
   } finally {

@@ -4,7 +4,7 @@ Run these opt-in workloads from the repository root with Node 26 or newer after 
 
 ## Compiler memory growth
 
-Run `npm run -w @voyd-lang/performance-tests check:binaryen` in a separate process. The probe forces the Binaryen compiler heap to grow with a live GC type builder, observes detached buffers, and compiles programs with optimization off and on. It validates, instantiates and resumes all ten modules after the last resize. This allocates about 240 MiB of compiler heap on Binaryen 125. The allocator calls and temporary observation of `Memory.grow` are confined to the probe.
+Run `npm run -w @voyd-lang/performance-tests check:binaryen` in a separate process. The probe forces the Binaryen compiler heap to grow with a live GC type builder, observes detached buffers, and requests Wasm text with optimization off and on. It disables the SDK cache so every resize exercises Binaryen. It validates, instantiates and resumes all ten modules after the last resize. This allocates about 240 MiB of compiler heap on Binaryen 125. The allocator calls and temporary observation of `Memory.grow` are confined to the probe.
 
 The [application benchmarks](../../apps/benchmarks/README.md) measure HTTP and raytracing performance separately.
 

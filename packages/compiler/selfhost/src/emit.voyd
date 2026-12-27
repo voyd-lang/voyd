@@ -126,9 +126,15 @@ pub fn emit(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool 
     Box:
       emit(~em, ~out, value: args.at(0), depth: depth)
       boxed(~out, em.runtime, ty: args.at(0).ty)
-    Literal: literal(~em, ~out, value: value)
+    Literal:
+      // Pure leaf bodies can have no calls or arithmetic to locate.
+      if tail and out.len() == 0 and has_value(ty):
+        mark(~em.locations, WasmOffset { index: 0 }, span: value.span, call: false)
+      literal(~em, ~out, value: value)
     Load:
       if has_value(ty):
+        if tail and out.len() == 0:
+          mark(~em.locations, WasmOffset { index: 0 }, span: value.span, call: false)
         local(~out, value.slot)
     Lanes:
       for lane in args:

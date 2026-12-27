@@ -91,7 +91,7 @@ const profile = createSelfHostedCompiler({
 });
 const phases = { cache: "none", warmup: [], samples: [] };
 for (let i = 0; i < 7; i++) {
-  probes.start("voyd");
+  probes.start();
   const t = performance.now();
   const result = await profile.compile(versions[0]);
   const times = probes.finish(performance.now() - t);

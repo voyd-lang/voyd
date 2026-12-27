@@ -16,7 +16,7 @@ import {
 } from "./versions.mjs";
 
 it("selects only registered release targets and rejects malformed options", () => {
-  const name = "@voyd-lang/compiler";
+  const name = "@voyd-lang/sdk";
   expect(
     parseReleaseArgs(["--target", name, "--targets", name]).targetNames,
   ).toEqual([name]);
@@ -24,6 +24,7 @@ it("selects only registered release targets and rejects malformed options", () =
     [],
     ["--all", "--target", name],
     ["--target", "__proto__"],
+    ["--target", "@voyd-lang/compiler"],
     ["--targets", name + ","],
     ["--all", "--dry-rnu"],
   ]) {

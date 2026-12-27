@@ -5,7 +5,7 @@ Use Node 26 and npm 11. Run commands from the repository root. On a fresh checko
 ## Preserve these contracts
 
 - Put new observable language behavior in [conformance](docs/testing/conformance.md).
-- Fix the underlying bug before considering a call-site workaround. Keep typing decisions in semantics. Wasm codegen consumes [ProgramCodegenView](docs/architecture/codegen-semantics-boundary.md). Use the [SDK](packages/sdk/README.md) for public integration and [analysis](packages/compiler/src/analysis.ts) for tools that need no backend.
+- Fix the underlying bug before considering a call-site workaround. Keep typing decisions in semantics. Wasm codegen consumes [ProgramCodegenView](docs/architecture/codegen-semantics-boundary.md). Use the [SDK](packages/sdk/README.md) for public integration and [SDK analysis](packages/sdk/src/analysis.ts) for tools that need no backend.
 - JavaScript and native Wasmtime share the [Wasm ABI](packages/lib/src/lib/abi.ts). Preserve published capability and operation IDs across refactors. Check both hosts when the contract changes.
 
 ## Read by task

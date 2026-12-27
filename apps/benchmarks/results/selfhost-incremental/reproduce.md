@@ -1,5 +1,7 @@
 # Repeating the comparisons
 
+Use an isolated checkout of `a08803db` for the historical runs. Its SDK and phase probes still include the TypeScript compiler. The current scripts compare two Voyd builds.
+
 Use the repository root and the [benchmark toolchains](../../README.md#run), including the [native prerequisites](../../../../native/README.md). The adapter run also requires Python 3 and Rust's `wasm32-unknown-unknown` target. Use a quiet machine with loopback networking. Run the groups serially. These commands use a fresh output directory and snapshot names. Pick a new prefix for each repeat.
 
 ## Compiler and SDK

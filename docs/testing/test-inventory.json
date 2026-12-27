@@ -30,11 +30,11 @@
     "rationale": "The playground owns preview state, output capture, source links and safe defaults for bundled examples."
   },
   {
-    "file": "packages/compiler/src/codegen/__tests__/aggregates.test.ts",
+    "file": "packages/compiler/selfhost/__tests__/aggregates.test.ts",
     "owner": "compiler-implementation",
     "disposition": "compiler-local-with-portable-signal",
     "rationale": "The emitter selects flattened private signatures and multivalue results, stages initializers and boxes escapes. Portable cases observe defaults, wide values and closures.",
-    "reviewed": "2026-12-23",
+    "reviewed": "2026-12-27",
     "portableCaseIds": [
       "runtime.wide-values.generic-round-trip",
       "runtime.wide-values.closures",
@@ -43,11 +43,11 @@
     ]
   },
   {
-    "file": "packages/compiler/src/codegen/__tests__/collections.test.ts",
+    "file": "packages/compiler/selfhost/__tests__/collections.test.ts",
     "owner": "compiler-implementation",
     "disposition": "compiler-local-with-portable-signal",
     "rationale": "Compiler tests distinguish typed storage, optional fusion, slice borrowing and iterator rewrites from their generic fallbacks. Portable cases check snapshot, lookup and iteration behavior.",
-    "reviewed": "2026-12-25",
+    "reviewed": "2026-12-27",
     "portableCaseIds": [
       "runtime.wide-values.array-growth",
       "runtime.iteration.shared-elements",
@@ -57,11 +57,11 @@
     ]
   },
   {
-    "file": "packages/compiler/src/codegen/__tests__/emit.test.ts",
+    "file": "packages/compiler/selfhost/__tests__/emit.test.ts",
     "owner": "compiler-implementation",
     "disposition": "compiler-local-with-portable-signal",
-    "rationale": "Direct emission from typed instructions checks WasmGC argument layout, one-shot requests and cancellation, source maps, guard locations and live frames. Portable programs observe exports and effect resumption.",
-    "reviewed": "2026-12-26",
+    "rationale": "SDK builds expose WasmGC argument layout, one-shot requests, nested witnesses, cancellation, instruction source maps, guard sites and live frames. Portable cases observe exports and effect resumption.",
+    "reviewed": "2026-12-27",
     "portableCaseIds": [
       "wasm.entry.exports",
       "wasm.callback.direct",
@@ -74,18 +74,11 @@
     ]
   },
   {
-    "file": "packages/compiler/src/codegen/__tests__/flow.test.ts",
-    "owner": "compiler-implementation",
-    "disposition": "compiler-local",
-    "rationale": "The control-flow planner owns suspension splitting, evaluation order, live local sets and tail transfer classification.",
-    "reviewed": "2026-12-23"
-  },
-  {
-    "file": "packages/compiler/src/codegen/__tests__/storage.test.ts",
+    "file": "packages/compiler/selfhost/__tests__/storage.test.ts",
     "owner": "compiler-implementation",
     "disposition": "compiler-local-with-portable-signal",
     "rationale": "WasmGC storage helpers own copy counters, probing across a wraparound cluster, growth, snapshots and cursor retention. Portable tests observe value isolation, custom keys and iteration.",
-    "reviewed": "2026-12-25",
+    "reviewed": "2026-12-27",
     "portableCaseIds": [
       "runtime.storage.siblings",
       "runtime.storage.nested-edits",
@@ -94,96 +87,6 @@
       "runtime.keys.custom",
       "runtime.keys.projections",
       "runtime.iteration.shared-elements"
-    ]
-  },
-  {
-    "file": "packages/compiler/src/parser/__tests__/parser.test.ts",
-    "owner": "compiler-implementation",
-    "disposition": "compiler-local-with-portable-signal",
-    "rationale": "The parser owns tree structure, token boundaries, documentation attachment, source offsets and nesting limits. Separate source cases check visibility modifiers, layout-sensitive syntax and invalid markup.",
-    "reviewed": "2026-12-24",
-    "portableCaseIds": [
-      "syntax.individual-labels.rejected",
-      "syntax.private-function.rejected",
-      "syntax.private-record.rejected",
-      "syntax.visibility-conflict.rejected",
-      "syntax.unclosed-element.rejected",
-      "typing.initializer.rejected"
-    ]
-  },
-  {
-    "file": "packages/compiler/src/semantics/__tests__/requirements.test.ts",
-    "owner": "compiler-implementation",
-    "disposition": "compiler-local-with-portable-signal",
-    "rationale": "The checker records a bounded set of input origins through branch joins, argument substitution and captures. Portable cases separately observe exported callback forwarding and independently introduced operations.",
-    "reviewed": "2026-12-23",
-    "portableCaseIds": [
-      "effects.forwarded-inputs.nested",
-      "effects.generic-operation.callback",
-      "effects.independent-request.rejected"
-    ]
-  },
-  {
-    "file": "packages/compiler/src/semantics/continuations/__tests__/flow.test.ts",
-    "owner": "compiler-implementation",
-    "disposition": "compiler-local-with-portable-signal",
-    "rationale": "These checks isolate control-flow joins, tail positions, loop back edges and binder spans. Portable handlers exercise the accepted paths and missing-tail rejection.",
-    "reviewed": "2026-12-23",
-    "portableCaseIds": [
-      "effects.handlers.path-sensitive",
-      "effects.tail-branches.rejected",
-      "effects.handlers.answer-type"
-    ]
-  },
-  {
-    "file": "packages/compiler/src/semantics/declarations/__tests__/validation.test.ts",
-    "owner": "compiler-implementation",
-    "disposition": "compiler-local-with-portable-signal",
-    "rationale": "The symbolic catalog checks substitutions, recursive bounds, cached specialization access and trusted origins before building function bodies. Portable cases exercise inherited access, trait requirements, overlapping union implementations and intrinsic restrictions.",
-    "reviewed": "2026-12-24",
-    "portableCaseIds": [
-      "modules.private-parent-field.rejected",
-      "modules.private-parent-method.rejected",
-      "modules.private-trait-method.rejected",
-      "effects.exported-alias.rejected",
-      "modules.forwarding.measure",
-      "modules.operation-alias.shared",
-      "traits.private-requirement.rejected",
-      "typing.collapsed-unions.rejected",
-      "typing.overlapping-unions.rejected",
-      "traits.unordered.wide",
-      "traits.witness.joined-returns",
-      "traits.witness.joined-values",
-      "typing.intrinsic.rejected"
-    ]
-  },
-  {
-    "file": "packages/compiler/src/semantics/linker/__tests__/linker.test.ts",
-    "owner": "compiler-implementation",
-    "disposition": "compiler-local-with-portable-signal",
-    "rationale": "The linker owns identity through cyclic exports, navigation spans and initialization edges. Portable cases observe imported generic constructors, member visibility, operators and dependency cycles.",
-    "reviewed": "2026-12-24",
-    "portableCaseIds": [
-      "modules.packages.construction",
-      "modules.packages.members",
-      "modules.packages.overrides",
-      "modules.unexported-type.rejected",
-      "modules.packages.operator",
-      "modules.initialization-cycle.rejected",
-      "modules.function-cycle.rejected"
-    ]
-  },
-  {
-    "file": "packages/compiler/src/semantics/patterns/__tests__/patterns.test.ts",
-    "owner": "compiler-implementation",
-    "disposition": "compiler-local-with-portable-signal",
-    "rationale": "Guard ordering, witness generation, specialized binder types and definition links are compiler contracts. Portable matches check exhaustiveness and contextual narrowing.",
-    "reviewed": "2026-12-24",
-    "portableCaseIds": [
-      "modules.private-variant-field.rejected",
-      "runtime.unions.nested-patterns",
-      "typing.family-exhaustiveness.rejected",
-      "modules.packages.narrowing"
     ]
   },
   {

@@ -36,6 +36,35 @@ const provide = async (root: string, name: string, interfaces: string[]) => {
   return directory;
 };
 
+it("keeps the public external contract when an overload prevents a Wasm export", async () => {
+  const result = await createSdk().compile({
+    entryPath: "/src/pkg.voyd",
+    source: `#!no_prelude
+@external(id: "${math}")
+pub fn convert(n: i32) -> i32
+pub fn convert(n: i64) -> i64 = n
+@external(id: "${math}")
+fn unused(n: i32) -> i32`,
+  });
+  if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
+  expect(result.external.declarations).toEqual([
+    {
+      interfaceId: math,
+      functionName: "convert",
+      kind: "sync",
+      capabilities: [],
+      params: [{ kind: "i32" }],
+      result: { kind: "i32" },
+    },
+  ]);
+  expect(result.external.functions).toEqual(result.external.declarations);
+  expect(result.artifact.exports).not.toHaveProperty("convert");
+  expect(WebAssembly.Module.exports(result.module)).not.toContainEqual({
+    name: "convert",
+    kind: "function",
+  });
+});
+
 it("discovers metadata without loading package code and imports only on explicit grant", async () => {
   const startDir = await mkdtemp(path.join(os.tmpdir(), "voyd-sdk-provider-"));
   try {

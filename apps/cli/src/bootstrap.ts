@@ -20,7 +20,7 @@ export const bootstrap = async (directory: string, options: Bootstrap) => {
   const root = fileURLToPath(new URL("../../../", import.meta.url));
   const checkout =
     !options.published &&
-    existsSync(join(root, "packages", "compiler", "package.json"))
+    existsSync(join(root, "packages", "sdk", "package.json"))
       ? root
       : undefined;
   const setup = checkout

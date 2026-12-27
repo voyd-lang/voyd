@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
 import { decode } from "@jridgewell/sourcemap-codec";
 import {
   WasmReader,
@@ -12,66 +11,10 @@ import {
 } from "@voyd-lang/lib/wasm-sections.js";
 import { observeInstances, probeModule } from "./wasm-probes.mjs";
 
-let events, active;
-export function mark(name) {
+let events;
+function mark(name) {
   if (events) events.push([performance.now(), name]);
 }
-globalThis.__voydPhase = mark;
-// Use only from phases.mjs, in a dedicated process. Check every insertion
-// against the compiled JS so a future refactor fails loudly rather than
-// silently moving time from one phase to another.
-registerHooks({
-  load(url, ctx, next) {
-    const r = next(url, ctx);
-    if (!url.includes("/packages/compiler/dist/")) return r;
-    const path = url.split("/packages/compiler/dist/")[1];
-    if (
-      ![
-        "analysis.js",
-        "semantics/linker/index.js",
-        "codegen/index.js",
-        "pipeline.js",
-      ].includes(path)
-    )
-      return r;
-    let text = String(r.source);
-    function before(needle, phase) {
-      assert.equal(text.split(needle).length, 2, needle);
-      text = text.replace(
-        needle,
-        'globalThis.__voydPhase("' + phase + '");' + needle,
-      );
-    }
-    switch (path) {
-      case "analysis.js":
-        before("const program = link(", "resolve");
-        before("analysis.view = check(", "semantics");
-        break;
-      case "semantics/linker/index.js":
-        before("const ast = cached?", "parse");
-        before("this.#parseCache?.set(file,", "resolve");
-        break;
-      case "pipeline.js":
-        before("const output = emit(", "optimize");
-        before(
-          "return { success: true, ...output, analysis, diagnostics }",
-          "sdk",
-        );
-        break;
-      case "codegen/index.js":
-        before("const program = new Program(", "plan");
-        before("const mod = link(program)", "runtime");
-        before("const debugInfo = binaryen.getDebugInfo()", "emit");
-        before("program.backend.finish(runtime);", "emitFinish");
-        before("validate(mod);\n        mod.runPasses(", "validate");
-        before("const { artifact } = runtime", "serialize");
-        before("optimizeBinaryenModule(mod,", "unexpectedOptimizer");
-        break;
-    }
-    return { ...r, source: text };
-  },
-});
-
 const origCompile = WebAssembly.compile;
 WebAssembly.compile = async function (bytes, ...args) {
   if (!events) return origCompile(bytes, ...args);
@@ -82,8 +25,7 @@ WebAssembly.compile = async function (bytes, ...args) {
     mark("sdk");
   }
 };
-export function start(mode) {
-  active = mode;
+export function start() {
   events = [];
 }
 export function finish(ms) {
@@ -104,11 +46,9 @@ export function finish(ms) {
   };
   const detail = {};
   const keys = {
-    assembleText: "runtime",
     read: "runtime",
     image: "runtime",
     link: "runtime",
-    emitFinish: "emit",
     artifact: "serialize",
     map: "serialize",
     declarations: "sdk",
@@ -125,24 +65,21 @@ export function finish(ms) {
   }
   phases.sdk += ms - total;
   for (const k in phases)
-    if (k !== "validate" || active !== "voyd")
-      assert(phases[k] > 0, "missing " + k);
+    if (k !== "validate") assert(phases[k] > 0, "missing " + k);
   const parsed = times.filter(([, name]) => name === "parse").length;
   assert.equal(times.filter(([, name]) => name === "v8").length, 1);
   for (const phase of ["semantics", "plan", "optimize"])
     assert.equal(times.filter(([, name]) => name === phase).length, 1, phase);
   // A nonzero runtime total can come from reading the object alone.
   // Verify that the linker and its nested metadata build were both timed.
-  if (active === "voyd") {
-    const runtime = times
-      .map(([, name]) => name)
-      .filter((name) => keys[name] === "runtime");
-    assert.deepEqual(runtime, ["read", "link", "image", "link"]);
-  }
+  const runtime = times
+    .map(([, name]) => name)
+    .filter((name) => keys[name] === "runtime");
+  assert.deepEqual(runtime, ["read", "link", "image", "link"]);
   return { phases, parsed, detail };
 }
 
-// Timestamps at direct call boundaries in a disposable copy of stage 3.
+// Timestamps at direct call boundaries in a disposable copy of the compiler.
 // The new table has one void callback per phase. The SDK still executes
 // the same code and resolves the same source files as in an ordinary build.
 export function instrument(bytes) {

@@ -59,12 +59,14 @@ function locations(payload: Uint8Array, wasm: Uint8Array) {
     mappings: string;
   };
   const points = new Map<number, Mark>();
-  // Only calls (including calls to the checked arithmetic panic helper)
-  // can appear as Voyd frames. A zero-width conversion may share an offset.
+  // Calls identify stack frames. A constant or local.get can also be the
+  // entire result of a leaf function. Conversions can share an offset.
   for (const entry of decode(mappings)[0] ?? []) {
     if (entry.length < 4) continue;
     const [offset, file, line, column] = entry;
-    if (wasm[offset] !== 0x10 && wasm[offset] !== 0x12) continue;
+    const op = wasm[offset]!;
+    if (op !== 0x10 && op !== 0x12 && leafExpression(op) === undefined)
+      continue;
     points.set(offset, {
       offset,
       file: sources[file!]!,
@@ -73,6 +75,12 @@ function locations(payload: Uint8Array, wasm: Uint8Array) {
     });
   }
   return [...points.values()];
+}
+
+function leafExpression(op: number) {
+  if (op === 0x20) return binaryen.LocalGetId;
+  if (op >= 0x41 && op <= 0x44) return binaryen.ConstId;
+  return undefined;
 }
 
 function tagCalls({
@@ -107,6 +115,7 @@ function tagCalls({
   const first = signatures.length;
   const aliases: Alias[] = [];
   const owners: number[] = [];
+  const leaves = new Map<number, Mark & { expression: number }>();
   const extra: Uint8Array[] = [];
   const bodies: Uint8Array[] = [];
   const input = new WasmReader(wasm, code.payload.byteOffset - wasm.byteOffset);
@@ -120,12 +129,18 @@ function tagCalls({
     if (next === marks.length || marks[next]!.offset >= end) {
       bodies.push(wasm.subarray(start, end));
     } else {
-      owners.push(first - count + i);
+      const owner = first - count + i;
+      owners.push(owner);
       const parts: Uint8Array[] = [];
       while (next < marks.length && marks[next]!.offset < end) {
         const point = marks[next++]!;
         if (point.offset < input.offset)
           throw new Error("Invalid Voyd call location");
+        const expression = leafExpression(wasm[point.offset]!);
+        if (expression !== undefined) {
+          leaves.set(owner, { ...point, expression });
+          continue;
+        }
         parts.push(
           wasm.subarray(input.offset, point.offset + 1),
           u32(first + aliases.length),
@@ -153,7 +168,7 @@ function tagCalls({
   // A body containing just unreachable satisfies every result signature.
   const stub = Uint8Array.of(3, 0, 0, 11);
   code.bytes = section(10, [length, ...bodies, ...aliases.map(() => stub)]);
-  return { first, owners, aliases };
+  return { first, owners, aliases, leaves };
 }
 
 // The JS binding exposes these accessors but omits their declarations.
@@ -180,9 +195,13 @@ const api = binaryen as typeof binaryen & {
 
 function attach(
   mod: binaryen.Module,
-  { first, owners, aliases }: ReturnType<typeof tagCalls>,
+  { first, owners, aliases, leaves }: ReturnType<typeof tagCalls>,
 ) {
   const files = new Map<string, number>();
+  function locate(fn: number, expr: number, { file, line, column }: Mark) {
+    if (!files.has(file)) files.set(file, debugFile(mod, file));
+    mod.setDebugLocation(fn, expr, files.get(file)!, line, column);
+  }
   const calls = new Map<string, Alias>();
   const names = new Map<number, string>();
   const name = (index: number) => {
@@ -195,7 +214,12 @@ function attach(
   aliases.forEach((alias, i) => calls.set(name(first + i), alias));
   for (const index of owners) {
     const fn = mod.getFunctionByIndex(index);
-    const pending = [api.Function.getBody(fn)];
+    const body = api.Function.getBody(fn);
+    const leaf = leaves.get(index);
+    // No call substitution is necessary when the body is one expression.
+    if (leaf && binaryen.getExpressionId(body) === leaf.expression)
+      locate(fn, body, leaf);
+    const pending = [body];
     while (pending.length) {
       const expr = pending.pop()!;
       if (!expr) continue;
@@ -211,10 +235,8 @@ function attach(
       if (id === binaryen.CallId) {
         const alias = calls.get(api.Call.getTarget(expr));
         if (alias) {
-          const { file, line, column } = alias;
           api.Call.setTarget(expr, name(alias.target));
-          if (!files.has(file)) files.set(file, debugFile(mod, file));
-          mod.setDebugLocation(fn, expr, files.get(file)!, line, column);
+          locate(fn, expr, alias);
         }
         for (let i = 0, n = api.Call.getNumOperands(expr); i < n; i++)
           pending.push(api.Call.getOperandAt(expr, i));

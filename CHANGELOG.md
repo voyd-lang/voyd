@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- The new TypeScript compiler targets WasmGC through Binaryen. Use Node 26 for the CLI, build and tests.
+- The [Voyd compiler](packages/compiler/README.md) now builds itself from a pinned Wasm seed. Migrate `@voyd-lang/compiler` clients to [the SDK](packages/sdk/README.md#migrating-tools). The CLI, playground and editor use the same language implementation. Use Node 26 and npm 11 for development.
 - The [new language reference](packages/reference/docs/language.md) describes the syntax and semantics used by the SDK, compiler, browser playground and editor.
 - [Collection APIs](packages/std/README.md#indexed-collections) now distinguish optional reads with `array[i]` from checked reads that panic with `array.at(i)`. Call methods directly on `FixedArray` instead of importing `std::fixed_array::fns`. Both `Array` and `Dict` accept a [capacity estimate](packages/std/README.md#reserving-space).
 - `obj` declares an object. Fields and `impl` methods [inherit their parent's visibility](packages/reference/docs/language.md#visibility-and-exports). Override it with `priv` or `pub`. Module exports require `pub`.

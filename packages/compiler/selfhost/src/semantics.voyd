@@ -207,7 +207,9 @@ pub fn check_target(~w: World, id: FunctionId) -> String
   if target.state == 2:
     return target.result
   if target.state == 1:
-    if target.result == "" or d.kind is DeclKind::Constant:
+    // Reading a typed constant in a closure does not run the closure.
+    // Check actual initialization dependencies once dispatch is complete.
+    if target.result == "":
       let constant = d.kind is DeclKind::Constant
       let message = if constant then: "Cyclic initializer for " else: "Recursive inferred result type in "
       fail(~w.types, d.span, code: if constant then: DiagnosticCode::Resolve {} else: DiagnosticCode::Type {}, message: message + d.name)

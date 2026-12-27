@@ -32,8 +32,8 @@ npm run release:inspect -- --all
 ```
 
 The inspector uses offline `npm pack --dry-run --ignore-scripts` and reads the
-VSIX directly. It checks installed exports and executables, the compiler's
-embedded source library, the Markdown adapter's generated contract, the
+VSIX directly. It checks installed exports and executables, the SDK's
+compiler, analyzer and runtime assets, the Markdown adapter's generated contract, the
 extension's grammars and server, and every distributable Voyd module. It
 rejects stray tests, placeholder artifacts, and TypeScript output whose
 source disappeared. A full clean build also refreshes generated bundles.
@@ -52,7 +52,9 @@ and, when selected, the two version functions in `packages/std/src/version.voyd`
 It runs release checks and stages only the expected release files. Omitting
 `--no-commit` creates the release commit. Use `--bump patch`, `--bump minor`
 or `--bump major` for an ordinary increment from a stable version. Use
-`--targets @voyd-lang/std,@voyd-lang/compiler` to prepare a subset.
+`--targets @voyd-lang/std,@voyd-lang/sdk` to prepare a subset.
+The SDK ships the verified compiler. The code generation workspace under
+`packages/compiler` is private and has no release target.
 
 Review the version changes and merge through the normal pull request flow.
 Keep optional release notes under `docs/release/v<version>-notes.md`.

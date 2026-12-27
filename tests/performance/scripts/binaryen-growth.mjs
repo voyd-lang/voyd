@@ -1,10 +1,11 @@
-// Run as a standalone process. The compiler must use the same Binaryen
+// Run as a standalone process. The SDK must use the same Binaryen
 // instance both before and after its Emscripten heap changes size.
 import assert from "node:assert/strict";
 import binaryen from "binaryen";
 import { createSdk } from "@voyd-lang/sdk";
 
-const sdk = createSdk();
+// Repeating an identical input must exercise Binaryen at every size.
+const sdk = createSdk({ compilerCache: "none" });
 const source = `trait Answer
   resume fn get(self) -> i32
 
@@ -63,8 +64,13 @@ async function stress(mib) {
     const [heap] = builder.buildAndDispose();
     assert(binaryen.getTypeFromHeapType(heap, true));
     for (const optimize of [false, true]) {
-      const result = await sdk.compile({ source, optimize });
+      const result = await sdk.compile({
+        source,
+        optimize,
+        emitWasmText: true,
+      });
       assert(result.success, JSON.stringify(result.diagnostics));
+      assert.match(result.wasmText, /\(module\b/);
       modules.push(result.wasm);
     }
   } finally {
