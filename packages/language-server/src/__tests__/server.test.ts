@@ -19,8 +19,14 @@ it("publishes versioned diagnostics, clears them on an incremental edit and answ
   const uri = "file:///voyd-editor-smoke/src/main.voyd";
   const text = "pub fn main() -> i32\n  let total: i32 = false\n  total";
   try {
-    const opened = openDocument(client, uri, text);
-    const first = await opened;
+    const { initialized, first } = await openDocument(client, uri, text);
+    expect(initialized).toMatchObject({
+      capabilities: {
+        codeActionProvider: {
+          codeActionKinds: ["quickfix", "refactor.rewrite"],
+        },
+      },
+    });
     expect(first).toMatchObject({
       uri,
       version: 1,
@@ -158,6 +164,39 @@ it("publishes versioned diagnostics, clears them on an incremental edit and answ
     );
     expect(library).toContain("type Optional");
     expect(await client.sendRequest("voyd/readLibrary", uri)).toBeNull();
+    const tick = { line: 2, character: 4 };
+    const request = {
+      textDocument: { uri },
+      range: { start: tick, end: tick },
+      context: { diagnostics: [], only: ["refactor"] },
+    };
+    await client.sendNotification("textDocument/didChange", {
+      textDocument: { uri, version: 8 },
+      contentChanges: [{ text: operation.replace(": (Clock)", "") }],
+    });
+    const insert = { line: 2, character: 9 };
+    expect(
+      await client.sendRequest("textDocument/codeAction", request),
+    ).toMatchObject([
+      {
+        title: "Make inferred effects explicit",
+        kind: "refactor.rewrite",
+        edit: {
+          changes: {
+            [uri]: [
+              { range: { start: insert, end: insert }, newText: ": (Clock)" },
+            ],
+          },
+        },
+      },
+    ]);
+    await client.sendNotification("textDocument/didChange", {
+      textDocument: { uri, version: 9 },
+      contentChanges: [{ text: operation }],
+    });
+    expect(
+      await client.sendRequest("textDocument/codeAction", request),
+    ).toEqual([]);
     await client.sendRequest("shutdown");
     await client.sendNotification("exit");
     expect(await closed).toEqual([0, null]);
@@ -183,8 +222,8 @@ it("checks mutable arrays in the vx-static starter on open and after edits", asy
   const receiver = token("links.push", "links".length);
   const binding = token("var links", "var".length);
   try {
-    const opened = openDocument(client, uri, text);
-    expect(await opened).toMatchObject({ uri, version: 1, diagnostics: [] });
+    const { first } = await openDocument(client, uri, text);
+    expect(first).toMatchObject({ uri, version: 1, diagnostics: [] });
     expect(
       await client.sendRequest("textDocument/hover", {
         textDocument: { uri },
@@ -221,7 +260,7 @@ async function openDocument(
   text: string,
 ) {
   client.listen();
-  await client.sendRequest("initialize", {
+  const initialized = await client.sendRequest("initialize", {
     processId: null,
     rootUri: null,
     capabilities: {},
@@ -231,7 +270,7 @@ async function openDocument(
   await client.sendNotification("textDocument/didOpen", {
     textDocument: { uri, languageId: "voyd", version: 1, text },
   });
-  return opened;
+  return { initialized, first: await opened };
 }
 
 function launch() {

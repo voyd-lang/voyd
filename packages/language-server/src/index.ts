@@ -7,6 +7,7 @@ export {
   type ProjectOptions,
 } from "./project.js";
 export { Workspace } from "./workspace.js";
+export { codeActions } from "./code-actions.js";
 export { completionsAtPosition } from "./completion.js";
 export { autoImportActions } from "./imports.js";
 export { documentSymbols } from "./outline.js";
