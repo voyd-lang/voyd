@@ -3,6 +3,7 @@
 use src::aggregate_flow::{ Bindings, Flow, analyze, expanded, lowers }
 use src::aggregate_sources::{ source, sources }
 use src::compact_arrays::pack_arrays
+use src::compact_tags::{ lower_tags, tag_types }
 use src::types::{ TypeInfo, field_index }
 use src::view::{ FunctionView, IR, ProgramCodegenView, get_slot, ir, project, sequence, set_slot }
 
@@ -22,7 +23,9 @@ pub fn native_functions(program: ProgramCodegenView, { opaque: Set<i32>, optimiz
     native.functions = view.functions
     return native
   let input = sources(view, opaque: opaque, instrument: instrument)
-  pack_arrays(~view, input)
+  let tags = tag_types(view.types)
+  pack_arrays(~view, input, tags: tags.types)
+  lower_tags(~view, tags, fixed: input.fixed)
   let flow = analyze(view, input)
   var cursor = Cursor { next: flow.first, blocks: [], first, indices: Dict<String, i32>() }
   var index = 0

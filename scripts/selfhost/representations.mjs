@@ -53,6 +53,7 @@ for (const [id, stage] of Object.entries({
   report.programs[id] = { compiler: fingerprint(readFileSync(path)) };
   for (const [name, expected] of Object.entries({
     wrappers: (n * (n - 1)) / 2,
+    tokens: n * 3,
   })) {
     const source = readFileSync(
       "apps/benchmarks/voyd/" + name + ".voyd",
@@ -110,7 +111,7 @@ for (const [id, stage] of Object.entries({
           data[entry].counts,
           "Per-element allocation in " + entry,
         );
-        assert(data[entry].counts["struct.new"] <= 4);
+        assert(data[entry].counts["struct.new"] <= (name === "tokens" ? 8 : 4));
       }
     }
     report.programs[id][name] = data;

@@ -151,6 +151,8 @@ The [SDK](../../sdk/README.md#self-hosted-compiler) selects the final step. `--o
 
 An unknown producer, a subtype, a mutable loan, a suspended or opaque call, a capture of the array or any unrecognized consumer keeps the connected array flow boxed. Host and codec entry points keep their public layouts. Dictionary keys and values, nested object fields and closure environments still use normal record layouts because these storage sites can escape to generic operations, custom equality or hashing, snapshots and reflection. Individual values read from packed arrays can cross those boundaries. See the [cross-engine comparison](../../../apps/benchmarks/results/representations/README.md).
 
+[Tag lowering](src/compact_tags.voyd) uses an i32 type token for a closed union of non-generic fieldless nominal variants. This handles matches, reordered members, widening, private calls, locals and eligible array flows. At a boxed use the runtime lazily caches one immutable zero-field record per variant. Custom equality and hashing still dispatch to the declared witness. Generic and reflected aliases keep canonical lookup. A union with payloads needs separate storage for the tag and live fields, including a distinct absent state for `Optional<i32>`. Those values retain their normal representation so every integer remains available.
+
 ## Verify a change
 
 `npm run test:selfhost` builds the three stages and runs the existing conformance manifest, measured acceptance, SDK integration, browser worker examples and package tests. Integration includes local HTTP listeners. The [tooling regression](../../../scripts/testing/selfhost.test.ts) also rebuilds in a new process with imports of the seed and Binaryen blocked.

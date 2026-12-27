@@ -1380,6 +1380,8 @@ Voyd derives equality for data whose components support equality. Types can prov
 
 A dictionary key `K` must satisfy `Eq<K> & Hash<K>`. Equal keys must hash alike. Equality and hashing must be deterministic, have no observable side effects and stay stable while the key is stored. Hashing a `Ref` by identity keeps the key findable when its contents change. Custom implementations must uphold the same laws.
 
+An explicit `Eq` or `Hash` implementation on a named union applies to the whole union, including comparisons between different variants. With derived equality, the variant is part of the key.
+
 If a type defines `Eq` and relies on a derived hash, every value of that type gets the same hash. The compiler warns at a hash-dependent use, including when that type is part of a larger derived key. A table full of distinct keys with the same hash can take quadratic time to build. Implement `Hash` using the same identity fields as `Eq`.
 
 ```voyd

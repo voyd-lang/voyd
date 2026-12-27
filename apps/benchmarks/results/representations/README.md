@@ -21,3 +21,15 @@ On Apple M5 Ultra, Node 26.15.1 and Wasmtime 51.0.0 with the copying collector, 
 Both current paths use one contiguous 200,000-byte i32 element payload on each engine. The wrapper path builds the ring directly, saving a one-off boxed capacity operand. The earlier wrapper path uses a reference vector and one record per ID. V8 tiering affects short loops. Small differences between the two scalar paths do not establish a speed advantage.
 
 An isolated compiler build replaced the call graph's DFS postorder list with `Array<VertexId>`, where `VertexId` holds one i32. Reverse indexed reads replaced destructive pops. Both appends and reads used i32 helpers and the component walk contained no struct construction. That variant rebuilt itself byte for byte and reproduced the unmodified compiler. Its SHA-256 was `a8af8ebaf9511c453a40c4b992171a510b0572050ca2a4833a3a3f835bcac300`. The trial did not change the bootstrapping sources.
+
+## Empty variants (V-516)
+
+[The token loop](../../voyd/tokens.voyd) classifies 50,000 leading bytes from a repeated ten-byte sample. Each of five token categories occurs equally often. Both programs scan the same data, append tags to a reserved array, iterate a snapshot and call a private scoring function. The expected score is 150,000. The earlier producer came from `9360f612`. See the [results](tokens.json).
+
+| Representation | V8 µs | Wasmtime µs | Structs on each engine | Wasmtime GC capacity |
+| --- | ---: | ---: | ---: | ---: |
+| Earlier TokenKind | 391.79 | 1,531.75 | 100,003 | 16 MiB |
+| Packed TokenKind | 193.71 | 391.04 | 2 | 1 MiB |
+| Manual integer tags | 206.29 | 395.13 | 3 | 1 MiB |
+
+The previous private classifier returned an eqref and called `op.record` for each token. It also allocated key and value vectors. The optimized classifier returns an i32 type token, and the match accepts an i32 directly. The packed array has a 200,000-byte element payload. The remaining construction counts are constant at 25,000 and 50,000 elements. The measurement includes scanning and scoring. It does not include parsing, compilation or text decoding.

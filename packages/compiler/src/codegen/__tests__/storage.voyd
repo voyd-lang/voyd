@@ -219,6 +219,29 @@ pub fn classify_pair(left: Code, right: Code) -> i32
     right is Code::Positive: 1
     else: 0
 
+union Signal
+  Start
+  Step
+  Stop
+
+fn next_signal(value: Signal) -> Signal
+  match value
+    Start: Signal::Step {}
+    Step: Signal::Stop {}
+    Stop: Signal::Start {}
+
+pub fn start_signal() -> Signal = Signal::Start {}
+
+pub fn advance_signal(value: Signal) -> Signal
+  var signals = Array<Signal>()
+  signals.push(value)
+  signals.push(next_signal(signals.at(0)))
+  signals.at(1)
+
+pub fn signal_batch() -> Array<Signal>
+  let values: Array<Signal> = [Signal::Step {}, Signal::Stop {}]
+  values
+
 union Seen
   Here {}
   There {}

@@ -2292,6 +2292,15 @@
       "modes": ["debug", "optimized"],
       "cases": [
         {
+          "id": "runtime.keys.union-witnesses",
+          "title": "explicit equality and hashing on a union can equate different empty variants",
+          "entryName": "toggle_keys",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
           "id": "runtime.keys.wrapper-keys",
           "title": "single-field objects retain custom and derived key behavior after array reads",
           "entryName": "wrapper_keys",
@@ -2758,6 +2767,24 @@
       "entry": "cases/runtime/unions.voyd",
       "modes": ["debug", "optimized"],
       "cases": [
+        {
+          "id": "runtime.unions.fieldless",
+          "title": "empty variants keep identity across widening, reordered matches, snapshots, keys and captures",
+          "entryName": "fieldless",
+          "expect": {
+            "kind": "equals",
+            "value": 321
+          }
+        },
+        {
+          "id": "runtime.unions.payload-limits",
+          "title": "integer payloads keep the full range separate from empty variants",
+          "entryName": "payload_limits",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
         {
           "id": "runtime.unions.reordered-members",
           "title": "reordered aliases lend exactly the same generic storage",

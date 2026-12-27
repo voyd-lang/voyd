@@ -124,7 +124,7 @@ pub fn define_keys(~m: Module) -> void
                   jump("leaf")
                 ]
               ),
-              assign("shape", call("key.shape", [local("type"), local("a")])),
+              assign("shape", call("key.shape", [local("type"), local("a"), local("hashing")])),
               assign("length", call("key.count", [local("shape"), local("a")])),
               when_true(
                 local("hashing"),
@@ -138,7 +138,7 @@ pub fn define_keys(~m: Module) -> void
                 ],
                 otherwise: [
                   when_true(
-                    i32_ne(local("shape"), call("key.shape", [local("type"), local("b")])),
+                    i32_ne(local("shape"), call("key.shape", [local("type"), local("b"), num(0)])),
                     [give(num(0))]
                   ),
                   when_true(
@@ -277,11 +277,19 @@ pub fn define_keys(~m: Module) -> void
   )
 
   define(~m, "key.shape",
-    params: [slot("t", "i32"), slot("v", "eqref")],
+    params: [slot("t", "i32"), slot("v", "eqref"), slot("hashing", "i32")],
     results: ["i32"],
     locals: [slot("tag", "i32")],
     body: [
       assign("tag", call("typeKind", [local("t")])),
+      // Resolve explicit witnesses on the declared union before descending
+      // to a variant. A custom Eq alone also forces a constant family hash.
+      when_true(i32_eq(local("tag"), token("union")),
+        [
+          when_true(call("equality", [local("t")]), [give(local("t"))]),
+          when_true(local("hashing"), [when_true(call("hash", [local("t")]), [give(local("t"))])])
+        ]
+      ),
       when_true(
         i32_or(i32_eqz(local("tag")), i32_eq(local("tag"), token("union"))),
         [give(call(rt_canonical(), [call(rt_type(), [local("v")])]))]

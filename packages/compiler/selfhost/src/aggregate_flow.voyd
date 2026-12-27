@@ -2,7 +2,8 @@
 //! All members of a connected component must agree on one representation,
 //! including loop back edges, branch joins and mutually recursive calls.
 use src::aggregate_sources::{ Sources, constructor }
-use src::types::field_index
+use src::types::{ TypeInfo, field_index }
+use src::source::has_name
 use src::view::{ IR, ProgramCodegenView }
 
 pub obj Region { ty: String, parent: i32, size: i32, boxed: bool, fresh: bool }
@@ -16,7 +17,11 @@ pub fn analyze(view: ProgramCodegenView, input: Sources, { arrays: bool = false 
   // Zero is the boxed boundary. A projection uses sink -1 because it
   // consumes just one scalar and never retains the record itself.
   let boxed = Region { ty: "", parent: 0, size: 0, boxed: true, fresh: false }
-  var flow = Flow { input, arrays, regions: [boxed], bindings: [], first: 0, ends: [], constants: Set<i32>() }
+  let count = view.functions.len()
+  var flow = Flow {
+    input, arrays, regions: [boxed], bindings: Array<Bindings>(capacity: count), first: 0,
+    ends: Array<i32>(capacity: count), constants: Set<i32>()
+  }
   var index = 0
   for f in view.functions:
     let fixed = input.fixed.contains(index)
@@ -26,7 +31,7 @@ pub fn analyze(view: ProgramCodegenView, input: Sources, { arrays: bool = false 
         match input.shapes[ty]
           Some { value }: arity += value.fields.len() - 1
           None: void
-    var slots = Array<i32>()
+    var slots = Array<i32>(capacity: f.params.len() + f.locals.len())
     for ty in f.params:
       slots.push(if fixed or arity > 1000 then: 0 else: region(~flow, ty))
     for ty in f.locals:
@@ -159,12 +164,12 @@ fn visit(~flow: Flow, node: IR, { own: Bindings, sink: i32 }) -> i32
       if node.name == "array" or node.name == "array_new" or node.name == "array_capacity_new":
         mark(~flow, id, fresh: true)
         for arg in args:
-          if node.name != "array_capacity_new" and arg.ty != shape.id:
+          if node.name != "array_capacity_new" and not stores(shape, arg.ty):
             mark(~flow, id)
           visit(~flow, arg, own: own, sink: 0)
         return id
       if node.name == "array_push_local" or node.name == "array_set_local":
-        if args.at(args.len() - 2).ty != shape.id:
+        if not stores(shape, args.at(args.len() - 2).ty):
           mark(~flow, id)
         for i in 0..<args.len():
           visit(~flow, args.at(i), own: own, sink: if i == args.len() - 1 then: id else: 0)
@@ -204,6 +209,9 @@ fn visit(~flow: Flow, node: IR, { own: Bindings, sink: i32 }) -> i32
   for arg in args:
     visit(~flow, arg, own: own, sink: 0)
   id
+
+fn stores(shape: TypeInfo, ty: String) -> bool
+  ty == shape.id or (shape.kind == "union" and has_name(shape.variants, ty))
 
 fn scalar_source(~flow: Flow, node: IR, { id: i32 }) -> void
   if constructor(flow.input, node):

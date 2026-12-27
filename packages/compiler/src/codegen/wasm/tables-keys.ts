@@ -79,7 +79,7 @@ function walk(): string {
                 (else (call $key.sameText (local.get $a) (local.get $b)))))
               (br $leaf)))
 
-          (local.set $shape (call $key.shape (local.get $type) (local.get $a)))
+          (local.set $shape (call $key.shape (local.get $type) (local.get $a) (local.get $hashing)))
           (local.set $length (call $key.count (local.get $shape) (local.get $a)))
           (if (local.get $hashing)
             (then
@@ -92,7 +92,7 @@ function walk(): string {
               (local.set $answer (local.get $shape))
               (br_if $leaf (call $equality (local.get $shape))))
             (else
-              (if (i32.ne (local.get $shape) (call $key.shape (local.get $type) (local.get $b)))
+              (if (i32.ne (local.get $shape) (call $key.shape (local.get $type) (local.get $b) (i32.const 0)))
                 (then (return (i32.const 0))))
               (if (local.tee $target (call $equality (local.get $shape)))
                 (then
@@ -171,9 +171,15 @@ function members(r: Names): string {
   return `
     ;; Width projections use the declared field list. Unions use the actual
     ;; nominal variant, including all of its concrete type arguments.
-    (func $key.shape (param $t i32) (param $v eqref) (result i32)
+    (func $key.shape (param $t i32) (param $v eqref) (param $hashing i32) (result i32)
       (local $tag i32)
       (local.set $tag (call $typeKind (local.get $t)))
+      ;; A custom witness on the family takes precedence over variant dispatch.
+      (if (i32.eq (local.get $tag) (i32.const ${r.id("union")}))
+        (then
+          (if (call $equality (local.get $t)) (then (return (local.get $t))))
+          (if (local.get $hashing) (then
+            (if (call $hash (local.get $t)) (then (return (local.get $t))))))))
       (if (i32.or (i32.eqz (local.get $tag)) (i32.eq (local.get $tag) (i32.const ${r.id("union")})))
         (then (return (call $canonical (call $type (local.get $v))))))
       (call $canonical (local.get $t)))

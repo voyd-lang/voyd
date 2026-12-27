@@ -150,7 +150,9 @@ function checkImplementation(
     return;
   }
   const localTarget =
-    (target.kind === "object" || target.kind === "builtin") &&
+    (target.kind === "object" ||
+      target.kind === "builtin" ||
+      (target.kind === "union" && target.origin?.decl.kind === "union")) &&
     target.origin?.module.package === module.package;
   if (!localTarget && trait.origin?.module.package !== module.package)
     fail(

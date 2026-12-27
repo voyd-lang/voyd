@@ -29,6 +29,7 @@ From the repository root, use `npm run test:acceptance` for the acceptance suite
 
 ## Unions and patterns
 
+- `runtime.keys.union-witnesses` uses explicit family equality and hashing across different variants. `runtime.unions.fieldless` checks widening, reordered members, snapshot iteration, dictionary keys and captures. `runtime.unions.payload-limits` keeps both i32 limits distinct from absent values.
 - `runtime.unions.specialized-aliases` and `typing.fixed-alias.rejected` check specialization through qualified member aliases, including variants without fields. `runtime.refinements` exercises independent arms, early returns, rechecked loop conditions and the remaining alternatives at a fallback.
 - Existing alternatives, narrowing scope and widening use [native 140–163](../../tests/conformance/acceptance/language.voyd#L140-L163) and [harness 107](../../tests/conformance/acceptance/language.test.ts#L107). `modules.packages.narrowing` tests contextual names from an imported union through `and`, `or` and `not`. `runtime.unions.inferred-returns` combines early and final results in a function and a lambda.
 - `runtime.unions.unicode-binding` distinguishes uppercase variants from bindings using Unicode letter categories.

@@ -1,0 +1,60 @@
+//! Classify the leading bytes of a repeating mix of tokens. The same byte
+//! stream drives the manual and nominal implementations.
+union TokenKind
+  Identifier
+  Integer
+  Operator
+  Keyword
+  StringLiteral
+
+fn classify(c: i32) -> TokenKind
+  if
+    c >= 48 and c <= 57: TokenKind::Integer {}
+    c == 34: TokenKind::StringLiteral {}
+    c == 43 or c == 45: TokenKind::Operator {}
+    c == 105 or c == 102: TokenKind::Keyword {}
+    else: TokenKind::Identifier {}
+
+fn weight(kind: TokenKind) -> i32
+  match kind
+    Identifier: 1
+    Integer: 2
+    Operator: 3
+    Keyword: 4
+    StringLiteral: 5
+
+pub fn packed(n: i32) -> i32
+  let input = "i3a+\"f\"-7b".to_bytes()
+  var kinds = Array<TokenKind>(capacity: n)
+  for i in 0..<n:
+    kinds.push(classify(input.at(i % input.len())))
+  var sum = 0
+  for kind in kinds:
+    sum += weight(kind)
+  sum
+
+fn classify_raw(c: i32) -> i32
+  if
+    c >= 48 and c <= 57: 1
+    c == 34: 4
+    c == 43 or c == 45: 2
+    c == 105 or c == 102: 3
+    else: 0
+
+fn weight_raw(kind: i32) -> i32
+  if
+    kind == 0: 1
+    kind == 1: 2
+    kind == 2: 3
+    kind == 3: 4
+    else: 5
+
+pub fn raw(n: i32) -> i32
+  let input = "i3a+\"f\"-7b".to_bytes()
+  var kinds = Array<i32>(capacity: n)
+  for i in 0..<n:
+    kinds.push(classify_raw(input.at(i % input.len())))
+  var sum = 0
+  for kind in kinds:
+    sum += weight_raw(kind)
+  sum

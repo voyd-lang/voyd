@@ -57,6 +57,15 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
         expect(fn, name).toBeDefined();
         return fn!;
       };
+      if (process.env.VOYD_SELFHOST_COMPILER) {
+        expect(body("next_signal")).toContain("(param $0 i32) (result i32)");
+        expect(body("next_signal")).not.toMatch(
+          /op\.record|variant\.empty|call \$type/,
+        );
+        expect(body("advance_signal")).toContain("(call $array.append.i32");
+        expect(body("advance_signal")).toContain("(call $array.item.i32");
+        expect(body("advance_signal")).toContain("(call $variant.empty");
+      }
       expect(body("classify").match(/\(call \$type\s/g)).toHaveLength(1);
       expect(body("classify_pair").match(/\(call \$type\s/g)).toHaveLength(2);
       expect(body("is_here")).toMatch(/\(call \$isType\s/);
@@ -69,6 +78,20 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
       expect(body("relay")).not.toMatch(/\bcall [^\s]+::relay\s/);
     });
   }
+
+  it("round trips fieldless variants through host records and exported arrays", () => {
+    const w = instance();
+    const type = (value: unknown) => tokens[Number(w.$type(value))];
+    const first = w.start_signal();
+    expect(type(first)).toMatch(/::Signal::Start$/);
+    const raw = w.$record(w.$type(first), w.$keys(first), w.$values(first));
+    const second = w.advance_signal(raw);
+    expect(type(second)).toMatch(/::Signal::Step$/);
+    expect(type(w.advance_signal(second))).toMatch(/::Signal::Stop$/);
+    const last = w.$item(w.signal_batch(), 1);
+    expect(type(last)).toMatch(/::Signal::Stop$/);
+    expect(type(w.advance_signal(last))).toBe(type(first));
+  });
 
   it("accounts for packed i32 columns, growth and two snapshot detachments", () => {
     const w = instance();

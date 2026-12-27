@@ -6,7 +6,7 @@ use src::names::numeric
 use src::types::TypeInfo
 use src::view::{ FunctionView, IR, ProgramCodegenView, operation, project }
 
-pub fn pack_arrays(~view: ProgramCodegenView, input: Sources) -> void
+pub fn pack_arrays(~view: ProgramCodegenView, input: Sources, { tags: Dict<String, TypeInfo> }) -> void
   var shapes = Dict<String, TypeInfo>()
   var parents = Set<String>()
   for info in view.types:
@@ -14,6 +14,9 @@ pub fn pack_arrays(~view: ProgramCodegenView, input: Sources) -> void
       parents.insert(parent)
   for info in view.types:
     if info.kind != "builtin" or info.name != "Array" or info.args.len() != 1:
+      continue
+    if tags.contains(info.args.at(0)):
+      shapes[info.id] = tags[info.args.at(0)] ?? panic("Missing tag layout")
       continue
     match input.shapes[info.args.at(0)]
       None: void
@@ -60,24 +63,33 @@ fn rewrite(~cursor: i32, flow: Flow, node: IR) -> IR
   next.args = args
   if unpack:
     let shape = flow.input.shapes[args.at(0).ty] ?? panic("Missing array layout")
+    if shape.fields.is_empty():
+      next.ty = "i32"
+      return operation("box_tag", node.span, ty: shape.id, args: [next])
     let field = shape.fields.at(0)
     next.ty = field.ty
     return operation("record", node.span, ty: shape.id, args: [next], labels: [field.name])
   if not packed or node.kind != "runtime":
     return next
   let shape = flow.input.shapes[node.ty] ?? panic("Missing array layout")
-  let field = shape.fields.at(0)
+  let width = if shape.fields.is_empty() then: "i32" else: shape.fields.at(0).ty
   if node.name == "array" or node.name == "array_new":
     next.name = "packed_array"
-    next.types = [field.ty]
+    next.types = [width]
     for i in 0..<args.len():
       let item = args.at(i)
-      next.args[i] = project(item, field.name, ty: field.ty, span: item.span)
+      next.args[i] = pack(item, shape)
   if node.name == "array_capacity_new":
     next.name = "packed_capacity"
-    next.types = [field.ty]
+    next.types = [width]
   if node.name == "array_push_local" or node.name == "array_set_local":
     let index = args.len() - 2
     let item = args.at(index)
-    next.args[index] = project(item, field.name, ty: field.ty, span: item.span)
+    next.args[index] = pack(item, shape)
   next
+
+fn pack(item: IR, shape: TypeInfo) -> IR
+  if shape.fields.is_empty():
+    return operation("unbox_tag", item.span, ty: "i32", args: [item])
+  let field = shape.fields.at(0)
+  project(item, field.name, ty: field.ty, span: item.span)

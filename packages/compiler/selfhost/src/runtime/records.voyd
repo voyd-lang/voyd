@@ -1,6 +1,6 @@
 //! Host records use parallel key and value vectors. Typed records dispatch by layout.
 use src::runtime_symbols::{
-  rt_at, rt_box, rt_field, rt_len, rt_none, rt_operation, rt_put, rt_record, rt_record1,
+  rt_at, rt_box, rt_empty_variant, rt_field, rt_len, rt_none, rt_operation, rt_put, rt_record, rt_record1,
   rt_record_field, rt_tuple, rt_unbox, rt_values, rt_vec
 }
 use src::runtime::instructions::all
@@ -33,6 +33,29 @@ pub fn define_records(~m: Module) -> void
       call("obj",
         [num(kind_record), local("type"), construct("Record", [local("keys"), local("values")])]
       )
+    ]
+  )
+
+  // A zero-field nominal value has no observable mutable storage. Keep a
+  // canonical boxed value per type only when it crosses a boxed boundary.
+  variable(~m, "variantRecords", ty: "?Vec", init: null_ref(vector_type()))
+  define(~m, rt_empty_variant(),
+    params: [slot("type", "i32")],
+    results: ["eqref"],
+    locals: [slot("value", "eqref"), slot("empty", "eqref")],
+    body: [
+      when_true(is_null(global("variantRecords")),
+        [set_global("variantRecords", allocate(vector_type(), call(metadata_word(), [root_value(m, "types")])))]
+      ),
+      assign("value", item(vector_type(), global("variantRecords"), index: local("type"))),
+      when_true(is_null(local("value")),
+        [
+          assign("empty", fixed(vector_type(), [])),
+          assign("value", call(rt_record(), [local("type"), local("empty"), local("empty")])),
+          put_item(vector_type(), global("variantRecords"), index: local("type"), value: local("value"))
+        ]
+      ),
+      local("value")
     ]
   )
 

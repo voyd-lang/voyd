@@ -202,3 +202,51 @@ fn greek_number(item: Greek) -> i32
 
 pub fn unicode_binding() -> i32
   greek_number(Greek::Άλφα { value: 42 }) + greek_number(Greek::Ω {})
+
+union Direction
+  Left
+  Right
+  Still
+
+type Moving = Direction::Right | Direction::Left
+type Reversed = Direction::Still | Direction::Right | Direction::Left
+
+fn step_code(d: Reversed) -> i32
+  match d
+    Direction::Left: 1
+    Direction::Right: 2
+    Direction::Still: 3
+
+fn forward(d: Moving) -> Direction = d
+
+pub fn fieldless() -> i32
+  var path: Array<Direction> = [Direction::Left {}, forward(Direction::Right {})]
+  let old = path
+  path[0] = Direction::Still {}
+  path.push(Direction::Left {})
+  assert(old.at(0) == Direction::Left {} and old.at(1) != old.at(0))
+  assert(old.at(1) is Moving and not (path.at(0) is Moving))
+  let values = Dict<Direction, i32>().set(old.at(0), 7).set(old.at(1), 11)
+  assert((values[path.at(2)] ?? 0) == 7)
+  let first = path.at(0)
+  let capture = () => step_code(first)
+  assert(capture() == 3)
+  var n = 0
+  for item in path:
+    n = n * 10 + step_code(item)
+  n
+
+union CountOrEmpty
+  Value { value: i32 }
+  Empty
+
+pub fn payload_limits() -> bool
+  let low = -2147483648
+  let high = 2147483647
+  let items: Array<Optional<i32>> = [Some { value: low }, None {}, Some { value: high }]
+  let counts: Array<CountOrEmpty> = [CountOrEmpty::Value { value: high }, CountOrEmpty::Empty {}]
+  let first = match counts.at(0)
+    Value { value }: value
+    Empty: 0
+  assert(first == high and counts.at(1) is CountOrEmpty::Empty)
+  (items.at(0) ?? 0) == low and items.at(1) is None and (items.at(2) ?? 0) == high

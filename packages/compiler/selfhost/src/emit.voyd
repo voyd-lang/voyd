@@ -2,7 +2,7 @@
 //! a polymorphic runtime operation or a dynamic callback needs a boxed vector.
 use src::runtime_symbols::{
   rt_byte_len, rt_cell, rt_read, rt_copy, rt_write, rt_concat, rt_concat_four, rt_concat_three,
-  rt_bytes_view, rt_cell_i32, rt_enter, rt_field, rt_field_lens, rt_is_type, rt_key_same_literal, rt_key_same_text,
+  rt_bytes_view, rt_cell_i32, rt_enter, rt_empty_variant, rt_field, rt_field_lens, rt_is_type, rt_key_same_literal, rt_key_same_text,
   rt_leave, rt_operation, rt_read_i32, rt_source_literal, rt_trait_receiver, rt_type,
   rt_unique_record, rt_write_field, rt_write_i32
 }
@@ -350,6 +350,13 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
   let rt = em.runtime
   let args = value.args
   let ty = value.ty
+  if op == "tag_literal":
+    constant(~out, intern(~em.meta, value.labels.at(0)))
+    return
+  if op == "box_tag" or op == "unbox_tag":
+    emit(~em, ~out, value: args.at(0), depth: depth)
+    helper(~out, rt, name: if op == "box_tag" then: rt_empty_variant() else: rt_type())
+    return
   if op == "record" and em.meta.optimize:
     let id = constructor(em.storage, value)
     if id >= 0:
@@ -462,27 +469,29 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
     boxed(~out, rt, ty: args.at(1).ty)
     helper(~out, rt, name: rt_write())
     return
-  if op == "field" or op == "lens" or op == "is":
+  if op == "field" or op == "lens" or op == "is" or op == "tag_is":
     emit(~em, ~out, value: args.at(0), depth: depth)
     if op == "field" and em.meta.optimize:
       let target = accessor(~em.storage, args.at(0).ty, key: value.labels.at(0), result: ty)
       if target >= 0:
         opcode(~out, 16, operand: target)
         return
-    boxed(~out, rt, ty: args.at(0).ty)
-    if op == "is":
+    if op != "tag_is":
+      boxed(~out, rt, ty: args.at(0).ty)
+    if op == "is" or op == "tag_is":
       // One evaluation of the source supplies every tag in a subunion.
       var saved = -1
       if value.labels.len() > 1:
-        saved = temporary(~em, "$ref")
+        saved = temporary(~em, if op == "tag_is" then: "i32" else: "$ref")
         opcode(~out, 34, operand: saved)
       var first = true
       for member in value.labels:
         if not first:
           local(~out, saved)
         let id = intern(~em.meta, member)
-        if direct_tag(em.storage, args.at(0).ty, member: member):
-          helper(~out, rt, name: rt_type())
+        if op == "tag_is" or direct_tag(em.storage, args.at(0).ty, member: member):
+          if op == "is":
+            helper(~out, rt, name: rt_type())
           constant(~out, id)
           out.push(70)
         else:

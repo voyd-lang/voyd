@@ -167,6 +167,7 @@ pub fn common_view() -> bool
   let view: View = left
   let mixed: Person | User = left
   left == { id: 42 } and right == { id: 42 } and mixed == view and view == mixed
+
 obj KeyId { priv value: i32 }
 
 impl Eq<KeyId> for KeyId
@@ -191,3 +192,24 @@ pub fn wrapper_keys() -> i32
   let index = entries[other] ?? panic("lost key")
   let capture = () => index.value
   capture()
+
+union Toggle
+  Off
+  Idle
+  On
+
+impl Eq<Toggle> for Toggle
+  fn eq(self, { other: Toggle }) -> bool
+    (self is On) == (other is On)
+
+impl Hash<Toggle> for Toggle
+  fn hash(self, { into: Hasher }) -> void
+    into.write(bytes: [if self is On then: 1 else: 0])
+
+pub fn toggle_keys() -> i32
+  let keys: Array<Toggle> = [Toggle::Off {}, Toggle::Idle {}, Toggle::On {}]
+  let a = keys.at(0)
+  let b = keys.at(1)
+  assert(a == b and b != keys.at(2))
+  let values = Dict<Toggle, i32>().set(a, 42).set(keys.at(2), 7)
+  values[b] ?? 0
