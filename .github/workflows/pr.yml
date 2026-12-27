@@ -105,3 +105,15 @@ jobs:
         run: npm run test:browser
         env:
           VOYD_BROWSER: /usr/bin/google-chrome
+
+  # The main branch ruleset requires this exact check name.
+  test:
+    needs: [native, correctness]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require both test jobs to succeed
+        run: |
+          test "${{ needs.native.result }}" = success
+          test "${{ needs.correctness.result }}" = success
