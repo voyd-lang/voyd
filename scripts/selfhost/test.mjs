@@ -14,36 +14,8 @@ run([
   "tsx",
   "scripts/selfhost/bootstrap.mjs",
 ]);
-const env = {
-  ...process.env,
-  VOYD_CONFORMANCE_ADAPTER: resolve(root, "scripts/selfhost/conformance.ts"),
-  VOYD_SELFHOST_COMPILER: stage,
-  VOYD_MEASURE: "1",
-};
-delete env.VOYD_THROUGH;
-run(
-  [
-    "node_modules/vitest/vitest.mjs",
-    "run",
-    "tests/conformance/src/conformance.test.ts",
-    "tests/conformance/acceptance/language.test.ts",
-    "tests/integration/src",
-    ...["aggregates", "collections", "storage", "emit"].map(
-      (suite) => `packages/compiler/src/codegen/__tests__/${suite}.test.ts`,
-    ),
-    "apps/site/app/playground/program.test.ts",
-    // Concurrent Wasm tests intermittently hit SIGILL in Node 26 worker
-    // threads on Apple Silicon. Keep parallelism with separate processes.
-    ...(process.platform === "darwin" && process.arch === "arm64"
-      ? ["--pool=forks"]
-      : []),
-    "--testTimeout",
-    "60000",
-    "--hookTimeout",
-    "60000",
-  ],
-  env,
-);
+run(["scripts/selfhost/program-tests.mjs"]);
+const env = { ...process.env, VOYD_SELFHOST_COMPILER: stage };
 
 run(
   [

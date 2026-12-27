@@ -75,6 +75,25 @@ PATH="/tmp/voyd-engine/bin:$PATH" npm run test:portable
 
 The acceptance suite has 278 default checks and three opt-in measurements. Its runner clears cumulative prefix, adapter and measurement overrides. The CLI tests separately exercise native test discovery and run a deliberate assertion failure in a temporary copy.
 
+### Apple Silicon and the parallel Wasm suite
+
+The [program runner](../../scripts/selfhost/program-tests.mjs) uses parallel processes on Darwin arm64. Other platforms and test groups keep their usual pool. A failure stops the run immediately.
+
+V-513 traced three macOS 27.3 reports to worker threads with SIGILL at the same instruction (`0xd2800650`) in generated code. Two stacks include both JS-to-Wasm and Wasm-to-JS wrappers. This matches the [smaller upstream reproducer and V8 fix](https://issues.chromium.org/issues/564326756). The reports alone cannot prove the cause. [Node 26.15.1](https://github.com/nodejs/node/blob/v26.15.1/deps/v8/src/wasm/wasm-wrapper-cache-inl.h#L70-L73) still publishes the wrapper before flushing its instruction cache. At `bfce2d7e`, the original threads run failed on repetition 20. Five fresh fork runs each passed all 1,236 tests in 13 files, consistent with the earlier 30 successful runs.
+
+When the minimum supported Node includes [V8's change](https://chromium-review.googlesource.com/c/v8/v8/+/8430571), compare the two pools on Apple Silicon with the same stage. Run outside CI with parallel workers. Record the first failure, Node and V8 versions and number of completed runs. Remove the exception after confirming the fix and at least 30 consecutive passes with threads.
+
+```sh
+npm run bootstrap:selfhost
+node -p 'process.version + " / V8 " + process.versions.v8'
+for pool in forks threads; do
+  for run in $(seq 1 30); do
+    echo "$pool $run"
+    node scripts/selfhost/program-tests.mjs --pool="$pool" || exit 1
+  done
+done
+```
+
 ## Focused checks
 
 ```sh
