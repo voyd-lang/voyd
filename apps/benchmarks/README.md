@@ -246,7 +246,9 @@ The optimized Voyd renderer ran about 2.1 times as fast as the JS renderer. To s
 node apps/benchmarks/profile/matched.mjs --parity
 ```
 
-This runs the production Voyd server, the prototype compiled with the same compiler and the ordinary JavaScript application in both directions. Use `--rounds N` to change the default of three and `--baseline /path/to/built/checkout` to also run the earlier SDK and its version of the prototype. The driver checks that the two checkouts use identical server sources, launchers and prototype code. Results go to `apps/benchmarks/out/profile/parity.json`. See the [profiling commands](results/release-performance.md#reproduce) for the full experiment.
+This runs the production Voyd server, a prototype with scalar arguments and the ordinary JavaScript application in both directions. Both Voyd targets run once per compiler in each direction. The `-selfhost` suffix selects the Voyd compiler for that target. Omit `--parity` for the object and packed-array comparison or use `--routes` to compare routing strategies.
+
+Use `--rounds N` to change the default of three parity rounds and `--baseline /path/to/built/checkout` to also run the earlier SDK and its version of the prototype. The driver checks that the two checkouts use identical server sources, launchers and prototype code. Results go to `apps/benchmarks/out/profile/parity.json` by default. Use `--out DIR` to preserve previous runs. See the [profiling commands](results/release-performance.md#reproduce) for the full experiment.
 
 ## Before release optimization
 

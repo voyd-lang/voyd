@@ -4,6 +4,7 @@ import { cpus } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { build, revision, root } from "../runner/build.mjs";
+import { voydTargets } from "../runner/compiler.mjs";
 import { fullServerProfile as profile, server } from "../runner/server.mjs";
 import { median } from "../runner/stats.mjs";
 
@@ -13,6 +14,7 @@ const { values } = parseArgs({
     routes: { type: "boolean" },
     baseline: { type: "string" },
     rounds: { type: "string" },
+    out: { type: "string" },
   },
 });
 const { parity, routes, baseline } = values;
@@ -34,10 +36,17 @@ const names = {
     "scalar-packed-fast",
     "integers-fast",
   ],
-}[mode];
+}[mode].flatMap((name) =>
+  name === "voyd" || name.startsWith("scalar")
+    ? [name, name + "-selfhost"]
+    : [name],
+);
 
 const stock = new Map(
-  ["javascript", "voyd"].map((name) => [name, build(name)]),
+  ["javascript", ...(parity ? voydTargets : ["voyd"])].map((name) => [
+    name,
+    build(name),
+  ]),
 );
 if (baseline) {
   // The earlier checkout must have its own built SDK. Keep sources, Node,
@@ -106,8 +115,9 @@ const report = {
   summary,
   results,
 };
-mkdirSync(join(root, "out/profile"), { recursive: true });
+const out = resolve(values.out ?? join(root, "out/profile"));
+mkdirSync(out, { recursive: true });
 writeFileSync(
-  join(root, "out/profile", mode + ".json"),
+  join(out, mode + ".json"),
   JSON.stringify(report, null, 2) + "\n",
 );

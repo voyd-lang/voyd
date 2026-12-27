@@ -3,9 +3,11 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
+import { benchmarkSdk } from "../runner/compiler.mjs";
 
-const specialized = process.argv[2].endsWith("-fast");
-const variant = process.argv[2].replace(/-fast$/, "");
+const target = process.argv[2].replace(/-selfhost$/, "");
+const specialized = target.endsWith("-fast");
+const variant = target.replace(/-fast$/, "");
 assert(["objects", "integers", "scalar", "scalar-packed"].includes(variant));
 const app = variant.startsWith("scalar")
   ? await voyd(variant === "scalar-packed")
@@ -101,7 +103,10 @@ function javascript(packed) {
 }
 
 async function voyd(packed) {
-  const { createSdk } = await import("@voyd-lang/sdk");
+  const compiler = process.argv[2].endsWith("-selfhost")
+    ? "voyd-selfhost"
+    : "voyd";
+  const sdk = await benchmarkSdk(compiler);
   const { compact } = await import("./fixture.mjs");
   const original = readFileSync(
     new URL("../voyd/server.voyd", import.meta.url),
@@ -122,7 +127,7 @@ async function voyd(packed) {
     (packed
       ? "\npub fn prices(products: Array<Product>) -> Array<i32>\n  products.map((p) => p.price * 32 + p.stock)\n"
       : "");
-  const result = await createSdk().compile({ source, optimize: true });
+  const result = await sdk.compile({ source, optimize: true });
   assert(result.success, JSON.stringify(result.diagnostics));
   const w = new WebAssembly.Instance(new WebAssembly.Module(result.wasm))
     .exports;
