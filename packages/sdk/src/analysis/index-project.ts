@@ -91,6 +91,9 @@ export function indexProject(index: Index, previous?: Projection): Projection {
     exports: exported,
     diagnostics: index.diagnostics,
     references: shared.references,
+    inferredEffects: index.delta
+      ? previous!.analysis.inferredEffects
+      : index.rows,
     members: shared.members,
   });
   return { analysis, files, shared };
@@ -102,6 +105,7 @@ export function missingSource(diagnostic: Diagnostic): Analysis {
     modules: {},
     definitions: [],
     references: [],
+    inferredEffects: [],
     imports: [],
     exports: {},
     diagnostics: [diagnostic],

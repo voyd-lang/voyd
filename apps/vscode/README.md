@@ -22,6 +22,9 @@ fn tick(): (Clock) -> i64
   a local variable to see visible fields and methods.
 - Open **Problems** for compiler diagnostics. A missing name can offer a
   quick fix when a sibling module exports it.
+- Remove `: (Clock)` from `tick`. With the cursor in the function, choose
+  **Refactor… → Make inferred effects explicit** to put it back. The same
+  action is a quick fix for an exported function missing its effect row.
 - Use **Find All References** or **Rename Symbol** on a source identifier.
   Rename checks the edited project and preserves imported aliases.
   Bundled library sources open read-only.

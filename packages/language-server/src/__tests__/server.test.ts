@@ -18,10 +18,17 @@ it("publishes versioned diagnostics, clears them on an incremental edit and answ
   const text = "pub fn main() -> i32\n  let total: i32 = false\n  total";
   client.listen();
   try {
-    await client.sendRequest("initialize", {
+    const initialized = await client.sendRequest("initialize", {
       processId: null,
       rootUri: null,
       capabilities: {},
+    });
+    expect(initialized).toMatchObject({
+      capabilities: {
+        codeActionProvider: {
+          codeActionKinds: ["quickfix", "refactor.rewrite"],
+        },
+      },
     });
     await client.sendNotification("initialized", {});
     const opened = diagnostics(client);
@@ -166,6 +173,39 @@ it("publishes versioned diagnostics, clears them on an incremental edit and answ
     );
     expect(library).toContain("type Optional");
     expect(await client.sendRequest("voyd/readLibrary", uri)).toBeNull();
+    const tick = { line: 2, character: 4 };
+    const request = {
+      textDocument: { uri },
+      range: { start: tick, end: tick },
+      context: { diagnostics: [], only: ["refactor"] },
+    };
+    await client.sendNotification("textDocument/didChange", {
+      textDocument: { uri, version: 8 },
+      contentChanges: [{ text: operation.replace(": (Clock)", "") }],
+    });
+    const insert = { line: 2, character: 9 };
+    expect(
+      await client.sendRequest("textDocument/codeAction", request),
+    ).toMatchObject([
+      {
+        title: "Make inferred effects explicit",
+        kind: "refactor.rewrite",
+        edit: {
+          changes: {
+            [uri]: [
+              { range: { start: insert, end: insert }, newText: ": (Clock)" },
+            ],
+          },
+        },
+      },
+    ]);
+    await client.sendNotification("textDocument/didChange", {
+      textDocument: { uri, version: 9 },
+      contentChanges: [{ text: operation }],
+    });
+    expect(
+      await client.sendRequest("textDocument/codeAction", request),
+    ).toEqual([]);
     await client.sendRequest("shutdown");
     await client.sendNotification("exit");
     expect(await closed).toEqual([0, null]);
