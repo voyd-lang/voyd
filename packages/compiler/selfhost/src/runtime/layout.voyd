@@ -6,7 +6,6 @@ use src::runtime::declarations::all
 use src::runtime_schema::all
 
 pub let kind_tuple = 3
-pub let kind_array = 4
 pub let kind_deque = 5
 pub let kind_table = 6
 pub let kind_closure = 8

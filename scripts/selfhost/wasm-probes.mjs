@@ -28,7 +28,7 @@ export function probeModule(bytes) {
     return n;
   }
 
-  function build(marks) {
+  function encode(marks) {
     const code = get(10);
     const input = new WasmReader(
       bytes,
@@ -53,11 +53,10 @@ export function probeModule(bytes) {
     }
     assert.equal(next, marks.length);
     code.bytes = section(10, bodies);
-    return new WebAssembly.Module(
-      concat([bytes.subarray(0, 8), ...parts.map((s) => s.bytes)]),
-    );
+    return concat([bytes.subarray(0, 8), ...parts.map((s) => s.bytes)]);
   }
-  return { get, read, append, build };
+  const build = (marks) => new WebAssembly.Module(encode(marks));
+  return { get, read, append, encode, build };
 }
 
 // The public host creates the instance internally. Limit observation to

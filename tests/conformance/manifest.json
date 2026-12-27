@@ -2292,6 +2292,15 @@
       "modes": ["debug", "optimized"],
       "cases": [
         {
+          "id": "runtime.keys.wrapper-keys",
+          "title": "single-field objects retain custom and derived key behavior after array reads",
+          "entryName": "wrapper_keys",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
           "id": "runtime.keys.doubles",
           "title": "dictionary equality canonicalizes f64 zero signs and NaNs without changing scalar equality",
           "entryName": "doubles",
@@ -3669,6 +3678,23 @@
             "code": "type",
             "at": "let second: Server<i32> = first",
             "mentions": ["Server", "Client"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.wrapper-identity",
+      "entry": "cases/typing/wrapper-identity.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.wrapper-identity.rejected",
+          "title": "single-field nominal IDs with identical layouts remain distinct",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "let id: FunctionId = TypeId { value: 1 }",
+            "mentions": ["FunctionId", "TypeId"]
           }
         }
       ]

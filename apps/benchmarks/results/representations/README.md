@@ -1,0 +1,23 @@
+# Compact values in private arrays
+
+[Run the comparison](../../../../scripts/selfhost/representations.mjs) from the repository root after the SDK build and bootstrap. Supply a directory containing a previous stage 3 and its matching runtime objects to include that producer. Save the old directory before rebuilding. The report includes compiler, source and module digests.
+
+```sh
+node scripts/selfhost/representations.mjs --before /path/to/prior/selfhost
+```
+
+On Apple M5 Ultra, Node 26.15.1 and Wasmtime 51.0.0 with the copying collector, each engine calls the same optimized (`voyd`) Wasm directly. Times are medians of 101 warm invocations after 200 warmups. Each result is checked. Separate disposable modules count executed WasmGC construction instructions, including initialization. The runner checks both engines agree, then repeats at half size to detect per-element allocation. Counts describe Wasm operations before engine optimization. Heap capacity describes the Wasmtime store after the run. Neither is a byte count of live objects in V8.
+
+## Single-field objects (V-515)
+
+[The loop](../../voyd/wrappers.voyd) reserves room for 50,000 elements, pushes each ID and reads a snapshot through a private function. Each sum is 1,249,975,000. The earlier producer came from `88c32a00`. See the [results](wrappers.json).
+
+| Representation | V8 µs | Wasmtime µs | Structs on each engine | Wasmtime GC capacity |
+| --- | ---: | ---: | ---: | ---: |
+| Earlier FunctionId | 129.75 | 543.17 | 50,002 | 8 MiB |
+| Packed FunctionId | 61.08 | 302.63 | 1 | 1 MiB |
+| Current i32 | 60.21 | 301.17 | 2 | 1 MiB |
+
+Both current paths use one contiguous 200,000-byte i32 element payload on each engine. The wrapper path builds the ring directly, saving a one-off boxed capacity operand. The earlier wrapper path uses a reference vector and one record per ID. V8 tiering affects short loops. Small differences between the two scalar paths do not establish a speed advantage.
+
+An isolated compiler build replaced the call graph's DFS postorder list with `Array<VertexId>`, where `VertexId` holds one i32. Reverse indexed reads replaced destructive pops. Both appends and reads used i32 helpers and the component walk contained no struct construction. That variant rebuilt itself byte for byte and reproduced the unmodified compiler. Its SHA-256 was `a8af8ebaf9511c453a40c4b992171a510b0572050ca2a4833a3a3f835bcac300`. The trial did not change the bootstrapping sources.

@@ -109,6 +109,40 @@ pub fn append_products() -> i32
   let last = items[16] ?? panic("lost append")
   first.price * 100 + last.price
 
+fn price(item: Product) -> i32 = item.price
+
+fn products(n: i32) -> Array<Product>
+  var items = Array<Product>(capacity: n)
+  for i in 0..n:
+    items.push(Product { price: i })
+  items
+
+pub fn prices(n: i32) -> i32
+  var items = products(n)
+  let before = items
+  items[0] = Product { price: 10 }
+  var result = before.at(0).price
+  for item in items:
+    result += price(item)
+  result
+
+pub fn exported_item() -> Product
+  let values = [Product { price: 2 }]
+  values.at(0)
+
+pub fn exported_array() -> Array<Product>
+  var values = [Product { price: 7 }]
+  let previous = values
+  values.push(Product { price: 8 })
+  previous
+
+obj Cell<T> { value: T }
+
+pub fn generic_cell(n: f64) -> f64
+  var values = [Cell<f64> { value: 1.0 }]
+  values[0] = Cell<f64> { value: n }
+  values.at(0).value
+
 pub fn wide() -> i64
   var values = [7000000001i64, 7000000002i64]
   let first = values
@@ -287,7 +321,7 @@ describe.each(levels)("collection storage (%s)", (level) => {
         s.op === "array_item" &&
         source.slice(s.span.start, s.span.end).startsWith("for "),
     );
-    expect(traversals).toHaveLength(optimize ? 2 : 0);
+    expect(traversals).toHaveLength(optimize ? 3 : 0);
     expect(w.custom()).toBe(42);
     let request = w.suspended();
     for (const [input, reply] of [
@@ -335,6 +369,29 @@ describe.each(levels)("collection storage (%s)", (level) => {
     expect(w.double(-0)).toBe(-0);
   });
 
+  it("packs private wrapper flows and restores nominal values at host boundaries", () => {
+    expect(w.prices(100)).toBe(4960);
+    expect(w.generic_cell(-0)).toBe(-0);
+    const product = (item: unknown) =>
+      expect(artifact.strings[w.$type(item)]).toMatch(/::Product$/);
+    product(w.exported_item());
+    const items = w.exported_array();
+    expect(w.$size(items)).toBe(1);
+    product(w.$item(items, 0));
+    if (level === "voyd" && process.env.VOYD_SELFHOST_COMPILER) {
+      const body = (name: string) =>
+        wasmText
+          .split("\n (func ")
+          .find((s) => s.split("\n", 1)[0]!.includes("::" + name + " "));
+      expect(body("products")).toContain("(call $array.append.i32");
+      expect(body("products")).not.toMatch(/struct\.new|array\.append\.ref/);
+      expect(body("prices")).toContain("(call $array.item.i32");
+      expect(body("prices")).toContain("(call $array.setLocal.i32");
+      expect(body("price")).toContain("(param $0 i32)");
+      expect(body("generic_cell")).toContain("(call $array.item.f64");
+    }
+  });
+
   it("skips the checked read snapshot only for immutable elements", () => {
     if (optimize) {
       // Binaryen may inline the bounds check and the raw element load.
@@ -351,6 +408,7 @@ describe.each(levels)("collection storage (%s)", (level) => {
 
   it("retains source locations on failed array and byte operations", () => {
     for (const [run, line] of [
+      [() => w.prices(-1), "Array<Product>(capacity: n)"],
       [() => w.checked(1), "values[index]"],
       [() => w.checked_read(-1), "values.at(index)"],
       [() => w.checked_read(1), "values.at(index)"],

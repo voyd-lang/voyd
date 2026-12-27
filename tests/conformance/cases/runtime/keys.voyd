@@ -167,3 +167,27 @@ pub fn common_view() -> bool
   let view: View = left
   let mixed: Person | User = left
   left == { id: 42 } and right == { id: 42 } and mixed == view and view == mixed
+obj KeyId { priv value: i32 }
+
+impl Eq<KeyId> for KeyId
+  fn eq(self, { other: KeyId }) -> bool
+    self.value % 10 == other.value % 10
+
+impl Hash<KeyId> for KeyId
+  fn hash(self, { into: Hasher }) -> void
+    into.write(bytes: [self.value % 10])
+
+obj Index<T> { value: T }
+obj Entry { key: KeyId, index: Index<i32> }
+
+pub fn wrapper_keys() -> i32
+  let keys = [KeyId { value: 11 }, KeyId { value: 1 }]
+  let values = [Index<i32> { value: 42 }]
+  let first = Entry { key: keys.at(0), index: values.at(0) }
+  let other = Entry { key: keys.at(1), index: Index<i32> { value: 42 } }
+  let witness: Eq<KeyId> = keys.at(0)
+  assert(witness.eq(other: keys.at(1)) and first == other)
+  let entries = Dict<Entry, Index<i32>>().set(first, values.at(0))
+  let index = entries[other] ?? panic("lost key")
+  let capture = () => index.value
+  capture()

@@ -1,0 +1,83 @@
+//! Decide the backing store per connected array flow. Array<T> retains
+//! its nominal type token. Only its private, proven operations see lanes.
+use src::aggregate_flow::{ Flow, analyze, expanded, lowers }
+use src::aggregate_sources::Sources
+use src::names::numeric
+use src::types::TypeInfo
+use src::view::{ FunctionView, IR, ProgramCodegenView, operation, project }
+
+pub fn pack_arrays(~view: ProgramCodegenView, input: Sources) -> void
+  var shapes = Dict<String, TypeInfo>()
+  var parents = Set<String>()
+  for info in view.types:
+    for parent in info.parents:
+      parents.insert(parent)
+  for info in view.types:
+    if info.kind != "builtin" or info.name != "Array" or info.args.len() != 1:
+      continue
+    match input.shapes[info.args.at(0)]
+      None: void
+      Some { value }:
+        // A subtype could carry extra fields or a distinct runtime type.
+        if value.kind != "object" or parents.contains(value.id) or value.fields.len() != 1:
+          continue
+        if numeric(value.fields.at(0).ty) and value.representation == "" and value.canonical == "":
+          shapes[info.id] = value
+  if shapes.is_empty():
+    return
+  let arrays = Sources {
+    shapes, fixed: input.fixed, constructors: Dict<i32, Array<String>>(), literals: Dict<i32, IR>()
+  }
+  let flow = analyze(view, arrays, arrays: true)
+  var cursor = flow.first
+  var functions = Array<FunctionView>(capacity: view.functions.len())
+  for f in view.functions:
+    let index = functions.len()
+    let end = flow.ends.at(index)
+    var next = f
+    if not f.suspending and lowers(flow, index, start: cursor, end: end):
+      next.body = rewrite(~cursor, flow, f.body)
+      assert(cursor == end)
+    cursor = end
+    functions.push(next)
+  view.functions = functions
+
+// Insert explicit projections and constructors. The ordinary aggregate
+// pass then removes them through private calls and keeps them at escapes.
+fn rewrite(~cursor: i32, flow: Flow, node: IR) -> IR
+  var packed = false
+  if flow.input.shapes.contains(node.ty):
+    packed = expanded(flow, cursor)
+    cursor += 1
+  let read = node.kind == "runtime" and (node.name == "array_at" or node.name == "array_item")
+  let unpack = read and flow.input.shapes.contains(node.args.at(0).ty) and expanded(flow, cursor)
+  if node.args.is_empty() and not packed:
+    return node
+  var next = node
+  var args = Array<IR>(capacity: node.args.len())
+  for arg in node.args:
+    args.push(rewrite(~cursor, flow, arg))
+  next.args = args
+  if unpack:
+    let shape = flow.input.shapes[args.at(0).ty] ?? panic("Missing array layout")
+    let field = shape.fields.at(0)
+    next.ty = field.ty
+    return operation("record", node.span, ty: shape.id, args: [next], labels: [field.name])
+  if not packed or node.kind != "runtime":
+    return next
+  let shape = flow.input.shapes[node.ty] ?? panic("Missing array layout")
+  let field = shape.fields.at(0)
+  if node.name == "array" or node.name == "array_new":
+    next.name = "packed_array"
+    next.types = [field.ty]
+    for i in 0..<args.len():
+      let item = args.at(i)
+      next.args[i] = project(item, field.name, ty: field.ty, span: item.span)
+  if node.name == "array_capacity_new":
+    next.name = "packed_capacity"
+    next.types = [field.ty]
+  if node.name == "array_push_local" or node.name == "array_set_local":
+    let index = args.len() - 2
+    let item = args.at(index)
+    next.args[index] = project(item, field.name, ty: field.ty, span: item.span)
+  next

@@ -15,8 +15,41 @@ fn main() -> Result<()> {
         "assemble" if args.len() == 3 => std::fs::write(&args[2], wat::parse_file(&args[1])?)?,
         "http" if args.len() == 5 || args.len() == 6 => http::run(&args[1..])?,
         "engine" if args.len() >= 7 => engines::run(&args[1..])?,
-        _ => anyhow::bail!("expected assemble, http or engine"),
+        "scalar" if args.len() == 5 => scalar(&args[1..])?,
+        _ => anyhow::bail!("expected assemble, http, scalar or engine"),
     }
+    Ok(())
+}
+
+// Direct scalar kernels share the same Wasm binary and invocation count
+// with V8. A separate, single-invocation probe exports allocation counts.
+fn scalar(args: &[String]) -> Result<()> {
+    let engine = engine("copying")?;
+    let module = Module::from_file(&engine, &args[0])?;
+    let mut store = Store::new(&engine, ());
+    let instance = Instance::new(&mut store, &module, &[])?;
+    let exec = instance.get_typed_func::<i32, i32>(&mut store, &args[1])?;
+    let n = args[2].parse::<i32>()?;
+    let mut samples = vec![];
+    let mut sums = vec![];
+    for _ in 0..args[3].parse::<usize>()? {
+        let start = Instant::now();
+        let sum = exec.call(&mut store, n)?;
+        samples.push(start.elapsed().as_secs_f64() * 1e6);
+        sums.push(sum);
+    }
+    let mut counts = serde_json::json!({});
+    for export in module.exports() {
+        if let Some(key) = export.name().strip_prefix('@')
+            && let Some(counter) = instance.get_global(&mut store, export.name())
+        {
+            counts[key] = serde_json::json!(counter.get(&mut store).unwrap_i64());
+        }
+    }
+    println!(
+        "{}",
+        serde_json::json!({"us":samples, "sums":sums, "counts":counts, "peakKiB":peak_kib(), "heapCapacity": store.gc_heap_capacity()})
+    );
     Ok(())
 }
 

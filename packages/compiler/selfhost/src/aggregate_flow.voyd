@@ -1,31 +1,31 @@
 //! Connect each record expression to its producers and consumers.
 //! All members of a connected component must agree on one representation,
 //! including loop back edges, branch joins and mutually recursive calls.
-use src::aggregate_sources::{ Sources, constructor, sources }
+use src::aggregate_sources::{ Sources, constructor }
 use src::types::field_index
 use src::view::{ IR, ProgramCodegenView }
 
 pub obj Region { ty: String, parent: i32, size: i32, boxed: bool, fresh: bool }
 pub obj Bindings { params: i32, slots: Array<i32>, result: i32 }
 pub obj Flow {
-  input: Sources, regions: Array<Region>, bindings: Array<Bindings>, first: i32,
+  input: Sources, arrays: bool, regions: Array<Region>, bindings: Array<Bindings>, first: i32,
   ends: Array<i32>, constants: Set<i32>
 }
 
-pub fn analyze(view: ProgramCodegenView, { opaque: Set<i32>, instrument: bool }) -> Flow
-  let input = sources(view, opaque: opaque, instrument: instrument)
+pub fn analyze(view: ProgramCodegenView, input: Sources, { arrays: bool = false }) -> Flow
   // Zero is the boxed boundary. A projection uses sink -1 because it
   // consumes just one scalar and never retains the record itself.
   let boxed = Region { ty: "", parent: 0, size: 0, boxed: true, fresh: false }
-  var flow = Flow { input, regions: [boxed], bindings: [], first: 0, ends: [], constants: Set<i32>() }
+  var flow = Flow { input, arrays, regions: [boxed], bindings: [], first: 0, ends: [], constants: Set<i32>() }
   var index = 0
   for f in view.functions:
     let fixed = input.fixed.contains(index)
     var arity = f.params.len()
-    for ty in f.params:
-      match input.shapes[ty]
-        Some { value }: arity += value.fields.len() - 1
-        None: void
+    if not arrays:
+      for ty in f.params:
+        match input.shapes[ty]
+          Some { value }: arity += value.fields.len() - 1
+          None: void
     var slots = Array<i32>()
     for ty in f.params:
       slots.push(if fixed or arity > 1000 then: 0 else: region(~flow, ty))
@@ -45,6 +45,21 @@ pub fn analyze(view: ProgramCodegenView, { opaque: Set<i32>, instrument: bool })
     flow.ends.push(flow.regions.len())
     index += 1
   flow
+
+// The flow pass already numbered expressions in function order. Keep
+// the original tree if neither its signature, slots nor expressions
+// change representation. A scalar constant can fold without a region.
+pub fn lowers(flow: Flow, index: i32, { start: i32, end: i32 }) -> bool
+  let own = flow.bindings.at(index)
+  if flow.constants.contains(index) or expanded(flow, own.result):
+    return true
+  for slot in own.slots:
+    if expanded(flow, slot):
+      return true
+  for region in start..end:
+    if expanded(flow, region):
+      return true
+  false
 
 fn region(~flow: Flow, ty: String) -> i32
   if not flow.input.shapes.contains(ty):
@@ -138,7 +153,32 @@ fn visit(~flow: Flow, node: IR, { own: Bindings, sink: i32 }) -> i32
     else:
       join(~flow, id, b: target.result)
     return id
-  if node.kind == "runtime" and node.name == "field" and args.len() == 1:
+  if flow.arrays and node.kind == "runtime":
+    if id > 0:
+      let shape = flow.input.shapes[node.ty] ?? panic("Missing array element")
+      if node.name == "array" or node.name == "array_new" or node.name == "array_capacity_new":
+        mark(~flow, id, fresh: true)
+        for arg in args:
+          if node.name != "array_capacity_new" and arg.ty != shape.id:
+            mark(~flow, id)
+          visit(~flow, arg, own: own, sink: 0)
+        return id
+      if node.name == "array_push_local" or node.name == "array_set_local":
+        if args.at(args.len() - 2).ty != shape.id:
+          mark(~flow, id)
+        for i in 0..<args.len():
+          visit(~flow, args.at(i), own: own, sink: if i == args.len() - 1 then: id else: 0)
+        return id
+    if not args.is_empty() and flow.input.shapes.contains(args.at(0).ty):
+      let op = node.name
+      let element = flow.input.shapes[args.at(0).ty] ?? panic("Missing array element")
+      let read = (op == "array_at" or op == "array_item") and node.ty == element.id
+      if read or op == "array_len" or op == "array_nonempty" or op == "array_in_bounds":
+        visit(~flow, args.at(0), own: own, sink: -1)
+        for i in 1..<args.len():
+          visit(~flow, args.at(i), own: own, sink: 0)
+        return id
+  if not flow.arrays and node.kind == "runtime" and node.name == "field" and args.len() == 1:
     let owner = args.at(0)
     let part = visit(~flow, owner, own: own, sink: -1)
     if part > 0:
@@ -154,15 +194,22 @@ fn visit(~flow: Flow, node: IR, { own: Bindings, sink: i32 }) -> i32
     if node.name == "copy" and args.len() == 1:
       visit(~flow, args.at(0), own: own, sink: id)
       return id
-    if constructor(flow.input, node):
-      mark(~flow, id, fresh: true)
+    if flow.arrays:
+      // Unknown producers, including global arrays, carry ordinary values.
+      mark(~flow, id)
     else:
-      // A nominal constant can be unpacked after its guarded read.
-      let shape = flow.input.shapes[node.ty] ?? panic("Missing record type")
-      if node.name != "constant" or not args.is_empty() or shape.kind != "object":
-        mark(~flow, id)
+      scalar_source(~flow, node, id: id)
   else:
     mark(~flow, id)
   for arg in args:
     visit(~flow, arg, own: own, sink: 0)
   id
+
+fn scalar_source(~flow: Flow, node: IR, { id: i32 }) -> void
+  if constructor(flow.input, node):
+    mark(~flow, id, fresh: true)
+  else:
+    // A nominal constant can be unpacked after its guarded read.
+    let shape = flow.input.shapes[node.ty] ?? panic("Missing record type")
+    if node.name != "constant" or not node.args.is_empty() or shape.kind != "object":
+      mark(~flow, id)

@@ -2,7 +2,7 @@
 use src::runtime_symbols::{
   rt_array, rt_array_append, rt_array_append_field, rt_array_lane, rt_array_wrap, rt_at, rt_copy,
   rt_field_lens, rt_item, rt_none, rt_push, rt_put, rt_read,
-  rt_ring_take, rt_size, rt_write
+  rt_ring_new, rt_ring_take, rt_size, rt_write
 }
 use src::runtime::instructions::all
 use src::runtime::declarations::all
@@ -80,7 +80,7 @@ pub fn define_rings(~m: Module) -> void
     ),
     parent: "Obj"
   )
-  define(~m, "ring.new",
+  define(~m, rt_ring_new(),
     params: [slot("kind", "i32"), slot("type", "i32"), slot("items", "eqref"), slot("length", "i32")],
     results: ["eqref"],
     body: [
@@ -103,7 +103,7 @@ pub fn define_rings(~m: Module) -> void
   define(~m, rt_array_wrap(),
     params: [slot("type", "i32"), slot("items", "eqref")],
     results: ["eqref"],
-    body: [call("ring.new", [num(4), local("type"), local("items"), length(cast("array", local("items")))])]
+    body: [call(rt_ring_new(), [num(kind_array), local("type"), local("items"), length(cast("array", local("items")))])]
   )
 
   define(~m, "ring.ref",
@@ -225,7 +225,7 @@ pub fn define_rings(~m: Module) -> void
     results: ["Ring"],
     body: [
       assign("value",
-        call("ring.new",
+        call(rt_ring_new(),
           [
             field("Ring", "kind", of: local("old")),
             field("Ring", "type", of: local("old")),

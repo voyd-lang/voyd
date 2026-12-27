@@ -4,10 +4,10 @@ use src::runtime_symbols::{
   rt_array_append, rt_array_append_field, rt_array_at_ref, rt_array_get,
   rt_array_in_bounds, rt_array_lane, rt_array_op, rt_array_set_local,
   rt_array_push_ref, rt_array_set, rt_array_set_ref, rt_array_wrap, rt_buffer_new, rt_byte_len, rt_bytes_at, rt_bytes_extend,
-  rt_bytes_push, rt_copy, rt_empty_array, rt_item, rt_push, rt_read, rt_ring_take, rt_size, rt_table_index, rt_table_insert,
+  rt_bytes_push, rt_copy, rt_empty_array, rt_item, rt_push, rt_read, rt_ring_new, rt_ring_take, rt_size, rt_table_index, rt_table_insert,
   rt_table_item, rt_table_new, rt_table_size, rt_text_byte_range, rt_text_cast, rt_vector_item
 }
-use src::runtime_schema::{ packed_type, bytes_type }
+use src::runtime_schema::{ packed_type, bytes_type, kind_array }
 use src::byte_views::span_owner
 use src::binary::{ signed, unsigned }
 use src::emit::emit
@@ -24,6 +24,22 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
   let ty = value.ty
   let args = value.args
   let rt = em.runtime
+  if op == "packed_capacity":
+    let width = value.types.at(0)
+    let capacity = temporary(~em, "i32")
+    emit(~em, ~out, value: args.at(0), depth: depth)
+    opcode(~out, 34, operand: capacity)
+    constant(~out, 0)
+    out.push(72)
+    checked(~em, ~out, site: site(~em.meta, value), span: value.span, message: "Array capacity cannot be negative")
+    constant(~out, kind_array)
+    constant(~out, intern(~em.meta, ty))
+    local(~out, capacity)
+    out.push(251)
+    opcode(~out, 7, operand: rt.gc[packed_type(width)] ?? panic("Missing array heap type"))
+    constant(~out, 0)
+    helper(~out, rt, name: rt_ring_new())
+    return true
   // Empty constructors need only the closed type tokens. Skip the empty
   // argument vector and reflective site when the runtime supports them.
   if args.is_empty() and em.meta.optimize:
@@ -44,13 +60,13 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
       constant(~out, if op == "dict_new" then: intern(~em.meta, value.types.at(1)) else: 0)
       helper(~out, rt, name: rt_table_new())
       return true
-  if op == "array" or op == "array_new":
+  if op == "array" or op == "array_new" or op == "packed_array":
     if not em.meta.optimize:
       return false
     // A reference literal already has the runtime's vector layout.
     // Neither representation needs a site lookup or a second conversion.
     var heap = 0
-    let width = em.meta.packed[ty] ?? ""
+    let width = if op == "packed_array" then: value.types.at(0) else: em.meta.packed[ty] ?? ""
     if width != "":
       for arg in args:
         if arg.ty != width:

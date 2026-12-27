@@ -43,6 +43,7 @@ pub fn mutable_word(name: String) -> bool = name == "shared"
 pub let kind_void = 0
 pub let kind_scalar = 1
 pub let kind_record = 2
+pub let kind_array = 4
 pub let kind_text = 7
 
 pub fn record_parent() -> String = "TypedRecord"

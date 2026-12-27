@@ -145,6 +145,12 @@ When an exported result might contain records, the [linker](src/linker.voyd) als
 
 The [SDK](../../sdk/README.md#self-hosted-compiler) selects the final step. `--opt-level voyd` produces the guest's linked bytes. Bootstrap and the standalone Wasmtime compiler use this path. `--opt` and `--opt-level release` also run [Binaryen](../../sdk/src/selfhost/post-link.ts) on those bytes in the host. The linker has already pruned the runtime. Binaryen inlines small helpers and eligible leaf functions, then simplifies locals and removes redundant instructions. Functions with mapped calls and checked failures retain their source frames. The guest can always rebuild itself without a host optimizer.
 
+## Private array storage
+
+[Array lowering](src/compact_arrays.voyd) uses [the aggregate flow graph](src/aggregate_flow.voyd) to connect producers, local copies, branches, loops, arguments and results. A closed single-field object with a required numeric field can use a packed array, including closed generic specializations. The array retains its type token. The checked view still controls construction, field visibility and reflection. Element writes project the field once. Reads reconstruct the nominal value wherever normal scalar replacement cannot remove it.
+
+An unknown producer, a subtype, a mutable loan, a suspended or opaque call, a capture of the array or any unrecognized consumer keeps the connected array flow boxed. Host and codec entry points keep their public layouts. Dictionary keys and values, nested object fields and closure environments still use normal record layouts because these storage sites can escape to generic operations, custom equality or hashing, snapshots and reflection. Individual values read from packed arrays can cross those boundaries. See the [cross-engine comparison](../../../apps/benchmarks/results/representations/README.md).
+
 ## Verify a change
 
 `npm run test:selfhost` builds the three stages and runs the existing conformance manifest, measured acceptance, SDK integration, browser worker examples and package tests. Integration includes local HTTP listeners. The [tooling regression](../../../scripts/testing/selfhost.test.ts) also rebuilds in a new process with imports of the seed and Binaryen blocked.
