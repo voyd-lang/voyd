@@ -3,6 +3,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import {
   cpSync,
+  linkSync,
   mkdirSync,
   readFileSync,
   symlinkSync,
@@ -140,6 +141,104 @@ for (const runtime of ["native", "node"]) {
     () => invoke("full", "18446744073709551616"),
     /TypeMismatch|u64/,
   );
+}
+
+// Run the teaching example and path probes against the same Wasm on both hosts.
+const files = join(dir, "files.voyd");
+writeFileSync(
+  files,
+  readFileSync("examples/static-files/main.voyd", "utf8") +
+    `
+pub fn list(path: String): fs::Directories -> Result<Array<fs::DirEntry>, fs::IoError>
+  fs::read_dir(path)
+pub fn read(path: String): fs::Fs -> Result<String, fs::IoError>
+  fs::read_string(path)
+pub fn write(path: String): fs::Fs -> Result<Unit, fs::IoError>
+  fs::write(path, "changed")
+`,
+);
+const fileWasm = cli("build", files, "--out", join(dir, "files.wasm")).trim();
+const content = join(dir, "content");
+mkdirSync(join(content, "folder"), { recursive: true });
+writeFileSync(join(content, "z.md"), "é");
+writeFileSync(join(content, "bad.txt"), Buffer.from([0xff]));
+writeFileSync(join(dir, "outside.txt"), "private");
+writeFileSync(join(content, "A.md"), "home");
+symlinkSync("A.md", join(content, "link.md"));
+symlinkSync("content", join(dir, "alias"));
+const policy = join(dir, "files.json");
+writeFileSync(
+  policy,
+  JSON.stringify({
+    grants: [
+      "fs.read_dir:content",
+      "fs.read:content",
+      "fs.create_dir:dist",
+      "fs.write:dist",
+    ],
+  }),
+);
+for (const runtime of ["native", "node"]) {
+  const invoke = (entry, ...args) =>
+    JSON.parse(
+      cli(
+        "run",
+        fileWasm,
+        "--runtime",
+        runtime,
+        "--entry",
+        entry,
+        "--args",
+        JSON.stringify(args),
+        "--grants",
+        policy,
+      ),
+    );
+  assert.deepEqual(invoke("list", "content/"), {
+    $variant: "Ok",
+    value: [
+      { name: "A.md", is_file: true, is_dir: false },
+      { name: "bad.txt", is_file: true, is_dir: false },
+      { name: "folder", is_file: false, is_dir: true },
+      { name: "link.md", is_file: false, is_dir: false },
+      { name: "z.md", is_file: true, is_dir: false },
+    ],
+  });
+  assert.deepEqual(invoke("main"), { $variant: "Ok", value: 2 });
+  const page = join(dir, "dist/z.html");
+  assert.match(readFileSync(page, "utf8"), /Read 2 bytes[^<]*<\/p>\n$/);
+  writeFileSync(page, "stale".repeat(100));
+  const hardLink = "dist/" + runtime + ".txt";
+  linkSync(join(dir, "outside.txt"), join(dir, hardLink));
+  assert.equal(invoke("write", hardLink).error.code, "EACCES");
+  assert.equal(readFileSync(join(dir, "outside.txt"), "utf8"), "private");
+  assert.equal(invoke("read", "content/bad.txt").error.code, "UTF8");
+  assert.equal(invoke("read", "content/folder").error.code, "EISDIR");
+  assert.equal(invoke("read", "content/missing.md").error.code, "ENOENT");
+  for (const path of [
+    "content/../demo",
+    "content/link.md",
+    "content/folder/nested",
+    "/content/A.md",
+    "dist/z.html",
+  ])
+    assert.equal(invoke("read", path).error.code, "EACCES");
+  assert.equal(invoke("list", "content/folder").error.code, "EACCES");
+  assert.equal(invoke("write", "dist/../content/A.md").error.code, "EACCES");
+  assert.equal(readFileSync(join(content, "A.md"), "utf8"), "home");
+  const linked = cli(
+    "run",
+    fileWasm,
+    "--runtime",
+    runtime,
+    "--entry",
+    "list",
+    "--args",
+    '["alias"]',
+    "--grant",
+    "fs.read_dir:alias",
+  );
+  assert.equal(JSON.parse(linked).error.code, "EACCES");
 }
 
 // Simulate a stale ABI declaration while retaining the standard operation ID.

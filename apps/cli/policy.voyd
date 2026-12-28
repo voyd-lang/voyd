@@ -63,7 +63,8 @@ pub obj StandardGrant {
   id: String,
   names: Array<String>,
   operations: Array<String>,
-  request: bool
+  request: bool,
+  directory: bool
 }
 
 // Exposing a new standard operation requires an explicit policy decision.
@@ -77,6 +78,10 @@ fn standard_grants() -> Array<StandardGrant>
     operation("input.read_line", alias: "input", request: false),
     operation("output.write", alias: "output", request: true),
     operation("vx.render", alias: "vx", request: true),
+    operation("fs.read", request: false, directory: true),
+    operation("fs.write", request: false, directory: true),
+    operation("fs.read_dir", request: false, directory: true),
+    operation("fs.create_dir", request: false, directory: true),
     sleep,
     monotonic,
     system,
@@ -84,16 +89,17 @@ fn standard_grants() -> Array<StandardGrant>
       id: clock,
       names: ["time", clock],
       operations: [sleep.id, monotonic.id, system.id],
-      request: true
+      request: true,
+      directory: false
     }
   ]
 
-fn operation(name: String, { alias?: String, request: bool }) -> StandardGrant
+fn operation(name: String, { alias?: String, request: bool, directory: bool = false }) -> StandardGrant
   let id = qualified(name)
   let names = match alias
     Some { value }: [value, name, qualified(value), id]
     None: [name, id]
-  StandardGrant { id, names, operations: [id], request }
+  StandardGrant { id, names, operations: [id], request, directory }
 
 fn qualified(name: String) -> String = "voyd.std." + name
 

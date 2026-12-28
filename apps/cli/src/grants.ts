@@ -33,6 +33,7 @@ import type {
   Request as ScopeFile,
   Selection as FileSelection,
 } from "./policy.generated.js";
+import { filesystem } from "./filesystem.js";
 import { reportError } from "./diagnostics.js";
 
 type Binding = {
@@ -321,6 +322,8 @@ function authorize(
 function standard(names: string[], io: IO) {
   const clock = grant.time(systemClock);
   return names.map((name) => {
+    const [id, root] = name.split(":");
+    if (root) return filesystem(id, root);
     if (name === Output.write.contract.id) return grant.output(io.write);
     if (name === Input.readLine.contract.id) return grant.input(io.read);
     if (name === VxRenderer.render.contract.id) return vxRenderer();

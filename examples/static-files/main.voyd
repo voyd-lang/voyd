@@ -1,0 +1,16 @@
+use std::fs
+
+pub fn main(): (fs::Directories, fs::Fs) -> Result<i32, fs::IoError>
+  let entries = fs::read_dir("content")?
+  fs::create_dir("dist")?
+  var pages = 0
+  for entry in entries:
+    if entry.is_file and entry.name.ends_with(".md"):
+      let source = fs::read_string("content/" + entry.name)?
+      let stem = entry.name.slice(bytes: 0, len: entry.name.byte_len() - 3).to_string()
+      fs::write("dist/" + stem + ".html", render(source))?
+      pages += 1
+  Ok { value: pages }
+
+fn render(source: String) -> String
+  "<!doctype html><p>Read ${source.byte_len()} bytes of Markdown.</p>\n"

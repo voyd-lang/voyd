@@ -104,10 +104,33 @@ Repeat `--grant` once per selection. Each selector corresponds to an SDK grant.
 | `input` | Read one line at a time from stdin. Unavailable in HTTP requests. |
 | `time.sleep`, `time.monotonic_now`, `time.system_now` | One clock operation. The fully qualified operation ID also works. |
 | `time` | All three operations in the host clock descriptor. |
+| `fs.read_dir:content` | List the names and kinds of immediate children of `content`. |
+| `fs.read:content` | Read regular files directly inside `content`. |
+| `fs.create_dir:dist` | Create `dist` if absent. Its parent must exist. |
+| `fs.write:dist` | Create or overwrite regular files directly inside `dist`. |
 | `external:example:catalog/items@1::count` | One method with an empty capability row. |
 | `adapter:example:catalog/items@1` | The interface's methods with empty capability rows. |
 
 A custom operation needs a host implementation. Use the [SDK](https://github.com/voyd-lang/voyd/blob/main/packages/sdk/README.md) and generated bindings to supply it. Granting a method never gives the program independent permission to use that method's capabilities.
+
+### Scoped file access
+
+The [static files example](../../examples/static-files/main.voyd) turns `content/index.md` and `content/about.md` into two HTML files. From the repository root, run
+
+```sh
+cd examples/static-files
+node ../../apps/cli/bin/vt.js run main.voyd \
+  --grant fs.read_dir:content --grant fs.read:content \
+  --grant fs.create_dir:dist --grant fs.write:dist
+```
+
+Expect `{"$variant":"Ok","value":2}` and open `dist/index.html` and `dist/about.html`. The placeholder renderer counts the UTF-8 bytes of each Markdown file, including frontmatter. Rerunning overwrites matching pages and leaves other files alone. Add `--runtime native` on Unix to run with Wasmtime.
+
+Use one working-directory-relative directory per operation, including in a JSON grants file. Use slash-separated components like `site/content`. Omit the trailing slash in grants. Directory calls accept either `content` or `content/`. Absolute paths, empty components, `.`, `..`, backslashes, colons and NUL are rejected. Each grant covers exactly the named directory or its direct files. These grants cannot be delegated to an adapter or used as HTTP request grants.
+
+A missing grant stops the program at the operation. With a grant, the call returns a Voyd `Result`. An out-of-scope path, a symlink in the path or a file with multiple hard links returns `EACCES`. Other errors include `ENOENT` for missing paths, `ENOTDIR` for a non-directory and `UTF8` for invalid text or entry names. Inspection checks the operation grant. The path is checked when the call runs.
+
+Use directories whose parents you trust. Node checks each component by path, so another process able to replace a directory during an operation could race that check. The Unix native host opens each component relative to an open parent directory with symlink following disabled.
 
 ## Grants files
 

@@ -150,7 +150,14 @@ impl Grants {
             };
             let alias = standard_grant(&op.id)
                 .filter(|grant| grant.id == op.id && (!self.request_scope || grant.request))
-                .and_then(|grant| grant.names.first());
+                .and_then(|grant| {
+                    let name = grant.names.first()?;
+                    if grant.directory {
+                        (!self.delegated).then(|| format!("{name}:<relative-directory>"))
+                    } else {
+                        Some(name.clone())
+                    }
+                });
             let hint = match alias {
                 Some(name) if self.delegated => {
                     format!(". Delegate {name} to this function in --grants")

@@ -1,3 +1,5 @@
+use std::fs
+
 @effect(id: "voyd.conformance.fetch")
 pub trait Fetch
   @operation(id: "voyd.conformance.fetch.read")
@@ -43,3 +45,11 @@ pub fn defaults(): Fetch -> i32
   let supplied = read_default(9)
   let omitted = read_default()
   supplied * 10 + omitted
+
+pub fn directory(): fs::Directories -> Result<String, fs::IoError>
+  let entries = fs::read_dir("content")?
+  let first = entries.at(0)
+  if first.is_file and not first.is_dir:
+    fs::create_dir("dist")?
+    return Ok { value: first.name }
+  Ok { value: "" }

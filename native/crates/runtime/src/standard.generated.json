@@ -71,6 +71,238 @@
       }
     },
     {
+      "id": "voyd.std.fs.read",
+      "effect": "voyd.std.fs",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "bytes"
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "record",
+                  "fields": [
+                    {
+                      "name": "code",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    },
+                    {
+                      "name": "message",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.std.fs.write",
+      "effect": "voyd.std.fs",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "bytes"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "record",
+                  "fields": []
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "record",
+                  "fields": [
+                    {
+                      "name": "code",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    },
+                    {
+                      "name": "message",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.std.fs.read_dir",
+      "effect": "voyd.std.fs.directories",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "array",
+                  "element": {
+                    "kind": "record",
+                    "fields": [
+                      {
+                        "name": "name",
+                        "schema": {
+                          "kind": "string"
+                        }
+                      },
+                      {
+                        "name": "is_file",
+                        "schema": {
+                          "kind": "bool"
+                        }
+                      },
+                      {
+                        "name": "is_dir",
+                        "schema": {
+                          "kind": "bool"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "record",
+                  "fields": [
+                    {
+                      "name": "code",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    },
+                    {
+                      "name": "message",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.std.fs.create_dir",
+      "effect": "voyd.std.fs.directories",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "record",
+                  "fields": []
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "record",
+                  "fields": [
+                    {
+                      "name": "code",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    },
+                    {
+                      "name": "message",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "id": "voyd.std.vx.render",
       "effect": "voyd.std.vx",
       "mode": "tail",
@@ -120,7 +352,8 @@
       "operations": [
         "voyd.std.input.read_line"
       ],
-      "request": false
+      "request": false,
+      "directory": false
     },
     {
       "id": "voyd.std.output.write",
@@ -133,7 +366,8 @@
       "operations": [
         "voyd.std.output.write"
       ],
-      "request": true
+      "request": true,
+      "directory": false
     },
     {
       "id": "voyd.std.vx.render",
@@ -146,7 +380,56 @@
       "operations": [
         "voyd.std.vx.render"
       ],
-      "request": true
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.std.fs.read",
+      "names": [
+        "fs.read",
+        "voyd.std.fs.read"
+      ],
+      "operations": [
+        "voyd.std.fs.read"
+      ],
+      "request": false,
+      "directory": true
+    },
+    {
+      "id": "voyd.std.fs.write",
+      "names": [
+        "fs.write",
+        "voyd.std.fs.write"
+      ],
+      "operations": [
+        "voyd.std.fs.write"
+      ],
+      "request": false,
+      "directory": true
+    },
+    {
+      "id": "voyd.std.fs.read_dir",
+      "names": [
+        "fs.read_dir",
+        "voyd.std.fs.read_dir"
+      ],
+      "operations": [
+        "voyd.std.fs.read_dir"
+      ],
+      "request": false,
+      "directory": true
+    },
+    {
+      "id": "voyd.std.fs.create_dir",
+      "names": [
+        "fs.create_dir",
+        "voyd.std.fs.create_dir"
+      ],
+      "operations": [
+        "voyd.std.fs.create_dir"
+      ],
+      "request": false,
+      "directory": true
     },
     {
       "id": "voyd.std.time.sleep",
@@ -157,7 +440,8 @@
       "operations": [
         "voyd.std.time.sleep"
       ],
-      "request": true
+      "request": true,
+      "directory": false
     },
     {
       "id": "voyd.std.time.monotonic_now",
@@ -168,7 +452,8 @@
       "operations": [
         "voyd.std.time.monotonic_now"
       ],
-      "request": true
+      "request": true,
+      "directory": false
     },
     {
       "id": "voyd.std.time.system_now",
@@ -179,7 +464,8 @@
       "operations": [
         "voyd.std.time.system_now"
       ],
-      "request": true
+      "request": true,
+      "directory": false
     },
     {
       "id": "voyd.std.time",
@@ -192,7 +478,8 @@
         "voyd.std.time.monotonic_now",
         "voyd.std.time.system_now"
       ],
-      "request": true
+      "request": true,
+      "directory": false
     }
   ]
 }
