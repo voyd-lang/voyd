@@ -1940,6 +1940,44 @@
       ]
     },
     {
+      "id": "effects.returned-array",
+      "entry": "cases/effects/returned-array.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.returned-array.rejected",
+          "title": "a handler for a different specialization cannot discharge a returned array callback",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "deliver(view, 42)",
+            "exact": true,
+            "code": "effect",
+            "mentions": ["Post<i32>", "main"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.returned-field",
+      "entry": "cases/effects/returned-field.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.returned-field.rejected",
+          "title": "invoking an open callback on a factory result requires its effects",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "deliver(view)",
+            "exact": true,
+            "code": "effect",
+            "mentions": ["Post", "main"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.row-cycle",
       "entry": "cases/effects/row-cycle.voyd",
       "modes": ["debug", "optimized"],
@@ -2048,6 +2086,15 @@
       "entry": "cases/effects/stored-callbacks.voyd",
       "modes": ["debug", "optimized"],
       "cases": [
+        {
+          "id": "effects.stored-callbacks.returned",
+          "title": "a pure factory can build a holder before the handler for its callback is installed",
+          "entryName": "returned",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
         {
           "id": "effects.stored-callbacks.explicit",
           "title": "explicitly bounded callback fields and arrays retain their handler requirements",

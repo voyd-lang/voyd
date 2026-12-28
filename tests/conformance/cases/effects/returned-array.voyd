@@ -1,0 +1,21 @@
+trait Post<M>
+  fn send(self, message: M) -> i32
+
+obj Text {}
+
+impl Post<String> for Text
+  fn send(self, message: String) -> i32 = message.byte_len()
+
+obj View<M> { handlers: Array<fn(M): Post<M> -> i32> }
+
+fn view(): () -> View<i32>
+  View<i32> { handlers: [(n) => Post<i32>::send(n)] }
+
+fn deliver<M>(build: fn(): () -> View<M>, message: M) -> i32
+  let page = build()
+  let click = page.handlers.at(0)
+  click(message)
+
+pub fn main(): () -> i32
+  with Post<String> = Text {}
+    deliver(view, 42)

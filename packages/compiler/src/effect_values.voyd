@@ -149,6 +149,13 @@ pub fn parameters(types: Types, ty: String, {
     return result
   let info = describe(types, ty)
   if info.kind is TypeKind::Function or base_name(ty) == "#fn":
+    // Mirror callback's .() projection so invoking a factory exposes its
+    // returned callable leaves without demanding their effects yet.
+    let output = info.args.at(info.args.len() - 1)
+    if active.contains(output):
+      var ancestors = seen
+      ancestors.push(ty)
+      result.extend(parameters(types, output, active: active, input: input, path: path + ".()", seen: ancestors))
     let row = row_spec(ty)
     let bounds = type_args(row)
     if row == "" or has_name(bounds, "open"):
