@@ -2,7 +2,7 @@
 //! and children then follow ordinary argument order and generic inference.
 use src::application::apply
 use src::context::{ Body, World, snapshot }
-use src::diagnostics::DiagnosticCode
+use src::diagnostics::{ DiagnosticCode, Issue, error }
 use src::dispatch::convert_value
 use src::identifiers::{ is_identifier, uppercase }
 use src::ids::ModuleId
@@ -16,6 +16,7 @@ use src::selection::{ Candidate, bind_arguments }
 use src::semantics::check
 use src::source::{ Span, decimal, part }
 use src::tree::{ Decl, Expr, has_attribute, node }
+use src::type_text::type_text
 use src::types::{ Types, describe, fail, type_for }
 use src::program::{ IR, dead, operation, unit }
 
@@ -75,16 +76,26 @@ pub fn markup_call(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
   if chosen.index < 0:
     return dead(e.span)
   var context = result_context(w.types, d, want: want)
+  var errors = Array<Issue>()
   if context == "" and not w.hinting and not d.generics.names.is_empty() and not children.is_empty():
     let family = base_name(pattern(w.types.graph, d, raw: d.result))
-    context = child_context(w, b, parent: e, family: family)
-  return apply(~w, ~b, chosen: chosen, written: items, first: unit(e.span), dot: false, span: e.span, want: context)
+    context = child_context(w, b, ~errors, parent: e, family: family)
+  let value = apply(~w, ~b, chosen: chosen, written: items, first: unit(e.span), dot: false, span: e.span, want: context)
+  // An earlier text child can fail to infer its type before the real
+  // check reaches the child that prevented inference. Keep all other
+  // results of the ordinary, source-ordered check.
+  if not errors.is_empty() and not w.types.diagnostics.is_empty():
+    let issue = w.types.diagnostics.at(0)
+    if issue.code is DiagnosticCode::Inference and issue.span.file == e.span.file and
+      issue.span.start >= children.at(0).span.start and issue.span.end <= e.span.end:
+      w.types.diagnostics = errors
+  value
 
 // A typed child may follow literal siblings, even inside another element.
 // Probe in a private world with recursive speculation disabled. Only types
 // whose arguments are in scope escape. The ordinary pass checks each child
 // in order and produces the only code that will run.
-fn child_context(w: World, b: Body, { parent: Expr, family: String }) -> String
+fn child_context(w: World, b: Body, ~errors: Array<Issue>, { parent: Expr, family: String }) -> String
   var result = ""
   for i in parent.labels.len()..<parent.items.len():
     let child = parent.items.at(i)
@@ -99,10 +110,23 @@ fn child_context(w: World, b: Body, { parent: Expr, family: String }) -> String
       if trial.types.diagnostics.is_empty() and base_name(item.ty) == family:
         if w.types.table.contains(item.ty) or not type_args(item.ty).any((arg) => not w.types.table.contains(arg)):
           ty = item.ty
+      if errors.is_empty() and not trial.types.diagnostics.is_empty():
+        // A missing name, field or attribute is independent of the result
+        // type. Do not report speculative conversions or overload choices.
+        let issue = trial.types.diagnostics.at(0)
+        let field = value.kind is ExprKind::Field and issue.span == value.span
+        let attribute = element and child.label_spans.contains(issue.span)
+        if field or attribute or (issue.code is DiagnosticCode::Resolve and issue.span.file == child.span.file and
+          issue.span.start >= child.span.start and issue.span.end <= child.span.end):
+          errors.push(issue)
     if ty == "" and element:
-      ty = child_context(w, b, parent: child, family: family)
+      ty = child_context(w, b, ~errors, parent: child, family: family)
     if ty != "":
       if result != "" and result != ty:
+        if errors.is_empty():
+          let message = "Children of <" + parent.name + "> suggest both " + type_text(result) + " and " +
+            type_text(ty) + ". Specify a common result type"
+          errors.push(error(child.span, code: DiagnosticCode::Type {}, message: message))
         return ""
       result = ty
   result

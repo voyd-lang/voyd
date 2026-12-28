@@ -8,6 +8,7 @@ pub union DiagnosticCode
   Effect
   Emit
   EmitExport
+  Inference
   Match
   Overload
   Parse
@@ -37,6 +38,7 @@ fn diagnostic(issue: Issue) -> Diagnostic
     Effect: present(issue, code: "effect", phase: "type")
     Emit: present(issue, code: "emit", phase: "emit")
     EmitExport: present(issue, code: "emit.export", phase: "emit")
+    Inference: present(issue, code: "type", phase: "type")
     Match: present(issue, code: "match", phase: "type")
     Overload: present(issue, code: "overload", phase: "type")
     Parse: present(issue, code: "parse", phase: "parse")

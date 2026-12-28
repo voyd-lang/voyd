@@ -177,6 +177,7 @@ From the repository root, use `npm run test:acceptance` for the acceptance suite
 ## HTML and VX
 
 - `runtime.components.inferred`, `runtime.element-family.polymorphic` and `typing.inferred-event.concrete` check generalization, child and local context, an independent element library and preservation of fixed event types.
+- `typing.component-field.location` and `typing.component-conflict.siblings` check that earlier static text cannot hide a bad field or incompatible child messages.
 - `runtime.components.local` and `runtime.components.imported` check ordinary calls, overload filtering, aliases, labeled props, children and contextual message types.
 - `typing.component-hidden.rejected`, `typing.component-collision.rejected` and `typing.component-lowercase.rejected` cover component visibility, ambiguity and lowercase tags.
 - `typing.component-result.rejected`, `typing.component-message.rejected`, `typing.component-prop.rejected` and `typing.removed-element.rejected` cover invalid return types, incompatible message types, attribute locations and the removed decorator.

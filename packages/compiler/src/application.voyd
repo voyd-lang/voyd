@@ -199,7 +199,7 @@ pub fn apply(~w: World, ~b: Body, {
     return unit(span)
   for name in generics:
     if not bindings.contains(name):
-      fail(~w.types, span, message: "Cannot infer type argument " + name + " for " + d.name)
+      fail(~w.types, span, code: DiagnosticCode::Inference {}, message: "Cannot infer type argument " + name + " for " + d.name)
       return dead(span)
   for loan in loans:
     live_place(~w.types, b, path: loan)

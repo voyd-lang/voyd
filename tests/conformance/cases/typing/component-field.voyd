@@ -1,0 +1,11 @@
+use std::vx::all
+
+obj Post { title: String }
+
+fn Article({ post: Post })
+  <article>
+    <a href="/">Notes</a>
+    <h1>{post.titel}</h1>
+  </article>
+
+pub fn main() -> Html<String> = <Article post={Post { title: "Hi" }} />

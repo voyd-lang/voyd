@@ -3406,6 +3406,44 @@
       ]
     },
     {
+      "id": "typing.component-conflict",
+      "entry": "cases/typing/component-conflict.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.component-conflict.siblings",
+          "title": "conflicting sibling messages identify both types and point to the conflicting child",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "<button on_click={\"new\"}>Create</button>",
+            "exact": true,
+            "mentions": ["Html<i32>", "Html<String>"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.component-field",
+      "entry": "cases/typing/component-field.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.component-field.location",
+          "title": "an earlier text node does not hide an invalid field in an inferred component",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "post.titel",
+            "exact": true,
+            "mentions": ["No field titel", "Post"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
       "id": "typing.component-hidden",
       "entry": "cases/typing/component-hidden.voyd",
       "modes": ["debug", "optimized"],
