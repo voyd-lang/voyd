@@ -5,6 +5,14 @@
 import { domainToASCII, domainToUnicode } from "node:url";
 import { writeFileSync } from "node:fs";
 
+// Older versions of Ada skip direction checks on neighboring labels.
+// Generating from one would silently collapse several classes below.
+if (domainToASCII("0a.א") || !domainToASCII("a0.א")) {
+  throw new Error(
+    "Regenerate with a URL parser that checks the entire domain (Node 26.15.1).",
+  );
+}
+
 const changes = [];
 let last;
 for (let code = 128; code <= 0x10ffff; code++) {

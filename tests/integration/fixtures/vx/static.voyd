@@ -91,7 +91,7 @@ fn cases() -> Array<Case>
     rejects("mapped slash", <a href="https://a／b/" />),
     rejects("non-ASCII space", <a href="https://a　b/" />),
     rejects("mapped number", <a href="https://３００.１.１.１/" />),
-    rejects("bidirectional label boundary", <a href="https://0a.א/" />),
+    rejects("mixed directions in one label", <a href="https://aא.test/" />),
     rejects("mixed numeral systems", <a href="https://ب1١/" />),
     rejects("misplaced joiner", <a href={"https://a\u{200d}b/"} />),
     rejects("invalid international label", <a href="https://xn--abc.é/" />),

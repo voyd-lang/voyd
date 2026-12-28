@@ -50,6 +50,13 @@ test "invalid structures, metadata and executable links cannot enter a document"
   for doc in invalid:
     assert(render_document(doc) is Err)
 
+test "a right-to-left domain applies the direction rule to every label":
+  // Older host URL parsers only checked the label containing the RTL letter.
+  let invalid: PageHtml = <a href="https://0a.א/" />
+  let valid: PageHtml = <a href="https://a0.א/" />
+  assert(render_static(invalid) is Err)
+  assert(render_static(valid) is Ok)
+
 test "static rendering bounds nesting and keeps the original listener check":
   let clicked = on<void>(<button />, event: "click", message: void)
   assert(static_html(clicked) is None)
