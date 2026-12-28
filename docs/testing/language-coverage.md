@@ -180,6 +180,11 @@ From the repository root, use `npm run test:acceptance` for the acceptance suite
 - [harness 879](../../tests/conformance/acceptance/language.test.ts#L879) checks route registration at compile time. [Web integration tests](../../tests/integration/src/web.test.ts) run typed grouped routes, count decoder preparations, reject a mismatched path before listening, enforce request grants, reject malformed input before callbacks and check request limits.
 - The [Reading Room test](../../tests/integration/src/application.test.ts) calls the loopback server with two catalog implementations, checks available and missing books, submits invalid query and body data, and inspects OpenAPI.
 
+## Markup providers
+
+- `runtime.markup.arrays` and `runtime.components.arrays` check grouped, empty and mapped arrays with a concrete library and with VX. `runtime.markup.effects` checks effects from a child conversion.
+- `typing.markup-missing.rejected`, `typing.markup-ambiguous.rejected`, `typing.markup-private.rejected` and `typing.markup-child.rejected` check provider scope, export visibility and the child overload contract.
+
 ## HTML and VX
 
 - `runtime.components.static-rendering` checks a typed document layout and grant-free rendering with nonserializable handlers.

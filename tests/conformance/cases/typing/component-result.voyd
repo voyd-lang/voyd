@@ -1,3 +1,5 @@
+use std::vx::markup
+
 obj Html<T> { item: T }
 
 fn Wrong() -> Html<i32> = Html<i32> { item: 1 }

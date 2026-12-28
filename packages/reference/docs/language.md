@@ -35,7 +35,7 @@ Short examples are fragments. For a few lines of calculations, put them in a fun
 | Supplying behavior | [Effects](#effects) · [Operation imports](#importing-operations) · [Effect inference](#effect-inference) · [Handlers](#handlers) · [Cleanup](#cleanup-with-finally) · [Suspension](#suspension) |
 | Working with collections | [Collections](#collections) · [Updating two elements](#updating-two-elements) · [Iteration](#iteration) |
 | Running a program | [Runtime and tests](#runtime-and-tests) · [Standard library](#standard-library) · [Data and host interop](#data-and-host-interop) · [Web routes](#web-routes) · [JavaScript SDK](sdk.md) |
-| Building user interfaces | [HTML and VX](#html-and-vx) · [Static blog](#build-a-static-blog) · [VX applications](#vx-applications) · [VX browser services](#vx-browser-services) · [VX reference](#vx-reference) |
+| Building user interfaces | [Markup providers](#markup-providers) · [HTML and VX](#html-and-vx) · [Static blog](#build-a-static-blog) · [VX applications](#vx-applications) · [VX browser services](#vx-browser-services) · [VX reference](#vx-reference) |
 
 ## Basics
 
@@ -2592,6 +2592,56 @@ Save this as `server.voyd` and run `node apps/cli/bin/vt.js serve server.voyd`. 
 
 **For each request**, the decoder turns `GET /api/users/42?verbose=true` into an integer `id` and a Boolean `verbose`. An omitted `verbose` defaults to `false` in the callback. Malformed input is rejected before the callback runs. Try `/api/users/abc`. The server returns HTTP 400 because `abc` cannot become an `i32`. Handling `Routes` covers registration alone. Each request needs its own grants.
 
+## Markup providers
+
+Markup is an expression. A library chooses what the tags construct and how it combines children. This program groups a sequence of digits.
+
+<!-- example: markup.voyd -->
+```voyd
+mod digits
+  pub obj Mark { symbol: String }
+
+  @markup()
+  pub mod notation
+    use super::Mark
+
+    pub fn child(value: String) -> Mark = Mark { symbol: value }
+
+    pub fn child(marks: Array<Mark>) -> Mark
+      Mark { symbol: "(" + line(children: marks).symbol + ")" }
+
+    pub fn line({ children: Array<Mark> }) -> Mark
+      Mark { symbol: children.map((m) => m.symbol).join(separator: "") }
+
+    pub fn digit({ count: i32 }) -> Mark = Mark { symbol: "${count}" }
+
+use self::digits::all
+
+fn Pair() = <line><digit count={1} /><digit count={2} /></line>
+
+pub fn main() -> String
+  let counts = [3, 4]
+  let result = <line>Start <Pair />{counts.map((n) => <digit count={n} />)}</line>
+  result.symbol
+```
+
+The result is `Start 12(34)`. The array goes to `child` once, so the library can put parentheses around the group. Calling `Pair()` produces the same value as `<Pair />`.
+
+### Selecting a provider
+
+Mark one module with `@markup()`. It provides markup in the enclosing module and in modules that import it. In the example, `use self::digits::notation` would also work. Normal [visibility and re-exports](#visibility-and-exports) apply. An alias still identifies the same provider. Importing just a function from inside the provider does not select it. Using markup with no provider or with two distinct providers in scope is an error.
+
+Export one `child(String)` function with an explicit result type. Its result defines the node type. Other `child` overloads each take one positional value and return the same node type. A generic result such as `Tree<T>` can also describe a family of nodes. The surrounding expression can supply `T` when the constructor needs it.
+
+### Resolving tags and children
+
+- A lowercase tag like `<digit count={1} />` looks up the provider's public function of that name. A provider can rename a function with `pub use`. The name `child` is reserved for conversions. If the provider exports several constructors for a tag, the supplied labels and content must fit. The matching signature with the fewest parameters wins. A tie is ambiguous.
+- An uppercase tag like `<Pair />` looks up a visible module function by its local name, including an import alias. Use an uppercase initial and no underscores. The function must return the provider's node type. Two eligible components with the same name are ambiguous even if their labels differ.
+- Attributes become labeled arguments. A hyphen in an attribute maps to an underscore in the label. A bare attribute supplies `true`. Parameters give expressions and callbacks their ordinary types.
+- A labeled `children: Array<T>` parameter receives the children in order. A self-closing tag supplies an empty array. Omit the parameter to forbid children. Supply content between the tags instead of writing a `children` attribute.
+- Text supplies a string. An embedded expression already compatible with `T` passes through directly. Otherwise the provider must export a matching `child` overload. A unique array input can give `[]` or a mapped expression its element type. The library decides what an array means. In [VX](#html-and-vx), an array becomes a fragment.
+- Attributes and children evaluate once in source order. Constructors and conversions have the same effects and scope rules as function calls.
+
 ## HTML and VX
 
 VX turns data into web pages. Start with a function that describes what a reader should see. For a static site, render its result to HTML. For an interactive app, give the page a model and decide how each action changes it.
@@ -2720,9 +2770,11 @@ The playground supplies time and canvas access. In a local project, choose the [
 
 ### Compose markup
 
-A tag selects a visible constructor. Attribute names correspond to argument labels. Write a literal string in quotes, or put an expression such as `disabled={count == 0}` in braces. Use `{"Count: ${count}"}` to format a number as text. Use `{" "}` for an explicit space between adjacent elements.
+Importing `std::vx::all` brings the VX [markup provider](#markup-providers) into scope. Attribute names correspond to argument labels. Write a literal string in quotes, or put an expression such as `disabled={count == 0}` in braces. Use `{"Count: ${count}"}` to format a number as text. Use `{" "}` for an explicit space between adjacent elements.
 
 Use an uppercase function name for a component. A parameter labeled `children` receives an array of child nodes. A component without that parameter accepts no children. A self-closing tag passes an empty array when the constructor takes children.
+
+An array can appear alongside individual children. For example, `<ul>{posts.map((post) => <li>{post.title}</li>)}</ul>` puts each title in a list item. VX groups the array in a fragment without adding a wrapper to the HTML.
 
 A component with no handlers, like `Article`, often needs no result annotation. You can use it in a `PageHtml` page or in a `View<Msg>`. The surrounding tree supplies the type. If you store a whole page in a local variable before using it, give the variable a type such as `PageHtml`.
 
@@ -3848,7 +3900,7 @@ Import `std::vx::all` for markup and add `std::vx::app::all` for managed applica
 
 ### Elements and attributes
 
-`<p>…</p>` selects `HtmlP`. Lowercase standard tags use this capitalization rule. For controls, VX selects the builder that accepts the supplied labels. A plain button uses `HtmlButton`, and a button with `on_click` uses `ViewButton`. Both produce ordinary tree nodes. User components start with an uppercase letter, have no underscores and take labeled arguments. Use the `children` parameter for nested content. Attributes can use markup's hyphenated spelling or the corresponding Voyd label, such as `aria-label` and `aria_label`. Use `html_for` for HTML's `for`.
+The VX provider exports `HtmlP` as `p`, so `<p>…</p>` calls `HtmlP`. For controls, VX selects the builder that accepts the supplied labels. A plain button uses `HtmlButton`, and a button with `on_click` uses `ViewButton`. Both produce ordinary tree nodes. User components start with an uppercase letter, have no underscores and take labeled arguments. Use the `children` parameter for nested content. Attributes can use markup's hyphenated spelling or the corresponding Voyd label, such as `aria-label` and `aria_label`. Use `html_for` for HTML's `for`.
 
 <!-- vx: elements -->
 

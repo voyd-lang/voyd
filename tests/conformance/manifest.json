@@ -3535,6 +3535,15 @@
       "modes": ["debug", "optimized"],
       "cases": [
         {
+          "id": "runtime.components.arrays",
+          "title": "VX groups each array child as a fragment and renders its children in order",
+          "entryName": "array_children",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
           "id": "runtime.components.local",
           "title": "a local component and ordinary calls share a name with a non-HTML overload",
           "entryName": "local_component",
@@ -3729,7 +3738,7 @@
             "kind": "diagnostic",
             "code": "type",
             "at": "<Wrong />",
-            "mentions": ["Wrong", "std::vx::Html"],
+            "mentions": ["Wrong", "child result"],
             "single": true
           }
         }
@@ -3742,7 +3751,7 @@
       "cases": [
         {
           "id": "typing.component-lowercase.rejected",
-          "title": "lowercase tags are reserved for standard HTML builders",
+          "title": "lowercase tags only resolve through provider exports",
           "expect": {
             "kind": "diagnostic",
             "code": "resolve",
@@ -3808,10 +3817,100 @@
       ]
     },
     {
+      "id": "typing.markup-ambiguous",
+      "entry": "cases/typing/markup-ambiguous.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.markup-ambiguous.rejected",
+          "title": "two distinct visible providers are ambiguous even if only one exports the tag",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "overload",
+            "at": "<line />",
+            "mentions": ["Ambiguous markup provider"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.markup-missing",
+      "entry": "cases/typing/markup-missing.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.markup-missing.rejected",
+          "title": "importing a tag function alone does not import its provider",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "<line />",
+            "mentions": ["No visible markup provider"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.markup-child",
+      "entry": "cases/typing/markup-child.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.markup-child.rejected",
+          "title": "child conversions must return the declared node type",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "child(n: i32)",
+            "mentions": ["child(String)"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.markup-private",
+      "entry": "cases/typing/markup-private.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.markup-private.rejected",
+          "title": "a provider exposes only exported tag functions",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "<quiet />",
+            "mentions": ["No visible markup constructor"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
       "id": "runtime.markup",
       "entry": "cases/runtime/markup.voyd",
       "modes": ["debug", "optimized"],
       "cases": [
+        {
+          "id": "runtime.markup.arrays",
+          "title": "a concrete provider groups mixed mapped, pretyped and empty arrays in source order",
+          "entryName": "array_children",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "runtime.markup.effects",
+          "title": "the selected child conversion forwards its effect to the caller",
+          "entryName": "conversion_effect",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
         {
           "id": "runtime.markup.converted",
           "title": "embedded expressions are evaluated once before the text constructor is applied",

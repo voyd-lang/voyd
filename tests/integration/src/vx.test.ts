@@ -181,9 +181,12 @@ it("lowers a different element library through ordinary functions in source orde
 mod pieces
   pub obj Piece { label: String, action: i32 }
 
-  @text()
-  pub fn phrase(value: String) -> Piece
-    Piece { label: value, action: 0 }
+  @markup()
+  pub mod phrases
+    use super::Piece
+    pub fn child(value: String) -> Piece
+      Piece { label: value, action: 0 }
+    pub fn child(value: i32) -> Piece = child("\${value}")
 
   pub fn Action({ on_click: i32, children: Array<Piece> }) -> Piece
     var label = ""
@@ -191,7 +194,7 @@ mod pieces
       label = label + child.label
     Piece { label, action: on_click }
 
-use self::pieces::{ Piece, phrase as caption, Action as Build }
+use self::pieces::{ Piece, phrases as caption, Action as Build }
 
 fn next(~n: i32) -> i32
   n += 1
