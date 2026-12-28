@@ -29,6 +29,17 @@ Use `--runtime node` (the default) or `--runtime native` with run, serve, test a
 
 Use `--opt-level voyd` to stop after Voyd optimizations and linking. `--opt-level release` adds the SDK's Binaryen pass and is equivalent to `--opt`. The default is `--opt-level none`.
 
+## Generate an API reference
+
+Run `voyd doc src --namespace my_package --out docs/index.html`. Open
+`docs/index.html` locally or publish the directory together. Each module
+gets a sibling file such as `index.collections.html`. Use a fresh output
+directory for releases so removed modules do not leave old pages behind.
+
+Press `/` to search modules and symbols. Use **On this page** to jump to
+a declaration or member. Its heading links directly to that section.
+For a single machine-readable file, use `voyd doc src --format json`.
+
 ## Explain generated costs
 
 Run `voyd inspect src --costs --opt-level voyd` to see the source sites of snapshots, possible copies, escaping values, closures, collection layouts and resumable calls. Use the same optimization level as the build you are investigating. Add `--json` for machine-readable decisions with UTF-16 offsets.

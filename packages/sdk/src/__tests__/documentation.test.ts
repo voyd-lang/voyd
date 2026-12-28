@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import {
   generateDocumentation,
+  renderDocumentationHtml,
   renderDocumentationJson,
 } from "@voyd-lang/sdk/doc-generation";
 
@@ -22,9 +23,10 @@ const compilerPath = fileURLToPath(
 it.each([undefined, compilerPath])(
   "documents only reachable exports and public signatures with compiler %s",
   async (compiler) => {
-    const { content, model, diagnostics } = await generateDocumentation({
+    const { content, pages, model, diagnostics } = await generateDocumentation({
       entryPath: "pkg.voyd",
       namespace: "scoreboard",
+      htmlFileName: "score board.html",
       compiler,
       source: `//! Product API
 pub use self::scores::{ Count as Score, advance }
@@ -91,9 +93,22 @@ pub fn internal_use() -> i32 = 9`,
       signature: "impl String",
       members: [{ name: "score", signature: "fn score(self) -> i32" }],
     });
+    expect([...pages.keys()]).toEqual(["score board.rules.html"]);
+    const rules = pages.get("score board.rules.html")!;
+    expect(content).toContain('href="./score%20board.rules.html"');
+    expect(content).not.toContain('id="impl-String-score"');
+    expect(rules).toContain('href="./score%20board.html"');
+    expect(rules).toContain('<h1>scoreboard::rules</h1>');
+    expect(rules).toContain('aria-label="On this page"');
+    expect(rules).toContain('href="#impl-String-score"');
+    expect(rules).toContain('id="impl-String-score"');
+    expect(rules).not.toContain("Current points.");
+    const portable = renderDocumentationHtml({ model });
+    expect(portable).toContain('href="#module-1"');
+    expect(portable).toContain('id="module-1-impl-String-score"');
     expect(content).toContain("<strong>counter</strong>");
     expect(content).toContain("&lt;script&gt;");
-    expect(content).not.toMatch(
+    expect(content + rules + portable).not.toMatch(
       /<script>|internal|secret|Private implementation|n \+ 1/,
     );
   },

@@ -1,5 +1,5 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, extname, resolve } from "node:path";
+import { basename, dirname, extname, resolve } from "node:path";
 import { createSdk } from "@voyd-lang/sdk";
 import { compilerFor } from "./compiler.js";
 import { inspectArtifact, readArtifact } from "@voyd-lang/sdk/js-host";
@@ -171,7 +171,9 @@ export async function document(
 ) {
   const { generateDocumentation } =
     await import("@voyd-lang/sdk/doc-generation");
-  const { content, diagnostics } = await generateDocumentation({
+  const target = resolve(out ?? `docs.${format}`);
+  const { content, diagnostics, pages } = await generateDocumentation({
+    htmlFileName: basename(target),
     entryPath: resolve(path),
     pkgDirs: pkgDir,
     format,
@@ -179,8 +181,10 @@ export async function document(
     compiler,
   });
   checkDiagnostics(diagnostics);
-  const target = resolve(out ?? `docs.${format}`);
   await mkdir(dirname(target), { recursive: true });
+  for (const [name, html] of pages) {
+    await writeFile(resolve(dirname(target), name), html);
+  }
   await writeFile(target, content);
   console.log(target);
 }
