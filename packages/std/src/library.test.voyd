@@ -314,6 +314,38 @@ test "Optional and Result combinators skip absent and failed values":
     Ok { value }: assert(value == 42)
     Err: assert(false)
 
+test "Result methods keep the untouched branch and stop at the first error":
+  let good: Result<i32, String> = Ok { value: 21 }
+  let bad: Result<i32, String> = Err { error: "stop" }
+  let calls = Ref(0)
+  let double = (n: i32) -> Result<i32, String> =>
+    calls.update((~count) => count += 1)
+    Ok { value: n * 2 }
+  let fail = (n: i32) -> Result<i32, String> => Err { error: "later" }
+  assert(good.then(double) == Ok { value: 42 })
+  assert(good.then(fail).then(double) == Err { error: "later" })
+  assert(bad.then(double).then(fail) == Err { error: "stop" })
+  assert(calls.get() == 1)
+  let recover = (error: String) -> Result<i32, i32> => Ok { value: error.byte_len() }
+  assert(bad.or_else(recover) == Ok { value: 4 })
+  assert(good.or_else(recover) == Ok { value: 21 })
+  assert(result::and_then(good, double) == good.then(double))
+
+test "Optional chains skip missing values and evaluate fallbacks lazily":
+  let n: Optional<i32> = Some { value: 21 }
+  let absent: Optional<i32> = None {}
+  let double = (v: i32) -> Optional<i32> => Some { value: v * 2 }
+  let calls = Ref(0)
+  let fallback = () -> Optional<i32> =>
+    calls.update((~count) => count += 1)
+    Some { value: 7 }
+  assert(n.then(double).or_else(fallback) == Some { value: 42 })
+  assert(calls.get() == 0)
+  assert(n.filter((v) => v < 0).then(double).or_else(fallback) == Some { value: 7 })
+  assert(calls.get() == 1)
+  assert(absent.then(double).map((v) => v * 2) == None {})
+  assert(optional::and_then(n, double) == n.then(double))
+
 test "Text operations distinguish scalar positions and UTF-8 bytes":
   let line = " é✨,,ok,\t"
   assert(line.starts_with(" é") and line.ends_with(",\t"))

@@ -39,3 +39,27 @@ fn nickname(profile: Optional<Profile>) -> Optional<String>
 
 test "propagate absence":
   assert(nickname(None {}) is None)
+
+// #region titles
+obj Post { title: String }
+obj LoadError { message: String }
+
+fn title(input: Result<Post, LoadError>) -> Result<String, String>
+  input.map((post) => post.title).map_error((error) => error.message)
+// #endregion
+
+test "title translates both sides of a result":
+  assert(title(Ok { value: Post { title: "Voyd" } }) == Ok { value: "Voyd" })
+  assert(title(Err { error: LoadError { message: "Missing" } }) == Err { error: "Missing" })
+
+// #region display
+fn display(user: Optional<Profile>) -> String
+  let name = user.then((profile) => profile.nickname)
+  name.filter((text) => not text.is_empty()) ?? "guest"
+// #endregion
+
+test "the display name needs a profile and a nonempty nickname":
+  assert(display(Some { value: Profile { nickname: "Ada" } }) == "Ada")
+  assert(display(Some { value: Profile { nickname: "" } }) == "guest")
+  assert(display(Some { value: Profile {} }) == "guest")
+  assert(display(None {}) == "guest")

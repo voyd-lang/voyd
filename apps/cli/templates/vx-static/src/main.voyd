@@ -1,7 +1,6 @@
 // #region entry
 use src::journal::{ Page, pages, document }
 use std::fs
-use std::result
 use std::vx::render_document
 
 pub fn main(): (fs::Fs, fs::Directories, fs::FileChanges) -> void
@@ -99,7 +98,7 @@ fn existing(path: String) -> Result<Optional<String>, String>
 
 // Publish a complete file with one rename. Keep the old name live during writes.
 fn publish(path: String, { text: String, temp: String }) -> Status
-  let saved = result::and_then(fs::write(temp, text), (done) => fs::rename(temp, to: path))
+  let saved = fs::write(temp, text).then(() => fs::rename(temp, to: path))
   match saved
     Ok: Ok { value: Unit {} }
     Err { error }:
@@ -111,7 +110,7 @@ fn publish(path: String, { text: String, temp: String }) -> Status
 fn generate(dir: String) -> Status
   // Render the entire site before touching the last good build.
   let site = render(pages())?
-  result::map_error(fs::create_dir(dir), (error) => error.message)?
+  fs::create_dir(dir).map_error((error) => error.message)?
   let out = dir + "/"
   let manifest = out + ".voyd-pages"
   let temp = out + ".voyd-next"

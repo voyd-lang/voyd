@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- [Result and Optional](packages/reference/docs/language.md#transforming-results-and-optionals) now provide `map`, `then` and `or_else` without imports. Results also provide `map_error` and optionals provide `filter`. Existing free functions, including `and_then`, remain available.
+
 - The [static starter](packages/reference/docs/language.md#build-a-static-blog) now renders full HTML documents and publishes pages in Voyd. [Migrate existing sites](packages/reference/docs/language.md#migrate-an-earlier-static-starter) from the JavaScript builder.
 - [Scoped filesystem grants](apps/cli/README.md#scoped-file-access) support removing files, removing empty directories and renaming files within one directory. Bind each operation separately through `fs::FileChanges`.
 

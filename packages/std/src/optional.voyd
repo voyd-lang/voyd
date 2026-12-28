@@ -9,18 +9,36 @@ pub obj None {}
 /// A choice between one value and no value.
 pub type Optional<T> = Some<T> | None
 
-/// Apply a transformation only when an input is present.
+impl<T> Optional<T>
+  /// Transform a present value. None passes through unchanged.
+  fn map<U>(self, transform: fn(T) -> U): (open) -> Optional<U>
+    let value = self?
+    Some { value: transform(value) }
+
+  /// Run the next optional step only on Some, without nesting the result.
+  fn then<U>(self, transform: fn(T) -> Optional<U>): (open) -> Optional<U>
+    let value = self?
+    transform(value)
+
+  /// Keep a present value only when it satisfies the predicate.
+  fn filter(self, keep: fn(T) -> bool): (open) -> Optional<T>
+    let value = self?
+    if keep(value) then: self else: None {}
+
+  /// Compute an alternative optional only on None.
+  fn or_else(self, recover: fn() -> Optional<T>): (open) -> Optional<T>
+    match self
+      Some: self
+      None: recover()
+
+/// Function form of input.map(transform).
 pub fn map<T, U>(input: Optional<T>, transform: fn(T) -> U): (open) -> Optional<U>
-  match input
-    Some { value }: Some { value: transform(value) }
-    None: None {}
+  input.map<U>(transform)
 
-/// Combine two optional steps without nesting their results.
+/// Function form of input.then(transform).
 pub fn and_then<T, U>(input: Optional<T>, transform: fn(T) -> Optional<U>): (open) -> Optional<U>
-  let value = input?
-  transform(value)
+  input.then<U>(transform)
 
-/// Keep a present value only when it meets a condition.
+/// Function form of input.filter(keep).
 pub fn filter<T>(input: Optional<T>, keep: fn(T) -> bool): (open) -> Optional<T>
-  let value = input?
-  if keep(value) then: input else: None {}
+  input.filter(keep)

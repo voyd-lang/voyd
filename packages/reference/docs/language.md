@@ -525,6 +525,44 @@ Here the profile exists but its nickname is absent, so `display` is `"guest"`. A
 
 `?.` evaluates the receiver once. On `None` it skips the access, including any arguments to a member function. On `Some` it wraps the result once if needed. An already optional result stays at one level.
 
+### Transforming results and optionals
+
+Use `map` when a function returns an ordinary value. Use `then` when the next step can itself fail or return nothing. These methods are available directly on `Result` and `Optional` without an import.
+
+Suppose loading a post returns `Result<Post, LoadError>`. A view needs the title on success and a readable message on failure.
+
+<!-- example: optional.voyd#titles -->
+```voyd
+obj Post { title: String }
+obj LoadError { message: String }
+
+fn title(input: Result<Post, LoadError>) -> Result<String, String>
+  input.map((post) => post.title).map_error((error) => error.message)
+```
+
+The first call changes `Result<Post, LoadError>` to `Result<String, LoadError>`. The second changes it to `Result<String, String>`. Even when both types are strings, `Ok` and `Err` tell the caller which one it received. Only one of the two callbacks runs for any given input.
+
+For an optional, consider looking up the [nickname](#optional-fields) of a user who might be absent. The nickname itself is optional. Using `map` would give `Optional<Optional<String>>`. Using `then` gives a single `Optional<String>`. Filter out empty names before choosing the default.
+
+<!-- example: optional.voyd#display -->
+```voyd
+fn display(user: Optional<Profile>) -> String
+  let name = user.then((profile) => profile.nickname)
+  name.filter((text) => not text.is_empty()) ?? "guest"
+```
+
+| Method | On `Result<T, E>` | On `Optional<T>` |
+| --- | --- | --- |
+| `map(f)` | Run `f(T) -> U` on `Ok`. Returns `Result<U, E>`. | Run `f(T) -> U` on `Some`. Returns `Optional<U>`. |
+| `then(f)` | Run `f(T) -> Result<U, E>` on `Ok`. The first error passes through. | Run `f(T) -> Optional<U>` on `Some`. Absence passes through. |
+| `map_error(f)` | Run `f(E) -> F` on `Err`. Returns `Result<T, F>`. | — |
+| `filter(keep)` | — | Keep `Some` when `keep(T)` is true. Otherwise return `None`. |
+| `or_else(f)` | On `Err`, run `f(E) -> Result<T, F>`. Keep the original success value. | On `None`, run `f() -> Optional<T>`. Use [`??`](#providing-a-fallback) for a plain fallback value. |
+
+Callbacks can perform effects. For example, the [static blog](#build-a-static-blog) calls `rename` only after a successful write. If two steps use different error types, use `map_error` to give them a common error type before chaining them.
+
+These methods belong to the union. When constructing a value directly, give it the full type, such as `let count: Result<i32, String> = Ok { value: 3 }`. Without that context the inferred type is `Ok<i32>`. The module functions in `std::result` and `std::optional` remain available, including `and_then` for the same operation as `.then(...)`.
+
 ### Which question mark to use
 
 | Expression | Meaning |
@@ -2866,7 +2904,6 @@ Start `src/main.voyd` with two entry points. Production uses `dist/`. Developmen
 ```voyd
 use src::journal::{ Page, pages, document }
 use std::fs
-use std::result
 use std::vx::render_document
 
 pub fn main(): (fs::Fs, fs::Directories, fs::FileChanges) -> void
@@ -2967,7 +3004,7 @@ fn ownership(text: String) -> Result<Set<String>, String>
   Ok { value: owned }
 ```
 
-When reading an output, only `ENOENT` means “absent.” Propagate permission, encoding and other I/O failures. To replace a file, write a temporary sibling and rename it into place. A reader sees a complete file at that name.
+When reading an output, only `ENOENT` means “absent.” Propagate permission, encoding and other I/O failures. To replace a file, write a temporary sibling and rename it into place. The `then` callback runs only if the write succeeds. Both operations return `Result<Unit, fs::IoError>`, so either failure reaches the same cleanup branch.
 
 <!-- example: vx-static/main.voyd#files -->
 ```voyd
@@ -2981,7 +3018,7 @@ fn existing(path: String) -> Result<Optional<String>, String>
 
 // Publish a complete file with one rename. Keep the old name live during writes.
 fn publish(path: String, { text: String, temp: String }) -> Status
-  let saved = result::and_then(fs::write(temp, text), (done) => fs::rename(temp, to: path))
+  let saved = fs::write(temp, text).then(() => fs::rename(temp, to: path))
   match saved
     Ok: Ok { value: Unit {} }
     Err { error }:
@@ -2989,14 +3026,14 @@ fn publish(path: String, { text: String, temp: String }) -> Status
       Err { error: path + ": " + error.message }
 ```
 
-Render first, then check each destination. Record new names before publishing them so a retry can reconcile an interrupted build. Remove obsolete files only after the new pages have been written. A renamed post therefore leaves no stale article behind. Other files, including images and unrelated HTML, stay in the output directory.
+Render first, then check each destination. Here `map_error` translates a directory error to the generator's `String` error type before `?` propagates it. Record new names before publishing them so a retry can reconcile an interrupted build. Remove obsolete files only after the new pages have been written. A renamed post therefore leaves no stale article behind. Other files, including images and unrelated HTML, stay in the output directory.
 
 <!-- example: vx-static/main.voyd#generate -->
 ```voyd
 fn generate(dir: String) -> Status
   // Render the entire site before touching the last good build.
   let site = render(pages())?
-  result::map_error(fs::create_dir(dir), (error) => error.message)?
+  fs::create_dir(dir).map_error((error) => error.message)?
   let out = dir + "/"
   let manifest = out + ".voyd-pages"
   let temp = out + ".voyd-next"

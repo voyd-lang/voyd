@@ -14,6 +14,11 @@ and [canvas](src/vx/canvas.voyd) modules for host services.
 `render_document(page)` for a [complete HTML page](../reference/docs/language.md#document-elements).
 Both return `Result<String, String>` without a host grant.
 
+[Result](src/result.voyd) and [Optional](src/optional.voyd) expose `map`, `then`
+and `or_else` directly. Use `map_error` on a result and `filter` on an optional.
+See [transforming results and optionals](../reference/docs/language.md#transforming-results-and-optionals)
+for the callback signatures and examples.
+
 ## Try the library
 
 ```voyd
