@@ -2977,6 +2977,24 @@
           }
         },
         {
+          "id": "runtime.calls.multiline-chain",
+          "title": "aligned member access resumes after comments and a nested callback without repeating the receiver",
+          "entryName": "multiline_chain",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.calls.optional-chain",
+          "title": "leading optional calls skip arguments on a miss and bind before fallback",
+          "entryName": "optional_chain",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
           "id": "runtime.calls.copied-default",
           "title": "A saved function retains its own default after the original is reassigned",
           "entryName": "copied_default",
@@ -4342,6 +4360,57 @@
             "code": "parse",
             "at": "priv",
             "exact": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "syntax.dedented-chain",
+      "entry": "cases/syntax/dedented-chain.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "syntax.dedented-chain.rejected",
+          "title": "a dot at the original indentation cannot continue a chain",
+          "expect": {
+            "kind": "diagnostic",
+            "at": ".byte_len",
+            "code": "parse",
+            "mentions": ["expression"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "syntax.indented-call",
+      "entry": "cases/syntax/indented-call.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "syntax.indented-call.rejected",
+          "title": "an indented argument list cannot start a call",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "(42i64)",
+            "code": "parse",
+            "mentions": ["indentation"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "syntax.unaligned-chain",
+      "entry": "cases/syntax/unaligned-chain.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "syntax.unaligned-chain.rejected",
+          "title": "successive leading dots must stay aligned",
+          "expect": {
+            "kind": "diagnostic",
+            "at": ".byte_len",
+            "code": "parse",
+            "mentions": ["indentation"]
           }
         }
       ]

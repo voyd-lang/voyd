@@ -35,6 +35,14 @@ function loadEditor() {
         ["[", "]"],
         ["{", "}"],
       ],
+      // Match VS Code when splitting a chain before its first member.
+      onEnterRules: [
+        {
+          beforeText: /^(?!\s*\??\.)(?!.*\/\/).*[^.\s]$/,
+          afterText: /^\??\.(?![.\d])/,
+          action: { indentAction: monaco.languages.IndentAction.Indent },
+        },
+      ],
       indentationRules: {
         increaseIndentPattern:
           /(?:[:={]|=>|^\s*(?:pub )?(?:fn|impl|trait|union|match|with|try)\b[^=]*)\s*$/,

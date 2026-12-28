@@ -1,0 +1,3 @@
+pub fn main() -> i32
+  to_i32
+    (42i64)

@@ -190,6 +190,7 @@ describe("Voyd editor analysis", () => {
     ["Stage::", ["Waiting", "Sent"]],
     ["Clock::", ["now"]],
     ["person?.", ["nickname"]],
+    ["person\n    ?.", ["nickname"]],
   ] as const)(
     "offers valid members while the expression ends in %s",
     (tail, expected) => {
@@ -238,6 +239,7 @@ describe("Voyd editor analysis", () => {
     for (const expression of [
       "id(box).item.",
       "box.get().",
+      "box\n    .get()\n    .",
       "(box.item).",
       "id(id(box.item).",
       "(box, 1).0.item.",

@@ -117,11 +117,37 @@ async function checkReference(page) {
     .getByLabel("Chapter", { exact: true })
     .selectOption("standard-library");
   await article.getByRole("link", { name: "standard library API" }).click();
-  await page.getByText("std::vx", { exact: true }).first().waitFor();
+  const modules = page.getByRole("navigation", { name: "Modules" });
+  await button(page, "Modules").click();
+  await modules.getByRole("link", { name: "vx", exact: true }).click();
+  await page.getByRole("heading", { name: "std::vx", exact: true }).waitFor();
+  await button(page, "On this page").click();
+  const contents = page.getByRole("navigation", { name: "On this page" });
+  await contents.getByRole("link", { name: "Functions", exact: true }).click();
+  await page.waitForURL("**#fn");
+  assert.equal(await contents.getByRole("link").count(), 0);
+  const signature = page.locator("#fn-render_static pre");
+  await signature.getByRole("link", { name: "Msg" }).first().click();
+  await page.waitForURL("**#doc-Msg");
+  await page.getByRole("heading", { name: "Msg", exact: true }).waitFor();
+  await signature.getByRole("link", { name: "Result" }).click();
+  await page.waitForURL("**/index.result.html#alias-Result");
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto("docs/");
   await page.getByRole("link", { name: "Std Docs" }).click();
-  await page.getByText("std::vx", { exact: true }).first().waitFor();
+  await modules.getByRole("link", { name: "array", exact: true }).click();
+  await page
+    .getByRole("heading", { name: "std::array", exact: true })
+    .waitFor();
+  await page
+    .getByRole("heading", { name: "partition", exact: true })
+    .evaluate((heading) => heading.scrollIntoView());
+  const active = contents.locator('a[aria-current="location"]', {
+    hasText: "partition",
+  });
+  await active.waitFor();
+  const bounds = await active.boundingBox();
+  assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= 720);
 }
 
 function button(page, name) {
