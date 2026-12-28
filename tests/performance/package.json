@@ -11,7 +11,9 @@
     "bench:vx": "node --conditions=voyd-source --import tsx scripts/vx.mjs",
     "bench:vx:browser": "node --conditions=voyd-source --import tsx scripts/vx-browser.mjs",
     "profile:vx": "node --conditions=voyd-source --import tsx scripts/vx-profile.mjs",
-    "check:binaryen": "node --conditions=voyd-source --import tsx scripts/binaryen-growth.mjs"
+    "check:binaryen": "node --conditions=voyd-source --import tsx scripts/binaryen-growth.mjs",
+    "bench:vx:static": "node --conditions=voyd-source --import tsx scripts/vx-static.mjs",
+    "bench:vx:build": "node --conditions=voyd-source --import tsx scripts/vx-static-build.mjs"
   },
   "dependencies": {
     "@voyd-lang/sdk": "^0.3.1",
