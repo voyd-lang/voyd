@@ -3556,6 +3556,44 @@
       ]
     },
     {
+      "id": "typing.component-mapped-attribute",
+      "entry": "cases/typing/component-mapped-attribute.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.component-mapped-attribute.location",
+          "title": "a function used for href inside a mapped list points to the attribute value",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "self::file",
+            "exact": true,
+            "mentions": ["Expected String but found fn(", "Post", "-> String"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.component-mapped-child",
+      "entry": "cases/typing/component-mapped-child.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.component-mapped-child.location",
+          "title": "a non-renderable object inside a mapped list points to the child expression",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "post.author",
+            "exact": true,
+            "mentions": ["Html<Msg>", "String", "as a child", "Author"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
       "id": "typing.component-hidden",
       "entry": "cases/typing/component-hidden.voyd",
       "modes": ["debug", "optimized"],

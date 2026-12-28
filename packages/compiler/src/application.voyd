@@ -198,7 +198,14 @@ pub fn apply(~w: World, ~b: Body, {
     return unit(span)
   for name in generics:
     if not bindings.contains(name):
-      fail(~w.types, span, code: DiagnosticCode::Inference {}, message: "Cannot infer type argument " + name + " for " + d.name)
+      // Diagnostics can outlive a speculative call's local target queue.
+      // Retain declaration indices, including the owner of a nested lambda.
+      var caller = w.current
+      while caller >= 0 and w.targets.at(caller).origin < 0:
+        caller = w.parents.at(caller)
+      let origin = if caller < 0 then: -1 else: w.targets.at(caller).origin
+      let code = DiagnosticCode::Inference { declaration: chosen.index, caller: origin }
+      fail(~w.types, span, code: code, message: "Cannot infer type argument " + name + " for " + d.name)
       return dead(span)
   for loan in loans:
     live_place(~w.types, b, path: loan)
