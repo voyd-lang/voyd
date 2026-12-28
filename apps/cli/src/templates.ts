@@ -38,13 +38,17 @@ test "greets a reader":
   assert(greeting("Ada") == "Hello, Ada!")
 `;
 
-const vxSource = `use std::vx::all
+const vxSource = `use std::task::TaskRuntime
+use std::vx::all
+use std::vx::app::{ Ui, run }
 
 pub union Msg
   Increment
   Reset
 
-pub fn view(n: i32) -> Html<Msg>
+fn init() -> i32 = 0
+
+fn view(n: i32) -> Html<Msg>
   <main class="prose mx-auto mt-24 px-6">
     <h1>Counter</h1>
     <p class="text-5xl tabular-nums">{"\${n}"}</p>
@@ -52,10 +56,13 @@ pub fn view(n: i32) -> Html<Msg>
     <button class="ml-2 rounded-lg border px-4 py-2" on_click={Msg::Reset {}}>Reset</button>
   </main>
 
-pub fn update(n: i32, msg: Msg) -> i32
+fn update(n: i32, msg: Msg) -> i32
   msg.match
     Increment: n + 1
     Reset: 0
+
+pub fn main(): (Ui, TaskRuntime) -> void
+  run(init: init, update: update, view: view)
 
 test "reset clears the counter":
   let n = update(3, Msg::Increment {})
@@ -63,17 +70,16 @@ test "reset clears the counter":
   assert(update(n, Msg::Reset {}) == 0)
 `;
 
-const browser = `import { runWasm } from "@voyd-lang/sdk/js-host";
-import { createVoydVxAppRuntime, mountVxApp } from "@voyd-lang/vx-dom/browser";
+const browser = `import { mountVxProgram } from "@voyd-lang/vx-dom/browser";
 import url from "./app.wasm?url";
 
 const container = document.querySelector("#app");
 
 async function start() {
-  const wasm = await WebAssembly.compileStreaming(fetch(url));
-  const host = { run: (options) => runWasm({ wasm, ...options }) };
-  const app = createVoydVxAppRuntime({ host, initialModel: 0 });
-  await mountVxApp({ container, app });
+  const program = await WebAssembly.compileStreaming(fetch(url));
+  const app = mountVxProgram({ container, program });
+  if (import.meta.hot) import.meta.hot.dispose(() => app.dispose());
+  await app.outcome;
 }
 
 start().catch((error) => {
@@ -130,7 +136,9 @@ export const templates = {
       preview: "vite preview",
     }),
     instructions:
-      "Build the browser app with npm run build.\n" + vxInstructions,
+      "Edit init, update and view in src/main.voyd. VX starts the app once and delivers messages in order. " +
+      "Enable optional browser services in client.js. Build with npm run build.\n" +
+      vxInstructions,
   },
   "vx-static": {
     files: staticFiles,

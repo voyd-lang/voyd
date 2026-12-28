@@ -19,6 +19,7 @@ export type Response =
       output: string;
       cases: { title: string; failure?: Problem }[];
     }
+  | { kind: "view"; module: WebAssembly.Module; output: string }
   | { kind: "view"; initialModel: unknown; withEvent: boolean; output: string }
   | { kind: "failure"; problems: Problem[]; output: string };
 

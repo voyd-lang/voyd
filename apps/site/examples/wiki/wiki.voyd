@@ -1,10 +1,12 @@
 //! A small wiki. Each save replaces one page in the in-memory library.
 
+use std::task::TaskRuntime
 use std::vx::all
+use std::vx::app::all
 
-pub obj Page { title: String, body: String }
+obj Page { title: String, body: String }
 
-pub obj Model {
+obj Model {
   pages: Array<Page>,
   selected: i32,
   draft: Page,
@@ -12,16 +14,16 @@ pub obj Model {
   status: String
 }
 
-pub union Msg
+union Msg
   Select { index: i32 }
-  Search
+  Search { text: String }
   New
-  EditTitle
-  EditBody
+  EditTitle { text: String }
+  EditBody { text: String }
   Save
   Cancel
 
-pub fn init() -> Model
+fn init() -> Model
   let intro = Page {
     title: "Getting started",
     body: "Choose a page or create one. Edit its title and text, then save the draft. Changes last until you leave or reload this page."
@@ -32,7 +34,7 @@ pub fn init() -> Model
   }
   let events = Page {
     title: "Typed messages",
-    body: "The view attaches messages to its controls. Each event calls update with a message, the current model and the input data."
+    body: "The view attaches messages to its controls. Each input decoder turns a browser event into a message. The update function receives the current model and that message."
   }
   Model {
     pages: [intro, state, events],
@@ -47,22 +49,22 @@ fn open(~model: Model, index: i32) -> void
   model.draft = model.pages[index] ?? Page { title: "", body: "" }
   model.status = "Page opened"
 
-pub fn update(model: Model, msg: Msg, event: VxInput) -> Model
+fn update(model: Model, msg: Msg) -> Model
   var next = model
   match msg
     Select { index }: open(~next, index)
-    Search:
-      next.search = event.value
+    Search { text }:
+      next.search = text
     New:
       next.selected = model.pages.len()
       next.search = ""
       next.draft = Page { title: "", body: "" }
       next.status = "New page"
-    EditTitle:
-      next.draft.title = event.value
+    EditTitle { text }:
+      next.draft.title = text
       next.status = "Unsaved changes"
-    EditBody:
-      next.draft.body = event.value
+    EditBody { text }:
+      next.draft.body = text
       next.status = "Unsaved changes"
     Save:
       if model.selected == model.pages.len():
@@ -78,14 +80,14 @@ pub fn update(model: Model, msg: Msg, event: VxInput) -> Model
       next.status = "Draft restored"
   next
 
-fn page_list(model: Model) -> Html<Msg>
-  var buttons: Array<Html<Msg>> = []
+fn page_list(model: Model) -> View<Msg>
+  var buttons: Array<View<Msg>> = []
   for index in 0..model.pages.len():
     let title = model.pages[index]?.title ?? ""
     if title.starts_with(model.search):
       let style = if index == model.selected then: "selected" else: ""
-      let button: Html<Msg> =
-        <button class={style} key={"${index}"} on_click={Msg::Select { index }}>
+      let button: View<Msg> =
+        <button class={style} key={"${index}"} on_click={send<Msg>(Msg::Select { index })}>
           {title}
         </button>
       buttons.push(button)
@@ -93,34 +95,35 @@ fn page_list(model: Model) -> Html<Msg>
     return <p>No matching titles.</p>
   fragment(buttons)
 
-pub fn view(model: Model) -> Html<Msg>
+fn view(model: Model) -> View<Msg>
   <section class="wiki">
     <aside>
       <h2>Pages</h2>
-      <input aria_label="Find a page" placeholder="Title starts with…" value={model.search} on_input={Msg::Search {}} />
+      <input aria_label="Find a page" placeholder="Title starts with…" value={model.search} on_input={input_message((e) => Msg::Search { text: e.value })} />
       <nav>{page_list(model)}</nav>
-      <button on_click={Msg::New {}}>New page</button>
+      <button on_click={send<Msg>(Msg::New {})}>New page</button>
     </aside>
     <article>
       <label>Title
-        <input aria_label="Title" value={model.draft.title} on_input={Msg::EditTitle {}} />
+        <input aria_label="Title" value={model.draft.title} on_input={input_message((e) => Msg::EditTitle { text: e.value })} />
       </label>
       <label>Body
-        <textarea aria_label="Body" value={model.draft.body} on_input={Msg::EditBody {}}></textarea>
+        <textarea aria_label="Body" value={model.draft.body} on_input={input_message((e) => Msg::EditBody { text: e.value })}></textarea>
       </label>
       <footer>
-        <button disabled={model.draft.title.is_empty()} on_click={Msg::Save {}}>Save draft</button>
-        <button on_click={Msg::Cancel {}}>Cancel</button>
+        <button disabled={model.draft.title.is_empty()} on_click={send<Msg>(Msg::Save {})}>Save draft</button>
+        <button on_click={send<Msg>(Msg::Cancel {})}>Cancel</button>
         <span>{model.status}</span>
       </footer>
     </article>
   </section>
 
+pub fn main(): (Ui, TaskRuntime) -> void
+  run_view(init: init, update: update, view: view)
+
 test "save applies changes and preserves the previous model":
   let initial = init()
-  let input = VxInput { event: "input", value: "Welcome", checked: false }
-  let click = VxInput { event: "click", value: "", checked: false }
-  let edited = update(initial, Msg::EditTitle {}, input)
-  let saved = update(edited, Msg::Save {}, click)
+  let edited = update(initial, Msg::EditTitle { text: "Welcome" })
+  let saved = update(edited, Msg::Save {})
   assert((saved.pages[0]?.title ?? "") == "Welcome")
   assert((initial.pages[0]?.title ?? "") == "Getting started")

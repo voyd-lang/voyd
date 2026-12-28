@@ -41,6 +41,8 @@ Source commands use the self-hosted Voyd compiler. In a checkout, `node apps/cli
 
 After `npm run install:global`, use `voyd` for the installed snapshot and `vt` to test local edits. With Git on your PATH, `vt` selects the checkout or linked worktree containing your working directory, even if the source file you pass is elsewhere. Run `npm ci` in each new worktree first. Outside the installing repository, both commands use the snapshot. To switch to a separate clone, rerun the installer there.
 
+VX starters created by a private `install:global` snapshot link to that installation's CLI, SDK and DOM adapter. This keeps the compiler and browser protocol in sync while testing unpublished changes. Reinstalling the snapshot updates the linked packages. Use `--published` for a project that should install registry releases on other machines. The published CLI uses registry dependencies by default.
+
 Use `--compiler build/selfhost/stage3.wasm` to select a trusted compiler with its matching `runtime.wasm` and `runtime-instrumented.wasm` in the same directory. The former `--compiler bootstrap` option has been retired. To test the pinned seed in a checkout, use `--compiler packages/compiler/seed/v1/compiler.wasm`. `doc` also uses the selected compiler for public signatures and comments.
 
 ## Build a static site
@@ -75,6 +77,8 @@ npm --prefix counter install
 npm --prefix counter run dev -- --host 127.0.0.1 --port 4101 --strictPort
 ```
 
+The starter runs [a managed VX application](../../packages/reference/docs/language.md#start-a-browser-project). Edit `src/main.voyd` to change the model, messages and view. The browser entry `client.js` mounts the compiled program. Add `services: ["time"]` to its mount options for [debounced search](../../packages/reference/docs/language.md#debounced-search).
+
 Click **Add one**. Add `h1 { letter-spacing: 0.1em; }` to `counter/style.css` and save. Vite updates the style in place and keeps the count. Now change the heading in `counter/src/main.voyd` to `<h1 class="text-teal-700">Clicks</h1>`. Saving a Voyd file rebuilds Wasm and reloads the page, resetting the count. A compile error appears in the browser until you fix it and save again.
 
 The default address is `127.0.0.1:5173`. Set persistent defaults in the `server` section of `vite.config.js`. The `--strictPort` flag makes a busy port an error. Use `npm run dev` for live edits and `npm run preview` to serve the last production build.
@@ -84,7 +88,7 @@ In each project, `style.css` explicitly scans `src/**/*.voyd` and `index.html`. 
 ```voyd
 use std::vx::all
 
-pub fn story(title: String, text: String) -> Html<i32>
+pub fn story(title: String, text: String) -> PageHtml
   <article class="prose prose-lg mx-auto px-6">
     <h1>{title}</h1>
     <p>{text}</p>

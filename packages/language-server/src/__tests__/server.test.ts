@@ -231,7 +231,7 @@ it("checks mutable arrays in the vx-static starter on open and after edits", asy
       }),
     ).toMatchObject({
       contents: {
-        value: expect.stringContaining("links: Array<Html<String>>"),
+        value: expect.stringContaining("links: Array<Html<void>>"),
       },
     });
 

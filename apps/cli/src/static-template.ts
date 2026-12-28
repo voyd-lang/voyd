@@ -1,7 +1,7 @@
 export const staticFiles = {
   "src/main.voyd": `use std::vx::all
 
-pub obj Page { file: String, title: String, body: Html<String> }
+pub obj Page { file: String, title: String, body: PageHtml }
 obj Post { slug: String, title: String, date: String, text: String }
 
 fn posts() -> Array<Post>
@@ -20,7 +20,7 @@ fn posts() -> Array<Post>
     }
   ]
 
-fn article(post: Post) -> Html<String>
+fn article(post: Post) -> PageHtml
   <main class="prose prose-lg mx-auto my-24 px-6 font-serif prose-a:text-teal-900">
     <a href="index.html">← All notes</a>
     <article class="mt-12">
@@ -30,9 +30,9 @@ fn article(post: Post) -> Html<String>
     </article>
   </main>
 
-fn home(links: Array<Html<String>>) -> Page
+fn home(links: Array<PageHtml>) -> Page
   let title = "Salt & Pine"
-  let body: Html<String> = <main class="prose prose-lg mx-auto my-24 px-6 font-serif prose-a:text-teal-900">
+  let body: PageHtml = <main class="prose prose-lg mx-auto my-24 px-6 font-serif prose-a:text-teal-900">
     <small class="font-sans font-semibold text-orange-800">A coastal journal</small>
     <h1>{title}</h1>
     <ul class="list-none pl-0">{fragment(links)}</ul>
@@ -41,10 +41,10 @@ fn home(links: Array<Html<String>>) -> Page
 
 pub fn pages() -> Array<Page>
   var site = Array<Page>()
-  var links = Array<Html<String>>()
+  var links = Array<PageHtml>()
   for post in posts():
     let file = "\${post.slug}.html"
-    let item: Html<String> = <li class="flex flex-wrap items-baseline justify-between gap-2 border-t py-4">
+    let item: PageHtml = <li class="flex flex-wrap items-baseline justify-between gap-2 border-t py-4">
       <a href={file}>{post.title}</a>
       <small class="font-sans font-semibold text-orange-800">{post.date}</small>
     </li>

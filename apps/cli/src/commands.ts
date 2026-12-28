@@ -401,7 +401,7 @@ const addBootstrapCommand = (cli: Command) => {
         .default("console"),
     )
     .option("--dry-run", "list files without writing")
-    .option("--published", "use published packages instead of this checkout")
+    .option("--published", "use registry packages instead of local packages")
     .option(
       "-f, --force",
       "allow replacing starter files in a non-empty directory",

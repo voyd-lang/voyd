@@ -1,5 +1,5 @@
 import type { Client } from "./client";
-import type { Problem, Response } from "./protocol";
+import { outputLimit, type Problem, type Response } from "./protocol";
 
 export async function renderPreview({
   container,
@@ -14,8 +14,28 @@ export async function renderPreview({
   report: (problem: Problem) => void;
   write: (text: string) => void;
 }) {
-  const { createVoydVxAppRuntime, mountVxApp } =
+  const { createVoydVxAppRuntime, mountVxApp, mountVxProgram } =
     await import("@voyd-lang/vx-dom/browser");
+  if ("module" in preview) {
+    const { programFromModule } =
+      await import("@voyd-lang/sdk/selfhost/browser");
+    const { grant } = await import("@voyd-lang/sdk/grants");
+    const app = mountVxProgram({
+      container,
+      program: programFromModule(preview.module),
+      isolation: "worker",
+      services: ["time", "canvas"],
+      allowImages: false,
+      limits: { maxOutputBytes: outputLimit, maxTasks: 10_000 },
+      grants: [grant.output(write)],
+      onError: (error) => report(previewProblem(error)),
+    });
+    return {
+      dispose() {
+        void app.dispose().catch(() => {});
+      },
+    };
+  }
   const app = createVoydVxAppRuntime({
     initialModel: preview.initialModel,
     withEvent: preview.withEvent,
@@ -33,6 +53,7 @@ export async function renderPreview({
   return mountVxApp({
     container,
     app,
+    allowImages: false,
     onError: (error) => report(previewProblem(error)),
   });
 }

@@ -12,9 +12,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { build, createServer } from "vite";
 import { installGlobalCli } from "../release/global-cli.mjs";
-import { installArchives } from "../release/local-packages.mjs";
+import { installArchives, offlineNpm } from "../release/local-packages.mjs";
 import { readJson, repoRoot, writeJson } from "../release/manifest.mjs";
 import { run } from "./run.mjs";
 
@@ -67,7 +68,7 @@ try {
 function checkGlobalCli() {
   // Run before populating the consumer. A missing bundled dependency must
   // never be resolved by walking up to the consumer's node_modules.
-  const prefix = join(root, "global");
+  const prefix = join(root, "global install");
   const checkout = join(root, "checkout");
   const git = (...args) => execFileSync("git", ["-C", checkout, ...args]);
   mkdirSync(checkout);
@@ -101,6 +102,40 @@ function checkGlobalCli() {
   assert(WebAssembly.validate(wasm));
   writeFileSync(join(root, "global.wasm"), wasm);
   assert.equal(cli("vt", ["run", "global.wasm"]).toString().trim(), "42");
+  // A private VX snapshot can be ahead of npm. Its generated starter must
+  // resolve all three packages from the installation, with a registry opt-out.
+  cli("voyd", ["bootstrap", "app", "--template", "vx-spa"]);
+  const app = join(root, "app");
+  const { devDependencies } = readJson(join(app, "package.json"));
+  // Install the local links only. npm interprets file: paths differently
+  // from a URL parser and may create dangling links for paths with spaces.
+  writeJson(join(app, "package.json"), {
+    private: true,
+    devDependencies: Object.fromEntries(
+      Object.entries(devDependencies).filter(([name]) =>
+        name.startsWith("@voyd-lang/"),
+      ),
+    ),
+  });
+  offlineNpm(root, app, ["install", "--no-audit", "--no-fund"]);
+  for (const name of ["cli", "sdk", "vx-dom"]) {
+    const spec = devDependencies["@voyd-lang/" + name];
+    assert.match(spec, /^file:/);
+    const path = fileURLToPath(spec);
+    assert(path.startsWith(prefix));
+    assert.equal(
+      realpathSync(join(app, "node_modules", "@voyd-lang", name)),
+      realpathSync(path),
+    );
+    assert.equal(
+      readJson(join(path, "package.json")).name,
+      "@voyd-lang/" + name,
+    );
+  }
+  cli("voyd", ["check", "src"], app);
+  cli("vt", ["bootstrap", "shared", "--template", "vx-static", "--published"]);
+  const shared = readJson(join(root, "shared", "package.json"));
+  assert.match(shared.devDependencies["@voyd-lang/vx-dom"], /^\^/);
   // Add a worktree after installation. Give each launcher a distinct result
   // so matching versions can't hide accidental use of a different tree.
   const linked = join(root, "linked tree");

@@ -34,6 +34,7 @@ try {
     await checkPlayground(page);
     await checkWiki(page);
     await checkReference(page);
+    await checkVxGuide(page);
     assert.deepEqual(errors, []);
     console.log(
       "Browser checks passed for the editor, compiler, VX, docs and standard library.",
@@ -45,6 +46,45 @@ try {
   await server.close();
 }
 
+async function checkVxGuide(page) {
+  await page.goto("docs/?p=html-and-vx");
+  const article = page.getByRole("article");
+  await article
+    .getByRole("link", { name: "VX applications", exact: true })
+    .click();
+  await article.getByRole("heading", { name: "Debounced search" }).waitFor();
+  await article
+    .getByRole("link", { name: "subscription sources", exact: true })
+    .click();
+  await article
+    .getByRole("heading", { name: "Subscription sources" })
+    .waitFor();
+  await page.waitForURL("**#subscription-sources");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page
+    .getByRole("combobox", { name: "On this page" })
+    .selectOption("controls-and-events");
+  await page.waitForURL("**#controls-and-events");
+  await article.getByText("on_pointerdown", { exact: true }).first().waitFor();
+  assert(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  );
+  await page
+    .getByLabel("Chapter", { exact: true })
+    .selectOption("vx-browser-services");
+  await article.getByRole("link", { name: "drawing pad" }).click();
+  await page.locator(".monaco-editor").waitFor();
+  assert.equal(
+    await page.getByRole("combobox", { name: "Example" }).inputValue(),
+    "canvas",
+  );
+  await button(page, "▶ Run").click();
+  await page.getByText("Press and drag to move the dot.").waitFor();
+  await button(page, "Stop preview").click();
+}
+
 async function checkPlayground(page) {
   await page.goto("playground/");
   await page.locator(".monaco-editor").waitFor();
@@ -53,6 +93,12 @@ async function checkPlayground(page) {
   await page.getByText("Count: 1", { exact: true }).waitFor();
   await button(page, "Run tests").click();
   await page.getByText("1 of 1 tests passed").waitFor();
+  await page.getByRole("combobox", { name: "Example" }).selectOption("notes");
+  await button(page, "▶ Run").click();
+  await page.getByRole("searchbox", { name: "Find a note" }).fill("ferry");
+  await page.getByText("First ferry", { exact: true }).waitFor();
+  await button(page, "Clear").click();
+  await page.getByText("Try ferry or Garden", { exact: true }).waitFor();
   await page.getByRole("combobox", { name: "Example" }).selectOption("labels");
   await page.getByLabel("Optimize").check();
   await button(page, "▶ Run").click();

@@ -96,25 +96,25 @@ export default function Docs() {
             </option>
           ))}
         </select>
-        {headings.length > 0 && (
-          <select
-            aria-label="On this page"
-            value=""
-            onChange={(event) =>
-              navigate(chapterHref(doc.slug) + "#" + event.target.value)
-            }
-            className="mb-6 w-full rounded-md border border-[var(--site-border)] bg-[var(--site-surface)] p-3 xl:hidden"
-          >
-            <option value="" disabled>
-              On this page
+        {/* Reserve space before hydration so links stay under the pointer. */}
+        <select
+          aria-label="On this page"
+          disabled={!headings.length}
+          value=""
+          onChange={(event) =>
+            navigate(chapterHref(doc.slug) + "#" + event.target.value)
+          }
+          className="mb-6 w-full rounded-md border border-[var(--site-border)] bg-[var(--site-surface)] p-3 xl:hidden"
+        >
+          <option value="" disabled>
+            On this page
+          </option>
+          {headings.map((heading) => (
+            <option key={heading.id} value={heading.id}>
+              {heading.textContent}
             </option>
-            {headings.map((heading) => (
-              <option key={heading.id} value={heading.id}>
-                {heading.textContent}
-              </option>
-            ))}
-          </select>
-        )}
+          ))}
+        </select>
         <article
           ref={article}
           className="docs-article prose max-w-none min-w-0 text-[var(--foreground)] prose-headings:text-[var(--foreground)] prose-p:text-[var(--foreground)] prose-li:text-[var(--foreground)] prose-strong:text-[var(--foreground)] prose-a:text-[var(--foreground)] prose-a:underline prose-a:decoration-[var(--site-text-muted)] prose-blockquote:text-[var(--site-text-muted)] prose-code:text-[var(--foreground)] prose-code:before:content-none prose-code:after:content-none"
@@ -141,26 +141,24 @@ export default function Docs() {
           )}
         </nav>
       </div>
-      {headings.length > 0 && (
-        <nav
-          aria-label="On this page"
-          className="sticky top-20 hidden h-[calc(100vh-6rem)] w-52 shrink-0 overflow-auto xl:block"
-        >
-          <SectionLabel>On this page</SectionLabel>
-          {headings.map((heading) => (
-            <a
-              href={"#" + heading.id}
-              key={heading.id}
-              className={
-                heading.tagName === "H3" ? "docs-link pl-5" : "docs-link"
-              }
-              aria-current={heading.id === active ? "location" : undefined}
-            >
-              {heading.textContent}
-            </a>
-          ))}
-        </nav>
-      )}
+      <nav
+        aria-label="On this page"
+        className="sticky top-20 hidden h-[calc(100vh-6rem)] w-52 shrink-0 overflow-auto xl:block"
+      >
+        <SectionLabel>On this page</SectionLabel>
+        {headings.map((heading) => (
+          <a
+            href={"#" + heading.id}
+            key={heading.id}
+            className={
+              heading.tagName === "H3" ? "docs-link pl-5" : "docs-link"
+            }
+            aria-current={heading.id === active ? "location" : undefined}
+          >
+            {heading.textContent}
+          </a>
+        ))}
+      </nav>
     </main>
   );
 }

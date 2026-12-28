@@ -3,6 +3,10 @@ import { Link } from "react-router";
 import { usePageQuery } from "../use-page-query";
 import first from "../../../../packages/reference/examples/first.voyd?raw";
 import counter from "../../../../packages/reference/examples/counter.voyd?raw";
+import picker from "../../../../packages/reference/examples/picker.voyd?raw";
+import notes from "../../../../packages/reference/examples/notes.voyd?raw";
+import editors from "../../../../packages/reference/examples/editors.voyd?raw";
+import canvas from "../../../../packages/reference/examples/canvas.voyd?raw";
 import values from "../../../../packages/reference/examples/values.voyd?raw";
 import clock from "../../examples/clock.voyd?raw";
 import labels from "../../examples/labels.voyd?raw";
@@ -29,8 +33,15 @@ const examples = [
   { id: "values", title: "Values", code: values },
   { id: "clock", title: "Clock handler", code: clock },
   { id: "labels", title: "Labels and output", code: labels },
+  { id: "picker", title: "VX note picker", code: picker },
+  { id: "notes", title: "VX debounced search", code: notes },
+  { id: "editors", title: "VX keyed editors", code: editors },
+  { id: "canvas", title: "VX drawing pad", code: canvas },
   { id: "wiki", title: "VX wiki", code: wiki },
-];
+].map((example) => ({
+  ...example,
+  code: example.code.replace(/^ *\/\/ #(?:end)?region.*\n/gm, ""),
+}));
 
 export default function Playground() {
   const [query, setQuery] = usePageQuery();

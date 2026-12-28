@@ -117,6 +117,8 @@ console.log(await program.run({ entryName: "main" })); // 42
 
 For measured builds, also supply `instrumentedRuntimeUrl` for `@voyd-lang/sdk/selfhost/runtime-instrumented.wasm`. When the bytes are already loaded, both SDK entries accept `createSelfHostedCompiler({ compiler, runtime, instrumentedRuntime })`. The browser uses only the supplied sources and omits the Node HTTP listener. Requesting `emitWasmText` loads Binaryen to disassemble the output.
 
+If another worker or a build step already compiled your Voyd program, import `programFromModule` from `@voyd-lang/sdk/selfhost/browser` and pass the `WebAssembly.Module`. This binds the SDK execution methods, including `runManaged` with worker isolation, without loading compiler assets. The [VX playground](../../apps/site/app/playground/preview.ts) uses this path to run the application separately from its compiler.
+
 ### Explain compiler costs
 
 Pass `explainCosts: true` to the self-hosted compiler to include source-level decisions in a successful build. The default result omits `costs`. Ordinary diagnostics and Wasm output are unchanged.
