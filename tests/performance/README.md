@@ -14,6 +14,12 @@ Run `npm -w @voyd-lang/performance-tests run bench:vx`. One optimized program re
 
 The script verifies node identity across reversals and checks 100 additional mount and disposal cycles for retained tasks, continuations, frames, listeners, subscriptions and queued input. Timings have no pass threshold.
 
+### Measure a managed app in Chrome
+
+Run `npm -w @voyd-lang/performance-tests run bench:vx:browser` with Chrome installed. Set `VOYD_BROWSER` to select a particular Chromium executable. The [browser benchmark](scripts/vx-browser.mjs) compiles the same view with only `main` exported. This exercises frame transfer even when the application never returns a view to JavaScript.
+
+Each of six mounts warms up for 10 clicks and measures 40 complete reversals of 1,000 keyed buttons. The report separates click-to-idle time from the cost of forcing style and layout immediately afterward. It calculates the combined percentile from each click's total duration. Paint, compositing and physical input latency are outside the measurement.
+
 ### Profile a managed reversal
 
 ```sh
@@ -28,14 +34,14 @@ The [profiler](scripts/vx-profile.mjs) assigns each V8 sample to the innermost r
 | --- | --- |
 | `guest` | Resume the application, update its model and build the view |
 | `encodeFrame` | Flatten the view and build the presentation and handler table in Wasm |
-| `unpack` | Read the operation arguments from WasmGC into JavaScript values |
-| `convertArguments` | Check the argument types and convert values to the host representation |
+| `convertArguments` | Read WasmGC arguments and construct checked host values, including any fallback graph reads |
+| `unpack` | Separate graph extraction in older profiles that called `readArgs` before conversion |
 | `decodeFrame`, `normalize` | Reconstruct and validate the tree, then prepare renderer input |
 | `dom` | Match keys, move nodes, patch attributes and update event bindings |
 | `convertReply` | Return host replies to the running application |
 | `gc`, `other` | Garbage collection, scheduling and samples without a recognized caller |
 
-To estimate frame encoding and transfer together, add `encodeFrame`, `unpack` and `convertArguments`. The managed path passes typed values directly. It never stringifies the frame. Inspect the raw trace if a phase disappears after renaming a function or switching V8 versions.
+To estimate frame encoding and transfer together, add `encodeFrame` and `convertArguments`, plus `unpack` when present. The managed path passes typed values directly. It never stringifies the frame. Inspect the raw trace if a phase disappears after renaming a function or switching V8 versions.
 
 ## Storage and stack depth
 

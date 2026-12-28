@@ -50,8 +50,8 @@ async function profileReversals(output) {
   }
 }
 
-// A hit belongs to the innermost recognized phase. In particular, calls
-// back into Wasm under readArgs are part of lifting the host arguments.
+// A hit belongs to the innermost recognized phase. Calls back into Wasm
+// under the bridge are part of lifting the host arguments.
 function sampleShares(nodes) {
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const hits = new Map();
@@ -76,9 +76,13 @@ function sampleShares(nodes) {
 
 function classify({ functionName: name, url }) {
   if (name === "(garbage collector)") return "gc";
-  if (name.includes("std::vx::wire::presentation")) return "encodeFrame";
+  if (/std::vx::wire::(presentation|encode|flatten)/.test(name))
+    return "encodeFrame";
   if (name === "resume" && url.endsWith("/runtime/requests.ts")) return "guest";
-  if (name === "argumentsFor" && url.endsWith("/runtime/host-call.ts"))
+  if (
+    (name === "argumentsFor" && url.endsWith("/runtime/host-call.ts")) ||
+    (name === "projectArguments" && url.endsWith("/runtime/bridge.ts"))
+  )
     return "convertArguments";
   if (name === "complete" && url.endsWith("/runtime/host-call.ts"))
     return "convertReply";

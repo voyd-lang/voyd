@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { grant } from "@voyd-lang/sdk";
 import { createVoydVxAppRuntime, mountVxApp } from "@voyd-lang/vx-dom/browser";
-import { createWorkload } from "./vx-workload.mjs";
+import { createWorkload, distribution } from "./vx-workload.mjs";
 
 const { program, win, container, managed } = await createWorkload();
 const results = [];
@@ -80,13 +80,6 @@ try {
   );
 } finally {
   await win.happyDOM.close();
-}
-
-function distribution(samples) {
-  samples.sort((a, b) => a - b);
-  const percentile = (p) =>
-    Number(samples[Math.ceil(samples.length * p) - 1].toFixed(2));
-  return { p50: percentile(0.5), p95: percentile(0.95) };
 }
 
 // JSON is a reproducible size proxy for the first presentation, not the

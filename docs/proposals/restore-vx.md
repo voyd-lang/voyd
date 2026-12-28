@@ -134,31 +134,39 @@ The [opt-in benchmark](../../tests/performance/README.md#vx-browser-adapter) use
 
 | Mode | Keyed buttons | First render p50 / p95 | Reversal p50 / p95 | JSON bytes |
 | --- | ---: | ---: | ---: | ---: |
-| Managed | 1 | 0.64 / 0.86 | 0.27 / 0.40 | 340 |
-| Portable | 1 | 0.25 / 0.39 | 0.27 / 0.47 | 287 |
-| Managed | 1,000 | 20.93 / 33.02 | 24.58 / 35.03 | 197,821 |
-| Portable | 1,000 | 70.05 / 197.49 | 72.32 / 107.29 | 185,777 |
+| Managed | 1 | 0.49 / 0.59 | 0.19 / 0.28 | 340 |
+| Portable | 1 | 0.14 / 0.18 | 0.15 / 0.19 | 287 |
+| Managed | 1,000 | 10.88 / 11.77 | 10.92 / 13.02 | 197,821 |
+| Portable | 1,000 | 17.49 / 20.44 | 18.86 / 19.55 | 185,777 |
 
-The first managed implementation sent the full attribute record and all event options. At 1,000 buttons the median reversal took 75.05 ms and the JSON estimate was 314,821 bytes. Omitting absent values cut both costs. A large reorder still exceeds a 60 Hz frame budget. Profile representative browser workloads before adding a second reconciliation protocol. After each of 100 disposal cycles, the adapter reported zero live tasks, pending continuations, listeners, subscriptions, retained frames and queued events.
+The first managed implementation sent every attribute and event option. Omitting absent values brought the JSON estimate down from 314,821 bytes. The changes below keep the same version 2 presentation and payload size. All 100 disposal cycles finished with zero live tasks, pending continuations, listeners, subscriptions, retained frames and queued inputs.
 
 #### Cost of a 1,000-button reversal
 
-Three [CPU profiles](../../tests/performance/README.md#profile-a-managed-reversal) sampled 200 managed reversals each, after 20 warm-up clicks in a fresh process. The median click reached idle in 23.2–23.4 ms on Node 26.15.1 with Happy DOM. Each sample belongs to a single phase. Garbage collection is reported separately.
+We compared the [profiled implementation](https://github.com/voyd-lang/voyd/tree/583f358106ac2589e0ebcbed9c2871e38f6c5e95) with the optimized one on the same machine. Both builds ran first and second. Each measurement covers six fresh mounts, 10 warm-up clicks per mount and 240 measured clicks in total. Every click reverses all 1,000 keys. The benchmark checks that the clicked button moves to the other end and that each mount retains one frame and 1,000 listeners.
 
-| Phase | Share of CPU samples |
-| --- | ---: |
-| Build the presentation and listener table in Wasm | 5.8% |
-| Read the WasmGC values into JavaScript | 22.0–22.4% |
-| Convert the arguments to typed host values | 18.4–18.5% |
-| Decode and normalize the frame | 11.4–11.5% |
-| Reconcile keyed nodes and bindings | 19.3–19.7% |
-| Resume the application and build the view | 6.4–6.6% |
-| Garbage collection | 10.7–10.8% |
-| Host replies, scheduling and unclassified samples | 5.3–5.5% |
+| Managed workload | Before p50 / p95 (ms) | After p50 / p95 (ms) |
+| --- | ---: | ---: |
+| Happy DOM, click to idle | 22.77 / 26.92 | 12.55 / 15.14 |
+| Chrome 159, click to idle | 13.4 / 14.8 | 6.2 / 7.7 |
+| Chrome 159, click through forced style and layout | 16.4 / 18.3 | 9.1 / 11.8 |
+| Chrome 159, only `main` exported, click to idle | 13.7 / 15.6 | 6.1 / 7.4 |
 
-The [host argument reader](../../packages/js-host/src/runtime/host-call.ts) unpacks a graph and then walks it again to construct the typed values. Together with guest frame construction, those steps took about 46% of samples. A useful next experiment is to construct the checked host representation in one pass, including union variants and optional fields. Preserve the current validation and error paths.
+The [browser benchmark](../../tests/performance/README.md#measure-a-managed-app-in-chrome) exercises the last case. Style and layout took another 2.9 ms at the median in both builds. Each combined duration comes from one click. These measurements exclude paint and compositing. The paired runs use a bundled adapter in both hosts and more warm-up clicks than the short Node benchmark above.
 
-A separate headless Chrome 159 run measured 200 clicks on the same view. The median click reached idle in 14.2 ms. Forcing style and layout afterward took another 2.9 ms at the median. These timings exclude paint and compositing. A trace with timers around the individual calls measured 6.2 ms for the two host conversions and 2.1 ms for DOM reconciliation at the median.
+Three initial [CPU profiles](../../tests/performance/README.md#profile-a-managed-reversal) in Happy DOM attributed 46.5% of samples to guest frame construction and transfer, compared with 19.5% for DOM reconciliation. We measured the individual phases again in separate runs with timers. Each cell below is an independent median in milliseconds.
+
+| Work | Chrome before | Chrome after | Happy DOM before | Happy DOM after |
+| --- | ---: | ---: | ---: | ---: |
+| Resume the application, build the view and flatten the frame | 2.8 | 2.0 | 3.30 | 2.26 |
+| Read and check host arguments | 6.1 | 2.4 | 10.33 | 3.24 |
+| Decode the presentation | 1.0 | 0.2 | 1.49 | 0.27 |
+| Normalize renderer input | 0.7 | 0.3 | 1.29 | 0.63 |
+| Reconcile nodes, attributes and event bindings | 2.1 | 0.9 | 6.39 | 5.51 |
+
+The largest saving came from the [host bridge](../../packages/js-host/src/runtime/bridge.ts). It prepares field readers once per Wasm instance and copies records, arrays, tagged variants and optional fields directly into checked host values. Effect arguments get the same reader even if `main` returns `void`. Older modules without the accessor and values with custom conversions keep the graph reader.
+
+[Frame construction](../../packages/std/src/vx/wire.voyd) now binds fixed messages during the existing traversal. It checks the common absent case first for listeners and attributes. The [renderer](../../packages/vx-dom/src/dom.ts) tracks the first unplaced sibling during reordering and updates a single text child in place. Validation still finishes before DOM mutation.
 
 ## Acceptance
 
