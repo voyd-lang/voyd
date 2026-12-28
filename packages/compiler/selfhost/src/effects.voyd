@@ -197,6 +197,9 @@ fn needs_analysis(w: World) -> bool
     if not w.types.graph.declarations.at(site.requirement_index).row.is_empty():
       return true
   for info in w.types.order:
+    // Editors also need symbolic callback events in otherwise pure programs.
+    if w.trace.enabled and info.kind is TypeKind::Function:
+      return true
     let row = row_spec(info.id)
     if row != "" and type_args(row).len() > 0:
       return true

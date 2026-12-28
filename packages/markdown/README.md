@@ -26,10 +26,10 @@ The result contains a `Text` node for “Hello” followed by an `Element` node 
 
 ## Render a view
 
-Save the view in `view.voyd`. The `markdown` import supplies the `<Markdown>` element. It takes a string and produces a subtree without event handlers. To reuse an already parsed document, call `from_static<Msg>(nodes)` with your view's message type.
+Save the view in `view.voyd`. The `Markdown` import supplies the `<Markdown>` element. It takes a string and produces a subtree without event handlers. To reuse an already parsed document, call `from_static<Msg>(nodes)` with your view's message type.
 
 ```voyd
-use pkg::markdown::markdown
+use pkg::markdown::Markdown
 use std::vx::all
 
 pub fn view(source: String) -> Html<i32>
@@ -58,9 +58,49 @@ Raw HTML becomes text. The adapter permits relative links and HTTP, HTTPS, mail 
 
 Wasmtime runs the component directly. Node loads the prebuilt `renderer.wasm.mjs` declared in the manifest. The browser entry imports those same bindings and uses top-level await to fetch the Wasm asset relative to its module. Neither host runs Jco during startup. The `parseMarkdown` helper and the Voyd operation run synchronously. The renderer rejects inputs over 1,000,000 UTF-16 code units, output over 50,000 nodes and nesting beyond 48 elements. The JavaScript helper reports these limits with a `RangeError`. An application processing untrusted documents should enforce its own size and execution limits.
 
+## Parse typed YAML frontmatter
+
+`parse_frontmatter<T>(source)` accepts a `String` or `StringSlice` and returns `Result<Frontmatter<T>, FrontmatterFailure>`. On success, `metadata` has type `T` and `body` starts immediately after the closing delimiter line. Pass just the body to the view. Calling `<Markdown>` or `to_static` directly still treats the whole input as Markdown.
+
+```voyd
+use pkg::markdown::{ FrontmatterFailure, Markdown, parse_frontmatter }
+use std::vx::all
+
+pub obj PostMetadata { title: String, date: String, tags: Array<String> }
+
+pub fn main(source: String) -> Result<Html<i32>, FrontmatterFailure>
+  let post = parse_frontmatter<PostMetadata>(source)?
+  let page: Html<i32> = <article>
+    <h1>{post.metadata.title}</h1>
+    <Markdown source={post.body} />
+  </article>
+  Ok { value: page }
+```
+
+The [flog example](../../examples/flog-frontmatter/main.voyd) also displays the date and tags. Run it from the repository root with Node 26 and `jq`. The CLI takes a JSON array of arguments, so `jq` wraps each complete file as one string. Voyd handles the parsing and returns a VX tree for each page.
+
+```sh
+for file in examples/flog-frontmatter/content/*.md; do
+  node apps/cli/bin/vt.js run examples/flog-frontmatter/main.voyd \
+    --args "$(jq -Rs '[.]' "$file")" \
+    --grant adapter:voyd:markdown/frontmatter@1 \
+    --grant adapter:voyd:markdown/renderer@2
+done
+```
+
+For parsing alone grant only `external:voyd:markdown/frontmatter@1::split_frontmatter`. The low-level operation transports the mapping as JSON within the package. The public generic function validates it using [Voyd's typed data decoder](../../docs/architecture/data-interop.md). The same portable component supplies both operations. For a native executable include each interface with its own `--include-adapter` flag.
+
+### Format and errors
+
+- Start on line one with exactly `---`. The next line consisting of exactly `---` closes the header. LF and CRLF work, and the closing line may end at EOF. No BOM, indentation or trailing spaces are accepted on the delimiter lines. Remaining blank lines, line endings and later thematic breaks are preserved.
+- Supply one YAML mapping with unique scalar keys interpreted as field names. Use `{}` for an empty mapping. Block and flow collections, comments, single and double quotes, literal blocks (`|`) and folded blocks (`>`) work. Quoted values and dates like `2026-12-27` stay strings. Plain values resolve to strings, true/false, null, signed 64-bit decimal integers or finite decimal floating-point numbers. Anchors, aliases and explicit tags are rejected before expansion. There is no merge-key processing.
+- Use a public object or record schema, including nested records and arrays. Missing optional fields become `None`. Explicit null is a supplied value. Extra fields fail at every depth unless you pass `options: DecodeOptions { unknown_fields: IgnoreUnknownFields {} }` with both types imported from `std::data`.
+- A `std::data::DecodeError` gives a category such as `MissingField`, `UnknownField` or `TypeMismatch`, a path such as `$.tags[1]`, and the expected and actual types. A `FrontmatterError` gives a message, a one-based line and column, and a code. `missing` means no exact opener, `unclosed` means no closing fence, `yaml` means invalid or unsupported YAML, and `encoding` means invalid adapter data.
+- `limit` rejects a document over 1,000,000 UTF-16 code units, a header over 65,536 UTF-8 bytes between the fences (including line endings), or more than 32 open collections including the root. Limit and delimiter errors can point to the start of the affected region. Bound file reads separately for untrusted input.
+
 ## Maintain the package
 
-The `@external` declaration in `src/external.voyd` defines the `voyd:markdown/renderer@2` contract. The package ships a prebuilt component and synchronous Jco bindings so ordinary builds need no Rust Wasm target. To change the renderer or the contract, rebuild from the repository root using the pinned Rust compiler and the crate's lockfile.
+The `@external` declarations in `src/external.voyd` define the renderer and frontmatter contracts. The package ships a prebuilt component and synchronous Jco bindings so ordinary builds need no Rust Wasm target. To change the renderer or the contract, rebuild from the repository root using the pinned Rust compiler and the crate's lockfile.
 
 ```sh
 rustup toolchain install 1.99.1 --profile minimal --target wasm32-unknown-unknown

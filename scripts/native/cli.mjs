@@ -31,6 +31,12 @@ use std::input
 use std::output
 use std::time
 use std::task
+use std::vx::all
+pub fn static_page(): VxRenderer -> String
+  let tree: Html<i32> = <article><p>{"<post>"}</p></article>
+  match render_static(tree)
+    Ok { value }: value
+    Err { error }: panic(error)
 pub fn main() -> i32 = 21 * 2
 pub fn plus(n: i32) -> i32 = n + 1
 pub fn high(n: u32) -> u32 = n
@@ -102,6 +108,19 @@ assert.equal(
 
 // Compare JSON numbers, decimal strings and nested boxes on the same binary.
 for (const runtime of ["native", "node"]) {
+  assert.equal(
+    cli(
+      "run",
+      emitted,
+      "--runtime",
+      runtime,
+      "--entry",
+      "static_page",
+      "--grant",
+      "vx",
+    ).trim(),
+    "<article><p>&lt;post&gt;</p></article>",
+  );
   const invoke = (entry, value) =>
     cli(
       "run",

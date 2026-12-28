@@ -46,12 +46,20 @@ signature. Delete `now()` and request completions after `Clock::`. Restore
 the call and change the return type of `tick` to `bool` to see a compiler
 diagnostic. Undo the edit to clear it.
 
+Remove `: (Clock)` from `tick` and choose **Refactor… → Make inferred effects
+explicit** anywhere in the function. The server inserts the inferred row
+after the parameter list. It writes `: ()` for a pure function and keeps
+`open` for forwarded callback effects. It leaves existing annotations alone.
+For an exported function missing a required row, use the same action from
+**Quick Fix…** on the function name.
+
 Open [Reading Room's entry file](../examples/reading-room/src/main.voyd)
 and try the same commands on `req.query.paris`. Each field leads to its own
 declaration in `BookRequest`. Inside the view, request completions after
 `book.` or `Selection::`. An unfinished `<but` offers `button` and the prefix
-`<button dis` offers `disabled`. The visible `@element` functions supply the
-tag names and attribute labels, including those from a custom library.
+`<button dis` offers `disabled`. Visible UpperCamelCase components supply their own
+tag names and attribute labels. An import such as `use src::parts::Badge as Tile`
+offers `<Tile` and navigates to the declaration of `Badge`.
 
 Try this second example with the cursor on `first` in the last line.
 **Go to Definition** points to the `let` binding. **Go to Type Definition**

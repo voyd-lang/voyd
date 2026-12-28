@@ -187,7 +187,7 @@ let unnamed = Array<String>()
 pub fn empty_decl(module: String, span: Span) -> Decl
   Decl {
     kind: DeclKind::Empty {}, name: "", span, name_span: span, header: span, module, doc: "", visible: false, hidden: false, owner: "", trait_name: "",
-    generics: Generics { names: [], bounds: [], spans: [] }, params: [], result: "", result_names: unnamed, row: [], explicit_row: false,
+    generics: Generics { names: [], bounds: [], spans: [] }, params: [], result: "", result_names: unnamed, params_end: 0, row: [], explicit_row: false,
     mode: ContinuationMode::Tail {}, body: node(ExprKind::Missing {}, span), attributes: []
   }
 
@@ -394,6 +394,7 @@ fn function_decl(~p: Cursor, info: Decl, { requirement: bool }) -> Decl
   decl.generics.spans.extend(params.spans)
   same_line(~p)
   decl.params = parameters(~p)
+  decl.params_end = look(p, -1).span.end
   decl.explicit_row = follows(p, ":")
   decl.row = parse_row(~p)
   if follows(p, "->"):

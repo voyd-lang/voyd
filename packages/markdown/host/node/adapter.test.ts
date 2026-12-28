@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { parseMarkdown } from "./adapter.js";
+import type { AdapterImplementation } from "../generated/voyd-adapter.js";
+import provider, { parseMarkdown } from "./adapter.js";
 
 const elements = (source: string) =>
   parseMarkdown(source).filter((node) => node.$variant === "Element");
@@ -92,4 +93,56 @@ it("bounds input, output, and nested formatting", () => {
     /nesting limit/,
   );
   expect(parseMarkdown("ok")).toHaveLength(2);
+});
+
+const frontmatter = "voyd:markdown/frontmatter@1";
+const split = provider.implementation[frontmatter]!
+  .split_frontmatter as AdapterImplementation[typeof frontmatter]["split_frontmatter"];
+
+it("requires exact opening and closing fences and one YAML mapping", () => {
+  for (const [source, code] of [
+    ["# Heading", "missing"],
+    ["\n---\na: 1\n---", "missing"],
+    ["--- \na: 1\n---", "missing"],
+    ["---", "unclosed"],
+    ["---\na: 1\n ---\n", "unclosed"],
+    ["---\n---", "yaml"],
+    ["---\n[a, b]\n---", "yaml"],
+    ["---\na: [\n---", "yaml"],
+    ["---\na: 1\n...\n--- {b: 2}\n---", "yaml"],
+    ["---\na: 1\na: 2\n---", "yaml"],
+    ["---\na: !custom x\n---", "yaml"],
+    ["---\na: &a [*a]\n---", "yaml"],
+    ["---\na: *missing\n---", "yaml"],
+    ["---\na: .inf\n---", "yaml"],
+    ["---\na: 9223372036854775808\n---", "yaml"],
+    ["---\na: 1\0b: 2\n---", "yaml"],
+  ] as const) {
+    expect(split.call({}, source), source).toMatchObject({
+      $variant: "Err",
+      error: { code },
+    });
+  }
+  expect(split.call({}, "---\na: 1\na: 2\n---")).toMatchObject({
+    error: { line: 3, column: 1, message: "Duplicate field name" },
+  });
+  expect(split.call({}, "---\n{}\n---")).toEqual({
+    $variant: "Ok",
+    value: { json: "{}", body: "" },
+  });
+});
+
+it("bounds the document, UTF-8 header bytes and open YAML collections", () => {
+  const header = (value: string) => `---\na: ${value}\n---\n`;
+  for (const source of [
+    header("1") + "😀".repeat(500_000),
+    header("é".repeat(32_767)),
+    header("[".repeat(32) + "]".repeat(32)),
+  ]) {
+    expect(split.call({}, source)).toMatchObject({
+      $variant: "Err",
+      error: { code: "limit" },
+    });
+  }
+  expect(split.call({}, header("é".repeat(32_766))).$variant).toBe("Ok");
 });

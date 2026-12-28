@@ -36,6 +36,28 @@ struct Frame {
     root: Node,
 }
 
+/// Render the same validated nodes as a web response without the page shell.
+pub fn grant_vx_renderer(grants: &mut voyd_runtime::Grants) -> Result<()> {
+    grants.grant_sync("voyd.std.vx.render", |args| {
+        let text = args
+            .first()
+            .and_then(Value::as_str)
+            .context("Expected VX JSON")?;
+        Ok(match render_static(text) {
+            Ok(value) => serde_json::json!({"$variant": "Ok", "value": value}),
+            Err(error) => serde_json::json!({"$variant": "Err", "error": error.to_string()}),
+        })
+    })
+}
+
+fn render_static(text: &str) -> Result<String> {
+    let mut root: Node = serde_json::from_str(text)?;
+    root.normalize(false)?;
+    let mut html = String::new();
+    root.html(&mut html);
+    Ok(html)
+}
+
 pub fn render(tree: Value, client: bool) -> Result<String> {
     let mut root: Node = serde_json::from_value(tree)?;
     root.normalize(false)?;

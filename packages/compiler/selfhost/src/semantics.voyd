@@ -5,7 +5,7 @@ use src::diagnostics::{ DiagnosticCode, Issue }
 use src::ids::{ FunctionId, SymbolId, declaration_id, function_id, local_slot }
 use src::kinds::{ DeclKind, ExprKind, InstructionKind, TypeKind, expression_name }
 use src::observations::{
-  Trace, enter_body, frame, inferred, inspect_receiver, observations, reference, replay_frame
+  Trace, enter_body, frame, inferred, inferred_effects, inspect_receiver, observations, reference, replay_frame
 }
 use src::shapes::link_shapes
 use src::branches::{ bind_pattern, branches, loop_over, optional_access, propagate }
@@ -103,8 +103,22 @@ pub fn checked_analysis(~w: World, api: Interfaces, {
   fold_literals: bool, replay: Array<Replacement> = [], previous?: Trace
 }) -> Analysis
   let verified = check_program(~w, [], replay: replay, previous: previous)
+  if w.trace.enabled and (w.types.diagnostics.is_empty() or not verified.is_empty()):
+    for i in 0..<w.targets.len():
+      if w.targets.at(i).decl.generics.names.is_empty():
+        inferred_effects(~w, i, summaries: verified)
   if w.types.diagnostics.len() == 0:
     check_templates(~w, verified)
+  else:
+    // A concrete call can trigger the export check before the generic
+    // declaration is probed. Recover its abstract row without changing
+    // the diagnostic or publishing any speculative bindings.
+    if w.trace.enabled and not verified.is_empty():
+      let issue = w.types.diagnostics.at(0)
+      var recovery = w
+      recovery.types.diagnostics = []
+      check_templates(~recovery, verified, only: issue.span)
+      w.trace.rows = recovery.trace.rows
   if w.trace.enabled:
     // The editor needs the checked queue for dependency analysis, but
     // no pruned exports, linked shapes or backend reachability analysis.
@@ -169,11 +183,13 @@ fn check_program(~w: World, verified: Array<Summary>, { replay: Array<Replacemen
 // Verify generic bodies with fresh abstract inputs even if all observed
 // specializations happen to support an operation. The probe gets
 // its own queue so no abstract witness or signature reaches Wasm codegen.
-fn check_templates(~w: World, verified: Array<Summary>) -> void
+fn check_templates(~w: World, verified: Array<Summary>, { only?: Span }) -> void
   let g = w.types.graph
   var index = -1
   for d in g.declarations:
     index += 1
+    if only is Some and d.name_span != only.value:
+      continue
     let generic = d.kind is DeclKind::Function and d.generics.names.len() > 0
     if g.trusted.contains(d.module) or (not generic and not (d.kind is DeclKind::Requirement)):
       continue
@@ -189,11 +205,13 @@ fn check_templates(~w: World, verified: Array<Summary>) -> void
       let trait_id = instantiate(~trial.types, declaration_id(owner), args: args, span: d.span)
       scope["$self"] = trait_id
       scope["$probe"] = trait_id
-    register(~trial, declaration_id(index), bindings: scope)
+    let probe = register(~trial, declaration_id(index), bindings: scope)
     if trial.trace.enabled:
       trial.trace.template = index
-    check_program(~trial, verified)
+    let summaries = check_program(~trial, verified)
     if trial.trace.enabled:
+      if generic and (trial.types.diagnostics.is_empty() or not summaries.is_empty()):
+        inferred_effects(~trial, probe.index, summaries: summaries)
       w.trace = trial.trace
       w.trace.template = -1
     if trial.types.diagnostics.len() > 0:
@@ -541,5 +559,8 @@ fn check_defaults(~w: World, target: Target) -> void
       item.exports = []
       item.state = 0
       item.result = target.params.at(i)
-      enqueue(~w, item)
+      let id = enqueue(~w, item)
+      if w.trace.active:
+        w.trace.defaults.update_or_insert(d.name_span, default: () => Array<i32>()) do(~slots):
+          slots.push(id.index)
     i += 1

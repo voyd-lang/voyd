@@ -202,7 +202,10 @@ session.clear();
 
 The [source model](src/analysis/model.ts) exposes modules, declaration outlines,
 definitions, inferred signatures, scope ranges, resolved references, imports,
-exports and diagnostics. A file module uses an empty range at offset zero.
+exports and diagnostics. For functions without an annotation, `inferredEffects`
+lists the declaration span, UTF-16 insertion offset and effect names in source
+syntax. An empty list of effects means the inferred row is `()`.
+A file module uses an empty range at offset zero.
 Pass the start of a member token to inspect its receiver. An unresolved call
 can contribute candidates. Inspect diagnostics before applying an edit.
 

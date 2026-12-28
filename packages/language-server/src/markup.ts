@@ -8,6 +8,7 @@ import type { TextDocument } from "vscode-languageserver-textdocument";
 import { declarationAt, sourceText, type Declaration } from "./declarations.js";
 import type { ProjectAnalysis } from "./project.js";
 
+type Binding = { name: string; definition: Definition };
 type Element = {
   fn: Declaration;
   definition: Definition;
@@ -71,7 +72,7 @@ export function markupAt(
 
 export function markupCompletions(
   analysis: ProjectAnalysis,
-  definitions: Definition[],
+  definitions: Binding[],
   markup: Markup,
 ): CompletionItem[] {
   if (markup.parent) {
@@ -124,17 +125,21 @@ export function markupCompletions(
 
 // Distinct constructors for the same tag are ambiguous. Aliases of a single
 // declaration still identify that constructor.
-function visibleElements(analysis: ProjectAnalysis, definitions: Definition[]) {
+function visibleElements(analysis: ProjectAnalysis, definitions: Binding[]) {
   const elements = new Map<string, Element | null>();
-  for (const definition of definitions) {
+  for (const { name: binding, definition } of definitions) {
     if (definition.kind !== "function") continue;
     const fn = declarationAt(analysis, definition.span);
     if (fn?.kind !== "fn") continue;
-    const name = fn.element;
-    if (!name) continue;
-    const previous = elements.get(name);
-    if (previous === undefined) elements.set(name, { fn, definition });
-    else if (previous?.fn !== fn) elements.set(name, null);
+    if (!fn.element) continue;
+    const tags = new Set<string>();
+    if (fn.element !== fn.name && binding === fn.name) tags.add(fn.element);
+    if (/^\p{Lu}/u.test(binding) && !binding.includes("_")) tags.add(binding);
+    for (const name of tags) {
+      const previous = elements.get(name);
+      if (previous === undefined) elements.set(name, { fn, definition });
+      else if (previous?.fn !== fn) elements.set(name, null);
+    }
   }
   return elements;
 }

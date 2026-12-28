@@ -42,12 +42,7 @@ export function completionsAtPosition(
     operator === "." || operator === "?."
       ? []
       : visibleBindings(context, scope);
-  if (context.markup)
-    return markupCompletions(
-      analysis,
-      names.map((item) => item.definition),
-      context.markup,
-    );
+  if (context.markup) return markupCompletions(analysis, names, context.markup);
   const candidates = operator
     ? memberCompletions(context, names, scope)
     : [...names.map(completion), ...keywords.map(keyword)];

@@ -3339,6 +3339,157 @@
       ]
     },
     {
+      "id": "runtime.components",
+      "entry": "cases/runtime/components.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "runtime.components.local",
+          "title": "a local component and ordinary calls share a name with a non-HTML overload",
+          "entryName": "local_component",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "runtime.components.imported",
+          "title": "an imported component uses its visible alias, labeled props and the parent message type",
+          "entryName": "imported_components",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.component-hidden",
+      "entry": "cases/typing/component-hidden.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.component-hidden.rejected",
+          "title": "a wildcard import does not expose private components",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "<Secret />",
+            "mentions": ["No visible markup constructor", "Secret"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.component-collision",
+      "entry": "cases/typing/component-collision.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.component-collision.rejected",
+          "title": "two visible components are ambiguous before argument selection",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "overload",
+            "at": "<Card />",
+            "mentions": ["Ambiguous markup constructor", "Card"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.component-result",
+      "entry": "cases/typing/component-result.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.component-result.rejected",
+          "title": "an unrelated nominal type named Html cannot supply VX components",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "<Wrong />",
+            "mentions": ["Wrong", "std::vx::Html"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.component-lowercase",
+      "entry": "cases/typing/component-lowercase.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.component-lowercase.rejected",
+          "title": "lowercase tags are reserved for standard HTML builders",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "<card />",
+            "mentions": ["No visible markup constructor", "card"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.component-prop",
+      "entry": "cases/typing/component-prop.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.component-prop.rejected",
+          "title": "an unknown component attribute points to the label",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "overload",
+            "at": "text",
+            "mentions": ["Unknown attribute", "Heading"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.component-message",
+      "entry": "cases/typing/component-message.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.component-message.rejected",
+          "title": "a component must return the requested message type",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "<Save />",
+            "mentions": ["Html"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.removed-element",
+      "entry": "cases/typing/removed-element.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.removed-element.rejected",
+          "title": "the element decorator is no longer recognized",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "@element(name: \"heading\")",
+            "mentions": ["Unknown attribute @element"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
       "id": "runtime.markup",
       "entry": "cases/runtime/markup.voyd",
       "modes": ["debug", "optimized"],

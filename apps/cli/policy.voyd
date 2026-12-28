@@ -77,6 +77,7 @@ fn standard_grants() -> Array<StandardGrant>
   [
     operation("input.read_line", alias: "input", request: false),
     operation("output.write", alias: "output", request: true),
+    operation("vx.render", alias: "vx", request: true),
     operation("fs.read", request: false, directory: true),
     operation("fs.write", request: false, directory: true),
     operation("fs.read_dir", request: false, directory: true),

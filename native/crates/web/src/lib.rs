@@ -9,6 +9,7 @@ mod response;
 mod router;
 mod schema;
 mod vx;
+pub use vx::grant_vx_renderer;
 
 use anyhow::{Context as _, Result, bail, ensure};
 use bytes::Bytes;

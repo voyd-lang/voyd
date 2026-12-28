@@ -1,0 +1,5 @@
+obj Html<T> { item: T }
+
+fn Wrong() -> Html<i32> = Html<i32> { item: 1 }
+
+pub fn main() -> Html<i32> = <Wrong />

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Breaking change** — [VX components](packages/vx-dom/README.md#components) use UpperCamelCase functions. Remove `@element`, rename custom functions and tags to match, and update direct builder calls such as `vx_button` to `HtmlButton`. Standard tags like `<button>` still work. Import `pkg::markdown::Markdown` for `<Markdown />`. Use `std::vx::render_static` with `--grant vx` to produce HTML in Voyd.
+
 - The [Voyd compiler](packages/compiler/README.md) now builds itself from a pinned Wasm seed. Migrate `@voyd-lang/compiler` clients to [the SDK](packages/sdk/README.md#migrating-tools). The CLI, playground and editor use the same language implementation. Use Node 26 and npm 11 for development.
 - The [new language reference](packages/reference/docs/language.md) describes the syntax and semantics used by the SDK, compiler, browser playground and editor.
 - [Collection APIs](packages/std/README.md#indexed-collections) now distinguish optional reads with `array[i]` from checked reads that panic with `array.at(i)`. Call methods directly on `FixedArray` instead of importing `std::fixed_array::fns`. Both `Array` and `Dict` accept a [capacity estimate](packages/std/README.md#reserving-space).

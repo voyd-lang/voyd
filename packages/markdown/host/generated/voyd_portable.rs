@@ -28,6 +28,33 @@ interface renderer {
 
 world voyd-provider {
   export renderer;
+  export voyd:markdown/frontmatter@1.0.0;
+}
+
+package voyd:markdown@1.0.0 {
+interface frontmatter {
+  record dto2 {
+    json: string,
+    body: string,
+  }
+  record dto1-payload1 {
+    value: dto2,
+  }
+  record dto3 {
+    code: string,
+    message: string,
+    line: s32,
+    column: s32,
+  }
+  record dto1-payload2 {
+    error: dto3,
+  }
+  variant dto1 {
+    ok(dto1-payload1),
+    err(dto1-payload2),
+  }
+  split-frontmatter: func(arg0: string) -> result<dto1, string>;
+}
 }
 "#,
     world: "voyd-provider",
@@ -42,7 +69,7 @@ thread_local! {
     static IMPLEMENTATION: super::Bindings = crate::adapter();
 }
 
-use exports::voyd::markdown::renderer as api0;
+use exports::voyd::markdown2_0_0::renderer as api0;
 
 impl api0::Guest for Provider {
     fn to_static(arg0: String) -> Result<Vec<api0::Dto1>, String> {
@@ -77,6 +104,56 @@ impl From<super::ToStaticResultItemElementAttrs> for api0::Dto2 {
 impl From<api0::Dto2> for super::ToStaticResultItemElementAttrs {
     fn from(value: api0::Dto2) -> Self {
         Self { title: value.title, href: value.href, class: value.class, start: value.start, align: value.align, checked: value.checked }
+    }
+}
+
+use exports::voyd::markdown1_0_0::frontmatter as api1;
+
+impl api1::Guest for Provider {
+    fn split_frontmatter(arg0: String) -> Result<api1::Dto1, String> {
+        IMPLEMENTATION.with(|provider| provider.split_frontmatter(arg0).map(|value| value.into()).map_err(|error| format!("{error:#}")))
+    }
+}
+
+impl From<super::SplitFrontmatterResult> for api1::Dto1 {
+    fn from(value: super::SplitFrontmatterResult) -> Self {
+        match value {
+            super::SplitFrontmatterResult::Ok { value: field0 } => Self::Ok(api1::Dto1Payload1 { value: field0.into() }),
+            super::SplitFrontmatterResult::Err { error: field0 } => Self::Err(api1::Dto1Payload2 { error: field0.into() }),
+        }
+    }
+}
+
+impl From<api1::Dto1> for super::SplitFrontmatterResult {
+    fn from(value: api1::Dto1) -> Self {
+        match value {
+            api1::Dto1::Ok(api1::Dto1Payload1 { value: field0 }) => Self::Ok { value: field0.into() },
+            api1::Dto1::Err(api1::Dto1Payload2 { error: field0 }) => Self::Err { error: field0.into() },
+        }
+    }
+}
+
+impl From<super::SplitFrontmatterResultOkValue> for api1::Dto2 {
+    fn from(value: super::SplitFrontmatterResultOkValue) -> Self {
+        Self { json: value.json, body: value.body }
+    }
+}
+
+impl From<api1::Dto2> for super::SplitFrontmatterResultOkValue {
+    fn from(value: api1::Dto2) -> Self {
+        Self { json: value.json, body: value.body }
+    }
+}
+
+impl From<super::SplitFrontmatterResultErrError> for api1::Dto3 {
+    fn from(value: super::SplitFrontmatterResultErrError) -> Self {
+        Self { code: value.code, message: value.message, line: value.line, column: value.column }
+    }
+}
+
+impl From<api1::Dto3> for super::SplitFrontmatterResultErrError {
+    fn from(value: api1::Dto3) -> Self {
+        Self { code: value.code, message: value.message, line: value.line, column: value.column }
     }
 }
 

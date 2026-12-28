@@ -86,6 +86,10 @@ function notices(packages) {
     const files = readdirSync(directory).filter((name) =>
       /^license(?:-mit|-unicode)?$/i.test(name),
     );
+    // Saphyr's top-level LICENSE points to both authors' notices.
+    if (pkg.name === "saphyr-parser") {
+      files.push(".licenses/ChenYuheng-MIT", ".licenses/Ethiraric-MIT");
+    }
     assert(
       files.length && /MIT|Unicode-3.0|^Zlib$/.test(pkg.license),
       `Review ${pkg.name}'s license`,

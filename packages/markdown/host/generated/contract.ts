@@ -5,6 +5,10 @@ export const contract = {
   "packageName": "@voyd-lang/markdown",
   "interfaces": [
     {
+      "interfaceId": "voyd:markdown/frontmatter@1",
+      "fingerprint": "5cb010fb56b19547"
+    },
+    {
       "interfaceId": "voyd:markdown/renderer@2",
       "fingerprint": "87878204c3db4b80"
     }
@@ -105,6 +109,84 @@ export const contract = {
             }
           ]
         }
+      }
+    },
+    {
+      "kind": "sync",
+      "interfaceId": "voyd:markdown/frontmatter@1",
+      "functionName": "split_frontmatter",
+      "capabilities": [],
+      "params": [
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "record",
+                  "fields": [
+                    {
+                      "name": "json",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    },
+                    {
+                      "name": "body",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "record",
+                  "fields": [
+                    {
+                      "name": "code",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    },
+                    {
+                      "name": "message",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    },
+                    {
+                      "name": "line",
+                      "schema": {
+                        "kind": "i32"
+                      }
+                    },
+                    {
+                      "name": "column",
+                      "schema": {
+                        "kind": "i32"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
       }
     }
   ]

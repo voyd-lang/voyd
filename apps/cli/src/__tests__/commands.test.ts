@@ -6,9 +6,8 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrap } from "../bootstrap.js";
@@ -250,10 +249,20 @@ describe("CLI filesystem contracts", () => {
 
     const modules = join(target, "node_modules");
     await mkdir(join(modules, "@voyd-lang"), { recursive: true });
-    const vite = dirname(
-      createRequire(import.meta.url).resolve("vite/package.json"),
-    );
-    await symlink(vite, join(modules, "vite"), "junction");
+    await mkdir(join(modules, "@tailwindcss"));
+    for (const name of [
+      "vite",
+      "@tailwindcss/vite",
+      "@tailwindcss/typography",
+      "tailwindcss",
+    ]) {
+      const source = join(
+        import.meta.dirname,
+        "../../../../node_modules",
+        name,
+      );
+      await symlink(source, join(modules, name), "junction");
+    }
     for (const name of ["@voyd-lang/sdk", "@voyd-lang/vx-dom"]) {
       await symlink(
         fileURLToPath(pkg.devDependencies[name]),
@@ -269,6 +278,13 @@ describe("CLI filesystem contracts", () => {
     });
     try {
       const client = server.environments.client.pluginContainer;
+      const style = join(target, "style.css");
+      const css = await client.transform(
+        await readFile(style, "utf8"),
+        style + "?direct",
+      );
+      expect(css?.code).toContain(".tabular-nums");
+      expect(css?.code).toContain(".prose");
       const entry = join(target, "client.js");
       const sdk = await client.resolveId("@voyd-lang/sdk/js-host", entry);
       const vx = await client.resolveId("@voyd-lang/vx-dom/browser", entry);
@@ -290,14 +306,18 @@ describe("CLI filesystem contracts", () => {
       "@voyd-lang/cli",
       "@voyd-lang/sdk",
       "@voyd-lang/vx-dom",
+      "tailwindcss",
+      "@tailwindcss/vite",
+      "@tailwindcss/typography",
     ]) {
       expect(pkg.devDependencies[name]).toMatch(/^\^/);
     }
-    for (const name of [".npmrc", "vite.config.js"]) {
-      await expect(readFile(join(target, name))).rejects.toMatchObject({
-        code: "ENOENT",
-      });
-    }
+    await expect(readFile(join(target, ".npmrc"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    const config = await readFile(join(target, "vite.config.js"), "utf8");
+    expect(config).not.toContain("voyd-source");
+    expect(config).toContain("tailwindcss()");
   });
 
   it("never follows a symlink into another project even when replacing starter files", async () => {

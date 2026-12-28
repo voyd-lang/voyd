@@ -14,7 +14,7 @@ use wire::{ExecutionLimits, Grant, Policy, Request, Selection};
 
 #[derive(Args)]
 pub struct Permissions {
-    /// Grant output, input, time, time.sleep, fs.read_dir:<dir>, fs.read:<dir>,
+    /// Grant output, input, vx, time, time.sleep, fs.read_dir:<dir>, fs.read:<dir>,
     /// fs.create_dir:<dir>, fs.write:<dir>, adapter:<id> or external:<id>::<method>.
     #[arg(long)]
     grant: Vec<String>,
@@ -366,6 +366,7 @@ impl Host<'_> {
                             self.standard.write_to(std::io::stderr())?
                         }
                         "voyd.std.output.write" => self.standard.output()?,
+                        "voyd.std.vx.render" => voyd_web::grant_vx_renderer(&mut self.standard)?,
                         _ => self.standard.clock()?,
                     }
                 }
