@@ -23,11 +23,16 @@ const { values, positionals } = parseArgs({
   options: {
     samples: { type: "string", default: "7" },
     native: { type: "boolean" },
+    memory: { type: "boolean" },
     output: { type: "string" },
   },
 });
 const count = Number(values.samples);
 assert(Number.isSafeInteger(count) && count >= 1);
+assert(
+  !(values.memory && values.native),
+  "Measure Node process memory separately",
+);
 const projects = positionals.map((p) => resolve(p));
 assert(projects.length, "Provide a freshly installed vx-static directory");
 assert(process.env.npm_execpath, "Use npm run bench:vx:build");
@@ -77,6 +82,19 @@ try {
             assert.equal(text, stylesheet);
           }
         };
+        if (values.memory) {
+          // The preload changes process startup. Keep these observations out
+          // of the timings and check the generated files just as strictly.
+          for (const script of old ? ["build"] : ["build", "releaseBuild"]) {
+            rmSync(dist, { recursive: true, force: true });
+            const peaks = buildMemory(copy, script);
+            verify(true);
+            if (round > 0)
+              for (const [role, kb] of peaks)
+                (times[script + "/" + role] ??= []).push(kb);
+          }
+          continue;
+        }
         npm("compile");
         time("css", process.execPath, [
           join(copy, "node_modules/vite/bin/vite.js"),
@@ -118,9 +136,10 @@ try {
         project: dir,
         old,
         samples: count,
-        bytes: statSync(join(copy, "app.wasm")).size,
         sha256: expected,
-        ...timings,
+        ...(values.memory
+          ? { peakRssKiB: timings }
+          : { bytes: statSync(join(copy, "app.wasm")).size, ...timings }),
       });
     }
     console.log(JSON.stringify(reports.slice(-copies.length)));
@@ -129,6 +148,31 @@ try {
     writeFileSync(values.output, JSON.stringify(reports, null, 2) + "\n");
 } finally {
   rmSync(temp, { recursive: true, force: true });
+}
+
+// Record one high-water mark per Node process. For multiple invocations of
+// the same executable (such as npm) take the largest, never a sum of peaks.
+function buildMemory(copy, script) {
+  const dir = mkdtempSync(join(temp, "rss-"));
+  const hook = new URL("./vx-static-rss.mjs", import.meta.url);
+  execFileSync(process.execPath, [process.env.npm_execpath, "run", script], {
+    cwd: copy,
+    stdio: "pipe",
+    env: {
+      ...process.env,
+      VOYD_STATIC_RSS: dir,
+      NODE_OPTIONS: [process.env.NODE_OPTIONS, "--import=" + hook.href]
+        .filter(Boolean)
+        .join(" "),
+    },
+  });
+  const peaks = new Map();
+  for (const file of readdirSync(dir)) {
+    const { role, kb } = JSON.parse(readFileSync(join(dir, file), "utf8"));
+    peaks.set(role, Math.max(kb, peaks.get(role) ?? 0));
+  }
+  assert(peaks.size > 1, "Expected the build and its subprocesses");
+  return peaks;
 }
 
 function prepare(dir, copy, pages) {

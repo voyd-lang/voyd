@@ -57,6 +57,15 @@ npm -w @voyd-lang/performance-tests run bench:vx:build -- \
 
 The benchmark alternates project order after one warmup. It times complete `npm run compile`, Vite-only and `npm run build` processes independently. An additional candidate build uses `--opt` to match the original release setting. The optional native time runs the compiled generator, including Wasmtime startup and writes, without CSS. Each build checks the route set, HTML and stylesheet. The original shell loses only its newline indentation around the VX body for comparison. All bytes inside `main` are significant.
 
+Run a separate pass to measure Node process memory during both default production builds and the candidate with matching release optimization.
+
+```sh
+npm -w @voyd-lang/performance-tests run bench:vx:build -- \
+  --memory --samples 5 --output "$work/memory.json" "$work/old" "$work/new"
+```
+
+This pass loads a [small recorder](scripts/vx-static-rss.mjs) only in the build subprocesses. Each Node process reports its own peak RSS in KiB on exit. The report groups processes by the name of the entry script and takes the maximum per name for each build. It keeps the same warmup, alternating order and output checks. Peaks may occur at different times and cannot be added to obtain a simultaneous total.
+
 ## VX browser adapter
 
 Run `npm -w @voyd-lang/performance-tests run bench:vx`. One optimized program renders and reverses both a single button and 1,000 keyed buttons through the managed runner and the portable JavaScript-owned adapter. After two warm-ups it reports p50 and p95 for ten first renders and forty click-to-idle updates per mode and size. Compilation is excluded. The JSON byte count is a reproducible proxy for the presentation data, measured separately from latency. Happy DOM timings do not include browser layout, paint, networking or worker transfer.

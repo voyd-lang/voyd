@@ -156,18 +156,18 @@ The separate `fs::FileChanges` capability preserves file-only and directory-only
 
 ### Static rendering measurements
 
-We recorded the [baseline](../../apps/benchmarks/results/vx-static/before.json) at `c6c2a73ce7e0` before editing the renderer. The [paired report](../../apps/benchmarks/results/vx-static/README.md) compares the same modules with `ccafeb918e77` on an Apple M5 Ultra, Node 26.15.1 and Wasmtime 51.0.0. The [opt-in commands](../../tests/performance/README.md#static-vx-rendering-and-site-builds) verify output and alternate execution order. Each cell shows median / p95 milliseconds.
+We recorded the [baseline](../../apps/benchmarks/results/vx-static/before.json) at `c6c2a73ce7e0` before editing the renderer. The [paired report](../../apps/benchmarks/results/vx-static/README.md) compares the same modules with `08bf8f562a2d` on an Apple M5 Ultra, Node 26.15.1 and Wasmtime 51.0.0. The [opt-in commands](../../tests/performance/README.md#static-vx-rendering-and-site-builds) verify output and alternate execution order. Each cell shows median / p95 milliseconds.
 
 | Workload | Original | Pure rendering or new starter |
 | --- | ---: | ---: |
-| Node, typical article | 0.14 / 0.24 | 0.06 / 0.07 |
-| Node, 10,000 elements | 149.23 / 163.56 | 23.74 / 25.17 |
-| Wasmtime, 10,000 elements | 718.31 / 721.78 | 114.59 / 115.53 |
-| 1,000 pages from compiled Wasm, no CSS | 150.76 / 160.09 | 284.11 / 294.43 |
-| 1,000 pages, full npm build with Binaryen | 1,966.53 / 2,004.65 | 2,069.06 / 2,131.67 |
-| 1,000 pages, full npm build with each starter's defaults | 1,966.53 / 2,004.65 | 761.56 / 782.94 |
+| Node, typical article | 0.14 / 0.23 | 0.06 / 0.07 |
+| Node, 10,000 elements | 148.16 / 160.48 | 23.63 / 32.05 |
+| Wasmtime, 10,000 elements | 726.61 / 728.82 | 125.21 / 128.00 |
+| 1,000 pages from compiled Wasm, no CSS | 153.04 / 160.19 | 277.08 / 287.49 |
+| 1,000 pages, full npm build with Binaryen | 1,964.69 / 2,038.77 | 2,075.55 / 2,107.98 |
+| 1,000 pages, full npm build with each starter's defaults | 1,964.69 / 2,038.77 | 772.71 / 782.79 |
 
-The optimized fragment module grew from 207,747 to 291,115 bytes. Cold Node latency for a paragraph rose from 5.87 to 7.09 ms. At 10,000 rows the old grant sent about 2.08 MB of JSON and returned 721 KB of HTML. Direct rendering removes both transfers. The starter previously used a separate path, exporting typed trees to JavaScript. In the new generator, publishing and checking files took 227 ms of the 284 ms median for 1,000 pages. A rebuild with unchanged content wrote zero bytes. The default build is faster primarily because a one-time generator run can skip Binaryen. The browser receives only the generated pages, CSS and assets.
+The optimized fragment module grew from 207,747 to 331,904 bytes. Cold Node latency for a paragraph rose from 5.88 to 7.15 ms. At 10,000 rows the old grant sent about 2.08 MB of JSON and returned 721 KB of HTML. Direct rendering removes both transfers. The starter previously used a separate path, exporting typed trees to JavaScript. In the new generator, publishing and checking files took 219 ms of the 277 ms median for 1,000 pages. A rebuild with unchanged content wrote zero bytes. The default build is faster primarily because a one-time generator run can skip Binaryen. The browser receives only the generated pages, CSS and assets.
 
 ### Measurements
 
