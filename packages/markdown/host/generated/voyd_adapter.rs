@@ -18,6 +18,8 @@ use anyhow::Result;
 pub trait Adapter: 'static {
     #[doc = "voyd:markdown/renderer@2::to_static"]
     fn to_static(&self, arg0: String) -> Result<Vec<ToStaticResultItem>>;
+    #[doc = "voyd:markdown/frontmatter@1::split_frontmatter"]
+    fn split_frontmatter(&self, arg0: String) -> Result<SplitFrontmatterResult>;
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -34,4 +36,24 @@ pub struct ToStaticResultItemElementAttrs {
 pub enum ToStaticResultItem {
     Text { value: String },
     Element { tag: String, attrs: ToStaticResultItemElementAttrs, child_count: i32 },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SplitFrontmatterResultOkValue {
+    pub json: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SplitFrontmatterResultErrError {
+    pub code: String,
+    pub message: String,
+    pub line: i32,
+    pub column: i32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum SplitFrontmatterResult {
+    Ok { value: SplitFrontmatterResultOkValue },
+    Err { error: SplitFrontmatterResultErrError },
 }

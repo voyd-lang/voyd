@@ -46,6 +46,7 @@
     "adapter": {
       "abi": 1,
       "interfaces": [
+        "voyd:markdown/frontmatter@1",
         "voyd:markdown/renderer@2"
       ],
       "browser": "./adapter",

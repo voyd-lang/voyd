@@ -177,6 +177,58 @@ impl Wire for ToStaticResultItem {
     }
 }
 
+impl Wire for SplitFrontmatterResultOkValue {
+    fn read(v: &Value) -> Result<Self> {
+        anyhow::ensure!(v.is_object(), "Expected SplitFrontmatterResultOkValue");
+        Ok(Self { json: field(v, "json")?, body: field(v, "body")? })
+    }
+    fn write(self) -> Value {
+        let mut out = serde_json::Map::new();
+        out.insert("json".into(), self.json.write());
+        out.insert("body".into(), self.body.write());
+        Value::Object(out)
+    }
+}
+
+impl Wire for SplitFrontmatterResultErrError {
+    fn read(v: &Value) -> Result<Self> {
+        anyhow::ensure!(v.is_object(), "Expected SplitFrontmatterResultErrError");
+        Ok(Self { code: field(v, "code")?, message: field(v, "message")?, line: field(v, "line")?, column: field(v, "column")? })
+    }
+    fn write(self) -> Value {
+        let mut out = serde_json::Map::new();
+        out.insert("code".into(), self.code.write());
+        out.insert("message".into(), self.message.write());
+        out.insert("line".into(), self.line.write());
+        out.insert("column".into(), self.column.write());
+        Value::Object(out)
+    }
+}
+
+impl Wire for SplitFrontmatterResult {
+    fn read(v: &Value) -> Result<Self> {
+        match v["$variant"].as_str() {
+            Some("Ok") => Ok(Self::Ok { value: field(v, "value")? }),
+            Some("Err") => Ok(Self::Err { error: field(v, "error")? }),
+            _ => anyhow::bail!("Invalid SplitFrontmatterResult variant"),
+        }
+    }
+    fn write(self) -> Value {
+        let mut out = serde_json::Map::new();
+        match self {
+            Self::Ok { value: field0 } => {
+                out.insert("$variant".into(), Value::from("Ok"));
+                out.insert("value".into(), field0.write());
+            }
+            Self::Err { error: field0 } => {
+                out.insert("$variant".into(), Value::from("Err"));
+                out.insert("error".into(), field0.write());
+            }
+        }
+        Value::Object(out)
+    }
+}
+
 pub fn bind(provider: impl Adapter) -> Bindings {
     let provider = std::rc::Rc::new(provider);
     let mut bindings = Bindings {
@@ -189,6 +241,13 @@ pub fn bind(provider: impl Adapter) -> Bindings {
         bindings.sync.push(("voyd:markdown/renderer@2", "to_static", Box::new(move |args| {
             anyhow::ensure!(args.len() == 1, "Unexpected argument count");
             Ok(Adapter::to_static(provider.as_ref(), Wire::read(&args[0])?)?.write())
+        })));
+    }
+    {
+        let provider = provider.clone();
+        bindings.sync.push(("voyd:markdown/frontmatter@1", "split_frontmatter", Box::new(move |args| {
+            anyhow::ensure!(args.len() == 1, "Unexpected argument count");
+            Ok(Adapter::split_frontmatter(provider.as_ref(), Wire::read(&args[0])?)?.write())
         })));
     }
     bindings
