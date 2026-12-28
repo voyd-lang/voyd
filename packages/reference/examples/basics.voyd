@@ -31,6 +31,14 @@ test "converting a number":
   assert(wide == 42i64)
 // #endregion
 
+test "continuing a chain":
+  // #region chain
+  let name = "Hello, Voyd"
+    .slice(bytes: 7, len: 4)
+    .to_string()
+  assert(name == "Voyd")
+  // #endregion
+
 test "interpolation":
   // #region interpolation
   let name = "Ada"

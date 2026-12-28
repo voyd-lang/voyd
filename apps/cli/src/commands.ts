@@ -191,7 +191,10 @@ export function createCli(): Command {
         .choices(["json", "html"])
         .default("html"),
     )
-    .option("--out <path>", "output file (default docs.html or docs.json)")
+    .option(
+      "--out <path>",
+      "entry file (default docs.html or docs.json). HTML writes sibling module pages",
+    )
     .option("--namespace <name>", "display this namespace instead of src")
     .action(async (path, options) => {
       const { document } = await import("./execute.js");

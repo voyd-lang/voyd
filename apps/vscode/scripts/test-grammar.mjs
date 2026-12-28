@@ -117,6 +117,20 @@ const config = JSON.parse(
     "utf8",
   ),
 );
+function splitIndent(before, after) {
+  return config.onEnterRules.find(
+    ({ beforeText, afterText }) =>
+      new RegExp(beforeText).test(before) && new RegExp(afterText).test(after),
+  )?.action.indent;
+}
+assert.equal(splitIndent("  let title = post", ".title"), "indent");
+assert.equal(splitIndent("  posts[0]", "?.title"), "indent");
+assert.equal(splitIndent("    .slice()", ".to_string()"), undefined);
+assert.equal(splitIndent("    ?.author", "?.name"), undefined);
+assert.equal(splitIndent("  // post", ".title"), undefined);
+assert.equal(splitIndent("  1", "..5"), undefined);
+assert.equal(splitIndent("  1", ".5"), undefined);
+
 const indents = new RegExp(config.indentationRules.increaseIndentPattern);
 for (const header of [
   "fn count() -> i32",
@@ -136,6 +150,8 @@ for (const line of [
   "fn sum() -> i32 = left()",
   "fn twice(n: i32) = n * 2",
   "  // head:",
+  "    .slice(bytes: 0, len: 2)",
+  "    ?.title",
 ]) {
   assert.ok(!indents.test(line), line);
 }

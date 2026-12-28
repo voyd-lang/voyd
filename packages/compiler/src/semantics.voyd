@@ -43,7 +43,7 @@ use src::patterns::match_cases
 use src::reachable::reachable
 use src::source::{ Span, decimal }
 use src::specializations::specializations
-use src::tree::{ Expr, attribute, has_attribute, node }
+use src::tree::{ Decl, Expr, attribute, has_attribute, node }
 use src::type_identity::same_type
 use src::type_text::type_text
 use src::types::{
@@ -78,32 +78,39 @@ pub fn signatures(~w: World, { include_tests: bool, all_tests: bool }) -> Interf
   validate(~w)
   if w.types.diagnostics.len() == 0:
     validate_types(~w.types)
+  if not w.types.diagnostics.is_empty():
+    return public_api(~w)
+  let initial = w
   let unbound = Dict<String, String>()
-  var i = 0
+  var i = -1
   for d in graph.declarations:
-    if w.types.diagnostics.len() > 0:
-      break
-    if d.kind is DeclKind::Function and d.generics.names.len() == 0 and not graph.trusted.contains(d.module):
-      register(~w, declaration_id(i), bindings: unbound)
-    if d.kind is DeclKind::Constant and not graph.trusted.contains(d.module):
-      register(~w, declaration_id(i), bindings: unbound)
-    if d.kind is DeclKind::Test and not graph.trusted.contains(d.module):
-      // Test selection only controls which entries survive reachability.
-      // A regular check must still diagnose errors in unselected bodies.
-      var exports = Array<String>()
-      if include_tests and (d.module == graph.entry or all_tests):
-        let entry = "$test." + decimal(w.tests.len())
-        w.tests.push(TestInfo { title: d.name, entry, span: d.span })
-        exports.push(entry)
-      register(~w, declaration_id(i), bindings: unbound, exports: exports)
-
     i += 1
+    if not concrete_body(graph, d):
+      continue
+    // Test selection only controls which entries survive reachability.
+    // A regular check must still diagnose errors in unselected bodies.
+    var exports = Array<String>()
+    if d.kind is DeclKind::Test and include_tests and (d.module == graph.entry or all_tests):
+      let entry = "$test." + decimal(w.tests.len())
+      w.tests.push(TestInfo { title: d.name, entry, span: d.span })
+      exports.push(entry)
+    register(~w, declaration_id(i), bindings: unbound, exports: exports)
+    if not w.types.diagnostics.is_empty():
+      remaining_bodies(~w, initial)
+      break
   public_api(~w)
+
+fn concrete_body(graph: Graph, d: Decl) -> bool
+  not graph.trusted.contains(d.module) and (d.kind is DeclKind::Test | DeclKind::Constant or
+    (d.kind is DeclKind::Function and d.generics.names.is_empty()))
 
 pub fn checked_analysis(~w: World, api: Interfaces, {
   fold_literals: bool, replay: Array<Replacement> = [], previous?: Trace
 }) -> Analysis
+  let initial = w
   let verified = check_program(~w, [], replay: replay, previous: previous)
+  if initial.types.diagnostics.is_empty() and not w.types.diagnostics.is_empty():
+    remaining_bodies(~w, initial)
   if w.trace.enabled and (w.types.diagnostics.is_empty() or not verified.is_empty()):
     for i in 0..<w.targets.len():
       if w.targets.at(i).decl.generics.names.is_empty():
@@ -120,6 +127,11 @@ pub fn checked_analysis(~w: World, api: Interfaces, {
       recovery.types.diagnostics = []
       check_templates(~recovery, verified, only: issue.span)
       w.trace.rows = recovery.trace.rows
+  // Restore deferred import errors before warnings, reachability or cache publication.
+  var issues = w.types.graph.import_errors
+  if not issues.is_empty():
+    issues.extend(w.types.diagnostics)
+    w.types.diagnostics = issues
   if w.trace.enabled:
     // The editor needs the checked queue for dependency analysis, but
     // no pruned exports, linked shapes or backend reachability analysis.
@@ -140,6 +152,29 @@ pub fn checked_analysis(~w: World, api: Interfaces, {
     w.types.diagnostics = key_warnings(w.types, w.functions)
     reachable(~view, externals: api.externals, fold_literals: fold_literals)
   Analysis { view, diagnostics: w.types.diagnostics, api, trace: w.trace }
+
+// An error can leave partial specializations, locals and inferred types.
+// Probe each unvisited declaration from the last clean snapshot. Register
+// on demand if the signature pass itself failed. Only diagnostics escape,
+// so inspection and replay still see the original checked prefix.
+fn remaining_bodies(~w: World, initial: World) -> void
+  let graph = initial.types.graph
+  let unbound = Dict<String, String>()
+  var i = -1
+  for d in graph.declarations:
+    i += 1
+    if not concrete_body(graph, d):
+      continue
+    let slot = w.monomorphic[i] ?? -1
+    if slot >= 0 and w.targets.at(slot).state != 0:
+      continue
+    var trial = initial
+    let target = register(~trial, declaration_id(i), bindings: unbound)
+    if trial.types.diagnostics.is_empty():
+      check_target(~trial, target)
+    for issue in trial.types.diagnostics:
+      if not w.types.diagnostics.contains(issue):
+        w.types.diagnostics.push(issue)
 
 fn check_program(~w: World, verified: Array<Summary>, { replay: Array<Replacement> = [], previous?: Trace }) -> Array<Summary>
   var cursor = 0
@@ -191,6 +226,7 @@ fn check_program(~w: World, verified: Array<Summary>, { replay: Array<Replacemen
 // its own queue so no abstract witness or signature reaches Wasm codegen.
 fn check_templates(~w: World, verified: Array<Summary>, { only?: Span }) -> void
   let g = w.types.graph
+  var issues = Array<Issue>()
   var index = -1
   for d in g.declarations:
     index += 1
@@ -220,9 +256,8 @@ fn check_templates(~w: World, verified: Array<Summary>, { only?: Span }) -> void
         inferred_effects(~trial, probe.index, summaries: summaries)
       w.trace = trial.trace
       w.trace.template = -1
-    if trial.types.diagnostics.len() > 0:
-      w.types.diagnostics = trial.types.diagnostics
-      return
+    issues.extend(trial.types.diagnostics)
+  w.types.diagnostics = issues
 
 pub fn check_target(~w: World, id: FunctionId) -> String
   let index = id.index
@@ -477,6 +512,11 @@ fn bind_local(~w: World, ~b: Body, { e: Expr, mutable: bool, hint: String = "" }
   if row_spec(ty) != "":
     initial.limit = row_spec(ty)
   if initial.ty == "never":
+    // Preserve a simple binding for later statements after a bad initializer.
+    // A genuine diverging initializer still ends the block.
+    if not w.types.diagnostics.is_empty() and e.items.at(0).kind is ExprKind::Bind:
+      let declared = if ty == "" then: "never" else: ty
+      bind_pattern(~w, ~b, pattern: e.items.at(0), value: initial, ty: declared, mutable: mutable)
     return initial
   var declared = if ty == "" then: initial.ty else: ty
   if base_name(ty) == "#fn" and base_name(initial.ty) == "#fn":
@@ -544,6 +584,19 @@ fn check_block(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) ->
       else:
         check(~w, ~b, e: expr, want: want, discard: ignore, hint_only: discard and i == e.items.len())
       items.push(value)
+      if not w.types.diagnostics.is_empty():
+        // Probe later statements on a copy. Their bindings are useful to
+        // each other but cannot escape the failed block.
+        var trial = w
+        var locals = b
+        for j in i..<e.items.len():
+          trial.types.diagnostics = []
+          let last = j + 1 == e.items.len()
+          let next = check(~trial, ~locals, e: e.items.at(j), want: want, discard: discard or not last, hint_only: discard and last)
+          if trial.types.diagnostics.is_empty() and next.ty == "never":
+            break
+          w.types.diagnostics.extend(trial.types.diagnostics)
+        break
       if value.ty == "never":
         break
     sequence(items, e.span)

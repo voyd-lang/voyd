@@ -17,7 +17,8 @@ it("publishes versioned diagnostics, clears them on an incremental edit and answ
   const { child, client } = launch();
   const closed = once(child, "exit");
   const uri = "file:///voyd-editor-smoke/src/main.voyd";
-  const text = "pub fn main() -> i32\n  let total: i32 = false\n  total";
+  const text =
+    "pub fn main() -> i32\n  let total: i32 = false\n  total\nfn other() -> bool = 1";
   try {
     const { initialized, first } = await openDocument(client, uri, text);
     expect(initialized).toMatchObject({
@@ -30,12 +31,24 @@ it("publishes versioned diagnostics, clears them on an incremental edit and answ
     expect(first).toMatchObject({
       uri,
       version: 1,
-      diagnostics: [{ message: expect.stringContaining("i32") }],
+      diagnostics: [
+        {
+          message: expect.stringContaining("i32"),
+          range: { start: { line: 1 } },
+        },
+        {
+          message: expect.stringContaining("bool"),
+          range: { start: { line: 3 } },
+        },
+      ],
     });
     const updated = diagnostics(client);
     await client.sendNotification("textDocument/didChange", {
       textDocument: { uri, version: 2 },
-      contentChanges: [{ range: first.diagnostics[0]!.range, text: "7" }],
+      contentChanges: [
+        { range: first.diagnostics[1]!.range, text: "true" },
+        { range: first.diagnostics[0]!.range, text: "7" },
+      ],
     });
     expect(await updated).toMatchObject({ uri, version: 2, diagnostics: [] });
     const cursor = {

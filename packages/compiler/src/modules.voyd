@@ -22,8 +22,12 @@ pub obj Graph {
   names: Dict<String, Array<String>>, roots: Dict<String, String>,
   modules: Dict<String, bool>, docs: Dict<String, String>, extensions: Dict<String, bool>,
   no_prelude: Dict<String, bool>, trusted: Dict<String, bool>, prelude: Dict<String, String>,
-  diagnostics: Array<Issue>
+  // Missing selections leave the rest of the graph usable for checking.
+  diagnostics: Array<Issue>, import_errors: Array<Issue>
 }
+
+pub fn has_errors(g: Graph) -> bool
+  not g.diagnostics.is_empty() or not g.import_errors.is_empty()
 
 pub obj Resolver {
   graph: Graph, cache: ParseCache, files: Dict<String, SourceFile>, conflicts: Dict<String, bool>,
@@ -46,7 +50,7 @@ pub fn resolver(request: Request, library: Array<SourceFile>) -> Resolver
     entry, sources: [], declarations: [], nominals: [], type_symbols: Dict<String, i32>(), implementations: [], symbols: Dict<String, Array<i32>>(), methods: Dict<String, Array<i32>>(),
     imported: Dict<String, String>(), operations: Dict<String, Array<String>>(), names: Dict<String, Array<String>>(), roots: Dict<String, String>(),
     aliases: Dict<String, String>(), exported: Dict<String, bool>(), modules: Dict<String, bool>(), prelude: Dict<String, String>(),
-    docs: Dict<String, String>(), extensions: Dict<String, bool>(), no_prelude: Dict<String, bool>(), trusted: Dict<String, bool>(), diagnostics: []
+    docs: Dict<String, String>(), extensions: Dict<String, bool>(), no_prelude: Dict<String, bool>(), trusted: Dict<String, bool>(), diagnostics: [], import_errors: []
   }
   var state = Resolver {
     graph: g, cache: empty_cache(), files: Dict<String, SourceFile>(), conflicts: Dict<String, bool>(),
@@ -81,7 +85,7 @@ pub fn advance(~state: Resolver) -> Array<Reference>
   let current = state.queue
   state.queue = []
   for module in current:
-    if state.graph.modules.contains(module):
+    if state.graph.modules.contains(module) or state.cache.current.contains(module):
       continue
     if not state.files.contains(module):
       let span = origin(state.entry_file)
@@ -103,8 +107,8 @@ pub fn advance(~state: Resolver) -> Array<Reference>
     let syntax = module_syntax(~state.cache, input, module: module, root: root)
     let parsed = syntax.document.parsed
     if parsed.diagnostics.len() > 0:
-      state.graph.diagnostics = parsed.diagnostics
-      return []
+      state.graph.diagnostics.extend(parsed.diagnostics)
+      continue
     state.graph.modules[module] = true
     state.graph.docs[module] = parsed.doc
     if parsed.no_prelude:

@@ -9,6 +9,13 @@
     { "open": "'", "close": "'", "notIn": ["string", "comment"] }
   ],
   "surroundingPairs": [["{", "}"], ["[", "]"], ["(", ")"], ["\"", "\""], ["'", "'"]],
+  "onEnterRules": [
+    {
+      "beforeText": "^(?!\\s*\\??\\.)(?!.*//).*[^.\\s]$",
+      "afterText": "^\\??\\.(?![.\\d])",
+      "action": { "indent": "indent" }
+    }
+  ],
   "indentationRules": {
     "increaseIndentPattern": "^(?!\\s*//)\\s*(?:.*(?:[:=({\\[]|=>)|(?:(?:pub|priv)\\s+)?(?:resume\\s+)?fn\\s+(?!.*\\)[^=]*=).*\\)[^=]*|(?:pub\\s+)?(?:trait|union|impl|mod)\\b.*|(?:.*=\\s*)?(?:if|try(?:\\s+open)?|match\\s+.+|.+\\.match|with\\s+.+))\\s*(?://.*)?$",
     "decreaseIndentPattern": "^\\s*(?:[})\\]]|else\\s*:)"

@@ -3,7 +3,7 @@ use src::cursor::{
   extent, follows, identifier, indented, line_end, look, newline, report, same_line, take_head,
   unexpected
 }
-use src::diagnostics::DiagnosticCode
+use src::diagnostics::{ DiagnosticCode, Issue }
 use src::expressions::{ block, expression, line_or_block }
 use src::kinds::{ ContinuationMode, DeclKind, ExprKind }
 use src::lexer::{ Lexed, Token, TokenKind, lex }
@@ -148,6 +148,7 @@ fn declarations(~p: Cursor, input: SourceFile, {
   var checkpoints = points
   var trailing = Array<Checkpoint>()
   var next = tail.next
+  var errors = Array<Issue>()
   while not done(p):
     let first = current(p)
     if first.indent != 0:
@@ -172,9 +173,22 @@ fn declarations(~p: Cursor, input: SourceFile, {
         break
     if reused == 0 and not items.is_empty():
       checkpoints.push(Checkpoint { first, count: items.len() })
+    let count = items.len()
     declaration(~p, ~items, module: module)
     line_end(~p)
-  let parsed = Parsed { doc: prefix.doc, declarations: items, diagnostics: p.diagnostics, no_prelude: prefix.no_prelude }
+    if not p.diagnostics.is_empty():
+      errors.extend(p.diagnostics)
+      items.truncate(to: count)
+      // Discard the broken declaration and its nested layout. Resume only
+      // on a later line in column one, with no partial list or type state.
+      p.diagnostics = []
+      p.depth = 0
+      p.split = -1
+      p.positional = []
+      while not done(p) and (current(p).line == first.line or current(p).indent != 0 or not newline(p)):
+        advance(~p)
+  errors.extend(p.diagnostics)
+  let parsed = Parsed { doc: prefix.doc, declarations: items, diagnostics: errors, no_prelude: prefix.no_prelude }
   // Lexemes can be views into the original source. Restrict the next
   // restart and splice to the two regions from that same version so
   // successive edits retain at most two source buffers.

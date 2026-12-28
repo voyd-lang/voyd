@@ -1,3 +1,4 @@
+import { styleText } from "node:util";
 import { standardGrant } from "./policy.js";
 import { UnhandledCapabilityError } from "@voyd-lang/sdk/js-host";
 import { formatVoydStack } from "@voyd-lang/sdk";
@@ -84,7 +85,7 @@ export const reportError = (
         ? formatVoydStack(error, wasm)
         : (error.stack ?? String(error))
       : String(error);
-  console.error(span ? annotate(span, message, sources) : message);
+  console.error(span ? annotate(span, message, { sources }) : message);
   if (error instanceof UnhandledCapabilityError) {
     console.error(describeDenial(error, request));
   }
@@ -149,9 +150,11 @@ const printDiagnostics = (
   sources?: Sources,
 ): void => {
   const messages = new Set(
-    diagnostics.map(({ severity, code, message, span }) =>
-      annotate(span, `${severity} [${code}] ${message}`, sources),
-    ),
+    diagnostics.map(({ severity, code, message, span }) => {
+      const color = severity === "warning" ? "yellow" : "red";
+      const label = paint(color, `${severity} [${code}]`);
+      return annotate(span, `${label} ${message}`, { sources, color });
+    }),
   );
   for (const message of messages) console.error(message);
 };
@@ -173,10 +176,41 @@ export const locate = (span: Span, source: string) => {
   return { file: span.file, line, column, text, width };
 };
 
+const paint = (color: Parameters<typeof styleText>[0], text: string) =>
+  styleText(color, text, { stream: process.stderr });
+
+// A diagnostic may contain incomplete syntax. Match only tokens on the
+// displayed line, after measuring the original source span.
+function highlight(text: string) {
+  return text.replace(
+    /\/\/.*|"(?:\\.|[^"\\])*"?|'[^']*'?|[\p{L}_][\p{L}\p{N}_]*|\d[\w]*(?:\.\d[\w]*)?/gu,
+    (token, offset: number) => {
+      if (token.startsWith("//")) return paint("gray", token);
+      if (token.startsWith('"')) return paint("green", token);
+      if (/^(?:\d|true$|false$)/.test(token)) return paint("yellow", token);
+      if (
+        /^(?:fn|pub|priv|let|var|mod|use|as|obj|type|union|trait|impl|for|in|test|if|then|else|while|match|is|and|or|not|return|continue|break|try|with|finally|resume|tail|open|do)$/.test(
+          token,
+        )
+      )
+        return paint("magenta", token);
+      if (/^(?:[A-Z]|(?:bool|void|never|[iuf](?:32|64))$)/.test(token))
+        return paint("cyan", token);
+      if (/^(?:self|super|src|std|pkg)$/.test(token))
+        return paint("cyan", token);
+      if (text[offset + token.length] === "(") return paint("blue", token);
+      return token;
+    },
+  );
+}
+
 export const annotate = (
   span: Span,
   message: string,
-  sources?: Sources,
+  {
+    sources,
+    color = "red",
+  }: { sources?: Sources; color?: "red" | "yellow" } = {},
 ): string => {
   // A separately supplied Wasm module controls its metadata. Only read
   // source locations originating from the compiler invoked in this run.
@@ -191,7 +225,7 @@ export const annotate = (
   const padding = text.slice(0, column - 1).replace(/[^\t]/gu, " ");
   return [
     `${file}:${line}:${column} ${message}`,
-    gutter + text,
-    `${" ".repeat(gutter.length - 2)}| ${padding}${"^".repeat(width)}`,
+    paint("gray", gutter) + highlight(text),
+    `${" ".repeat(gutter.length - 2)}${paint("gray", "|")} ${padding}${paint(color, "^".repeat(width))}`,
   ].join("\n");
 };

@@ -2463,6 +2463,58 @@
       ]
     },
     {
+      "id": "modules.multiple-errors",
+      "entry": "cases/modules/multiple-errors/main.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "modules.multiple-errors.private",
+          "title": "a grouped import identifies a private function",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "hidden",
+            "mentions": ["src::library::hidden"],
+            "exact": true,
+            "single": true
+          }
+        },
+        {
+          "id": "modules.multiple-errors.missing",
+          "title": "the same group also identifies a missing selection",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "missing",
+            "mentions": ["src::library::missing"],
+            "exact": true,
+            "single": true
+          }
+        },
+        {
+          "id": "modules.multiple-errors.initializer",
+          "title": "missing imports leave unrelated statements checkable",
+          "expect": { "kind": "diagnostic", "code": "type", "at": "false", "single": true }
+        },
+        {
+          "id": "modules.multiple-errors.next-statement",
+          "title": "a second bad initializer in the same block is reported",
+          "expect": { "kind": "diagnostic", "code": "type", "at": "42", "single": true }
+        },
+        {
+          "id": "modules.multiple-errors.dependency",
+          "title": "an independent error in the imported file keeps its location",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "file": "cases/modules/multiple-errors/library.voyd",
+            "at": "wrong",
+            "single": true
+          }
+        }
+      ]
+    },
+    {
       "id": "modules.nested-facade",
       "entry": "cases/modules/operation-alias/pkg.voyd",
       "modes": ["debug", "optimized"],
@@ -3071,6 +3123,24 @@
           }
         },
         {
+          "id": "runtime.calls.multiline-chain",
+          "title": "aligned member access resumes after comments and a nested callback without repeating the receiver",
+          "entryName": "multiline_chain",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.calls.optional-chain",
+          "title": "leading optional calls skip arguments on a miss and bind before fallback",
+          "entryName": "optional_chain",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
           "id": "runtime.calls.copied-default",
           "title": "A saved function retains its own default after the original is reassigned",
           "entryName": "copied_default",
@@ -3177,6 +3247,24 @@
           "id": "runtime.inference.inferred-fields",
           "title": "generic aliases and nested variants infer fields from a single evaluation of a spread",
           "entryName": "inferred_fields",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.inference.variant-receiver",
+          "title": "a callback result supplies the error type missing from an inferred Ok receiver",
+          "entryName": "variant_receiver",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.inference.variant-overload",
+          "title": "a callback selects a compatible overload and completes a user-defined union alias",
+          "entryName": "variant_overload",
           "expect": {
             "kind": "equals",
             "value": 42
@@ -4559,6 +4647,57 @@
       ]
     },
     {
+      "id": "syntax.dedented-chain",
+      "entry": "cases/syntax/dedented-chain.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "syntax.dedented-chain.rejected",
+          "title": "a dot at the original indentation cannot continue a chain",
+          "expect": {
+            "kind": "diagnostic",
+            "at": ".byte_len",
+            "code": "parse",
+            "mentions": ["expression"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "syntax.indented-call",
+      "entry": "cases/syntax/indented-call.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "syntax.indented-call.rejected",
+          "title": "an indented argument list cannot start a call",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "(42i64)",
+            "code": "parse",
+            "mentions": ["indentation"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "syntax.unaligned-chain",
+      "entry": "cases/syntax/unaligned-chain.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "syntax.unaligned-chain.rejected",
+          "title": "successive leading dots must stay aligned",
+          "expect": {
+            "kind": "diagnostic",
+            "at": ".byte_len",
+            "code": "parse",
+            "mentions": ["indentation"]
+          }
+        }
+      ]
+    },
+    {
       "id": "syntax.split-signature",
       "entry": "cases/syntax/split-signature.voyd",
       "modes": ["debug", "optimized"],
@@ -5201,6 +5340,59 @@
             "code": "type",
             "at": "let second: Server<i32> = first",
             "mentions": ["Server", "Client"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.variant-before-never",
+      "entry": "cases/typing/variant-before-never.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.variant-before-never.rejected",
+          "title": "a later non-returning argument still requires a compatible receiver",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "r.consume(",
+            "mentions": ["Result<i32, String>", "Ok<bool>"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.variant-inference",
+      "entry": "cases/typing/variant-inference.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.variant-inference.rejected",
+          "title": "two success variants leave the error type unresolved at the call",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "r.and_then((n) => Ok { value: n + 1 })",
+            "exact": true,
+            "single": true,
+            "mentions": ["Cannot infer type argument E", "and_then", "receiver"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.variant-overload",
+      "entry": "cases/typing/variant-overload.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.variant-overload.rejected",
+          "title": "result context cannot break a tie when one overload still needs a type argument",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "overload",
+            "at": "r.pick((x) => x + 1)",
+            "mentions": ["Ambiguous call"]
           }
         }
       ]

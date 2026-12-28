@@ -454,6 +454,14 @@ The [CLI](https://github.com/voyd-lang/voyd/blob/main/apps/cli/README.md) uses t
   `{ entryPath, format: "html" }` or `{ entryPath, format: "json" }` and
   inspect `diagnostics` before publishing `content`. A directory entry
   selects `pkg.voyd` or `main.voyd` in that directory or its `src` child.
+  HTML is self-contained by default. Pass `htmlFileName: "index.html"` to
+  split it by module. Write `content` to that file and each `[name, html]`
+  in the returned `pages` map to a sibling file. Use a fresh directory
+  when publishing to avoid retaining pages for removed modules.
+  A member's optional `references` list identifies UTF-16 ranges in its
+  published signature. Each range has an inclusive `start` and exclusive
+  `end`. A `target` names a reachable public path. Ranges without a target
+  represent type parameters. Older compiler stages may omit references.
   Set `compiler` to a trusted Wasm stage path to override the packaged compiler.
 - `@voyd-lang/sdk/compiler` offers the [direct helpers](#migrating-tools).
   `@voyd-lang/sdk/js-host` exposes the Wasm host, clock implementations and

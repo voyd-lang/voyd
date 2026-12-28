@@ -4,7 +4,10 @@ import { loadSelfHostedCompiler } from "../selfhost.js";
 import { SourceError } from "../sources.js";
 import type { CompileOptions, Diagnostic } from "../shared.js";
 import type { DocumentationModel } from "./model.js";
-import { renderDocumentationHtml } from "./render-html.js";
+import {
+  renderDocumentationHtml,
+  renderDocumentationSite,
+} from "./render-html.js";
 
 export type DocumentationOutputFormat = "html" | "json";
 export type DocumentationOptions = Omit<CompileOptions, "entryPath"> & {
@@ -12,15 +15,19 @@ export type DocumentationOptions = Omit<CompileOptions, "entryPath"> & {
   format?: DocumentationOutputFormat;
   namespace?: string;
   compiler?: string;
+  /** Split HTML into an entry file and sibling module pages. */
+  htmlFileName?: string;
 };
 
 export const generateDocumentation = async ({
   entryPath,
   format = "html",
+  htmlFileName,
   namespace,
   ...options
 }: DocumentationOptions): Promise<{
   content: string;
+  pages: Map<string, string>;
   diagnostics: Diagnostic[];
   model: DocumentationModel;
   format: DocumentationOutputFormat;
@@ -30,15 +37,14 @@ export const generateDocumentation = async ({
     entryPath,
     namespace,
   });
-  return {
-    content:
-      format === "json"
-        ? renderDocumentationJson({ model })
-        : renderDocumentationHtml({ model }),
-    diagnostics,
-    model,
-    format,
-  };
+  const output =
+    format === "json"
+      ? {
+          content: renderDocumentationJson({ model }),
+          pages: new Map<string, string>(),
+        }
+      : renderDocumentationSite({ model, htmlFileName });
+  return { ...output, diagnostics, model, format };
 };
 
 const documentEntry = async ({

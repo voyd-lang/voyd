@@ -1,5 +1,12 @@
 //! Typed trees for static pages, managed views and data-only host adapters.
 //! A managed view keeps handlers in Voyd and sends the host a presentation.
+//!
+//! ## Msg
+//!
+//! `Msg` is the type parameter for messages your view sends to your app.
+//! You choose the type. For example, if your view returns `Html<Action>`,
+//! a button can send `Action::Save {}` through `on_click`. The app's
+//! `update` function receives that value when the user clicks the button.
 
 use std::vx::render
 use std::vx::events::{ Binding, EventOptions, InputEvent, KeyEvent, PointerEvent, SubmitEvent,

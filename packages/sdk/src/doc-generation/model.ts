@@ -22,6 +22,8 @@ export type DocumentationItem = DocumentationMember & {
 export type DocumentationMember = {
   name: string;
   signature: string;
+  /** UTF-16 ranges in the displayed signature. A type parameter has no public target. */
+  references?: { start: number; end: number; target?: string }[];
   documentation?: string;
   parameterDocs?: { name: string; documentation: string }[];
 };
