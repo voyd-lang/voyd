@@ -103,6 +103,18 @@ test "converting a number":
 
 A call such as `text.byte_len()` asks for the length of `text` in bytes. The value before the dot is the **receiver**. A label such as `bytes:` in `text.slice(bytes: 0, len: 2)` names an argument. See [Functions](#functions) for how to declare these operations.
 
+To split a chain across lines, start each continuation with `.` or `?.` exactly two spaces deeper than the line where the expression starts. Align all the dots, even if you leave blank lines or `//` comments between calls. The chain has the same precedence and evaluation order as on one line. For example, `?.` still skips the call and its arguments when the receiver is `None`.
+
+<!-- example: basics.voyd#chain -->
+```voyd
+let name = "Hello, Voyd"
+  .slice(bytes: 7, len: 4)
+  .to_string()
+assert(name == "Voyd")
+```
+
+Returning to the original indentation ends the chain. Inside a nested block, such as a `do` callback, indent a new chain relative to its own expression. To resume the outer chain after the callback, align the next dot with the call that opened the callback.
+
 ### Scalar types
 
 | Type | Example | Meaning |
