@@ -71,9 +71,6 @@ nav a { display: flex; align-items: center; gap: .6rem; padding: .38rem .7rem }
 .toc a.member { color: var(--dim); padding-left: 2.5rem }
 .toc a:is([aria-current],:hover) { color: var(--accent) }
 .toc a[aria-current] { border-color: var(--accent); box-shadow: inset 1px 0 var(--accent); font-weight: 600 }
-.intro { position: relative; isolation: isolate }
-.intro:has(.orbit) { padding-right: 30% }
-.orbit { position: absolute; z-index: -1; width: 32%; right: -1%; top: 50%; transform: translateY(-50%); color: var(--accent) }
 .path { color: var(--accent); font: 550 .9rem/1.4 var(--mono) }
 .path a:hover { text-decoration: underline }
 .path svg { width: 1rem }
@@ -132,8 +129,7 @@ input { min-width: 0; flex: 1; outline: none !important }
 }
 @media(max-width: 40rem) {
   .search { width: auto; padding: .5rem; background: none; border: 0 }
-  .search span, kbd, .orbit { display: none }
-  .intro:has(.orbit) { padding-right: 0 }
+  .search span, kbd { display: none }
   .label { font-size: .84rem; margin: 0; padding-left: .6rem }
   .row { gap: .7rem; align-items: start }
   .row > svg { margin-top: .3rem }

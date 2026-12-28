@@ -19,14 +19,3 @@ export const logo = `<svg aria-hidden="true" width="34" height="34" viewBox="0 0
 <circle cx="16" cy="16" r="7.4" fill="none" stroke="var(--paper)" stroke-width="2"/>
 <path d="M2 16a14 3.6 0 0 0 28 0c0-1.4-2.5-2.5-7-3.2L22.4 16a6.4 1 0 0 1-12.8 0L9 12.8C4.5 13.5 2 14.6 2 16Z"/>
 </g></svg>`;
-
-// A wireframe orbit for the package overview, drawn entirely offline.
-export const orbit = `<svg aria-hidden="true" class="orbit" viewBox="0 0 250 180">
-<g fill="none" stroke="currentColor" stroke-width=".9" transform="translate(133 90) rotate(-32)">
-${Array.from({ length: 46 }, (_, i) => {
-  const angle = (i * Math.PI) / 23;
-  return `<ellipse cx="${(71 * Math.cos(angle)).toFixed(2)}" cy="${(43 * Math.sin(angle)).toFixed(2)}" rx="32" ry="29" transform="rotate(${((angle * 180) / Math.PI).toFixed(2)} ${(71 * Math.cos(angle)).toFixed(2)} ${(43 * Math.sin(angle)).toFixed(2)})"/>`;
-}).join("")}
-</g>
-<path fill="currentColor" d="M42 24q1 9 9 10-8 1-9 10-1-9-9-10 8-1 9-10m164 97q1 12 12 13-11 1-12 13-1-12-12-13 11-1 12-13"/>
-<circle cx="60" cy="16" r="2" fill="currentColor"/><circle cx="228" cy="114" r="2" fill="currentColor"/></svg>`;

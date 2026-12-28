@@ -6,7 +6,7 @@ import type {
   DocumentationModel,
   ModuleDocumentationSection,
 } from "./model.js";
-import { icon, logo, orbit } from "./art.js";
+import { icon, logo } from "./art.js";
 import { navigation } from "./navigation.js";
 import { styles } from "./styles.js";
 
@@ -228,7 +228,7 @@ function renderModule({
       : `${icon("cube")} ${escape(mod.id)}`;
   return `<div class="page" id="${base}" data-path="${escape(mod.id)}">
     <div class="content">
-      <div class="intro">${position ? "" : orbit}<div class="path">${path}</div>
+      <div class="intro"><div class="path">${path}</div>
       <h1>${title}</h1>${introduction}</div>
       ${body}
     </div>
