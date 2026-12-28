@@ -276,6 +276,22 @@ export const eventTags = {
   dragleave: interactive,
   drop: interactive,
 };
+/** Shared by the typed Voyd constructors and the managed host validator. */
+export function eventFamily(tag: string, name: string) {
+  if (name.startsWith("key")) return "keyboard";
+  if (name.startsWith("drag") || name === "drop") return "drag";
+  if (name === "scroll" || name === "wheel" || name === "submit") return name;
+  if (/pointer|mouse|click|contextmenu/.test(name)) return "pointer";
+  if (
+    name === "input" ||
+    name === "change" ||
+    ((name === "focus" || name === "blur") &&
+      ["input", "select", "textarea"].includes(tag))
+  )
+    return "input";
+  return "fixed";
+}
+
 export const styleProperties = new Set([
   "display",
   "visibility",

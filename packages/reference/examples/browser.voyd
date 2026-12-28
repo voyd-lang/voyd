@@ -35,7 +35,7 @@ fn subscriptions(model: Model) -> Sub<Msg>
   ])
 
 fn link(path: String, title: String) -> View<Msg>
-  <a href={path} on_click={internal_link<Msg>(Msg::Visit { path })}>{title}</a>
+  <a href={path} internal={true} on_click={() => Msg::Visit { path }}>{title}</a>
 // #endregion
 
 // #region update
@@ -65,15 +65,14 @@ fn update(model: Model, msg: Msg) -> Model
 
 // #region form
 fn view(model: Model) -> View<Msg>
-  let save = submit_message<Msg>((form) => Msg::Save { filter: form.get("filter") ?? "all" },
-    options: options(prevent_default: true))
   <main>
     <nav>{link("/notes", "Notes")} {link("/archive", "Archive")}</nav>
     <h1 id="heading" tabindex={-1}>{model.path}</h1>
-    <form on_submit={save}>
+    <form on_submit={(form) => Msg::Save { filter: form.get("filter") ?? "all" }}
+      submit_options={options(prevent_default: true)}>
       <label html_for="filter">Show</label>
       <select id="filter" name="filter" value={model.filter}
-        on_change={input_message((e) => Msg::Choose { filter: e.value })}>
+        on_change={(e) => Msg::Choose { filter: e.value }}>
         <option value="all">All notes</option>
         <option value="starred">Starred notes</option>
       </select>
@@ -83,5 +82,5 @@ fn view(model: Model) -> View<Msg>
   </main>
 
 pub fn main(): (Ui, TaskRuntime, Navigation, Storage, Document) -> void
-  run_view(init: init, update: update, view: view, subscriptions: subscriptions)
+  run(init: init, update: update, view: view, subscriptions: subscriptions)
 // #endregion

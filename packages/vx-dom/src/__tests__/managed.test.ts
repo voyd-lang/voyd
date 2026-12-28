@@ -1,12 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from "vitest";
 import { createVxDomRenderer } from "../dom.js";
-import {
-  decodePresentation,
-  type Frame,
-  type Route,
-  type Source,
-} from "../managed/frame.js";
+import type { Frame, Source } from "../host.js";
+import { decodePresentation, type Route } from "../managed/frame.js";
 import { nativeEvents } from "../managed/input.js";
 import { createQueue } from "../managed/queue.js";
 import { createSubscriptions } from "../managed/subscriptions.js";

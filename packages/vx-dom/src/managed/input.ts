@@ -1,5 +1,6 @@
 import type { EventOptions } from "../events.js";
-import type { Route, Snapshot } from "./frame.js";
+import type { Snapshot } from "../host.js";
+import type { Route } from "./frame.js";
 import type { Queue } from "./queue.js";
 import { browserWindow } from "./platform.js";
 
@@ -41,6 +42,7 @@ export function nativeEvents(
           case "keyboard":
             data.keyboard = keyboard(event as KeyboardEvent);
             break;
+          case "link":
           case "pointer": {
             const e = event as PointerEvent;
             const rect = element.getBoundingClientRect();

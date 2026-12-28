@@ -865,11 +865,11 @@ use std::vx::all
 union Msg
   Save
   Cancel
-fn controls(saving: bool, title: String) -> Html<Msg>
+fn controls(saving: bool, title: String) -> std::vx::app::View<Msg>
   <section>
     <h2>{title}</h2>
-    <button disabled={saving} on_click={Msg::Save {}}>Save</button>
-    <button on_click={Msg::Cancel {}}>Cancel</button>
+    <button disabled={saving} on_click={() => Msg::Save {}}>Save</button>
+    <button on_click={() => Msg::Cancel {}}>Cancel</button>
   </section>
 pub fn main() -> i32
   let node = controls(false, "Edit")
@@ -879,8 +879,8 @@ pub fn main() -> i32
 use std::vx::all
 union Msg
   Save
-fn view() -> Html<Msg>
-  <button on_click={true}>Save</button> // error
+fn view() -> std::vx::app::View<Msg>
+  <button on_click={() => true}>Save</button> // error
 pub fn main() -> i32
   0`)
 

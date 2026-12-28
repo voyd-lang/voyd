@@ -28,7 +28,7 @@ fn init() -> Array<String>
 fn update(model: Array<String>, titles: Array<String>) -> Array<String>
   titles
 
-fn view(titles: Array<String>) -> Html<Array<String>>
+fn view(titles: Array<String>) -> View<Array<String>>
   let status = if titles.is_empty() then: "Loading" else: titles.join(separator: ", ")
   <p>{status}</p>
 

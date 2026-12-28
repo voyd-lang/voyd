@@ -25,7 +25,7 @@ fn editor(id: String, draft: Draft) -> View<Edit>
   <section key={id}>
     <label>{id}
       <input value={draft.text}
-        on_input={input_message((e) => Edit::Type { text: e.value })} />
+        on_input={(e) => Edit::Type { text: e.value }} />
     </label>
     <p>{draft.preview}</p>
   </section>
@@ -72,13 +72,13 @@ fn view(model: Model) -> View<Msg>
     children.push(map_view<Edit, Msg>(editor(id, draft),
       (event) => Msg::Editor { id, message: event }, scope: id))
   <main>
-    <button on_click={send<Msg>(Msg::Reverse {})}>Reverse</button>
-    <button on_click={send<Msg>(Msg::Toggle {})}>Toggle A</button>
+    <button on_click={() => Msg::Reverse {}}>Reverse</button>
+    <button on_click={() => Msg::Toggle {}}>Toggle A</button>
     {fragment(children)}
   </main>
 
 pub fn main(): (Ui, TaskRuntime, time::Time) -> void
-  run_view(init: init, update: update, view: view)
+  run(init: init, update: update, view: view)
 // #endregion
 
 test "a removed component starts fresh when it returns":

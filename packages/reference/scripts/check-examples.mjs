@@ -10,6 +10,7 @@ import { directory, files } from "./examples.mjs";
 
 const sdk = createSdk();
 const views = new Map([
+  ["picker.voyd", ["Selected: None", []]],
   ["counter.voyd", ["Count: 0", []]],
   ["notes.voyd", ["Try ferry or Garden", ["time"]]],
   ["notebook.voyd", ["Harbor", []]],

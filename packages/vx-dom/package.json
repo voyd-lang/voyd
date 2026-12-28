@@ -24,6 +24,12 @@
       "import": "./dist/browser.js",
       "default": "./dist/browser.js"
     },
+    "./host": {
+      "types": "./dist/host.d.ts",
+      "voyd-source": "./src/host.ts",
+      "import": "./dist/host.js",
+      "default": "./dist/host.js"
+    },
     "./server": {
       "types": "./dist/server.d.ts",
       "voyd-source": "./src/server.ts",

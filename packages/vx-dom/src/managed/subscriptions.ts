@@ -1,4 +1,5 @@
-import { sourceId, type Frame, type Snapshot, type Source } from "./frame.js";
+import type { Frame, Snapshot, Source } from "../host.js";
+import { sourceId } from "./frame.js";
 import { keyboard } from "./input.js";
 import { browserWindow, locationOf, type BrowserWindow } from "./platform.js";
 import type { Queue } from "./queue.js";

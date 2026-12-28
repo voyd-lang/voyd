@@ -8,7 +8,7 @@ import {
   type RunStats,
 } from "@voyd-lang/js-host";
 import { decodeVxSeed, type VxSeed } from "../payload.js";
-import { Ui } from "../browser.generated.js";
+import { Ui } from "../host.js";
 import { createVxDomRenderer } from "../dom.js";
 import type { HydrationMismatchHandler } from "../types.js";
 import { decodePresentation, type Route } from "./frame.js";

@@ -138,7 +138,17 @@ function visibleElements(analysis: ProjectAnalysis, definitions: Binding[]) {
     for (const name of tags) {
       const previous = elements.get(name);
       if (previous === undefined) elements.set(name, { fn, definition });
-      else if (previous?.fn !== fn) elements.set(name, null);
+      else if (
+        previous &&
+        previous.fn.element === fn.element &&
+        fn.element !== fn.name &&
+        previous.fn.span.file === fn.span.file
+      ) {
+        // Standard tags expose both a plain tree and a superset with typed
+        // handlers. Offer all labels once when the user starts the tag.
+        if (fn.params.length > previous.fn.params.length)
+          elements.set(name, { fn, definition });
+      } else if (previous?.fn !== fn) elements.set(name, null);
     }
   }
   return elements;

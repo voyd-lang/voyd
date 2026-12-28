@@ -1,5 +1,6 @@
 use std::vx::all
+use std::vx::app::View
 
-fn Save() = <button on_click={42}>Save</button>
+fn Save() = <button on_click={() => 42}>Save</button>
 
-pub fn main() -> Html<String> = <Save />
+pub fn main() -> View<String> = <Save />

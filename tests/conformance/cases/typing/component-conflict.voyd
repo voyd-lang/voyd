@@ -1,8 +1,9 @@
 use std::vx::all
+use std::vx::app::View
 
 fn Toolbar()
   <section>
     <p>Choose an action</p>
-    <button on_click={42}>Sort</button>
-    <button on_click={"new"}>Create</button>
+    <button on_click={() => 42}>Sort</button>
+    <button on_click={() => "new"}>Create</button>
   </section>

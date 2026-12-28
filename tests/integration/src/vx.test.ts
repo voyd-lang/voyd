@@ -26,8 +26,8 @@ pub fn view(model: Model) -> Html<Msg>
 fn controls(title: String, saving: bool) -> Html<Msg>
   <section>
     <h2>{title}</h2>
-    <button disabled={saving} on_click={Msg::Save {}}>Save</button>
-    <button on_click={Msg::Cancel {}}>Cancel</button>
+    {on<Msg>(<button disabled={saving}>Save</button>, event: "click", message: Msg::Save {})}
+    {on<Msg>(<button>Cancel</button>, event: "click", message: Msg::Cancel {})}
   </section>
 
 pub fn update(model: Model, message: Msg) -> Model
@@ -37,7 +37,7 @@ pub fn update(model: Model, message: Msg) -> Model
 
 pub fn checkbox(model: Model) -> Html<Msg>
   <label>
-    <input aria-label="Ready" type="checkbox" checked={model.saving} on_input={Msg::Save {}} />
+    {on<Msg>(<input aria-label="Ready" type="checkbox" checked={model.saving} />, event: "input", message: Msg::Save {})}
     {if model.saving then: <strong>Ready</strong> else: <em>Off</em>}
   </label>
 
@@ -166,7 +166,7 @@ use std::vx::all
 fn page(href: String) -> Html<String>
   <article>
     <a href={href} title={"A & B"}>{"<post>"}</a>
-    <button on_click={"private message"} disabled>Save</button>
+    {on<String>(<button disabled>Save</button>, event: "click", message: "private message")}
   </article>
 
 pub fn main(href: String): VxRenderer -> Result<String, String>
@@ -459,7 +459,7 @@ fn init() -> String
       Ok: "unexpected success"
   ""
 
-fn view(status: String) -> Html<String>
+fn view(status: String) -> View<String>
   <section><canvas id="pad" /><p>{status}</p></section>
 
 pub fn main(): (Ui, TaskRuntime, Canvas) -> void

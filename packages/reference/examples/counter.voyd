@@ -1,6 +1,6 @@
 use std::task::TaskRuntime
 use std::vx::all
-use std::vx::app::{ Ui, run }
+use std::vx::app::{ Ui, View, run }
 
 union Msg
   Add
@@ -13,12 +13,12 @@ fn update(count: i32, message: Msg) -> i32
     Add: count + 1
     Reset: 0
 
-fn view(count: i32) -> Html<Msg>
+fn view(count: i32) -> View<Msg>
   <section>
     <h2>Counter</h2>
     <p>{"Count: ${count}"}</p>
-    <button on_click={Msg::Add {}}>Add one</button>
-    <button disabled={count == 0} on_click={Msg::Reset {}}>Reset</button>
+    <button on_click={() => Msg::Add {}}>Add one</button>
+    <button disabled={count == 0} on_click={() => Msg::Reset {}}>Reset</button>
   </section>
 
 pub fn main(): (Ui, TaskRuntime) -> void

@@ -31,8 +31,8 @@ pub fn view(selection: Selection) -> Html<Selection>
           <p>After one loan <strong>{"${book.remaining}"}</strong></p>
         </section>
         <nav aria-label="Library">
-          <button disabled={not paris} on_click={Selection::London {}}>London</button>
-          <button disabled={paris} on_click={Selection::Paris {}}>Paris</button>
+          {on<Selection>(<button disabled={not paris}>London</button>, event: "click", message: Selection::London {})}
+          {on<Selection>(<button disabled={paris}>Paris</button>, event: "click", message: Selection::Paris {})}
         </nav>
         <footer><a href="/openapi.json">OpenAPI</a></footer>
       </main>

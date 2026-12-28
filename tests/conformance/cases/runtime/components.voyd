@@ -1,4 +1,5 @@
 use std::vx::all
+use std::vx::app::View
 use self::parts::{ Heading as Title, Panel }
 
 mod parts
@@ -39,12 +40,12 @@ fn Article({ title: String })
 fn Archive({ links: Array<Html<String>> })
   <main><p>Read</p><ul>{fragment(links)}</ul></main>
 
-fn Save() = <button on_click={42}>Save</button>
+fn Save() = <button on_click={() => 42}>Save</button>
 
 fn Toolbar()
   <section>
     <p>Pick a tool</p>
-    <div><button on_click={42}>Save</button></div>
+    <div><button on_click={() => 42}>Save</button></div>
   </section>
 
 fn Card<T>() -> Html<T>
@@ -53,7 +54,7 @@ fn Card<T>() -> Html<T>
 
 pub fn inferred_components() -> bool
   let journal: Html<String> = <Article title="Journal" />
-  let editor: Html<i32> = <main><Article title="Edit" /><Save /></main>
+  let editor: View<i32> = <main><Article title="Edit" /><Save /></main>
   let also_static: Html<void> = Article(title: "Static")
   var links = Array<Html<String>>()
   let item =
@@ -61,12 +62,14 @@ pub fn inferred_components() -> bool
   links.push(item)
   let archive = <Archive links={links} />
   let toolbar = <Toolbar />
-  let expected: Html<i32> = <section><p>Pick a tool</p><div><Save /></div></section>
-  assert(toolbar == expected)
+  let expected: View<i32> = <section><p>Pick a tool</p><div><Save /></div></section>
+  assert(without_events(toolbar) == without_events(expected))
+  let bare: Html<String> = <button />
+  assert(HtmlButton<String>(children: []) == bare)
   assert(Card<String>() == <a href="/">Hello</a>)
   assert(archive is Html::Element<String>)
   assert(journal == Article<String>(title: "Journal"))
   assert(also_static == Article<void>(title: "Static"))
   match editor
-    Element { children }: children.at(1) == Save()
+    Element { children }: without_events(children.at(1)) == without_events(Save())
     else: false

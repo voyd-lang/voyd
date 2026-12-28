@@ -1,7 +1,9 @@
-//! Typed HTML views. An event stores one value of the application's message type.
-//! The host can render the same value to HTML or reconcile it with a live DOM.
+//! Typed trees for static pages, managed views and data-only host adapters.
+//! A managed view keeps handlers in Voyd and sends the host a presentation.
 
 use std::json
+use std::vx::events::{ Binding, EventOptions, InputEvent, KeyEvent, PointerEvent, SubmitEvent,
+  WheelEvent, ScrollEvent, DragEvent, Snapshot, options }
 pub use std::vx::app
 pub use std::vx::browser
 pub use std::vx::canvas
@@ -24,7 +26,7 @@ pub obj VxEvent<Msg> {
   message: Msg
 }
 
-/// Input data for applications that opt into the third update argument.
+/// Control state for portable data exports and host snapshots.
 pub obj VxInput {
   event: String,
   value: String,
@@ -65,10 +67,26 @@ fn element<Msg>(tag: String, {
 }) -> Html<Msg>
   Html::Element { tag, attrs, children, events, key }
 
-fn listen<Msg>(~events: Array<VxEvent<Msg>>, event: String, message: Optional<Msg>) -> void
-  message.match
-    None: void
-    Some { value }: events.push(VxEvent<Msg> { event, message: value })
+// Keep event values in Voyd. The adapter supplies one snapshot on delivery.
+// Options must name a handler on this element, even when that handler ignores its event.
+fn listen<M, E>(~events: Array<VxEvent<Binding<M>>>, event: String, {
+  kind: String, handle: Optional<fn(E): () -> M>, flags: Optional<EventOptions>,
+  read: fn(Snapshot): () -> E
+}) -> void
+  match handle
+    None:
+      if flags is Some:
+        panic("Event options require on_" + event)
+    Some { value }:
+      let message = Binding<M> { kind, options: flags ?? options(), scope: "", decode: (data) => value(read(data)) }
+      events.push(VxEvent<Binding<M>> { event, message })
+
+fn read_input(data: Snapshot) -> InputEvent
+  InputEvent {
+    event: data.input.event, value: data.input.value, checked: data.input.checked,
+    input_type: data.input_type ?? "", control_type: data.control_type ?? "",
+    composing: data.composing ?? false
+  }
 
 /// A convenient result type for pages with no application messages.
 pub type PageHtml = Html<void>
@@ -205,53 +223,110 @@ pub obj VxAttrs {
   scope?: String
 }
 
-/// Build the `<section>` element.
+/// Build a `<section>` element.
 pub fn HtmlSection<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
   aria_expanded?: String, aria_controls?: String, aria_describedby?: String, aria_labelledby?: String,
   aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
   hidden?: bool, draggable?: bool,
-  on_keydown?: Msg, on_keyup?: Msg, on_focus?: Msg, on_blur?: Msg,
-  on_dblclick?: Msg, on_contextmenu?: Msg, on_mousedown?: Msg, on_mouseup?: Msg,
-  on_mousemove?: Msg, on_mouseenter?: Msg, on_mouseleave?: Msg, on_pointerdown?: Msg,
-  on_pointerup?: Msg, on_pointermove?: Msg, on_pointercancel?: Msg, on_pointerenter?: Msg,
-  on_pointerleave?: Msg, on_lostpointercapture?: Msg, on_wheel?: Msg, on_scroll?: Msg,
-  on_dragstart?: Msg, on_dragend?: Msg, on_dragover?: Msg, on_dragenter?: Msg,
-  on_dragleave?: Msg, on_drop?: Msg,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  var events = Array<VxEvent<Msg>>()
-  listen(~events, "keydown", on_keydown)
-  listen(~events, "keyup", on_keyup)
-  listen(~events, "focus", on_focus)
-  listen(~events, "blur", on_blur)
-  listen(~events, "dblclick", on_dblclick)
-  listen(~events, "contextmenu", on_contextmenu)
-  listen(~events, "mousedown", on_mousedown)
-  listen(~events, "mouseup", on_mouseup)
-  listen(~events, "mousemove", on_mousemove)
-  listen(~events, "mouseenter", on_mouseenter)
-  listen(~events, "mouseleave", on_mouseleave)
-  listen(~events, "pointerdown", on_pointerdown)
-  listen(~events, "pointerup", on_pointerup)
-  listen(~events, "pointermove", on_pointermove)
-  listen(~events, "pointercancel", on_pointercancel)
-  listen(~events, "pointerenter", on_pointerenter)
-  listen(~events, "pointerleave", on_pointerleave)
-  listen(~events, "lostpointercapture", on_lostpointercapture)
-  listen(~events, "wheel", on_wheel)
-  listen(~events, "scroll", on_scroll)
-  listen(~events, "dragstart", on_dragstart)
-  listen(~events, "dragend", on_dragend)
-  listen(~events, "dragover", on_dragover)
-  listen(~events, "dragenter", on_dragenter)
-  listen(~events, "dragleave", on_dragleave)
-  listen(~events, "drop", on_drop)
-  element("section", attrs: attrs, children: children, key: key, events: events)
+  element<Msg>("section", attrs: attrs, children: children, key: key)
 
-/// Build the `<article>` element.
+/// Build an interactive `<section>` element.
+pub fn ViewSection<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String,
+  data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
+  aria_expanded?: String, aria_controls?: String, aria_describedby?: String, aria_labelledby?: String,
+  aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
+  hidden?: bool, draggable?: bool,
+  on_keydown?: fn(KeyEvent): () -> Msg, keydown_options?: EventOptions,
+  on_keyup?: fn(KeyEvent): () -> Msg, keyup_options?: EventOptions,
+  on_focus?: fn(String): () -> Msg, focus_options?: EventOptions,
+  on_blur?: fn(String): () -> Msg, blur_options?: EventOptions,
+  on_dblclick?: fn(PointerEvent): () -> Msg, dblclick_options?: EventOptions,
+  on_contextmenu?: fn(PointerEvent): () -> Msg, contextmenu_options?: EventOptions,
+  on_mousedown?: fn(PointerEvent): () -> Msg, mousedown_options?: EventOptions,
+  on_mouseup?: fn(PointerEvent): () -> Msg, mouseup_options?: EventOptions,
+  on_mousemove?: fn(PointerEvent): () -> Msg, mousemove_options?: EventOptions,
+  on_mouseenter?: fn(PointerEvent): () -> Msg, mouseenter_options?: EventOptions,
+  on_mouseleave?: fn(PointerEvent): () -> Msg, mouseleave_options?: EventOptions,
+  on_pointerdown?: fn(PointerEvent): () -> Msg, pointerdown_options?: EventOptions,
+  on_pointerup?: fn(PointerEvent): () -> Msg, pointerup_options?: EventOptions,
+  on_pointermove?: fn(PointerEvent): () -> Msg, pointermove_options?: EventOptions,
+  on_pointercancel?: fn(PointerEvent): () -> Msg, pointercancel_options?: EventOptions,
+  on_pointerenter?: fn(PointerEvent): () -> Msg, pointerenter_options?: EventOptions,
+  on_pointerleave?: fn(PointerEvent): () -> Msg, pointerleave_options?: EventOptions,
+  on_lostpointercapture?: fn(PointerEvent): () -> Msg, lostpointercapture_options?: EventOptions,
+  on_wheel?: fn(WheelEvent): () -> Msg, wheel_options?: EventOptions,
+  on_scroll?: fn(ScrollEvent): () -> Msg, scroll_options?: EventOptions,
+  on_dragstart?: fn(DragEvent): () -> Msg, dragstart_options?: EventOptions,
+  on_dragend?: fn(DragEvent): () -> Msg, dragend_options?: EventOptions,
+  on_dragover?: fn(DragEvent): () -> Msg, dragover_options?: EventOptions,
+  on_dragenter?: fn(DragEvent): () -> Msg, dragenter_options?: EventOptions,
+  on_dragleave?: fn(DragEvent): () -> Msg, dragleave_options?: EventOptions,
+  on_drop?: fn(DragEvent): () -> Msg, drop_options?: EventOptions,
+  key?: String, children: Array<Html<Binding<Msg>>>
+}) -> Html<Binding<Msg>>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
+  var events = Array<VxEvent<Binding<Msg>>>()
+  if on_keydown is Some or keydown_options is Some:
+    listen<Msg, KeyEvent>(~events, "keydown", kind: "keyboard", handle: on_keydown, flags: keydown_options, read: (data) => data.keyboard ?? panic("Missing keyboard event"))
+  if on_keyup is Some or keyup_options is Some:
+    listen<Msg, KeyEvent>(~events, "keyup", kind: "keyboard", handle: on_keyup, flags: keyup_options, read: (data) => data.keyboard ?? panic("Missing keyboard event"))
+  if on_focus is Some or focus_options is Some:
+    listen<Msg, String>(~events, "focus", kind: "fixed", handle: on_focus, flags: focus_options, read: (data) => data.input.event)
+  if on_blur is Some or blur_options is Some:
+    listen<Msg, String>(~events, "blur", kind: "fixed", handle: on_blur, flags: blur_options, read: (data) => data.input.event)
+  if on_dblclick is Some or dblclick_options is Some:
+    listen<Msg, PointerEvent>(~events, "dblclick", kind: "pointer", handle: on_dblclick, flags: dblclick_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_contextmenu is Some or contextmenu_options is Some:
+    listen<Msg, PointerEvent>(~events, "contextmenu", kind: "pointer", handle: on_contextmenu, flags: contextmenu_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mousedown is Some or mousedown_options is Some:
+    listen<Msg, PointerEvent>(~events, "mousedown", kind: "pointer", handle: on_mousedown, flags: mousedown_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseup is Some or mouseup_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseup", kind: "pointer", handle: on_mouseup, flags: mouseup_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mousemove is Some or mousemove_options is Some:
+    listen<Msg, PointerEvent>(~events, "mousemove", kind: "pointer", handle: on_mousemove, flags: mousemove_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseenter is Some or mouseenter_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseenter", kind: "pointer", handle: on_mouseenter, flags: mouseenter_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseleave is Some or mouseleave_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseleave", kind: "pointer", handle: on_mouseleave, flags: mouseleave_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerdown is Some or pointerdown_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerdown", kind: "pointer", handle: on_pointerdown, flags: pointerdown_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerup is Some or pointerup_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerup", kind: "pointer", handle: on_pointerup, flags: pointerup_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointermove is Some or pointermove_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointermove", kind: "pointer", handle: on_pointermove, flags: pointermove_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointercancel is Some or pointercancel_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointercancel", kind: "pointer", handle: on_pointercancel, flags: pointercancel_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerenter is Some or pointerenter_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerenter", kind: "pointer", handle: on_pointerenter, flags: pointerenter_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerleave is Some or pointerleave_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerleave", kind: "pointer", handle: on_pointerleave, flags: pointerleave_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_lostpointercapture is Some or lostpointercapture_options is Some:
+    listen<Msg, PointerEvent>(~events, "lostpointercapture", kind: "pointer", handle: on_lostpointercapture, flags: lostpointercapture_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_wheel is Some or wheel_options is Some:
+    listen<Msg, WheelEvent>(~events, "wheel", kind: "wheel", handle: on_wheel, flags: wheel_options, read: (data) => data.wheel ?? panic("Missing wheel event"))
+  if on_scroll is Some or scroll_options is Some:
+    listen<Msg, ScrollEvent>(~events, "scroll", kind: "scroll", handle: on_scroll, flags: scroll_options, read: (data) => data.scroll ?? panic("Missing scroll event"))
+  if on_dragstart is Some or dragstart_options is Some:
+    listen<Msg, DragEvent>(~events, "dragstart", kind: "drag", handle: on_dragstart, flags: dragstart_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragend is Some or dragend_options is Some:
+    listen<Msg, DragEvent>(~events, "dragend", kind: "drag", handle: on_dragend, flags: dragend_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragover is Some or dragover_options is Some:
+    listen<Msg, DragEvent>(~events, "dragover", kind: "drag", handle: on_dragover, flags: dragover_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragenter is Some or dragenter_options is Some:
+    listen<Msg, DragEvent>(~events, "dragenter", kind: "drag", handle: on_dragenter, flags: dragenter_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragleave is Some or dragleave_options is Some:
+    listen<Msg, DragEvent>(~events, "dragleave", kind: "drag", handle: on_dragleave, flags: dragleave_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_drop is Some or drop_options is Some:
+    listen<Msg, DragEvent>(~events, "drop", kind: "drag", handle: on_drop, flags: drop_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  element<Binding<Msg>>("section", attrs: attrs, children: children, key: key, events: events)
+
+/// Build a `<article>` element.
 pub fn HtmlArticle<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -261,9 +336,9 @@ pub fn HtmlArticle<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("article", attrs: attrs, children: children, key: key)
+  element<Msg>("article", attrs: attrs, children: children, key: key)
 
-/// Build the `<header>` element.
+/// Build a `<header>` element.
 pub fn HtmlHeader<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -273,9 +348,9 @@ pub fn HtmlHeader<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("header", attrs: attrs, children: children, key: key)
+  element<Msg>("header", attrs: attrs, children: children, key: key)
 
-/// Build the `<footer>` element.
+/// Build a `<footer>` element.
 pub fn HtmlFooter<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -285,24 +360,37 @@ pub fn HtmlFooter<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("footer", attrs: attrs, children: children, key: key)
+  element<Msg>("footer", attrs: attrs, children: children, key: key)
 
-/// Build the `<main>` element.
+/// Build a `<main>` element.
 pub fn HtmlMain<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
   aria_expanded?: String, aria_controls?: String, aria_describedby?: String, aria_labelledby?: String,
   aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
   hidden?: bool, draggable?: bool,
-  on_scroll?: Msg,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  var events = Array<VxEvent<Msg>>()
-  listen(~events, "scroll", on_scroll)
-  element("main", attrs: attrs, children: children, key: key, events: events)
+  element<Msg>("main", attrs: attrs, children: children, key: key)
 
-/// Build the `<nav>` element.
+/// Build an interactive `<main>` element.
+pub fn ViewMain<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String,
+  data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
+  aria_expanded?: String, aria_controls?: String, aria_describedby?: String, aria_labelledby?: String,
+  aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
+  hidden?: bool, draggable?: bool,
+  on_scroll?: fn(ScrollEvent): () -> Msg, scroll_options?: EventOptions,
+  key?: String, children: Array<Html<Binding<Msg>>>
+}) -> Html<Binding<Msg>>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
+  var events = Array<VxEvent<Binding<Msg>>>()
+  if on_scroll is Some or scroll_options is Some:
+    listen<Msg, ScrollEvent>(~events, "scroll", kind: "scroll", handle: on_scroll, flags: scroll_options, read: (data) => data.scroll ?? panic("Missing scroll event"))
+  element<Binding<Msg>>("main", attrs: attrs, children: children, key: key, events: events)
+
+/// Build a `<nav>` element.
 pub fn HtmlNav<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -312,9 +400,9 @@ pub fn HtmlNav<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("nav", attrs: attrs, children: children, key: key)
+  element<Msg>("nav", attrs: attrs, children: children, key: key)
 
-/// Build the `<aside>` element.
+/// Build a `<aside>` element.
 pub fn HtmlAside<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -324,56 +412,115 @@ pub fn HtmlAside<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("aside", attrs: attrs, children: children, key: key)
+  element<Msg>("aside", attrs: attrs, children: children, key: key)
 
-/// Build the `<div>` element.
+/// Build a `<div>` element.
 pub fn HtmlDiv<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
   aria_expanded?: String, aria_controls?: String, aria_describedby?: String, aria_labelledby?: String,
   aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
   hidden?: bool, draggable?: bool,
-  on_click?: Msg, on_keydown?: Msg, on_keyup?: Msg, on_focus?: Msg,
-  on_blur?: Msg, on_dblclick?: Msg, on_contextmenu?: Msg, on_mousedown?: Msg,
-  on_mouseup?: Msg, on_mousemove?: Msg, on_mouseenter?: Msg, on_mouseleave?: Msg,
-  on_pointerdown?: Msg, on_pointerup?: Msg, on_pointermove?: Msg, on_pointercancel?: Msg,
-  on_pointerenter?: Msg, on_pointerleave?: Msg, on_lostpointercapture?: Msg, on_wheel?: Msg,
-  on_scroll?: Msg, on_dragstart?: Msg, on_dragend?: Msg, on_dragover?: Msg,
-  on_dragenter?: Msg, on_dragleave?: Msg, on_drop?: Msg,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  var events = Array<VxEvent<Msg>>()
-  listen(~events, "click", on_click)
-  listen(~events, "keydown", on_keydown)
-  listen(~events, "keyup", on_keyup)
-  listen(~events, "focus", on_focus)
-  listen(~events, "blur", on_blur)
-  listen(~events, "dblclick", on_dblclick)
-  listen(~events, "contextmenu", on_contextmenu)
-  listen(~events, "mousedown", on_mousedown)
-  listen(~events, "mouseup", on_mouseup)
-  listen(~events, "mousemove", on_mousemove)
-  listen(~events, "mouseenter", on_mouseenter)
-  listen(~events, "mouseleave", on_mouseleave)
-  listen(~events, "pointerdown", on_pointerdown)
-  listen(~events, "pointerup", on_pointerup)
-  listen(~events, "pointermove", on_pointermove)
-  listen(~events, "pointercancel", on_pointercancel)
-  listen(~events, "pointerenter", on_pointerenter)
-  listen(~events, "pointerleave", on_pointerleave)
-  listen(~events, "lostpointercapture", on_lostpointercapture)
-  listen(~events, "wheel", on_wheel)
-  listen(~events, "scroll", on_scroll)
-  listen(~events, "dragstart", on_dragstart)
-  listen(~events, "dragend", on_dragend)
-  listen(~events, "dragover", on_dragover)
-  listen(~events, "dragenter", on_dragenter)
-  listen(~events, "dragleave", on_dragleave)
-  listen(~events, "drop", on_drop)
-  element("div", attrs: attrs, children: children, key: key, events: events)
+  element<Msg>("div", attrs: attrs, children: children, key: key)
 
-/// Build the `<h1>` element.
+/// Build an interactive `<div>` element.
+pub fn ViewDiv<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String,
+  data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
+  aria_expanded?: String, aria_controls?: String, aria_describedby?: String, aria_labelledby?: String,
+  aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
+  hidden?: bool, draggable?: bool,
+  on_click?: fn(PointerEvent): () -> Msg, click_options?: EventOptions,
+  on_keydown?: fn(KeyEvent): () -> Msg, keydown_options?: EventOptions,
+  on_keyup?: fn(KeyEvent): () -> Msg, keyup_options?: EventOptions,
+  on_focus?: fn(String): () -> Msg, focus_options?: EventOptions,
+  on_blur?: fn(String): () -> Msg, blur_options?: EventOptions,
+  on_dblclick?: fn(PointerEvent): () -> Msg, dblclick_options?: EventOptions,
+  on_contextmenu?: fn(PointerEvent): () -> Msg, contextmenu_options?: EventOptions,
+  on_mousedown?: fn(PointerEvent): () -> Msg, mousedown_options?: EventOptions,
+  on_mouseup?: fn(PointerEvent): () -> Msg, mouseup_options?: EventOptions,
+  on_mousemove?: fn(PointerEvent): () -> Msg, mousemove_options?: EventOptions,
+  on_mouseenter?: fn(PointerEvent): () -> Msg, mouseenter_options?: EventOptions,
+  on_mouseleave?: fn(PointerEvent): () -> Msg, mouseleave_options?: EventOptions,
+  on_pointerdown?: fn(PointerEvent): () -> Msg, pointerdown_options?: EventOptions,
+  on_pointerup?: fn(PointerEvent): () -> Msg, pointerup_options?: EventOptions,
+  on_pointermove?: fn(PointerEvent): () -> Msg, pointermove_options?: EventOptions,
+  on_pointercancel?: fn(PointerEvent): () -> Msg, pointercancel_options?: EventOptions,
+  on_pointerenter?: fn(PointerEvent): () -> Msg, pointerenter_options?: EventOptions,
+  on_pointerleave?: fn(PointerEvent): () -> Msg, pointerleave_options?: EventOptions,
+  on_lostpointercapture?: fn(PointerEvent): () -> Msg, lostpointercapture_options?: EventOptions,
+  on_wheel?: fn(WheelEvent): () -> Msg, wheel_options?: EventOptions,
+  on_scroll?: fn(ScrollEvent): () -> Msg, scroll_options?: EventOptions,
+  on_dragstart?: fn(DragEvent): () -> Msg, dragstart_options?: EventOptions,
+  on_dragend?: fn(DragEvent): () -> Msg, dragend_options?: EventOptions,
+  on_dragover?: fn(DragEvent): () -> Msg, dragover_options?: EventOptions,
+  on_dragenter?: fn(DragEvent): () -> Msg, dragenter_options?: EventOptions,
+  on_dragleave?: fn(DragEvent): () -> Msg, dragleave_options?: EventOptions,
+  on_drop?: fn(DragEvent): () -> Msg, drop_options?: EventOptions,
+  key?: String, children: Array<Html<Binding<Msg>>>
+}) -> Html<Binding<Msg>>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
+  var events = Array<VxEvent<Binding<Msg>>>()
+  if on_click is Some or click_options is Some:
+    listen<Msg, PointerEvent>(~events, "click", kind: "pointer", handle: on_click, flags: click_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_keydown is Some or keydown_options is Some:
+    listen<Msg, KeyEvent>(~events, "keydown", kind: "keyboard", handle: on_keydown, flags: keydown_options, read: (data) => data.keyboard ?? panic("Missing keyboard event"))
+  if on_keyup is Some or keyup_options is Some:
+    listen<Msg, KeyEvent>(~events, "keyup", kind: "keyboard", handle: on_keyup, flags: keyup_options, read: (data) => data.keyboard ?? panic("Missing keyboard event"))
+  if on_focus is Some or focus_options is Some:
+    listen<Msg, String>(~events, "focus", kind: "fixed", handle: on_focus, flags: focus_options, read: (data) => data.input.event)
+  if on_blur is Some or blur_options is Some:
+    listen<Msg, String>(~events, "blur", kind: "fixed", handle: on_blur, flags: blur_options, read: (data) => data.input.event)
+  if on_dblclick is Some or dblclick_options is Some:
+    listen<Msg, PointerEvent>(~events, "dblclick", kind: "pointer", handle: on_dblclick, flags: dblclick_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_contextmenu is Some or contextmenu_options is Some:
+    listen<Msg, PointerEvent>(~events, "contextmenu", kind: "pointer", handle: on_contextmenu, flags: contextmenu_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mousedown is Some or mousedown_options is Some:
+    listen<Msg, PointerEvent>(~events, "mousedown", kind: "pointer", handle: on_mousedown, flags: mousedown_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseup is Some or mouseup_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseup", kind: "pointer", handle: on_mouseup, flags: mouseup_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mousemove is Some or mousemove_options is Some:
+    listen<Msg, PointerEvent>(~events, "mousemove", kind: "pointer", handle: on_mousemove, flags: mousemove_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseenter is Some or mouseenter_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseenter", kind: "pointer", handle: on_mouseenter, flags: mouseenter_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseleave is Some or mouseleave_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseleave", kind: "pointer", handle: on_mouseleave, flags: mouseleave_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerdown is Some or pointerdown_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerdown", kind: "pointer", handle: on_pointerdown, flags: pointerdown_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerup is Some or pointerup_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerup", kind: "pointer", handle: on_pointerup, flags: pointerup_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointermove is Some or pointermove_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointermove", kind: "pointer", handle: on_pointermove, flags: pointermove_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointercancel is Some or pointercancel_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointercancel", kind: "pointer", handle: on_pointercancel, flags: pointercancel_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerenter is Some or pointerenter_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerenter", kind: "pointer", handle: on_pointerenter, flags: pointerenter_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerleave is Some or pointerleave_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerleave", kind: "pointer", handle: on_pointerleave, flags: pointerleave_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_lostpointercapture is Some or lostpointercapture_options is Some:
+    listen<Msg, PointerEvent>(~events, "lostpointercapture", kind: "pointer", handle: on_lostpointercapture, flags: lostpointercapture_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_wheel is Some or wheel_options is Some:
+    listen<Msg, WheelEvent>(~events, "wheel", kind: "wheel", handle: on_wheel, flags: wheel_options, read: (data) => data.wheel ?? panic("Missing wheel event"))
+  if on_scroll is Some or scroll_options is Some:
+    listen<Msg, ScrollEvent>(~events, "scroll", kind: "scroll", handle: on_scroll, flags: scroll_options, read: (data) => data.scroll ?? panic("Missing scroll event"))
+  if on_dragstart is Some or dragstart_options is Some:
+    listen<Msg, DragEvent>(~events, "dragstart", kind: "drag", handle: on_dragstart, flags: dragstart_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragend is Some or dragend_options is Some:
+    listen<Msg, DragEvent>(~events, "dragend", kind: "drag", handle: on_dragend, flags: dragend_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragover is Some or dragover_options is Some:
+    listen<Msg, DragEvent>(~events, "dragover", kind: "drag", handle: on_dragover, flags: dragover_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragenter is Some or dragenter_options is Some:
+    listen<Msg, DragEvent>(~events, "dragenter", kind: "drag", handle: on_dragenter, flags: dragenter_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragleave is Some or dragleave_options is Some:
+    listen<Msg, DragEvent>(~events, "dragleave", kind: "drag", handle: on_dragleave, flags: dragleave_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_drop is Some or drop_options is Some:
+    listen<Msg, DragEvent>(~events, "drop", kind: "drag", handle: on_drop, flags: drop_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  element<Binding<Msg>>("div", attrs: attrs, children: children, key: key, events: events)
+
+/// Build a `<h1>` element.
 pub fn HtmlH1<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -383,9 +530,9 @@ pub fn HtmlH1<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("h1", attrs: attrs, children: children, key: key)
+  element<Msg>("h1", attrs: attrs, children: children, key: key)
 
-/// Build the `<h2>` element.
+/// Build a `<h2>` element.
 pub fn HtmlH2<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -395,9 +542,9 @@ pub fn HtmlH2<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("h2", attrs: attrs, children: children, key: key)
+  element<Msg>("h2", attrs: attrs, children: children, key: key)
 
-/// Build the `<h3>` element.
+/// Build a `<h3>` element.
 pub fn HtmlH3<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -407,9 +554,9 @@ pub fn HtmlH3<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("h3", attrs: attrs, children: children, key: key)
+  element<Msg>("h3", attrs: attrs, children: children, key: key)
 
-/// Build the `<h4>` element.
+/// Build a `<h4>` element.
 pub fn HtmlH4<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -419,9 +566,9 @@ pub fn HtmlH4<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("h4", attrs: attrs, children: children, key: key)
+  element<Msg>("h4", attrs: attrs, children: children, key: key)
 
-/// Build the `<h5>` element.
+/// Build a `<h5>` element.
 pub fn HtmlH5<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -431,9 +578,9 @@ pub fn HtmlH5<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("h5", attrs: attrs, children: children, key: key)
+  element<Msg>("h5", attrs: attrs, children: children, key: key)
 
-/// Build the `<h6>` element.
+/// Build a `<h6>` element.
 pub fn HtmlH6<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -443,9 +590,9 @@ pub fn HtmlH6<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("h6", attrs: attrs, children: children, key: key)
+  element<Msg>("h6", attrs: attrs, children: children, key: key)
 
-/// Build the `<p>` element.
+/// Build a `<p>` element.
 pub fn HtmlP<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -455,55 +602,112 @@ pub fn HtmlP<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("p", attrs: attrs, children: children, key: key)
+  element<Msg>("p", attrs: attrs, children: children, key: key)
 
-/// Build the `<span>` element.
+/// Build a `<span>` element.
 pub fn HtmlSpan<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
   aria_expanded?: String, aria_controls?: String, aria_describedby?: String, aria_labelledby?: String,
   aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
   hidden?: bool, draggable?: bool,
-  on_click?: Msg, on_keydown?: Msg, on_keyup?: Msg, on_focus?: Msg,
-  on_blur?: Msg, on_dblclick?: Msg, on_contextmenu?: Msg, on_mousedown?: Msg,
-  on_mouseup?: Msg, on_mousemove?: Msg, on_mouseenter?: Msg, on_mouseleave?: Msg,
-  on_pointerdown?: Msg, on_pointerup?: Msg, on_pointermove?: Msg, on_pointercancel?: Msg,
-  on_pointerenter?: Msg, on_pointerleave?: Msg, on_lostpointercapture?: Msg, on_wheel?: Msg,
-  on_dragstart?: Msg, on_dragend?: Msg, on_dragover?: Msg, on_dragenter?: Msg,
-  on_dragleave?: Msg, on_drop?: Msg,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  var events = Array<VxEvent<Msg>>()
-  listen(~events, "click", on_click)
-  listen(~events, "keydown", on_keydown)
-  listen(~events, "keyup", on_keyup)
-  listen(~events, "focus", on_focus)
-  listen(~events, "blur", on_blur)
-  listen(~events, "dblclick", on_dblclick)
-  listen(~events, "contextmenu", on_contextmenu)
-  listen(~events, "mousedown", on_mousedown)
-  listen(~events, "mouseup", on_mouseup)
-  listen(~events, "mousemove", on_mousemove)
-  listen(~events, "mouseenter", on_mouseenter)
-  listen(~events, "mouseleave", on_mouseleave)
-  listen(~events, "pointerdown", on_pointerdown)
-  listen(~events, "pointerup", on_pointerup)
-  listen(~events, "pointermove", on_pointermove)
-  listen(~events, "pointercancel", on_pointercancel)
-  listen(~events, "pointerenter", on_pointerenter)
-  listen(~events, "pointerleave", on_pointerleave)
-  listen(~events, "lostpointercapture", on_lostpointercapture)
-  listen(~events, "wheel", on_wheel)
-  listen(~events, "dragstart", on_dragstart)
-  listen(~events, "dragend", on_dragend)
-  listen(~events, "dragover", on_dragover)
-  listen(~events, "dragenter", on_dragenter)
-  listen(~events, "dragleave", on_dragleave)
-  listen(~events, "drop", on_drop)
-  element("span", attrs: attrs, children: children, key: key, events: events)
+  element<Msg>("span", attrs: attrs, children: children, key: key)
 
-/// Build the `<strong>` element.
+/// Build an interactive `<span>` element.
+pub fn ViewSpan<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String,
+  data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
+  aria_expanded?: String, aria_controls?: String, aria_describedby?: String, aria_labelledby?: String,
+  aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
+  hidden?: bool, draggable?: bool,
+  on_click?: fn(PointerEvent): () -> Msg, click_options?: EventOptions,
+  on_keydown?: fn(KeyEvent): () -> Msg, keydown_options?: EventOptions,
+  on_keyup?: fn(KeyEvent): () -> Msg, keyup_options?: EventOptions,
+  on_focus?: fn(String): () -> Msg, focus_options?: EventOptions,
+  on_blur?: fn(String): () -> Msg, blur_options?: EventOptions,
+  on_dblclick?: fn(PointerEvent): () -> Msg, dblclick_options?: EventOptions,
+  on_contextmenu?: fn(PointerEvent): () -> Msg, contextmenu_options?: EventOptions,
+  on_mousedown?: fn(PointerEvent): () -> Msg, mousedown_options?: EventOptions,
+  on_mouseup?: fn(PointerEvent): () -> Msg, mouseup_options?: EventOptions,
+  on_mousemove?: fn(PointerEvent): () -> Msg, mousemove_options?: EventOptions,
+  on_mouseenter?: fn(PointerEvent): () -> Msg, mouseenter_options?: EventOptions,
+  on_mouseleave?: fn(PointerEvent): () -> Msg, mouseleave_options?: EventOptions,
+  on_pointerdown?: fn(PointerEvent): () -> Msg, pointerdown_options?: EventOptions,
+  on_pointerup?: fn(PointerEvent): () -> Msg, pointerup_options?: EventOptions,
+  on_pointermove?: fn(PointerEvent): () -> Msg, pointermove_options?: EventOptions,
+  on_pointercancel?: fn(PointerEvent): () -> Msg, pointercancel_options?: EventOptions,
+  on_pointerenter?: fn(PointerEvent): () -> Msg, pointerenter_options?: EventOptions,
+  on_pointerleave?: fn(PointerEvent): () -> Msg, pointerleave_options?: EventOptions,
+  on_lostpointercapture?: fn(PointerEvent): () -> Msg, lostpointercapture_options?: EventOptions,
+  on_wheel?: fn(WheelEvent): () -> Msg, wheel_options?: EventOptions,
+  on_dragstart?: fn(DragEvent): () -> Msg, dragstart_options?: EventOptions,
+  on_dragend?: fn(DragEvent): () -> Msg, dragend_options?: EventOptions,
+  on_dragover?: fn(DragEvent): () -> Msg, dragover_options?: EventOptions,
+  on_dragenter?: fn(DragEvent): () -> Msg, dragenter_options?: EventOptions,
+  on_dragleave?: fn(DragEvent): () -> Msg, dragleave_options?: EventOptions,
+  on_drop?: fn(DragEvent): () -> Msg, drop_options?: EventOptions,
+  key?: String, children: Array<Html<Binding<Msg>>>
+}) -> Html<Binding<Msg>>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
+  var events = Array<VxEvent<Binding<Msg>>>()
+  if on_click is Some or click_options is Some:
+    listen<Msg, PointerEvent>(~events, "click", kind: "pointer", handle: on_click, flags: click_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_keydown is Some or keydown_options is Some:
+    listen<Msg, KeyEvent>(~events, "keydown", kind: "keyboard", handle: on_keydown, flags: keydown_options, read: (data) => data.keyboard ?? panic("Missing keyboard event"))
+  if on_keyup is Some or keyup_options is Some:
+    listen<Msg, KeyEvent>(~events, "keyup", kind: "keyboard", handle: on_keyup, flags: keyup_options, read: (data) => data.keyboard ?? panic("Missing keyboard event"))
+  if on_focus is Some or focus_options is Some:
+    listen<Msg, String>(~events, "focus", kind: "fixed", handle: on_focus, flags: focus_options, read: (data) => data.input.event)
+  if on_blur is Some or blur_options is Some:
+    listen<Msg, String>(~events, "blur", kind: "fixed", handle: on_blur, flags: blur_options, read: (data) => data.input.event)
+  if on_dblclick is Some or dblclick_options is Some:
+    listen<Msg, PointerEvent>(~events, "dblclick", kind: "pointer", handle: on_dblclick, flags: dblclick_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_contextmenu is Some or contextmenu_options is Some:
+    listen<Msg, PointerEvent>(~events, "contextmenu", kind: "pointer", handle: on_contextmenu, flags: contextmenu_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mousedown is Some or mousedown_options is Some:
+    listen<Msg, PointerEvent>(~events, "mousedown", kind: "pointer", handle: on_mousedown, flags: mousedown_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseup is Some or mouseup_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseup", kind: "pointer", handle: on_mouseup, flags: mouseup_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mousemove is Some or mousemove_options is Some:
+    listen<Msg, PointerEvent>(~events, "mousemove", kind: "pointer", handle: on_mousemove, flags: mousemove_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseenter is Some or mouseenter_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseenter", kind: "pointer", handle: on_mouseenter, flags: mouseenter_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseleave is Some or mouseleave_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseleave", kind: "pointer", handle: on_mouseleave, flags: mouseleave_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerdown is Some or pointerdown_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerdown", kind: "pointer", handle: on_pointerdown, flags: pointerdown_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerup is Some or pointerup_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerup", kind: "pointer", handle: on_pointerup, flags: pointerup_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointermove is Some or pointermove_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointermove", kind: "pointer", handle: on_pointermove, flags: pointermove_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointercancel is Some or pointercancel_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointercancel", kind: "pointer", handle: on_pointercancel, flags: pointercancel_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerenter is Some or pointerenter_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerenter", kind: "pointer", handle: on_pointerenter, flags: pointerenter_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerleave is Some or pointerleave_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerleave", kind: "pointer", handle: on_pointerleave, flags: pointerleave_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_lostpointercapture is Some or lostpointercapture_options is Some:
+    listen<Msg, PointerEvent>(~events, "lostpointercapture", kind: "pointer", handle: on_lostpointercapture, flags: lostpointercapture_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_wheel is Some or wheel_options is Some:
+    listen<Msg, WheelEvent>(~events, "wheel", kind: "wheel", handle: on_wheel, flags: wheel_options, read: (data) => data.wheel ?? panic("Missing wheel event"))
+  if on_dragstart is Some or dragstart_options is Some:
+    listen<Msg, DragEvent>(~events, "dragstart", kind: "drag", handle: on_dragstart, flags: dragstart_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragend is Some or dragend_options is Some:
+    listen<Msg, DragEvent>(~events, "dragend", kind: "drag", handle: on_dragend, flags: dragend_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragover is Some or dragover_options is Some:
+    listen<Msg, DragEvent>(~events, "dragover", kind: "drag", handle: on_dragover, flags: dragover_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragenter is Some or dragenter_options is Some:
+    listen<Msg, DragEvent>(~events, "dragenter", kind: "drag", handle: on_dragenter, flags: dragenter_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragleave is Some or dragleave_options is Some:
+    listen<Msg, DragEvent>(~events, "dragleave", kind: "drag", handle: on_dragleave, flags: dragleave_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_drop is Some or drop_options is Some:
+    listen<Msg, DragEvent>(~events, "drop", kind: "drag", handle: on_drop, flags: drop_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  element<Binding<Msg>>("span", attrs: attrs, children: children, key: key, events: events)
+
+/// Build a `<strong>` element.
 pub fn HtmlStrong<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -513,9 +717,9 @@ pub fn HtmlStrong<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("strong", attrs: attrs, children: children, key: key)
+  element<Msg>("strong", attrs: attrs, children: children, key: key)
 
-/// Build the `<em>` element.
+/// Build a `<em>` element.
 pub fn HtmlEm<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -525,9 +729,9 @@ pub fn HtmlEm<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("em", attrs: attrs, children: children, key: key)
+  element<Msg>("em", attrs: attrs, children: children, key: key)
 
-/// Build the `<small>` element.
+/// Build a `<small>` element.
 pub fn HtmlSmall<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -537,9 +741,9 @@ pub fn HtmlSmall<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("small", attrs: attrs, children: children, key: key)
+  element<Msg>("small", attrs: attrs, children: children, key: key)
 
-/// Build the `<b>` element.
+/// Build a `<b>` element.
 pub fn HtmlB<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -549,9 +753,9 @@ pub fn HtmlB<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("b", attrs: attrs, children: children, key: key)
+  element<Msg>("b", attrs: attrs, children: children, key: key)
 
-/// Build the `<i>` element.
+/// Build a `<i>` element.
 pub fn HtmlI<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -561,24 +765,37 @@ pub fn HtmlI<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("i", attrs: attrs, children: children, key: key)
+  element<Msg>("i", attrs: attrs, children: children, key: key)
 
-/// Build the `<ul>` element.
+/// Build a `<ul>` element.
 pub fn HtmlUl<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
   aria_expanded?: String, aria_controls?: String, aria_describedby?: String, aria_labelledby?: String,
   aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
   hidden?: bool, draggable?: bool,
-  on_scroll?: Msg,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  var events = Array<VxEvent<Msg>>()
-  listen(~events, "scroll", on_scroll)
-  element("ul", attrs: attrs, children: children, key: key, events: events)
+  element<Msg>("ul", attrs: attrs, children: children, key: key)
 
-/// Build the `<ol>` element.
+/// Build an interactive `<ul>` element.
+pub fn ViewUl<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String,
+  data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
+  aria_expanded?: String, aria_controls?: String, aria_describedby?: String, aria_labelledby?: String,
+  aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
+  hidden?: bool, draggable?: bool,
+  on_scroll?: fn(ScrollEvent): () -> Msg, scroll_options?: EventOptions,
+  key?: String, children: Array<Html<Binding<Msg>>>
+}) -> Html<Binding<Msg>>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
+  var events = Array<VxEvent<Binding<Msg>>>()
+  if on_scroll is Some or scroll_options is Some:
+    listen<Msg, ScrollEvent>(~events, "scroll", kind: "scroll", handle: on_scroll, flags: scroll_options, read: (data) => data.scroll ?? panic("Missing scroll event"))
+  element<Binding<Msg>>("ul", attrs: attrs, children: children, key: key, events: events)
+
+/// Build a `<ol>` element.
 pub fn HtmlOl<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -589,55 +806,112 @@ pub fn HtmlOl<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, start }
-  element("ol", attrs: attrs, children: children, key: key)
+  element<Msg>("ol", attrs: attrs, children: children, key: key)
 
-/// Build the `<li>` element.
+/// Build a `<li>` element.
 pub fn HtmlLi<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
   aria_expanded?: String, aria_controls?: String, aria_describedby?: String, aria_labelledby?: String,
   aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
   hidden?: bool, draggable?: bool,
-  on_click?: Msg, on_keydown?: Msg, on_keyup?: Msg, on_focus?: Msg,
-  on_blur?: Msg, on_dblclick?: Msg, on_contextmenu?: Msg, on_mousedown?: Msg,
-  on_mouseup?: Msg, on_mousemove?: Msg, on_mouseenter?: Msg, on_mouseleave?: Msg,
-  on_pointerdown?: Msg, on_pointerup?: Msg, on_pointermove?: Msg, on_pointercancel?: Msg,
-  on_pointerenter?: Msg, on_pointerleave?: Msg, on_lostpointercapture?: Msg, on_wheel?: Msg,
-  on_dragstart?: Msg, on_dragend?: Msg, on_dragover?: Msg, on_dragenter?: Msg,
-  on_dragleave?: Msg, on_drop?: Msg,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  var events = Array<VxEvent<Msg>>()
-  listen(~events, "click", on_click)
-  listen(~events, "keydown", on_keydown)
-  listen(~events, "keyup", on_keyup)
-  listen(~events, "focus", on_focus)
-  listen(~events, "blur", on_blur)
-  listen(~events, "dblclick", on_dblclick)
-  listen(~events, "contextmenu", on_contextmenu)
-  listen(~events, "mousedown", on_mousedown)
-  listen(~events, "mouseup", on_mouseup)
-  listen(~events, "mousemove", on_mousemove)
-  listen(~events, "mouseenter", on_mouseenter)
-  listen(~events, "mouseleave", on_mouseleave)
-  listen(~events, "pointerdown", on_pointerdown)
-  listen(~events, "pointerup", on_pointerup)
-  listen(~events, "pointermove", on_pointermove)
-  listen(~events, "pointercancel", on_pointercancel)
-  listen(~events, "pointerenter", on_pointerenter)
-  listen(~events, "pointerleave", on_pointerleave)
-  listen(~events, "lostpointercapture", on_lostpointercapture)
-  listen(~events, "wheel", on_wheel)
-  listen(~events, "dragstart", on_dragstart)
-  listen(~events, "dragend", on_dragend)
-  listen(~events, "dragover", on_dragover)
-  listen(~events, "dragenter", on_dragenter)
-  listen(~events, "dragleave", on_dragleave)
-  listen(~events, "drop", on_drop)
-  element("li", attrs: attrs, children: children, key: key, events: events)
+  element<Msg>("li", attrs: attrs, children: children, key: key)
 
-/// Build the `<blockquote>` element.
+/// Build an interactive `<li>` element.
+pub fn ViewLi<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String,
+  data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
+  aria_expanded?: String, aria_controls?: String, aria_describedby?: String, aria_labelledby?: String,
+  aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
+  hidden?: bool, draggable?: bool,
+  on_click?: fn(PointerEvent): () -> Msg, click_options?: EventOptions,
+  on_keydown?: fn(KeyEvent): () -> Msg, keydown_options?: EventOptions,
+  on_keyup?: fn(KeyEvent): () -> Msg, keyup_options?: EventOptions,
+  on_focus?: fn(String): () -> Msg, focus_options?: EventOptions,
+  on_blur?: fn(String): () -> Msg, blur_options?: EventOptions,
+  on_dblclick?: fn(PointerEvent): () -> Msg, dblclick_options?: EventOptions,
+  on_contextmenu?: fn(PointerEvent): () -> Msg, contextmenu_options?: EventOptions,
+  on_mousedown?: fn(PointerEvent): () -> Msg, mousedown_options?: EventOptions,
+  on_mouseup?: fn(PointerEvent): () -> Msg, mouseup_options?: EventOptions,
+  on_mousemove?: fn(PointerEvent): () -> Msg, mousemove_options?: EventOptions,
+  on_mouseenter?: fn(PointerEvent): () -> Msg, mouseenter_options?: EventOptions,
+  on_mouseleave?: fn(PointerEvent): () -> Msg, mouseleave_options?: EventOptions,
+  on_pointerdown?: fn(PointerEvent): () -> Msg, pointerdown_options?: EventOptions,
+  on_pointerup?: fn(PointerEvent): () -> Msg, pointerup_options?: EventOptions,
+  on_pointermove?: fn(PointerEvent): () -> Msg, pointermove_options?: EventOptions,
+  on_pointercancel?: fn(PointerEvent): () -> Msg, pointercancel_options?: EventOptions,
+  on_pointerenter?: fn(PointerEvent): () -> Msg, pointerenter_options?: EventOptions,
+  on_pointerleave?: fn(PointerEvent): () -> Msg, pointerleave_options?: EventOptions,
+  on_lostpointercapture?: fn(PointerEvent): () -> Msg, lostpointercapture_options?: EventOptions,
+  on_wheel?: fn(WheelEvent): () -> Msg, wheel_options?: EventOptions,
+  on_dragstart?: fn(DragEvent): () -> Msg, dragstart_options?: EventOptions,
+  on_dragend?: fn(DragEvent): () -> Msg, dragend_options?: EventOptions,
+  on_dragover?: fn(DragEvent): () -> Msg, dragover_options?: EventOptions,
+  on_dragenter?: fn(DragEvent): () -> Msg, dragenter_options?: EventOptions,
+  on_dragleave?: fn(DragEvent): () -> Msg, dragleave_options?: EventOptions,
+  on_drop?: fn(DragEvent): () -> Msg, drop_options?: EventOptions,
+  key?: String, children: Array<Html<Binding<Msg>>>
+}) -> Html<Binding<Msg>>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
+  var events = Array<VxEvent<Binding<Msg>>>()
+  if on_click is Some or click_options is Some:
+    listen<Msg, PointerEvent>(~events, "click", kind: "pointer", handle: on_click, flags: click_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_keydown is Some or keydown_options is Some:
+    listen<Msg, KeyEvent>(~events, "keydown", kind: "keyboard", handle: on_keydown, flags: keydown_options, read: (data) => data.keyboard ?? panic("Missing keyboard event"))
+  if on_keyup is Some or keyup_options is Some:
+    listen<Msg, KeyEvent>(~events, "keyup", kind: "keyboard", handle: on_keyup, flags: keyup_options, read: (data) => data.keyboard ?? panic("Missing keyboard event"))
+  if on_focus is Some or focus_options is Some:
+    listen<Msg, String>(~events, "focus", kind: "fixed", handle: on_focus, flags: focus_options, read: (data) => data.input.event)
+  if on_blur is Some or blur_options is Some:
+    listen<Msg, String>(~events, "blur", kind: "fixed", handle: on_blur, flags: blur_options, read: (data) => data.input.event)
+  if on_dblclick is Some or dblclick_options is Some:
+    listen<Msg, PointerEvent>(~events, "dblclick", kind: "pointer", handle: on_dblclick, flags: dblclick_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_contextmenu is Some or contextmenu_options is Some:
+    listen<Msg, PointerEvent>(~events, "contextmenu", kind: "pointer", handle: on_contextmenu, flags: contextmenu_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mousedown is Some or mousedown_options is Some:
+    listen<Msg, PointerEvent>(~events, "mousedown", kind: "pointer", handle: on_mousedown, flags: mousedown_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseup is Some or mouseup_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseup", kind: "pointer", handle: on_mouseup, flags: mouseup_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mousemove is Some or mousemove_options is Some:
+    listen<Msg, PointerEvent>(~events, "mousemove", kind: "pointer", handle: on_mousemove, flags: mousemove_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseenter is Some or mouseenter_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseenter", kind: "pointer", handle: on_mouseenter, flags: mouseenter_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseleave is Some or mouseleave_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseleave", kind: "pointer", handle: on_mouseleave, flags: mouseleave_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerdown is Some or pointerdown_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerdown", kind: "pointer", handle: on_pointerdown, flags: pointerdown_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerup is Some or pointerup_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerup", kind: "pointer", handle: on_pointerup, flags: pointerup_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointermove is Some or pointermove_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointermove", kind: "pointer", handle: on_pointermove, flags: pointermove_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointercancel is Some or pointercancel_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointercancel", kind: "pointer", handle: on_pointercancel, flags: pointercancel_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerenter is Some or pointerenter_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerenter", kind: "pointer", handle: on_pointerenter, flags: pointerenter_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerleave is Some or pointerleave_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerleave", kind: "pointer", handle: on_pointerleave, flags: pointerleave_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_lostpointercapture is Some or lostpointercapture_options is Some:
+    listen<Msg, PointerEvent>(~events, "lostpointercapture", kind: "pointer", handle: on_lostpointercapture, flags: lostpointercapture_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_wheel is Some or wheel_options is Some:
+    listen<Msg, WheelEvent>(~events, "wheel", kind: "wheel", handle: on_wheel, flags: wheel_options, read: (data) => data.wheel ?? panic("Missing wheel event"))
+  if on_dragstart is Some or dragstart_options is Some:
+    listen<Msg, DragEvent>(~events, "dragstart", kind: "drag", handle: on_dragstart, flags: dragstart_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragend is Some or dragend_options is Some:
+    listen<Msg, DragEvent>(~events, "dragend", kind: "drag", handle: on_dragend, flags: dragend_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragover is Some or dragover_options is Some:
+    listen<Msg, DragEvent>(~events, "dragover", kind: "drag", handle: on_dragover, flags: dragover_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragenter is Some or dragenter_options is Some:
+    listen<Msg, DragEvent>(~events, "dragenter", kind: "drag", handle: on_dragenter, flags: dragenter_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragleave is Some or dragleave_options is Some:
+    listen<Msg, DragEvent>(~events, "dragleave", kind: "drag", handle: on_dragleave, flags: dragleave_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_drop is Some or drop_options is Some:
+    listen<Msg, DragEvent>(~events, "drop", kind: "drag", handle: on_drop, flags: drop_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  element<Binding<Msg>>("li", attrs: attrs, children: children, key: key, events: events)
+
+/// Build a `<blockquote>` element.
 pub fn HtmlBlockquote<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -647,9 +921,9 @@ pub fn HtmlBlockquote<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("blockquote", attrs: attrs, children: children, key: key)
+  element<Msg>("blockquote", attrs: attrs, children: children, key: key)
 
-/// Build the `<del>` element.
+/// Build a `<del>` element.
 pub fn HtmlDel<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -659,9 +933,9 @@ pub fn HtmlDel<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("del", attrs: attrs, children: children, key: key)
+  element<Msg>("del", attrs: attrs, children: children, key: key)
 
-/// Build the `<table>` element.
+/// Build a `<table>` element.
 pub fn HtmlTable<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -671,9 +945,9 @@ pub fn HtmlTable<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("table", attrs: attrs, children: children, key: key)
+  element<Msg>("table", attrs: attrs, children: children, key: key)
 
-/// Build the `<thead>` element.
+/// Build a `<thead>` element.
 pub fn HtmlThead<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -683,9 +957,9 @@ pub fn HtmlThead<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("thead", attrs: attrs, children: children, key: key)
+  element<Msg>("thead", attrs: attrs, children: children, key: key)
 
-/// Build the `<tbody>` element.
+/// Build a `<tbody>` element.
 pub fn HtmlTbody<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -695,9 +969,9 @@ pub fn HtmlTbody<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("tbody", attrs: attrs, children: children, key: key)
+  element<Msg>("tbody", attrs: attrs, children: children, key: key)
 
-/// Build the `<tr>` element.
+/// Build a `<tr>` element.
 pub fn HtmlTr<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -707,9 +981,9 @@ pub fn HtmlTr<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("tr", attrs: attrs, children: children, key: key)
+  element<Msg>("tr", attrs: attrs, children: children, key: key)
 
-/// Build the `<th>` element.
+/// Build a `<th>` element.
 pub fn HtmlTh<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -720,9 +994,9 @@ pub fn HtmlTh<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, align, colspan, rowspan, scope }
-  element("th", attrs: attrs, children: children, key: key)
+  element<Msg>("th", attrs: attrs, children: children, key: key)
 
-/// Build the `<td>` element.
+/// Build a `<td>` element.
 pub fn HtmlTd<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -733,9 +1007,9 @@ pub fn HtmlTd<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, align, colspan, rowspan }
-  element("td", attrs: attrs, children: children, key: key)
+  element<Msg>("td", attrs: attrs, children: children, key: key)
 
-/// Build the `<pre>` element.
+/// Build a `<pre>` element.
 pub fn HtmlPre<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -745,9 +1019,9 @@ pub fn HtmlPre<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("pre", attrs: attrs, children: children, key: key)
+  element<Msg>("pre", attrs: attrs, children: children, key: key)
 
-/// Build the `<code>` element.
+/// Build a `<code>` element.
 pub fn HtmlCode<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -757,9 +1031,9 @@ pub fn HtmlCode<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("code", attrs: attrs, children: children, key: key)
+  element<Msg>("code", attrs: attrs, children: children, key: key)
 
-/// Build the `<label>` element.
+/// Build a `<label>` element.
 pub fn HtmlLabel<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -770,9 +1044,9 @@ pub fn HtmlLabel<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, html_for }
-  element("label", attrs: attrs, children: children, key: key)
+  element<Msg>("label", attrs: attrs, children: children, key: key)
 
-/// Build the `<br>` element.
+/// Build a `<br>` element.
 pub fn HtmlBr<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -784,7 +1058,7 @@ pub fn HtmlBr<Msg>({
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
   element<Msg>("br", attrs: attrs, children: [], key: key)
 
-/// Build the `<hr>` element.
+/// Build a `<hr>` element.
 pub fn HtmlHr<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -796,7 +1070,7 @@ pub fn HtmlHr<Msg>({
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
   element<Msg>("hr", attrs: attrs, children: [], key: key)
 
-/// Build the `<button>` element.
+/// Build a `<button>` element.
 pub fn HtmlButton<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -804,62 +1078,135 @@ pub fn HtmlButton<Msg>({
   aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
   hidden?: bool, draggable?: bool,
   disabled?: bool, type?: String, name?: String, value?: String,
-  on_click?: Msg, on_keydown?: Msg, on_keyup?: Msg, on_focus?: Msg,
-  on_blur?: Msg, on_dblclick?: Msg, on_contextmenu?: Msg, on_mousedown?: Msg,
-  on_mouseup?: Msg, on_mousemove?: Msg, on_mouseenter?: Msg, on_mouseleave?: Msg,
-  on_pointerdown?: Msg, on_pointerup?: Msg, on_pointermove?: Msg, on_pointercancel?: Msg,
-  on_pointerenter?: Msg, on_pointerleave?: Msg, on_lostpointercapture?: Msg, on_wheel?: Msg,
-  on_dragstart?: Msg, on_dragend?: Msg, on_dragover?: Msg, on_dragenter?: Msg,
-  on_dragleave?: Msg, on_drop?: Msg,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, disabled, type, name, value }
-  var events = Array<VxEvent<Msg>>()
-  listen(~events, "click", on_click)
-  listen(~events, "keydown", on_keydown)
-  listen(~events, "keyup", on_keyup)
-  listen(~events, "focus", on_focus)
-  listen(~events, "blur", on_blur)
-  listen(~events, "dblclick", on_dblclick)
-  listen(~events, "contextmenu", on_contextmenu)
-  listen(~events, "mousedown", on_mousedown)
-  listen(~events, "mouseup", on_mouseup)
-  listen(~events, "mousemove", on_mousemove)
-  listen(~events, "mouseenter", on_mouseenter)
-  listen(~events, "mouseleave", on_mouseleave)
-  listen(~events, "pointerdown", on_pointerdown)
-  listen(~events, "pointerup", on_pointerup)
-  listen(~events, "pointermove", on_pointermove)
-  listen(~events, "pointercancel", on_pointercancel)
-  listen(~events, "pointerenter", on_pointerenter)
-  listen(~events, "pointerleave", on_pointerleave)
-  listen(~events, "lostpointercapture", on_lostpointercapture)
-  listen(~events, "wheel", on_wheel)
-  listen(~events, "dragstart", on_dragstart)
-  listen(~events, "dragend", on_dragend)
-  listen(~events, "dragover", on_dragover)
-  listen(~events, "dragenter", on_dragenter)
-  listen(~events, "dragleave", on_dragleave)
-  listen(~events, "drop", on_drop)
-  element("button", attrs: attrs, children: children, key: key, events: events)
+  element<Msg>("button", attrs: attrs, children: children, key: key)
 
-/// Build the `<form>` element.
+/// Build an interactive `<button>` element.
+pub fn ViewButton<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String,
+  data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
+  aria_expanded?: String, aria_controls?: String, aria_describedby?: String, aria_labelledby?: String,
+  aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
+  hidden?: bool, draggable?: bool,
+  disabled?: bool, type?: String, name?: String, value?: String,
+  on_click?: fn(PointerEvent): () -> Msg, click_options?: EventOptions,
+  on_keydown?: fn(KeyEvent): () -> Msg, keydown_options?: EventOptions,
+  on_keyup?: fn(KeyEvent): () -> Msg, keyup_options?: EventOptions,
+  on_focus?: fn(String): () -> Msg, focus_options?: EventOptions,
+  on_blur?: fn(String): () -> Msg, blur_options?: EventOptions,
+  on_dblclick?: fn(PointerEvent): () -> Msg, dblclick_options?: EventOptions,
+  on_contextmenu?: fn(PointerEvent): () -> Msg, contextmenu_options?: EventOptions,
+  on_mousedown?: fn(PointerEvent): () -> Msg, mousedown_options?: EventOptions,
+  on_mouseup?: fn(PointerEvent): () -> Msg, mouseup_options?: EventOptions,
+  on_mousemove?: fn(PointerEvent): () -> Msg, mousemove_options?: EventOptions,
+  on_mouseenter?: fn(PointerEvent): () -> Msg, mouseenter_options?: EventOptions,
+  on_mouseleave?: fn(PointerEvent): () -> Msg, mouseleave_options?: EventOptions,
+  on_pointerdown?: fn(PointerEvent): () -> Msg, pointerdown_options?: EventOptions,
+  on_pointerup?: fn(PointerEvent): () -> Msg, pointerup_options?: EventOptions,
+  on_pointermove?: fn(PointerEvent): () -> Msg, pointermove_options?: EventOptions,
+  on_pointercancel?: fn(PointerEvent): () -> Msg, pointercancel_options?: EventOptions,
+  on_pointerenter?: fn(PointerEvent): () -> Msg, pointerenter_options?: EventOptions,
+  on_pointerleave?: fn(PointerEvent): () -> Msg, pointerleave_options?: EventOptions,
+  on_lostpointercapture?: fn(PointerEvent): () -> Msg, lostpointercapture_options?: EventOptions,
+  on_wheel?: fn(WheelEvent): () -> Msg, wheel_options?: EventOptions,
+  on_dragstart?: fn(DragEvent): () -> Msg, dragstart_options?: EventOptions,
+  on_dragend?: fn(DragEvent): () -> Msg, dragend_options?: EventOptions,
+  on_dragover?: fn(DragEvent): () -> Msg, dragover_options?: EventOptions,
+  on_dragenter?: fn(DragEvent): () -> Msg, dragenter_options?: EventOptions,
+  on_dragleave?: fn(DragEvent): () -> Msg, dragleave_options?: EventOptions,
+  on_drop?: fn(DragEvent): () -> Msg, drop_options?: EventOptions,
+  key?: String, children: Array<Html<Binding<Msg>>>
+}) -> Html<Binding<Msg>>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, disabled, type, name, value }
+  var events = Array<VxEvent<Binding<Msg>>>()
+  if on_click is Some or click_options is Some:
+    listen<Msg, PointerEvent>(~events, "click", kind: "pointer", handle: on_click, flags: click_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_keydown is Some or keydown_options is Some:
+    listen<Msg, KeyEvent>(~events, "keydown", kind: "keyboard", handle: on_keydown, flags: keydown_options, read: (data) => data.keyboard ?? panic("Missing keyboard event"))
+  if on_keyup is Some or keyup_options is Some:
+    listen<Msg, KeyEvent>(~events, "keyup", kind: "keyboard", handle: on_keyup, flags: keyup_options, read: (data) => data.keyboard ?? panic("Missing keyboard event"))
+  if on_focus is Some or focus_options is Some:
+    listen<Msg, String>(~events, "focus", kind: "fixed", handle: on_focus, flags: focus_options, read: (data) => data.input.event)
+  if on_blur is Some or blur_options is Some:
+    listen<Msg, String>(~events, "blur", kind: "fixed", handle: on_blur, flags: blur_options, read: (data) => data.input.event)
+  if on_dblclick is Some or dblclick_options is Some:
+    listen<Msg, PointerEvent>(~events, "dblclick", kind: "pointer", handle: on_dblclick, flags: dblclick_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_contextmenu is Some or contextmenu_options is Some:
+    listen<Msg, PointerEvent>(~events, "contextmenu", kind: "pointer", handle: on_contextmenu, flags: contextmenu_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mousedown is Some or mousedown_options is Some:
+    listen<Msg, PointerEvent>(~events, "mousedown", kind: "pointer", handle: on_mousedown, flags: mousedown_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseup is Some or mouseup_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseup", kind: "pointer", handle: on_mouseup, flags: mouseup_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mousemove is Some or mousemove_options is Some:
+    listen<Msg, PointerEvent>(~events, "mousemove", kind: "pointer", handle: on_mousemove, flags: mousemove_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseenter is Some or mouseenter_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseenter", kind: "pointer", handle: on_mouseenter, flags: mouseenter_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseleave is Some or mouseleave_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseleave", kind: "pointer", handle: on_mouseleave, flags: mouseleave_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerdown is Some or pointerdown_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerdown", kind: "pointer", handle: on_pointerdown, flags: pointerdown_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerup is Some or pointerup_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerup", kind: "pointer", handle: on_pointerup, flags: pointerup_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointermove is Some or pointermove_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointermove", kind: "pointer", handle: on_pointermove, flags: pointermove_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointercancel is Some or pointercancel_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointercancel", kind: "pointer", handle: on_pointercancel, flags: pointercancel_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerenter is Some or pointerenter_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerenter", kind: "pointer", handle: on_pointerenter, flags: pointerenter_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerleave is Some or pointerleave_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerleave", kind: "pointer", handle: on_pointerleave, flags: pointerleave_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_lostpointercapture is Some or lostpointercapture_options is Some:
+    listen<Msg, PointerEvent>(~events, "lostpointercapture", kind: "pointer", handle: on_lostpointercapture, flags: lostpointercapture_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_wheel is Some or wheel_options is Some:
+    listen<Msg, WheelEvent>(~events, "wheel", kind: "wheel", handle: on_wheel, flags: wheel_options, read: (data) => data.wheel ?? panic("Missing wheel event"))
+  if on_dragstart is Some or dragstart_options is Some:
+    listen<Msg, DragEvent>(~events, "dragstart", kind: "drag", handle: on_dragstart, flags: dragstart_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragend is Some or dragend_options is Some:
+    listen<Msg, DragEvent>(~events, "dragend", kind: "drag", handle: on_dragend, flags: dragend_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragover is Some or dragover_options is Some:
+    listen<Msg, DragEvent>(~events, "dragover", kind: "drag", handle: on_dragover, flags: dragover_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragenter is Some or dragenter_options is Some:
+    listen<Msg, DragEvent>(~events, "dragenter", kind: "drag", handle: on_dragenter, flags: dragenter_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragleave is Some or dragleave_options is Some:
+    listen<Msg, DragEvent>(~events, "dragleave", kind: "drag", handle: on_dragleave, flags: dragleave_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_drop is Some or drop_options is Some:
+    listen<Msg, DragEvent>(~events, "drop", kind: "drag", handle: on_drop, flags: drop_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  element<Binding<Msg>>("button", attrs: attrs, children: children, key: key, events: events)
+
+/// Build a `<form>` element.
 pub fn HtmlForm<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
   aria_expanded?: String, aria_controls?: String, aria_describedby?: String, aria_labelledby?: String,
   aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
   hidden?: bool, draggable?: bool,
-  on_submit?: Msg, on_reset?: Msg,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  var events = Array<VxEvent<Msg>>()
-  listen(~events, "submit", on_submit)
-  listen(~events, "reset", on_reset)
-  element("form", attrs: attrs, children: children, key: key, events: events)
+  element<Msg>("form", attrs: attrs, children: children, key: key)
 
-/// Build the `<input>` element.
+/// Build an interactive `<form>` element.
+pub fn ViewForm<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String,
+  data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
+  aria_expanded?: String, aria_controls?: String, aria_describedby?: String, aria_labelledby?: String,
+  aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
+  hidden?: bool, draggable?: bool,
+  on_submit?: fn(SubmitEvent): () -> Msg, submit_options?: EventOptions,
+  on_reset?: fn(String): () -> Msg, reset_options?: EventOptions,
+  key?: String, children: Array<Html<Binding<Msg>>>
+}) -> Html<Binding<Msg>>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
+  var events = Array<VxEvent<Binding<Msg>>>()
+  if on_submit is Some or submit_options is Some:
+    listen<Msg, SubmitEvent>(~events, "submit", kind: "submit", handle: on_submit, flags: submit_options, read: (data) => data.submit ?? panic("Missing submit event"))
+  if on_reset is Some or reset_options is Some:
+    listen<Msg, String>(~events, "reset", kind: "fixed", handle: on_reset, flags: reset_options, read: (data) => data.input.event)
+  element<Binding<Msg>>("form", attrs: attrs, children: children, key: key, events: events)
+
+/// Build a `<input>` element.
 pub fn HtmlInput<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -870,47 +1217,110 @@ pub fn HtmlInput<Msg>({
   placeholder?: String, checked?: bool, autocomplete?: String, readonly?: bool,
   required?: bool, min?: String, max?: String, step?: String,
   maxlength?: i32,
-  on_input?: Msg, on_change?: Msg, on_keydown?: Msg, on_keyup?: Msg,
-  on_focus?: Msg, on_blur?: Msg, on_dblclick?: Msg, on_contextmenu?: Msg,
-  on_mousedown?: Msg, on_mouseup?: Msg, on_mousemove?: Msg, on_mouseenter?: Msg,
-  on_mouseleave?: Msg, on_pointerdown?: Msg, on_pointerup?: Msg, on_pointermove?: Msg,
-  on_pointercancel?: Msg, on_pointerenter?: Msg, on_pointerleave?: Msg, on_lostpointercapture?: Msg,
-  on_wheel?: Msg, on_dragstart?: Msg, on_dragend?: Msg, on_dragover?: Msg,
-  on_dragenter?: Msg, on_dragleave?: Msg, on_drop?: Msg,
   key?: String
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, disabled, type, name, value, placeholder, checked, autocomplete, readonly, required, min, max, step, maxlength }
-  var events = Array<VxEvent<Msg>>()
-  listen(~events, "input", on_input)
-  listen(~events, "change", on_change)
-  listen(~events, "keydown", on_keydown)
-  listen(~events, "keyup", on_keyup)
-  listen(~events, "focus", on_focus)
-  listen(~events, "blur", on_blur)
-  listen(~events, "dblclick", on_dblclick)
-  listen(~events, "contextmenu", on_contextmenu)
-  listen(~events, "mousedown", on_mousedown)
-  listen(~events, "mouseup", on_mouseup)
-  listen(~events, "mousemove", on_mousemove)
-  listen(~events, "mouseenter", on_mouseenter)
-  listen(~events, "mouseleave", on_mouseleave)
-  listen(~events, "pointerdown", on_pointerdown)
-  listen(~events, "pointerup", on_pointerup)
-  listen(~events, "pointermove", on_pointermove)
-  listen(~events, "pointercancel", on_pointercancel)
-  listen(~events, "pointerenter", on_pointerenter)
-  listen(~events, "pointerleave", on_pointerleave)
-  listen(~events, "lostpointercapture", on_lostpointercapture)
-  listen(~events, "wheel", on_wheel)
-  listen(~events, "dragstart", on_dragstart)
-  listen(~events, "dragend", on_dragend)
-  listen(~events, "dragover", on_dragover)
-  listen(~events, "dragenter", on_dragenter)
-  listen(~events, "dragleave", on_dragleave)
-  listen(~events, "drop", on_drop)
-  element<Msg>("input", attrs: attrs, children: [], key: key, events: events)
+  element<Msg>("input", attrs: attrs, children: [], key: key)
 
-/// Build the `<textarea>` element.
+/// Build an interactive `<input>` element.
+pub fn ViewInput<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String,
+  data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
+  aria_expanded?: String, aria_controls?: String, aria_describedby?: String, aria_labelledby?: String,
+  aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
+  hidden?: bool, draggable?: bool,
+  disabled?: bool, type?: String, name?: String, value?: String,
+  placeholder?: String, checked?: bool, autocomplete?: String, readonly?: bool,
+  required?: bool, min?: String, max?: String, step?: String,
+  maxlength?: i32,
+  on_input?: fn(InputEvent): () -> Msg, input_options?: EventOptions,
+  on_change?: fn(InputEvent): () -> Msg, change_options?: EventOptions,
+  on_keydown?: fn(KeyEvent): () -> Msg, keydown_options?: EventOptions,
+  on_keyup?: fn(KeyEvent): () -> Msg, keyup_options?: EventOptions,
+  on_focus?: fn(InputEvent): () -> Msg, focus_options?: EventOptions,
+  on_blur?: fn(InputEvent): () -> Msg, blur_options?: EventOptions,
+  on_dblclick?: fn(PointerEvent): () -> Msg, dblclick_options?: EventOptions,
+  on_contextmenu?: fn(PointerEvent): () -> Msg, contextmenu_options?: EventOptions,
+  on_mousedown?: fn(PointerEvent): () -> Msg, mousedown_options?: EventOptions,
+  on_mouseup?: fn(PointerEvent): () -> Msg, mouseup_options?: EventOptions,
+  on_mousemove?: fn(PointerEvent): () -> Msg, mousemove_options?: EventOptions,
+  on_mouseenter?: fn(PointerEvent): () -> Msg, mouseenter_options?: EventOptions,
+  on_mouseleave?: fn(PointerEvent): () -> Msg, mouseleave_options?: EventOptions,
+  on_pointerdown?: fn(PointerEvent): () -> Msg, pointerdown_options?: EventOptions,
+  on_pointerup?: fn(PointerEvent): () -> Msg, pointerup_options?: EventOptions,
+  on_pointermove?: fn(PointerEvent): () -> Msg, pointermove_options?: EventOptions,
+  on_pointercancel?: fn(PointerEvent): () -> Msg, pointercancel_options?: EventOptions,
+  on_pointerenter?: fn(PointerEvent): () -> Msg, pointerenter_options?: EventOptions,
+  on_pointerleave?: fn(PointerEvent): () -> Msg, pointerleave_options?: EventOptions,
+  on_lostpointercapture?: fn(PointerEvent): () -> Msg, lostpointercapture_options?: EventOptions,
+  on_wheel?: fn(WheelEvent): () -> Msg, wheel_options?: EventOptions,
+  on_dragstart?: fn(DragEvent): () -> Msg, dragstart_options?: EventOptions,
+  on_dragend?: fn(DragEvent): () -> Msg, dragend_options?: EventOptions,
+  on_dragover?: fn(DragEvent): () -> Msg, dragover_options?: EventOptions,
+  on_dragenter?: fn(DragEvent): () -> Msg, dragenter_options?: EventOptions,
+  on_dragleave?: fn(DragEvent): () -> Msg, dragleave_options?: EventOptions,
+  on_drop?: fn(DragEvent): () -> Msg, drop_options?: EventOptions,
+  key?: String
+}) -> Html<Binding<Msg>>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, disabled, type, name, value, placeholder, checked, autocomplete, readonly, required, min, max, step, maxlength }
+  var events = Array<VxEvent<Binding<Msg>>>()
+  if on_input is Some or input_options is Some:
+    listen<Msg, InputEvent>(~events, "input", kind: "input", handle: on_input, flags: input_options, read: read_input)
+  if on_change is Some or change_options is Some:
+    listen<Msg, InputEvent>(~events, "change", kind: "input", handle: on_change, flags: change_options, read: read_input)
+  if on_keydown is Some or keydown_options is Some:
+    listen<Msg, KeyEvent>(~events, "keydown", kind: "keyboard", handle: on_keydown, flags: keydown_options, read: (data) => data.keyboard ?? panic("Missing keyboard event"))
+  if on_keyup is Some or keyup_options is Some:
+    listen<Msg, KeyEvent>(~events, "keyup", kind: "keyboard", handle: on_keyup, flags: keyup_options, read: (data) => data.keyboard ?? panic("Missing keyboard event"))
+  if on_focus is Some or focus_options is Some:
+    listen<Msg, InputEvent>(~events, "focus", kind: "input", handle: on_focus, flags: focus_options, read: read_input)
+  if on_blur is Some or blur_options is Some:
+    listen<Msg, InputEvent>(~events, "blur", kind: "input", handle: on_blur, flags: blur_options, read: read_input)
+  if on_dblclick is Some or dblclick_options is Some:
+    listen<Msg, PointerEvent>(~events, "dblclick", kind: "pointer", handle: on_dblclick, flags: dblclick_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_contextmenu is Some or contextmenu_options is Some:
+    listen<Msg, PointerEvent>(~events, "contextmenu", kind: "pointer", handle: on_contextmenu, flags: contextmenu_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mousedown is Some or mousedown_options is Some:
+    listen<Msg, PointerEvent>(~events, "mousedown", kind: "pointer", handle: on_mousedown, flags: mousedown_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseup is Some or mouseup_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseup", kind: "pointer", handle: on_mouseup, flags: mouseup_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mousemove is Some or mousemove_options is Some:
+    listen<Msg, PointerEvent>(~events, "mousemove", kind: "pointer", handle: on_mousemove, flags: mousemove_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseenter is Some or mouseenter_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseenter", kind: "pointer", handle: on_mouseenter, flags: mouseenter_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseleave is Some or mouseleave_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseleave", kind: "pointer", handle: on_mouseleave, flags: mouseleave_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerdown is Some or pointerdown_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerdown", kind: "pointer", handle: on_pointerdown, flags: pointerdown_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerup is Some or pointerup_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerup", kind: "pointer", handle: on_pointerup, flags: pointerup_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointermove is Some or pointermove_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointermove", kind: "pointer", handle: on_pointermove, flags: pointermove_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointercancel is Some or pointercancel_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointercancel", kind: "pointer", handle: on_pointercancel, flags: pointercancel_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerenter is Some or pointerenter_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerenter", kind: "pointer", handle: on_pointerenter, flags: pointerenter_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerleave is Some or pointerleave_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerleave", kind: "pointer", handle: on_pointerleave, flags: pointerleave_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_lostpointercapture is Some or lostpointercapture_options is Some:
+    listen<Msg, PointerEvent>(~events, "lostpointercapture", kind: "pointer", handle: on_lostpointercapture, flags: lostpointercapture_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_wheel is Some or wheel_options is Some:
+    listen<Msg, WheelEvent>(~events, "wheel", kind: "wheel", handle: on_wheel, flags: wheel_options, read: (data) => data.wheel ?? panic("Missing wheel event"))
+  if on_dragstart is Some or dragstart_options is Some:
+    listen<Msg, DragEvent>(~events, "dragstart", kind: "drag", handle: on_dragstart, flags: dragstart_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragend is Some or dragend_options is Some:
+    listen<Msg, DragEvent>(~events, "dragend", kind: "drag", handle: on_dragend, flags: dragend_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragover is Some or dragover_options is Some:
+    listen<Msg, DragEvent>(~events, "dragover", kind: "drag", handle: on_dragover, flags: dragover_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragenter is Some or dragenter_options is Some:
+    listen<Msg, DragEvent>(~events, "dragenter", kind: "drag", handle: on_dragenter, flags: dragenter_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragleave is Some or dragleave_options is Some:
+    listen<Msg, DragEvent>(~events, "dragleave", kind: "drag", handle: on_dragleave, flags: dragleave_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_drop is Some or drop_options is Some:
+    listen<Msg, DragEvent>(~events, "drop", kind: "drag", handle: on_drop, flags: drop_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  element<Binding<Msg>>("input", attrs: attrs, children: [], key: key, events: events)
+
+/// Build a `<textarea>` element.
 pub fn HtmlTextarea<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -920,48 +1330,112 @@ pub fn HtmlTextarea<Msg>({
   disabled?: bool, name?: String, value?: String, placeholder?: String,
   autocomplete?: String, readonly?: bool, required?: bool, maxlength?: i32,
   rows?: i32, cols?: i32,
-  on_input?: Msg, on_change?: Msg, on_keydown?: Msg, on_keyup?: Msg,
-  on_focus?: Msg, on_blur?: Msg, on_dblclick?: Msg, on_contextmenu?: Msg,
-  on_mousedown?: Msg, on_mouseup?: Msg, on_mousemove?: Msg, on_mouseenter?: Msg,
-  on_mouseleave?: Msg, on_pointerdown?: Msg, on_pointerup?: Msg, on_pointermove?: Msg,
-  on_pointercancel?: Msg, on_pointerenter?: Msg, on_pointerleave?: Msg, on_lostpointercapture?: Msg,
-  on_wheel?: Msg, on_scroll?: Msg, on_dragstart?: Msg, on_dragend?: Msg,
-  on_dragover?: Msg, on_dragenter?: Msg, on_dragleave?: Msg, on_drop?: Msg,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, disabled, name, value, placeholder, autocomplete, readonly, required, maxlength, rows, cols }
-  var events = Array<VxEvent<Msg>>()
-  listen(~events, "input", on_input)
-  listen(~events, "change", on_change)
-  listen(~events, "keydown", on_keydown)
-  listen(~events, "keyup", on_keyup)
-  listen(~events, "focus", on_focus)
-  listen(~events, "blur", on_blur)
-  listen(~events, "dblclick", on_dblclick)
-  listen(~events, "contextmenu", on_contextmenu)
-  listen(~events, "mousedown", on_mousedown)
-  listen(~events, "mouseup", on_mouseup)
-  listen(~events, "mousemove", on_mousemove)
-  listen(~events, "mouseenter", on_mouseenter)
-  listen(~events, "mouseleave", on_mouseleave)
-  listen(~events, "pointerdown", on_pointerdown)
-  listen(~events, "pointerup", on_pointerup)
-  listen(~events, "pointermove", on_pointermove)
-  listen(~events, "pointercancel", on_pointercancel)
-  listen(~events, "pointerenter", on_pointerenter)
-  listen(~events, "pointerleave", on_pointerleave)
-  listen(~events, "lostpointercapture", on_lostpointercapture)
-  listen(~events, "wheel", on_wheel)
-  listen(~events, "scroll", on_scroll)
-  listen(~events, "dragstart", on_dragstart)
-  listen(~events, "dragend", on_dragend)
-  listen(~events, "dragover", on_dragover)
-  listen(~events, "dragenter", on_dragenter)
-  listen(~events, "dragleave", on_dragleave)
-  listen(~events, "drop", on_drop)
-  element("textarea", attrs: attrs, children: children, key: key, events: events)
+  element<Msg>("textarea", attrs: attrs, children: children, key: key)
 
-/// Build the `<a>` element.
+/// Build an interactive `<textarea>` element.
+pub fn ViewTextarea<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String,
+  data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
+  aria_expanded?: String, aria_controls?: String, aria_describedby?: String, aria_labelledby?: String,
+  aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
+  hidden?: bool, draggable?: bool,
+  disabled?: bool, name?: String, value?: String, placeholder?: String,
+  autocomplete?: String, readonly?: bool, required?: bool, maxlength?: i32,
+  rows?: i32, cols?: i32,
+  on_input?: fn(InputEvent): () -> Msg, input_options?: EventOptions,
+  on_change?: fn(InputEvent): () -> Msg, change_options?: EventOptions,
+  on_keydown?: fn(KeyEvent): () -> Msg, keydown_options?: EventOptions,
+  on_keyup?: fn(KeyEvent): () -> Msg, keyup_options?: EventOptions,
+  on_focus?: fn(InputEvent): () -> Msg, focus_options?: EventOptions,
+  on_blur?: fn(InputEvent): () -> Msg, blur_options?: EventOptions,
+  on_dblclick?: fn(PointerEvent): () -> Msg, dblclick_options?: EventOptions,
+  on_contextmenu?: fn(PointerEvent): () -> Msg, contextmenu_options?: EventOptions,
+  on_mousedown?: fn(PointerEvent): () -> Msg, mousedown_options?: EventOptions,
+  on_mouseup?: fn(PointerEvent): () -> Msg, mouseup_options?: EventOptions,
+  on_mousemove?: fn(PointerEvent): () -> Msg, mousemove_options?: EventOptions,
+  on_mouseenter?: fn(PointerEvent): () -> Msg, mouseenter_options?: EventOptions,
+  on_mouseleave?: fn(PointerEvent): () -> Msg, mouseleave_options?: EventOptions,
+  on_pointerdown?: fn(PointerEvent): () -> Msg, pointerdown_options?: EventOptions,
+  on_pointerup?: fn(PointerEvent): () -> Msg, pointerup_options?: EventOptions,
+  on_pointermove?: fn(PointerEvent): () -> Msg, pointermove_options?: EventOptions,
+  on_pointercancel?: fn(PointerEvent): () -> Msg, pointercancel_options?: EventOptions,
+  on_pointerenter?: fn(PointerEvent): () -> Msg, pointerenter_options?: EventOptions,
+  on_pointerleave?: fn(PointerEvent): () -> Msg, pointerleave_options?: EventOptions,
+  on_lostpointercapture?: fn(PointerEvent): () -> Msg, lostpointercapture_options?: EventOptions,
+  on_wheel?: fn(WheelEvent): () -> Msg, wheel_options?: EventOptions,
+  on_scroll?: fn(ScrollEvent): () -> Msg, scroll_options?: EventOptions,
+  on_dragstart?: fn(DragEvent): () -> Msg, dragstart_options?: EventOptions,
+  on_dragend?: fn(DragEvent): () -> Msg, dragend_options?: EventOptions,
+  on_dragover?: fn(DragEvent): () -> Msg, dragover_options?: EventOptions,
+  on_dragenter?: fn(DragEvent): () -> Msg, dragenter_options?: EventOptions,
+  on_dragleave?: fn(DragEvent): () -> Msg, dragleave_options?: EventOptions,
+  on_drop?: fn(DragEvent): () -> Msg, drop_options?: EventOptions,
+  key?: String, children: Array<Html<Binding<Msg>>>
+}) -> Html<Binding<Msg>>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, disabled, name, value, placeholder, autocomplete, readonly, required, maxlength, rows, cols }
+  var events = Array<VxEvent<Binding<Msg>>>()
+  if on_input is Some or input_options is Some:
+    listen<Msg, InputEvent>(~events, "input", kind: "input", handle: on_input, flags: input_options, read: read_input)
+  if on_change is Some or change_options is Some:
+    listen<Msg, InputEvent>(~events, "change", kind: "input", handle: on_change, flags: change_options, read: read_input)
+  if on_keydown is Some or keydown_options is Some:
+    listen<Msg, KeyEvent>(~events, "keydown", kind: "keyboard", handle: on_keydown, flags: keydown_options, read: (data) => data.keyboard ?? panic("Missing keyboard event"))
+  if on_keyup is Some or keyup_options is Some:
+    listen<Msg, KeyEvent>(~events, "keyup", kind: "keyboard", handle: on_keyup, flags: keyup_options, read: (data) => data.keyboard ?? panic("Missing keyboard event"))
+  if on_focus is Some or focus_options is Some:
+    listen<Msg, InputEvent>(~events, "focus", kind: "input", handle: on_focus, flags: focus_options, read: read_input)
+  if on_blur is Some or blur_options is Some:
+    listen<Msg, InputEvent>(~events, "blur", kind: "input", handle: on_blur, flags: blur_options, read: read_input)
+  if on_dblclick is Some or dblclick_options is Some:
+    listen<Msg, PointerEvent>(~events, "dblclick", kind: "pointer", handle: on_dblclick, flags: dblclick_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_contextmenu is Some or contextmenu_options is Some:
+    listen<Msg, PointerEvent>(~events, "contextmenu", kind: "pointer", handle: on_contextmenu, flags: contextmenu_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mousedown is Some or mousedown_options is Some:
+    listen<Msg, PointerEvent>(~events, "mousedown", kind: "pointer", handle: on_mousedown, flags: mousedown_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseup is Some or mouseup_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseup", kind: "pointer", handle: on_mouseup, flags: mouseup_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mousemove is Some or mousemove_options is Some:
+    listen<Msg, PointerEvent>(~events, "mousemove", kind: "pointer", handle: on_mousemove, flags: mousemove_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseenter is Some or mouseenter_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseenter", kind: "pointer", handle: on_mouseenter, flags: mouseenter_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseleave is Some or mouseleave_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseleave", kind: "pointer", handle: on_mouseleave, flags: mouseleave_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerdown is Some or pointerdown_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerdown", kind: "pointer", handle: on_pointerdown, flags: pointerdown_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerup is Some or pointerup_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerup", kind: "pointer", handle: on_pointerup, flags: pointerup_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointermove is Some or pointermove_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointermove", kind: "pointer", handle: on_pointermove, flags: pointermove_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointercancel is Some or pointercancel_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointercancel", kind: "pointer", handle: on_pointercancel, flags: pointercancel_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerenter is Some or pointerenter_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerenter", kind: "pointer", handle: on_pointerenter, flags: pointerenter_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerleave is Some or pointerleave_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerleave", kind: "pointer", handle: on_pointerleave, flags: pointerleave_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_lostpointercapture is Some or lostpointercapture_options is Some:
+    listen<Msg, PointerEvent>(~events, "lostpointercapture", kind: "pointer", handle: on_lostpointercapture, flags: lostpointercapture_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_wheel is Some or wheel_options is Some:
+    listen<Msg, WheelEvent>(~events, "wheel", kind: "wheel", handle: on_wheel, flags: wheel_options, read: (data) => data.wheel ?? panic("Missing wheel event"))
+  if on_scroll is Some or scroll_options is Some:
+    listen<Msg, ScrollEvent>(~events, "scroll", kind: "scroll", handle: on_scroll, flags: scroll_options, read: (data) => data.scroll ?? panic("Missing scroll event"))
+  if on_dragstart is Some or dragstart_options is Some:
+    listen<Msg, DragEvent>(~events, "dragstart", kind: "drag", handle: on_dragstart, flags: dragstart_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragend is Some or dragend_options is Some:
+    listen<Msg, DragEvent>(~events, "dragend", kind: "drag", handle: on_dragend, flags: dragend_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragover is Some or dragover_options is Some:
+    listen<Msg, DragEvent>(~events, "dragover", kind: "drag", handle: on_dragover, flags: dragover_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragenter is Some or dragenter_options is Some:
+    listen<Msg, DragEvent>(~events, "dragenter", kind: "drag", handle: on_dragenter, flags: dragenter_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragleave is Some or dragleave_options is Some:
+    listen<Msg, DragEvent>(~events, "dragleave", kind: "drag", handle: on_dragleave, flags: dragleave_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_drop is Some or drop_options is Some:
+    listen<Msg, DragEvent>(~events, "drop", kind: "drag", handle: on_drop, flags: drop_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  element<Binding<Msg>>("textarea", attrs: attrs, children: children, key: key, events: events)
+
+/// Build a `<a>` element.
 pub fn HtmlA<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -969,46 +1443,107 @@ pub fn HtmlA<Msg>({
   aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
   hidden?: bool, draggable?: bool,
   href?: String, download?: String,
-  on_click?: Msg, on_keydown?: Msg, on_keyup?: Msg, on_focus?: Msg,
-  on_blur?: Msg, on_dblclick?: Msg, on_contextmenu?: Msg, on_mousedown?: Msg,
-  on_mouseup?: Msg, on_mousemove?: Msg, on_mouseenter?: Msg, on_mouseleave?: Msg,
-  on_pointerdown?: Msg, on_pointerup?: Msg, on_pointermove?: Msg, on_pointercancel?: Msg,
-  on_pointerenter?: Msg, on_pointerleave?: Msg, on_lostpointercapture?: Msg, on_wheel?: Msg,
-  on_dragstart?: Msg, on_dragend?: Msg, on_dragover?: Msg, on_dragenter?: Msg,
-  on_dragleave?: Msg, on_drop?: Msg,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, href, download }
-  var events = Array<VxEvent<Msg>>()
-  listen(~events, "click", on_click)
-  listen(~events, "keydown", on_keydown)
-  listen(~events, "keyup", on_keyup)
-  listen(~events, "focus", on_focus)
-  listen(~events, "blur", on_blur)
-  listen(~events, "dblclick", on_dblclick)
-  listen(~events, "contextmenu", on_contextmenu)
-  listen(~events, "mousedown", on_mousedown)
-  listen(~events, "mouseup", on_mouseup)
-  listen(~events, "mousemove", on_mousemove)
-  listen(~events, "mouseenter", on_mouseenter)
-  listen(~events, "mouseleave", on_mouseleave)
-  listen(~events, "pointerdown", on_pointerdown)
-  listen(~events, "pointerup", on_pointerup)
-  listen(~events, "pointermove", on_pointermove)
-  listen(~events, "pointercancel", on_pointercancel)
-  listen(~events, "pointerenter", on_pointerenter)
-  listen(~events, "pointerleave", on_pointerleave)
-  listen(~events, "lostpointercapture", on_lostpointercapture)
-  listen(~events, "wheel", on_wheel)
-  listen(~events, "dragstart", on_dragstart)
-  listen(~events, "dragend", on_dragend)
-  listen(~events, "dragover", on_dragover)
-  listen(~events, "dragenter", on_dragenter)
-  listen(~events, "dragleave", on_dragleave)
-  listen(~events, "drop", on_drop)
-  element("a", attrs: attrs, children: children, key: key, events: events)
+  element<Msg>("a", attrs: attrs, children: children, key: key)
 
-/// Build the `<address>` element.
+/// Build an interactive `<a>` element.
+pub fn ViewA<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String,
+  data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
+  aria_expanded?: String, aria_controls?: String, aria_describedby?: String, aria_labelledby?: String,
+  aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
+  hidden?: bool, draggable?: bool,
+  href?: String, download?: String,
+  internal: bool = false,
+  on_click?: fn(PointerEvent): () -> Msg, click_options?: EventOptions,
+  on_keydown?: fn(KeyEvent): () -> Msg, keydown_options?: EventOptions,
+  on_keyup?: fn(KeyEvent): () -> Msg, keyup_options?: EventOptions,
+  on_focus?: fn(String): () -> Msg, focus_options?: EventOptions,
+  on_blur?: fn(String): () -> Msg, blur_options?: EventOptions,
+  on_dblclick?: fn(PointerEvent): () -> Msg, dblclick_options?: EventOptions,
+  on_contextmenu?: fn(PointerEvent): () -> Msg, contextmenu_options?: EventOptions,
+  on_mousedown?: fn(PointerEvent): () -> Msg, mousedown_options?: EventOptions,
+  on_mouseup?: fn(PointerEvent): () -> Msg, mouseup_options?: EventOptions,
+  on_mousemove?: fn(PointerEvent): () -> Msg, mousemove_options?: EventOptions,
+  on_mouseenter?: fn(PointerEvent): () -> Msg, mouseenter_options?: EventOptions,
+  on_mouseleave?: fn(PointerEvent): () -> Msg, mouseleave_options?: EventOptions,
+  on_pointerdown?: fn(PointerEvent): () -> Msg, pointerdown_options?: EventOptions,
+  on_pointerup?: fn(PointerEvent): () -> Msg, pointerup_options?: EventOptions,
+  on_pointermove?: fn(PointerEvent): () -> Msg, pointermove_options?: EventOptions,
+  on_pointercancel?: fn(PointerEvent): () -> Msg, pointercancel_options?: EventOptions,
+  on_pointerenter?: fn(PointerEvent): () -> Msg, pointerenter_options?: EventOptions,
+  on_pointerleave?: fn(PointerEvent): () -> Msg, pointerleave_options?: EventOptions,
+  on_lostpointercapture?: fn(PointerEvent): () -> Msg, lostpointercapture_options?: EventOptions,
+  on_wheel?: fn(WheelEvent): () -> Msg, wheel_options?: EventOptions,
+  on_dragstart?: fn(DragEvent): () -> Msg, dragstart_options?: EventOptions,
+  on_dragend?: fn(DragEvent): () -> Msg, dragend_options?: EventOptions,
+  on_dragover?: fn(DragEvent): () -> Msg, dragover_options?: EventOptions,
+  on_dragenter?: fn(DragEvent): () -> Msg, dragenter_options?: EventOptions,
+  on_dragleave?: fn(DragEvent): () -> Msg, dragleave_options?: EventOptions,
+  on_drop?: fn(DragEvent): () -> Msg, drop_options?: EventOptions,
+  key?: String, children: Array<Html<Binding<Msg>>>
+}) -> Html<Binding<Msg>>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, href, download }
+  var events = Array<VxEvent<Binding<Msg>>>()
+  if internal and on_click is None:
+    panic("Internal links require on_click")
+  if on_click is Some or click_options is Some:
+    listen<Msg, PointerEvent>(~events, "click", kind: (if internal then: "link" else: "pointer"), handle: on_click, flags: click_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_keydown is Some or keydown_options is Some:
+    listen<Msg, KeyEvent>(~events, "keydown", kind: "keyboard", handle: on_keydown, flags: keydown_options, read: (data) => data.keyboard ?? panic("Missing keyboard event"))
+  if on_keyup is Some or keyup_options is Some:
+    listen<Msg, KeyEvent>(~events, "keyup", kind: "keyboard", handle: on_keyup, flags: keyup_options, read: (data) => data.keyboard ?? panic("Missing keyboard event"))
+  if on_focus is Some or focus_options is Some:
+    listen<Msg, String>(~events, "focus", kind: "fixed", handle: on_focus, flags: focus_options, read: (data) => data.input.event)
+  if on_blur is Some or blur_options is Some:
+    listen<Msg, String>(~events, "blur", kind: "fixed", handle: on_blur, flags: blur_options, read: (data) => data.input.event)
+  if on_dblclick is Some or dblclick_options is Some:
+    listen<Msg, PointerEvent>(~events, "dblclick", kind: "pointer", handle: on_dblclick, flags: dblclick_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_contextmenu is Some or contextmenu_options is Some:
+    listen<Msg, PointerEvent>(~events, "contextmenu", kind: "pointer", handle: on_contextmenu, flags: contextmenu_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mousedown is Some or mousedown_options is Some:
+    listen<Msg, PointerEvent>(~events, "mousedown", kind: "pointer", handle: on_mousedown, flags: mousedown_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseup is Some or mouseup_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseup", kind: "pointer", handle: on_mouseup, flags: mouseup_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mousemove is Some or mousemove_options is Some:
+    listen<Msg, PointerEvent>(~events, "mousemove", kind: "pointer", handle: on_mousemove, flags: mousemove_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseenter is Some or mouseenter_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseenter", kind: "pointer", handle: on_mouseenter, flags: mouseenter_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseleave is Some or mouseleave_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseleave", kind: "pointer", handle: on_mouseleave, flags: mouseleave_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerdown is Some or pointerdown_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerdown", kind: "pointer", handle: on_pointerdown, flags: pointerdown_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerup is Some or pointerup_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerup", kind: "pointer", handle: on_pointerup, flags: pointerup_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointermove is Some or pointermove_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointermove", kind: "pointer", handle: on_pointermove, flags: pointermove_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointercancel is Some or pointercancel_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointercancel", kind: "pointer", handle: on_pointercancel, flags: pointercancel_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerenter is Some or pointerenter_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerenter", kind: "pointer", handle: on_pointerenter, flags: pointerenter_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerleave is Some or pointerleave_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerleave", kind: "pointer", handle: on_pointerleave, flags: pointerleave_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_lostpointercapture is Some or lostpointercapture_options is Some:
+    listen<Msg, PointerEvent>(~events, "lostpointercapture", kind: "pointer", handle: on_lostpointercapture, flags: lostpointercapture_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_wheel is Some or wheel_options is Some:
+    listen<Msg, WheelEvent>(~events, "wheel", kind: "wheel", handle: on_wheel, flags: wheel_options, read: (data) => data.wheel ?? panic("Missing wheel event"))
+  if on_dragstart is Some or dragstart_options is Some:
+    listen<Msg, DragEvent>(~events, "dragstart", kind: "drag", handle: on_dragstart, flags: dragstart_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragend is Some or dragend_options is Some:
+    listen<Msg, DragEvent>(~events, "dragend", kind: "drag", handle: on_dragend, flags: dragend_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragover is Some or dragover_options is Some:
+    listen<Msg, DragEvent>(~events, "dragover", kind: "drag", handle: on_dragover, flags: dragover_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragenter is Some or dragenter_options is Some:
+    listen<Msg, DragEvent>(~events, "dragenter", kind: "drag", handle: on_dragenter, flags: dragenter_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragleave is Some or dragleave_options is Some:
+    listen<Msg, DragEvent>(~events, "dragleave", kind: "drag", handle: on_dragleave, flags: dragleave_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_drop is Some or drop_options is Some:
+    listen<Msg, DragEvent>(~events, "drop", kind: "drag", handle: on_drop, flags: drop_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  element<Binding<Msg>>("a", attrs: attrs, children: children, key: key, events: events)
+
+/// Build a `<address>` element.
 pub fn HtmlAddress<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -1018,9 +1553,9 @@ pub fn HtmlAddress<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("address", attrs: attrs, children: children, key: key)
+  element<Msg>("address", attrs: attrs, children: children, key: key)
 
-/// Build the `<figure>` element.
+/// Build a `<figure>` element.
 pub fn HtmlFigure<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -1030,9 +1565,9 @@ pub fn HtmlFigure<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("figure", attrs: attrs, children: children, key: key)
+  element<Msg>("figure", attrs: attrs, children: children, key: key)
 
-/// Build the `<figcaption>` element.
+/// Build a `<figcaption>` element.
 pub fn HtmlFigcaption<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -1042,9 +1577,9 @@ pub fn HtmlFigcaption<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("figcaption", attrs: attrs, children: children, key: key)
+  element<Msg>("figcaption", attrs: attrs, children: children, key: key)
 
-/// Build the `<time>` element.
+/// Build a `<time>` element.
 pub fn HtmlTime<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -1055,9 +1590,9 @@ pub fn HtmlTime<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, datetime }
-  element("time", attrs: attrs, children: children, key: key)
+  element<Msg>("time", attrs: attrs, children: children, key: key)
 
-/// Build the `<mark>` element.
+/// Build a `<mark>` element.
 pub fn HtmlMark<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -1067,9 +1602,9 @@ pub fn HtmlMark<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("mark", attrs: attrs, children: children, key: key)
+  element<Msg>("mark", attrs: attrs, children: children, key: key)
 
-/// Build the `<s>` element.
+/// Build a `<s>` element.
 pub fn HtmlS<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -1079,9 +1614,9 @@ pub fn HtmlS<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("s", attrs: attrs, children: children, key: key)
+  element<Msg>("s", attrs: attrs, children: children, key: key)
 
-/// Build the `<sub>` element.
+/// Build a `<sub>` element.
 pub fn HtmlSub<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -1091,9 +1626,9 @@ pub fn HtmlSub<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("sub", attrs: attrs, children: children, key: key)
+  element<Msg>("sub", attrs: attrs, children: children, key: key)
 
-/// Build the `<sup>` element.
+/// Build a `<sup>` element.
 pub fn HtmlSup<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -1103,9 +1638,9 @@ pub fn HtmlSup<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("sup", attrs: attrs, children: children, key: key)
+  element<Msg>("sup", attrs: attrs, children: children, key: key)
 
-/// Build the `<kbd>` element.
+/// Build a `<kbd>` element.
 pub fn HtmlKbd<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -1115,9 +1650,9 @@ pub fn HtmlKbd<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("kbd", attrs: attrs, children: children, key: key)
+  element<Msg>("kbd", attrs: attrs, children: children, key: key)
 
-/// Build the `<samp>` element.
+/// Build a `<samp>` element.
 pub fn HtmlSamp<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -1127,9 +1662,9 @@ pub fn HtmlSamp<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("samp", attrs: attrs, children: children, key: key)
+  element<Msg>("samp", attrs: attrs, children: children, key: key)
 
-/// Build the `<abbr>` element.
+/// Build a `<abbr>` element.
 pub fn HtmlAbbr<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -1139,9 +1674,9 @@ pub fn HtmlAbbr<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("abbr", attrs: attrs, children: children, key: key)
+  element<Msg>("abbr", attrs: attrs, children: children, key: key)
 
-/// Build the `<cite>` element.
+/// Build a `<cite>` element.
 pub fn HtmlCite<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -1151,9 +1686,9 @@ pub fn HtmlCite<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("cite", attrs: attrs, children: children, key: key)
+  element<Msg>("cite", attrs: attrs, children: children, key: key)
 
-/// Build the `<q>` element.
+/// Build a `<q>` element.
 pub fn HtmlQ<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -1163,9 +1698,9 @@ pub fn HtmlQ<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("q", attrs: attrs, children: children, key: key)
+  element<Msg>("q", attrs: attrs, children: children, key: key)
 
-/// Build the `<dl>` element.
+/// Build a `<dl>` element.
 pub fn HtmlDl<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -1175,9 +1710,9 @@ pub fn HtmlDl<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("dl", attrs: attrs, children: children, key: key)
+  element<Msg>("dl", attrs: attrs, children: children, key: key)
 
-/// Build the `<dt>` element.
+/// Build a `<dt>` element.
 pub fn HtmlDt<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -1187,9 +1722,9 @@ pub fn HtmlDt<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("dt", attrs: attrs, children: children, key: key)
+  element<Msg>("dt", attrs: attrs, children: children, key: key)
 
-/// Build the `<dd>` element.
+/// Build a `<dd>` element.
 pub fn HtmlDd<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -1199,9 +1734,9 @@ pub fn HtmlDd<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("dd", attrs: attrs, children: children, key: key)
+  element<Msg>("dd", attrs: attrs, children: children, key: key)
 
-/// Build the `<caption>` element.
+/// Build a `<caption>` element.
 pub fn HtmlCaption<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -1211,9 +1746,9 @@ pub fn HtmlCaption<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("caption", attrs: attrs, children: children, key: key)
+  element<Msg>("caption", attrs: attrs, children: children, key: key)
 
-/// Build the `<tfoot>` element.
+/// Build a `<tfoot>` element.
 pub fn HtmlTfoot<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -1223,9 +1758,9 @@ pub fn HtmlTfoot<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("tfoot", attrs: attrs, children: children, key: key)
+  element<Msg>("tfoot", attrs: attrs, children: children, key: key)
 
-/// Build the `<details>` element.
+/// Build a `<details>` element.
 pub fn HtmlDetails<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -1236,55 +1771,112 @@ pub fn HtmlDetails<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, open }
-  element("details", attrs: attrs, children: children, key: key)
+  element<Msg>("details", attrs: attrs, children: children, key: key)
 
-/// Build the `<summary>` element.
+/// Build a `<summary>` element.
 pub fn HtmlSummary<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
   aria_expanded?: String, aria_controls?: String, aria_describedby?: String, aria_labelledby?: String,
   aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
   hidden?: bool, draggable?: bool,
-  on_click?: Msg, on_keydown?: Msg, on_keyup?: Msg, on_focus?: Msg,
-  on_blur?: Msg, on_dblclick?: Msg, on_contextmenu?: Msg, on_mousedown?: Msg,
-  on_mouseup?: Msg, on_mousemove?: Msg, on_mouseenter?: Msg, on_mouseleave?: Msg,
-  on_pointerdown?: Msg, on_pointerup?: Msg, on_pointermove?: Msg, on_pointercancel?: Msg,
-  on_pointerenter?: Msg, on_pointerleave?: Msg, on_lostpointercapture?: Msg, on_wheel?: Msg,
-  on_dragstart?: Msg, on_dragend?: Msg, on_dragover?: Msg, on_dragenter?: Msg,
-  on_dragleave?: Msg, on_drop?: Msg,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  var events = Array<VxEvent<Msg>>()
-  listen(~events, "click", on_click)
-  listen(~events, "keydown", on_keydown)
-  listen(~events, "keyup", on_keyup)
-  listen(~events, "focus", on_focus)
-  listen(~events, "blur", on_blur)
-  listen(~events, "dblclick", on_dblclick)
-  listen(~events, "contextmenu", on_contextmenu)
-  listen(~events, "mousedown", on_mousedown)
-  listen(~events, "mouseup", on_mouseup)
-  listen(~events, "mousemove", on_mousemove)
-  listen(~events, "mouseenter", on_mouseenter)
-  listen(~events, "mouseleave", on_mouseleave)
-  listen(~events, "pointerdown", on_pointerdown)
-  listen(~events, "pointerup", on_pointerup)
-  listen(~events, "pointermove", on_pointermove)
-  listen(~events, "pointercancel", on_pointercancel)
-  listen(~events, "pointerenter", on_pointerenter)
-  listen(~events, "pointerleave", on_pointerleave)
-  listen(~events, "lostpointercapture", on_lostpointercapture)
-  listen(~events, "wheel", on_wheel)
-  listen(~events, "dragstart", on_dragstart)
-  listen(~events, "dragend", on_dragend)
-  listen(~events, "dragover", on_dragover)
-  listen(~events, "dragenter", on_dragenter)
-  listen(~events, "dragleave", on_dragleave)
-  listen(~events, "drop", on_drop)
-  element("summary", attrs: attrs, children: children, key: key, events: events)
+  element<Msg>("summary", attrs: attrs, children: children, key: key)
 
-/// Build the `<img>` element.
+/// Build an interactive `<summary>` element.
+pub fn ViewSummary<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String,
+  data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
+  aria_expanded?: String, aria_controls?: String, aria_describedby?: String, aria_labelledby?: String,
+  aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
+  hidden?: bool, draggable?: bool,
+  on_click?: fn(PointerEvent): () -> Msg, click_options?: EventOptions,
+  on_keydown?: fn(KeyEvent): () -> Msg, keydown_options?: EventOptions,
+  on_keyup?: fn(KeyEvent): () -> Msg, keyup_options?: EventOptions,
+  on_focus?: fn(String): () -> Msg, focus_options?: EventOptions,
+  on_blur?: fn(String): () -> Msg, blur_options?: EventOptions,
+  on_dblclick?: fn(PointerEvent): () -> Msg, dblclick_options?: EventOptions,
+  on_contextmenu?: fn(PointerEvent): () -> Msg, contextmenu_options?: EventOptions,
+  on_mousedown?: fn(PointerEvent): () -> Msg, mousedown_options?: EventOptions,
+  on_mouseup?: fn(PointerEvent): () -> Msg, mouseup_options?: EventOptions,
+  on_mousemove?: fn(PointerEvent): () -> Msg, mousemove_options?: EventOptions,
+  on_mouseenter?: fn(PointerEvent): () -> Msg, mouseenter_options?: EventOptions,
+  on_mouseleave?: fn(PointerEvent): () -> Msg, mouseleave_options?: EventOptions,
+  on_pointerdown?: fn(PointerEvent): () -> Msg, pointerdown_options?: EventOptions,
+  on_pointerup?: fn(PointerEvent): () -> Msg, pointerup_options?: EventOptions,
+  on_pointermove?: fn(PointerEvent): () -> Msg, pointermove_options?: EventOptions,
+  on_pointercancel?: fn(PointerEvent): () -> Msg, pointercancel_options?: EventOptions,
+  on_pointerenter?: fn(PointerEvent): () -> Msg, pointerenter_options?: EventOptions,
+  on_pointerleave?: fn(PointerEvent): () -> Msg, pointerleave_options?: EventOptions,
+  on_lostpointercapture?: fn(PointerEvent): () -> Msg, lostpointercapture_options?: EventOptions,
+  on_wheel?: fn(WheelEvent): () -> Msg, wheel_options?: EventOptions,
+  on_dragstart?: fn(DragEvent): () -> Msg, dragstart_options?: EventOptions,
+  on_dragend?: fn(DragEvent): () -> Msg, dragend_options?: EventOptions,
+  on_dragover?: fn(DragEvent): () -> Msg, dragover_options?: EventOptions,
+  on_dragenter?: fn(DragEvent): () -> Msg, dragenter_options?: EventOptions,
+  on_dragleave?: fn(DragEvent): () -> Msg, dragleave_options?: EventOptions,
+  on_drop?: fn(DragEvent): () -> Msg, drop_options?: EventOptions,
+  key?: String, children: Array<Html<Binding<Msg>>>
+}) -> Html<Binding<Msg>>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
+  var events = Array<VxEvent<Binding<Msg>>>()
+  if on_click is Some or click_options is Some:
+    listen<Msg, PointerEvent>(~events, "click", kind: "pointer", handle: on_click, flags: click_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_keydown is Some or keydown_options is Some:
+    listen<Msg, KeyEvent>(~events, "keydown", kind: "keyboard", handle: on_keydown, flags: keydown_options, read: (data) => data.keyboard ?? panic("Missing keyboard event"))
+  if on_keyup is Some or keyup_options is Some:
+    listen<Msg, KeyEvent>(~events, "keyup", kind: "keyboard", handle: on_keyup, flags: keyup_options, read: (data) => data.keyboard ?? panic("Missing keyboard event"))
+  if on_focus is Some or focus_options is Some:
+    listen<Msg, String>(~events, "focus", kind: "fixed", handle: on_focus, flags: focus_options, read: (data) => data.input.event)
+  if on_blur is Some or blur_options is Some:
+    listen<Msg, String>(~events, "blur", kind: "fixed", handle: on_blur, flags: blur_options, read: (data) => data.input.event)
+  if on_dblclick is Some or dblclick_options is Some:
+    listen<Msg, PointerEvent>(~events, "dblclick", kind: "pointer", handle: on_dblclick, flags: dblclick_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_contextmenu is Some or contextmenu_options is Some:
+    listen<Msg, PointerEvent>(~events, "contextmenu", kind: "pointer", handle: on_contextmenu, flags: contextmenu_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mousedown is Some or mousedown_options is Some:
+    listen<Msg, PointerEvent>(~events, "mousedown", kind: "pointer", handle: on_mousedown, flags: mousedown_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseup is Some or mouseup_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseup", kind: "pointer", handle: on_mouseup, flags: mouseup_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mousemove is Some or mousemove_options is Some:
+    listen<Msg, PointerEvent>(~events, "mousemove", kind: "pointer", handle: on_mousemove, flags: mousemove_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseenter is Some or mouseenter_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseenter", kind: "pointer", handle: on_mouseenter, flags: mouseenter_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseleave is Some or mouseleave_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseleave", kind: "pointer", handle: on_mouseleave, flags: mouseleave_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerdown is Some or pointerdown_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerdown", kind: "pointer", handle: on_pointerdown, flags: pointerdown_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerup is Some or pointerup_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerup", kind: "pointer", handle: on_pointerup, flags: pointerup_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointermove is Some or pointermove_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointermove", kind: "pointer", handle: on_pointermove, flags: pointermove_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointercancel is Some or pointercancel_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointercancel", kind: "pointer", handle: on_pointercancel, flags: pointercancel_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerenter is Some or pointerenter_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerenter", kind: "pointer", handle: on_pointerenter, flags: pointerenter_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerleave is Some or pointerleave_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerleave", kind: "pointer", handle: on_pointerleave, flags: pointerleave_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_lostpointercapture is Some or lostpointercapture_options is Some:
+    listen<Msg, PointerEvent>(~events, "lostpointercapture", kind: "pointer", handle: on_lostpointercapture, flags: lostpointercapture_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_wheel is Some or wheel_options is Some:
+    listen<Msg, WheelEvent>(~events, "wheel", kind: "wheel", handle: on_wheel, flags: wheel_options, read: (data) => data.wheel ?? panic("Missing wheel event"))
+  if on_dragstart is Some or dragstart_options is Some:
+    listen<Msg, DragEvent>(~events, "dragstart", kind: "drag", handle: on_dragstart, flags: dragstart_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragend is Some or dragend_options is Some:
+    listen<Msg, DragEvent>(~events, "dragend", kind: "drag", handle: on_dragend, flags: dragend_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragover is Some or dragover_options is Some:
+    listen<Msg, DragEvent>(~events, "dragover", kind: "drag", handle: on_dragover, flags: dragover_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragenter is Some or dragenter_options is Some:
+    listen<Msg, DragEvent>(~events, "dragenter", kind: "drag", handle: on_dragenter, flags: dragenter_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragleave is Some or dragleave_options is Some:
+    listen<Msg, DragEvent>(~events, "dragleave", kind: "drag", handle: on_dragleave, flags: dragleave_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_drop is Some or drop_options is Some:
+    listen<Msg, DragEvent>(~events, "drop", kind: "drag", handle: on_drop, flags: drop_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  element<Binding<Msg>>("summary", attrs: attrs, children: children, key: key, events: events)
+
+/// Build a `<img>` element.
 pub fn HtmlImg<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -1293,45 +1885,102 @@ pub fn HtmlImg<Msg>({
   hidden?: bool, draggable?: bool,
   src?: String, alt?: String, width?: i32, height?: i32,
   loading?: String,
-  on_keydown?: Msg, on_keyup?: Msg, on_focus?: Msg, on_blur?: Msg,
-  on_dblclick?: Msg, on_contextmenu?: Msg, on_mousedown?: Msg, on_mouseup?: Msg,
-  on_mousemove?: Msg, on_mouseenter?: Msg, on_mouseleave?: Msg, on_pointerdown?: Msg,
-  on_pointerup?: Msg, on_pointermove?: Msg, on_pointercancel?: Msg, on_pointerenter?: Msg,
-  on_pointerleave?: Msg, on_lostpointercapture?: Msg, on_wheel?: Msg, on_dragstart?: Msg,
-  on_dragend?: Msg, on_dragover?: Msg, on_dragenter?: Msg, on_dragleave?: Msg,
-  on_drop?: Msg,
   key?: String
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, src, alt, width, height, loading }
-  var events = Array<VxEvent<Msg>>()
-  listen(~events, "keydown", on_keydown)
-  listen(~events, "keyup", on_keyup)
-  listen(~events, "focus", on_focus)
-  listen(~events, "blur", on_blur)
-  listen(~events, "dblclick", on_dblclick)
-  listen(~events, "contextmenu", on_contextmenu)
-  listen(~events, "mousedown", on_mousedown)
-  listen(~events, "mouseup", on_mouseup)
-  listen(~events, "mousemove", on_mousemove)
-  listen(~events, "mouseenter", on_mouseenter)
-  listen(~events, "mouseleave", on_mouseleave)
-  listen(~events, "pointerdown", on_pointerdown)
-  listen(~events, "pointerup", on_pointerup)
-  listen(~events, "pointermove", on_pointermove)
-  listen(~events, "pointercancel", on_pointercancel)
-  listen(~events, "pointerenter", on_pointerenter)
-  listen(~events, "pointerleave", on_pointerleave)
-  listen(~events, "lostpointercapture", on_lostpointercapture)
-  listen(~events, "wheel", on_wheel)
-  listen(~events, "dragstart", on_dragstart)
-  listen(~events, "dragend", on_dragend)
-  listen(~events, "dragover", on_dragover)
-  listen(~events, "dragenter", on_dragenter)
-  listen(~events, "dragleave", on_dragleave)
-  listen(~events, "drop", on_drop)
-  element<Msg>("img", attrs: attrs, children: [], key: key, events: events)
+  element<Msg>("img", attrs: attrs, children: [], key: key)
 
-/// Build the `<fieldset>` element.
+/// Build an interactive `<img>` element.
+pub fn ViewImg<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String,
+  data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
+  aria_expanded?: String, aria_controls?: String, aria_describedby?: String, aria_labelledby?: String,
+  aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
+  hidden?: bool, draggable?: bool,
+  src?: String, alt?: String, width?: i32, height?: i32,
+  loading?: String,
+  on_keydown?: fn(KeyEvent): () -> Msg, keydown_options?: EventOptions,
+  on_keyup?: fn(KeyEvent): () -> Msg, keyup_options?: EventOptions,
+  on_focus?: fn(String): () -> Msg, focus_options?: EventOptions,
+  on_blur?: fn(String): () -> Msg, blur_options?: EventOptions,
+  on_dblclick?: fn(PointerEvent): () -> Msg, dblclick_options?: EventOptions,
+  on_contextmenu?: fn(PointerEvent): () -> Msg, contextmenu_options?: EventOptions,
+  on_mousedown?: fn(PointerEvent): () -> Msg, mousedown_options?: EventOptions,
+  on_mouseup?: fn(PointerEvent): () -> Msg, mouseup_options?: EventOptions,
+  on_mousemove?: fn(PointerEvent): () -> Msg, mousemove_options?: EventOptions,
+  on_mouseenter?: fn(PointerEvent): () -> Msg, mouseenter_options?: EventOptions,
+  on_mouseleave?: fn(PointerEvent): () -> Msg, mouseleave_options?: EventOptions,
+  on_pointerdown?: fn(PointerEvent): () -> Msg, pointerdown_options?: EventOptions,
+  on_pointerup?: fn(PointerEvent): () -> Msg, pointerup_options?: EventOptions,
+  on_pointermove?: fn(PointerEvent): () -> Msg, pointermove_options?: EventOptions,
+  on_pointercancel?: fn(PointerEvent): () -> Msg, pointercancel_options?: EventOptions,
+  on_pointerenter?: fn(PointerEvent): () -> Msg, pointerenter_options?: EventOptions,
+  on_pointerleave?: fn(PointerEvent): () -> Msg, pointerleave_options?: EventOptions,
+  on_lostpointercapture?: fn(PointerEvent): () -> Msg, lostpointercapture_options?: EventOptions,
+  on_wheel?: fn(WheelEvent): () -> Msg, wheel_options?: EventOptions,
+  on_dragstart?: fn(DragEvent): () -> Msg, dragstart_options?: EventOptions,
+  on_dragend?: fn(DragEvent): () -> Msg, dragend_options?: EventOptions,
+  on_dragover?: fn(DragEvent): () -> Msg, dragover_options?: EventOptions,
+  on_dragenter?: fn(DragEvent): () -> Msg, dragenter_options?: EventOptions,
+  on_dragleave?: fn(DragEvent): () -> Msg, dragleave_options?: EventOptions,
+  on_drop?: fn(DragEvent): () -> Msg, drop_options?: EventOptions,
+  key?: String
+}) -> Html<Binding<Msg>>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, src, alt, width, height, loading }
+  var events = Array<VxEvent<Binding<Msg>>>()
+  if on_keydown is Some or keydown_options is Some:
+    listen<Msg, KeyEvent>(~events, "keydown", kind: "keyboard", handle: on_keydown, flags: keydown_options, read: (data) => data.keyboard ?? panic("Missing keyboard event"))
+  if on_keyup is Some or keyup_options is Some:
+    listen<Msg, KeyEvent>(~events, "keyup", kind: "keyboard", handle: on_keyup, flags: keyup_options, read: (data) => data.keyboard ?? panic("Missing keyboard event"))
+  if on_focus is Some or focus_options is Some:
+    listen<Msg, String>(~events, "focus", kind: "fixed", handle: on_focus, flags: focus_options, read: (data) => data.input.event)
+  if on_blur is Some or blur_options is Some:
+    listen<Msg, String>(~events, "blur", kind: "fixed", handle: on_blur, flags: blur_options, read: (data) => data.input.event)
+  if on_dblclick is Some or dblclick_options is Some:
+    listen<Msg, PointerEvent>(~events, "dblclick", kind: "pointer", handle: on_dblclick, flags: dblclick_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_contextmenu is Some or contextmenu_options is Some:
+    listen<Msg, PointerEvent>(~events, "contextmenu", kind: "pointer", handle: on_contextmenu, flags: contextmenu_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mousedown is Some or mousedown_options is Some:
+    listen<Msg, PointerEvent>(~events, "mousedown", kind: "pointer", handle: on_mousedown, flags: mousedown_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseup is Some or mouseup_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseup", kind: "pointer", handle: on_mouseup, flags: mouseup_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mousemove is Some or mousemove_options is Some:
+    listen<Msg, PointerEvent>(~events, "mousemove", kind: "pointer", handle: on_mousemove, flags: mousemove_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseenter is Some or mouseenter_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseenter", kind: "pointer", handle: on_mouseenter, flags: mouseenter_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseleave is Some or mouseleave_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseleave", kind: "pointer", handle: on_mouseleave, flags: mouseleave_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerdown is Some or pointerdown_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerdown", kind: "pointer", handle: on_pointerdown, flags: pointerdown_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerup is Some or pointerup_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerup", kind: "pointer", handle: on_pointerup, flags: pointerup_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointermove is Some or pointermove_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointermove", kind: "pointer", handle: on_pointermove, flags: pointermove_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointercancel is Some or pointercancel_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointercancel", kind: "pointer", handle: on_pointercancel, flags: pointercancel_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerenter is Some or pointerenter_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerenter", kind: "pointer", handle: on_pointerenter, flags: pointerenter_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerleave is Some or pointerleave_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerleave", kind: "pointer", handle: on_pointerleave, flags: pointerleave_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_lostpointercapture is Some or lostpointercapture_options is Some:
+    listen<Msg, PointerEvent>(~events, "lostpointercapture", kind: "pointer", handle: on_lostpointercapture, flags: lostpointercapture_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_wheel is Some or wheel_options is Some:
+    listen<Msg, WheelEvent>(~events, "wheel", kind: "wheel", handle: on_wheel, flags: wheel_options, read: (data) => data.wheel ?? panic("Missing wheel event"))
+  if on_dragstart is Some or dragstart_options is Some:
+    listen<Msg, DragEvent>(~events, "dragstart", kind: "drag", handle: on_dragstart, flags: dragstart_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragend is Some or dragend_options is Some:
+    listen<Msg, DragEvent>(~events, "dragend", kind: "drag", handle: on_dragend, flags: dragend_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragover is Some or dragover_options is Some:
+    listen<Msg, DragEvent>(~events, "dragover", kind: "drag", handle: on_dragover, flags: dragover_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragenter is Some or dragenter_options is Some:
+    listen<Msg, DragEvent>(~events, "dragenter", kind: "drag", handle: on_dragenter, flags: dragenter_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragleave is Some or dragleave_options is Some:
+    listen<Msg, DragEvent>(~events, "dragleave", kind: "drag", handle: on_dragleave, flags: dragleave_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_drop is Some or drop_options is Some:
+    listen<Msg, DragEvent>(~events, "drop", kind: "drag", handle: on_drop, flags: drop_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  element<Binding<Msg>>("img", attrs: attrs, children: [], key: key, events: events)
+
+/// Build a `<fieldset>` element.
 pub fn HtmlFieldset<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -1342,9 +1991,9 @@ pub fn HtmlFieldset<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, disabled, name }
-  element("fieldset", attrs: attrs, children: children, key: key)
+  element<Msg>("fieldset", attrs: attrs, children: children, key: key)
 
-/// Build the `<legend>` element.
+/// Build a `<legend>` element.
 pub fn HtmlLegend<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -1354,9 +2003,9 @@ pub fn HtmlLegend<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("legend", attrs: attrs, children: children, key: key)
+  element<Msg>("legend", attrs: attrs, children: children, key: key)
 
-/// Build the `<select>` element.
+/// Build a `<select>` element.
 pub fn HtmlSelect<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -1365,47 +2014,108 @@ pub fn HtmlSelect<Msg>({
   hidden?: bool, draggable?: bool,
   disabled?: bool, name?: String, value?: String, required?: bool,
   autocomplete?: String,
-  on_input?: Msg, on_change?: Msg, on_keydown?: Msg, on_keyup?: Msg,
-  on_focus?: Msg, on_blur?: Msg, on_dblclick?: Msg, on_contextmenu?: Msg,
-  on_mousedown?: Msg, on_mouseup?: Msg, on_mousemove?: Msg, on_mouseenter?: Msg,
-  on_mouseleave?: Msg, on_pointerdown?: Msg, on_pointerup?: Msg, on_pointermove?: Msg,
-  on_pointercancel?: Msg, on_pointerenter?: Msg, on_pointerleave?: Msg, on_lostpointercapture?: Msg,
-  on_wheel?: Msg, on_dragstart?: Msg, on_dragend?: Msg, on_dragover?: Msg,
-  on_dragenter?: Msg, on_dragleave?: Msg, on_drop?: Msg,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, disabled, name, value, required, autocomplete }
-  var events = Array<VxEvent<Msg>>()
-  listen(~events, "input", on_input)
-  listen(~events, "change", on_change)
-  listen(~events, "keydown", on_keydown)
-  listen(~events, "keyup", on_keyup)
-  listen(~events, "focus", on_focus)
-  listen(~events, "blur", on_blur)
-  listen(~events, "dblclick", on_dblclick)
-  listen(~events, "contextmenu", on_contextmenu)
-  listen(~events, "mousedown", on_mousedown)
-  listen(~events, "mouseup", on_mouseup)
-  listen(~events, "mousemove", on_mousemove)
-  listen(~events, "mouseenter", on_mouseenter)
-  listen(~events, "mouseleave", on_mouseleave)
-  listen(~events, "pointerdown", on_pointerdown)
-  listen(~events, "pointerup", on_pointerup)
-  listen(~events, "pointermove", on_pointermove)
-  listen(~events, "pointercancel", on_pointercancel)
-  listen(~events, "pointerenter", on_pointerenter)
-  listen(~events, "pointerleave", on_pointerleave)
-  listen(~events, "lostpointercapture", on_lostpointercapture)
-  listen(~events, "wheel", on_wheel)
-  listen(~events, "dragstart", on_dragstart)
-  listen(~events, "dragend", on_dragend)
-  listen(~events, "dragover", on_dragover)
-  listen(~events, "dragenter", on_dragenter)
-  listen(~events, "dragleave", on_dragleave)
-  listen(~events, "drop", on_drop)
-  element("select", attrs: attrs, children: children, key: key, events: events)
+  element<Msg>("select", attrs: attrs, children: children, key: key)
 
-/// Build the `<option>` element.
+/// Build an interactive `<select>` element.
+pub fn ViewSelect<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String,
+  data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
+  aria_expanded?: String, aria_controls?: String, aria_describedby?: String, aria_labelledby?: String,
+  aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
+  hidden?: bool, draggable?: bool,
+  disabled?: bool, name?: String, value?: String, required?: bool,
+  autocomplete?: String,
+  on_input?: fn(InputEvent): () -> Msg, input_options?: EventOptions,
+  on_change?: fn(InputEvent): () -> Msg, change_options?: EventOptions,
+  on_keydown?: fn(KeyEvent): () -> Msg, keydown_options?: EventOptions,
+  on_keyup?: fn(KeyEvent): () -> Msg, keyup_options?: EventOptions,
+  on_focus?: fn(InputEvent): () -> Msg, focus_options?: EventOptions,
+  on_blur?: fn(InputEvent): () -> Msg, blur_options?: EventOptions,
+  on_dblclick?: fn(PointerEvent): () -> Msg, dblclick_options?: EventOptions,
+  on_contextmenu?: fn(PointerEvent): () -> Msg, contextmenu_options?: EventOptions,
+  on_mousedown?: fn(PointerEvent): () -> Msg, mousedown_options?: EventOptions,
+  on_mouseup?: fn(PointerEvent): () -> Msg, mouseup_options?: EventOptions,
+  on_mousemove?: fn(PointerEvent): () -> Msg, mousemove_options?: EventOptions,
+  on_mouseenter?: fn(PointerEvent): () -> Msg, mouseenter_options?: EventOptions,
+  on_mouseleave?: fn(PointerEvent): () -> Msg, mouseleave_options?: EventOptions,
+  on_pointerdown?: fn(PointerEvent): () -> Msg, pointerdown_options?: EventOptions,
+  on_pointerup?: fn(PointerEvent): () -> Msg, pointerup_options?: EventOptions,
+  on_pointermove?: fn(PointerEvent): () -> Msg, pointermove_options?: EventOptions,
+  on_pointercancel?: fn(PointerEvent): () -> Msg, pointercancel_options?: EventOptions,
+  on_pointerenter?: fn(PointerEvent): () -> Msg, pointerenter_options?: EventOptions,
+  on_pointerleave?: fn(PointerEvent): () -> Msg, pointerleave_options?: EventOptions,
+  on_lostpointercapture?: fn(PointerEvent): () -> Msg, lostpointercapture_options?: EventOptions,
+  on_wheel?: fn(WheelEvent): () -> Msg, wheel_options?: EventOptions,
+  on_dragstart?: fn(DragEvent): () -> Msg, dragstart_options?: EventOptions,
+  on_dragend?: fn(DragEvent): () -> Msg, dragend_options?: EventOptions,
+  on_dragover?: fn(DragEvent): () -> Msg, dragover_options?: EventOptions,
+  on_dragenter?: fn(DragEvent): () -> Msg, dragenter_options?: EventOptions,
+  on_dragleave?: fn(DragEvent): () -> Msg, dragleave_options?: EventOptions,
+  on_drop?: fn(DragEvent): () -> Msg, drop_options?: EventOptions,
+  key?: String, children: Array<Html<Binding<Msg>>>
+}) -> Html<Binding<Msg>>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, disabled, name, value, required, autocomplete }
+  var events = Array<VxEvent<Binding<Msg>>>()
+  if on_input is Some or input_options is Some:
+    listen<Msg, InputEvent>(~events, "input", kind: "input", handle: on_input, flags: input_options, read: read_input)
+  if on_change is Some or change_options is Some:
+    listen<Msg, InputEvent>(~events, "change", kind: "input", handle: on_change, flags: change_options, read: read_input)
+  if on_keydown is Some or keydown_options is Some:
+    listen<Msg, KeyEvent>(~events, "keydown", kind: "keyboard", handle: on_keydown, flags: keydown_options, read: (data) => data.keyboard ?? panic("Missing keyboard event"))
+  if on_keyup is Some or keyup_options is Some:
+    listen<Msg, KeyEvent>(~events, "keyup", kind: "keyboard", handle: on_keyup, flags: keyup_options, read: (data) => data.keyboard ?? panic("Missing keyboard event"))
+  if on_focus is Some or focus_options is Some:
+    listen<Msg, InputEvent>(~events, "focus", kind: "input", handle: on_focus, flags: focus_options, read: read_input)
+  if on_blur is Some or blur_options is Some:
+    listen<Msg, InputEvent>(~events, "blur", kind: "input", handle: on_blur, flags: blur_options, read: read_input)
+  if on_dblclick is Some or dblclick_options is Some:
+    listen<Msg, PointerEvent>(~events, "dblclick", kind: "pointer", handle: on_dblclick, flags: dblclick_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_contextmenu is Some or contextmenu_options is Some:
+    listen<Msg, PointerEvent>(~events, "contextmenu", kind: "pointer", handle: on_contextmenu, flags: contextmenu_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mousedown is Some or mousedown_options is Some:
+    listen<Msg, PointerEvent>(~events, "mousedown", kind: "pointer", handle: on_mousedown, flags: mousedown_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseup is Some or mouseup_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseup", kind: "pointer", handle: on_mouseup, flags: mouseup_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mousemove is Some or mousemove_options is Some:
+    listen<Msg, PointerEvent>(~events, "mousemove", kind: "pointer", handle: on_mousemove, flags: mousemove_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseenter is Some or mouseenter_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseenter", kind: "pointer", handle: on_mouseenter, flags: mouseenter_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseleave is Some or mouseleave_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseleave", kind: "pointer", handle: on_mouseleave, flags: mouseleave_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerdown is Some or pointerdown_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerdown", kind: "pointer", handle: on_pointerdown, flags: pointerdown_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerup is Some or pointerup_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerup", kind: "pointer", handle: on_pointerup, flags: pointerup_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointermove is Some or pointermove_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointermove", kind: "pointer", handle: on_pointermove, flags: pointermove_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointercancel is Some or pointercancel_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointercancel", kind: "pointer", handle: on_pointercancel, flags: pointercancel_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerenter is Some or pointerenter_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerenter", kind: "pointer", handle: on_pointerenter, flags: pointerenter_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerleave is Some or pointerleave_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerleave", kind: "pointer", handle: on_pointerleave, flags: pointerleave_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_lostpointercapture is Some or lostpointercapture_options is Some:
+    listen<Msg, PointerEvent>(~events, "lostpointercapture", kind: "pointer", handle: on_lostpointercapture, flags: lostpointercapture_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_wheel is Some or wheel_options is Some:
+    listen<Msg, WheelEvent>(~events, "wheel", kind: "wheel", handle: on_wheel, flags: wheel_options, read: (data) => data.wheel ?? panic("Missing wheel event"))
+  if on_dragstart is Some or dragstart_options is Some:
+    listen<Msg, DragEvent>(~events, "dragstart", kind: "drag", handle: on_dragstart, flags: dragstart_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragend is Some or dragend_options is Some:
+    listen<Msg, DragEvent>(~events, "dragend", kind: "drag", handle: on_dragend, flags: dragend_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragover is Some or dragover_options is Some:
+    listen<Msg, DragEvent>(~events, "dragover", kind: "drag", handle: on_dragover, flags: dragover_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragenter is Some or dragenter_options is Some:
+    listen<Msg, DragEvent>(~events, "dragenter", kind: "drag", handle: on_dragenter, flags: dragenter_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragleave is Some or dragleave_options is Some:
+    listen<Msg, DragEvent>(~events, "dragleave", kind: "drag", handle: on_dragleave, flags: dragleave_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_drop is Some or drop_options is Some:
+    listen<Msg, DragEvent>(~events, "drop", kind: "drag", handle: on_drop, flags: drop_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  element<Binding<Msg>>("select", attrs: attrs, children: children, key: key, events: events)
+
+/// Build a `<option>` element.
 pub fn HtmlOption<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -1416,9 +2126,9 @@ pub fn HtmlOption<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, value, selected, disabled, label }
-  element("option", attrs: attrs, children: children, key: key)
+  element<Msg>("option", attrs: attrs, children: children, key: key)
 
-/// Build the `<optgroup>` element.
+/// Build a `<optgroup>` element.
 pub fn HtmlOptgroup<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -1429,9 +2139,9 @@ pub fn HtmlOptgroup<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, label, disabled }
-  element("optgroup", attrs: attrs, children: children, key: key)
+  element<Msg>("optgroup", attrs: attrs, children: children, key: key)
 
-/// Build the `<progress>` element.
+/// Build a `<progress>` element.
 pub fn HtmlProgress<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -1442,9 +2152,9 @@ pub fn HtmlProgress<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, value, max }
-  element("progress", attrs: attrs, children: children, key: key)
+  element<Msg>("progress", attrs: attrs, children: children, key: key)
 
-/// Build the `<output>` element.
+/// Build a `<output>` element.
 pub fn HtmlOutput<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -1454,9 +2164,9 @@ pub fn HtmlOutput<Msg>({
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-  element("output", attrs: attrs, children: children, key: key)
+  element<Msg>("output", attrs: attrs, children: children, key: key)
 
-/// Build the `<canvas>` element.
+/// Build a `<canvas>` element.
 pub fn HtmlCanvas<Msg>({
   id?: String, class?: String, title?: String, aria_label?: String,
   data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
@@ -1464,41 +2174,99 @@ pub fn HtmlCanvas<Msg>({
   aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
   hidden?: bool, draggable?: bool,
   width?: i32, height?: i32,
-  on_click?: Msg, on_keydown?: Msg, on_keyup?: Msg, on_focus?: Msg,
-  on_blur?: Msg, on_dblclick?: Msg, on_contextmenu?: Msg, on_mousedown?: Msg,
-  on_mouseup?: Msg, on_mousemove?: Msg, on_mouseenter?: Msg, on_mouseleave?: Msg,
-  on_pointerdown?: Msg, on_pointerup?: Msg, on_pointermove?: Msg, on_pointercancel?: Msg,
-  on_pointerenter?: Msg, on_pointerleave?: Msg, on_lostpointercapture?: Msg, on_wheel?: Msg,
-  on_dragstart?: Msg, on_dragend?: Msg, on_dragover?: Msg, on_dragenter?: Msg,
-  on_dragleave?: Msg, on_drop?: Msg,
   key?: String, children: Array<Html<Msg>>
 }) -> Html<Msg>
   let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, width, height }
-  var events = Array<VxEvent<Msg>>()
-  listen(~events, "click", on_click)
-  listen(~events, "keydown", on_keydown)
-  listen(~events, "keyup", on_keyup)
-  listen(~events, "focus", on_focus)
-  listen(~events, "blur", on_blur)
-  listen(~events, "dblclick", on_dblclick)
-  listen(~events, "contextmenu", on_contextmenu)
-  listen(~events, "mousedown", on_mousedown)
-  listen(~events, "mouseup", on_mouseup)
-  listen(~events, "mousemove", on_mousemove)
-  listen(~events, "mouseenter", on_mouseenter)
-  listen(~events, "mouseleave", on_mouseleave)
-  listen(~events, "pointerdown", on_pointerdown)
-  listen(~events, "pointerup", on_pointerup)
-  listen(~events, "pointermove", on_pointermove)
-  listen(~events, "pointercancel", on_pointercancel)
-  listen(~events, "pointerenter", on_pointerenter)
-  listen(~events, "pointerleave", on_pointerleave)
-  listen(~events, "lostpointercapture", on_lostpointercapture)
-  listen(~events, "wheel", on_wheel)
-  listen(~events, "dragstart", on_dragstart)
-  listen(~events, "dragend", on_dragend)
-  listen(~events, "dragover", on_dragover)
-  listen(~events, "dragenter", on_dragenter)
-  listen(~events, "dragleave", on_dragleave)
-  listen(~events, "drop", on_drop)
-  element("canvas", attrs: attrs, children: children, key: key, events: events)
+  element<Msg>("canvas", attrs: attrs, children: children, key: key)
+
+/// Build an interactive `<canvas>` element.
+pub fn ViewCanvas<Msg>({
+  id?: String, class?: String, title?: String, aria_label?: String,
+  data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
+  aria_expanded?: String, aria_controls?: String, aria_describedby?: String, aria_labelledby?: String,
+  aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
+  hidden?: bool, draggable?: bool,
+  width?: i32, height?: i32,
+  on_click?: fn(PointerEvent): () -> Msg, click_options?: EventOptions,
+  on_keydown?: fn(KeyEvent): () -> Msg, keydown_options?: EventOptions,
+  on_keyup?: fn(KeyEvent): () -> Msg, keyup_options?: EventOptions,
+  on_focus?: fn(String): () -> Msg, focus_options?: EventOptions,
+  on_blur?: fn(String): () -> Msg, blur_options?: EventOptions,
+  on_dblclick?: fn(PointerEvent): () -> Msg, dblclick_options?: EventOptions,
+  on_contextmenu?: fn(PointerEvent): () -> Msg, contextmenu_options?: EventOptions,
+  on_mousedown?: fn(PointerEvent): () -> Msg, mousedown_options?: EventOptions,
+  on_mouseup?: fn(PointerEvent): () -> Msg, mouseup_options?: EventOptions,
+  on_mousemove?: fn(PointerEvent): () -> Msg, mousemove_options?: EventOptions,
+  on_mouseenter?: fn(PointerEvent): () -> Msg, mouseenter_options?: EventOptions,
+  on_mouseleave?: fn(PointerEvent): () -> Msg, mouseleave_options?: EventOptions,
+  on_pointerdown?: fn(PointerEvent): () -> Msg, pointerdown_options?: EventOptions,
+  on_pointerup?: fn(PointerEvent): () -> Msg, pointerup_options?: EventOptions,
+  on_pointermove?: fn(PointerEvent): () -> Msg, pointermove_options?: EventOptions,
+  on_pointercancel?: fn(PointerEvent): () -> Msg, pointercancel_options?: EventOptions,
+  on_pointerenter?: fn(PointerEvent): () -> Msg, pointerenter_options?: EventOptions,
+  on_pointerleave?: fn(PointerEvent): () -> Msg, pointerleave_options?: EventOptions,
+  on_lostpointercapture?: fn(PointerEvent): () -> Msg, lostpointercapture_options?: EventOptions,
+  on_wheel?: fn(WheelEvent): () -> Msg, wheel_options?: EventOptions,
+  on_dragstart?: fn(DragEvent): () -> Msg, dragstart_options?: EventOptions,
+  on_dragend?: fn(DragEvent): () -> Msg, dragend_options?: EventOptions,
+  on_dragover?: fn(DragEvent): () -> Msg, dragover_options?: EventOptions,
+  on_dragenter?: fn(DragEvent): () -> Msg, dragenter_options?: EventOptions,
+  on_dragleave?: fn(DragEvent): () -> Msg, dragleave_options?: EventOptions,
+  on_drop?: fn(DragEvent): () -> Msg, drop_options?: EventOptions,
+  key?: String, children: Array<Html<Binding<Msg>>>
+}) -> Html<Binding<Msg>>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, width, height }
+  var events = Array<VxEvent<Binding<Msg>>>()
+  if on_click is Some or click_options is Some:
+    listen<Msg, PointerEvent>(~events, "click", kind: "pointer", handle: on_click, flags: click_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_keydown is Some or keydown_options is Some:
+    listen<Msg, KeyEvent>(~events, "keydown", kind: "keyboard", handle: on_keydown, flags: keydown_options, read: (data) => data.keyboard ?? panic("Missing keyboard event"))
+  if on_keyup is Some or keyup_options is Some:
+    listen<Msg, KeyEvent>(~events, "keyup", kind: "keyboard", handle: on_keyup, flags: keyup_options, read: (data) => data.keyboard ?? panic("Missing keyboard event"))
+  if on_focus is Some or focus_options is Some:
+    listen<Msg, String>(~events, "focus", kind: "fixed", handle: on_focus, flags: focus_options, read: (data) => data.input.event)
+  if on_blur is Some or blur_options is Some:
+    listen<Msg, String>(~events, "blur", kind: "fixed", handle: on_blur, flags: blur_options, read: (data) => data.input.event)
+  if on_dblclick is Some or dblclick_options is Some:
+    listen<Msg, PointerEvent>(~events, "dblclick", kind: "pointer", handle: on_dblclick, flags: dblclick_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_contextmenu is Some or contextmenu_options is Some:
+    listen<Msg, PointerEvent>(~events, "contextmenu", kind: "pointer", handle: on_contextmenu, flags: contextmenu_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mousedown is Some or mousedown_options is Some:
+    listen<Msg, PointerEvent>(~events, "mousedown", kind: "pointer", handle: on_mousedown, flags: mousedown_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseup is Some or mouseup_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseup", kind: "pointer", handle: on_mouseup, flags: mouseup_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mousemove is Some or mousemove_options is Some:
+    listen<Msg, PointerEvent>(~events, "mousemove", kind: "pointer", handle: on_mousemove, flags: mousemove_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseenter is Some or mouseenter_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseenter", kind: "pointer", handle: on_mouseenter, flags: mouseenter_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_mouseleave is Some or mouseleave_options is Some:
+    listen<Msg, PointerEvent>(~events, "mouseleave", kind: "pointer", handle: on_mouseleave, flags: mouseleave_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerdown is Some or pointerdown_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerdown", kind: "pointer", handle: on_pointerdown, flags: pointerdown_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerup is Some or pointerup_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerup", kind: "pointer", handle: on_pointerup, flags: pointerup_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointermove is Some or pointermove_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointermove", kind: "pointer", handle: on_pointermove, flags: pointermove_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointercancel is Some or pointercancel_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointercancel", kind: "pointer", handle: on_pointercancel, flags: pointercancel_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerenter is Some or pointerenter_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerenter", kind: "pointer", handle: on_pointerenter, flags: pointerenter_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_pointerleave is Some or pointerleave_options is Some:
+    listen<Msg, PointerEvent>(~events, "pointerleave", kind: "pointer", handle: on_pointerleave, flags: pointerleave_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_lostpointercapture is Some or lostpointercapture_options is Some:
+    listen<Msg, PointerEvent>(~events, "lostpointercapture", kind: "pointer", handle: on_lostpointercapture, flags: lostpointercapture_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+  if on_wheel is Some or wheel_options is Some:
+    listen<Msg, WheelEvent>(~events, "wheel", kind: "wheel", handle: on_wheel, flags: wheel_options, read: (data) => data.wheel ?? panic("Missing wheel event"))
+  if on_dragstart is Some or dragstart_options is Some:
+    listen<Msg, DragEvent>(~events, "dragstart", kind: "drag", handle: on_dragstart, flags: dragstart_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragend is Some or dragend_options is Some:
+    listen<Msg, DragEvent>(~events, "dragend", kind: "drag", handle: on_dragend, flags: dragend_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragover is Some or dragover_options is Some:
+    listen<Msg, DragEvent>(~events, "dragover", kind: "drag", handle: on_dragover, flags: dragover_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragenter is Some or dragenter_options is Some:
+    listen<Msg, DragEvent>(~events, "dragenter", kind: "drag", handle: on_dragenter, flags: dragenter_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_dragleave is Some or dragleave_options is Some:
+    listen<Msg, DragEvent>(~events, "dragleave", kind: "drag", handle: on_dragleave, flags: dragleave_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  if on_drop is Some or drop_options is Some:
+    listen<Msg, DragEvent>(~events, "drop", kind: "drag", handle: on_drop, flags: drop_options, read: (data) => data.drag ?? panic("Missing drag event"))
+  element<Binding<Msg>>("canvas", attrs: attrs, children: children, key: key, events: events)

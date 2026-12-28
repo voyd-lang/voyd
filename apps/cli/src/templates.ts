@@ -40,7 +40,7 @@ test "greets a reader":
 
 const vxSource = `use std::task::TaskRuntime
 use std::vx::all
-use std::vx::app::{ Ui, run }
+use std::vx::app::{ Ui, View, run }
 
 pub union Msg
   Increment
@@ -48,12 +48,12 @@ pub union Msg
 
 fn init() -> i32 = 0
 
-fn view(n: i32) -> Html<Msg>
+fn view(n: i32) -> View<Msg>
   <main class="prose mx-auto mt-24 px-6">
     <h1>Counter</h1>
     <p class="text-5xl tabular-nums">{"\${n}"}</p>
-    <button class="rounded-lg bg-teal-700 px-4 py-2 text-white hover:bg-teal-800" on_click={Msg::Increment {}}>Add one</button>
-    <button class="ml-2 rounded-lg border px-4 py-2" on_click={Msg::Reset {}}>Reset</button>
+    <button class="rounded-lg bg-teal-700 px-4 py-2 text-white hover:bg-teal-800" on_click={() => Msg::Increment {}}>Add one</button>
+    <button class="ml-2 rounded-lg border px-4 py-2" on_click={() => Msg::Reset {}}>Reset</button>
   </main>
 
 fn update(n: i32, msg: Msg) -> i32
@@ -136,7 +136,7 @@ export const templates = {
       preview: "vite preview",
     }),
     instructions:
-      "Edit init, update and view in src/main.voyd. VX starts the app once and delivers messages in order. " +
+      "Edit init, update and view in src/main.voyd. Return a message from each event handler. VX calls update with the model and that message. " +
       "Enable optional browser services in client.js. Build with npm run build.\n" +
       vxInstructions,
   },

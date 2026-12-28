@@ -34,11 +34,11 @@ fn subscriptions(model: Model) -> Sub<Msg>
 // #endregion
 
 // #region controls
-fn view(model: Model) -> Html<Msg>
+fn view(model: Model) -> View<Msg>
   <section>
     <p>{"Ticks: ${model.ticks}"}</p>
-    <button id="start" disabled={model.running} on_click={Msg::Start {}}>Start</button>
-    <button disabled={not model.running} on_click={Msg::Pause {}}>Pause</button>
+    <button id="start" disabled={model.running} on_click={() => Msg::Start {}}>Start</button>
+    <button disabled={not model.running} on_click={() => Msg::Pause {}}>Pause</button>
   </section>
 
 pub fn main(): (Ui, TaskRuntime, Document) -> void

@@ -54,7 +54,7 @@ const code = [
   "impl Button",
   "  fn render(~self): (Input, open) -> Html<Msg>",
   "    <section><p>Press<strong>here</strong></p>",
-  "      <button disabled={self.busy} on_click={Msg::Save {}}>Save</button>",
+  "      <button disabled={self.busy} on_click={() => Msg::Save {}}>Save</button>",
   '      <h2>{"name: ${Input::read()} \\${literal}"}</h2>',
   "      <hr />",
   "    </section>",

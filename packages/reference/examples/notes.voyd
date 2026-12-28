@@ -44,14 +44,14 @@ fn view(model: Model) -> View<Msg>
   <section>
     <label>Find a note
       <input type="search" value={model.query}
-        on_input={input_message((event) => Msg::Edited { text: event.value })} />
+        on_input={(event) => Msg::Edited { text: event.value }} />
     </label>
-    <button on_click={send<Msg>(Msg::Clear {})} disabled={model.query.is_empty()}>Clear</button>
+    <button on_click={() => Msg::Clear {}} disabled={model.query.is_empty()}>Clear</button>
     <p aria_live="polite">{status}</p>
   </section>
 
 pub fn main(): (Ui, TaskRuntime, time::Time) -> void
-  run_view(init: init, update: update, view: view)
+  run(init: init, update: update, view: view)
 // #endregion
 
 // #region hydrate
@@ -64,7 +64,7 @@ pub fn page(seed: Seed) -> PageHtml
   without_events(view(restored(seed)))
 
 pub fn restore(seed: Seed): (Ui, TaskRuntime, time::Time) -> void
-  run_view(init: () => restored(seed), update: update, view: view)
+  run(init: () => restored(seed), update: update, view: view)
 // #endregion
 
 // #region test

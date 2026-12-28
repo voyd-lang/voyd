@@ -5,7 +5,7 @@ use src::context::{ Body, World, snapshot }
 use src::diagnostics::{ DiagnosticCode, Issue, error }
 use src::dispatch::convert_value
 use src::identifiers::{ is_identifier, uppercase }
-use src::ids::ModuleId
+use src::ids::{ ModuleId, declaration_id }
 use src::inference::has_unknown
 use src::kinds::{ DeclKind, ExprKind }
 use src::modules::{ Graph, declarations, resolve }
@@ -17,13 +17,13 @@ use src::semantics::check
 use src::source::{ Span, decimal, part }
 use src::tree::{ Decl, Expr, has_attribute, node }
 use src::type_text::type_text
-use src::types::{ Types, describe, fail, type_for }
+use src::types::{ Types, describe, fail, instantiate, type_for }
 use src::program::{ IR, dead, operation, unit }
 
 pub fn markup_call(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
   if e.kind is ExprKind::Child:
     return text_child(~w, ~b, e: e.items.at(0), want: want)
-  let index = constructor(~w.types, b.module, tag: e.name, span: e.span, text: false)
+  let index = constructor(~w.types, b.module, tag: e.name, span: e.span, text: false, labels: e.labels)
   if index < 0:
     return dead(e.span)
   let d = w.types.graph.declarations.at(index)
@@ -79,7 +79,7 @@ pub fn markup_call(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
   var errors = Array<Issue>()
   if context == "" and not w.hinting and not d.generics.names.is_empty() and not children.is_empty():
     let family = base_name(pattern(w.types.graph, d, raw: d.result))
-    context = child_context(w, b, ~errors, parent: e, family: family)
+    context = child_context(~w, b, ~errors, parent: e, family: family)
   let value = apply(~w, ~b, chosen: chosen, written: items, first: unit(e.span), dot: false, span: e.span, want: context)
   // An earlier text child can fail to infer its type before the real
   // check reaches the child that prevented inference. Keep all other
@@ -95,7 +95,7 @@ pub fn markup_call(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
 // Probe in a private world with recursive speculation disabled. Only types
 // whose arguments are in scope escape. The ordinary pass checks each child
 // in order and produces the only code that will run.
-fn child_context(w: World, b: Body, ~errors: Array<Issue>, { parent: Expr, family: String }) -> String
+fn child_context(~w: World, b: Body, ~errors: Array<Issue>, { parent: Expr, family: String }) -> String
   var result = ""
   for i in parent.labels.len()..<parent.items.len():
     let child = parent.items.at(i)
@@ -108,8 +108,22 @@ fn child_context(w: World, b: Body, ~errors: Array<Issue>, { parent: Expr, famil
       trial.hinting = true
       let item = check(~trial, ~scope, e: value)
       if trial.types.diagnostics.is_empty() and base_name(item.ty) == family:
-        if w.types.table.contains(item.ty) or not type_args(item.ty).any((arg) => not w.types.table.contains(arg)):
+        if w.types.table.contains(item.ty):
           ty = item.ty
+        else:
+          // A child can introduce a nested nominal type such as Binding<i32>.
+          // Recreate it from in-scope arguments, never copy trial IR or locals.
+          var known = true
+          for arg in type_args(item.ty):
+            if not w.types.table.contains(arg):
+              let info = describe(trial.types, arg)
+              let table = w.types.table
+              if info.origin < 0 or info.args.is_empty() or info.args.any((part) => not table.contains(part)):
+                known = false
+                break
+              instantiate(~w.types, declaration_id(info.origin), args: info.args, span: child.span)
+          if known:
+            ty = item.ty
       if errors.is_empty() and not trial.types.diagnostics.is_empty():
         // A missing name, field or attribute is independent of the result
         // type. Do not report speculative conversions or overload choices.
@@ -120,7 +134,7 @@ fn child_context(w: World, b: Body, ~errors: Array<Issue>, { parent: Expr, famil
           issue.span.start >= child.span.start and issue.span.end <= child.span.end):
           errors.push(issue)
     if ty == "" and element:
-      ty = child_context(w, b, ~errors, parent: child, family: family)
+      ty = child_context(~w, b, ~errors, parent: child, family: family)
     if ty != "":
       if result != "" and result != ty:
         if errors.is_empty():
@@ -235,7 +249,7 @@ pub fn element_name(g: Graph, d: Decl) -> String
     return d.name
   let result = pattern(g, d, raw: d.result)
   if base_name(result) == "Html" and type_args(result).len() == 1:
-    if d.module == "std::vx" and d.name.starts_with("Html"):
+    if d.module == "std::vx" and (d.name.starts_with("Html") or d.name.starts_with("View")):
       let first = d.name.byte_at(4) ?? 0
       if first >= 65 and first <= 90:
         return part("abcdefghijklmnopqrstuvwxyz", start: first - 65, end: first - 64) + after(d.name, 5)
@@ -248,7 +262,7 @@ pub fn element_name(g: Graph, d: Decl) -> String
           return d.name
   ""
 
-fn constructor(~types: Types, module: String, { tag: String, text: bool, span: Span }) -> i32
+fn constructor(~types: Types, module: String, { tag: String, text: bool, span: Span, labels: Array<String> = [] }) -> i32
   let g = types.graph
   var matches = Array<i32>()
   var found = false
@@ -271,6 +285,22 @@ fn constructor(~types: Types, module: String, { tag: String, text: bool, span: S
       found = true
       if element_name(g, d) != "":
         matches.push(index)
+    // The standard library pairs a plain tree builder with a managed
+    // builder for extra labels. The declarations own all event names,
+    // signatures and adapters. Custom components still resolve by name.
+    if not component and matches.len() == 1 and not labels.is_empty():
+      let plain = g.declarations.at(matches.at(0))
+      for raw in labels:
+        let label = attribute_label(raw)
+        if plain.params.any((p) => p.label == label):
+          continue
+        let live = "View" + after(name, 4)
+        let group = resolve(g, ModuleId { path: plain.module }, name: live)
+        for index in declarations(g, group):
+          let d = g.declarations.at(index)
+          if d.module == plain.module and element_name(g, d) == tag and d.params.any((p) => p.label == label):
+            return index
+        break
   if matches.len() == 1:
     return matches.at(0)
   let label = if text then: "@text" else: tag

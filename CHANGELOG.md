@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Breaking change** — [Managed VX applications](packages/reference/docs/language.md#run-an-application) use `run`, `View<Msg>` and `update(model, msg)`. Replace `run_input` and `run_view` with `run`. Return messages from handlers such as `on_click={() => Msg::Clear {}}` or `on_input={(e) => Msg::Edited { text: e.value }}`. Move options to the corresponding attribute, for example `submit_options={options(prevent_default: true)}`. For serializable `Html<Msg>` trees, use [`on`](packages/reference/docs/language.md#portable-frames).
+- The compiler infers lambda parameters from optional callback arguments, including callbacks that ignore their event.
+
 - **Breaking change** — [VX components](packages/vx-dom/README.md#components) use UpperCamelCase functions. Remove `@element`, rename custom functions and tags to match, and update direct builder calls such as `vx_button` to `HtmlButton`. Standard tags like `<button>` still work. Import `pkg::markdown::Markdown` for `<Markdown />`. Use `std::vx::render_static` with `--grant vx` to produce HTML in Voyd.
 
 - The [Voyd compiler](packages/compiler/README.md) now builds itself from a pinned Wasm seed. Migrate `@voyd-lang/compiler` clients to [the SDK](packages/sdk/README.md#migrating-tools). The CLI, playground and editor use the same language implementation. Use Node 26 and npm 11 for development.

@@ -55,19 +55,18 @@ fn update(model: Model, msg: Msg) -> Model
 
 // #region pad
 fn view(model: Model) -> View<Msg>
-  let press = pointer_message<Msg>((e) => Msg::Press { event: e },
-    options: options(capture_pointer: true))
-  let release = pointer_message<Msg>((e) => Msg::Release { id: e.pointer_id })
+  let release = (e: PointerEvent) -> Msg => Msg::Release { id: e.pointer_id }
   <section>
     <p>Press and drag to move the dot.</p>
     <canvas id="pad" width={280} height={160} style="touch-action:none"
-      on_pointerdown={press}
-      on_pointermove={pointer_message((e) => Msg::Move { event: e })}
+      on_pointerdown={(e) => Msg::Press { event: e }}
+      pointerdown_options={options(capture_pointer: true)}
+      on_pointermove={(e) => Msg::Move { event: e }}
       on_pointerup={release} on_pointercancel={release}
       on_lostpointercapture={release}>A blue dot on a light background.</canvas>
     <p aria_live="polite">{model.error}</p>
   </section>
 
 pub fn main(): (Ui, TaskRuntime, Canvas) -> void
-  run_view(init: init, update: update, view: view)
+  run(init: init, update: update, view: view)
 // #endregion

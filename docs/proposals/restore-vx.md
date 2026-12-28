@@ -18,7 +18,7 @@ pub fn main(): (Ui, TaskRuntime) -> void
   run(init: init, update: update, view: view)
 ```
 
-Use `run` for fixed messages in `Html<Msg>`, `run_input` for an existing third `VxInput` argument and `run_view` for typed decoders in `View<Msg>`. Pass callbacks directly to the runner so their effect requirements survive specialization. There is no extra program record to construct or job type to keep in sync. An ordinary console entry retains its meaning. The browser adapter explicitly starts the managed entry.
+Call `run(init: init, update: update, view: view)`. Add `subscriptions: subscriptions` for ongoing sources. Every managed view returns `View<Msg>`, and every handler produces a message for `update(model, msg)`. Direct callbacks preserve effect requirements through specialization. The application defines its effects and providers. The host starts the entry and supplies the UI adapter and runtime.
 
 ### Debounced search
 
@@ -59,13 +59,13 @@ fn view(model: Model) -> View<Msg>
   <section>
     <label>Find a note
       <input value={model.query}
-        on_input={input_message<Msg>((event) => Msg::Edited { text: event.value })} />
+        on_input={(event) => Msg::Edited { text: event.value }} />
     </label>
     <p>{status}</p>
   </section>
 
 pub fn main(): (Ui, TaskRuntime, time::Time) -> void
-  run_view(init: init, update: update, view: view)
+  run(init: init, update: update, view: view)
 ```
 
 The application can replace the filter with an ordinary function or a locally handled trait such as `with Notes = notebook`. Only an operation provided across the host boundary needs a published capability and grant. If a service uses the network, the service chooses the transport and its entry declares the actual requirement. Expected failures belong in messages, usually as a `Result`.
@@ -91,16 +91,17 @@ A search for “f” followed by “fe” invalidates the first timer. Another e
 
 - Keep `Html<Msg>` as a portable tree. The static starter uses `PageHtml = Html<void>`. Existing `Html<String>` remains valid. Generic helpers work in unrelated parents. Map concrete messages with `map_html`, preserving structure and keys. Check that a tree has no listeners before reusing a stored static value with another message type. A click can carry a `void` message.
 - Use contextual types, then argument evidence, for markup. An unannotated message-independent component should work in unrelated parents when its body can be checked independently of the message type. Keep inference in semantics, including component discovery. Never infer a message type from the spelling of a text node. Require explicit types where evidence is ambiguous. Cover independent element libraries and editor behavior.
-- A live `View<Msg>` is `Html<Binding<Msg>>`. Fixed messages and typed event decoders share a tree. Event options such as default prevention, propagation, capture, passive listening and pointer capture travel with the binding. The main thread must apply them during the native event. The runtime decodes a snapshot of the relevant fields. Closures stay in Voyd.
+- A live `View<Msg>` is `Html<Binding<Msg>>`. Each event takes a pure handler. Write `on_click={() => Msg::Clear {}}` to ignore the event or `on_input={(e) => Msg::Edited { text: e.value }}` to read it. Infer lambda parameters from the optional callback's signature. Keep options separate, for example `submit_options={options(prevent_default: true)}`. The host applies those decisions during the native event.
+- Use familiar controls and labels at the rendering boundary. Components expose application actions such as `on_choose`. Another toolkit can bind these actions to its own controls. [The host protocol](../../packages/reference/docs/language.md#implement-a-ui-host) carries typed values, frame identities and slots. The browser implements HTML semantics, navigation and optional services. Keep DOM references out of application state and event snapshots.
 - Map a child's view, subscription and scheduled answers to parent messages. Key task and subscription identities by mount and child path. Removing a child retires its input routes and cancels its work. Reopening it creates a fresh lifetime. Keep shared state explicit. Local component state initializes once per keyed identity and survives reorder. Its lifetime ends when the identity disappears.
-- Keep views, decoders and subscription descriptions free of host effects. Use ordinary value snapshots. Never hold mutable access or a `Ref.update` guard across a suspension or a call into user code.
+- Keep views, handlers and subscription descriptions free of host effects. Use ordinary value snapshots. Never hold mutable access or a `Ref.update` guard across a suspension or a call into user code.
 
 ## Runtime contract
 
 [The existing adapter](../../packages/vx-dom/src/app-runtime.ts) calls separate exports with a JavaScript-owned model. Each [entry call](../../packages/js-host/README.md#run-an-entry-point) creates a new instance. A task handle belongs to one run. A single managed run lets private state, closures and attached tasks outlive a redraw, at the cost of keeping an instance alive per mount. A worker can isolate compilation and execution.
 
 1. Call `init` once. A single owner waits for input. Use one bounded FIFO for controls, subscriptions, scheduled messages and task completions. Coalesce only explicitly lossy signals. Surface overflow.
-2. Decode input using its original frame and slot. Retain old decoder tables until earlier events have drained. Two rapid clicks must both count across a redraw. Preserve a newer queued edit and keep focus when moving a keyed editor. Drop obsolete child and task tokens.
+2. Decode input using its original frame and slot. Retain old handler tables until earlier events have drained. Two rapid clicks must both count across a redraw. Preserve a newer queued edit and keep focus when moving a keyed editor. Drop obsolete child and task tokens.
 3. Compute the candidate model, bindings and subscriptions. Validate before DOM mutation. Commit the frame, reconcile listeners, then release scheduled actions. Rejected frames start no application work. Abort and report a partial DOM failure. The host cannot roll back arbitrary browser effects.
 4. Preserve declaration order for starting work and arrival order for independent results. Observe success, cancellation and panic. Report unexpected errors through the mount and release resources. Never replay partially executed work.
 5. Close intake on disposal, remove listeners, cancel tasks, release pending waits and discard tables. Provide idempotent disposal and an awaitable outcome. Cooperative cancellation needs a suspension point. Hosts can also enforce worker limits.
@@ -130,16 +131,16 @@ Keep the [Wasm ABI](../architecture/wasm-abi.md), [typed data boundary](../archi
 
 ### Measurements
 
-The [opt-in benchmark](../../tests/performance/README.md#vx-browser-adapter) uses the same optimized view and update under both runners. One local sample on Node 26.15.1 and Happy DOM gave these times in milliseconds. The last column measures the first tree or presentation serialized as JSON. It estimates data volume independently of the binary ABI. Browser layout and paint are outside this benchmark.
+The [opt-in benchmark](../../tests/performance/README.md#vx-browser-adapter) uses equivalent optimized views and updates under the managed and portable adapters. One local sample on Node 26.15.1 and Happy DOM gave these times in milliseconds. The last column measures the first tree or presentation serialized as JSON. It estimates data volume independently of the binary ABI. Browser layout and paint are outside this benchmark.
 
 | Mode | Keyed buttons | First render p50 / p95 | Reversal p50 / p95 | JSON bytes |
 | --- | ---: | ---: | ---: | ---: |
-| Managed | 1 | 0.49 / 0.59 | 0.19 / 0.28 | 340 |
-| Portable | 1 | 0.14 / 0.18 | 0.15 / 0.19 | 287 |
-| Managed | 1,000 | 10.88 / 11.77 | 10.92 / 13.02 | 197,821 |
-| Portable | 1,000 | 17.49 / 20.44 | 18.86 / 19.55 | 185,777 |
+| Managed | 1 | 0.48 / 0.62 | 0.20 / 0.29 | 342 |
+| Portable | 1 | 0.14 / 0.39 | 0.15 / 0.27 | 287 |
+| Managed | 1,000 | 11.97 / 12.24 | 12.96 / 13.68 | 199,821 |
+| Portable | 1,000 | 17.60 / 18.75 | 18.69 / 20.05 | 185,777 |
 
-The first managed implementation sent every attribute and event option. Omitting absent values brought the JSON estimate down from 314,821 bytes. The changes below keep the same version 2 presentation and payload size. All 100 disposal cycles finished with zero live tasks, pending continuations, listeners, subscriptions, retained frames and queued inputs.
+The first managed implementation sent every attribute and event option. Omitting absent values brought the JSON estimate down from 314,821 bytes. The click listener now identifies its snapshot as `pointer`, which adds two bytes per listener to the JSON estimate compared with the former `fixed` binding. All 100 disposal cycles finished with zero live tasks, pending continuations, listeners, subscriptions, retained frames and queued inputs.
 
 #### Cost of a 1,000-button reversal
 
@@ -151,6 +152,8 @@ We compared the [profiled implementation](https://github.com/voyd-lang/voyd/tree
 | Chrome 159, click to idle | 13.4 / 14.8 | 6.2 / 7.7 |
 | Chrome 159, click through forced style and layout | 16.4 / 18.3 | 9.1 / 11.8 |
 | Chrome 159, only `main` exported, click to idle | 13.7 / 15.6 | 6.1 / 7.4 |
+
+With lambda handlers and only `main` exported, a follow-up Chrome 159 run measured 6.2 / 8.0 ms to idle and 9.2 / 11.6 ms through layout across 240 reversals.
 
 The [browser benchmark](../../tests/performance/README.md#measure-a-managed-app-in-chrome) exercises the last case. Style and layout took another 2.9 ms at the median in both builds. Each combined duration comes from one click. These measurements exclude paint and compositing. The paired runs use a bundled adapter in both hosts and more warm-up clicks than the short Node benchmark above.
 
@@ -166,7 +169,7 @@ Three initial [CPU profiles](../../tests/performance/README.md#profile-a-managed
 
 The largest saving came from the [host bridge](../../packages/js-host/src/runtime/bridge.ts). It prepares field readers once per Wasm instance and copies records, arrays, tagged variants and optional fields directly into checked host values. Effect arguments get the same reader even if `main` returns `void`. Older modules without the accessor and values with custom conversions keep the graph reader.
 
-[Frame construction](../../packages/std/src/vx/wire.voyd) now binds fixed messages during the existing traversal. It checks the common absent case first for listeners and attributes. The [renderer](../../packages/vx-dom/src/dom.ts) tracks the first unplaced sibling during reordering and updates a single text child in place. Validation still finishes before DOM mutation.
+[Frame construction](../../packages/std/src/vx/wire.voyd) indexes handler slots during the existing traversal. Generated element builders skip absent handlers before constructing their callbacks. It checks the common absent case first for listeners and attributes. The [renderer](../../packages/vx-dom/src/dom.ts) tracks the first unplaced sibling during reordering and updates a single text child in place. Validation still finishes before DOM mutation.
 
 ## Acceptance
 

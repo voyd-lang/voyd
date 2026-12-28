@@ -1,4 +1,4 @@
-import type { Control, Delivery } from "./frame.js";
+import type { Control, Delivery } from "../host.js";
 
 type ControlOptions = { lossy?: string; edit?: Element };
 type Item = { event: Delivery["event"] } & ControlOptions;

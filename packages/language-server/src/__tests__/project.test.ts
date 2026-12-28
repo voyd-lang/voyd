@@ -643,16 +643,16 @@ describe("Voyd editor analysis", () => {
     const workspace = new Workspace();
     const page = [
       "use std::vx::all",
-      "fn Title() = <button tabindex={0}>Read</button>",
+      "fn Title() = <button tabindex={     0}>Read</button>",
       "fn home() -> Html<String> = <Title />",
     ].join("\n");
     // Keep both the syntax header and all subsequent source offsets unchanged.
     workspace.update(uri, page);
     expect(workspace.project(uri).diagnostics).toEqual([]);
-    workspace.update(uri, page.replace("tabindex", "on_click"));
+    workspace.update(uri, page.replace("tabindex={     ", "on_click={() =>"));
     expect(
       workspace.project(uri).diagnosticsByUri.get(uri)?.[0]?.message,
-    ).toMatch(/Html<String>.*Html<i32>/);
+    ).toMatch(/Html<String>.*Binding<i32>/);
     workspace.update(uri, page);
     expect(workspace.project(uri).diagnostics).toEqual([]);
   });
@@ -664,7 +664,7 @@ describe("Voyd editor analysis", () => {
       "  Select",
       "  Close",
       "obj Book { title: String }",
-      "fn page(book: Book) -> Html<Action>",
+      "fn page(book: Book) -> std::vx::app::View<Action>",
       "  <main>",
       "    ",
     ].join("\n");
@@ -678,7 +678,10 @@ describe("Voyd editor analysis", () => {
     expect(labels("<button disabled={false} on_")).toEqual(
       expect.arrayContaining(["on_click", "on_keydown", "on_focus"]),
     );
-    expect(labels("<button on_click={Action::").sort()).toEqual([
+    expect(
+      labels("<button on_click={() => Action::Close {}} click_"),
+    ).toContain("click_options");
+    expect(labels("<button on_click={() => Action::").sort()).toEqual([
       "Close",
       "Select",
     ]);

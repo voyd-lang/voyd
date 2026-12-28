@@ -1,12 +1,7 @@
-import type { UiHandlers } from "../browser.generated.js";
+import type { Frame, Source } from "../host.js";
 import type { VNode, VxEvent } from "../types.js";
-import { eventTags } from "../policy.js";
+import { eventFamily, eventTags } from "../policy.js";
 
-export type Frame = Parameters<UiHandlers["present"]>[0];
-export type Source = Frame["sources"][number];
-export type Delivery = Awaited<ReturnType<UiHandlers["receive"]>>;
-export type Control = Extract<Delivery["event"], { $variant: "Control" }>;
-export type Snapshot = Control["data"];
 type ElementNode = Extract<Frame["nodes"][number], { $variant: "Element" }>;
 type Listener = ElementNode["listeners"][number];
 export type Route = Required<Listener> & { frame: number };
@@ -105,21 +100,12 @@ function validateListener({ kind, event, options }: Route, tag: string): void {
   if (
     !Object.hasOwn(eventTags, event) ||
     (kind !== "fixed" &&
-      kind !== family(event) &&
-      !(kind === "link" && event === "click" && tag === "a")) ||
-    (kind === "input" && !["input", "textarea", "select"].includes(tag))
+      kind !== eventFamily(tag, event) &&
+      !(kind === "link" && event === "click" && tag === "a"))
   )
     throw new TypeError("Invalid VX " + kind + " decoder for " + event);
   if (options.passive && (options.prevent_default || kind === "link"))
     throw new TypeError("Passive VX events cannot prevent the default action");
   if (options.capture_pointer && event !== "pointerdown")
     throw new TypeError("VX pointer capture requires pointerdown");
-}
-
-function family(name: string): string {
-  if (name.startsWith("key")) return "keyboard";
-  if (name.startsWith("drag") || name === "drop") return "drag";
-  if (name === "scroll" || name === "wheel" || name === "submit") return name;
-  if (/pointer|mouse|click|contextmenu/.test(name)) return "pointer";
-  return /^(input|change|focus|blur)$/.test(name) ? "input" : "fixed";
 }

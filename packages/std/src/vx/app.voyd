@@ -1,52 +1,22 @@
 //! One managed application per mount. Keep the model, messages and callbacks in Voyd.
 
 use std::task
-use std::vx::{ Html, VxInput }
 pub use std::vx::events::all
 pub use std::vx::component::Component
 pub use std::vx::subscriptions::all
 pub use std::vx::wire::Ui
-use std::vx::wire::{ presentation, presentation_html, Event, Presentation }
+use std::vx::wire::{ presentation, Event }
 pub use std::vx::schedule::{ Scope, Schedule, perform, perform_latest, cancel_latest, after_render, dispatch, delay, scoped }
 use std::vx::schedule::{ Mailbox, turn, tasks, join }
 
-/// Use when the view already knows each message, such as a button action or row ID.
-/// A control sends that message directly to update(model, msg).
+/// Run a managed application until its host stops it. A handler returns one
+/// message. VX delivers it to update(model, msg) in the same queue as task
+/// results and subscriptions. The host receives only the presentation.
 pub fn run<Model, Msg>({
-  init: fn(): (open) -> Model,
-  update: fn(Model, Msg): (open) -> Model,
-  view: fn(Model): () -> Html<Msg>,
-  subscriptions: fn(Model): () -> Sub<Msg> = (model) => no_subscriptions<Msg>()
-}): (Ui, task::TaskRuntime, open) -> void
-  run_input<Model, Msg>(init: init, update: (model, msg, input) => update(model, msg),
-    view: view, subscriptions: subscriptions)
-
-/// Keep a fixed message on each control and read the event in update(model, msg, input).
-/// The VxInput snapshot supplies event, value and checked. This also fits portable views.
-pub fn run_input<Model, Msg>({
-  init: fn(): (open) -> Model,
-  update: fn(Model, Msg, VxInput): (open) -> Model,
-  view: fn(Model): () -> Html<Msg>,
-  subscriptions: fn(Model): () -> Sub<Msg> = (model) => no_subscriptions<Msg>()
-}): (Ui, task::TaskRuntime, open) -> void
-  drive<Model, Msg>(init: init, update: update,
-    render: (id, model) => presentation_html<Msg>(id, view(model), subscriptions(model)))
-
-/// Build messages from browser events before calling update(model, msg).
-/// In a View, use input_message for edits, key_message for keys and send for fixed messages.
-pub fn run_view<Model, Msg>({
   init: fn(): (open) -> Model,
   update: fn(Model, Msg): (open) -> Model,
   view: fn(Model): () -> View<Msg>,
   subscriptions: fn(Model): () -> Sub<Msg> = (model) => no_subscriptions<Msg>()
-}): (Ui, task::TaskRuntime, open) -> void
-  drive<Model, Msg>(init: init, update: (model, msg, input) => update(model, msg),
-    render: (id, model) => presentation<Msg>(id, view(model), subscriptions(model)))
-
-fn drive<Model, Msg>({
-  init: fn(): (open) -> Model,
-  update: fn(Model, Msg, VxInput): (open) -> Model,
-  render: fn(i32, Model): () -> Presentation<Msg>
 }): (Ui, task::TaskRuntime, open) -> void
   let sequence = Ref(0)
   let answers = Ref(Dict<i32, Msg>())
@@ -62,7 +32,7 @@ fn drive<Model, Msg>({
 
   while true:
     let changes = context.close()
-    let output = render(id, model)
+    let output = presentation<Msg>(id, view(model), subscriptions(model))
     for retired in Ui::present(output.frame):
       if retired >= id or retired <= 0:
         panic("Invalid VX frame acknowledgement")
@@ -83,7 +53,6 @@ fn drive<Model, Msg>({
     // The last event in a burst releases its table even if the child was removed.
     while true:
       let delivery = Ui::receive()
-      var input = VxInput { event: "", value: "", checked: false }
       let msg: Msg = match delivery.event
         Stop:
           for entry in active.active:
@@ -103,13 +72,12 @@ fn drive<Model, Msg>({
             frames.remove(frame)
           if not binding.scope.is_empty() and (born.get(binding.scope) ?? (id + 1)) > frame:
             continue
-          input = data.input
           binding.decode(data)
       id += 1
       context = turn(id, sequence)
       model = with Scope = context
         with Schedule<Msg> = mailbox
-          update(model, msg, input)
+          update(model, msg)
       break
 
 fn store<M>(answers: Ref<Dict<i32, M>>, token: i32, message: M) -> void

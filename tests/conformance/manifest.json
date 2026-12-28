@@ -3201,6 +3201,15 @@
           }
         },
         {
+          "id": "runtime.inference.optional-callback",
+          "title": "optional callback parameters supply argument types and allow ignored trailing arguments",
+          "entryName": "optional_callback",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
           "id": "runtime.inference.forwarded-optional",
           "title": "optional parameters pass context to generic payloads and accept wrapped values",
           "entryName": "forwarded_optional",
@@ -3489,12 +3498,12 @@
       "cases": [
         {
           "id": "typing.inferred-event.concrete",
-          "title": "a fixed event determines the component result even with no annotation",
+          "title": "an event callback result determines the component message even with no annotation",
           "expect": {
             "kind": "diagnostic",
             "code": "type",
             "at": "<Save />",
-            "mentions": ["Html<String>", "Html<i32>"]
+            "mentions": ["Binding<String>", "Binding<i32>"]
           }
         }
       ]
@@ -3510,9 +3519,9 @@
           "expect": {
             "kind": "diagnostic",
             "code": "type",
-            "at": "<button on_click={\"new\"}>Create</button>",
+            "at": "<button on_click={() => \"new\"}>Create</button>",
             "exact": true,
-            "mentions": ["Html<i32>", "Html<String>"],
+            "mentions": ["Binding<i32>", "Binding<String>"],
             "single": true
           }
         }

@@ -7,6 +7,7 @@ import {
   renderVxPage,
   type MountedVxProgram,
 } from "@voyd-lang/vx-dom";
+import { Ui, type Frame } from "@voyd-lang/vx-dom/host";
 import { Window } from "happy-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { sdk } from "../../sdk.js";
@@ -129,10 +130,53 @@ for (const optimize of [false, true]) {
   );
 }
 
+it("runs the same picker on a host that only exchanges frames and control values", async () => {
+  const program = await example("picker");
+  const frames: Frame[] = [];
+  await program.run({
+    entryName: "main",
+    grants: [
+      Ui.present((frame) => {
+        const previous = frames.at(-1);
+        frames.push(frame);
+        return previous ? [previous.id] : [];
+      }),
+      Ui.receive(() => {
+        if (frames.length === 2)
+          return { event: { $variant: "Stop" }, last: true };
+        const frame = frames[0]!;
+        const listener = frame.nodes
+          .flatMap((node) =>
+            node.$variant === "Element" ? node.listeners : [],
+          )
+          .find((item) => item.event === "input");
+        if (!listener) throw new Error("Missing search control");
+        return {
+          event: {
+            $variant: "Control",
+            frame: frame.id,
+            slot: listener.slot,
+            data: { input: { event: "input", value: "Fo", checked: false } },
+          },
+          last: false,
+        };
+      }),
+    ],
+  });
+  const labels = frames.map((frame) =>
+    frame.nodes.flatMap((node) =>
+      node.$variant === "Text" ? [node.value] : [],
+    ),
+  );
+  expect(labels[0]).toEqual(expect.arrayContaining(["Forest", "Harbor"]));
+  expect(labels[1]).toContain("Forest");
+  expect(labels[1]).not.toContain("Harbor");
+});
+
 it("uses the picker's captured input and button even when a newer edit removes the row", async () => {
   const program = await example("picker");
   const { container, edit } = host();
-  const app = mountVxProgram({ container, program, entryName: "start" });
+  const app = mountVxProgram({ container, program });
   await app.ready;
   const input = container.querySelector("input")!;
   const harbor = container.querySelectorAll("button")[2];
@@ -273,6 +317,8 @@ fn update(count: i32, msg: i32) -> i32
     return -2
   if msg == -3:
     dispatch<i32>(10)
+  if msg == -5:
+    return -5
   if msg == -4:
     perform_latest<i32>("save") do:
       print("superseded")
@@ -286,16 +332,20 @@ fn update(count: i32, msg: i32) -> i32
     cancel_latest("preview")
   if msg < 0 then: count else: count + msg
 
-fn view(count: i32) -> Html<i32>
+fn view(count: i32) -> View<i32>
+  if count == -5:
+    return <button click_options={options(prevent_default: true)}>Unbound</button>
   if count == -2:
     return <a href="javascript:invalid">Invalid</a>
   <section>
     <p>{count}</p>
-    <button on_click={1}>Count</button>
-    <button on_click={-1}>Crash</button>
-    <button on_click={-2}>Reject</button>
-    <button on_click={-3}>Dispatch</button>
-    <button on_click={-4}>Save</button>
+    <button on_click={() => 1}>Count</button>
+    <button on_click={() => -1}>Crash</button>
+    <button on_click={() => -2}>Reject</button>
+    <button on_click={() => -3}>Dispatch</button>
+    <button on_click={() => -4}>Save</button>
+    <button on_click={() => -5} on_keydown={(e) => e.key.byte_len()}
+      keydown_options={options(prevent_default: true)}>Reject options</button>
   </section>
 
 pub fn main(): (Ui, TaskRuntime, output::Output) -> void
@@ -325,7 +375,7 @@ it("delivers discrete events and scheduled messages once and releases old handle
       frame: 23,
       retainedFrames: 1,
       queued: 0,
-      listeners: 5,
+      listeners: 7,
     });
     await shutdown(app);
     buttons[0].click();
@@ -361,8 +411,9 @@ it("reports child panics and never releases a rejected frame's work", async () =
   for (const [index, message] of [
     [1, /child failed/],
     [2, /unsupported link protocol/],
+    [5, /Event options require on_click/],
   ] as const) {
-    const { container } = host();
+    const { win, container } = host();
     const write = vi.fn();
     const app = mountVxProgram({
       container,
@@ -370,7 +421,14 @@ it("reports child panics and never releases a rejected frame's work", async () =
       grants: [grant.output(write)],
     });
     await app.ready;
-    container.querySelectorAll("button")[index].click();
+    const button = container.querySelectorAll("button")[index];
+    // Options on a different handler must leave click defaults untouched.
+    const click = new win.MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+    });
+    button.dispatchEvent(click as unknown as Event);
+    expect(click.defaultPrevented).toBe(false);
     await expect(app.outcome).rejects.toThrow(message);
     expect(write).not.toHaveBeenCalled();
     expect(container.querySelector("p")?.textContent).toBe("0");

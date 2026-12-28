@@ -73,6 +73,7 @@ From the repository root, use `npm run test:acceptance` for the acceptance suite
 - `runtime.keys.identity-key` checks reference identity with a mutable function payload. `typing.opaque-key` rejects a hasher without key witnesses.
 - `runtime.keys.collection-equality` checks unordered membership, nested values, equal keys with distinct labels, NaN payloads and wrapped deque order.
 - `runtime.inference.sequence-argument` infers a callback input from a unique trait conversion and exercises overload selection in a generic body.
+- `runtime.inference.optional-callback` infers lambda parameters and omitted trailing arguments through an optional callback while preserving wrapped inputs.
 - `runtime.storage.nested-edits` preserves snapshots across element edits. `runtime.storage.observer-snapshot` checks argument order and a returned collection after the original changes. `runtime.storage.lazy-insertion`, `runtime.storage.suspended-edit` and `runtime.storage.suspended-default` distinguish an effectful insertion factory from an exclusive synchronous edit.
 - `effects.translated-loan`, `effects.installed-loan`, `effects.late-handler-loan` and `effects.precise-loans.nested-siblings` check transitive requests while a caller is suspended. The `dynamic-loan`, `indirect-loan` and `operation-loan` cases include forwarded callbacks. The three `effects.expired-*` cases reject an operation argument after resumption. The `precise-loans` cases also cover access before resuming and after the caller finishes.
 - `runtime.inference.mutable-union` and `typing.narrowed-lend.rejected` cover exact writable types and invalidating a refinement after replacement. `effects.precise-loans.independent-fields`, `effects.precise-loans.disjoint-in-time` and `effects.handler-capture.rejected` distinguish active loans, siblings and completed accesses.
@@ -178,14 +179,14 @@ From the repository root, use `npm run test:acceptance` for the acceptance suite
 
 ## HTML and VX
 
-- `runtime.components.inferred`, `runtime.element-family.polymorphic` and `typing.inferred-event.concrete` check generalization, child and local context, an independent element library and preservation of fixed event types.
+- `runtime.components.inferred`, `runtime.element-family.polymorphic` and `typing.inferred-event.concrete` check generalization, child and local context, an independent element library and preservation of the handler's inferred message type.
 - `typing.component-field.location` and `typing.component-conflict.siblings` check that earlier static text cannot hide a bad field or incompatible child messages.
 - `runtime.components.local` and `runtime.components.imported` check ordinary calls, overload filtering, aliases, labeled props, children and contextual message types.
 - `typing.component-hidden.rejected`, `typing.component-collision.rejected` and `typing.component-lowercase.rejected` cover component visibility, ambiguity and lowercase tags.
 - `typing.component-result.rejected`, `typing.component-message.rejected`, `typing.component-prop.rejected` and `typing.removed-element.rejected` cover invalid return types, incompatible message types, attribute locations and the removed decorator.
 - `runtime.markup.direct` and `runtime.markup.converted` check direct children, character entities and single evaluation of embedded expressions passed to a text constructor.
 - `runtime.generic-view.nested` checks contextual message typing through nested fragments in a generic wrapper.
-- [harness 855–870](../../tests/conformance/acceptance/language.test.ts#L855-L870) checks typed messages and rejects a mismatched control. `syntax.unclosed-element.rejected` checks malformed markup. [VX tests](../../tests/integration/src/vx.test.ts) execute a different element library in source order and hydrate compiled controls in both modes. The Chromium case is separate from the default DOM tests.
+- [harness 863–885](../../tests/conformance/acceptance/language.test.ts#L863-L885) checks typed messages and rejects a mismatched control. `syntax.unclosed-element.rejected` checks malformed markup. [VX tests](../../tests/integration/src/vx.test.ts) execute a different element library in source order and hydrate compiled controls in both modes. The Chromium case is separate from the default DOM tests.
 - The [Reading Room test](../../tests/integration/src/application.test.ts) preserves server-rendered button identity, clicks the live selection, checks one callback and verifies updated content. [Playground tests](../../apps/site/app/playground/program.test.ts) exercise a typed counter, preview reset and source-linked errors.
 
 ## Earlier language behavior

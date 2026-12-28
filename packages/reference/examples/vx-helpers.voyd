@@ -16,7 +16,7 @@ union Action
   Open { id: String }
 
 fn row(id: String) -> Html<String>
-  <button key={id} on_click={id}>Open</button>
+  on<String>(<button key={id}>Open</button>, event: "click", message: id)
 
 fn list_item(id: String) -> Html<Action>
   map_html<String, Action>(row(id), (key) => Action::Open { id: key })
@@ -38,7 +38,7 @@ test "static content contains no listeners, including void messages":
       assert(attrs.aria_current == Some { value: "page" })
       assert(attrs.class == Some { value: "badge active" })
     else: assert(false)
-  let button: PageHtml = <button on_click={void}>Save</button>
+  let button: PageHtml = on<void>(<button>Save</button>, event: "click", message: void)
   assert(static_html(button) is None)
   assert(static_html(without_events(button)) is Some)
   let linked = on(row("id"), event: "focus", message: "focused")

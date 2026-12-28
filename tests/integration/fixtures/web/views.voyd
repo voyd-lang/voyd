@@ -10,7 +10,7 @@ type Preview = Response | Html<Action> | Json<{ saved: bool }>
 fn page(mode: i32) -> Preview
   if
     mode == 0: text("Try later", status: 409)
-    mode == 1: <button on_click={Action::Save {}}>Save</button>
+    mode == 1: on<Action>(<button>Save</button>, event: "click", message: Action::Save {})
     mode == 2: Html::Text<Action> { value: "<done>" }
     mode == 3: fragment<Action>([<strong>Ready</strong>])
     else: json({ saved: true })

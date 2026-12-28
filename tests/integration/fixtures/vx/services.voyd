@@ -63,12 +63,10 @@ fn update(model: Model, msg: Msg) -> Model
   next
 
 fn view(model: Model) -> View<Msg>
-  let submit = submit_message<Msg>((form) => Msg::Submitted { form },
-    options: options(prevent_default: true))
   <section>
-    <form on_submit={submit}>
+    <form on_submit={(form) => Msg::Submitted { form }} submit_options={options(prevent_default: true)}>
       <input name="title" id="title" value={model.text}
-        on_input={input_message((event) => Msg::Entered { event })} />
+        on_input={(event) => Msg::Entered { event }} />
       <input name="tags" type="hidden" value="a" />
       <input name="tags" type="checkbox" value="ignored" checked={false} />
       <input name="tags" type="hidden" value="b" />
@@ -79,4 +77,4 @@ fn view(model: Model) -> View<Msg>
   </section>
 
 pub fn main(): (Ui, TaskRuntime, Channels, Clipboard, Document, Storage) -> void
-  run_view(init: init, update: update, view: view, subscriptions: subscriptions)
+  run(init: init, update: update, view: view, subscriptions: subscriptions)

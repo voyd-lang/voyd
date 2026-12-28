@@ -4,7 +4,17 @@ Start with [HTML and VX](../reference/docs/language.md#html-and-vx), then [build
 
 ## Managed applications
 
-[The counter](../reference/examples/counter.voyd) uses `run` for fixed messages. The [notes app](../reference/examples/notes.voyd) uses `run_view` for typed input and debounced work. The runner owns initialization, updates, subscriptions, presentation and cleanup. A single Wasm instance holds the model for the lifetime of the mount. Messages and event decoders stay in Voyd.
+The [counter](../reference/examples/counter.voyd) and [debounced search](../reference/examples/notes.voyd) both call `run(init: init, update: update, view: view)`. A single Wasm instance holds the model and handlers for the lifetime of the mount. The view returns `View<Msg>`. Each handler returns a message for `update(model, msg)`.
+
+```voyd
+fn view(model: Model) -> View<Msg>
+  <section>
+    <input value={model.query} on_input={(e) => Msg::Edited { text: e.value }} />
+    <button on_click={() => Msg::Clear {}}>Clear</button>
+  </section>
+```
+
+A handler can ignore its argument, capture row data or read a typed event. The host applies [event options](../reference/docs/language.md#event-options) during the native event. Put `submit_options={options(prevent_default: true)}` next to `on_submit` to handle a form in the app.
 
 To start the compiled notes application in a browser, pass its Wasm bytes, a `WebAssembly.Module` or a successful SDK result.
 
@@ -41,8 +51,8 @@ pub type Model = { title: String, saving: bool }
 pub fn view(model: Model) -> Html<Msg>
   <section>
     <h2>{model.title}</h2>
-    <button disabled={model.saving} on_click={Msg::Save {}}>Save</button>
-    <button on_click={Msg::Cancel {}}>Cancel</button>
+    {on<Msg>(<button disabled={model.saving}>Save</button>, event: "click", message: Msg::Save {})}
+    {on<Msg>(<button>Cancel</button>, event: "click", message: Msg::Cancel {})}
   </section>
 
 pub fn update(model: Model, message: Msg) -> Model
@@ -51,7 +61,7 @@ pub fn update(model: Model, message: Msg) -> Model
     Cancel: { title: "Cancelled", saving: false }
 ```
 
-The return annotation supplies the message type to all children, including elements without controls. An incompatible `on_click` or a string in `disabled` is a type error. An embedded string becomes escaped text. Numbers and Booleans can also appear as text. An embedded `Html<Msg>` becomes a child. Use `fragment(items)` to insert an array of siblings.
+The return annotation supplies the message type to all children, including elements without controls. An incompatible message in `on` or a string in `disabled` is a type error. An embedded string becomes escaped text. Numbers and Booleans can also appear as text. An embedded `Html<Msg>` becomes a child. Use `fragment(items)` to insert an array of siblings.
 
 Use an explicit `-> Html<Msg>` when a single button sends one variant to a
 handler expecting the whole `Msg` union. This preserves the `$variant` tag
@@ -60,7 +70,7 @@ at the wire boundary. Without that context the control can infer just
 
 ```voyd
 fn draft() -> Html<Msg>
-  <button on_click={Msg::Save {}}>Save</button>
+  on<Msg>(<button>Save</button>, event: "click", message: Msg::Save {})
 ```
 
 ## Components
@@ -97,7 +107,9 @@ node apps/cli/bin/vt.js run examples/static-blog.voyd --entry about --grant vx -
 
 ## Boundary decisions
 
-VX uses an ordinary Voyd union with three variants. `Text` carries a string, `Fragment` groups siblings, and `Element` carries the tag, typed attributes, children, events and an optional key. The SDK transfers these values using its data codec. For example, Save crosses the boundary as `{ $variant: "Save" }`. An event contains a data value so that a server-rendered view can cross a process boundary without retaining server closures. The application explicitly chooses where updates run.
+A managed host exchanges version 2 frames and typed snapshots with Voyd. The host renders controls and returns the frame ID and listener slot for each interaction. Callbacks, captured values and application messages stay in Voyd. For a UI toolkit or a test host, import `Ui` and the protocol types from [`@voyd-lang/vx-dom/host`](src/host.ts). The [adapter contract](../reference/docs/language.md#implement-a-ui-host) covers delivery, retirement and task ordering. The integration suite runs the [picker](../reference/examples/picker.voyd) with both the DOM adapter and an [in-memory host](../../tests/integration/src/vx-managed.test.ts).
+
+A portable version 1 tree carries data in each event. For example, the Save message crosses the boundary as `{ $variant: "Save" }`. A server can send these trees to a browser without retaining closures.
 
 ## Rendering the same view on a server and in a browser
 
@@ -140,7 +152,7 @@ To update externally, pass `dispatch(message, input)` in place of `app` and call
 
 The [elements and attributes](../reference/docs/language.md#elements-and-attributes) and [event labels](../reference/docs/language.md#controls-and-events) in the reference come from the same policy as the tag constructors. The renderer validates the whole tree before writing to the DOM. Keys preserve sibling identity through moves and stay out of rendered attributes. A textarea accepts only text. A select derives the selected option from its controlled value.
 
-Portable mounts prevent handled click defaults and native form submission. Managed apps control these behaviors with [event options](../reference/docs/language.md#event-decoders). Both modes keep edits made before hydration, report mismatches to `onHydrationMismatch` and repair the affected DOM.
+Portable mounts prevent handled click defaults and native form submission. Managed apps control these behaviors with [event options](../reference/docs/language.md#event-options). Both modes keep edits made before hydration, report mismatches to `onHydrationMismatch` and repair the affected DOM.
 
 Treat messages received by a server as untrusted data. Validate them at the endpoint. Use `allowImages: false` to disable image loads in a preview and choose services and execution limits appropriate to the program's origin.
 

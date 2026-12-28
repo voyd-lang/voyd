@@ -4,7 +4,6 @@ import { createSdk } from "@voyd-lang/sdk/browser";
 import { createSelfHostedCompiler } from "@voyd-lang/sdk/selfhost/browser";
 import { expect, it } from "vitest";
 import clock from "../../examples/clock.voyd?raw";
-import picker from "../../../../packages/reference/examples/picker.voyd?raw";
 import labels from "../../examples/labels.voyd?raw";
 import server from "../../examples/server.voyd?raw";
 import values from "../../../../packages/reference/examples/values.voyd?raw";
@@ -69,31 +68,33 @@ it("links compile errors and native test failures to their editor lines", async 
   });
 });
 
-it("supports a three-export picker and clears the preview after a failed rebuild", async () => {
+it("supports a portable preview and clears it after a failed rebuild", async () => {
   const send = worker();
-  const initialModel = { query: "", selected: "None" };
-  expect(await send(run(picker))).toEqual({
+  const portable = `
+use std::vx::all
+pub fn init() -> String = ""
+pub fn view(query: String) -> Html<String>
+  on<String>(<input value={query} />, event: "input", message: "search")
+pub fn update(query: String, msg: String, input: VxInput) -> String
+  if msg == "search" then: input.value else: query
+`;
+  expect(await send(run(portable))).toEqual({
     kind: "view",
-    initialModel,
+    initialModel: "",
     withEvent: true,
     output: "",
   });
   const search: Request = {
     action: "call",
     entryName: "update",
-    args: [
-      initialModel,
-      { $variant: "Search" },
-      { event: "input", value: "F", checked: false },
-    ],
+    args: ["", "search", { event: "input", value: "F", checked: false }],
   };
-  const filtered = { ...initialModel, query: "F" };
-  expect(await send(search)).toMatchObject({ kind: "value", value: filtered });
+  expect(await send(search)).toMatchObject({ kind: "value", value: "F" });
   expect(
-    await send({ action: "call", entryName: "view", args: [filtered] }),
+    await send({ action: "call", entryName: "view", args: ["F"] }),
   ).toMatchObject({
     kind: "value",
-    value: { $variant: "Element", tag: "section" },
+    value: { $variant: "Element", tag: "input" },
   });
   expect(await send(run("pub fn"))).toMatchObject({ kind: "failure" });
   expect(await send(search)).toMatchObject({ kind: "failure" });

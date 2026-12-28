@@ -6,6 +6,7 @@ import {
   attributeTypes,
   common,
   elements,
+  eventFamily,
   eventTags,
   voidTags,
 } from "../packages/vx-dom/src/policy.ts";
@@ -82,31 +83,83 @@ function groups(fields) {
   return lines;
 }
 
+// Each label has one signature. The application only sees value snapshots.
+function handler(tag, event) {
+  const kind = eventFamily(tag, event);
+  if (kind === "input") return ["InputEvent", kind, "read_input"];
+  const type = {
+    keyboard: "KeyEvent",
+    drag: "DragEvent",
+    pointer: "PointerEvent",
+    submit: "SubmitEvent",
+    scroll: "ScrollEvent",
+    wheel: "WheelEvent",
+  }[kind];
+  if (type)
+    return [
+      type,
+      kind,
+      `(data) => data.${kind} ?? panic("Missing ${kind} event")`,
+    ];
+  assert(["focus", "blur", "reset"].includes(event), event);
+  return ["String", "fixed", "(data) => data.input.event"];
+}
+
 function element(tag) {
   const extra = additional.get(tag) ?? [];
   const names = [...common, ...extra];
   const listeners = events.get(tag) ?? [];
   const empty = voidTags.has(tag);
-  const params = [
+  verifyRenderer({ tag, names, listeners, empty });
+  const fields = [
     ...groups([...common].map(field)),
     ...groups(extra.map(field)),
-    ...groups(listeners.map((event) => `on_${event}?: Msg`)),
-    empty ? "key?: String" : "key?: String, children: Array<Html<Msg>>",
   ];
-  const listener = listeners.length ? ", events: events" : "";
-  const bindings = listeners.length
-    ? "\n  var events = Array<VxEvent<Msg>>()\n" +
-      listeners
-        .map((name) => `  listen(~events, "${name}", on_${name})`)
-        .join("\n")
-    : "";
-  verifyRenderer({ tag, names, listeners, empty });
-  return `/// Build the \`<${tag}>\` element.
-pub fn Html${tag[0].toUpperCase()}${tag.slice(1)}<Msg>({
+  const builder = (live) => {
+    const payload = live ? "Binding<Msg>" : "Msg";
+    const params = [...fields];
+    const body = [`  let attrs = VxAttrs { ${names.join(", ")} }`];
+    if (live) {
+      body.push("  var events = Array<VxEvent<Binding<Msg>>>()");
+      if (tag === "a") {
+        params.push("internal: bool = false");
+        body.push(
+          "  if internal and on_click is None:",
+          '    panic("Internal links require on_click")',
+        );
+      }
+      for (const event of listeners) {
+        const [type, kind, read] = handler(tag, event);
+        params.push(
+          `on_${event}?: fn(${type}): () -> Msg, ${event}_options?: EventOptions`,
+        );
+        const family =
+          tag === "a" && event === "click"
+            ? '(if internal then: "link" else: "pointer")'
+            : `"${kind}"`;
+        body.push(
+          `  if on_${event} is Some or ${event}_options is Some:`,
+          `    listen<Msg, ${type}>(~events, "${event}", kind: ${family}, handle: on_${event}, flags: ${event}_options, read: ${read})`,
+        );
+      }
+    }
+    params.push(
+      empty
+        ? "key?: String"
+        : `key?: String, children: Array<Html<${payload}>>`,
+    );
+    body.push(
+      `  element<${payload}>("${tag}", attrs: attrs, children: ${empty ? "[]" : "children"}, key: key${live ? ", events: events" : ""})`,
+    );
+    return `/// Build ${live ? "an interactive" : "a"} \`<${tag}>\` element.
+pub fn ${live ? "View" : "Html"}${tag[0].toUpperCase()}${tag.slice(1)}<Msg>({
   ${params.join(",\n  ")}
-}) -> Html<Msg>
-  let attrs = VxAttrs { ${names.join(", ")} }${bindings}
-  element${empty ? "<Msg>" : ""}("${tag}", attrs: attrs, children: ${empty ? "[]" : "children"}, key: key${listener})`;
+}) -> Html<${payload}>
+${body.join("\n")}`;
+  };
+  return listeners.length
+    ? [builder(false), builder(true)].join("\n\n")
+    : builder(false);
 }
 
 // Exercise normalization, including tag-specific validation, and rendering

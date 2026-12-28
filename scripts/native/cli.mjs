@@ -40,12 +40,12 @@ pub fn static_page(): VxRenderer -> String
   let tree: Html<i32> = <article>
     <p style="color:#123">{"<post>"}</p>
     <label html_for="choice">Choice</label>
-    <select id="choice" value="two" on_change={1}>
+    {on<i32>(<select id="choice" value="two">
       <option selected={true}>one</option>
       <optgroup label="More"><option>two</option></optgroup>
-    </select>
+    </select>, event: "change", message: 1)}
     <img src="/image.png" />
-    <canvas draggable={false} on_pointerdown={2} on_pointerup={3} />
+    {on<i32>(on<i32>(<canvas draggable={false} />, event: "pointerdown", message: 2), event: "pointerup", message: 3)}
   </article>
   match render_static(tree)
     Ok { value }: value

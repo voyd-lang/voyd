@@ -80,8 +80,8 @@ to the corresponding source location. Each example keeps its changes until
 you restore it, leave the playground or reload the page.
 
 A console program exports `main()`. A managed VX app also exports `main()`
-and uses the `Ui` effect. [Choose a runner](../../packages/reference/docs/language.md#choose-a-runner)
-to connect its view and update. The wiki at `/wiki/` shows typed messages
+and uses the `Ui` effect. [Call `run`](../../packages/reference/docs/language.md#run-an-application)
+to connect initialization, updates and the view. The wiki at `/wiki/` shows typed messages
 and editable pages.
 
 For a portable preview, export `init()`, `update(model, message)` and

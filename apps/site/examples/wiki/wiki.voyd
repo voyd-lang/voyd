@@ -34,7 +34,7 @@ fn init() -> Model
   }
   let events = Page {
     title: "Typed messages",
-    body: "The view attaches messages to its controls. Each input decoder turns a browser event into a message. The update function receives the current model and that message."
+    body: "Each control has a handler that turns an event into a message. The update function receives the current model and that message."
   }
   Model {
     pages: [intro, state, events],
@@ -87,7 +87,7 @@ fn page_list(model: Model) -> View<Msg>
     if title.starts_with(model.search):
       let style = if index == model.selected then: "selected" else: ""
       let button: View<Msg> =
-        <button class={style} key={"${index}"} on_click={send<Msg>(Msg::Select { index })}>
+        <button class={style} key={"${index}"} on_click={() => Msg::Select { index }}>
           {title}
         </button>
       buttons.push(button)
@@ -99,27 +99,27 @@ fn view(model: Model) -> View<Msg>
   <section class="wiki">
     <aside>
       <h2>Pages</h2>
-      <input aria_label="Find a page" placeholder="Title starts with…" value={model.search} on_input={input_message((e) => Msg::Search { text: e.value })} />
+      <input aria_label="Find a page" placeholder="Title starts with…" value={model.search} on_input={(e) => Msg::Search { text: e.value }} />
       <nav>{page_list(model)}</nav>
-      <button on_click={send<Msg>(Msg::New {})}>New page</button>
+      <button on_click={() => Msg::New {}}>New page</button>
     </aside>
     <article>
       <label>Title
-        <input aria_label="Title" value={model.draft.title} on_input={input_message((e) => Msg::EditTitle { text: e.value })} />
+        <input aria_label="Title" value={model.draft.title} on_input={(e) => Msg::EditTitle { text: e.value }} />
       </label>
       <label>Body
-        <textarea aria_label="Body" value={model.draft.body} on_input={input_message((e) => Msg::EditBody { text: e.value })}></textarea>
+        <textarea aria_label="Body" value={model.draft.body} on_input={(e) => Msg::EditBody { text: e.value }}></textarea>
       </label>
       <footer>
-        <button disabled={model.draft.title.is_empty()} on_click={send<Msg>(Msg::Save {})}>Save draft</button>
-        <button on_click={send<Msg>(Msg::Cancel {})}>Cancel</button>
+        <button disabled={model.draft.title.is_empty()} on_click={() => Msg::Save {}}>Save draft</button>
+        <button on_click={() => Msg::Cancel {}}>Cancel</button>
         <span>{model.status}</span>
       </footer>
     </article>
   </section>
 
 pub fn main(): (Ui, TaskRuntime) -> void
-  run_view(init: init, update: update, view: view)
+  run(init: init, update: update, view: view)
 
 test "save applies changes and preserves the previous model":
   let initial = init()
