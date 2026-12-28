@@ -1,6 +1,7 @@
 // Node has no unlinkat/renameat. Pin the parent as this isolated process's
 // working directory. Never chdir in the CLI, which can run other guest tasks.
 // The parent sends only validated roots and single entry names.
+import { join } from "node:path";
 import { isUtf8 } from "node:buffer";
 import {
   closeSync,
@@ -32,27 +33,42 @@ export type Response = { value: unknown } | { code: string };
 const origin = process.cwd();
 const base = lstatSync(".", { bigint: true });
 
+let pinned: { root: string; info: BigIntStats } | undefined;
+
 process.on("message", (input: Request) => {
   try {
-    process.chdir(origin);
-    checkDirectory(base);
-    const parts = input.root.split("/");
-    for (const [i, part] of parts.entries()) {
-      if (input.op === "create" && i === parts.length - 1) {
-        try {
-          mkdirSync(part);
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        }
-      }
-      enter(part);
-    }
+    selectDirectory(input);
     const value = perform(input);
     process.send!({ value });
   } catch (error) {
     process.send!({ code: (error as NodeJS.ErrnoException).code ?? "EIO" });
   }
 });
+
+// Most builds use the same immediate child repeatedly. Reuse the pinned
+// directory only while that name still identifies it. Resolve every
+// component afresh for nested grants, where an ancestor could be a link.
+function selectDirectory(input: Request) {
+  if (pinned?.root === input.root && input.op !== "create") {
+    const entry = lstatSync(join(origin, input.root), { bigint: true });
+    if (entry.isDirectory() && sameDirectory(pinned.info, entry)) return;
+  }
+  pinned = undefined;
+  process.chdir(origin);
+  if (!sameDirectory(base, lstatSync(".", { bigint: true }))) fail("EACCES");
+  const parts = input.root.split("/");
+  for (const [i, part] of parts.entries()) {
+    if (input.op === "create" && i === parts.length - 1) {
+      try {
+        mkdirSync(part);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+    }
+    const info = enter(part);
+    if (parts.length === 1) pinned = { root: input.root, info };
+  }
+}
 
 function enter(name: string) {
   const info = lstatSync(name, { bigint: true });
@@ -69,16 +85,17 @@ function enter(name: string) {
         );
   try {
     process.chdir(name);
-    checkDirectory(fd === undefined ? info : fstatSync(fd, { bigint: true }));
+    const actual = lstatSync(".", { bigint: true });
+    const expected = fd === undefined ? info : fstatSync(fd, { bigint: true });
+    if (!sameDirectory(expected, actual)) fail("EACCES");
+    return actual;
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
 }
 
-function checkDirectory(expected: BigIntStats) {
-  const actual = lstatSync(".", { bigint: true });
-  if (expected.dev !== actual.dev || expected.ino !== actual.ino)
-    fail("EACCES");
+function sameDirectory(a: BigIntStats, b: BigIntStats) {
+  return a.dev === b.dev && a.ino === b.ino;
 }
 
 function perform(input: Request) {

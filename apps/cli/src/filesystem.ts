@@ -134,7 +134,10 @@ function connect() {
   return {
     send(input: Request) {
       return new Promise<Response>((resolve) => {
-        if (!worker.connected) return resolve({ code: "EIO" });
+        if (!worker.connected) {
+          resolve({ code: "EIO" });
+          return;
+        }
         waiting.push(resolve);
         worker.send(input);
       });
