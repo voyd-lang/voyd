@@ -22,6 +22,9 @@ pub obj Graph {
   names: Dict<String, Array<String>>, roots: Dict<String, String>,
   modules: Dict<String, bool>, docs: Dict<String, String>, extensions: Dict<String, bool>,
   no_prelude: Dict<String, bool>, trusted: Dict<String, bool>, prelude: Dict<String, String>,
+  // Each scope sees at most one distinct provider. An empty path marks
+  // competing imports, diagnosed only when the scope uses markup.
+  markup: Dict<String, String>,
   // Missing selections leave the rest of the graph usable for checking.
   diagnostics: Array<Issue>, import_errors: Array<Issue>
 }
@@ -47,7 +50,7 @@ pub fn resolve_files(~state: Resolver) -> void
 pub fn resolver(request: Request, library: Array<SourceFile>) -> Resolver
   let entry = module_name(request.entry, request)
   let g = Graph {
-    entry, sources: [], declarations: [], nominals: [], type_symbols: Dict<String, i32>(), implementations: [], symbols: Dict<String, Array<i32>>(), methods: Dict<String, Array<i32>>(),
+    entry, markup: Dict<String, String>(), sources: [], declarations: [], nominals: [], type_symbols: Dict<String, i32>(), implementations: [], symbols: Dict<String, Array<i32>>(), methods: Dict<String, Array<i32>>(),
     imported: Dict<String, String>(), operations: Dict<String, Array<String>>(), names: Dict<String, Array<String>>(), roots: Dict<String, String>(),
     aliases: Dict<String, String>(), exported: Dict<String, bool>(), modules: Dict<String, bool>(), prelude: Dict<String, String>(),
     docs: Dict<String, String>(), extensions: Dict<String, bool>(), no_prelude: Dict<String, bool>(), trusted: Dict<String, bool>(), diagnostics: [], import_errors: []

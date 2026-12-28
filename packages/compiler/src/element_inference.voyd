@@ -4,7 +4,8 @@
 use src::context::{ Body, World, register }
 use src::declarations::abstract_scope
 use src::diagnostics::DiagnosticCode
-use src::elements::{ component_name, returns_markup }
+use src::elements::returns_markup
+use src::markup_provider::{ component_name, text_overload }
 use src::ids::{ ModuleId, declaration_id }
 use src::inference::has_unknown
 use src::kinds::{ DeclKind, ExprKind }
@@ -14,7 +15,7 @@ use src::relations::pattern
 use src::selection::{ argument_hint, choose }
 use src::semantics::{ check_target, world_for }
 use src::source::{ Span, decimal }
-use src::tree::{ Decl, Expr, has_attribute }
+use src::tree::{ Decl, Expr }
 use src::types::{ Types, has_parameter, type_for }
 
 pub fn derived_parameter(d: Decl) -> bool
@@ -40,12 +41,18 @@ pub fn element_signatures(graph: Graph) -> Graph
     return graph
   var result = graph
   let base = world_for(graph)
-  // Keep every existing monomorphic result. A fixed event or child can
+  // Keep every existing monomorphic result. A fixed argument or child can
   // determine it without an expected type from any use of the component.
   for index in candidates:
     let d = graph.declarations.at(index)
-    let family = text_family(graph, d.module)
-    if family == "" or recursive(d.body, d.name) or d.params.any((param) => param.mutable):
+    let text = text_overload(graph, graph.markup[d.module] ?? "")
+    if text < 0:
+      continue
+    let builder = graph.declarations.at(text)
+    let node = pattern(graph, builder, raw: builder.result)
+    if builder.generics.names.len() != 1 or type_args(node) != builder.generics.names or builder.generics.bounds.at(0) != "":
+      continue
+    if recursive(d.body, d.name) or d.params.any((param) => param.mutable):
       continue
     var ordinary = base
     let unbound = register(~ordinary, declaration_id(index), bindings: Dict<String, String>())
@@ -53,11 +60,11 @@ pub fn element_signatures(graph: Graph) -> Graph
     if ordinary.types.diagnostics.is_empty():
       continue
     var candidate = d
-    let parameter = fresh_name(graph, d.module)
+    let parameter = fresh_name(graph, d.module, preferred: builder.generics.names.at(0))
     candidate.generics.names.push(parameter)
     candidate.generics.bounds.push("")
     candidate.generics.spans.push(d.name_span)
-    candidate.result = applied(family, [parameter])
+    candidate.result = applied(base_name(node), [parameter])
     result.declarations[index] = candidate
 
   // Check all candidates together so a component may contain a later one.
@@ -89,9 +96,9 @@ pub fn diagnose_element(~w: World, failure: DiagnosticCode::Inference, { span: S
   if index < 0 or failure.caller < 0:
     return
   let text = graph.declarations.at(index)
-  if not has_attribute(text, "text") or text.generics.names.len() != 1 or text.generics.bounds.at(0) != "":
-    return
   let d = graph.declarations.at(failure.caller)
+  if index != text_overload(graph, graph.markup[d.module] ?? "") or text.generics.names.len() != 1 or text.generics.bounds.at(0) != "":
+    return
   let body = d.body.span
   if not (d.kind is DeclKind::Function) or not d.generics.names.is_empty() or not returns_markup(d.body):
     return
@@ -104,9 +111,12 @@ pub fn diagnose_element(~w: World, failure: DiagnosticCode::Inference, { span: S
   check_target(~trial, id)
   for issue in trial.types.diagnostics:
     let code = issue.code
-    if code is DiagnosticCode::Mismatch and not has_parameter(trial.types, code.expected) and
-      issue.span.file == body.file and issue.span.start >= body.start and issue.span.end <= body.end:
+    if issue.span.file != body.file or issue.span.start < body.start or issue.span.end > body.end:
+      continue
+    if (code is DiagnosticCode::Mismatch and not has_parameter(trial.types, code.expected)) or
+      (code is DiagnosticCode::Child and not has_parameter(trial.types, code.actual)):
       w.types.diagnostics = [issue]
+      return
 
 fn recursive(e: Expr, name: String) -> bool
   if (e.kind is ExprKind::Name | ExprKind::Element) and e.name == name:
@@ -116,28 +126,13 @@ fn recursive(e: Expr, name: String) -> bool
       return true
   false
 
-fn fresh_name(g: Graph, module: String) -> String
-  var name = "Msg"
+fn fresh_name(g: Graph, module: String, { preferred: String }) -> String
+  var name = preferred
   var i = 0
   while type_index(g, resolve(g, ModuleId { path: module }, name: name)) >= 0:
     i += 1
-    name = "Msg" + decimal(i)
+    name = preferred + decimal(i)
   name
-
-// Only a unique generic @text constructor of the form String -> Tree<T>
-// can introduce a fresh type parameter. Concrete element libraries keep
-// their ordinary result type.
-fn text_family(g: Graph, module: String) -> String
-  var family = ""
-  for index in 0..<g.declarations.len():
-    let d = g.declarations.at(index)
-    if not has_attribute(d, "text") or (d.module != module and not g.imported.contains(module + " " + decimal(index))):
-      continue
-    let result = pattern(g, d, raw: d.result)
-    if family != "" or d.generics.names.len() != 1 or type_args(result) != d.generics.names or d.generics.bounds.at(0) != "":
-      return ""
-    family = base_name(result)
-  family
 
 /// A direct use of an immutable local may supply context when a markup
 /// initializer lacks it. Select the call with the local's type unknown. No

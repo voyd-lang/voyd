@@ -5,6 +5,7 @@ use src::source::{ Diagnostic, Span }
 pub union DiagnosticCode
   Access
   ConstantHash
+  Child { actual: String }
   Effect
   Emit
   EmitExport
@@ -41,6 +42,7 @@ fn diagnostic(issue: Issue) -> Diagnostic
     EmitExport: present(issue, code: "emit.export", phase: "emit")
     Inference: present(issue, code: "type", phase: "type")
     Match: present(issue, code: "match", phase: "type")
+    Child: present(issue, code: "type", phase: "type")
     Mismatch: present(issue, code: "type", phase: "type")
     Overload: present(issue, code: "overload", phase: "type")
     Parse: present(issue, code: "parse", phase: "parse")

@@ -8,7 +8,7 @@ use src::modules::{ Graph, declarations, exported_member, resolve, type_index }
 use src::names::{ base_name, leaf, parent }
 use src::relations::pattern
 use src::source::{ Span, decimal, has_name }
-use src::tree::Decl
+use src::tree::{ Decl, has_attribute }
 
 pub fn publish(~g: Graph, d: Decl, { index: i32 }) -> void
   if d.kind is DeclKind::Implementation:
@@ -28,6 +28,8 @@ pub fn publish(~g: Graph, d: Decl, { index: i32 }) -> void
   let key = scope + "::" + d.name
   if d.kind is DeclKind::Module:
     g.modules[key] = true
+    if has_attribute(d, "markup"):
+      markup_binding(~g, d.module, target: key)
   if g.symbols.contains(key):
     let first = g.declarations.at(declarations(g, SymbolId { key }).at(0))
     if d.kind != first.kind or (not (d.kind is DeclKind::Function) and not (d.kind is DeclKind::Requirement)):
@@ -46,6 +48,10 @@ pub fn publish(~g: Graph, d: Decl, { index: i32 }) -> void
       expose(~g, scope, name: d.name)
       if d.kind is DeclKind::Function:
         insert(~g.symbols, "$" + key, id: index)
+
+fn markup_binding(~g: Graph, module: String, { target: String }) -> void
+  let previous = g.markup[module] ?? target
+  g.markup[module] = if previous == target then: target else: ""
 
 fn has_receiver(d: Decl) -> bool
   d.params.len() > 0 and d.params.at(0).name == "self"
@@ -209,6 +215,8 @@ fn bind(~g: Graph, d: Decl, { name: String, target: String, wildcard_module: boo
     let extension = if g.modules.contains(target) then: target else: parent(target)
     g.extensions.try_insert(d.module + " " + extension, true)
     if target != key and g.aliases.try_insert(key, target):
+      if g.modules.contains(target) and not ids.is_empty() and has_attribute(g.declarations.at(ids.at(0)), "markup"):
+        markup_binding(~g, d.module, target: target)
       changed = true
   if d.visible and expose(~g, d.module, name: name):
     changed = true

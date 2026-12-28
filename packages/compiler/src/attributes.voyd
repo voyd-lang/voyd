@@ -4,6 +4,7 @@ use src::diagnostics::DiagnosticCode
 use src::ids::SymbolId
 use src::json::quoted
 use src::kinds::{ DeclKind, ExprKind }
+use src::markup_provider::validate_provider
 use src::modules::{ Graph, declarations, type_index }
 use src::source::{ Span, has_name, prefix }
 use src::syntax::{ Attribute, arg_value }
@@ -43,11 +44,11 @@ pub fn validate_attributes(~types: Types) -> void
           external(~types, d, attr: attr, id: id)
           if not adapters.try_insert(id + "::" + d.name, true):
             fail(~types, span, code: DiagnosticCode::Effect {}, message: "Duplicate external identity " + id + "::" + d.name)
-        name == "text":
-          if not (d.kind is DeclKind::Function) or d.owner != "" or d.body.kind is ExprKind::Missing:
-            fail(~types, span, message: "@" + name + " requires a function body")
-          if not attr.args.is_empty():
-            fail(~types, span, message: "@text takes no arguments")
+        name == "markup":
+          if not (d.kind is DeclKind::Module) or not attr.args.is_empty():
+            fail(~types, span, message: "@markup() belongs on a module and takes no arguments")
+          else:
+            validate_provider(~types, d.module + "::" + d.name, span: span)
         else:
           fail(~types, span, code: DiagnosticCode::Resolve {}, message: "Unknown attribute @" + name)
     if not instance(d):

@@ -15,6 +15,7 @@ type Shared = {
   locals: Definition[];
   references: Index["references"];
   bindings: Index["bindings"];
+  markup: Index["markup"];
   members?: ReceiverMember[];
 };
 
@@ -83,7 +84,12 @@ export function indexProject(index: Index, previous?: Projection): Projection {
     if (modules[scope.file]?.prelude || !scope.file.startsWith("std::"))
       imports.push({ ...binding, scope });
   }
+  const markup = shared.markup.flatMap(({ scope, name, definition }) => {
+    const span = scopes.get(scope);
+    return span ? [{ scope: span, name, definition }] : [];
+  });
   const analysis = freeze({
+    markup,
     modules,
     sources,
     definitions,
@@ -107,6 +113,7 @@ export function missingSource(diagnostic: Diagnostic): Analysis {
     references: [],
     inferredEffects: [],
     imports: [],
+    markup: [],
     exports: {},
     diagnostics: [diagnostic],
   });
@@ -166,6 +173,7 @@ function observations(
     inferred: new Map(index.inferred.map((i) => [key(i.span), i])),
     locals,
     bindings: index.bindings,
+    markup: index.markup,
     references: index.references,
     members,
   };
