@@ -50,11 +50,13 @@ test "invalid structures, metadata and executable links cannot enter a document"
   for doc in invalid:
     assert(render_document(doc) is Err)
 
-test "a right-to-left domain applies the direction rule to every label":
-  // Older host URL parsers only checked the label containing the RTL letter.
-  let invalid: PageHtml = <a href="https://0a.א/" />
+test "international labels stay checked across different host URL parsers":
+  // Host versions differ on cross-label direction checks, nested xn--
+  // prefixes and a precomposed letter followed by a reordering mark.
+  for url in ["https://0a.א/", "https://xn--xn---epa.é/", "https://xn--4ca46iq0iog.é/"]:
+    let invalid: PageHtml = <a href={url} />
+    assert(render_static(invalid) is Err)
   let valid: PageHtml = <a href="https://a0.א/" />
-  assert(render_static(invalid) is Err)
   assert(render_static(valid) is Ok)
 
 test "static rendering bounds nesting and keeps the original listener check":

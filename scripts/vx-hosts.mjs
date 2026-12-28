@@ -13,57 +13,205 @@ if (domainToASCII("0a.א") || !domainToASCII("a0.א")) {
   );
 }
 
-const changes = [];
-let last;
-for (let code = 128; code <= 0x10ffff; code++) {
-  const ch = String.fromCodePoint(code);
-  let kind = classify(ch);
-  // A scalar that would change under mapping can appear in the original
-  // input but not in an already encoded xn-- label. Hyphens separate marks
-  // from the surrounding letters to avoid spurious composition.
-  if (kind > 1 && kind < 32 && kind !== 13 && kind !== 14) {
-    const rtl = kind === 2 || kind === 4 || (kind >= 10 && kind <= 12);
-    const probe = rtl ? "א-" + ch + "-א" : "a-" + ch + "-b";
-    if (domainToUnicode(probe) !== probe) kind += 128;
+// Keep only the distinctions validation uses. For example, the thousands of
+// CJK ideographs which map to other ideographs need a single output class.
+// A mapping can expand to multiple digits, marks or joining letters.
+const mappings = new Map();
+const kinds = new Uint8Array(0x110000);
+const marks = [];
+const starters = new Set();
+const tails = new Set();
+for (let cp = 128; cp < kinds.length; cp++) {
+  const ch = String.fromCodePoint(cp);
+  const kind = classify(ch);
+  kinds[cp] = kind;
+  // A normally forbidden angle bracket can compose with the solidus
+  // overlay to form ≮ or ≯. Keep its compatibility mappings until then.
+  if (
+    kind === 0 &&
+    /^[<>]$/.test(ch.normalize("NFKC")) &&
+    domainToASCII(ch + "\u0338")
+  ) {
+    mappings.set(cp, ch.normalize("NFKC"));
   }
-  if (kind !== last) changes.push(code * 256 + kind);
-  last = kind;
+  if (kind <= 1 || kind === 13 || kind === 14) continue;
+  const rtl = kind === 2 || kind === 4 || (kind >= 10 && kind <= 12);
+  // Hyphens prevent composition with the surrounding letters.
+  const probe = rtl ? "א-" + ch + "-א" : "a-" + ch + "-b";
+  const mapped = domainToUnicode(probe).slice(2, -2);
+  if (!mapped) throw new Error("Unexpected mapping for " + cp);
+  if (mapped !== ch) {
+    mappings.set(cp, mapped);
+    continue;
+  }
+  if (/\p{M}/u.test(ch) && combining(ch)) marks.push(ch);
+  if (cp >= 0xac00 && cp <= 0xd7a3) continue; // Hangul is algorithmic.
+  const parts = [...ch.normalize("NFD")];
+  if (parts.length < 2) continue;
+  const last = parts.pop();
+  const first = parts.join("").normalize("NFC");
+  if ([...first].length !== 1 || (first + last).normalize("NFC") !== ch)
+    throw new Error("Unexpected composition for " + cp);
+  // A precomposed letter can decompose again when another mark follows.
+  starters.add(first);
+  starters.add(ch);
+  tails.add(last);
 }
-// Keep each block independently decodable. Encode differences between
-// adjacent scalars with printable base-32 digits and a continuation bit.
-// The common case (two adjacent code points) uses only one or two bytes.
+
+// Rank combining classes by observing canonical order. The order, equality
+// and the distinction from zero are all we need (Unicode UAX #15).
+function combining(ch) {
+  const first = [...ch.normalize("NFD")][0];
+  const probe = "\u0345" + first + "\u0334"; // classes 240, unknown, 1
+  return probe.normalize("NFD") !== probe;
+}
+
+function order(a, b) {
+  if ((a + b).normalize("NFD") !== a + b) return 1;
+  return (b + a).normalize("NFD") !== b + a ? -1 : 0;
+}
+
+const ranks = new Map();
+let previous;
+let rank = 0;
+for (const ch of marks.sort(order)) {
+  if (!previous || order(ch, previous)) rank++;
+  ranks.set(ch.codePointAt(0), rank);
+  previous = ch;
+}
+if (rank >= 64) throw new Error("Combining class field overflow");
+
+// Group starters by the marks that can change their NFC spelling. Each
+// transition leads to another starter, a completed composition (0) or
+// a reordering which leaves combining marks (1).
+const ids = new Map();
+const groups = new Map();
+const pairs = [];
+let nextId = 132; // ASCII and Hangul have fixed identities.
+for (const ch of tails) ids.set(ch, nextId++);
+function identity(ch) {
+  const cp = ch.codePointAt(0);
+  if (cp < 128) return cp;
+  if (!ids.has(ch) && starters.has(ch)) transitions(ch);
+  return ids.get(ch) || 0;
+}
+
+function transitions(ch) {
+  const row = [];
+  for (const mark of tails) {
+    const text = ch + mark;
+    const normalized = text.normalize("NFC");
+    if (text === normalized) continue;
+    const next = [...normalized].length === 1 ? identity(normalized) : 1;
+    row.push([ids.get(mark), next]);
+  }
+  if (!row.length) return;
+  const key = JSON.stringify(row);
+  const fixed = ch.codePointAt(0) < 128 ? ch.codePointAt(0) : ids.get(ch);
+  if (!fixed && groups.has(key)) {
+    ids.set(ch, groups.get(key));
+    return;
+  }
+  const id = fixed ?? nextId++;
+  ids.set(ch, id);
+  groups.set(key, id);
+  for (const [tail, next] of row) pairs.push([id, tail, next]);
+}
+for (const ch of starters) {
+  if (!ids.has(ch) || tails.has(ch)) transitions(ch);
+}
+
+// Low 7 bits hold an ASCII byte or class, the next 6 a combining rank.
+// Only characters participating in composition need a separate identity.
+function token(ch) {
+  const cp = ch.codePointAt(0);
+  const kind = cp < 128 ? cp : kinds[cp];
+  let id = ids.get(ch) || 0;
+  if (cp < 128) return cp;
+  if (cp >= 0x1100 && cp <= 0x1112) id = 128;
+  if (cp >= 0x1161 && cp <= 0x1175) id = 129;
+  if (cp >= 0x11a8 && cp <= 0x11c2) id = 130;
+  // LV syllables are recognized by arithmetic in lookup().
+  return kind + (ranks.get(cp) || 0) * 128 + id * 8192;
+}
+
 const rows = [
   "//! Generated by node scripts/vx-hosts.mjs with Unicode " +
     process.versions.unicode +
     ".",
-  "//! Base-32 deltas offset by 40. Low byte stores the class and mapping bit.",
-  "pub fn ranges(code: i32) -> String",
+  "//! Printable base-32 varints offset by 40. See vx::idna for the record layout.",
+  "pub let virama_rank = " + ranks.get(0x94d),
+  "pub let overlay_id = " + ids.get("\u0338"),
 ];
-const size = 128;
-for (let i = 0; i < changes.length; i += size) {
-  let previous = 0;
-  let block = "";
-  for (const entry of changes.slice(i, i + size)) {
-    const point = entry >>> 8;
-    let delta = (point - previous - 1) * 256 + (entry & 255);
-    let digits = String.fromCharCode(40 + (delta & 31));
-    while ((delta >>>= 5)) {
-      digits = String.fromCharCode(72 + (delta & 31)) + digits;
+const changes = [];
+const offsets = new Map();
+let expansions = "";
+let last;
+for (let cp = 128; cp < kinds.length; cp++) {
+  // Even entries hold a canonical token. Odd entries point to a mapping.
+  const mapped = mappings.get(cp);
+  let entry;
+  if (mapped !== undefined) {
+    const parts = [...mapped].map(token);
+    const bytes = number(parts.length) + parts.map(number).join("");
+    if (!offsets.has(bytes)) {
+      offsets.set(bytes, expansions.length);
+      expansions += bytes;
     }
-    block += digits;
-    previous = point;
+    entry = offsets.get(bytes) * 2 + 1;
+  } else {
+    entry = token(String.fromCodePoint(cp)) * 2;
   }
-  if (i + size < changes.length) {
-    rows.push("  if code < " + Math.floor(changes[i + size] / 256) + ":");
-    rows.push("    return " + JSON.stringify(block));
-  } else rows.push("  " + JSON.stringify(block));
+  if (last !== entry) changes.push([cp, entry]);
+  last = entry;
 }
+rows.push("pub fn mappings() -> String", "  " + JSON.stringify(expansions));
+blocks("ranges", changes, 96);
+blocks(
+  "pairs",
+  pairs.sort((a, b) => a[0] - b[0]),
+  48,
+);
+
+function number(n) {
+  let s = String.fromCharCode(40 + (n & 31));
+  while ((n >>>= 5)) s = String.fromCharCode(72 + (n & 31)) + s;
+  return s;
+}
+
+// Each block is independently decodable. Never split a group of pairs
+// sharing a starter. Store leading code points as differences.
+function blocks(name, entries, size) {
+  rows.push("pub fn " + name + "(code: i32) -> String");
+  let i = 0;
+  while (i < entries.length) {
+    let prior = 0;
+    let encoded = "";
+    const end = i + size;
+    do {
+      const [key, ...values] = entries[i++];
+      if (name === "ranges") {
+        // The common case is a transition on the very next scalar.
+        if (key !== prior + 1) encoded += number(0) + number(key - prior);
+        encoded += number(values[0] + 1);
+      } else {
+        encoded += number(key - prior) + values.map(number).join("");
+      }
+      prior = key;
+    } while (i < entries.length && (i < end || entries[i][0] === prior));
+    if (i < entries.length) {
+      rows.push("  if code < " + entries[i][0] + ":");
+      rows.push("    return " + JSON.stringify(encoded));
+    } else rows.push("  " + JSON.stringify(encoded));
+  }
+}
+
 writeFileSync(
   new URL("../packages/std/src/vx/host_ranges.voyd", import.meta.url),
   rows.join("\n") + "\n",
 );
 
-// See url.voyd for the class numbers. Probe only the distinctions needed
+// See idna.voyd for the class numbers. Probe only the distinctions needed
 // by the Bidi rule (RFC 5893 §2) and joiner checks (RFC 5892 Appendix A).
 function classify(ch) {
   if (ch === "\u200c") return 13;
@@ -86,12 +234,6 @@ function classify(ch) {
     if (domainToASCII("a" + ch + "\u200d")) return 8;
     return rtl ? 3 : 9;
   }
-  if (!rtl) {
-    // Some compatibility mappings expand to multiple characters.
-    if (!domainToASCII(ch + "a.א")) return 15;
-    if (!domainToASCII("a" + ch + ".א")) return 16;
-    return 6;
-  }
-  if (domainToASCII("א٠" + ch + "א")) return 5;
-  return domainToASCII("א" + ch) ? 7 : 17;
+  if (!rtl) return 6;
+  return domainToASCII("א٠" + ch + "א") ? 5 : 7;
 }
