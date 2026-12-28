@@ -8,8 +8,9 @@ pub union DiagnosticCode
   Effect
   Emit
   EmitExport
-  Inference
+  Inference { declaration: i32, caller: i32 }
   Match
+  Mismatch { expected: String }
   Overload
   Parse
   ParseDepth
@@ -40,6 +41,7 @@ fn diagnostic(issue: Issue) -> Diagnostic
     EmitExport: present(issue, code: "emit.export", phase: "emit")
     Inference: present(issue, code: "type", phase: "type")
     Match: present(issue, code: "match", phase: "type")
+    Mismatch: present(issue, code: "type", phase: "type")
     Overload: present(issue, code: "overload", phase: "type")
     Parse: present(issue, code: "parse", phase: "parse")
     ParseDepth: present(issue, code: "parse.depth", phase: "parse")

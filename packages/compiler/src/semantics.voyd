@@ -24,7 +24,7 @@ use src::dispatch::{ convert_value, finish_tables }
 use src::effects::verify_effects
 use src::effect_values::Summary
 use src::elements::{ markup_call, returns_markup }
-use src::element_inference::{ element_signatures, local_element_hint }
+use src::element_inference::{ diagnose_element, element_signatures, local_element_hint }
 use src::external::foreign
 use src::flow::declared
 use src::function_values::function_value
@@ -60,7 +60,7 @@ pub fn world_for(graph: Graph) -> World
   World {
     trace: observations(), types: types_for(graph), targets: [], monomorphic: Dict<i32, i32>(), instances: specializations<FunctionId>(),
     codec_indices: Dict<String, i32>(), parents: [],
-    current: -1, hinting: false, functions: [], tests: [], witnesses: [], dispatches: [],
+    current: -1, hinting: false, diagnostic_element: "", functions: [], tests: [], witnesses: [], dispatches: [],
     checked_keys: 0, requests: [], installations: [], prompts: []
   }
 
@@ -179,6 +179,11 @@ fn check_program(~w: World, verified: Array<Summary>, { replay: Array<Replacemen
       result = verify_effects(~w, verified)
     if i == w.targets.len():
       break
+  if not w.types.diagnostics.is_empty():
+    let issue = w.types.diagnostics.at(0)
+    let code = issue.code
+    if code is DiagnosticCode::Inference:
+      diagnose_element(~w, code, span: issue.span)
   result
 
 // Verify generic bodies with fresh abstract inputs even if all observed

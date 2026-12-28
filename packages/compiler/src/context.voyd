@@ -54,7 +54,7 @@ pub obj World {
   trace: Trace,
   types: Types, targets: Array<Target>, monomorphic: Dict<i32, i32>, instances: Specializations<FunctionId>,
   codec_indices: Dict<String, i32>,
-  parents: Array<i32>, current: i32, hinting: bool,
+  parents: Array<i32>, current: i32, hinting: bool, diagnostic_element: String,
   functions: Array<FunctionView>, tests: Array<TestInfo>,
   witnesses: Array<String>, dispatches: Array<Dispatch>, checked_keys: i32,
   requests: Array<RequestSpec>, installations: Array<Installation>, prompts: Array<Prompt>

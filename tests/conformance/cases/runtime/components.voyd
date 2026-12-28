@@ -40,6 +40,16 @@ fn Article({ title: String })
 fn Archive({ links: Array<Html<String>> })
   <main><p>Read</p><ul>{fragment(links)}</ul></main>
 
+obj Post { title: String }
+
+fn file(post: Post) = "index.html"
+
+fn Home({ posts: Array<Post> })
+  <main>
+    <small>A coastal journal</small>
+    <ul>{fragment(posts.map((post) => <li><a href={post.file()}>{post.title}</a></li>))}</ul>
+  </main>
+
 fn Save() = <button on_click={() => 42}>Save</button>
 
 fn Toolbar()
@@ -53,6 +63,11 @@ fn Card<T>() -> Html<T>
   card
 
 pub fn inferred_components() -> bool
+  let posts = [Post { title: "Tides" }]
+  let home: Html<String> = <Home posts={posts} />
+  assert(home == Home<String>(posts: posts))
+  let page: PageHtml = <Home posts={posts} />
+  assert(page == Home<void>(posts: posts))
   let journal: Html<String> = <Article title="Journal" />
   let editor: View<i32> = <main><Article title="Edit" /><Save /></main>
   let also_static: Html<void> = Article(title: "Static")

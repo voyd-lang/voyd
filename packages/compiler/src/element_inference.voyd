@@ -1,8 +1,9 @@
 //! An omitted component result can be polymorphic in the element library's
 //! parameter. Prove this at the declaration, before checking any caller.
 
-use src::context::{ Body, register }
+use src::context::{ Body, World, register }
 use src::declarations::abstract_scope
+use src::diagnostics::DiagnosticCode
 use src::elements::{ component_name, returns_markup }
 use src::ids::{ ModuleId, declaration_id }
 use src::inference::has_unknown
@@ -12,9 +13,9 @@ use src::names::{ applied, base_name, type_args }
 use src::relations::pattern
 use src::selection::{ argument_hint, choose }
 use src::semantics::{ check_target, world_for }
-use src::source::decimal
+use src::source::{ Span, decimal }
 use src::tree::{ Decl, Expr, has_attribute }
-use src::types::{ Types, type_for }
+use src::types::{ Types, has_parameter, type_for }
 
 pub fn derived_parameter(d: Decl) -> bool
   d.generics.names.len() == 1 and d.generics.spans.len() == 1 and d.generics.spans.at(0) == d.name_span
@@ -77,6 +78,35 @@ pub fn element_signatures(graph: Graph) -> Graph
         result.declarations[index] = graph.declarations.at(index)
         changed = true
   result
+
+// Only retry a failed program. A callback can lose its element context
+// when an enclosing call returns a different type. Give unconstrained
+// elements the text constructor's abstract result in a private world.
+// Keep only a mismatch against a fixed type inside the same body.
+pub fn diagnose_element(~w: World, failure: DiagnosticCode::Inference, { span: Span }) -> void
+  let graph = w.types.graph
+  let index = failure.declaration
+  if index < 0 or failure.caller < 0:
+    return
+  let text = graph.declarations.at(index)
+  if not has_attribute(text, "text") or text.generics.names.len() != 1 or text.generics.bounds.at(0) != "":
+    return
+  let d = graph.declarations.at(failure.caller)
+  let body = d.body.span
+  if not (d.kind is DeclKind::Function) or not d.generics.names.is_empty() or not returns_markup(d.body):
+    return
+  var trial = world_for(graph)
+  let id = register(~trial, declaration_id(failure.caller), bindings: Dict<String, String>())
+  let scope = abstract_scope(~trial.types, text, index: index)
+  let hint = type_for(~trial.types, text.result, module: text.module, span: span, bindings: scope)
+  let result = trial.targets.at(id.index).result
+  trial.diagnostic_element = if base_name(result) == base_name(hint) then: result else: hint
+  check_target(~trial, id)
+  for issue in trial.types.diagnostics:
+    let code = issue.code
+    if code is DiagnosticCode::Mismatch and not has_parameter(trial.types, code.expected) and
+      issue.span.file == body.file and issue.span.start >= body.start and issue.span.end <= body.end:
+      w.types.diagnostics = [issue]
 
 fn recursive(e: Expr, name: String) -> bool
   if (e.kind is ExprKind::Name | ExprKind::Element) and e.name == name:

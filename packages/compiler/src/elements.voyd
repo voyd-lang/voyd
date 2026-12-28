@@ -80,6 +80,8 @@ pub fn markup_call(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
   if context == "" and not w.hinting and not d.generics.names.is_empty() and not children.is_empty():
     let family = base_name(pattern(w.types.graph, d, raw: d.result))
     context = child_context(~w, b, ~errors, parent: e, family: family)
+    if context == "" and w.diagnostic_element != "" and family == base_name(w.diagnostic_element):
+      context = w.diagnostic_element
   let value = apply(~w, ~b, chosen: chosen, written: items, first: unit(e.span), dot: false, span: e.span, want: context)
   // An earlier text child can fail to infer its type before the real
   // check reaches the child that prevented inference. Keep all other
@@ -183,7 +185,14 @@ fn text_child(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
     let ty = type_for(~w.types, param.ty, module: d.module, span: param.span)
     if ty == "String":
       value = operation("text", e.span, ty: "String", args: [snapshot(value)])
-  apply(~w, ~b, chosen: chosen, written: [e], first: value, checked_first: true, dot: false, span: e.span, want: want)
+  let text = apply(~w, ~b, chosen: chosen, written: [e], first: value, checked_first: true, dot: false, span: e.span, want: want)
+  if want != "" and not w.types.diagnostics.is_empty():
+    let issue = w.types.diagnostics.at(0)
+    let code = issue.code
+    if code is DiagnosticCode::Mismatch and issue.span == value.span:
+      let message = "Expected " + type_text(want) + " or " + type_text(code.expected) + " as a child but found " + type_text(value.ty)
+      w.types.diagnostics = [error(e.span, code: code, message: message)]
+  text
 
 fn builder(~types: Types, index: i32, { labels: Array<String>, span: Span }) -> Candidate
   let d = types.graph.declarations.at(index)

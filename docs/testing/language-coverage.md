@@ -182,6 +182,7 @@ From the repository root, use `npm run test:acceptance` for the acceptance suite
 - `runtime.components.static-rendering` checks a typed document layout and grant-free rendering with nonserializable handlers.
 - `runtime.components.inferred`, `runtime.element-family.polymorphic` and `typing.inferred-event.concrete` check generalization, child and local context, an independent element library and preservation of the handler's inferred message type.
 - `typing.component-field.location` and `typing.component-conflict.siblings` check that earlier static text cannot hide a bad field or incompatible child messages.
+- `typing.component-mapped-attribute.location` and `typing.component-mapped-child.location` pinpoint invalid attribute values and children inside callbacks after static text.
 - `runtime.components.local` and `runtime.components.imported` check ordinary calls, overload filtering, aliases, labeled props, children and contextual message types.
 - `typing.component-hidden.rejected`, `typing.component-collision.rejected` and `typing.component-lowercase.rejected` cover component visibility, ambiguity and lowercase tags.
 - `typing.component-result.rejected`, `typing.component-message.rejected`, `typing.component-prop.rejected` and `typing.removed-element.rejected` cover invalid return types, incompatible message types, attribute locations and the removed decorator.
