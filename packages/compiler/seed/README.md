@@ -7,6 +7,17 @@ uses them to build stage 1, then verifies that the new compiler can reproduce it
 
 [The lock](current.json) selects a versioned directory and the SHA-256 of its `build.json`. Each manifest names the compiler, ordinary runtime and instrumented runtime by SHA-256. Keep the three Wasm files together with the manifest. These hashes detect mixed inputs. The source of trust is the reviewed repository revision.
 
+## Provenance of v2
+
+The [v2 manifest](v2/build.json) records the bridge revision
+`fc0224aa9c81736f95c366f6d2780649319bbcbc`. It adds declarative implementation
+templates using only v1 syntax. To reproduce it, check out that revision
+with Node 26.15.1 and npm 11.21.3, run `npm ci` and `npm run bootstrap:selfhost`,
+then `node --conditions=voyd-source --import tsx scripts/selfhost/candidate.mjs v2`.
+Compare the four files in `build/selfhost/candidate-v2` with this pin. The
+new feature probe runs on both runtime objects before translating any
+bundled sources that use the new syntax.
+
 ## Provenance of v1
 
 The [v1 manifest](v1/build.json) comes from commit `44dcd750616b718ce7571f145780058347e33510`, the last revision using the TypeScript bridge. At that revision the compiler, runtime builder and libraries still use the previous language subset. It implements numeric wrapper and union layouts, unsigned operations and suspension in cleanup. No intermediate binary was required.
