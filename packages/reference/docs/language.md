@@ -1864,6 +1864,8 @@ fn now(): Clock -> i64
 
 The first callback needs nothing. The second needs `Clock`. A caller promising `: ()` could use the second callback by installing a clock locally. To accept only callbacks with an empty row, declare `work: fn(): () -> T`.
 
+When storing callbacks in an array, give the element type an explicit row. Use `Array<fn(): Clock -> i64>` for readers that may need a clock, or `Array<fn(): (open) -> i64>` to forward the requirements of the readers you store. Pushing a reader into the array does no clock work. Calling a reader you take out requires the effects of any reader that could be in the array. The compiler tracks these requirements across the whole array, so choosing a particular index does not narrow them.
+
 ### Trait method effects
 
 In a trait declaration, omission promises `: ()`, including for a default method. This gives callers a stable contract before any implementation is chosen. An explicit row is an upper bound.

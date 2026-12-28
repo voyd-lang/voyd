@@ -104,6 +104,82 @@
       ]
     },
     {
+      "id": "effects.array-callback",
+      "entry": "cases/effects/array-callback.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.array-callback.rejected",
+          "title": "calling an open callback fetched from a mutable array requires its effects",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "job()",
+            "exact": true,
+            "code": "effect",
+            "mentions": ["Source", "main"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.array-cleanup",
+      "entry": "cases/effects/array-cleanup.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.array-cleanup.rejected",
+          "title": "finally observes the callback written to a captured array by the guarded body",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "job()",
+            "exact": true,
+            "code": "effect",
+            "mentions": ["Source", "main"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.array-edit",
+      "entry": "cases/effects/array-edit.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.array-edit.rejected",
+          "title": "an in-place edit through a helper preserves the callback requirement when iterating a field",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "job()",
+            "exact": true,
+            "code": "effect",
+            "mentions": ["Source", "main"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.array-editor",
+      "entry": "cases/effects/array-editor.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.array-editor.rejected",
+          "title": "a synchronous editor cannot invoke an effectful callback in the borrowed element",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "jobs.update(0, edit)",
+            "exact": true,
+            "code": "effect",
+            "mentions": ["Synchronous", "Source"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.callback-overload",
       "entry": "cases/effects/callback-overload.voyd",
       "modes": ["debug", "optimized"],
@@ -1976,6 +2052,24 @@
           "id": "effects.stored-callbacks.explicit",
           "title": "explicitly bounded callback fields and arrays retain their handler requirements",
           "entryName": "explicit",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.stored-callbacks.batch",
+          "title": "queuing open callbacks is pure and only the effectful batch needs a handler at invocation",
+          "entryName": "batch",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.stored-callbacks.edit",
+          "title": "an editor may replace an effectful callback or invoke a pure one",
+          "entryName": "edit",
           "expect": {
             "kind": "equals",
             "value": 42

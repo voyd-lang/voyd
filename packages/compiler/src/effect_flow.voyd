@@ -2,15 +2,15 @@
 //! possible callable leaves and the identity of any staged writable path.
 //! Calls read the previous iteration's summaries, including recursive calls.
 use src::effect_calls::{
-  Study, call_target, callback, dispatch_call, forward_inputs, invoke, request
+  Study, call_target, callback, dispatch_call, edit_element, forward_inputs, invoke, request
 }
 use src::effect_scopes::scoped
 use src::effect_values::{
-  Access, Frame, Origin, Summary, Value, add_place, concrete, demand, empty_summary, erase_target,
-  include, issue, observe, parameters, select_field, temporary
+  Access, Frame, Origin, Summary, Value, add_place, apply_writes, concrete, demand, empty_summary,
+  erase_target, include, issue, merge_sources, observe, parameters, select_field, temporary, write_path
 }
 use src::kinds::InstructionKind
-use src::names::{ base_name, type_args }
+use src::names::type_args
 use src::places::{ Place, overlaps }
 use src::source::{ decimal, has_name, prefix }
 use src::type_text::type_text
@@ -52,6 +52,13 @@ pub fn summarize(study: Study, id: i32, { checking: bool, expression?: Expressio
   let last = evaluate(~frame, study, value: body)
   if body.ty != "never":
     include(~frame.result.outputs, last.sources)
+  // Send new callable leaves back to the caller through writable inputs.
+  // A symbolic leaf already in its original location adds no information.
+  for index in 0..<target.params.len():
+    if target.decl.params.at(index).mutable:
+      for item in frame.slots.at(index).sources:
+        if item.input != index or item.member != item.field:
+          include(~frame.result.writes, [item], at: write_path(index))
   frame.result.pending = frame.pending
   frame.result
 
@@ -182,6 +189,8 @@ fn step(~frame: Frame, study: Study, { value: IR, read: bool }) -> Value
   if op == "invoke":
     let signature = type_args(value.args.at(0).ty)
     forward_inputs(~frame, study, formal: signature, inputs: inputs, start: 1, span: span, held: held)
+    if not held.is_empty():
+      apply_writes(~frame, inputs.at(0).sources, inputs: inputs, start: 1)
     return invoke(~frame, inputs.at(0), span: span, held: held)
   if op == "perform":
     return request(~frame, study, value: value, inputs: inputs, held: held)
@@ -212,10 +221,20 @@ fn step(~frame: Frame, study: Study, { value: IR, read: bool }) -> Value
     return result
   if has_name(["trait", "trait_payload", "escape_value"], op) and inputs.len() > 0:
     return inputs.at(0)
-  if op == "array_at" or op == "array_get":
+  if op == "array_push" or op == "array_insert" or op == "array_set":
+    let item = inputs.at(if op == "array_set" then: 2 else: 1)
+    merge_sources(~frame, inputs.at(0).place, sources: item.sources, at: ".value")
+  if op == "array_extend":
+    merge_sources(~frame, inputs.at(0).place, sources: inputs.at(1).sources)
+  if op == "array_update":
+    edit_element(~frame, inputs.at(0), editor: inputs.at(2), span: span)
+  if op == "array_at" or op == "array_item" or op == "array_take_last":
+    result.sources = select_field(inputs.at(0).sources, ".value")
+  // An Optional result wraps the element in the same .value projection.
+  if has_name(["array_get", "array_pop", "array_remove", "fixed_get", "array_slice", "fixed_new", "fixed_copy", "iter", "next"], op):
     result.sources = inputs.at(0).sources
-    if base_name(value.ty) != "Optional":
-      result.sources = select_field(result.sources, ".value")
+    if op == "fixed_copy":
+      include(~result.sources, inputs.at(1).sources)
   if held.len() > 0:
     for place in held:
       observe(~frame, place, write: true)

@@ -3,7 +3,7 @@
 //! call site replaces just that leaf and retains operation-level masks.
 use src::diagnostics::{ DiagnosticCode, Issue, error }
 use src::kinds::TypeKind
-use src::names::{ after, base_name, primitive, row_spec, type_args }
+use src::names::{ after, base_name, field_key, primitive, row_spec, type_args }
 use src::places::Place
 use src::source::{ Span, decimal, has_name, prefix }
 use src::types::{ TypeDescriptor, Types, describe }
@@ -19,6 +19,9 @@ pub obj Event {
   pending: bool
 }
 pub obj Access { place: Place, write: bool, pending: bool }
+// An in-place editor may invoke a callback in its element. Either side
+// can be a parameter whose actual source is only known at the call site.
+pub obj Edit { call: Origin, item: Origin, span: Span }
 // An unresolved callback argument can reveal a concrete handler
 // specialization only when the function itself is called.
 // Retain the symbolic input at its prompt even after substitution.
@@ -26,8 +29,8 @@ pub obj Access { place: Place, write: bool, pending: bool }
 pub obj Need { prompt: i32, effect: Origin, original: Origin }
 
 pub obj Summary {
-  needs: Array<Need>,
-  events: Array<Event>, outputs: Array<Origin>, accesses: Array<Access>,
+  needs: Array<Need>, edits: Array<Edit>,
+  events: Array<Event>, outputs: Array<Origin>, writes: Array<Origin>, accesses: Array<Access>,
   issues: Array<Issue>, pending: bool
 }
 pub obj Frame {
@@ -36,7 +39,7 @@ pub obj Frame {
 }
 
 pub fn empty_summary() -> Summary
-  Summary { needs: [], events: [], outputs: [], accesses: [], issues: [], pending: true }
+  Summary { needs: [], edits: [], events: [], outputs: [], writes: [], accesses: [], issues: [], pending: true }
 
 pub fn record_need(~frame: Frame, need: Need) -> void
   if not frame.result.needs.contains(need):
@@ -59,6 +62,29 @@ pub fn include(~into: Array<Origin>, items: Array<Origin>, { at: String = "" }) 
     next.field = at + item.field
     if not into.contains(next):
       into.push(next)
+
+// Array indices share one abstract element. Writing an element can add a
+// callable without replacing the callbacks stored at other indices.
+pub fn merge_sources(~frame: Frame, place: Place, { sources: Array<Origin>, at: String = "" }) -> void
+  if place.slot < 0 or sources.is_empty():
+    return
+  var local = frame.slots.at(place.slot)
+  include(~local.sources, sources, at: place.field + at)
+  frame.slots[place.slot] = local
+
+// Like .() for a returned callable, .~i identifies callbacks written
+// through parameter i. Neither path is an effect of creating the closure.
+pub fn write_path(i: i32) -> String = ".~" + decimal(i)
+
+pub fn call_path(i: i32) -> String = ".(~" + decimal(i) + ")"
+
+pub fn apply_writes(~frame: Frame, sources: Array<Origin>, { inputs: Array<Value>, start: i32 = 0 }) -> void
+  if sources.is_empty():
+    return
+  for i in start..<inputs.len():
+    let place = inputs.at(i).place
+    if place.slot >= 0:
+      merge_sources(~frame, place, sources: select_field(sources, write_path(i - start)))
 
 // A returned or merged function has a row but no unique implementation.
 // Retain concrete operations for specialization and add the whole-trait
@@ -107,7 +133,7 @@ pub fn callback_types(types: Types) -> Set<String>
     i += 1
   active
 
-fn array_type(info: TypeDescriptor) -> bool
+pub fn array_type(info: TypeDescriptor) -> bool
   info.kind is TypeKind::Builtin and (info.name == "Array" or info.name == "FixedArray")
 
 fn edge(~parents: Dict<String, Array<String>>, parent: String, { child: String }) -> void
@@ -130,6 +156,18 @@ pub fn parameters(types: Types, ty: String, {
     for bound in bounds:
       if bound != "open":
         result.push(Origin { field: path, input, member: path, trait_id: bound, operation: "", mask: [], cleanup: "" })
+    // A pure edit can still store an effectful callback in its argument.
+    let signature = type_args(ty)
+    for i in 0..<(signature.len() - 1):
+      let raw = signature.at(i)
+      let label = field_key(raw)
+      let arg = if label == "" then: raw else: after(raw, label.byte_len() + 1)
+      if prefix(arg, "~"):
+        var ancestors = seen
+        ancestors.push(ty)
+        let element = after(arg, 1)
+        result.extend(parameters(types, element, active: active, input: input, path: path + write_path(i), seen: ancestors))
+        result.extend(parameters(types, element, active: active, input: input, path: path + call_path(i), seen: ancestors))
     return result
   var ancestors = seen
   ancestors.push(ty)

@@ -438,11 +438,20 @@ pub fn field_index(info: TypeDescriptor, name: String) -> i32
     i += 1
   -1
 
-pub fn library_type(~types: Types, name: String, { args: Array<String>, span: Span }) -> String
+pub fn library_type(~types: Types, name: String, {
+  args: Array<String>, span: Span, module: String = "std::prelude"
+}) -> String
   let key = applied(name, args)
   if types.table.contains(key):
     return key
-  type_for(~types, key, module: "std::prelude", span: span)
+  // These arguments are resolved type IDs. Parsing them again as source
+  // would treat the canonical open-row marker as a trait named open.
+  let path = resolve(types.graph, ModuleId { path: module }, name: name)
+  let index = type_index(types.graph, path)
+  if index < 0:
+    fail(~types, span, code: DiagnosticCode::Resolve {}, message: "Unknown type " + name)
+    return "never"
+  instantiate(~types, declaration_id(index), args: args, span: span)
 
 pub fn assignable(types: Types, actual: String, { expected: String }) -> bool
   if expected == "" or actual == expected or actual == "never":
