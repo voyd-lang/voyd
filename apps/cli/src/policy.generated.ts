@@ -102,6 +102,12 @@ export const standardGrants: readonly StandardGrant[] = [
     request: true,
   },
   {
+    id: "voyd.std.vx.render",
+    names: ["vx", "vx.render", "voyd.std.vx", "voyd.std.vx.render"],
+    operations: ["voyd.std.vx.render"],
+    request: true,
+  },
+  {
     id: "voyd.std.time.sleep",
     names: ["time.sleep", "voyd.std.time.sleep"],
     operations: ["voyd.std.time.sleep"],

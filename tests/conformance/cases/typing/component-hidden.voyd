@@ -1,0 +1,8 @@
+use std::vx::all
+use self::parts::all
+
+mod parts
+  use std::vx::all
+  fn Secret() -> Html<i32> = <p>Private</p>
+
+pub fn main() -> Html<i32> = <Secret />

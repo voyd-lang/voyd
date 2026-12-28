@@ -1,0 +1,31 @@
+use std::vx::all
+use self::parts::{ Heading as Title, Panel }
+
+mod parts
+  use std::vx::all
+  pub type View<M> = Html<M>
+
+  pub fn Heading<M>({ title: String }) -> View<M>
+    <h1>{title}</h1>
+
+  pub fn Panel<M>({ children: Array<Html<M>> }) -> Html<M>
+    <section>{fragment(children)}</section>
+
+fn PageHeader() -> Html<i32>
+  <Title title={"Hello"} />
+
+fn PageHeader(n: i32) -> i32 = n + 1
+
+pub fn local_component() -> bool
+  let header = <PageHeader />
+  assert(PageHeader(41) == 42)
+  assert(header == PageHeader())
+  match header
+    Element { tag, children }:
+      assert(tag == "h1")
+      children.at(0) == vx_text<i32>("Hello")
+    else: false
+
+pub fn imported_components() -> bool
+  let view: Html<String> = <Panel><Title title="Typed" /></Panel>
+  view == Panel<String>(children: [Title<String>(title: "Typed")])

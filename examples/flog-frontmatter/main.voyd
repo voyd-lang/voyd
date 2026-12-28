@@ -1,4 +1,4 @@
-use pkg::markdown::{ FrontmatterFailure, markdown, parse_frontmatter }
+use pkg::markdown::{ FrontmatterFailure, Markdown, parse_frontmatter }
 use std::vx::all
 
 pub obj PostMetadata { title: String, date: String, tags: Array<String> }

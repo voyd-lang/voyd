@@ -26,10 +26,10 @@ The result contains a `Text` node for “Hello” followed by an `Element` node 
 
 ## Render a view
 
-Save the view in `view.voyd`. The `markdown` import supplies the `<Markdown>` element. It takes a string and produces a subtree without event handlers. To reuse an already parsed document, call `from_static<Msg>(nodes)` with your view's message type.
+Save the view in `view.voyd`. The `Markdown` import supplies the `<Markdown>` element. It takes a string and produces a subtree without event handlers. To reuse an already parsed document, call `from_static<Msg>(nodes)` with your view's message type.
 
 ```voyd
-use pkg::markdown::markdown
+use pkg::markdown::Markdown
 use std::vx::all
 
 pub fn view(source: String) -> Html<i32>
@@ -63,7 +63,7 @@ Wasmtime runs the component directly. Node loads the prebuilt `renderer.wasm.mjs
 `parse_frontmatter<T>(source)` accepts a `String` or `StringSlice` and returns `Result<Frontmatter<T>, FrontmatterFailure>`. On success, `metadata` has type `T` and `body` starts immediately after the closing delimiter line. Pass just the body to the view. Calling `<Markdown>` or `to_static` directly still treats the whole input as Markdown.
 
 ```voyd
-use pkg::markdown::{ FrontmatterFailure, markdown, parse_frontmatter }
+use pkg::markdown::{ FrontmatterFailure, Markdown, parse_frontmatter }
 use std::vx::all
 
 pub obj PostMetadata { title: String, date: String, tags: Array<String> }

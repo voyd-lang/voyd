@@ -51,13 +51,45 @@ The `vx-static` starter generates a journal with an index and two posts. Run the
 node apps/cli/bin/vt.js bootstrap journal --template vx-static
 npm --prefix journal install
 npm --prefix journal test
+npm --prefix journal run dev -- --port 4100 --strictPort
+```
+
+Open http://127.0.0.1:4100/ and follow a post link. Change the post title in `journal/src/main.voyd` and save. The dev server recompiles the program, runs `pages()` and reloads the current page. Generated development pages live in `.voyd-dev/`.
+
+To preview the production build, stop the dev server and run these commands.
+
+```sh
 npm --prefix journal run build
 npm --prefix journal run preview
 ```
 
-Edit `src/main.voyd` to change the posts. The build compiles the program to Wasm, calls `pages()` once and renders each VX tree into the `index.html` shell. Put styles and other assets in `public/`. Each build replaces `dist/`, so keep your source files outside it.
+The build compiles the program to Wasm, calls `pages()` once and renders each VX tree into the `index.html` shell. Vite builds `style.css` and copies assets from `public/` if present. Each build replaces `dist/`, so keep source files outside it. Open `dist/index.html` directly or publish the contents of `dist/` on a static host. Readers need no JavaScript or Wasm.
 
-Open `dist/index.html` directly or publish the contents of `dist/` on a static host. Readers need no JavaScript or Wasm. `npm run dev` builds once and starts the preview. Run `npm run build` again after edits.
+## Style and reload VX projects
+
+Both `vx-static` and `vx-spa` include Tailwind CSS and its Typography plugin. To try the interactive counter alongside the journal, run these commands from the checkout.
+
+```sh
+node apps/cli/bin/vt.js bootstrap counter --template vx-spa
+npm --prefix counter install
+npm --prefix counter run dev -- --host 127.0.0.1 --port 4101 --strictPort
+```
+
+Click **Add one**. Add `h1 { letter-spacing: 0.1em; }` to `counter/style.css` and save. Vite updates the style in place and keeps the count. Now change the heading in `counter/src/main.voyd` to `<h1 class="text-teal-700">Clicks</h1>`. Saving a Voyd file rebuilds Wasm and reloads the page, resetting the count. A compile error appears in the browser until you fix it and save again.
+
+The default address is `127.0.0.1:5173`. Set persistent defaults in the `server` section of `vite.config.js`. The `--strictPort` flag makes a busy port an error. Use `npm run dev` for live edits and `npm run preview` to serve the last production build.
+
+In each project, `style.css` explicitly scans `src/**/*.voyd` and `index.html`. Add another `@source` line for components outside `src/`. Write complete utility names so Tailwind can find them. Typography styles nested headings, links and paragraphs through a single wrapper, including content from the [Markdown component](../../packages/markdown/README.md#render-a-view).
+
+```voyd
+use std::vx::all
+
+pub fn story(title: String, text: String) -> Html<i32>
+  <article class="prose prose-lg mx-auto px-6">
+    <h1>{title}</h1>
+    <p>{text}</p>
+  </article>
+```
 
 ## Choosing grants
 
@@ -68,6 +100,7 @@ Repeat `--grant` once per selection. Each selector corresponds to an SDK grant.
 | Selector | Access |
 | --- | --- |
 | `output` | Write to standard output. |
+| `vx` | Render a VX tree as a validated static HTML fragment with `std::vx::render_static`. |
 | `input` | Read one line at a time from stdin. Unavailable in HTTP requests. |
 | `time.sleep`, `time.monotonic_now`, `time.system_now` | One clock operation. The fully qualified operation ID also works. |
 | `time` | All three operations in the host clock descriptor. |

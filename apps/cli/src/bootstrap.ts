@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { json } from "./files.js";
 import { checkoutFiles, templates } from "./templates.js";
+import { vxFiles } from "./vx-template.js";
 
 type Bootstrap = {
   template: keyof typeof templates;
@@ -28,14 +29,18 @@ export const bootstrap = async (directory: string, options: Bootstrap) => {
     : "";
   const files: Record<string, string> = {
     "package.json": manifest(target, template, checkout),
-    ".gitignore": "node_modules/\ndist/\napp.wasm\n",
+    ".gitignore":
+      "node_modules/\ndist/\napp.wasm\n" +
+      (template === "vx-static" ? ".voyd-dev/\n" : ""),
     "README.md": `# ${basename(target)}
 
 ${setup}Install with \`npm install\`, run \`npm test\`, then start with \`npm run dev\`.
 ${starter.instructions}
 `,
     ...starter.files,
-    ...(checkout && checkoutFiles(template)),
+    ...((template === "vx-spa" || template === "vx-static") &&
+      vxFiles({ staticSite: template === "vx-static", checkout: !!checkout })),
+    ...(checkout && checkoutFiles),
   };
 
   if (!dryRun) {
@@ -90,6 +95,9 @@ const manifest = (
           "@voyd-lang/sdk": spec("packages/sdk"),
           "@voyd-lang/vx-dom": spec("packages/vx-dom"),
           vite: "^7.3.8",
+          tailwindcss: "^4.3.1",
+          "@tailwindcss/vite": "^4.3.1",
+          "@tailwindcss/typography": "^0.5.16",
         }),
         ...(template === "vx-static" && checkout && { tsx: "^4.20.4" }),
       },

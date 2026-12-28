@@ -6,6 +6,7 @@ import { TextDocument } from "vscode-languageserver-textdocument";
 import {
   analyzeProject,
   autoImportActions,
+  codeActions,
   completionsAtPosition,
   definitionsAtPosition,
   typeDefinitionsAtPosition,
@@ -38,8 +39,8 @@ const library = [
   "  fn now(self) -> i64",
   "pub trait Supply<T>",
   "  fn take(self, index: i32) -> T",
-  '@element(name: "badge")',
-  "pub fn mark({ mood: String, aria_label?: String }) -> String = mood",
+  "use std::vx::{ Html, vx_text }",
+  "pub fn Badge({ mood: String, aria_label?: String }) -> Html<i32> = vx_text<i32>(mood)",
 ].join("\n");
 
 function project(source: string) {
@@ -593,23 +594,24 @@ describe("Voyd editor analysis", () => {
   });
 
   it("offers only visible element builders and their unsupplied attribute labels", () => {
-    const start = "use src::model::mark as tile\nfn card() -> String = ";
+    const start =
+      "use src::model::Badge as Tile\nuse std::vx::Html\nfn card() -> Html<i32> = ";
     const items = (tail: string) => {
       const code = start + tail;
       return completionsAtPosition(project(code).at(code.length));
     };
-    expect(items("<").map((item) => item.label)).toEqual(["badge"]);
-    expect(items('<badge mood="ready" ').map((item) => item.label)).toEqual([
+    expect(items("<").map((item) => item.label)).toEqual(["Tile"]);
+    expect(items('<Tile mood="ready" ').map((item) => item.label)).toEqual([
       "aria_label",
     ]);
-    const suggested = items('<badge mood="ready" aria-');
+    const suggested = items('<Tile mood="ready" aria-');
     expect(suggested).toMatchObject([
       { label: "aria-label", textEdit: { newText: "aria-label" } },
     ]);
-    const code = start + '<badge mood="ready" />';
+    const code = start + '<Tile mood="ready" />';
     const { analysis, at } = project(code);
     expect(analysis.diagnostics).toEqual([]);
-    expect(definitionsAtPosition(at(code.indexOf("badge")))[0]?.uri).toBe(
+    expect(definitionsAtPosition(at(code.lastIndexOf("Tile")))[0]?.uri).toBe(
       toFileUri(model),
     );
     expect(hoverAtPosition(at(code.indexOf("mood")))?.contents).toMatchObject({
@@ -710,6 +712,103 @@ describe("Voyd editor analysis", () => {
       },
       { name: 'test "event"' },
     ]);
+  });
+
+  it("fixes the complete inferred export row including transitive capabilities", () => {
+    const code = [
+      "use src::model::Clock as Watch",
+      "fn tick() -> i64 = Watch::now()",
+      "pub fn main() -> i64",
+      '  print("now")',
+      "  tick() + tick()",
+    ].join("\n");
+    const { analysis, doc } = project(code);
+    const diagnostics = analysis.diagnosticsByUri.get(uri)!;
+    expect(diagnostics).toMatchObject([{ code: "effect" }]);
+    const fixes = codeActions(analysis, {
+      textDocument: { uri },
+      range: diagnostics[0]!.range,
+      context: { diagnostics, only: ["quickfix"] },
+    });
+    expect(fixes).toMatchObject([{ kind: "quickfix", diagnostics }]);
+    const edited = TextDocument.applyEdits(doc, fixes[0]!.edit!.changes![uri]!);
+    expect(edited).toBe(
+      code.replace("main()", "main(): (output::Output, Watch)"),
+    );
+    expect(project(edited).analysis.diagnostics).toEqual([]);
+  });
+
+  it("annotates a multiline method after the outer parameters and excludes handled effects", () => {
+    const code = [
+      "use src::model::Clock",
+      "obj Timer {}",
+      "impl Timer",
+      "  fn read(",
+      "    self,",
+      '    { message: String = "🪐)" }',
+      "  ) -> i64",
+      "    try",
+      "      Clock::now()",
+      "    Clock::now(tail):",
+      "      tail(0i64)",
+    ].join("\r\n");
+    const { analysis, doc } = project(code);
+    const cursor = doc.positionAt(code.indexOf("Clock::now"));
+    const actions = (only: string[]) =>
+      codeActions(analysis, {
+        textDocument: { uri },
+        range: { start: cursor, end: cursor },
+        context: { diagnostics: [], only },
+      });
+    expect(actions(["quickfix"])).toEqual([]);
+    expect(actions(["refactor.extract"])).toEqual([]);
+    const [action] = actions(["refactor.rewrite"]);
+    const edited = TextDocument.applyEdits(doc, action!.edit!.changes![uri]!);
+    expect(edited).toBe(code.replace(") ->", "): () ->"));
+    expect(project(edited).analysis.diagnostics).toEqual([]);
+  });
+
+  it("includes default effects only when the written row still permits existing callers", () => {
+    const source =
+      "use src::model::Clock\nfn read(at: i64 = Clock::now()) = at";
+    const actions = (code: string) => {
+      const { analysis, doc } = project(code);
+      expect(analysis.diagnostics).toEqual([]);
+      const start = doc.positionAt(code.indexOf("read"));
+      return codeActions(analysis, {
+        textDocument: { uri },
+        range: { start, end: start },
+        context: { diagnostics: [] },
+      });
+    };
+    expect(actions(source)[0]?.edit?.changes?.[uri]).toMatchObject([
+      { newText: ": (Clock)" },
+    ]);
+    expect(actions(source + "\nfn fixed(): () -> i64 = read(1i64)")).toEqual(
+      [],
+    );
+  });
+
+  it.each([
+    ["fn run<T>(work: fn() -> T) = work()", "run<T>(work: fn() -> T)", "open"],
+    [
+      "use src::model::Supply\npub fn get<T>() -> T = Supply<T>::take(0)\nfn call() = get<i32>()",
+      "get<T>()",
+      "Supply<T>",
+    ],
+  ])("preserves abstract effects in %s", (code, signature, effects) => {
+    const { analysis, doc } = project(code);
+    const cursor = doc.positionAt(code.indexOf(signature));
+    const [action] = codeActions(analysis, {
+      textDocument: { uri },
+      range: { start: cursor, end: cursor },
+      context: { diagnostics: [] },
+    });
+    const edited = TextDocument.applyEdits(doc, action!.edit!.changes![uri]!);
+    expect(edited).toBe(
+      code.replace(signature, signature + ": (" + effects + ")"),
+    );
+    expect(project(edited).analysis.diagnostics).toEqual([]);
   });
 
   it("validates a sibling import and inserts it after file documentation", () => {

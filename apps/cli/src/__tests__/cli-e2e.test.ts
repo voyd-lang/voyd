@@ -366,6 +366,9 @@ pub fn main(): (input::Input, output::Output, time::Time) -> void
       "index.html",
       "style.css",
     ]);
+    const css = readFileSync(join(output, "style.css"), "utf8");
+    expect(css).toContain(".text-orange-800");
+    expect(css).toContain(".prose-lg");
     const index = readFileSync(join(output, "index.html"), "utf8");
     expect(index).toContain("<title>Salt &amp; Pine</title>");
     expect(index).toContain('<a href="first-ferry.html">The first ferry</a>');

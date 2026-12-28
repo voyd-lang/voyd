@@ -17,7 +17,7 @@ import { beforeAll, expect, it } from "vitest";
 
 const source = `
 use src::post
-use pkg::markdown::{ StaticHtml, markdown, to_static, from_static, Frontmatter, FrontmatterFailure, parse_frontmatter }
+use pkg::markdown::{ StaticHtml, Markdown, to_static, from_static, Frontmatter, FrontmatterFailure, parse_frontmatter }
 use std::data::{ DecodeOptions, IgnoreUnknownFields }
 use std::vx::all
 

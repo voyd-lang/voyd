@@ -43,12 +43,10 @@ pub fn validate_attributes(~types: Types) -> void
           external(~types, d, attr: attr, id: id)
           if not adapters.try_insert(id + "::" + d.name, true):
             fail(~types, span, code: DiagnosticCode::Effect {}, message: "Duplicate external identity " + id + "::" + d.name)
-        name == "element" or name == "text":
+        name == "text":
           if not (d.kind is DeclKind::Function) or d.owner != "" or d.body.kind is ExprKind::Missing:
             fail(~types, span, message: "@" + name + " requires a function body")
-          if name == "element" and not argument(attr, "name"):
-            fail(~types, span, message: "@element requires a nonempty name")
-          if name == "text" and not attr.args.is_empty():
+          if not attr.args.is_empty():
             fail(~types, span, message: "@text takes no arguments")
         else:
           fail(~types, span, code: DiagnosticCode::Resolve {}, message: "Unknown attribute @" + name)

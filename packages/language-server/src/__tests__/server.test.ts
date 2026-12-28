@@ -2,6 +2,8 @@ import { fork, spawn } from "node:child_process";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import { it, expect } from "vitest";
+import { TextDocument } from "vscode-languageserver-textdocument";
+import { staticFiles } from "../../../../apps/cli/src/static-template.js";
 import {
   createProtocolConnection,
   IPCMessageReader,
@@ -16,19 +18,15 @@ it("publishes versioned diagnostics, clears them on an incremental edit and answ
   const closed = once(child, "exit");
   const uri = "file:///voyd-editor-smoke/src/main.voyd";
   const text = "pub fn main() -> i32\n  let total: i32 = false\n  total";
-  client.listen();
   try {
-    await client.sendRequest("initialize", {
-      processId: null,
-      rootUri: null,
-      capabilities: {},
+    const { initialized, first } = await openDocument(client, uri, text);
+    expect(initialized).toMatchObject({
+      capabilities: {
+        codeActionProvider: {
+          codeActionKinds: ["quickfix", "refactor.rewrite"],
+        },
+      },
     });
-    await client.sendNotification("initialized", {});
-    const opened = diagnostics(client);
-    await client.sendNotification("textDocument/didOpen", {
-      textDocument: { uri, languageId: "voyd", version: 1, text },
-    });
-    const first = await opened;
     expect(first).toMatchObject({
       uri,
       version: 1,
@@ -166,6 +164,39 @@ it("publishes versioned diagnostics, clears them on an incremental edit and answ
     );
     expect(library).toContain("type Optional");
     expect(await client.sendRequest("voyd/readLibrary", uri)).toBeNull();
+    const tick = { line: 2, character: 4 };
+    const request = {
+      textDocument: { uri },
+      range: { start: tick, end: tick },
+      context: { diagnostics: [], only: ["refactor"] },
+    };
+    await client.sendNotification("textDocument/didChange", {
+      textDocument: { uri, version: 8 },
+      contentChanges: [{ text: operation.replace(": (Clock)", "") }],
+    });
+    const insert = { line: 2, character: 9 };
+    expect(
+      await client.sendRequest("textDocument/codeAction", request),
+    ).toMatchObject([
+      {
+        title: "Make inferred effects explicit",
+        kind: "refactor.rewrite",
+        edit: {
+          changes: {
+            [uri]: [
+              { range: { start: insert, end: insert }, newText: ": (Clock)" },
+            ],
+          },
+        },
+      },
+    ]);
+    await client.sendNotification("textDocument/didChange", {
+      textDocument: { uri, version: 9 },
+      contentChanges: [{ text: operation }],
+    });
+    expect(
+      await client.sendRequest("textDocument/codeAction", request),
+    ).toEqual([]);
     await client.sendRequest("shutdown");
     await client.sendNotification("exit");
     expect(await closed).toEqual([0, null]);
@@ -174,6 +205,73 @@ it("publishes versioned diagnostics, clears them on an incremental edit and answ
     if (child.exitCode === null && child.signalCode === null) child.kill();
   }
 });
+
+it("checks mutable arrays in the vx-static starter on open and after edits", async () => {
+  const { child, client } = launch();
+  const uri = "file:///voyd-editor-smoke/src/main.voyd";
+  const text = staticFiles["src/main.voyd"];
+  const doc = TextDocument.create(uri, "voyd", 1, text);
+  const token = (needle: string, length: number) => {
+    const offset = text.indexOf(needle);
+    expect(offset).toBeGreaterThanOrEqual(0);
+    return {
+      start: doc.positionAt(offset),
+      end: doc.positionAt(offset + length),
+    };
+  };
+  const receiver = token("links.push", "links".length);
+  const binding = token("var links", "var".length);
+  try {
+    const { first } = await openDocument(client, uri, text);
+    expect(first).toMatchObject({ uri, version: 1, diagnostics: [] });
+    expect(
+      await client.sendRequest("textDocument/hover", {
+        textDocument: { uri },
+        position: receiver.start,
+      }),
+    ).toMatchObject({
+      contents: {
+        value: expect.stringContaining("links: Array<Html<String>>"),
+      },
+    });
+
+    const edit = async (version: number, keyword: string) => {
+      const updated = diagnostics(client);
+      await client.sendNotification("textDocument/didChange", {
+        textDocument: { uri, version },
+        contentChanges: [{ range: binding, text: keyword }],
+      });
+      return updated;
+    };
+    expect(await edit(2, "let")).toMatchObject({
+      version: 2,
+      diagnostics: [{ code: "access", range: receiver }],
+    });
+    expect(await edit(3, "var")).toMatchObject({ version: 3, diagnostics: [] });
+  } finally {
+    client.dispose();
+    child.kill();
+  }
+});
+
+async function openDocument(
+  client: ProtocolConnection,
+  uri: string,
+  text: string,
+) {
+  client.listen();
+  const initialized = await client.sendRequest("initialize", {
+    processId: null,
+    rootUri: null,
+    capabilities: {},
+  });
+  await client.sendNotification("initialized", {});
+  const opened = diagnostics(client);
+  await client.sendNotification("textDocument/didOpen", {
+    textDocument: { uri, languageId: "voyd", version: 1, text },
+  });
+  return { initialized, first: await opened };
+}
 
 function launch() {
   const runtime = process.env.VOYD_LSP_RUNTIME ?? "source";
