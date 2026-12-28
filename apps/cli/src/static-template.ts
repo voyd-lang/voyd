@@ -21,10 +21,10 @@ fn posts() -> Array<Post>
   ]
 
 fn article(post: Post) -> Html<String>
-  <main>
+  <main class="prose prose-lg mx-auto my-24 px-6 font-serif prose-a:text-teal-900">
     <a href="index.html">← All notes</a>
-    <article>
-      <small>{post.date}</small>
+    <article class="mt-12">
+      <small class="font-sans font-semibold text-orange-800">{post.date}</small>
       <h1>{post.title}</h1>
       <p>{post.text}</p>
     </article>
@@ -32,10 +32,10 @@ fn article(post: Post) -> Html<String>
 
 fn home(links: Array<Html<String>>) -> Page
   let title = "Salt & Pine"
-  let body: Html<String> = <main>
-    <small>A coastal journal</small>
+  let body: Html<String> = <main class="prose prose-lg mx-auto my-24 px-6 font-serif prose-a:text-teal-900">
+    <small class="font-sans font-semibold text-orange-800">A coastal journal</small>
     <h1>{title}</h1>
-    <ul>{fragment(links)}</ul>
+    <ul class="list-none pl-0">{fragment(links)}</ul>
   </main>
   Page { file: "index.html", title, body }
 
@@ -44,9 +44,9 @@ pub fn pages() -> Array<Page>
   var links = Array<Html<String>>()
   for post in posts():
     let file = "\${post.slug}.html"
-    let item: Html<String> = <li>
+    let item: Html<String> = <li class="flex flex-wrap items-baseline justify-between gap-2 border-t py-4">
       <a href={file}>{post.title}</a>
-      <small>{post.date}</small>
+      <small class="font-sans font-semibold text-orange-800">{post.date}</small>
     </li>
     links.push(item)
     site.push(Page { file, title: post.title, body: article(post) })
@@ -58,7 +58,8 @@ test "the journal has a home page and one page per post":
   assert(site.at(0).file == "index.html")
   assert(site.len() == posts().len() + 1)
 `,
-  "render.mjs": String.raw`import { cp, readFile, rm, writeFile } from "node:fs/promises";
+  "render.mjs": String.raw`import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { build } from "vite";
 import { runWasm } from "@voyd-lang/sdk/js-host";
 import { renderNodeToString } from "@voyd-lang/vx-dom/server";
 
@@ -81,11 +82,18 @@ for (const { file, title, body } of pages) {
 }
 if (!documents.has("index.html")) throw new Error("Missing index.html");
 
-await rm("dist", { recursive: true, force: true });
-await cp("public", "dist", { recursive: true });
+const dev = process.argv.includes("--dev");
+const out = dev ? ".voyd-dev" : "dist";
+if (dev) {
+  await rm(out, { recursive: true, force: true });
+  await mkdir(out);
+} else {
+  // Vite cleans dist, builds style.css and copies public assets.
+  await build();
+}
 for (const [file, html] of documents) {
-  await writeFile("dist/" + file, html, { flag: "wx" });
-  console.log("dist/" + file);
+  await writeFile(out + "/" + file, html, { flag: "wx" });
+  console.log(out + "/" + file);
 }
 `,
   "index.html": `<!doctype html>
@@ -97,36 +105,9 @@ for (const [file, html] of documents) {
     <link rel="stylesheet" href="style.css">
     <title><!--title--></title>
   </head>
-  <body>
+  <body class="bg-amber-50">
     <!--page-->
   </body>
 </html>
-`,
-  "public/style.css": `body {
-  margin: 0;
-  background: #faf8f1;
-  color: #103942;
-  font: 1.25rem/1.6 Georgia, serif;
-}
-main { max-width: 34rem; margin: 12vh auto; padding: 0 1.5rem; }
-h1 { margin: .25em 0 .6em; font-size: clamp(2.5rem, 8vw, 4.5rem); line-height: 1.05; }
-article { margin-top: 3rem; }
-small { font: 600 .8rem system-ui; color: #a43a1d; }
-ul { list-style: none; padding: 0; }
-li {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: .5rem;
-  border-top: 1px solid #c9cfc7;
-  padding: 1.2rem 0;
-}
-a { color: inherit; text-underline-offset: .25em; }
-a:hover { color: #a43a1d; }
-`,
-  "vite.config.js": `import { defineConfig } from "vite";
-
-export default defineConfig({ appType: "mpa" });
 `,
 };
