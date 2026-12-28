@@ -176,6 +176,10 @@ rejects `roots.std` overrides. The compiler reuses results only after validating
 current inputs and dependencies. Use `createSdk({ compilerCache: "none" })`
 to disable reuse between requests.
 
+## Inspect generated implementations
+
+The self-hosted compiler's `analyze({ entryPath })` result exposes `expansions`, the same readable [implementation templates](../reference/docs/language.md#declarative-derivations) shown by `voyd expand`. The current compiler returns an empty string when there are none. Older stages may omit the field. Use the editor analysis API for source locations, generated definitions and references.
+
 ## Editor analysis
 
 Use `@voyd-lang/sdk/analysis` for navigation and diagnostics in Node.

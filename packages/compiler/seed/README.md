@@ -47,17 +47,17 @@ The seed compiles the current compiler and the runtime builder against its own o
 
 1. Implement new features using the pinned subset. Keep the compiler, runtime builder and library sources compatible. Commit that bridge revision. Use a clean checkout so the recorded origin identifies the exact inputs.
 2. Add isolated probes to [the seed checks](../../../scripts/selfhost/seed.mjs) for the feature before adopting it. When the old compiler cannot run the new probe, check it on the candidate first. Keep support for reading the older runtime format through this step. If necessary, promote an intermediate version before changing the format again.
-3. Run the verification above, then prepare the candidate in a fresh directory. The following example uses the next free version `v2`.
+3. Run the verification above, then prepare the candidate in a fresh directory. The following example uses the next free version `v3`.
 
 ```sh
-node --conditions=voyd-source --import tsx scripts/selfhost/candidate.mjs v2
-npm run bootstrap:selfhost -- --from build/selfhost/candidate-v2/compiler.wasm --out build/verify-v2
-cmp build/selfhost/candidate-v2/compiler.wasm build/verify-v2/stage3.wasm
-cmp build/selfhost/candidate-v2/runtime.wasm build/verify-v2/runtime.wasm
-cmp build/selfhost/candidate-v2/runtime-instrumented.wasm build/verify-v2/runtime-instrumented.wasm
+node --conditions=voyd-source --import tsx scripts/selfhost/candidate.mjs v3
+npm run bootstrap:selfhost -- --from build/selfhost/candidate-v3/compiler.wasm --out build/verify-v3
+cmp build/selfhost/candidate-v3/compiler.wasm build/verify-v3/stage3.wasm
+cmp build/selfhost/candidate-v3/runtime.wasm build/verify-v3/runtime.wasm
+cmp build/selfhost/candidate-v3/runtime-instrumented.wasm build/verify-v3/runtime-instrumented.wasm
 ```
 
-4. After successful verification, copy the candidate directory to a new `packages/compiler/seed/v2/`. Set `version` and the printed `manifestHash` in `current.json`. Keep the previous directory. Re-run the clean checkout checks with the new lock, including the probes on the new seed.
+4. After successful verification, copy the candidate directory to a new `packages/compiler/seed/v3/`. Set `version` and the printed `manifestHash` in `current.json`. Keep the previous directory. Re-run the clean checkout checks with the new lock, including the probes on the new seed.
 5. Commit the pin separately. Only then adopt new syntax or APIs in compiler, builder or bundled sources. The PR workflow repeats the cold build before building the SDK.
 
 ## Recovery

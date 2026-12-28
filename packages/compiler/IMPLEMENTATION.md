@@ -59,7 +59,7 @@ The installed CLI uses the compiler packaged with the SDK. [Rebuilding from the 
 
 ```sh
 node apps/cli/bin/vt.js check example.voyd --compiler build/selfhost/stage3.wasm
-node apps/cli/bin/vt.js check example.voyd --compiler packages/compiler/seed/v1/compiler.wasm
+node apps/cli/bin/vt.js check example.voyd --compiler packages/compiler/seed/v2/compiler.wasm
 ```
 
 Use only trusted compiler and runtime files. Pass the compiler path with `runtime.wasm` beside it. Measured builds also need `runtime-instrumented.wasm`. The [SDK guide](../sdk/README.md#self-hosted-compiler) covers disk and in-memory compilation. Tools needing editor navigation can use the [SDK analysis API](../sdk/README.md#editor-analysis).
@@ -85,6 +85,12 @@ Call the guest through the [Voyd host ABI](../../docs/architecture/wasm-abi.md).
 | `document_project` | Request, runtime bytes and a namespace string | Public [signatures and comments](src/documentation.voyd) by module, with diagnostics |
 
 A [request](src/modules.voyd) contains `entry`, `root`, an array of source files, package roots as `{ name, root }`, `include_tests` and `optimize`. The project entries can request batches of missing files via [`voyd.compiler.sources.read`](src/loader.voyd). The SDK supplies a path-checked reader scoped to the configured roots. Parsing, type checking, code generation and the closed bootstrap require no host operation. User code receives its own grants only when run.
+
+### Implementation templates
+
+[Derivations](../../docs/architecture/decisions/derivations.md) are syntax templates. After importing names, the graph [expands](src/derivations.voyd) only the original applications and publishes ordinary implementations before checking contracts. The graph records the library scope for lexical references and the annotated declaration for ownership and substituted types. Both inspection entries return an `expansions` string from [the syntax renderer](src/expanded_syntax.voyd). The executable and program view use the normal checked functions.
+
+Edits to template bodies and target shapes invalidate the bound graph. Projects mark their declaration index `derived` when applications are present. Request a full declaration index for the next edit in that case. The parser's prefix and suffix offsets cannot address the generated suffix.
 
 ### Incremental projects
 

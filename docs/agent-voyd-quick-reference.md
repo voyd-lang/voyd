@@ -76,6 +76,12 @@ pub fn main() -> i32
 
 Use `type Pet = Cat | Dog` for existing nominal alternatives. `union` declares new ones. Match exhaustively or add `else:`. Use `is` to narrow a read, `?.` to chain through an optional and `??` for a lazy fallback. Postfix `?` unwraps `Some` or `Ok`. On `None` or `Err` it exits the innermost function or closure, whose return type must be compatible. Construct results with `Ok { value: x }` or `Err { error: e }`.
 
+## Derivations
+
+Import `use std::debug::Debug` and put `@derive(Debug)` on a named `obj` or `union` to call `value.debug()`. Explicit `priv` fields are omitted. List several templates in one attribute. Keep automatic equality and hashing for collection keys. Inspect expansions with `node apps/cli/bin/vt.js expand src/main.voyd`.
+
+A [template](../packages/reference/docs/language.md#writing-a-template) such as `pub derive Names for obj T` contains only implementations for `T`, optionally preceded by `requires Debug`. Repeat methods, statements or match arms with `each f in T.fields:` or `each V in T.variants:`. Read a field with `self.$f`, its type with `$f.type` and its string name with `$f.name`. Pair `$params(V.fields)` with `$args(V.fields)` for labeled payloads. See the [tested examples](../packages/reference/examples/derivations.voyd).
+
 ## Traits and effects
 
 ```voyd
