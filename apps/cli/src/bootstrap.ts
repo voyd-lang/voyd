@@ -29,9 +29,19 @@ export const bootstrap = async (directory: string, options: Bootstrap) => {
     : "";
   const files: Record<string, string> = {
     "package.json": manifest(target, template, checkout),
-    ".gitignore":
-      "node_modules/\ndist/\napp.wasm\n" +
-      (template === "vx-static" ? ".voyd-dev/\n" : ""),
+    ".gitignore": [
+      "node_modules/",
+      "dist/",
+      "app.wasm",
+      ...(template === "vx-static" ? [".voyd-dev/"] : []),
+      ".env",
+      ".env.*",
+      "!.env.example",
+      "*.local",
+      ".DS_Store",
+      "npm-debug.log*",
+      "",
+    ].join("\n"),
     "README.md": `# ${basename(target)}
 
 ${setup}Install with \`npm install\`, run \`npm test\`, then start with \`npm run dev\`.
