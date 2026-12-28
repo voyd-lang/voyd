@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -446,16 +446,16 @@ pub fn main(): (input::Input, output::Output, time::Time) -> void
     const { devDependencies, scripts } = JSON.parse(
       readFileSync(join(app, "package.json"), "utf8"),
     );
-    for (const name of [
-      "@voyd-lang/cli",
-      "@voyd-lang/sdk",
-      "@voyd-lang/vx-dom",
-    ]) {
-      expect(devDependencies[name]).toMatch(dist ? /^\^/ : /^file:/);
+    expect(devDependencies["@voyd-lang/cli"]).toMatch(dist ? /^\^/ : /^file:/);
+    for (const name of ["@voyd-lang/sdk", "@voyd-lang/vx-dom", "tsx"]) {
+      expect(devDependencies).not.toHaveProperty(name);
     }
     expect(scripts.compile).toMatch(dist ? /^voyd / : /^vt /);
-    expect(Boolean(devDependencies.tsx)).toBe(!dist);
-    expect(scripts.build.includes("voyd-source")).toBe(!dist);
+    expect(scripts.pages).toContain("--grant fs.rename:.voyd-dev");
+    expect(scripts.build).toContain("--grant fs.remove_file:dist");
+    expect(scripts.build).not.toContain("--grant vx");
+    expect(readdirSync(app)).not.toContain("render.mjs");
+    expect(readdirSync(app)).not.toContain("index.html");
 
     // Run the starter's own build offline against this checkout's installed packages.
     symlinkSync(
@@ -464,16 +464,20 @@ pub fn main(): (input::Input, output::Output, time::Time) -> void
       "junction",
     );
     const npm = process.env.npm_execpath;
-    execFileSync(
-      npm ? process.execPath : "npm",
-      [...(npm ? [npm] : []), "run", "build"],
-      {
-        cwd: app,
-        timeout: 45_000,
-      },
-    );
+    const script = (name: string, expected = 0) => {
+      const { status, stderr } = spawnSync(
+        npm ? process.execPath : "npm",
+        [...(npm ? [npm] : []), "run", name],
+        { cwd: app, timeout: 45_000, encoding: "utf8" },
+      );
+      expect(status, stderr).toBe(expected);
+      return stderr;
+    };
+    script("test");
+    script("build");
     const output = join(app, "dist");
     expect(readdirSync(output).sort()).toEqual([
+      ".voyd-pages",
       "driftwood.html",
       "first-ferry.html",
       "index.html",
@@ -489,6 +493,45 @@ pub fn main(): (input::Input, output::Output, time::Time) -> void
     const post = readFileSync(join(output, "first-ferry.html"), "utf8");
     expect(post).toContain("<h1>The first ferry</h1>");
     expect(post).toContain('href="index.html"');
+    expect(index.startsWith('<!doctype html><html lang="en">')).toBe(true);
+    const source = join(app, "src/journal.voyd");
+    const original = readFileSync(source, "utf8");
+    // A failed render must leave even obsolete routes from the good build live.
+    const dev = join(app, ".voyd-dev");
+    script("pages");
+    const home = () => readFileSync(join(dev, "index.html"), "utf8");
+    expect(home()).toBe(index);
+    const edited = original.replace('"driftwood"', '"tideline"');
+    writeFileSync(
+      source,
+      edited.replace('href="style.css"', 'href="javascript:bad"'),
+    );
+    expect(script("pages", 1)).toContain("unsupported link protocol");
+    expect(home()).toBe(index);
+    expect(readdirSync(dev)).toContain("driftwood.html");
+    writeFileSync(source, edited);
+    writeFileSync(join(dev, "tideline.html"), "private");
+    expect(script("pages", 1)).toContain("Refusing to overwrite");
+    expect(readFileSync(join(dev, "tideline.html"), "utf8")).toBe("private");
+    expect(home()).toBe(index);
+    const assets = join(app, "public");
+    mkdirSync(assets);
+    writeFileSync(join(assets, "Index.HTML"), "conflict");
+    expect(script("build", 1)).toContain("Reserved output name in public/");
+    expect(readFileSync(join(output, "index.html"), "utf8")).toBe(index);
+    rmSync(join(assets, "Index.HTML"));
+    writeFileSync(join(assets, "icon.svg"), "<svg/>");
+    writeFileSync(join(output, "unrelated.html"), "keep");
+    writeFileSync(join(output, "image.png"), "asset");
+    script("build");
+    expect(readdirSync(output)).not.toContain("driftwood.html");
+    expect(readdirSync(output)).toContain("tideline.html");
+    expect(readFileSync(join(output, "icon.svg"), "utf8")).toBe("<svg/>");
+    expect(readFileSync(join(output, "image.png"), "utf8")).toBe("asset");
+    expect(readFileSync(join(output, "unrelated.html"), "utf8")).toBe("keep");
+    expect(readFileSync(join(output, ".voyd-pages"), "utf8")).not.toContain(
+      "driftwood.html",
+    );
   });
 
   it("runs a fresh starter with an explicit stdout grant and displays source diagnostics", () => {

@@ -7,8 +7,7 @@ export const vxFiles = ({
 }) => ({
   "style.css": `@import "tailwindcss" source(none);
 @plugin "@tailwindcss/typography";
-@source "./src/**/*.voyd";
-@source "./index.html";
+@source "./src/**/*.voyd";${staticSite ? "" : '\n@source "./index.html";'}
 `,
   "vite.config.js": `import { execFile } from "node:child_process";
 import { relative } from "node:path";
@@ -25,14 +24,14 @@ export default defineConfig({
   },${staticSite ? staticConfig : checkout ? checkoutConfig : ""}
 });
 
-// Let Vite update CSS in place. Reload the page once the new Wasm is ready.
+// Let Vite update CSS in place. Reload the page once the build succeeds.
 function voyd() {
   return {
     name: "voyd",
     apply: "serve",
     configureServer(server) {
 ${staticSite ? pageMiddleware : ""}      const run = promisify(execFile);
-      const args = [process.env.npm_execpath, "run", ${staticSite ? '"build", "--", "--dev"' : '"compile"'}];
+      const args = [process.env.npm_execpath, "run", ${staticSite ? '"pages"' : '"compile"'}];
       // Serialize builds and coalesce saves while the compiler is running.
       let pending = false;
       let running = false;
@@ -55,20 +54,20 @@ ${staticSite ? pageMiddleware : ""}      const run = promisify(execFile);
       }
       server.watcher.on("all", (_event, file) => {
         const path = normalizePath(relative(server.config.root, file));
-        if (path.startsWith("src/") && path.endsWith(".voyd")) rebuild();${staticSite ? '\n        if (path === "index.html" || path === "render.mjs") rebuild();' : ""}
+        if (path.startsWith("src/") && path.endsWith(".voyd")) rebuild();
       });
-    },${staticSite ? suppressShellReload : ""}
+    },
   };
 }
 `,
 });
 
-export const vxInstructions = `
+export const vxInstructions = (staticSite: boolean) => `
 Run \`npm run dev -- --host 127.0.0.1 --port 4100 --strictPort\` to choose a port.
 Change the defaults in \`vite.config.js\`. Saving Voyd rebuilds the app and reloads
 the page, resetting browser state. CSS edits update in place.
 
-Tailwind scans \`src/**/*.voyd\` and \`index.html\`. Try adding \`class="text-teal-700"\`
+Tailwind scans \`src/**/*.voyd\`${staticSite ? "" : " and `index.html`"}. Try adding \`class="text-teal-700"\`
 to a heading. Use complete class names so Tailwind can find them. Wrap long-form
 content in \`<article class="prose prose-lg">…</article>\` for Typography.
 Add more \`@source\` paths in \`style.css\` for other directories.
@@ -81,6 +80,8 @@ const staticConfig = `
   appType: "mpa",
   base: "./",
   build: {
+    // Voyd owns HTML and its manifest. Leave both and unrelated assets in place.
+    emptyOutDir: false,
     rollupOptions: {
       input: "style.css",
       output: { assetFileNames: "[name][extname]" },
@@ -96,8 +97,3 @@ const pageMiddleware = String.raw`      // Serve rendered pages at their public 
         next();
       });
 `;
-
-const suppressShellReload = `
-    handleHotUpdate({ file }) {
-      if (file.endsWith("/index.html")) return [];
-    },`;

@@ -208,8 +208,8 @@ it("publishes versioned diagnostics, clears them on an incremental edit and answ
 
 it("checks mutable arrays in the vx-static starter on open and after edits", async () => {
   const { child, client } = launch();
-  const uri = "file:///voyd-editor-smoke/src/main.voyd";
-  const text = staticFiles["src/main.voyd"];
+  const uri = "file:///voyd-editor-smoke/src/journal.voyd";
+  const text = staticFiles["src/journal.voyd"];
   const doc = TextDocument.create(uri, "voyd", 1, text);
   const token = (needle: string, length: number) => {
     const offset = text.indexOf(needle);

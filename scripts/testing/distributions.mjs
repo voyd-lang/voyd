@@ -133,9 +133,28 @@ function checkGlobalCli() {
     );
   }
   cli("voyd", ["check", "src"], app);
+  // Exercise both the shipped Voyd files and the lazy filesystem worker
+  // before any parent node_modules can mask an incomplete installation.
+  cli("voyd", ["bootstrap", "journal", "--template", "vx-static"]);
+  const journal = join(root, "journal");
+  const manifest = join(journal, "package.json");
+  const starter = readJson(manifest);
+  const localCli = starter.devDependencies["@voyd-lang/cli"];
+  assert(fileURLToPath(localCli).startsWith(prefix));
+  starter.devDependencies = { "@voyd-lang/cli": localCli };
+  writeJson(manifest, starter);
+  offlineNpm(root, journal, ["install", "--no-audit", "--no-fund"]);
+  offlineNpm(root, journal, ["run", "pages"]);
+  assert.match(
+    readFileSync(join(journal, ".voyd-dev/index.html"), "utf8"),
+    /<title>Salt &amp; Pine<\/title>/,
+  );
   cli("vt", ["bootstrap", "shared", "--template", "vx-static", "--published"]);
   const shared = readJson(join(root, "shared", "package.json"));
-  assert.match(shared.devDependencies["@voyd-lang/vx-dom"], /^\^/);
+  assert.match(shared.devDependencies["@voyd-lang/cli"], /^\^/);
+  assert(!shared.devDependencies["@voyd-lang/vx-dom"]);
+  assert(!shared.devDependencies["@voyd-lang/sdk"]);
+  assert(!existsSync(join(root, "shared/render.mjs")));
   // Add a worktree after installation. Give each launcher a distinct result
   // so matching versions can't hide accidental use of a different tree.
   const linked = join(root, "linked tree");

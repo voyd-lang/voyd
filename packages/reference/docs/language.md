@@ -35,7 +35,7 @@ Short examples are fragments. For a few lines of calculations, put them in a fun
 | Supplying behavior | [Effects](#effects) · [Operation imports](#importing-operations) · [Effect inference](#effect-inference) · [Handlers](#handlers) · [Cleanup](#cleanup-with-finally) · [Suspension](#suspension) |
 | Working with collections | [Collections](#collections) · [Updating two elements](#updating-two-elements) · [Iteration](#iteration) |
 | Running a program | [Runtime and tests](#runtime-and-tests) · [Standard library](#standard-library) · [Data and host interop](#data-and-host-interop) · [Web routes](#web-routes) · [JavaScript SDK](sdk.md) |
-| Building user interfaces | [HTML and VX](#html-and-vx) · [VX applications](#vx-applications) · [VX browser services](#vx-browser-services) · [VX reference](#vx-reference) |
+| Building user interfaces | [HTML and VX](#html-and-vx) · [Static blog](#build-a-static-blog) · [VX applications](#vx-applications) · [VX browser services](#vx-browser-services) · [VX reference](#vx-reference) |
 
 ## Basics
 
@@ -2591,7 +2591,7 @@ voyd run article.voyd > article.html
 
 Open `article.html`. The heading reads **Salt & Pine**. The file contains `Salt &amp; Pine`. Supplying a string that contains markup also displays it as text. Build elements with tags when you want structure.
 
-For a full site, use the static starter. Edit `pages()` in `src/main.voyd` to choose the paths, titles and bodies. The build inserts each page into the HTML shell. Deploy the contents of `dist/`. Readers need no JavaScript or Wasm.
+For a full site, [build a static blog](#build-a-static-blog). Edit `pages()` in `src/journal.voyd` to choose the paths, titles and bodies. The starter renders complete documents and writes the pages to `dist/`. Readers need no JavaScript or Wasm.
 
 ```sh
 voyd bootstrap journal --template vx-static
@@ -2745,6 +2745,358 @@ fn Badge({ active: bool }) -> PageHtml
 ```
 
 `aria_current` becomes `aria-current` in the DOM. The [attribute table](#elements-and-attributes) lists the labels and types accepted by each element. Styles use a restricted set of properties and values. A stylesheet and class names are the simplest way to apply a more elaborate design.
+
+## Build a static blog
+
+Salt & Pine is a journal with a home page and two articles. A reader can open any page directly from disk, follow links and read the whole site with JavaScript disabled. Voyd builds the HTML. Vite compiles the stylesheet, copies assets and serves a local preview.
+
+### Start the journal
+
+With Node 26, npm 11 and the Voyd CLI installed, create a new project.
+
+```sh
+voyd bootstrap journal --template vx-static
+cd journal
+npm install
+npm test
+npm run dev
+```
+
+Open the URL Vite prints and follow **The first ferry**. Keep the server running while you edit. Saving a Voyd file regenerates `.voyd-dev/` and reloads the current URL. Changing CSS updates styles in place.
+
+The following steps build the two source files from scratch. You can follow along in the starter or make a copy of its two files and recreate them a section at a time. Use the same `style.css`, `vite.config.js` and npm scripts. The examples below come from the starter itself.
+
+### Define posts and routes
+
+Start `src/journal.voyd` with the content. Each post has a URL slug, a title, a date and some text. A page needs only an output filename, a title and a body. Articles and the index can share a document layout.
+
+<!-- example: vx-static/journal.voyd#posts -->
+```voyd
+use std::vx::all
+
+pub obj Page { file: String, title: String, body: PageHtml }
+obj Post { slug: String, title: String, date: String, text: String }
+
+fn posts() -> Array<Post>
+  [
+    Post {
+      slug: "first-ferry",
+      title: "The first ferry",
+      date: "October 18",
+      text: "At six the ferry took a single passenger across the bay. By the time it came back, every gull in the harbor had joined the queue."
+    },
+    Post {
+      slug: "driftwood",
+      title: "A bench for two",
+      date: "October 11",
+      text: "We found the plank on the beach after a storm. Two stumps and four nails later, we had a place to sit and watch the next one roll in."
+    }
+  ]
+```
+
+Build a view for one article and a list for the home page. The `Article` component accepts a labeled `post`. Its return type `PageHtml` supplies the message type to all the tags inside. Use `fragment` to insert the list items without a wrapper element.
+
+<!-- example: vx-static/journal.voyd#views -->
+```voyd
+fn Article({ post: Post }) -> PageHtml
+  <main class="prose prose-lg mx-auto my-24 px-6 font-serif prose-a:text-teal-900">
+    <a href="index.html">← All notes</a>
+    <article class="mt-12">
+      <small class="font-sans font-semibold text-orange-800">{post.date}</small>
+      <h1>{post.title}</h1>
+      <p>{post.text}</p>
+    </article>
+  </main>
+
+fn home(links: Array<PageHtml>) -> Page
+  let title = "Salt & Pine"
+  let body: PageHtml = <main class="prose prose-lg mx-auto my-24 px-6 font-serif prose-a:text-teal-900">
+    <small class="font-sans font-semibold text-orange-800">A coastal journal</small>
+    <h1>{title}</h1>
+    <ul class="list-none pl-0">{fragment(links)}</ul>
+  </main>
+  Page { file: "index.html", title, body }
+```
+
+Derive each link and output filename from the same slug. `var` lets the loop append to each array. The final insertion puts the home page first.
+
+<!-- example: vx-static/journal.voyd#routes -->
+```voyd
+pub fn pages() -> Array<Page>
+  var site = Array<Page>()
+  var links = Array<PageHtml>()
+  for post in posts():
+    let file = "${post.slug}.html"
+    let item: PageHtml = <li class="flex flex-wrap items-baseline justify-between gap-2 border-t py-4">
+      <a href={file}>{post.title}</a>
+      <small class="font-sans font-semibold text-orange-800">{post.date}</small>
+    </li>
+    links.push(item)
+    site.push(Page { file, title: post.title, body: <Article post={post} /> })
+  site.insert(home(links), at: 0)
+  site
+```
+
+### Share one document layout
+
+Finish `src/journal.voyd` with the common page structure. Use the title as ordinary text, even if it contains an ampersand or angle brackets. The renderer escapes it. The relative links work under a subdirectory as well as at the root of a site.
+
+<!-- example: vx-static/journal.voyd#layout -->
+```voyd
+pub fn document(page: Page) -> PageHtml
+  <html lang="en">
+    <head>
+      <meta charset="utf-8" />
+      <meta name="viewport" content="width=device-width,initial-scale=1" />
+      <link rel="icon" href="data:," />
+      <link rel="stylesheet" href="style.css" />
+      <title>{page.title}</title>
+    </head>
+    <body class="bg-amber-50">{page.body}</body>
+  </html>
+```
+
+To add a social title, put `<meta property="og:title" content={page.title} />` in the head. To give a page its public address, supply an absolute URL on `<link rel="canonical" href={address} />`. See [document elements](#document-elements) for supported metadata, links and validation rules.
+
+### Render before writing
+
+Start `src/main.voyd` with two entry points. Production uses `dist/`. Development uses a separate directory so a preview never changes production files. A failure becomes a nonzero CLI exit at this outer boundary. Inside the generator, ordinary [results](#optionals-and-errors) keep the error path explicit.
+
+<!-- example: vx-static/main.voyd#entry -->
+```voyd
+use src::journal::{ Page, pages, document }
+use std::fs
+use std::result
+use std::vx::render_document
+
+pub fn main(): (fs::Fs, fs::Directories, fs::FileChanges) -> void
+  check_assets()
+  build("dist")
+
+pub fn dev(): (fs::Fs, fs::Directories, fs::FileChanges) -> void
+  build(".voyd-dev")
+
+fn build(dir: String) -> void
+  match generate(dir)
+    Ok: void
+    Err { error }: panic(error)
+
+type Site = Dict<String, String>
+type Status = Result<Unit, String>
+```
+
+Vite copies `public/` after generation. Reject names that could overwrite the pages, stylesheet or manifest, including on case-insensitive filesystems. An absent `public/` directory is fine.
+
+<!-- example: vx-static/main.voyd#assets -->
+```voyd
+// Vite copies public/ after generation. Keep its assets out of reserved names,
+// including on machines where filenames are case insensitive.
+fn check_assets() -> void
+  match fs::read_dir("public")
+    Err { error }:
+      if error.code != "ENOENT":
+        panic(error.message)
+    Ok { value }:
+      for entry in value:
+        var bytes = ByteBuffer()
+        for b in entry.name.to_bytes():
+          bytes.push(if b >= 65 and b <= 90 then: b + 32 else: b)
+        match from_utf8(bytes.as_bytes())
+          Err: panic("Invalid asset name")
+          Ok { value: name }:
+            if name.ends_with(".html") or name.starts_with(".voyd-") or name == "style.css":
+              panic("Reserved output name in public/: " + entry.name)
+```
+
+`render_document` validates the whole layout and adds `<!doctype html>`. It has no effects. Use `render_static` when you need [a fragment](#render-a-page) instead. Here a dictionary catches duplicate routes and keeps the output in memory until every page renders successfully.
+
+<!-- example: vx-static/main.voyd#render -->
+```voyd
+fn render(input: Array<Page>) -> Result<Site, String>
+  var site = Dict<String, String>()
+  for page in input:
+    if not valid_file(page.file) or site.contains(page.file):
+      return Err { error: "Invalid or duplicate page: " + page.file }
+    match render_document(document(page))
+      Ok { value }: site[page.file] = value
+      Err { error }: return Err { error: page.file + ": " + error }
+  if not site.contains("index.html"):
+    return Err { error: "Missing index.html" }
+  Ok { value: site }
+```
+
+A page name is a slug of 1 to 200 characters using `a` to `z`, digits or hyphens followed by `.html`. Reject separators, relative paths and reserved device names. Apply the same check to the filenames on disk before using them for cleanup.
+
+<!-- example: vx-static/main.voyd#names -->
+```voyd
+// Page names use one portable slug followed by .html.
+fn valid_file(file: String) -> bool
+  let n = file.byte_len() - 5
+  if n <= 0 or n > 200 or not file.ends_with(".html"):
+    return false
+  let slug = file.slice(bytes: 0, len: n).to_string()
+  if ["con", "prn", "aux", "nul"].contains(slug):
+    return false
+  let bytes = file.to_bytes()
+  if n == 4 and (slug.starts_with("com") or slug.starts_with("lpt")) and
+    bytes.at(3) >= 49 and bytes.at(3) <= 57:
+    return false
+  for i in 0..n:
+    let b = bytes.at(i)
+    if not ((b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 45):
+      return false
+  true
+```
+
+### Publish changed pages and retire old ones
+
+The generator owns the filenames in `.voyd-pages`, a versioned list with one name per line. Keep this file between builds. A missing manifest starts a new site. A malformed one stops the build. The generator will refuse to claim an existing file that the manifest doesn't list.
+
+<!-- example: vx-static/main.voyd#manifest -->
+```voyd
+// A damaged manifest must never turn into a list of arbitrary paths to remove.
+fn ownership(text: String) -> Result<Set<String>, String>
+  let lines = text.split(on: "\n")
+  var owned = Set<String>()
+  for i in 1..lines.len():
+    let file = lines.at(i).to_string()
+    if not valid_file(file) or not owned.insert(file):
+      return Err { error: "Invalid page in .voyd-pages: " + file }
+  if lines.at(0).to_string() != "vx-static 1" or not owned.contains("index.html"):
+    return Err { error: "Invalid .voyd-pages manifest" }
+  Ok { value: owned }
+```
+
+When reading an output, only `ENOENT` means “absent.” Propagate permission, encoding and other I/O failures. To replace a file, write a temporary sibling and rename it into place. A reader sees a complete file at that name.
+
+<!-- example: vx-static/main.voyd#files -->
+```voyd
+fn existing(path: String) -> Result<Optional<String>, String>
+  match fs::read_string(path)
+    Ok { value }: Ok { value: Some { value } }
+    Err { error }:
+      if error.code == "ENOENT":
+        return Ok { value: None {} }
+      Err { error: path + ": " + error.message }
+
+// Publish a complete file with one rename. Keep the old name live during writes.
+fn publish(path: String, { text: String, temp: String }) -> Status
+  let saved = result::and_then(fs::write(temp, text), (done) => fs::rename(temp, to: path))
+  match saved
+    Ok: Ok { value: Unit {} }
+    Err { error }:
+      fs::remove_file(temp)
+      Err { error: path + ": " + error.message }
+```
+
+Render first, then check each destination. Record new names before publishing them so a retry can reconcile an interrupted build. Remove obsolete files only after the new pages have been written. A renamed post therefore leaves no stale article behind. Other files, including images and unrelated HTML, stay in the output directory.
+
+<!-- example: vx-static/main.voyd#generate -->
+```voyd
+fn generate(dir: String) -> Status
+  // Render the entire site before touching the last good build.
+  let site = render(pages())?
+  result::map_error(fs::create_dir(dir), (error) => error.message)?
+  let out = dir + "/"
+  let manifest = out + ".voyd-pages"
+  let temp = out + ".voyd-next"
+  if existing(temp)? is Some:
+    return Err { error: "Check the interrupted build at " + temp }
+  var owned = Set<String>()
+  match existing(manifest)?
+    Some { value }: owned = ownership(value)?
+    None: void
+
+  // Check all destinations before publishing. Skip unchanged pages on save.
+  var changed = Dict<String, String>()
+  var next = Set<String>()
+  for page in site:
+    let old = existing(out + page.key)?
+    if old is Some and not owned.contains(page.key):
+      return Err { error: "Refusing to overwrite " + out + page.key }
+    if old != Some { value: page.value }:
+      changed[page.key] = page.value
+    next.insert(page.key)
+
+  // Record new names before publishing them. On interruption a rerun can
+  // still account for both old and new pages. Retire obsolete pages last.
+  if not next.is_subset(owned):
+    let files = owned.union(next).collect().join(separator: "\n")
+    publish(manifest, text: "vx-static 1\n" + files, temp: temp)?
+  for page in changed:
+    publish(out + page.key, text: page.value, temp: temp)?
+  let obsolete = owned.difference(next)
+  if not obsolete.is_empty():
+    for file in obsolete:
+      match fs::remove_file(out + file)
+        Ok: void
+        Err { error }:
+          if error.code != "ENOENT":
+            return Err { error: error.message }
+    publish(manifest, text: "vx-static 1\n" + site.keys().join(separator: "\n"), temp: temp)?
+  Ok { value: Unit {} }
+```
+
+Only one process should publish into a given directory at a time. Renames are atomic per file. A disk or permission failure partway through publication can leave a mix of old and new pages. Fix the error and rerun. If `.voyd-next` remains after an interruption, inspect it and move it aside first. Keep handwritten files out of the manifest, since a listed filename belongs to the generator even after a manual edit.
+
+### Test the generator
+
+These tests need no filesystem access. Add them at the end of `src/main.voyd`.
+
+<!-- example: vx-static/main.voyd#tests -->
+```voyd
+test "all pages render as complete documents":
+  assert(render(pages()) is Ok)
+
+test "invalid routes, duplicate pages and damaged manifests are rejected":
+  for file in ["../index.html", "a/b.html", ".html", "Home.html", "site.css", "nul.html", "com1.html"]:
+    assert(not valid_file(file))
+  let home = pages().at(0)
+  assert(render([home, home]) is Err)
+  assert(render([]) is Err)
+  assert(ownership("vx-static 1\nindex.html\n../notes.html") is Err)
+```
+
+Run `npm test`. To try the failure path, give both posts the same slug and save. The development server reports a duplicate filename and keeps the previous pages on disk. Restore a unique slug. Remove one post, save again and check that its link and old HTML file disappear.
+
+### Grant access and deploy
+
+The npm scripts give the program [scoped file access](#choosing-a-host-service). Each operation is independent. Granting write access alone does not allow a rename or removal. The production generator can also be run from the project directory without starting Vite.
+
+```sh
+voyd run src --opt-level voyd \
+  --grant fs.read_dir:public --grant fs.create_dir:dist \
+  --grant fs.read:dist --grant fs.write:dist \
+  --grant fs.rename:dist --grant fs.remove_file:dist
+```
+
+| Grant | Why the generator uses it |
+| --- | --- |
+| `fs.read_dir:public` | Check top-level asset names before Vite copies them. |
+| `fs.create_dir:dist` | Create the output directory if absent. |
+| `fs.read:dist` | Read the manifest, reject collisions and skip unchanged pages. |
+| `fs.write:dist` | Write a complete page or manifest to a temporary file. |
+| `fs.rename:dist` | Publish the temporary file, replacing its previous version. Both names must be inside `dist`. |
+| `fs.remove_file:dist` | Retire pages and clean up a failed write. |
+
+No directory removal or `vx` grant is necessary. Development grants the five output operations on `.voyd-dev` and skips the public asset check. The grants apply to the Voyd program. As with any build tool, run Vite only in a trusted project.
+
+For the finished site, stop the dev server and run the full build. The build uses Voyd optimizations for a one-time generator run and then compiles `style.css` with Tailwind. Put images and other static assets under `public/`.
+
+```sh
+npm run check
+npm test
+npm run build
+npm run preview
+```
+
+Check the home page, open a direct article link and follow **All notes** back. Deploy the HTML, CSS and public assets from `dist/` to any static host. Exclude the local manifest and any unrelated files. Keep the manifest in your build directory. No Wasm file, Node server or client script is needed in production.
+
+### Migrate an earlier static starter
+
+Create the new starter in a sibling directory. Keep your existing project and last build as a backup. Move your posts and `pages()` logic into `src/journal.voyd`. Move metadata and classes from the old `index.html` into `document`. Keep the new `src/main.voyd`, npm scripts and Vite configuration. Bring over custom styles and assets, and update Tailwind source paths if you moved components.
+
+Run the new project into fresh output directories. Older output has no ownership manifest, so reusing it can trigger a collision. Compare the results before switching deployment. After verifying the migration, retire the old shell and `render.mjs`. The new starter does not directly import the SDK, VX DOM or `tsx`. Retain any packages used elsewhere in your project.
 
 ## VX applications
 
@@ -3405,7 +3757,7 @@ Use [HTML and VX](#html-and-vx) for the first page and counter, [VX applications
 
 | Module | Use it for |
 | --- | --- |
-| `std::vx` | [HTML trees](#html-trees), [elements and attributes](#elements-and-attributes), [event labels](#controls-and-events), static rendering |
+| `std::vx` | [HTML trees](#html-trees), [elements and attributes](#elements-and-attributes), [event labels](#controls-and-events), [documents](#document-elements) and [static rendering](#render-before-writing) |
 | `std::vx::app` | [`run`](#run-an-application), [event handlers](#event-handlers), [tasks](#scheduling-messages), [subscriptions](#subscription-sources), [children](#component-lifetime) |
 | `std::vx::browser` | [Document and navigation](#document-operations), [storage, channels and clipboard](#stored-and-shared-data) |
 | `std::vx::canvas` | [Drawing commands](#drawing-commands) |

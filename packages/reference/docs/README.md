@@ -111,7 +111,7 @@ npm --prefix hello run dev
 Edit `hello/src/main.voyd`. The starter prints a greeting. Its `dev`
 command grants the program [permission to write text](language.md#a-complete-program). For a web project,
 choose `web-ssr` for a server, `vx-spa` for an interactive browser app or
-`vx-static` to generate HTML files at build time.
+`vx-static` to [build a static blog](language.md#build-a-static-blog) with typed HTML and scoped file operations.
 
 ## Next steps
 

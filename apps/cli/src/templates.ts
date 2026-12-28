@@ -1,4 +1,4 @@
-import { staticFiles } from "./static-template.js";
+import { staticFiles, staticScripts } from "./static-template.js";
 import { vxInstructions } from "./vx-template.js";
 
 const consoleSource = `fn greeting(name: String) -> String
@@ -138,23 +138,29 @@ export const templates = {
     instructions:
       "Edit init, update and view in src/main.voyd. Return a message from each event handler. VX calls update with the model and that message. " +
       "Enable optional browser services in client.js. Build with npm run build.\n" +
-      vxInstructions,
+      vxInstructions(false),
   },
   "vx-static": {
     files: staticFiles,
-    scripts: (cli: string, checkout: boolean) => ({
-      compile: `${cli} build src --opt --out app.wasm`,
-      build: `npm run compile && node ${checkout ? "--conditions=voyd-source --import tsx " : ""}render.mjs`,
-      dev: "npm run build -- --dev && vite",
-      preview: "vite preview",
-    }),
+    scripts: staticScripts,
     instructions: `
-Edit the posts in \`src/main.voyd\`. The \`pages()\` function returns a title, filename and VX view for each page.
-Use lowercase letters, digits and hyphens before \`.html\`. Keep one \`index.html\` page.
+Edit posts, page structure and metadata in \`src/journal.voyd\`. The \`pages()\` function
+defines the routes. Give each post a unique slug using lowercase letters, digits
+and hyphens. Keep one \`index.html\` page.
 
-Run \`npm run build\` after edits. The build runs Voyd once, renders the views into the HTML shell and copies \`public/\` into a fresh \`dist/\`.
-Open \`dist/index.html\` directly or use \`npm run preview\`. Deploy only \`dist/\`. The pages work without JavaScript or Wasm.
-${vxInstructions}`,
+\`src/main.voyd\` renders the whole site before writing. It publishes changed
+files by renaming a temporary file, then removes obsolete pages listed in
+\`.voyd-pages\`. Keep that manifest between builds. A new route cannot overwrite
+an unrelated file. Use a single build per directory. If a build is interrupted,
+check for a leftover \`.voyd-next\` file before retrying.
+
+Run \`npm run dev\` to serve \`.voyd-dev/\`. Use \`npm run build\` for \`dist/\` and
+\`npm run preview\` to check the result. Each script grants access to its
+own output directory. Production also lists the names in \`public/\` to check
+for conflicts. Vite compiles \`style.css\` and copies assets from
+\`public/\`. Reserve top-level HTML, \`style.css\` and \`.voyd-*\` for the build.
+Deploy the HTML, CSS and assets in \`dist/\`. Readers need no JavaScript or Wasm.
+${vxInstructions(true)}`,
   },
 };
 

@@ -38,7 +38,7 @@ export const bootstrap = async (directory: string, options: Bootstrap) => {
   const setup = checkout
     ? "This starter links to the local Voyd checkout. Run `npm ci` there first and keep the checkout available.\n\n"
     : snapshot
-      ? "This starter links to the Voyd CLI and browser packages installed by `npm run install:global`. Reinstalling the snapshot updates all three. Use `--published` when creating a starter for the registry packages.\n\n"
+      ? "This starter links to the Voyd installation from `npm run install:global`. Reinstalling the snapshot updates the linked packages. Use `--published` to create a starter for the registry packages.\n\n"
       : "";
   const files: Record<string, string> = {
     "package.json": manifest({
@@ -133,19 +133,20 @@ const manifest = ({
       scripts: {
         test: `${cli} test src --fail-empty-tests`,
         check: `${cli} check src`,
-        ...templates[template].scripts(cli, !!checkout),
+        ...templates[template].scripts(cli),
       },
       devDependencies: {
         "@voyd-lang/cli": spec("cli"),
-        ...((template === "vx-spa" || template === "vx-static") && {
+        ...(template === "vx-spa" && {
           "@voyd-lang/sdk": spec("sdk"),
           "@voyd-lang/vx-dom": spec("vx-dom"),
+        }),
+        ...((template === "vx-spa" || template === "vx-static") && {
           vite: "^7.3.8",
           tailwindcss: "^4.3.1",
           "@tailwindcss/vite": "^4.3.1",
           "@tailwindcss/typography": "^0.5.16",
         }),
-        ...(template === "vx-static" && checkout && { tsx: "^4.20.4" }),
       },
     }) + "\n"
   );

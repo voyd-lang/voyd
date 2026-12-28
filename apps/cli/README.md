@@ -47,7 +47,7 @@ Use `--compiler build/selfhost/stage3.wasm` to select a trusted compiler with it
 
 ## Build a static site
 
-The `vx-static` starter generates a journal with an index and two posts. Run the following from a checkout after `npm ci`. With an installed CLI, replace `node apps/cli/bin/vt.js` with `voyd`.
+The `vx-static` starter generates a journal with an index and two posts. Follow the [walkthrough](../../packages/reference/docs/language.md#build-a-static-blog) to build the two modules from scratch. Run the following from a checkout after `npm ci`. With an installed CLI, replace `node apps/cli/bin/vt.js` with `voyd`.
 
 ```sh
 node apps/cli/bin/vt.js bootstrap journal --template vx-static
@@ -56,7 +56,7 @@ npm --prefix journal test
 npm --prefix journal run dev -- --port 4100 --strictPort
 ```
 
-Open http://127.0.0.1:4100/ and follow a post link. Change the post title in `journal/src/main.voyd` and save. The dev server recompiles the program, runs `pages()` and reloads the current page. Generated development pages live in `.voyd-dev/`.
+Open http://127.0.0.1:4100/ and follow a post link. Change the post title in `journal/src/journal.voyd` and save. The dev server runs the Voyd `dev` entry and reloads the current page. Generated development pages live in `.voyd-dev/`. A duplicate route or a failed render leaves the previous pages in place.
 
 To preview the production build, stop the dev server and run these commands.
 
@@ -65,7 +65,11 @@ npm --prefix journal run build
 npm --prefix journal run preview
 ```
 
-The build compiles the program to Wasm, calls `pages()` once and renders each VX tree into the `index.html` shell. Vite builds `style.css` and copies assets from `public/` if present. Each build replaces `dist/`, so keep source files outside it. Open `dist/index.html` directly or publish the contents of `dist/` on a static host. Readers need no JavaScript or Wasm.
+The [journal](templates/vx-static/src/journal.voyd) defines posts, routes and the shared document. The [generator](templates/vx-static/src/main.voyd) renders every page, checks filenames and publishes changed files with a same-directory rename. The scripts grant creation, reading, writing, renaming and file removal separately for each output directory. Production also lists `public/` to check for conflicts. Rendering itself takes no grants. `npm run build` uses `--opt-level voyd` for a one-time run. Use `npm run compile` to keep a release-optimized generator in `app.wasm`.
+
+Vite builds `style.css` and copies `public/` assets without emptying `dist/`. Keep the `.voyd-pages` manifest between builds. It records which pages can be replaced or removed. Other files stay in place. Reserve `.voyd-next` for temporary writes and use one writer per directory. Open `dist/index.html` directly or deploy the HTML, CSS and public assets to a static host. Readers need no JavaScript or Wasm.
+
+To [migrate a previous starter](../../packages/reference/docs/language.md#migrate-an-earlier-static-starter), bootstrap a sibling directory and port your content and shell into `src/journal.voyd`. Build to a fresh directory before switching over. The generator refuses to overwrite HTML files left by `render.mjs` without an ownership record.
 
 ## Style and reload VX projects
 
@@ -83,7 +87,7 @@ Click **Add one**. Add `h1 { letter-spacing: 0.1em; }` to `counter/style.css` an
 
 The default address is `127.0.0.1:5173`. Set persistent defaults in the `server` section of `vite.config.js`. The `--strictPort` flag makes a busy port an error. Use `npm run dev` for live edits and `npm run preview` to serve the last production build.
 
-In each project, `style.css` explicitly scans `src/**/*.voyd` and `index.html`. Add another `@source` line for components outside `src/`. Write complete utility names so Tailwind can find them. Typography styles nested headings, links and paragraphs through a single wrapper, including content from the [Markdown component](../../packages/markdown/README.md#render-a-view).
+In each project, `style.css` explicitly scans `src/**/*.voyd`. The SPA also scans its `index.html`. Add another `@source` line for components outside `src/`. Write complete utility names so Tailwind can find them. Typography styles nested headings, links and paragraphs through a single wrapper, including content from the [Markdown component](../../packages/markdown/README.md#render-a-view).
 
 ```voyd
 use std::vx::all

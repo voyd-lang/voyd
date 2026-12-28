@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The [static starter](packages/reference/docs/language.md#build-a-static-blog) now renders full HTML documents and publishes pages in Voyd. [Migrate existing sites](packages/reference/docs/language.md#migrate-an-earlier-static-starter) from the JavaScript builder.
 - [Scoped filesystem grants](apps/cli/README.md#scoped-file-access) support removing files, removing empty directories and renaming files within one directory. Bind each operation separately through `fs::FileChanges`.
 
 - **Breaking change** — [Managed VX applications](packages/reference/docs/language.md#run-an-application) use `run`, `View<Msg>` and `update(model, msg)`. Replace `run_input` and `run_view` with `run`. Return messages from handlers such as `on_click={() => Msg::Clear {}}` or `on_input={(e) => Msg::Edited { text: e.value }}`. Move options to the corresponding attribute, for example `submit_options={options(prevent_default: true)}`. For serializable `Html<Msg>` trees, use [`on`](packages/reference/docs/language.md#portable-frames).
