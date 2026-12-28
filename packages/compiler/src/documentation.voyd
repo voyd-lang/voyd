@@ -3,15 +3,18 @@
 //! the entry. Neither function bodies nor constant values are part of a header.
 use src::ids::{ ModuleId, SymbolId }
 use src::kinds::{ DeclKind, declaration_name }
+use src::lexer::{ TokenKind, lex }
 use src::modules::{ Graph, declarations, exported_member, resolve, type_index }
 use src::names::{ base_name, primitive }
-use src::source::{ Diagnostic, Span, join_text, part, prefix }
+use src::source::{ Diagnostic, SourceFile, Span, has_name, join_text, part, prefix }
 use src::tree::Decl
 
 pub obj Documentation { entry: String, modules: Array<Section>, diagnostics: Array<Diagnostic> }
 pub obj Section { id: String, doc: String, items: Array<Item> }
 pub obj Item { declaration: Member, members: Array<Member> }
-pub obj Member { kind: String, name: String, signature: String, doc: String, params: Array<Note> }
+pub obj Member { kind: String, name: String, signature: String, doc: String, params: Array<Note>, references: Array<Reference> }
+// Offsets address the published signature in UTF-16. An empty target marks a type parameter.
+pub obj Reference { start: i32, end: i32, target: String }
 pub obj Note { name: String, documentation: String }
 
 pub fn document(graph: Graph, { namespace: String, diagnostics: Array<Diagnostic> }) -> Documentation
@@ -20,32 +23,56 @@ pub fn document(graph: Graph, { namespace: String, diagnostics: Array<Diagnostic
     return Documentation { entry, modules: [], diagnostics }
   var index = Index {
     graph, files: Dict<String, Text>(), methods: Dict<i32, Array<Member>>(),
-    standalone: Dict<String, Array<Item>>()
+    standalone: Dict<String, Array<Item>>(), modules: [], targets: Dict<String, String>()
   }
   for file in graph.sources:
     index.files[file.file] = text_index(file.source)
+  // Collect public paths first so forward references and re-exports work.
+  collect(~index, graph.entry, id: entry)
+  for id in graph.implementations:
+    let d = graph.declarations.at(id)
+    if primitive(d.owner) and index.targets.contains(d.module):
+      index.targets.try_insert(d.owner, (index.targets[d.module] ?? "") + "::" + d.owner)
   for id in graph.implementations:
     extension(~index, id)
-  var api = Api { modules: [], visited: Dict<String, bool>() }
-  visit(~api, index, module: graph.entry, id: entry)
-  Documentation { entry, modules: api.modules, diagnostics }
+  var modules = Array<Section>()
+  for path in index.modules:
+    modules.push(section(index, path))
+  Documentation { entry, modules, diagnostics }
 
 obj Index {
-  graph: Graph, files: Dict<String, Text>,
+  graph: Graph, files: Dict<String, Text>, modules: Array<String>, targets: Dict<String, String>,
   methods: Dict<i32, Array<Member>>, standalone: Dict<String, Array<Item>>
 }
-obj Api { modules: Array<Section>, visited: Dict<String, bool> }
 
-fn visit(~api: Api, index: Index, { module: String, id: String }) -> void
-  if not api.visited.try_insert(module, true):
+fn collect(~index: Index, module: String, { id: String }) -> void
+  if not index.targets.try_insert(module, id):
     return
+  index.modules.push(module)
+  let g = index.graph
+  for name in g.names[module] ?? Array<String>():
+    let key = exported_member(g, module, name: name)
+    let path = id + "::" + name
+    if g.modules.contains(key):
+      collect(~index, key, id: path)
+    if g.type_symbols.contains(key):
+      // Prefer the defining module over a facade. Keep the public alias
+      // when the defining module is private.
+      if key == module + "::" + name or not index.targets.contains(key):
+        index.targets[key] = path
+
+fn section(index: Index, module: String) -> Section
   let g = index.graph
   let names = g.names[module] ?? Array<String>()
   var items = Array<Item>()
   for name in names:
     let key = exported_member(g, module, name: name)
     if g.modules.contains(key):
-      let data = member("mod", name, signature: "pub mod " + name, doc: g.docs[key] ?? "")
+      let head = "pub mod "
+      var data = member("mod", name, signature: head + name, doc: g.docs[key] ?? "")
+      data.references.push(Reference {
+        start: head.byte_len(), end: text_index(data.signature).offsets.len() - 1, target: index.targets[key] ?? ""
+      })
       items.push(Item { declaration: data, members: [] })
     else:
       for target in declarations(g, SymbolId { key }):
@@ -54,14 +81,44 @@ fn visit(~api: Api, index: Index, { module: String, id: String }) -> void
         for target in declarations(g, SymbolId { key: operation }):
           items.push(describe(index, target, name: name))
   items.extend(index.standalone[module] ?? Array<Item>())
-  api.modules.push(Section { id, doc: g.docs[module] ?? "", items })
-  for name in names:
-    let key = exported_member(g, module, name: name)
-    if g.modules.contains(key):
-      visit(~api, index, module: key, id: id + "::" + name)
+  Section { id: index.targets[module] ?? "", doc: g.docs[module] ?? "", items }
 
 fn member(kind: String, name: String, { signature: String, doc: String }) -> Member
-  Member { kind, name, signature, doc, params: [] }
+  Member { kind, name, signature, doc, params: [], references: [] }
+
+// Scan the cleaned, possibly renamed signature, never the original body.
+// Resolve in the declaring scope, then expose only reachable public paths.
+fn linked(index: Index, d: Decl, data: Member) -> Member
+  var result = data
+  let tokens = lex(SourceFile { file: "", source: data.signature }).tokens
+  var i = 0
+  while i + 1 < tokens.len():
+    let first = tokens.at(i)
+    let previous = if i == 0 then: "" else: tokens.at(i - 1).text
+    i += 1
+    if not (first.kind is TokenKind::Word | TokenKind::Quoted):
+      continue
+    var name = first.text
+    while i + 1 < tokens.len() and tokens.at(i).text == "::":
+      name += "::" + tokens.at(i + 1).text
+      i += 2
+    if i == tokens.len() or has_name(["@", ".", "fn", "obj", "trait", "union", "type", "let"], previous):
+      continue
+    let next = tokens.at(i).text
+    if next == ":" or next == "?" or (first.span.start == 0 and data.kind == "variant"):
+      continue
+    var target = ""
+    if not has_name(d.generics.names, name):
+      let key = resolve(index.graph, ModuleId { path: d.module }, name: name).key
+      if index.graph.type_symbols.contains(key):
+        target = index.targets[key] ?? ""
+      else:
+        if primitive(name):
+          target = index.targets[name] ?? ""
+      if target == "":
+        continue
+    result.references.push(Reference { start: first.span.start, end: tokens.at(i - 1).span.end, target })
+  result
 
 fn describe(index: Index, target: i32, { name: String }) -> Item
   let g = index.graph
@@ -71,7 +128,7 @@ fn describe(index: Index, target: i32, { name: String }) -> Item
   if data.kind == "object":
     for field in d.params:
       if field.visible:
-        members.push(member("field", field.name, signature: clean(source(index, field.span)), doc: field.doc))
+        members.push(linked(index, d, member("field", field.name, signature: clean(source(index, field.span)), doc: field.doc)))
   if d.kind is DeclKind::Union:
     let owner = d.module + "::" + d.name
     for label in d.body.labels:
@@ -99,7 +156,7 @@ fn variant(index: Index, d: Decl) -> Member
   var signature = source(index, d.name_span)
   if not fields.is_empty():
     signature += " { " + join_text(fields, ", ") + " }"
-  member("variant", d.name, signature: signature, doc: d.doc)
+  linked(index, d, member("variant", d.name, signature: signature, doc: d.doc))
 
 // Inherited requirements appear on the trait. Explicit public overrides
 // and inherent methods belong to the receiver, including a renamed one.
@@ -140,7 +197,7 @@ fn declaration(index: Index, d: Decl, { name: String }) -> Member
       params.push(source(index, span))
     if not params.is_empty():
       signature += "<" + join_text(params, ", ") + ">"
-    return member("object", name, signature: signature, doc: d.doc)
+    return linked(index, d, member("object", name, signature: signature, doc: d.doc))
   var kind = declaration_name(d.kind)
   if kind == "type":
     kind = "alias"
@@ -158,7 +215,7 @@ fn declaration(index: Index, d: Decl, { name: String }) -> Member
     for param in d.params:
       if param.doc != "":
         data.params.push(Note { name: param.name, documentation: param.doc })
-  data
+  linked(index, d, data)
 
 fn clean(text: String) -> String
   var lines = Array<String>()
