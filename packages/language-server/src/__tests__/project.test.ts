@@ -829,6 +829,41 @@ describe("Voyd editor analysis", () => {
     expect(project(source).analysis.diagnostics).toEqual([]);
   });
 
+  it("replaces errors across files when an unsaved export changes", () => {
+    const workspace = new Workspace();
+    const dependency = toFileUri(model);
+    workspace.update(uri, "use src::model::value\nfn read() -> i32 = value()");
+    const original = "pub fn value() -> i32 = 1";
+    workspace.update(dependency, original);
+    expect(workspace.project(uri).diagnostics).toEqual([]);
+
+    workspace.update(
+      dependency,
+      "fn value() -> Missing = 1\nfn other() -> bool = 2",
+    );
+    const errors = workspace.project(uri).diagnosticsByUri;
+    expect(errors.get(uri)).toContainEqual(
+      expect.objectContaining({
+        code: "resolve",
+        message: expect.stringContaining("src::model::value"),
+      }),
+    );
+    expect(errors.get(dependency)).toMatchObject([
+      { code: "resolve", range: { start: { line: 0 } } },
+      { code: "type", range: { start: { line: 1 } } },
+    ]);
+
+    workspace.update(dependency, "fn value() -> = 1\nfn other() -> = 2");
+    const syntax = workspace.project(uri).diagnosticsByUri;
+    expect(syntax.has(uri)).toBe(false);
+    expect(syntax.get(dependency)).toMatchObject([
+      { code: "parse", range: { start: { line: 0 } } },
+      { code: "parse", range: { start: { line: 1 } } },
+    ]);
+    workspace.update(dependency, original);
+    expect(workspace.project(uri).diagnosticsByUri.size).toBe(0);
+  });
+
   it("reuses one analysis across queries and invalidates disk and unsaved dependencies", () => {
     const workspace = new Workspace();
     const module = root + "/math.voyd";

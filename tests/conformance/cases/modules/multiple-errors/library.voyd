@@ -1,0 +1,2 @@
+fn hidden() -> i32 = 1
+fn other() -> i32 = "wrong"

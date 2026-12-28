@@ -3,7 +3,7 @@
 //! any earlier layer changes, stop before requesting its old dependencies.
 //! Only the final layer can change source text without a new traversal.
 use src::loader::{ Batch, LoadedGraph, Sources, load_workspace, probe, reopen }
-use src::modules::Request
+use src::modules::{ Request, has_errors }
 use src::source::SourceFile
 use src::workspace::{ clear, remember }
 
@@ -30,7 +30,7 @@ pub fn editor_project(request: Request, library: Array<SourceFile>, { workspace:
     None: void
   let read = probe(request, library, record: true)
   let result = read.result
-  if not result.graph.diagnostics.is_empty() or read.batches.is_empty():
+  if has_errors(result.graph) or read.batches.is_empty():
     return result
   var inputs = request
   inputs.files = []

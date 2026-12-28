@@ -80,23 +80,29 @@ pub fn bind_imports(~g: Graph, { complete: bool = true }) -> void
     if d.kind is DeclKind::Import:
       imports.push(i)
   var changed = true
-  var missing = -1
+  var missing = Array<i32>()
   while changed and g.diagnostics.len() == 0:
     changed = false
-    missing = -1
+    missing.clear()
     for index in imports:
       let d = g.declarations.at(index)
       let change = bind_use(~g, d)
-      if change < 0 and missing < 0:
-        missing = index
+      if change < 0:
+        missing.push(index)
       if change > 0:
         changed = true
       if g.diagnostics.len() > 0:
         return
-  if complete and missing >= 0:
-    let d = g.declarations.at(missing)
+  // Only the fixed point distinguishes missing names from pending re-exports.
+  if not complete:
+    return
+  for index in missing:
+    let d = g.declarations.at(index)
     let message = "Cannot resolve '" + d.result + "'. Check the module path and that the name is exported from its package"
-    g.diagnostics.push(error(d.span, code: DiagnosticCode::Resolve {}, message: message))
+    // Distinguish adjacent selections in a group. An alias's name span
+    // points at the new local name, so retain its full import path.
+    let site = if d.name == leaf(d.result) then: d.name_span else: d.span
+    g.import_errors.push(error(site, code: DiagnosticCode::Resolve {}, message: message))
 
 // Negative means that a later pass may still discover the selection.
 // A successful wildcard can have an empty set of public names.

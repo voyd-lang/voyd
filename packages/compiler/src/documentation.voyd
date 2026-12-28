@@ -4,7 +4,7 @@
 use src::ids::{ ModuleId, SymbolId }
 use src::kinds::{ DeclKind, declaration_name }
 use src::lexer::{ TokenKind, lex }
-use src::modules::{ Graph, declarations, exported_member, resolve, type_index }
+use src::modules::{ Graph, declarations, exported_member, has_errors, resolve, type_index }
 use src::names::{ base_name, primitive }
 use src::source::{ Diagnostic, SourceFile, Span, has_name, join_text, part, prefix }
 use src::tree::Decl
@@ -19,7 +19,7 @@ pub obj Note { name: String, documentation: String }
 
 pub fn document(graph: Graph, { namespace: String, diagnostics: Array<Diagnostic> }) -> Documentation
   let entry = if namespace == "" then: graph.entry else: namespace
-  if not graph.diagnostics.is_empty():
+  if has_errors(graph):
     return Documentation { entry, modules: [], diagnostics }
   var index = Index {
     graph, files: Dict<String, Text>(), methods: Dict<i32, Array<Member>>(),

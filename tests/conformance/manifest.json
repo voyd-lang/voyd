@@ -2369,6 +2369,58 @@
       ]
     },
     {
+      "id": "modules.multiple-errors",
+      "entry": "cases/modules/multiple-errors/main.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "modules.multiple-errors.private",
+          "title": "a grouped import identifies a private function",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "hidden",
+            "mentions": ["src::library::hidden"],
+            "exact": true,
+            "single": true
+          }
+        },
+        {
+          "id": "modules.multiple-errors.missing",
+          "title": "the same group also identifies a missing selection",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "missing",
+            "mentions": ["src::library::missing"],
+            "exact": true,
+            "single": true
+          }
+        },
+        {
+          "id": "modules.multiple-errors.initializer",
+          "title": "missing imports leave unrelated statements checkable",
+          "expect": { "kind": "diagnostic", "code": "type", "at": "false", "single": true }
+        },
+        {
+          "id": "modules.multiple-errors.next-statement",
+          "title": "a second bad initializer in the same block is reported",
+          "expect": { "kind": "diagnostic", "code": "type", "at": "42", "single": true }
+        },
+        {
+          "id": "modules.multiple-errors.dependency",
+          "title": "an independent error in the imported file keeps its location",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "file": "cases/modules/multiple-errors/library.voyd",
+            "at": "wrong",
+            "single": true
+          }
+        }
+      ]
+    },
+    {
       "id": "modules.nested-facade",
       "entry": "cases/modules/operation-alias/pkg.voyd",
       "modes": ["debug", "optimized"],
