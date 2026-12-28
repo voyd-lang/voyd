@@ -195,7 +195,13 @@
     "file": "packages/vx-dom/src/__tests__/browser.test.ts",
     "owner": "package-unit",
     "disposition": "package-local",
-    "rationale": "Hydration owns node retention, keyed reconciliation, delegated events and preservation of edits made before mounting."
+    "rationale": "Hydration owns node retention, keyed reconciliation, portable event routing and preservation of edits made before mounting."
+  },
+  {
+    "file": "packages/vx-dom/src/__tests__/managed.test.ts",
+    "owner": "package-unit",
+    "disposition": "package-local",
+    "rationale": "The managed browser adapter validates presentation frames, handles native event options and reconciles subscriptions and queued controls."
   },
   {
     "file": "packages/vx-dom/src/__tests__/normalize.test.ts",

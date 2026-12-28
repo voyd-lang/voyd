@@ -1,0 +1,135 @@
+//! Live bindings stay in the application. Only event snapshots cross the host boundary.
+
+use std::vx::{ Html, VxInput, map_html }
+
+/// A view can mix fixed messages and decoders for the current event.
+pub type View<Msg> = Html<Binding<Msg>>
+
+/// Synchronous decisions made by the browser before the event reaches Voyd.
+pub obj EventOptions {
+  prevent_default: bool, stop_propagation: bool, capture: bool,
+  passive: bool, capture_pointer: bool
+}
+
+/// Defaults allow normal browser behavior. Use prevent_default for handled links and forms.
+pub fn options({
+  prevent_default: bool = false, stop_propagation: bool = false,
+  capture: bool = false, passive: bool = false, capture_pointer: bool = false
+}) -> EventOptions
+  EventOptions { prevent_default, stop_propagation, capture, passive, capture_pointer }
+
+pub obj Modifiers { alt: bool, ctrl: bool, meta: bool, shift: bool }
+
+/// A control snapshot. Editing operations include insertText and deleteContentBackward.
+pub obj InputEvent {
+  event: String, value: String, checked: bool,
+  input_type: String, control_type: String, composing: bool
+}
+
+pub obj FormField { name: String, value: String }
+
+/// Successful named fields in submission order, including repeated names.
+pub obj SubmitEvent { fields: Array<FormField> }
+
+impl SubmitEvent
+  fn get(self, name: String) -> Optional<String>
+    for field in self.fields:
+      if field.name == name:
+        return Some { value: field.value }
+    None {}
+
+  fn values(self, name: String) -> Array<String>
+    self.fields.filter((field) => field.name == name).map<String>((field) => field.value)
+
+pub obj KeyEvent {
+  key: String, code: String, repeat: bool, composing: bool, modifiers: Modifiers
+}
+
+/// Coordinates are CSS pixels relative to the bound element.
+pub obj PointerEvent {
+  x: f64, y: f64, client_x: f64, client_y: f64, button: i32, buttons: i32,
+  pointer_id: i32, pointer_type: String, pressure: f64, modifiers: Modifiers
+}
+
+pub obj WheelEvent { x: f64, y: f64, z: f64, mode: i32, modifiers: Modifiers }
+pub obj ScrollEvent { left: f64, top: f64 }
+pub obj DragEvent { x: f64, y: f64, text: String, modifiers: Modifiers }
+pub obj WindowSize { width: i32, height: i32 }
+pub obj Location { href: String, path: String, query: String, hash: String }
+pub obj StorageChange { area: String, key?: String, previous?: String, value?: String }
+
+/// A host supplies the payload selected by the listener or subscription.
+pub obj Snapshot {
+  input: VxInput, keyboard?: KeyEvent, pointer?: PointerEvent,
+  input_type?: String, control_type?: String, composing?: bool, submit?: SubmitEvent,
+  wheel?: WheelEvent, scroll?: ScrollEvent, drag?: DragEvent,
+  size?: WindowSize, location?: Location, storage?: StorageChange,
+  flag?: bool, timestamp?: f64, text?: String
+}
+
+pub obj Binding<Msg> {
+  kind: String, options: EventOptions, scope: String,
+  decode: fn(Snapshot): () -> Msg
+}
+
+/// Send a fixed message in a view that also uses decoders.
+pub fn send<M>(msg: M, { options flags: EventOptions = options() }) -> Binding<M>
+  Binding<M> { kind: "fixed", options: flags, scope: "", decode: (event) => msg }
+
+/// Read the event name without requesting a specialized snapshot.
+pub fn event_message<M>(decode: fn(String): () -> M, { options flags: EventOptions = options() }) -> Binding<M>
+  Binding<M> { kind: "fixed", options: flags, scope: "", decode: (event) => decode(event.input.event) }
+
+/// Read the control value, checked state and editing operation.
+pub fn input_message<M>(decode: fn(InputEvent): () -> M, { options flags: EventOptions = options() }) -> Binding<M>
+  Binding<M> {
+    kind: "input", options: flags, scope: "",
+    decode: (event) => decode(InputEvent {
+      event: event.input.event, value: event.input.value, checked: event.input.checked,
+      input_type: event.input_type ?? "", control_type: event.control_type ?? "",
+      composing: event.composing ?? false
+    })
+  }
+
+/// Read named form fields, including the button used to submit the form.
+pub fn submit_message<M>(decode: fn(SubmitEvent): () -> M, { options flags: EventOptions = options() }) -> Binding<M>
+  Binding<M> { kind: "submit", options: flags, scope: "", decode: (event) => decode(event.submit ?? panic("Missing submission")) }
+
+/// Decode a keydown or keyup event.
+pub fn key_message<M>(decode: fn(KeyEvent): () -> M, { options flags: EventOptions = options() }) -> Binding<M>
+  Binding<M> { kind: "keyboard", options: flags, scope: "", decode: (event) => decode(event.keyboard ?? panic("Missing keyboard event")) }
+
+/// Decode a pointer, mouse, click or context menu event.
+pub fn pointer_message<M>(decode: fn(PointerEvent): () -> M, { options flags: EventOptions = options() }) -> Binding<M>
+  Binding<M> { kind: "pointer", options: flags, scope: "", decode: (event) => decode(event.pointer ?? panic("Missing pointer event")) }
+
+pub fn wheel_message<M>(decode: fn(WheelEvent): () -> M, { options flags: EventOptions = options() }) -> Binding<M>
+  Binding<M> { kind: "wheel", options: flags, scope: "", decode: (event) => decode(event.wheel ?? panic("Missing wheel event")) }
+
+pub fn scroll_message<M>(decode: fn(ScrollEvent): () -> M, { options flags: EventOptions = options() }) -> Binding<M>
+  Binding<M> { kind: "scroll", options: flags, scope: "", decode: (event) => decode(event.scroll ?? panic("Missing scroll event")) }
+
+pub fn drag_message<M>(decode: fn(DragEvent): () -> M, { options flags: EventOptions = options() }) -> Binding<M>
+  Binding<M> { kind: "drag", options: flags, scope: "", decode: (event) => decode(event.drag ?? panic("Missing drag event")) }
+
+/// Length-prefix child IDs so paths cannot collide when keys contain separators.
+pub fn child_path(key: String) -> String
+  if key.is_empty():
+    panic("Empty VX child key")
+  "${key.byte_len()}:" + key
+
+/// Map on delivery, preserving options and any nested component path.
+pub fn map_view<A, B>(tree: View<A>, wrap: fn(A): () -> B, { scope?: String }) -> View<B>
+  let prefix = match scope
+    Some { value }: child_path(value)
+    None: ""
+  map_html<Binding<A>, Binding<B>>(tree) do(binding):
+    Binding<B> {
+      kind: binding.kind, options: binding.options, scope: prefix + binding.scope,
+      decode: (event) => wrap(binding.decode(event))
+    }
+
+/// Handle an unmodified same-origin anchor click. Keep browser behavior for
+/// downloads, external destinations and clicks that open another tab.
+pub fn internal_link<M>(message: M) -> Binding<M>
+  Binding<M> { kind: "link", options: options(prevent_default: true), scope: "", decode: (event) => message }

@@ -33,7 +33,20 @@ use std::time
 use std::task
 use std::vx::all
 pub fn static_page(): VxRenderer -> String
-  let tree: Html<i32> = <article><p>{"<post>"}</p></article>
+  let rejected: PageHtml = <img src="data:image/svg+xml,test" />
+  assert(render_static(rejected) is Err)
+  let invalid: PageHtml = <div style="color:url(test)" />
+  assert(render_static(invalid) is Err)
+  let tree: Html<i32> = <article>
+    <p style="color:#123">{"<post>"}</p>
+    <label html_for="choice">Choice</label>
+    <select id="choice" value="two" on_change={1}>
+      <option selected={true}>one</option>
+      <optgroup label="More"><option>two</option></optgroup>
+    </select>
+    <img src="/image.png" />
+    <canvas draggable={false} on_pointerdown={2} on_pointerup={3} />
+  </article>
   match render_static(tree)
     Ok { value }: value
     Err { error }: panic(error)
@@ -119,7 +132,9 @@ for (const runtime of ["native", "node"]) {
       "--grant",
       "vx",
     ).trim(),
-    "<article><p>&lt;post&gt;</p></article>",
+    '<article><p style="color:#123">&lt;post&gt;</p><label for="choice">Choice</label>' +
+      '<select id="choice"><option>one</option><optgroup label="More"><option selected>two</option></optgroup></select>' +
+      '<img src="/image.png"><canvas draggable="false"></canvas></article>',
   );
   const invoke = (entry, value) =>
     cli(

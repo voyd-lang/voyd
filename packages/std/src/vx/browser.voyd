@@ -1,0 +1,80 @@
+//! Optional browser services. Grant each service explicitly at mount time.
+
+use std::vx::events::{ Location, child_path }
+
+/// An element ID resolved inside this mount after a successful render.
+pub obj ElementRef { id: String }
+
+/// Use the same reference for the element's id and the operation that targets it.
+pub fn element_ref(id: String, { scope?: String }) -> ElementRef
+  match scope
+    Some { value }: ElementRef { id: child_path(value) + id }
+    None: ElementRef { id }
+
+/// Failures include unavailable elements, browser restrictions and invalid arguments.
+pub type Status = Result<Unit, String>
+
+@capability(id: "voyd.std.vx.navigation")
+pub trait Navigation
+  @operation(id: "voyd.std.vx.navigation.location")
+  fn location(self) -> Location
+  @operation(id: "voyd.std.vx.navigation.push")
+  fn push(self, url: String) -> Status
+  @operation(id: "voyd.std.vx.navigation.replace")
+  fn replace(self, url: String) -> Status
+  @operation(id: "voyd.std.vx.navigation.hash")
+  fn hash(self, fragment: String) -> Status
+  @operation(id: "voyd.std.vx.navigation.go")
+  fn go(self, steps: i32) -> Status
+  @operation(id: "voyd.std.vx.navigation.external")
+  fn external(self, url: String) -> Status
+
+pub fn back(): Navigation -> Status = Navigation::go(-1)
+pub fn forward(): Navigation -> Status = Navigation::go(1)
+
+@capability(id: "voyd.std.vx.document")
+pub trait Document
+  @operation(id: "voyd.std.vx.document.title")
+  fn title(self, value: String) -> Status
+  @operation(id: "voyd.std.vx.document.focus")
+  fn focus(self, target: ElementRef) -> Status
+  @operation(id: "voyd.std.vx.document.blur")
+  fn blur(self, target: ElementRef) -> Status
+  @operation(id: "voyd.std.vx.document.select")
+  fn select(self, target: ElementRef, start: i32, end: i32) -> Status
+  @operation(id: "voyd.std.vx.document.scroll")
+  fn scroll(self, target: ElementRef, left: f64, top: f64) -> Status
+  @operation(id: "voyd.std.vx.document.scroll_into_view")
+  fn scroll_into_view(self, target: ElementRef) -> Status
+  @operation(id: "voyd.std.vx.document.scroll_window_to")
+  fn scroll_window_to(self, left: f64, top: f64) -> Status
+  @operation(id: "voyd.std.vx.document.scroll_window_by")
+  fn scroll_window_by(self, dx: f64, dy: f64) -> Status
+
+pub union Area
+  Local
+  Session
+
+@capability(id: "voyd.std.vx.storage")
+pub trait Storage
+  @operation(id: "voyd.std.vx.storage.read")
+  fn read(self, area: Area, key: String) -> Result<Optional<String>, String>
+  @operation(id: "voyd.std.vx.storage.write")
+  fn write(self, area: Area, key: String, value: String) -> Status
+  @operation(id: "voyd.std.vx.storage.remove")
+  fn remove(self, area: Area, key: String) -> Status
+  /// Remove every key in this origin's storage area. Prefer remove for shared origins.
+  @operation(id: "voyd.std.vx.storage.clear")
+  fn clear(self, area: Area) -> Status
+
+@capability(id: "voyd.std.vx.clipboard")
+pub trait Clipboard
+  @operation(id: "voyd.std.vx.clipboard.read")
+  fn read(self) -> Result<String, String>
+  @operation(id: "voyd.std.vx.clipboard.write")
+  fn write(self, text: String) -> Status
+
+@capability(id: "voyd.std.vx.channels")
+pub trait Channels
+  @operation(id: "voyd.std.vx.channels.publish")
+  fn publish(self, channel: String, text: String) -> Status

@@ -112,6 +112,11 @@ impl Node {
                     !policy::void_tags(tag) || children.is_empty(),
                     "Void element cannot have children"
                 );
+                if tag == "select"
+                    && let Some(Value::String(value)) = attrs.get("value")
+                {
+                    select_options(children, value);
+                }
                 if tag == "textarea" {
                     ensure!(
                         children.iter().all(|c| matches!(c, Self::Text { .. })),
@@ -151,11 +156,21 @@ impl Node {
                 out.push('<');
                 out.push_str(tag);
                 for (name, value) in attrs {
-                    if value == false || tag == "textarea" && name == "value" {
+                    if name == "draggable" {
+                        write!(out, " draggable=\"{value}\"").unwrap();
+                        continue;
+                    }
+                    if value == false
+                        || matches!(tag.as_str(), "textarea" | "select") && name == "value"
+                    {
                         continue;
                     }
                     out.push(' ');
-                    out.push_str(&name.replacen('_', "-", 1));
+                    if name == "html_for" {
+                        out.push_str("for");
+                    } else {
+                        out.push_str(&name.replacen('_', "-", 1));
+                    }
                     if value == true {
                         continue;
                     }
@@ -226,6 +241,49 @@ fn normalize_children(children: &mut Vec<Node>, in_form: bool) -> Result<()> {
     Ok(())
 }
 
+fn select_options(children: &mut [Node], current: &str) {
+    for child in children {
+        let Node::Element {
+            tag,
+            attrs,
+            children,
+            ..
+        } = child
+        else {
+            continue;
+        };
+        if tag == "optgroup" {
+            select_options(children, current);
+        } else if tag == "option" {
+            let text = children
+                .iter()
+                .filter_map(|child| match child {
+                    Node::Text { value } => Some(value.as_str()),
+                    _ => None,
+                })
+                .collect::<String>();
+            let selected = attrs.get("value").and_then(Value::as_str).unwrap_or(&text) == current;
+            attrs.insert("selected".into(), Value::Bool(selected));
+        }
+    }
+}
+
+fn valid_style(input: &str) -> bool {
+    input.split(';').all(|rule| {
+        if rule.trim().is_empty() {
+            return true;
+        }
+        let Some((name, value)) = rule.split_once(':') else {
+            return false;
+        };
+        policy::style_properties(name.trim())
+            && !value.trim().is_empty()
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b".,#% +/-".contains(&b))
+    })
+}
+
 fn check_attributes(tag: &str, attrs: &Map<String, Value>, in_form: bool) -> Result<()> {
     for (name, value) in attrs {
         ensure!(
@@ -233,18 +291,38 @@ fn check_attributes(tag: &str, attrs: &Map<String, Value>, in_form: bool) -> Res
             "Unsupported VX attribute"
         );
         let allowed = match name.as_str() {
-            "disabled" | "checked" => value.is_boolean(),
-            "start" => value.as_i64().is_some_and(|i| i32::try_from(i).is_ok()),
+            key if policy::bool_attributes(key) => value.is_boolean(),
+            key if policy::i32_attributes(key) => {
+                value.as_i64().is_some_and(|i| i32::try_from(i).is_ok())
+            }
             _ => {
                 let s = value.as_str().context("Expected attribute text")?;
                 check_text(s)?;
                 match name.as_str() {
                     "align" => matches!(s, "left" | "center" | "right"),
                     "type" => policy::control_types(tag, s),
+                    "style" => valid_style(s),
+                    "loading" => matches!(s, "lazy" | "eager"),
+                    "src" => matches!(
+                        Url::parse("https://voyd.invalid/")?.join(s)?.scheme(),
+                        "http" | "https"
+                    ),
                     "href" => {
                         policy::protocol(Url::parse("https://voyd.invalid/")?.join(s)?.scheme())
                     }
-                    "id" | "name" if in_form && matches!(tag, "input" | "textarea" | "button") => {
+                    "id" | "name"
+                        if in_form
+                            && matches!(
+                                tag,
+                                "input"
+                                    | "textarea"
+                                    | "button"
+                                    | "select"
+                                    | "fieldset"
+                                    | "output"
+                                    | "img"
+                            ) =>
+                    {
                         !policy::form_properties(s)
                     }
                     _ => true,

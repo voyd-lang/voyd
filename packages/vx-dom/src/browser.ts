@@ -9,7 +9,7 @@ export type {
 } from "./app-runtime.js";
 export { createVxDomRenderer, renderVxNode } from "./dom.js";
 export type { RenderOptions, VxDomRenderer } from "./dom.js";
-export { decodeHydrationData } from "./payload.js";
+export { decodeHydrationData, decodeVxSeed, type VxSeed } from "./payload.js";
 export type * from "./types.js";
 
 export type MountVxAppOptions<
@@ -131,3 +131,12 @@ export function readVoydHydrationRoot(
     hydrationData: targets[0].textContent ?? "",
   };
 }
+
+export { mountVxProgram, hydrateVxProgram } from "./managed/mount.js";
+export type {
+  VxProgram,
+  MountVxProgramOptions,
+  HydrateVxProgramOptions,
+  MountedVxProgram,
+} from "./managed/mount.js";
+export type { Service as VxService } from "./managed/services.js";

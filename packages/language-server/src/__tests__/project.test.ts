@@ -675,7 +675,9 @@ describe("Voyd editor analysis", () => {
       );
     };
     expect(labels("<but")).toEqual(["button"]);
-    expect(labels("<button disabled={false} on_")).toEqual(["on_click"]);
+    expect(labels("<button disabled={false} on_")).toEqual(
+      expect.arrayContaining(["on_click", "on_keydown", "on_focus"]),
+    );
     expect(labels("<button on_click={Action::").sort()).toEqual([
       "Close",
       "Select",

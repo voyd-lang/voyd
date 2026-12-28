@@ -125,12 +125,24 @@ const pair = (name, entries) =>
 emit(
   "web",
   [
-    ...["elements", "voidTags", "common", "formProperties"].map((name) =>
-      member(name, policy[name]),
-    ),
+    ...[
+      "elements",
+      "voidTags",
+      "common",
+      "formProperties",
+      "styleProperties",
+    ].map((name) => member(name, policy[name])),
     member(
       "protocol",
       policy.linkProtocols.map((s) => s.slice(0, -1)),
+    ),
+    ...["bool", "i32"].map((type) =>
+      member(
+        type + "Attributes",
+        [...policy.attributeTypes]
+          .filter(([, t]) => t === type)
+          .map(([name]) => name),
+      ),
     ),
     pair("additional", policy.additional),
     pair("controlTypes", policy.controlTypes),

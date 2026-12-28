@@ -1,6 +1,6 @@
 // Run with npm run generate:grants after editing std host contracts or CLI policy.
 import { readFile, writeFile } from "node:fs/promises";
-import { generateBindings } from "@voyd-lang/sdk/browser";
+import { createSdk, generateBindings } from "@voyd-lang/sdk/browser";
 import { compileGrantDeclarations, policyModel } from "./grants/policy.mjs";
 import { limitBindings, policyBindings } from "./grants/typescript.mjs";
 import { policyDeclarations, standardDeclaration } from "./native/policy.mjs";
@@ -9,7 +9,20 @@ const { program, definition } = await compileGrantDeclarations();
 const model = policyModel(definition, program.capabilities);
 const { operations, grants } = model;
 
+// Browser-only capabilities stay outside the standard CLI and native grants.
+const browser = await createSdk().compile({
+  files: {
+    "main.voyd": `pub use std::vx::app::Ui
+pub use std::vx::browser::{ Navigation, Document, Storage, Clipboard, Channels }
+pub use std::vx::canvas::Canvas`,
+  },
+});
+if (!browser.success) throw new Error(JSON.stringify(browser.diagnostics));
+
 const outputs = {
+  "packages/vx-dom/src/browser.generated.ts": generateBindings(browser, {
+    grantsModule: "@voyd-lang/js-host",
+  }),
   "packages/js-host/src/grants/standard.generated.ts": generateBindings(
     program,
     { grantsModule: "./operations.js" },

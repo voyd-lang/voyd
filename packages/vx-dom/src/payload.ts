@@ -4,6 +4,32 @@ import type { VxRenderFrame } from "./types.js";
 /** Markers cannot collide with Voyd field identifiers. Typed messages can
  * contain data that JSON would otherwise erase, coerce or reject. */
 export function encodeHydrationData(frame: VxRenderFrame): string {
+  return encodeValue(frame);
+}
+
+export type VxSeed = { version: number; value: unknown };
+
+export function encodeVxSeed(seed: VxSeed): string {
+  return encodeValue(decodeVxSeed(seed));
+}
+
+export function decodeVxSeed(input: VxSeed | string): VxSeed {
+  const seed =
+    typeof input === "string"
+      ? (JSON.parse(input, decodeValue) as VxSeed)
+      : input;
+  if (
+    !seed ||
+    !Number.isSafeInteger(seed.version) ||
+    seed.version < 1 ||
+    !Object.hasOwn(seed, "value") ||
+    seed.value === undefined
+  )
+    throw new TypeError("Invalid VX application seed");
+  return { version: seed.version, value: seed.value };
+}
+
+function encodeValue(frame: VxRenderFrame | VxSeed): string {
   return JSON.stringify(frame, (_name, value: unknown) => {
     if (typeof value === "bigint")
       return value > 0x7fff_ffff_ffff_ffffn

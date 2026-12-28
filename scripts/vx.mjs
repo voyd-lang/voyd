@@ -20,11 +20,9 @@ assert(start >= 0, "Missing std::vx generator marker");
 const events = new Map();
 for (const [event, tags] of Object.entries(eventTags)) {
   for (const tag of tags) {
-    assert(
-      !events.has(tag),
-      `Only one event per VX helper is supported on ${tag}`,
-    );
-    events.set(tag, event);
+    const list = events.get(tag) ?? [];
+    list.push(event);
+    events.set(tag, list);
   }
 }
 for (const tag of [...events.keys(), ...voidTags, ...additional.keys()]) {
@@ -49,43 +47,83 @@ if (process.argv.includes("--check")) {
     throw Error("Run npm run generate:vx to refresh std::vx");
 } else writeFileSync(file, generated);
 
+const wire = new URL("../packages/std/src/vx/wire.voyd", import.meta.url);
+const previous = readFileSync(wire, "utf8");
+const split = previous.indexOf(marker);
+assert(split >= 0, "Missing std::vx::wire generator marker");
+const variants = { String: "Text", i32: "Number", bool: "Flag" };
+const sparse = `${previous.slice(0, split)}${marker}
+
+fn encode_attrs(attrs: VxAttrs) -> Array<Attribute>
+  var items = Array<Attribute>()
+${[...attributeTypes]
+  .map(
+    ([name, type]) => `  match attrs.${name}
+    Some { value }: items.push(Attribute::${variants[type]} { name: "${name}", value })
+    None: void`,
+  )
+  .join("\n")}
+  items
+`;
+if (process.argv.includes("--check")) {
+  if (previous !== sparse)
+    throw Error("Run npm run generate:vx to refresh std::vx::wire");
+} else writeFileSync(wire, sparse);
+
 function field(name) {
   return `${name}?: ${attributeTypes.get(name)}`;
+}
+
+function groups(fields) {
+  const lines = [];
+  for (let i = 0; i < fields.length; i += 4)
+    lines.push(fields.slice(i, i + 4).join(", "));
+  return lines;
 }
 
 function element(tag) {
   const extra = additional.get(tag) ?? [];
   const names = [...common, ...extra];
-  const event = events.get(tag);
+  const listeners = events.get(tag) ?? [];
   const empty = voidTags.has(tag);
   const params = [
-    [...common].map(field).join(", "),
-    ...(extra.length ? [extra.map(field).join(", ")] : []),
-    ...(event ? [`on_${event}?: Msg`] : []),
+    ...groups([...common].map(field)),
+    ...groups(extra.map(field)),
+    ...groups(listeners.map((event) => `on_${event}?: Msg`)),
     empty ? "key?: String" : "key?: String, children: Array<Html<Msg>>",
   ];
-  const listener = event ? `, events: listen("${event}", on_${event})` : "";
-  verifyRenderer({ tag, names, event, empty });
+  const listener = listeners.length ? ", events: events" : "";
+  const bindings = listeners.length
+    ? "\n  var events = Array<VxEvent<Msg>>()\n" +
+      listeners
+        .map((name) => `  listen(~events, "${name}", on_${name})`)
+        .join("\n")
+    : "";
+  verifyRenderer({ tag, names, listeners, empty });
   return `/// Build the \`<${tag}>\` element.
 pub fn Html${tag[0].toUpperCase()}${tag.slice(1)}<Msg>({
   ${params.join(",\n  ")}
 }) -> Html<Msg>
-  let attrs = VxAttrs { ${names.join(", ")} }
+  let attrs = VxAttrs { ${names.join(", ")} }${bindings}
   element${empty ? "<Msg>" : ""}("${tag}", attrs: attrs, children: ${empty ? "[]" : "children"}, key: key${listener})`;
 }
 
 // Exercise normalization, including tag-specific validation, and rendering
 // with every generated parameter present.
-function verifyRenderer({ tag, names, event, empty }) {
+function verifyRenderer({ tag, names, listeners, empty }) {
   const samples = { String: "x", i32: 1, bool: true };
   const attrs = Object.fromEntries(
     names.map((name) => [
       name,
-      name === "type"
-        ? "button"
-        : name === "align"
-          ? "left"
-          : samples[attributeTypes.get(name)],
+      name === "style"
+        ? "color:red"
+        : name === "loading"
+          ? "lazy"
+          : name === "type"
+            ? "button"
+            : name === "align"
+              ? "left"
+              : samples[attributeTypes.get(name)],
     ]),
   );
   const html = renderNodeToString({
@@ -93,7 +131,7 @@ function verifyRenderer({ tag, names, event, empty }) {
     tag,
     attrs,
     children: [],
-    events: event ? [{ event, message: 1 }] : [],
+    events: listeners.map((event) => ({ event, message: 1 })),
   });
   assert.equal(html.endsWith(`</${tag}>`), !empty);
 }

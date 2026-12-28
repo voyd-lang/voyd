@@ -1,0 +1,54 @@
+//! A canvas display list uses CSS pixels. Each frame starts with fresh drawing state.
+
+use std::vx::browser::{ ElementRef, Status }
+
+pub union Draw
+  Save
+  Restore
+  Begin
+  Close
+  Move { x: f64, y: f64 }
+  Line { x: f64, y: f64 }
+  Arc { x: f64, y: f64, radius: f64, start: f64, end: f64, anticlockwise: bool }
+  ArcTo { x1: f64, y1: f64, x2: f64, y2: f64, radius: f64 }
+  Ellipse { x: f64, y: f64, radius_x: f64, radius_y: f64, rotation: f64, start: f64, end: f64, anticlockwise: bool }
+  Curve { x1: f64, y1: f64, x2: f64, y2: f64, x: f64, y: f64 }
+  Quadratic { x1: f64, y1: f64, x: f64, y: f64 }
+  Rect { x: f64, y: f64, width: f64, height: f64 }
+  Fill
+  Stroke
+  Clip
+  FillRect { x: f64, y: f64, width: f64, height: f64 }
+  StrokeRect { x: f64, y: f64, width: f64, height: f64 }
+  Clear { x: f64, y: f64, width: f64, height: f64 }
+  FillStyle { color: String }
+  StrokeStyle { color: String }
+  LineWidth { width: f64 }
+  LineCap { cap: String }
+  LineJoin { join: String }
+  Dash { segments: Array<f64> }
+  Alpha { value: f64 }
+  Composite { mode: String }
+  Translate { x: f64, y: f64 }
+  Rotate { radians: f64 }
+  Scale { x: f64, y: f64 }
+  Transform { a: f64, b: f64, c: f64, d: f64, e: f64, f: f64 }
+  ResetTransform
+  Font { font: String }
+  Align { align: String, baseline: String }
+  Text { text: String, x: f64, y: f64 }
+  StrokeText { text: String, x: f64, y: f64 }
+
+pub obj Drawing { version: i32, width: i32, height: i32, commands: Array<Draw> }
+pub obj Metrics { width: f64, ascent: f64, descent: f64 }
+
+@capability(id: "voyd.std.vx.canvas")
+pub trait Canvas
+  @operation(id: "voyd.std.vx.canvas.paint")
+  fn paint(self, target: ElementRef, frame: Drawing) -> Status
+  @operation(id: "voyd.std.vx.canvas.measure")
+  fn measure(self, font: String, text: String) -> Result<Metrics, String>
+
+/// Present a complete frame. A rejected drawing leaves the last frame intact.
+pub fn draw(target: ElementRef, { width: i32, height: i32, commands: Array<Draw> }): Canvas -> Status
+  Canvas::paint(target, Drawing { version: 1, width, height, commands })

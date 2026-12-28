@@ -9,6 +9,60 @@ import { renderVxToString } from "../server.js";
 import { button, element, text } from "./fixtures.js";
 
 describe("VX hydration and reconciliation", () => {
+  it("preserves early select edits, then follows the model through later renders", async () => {
+    const tree = element("select", {
+      attrs: { value: "one" },
+      children: [
+        element("option", { children: [text("one")] }),
+        element("optgroup", {
+          attrs: { label: "More" },
+          children: [
+            element("option", {
+              attrs: { value: "2" },
+              children: [text("two")],
+            }),
+          ],
+        }),
+      ],
+      events: [{ event: "change", message: "choose" }],
+    });
+    const { html, hydrationData } = await renderVxToString({ tree });
+    expect(html).toContain("<select><option selected>one</option>");
+    const container = document.createElement("main");
+    container.innerHTML = html;
+    const select = container.querySelector("select")!;
+    select.value = "2";
+    const dispatch = vi.fn();
+    const app = await hydrateVxApp({ container, hydrationData, dispatch });
+    await app.idle();
+    expect(select.value).toBe("2");
+    expect(dispatch).toHaveBeenCalledWith("choose", {
+      event: "change",
+      value: "2",
+      checked: false,
+    });
+    await app.render(tree);
+    expect(select.value).toBe("one");
+    app.dispose();
+  });
+
+  it("keeps portable event routing to the nearest enabled handler", () => {
+    const container = document.createElement("main");
+    const dispatch = vi.fn();
+    const renderer = createVxDomRenderer(container, { dispatch });
+    renderer.render(
+      element("div", {
+        events: [{ event: "click", message: "outer" }],
+        children: [button("inner", "inner")],
+      }),
+    );
+    container.querySelector("button")!.click();
+    expect(dispatch).toHaveBeenCalledExactlyOnceWith(
+      "inner",
+      expect.anything(),
+    );
+    renderer.dispose();
+  });
   it("retains server nodes and dispatches only the current typed message", async () => {
     const container = document.createElement("main");
     const { html, hydrationData } = await renderVxToString({
