@@ -78,6 +78,22 @@ const dialog = document.querySelector("dialog");
 const input = dialog.querySelector("input");
 const results = dialog.querySelector(".results");
 const entries = JSON.parse(document.querySelector("#index").content.textContent);
+// Inline code can name a public item or member. Respect explicit Markdown
+// links, and leave code blocks and names outside this reference alone.
+const symbols = new Map(entries);
+for (const code of document.querySelectorAll(".description code")) {
+  if (code.closest("pre, a, .row")) continue;
+  const name = code.textContent.split("<", 1)[0];
+  if (!name) continue;
+  const scope = code.closest(".page").dataset.path;
+  const href = symbols.get(scope + "::" + name) || symbols.get(name);
+  if (!href) continue;
+  const link = document.createElement("a");
+  link.href = href;
+  link.textContent = name;
+  code.replaceChildren(link, code.textContent.slice(name.length));
+}
+
 function search() {
   const query = input.value.trim().toLowerCase();
   results.replaceChildren();

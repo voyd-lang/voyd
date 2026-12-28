@@ -37,9 +37,19 @@ export function renderDocumentationSite({
         : "#module-" + position,
     ]),
   );
+  // Build destinations before formatting any signatures, including forward references.
+  const destinations = new Map<string, string>();
+  for (const mod of modules) {
+    const url = links.get(mod.id)!;
+    for (const item of mod.items) {
+      if (item.kind === "mod") continue;
+      const id = sectionId(url, item.kind) + "-" + anchorName(item.name);
+      destinations.set(mod.id + "::" + item.name, pageFile(url) + "#" + id);
+    }
+  }
   const index = Array.from(links);
   const sections = modules.map((mod, position) =>
-    renderModule({ mod, position, links, index }),
+    renderModule({ mod, position, links, destinations, index }),
   );
   const sidebar = modules
     .map(({ id }, position) => {
@@ -133,25 +143,46 @@ const groups = {
 const relativeName = (id: string, entry: string) =>
   id.startsWith(entry + "::") ? id.slice(entry.length + 2) : id;
 
+const pageFile = (url: string) => (url.startsWith("#") ? "" : url);
+const sectionId = (url: string, name: string) =>
+  url.startsWith("#") ? url.slice(1) + "-" + name : name;
+
 function renderModule({
   mod,
   position,
   links,
+  destinations,
   index,
 }: {
   mod: ModuleDocumentationSection;
   position: number;
   links: Map<string, string>;
+  destinations: Map<string, string>;
   index: [string, string][];
 }) {
   const base = "module-" + position;
   const url = links.get(mod.id)!;
-  const file = url.startsWith("#") ? "" : url;
+  const file = pageFile(url);
 
   const toc: string[] = [];
   function link(id: string, name: string, level: string) {
     toc.push(`<a href="#${id}" class="${level}">${escape(name)}</a>`);
   }
+  // A module can document a shared type parameter with a Markdown heading.
+  const topics = new Map<string, string>();
+  const introduction = description(mod.documentation).replace(
+    /<h2>([\p{L}_][\p{L}\p{N}_]*)<\/h2>/gu,
+    (heading, name: string) => {
+      if (topics.has(name)) return heading;
+      const id = sectionId(url, "doc-" + anchorName(name));
+      topics.set(name, "#" + id);
+      link(id, name, "group");
+      index.push([mod.id + " · " + name, file + "#" + id]);
+      return `<h2 id="${id}">${escape(name)}</h2>`;
+    },
+  );
+  const renderMember = (item: DocumentationMember) =>
+    member(item, destinations, topics);
   const title =
     !position && mod.id === "std" ? "Standard library" : escape(mod.id);
   function declaration(group: string, overloads: DocumentationItem[]) {
@@ -171,17 +202,17 @@ function renderModule({
       const anchor = id + "-" + anchorName(memberName);
       link(anchor, memberName, "member");
       index.push([qualified + "." + memberName, file + "#" + anchor]);
-      return `<section id="${anchor}"><h4>${permalink(anchor, memberName)}</h4>${entries.map(member).join("")}</section>`;
+      return `<section id="${anchor}"><h4>${permalink(anchor, memberName)}</h4>${entries.map(renderMember).join("")}</section>`;
     });
     if (members.size) toc.push("</div>");
     return `<article id="${id}"><h3>${permalink(id, name)}</h3>
-      ${overloads.map(member).join("")}${details.join("")}</article>`;
+      ${overloads.map(renderMember).join("")}${details.join("")}</article>`;
   }
   const body = Object.entries(groups)
     .map(([kind, label]) => {
       const items = mod.items.filter((item) => item.kind === kind);
       if (!items.length) return "";
-      const group = file ? kind : base + "-" + kind;
+      const group = sectionId(url, kind);
       link(group, label, "group");
       const entries = Array.from(
         Map.groupBy(items, (item) => item.name).values(),
@@ -195,10 +226,10 @@ function renderModule({
     position && links.has(parent)
       ? `<a href="${escape(links.get(parent)!)}">${escape(parent)}</a> ${icon("arrow")} Module`
       : `${icon("cube")} ${escape(mod.id)}`;
-  return `<div class="page" id="${base}">
+  return `<div class="page" id="${base}" data-path="${escape(mod.id)}">
     <div class="content">
       <div class="intro">${position ? "" : orbit}<div class="path">${path}</div>
-      <h1>${title}</h1>${description(mod.documentation)}</div>
+      <h1>${title}</h1>${introduction}</div>
       ${body}
     </div>
     ${
@@ -224,33 +255,52 @@ function moduleRow(
   parent: string,
   links: Map<string, string>,
 ) {
-  const child = links.get(parent + "::" + item.name);
+  const child = links.get(
+    item.references?.[0]?.target ?? parent + "::" + item.name,
+  );
   const name = escape(item.name);
   const title = child ? `<a href="${escape(child)}">${name}</a>` : name;
   return `<div class="row"><span class="tile">${icon("cube")}</span>
-    <div><strong>${title}</strong>${description(item.documentation)}</div>
+    <div><strong>${title}</strong>${description(item.documentation?.split(/\n## /, 1)[0])}</div>
     ${child ? icon("arrow") : ""}</div>`;
 }
 
 const permalink = (id: string, name: string) =>
   `<a href="#${id}">${escape(name)}${icon("link")}</a>`;
 
-function member(item: DocumentationMember) {
+function member(
+  item: DocumentationMember,
+  destinations: Map<string, string>,
+  topics: Map<string, string>,
+) {
   const parameters = item.parameterDocs?.map(
     ({ name, documentation }) =>
       `<dt><code>${escape(name)}</code></dt><dd>${description(documentation)}</dd>`,
   );
-  const signature = escape(item.signature).replace(
+  let signature = "";
+  let offset = 0;
+  for (const { start, end, target } of item.references ?? []) {
+    const name = item.signature.slice(start, end);
+    const href = target ? destinations.get(target) : topics.get(name);
+    if (!href) continue;
+    signature += highlight(item.signature.slice(offset, start));
+    signature += `<a href="${escape(href)}" title="${escape(target ?? "Type parameter " + name)}">${escape(name)}</a>`;
+    offset = end;
+  }
+  signature += highlight(item.signature.slice(offset));
+  return `<pre><code>${signature}</code></pre>
+    ${description(item.documentation)}
+    ${parameters?.length ? `<dl>${parameters.join("")}</dl>` : ""}`;
+}
+
+const highlight = (text: string) =>
+  escape(text).replace(
     /\b(pub|fn|obj|impl|type|trait|let|union|for|self|[A-Z]\w*|[iuf]\d+|bool|void)\b/g,
     (token) =>
       /^[A-Z]|^[iuf]\d|^bool$|^void$/.test(token)
         ? `<b>${token}</b>`
         : `<em>${token}</em>`,
   );
-  return `<pre><code>${signature}</code></pre>
-    ${description(item.documentation)}
-    ${parameters?.length ? `<dl>${parameters.join("")}</dl>` : ""}`;
-}
 
 const description = (text: string | undefined): string =>
   text ? `<div class="description">${micromark(text)}</div>` : "";

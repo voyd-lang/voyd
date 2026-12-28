@@ -98,6 +98,11 @@ article section { padding-bottom: 0; margin-top: 1.4rem; border: none; border-to
 .description > :last-child { margin-bottom: 0 }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 1rem; border: 1px solid var(--line); border-radius: .65rem; margin: .8rem 0; background: var(--soft) }
 code { font: .91rem/1.65 var(--mono) }
+code a { color: var(--type); text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 42%, transparent); text-underline-offset: .2em }
+code a:hover, code a:focus-visible { color: var(--accent); text-decoration-color: currentColor }
+.intro .description h2 { font: 600 1.15rem/1.4 var(--mono); color: var(--ink); margin: 1.6rem 0 .5rem }
+.intro .description h2:target { color: var(--accent) }
+.intro .description h2 + p { margin-top: 0 }
 code b { color: var(--type); font-weight: 500 }
 code em { color: var(--accent); font-style: normal }
 :not(pre) > code { color: var(--accent); background: var(--soft); padding: .1em .25em; border-radius: .25rem }

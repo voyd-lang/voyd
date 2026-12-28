@@ -22,15 +22,7 @@ export function documentationOf({
         id,
         documentation: doc || undefined,
         items: items.map(({ declaration, members }) => {
-          const { name, kind, signature, doc } = declaration;
-          if (kind === "mod")
-            return {
-              name,
-              kind,
-              signature,
-              members: [],
-              documentation: doc || undefined,
-            };
+          const { name, kind } = declaration;
           return {
             name,
             kind,
@@ -51,6 +43,7 @@ type Member = {
   name: string;
   signature: string;
   doc: string;
+  references?: DocumentationMember["references"];
   params: NonNullable<DocumentationMember["parameterDocs"]>;
 };
 export type Documentation = {
@@ -66,9 +59,16 @@ export type Documentation = {
   }[];
 };
 
-function details({ kind, signature, doc, params }: Member) {
+function details({ kind, signature, doc, params, references }: Member) {
   return {
     signature,
+    references: references?.length
+      ? references.map(({ start, end, target }) => ({
+          start,
+          end,
+          target: target || undefined,
+        }))
+      : undefined,
     documentation: doc || undefined,
     parameterDocs: kind === "fn" ? params : undefined,
   };

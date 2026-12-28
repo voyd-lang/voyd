@@ -126,6 +126,12 @@ async function checkReference(page) {
   await contents.getByRole("link", { name: "Functions", exact: true }).click();
   await page.waitForURL("**#fn");
   assert.equal(await contents.getByRole("link").count(), 0);
+  const signature = page.locator("#fn-render_static pre");
+  await signature.getByRole("link", { name: "Msg" }).first().click();
+  await page.waitForURL("**#doc-Msg");
+  await page.getByRole("heading", { name: "Msg", exact: true }).waitFor();
+  await signature.getByRole("link", { name: "Result" }).click();
+  await page.waitForURL("**/index.result.html#alias-Result");
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto("docs/");
   await page.getByRole("link", { name: "Std Docs" }).click();

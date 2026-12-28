@@ -38,6 +38,10 @@ directory for releases so removed modules do not leave old pages behind.
 
 Press `/` to search modules and symbols. Use **On this page** to jump to
 a declaration or member. Its heading links directly to that section.
+Click an underlined type in a signature to open its public declaration.
+To explain a shared type parameter, add a matching level-two heading
+such as `//! ## Msg` to the module comment. Uses of the parameter in
+that module link to the explanation.
 For a single machine-readable file, use `voyd doc src --format json`.
 
 ## Explain generated costs

@@ -35,6 +35,8 @@ pub union Event
 pub mod rules
   //! Scoring rules
   pub let bonus = 1
+  pub fn points(score: super::Score) -> i32 = score.value
+  pub fn identity<Score>(score: Score) -> Score = score
   impl String
     fn score(self) -> i32 = 0
     priv fn secret(self) -> i32 = 0
@@ -98,7 +100,7 @@ pub fn internal_use() -> i32 = 9`,
     expect(content).toContain('href="./score%20board.rules.html"');
     expect(content).not.toContain('id="impl-String-score"');
     expect(rules).toContain('href="./score%20board.html"');
-    expect(rules).toContain('<h1>scoreboard::rules</h1>');
+    expect(rules).toContain("<h1>scoreboard::rules</h1>");
     expect(rules).toContain('aria-label="On this page"');
     expect(rules).toContain('href="#impl-String-score"');
     expect(rules).toContain('id="impl-String-score"');
@@ -106,6 +108,24 @@ pub fn internal_use() -> i32 = 9`,
     const portable = renderDocumentationHtml({ model });
     expect(portable).toContain('href="#module-1"');
     expect(portable).toContain('id="module-1-impl-String-score"');
+    // The pinned compiler predates signature references.
+    if (compiler === undefined) {
+      const items = model.modules[1]!.items;
+      const points = items.find((item) => item.name === "points")!;
+      const [ref] = points.references!;
+      expect(points.signature.slice(ref.start, ref.end)).toBe("super::Score");
+      expect(ref.target).toBe("scoreboard::Score");
+      expect(rules).toContain('href="./score%20board.html#object-Score"');
+      expect(portable).toContain(
+        'href="#module-0-object-Score" title="scoreboard::Score"',
+      );
+      const identity = items.find((item) => item.name === "identity")!;
+      expect(identity.references?.map((r) => r.target)).toEqual([
+        undefined,
+        undefined,
+        undefined,
+      ]);
+    }
     expect(content).toContain("<strong>counter</strong>");
     expect(content).toContain("&lt;script&gt;");
     expect(content + rules + portable).not.toMatch(
