@@ -9,6 +9,7 @@ use src::context::{
 }
 use src::contracts::{ check_bounds, visibility }
 use src::data::{ check_data, is_codec }
+use src::declarations::abstract_scope
 use src::diagnostics::DiagnosticCode
 use src::dispatch::{ convert_value, dispatch }
 use src::flow::{ declared, forget }
@@ -17,7 +18,7 @@ use src::ids::{ declaration_id, function_id }
 use src::inference::{ has_unknown, infer_from }
 use src::kinds::{ DeclKind, ExprKind, InstructionKind }
 use src::modules::declarations
-use src::names::{ base_name, has_base, numeric, row_spec, type_args }
+use src::names::{ base_name, has_base, includes_type, numeric, row_spec, type_args }
 use src::numbers::number_parts
 use src::operations::perform
 use src::places::{ Place, borrowed, check_field_store, live_place, overlaps, protect_arguments }
@@ -27,7 +28,7 @@ use src::semantics::{ check, checked_field }
 use src::shapes::shape
 use src::source::{ Span, has_name }
 use src::storage_requests::track_requests
-use src::tree::{ Decl, Expr, attribute }
+use src::tree::{ Decl, Expr, Parameter, attribute }
 use src::type_identity::same_type
 use src::type_text::type_text
 use src::types::{ fail, has_parameter, library_type, resolve_row, type_for }
@@ -67,6 +68,8 @@ pub fn apply(~w: World, ~b: Body, {
   let plain = signature is None and generics.is_empty() and bindings.is_empty()
   let target = if plain then: w.monomorphic[chosen.index] ?? -1 else: -1
   var inputs = Array<IR>(capacity: written.len())
+  var pending = Array<Pending>()
+  var stopped = false
   var loans = Array<Place>()
   var setup = Array<IR>()
   let group_index = pack?.index ?? -1
@@ -85,8 +88,9 @@ pub fn apply(~w: World, ~b: Body, {
       if w.types.diagnostics.len() > 0:
         return dead(span)
       if record.ty == "never":
-        setup.push(record)
-        return sequence(setup, span)
+        inputs.push(record)
+        stopped = true
+        break
       group_value = save(~b, ~setup, value: record)
       if i == written.len():
         break
@@ -136,27 +140,34 @@ pub fn apply(~w: World, ~b: Body, {
     if w.types.diagnostics.len() > 0:
       return dead(span)
     if value.ty == "never":
-      setup.extend(inputs)
-      setup.push(value)
-      return sequence(setup, span)
+      inputs.push(value)
+      stopped = true
+      break
     if infer:
       var actual = value.ty
       if param.optional and has_name(["Some", "Optional"], base_name(actual)):
         actual = type_args(actual).at(0)
       infer_from(~bindings, w.types, decl: d, raw: param.ty, actual: actual)
-      expected = type_for(~w.types, param.ty, module: d.module, span: param.span, bindings: bindings)
+      if not has_unknown(param.ty, generics, bindings: bindings):
+        expected = type_for(~w.types, param.ty, module: d.module, span: param.span, bindings: bindings)
+    var storage = value.ty
     if param.mutable:
-      var storage = value.ty
       let root = if item.kind is ExprKind::Loan then: item.items.at(0) else: item
       if root.kind is ExprKind::Name:
         let slot = binding(b, root.name)
         if slot >= 0:
           storage = declared(b, b.vars.at(slot))
           forget(~b, w.types, index: slot)
-      if expected != "" and not same_type(w.types, storage, other: expected):
-        fail(~w.types, span, code: DiagnosticCode::Access {},
-          message: "Mutable storage has type " + type_text(value.ty) + ", expected " + type_text(expected))
+    // A single variant only constrains its own payload. Stage the value
+    // or loan now, but check its conversion after later arguments contribute.
+    if infer and expected == "":
+      pending.push(Pending { pos, storage })
+    else:
+      value = convert_argument(~w, ~b, value: value, param: param, expected: expected,
+        decl: d, storage: storage, span: span)
+      if w.types.diagnostics.len() > 0:
         return dead(span)
+    if param.mutable:
       let original = value
       check_field_store(~w, value)
       let place = borrowed(b, value)
@@ -171,17 +182,6 @@ pub fn apply(~w: World, ~b: Body, {
       if value.ty != "$place":
         fail(~w.types, item.span, code: DiagnosticCode::Access {}, message: "Mutable argument requires writable storage")
         return dead(span)
-    else:
-      if param.optional and has_name(["Some", "None", "Optional"], base_name(value.ty)):
-        let optional = library_type(~w.types, "Optional", args: [expected], span: span)
-        value = convert_value(~w, ~b, value: value, expected: optional)
-      else:
-        value = convert_value(~w, ~b, value: value, expected: expected)
-        if param.optional:
-          value = wrap_some(~w.types, value, ty: expected)
-      let unbounded = has_base(expected, "#fn") and row_spec(expected) == "" and has_name(generics, param.ty)
-      if unbounded and has_name(["Array", "FixedArray", "Dict", "Ref"], base_name(d.owner)):
-        value.limit = "#row"
     if reorder or (i == 0 and d.result == "~self"):
       value = save(~b, ~setup, value: value)
     inputs.push(value)
@@ -190,13 +190,44 @@ pub fn apply(~w: World, ~b: Body, {
     infer_from(~bindings, w.types, decl: d, raw: d.result, actual: want)
   if bindings.len() < generics.len():
     bindings = infer_bounds(w.types, d, bindings: bindings)
+  var scope = bindings
+  for name in generics:
+    if not bindings.contains(name):
+      if stopped and pending.is_empty():
+        break
+      if probe:
+        // The result context belongs to the winner. Check the supplied
+        // arguments against abstract parameters while testing a candidate.
+        if not pending.is_empty():
+          scope = abstract_scope(~w.types, d, index: chosen.index, fixed: bindings)
+        break
+      var message = "Cannot infer type argument " + name + " for " + d.name
+      if dot and not request and includes_type(params.at(0).ty, name):
+        message += ". Annotate the receiver with its full type"
+      else:
+        message += ". Supply explicit type arguments"
+      fail(~w.types, span, message: message)
+      return dead(span)
+  for deferred in pending:
+    let param = params.at(deferred.pos)
+    let index = chosen.positions.at(deferred.pos)
+    let expected = type_for(~w.types, param.ty, module: d.module, span: param.span, bindings: scope)
+    var converted = convert_argument(~w, ~b, value: inputs.at(index), param: param, expected: expected,
+      decl: d, storage: deferred.storage, span: span)
+    if w.types.diagnostics.len() > 0:
+      return dead(span)
+    // Defaults read staged arguments by slot, including adapted callbacks.
+    if reorder and not (converted.kind is InstructionKind::Load):
+      converted = save(~b, ~setup, value: converted)
+    inputs[index] = converted
+  // A non-returning argument prevents the call, but earlier arguments
+  // still need their conversions checked.
+  if stopped:
+    setup.extend(inputs)
+    return sequence(setup, span)
   if probe:
     check_bounds(~w.types, d, span: span, bindings: bindings)
     return unit(span)
-  for name in generics:
-    if not bindings.contains(name):
-      fail(~w.types, span, message: "Cannot infer type argument " + name + " for " + d.name)
-      return dead(span)
   for loan in loans:
     live_place(~w.types, b, path: loan)
   check_bounds(~w.types, d, span: span, bindings: bindings)
@@ -287,6 +318,27 @@ pub fn apply(~w: World, ~b: Body, {
     setup.push(args.at(0))
     return read_place(sequence(setup, span), first.ty)
   sequence(setup, span)
+
+obj Pending { pos: i32, storage: String }
+
+fn convert_argument(~w: World, ~b: Body, {
+  value: IR, param: Parameter, expected: String, decl: Decl, storage: String, span: Span
+}) -> IR
+  if param.mutable:
+    if expected != "" and not same_type(w.types, storage, other: expected):
+      fail(~w.types, span, code: DiagnosticCode::Access {},
+        message: "Mutable storage has type " + type_text(storage) + ", expected " + type_text(expected))
+    return value
+  if param.optional and has_name(["Some", "None", "Optional"], base_name(value.ty)):
+    let optional = library_type(~w.types, "Optional", args: [expected], span: span)
+    return convert_value(~w, ~b, value: value, expected: optional)
+  var converted = convert_value(~w, ~b, value: value, expected: expected)
+  if param.optional:
+    converted = wrap_some(~w.types, converted, ty: expected)
+  let unbounded = has_base(expected, "#fn") and row_spec(expected) == "" and has_name(decl.generics.names, param.ty)
+  if unbounded and has_name(["Array", "FixedArray", "Dict", "Ref"], base_name(decl.owner)):
+    converted.limit = "#row"
+  converted
 
 pub fn builtin(op: String, span: Span, { ty: String, args: Array<IR> }) -> IR
   if has_name(["abs", "ceil", "floor", "trunc", "nearest", "sqrt"], op):
