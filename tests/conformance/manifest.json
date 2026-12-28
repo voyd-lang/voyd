@@ -20,7 +20,7 @@
         },
         {
           "id": "runtime.derivations.generic-messages",
-          "title": "generic methods forward optional payloads and empty variants",
+          "title": "generic methods forward optional payloads, labeled records with local types and empty variants",
           "entryName": "generic_messages",
           "expect": {
             "kind": "equals",

@@ -106,14 +106,19 @@ fn metadata_text() -> String
 union Update<A>
   Reset
   Set { value?: A }
+  Apply { row: { note: Note, amount: A } }
 
 pub fn generic_messages() -> i32
   let sum = Ref(0)
   try
     Update<i32>::reset()
-    Update<i32>::set(value: 42)
+    Update<i32>::apply(row: { note: Note { id: 1, title: "x" }, amount: 2 })
+    Update<i32>::set(value: 39)
     Update<i32>::set()
   Post<Update<i32>>::send(tail, message):
+    if message is Apply:
+      sum.update() do(~n):
+        n += message.row.note.id + message.row.amount
     if message is Set:
       sum.update() do(~n):
         n += message.value ?? 0
