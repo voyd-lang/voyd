@@ -13,7 +13,7 @@ use src::lexer::{ Token, lex }
 use src::loader::LoadedGraph
 use src::modules::Graph
 use src::names::{ base_name, primitive }
-use src::observations::{ Choices, Inferred, LocalInfo, Trace, members }
+use src::observations::{ Choices, Inferred, InferredEffects, LocalInfo, Trace, members }
 use src::revisions::Revision
 use src::source::{ Diagnostic, SourceFile, Span, origin }
 use src::tree::Decl
@@ -22,7 +22,7 @@ use src::type_text::type_text
 pub obj Index {
   delta: bool, reuse: bool, diagnostics: Array<Diagnostic>, files: Array<Sheet>,
   bindings: Array<Binding>, references: Array<Reference>, fields: Array<StructuralField>,
-  locals: Array<LocalInfo>, inferred: Array<Inferred>, choices: Choices
+  locals: Array<LocalInfo>, inferred: Array<Inferred>, rows: Array<InferredEffects>, choices: Choices
 }
 
 pub obj Sheet {
@@ -57,7 +57,7 @@ pub fn editor_index(loaded: LoadedGraph, update: Update, { delta: bool, changes:
   var choices = members(trace, success: valid)
   var result = Index {
     delta, reuse, diagnostics: public_diagnostics(checked.diagnostics), files: [], bindings: [],
-    locals: [], references: [], inferred: [], fields: [], choices
+    locals: [], references: [], inferred: [], rows: [], fields: [], choices
   }
   var sites = Sites {
     records: empty_records(), tokens: Dict<String, Array<Token>>(), parameters: Set<Span>()
@@ -129,6 +129,7 @@ pub fn editor_index(loaded: LoadedGraph, update: Update, { delta: bool, changes:
   result.choices = choices
   result.references = refs.items
   result.inferred = trace.inferred
+  result.rows = trace.rows
   result.fields = sites.records.fields
   result
 

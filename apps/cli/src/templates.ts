@@ -1,4 +1,5 @@
 import { staticFiles } from "./static-template.js";
+import { vxInstructions } from "./vx-template.js";
 
 const consoleSource = `fn greeting(name: String) -> String
   "Hello, \${name}!"
@@ -44,11 +45,11 @@ pub union Msg
   Reset
 
 pub fn view(n: i32) -> Html<Msg>
-  <main>
+  <main class="prose mx-auto mt-24 px-6">
     <h1>Counter</h1>
-    <p>{"\${n}"}</p>
-    <button on_click={Msg::Increment {}}>Add one</button>
-    <button on_click={Msg::Reset {}}>Reset</button>
+    <p class="text-5xl tabular-nums">{"\${n}"}</p>
+    <button class="rounded-lg bg-teal-700 px-4 py-2 text-white hover:bg-teal-800" on_click={Msg::Increment {}}>Add one</button>
+    <button class="ml-2 rounded-lg border px-4 py-2" on_click={Msg::Reset {}}>Reset</button>
   </main>
 
 pub fn update(n: i32, msg: Msg) -> i32
@@ -88,11 +89,7 @@ const index = `<!doctype html>
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <link rel="icon" href="data:,">
     <title>Voyd counter</title>
-    <style>
-      body { font: 1.1rem system-ui; max-width: 32rem; margin: 12vh auto; padding: 1rem; }
-      p { font-size: 3rem; font-variant-numeric: tabular-nums; }
-      button { font: inherit; padding: .5rem 1rem; margin-right: .5rem; }
-    </style>
+    <link rel="stylesheet" href="style.css">
   </head>
   <body>
     <div id="app"></div>
@@ -133,16 +130,14 @@ export const templates = {
       preview: "vite preview",
     }),
     instructions:
-      "Recompile after editing src/main.voyd with npm run compile. Build the browser app with npm run build.",
+      "Build the browser app with npm run build.\n" + vxInstructions,
   },
   "vx-static": {
     files: staticFiles,
     scripts: (cli: string, checkout: boolean) => ({
       compile: `${cli} build src --opt --out app.wasm`,
-      build: checkout
-        ? "npm run compile && node --conditions=voyd-source --import tsx render.mjs"
-        : "npm run compile && node render.mjs",
-      dev: "npm run build && vite preview",
+      build: `npm run compile && node ${checkout ? "--conditions=voyd-source --import tsx " : ""}render.mjs`,
+      dev: "npm run build -- --dev && vite",
       preview: "vite preview",
     }),
     instructions: `
@@ -150,20 +145,11 @@ Edit the posts in \`src/main.voyd\`. The \`pages()\` function returns a title, f
 Use lowercase letters, digits and hyphens before \`.html\`. Keep one \`index.html\` page.
 
 Run \`npm run build\` after edits. The build runs Voyd once, renders the views into the HTML shell and copies \`public/\` into a fresh \`dist/\`.
-Open \`dist/index.html\` directly or use \`npm run preview\`. Deploy only \`dist/\`. The pages work without JavaScript or Wasm.`,
+Open \`dist/index.html\` directly or use \`npm run preview\`. Deploy only \`dist/\`. The pages work without JavaScript or Wasm.
+${vxInstructions}`,
   },
 };
 
 /** In a checkout npm must link the workspace packages. Copying them would
  * make npm fetch their transitive Voyd dependencies from the registry. */
-export const checkoutFiles = (template: keyof typeof templates) => ({
-  ".npmrc": "install-links=false\n",
-  ...(template === "vx-spa" && {
-    "vite.config.js": `import { defaultClientConditions, defineConfig } from "vite";
-
-export default defineConfig({
-  resolve: { conditions: [...defaultClientConditions, "voyd-source"] },
-});
-`,
-  }),
-});
+export const checkoutFiles = { ".npmrc": "install-links=false\n" };

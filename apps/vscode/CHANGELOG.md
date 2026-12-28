@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Make a function's inferred effects explicit from the Refactor menu or a
+  quick fix on a missing export annotation.
 - Analyze open Voyd files and their imports with the redesigned compiler.
 - Follow module aliases, union variants and trait operations to their declarations.
 - Offer completions while a member expression is unfinished.
