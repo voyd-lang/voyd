@@ -1,15 +1,15 @@
 export const styles = `
 :root {
   color-scheme: light dark;
-  --ink: light-dark(#19182a, #f1efff);
-  --text: light-dark(#48495d, #c8c6da);
-  --dim: light-dark(#6b6c80, #aaa7bf);
-  --line: light-dark(#e6e6ef, #343244);
-  --paper: light-dark(#fff, #161521);
-  --soft: light-dark(#f8f8fc, #1e1c2b);
-  --accent: light-dark(#6440cd, #b59bff);
-  --tint: light-dark(#f0ecff, #35295a);
-  --type: light-dark(#00756e, #7cdbcc);
+  --ink: light-dark(#111f35, #e9f2ff);
+  --text: light-dark(#394d68, #c4d3eb);
+  --dim: light-dark(#586c86, #98acc9);
+  --line: light-dark(#dce4ed, #283951);
+  --paper: light-dark(#fff, #0d1625);
+  --soft: light-dark(#f2f6fb, #152237);
+  --accent: light-dark(#1b56bb, #89bbff);
+  --tint: light-dark(#e4eeff, #192f53);
+  --type: light-dark(#016778, #70dcd7);
   --bar: 4rem;
   --top: var(--bar);
   --gap: clamp(1.75rem, 4vw, 4.25rem);

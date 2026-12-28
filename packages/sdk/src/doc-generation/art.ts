@@ -14,10 +14,11 @@ const paths = {
 };
 
 export const logo = `<svg aria-hidden="true" width="34" height="34" viewBox="0 0 32 32">
-<rect width="32" height="32" rx="8" fill="#6949dc"/>
-<g transform="rotate(-25 16 16)" fill="white">
-<circle cx="16" cy="16" r="8.5"/><ellipse cx="16" cy="16" rx="14" ry="3.5"/>
-<path d="M9.5 16a6.5 6.5 0 0 1 13 0q-6.5 2-13 0" fill="#6949dc"/></g></svg>`;
+<rect width="32" height="32" rx="8" fill="var(--accent)"/>
+<g transform="rotate(-25 16 16)" fill="var(--paper)">
+<circle cx="16" cy="16" r="7.4" fill="none" stroke="var(--paper)" stroke-width="2"/>
+<path d="M2 16a14 3.6 0 0 0 28 0c0-1.4-2.5-2.5-7-3.2L22.4 16a6.4 1 0 0 1-12.8 0L9 12.8C4.5 13.5 2 14.6 2 16Z"/>
+</g></svg>`;
 
 // A wireframe orbit for the package overview, drawn entirely offline.
 export const orbit = `<svg aria-hidden="true" class="orbit" viewBox="0 0 250 180">
