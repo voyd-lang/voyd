@@ -70,11 +70,7 @@ async fn main() -> Result<()> {
 
     // The closed self-build has no capabilities, including source reads.
     let mut files = Vec::new();
-    read_sources(
-        Path::new("packages/compiler/selfhost/src"),
-        "/src",
-        &mut files,
-    )?;
+    read_sources(Path::new("packages/compiler/src"), "/src", &mut files)?;
     let request = json!({
         "entry": "/src/compiler.voyd", "root": "/src", "files": files,
         "packages": [], "include_tests": false, "optimize": true,

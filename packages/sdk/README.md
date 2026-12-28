@@ -69,7 +69,7 @@ Both loaders accept builds with `optimizationLevel`. An explicit level takes pre
 
 In the self-hosted SDK, Node and browser builds load [Binaryen on demand](src/selfhost/post-link.ts) for release builds or Wasm text inspection. The optimizer works on the fully linked module. It preserves the public ABI and rebuilds source locations for the final instruction offsets. `wasm`, `wasmText`, `module`, `run` and `measure` all refer to that final build.
 
-The [checkout bootstrap](../compiler/selfhost/seed/README.md) uses a versioned Voyd seed. Packaged builds include a `build.json` manifest. Node verifies the compiler and runtime hashes before loading those files. When selecting an explicit standalone compiler path, an adjacent manifest is binding. If there is no manifest, supply trusted matching assets. A seed used to bootstrap a checkout always requires its complete manifest and both runtime objects.
+The [checkout bootstrap](../compiler/seed/README.md) uses a versioned Voyd seed. Packaged builds include a `build.json` manifest. Node verifies the compiler and runtime hashes before loading those files. When selecting an explicit standalone compiler path, an adjacent manifest is binding. If there is no manifest, supply trusted matching assets. A seed used to bootstrap a checkout always requires its complete manifest and both runtime objects.
 
 To reproduce the installed compiler in Node, import the exact virtual source tree as SDK compile options. This input selects `"voyd"` so the rebuild uses only the compiler and its matching runtime. It is separate from the Wasm assets and loads only when requested.
 
@@ -90,7 +90,7 @@ For a trusted local stage, pass its Wasm path to `loadSelfHostedCompiler(path)`.
 
 Use `await sdk.check(options)` to get the declaration index, sources and diagnostics without generating Wasm or transferring the recursive program view. Use `await sdk.analyze(options)` when you need the checked instructions and public host contracts. On older compilers the SDK uses the inspection entry for checks.
 
-Keep one SDK instance to reuse the decoded runtime, parsed declarations, resolved signatures and independent checked bodies. Each call uses the current sources and probes disk-backed candidates again. The [compiler session](../compiler/selfhost/README.md#incremental-projects) can also reuse a closed workspace's bindings and relink an isolated edit. A failed check evicts its semantic state. A syntax error leaves the previous valid parse available for repair. Consecutive successful builds can share frozen declaration indexes for unchanged files and frozen declaration entries outside the edited region.
+Keep one SDK instance to reuse the decoded runtime, parsed declarations, resolved signatures and independent checked bodies. Each call uses the current sources and probes disk-backed candidates again. The [compiler session](../compiler/IMPLEMENTATION.md#incremental-projects) can also reuse a closed workspace's bindings and relink an isolated edit. A failed check evicts its semantic state. A syntax error leaves the previous valid parse available for repair. Consecutive successful builds can share frozen declaration indexes for unchanged files and frozen declaration entries outside the edited region.
 
 In release mode the SDK keeps one previous Binaryen input and output. A byte-for-byte match of the entire newly linked module, including its metadata and source map, lets the SDK return a fresh copy of the optimized bytes. A request for Wasm text always runs Binaryen.
 

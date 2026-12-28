@@ -17,7 +17,7 @@ it("reports source resolution failures without publishing a partial module", asy
 
 // Keep the trusted-stage override on a different compiler build.
 const compilerPath = fileURLToPath(
-  new URL("../../../compiler/selfhost/seed/v1/compiler.wasm", import.meta.url),
+  new URL("../../../compiler/seed/v1/compiler.wasm", import.meta.url),
 );
 it.each([undefined, compilerPath])(
   "documents only reachable exports and public signatures with compiler %s",

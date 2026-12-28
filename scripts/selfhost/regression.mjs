@@ -159,11 +159,19 @@ function git(...args) {
 function project(ref) {
   const temp = mkdtempSync(join(out, "project-"));
   try {
-    const tree = execFileSync(
-      "git",
-      ["archive", ref + ":packages/compiler/selfhost/src"],
-      { maxBuffer: 16 << 20 },
-    );
+    // Frozen workloads can predate the move. Older revisions also had
+    // a TypeScript src directory, so check for the Voyd entry itself.
+    const directory = git(
+      "ls-tree",
+      "--name-only",
+      ref,
+      "packages/compiler/src/compiler.voyd",
+    ).trim()
+      ? "packages/compiler/src"
+      : "packages/compiler/selfhost/src";
+    const tree = execFileSync("git", ["archive", ref + ":" + directory], {
+      maxBuffer: 16 << 20,
+    });
     execFileSync("tar", ["-xf", "-", "-C", temp], { input: tree });
     return compilerSources(temp);
   } finally {

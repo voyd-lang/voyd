@@ -34,7 +34,7 @@ export function validateRuntimeObjects(
 }
 
 // The first byte of voyd.runtime identifies the private linker format.
-// Bump alongside the shared layout in compiler/selfhost/src/runtime_schema.voyd
+// Bump alongside the shared layout in compiler/src/runtime_schema.voyd
 // when changing symbol conventions or the layout of the reflection image.
 export const runtimeObjectVersion = 2;
 

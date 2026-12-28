@@ -2,7 +2,7 @@
 
 On this machine, programs built in self-hosted release mode took **within 0.6% of the TypeScript seed's time** on all three in-process V8 workloads. The independent six-round bytecode comparison measured **1.2% more time on V8, 2.8% less on Wasmtime JIT and 3.4% less on Wasmtime AOT**. All measured storage and frame counters matched. These are measurements of specific workloads. The tests check results and counters without imposing a timing threshold.
 
-Building the full compiler through the SDK cost **10.3% more** in self-hosted release mode. The [bootstrap](../../../packages/compiler/selfhost/README.md) uses the Voyd-only level, which took 962 ms to build the same compiler and requires no optimizer in the host. An application can choose [either level](../../../packages/sdk/README.md#self-hosted-compiler).
+Building the full compiler through the SDK cost **10.3% more** in self-hosted release mode. The [bootstrap](../../../packages/compiler/IMPLEMENTATION.md) uses the Voyd-only level, which took 962 ms to build the same compiler and requires no optimizer in the host. An application can choose [either level](../../../packages/sdk/README.md#self-hosted-compiler).
 
 ## What was compared
 
