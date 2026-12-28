@@ -306,6 +306,12 @@
     "rationale": "Managed SDK runs exercise stable operation IDs, grants, real suspension, cancellation, child ownership and shared access release."
   },
   {
+    "file": "tests/integration/src/vx-managed.test.ts",
+    "owner": "cross-package-integration",
+    "disposition": "cross-package-integration",
+    "rationale": "Compiled VX applications exercise the Voyd runner and SDK host together, including cancellation, keyed lifetimes, task failure, hydration and worker cleanup."
+  },
+  {
     "file": "tests/integration/src/vx.test.ts",
     "owner": "cross-package-integration",
     "disposition": "cross-package-integration",

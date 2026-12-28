@@ -10,4 +10,5 @@ Start with the [language reference](../packages/reference/docs/language.md), [qu
 | Implementation | [Self-hosted compiler](../packages/compiler/IMPLEMENTATION.md), [compiler interface](../packages/compiler/README.md), [typed backend boundary](architecture/codegen-semantics-boundary.md), [host ABI](architecture/wasm-abi.md), [storage and measurements](architecture/runtime-values.md) |
 | Hosts and execution | [CLI and grants](../apps/cli/README.md), [JavaScript](../packages/js-host/README.md), [native Wasmtime](../native/README.md), [grants and isolation](../packages/sdk/README.md#host-grants-and-isolation) |
 | Engineering | [Decisions](architecture/decisions/README.md), [benchmarks](../apps/benchmarks/README.md), [recorded results](../apps/benchmarks/results/README.md) |
+| Proposals | [Restore VX as an Elm-inspired application framework](proposals/restore-vx.md) |
 | Verification | [Tests](testing/README.md), [reference coverage](testing/language-coverage.md), [release checks](release/publishing.md) |

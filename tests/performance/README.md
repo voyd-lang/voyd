@@ -8,6 +8,12 @@ Run `npm run -w @voyd-lang/performance-tests check:binaryen` in a separate proce
 
 The [application benchmarks](../../apps/benchmarks/README.md) measure HTTP and raytracing performance separately.
 
+## VX browser adapter
+
+Run `npm -w @voyd-lang/performance-tests run bench:vx`. One optimized program renders and reverses both a single button and 1,000 keyed buttons through the managed runner and the portable JavaScript-owned adapter. After two warm-ups it reports p50 and p95 for ten first renders and forty click-to-idle updates per mode and size. Compilation is excluded. The JSON byte count is a reproducible proxy for the presentation data, measured separately from latency. Happy DOM timings do not include browser layout, paint, networking or worker transfer.
+
+The script verifies node identity across reversals and checks 100 additional mount and disposal cycles for retained tasks, continuations, frames, listeners, subscriptions and queued input. Timings have no pass threshold.
+
 ## Storage and stack depth
 
 ```sh

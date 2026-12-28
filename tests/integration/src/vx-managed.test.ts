@@ -1,0 +1,414 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { type CompileSuccessResult, grant } from "@voyd-lang/sdk";
+import {
+  hydrateVxProgram,
+  mountVxProgram,
+  renderVxPage,
+  type MountedVxProgram,
+} from "@voyd-lang/vx-dom";
+import { Window } from "happy-dom";
+import { afterEach, expect, it, vi } from "vitest";
+import { sdk } from "../../sdk.js";
+
+const windows: Window[] = [];
+const programs = new Map<string, Promise<CompileSuccessResult<unknown>>>();
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await Promise.all(windows.splice(0).map((win) => win.happyDOM.close()));
+});
+
+function host() {
+  const win = new Window({ url: "https://vx.test/" });
+  windows.push(win);
+  const container = win.document.body as unknown as HTMLElement;
+  const edit = (input: HTMLInputElement, value: string) => {
+    input.value = value;
+    input.dispatchEvent(
+      new win.Event("input", { bubbles: true }) as unknown as Event,
+    );
+  };
+  return { win, container, edit };
+}
+
+async function compile(source: string, optimize = false) {
+  const result = await sdk.compile({ source, optimize });
+  if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
+  return result;
+}
+
+function example(name: string, optimize = false) {
+  const key = name + optimize;
+  if (!programs.has(key)) {
+    const path = join(
+      import.meta.dirname,
+      "../../../packages/reference/examples",
+      name + ".voyd",
+    );
+    programs.set(
+      key,
+      readFile(path, "utf8").then((source) => compile(source, optimize)),
+    );
+  }
+  return programs.get(key)!;
+}
+
+function controlledClock() {
+  const waits: Array<{ ms: number; signal?: AbortSignal; finish: () => void }> =
+    [];
+  return {
+    waits,
+    sleepMillis(ms: number, signal?: AbortSignal) {
+      // Intentionally ignore cancellation so old answers can arrive late.
+      return new Promise<void>((finish) => {
+        waits.push({ ms, signal, finish });
+      });
+    },
+  };
+}
+
+async function shutdown(app: MountedVxProgram) {
+  await app.dispose();
+  await app.dispose();
+  expect(app.stats()).toMatchObject({
+    activeTasks: 0,
+    pendingContinuations: 0,
+    queued: 0,
+    subscriptions: 0,
+    listeners: 0,
+    retainedFrames: 0,
+  });
+}
+
+for (const optimize of [false, true]) {
+  it(
+    "debounces search and cancels pending work on clear and dispose, optimized=" +
+      optimize,
+    async () => {
+      const program = await example("notes", optimize);
+      for (const isolation of [undefined, "worker"] as const) {
+        const { container, edit } = host();
+        const clock = controlledClock();
+        const app = mountVxProgram({
+          container,
+          program,
+          isolation,
+          clock,
+          services: ["time"],
+        });
+        await app.ready;
+        const input = container.querySelector("input")!;
+        edit(input, "G");
+        await vi.waitFor(() => expect(clock.waits).toHaveLength(1));
+        expect(container.textContent).toContain("Searching…");
+        expect(clock.waits[0].ms).toBe(300);
+        edit(input, "ferry");
+        await vi.waitFor(() => expect(clock.waits).toHaveLength(2));
+        expect(clock.waits[0].signal?.aborted).toBe(true);
+        clock.waits[1].finish();
+        await vi.waitFor(() =>
+          expect(container.textContent).toContain("First ferry"),
+        );
+        clock.waits[0].finish();
+        edit(input, "Garden");
+        await vi.waitFor(() => expect(clock.waits).toHaveLength(3));
+        container.querySelector("button")!.click();
+        await app.idle();
+        expect(clock.waits[2].signal?.aborted).toBe(true);
+        expect(input.value).toBe("");
+        expect(container.textContent).toContain("Try ferry");
+        edit(input, "Coffee");
+        await vi.waitFor(() => expect(clock.waits).toHaveLength(4));
+        await shutdown(app);
+        expect(clock.waits[3].signal?.aborted).toBe(true);
+        expect(container.innerHTML).toBe("");
+      }
+    },
+    15000,
+  );
+}
+
+it("uses the picker's captured input and button even when a newer edit removes the row", async () => {
+  const program = await example("picker");
+  const { container, edit } = host();
+  const app = mountVxProgram({ container, program, entryName: "start" });
+  await app.ready;
+  const input = container.querySelector("input")!;
+  const harbor = container.querySelectorAll("button")[2];
+  edit(input, "F");
+  harbor.click();
+  edit(input, "Fo");
+  await app.idle();
+  expect(container.querySelector("p")!.textContent).toBe("Selected: Harbor");
+  expect(container.querySelector("ul")!.textContent).toBe("Forest");
+  expect(input.value).toBe("Fo");
+  expect(app.stats()).toMatchObject({ frame: 4, retainedFrames: 1 });
+  await shutdown(app);
+});
+
+it("hydrates from a public seed, preserves early edits and rejects mismatched versions before mounting", async () => {
+  const program = await example("notes");
+  const { container } = host();
+  const seed = {
+    version: 1,
+    value: { query: "Coffee", results: ["</script> & Coffee"] },
+  };
+  const tree = await program.run({ entryName: "page", args: [seed.value] });
+  const { html, seedData } = renderVxPage({ tree, seed });
+  expect(html).toContain("&lt;/script&gt; &amp; Coffee");
+  expect(seedData).not.toContain("</script>");
+  expect(seedData).not.toContain("listeners");
+  container.innerHTML = html;
+  const input = container.querySelector("input")!;
+  input.value = "ferry";
+  const options = { container, program, seed: seedData };
+  expect(() => hydrateVxProgram({ ...options, version: 2 })).toThrow(/seed/);
+  expect(container.querySelector("input")).toBe(input);
+  const clock = controlledClock();
+  const mismatch = vi.fn();
+  const app = hydrateVxProgram({
+    ...options,
+    version: 1,
+    services: ["time"],
+    clock,
+    onHydrationMismatch: mismatch,
+  });
+  await app.idle();
+  expect(mismatch).not.toHaveBeenCalled();
+  expect(container.querySelector("input")).toBe(input);
+  expect(input.value).toBe("ferry");
+  await vi.waitFor(() => expect(clock.waits).toHaveLength(1));
+  clock.waits[0].finish();
+  await vi.waitFor(() =>
+    expect(container.textContent).toContain("First ferry"),
+  );
+  await shutdown(app);
+});
+
+it("keeps keyed children through reorder and gives a reopened editor a fresh lifetime", async () => {
+  const program = await example("editors");
+  const { container, edit } = host();
+  const clock = controlledClock();
+  const app = mountVxProgram({ container, program, services: ["time"], clock });
+  await app.ready;
+  const [reverse, toggle] = Array.from(container.querySelectorAll("button"));
+  const [a, b] = Array.from(container.querySelectorAll("input"));
+  edit(a, "first");
+  edit(b, "second");
+  reverse.click();
+  await app.idle();
+  await vi.waitFor(() => expect(clock.waits).toHaveLength(2));
+  expect(container.querySelector("input")).toBe(b);
+  expect(a.value).toBe("first");
+  expect(b.value).toBe("second");
+  expect(clock.waits.map((wait) => wait.signal?.aborted)).toEqual([
+    false,
+    false,
+  ]);
+  // All three events were captured on the same frame. The old A must
+  // not be allowed to write into a new A, even if its key is identical.
+  toggle.click();
+  toggle.click();
+  edit(a, "obsolete");
+  await app.idle();
+  expect(clock.waits[0].signal?.aborted).toBe(true);
+  expect(clock.waits[1].signal?.aborted).toBe(false);
+  expect(container.querySelector("input")).not.toBe(a);
+  expect(container.querySelector("input")!.value).toBe("");
+  clock.waits.forEach((wait) => wait.finish());
+  await vi.waitFor(() =>
+    expect(container.querySelectorAll("p")[1].textContent).toBe("second"),
+  );
+  expect(container.querySelector("p")!.textContent).toBe("");
+  expect(app.stats().retainedFrames).toBe(1);
+  await shutdown(app);
+});
+
+it("reuses an interval through ticks and applies focus after committing the enabled button", async () => {
+  const program = await example("timer");
+  const { container, win } = host();
+  const interval = vi.spyOn(win, "setInterval");
+  const clear = vi.spyOn(win, "clearInterval");
+  const app = mountVxProgram({
+    container,
+    program,
+    services: ["time", "document"],
+  });
+  await app.ready;
+  const [start, pause] = Array.from(container.querySelectorAll("button"));
+  start.click();
+  await app.idle();
+  expect(interval).toHaveBeenCalledTimes(1);
+  const tick = interval.mock.calls[0][0] as () => void;
+  tick();
+  tick();
+  tick();
+  await app.idle();
+  expect(container.textContent).toContain("Ticks: 3");
+  expect(interval).toHaveBeenCalledTimes(1);
+  pause.click();
+  await app.idle();
+  await vi.waitFor(() =>
+    expect(container.ownerDocument.activeElement).toBe(start),
+  );
+  expect(clear).toHaveBeenCalledTimes(1);
+  expect(app.stats().subscriptions).toBe(0);
+  await shutdown(app);
+});
+
+const effects = `
+use std::vx::all
+use std::vx::app::all
+use std::task::TaskRuntime
+
+fn init() -> i32 = 0
+fn update(count: i32, msg: i32) -> i32
+  if msg == -1:
+    perform<i32>() do:
+      panic("child failed")
+  if msg == -2:
+    after_render() do:
+      print("must not start")
+    return -2
+  if msg == -3:
+    dispatch<i32>(10)
+  if msg == -4:
+    perform_latest<i32>("save") do:
+      print("superseded")
+      1
+    perform_latest<i32>("save") do:
+      print("saved")
+      42
+    perform_latest<i32>("preview") do:
+      print("cancelled")
+      10
+    cancel_latest("preview")
+  if msg < 0 then: count else: count + msg
+
+fn view(count: i32) -> Html<i32>
+  if count == -2:
+    return <a href="javascript:invalid">Invalid</a>
+  <section>
+    <p>{count}</p>
+    <button on_click={1}>Count</button>
+    <button on_click={-1}>Crash</button>
+    <button on_click={-2}>Reject</button>
+    <button on_click={-3}>Dispatch</button>
+    <button on_click={-4}>Save</button>
+  </section>
+
+pub fn main(): (Ui, TaskRuntime, output::Output) -> void
+  run(init: init, update: update, view: view)
+`;
+let effectful: Promise<CompileSuccessResult<unknown>> | undefined;
+const fixture = () => (effectful ??= compile(effects));
+
+it("delivers discrete events and scheduled messages once and releases old handlers", async () => {
+  const program = await fixture();
+  const { container } = host();
+  for (let mount = 0; mount < 3; mount++) {
+    const app = mountVxProgram({
+      container,
+      program,
+      grants: [grant.output(() => {})],
+    });
+    await app.ready;
+    const buttons = container.querySelectorAll("button");
+    for (let i = 0; i < 20; i++) buttons[0].click();
+    buttons[3].click();
+    await vi.waitFor(() =>
+      expect(container.querySelector("p")!.textContent).toBe("30"),
+    );
+    await app.idle();
+    expect(app.stats()).toMatchObject({
+      frame: 23,
+      retainedFrames: 1,
+      queued: 0,
+      listeners: 5,
+    });
+    await shutdown(app);
+    buttons[0].click();
+  }
+});
+
+it("skips work superseded or cancelled before the same frame commits", async () => {
+  const program = await fixture();
+  const { container } = host();
+  const writes: string[] = [];
+  const app = mountVxProgram({
+    container,
+    program,
+    grants: [
+      grant.output((line) => {
+        writes.push(line);
+      }),
+    ],
+  });
+  await app.ready;
+  container.querySelectorAll("button")[4].click();
+  await vi.waitFor(() =>
+    expect(container.querySelector("p")!.textContent).toBe("42"),
+  );
+  await app.idle();
+  expect(writes).toEqual(["saved\n"]);
+  expect(app.stats()).toMatchObject({ frame: 3, retainedFrames: 1 });
+  await shutdown(app);
+});
+
+it("reports child panics and never releases a rejected frame's work", async () => {
+  const program = await fixture();
+  for (const [index, message] of [
+    [1, /child failed/],
+    [2, /unsupported link protocol/],
+  ] as const) {
+    const { container } = host();
+    const write = vi.fn();
+    const app = mountVxProgram({
+      container,
+      program,
+      grants: [grant.output(write)],
+    });
+    await app.ready;
+    container.querySelectorAll("button")[index].click();
+    await expect(app.outcome).rejects.toThrow(message);
+    expect(write).not.toHaveBeenCalled();
+    expect(container.querySelector("p")?.textContent).toBe("0");
+    expect(app.stats()).toMatchObject({
+      activeTasks: 0,
+      pendingContinuations: 0,
+      listeners: 0,
+    });
+  }
+});
+
+it("fails closed on queue overflow, missing service grants and worker deadlines", async () => {
+  const program = await fixture();
+  const { container } = host();
+  const app = mountVxProgram({
+    program,
+    container,
+    grants: [grant.output(() => {})],
+    capacity: 1,
+  });
+  await app.idle();
+  const button = container.querySelector("button")!;
+  for (let i = 0; i < 5; i++) button.click();
+  await expect(app.outcome).rejects.toThrow(/overflow/);
+  expect(app.stats().listeners).toBe(0);
+  const timer = await example("timer");
+  const denied = mountVxProgram({ program: timer, container });
+  await denied.ready;
+  container.querySelector("button")!.click();
+  await expect(denied.outcome).rejects.toThrow(/requires time/);
+  expect(denied.stats().subscriptions).toBe(0);
+  const limited = mountVxProgram({
+    program,
+    container,
+    isolation: "worker",
+    limits: { timeoutMs: 150 },
+    grants: [grant.output(() => {})],
+  });
+  await expect(limited.outcome).rejects.toThrow(/timeoutMs/);
+  expect(limited.stats().listeners).toBe(0);
+});

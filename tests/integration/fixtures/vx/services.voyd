@@ -1,0 +1,82 @@
+use std::task::TaskRuntime
+use std::vx::all
+use std::vx::app::all
+use std::vx::browser::{ Area, Channels, Clipboard, Document, Storage, element_ref }
+
+obj Model {
+  text: String, answer: String, narrow: bool, width: i32, animated: bool, received: bool
+}
+
+union Msg
+  Answer { text: String }
+  Entered { event: InputEvent }
+  Submitted { form: SubmitEvent }
+  Narrow { value: bool }
+  Resized { size: WindowSize }
+  Frame { time: f64 }
+  Published { text: String }
+
+fn init() -> Model
+  perform<Msg>() do:
+    let area = Area::Session {}
+    assert(Storage::write(area, "test", "first") is Ok)
+    assert(Storage::clear(area) is Ok)
+    assert(Storage::read(area, "test") == Ok { value: None {} })
+    assert(Document::focus(element_ref("outside")) is Err)
+    assert(Document::focus(element_ref("title")) is Ok)
+    assert(Document::select(element_ref("title"), 0, 4) is Ok)
+    assert(Document::scroll_window_by(0.0, 20.0) is Ok)
+    assert(Document::scroll_window_to(0.0, 0.0) is Ok)
+    assert(Channels::publish("vx.test", "arrived") is Ok)
+    match Clipboard::write("ignored")
+      Err { error }: Msg::Answer { text: error }
+      Ok: Msg::Answer { text: "unexpected" }
+  Model { text: "demo", answer: "", narrow: false, width: 0, animated: false, received: false }
+
+fn subscriptions(model: Model) -> Sub<Msg>
+  let frame = if model.animated then: no_subscriptions<Msg>() else:
+    animation_frames<Msg>("frame", (time) => Msg::Frame { time })
+  batch([
+    frame,
+    media_query("mobile", "(max-width: 600px)", (value) => Msg::Narrow { value }),
+    resize("size", (size) => Msg::Resized { size }),
+    broadcasts("news", "vx.test", (text) => Msg::Published { text })
+  ])
+
+fn update(model: Model, msg: Msg) -> Model
+  var next = model
+  match msg
+    Answer { text }: next.answer = text
+    Published { text }: next.received = text == "arrived"
+    Frame { time }: next.animated = time >= 0.0
+    Narrow { value }: next.narrow = value
+    Resized { size }: next.width = size.width
+    Entered { event }:
+      assert(event.input_type == "insertText")
+      assert(event.control_type == "text")
+      next.text = event.value
+    Submitted { form }:
+      assert(form.get("title") == Some { value: model.text })
+      assert(form.get("action") == Some { value: "add" })
+      assert(form.values("tags") == ["a", "b"])
+      next.answer = "Submitted " + model.text
+  next
+
+fn view(model: Model) -> View<Msg>
+  let submit = submit_message<Msg>((form) => Msg::Submitted { form },
+    options: options(prevent_default: true))
+  <section>
+    <form on_submit={submit}>
+      <input name="title" id="title" value={model.text}
+        on_input={input_message((event) => Msg::Entered { event })} />
+      <input name="tags" type="hidden" value="a" />
+      <input name="tags" type="checkbox" value="ignored" checked={false} />
+      <input name="tags" type="hidden" value="b" />
+      <button type="submit" name="action" value="add">Add</button>
+    </form>
+    <p>{model.answer}</p>
+    <output>{"${model.narrow} ${model.width} ${model.animated} ${model.received}"}</output>
+  </section>
+
+pub fn main(): (Ui, TaskRuntime, Channels, Clipboard, Document, Storage) -> void
+  run_view(init: init, update: update, view: view, subscriptions: subscriptions)
