@@ -542,14 +542,19 @@ fn title(input: Result<Post, LoadError>) -> Result<String, String>
 
 The first call changes `Result<Post, LoadError>` to `Result<String, LoadError>`. The second changes it to `Result<String, String>`. Even when both types are strings, `Ok` and `Err` tell the caller which one it received. Only one of the two callbacks runs for any given input.
 
-For an optional, consider looking up the [nickname](#optional-fields) of a user who might be absent. The nickname itself is optional. Using `map` would give `Optional<Optional<String>>`. Using `then` gives a single `Optional<String>`. Filter out empty names before choosing the default.
+For an optional, consider looking up the [nickname](#optional-fields) of a user who might be absent. The nickname itself is optional. Using `map` would give `Optional<Optional<String>>`. Using `then` gives a single `Optional<String>`. If the nickname is empty or missing, try the username, then fall back to `"guest"`.
 
 <!-- example: optional.voyd#display -->
 ```voyd
-fn display(user: Optional<Profile>) -> String
+fn display(user: Optional<Profile>, { username?: String }) -> String
   let name = user.then((profile) => profile.nickname)
-  name.filter((text) => not text.is_empty()) ?? "guest"
+  let nickname = name.filter((text) => not text.is_empty())
+  nickname.else(() => username) ?? "guest"
 ```
+
+The callback in `else` runs only on `None` and returns another `Optional<String>`. The [`??` operator](#providing-a-fallback) unwraps that optional, giving the caller a `String`.
+
+On a result, `else` receives the error and returns another result. In `load(id).then(parse).else(recover)`, `recover` handles an error from either `load` or `parse`. If both succeed, the parsed value passes through unchanged.
 
 | Method | On `Result<T, E>` | On `Optional<T>` |
 | --- | --- | --- |
@@ -557,7 +562,7 @@ fn display(user: Optional<Profile>) -> String
 | `then(f)` | Run `f(T) -> Result<U, E>` on `Ok`. The first error passes through. | Run `f(T) -> Optional<U>` on `Some`. Absence passes through. |
 | `map_error(f)` | Run `f(E) -> F` on `Err`. Returns `Result<T, F>`. | — |
 | `filter(keep)` | — | Keep `Some` when `keep(T)` is true. Otherwise return `None`. |
-| `or_else(f)` | On `Err`, run `f(E) -> Result<T, F>`. Keep the original success value. | On `None`, run `f() -> Optional<T>`. Use [`??`](#providing-a-fallback) for a plain fallback value. |
+| `else(f)` | On `Err`, run `f(E) -> Result<T, F>`. Returns `Result<T, F>`. | On `None`, run `f() -> Optional<T>`. Returns `Optional<T>`. |
 
 Callbacks can perform effects. For example, the [static blog](#build-a-static-blog) calls `rename` only after a successful write. If two steps use different error types, use `map_error` to give them a common error type before chaining them.
 

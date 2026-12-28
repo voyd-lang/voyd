@@ -53,13 +53,14 @@ test "title translates both sides of a result":
   assert(title(Err { error: LoadError { message: "Missing" } }) == Err { error: "Missing" })
 
 // #region display
-fn display(user: Optional<Profile>) -> String
+fn display(user: Optional<Profile>, { username?: String }) -> String
   let name = user.then((profile) => profile.nickname)
-  name.filter((text) => not text.is_empty()) ?? "guest"
+  let nickname = name.filter((text) => not text.is_empty())
+  nickname.else(() => username) ?? "guest"
 // #endregion
 
-test "the display name needs a profile and a nonempty nickname":
-  assert(display(Some { value: Profile { nickname: "Ada" } }) == "Ada")
-  assert(display(Some { value: Profile { nickname: "" } }) == "guest")
+test "prefer a nonempty nickname, then username, then guest":
+  assert(display(Some { value: Profile { nickname: "Ada" } }, username: "ada42") == "Ada")
+  assert(display(Some { value: Profile { nickname: "" } }, username: "ada42") == "ada42")
   assert(display(Some { value: Profile {} }) == "guest")
   assert(display(None {}) == "guest")

@@ -76,7 +76,7 @@ pub fn main() -> i32
 
 Use `type Pet = Cat | Dog` for existing nominal alternatives. `union` declares new ones. Match exhaustively or add `else:`. Use `is` to narrow a read, `?.` to chain through an optional and `??` for a lazy fallback. Postfix `?` unwraps `Some` or `Ok`. On `None` or `Err` it exits the innermost function or closure, whose return type must be compatible. Construct results with `Ok { value: x }` or `Err { error: e }`.
 
-Use [inherent methods](../packages/reference/docs/language.md#transforming-results-and-optionals) on `Result` and `Optional`. Use `.map(f)` for a plain value, `.then(f)` for another result or optional, and `.or_else(f)` for lazy recovery. Results also have `.map_error(f)` and optionals have `.filter(f)`. Give a standalone variant a union type before calling its methods. Keep the dot on the same line as its receiver.
+Use [inherent methods](../packages/reference/docs/language.md#transforming-results-and-optionals) on `Result` and `Optional`. Use `.map(f)` for a plain value, `.then(f)` for another result or optional, and `.else(f)` for lazy recovery. Results also have `.map_error(f)` and optionals have `.filter(f)`. Give a standalone variant a union type before calling its methods. Keep the dot on the same line as its receiver.
 
 ## Traits and effects
 

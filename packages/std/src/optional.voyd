@@ -26,7 +26,7 @@ impl<T> Optional<T>
     if keep(value) then: self else: None {}
 
   /// Compute an alternative optional only on None.
-  fn or_else(self, recover: fn() -> Optional<T>): (open) -> Optional<T>
+  fn else(self, recover: fn() -> Optional<T>): (open) -> Optional<T>
     match self
       Some: self
       None: recover()

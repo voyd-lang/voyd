@@ -86,6 +86,12 @@ hasScope(tokens, "on_click", "entity.other.attribute-name");
 hasScope(tokens, "Msg", "entity.name.type");
 hasScope(tokens, "open", "keyword.other.effect-row");
 hasScope(tokens, "read", "entity.name.function.call");
+const chain = tokenize("input.then(parse).else(recover)");
+const conditional = tokenize("if ready then: 1 else: 0");
+for (const name of ["then", "else"]) {
+  hasScope(chain, name, "entity.name.function.call");
+  hasScope(conditional, name, "keyword.control");
+}
 hasScope(tokens, "'..'", "entity.name.function");
 hasScope(tokens, "café", "variable.other");
 hasScope(tokens, "1_234i64", "constant.numeric");

@@ -327,8 +327,9 @@ test "Result methods keep the untouched branch and stop at the first error":
   assert(bad.then(double).then(fail) == Err { error: "stop" })
   assert(calls.get() == 1)
   let recover = (error: String) -> Result<i32, i32> => Ok { value: error.byte_len() }
-  assert(bad.or_else(recover) == Ok { value: 4 })
-  assert(good.or_else(recover) == Ok { value: 21 })
+  assert(bad.then(double).else(recover) == Ok { value: 4 })
+  assert(good.then(fail).else(recover) == Ok { value: 5 })
+  assert(good.else(recover) == Ok { value: 21 })
   assert(result::and_then(good, double) == good.then(double))
 
 test "Optional chains skip missing values and evaluate fallbacks lazily":
@@ -339,9 +340,9 @@ test "Optional chains skip missing values and evaluate fallbacks lazily":
   let fallback = () -> Optional<i32> =>
     calls.update((~count) => count += 1)
     Some { value: 7 }
-  assert(n.then(double).or_else(fallback) == Some { value: 42 })
+  assert(n.then(double).else(fallback) == Some { value: 42 })
   assert(calls.get() == 0)
-  assert(n.filter((v) => v < 0).then(double).or_else(fallback) == Some { value: 7 })
+  assert(n.filter((v) => v < 0).then(double).else(fallback) == Some { value: 7 })
   assert(calls.get() == 1)
   assert(absent.then(double).map((v) => v * 2) == None {})
   assert(optional::and_then(n, double) == n.then(double))

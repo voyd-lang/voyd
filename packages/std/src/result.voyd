@@ -30,7 +30,7 @@ impl<T, E> Result<T, E>
     transform(value)
 
   /// Recover from Err with another result. Keep the original value on Ok.
-  fn or_else<F>(self, recover: fn(E) -> Result<T, F>): (open) -> Result<T, F>
+  fn else<F>(self, recover: fn(E) -> Result<T, F>): (open) -> Result<T, F>
     match self
       Ok { value }: Ok { value }
       Err { error }: recover(error)

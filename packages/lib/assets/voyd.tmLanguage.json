@@ -49,7 +49,7 @@
     },
     "keywords": {
       "patterns": [
-        { "name": "keyword.control.voyd", "match": "\\b(?:if|then|else|match|while|for|break|continue|return|do|try|finally|with|resume|tail)\\b" },
+        { "name": "keyword.control.voyd", "match": "\\b(?:if|(?<!\\.)(?:then|else)|match|while|for|break|continue|return|do|try|finally|with|resume|tail)\\b" },
         { "name": "keyword.other.effect-row.voyd", "match": "(?<=try )open\\b|\\bopen\\b(?=\\s*\\)\\s*->)" },
         { "name": "keyword.operator.word.voyd", "match": "\\b(?:and|or|not|as|is|in)\\b" },
         { "name": "storage.modifier.voyd", "match": "\\b(?:pub|priv|use|impl)\\b" },
