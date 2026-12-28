@@ -1,3 +1,5 @@
+use std::result::{ and_then }
+
 obj Box<T> { priv value: T }
 fn make<T>(value: T) -> Box<T>
   Box<T> { value }
@@ -160,3 +162,35 @@ pub fn inferred_fields() -> i32
       let n = unpack(data.value)
       n + data.value.second + evaluations
     Err: 0
+
+fn double_result(n: i32) -> Result<i32, String>
+  Ok { value: n * 2 }
+
+pub fn variant_receiver() -> i32
+  let r = Ok { value: 20 }
+  let answer = r.and_then((n) => double_result(n + 1))
+  match answer
+    Ok { value }: value
+    Err: 0
+
+obj Hit<A> { item: A }
+obj Miss<B> { reason: B }
+type Lookup<A, B> = Hit<A> | Miss<B>
+
+fn chain<A, B>(source: Lookup<A, B>, f: fn(A) -> bool) -> i32 = 0
+fn chain<B, C>(source: Lookup<bool, B>, f: fn(i32) -> Lookup<C, B>) -> i32 = 0
+
+fn chain<A, B, C>(source: Lookup<A, B>, f: fn(A) -> Lookup<C, B>) -> Lookup<C, B>
+  match source
+    Hit { item }: f(item)
+    Miss: source
+
+fn lookup(n: i32) -> Lookup<String, i32>
+  Miss { reason: n + 1 }
+
+pub fn variant_overload() -> i32
+  let source = Hit { item: 41 }
+  let answer = source.chain((x) => lookup(x))
+  match answer
+    Hit: 0
+    Miss { reason }: reason

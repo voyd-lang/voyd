@@ -3089,6 +3089,24 @@
           }
         },
         {
+          "id": "runtime.inference.variant-receiver",
+          "title": "a callback result supplies the error type missing from an inferred Ok receiver",
+          "entryName": "variant_receiver",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.inference.variant-overload",
+          "title": "a callback selects a compatible overload and completes a user-defined union alias",
+          "entryName": "variant_overload",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
           "id": "runtime.inference.callback-first",
           "title": "later argument types reach callbacks without replaying or reordering arguments",
           "entryName": "callback_first",
@@ -4971,6 +4989,59 @@
             "code": "type",
             "at": "let second: Server<i32> = first",
             "mentions": ["Server", "Client"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.variant-before-never",
+      "entry": "cases/typing/variant-before-never.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.variant-before-never.rejected",
+          "title": "a later non-returning argument still requires a compatible receiver",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "r.consume(",
+            "mentions": ["Result<i32, String>", "Ok<bool>"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.variant-inference",
+      "entry": "cases/typing/variant-inference.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.variant-inference.rejected",
+          "title": "two success variants leave the error type unresolved at the call",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "r.and_then((n) => Ok { value: n + 1 })",
+            "exact": true,
+            "single": true,
+            "mentions": ["Cannot infer type argument E", "and_then", "receiver"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.variant-overload",
+      "entry": "cases/typing/variant-overload.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.variant-overload.rejected",
+          "title": "result context cannot break a tie when one overload still needs a type argument",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "overload",
+            "at": "r.pick((x) => x + 1)",
+            "mentions": ["Ambiguous call"]
           }
         }
       ]

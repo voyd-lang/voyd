@@ -1,0 +1,13 @@
+obj Good<T> { value: T }
+obj Bad<E> { problem: E }
+type Outcome<T, E> = Good<T> | Bad<E>
+
+fn pick<T, E>(input: Outcome<T, E>, f: fn(T) -> i32) -> Outcome<i32, E>
+  Good { value: 1 }
+fn pick<T>(input: Outcome<T, bool>, f: fn(T) -> i32) -> bool
+  false
+
+pub fn main() -> i32
+  let r = Good { value: 20 }
+  let answer: Outcome<i32, String> = r.pick((x) => x + 1)
+  0
