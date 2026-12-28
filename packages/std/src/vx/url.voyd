@@ -140,24 +140,40 @@ fn domain(bytes: Bytes, special: bool) -> bool
       var labels = value
       if unicode:
         match host_labels(value)
-          Some { value: ascii }: labels = ascii
+          Some { value: mapped }: labels = mapped
           None: return false
       let parts = labels.split(on: ".")
+      if unicode and not valid_labels(parts):
+        return false
       var n = parts.len()
       if n > 1 and parts.at(n - 1).is_empty():
         n -= 1
       let tail = parts.at(n - 1).to_bytes()
       not ends_in_number(tail) or ipv4(parts, n)
 
-// A mapped byte is needed only for dots, digits and hex prefixes. For
-// everything else it is sufficient to know that this label isn't numeric.
-// Use the frozen range data only on non-ASCII hosts, never paths or queries.
+// For non-ASCII hosts only, retain mapped dots, digits and hex prefixes.
+// Other characters use class bytes below space (forbidden in a host).
+// Class numbers come from scripts/vx-hosts.mjs, 0 forbidden and 1 ignored.
+let arabic_number = 2
+let nonspacing = 3
+let rtl_letter = 4
+let ltr_letter = 6
+let european_number = 7
+let virama = 8
+let spacing_mark = 9
+let dual_joining = 10
+let right_joining = 11
+let left_joining = 12
+let non_joiner = 13
+let joiner = 14
+let neutral_start = 15
+let neutral_end = 16
+let number_with_suffix = 17
+
 fn host_labels(value: String) -> Optional<String>
   let bytes = value.to_bytes()
   var out = ByteBuffer()
   var i = 0
-  var first = true
-  var rtl = false
   while i < bytes.len():
     let lead = bytes.at(i)
     i += 1
@@ -168,47 +184,177 @@ fn host_labels(value: String) -> Optional<String>
       while i < bytes.len() and bytes.at(i) >= 128 and bytes.at(i) < 192:
         code = code * 64 + bytes.at(i) - 128
         i += 1
-      kind = host_class(code)
+      kind = host_class(code) % 128
     if kind == 0:
       return None {}
     if kind == 1:
       continue
-    if kind == 46:
-      out.push(46)
-      first = true
-      rtl = false
-      continue
-    if first:
-      if kind == 2 or kind == 3:
-        return None {}
-      rtl = kind == 4
-      first = false
-    if (not rtl and (kind == 4 or kind == 2)) or (rtl and (kind == 6 or letter(kind))):
-      return None {}
-    out.push(if kind <= 6 then: 95 else: kind)
+    out.push(if kind >= 65 and kind <= 90 then: kind + 32 else: kind)
   if out.len() == 0:
     return None {}
   match from_utf8(out.as_bytes())
     Ok { value: labels }: Some { value: labels }
     Err: None {}
 
-// 0 forbidden, 1 ignored, 2 RTL-only continuation, 3 continuation,
-// 4 RTL, 5 neutral, 6 LTR. Larger values are mapped ASCII bytes.
-fn host_class(code: i32) -> i32
-  let table = ranges(code).to_bytes()
-  var lo = 0
-  var hi = table.len() / 5
-  var kind = 0
-  while lo < hi:
-    let mid = (lo + hi) / 2
-    var entry = 0
-    for j in 0..5:
-      entry = 64 * entry + table.at(mid * 5 + j) - 40
-    if entry / 128 <= code:
-      lo = mid + 1
-      kind = entry % 128
+fn right_to_left(kind: i32) -> bool
+  kind == rtl_letter or (kind >= dual_joining and kind <= left_joining)
+
+// RFC 5893 section 2 applies to every label if any label uses RTL.
+// Track the boundaries even when another label has yet to trigger the rule.
+obj Direction {
+  first: i32, last: i32, last_index: i32,
+  left: bool, right: bool, arabic: bool, european: bool
+}
+
+fn valid_labels(parts: Array<StringSlice>) -> bool
+  var bidi = false
+  var valid = true
+  for part in parts:
+    if part.is_empty():
+      continue
+    var dir = Direction {
+      first: 0, last: 0, last_index: -1,
+      left: false, right: false, arabic: false, european: false
+    }
+    let label = part.to_bytes()
+    if part.starts_with("xn--"):
+      if not valid_ace(label, ~dir):
+        return false
     else:
-      hi = mid
+      for i in 0..label.len():
+        let kind = label.at(i)
+        if (kind == non_joiner or kind == joiner) and not valid_joiner(label, i):
+          return false
+        observe(~dir, kind, at: i)
+    let first = dir.first
+    if first == nonspacing or first == virama or first == spacing_mark:
+      return false
+    bidi = bidi or dir.right
+    valid = valid and valid_direction(dir)
+  not bidi or valid
+
+// Plain labels append each character. Punycode supplies insertion positions.
+// The final non-mark character moves right when inserting at or before it.
+fn observe(~dir: Direction, kind: i32, { at: i32 }) -> void
+  if at == 0:
+    dir.first = kind
+  if at <= dir.last_index:
+    dir.last_index += 1
+  else:
+    if kind != nonspacing and kind != virama:
+      dir.last = kind
+      dir.last_index = at
+  dir.left = dir.left or letter(kind) or kind == ltr_letter or kind == spacing_mark or
+    kind == neutral_start or kind == neutral_end
+  dir.right = dir.right or right_to_left(kind) or kind == arabic_number
+  dir.arabic = dir.arabic or kind == arabic_number
+  dir.european = dir.european or digit(kind) or kind == european_number or kind == number_with_suffix
+
+fn valid_direction(dir: Direction) -> bool
+  let last = dir.last
+  let number = digit(last) or last == european_number
+  if dir.right:
+    return right_to_left(dir.first) and not dir.left and not (dir.arabic and dir.european) and
+      (right_to_left(last) or last == arabic_number or number)
+  (letter(dir.first) or dir.first == ltr_letter or dir.first == neutral_end) and
+    (letter(last) or last == ltr_letter or last == neutral_start or last == spacing_mark or number)
+
+// RFC 5892 Appendix A. Both controls can follow a virama. A zero-width
+// non-joiner can also break an otherwise connected pair of cursive letters.
+fn valid_joiner(label: Bytes, index: i32) -> bool
+  if index == 0:
+    return false
+  if label.at(index - 1) == virama:
+    return true
+  if label.at(index) == joiner:
+    return false
+  var before = index - 1
+  var after = index + 1
+  while before >= 0 and label.at(before) == nonspacing:
+    before -= 1
+  while after < label.len() and (label.at(after) == nonspacing or label.at(after) == virama):
+    after += 1
+  if before < 0 or after == label.len():
+    return false
+  let a = label.at(before)
+  let b = label.at(after)
+  (a == left_joining or a == dual_joining) and (b == right_joining or b == dual_joining)
+
+// In a mixed Unicode host the URL parser also checks existing xn-- labels.
+// Walk Punycode deltas (RFC 3492 sections 5 and 6) without constructing a
+// decoded string or repeatedly inserting into it. Bound the encoded integers
+// to 32 bits and check each scalar before looking up its class.
+fn valid_ace(label: Bytes, ~dir: Direction) -> bool
+  let end = label.len()
+  var pos = 4
+  for i in 4..end:
+    if label.at(i) < 32:
+      return false
+    if label.at(i) == 45:
+      pos = i + 1
+  if pos == end or pos == 5:
+    return false
+  var count = if pos == 4 then: 0i64 else: (pos - 5).to_i64()
+  for i in 0..count.to_i32():
+    observe(~dir, label.at(4 + i), at: i)
+  var scalar = 128i64
+  var index = 0i64
+  var bias = 72i64
+  while pos < end:
+    let prior = index
+    var weight = 1i64
+    var k = 36i64
+    while true:
+      if pos == end:
+        return false
+      let b = label.at(pos)
+      pos += 1
+      if not (digit(b) or letter(b)):
+        return false
+      let d = (if digit(b) then: b - 22 else: b - 97).to_i64()
+      index += d * weight
+      if index > 4294967295i64:
+        return false
+      let t = if k <= bias then: 1i64 else: if k >= bias + 26i64 then: 26i64 else: k - bias
+      if d < t:
+        break
+      weight *= 36i64 - t
+      if weight > 4294967295i64:
+        return false
+      k += 36i64
+    count += 1i64
+    var delta = (index - prior) / (if prior == 0i64 then: 700i64 else: 2i64)
+    delta += delta / count
+    bias = 0i64
+    while delta > 455i64:
+      delta = delta / 35i64
+      bias += 36i64
+    bias += 36i64 * delta / (delta + 38i64)
+    scalar += index / count
+    if scalar > 1114111i64:
+      return false
+    let kind = host_class(scalar.to_i32())
+    // Mapped scalars (bit 7) or those that map to ASCII are not canonical.
+    if kind < 2 or kind >= 32:
+      return false
+    index = index % count
+    observe(~dir, kind, at: index.to_i32())
+    index += 1i64
+  true
+
+fn host_class(code: i32) -> i32
+  var point = 0
+  var entry = 0
+  var kind = 0
+  for digit in ranges(code).to_bytes():
+    let n = digit - 40
+    entry = 32 * entry + n % 32
+    if n < 32:
+      point += entry / 256 + 1
+      if point > code:
+        break
+      kind = entry % 256
+      entry = 0
   kind
 
 fn ends_in_number(bytes: Bytes) -> bool

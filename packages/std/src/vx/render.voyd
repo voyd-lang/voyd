@@ -22,12 +22,15 @@ pub fn html<M>(tree: Html<M>, { document: bool }): () -> Result<String, String>
 
 obj Siblings {
   parent: String, in_form: bool, selection: Optional<String>,
-  keys: Set<String>, first: bool, count: i32, title: bool, charset: bool
+  empty: Set<String>, keys: Set<String>,
+  first: bool, count: i32, title: bool, charset: bool
 }
 
-fn siblings(parent: String, { in_form: bool, selection: Optional<String> }) -> Siblings
+// Share the empty table until a sibling actually supplies a key. Set's
+// value semantics keep keys local to that group, including across fragments.
+fn siblings(parent: String, { in_form: bool, selection: Optional<String>, empty: Set<String> = Set<String>() }) -> Siblings
   Siblings {
-    parent, in_form, selection, keys: Set<String>(),
+    parent, in_form, selection, empty, keys: empty,
     first: true, count: 0, title: false, charset: false
   }
 
@@ -85,7 +88,7 @@ fn write_node<M>(~out: ByteBuffer, ~group: Siblings, { tree: Html<M>, depth: i32
             tag == "select": attrs.value
             tag == "optgroup": group.selection
             else: None {}
-          var nested = siblings(tag, in_form: group.in_form or tag == "form", selection: selection)
+          var nested = siblings(tag, in_form: group.in_form or tag == "form", selection: selection, empty: group.empty)
           for child in children:
             write_node(~out, ~nested, tree: child, depth: depth + 1)?
           if tag == "html" and nested.count != 2:
@@ -108,7 +111,7 @@ fn direct_text<M>(children: Array<Html<M>>, { depth: i32, text_only: bool = fals
     Err: Err { error: "invalid UTF-8 in control text" }
 
 fn collect_text<M>(~bytes: ByteBuffer, children: Array<Html<M>>, { depth: i32, text_only: bool }) -> Status
-  if depth > 256:
+  if depth >= 256 and not children.is_empty():
     return Err { error: "HTML nesting limit exceeded" }
   for child in children:
     match child
