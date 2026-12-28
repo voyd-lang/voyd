@@ -8,4 +8,5 @@ pub struct StandardGrant {
     pub names: Vec<String>,
     pub operations: Vec<String>,
     pub request: bool,
+    pub directory: bool,
 }

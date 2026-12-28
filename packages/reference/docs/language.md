@@ -2390,11 +2390,12 @@ Importing a module makes its names visible. A local [implementation](#installing
 | `std::input` | `Input` | `input::read_line()` |
 | `std::output` | `Output` | `print("ready")` |
 | `std::time` | `Time` | `time::sleep(250i64)` |
-| `std::fs` | `Fs` | `fs::read_string("notes.txt")` |
+| `std::fs` | `Fs` | `fs::read_string("content/notes.txt")` |
+| `std::fs` | `Directories` | `fs::read_dir("content")` |
 | `std::env` | `Env` | `env::get("LANG")` |
 | `std::log` | `Log` | `log::info("ready")` |
 
-The CLI supplies `--grant input`, `--grant output` and `--grant time`. Use `--grant time.sleep` if only sleep is needed. For `Fs`, `Env` or `Log`, supply a local implementation or bind a handler in the [SDK](sdk.md#answering-an-operation). The host chooses which files and environment names an implementation can see. For a test, install a local implementation with `with` to supply a reproducible answer.
+The CLI supplies `--grant input`, `--grant output` and `--grant time`. Use `--grant time.sleep` if only sleep is needed. Use `--grant fs.read_dir:content` to list immediate children and `--grant fs.read:content` to read files in that directory. Add `--grant fs.create_dir:dist --grant fs.write:dist` to create an output directory and write its files. Paths start at the working directory. For `Env` or `Log`, supply a local implementation or bind a handler in the [SDK](sdk.md#answering-an-operation). The host chooses which files and environment names an implementation can see. For a test, install a local implementation with `with` to supply a reproducible answer.
 
 ## Data and host interop
 
@@ -2536,6 +2537,14 @@ HTML is an expression in an ordinary `.voyd` file. Braces embed Voyd expressions
 
 VX is the standard library for building views. A **model** holds the current state. A **message** describes an event, such as pressing a button. A **view** turns the model into HTML whose controls can send messages. The type `Html<Msg>` tells the compiler which messages are allowed.
 
+### Components
+
+A **component** is an ordinary module function with an UpperCamelCase name and a declared result of `Html<Msg>`. For example, `fn PageHeader({ title: String }) -> Html<i32>` lets you write `<PageHeader title={post.title} />` or call `PageHeader(title: post.title)`. The enclosing view can supply the message type of a generic component. A type alias for `Html<Msg>` also works.
+
+Both the declaration and the name in scope must begin with an uppercase letter and contain no underscores. Use `pub` to export the function. An import such as `use src::parts::PageHeader as Heading` makes `<Heading />` available under the imported name. Methods and local variables cannot supply tags. The compiler must find one compatible declaration before checking arguments. Two visible component overloads are ambiguous even when their labels differ. An ordinary overload returning another type does not compete.
+
+Attributes bind labeled arguments in source order. A hyphen in an attribute becomes an underscore in its label. A `children: Array<Html<Msg>>` label accepts nested content and receives an empty array for an empty tag. Omitting that label forbids children. Lowercase HTML tags select the corresponding visible standard builder, such as `HtmlArticle` for `<article>`.
+
 ### Run a counter
 
 Open the [VX counter](/playground?example=counter) and choose **Run**. The playground looks for three public functions when there is no `main`.
@@ -2575,6 +2584,10 @@ test "reset returns to zero":
 4. `view(1)` displays the new count and enables Reset.
 
 Try changing the increment to `2`. The view follows the new count. The example's test still expects `1`, so **Run tests** shows which expectation needs updating.
+
+### Render static HTML
+
+With `use std::vx::all`, call `render_static(view(model))` in a function with the `VxRenderer` capability. Run it with `--grant vx`. The result is a `Result<String, String>` containing the escaped HTML fragment or a rendering error. The renderer omits event messages, scripts and hydration data. Wrap the fragment in a document when generating a complete page.
 
 ### Handle input and render pages
 

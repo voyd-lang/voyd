@@ -26,4 +26,31 @@ interface renderer {
 
 world voyd-provider {
   export renderer;
+  export voyd:markdown/frontmatter@1.0.0;
+}
+
+package voyd:markdown@1.0.0 {
+interface frontmatter {
+  record dto2 {
+    json: string,
+    body: string,
+  }
+  record dto1-payload1 {
+    value: dto2,
+  }
+  record dto3 {
+    code: string,
+    message: string,
+    line: s32,
+    column: s32,
+  }
+  record dto1-payload2 {
+    error: dto3,
+  }
+  variant dto1 {
+    ok(dto1-payload1),
+    err(dto1-payload2),
+  }
+  split-frontmatter: func(arg0: string) -> result<dto1, string>;
+}
 }

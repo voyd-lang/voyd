@@ -1,3 +1,25 @@
+import { VxRenderer } from "@voyd-lang/js-host";
+import { renderNodeToString } from "@voyd-lang/vx-dom/server";
+
+/** Grant static rendering with the same validation and escaping as web routes. */
+export function vxRenderer() {
+  return VxRenderer.render((treeJson) => {
+    try {
+      return {
+        $variant: "Ok",
+        value: renderNodeToString(JSON.parse(treeJson)),
+      };
+    } catch (error) {
+      return {
+        $variant: "Err",
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  });
+}
+
+export { VxRenderer };
+
 /** Grant constructors are also available without the compiler dependency. */
 export {
   grant,
@@ -9,6 +31,7 @@ export {
   Time,
   Env,
   Fs,
+  Directories,
   Log,
   systemClock,
   createDeterministicRuntime,
@@ -46,8 +69,10 @@ export type {
   HostRequest,
   EnvHandlers,
   FsHandlers,
+  DirectoriesHandlers,
   LogHandlers,
   TimeHandlers,
   InputHandlers,
   OutputHandlers,
+  VxRendererHandlers,
 } from "@voyd-lang/js-host";

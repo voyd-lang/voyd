@@ -26,3 +26,12 @@ pub fn to_static(source: String) -> StaticHtml
 /// Parse a section of a string.
 pub fn to_static(source: StringSlice) -> StaticHtml
   to_static(source.to_string())
+
+/// A delimiter, YAML syntax or input limit failure. Locations are one-based.
+pub obj FrontmatterError { code: String, message: String, line: i32, column: i32 }
+
+/// Transport for the portable parser. Prefer parse_frontmatter<T> for typed access.
+pub obj FrontmatterSource { json: String, body: String }
+
+@external(id: "voyd:markdown/frontmatter@1")
+pub fn split_frontmatter(source: String) -> Result<FrontmatterSource, FrontmatterError>

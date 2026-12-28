@@ -76,6 +76,7 @@ export type StandardGrant = {
   names: string[];
   operations: string[];
   request: boolean;
+  directory: boolean;
 };
 
 export const standardGrants: readonly StandardGrant[] = [
@@ -89,6 +90,7 @@ export const standardGrants: readonly StandardGrant[] = [
     ],
     operations: ["voyd.std.input.read_line"],
     request: false,
+    directory: false,
   },
   {
     id: "voyd.std.output.write",
@@ -100,24 +102,63 @@ export const standardGrants: readonly StandardGrant[] = [
     ],
     operations: ["voyd.std.output.write"],
     request: true,
+    directory: false,
+  },
+  {
+    id: "voyd.std.vx.render",
+    names: ["vx", "vx.render", "voyd.std.vx", "voyd.std.vx.render"],
+    operations: ["voyd.std.vx.render"],
+    request: true,
+    directory: false,
+  },
+  {
+    id: "voyd.std.fs.read",
+    names: ["fs.read", "voyd.std.fs.read"],
+    operations: ["voyd.std.fs.read"],
+    request: false,
+    directory: true,
+  },
+  {
+    id: "voyd.std.fs.write",
+    names: ["fs.write", "voyd.std.fs.write"],
+    operations: ["voyd.std.fs.write"],
+    request: false,
+    directory: true,
+  },
+  {
+    id: "voyd.std.fs.read_dir",
+    names: ["fs.read_dir", "voyd.std.fs.read_dir"],
+    operations: ["voyd.std.fs.read_dir"],
+    request: false,
+    directory: true,
+  },
+  {
+    id: "voyd.std.fs.create_dir",
+    names: ["fs.create_dir", "voyd.std.fs.create_dir"],
+    operations: ["voyd.std.fs.create_dir"],
+    request: false,
+    directory: true,
   },
   {
     id: "voyd.std.time.sleep",
     names: ["time.sleep", "voyd.std.time.sleep"],
     operations: ["voyd.std.time.sleep"],
     request: true,
+    directory: false,
   },
   {
     id: "voyd.std.time.monotonic_now",
     names: ["time.monotonic_now", "voyd.std.time.monotonic_now"],
     operations: ["voyd.std.time.monotonic_now"],
     request: true,
+    directory: false,
   },
   {
     id: "voyd.std.time.system_now",
     names: ["time.system_now", "voyd.std.time.system_now"],
     operations: ["voyd.std.time.system_now"],
     request: true,
+    directory: false,
   },
   {
     id: "voyd.std.time",
@@ -128,5 +169,6 @@ export const standardGrants: readonly StandardGrant[] = [
       "voyd.std.time.system_now",
     ],
     request: true,
+    directory: false,
   },
 ];

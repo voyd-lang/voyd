@@ -39,8 +39,8 @@ const library = [
   "  fn now(self) -> i64",
   "pub trait Supply<T>",
   "  fn take(self, index: i32) -> T",
-  '@element(name: "badge")',
-  "pub fn mark({ mood: String, aria_label?: String }) -> String = mood",
+  "use std::vx::{ Html, vx_text }",
+  "pub fn Badge({ mood: String, aria_label?: String }) -> Html<i32> = vx_text<i32>(mood)",
 ].join("\n");
 
 function project(source: string) {
@@ -594,23 +594,24 @@ describe("Voyd editor analysis", () => {
   });
 
   it("offers only visible element builders and their unsupplied attribute labels", () => {
-    const start = "use src::model::mark as tile\nfn card() -> String = ";
+    const start =
+      "use src::model::Badge as Tile\nuse std::vx::Html\nfn card() -> Html<i32> = ";
     const items = (tail: string) => {
       const code = start + tail;
       return completionsAtPosition(project(code).at(code.length));
     };
-    expect(items("<").map((item) => item.label)).toEqual(["badge"]);
-    expect(items('<badge mood="ready" ').map((item) => item.label)).toEqual([
+    expect(items("<").map((item) => item.label)).toEqual(["Tile"]);
+    expect(items('<Tile mood="ready" ').map((item) => item.label)).toEqual([
       "aria_label",
     ]);
-    const suggested = items('<badge mood="ready" aria-');
+    const suggested = items('<Tile mood="ready" aria-');
     expect(suggested).toMatchObject([
       { label: "aria-label", textEdit: { newText: "aria-label" } },
     ]);
-    const code = start + '<badge mood="ready" />';
+    const code = start + '<Tile mood="ready" />';
     const { analysis, at } = project(code);
     expect(analysis.diagnostics).toEqual([]);
-    expect(definitionsAtPosition(at(code.indexOf("badge")))[0]?.uri).toBe(
+    expect(definitionsAtPosition(at(code.lastIndexOf("Tile")))[0]?.uri).toBe(
       toFileUri(model),
     );
     expect(hoverAtPosition(at(code.indexOf("mood")))?.contents).toMatchObject({

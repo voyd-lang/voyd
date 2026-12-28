@@ -1,0 +1,42 @@
+// Run with --grant vx --grant external:voyd:markdown/renderer@2::to_static
+use pkg::markdown::Markdown
+use std::vx::all
+
+type Post = { title: String, date: String, tags: Array<String>, body: String }
+
+fn PageHeader<Msg>({ title: String }) -> Html<Msg>
+  <header><h1>{title}</h1></header>
+
+fn article(post: Post) -> Html<i32>
+  <article>
+    <PageHeader title={post.title} />
+    <p>{post.date} · {post.tags.join(separator: ", ")}</p>
+    <Markdown source={post.body} />
+  </article>
+
+fn document(post: Post): VxRenderer -> Result<String, String>
+  let title = render_static(vx_text<i32>(post.title))?
+  let body = render_static(article(post))?
+  let head = "<head><meta charset=\"utf-8\"><title>${title}</title></head>"
+  Ok { value: "<!doctype html><html>${head}<body>${body}</body></html>" }
+
+fn page(post: Post): VxRenderer -> String
+  match document(post)
+    Ok { value }: value
+    Err { error }: panic(error)
+
+pub fn main(): VxRenderer -> String
+  page({
+    title: "Notes & links",
+    date: "2026-12-27",
+    tags: ["Voyd", "VX"],
+    body: "Read **the blog** or visit [About](about.html)."
+  })
+
+pub fn about(): VxRenderer -> String
+  page({
+    title: "About",
+    date: "2026-12-26",
+    tags: ["Voyd"],
+    body: "This blog is written in Voyd. [Home](index.html)"
+  })

@@ -4,9 +4,12 @@ use std::vx::{ Html, VxAttrs, fragment, vx_text }
 use super::external::{ StaticAttrs, StaticHtml, StaticHtmlNode, to_static }
 
 /// Use <Markdown source={source} /> inside a typed view.
-@element(name: "Markdown")
-pub fn markdown<Msg>({ source: String }) -> Html<Msg>
+pub fn Markdown<Msg>({ source: String }) -> Html<Msg>
   from_static<Msg>(to_static(source))
+
+/// Render Markdown with an ordinary function call.
+pub fn markdown<Msg>({ source: String }) -> Html<Msg>
+  Markdown<Msg>(source: source)
 
 /// Render a slice with the same message type as its enclosing view.
 pub fn markdown<Msg>({ source: StringSlice }) -> Html<Msg>

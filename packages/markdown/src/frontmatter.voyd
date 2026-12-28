@@ -1,0 +1,23 @@
+//! Decode a leading YAML mapping without interpreting the Markdown that follows.
+
+use std::data
+use std::data::{ DecodeError, DecodeOptions, default_decode_options }
+use std::json
+use super::external::{ FrontmatterError, split_frontmatter }
+
+pub obj Frontmatter<T> { metadata: T, body: String }
+pub type FrontmatterFailure = FrontmatterError | DecodeError
+
+/// Require a fenced YAML mapping and validate it against T. Extra fields fail by default.
+pub fn parse_frontmatter<T>(source: String, { options: DecodeOptions = default_decode_options() }) -> Result<Frontmatter<T>, FrontmatterFailure>
+  let parts = split_frontmatter(source)?
+  let fields = match json::parse(parts.json)
+    Ok { value }: value
+    Err { error }:
+      return Err { error: FrontmatterError { code: "encoding", message: error.message, line: 1, column: 1 } }
+  let metadata = data::decode<T>(fields, options: options)?
+  Ok { value: Frontmatter<T> { metadata, body: parts.body } }
+
+/// Parse exactly the given slice.
+pub fn parse_frontmatter<T>(source: StringSlice, { options: DecodeOptions = default_decode_options() }) -> Result<Frontmatter<T>, FrontmatterFailure>
+  parse_frontmatter<T>(source.to_string(), options: options)

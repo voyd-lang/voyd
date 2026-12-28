@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import type { ExecutionLimits } from "@voyd-lang/sdk/grants";
 import { assertHttpLimits } from "@voyd-lang/sdk/js-host";
+import { validDirectory } from "./filesystem.js";
 import type { PolicyOptions } from "./commands.js";
 import {
   readPolicy as decodePolicy,
@@ -81,8 +82,11 @@ function scope(
   const selections: Selection[] = [];
   const seen = new Set<string>();
   for (const item of grants) {
-    if (typeof item === "string" && !item.includes(":")) {
-      operations.push(standard(item, seen, request));
+    if (
+      typeof item === "string" &&
+      (!item.includes(":") || aliases.has(item.split(":", 1)[0]))
+    ) {
+      operations.push(standard(item, seen, { request }));
       continue;
     }
     selections.push(
@@ -97,7 +101,7 @@ function selection(entry: FileSelection, request: boolean): Selection {
   unique(capabilities, "capabilities");
   const delegated = new Set<string>();
   const grants = (entry.grants ?? []).map((name) =>
-    standard(name, delegated, request),
+    standard(name, delegated, { request, delegated: true }),
   );
   const external = entry.kind === "external";
   const [adapter, method, ...rest] = (
@@ -132,9 +136,23 @@ export function standardGrant(operation: string) {
   return grant?.id === operation ? grant : undefined;
 }
 
-function standard(value: string, seen: Set<string>, request: boolean) {
-  const grant = aliases.get(value);
+function standard(
+  value: string,
+  seen: Set<string>,
+  { request, delegated }: { request: boolean; delegated?: boolean },
+) {
+  const [name, directory, ...extra] = value.split(":");
+  const grant = aliases.get(name);
   if (!grant) throw new Error("Unknown host grant " + value);
+  if (grant.directory) {
+    if (request || delegated)
+      throw new Error(
+        "Filesystem grants are only available directly to the program",
+      );
+    if (!directory || extra.length || !validDirectory(directory))
+      throw new Error("Expected " + name + ":<relative-directory>");
+  } else if (directory !== undefined)
+    throw new Error("Unknown host grant " + value);
   if (request && !grant.request)
     throw new Error("HTTP requests cannot read process stdin");
   for (const operation of grant.operations) {
@@ -142,7 +160,7 @@ function standard(value: string, seen: Set<string>, request: boolean) {
       throw new Error("Duplicate operation grant for " + operation);
     seen.add(operation);
   }
-  return grant.id;
+  return directory ? grant.id + ":" + directory : grant.id;
 }
 
 function unique(entries: string[], name: string) {

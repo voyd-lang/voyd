@@ -170,9 +170,11 @@ def execute(store, instance, driver, artifact, case, trace, panics):
     signature = artifact["exports"][name]
     entry = instance.exports(store)[signature.get("wasmName", name)]
     result = signature["result"]
-    if signature["params"] or result not in ("i32", "i64", "u32", "u64", "bool", "void"):
-        raise TypeError(f"Expected scalar entry, got {signature}")
+    if signature["params"]:
+        raise TypeError(f"Expected a zero-argument entry, got {signature}")
     if not signature.get("suspending"):
+        if result not in ("i32", "i64", "u32", "u64", "bool", "void"):
+            raise TypeError(f"Expected a scalar direct entry, got {signature}")
         value = entry(store)
     else:
         with link_entry(store, instance, driver, entry, panics) as step:
@@ -231,7 +233,11 @@ def drive(step, result_type, artifact, case, trace, panics):
             if not parents:
                 if slot in cancelled:
                     return CANCELLED
-                return None if panics else step(result_type)
+                if panics:
+                    return None
+                if result_type in ("i32", "i64", "bool", "void"):
+                    return step(result_type)
+                return unpack(step, artifact, result_type, step("result"))
             child = slot
             slot = parents.pop()
             step("select", slot)
@@ -268,7 +274,8 @@ def drive(step, result_type, artifact, case, trace, panics):
             step("select", slot)
             continue
         elif op == "perform":
-            response = grant(step, case, site["operation"], trace)
+            operation = site["operation"]
+            response = grant(step, artifact, case, operation, trace)
             if response.get("cancelAt") == len(trace):
                 cancelled.add(slot)
                 if not step("interrupt"):
@@ -279,13 +286,70 @@ def drive(step, result_type, artifact, case, trace, panics):
                 return response["value"]
             if response["action"] != "resume":
                 raise AssertionError(f"Unexpected effect response {response}")
-            step("resume", response["value"])
+            if operation["result"] == "i32":
+                step("resume", response["value"])
+            else:
+                step("reply", pack(step, artifact, operation["result"], response["value"]))
         else:
             raise AssertionError(f"Unexpected host service {op}")
         check_consumed(step)
 
 
-def grant(step, case, operation, trace):
+def pack(step, artifact, name, value):
+    """Build a manifest reply using the operation's concrete type metadata."""
+    token = artifact["strings"].index
+    types = artifact["types"]
+
+    def vector(items):
+        handle = step("vec", len(items))
+        for index, item in enumerate(items):
+            step("put", handle, index, item)
+        return handle
+
+    if name == "i32":
+        return step("box", value)
+    if name == "bool":
+        return step("boolean", int(value))
+    if name == "String":
+        data = value.encode("utf-8")
+        buffer = step("bytes", len(data))
+        for index, byte in enumerate(data):
+            step("storeByte", buffer, index, byte)
+        return step("text", token(name), buffer, len(data))
+    info = types[name]
+    if info["kind"] == "union":
+        (variant,) = (v for v in info["variants"] if types[v]["name"] == value["$variant"])
+        return pack(step, artifact, variant, value)
+    if info["name"] == "Array":
+        items = [pack(step, artifact, info["args"][0], item) for item in value]
+        return step("array", token(name), vector(items))
+    fields = info["fields"]
+    keys = [step("box", token(field["name"])) for field in fields]
+    values = [pack(step, artifact, f["type"], value[f["name"]]) for f in fields]
+    return step("record", token(name), vector(keys), vector(values))
+
+
+def unpack(step, artifact, name, handle):
+    strings = artifact["strings"]
+    actual = strings[step("type", handle)]
+    info = artifact["types"][name]
+    if info["kind"] == "union" and actual in info["variants"]:
+        fields = unpack(step, artifact, actual, handle)
+        return {"$variant": artifact["types"][actual]["name"], **fields}
+    if actual != name:
+        raise TypeError(f"Expected {name}, got {actual}")
+    if name == "String":
+        data = bytes(step("byte", handle, i) for i in range(step("byteLen", handle)))
+        return data.decode("utf-8")
+    fields = {field["name"]: field["type"] for field in info["fields"]}
+    result = {}
+    for i in range(len(fields)):
+        key = strings[step("fieldName", handle, i)]
+        result[key] = unpack(step, artifact, fields[key], step("field", handle, i))
+    return result
+
+
+def grant(step, artifact, case, operation, trace):
     if len(trace) >= len(case.get("interactions", [])):
         raise AssertionError(f"Unexpected request {operation['id']}")
     responses = case["host"]["effects"]
@@ -293,7 +357,12 @@ def grant(step, case, operation, trace):
         key for key in responses
         if operation["label"] == key or operation["label"].endswith("::" + key)
     )
-    args = [step("argument", i) for i in range(step("arity"))]
+    if step("arity") != len(operation["params"]):
+        raise AssertionError(f"Incorrect argument count for {label}")
+    args = [
+        step("argument", i) if kind == "i32" else unpack(step, artifact, kind, step("arg", i))
+        for i, kind in enumerate(operation["params"])
+    ]
     trace.append({"kind": "effect", "label": label, "args": args})
     return responses[label]
 

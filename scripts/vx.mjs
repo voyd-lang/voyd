@@ -67,8 +67,7 @@ function element(tag) {
   const listener = event ? `, events: listen("${event}", on_${event})` : "";
   verifyRenderer({ tag, names, event, empty });
   return `/// Build the \`<${tag}>\` element.
-@element(name: "${tag}")
-pub fn vx_${tag}<Msg>({
+pub fn Html${tag[0].toUpperCase()}${tag.slice(1)}<Msg>({
   ${params.join(",\n  ")}
 }) -> Html<Msg>
   let attrs = VxAttrs { ${names.join(", ")} }
