@@ -26,10 +26,10 @@ The result contains a `Text` node for “Hello” followed by an `Element` node 
 
 ## Render a view
 
-Save the view in `view.voyd`. The `markdown` import supplies the `<Markdown>` element. It takes a string and produces a subtree without event handlers. To reuse an already parsed document, call `from_static<Msg>(nodes)` with your view's message type.
+Save the view in `view.voyd`. The `Markdown` import supplies the `<Markdown>` element. It takes a string and produces a subtree without event handlers. To reuse an already parsed document, call `from_static<Msg>(nodes)` with your view's message type.
 
 ```voyd
-use pkg::markdown::markdown
+use pkg::markdown::Markdown
 use std::vx::all
 
 pub fn view(source: String) -> Html<i32>

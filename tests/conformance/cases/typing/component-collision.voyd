@@ -1,0 +1,13 @@
+use std::vx::all
+use self::first::Card
+use self::second::Card
+
+mod first
+  use std::vx::all
+  pub fn Card() -> Html<i32> = <p>One</p>
+
+mod second
+  use std::vx::all
+  pub fn Card({ title: String }) -> Html<i32> = <p>{title}</p>
+
+pub fn main() -> Html<i32> = <Card />

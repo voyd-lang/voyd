@@ -13,7 +13,7 @@ use wire::{ExecutionLimits, Grant, Policy, Request, Selection};
 
 #[derive(Args)]
 pub struct Permissions {
-    /// Grant output, input, time, time.sleep, adapter:<id> or external:<id>::<method>.
+    /// Grant output, input, vx, time, time.sleep, adapter:<id> or external:<id>::<method>.
     #[arg(long)]
     grant: Vec<String>,
     /// Grant access only to HTTP callbacks.
@@ -335,6 +335,7 @@ impl Host<'_> {
                         self.standard.write_to(std::io::stderr())?
                     }
                     "voyd.std.output.write" => self.standard.output()?,
+                    "voyd.std.vx.render" => voyd_web::grant_vx_renderer(&mut self.standard)?,
                     _ => self.standard.clock()?,
                 }
             }

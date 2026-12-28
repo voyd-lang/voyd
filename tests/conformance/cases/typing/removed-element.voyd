@@ -1,0 +1,6 @@
+use std::vx::all
+
+@element(name: "heading")
+fn Heading() -> Html<i32> = <h1>Hello</h1>
+
+pub fn main() -> Html<i32> = Heading()

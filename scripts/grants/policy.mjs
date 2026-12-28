@@ -13,6 +13,7 @@ pub use std::time::Time
 pub use std::log::Log
 pub use std::env::Env
 pub use std::fs::Fs
+pub use std::vx::VxRenderer
 pub use src::policy::policy_definition`,
       "policy.voyd": await readFile(policy, "utf8"),
     },

@@ -1,4 +1,4 @@
 //! Markdown as typed data or an event-free subtree of a VX view.
 
 pub use self::external::{ StaticAttrs, StaticHtml, StaticHtmlNode, to_static }
-pub use self::view::{ markdown, from_static }
+pub use self::view::{ Markdown, markdown, from_static }
