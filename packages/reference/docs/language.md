@@ -3774,7 +3774,8 @@ Import `std::vx::all` for markup and add `std::vx::app::all` for managed applica
 | `Html<M>` | Union of `Text { value: String }`, `Fragment { children: Array<Html<M>> }` and `Element { tag: String, attrs: VxAttrs, children: Array<Html<M>>, events: Array<VxEvent<M>>, key?: String }`. |
 | `PageHtml` | Alias of `Html<void>`. Appropriate for pages where no useful messages are needed. |
 | `View<M>` | Managed tree from `std::vx::app`. An alias of `Html<Binding<M>>`. Each binding keeps a handler in Voyd until delivery. |
-| `VxAttrs` | Optional fields from the attribute table below. Tag constructors restrict which fields can be supplied. |
+| `VxAttrs` | Optional fields from the attribute table below. Tag constructors restrict which fields can be supplied. Only document elements can use the optional `document` field. |
+| `VxDocumentAttrs` | Fields specific to [document elements](#document-elements). Markup accepts them directly, as in `<html lang="en">`. |
 | `VxEvent<M>` | `event: String` and `message: M`. Event names in the tree omit the `on_` prefix. |
 | `vx_text<M>(value: String) -> Html<M>` | Text constructor called by markup. |
 | `fragment<M>(children: Array<Html<M>>) -> Html<M>` | Group siblings without adding a wrapper element. An empty array renders nothing. |

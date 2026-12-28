@@ -1,6 +1,7 @@
 import {
   additional,
   alignments,
+  attributeTypes,
   common,
   controlTypes,
   documentElements,
@@ -19,9 +20,21 @@ import {
 
 // Generate the sparse field walk as well as the allowlists. A manually
 // constructed VxAttrs needs exactly the same checks as a tag constructor.
-export function rendererPolicy(fields) {
-  const names = [...fields.keys()].filter((name) => name !== "rel");
-  names.splice(names.indexOf("href"), 0, "rel");
+export function rendererPolicy(documentFields) {
+  // No body element takes both name and href. Keep name before content
+  // on meta, and rel before href on link, without reordering body output.
+  const names = [...attributeTypes.keys()].filter((name) => name !== "href");
+  names.splice(names.indexOf("name") + 1, 0, "document", "href");
+  const extra = documentFields
+    .map((name) => attribute(name, "String", "doc"))
+    .join("\n");
+  const metadata = `  match attrs.document
+    None: void
+    Some { value: doc }:
+${extra
+  .split("\n")
+  .map((line) => "    " + line)
+  .join("\n")}`;
   return [
     member("body_tag", elements),
     member("empty_tag", [...voidTags, ...documentVoidTags]),
@@ -38,7 +51,7 @@ export function rendererPolicy(fields) {
     `fn write_attrs(~out: ByteBuffer, tag: String, {
   attrs: VxAttrs, in_form: bool, selected: Optional<bool>
 }) -> Status
-${names.map((name) => attribute(name, fields.get(name))).join("\n")}
+${names.map((name) => (name === "document" ? metadata : attribute(name, attributeTypes.get(name)))).join("\n")}
   if attrs.selected is None and (selected ?? false):
     out.extend(" selected".to_bytes())
   Ok { value: Unit {} }
@@ -80,10 +93,10 @@ ${[...groups]
     else: false`;
 }
 
-function attribute(name, type) {
+function attribute(name, type, source = "attrs") {
   const label = name === "html_for" ? "for" : name.replace("_", "-");
   const lines = [
-    `  match attrs.${name}`,
+    `  match ${source}.${name}`,
     "    None: void",
     "    Some { value }:",
   ];

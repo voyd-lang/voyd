@@ -54,6 +54,9 @@ fn cases() -> Array<Case>
       as_html: "<p><a href=\"mailto:me@example.org\"></a><a href=\"tel:+1202\"></a></p>"),
     rejects("unsupported tag", forged("script")),
     rejects("forged attribute", forged("p", attrs: VxAttrs { checked: Some { value: false } })),
+    rejects("document field on a fragment", forged("p", attrs: VxAttrs {
+      document: VxDocumentAttrs { lang: "en" }
+    })),
     rejects("void children", forged("img", children: [lines])),
     rejects("duplicate keys", <ul>{keyed}{fragment([keyed])}</ul>),
     rejects("duplicate listeners", on<i32>(click, event: "click", message: 7)),

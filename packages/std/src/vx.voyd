@@ -220,6 +220,11 @@ pub obj VxAttrs {
   colspan?: i32,
   rowspan?: i32,
   scope?: String,
+  document?: VxDocumentAttrs
+}
+
+/// Extra attributes used only by complete static documents.
+pub obj VxDocumentAttrs {
   lang?: String,
   dir?: String,
   charset?: String,
@@ -2292,7 +2297,7 @@ pub fn HtmlHtml({
   lang?: String, dir?: String,
   key?: String, children: Array<Html<void>>
 }) -> Html<void>
-  let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, lang, dir }
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, document: VxDocumentAttrs { lang, dir } }
   element<void>("html", attrs: attrs, children: children, key: key)
 
 /// Build a `<head>` element for render_document.
@@ -2318,7 +2323,7 @@ pub fn HtmlMeta({
   media?: String,
   key?: String
 }) -> Html<void>
-  let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, charset, name, property, content, media }
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, name, document: VxDocumentAttrs { charset, property, content, media } }
   element<void>("meta", attrs: attrs, children: [], key: key)
 
 /// Build a `<link>` element for render_document.
@@ -2333,7 +2338,7 @@ pub fn HtmlLink({
   referrerpolicy?: String,
   key?: String
 }) -> Html<void>
-  let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, rel, href, type, sizes, media, hreflang, crossorigin, integrity, referrerpolicy }
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, href, type, document: VxDocumentAttrs { rel, sizes, media, hreflang, crossorigin, integrity, referrerpolicy } }
   element<void>("link", attrs: attrs, children: [], key: key)
 
 /// Build a `<title>` element for render_document.
@@ -2358,5 +2363,5 @@ pub fn HtmlBody({
   lang?: String, dir?: String,
   key?: String, children: Array<Html<void>>
 }) -> Html<void>
-  let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, lang, dir }
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, document: VxDocumentAttrs { lang, dir } }
   element<void>("body", attrs: attrs, children: children, key: key)

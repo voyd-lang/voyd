@@ -37,18 +37,28 @@ assert.deepEqual(
   new Set(attributeTypes.keys()),
 );
 
-// Keep all existing attribute positions stable for ordinary elements.
+// Keep the public positions of existing fields. One optional record keeps
+// document-only values out of every ordinary node and every frame scan.
 const fields = new Map(attributeTypes);
 for (const names of documentElements.values()) {
   for (const name of names) {
     if (!fields.has(name)) fields.set(name, "String");
   }
 }
+const documentFields = [...fields.keys()].filter(
+  (name) => !attributeTypes.has(name),
+);
 const generated = `${source.slice(0, start)}${marker}
 
 /// Attribute values. Omitted fields stay absent at the host boundary.
 pub obj VxAttrs {
-  ${[...fields.keys()].map(field).join(",\n  ")}
+  ${[...attributeTypes.keys()].map(field).join(",\n  ")},
+  document?: VxDocumentAttrs
+}
+
+/// Extra attributes used only by complete static documents.
+pub obj VxDocumentAttrs {
+  ${documentFields.map(field).join(",\n  ")}
 }
 
 ${[...elements, ...documentElements.keys()].map(element).join("\n\n")}
@@ -67,8 +77,10 @@ const variants = { String: "Text", i32: "Number", bool: "Flag" };
 const sparse = `${previous.slice(0, split)}${marker}
 
 fn encode_attrs(attrs: VxAttrs) -> Array<Attribute>
+  if attrs.document is Some:
+    panic("Document attributes require render_document")
   var items = Array<Attribute>()
-${[...fields]
+${[...attributeTypes]
   .map(
     ([name, type]) => `  match attrs.${name}
     None: void
@@ -87,7 +99,10 @@ const handwritten = readFileSync(renderer, "utf8");
 const boundary = handwritten.indexOf(marker);
 assert(boundary >= 0, "Missing std::vx::render generator marker");
 const render =
-  handwritten.slice(0, boundary) + marker + "\n\n" + rendererPolicy(fields);
+  handwritten.slice(0, boundary) +
+  marker +
+  "\n\n" +
+  rendererPolicy(documentFields);
 if (process.argv.includes("--check")) {
   if (handwritten !== render)
     throw Error("Run npm run generate:vx to refresh std::vx::render");
@@ -140,7 +155,11 @@ function element(tag) {
   const builder = (live) => {
     const payload = document ? "void" : live ? "Binding<Msg>" : "Msg";
     const params = [...fields];
-    const body = [`  let attrs = VxAttrs { ${names.join(", ")} }`];
+    const ordinary = names.filter((name) => attributeTypes.has(name));
+    const metadata = names.filter((name) => !attributeTypes.has(name));
+    if (metadata.length)
+      ordinary.push(`document: VxDocumentAttrs { ${metadata.join(", ")} }`);
+    const body = [`  let attrs = VxAttrs { ${ordinary.join(", ")} }`];
     if (live) {
       body.push("  var events = Array<VxEvent<Binding<Msg>>>()");
       if (tag === "a") {
