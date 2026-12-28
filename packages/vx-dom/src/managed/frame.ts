@@ -50,8 +50,10 @@ export function decodePresentation(
       for (const listener of node.listeners) {
         if (listener.slot !== slot++)
           throw new TypeError("Invalid VX event slot");
-        const route = {
-          ...listener,
+        const route: Route = {
+          event: listener.event,
+          kind: listener.kind,
+          slot: listener.slot,
           options: listener.options ?? defaults,
           frame: frame.id,
         };
@@ -100,11 +102,10 @@ export const sourceId = ({ scope, key }: Source) =>
   JSON.stringify([scope, key]);
 
 function validateListener({ kind, event, options }: Route, tag: string): void {
-  const expected = family(event);
   if (
     !Object.hasOwn(eventTags, event) ||
     (kind !== "fixed" &&
-      kind !== expected &&
+      kind !== family(event) &&
       !(kind === "link" && event === "click" && tag === "a")) ||
     (kind === "input" && !["input", "textarea", "select"].includes(tag))
   )

@@ -95,7 +95,7 @@ function children(input: unknown, parentPath: string): VNode[] {
   const path = parentPath + ".children";
   if (!Array.isArray(input)) return invalid(path, "expected an array");
   const result: VNode[] = [];
-  const keys = new Set<string>();
+  let keys: Set<string> | undefined;
   const append = (child: VNode): void => {
     if (child.$variant === "Fragment") return child.children.forEach(append);
     if (child.$variant === "Text") {
@@ -107,13 +107,14 @@ function children(input: unknown, parentPath: string): VNode[] {
       }
     }
     if (child.$variant === "Element" && child.key !== undefined) {
+      keys ??= new Set<string>();
       if (keys.has(child.key)) invalid(path, "duplicate key " + child.key);
       keys.add(child.key);
     }
     result.push(child);
   };
-  for (const [index, item] of input.entries()) {
-    append(normalizeVNode(item, path + "[" + index + "]"));
+  for (let index = 0; index < input.length; index++) {
+    append(normalizeVNode(input[index], path + "[" + index + "]"));
   }
   return result;
 }
@@ -220,26 +221,29 @@ function validateLink(input: string, path: string, image: boolean): void {
 
 function events(input: unknown, tag: string, path: string): VxEvent[] {
   if (!Array.isArray(input)) return invalid(path, "expected an array");
-  const names = new Set<string>();
-  return Array.from(input, (item, index) => {
+  const count = input.length;
+  const names = count > 1 ? new Set<string>() : undefined;
+  const result: VxEvent[] = [];
+  for (let index = 0; index < count; index++) {
     const at = path + "[" + index + "]";
-    const descriptor = record(item, at);
+    const descriptor = record(input[index], at);
     const name = descriptor.event as keyof typeof eventTags;
     if (typeof name !== "string" || !Object.hasOwn(eventTags, name)) {
       return invalid(at, "unsupported event");
     }
     if (!eventTags[name].includes(tag))
       invalid(at, "invalid " + name + " event on " + tag);
-    if (names.has(name)) invalid(at, "duplicate " + name + " event");
+    if (names?.has(name)) invalid(at, "duplicate " + name + " event");
     if (
       !Object.hasOwn(descriptor, "message") ||
       descriptor.message === undefined
     ) {
       invalid(at, "missing event message");
     }
-    names.add(name);
-    return { event: name, message: descriptor.message };
-  });
+    names?.add(name);
+    result.push({ event: name, message: descriptor.message });
+  }
+  return result;
 }
 
 function record(input: unknown, path: string): Record<string, unknown> {

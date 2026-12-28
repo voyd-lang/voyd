@@ -118,6 +118,42 @@ describe("VX hydration and reconciliation", () => {
     expect(container.querySelector("li")).toBe(a);
   });
 
+  it("moves siblings around a focused editor while reusing unkeyed labels", () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const renderer = createVxDomRenderer(container);
+    const editor = element("input", { key: "editor" });
+    const label = (value: string) =>
+      element("span", { children: [text(value)] });
+    const action = button("save", "Save");
+    action.key = "action";
+    try {
+      renderer.render(
+        element("div", { children: [label("old"), action, editor] }),
+      );
+      const parent = container.firstElementChild!;
+      // Exercise the fallback for browsers without state-preserving moves.
+      Object.defineProperty(parent, "moveBefore", { value: undefined });
+      const input = parent.querySelector("input")!;
+      const save = parent.querySelector("button")!;
+      const original = parent.querySelector("span")!.firstChild;
+      input.focus();
+      input.value = "unfinished";
+      renderer.render(
+        element("div", { children: [editor, action, label("new")] }),
+      );
+      expect(document.activeElement).toBe(input);
+      expect(input.value).toBe("unfinished");
+      expect(parent.firstElementChild).toBe(input);
+      expect(input.nextElementSibling).toBe(save);
+      expect(parent.lastElementChild!.firstChild).toBe(original);
+      expect(parent.textContent).toBe("Savenew");
+    } finally {
+      renderer.dispose();
+      container.remove();
+    }
+  });
+
   it("delegates clicks from descendants and prevents form navigation", () => {
     const container = document.createElement("div");
     const dispatch = vi.fn();
@@ -150,12 +186,15 @@ describe("VX hydration and reconciliation", () => {
   it("reports and repairs hydration mismatches, rejecting invalid next trees before mutation", () => {
     const container = document.createElement("main");
     container.innerHTML = '<p id="stale">old</p><hr>';
+    const original = container.firstElementChild!.firstChild;
     const onHydrationMismatch = vi.fn();
     const renderer = createVxDomRenderer(container, { onHydrationMismatch });
     renderer.hydrate(element("p", { children: [text("new")] }));
     expect(
       onHydrationMismatch.mock.calls.map(([issue]) => issue.reason),
     ).toEqual(["children", "attributes", "text"]);
+    expect(onHydrationMismatch.mock.calls[2][0].path).toBe("root[0][0]");
+    expect(container.firstElementChild!.firstChild).toBe(original);
     expect(container.innerHTML).toBe("<p>new</p>");
     expect(() =>
       renderer.render(
