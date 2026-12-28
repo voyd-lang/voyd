@@ -2,7 +2,7 @@
 //! row promises. A recursive call can discover a request after its caller
 //! has finished type checking. The same summaries supply the public ABI.
 use src::call_graph::{ Edge, Seeds, activate, body, call_edge, empty_seeds, solve, source_vertex, target_vertex }
-use src::diagnostics::DiagnosticCode
+use src::diagnostics::{ DiagnosticCode, Issue }
 use src::ids::{ FunctionId, ModuleId, function_id }
 use src::kinds::{ DeclKind, InstructionKind, TypeKind }
 use src::program::IR
@@ -57,11 +57,12 @@ pub fn verify_effects(~w: World, verified: Array<Summary>) -> Array<Summary>
   // issues from the fixed point, in the original verification order.
   for i in ids:
     let result = study.summaries.at(i)
-    if not result.issues.is_empty():
-      w.types.diagnostics.push(result.issues.at(0))
-      return []
+    w.types.diagnostics.extend(result.issues)
+  if not w.types.diagnostics.is_empty():
+    return []
   var cursor = ids.len()
-  while cursor > 0 and w.types.diagnostics.len() == 0:
+  var issues = Array<Issue>()
+  while cursor > 0:
     cursor -= 1
     let i = ids.at(cursor)
     let result = study.summaries.at(i)
@@ -76,9 +77,14 @@ pub fn verify_effects(~w: World, verified: Array<Summary>) -> Array<Summary>
       let problem = unsafe_cleanup(w, effect)
       if problem != "":
         fail(~w.types, event.span, code: DiagnosticCode::Effect {}, message: problem)
-        return []
-    fn_view.effects = checked_row(~w.types, target, summary: result)
-    w.functions[i] = fn_view
+        break
+    if w.types.diagnostics.is_empty():
+      fn_view.effects = checked_row(~w.types, target, summary: result)
+      w.functions[i] = fn_view
+    if not w.types.diagnostics.is_empty():
+      issues.extend(w.types.diagnostics)
+      w.types.diagnostics = []
+  w.types.diagnostics = issues
   study.summaries
 
 // A direct call imports events, requirements and callable results. Its

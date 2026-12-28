@@ -9,11 +9,12 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrap } from "../bootstrap.js";
 import { createCli, parseShard } from "../commands.js";
 import { readPolicy } from "../policy.js";
-import { locate, reportError } from "../diagnostics.js";
+import { CompilationFailure, locate, reportError } from "../diagnostics.js";
 import { discoverTests, entryFile, json } from "../files.js";
 
 describe("CLI command wiring", () => {
@@ -125,6 +126,48 @@ describe("CLI command wiring", () => {
     expect(
       locate({ file: "example.voyd", start: 10, end: source.length }, source),
     ).toMatchObject({ line: 2, column: 4, text: "😃 error", width: 5 });
+  });
+
+  it("highlights diagnostic tokens without changing the plain source frame", () => {
+    const file = "demo.voyd";
+    const source = 'let value: i32 = "fn // text" // note';
+    const start = source.indexOf('"');
+    const failure = new CompilationFailure(
+      [
+        {
+          severity: "error",
+          code: "type",
+          phase: "type",
+          message: "Expected i32",
+          span: { file, start, end: start + 12 },
+        },
+      ],
+      { [file]: source },
+    );
+    const stderr = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    try {
+      vi.stubEnv("NO_COLOR", undefined);
+      vi.stubEnv("NODE_DISABLE_COLORS", undefined);
+      vi.stubEnv("FORCE_COLOR", "1");
+      reportError(failure);
+      const colored = stderr.mock.calls[0]![0] as string;
+      expect(colored).toContain("\x1b[35mlet");
+      expect(colored).toContain("\x1b[36mi32");
+      expect(colored).toContain('\x1b[32m"fn // text"');
+      expect(colored).toContain("\x1b[90m// note");
+      expect(colored).toContain("\x1b[31m^^^^^^^^^^^^");
+      vi.stubEnv("FORCE_COLOR", undefined);
+      vi.stubEnv("NO_COLOR", "1");
+      reportError(failure);
+      const plain = stderr.mock.calls[1]![0];
+      expect(plain).toBe(stripVTControlCharacters(colored));
+      expect(plain).toContain("1 | " + source);
+    } finally {
+      stderr.mockRestore();
+      vi.unstubAllEnvs();
+    }
   });
 
   it("shows source snapshots from this compilation and treats raw Wasm spans as metadata only", () => {

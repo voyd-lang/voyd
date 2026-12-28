@@ -1,0 +1,6 @@
+use src::library::{ hidden, missing }
+
+pub fn main() -> i32
+  let count: i32 = false
+  let ready: bool = 42
+  count

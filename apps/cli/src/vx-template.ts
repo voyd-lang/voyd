@@ -12,7 +12,7 @@ export const vxFiles = ({
 `,
   "vite.config.js": `import { execFile } from "node:child_process";
 import { relative } from "node:path";
-import { promisify } from "node:util";
+import { promisify, stripVTControlCharacters } from "node:util";
 import tailwindcss from "@tailwindcss/vite";
 import { ${checkout && !staticSite ? "defaultClientConditions, " : ""}defineConfig, normalizePath } from "vite";
 
@@ -33,6 +33,9 @@ function voyd() {
     configureServer(server) {
 ${staticSite ? pageMiddleware : ""}      const run = promisify(execFile);
       const args = [process.env.npm_execpath, "run", ${staticSite ? '"build", "--", "--dev"' : '"compile"'}];
+      // execFile pipes stderr. Pass the terminal's color support through npm.
+      const env = { ...process.env };
+      if (env.FORCE_COLOR === undefined && process.stderr.hasColors?.()) env.FORCE_COLOR = "1";
       // Serialize builds and coalesce saves while the compiler is running.
       let pending = false;
       let running = false;
@@ -43,12 +46,12 @@ ${staticSite ? pageMiddleware : ""}      const run = promisify(execFile);
         while (pending) {
           pending = false;
           try {
-            await run(process.execPath, args);
+            await run(process.execPath, args, { env });
             if (!pending) server.ws.send({ type: "full-reload" });
           } catch (error) {
             const message = error.stderr || error.message;
             server.config.logger.error(message);
-            server.ws.send({ type: "error", err: { message, stack: "" } });
+            server.ws.send({ type: "error", err: { message: stripVTControlCharacters(message), stack: "" } });
           }
         }
         running = false;

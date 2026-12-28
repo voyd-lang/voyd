@@ -53,7 +53,7 @@ export async function inspect(path: string, options: InspectOptions) {
         annotate(
           cost.span,
           `[${cost.certainty} ${cost.kind}] ${cost.owner} (${cost.ty}) ${cost.reason}`,
-          sources,
+          { sources },
         ),
       );
       for (const span of cost.related) {
@@ -63,7 +63,7 @@ export async function inspect(path: string, options: InspectOptions) {
             : cost.kind === "closure"
               ? "captured here"
               : "callee";
-        console.log(annotate(span, label, sources));
+        console.log(annotate(span, label, { sources }));
       }
     }
     return;

@@ -3,7 +3,7 @@
 //! unused files), the runtime library and all name dependencies agree.
 //! Never reuse a negative lookup across host-backed source requests.
 use src::module_syntax::{ ModuleSyntax, ParseCache, module_syntax }
-use src::modules::{ Graph, Request }
+use src::modules::{ Graph, Request, has_errors }
 use src::revisions::{ Revision, same_header }
 use src::source::SourceFile
 
@@ -23,7 +23,7 @@ pub fn clear() -> void
 pub fn remember(request: Request, graph: Graph, {
   library: Array<SourceFile>, syntax: Dict<String, ModuleSyntax>
 }) -> void
-  if not graph.diagnostics.is_empty() or not request.packages.is_empty():
+  if has_errors(graph) or not request.packages.is_empty():
     return
   var paths = Array<String>(capacity: request.files.len())
   var inputs = Dict<String, i32>()

@@ -2,7 +2,7 @@
 //! An overload's ordinal is local to its qualified group. The entire group
 //! has to match before a cached binding can be carried to another revision.
 use src::kinds::{ DeclKind, ExprKind }
-use src::modules::Graph
+use src::modules::{ Graph, has_errors }
 use src::names::primitive
 use src::tree::Decl
 
@@ -69,7 +69,7 @@ pub obj Revision { compatible: bool, changed: Array<i32> }
 fn rebuild() -> Revision = Revision { compatible: false, changed: [] }
 
 pub fn changes(previous: Graph, current: Graph, { keys: Array<DeclarationKey> }) -> Revision
-  if not current.diagnostics.is_empty() or current.entry != previous.entry or
+  if has_errors(current) or current.entry != previous.entry or
     current.sources.len() != previous.sources.len() or current.declarations.len() != keys.len() or
     current.roots != previous.roots or current.no_prelude != previous.no_prelude or
     current.trusted != previous.trusted or current.modules != previous.modules:

@@ -29,6 +29,8 @@ Use `--runtime node` (the default) or `--runtime native` with run, serve, test a
 
 Use `--opt-level voyd` to stop after Voyd optimizations and linking. `--opt-level release` adds the SDK's Binaryen pass and is equivalent to `--opt`. The default is `--opt-level none`.
 
+Diagnostics go to stderr. Voyd highlights source lines in color terminals and uses plain text when redirected. Set `NO_COLOR=1` to disable highlighting or `FORCE_COLOR=1` to keep it through a pipe. The VX starters forward terminal colors during Vite rebuilds and send plain text to the browser overlay.
+
 ## Explain generated costs
 
 Run `voyd inspect src --costs --opt-level voyd` to see the source sites of snapshots, possible copies, escaping values, closures, collection layouts and resumable calls. Use the same optimization level as the build you are investigating. Add `--json` for machine-readable decisions with UTF-16 offsets.

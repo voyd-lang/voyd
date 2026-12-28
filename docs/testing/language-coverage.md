@@ -82,6 +82,7 @@ From the repository root, use `npm run test:acceptance` for the acceptance suite
 
 ## Modules and visibility
 
+- `modules.multiple-errors` checks that grouped imports, consecutive statements and imported functions report independent errors in one compilation.
 - `modules.packages.members` checks inherited visibility on object fields, constructors and generic methods. `modules.packages.overrides` exposes selected members of a module-private type. `modules.private-parent-field.rejected`, `modules.private-parent-method.rejected` and `modules.unexported-type.rejected` keep unmarked members and the type name private. `modules.private-variant-field.rejected` checks pattern access.
 - `syntax.visibility-conflict.rejected` allows only one visibility modifier. `syntax.private-record.rejected` and `syntax.private-function.rejected` exclude `priv` from structural records and module functions. `modules.private-trait-method.rejected` and `traits.private-requirement.rejected` check how an implementation inherits the trait's visibility.
 - The [SDK tests](../../packages/sdk/src/__tests__/sdk.test.ts) call two public aliases of one function and a standard library re-export directly through the Wasm entry names.
