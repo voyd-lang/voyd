@@ -1,0 +1,23 @@
+// #region page
+use std::vx::all
+
+obj Post { title: String, text: String }
+
+fn Article({ post: Post })
+  <article>
+    <a href="index.html">← All notes</a>
+    <h1>{post.title}</h1>
+    <p>{post.text}</p>
+  </article>
+
+fn page() -> PageHtml
+  let post = Post { title: "Salt & Pine", text: "The first ferry." }
+  <main><Article post={post} /></main>
+// #endregion
+
+// #region render
+pub fn main(): VxRenderer -> String
+  match render_static(page())
+    Ok { value }: value
+    Err { error }: panic(error)
+// #endregion

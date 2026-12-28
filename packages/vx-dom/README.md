@@ -1,6 +1,33 @@
 # Typed HTML and VX
 
-An HTML expression produces an ordinary value. The [VX library](../std/src/vx.voyd) defines `Html<Msg>`, where `Msg` is the type of the messages a control can send to the application.
+Start with [HTML and VX](../reference/docs/language.md#html-and-vx), then [build an application](../reference/docs/language.md#vx-applications) or look up a [function or event](../reference/docs/language.md#vx-reference).
+
+## Managed applications
+
+[The counter](../reference/examples/counter.voyd) uses `run` for fixed messages. The [notes app](../reference/examples/notes.voyd) uses `run_view` for typed input and debounced work. The runner owns initialization, updates, subscriptions, presentation and cleanup. A single Wasm instance holds the model for the lifetime of the mount. Messages and event decoders stay in Voyd.
+
+To start the compiled notes application in a browser, pass its Wasm bytes, a `WebAssembly.Module` or a successful SDK result.
+
+```ts
+import { mountVxProgram } from "@voyd-lang/vx-dom/browser"
+
+const program = await WebAssembly.compileStreaming(fetch("/app.wasm"))
+const app = mountVxProgram({
+  container: document.querySelector("#app")!,
+  program,
+  services: ["time"],
+  onError: console.error,
+})
+await app.ready
+```
+
+Call `await app.dispose()` when the container leaves the page. `await app.outcome` observes termination. A mount supplies the UI bridge and task runtime. Enable only the additional [services](../reference/docs/language.md#browser-runtime) used by the application. For worker isolation pass a compiled SDK result or `programFromModule(module)` from `@voyd-lang/sdk/selfhost/browser` and set `isolation: "worker"`.
+
+For [managed hydration](../reference/docs/language.md#hydrate-a-server-rendered-view), project a static tree in Voyd and call `renderVxPage` with the public seed. Use `hydrateVxProgram` with a matching schema version and a restore entry. The browser reconstructs local callbacks. Keep private fields out of the seed.
+
+## Portable views
+
+A static renderer, JavaScript-owned application or web server can use a portable tree where every message is serializable. For example, the following controls send one of two messages.
 
 ```voyd
 use std::vx::all
@@ -38,7 +65,7 @@ fn draft() -> Html<Msg>
 
 ## Components
 
-Define a module function whose name starts with an uppercase letter and contains no underscores. Declare its result as `Html<Msg>` or a type alias for it.
+Define a module function whose name starts with an uppercase letter and contains no underscores. The compiler can infer the message parameter of a component that returns independent markup. An explicit generic result works too.
 
 ```voyd
 use std::vx::all
@@ -105,31 +132,17 @@ const app = createVoydVxAppRuntime({
 const mounted = await hydrateVxApp({ ...readVoydHydrationRoot(), app })
 ```
 
-For a client-only application use `mountVxApp({ container, app })`. A compiled SDK program or a worker proxy implementing `run({ entryName, args })` can serve as the host. Each dispatched message runs `update(model, message)` followed by `view(model)`. The next update waits for both calls. Set `withEvent: true` to pass a third `VxInput` argument with the event name, current string value and checked state. Override export names with `exports: { view, update }`.
+For a JavaScript-owned model use `mountVxApp({ container, app })`. A compiled SDK program or a worker proxy implementing `run({ entryName, args })` can serve as the host. Each dispatched message runs `update(model, message)` followed by `view(model)`. The next update waits for both calls. Set `withEvent: true` to pass a third `VxInput` argument with the event name, current string value and checked state. Override export names with `exports: { view, update }`.
 
 To update externally, pass `dispatch(message, input)` in place of `app` and call `await mounted.render(nextTree)` with the new view. Tests can await `mounted.idle()` to observe queued work. Call `mounted.dispose()` when removing the application.
 
 ## Elements and control behavior
 
-All elements accept `id`, `class`, `title`, `aria_label`, `data_id` and a sibling `key`. The spellings `aria-label` and `data-id` work in markup. Keys must be unique among siblings and preserve node identity when items move. They stay out of the rendered attributes.
+The [elements and attributes](../reference/docs/language.md#elements-and-attributes) and [event labels](../reference/docs/language.md#controls-and-events) in the reference come from the same policy as the tag constructors. The renderer validates the whole tree before writing to the DOM. Keys preserve sibling identity through moves and stay out of rendered attributes. A textarea accepts only text. A select derives the selected option from its controlled value.
 
-| Elements | Additional attributes and messages |
-| --- | --- |
-| `section article header footer main nav aside div` | Common attributes |
-| `h1 h2 h3 h4 h5 h6 p span strong em small b i` | Common attributes |
-| `ul li pre code label br hr blockquote del` | Common attributes |
-| `table thead tbody tr` | Common attributes |
-| `ol` | `start` as an `i32` |
-| `th td` | `align` as `"left"`, `"center"` or `"right"` |
-| `a` | `href`, `on_click` |
-| `button` | `disabled`, `type`, `name`, `value`, `on_click` |
-| `form` | `on_submit` |
-| `input` | `disabled`, `type`, `name`, `value`, `placeholder`, `checked`, `on_input` |
-| `textarea` | `disabled`, `name`, `value`, `placeholder`, `on_input` |
+Portable mounts prevent handled click defaults and native form submission. Managed apps control these behaviors with [event options](../reference/docs/language.md#event-decoders). Both modes keep edits made before hydration, report mismatches to `onHydrationMismatch` and repair the affected DOM.
 
-Use `<br />`, `<hr />` and `<input />` without children. A textarea may contain only text. Handled clicks suppress default actions. Mounted forms suppress native navigation. Hydration retains matching nodes, reports mismatches to the optional `onHydrationMismatch` callback and repairs the affected DOM. Edits made before hydration are preserved and reported to the corresponding input handler.
-
-The renderer checks the entire tree before writing to the DOM. It accepts only supported elements, attributes and events, and allows relative links, HTTP, HTTPS, mail and telephone links. It rejects active markup, inline styles, nested forms and control names that shadow the form APIs used during rendering. Applications still control navigation, network access and resource limits. Treat messages from a client as untrusted data and validate them at the receiving endpoint.
+Treat messages received by a server as untrusted data. Validate them at the endpoint. Use `allowImages: false` to disable image loads in a preview and choose services and execution limits appropriate to the program's origin.
 
 ## Defining an independent element library
 
@@ -164,9 +177,9 @@ renders every supported element with all its attributes and checks the
 generated declarations. `npm run check` includes that check.
 
 ```sh
-npx vitest run packages/vx-dom/src tests/integration/src/vx.test.ts
+npx vitest run packages/vx-dom/src tests/integration/src/vx.test.ts tests/integration/src/vx-managed.test.ts
 VOYD_BROWSER='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' \
   npx vitest run tests/integration/src/vx.test.ts
 ```
 
-The first command runs the renderer tests and both compiler modes with Happy DOM. Set `VOYD_BROWSER` to a local Chromium executable for the additional real-browser check. Playwright opens isolated pages using the sandboxed browser. The browser runs the same Wasm bytes used for the original server render, verifies escaped text and node reuse, sends one typed save message, checks the disabled button, and exercises a checkbox with a typed input argument.
+The first command runs the renderer tests and both compiler modes with Happy DOM. Set `VOYD_BROWSER` to a local Chromium executable for the additional real-browser check. Playwright opens isolated pages using the sandboxed browser. Browser checks cover portable hydration, real input and navigation, denied storage writes, high-density canvas output and rejection of malformed drawing commands.

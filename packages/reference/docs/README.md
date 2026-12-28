@@ -118,5 +118,6 @@ choose `web-ssr` for a server, `vx-spa` for an interactive browser app or
 - [Read the language reference](language.md) for syntax, examples and rules.
 - [Compare copies and shared storage](language.md#mutation-and-sharing) to decide when to use `var`, `~` or `Ref`.
 - [Try labels and output](/playground?example=labels) to see how a function names arguments and prints text.
-- [Run the counter](/playground?example=counter) to see how a click updates a view.
+- [Build a page or a counter](language.md#html-and-vx) with VX, then [add search and timers](language.md#vx-applications).
+- [Look up VX functions and events](language.md#vx-reference) or [connect to browser services](language.md#vx-browser-services).
 - [Call Voyd from JavaScript](sdk.md) to compile a program and supply host operations.

@@ -1,0 +1,45 @@
+use std::vx::all
+
+// #region style
+fn Badge({ active: bool }) -> PageHtml
+  let state = if active then: "active" else: ""
+  let color = if active then: "#075985" else: "#475569"
+  let css = styles([Style { name: "color", value: color }])
+  let badge: PageHtml = <span class={classes(["badge", state])} style={css}>Notes</span>
+  attributes(badge) do(~attrs):
+    if active:
+      attrs.aria_current = Some { value: "page" }
+// #endregion
+
+// #region map
+union Action
+  Open { id: String }
+
+fn row(id: String) -> Html<String>
+  <button key={id} on_click={id}>Open</button>
+
+fn list_item(id: String) -> Html<Action>
+  map_html<String, Action>(row(id), (key) => Action::Open { id: key })
+// #endregion
+
+test "map keeps keys and transforms message values":
+  match list_item("sky")
+    Element { key, events }:
+      assert(key == Some { value: "sky" })
+      assert(events.at(0).message == Action::Open { id: "sky" })
+    else: assert(false)
+
+test "static content contains no listeners, including void messages":
+  let badge = Badge(active: true)
+  let plain = static_html(badge) ?? panic("Expected a badge")
+  let tree: Html<Action> = plain.embed()
+  match tree
+    Element { attrs }:
+      assert(attrs.aria_current == Some { value: "page" })
+      assert(attrs.class == Some { value: "badge active" })
+    else: assert(false)
+  let button: PageHtml = <button on_click={void}>Save</button>
+  assert(static_html(button) is None)
+  assert(static_html(without_events(button)) is Some)
+  let linked = on(row("id"), event: "focus", message: "focused")
+  assert(static_html(linked) is None)

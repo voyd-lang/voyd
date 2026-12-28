@@ -1,0 +1,53 @@
+use std::task::TaskRuntime
+use std::vx::app::{ Ui, run_input }
+
+// #region picker
+use std::vx::all
+
+pub obj Model { query: String, selected: String }
+
+pub union Msg
+  Search
+  Pick { title: String }
+
+pub fn init() -> Model
+  Model { query: "", selected: "None" }
+
+pub fn update(model: Model, msg: Msg, input: VxInput) -> Model
+  match msg
+    Search: Model { query: input.value, selected: model.selected }
+    Pick { title }: Model { query: model.query, selected: title }
+// #endregion
+
+// #region list
+fn Choice<M>({ choose: M, children: Array<Html<M>> }) -> Html<M>
+  <button on_click={choose}>{fragment(children)}</button>
+
+pub fn view(model: Model) -> Html<Msg>
+  var rows = Array<Html<Msg>>()
+  for title in ["Ferry", "Forest", "Harbor"]:
+    if title.starts_with(model.query):
+      let row: Html<Msg> = <li key={title}>
+        <Choice choose={Msg::Pick { title }}>{title}</Choice>
+      </li>
+      rows.push(row)
+  <section>
+    <label>Find a note
+      <input value={model.query} on_input={Msg::Search {}} />
+    </label>
+    <ul>{fragment(rows)}</ul>
+    <p>Selected: {model.selected}</p>
+  </section>
+// #endregion
+
+// #region start
+pub fn start(): (Ui, TaskRuntime) -> void
+  run_input(init: init, update: update, view: view)
+// #endregion
+
+test "search keeps the selection":
+  let click = VxInput { event: "click", value: "", checked: false }
+  let picked = update(init(), Msg::Pick { title: "Harbor" }, click)
+  let typed = VxInput { event: "input", value: "F", checked: false }
+  let filtered = update(picked, Msg::Search {}, typed)
+  assert(filtered.query == "F" and filtered.selected == "Harbor")

@@ -6,6 +6,11 @@ root](src/pkg.voyd) indexes the specialized modules.
 All implementations use the same compiler as application code. Only the
 bundled sources can declare runtime primitives.
 
+For user interfaces, start with [HTML and VX](../reference/docs/language.md#html-and-vx).
+Use [std::vx](src/vx.voyd) for static pages, [std::vx::app](src/vx/app.voyd)
+for running applications and the optional [browser](src/vx/browser.voyd)
+and [canvas](src/vx/canvas.voyd) modules for host services.
+
 ## Try the library
 
 ```voyd

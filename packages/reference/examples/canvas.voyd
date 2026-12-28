@@ -1,0 +1,73 @@
+// #region draw
+use std::task::TaskRuntime
+use std::vx::all
+use std::vx::app::all
+use std::vx::browser::element_ref
+use std::vx::canvas::{ Canvas, Draw, draw }
+
+obj Point { x: f64, y: f64 }
+obj Model { dot: Point, held?: i32, error: String }
+
+union Msg
+  Press { event: PointerEvent }
+  Move { event: PointerEvent }
+  Release { id: i32 }
+  Painted { error: String }
+
+fn paint(dot: Point) -> Msg
+  let commands: Array<Draw> = [
+    Draw::FillStyle { color: "#e0f2fe" },
+    Draw::FillRect { x: 0.0, y: 0.0, width: 280.0, height: 160.0 },
+    Draw::FillStyle { color: "#0369a1" },
+    Draw::Begin {},
+    Draw::Arc { x: dot.x, y: dot.y, radius: 12.0, start: 0.0, end: 6.284, anticlockwise: false },
+    Draw::Fill {}
+  ]
+  match draw(element_ref("pad"), width: 280, height: 160, commands: commands)
+    Ok: Msg::Painted { error: "" }
+    Err { error }: Msg::Painted { error }
+
+fn init() -> Model
+  let dot = Point { x: 140.0, y: 80.0 }
+  perform_latest<Msg>("paint", () => paint(dot))
+  Model { dot, error: "" }
+// #endregion
+
+// #region move
+fn move(event: PointerEvent) -> Model
+  let dot = Point { x: event.x, y: event.y }
+  perform_latest<Msg>("paint", () => paint(dot))
+  Model { dot, held: event.pointer_id, error: "" }
+
+fn update(model: Model, msg: Msg) -> Model
+  var next = model
+  match msg
+    Press { event }: return move(event)
+    Move { event }:
+      if model.held == Some { value: event.pointer_id }:
+        return move(event)
+    Release { id }:
+      if model.held == Some { value: id }:
+        next.held = None {}
+    Painted { error }: next.error = error
+  next
+// #endregion
+
+// #region pad
+fn view(model: Model) -> View<Msg>
+  let press = pointer_message<Msg>((e) => Msg::Press { event: e },
+    options: options(capture_pointer: true))
+  let release = pointer_message<Msg>((e) => Msg::Release { id: e.pointer_id })
+  <section>
+    <p>Press and drag to move the dot.</p>
+    <canvas id="pad" width={280} height={160} style="touch-action:none"
+      on_pointerdown={press}
+      on_pointermove={pointer_message((e) => Msg::Move { event: e })}
+      on_pointerup={release} on_pointercancel={release}
+      on_lostpointercapture={release}>A blue dot on a light background.</canvas>
+    <p aria_live="polite">{model.error}</p>
+  </section>
+
+pub fn main(): (Ui, TaskRuntime, Canvas) -> void
+  run_view(init: init, update: update, view: view)
+// #endregion

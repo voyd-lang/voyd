@@ -1,0 +1,92 @@
+// #region child
+use std::task::TaskRuntime
+use std::time
+use std::vx::all
+use std::vx::app::all
+
+obj Draft { text: String, preview: String }
+
+union Edit
+  Type { text: String }
+  Preview { text: String }
+
+fn empty(id: String) -> Draft = Draft { text: "", preview: "" }
+
+fn edit(draft: Draft, msg: Edit) -> Draft
+  match msg
+    Type { text }:
+      perform_latest<Edit>("preview") do:
+        time::sleep(200i64)
+        Edit::Preview { text }
+      Draft { text, preview: draft.preview }
+    Preview { text }: Draft { text: draft.text, preview: text }
+
+fn editor(id: String, draft: Draft) -> View<Edit>
+  <section key={id}>
+    <label>{id}
+      <input value={draft.text}
+        on_input={input_message((e) => Edit::Type { text: e.value })} />
+    </label>
+    <p>{draft.preview}</p>
+  </section>
+// #endregion
+
+// #region parent
+obj Model { ids: Array<String>, drafts: Component<Draft> }
+
+union Msg
+  Editor { id: String, message: Edit }
+  Reverse
+  Toggle
+
+fn init() -> Model
+  let ids = ["A", "B"]
+  var drafts = Component<Draft>()
+  drafts.retain(ids, empty)
+  Model { ids, drafts }
+
+fn update(model: Model, msg: Msg) -> Model
+  var next = model
+  match msg
+    Editor { id, message }:
+      match model.drafts.get(id)
+        Some { value }:
+          let wrap = (event: Edit) => Msg::Editor { id, message: event }
+          let changed = scoped<Edit, Msg, Draft>(id, wrap) do:
+            edit(value, message)
+          next.drafts.replace(id, changed)
+          void
+        None: void
+    Reverse:
+      if model.ids.len() == 2:
+        next.ids = [model.ids.at(1), model.ids.at(0)]
+    Toggle:
+      next.ids = if model.ids.len() == 2 then: ["B"] else: ["A", "B"]
+      next.drafts.retain(next.ids, empty)
+  next
+
+fn view(model: Model) -> View<Msg>
+  var children = Array<View<Msg>>()
+  for id in model.ids:
+    let draft = model.drafts.get(id) ?? empty(id)
+    children.push(map_view<Edit, Msg>(editor(id, draft),
+      (event) => Msg::Editor { id, message: event }, scope: id))
+  <main>
+    <button on_click={send<Msg>(Msg::Reverse {})}>Reverse</button>
+    <button on_click={send<Msg>(Msg::Toggle {})}>Toggle A</button>
+    {fragment(children)}
+  </main>
+
+pub fn main(): (Ui, TaskRuntime, time::Time) -> void
+  run_view(init: init, update: update, view: view)
+// #endregion
+
+test "a removed component starts fresh when it returns":
+  var drafts = Component<Draft>()
+  drafts.retain(["A", "B"], empty)
+  drafts.replace("A", Draft { text: "draft", preview: "" })
+  drafts.retain(["B", "A"], empty)
+  assert(drafts.get("A")?.text == Some { value: "draft" })
+  drafts.retain(["B"], empty)
+  drafts.retain(["A", "B"], empty)
+  assert((drafts.get("A")?.text ?? "missing") == "")

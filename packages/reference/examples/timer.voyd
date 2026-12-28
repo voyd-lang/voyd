@@ -1,0 +1,50 @@
+// #region tick
+use std::task::TaskRuntime
+use std::vx::all
+use std::vx::app::all
+use std::vx::browser::{ Document, element_ref }
+
+obj Model { running: bool, ticks: i32 }
+
+union Msg
+  Start
+  Pause
+  Tick
+
+fn init() -> Model = Model { running: false, ticks: 0 }
+
+fn update(model: Model, msg: Msg) -> Model
+  var state = model
+  match msg
+    Start: state.running = true
+    Pause:
+      state.running = false
+      after_render() do:
+        Document::focus(element_ref("start"))
+        void
+    Tick:
+      if state.running:
+        state.ticks += 1
+  state
+
+fn subscriptions(model: Model) -> Sub<Msg>
+  if model.running:
+    return every<Msg>(key: "clock", millis: 1000, value: Msg::Tick {})
+  no_subscriptions()
+// #endregion
+
+// #region controls
+fn view(model: Model) -> Html<Msg>
+  <section>
+    <p>{"Ticks: ${model.ticks}"}</p>
+    <button id="start" disabled={model.running} on_click={Msg::Start {}}>Start</button>
+    <button disabled={not model.running} on_click={Msg::Pause {}}>Pause</button>
+  </section>
+
+pub fn main(): (Ui, TaskRuntime, Document) -> void
+  run(init: init, update: update, view: view, subscriptions: subscriptions)
+// #endregion
+
+test "a queued tick is harmless after pause":
+  assert(update(init(), Msg::Tick {}).ticks == 0)
+  assert(subscriptions(init()).items.is_empty())
