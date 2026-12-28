@@ -1,0 +1,4 @@
+use std::debug::Debug
+obj Metadata {}
+@derive(Debug)
+obj Note { metadata: Metadata }

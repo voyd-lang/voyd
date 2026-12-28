@@ -1,0 +1,56 @@
+pub trait Post<M>
+  fn send(self, message: M) -> void
+
+fn post<M>(message: M): Post<M> -> void
+  Post<M>::send(message)
+
+pub derive Messages for union T
+  impl T
+    each V in T.variants:
+      fn $snake_case(V.name)($params(V.fields)): Post<T> -> void
+        post<T>(T::$V { $args(V.fields) })
+
+pub derive Eq for obj T
+  requires P: std::traits::Eq<P>
+  impl std::traits::Eq<T> for T
+    fn eq(self, { other: T }) -> bool
+      each field in T.fields:
+        if self.$field != other.$field:
+          return false
+      true
+
+pub derive Eq for union T
+  requires P: std::traits::Eq<P>
+  impl std::traits::Eq<T> for T
+    fn eq(self, { other: T }) -> bool
+      match self
+        each V in T.variants:
+          $V:
+            if other is $V:
+              each field in V.fields:
+                if self.$field != other.$field:
+                  return false
+              return true
+            false
+
+pub derive Describe for obj T
+  impl T
+    fn metadata(self) -> String
+      var parts = Array<String>()
+      each P in T.parameters:
+        parts.push($P.name)
+      each f in T.fields:
+        let visibility = $f.visibility
+        let suffix = if $f.optional then: "?" else: ""
+        parts.push(visibility + " " + $f.name + suffix)
+      parts.join(separator: ", ")
+
+    each f in T.exposed_fields:
+      fn $f(value: $f.type) -> $f.type = value
+
+    fn forward($params(T.fields)) -> String
+      let title = "local"
+      build($args(T.fields)) + "/" + title
+
+fn build<A>({ id: A, title: String, flag?: bool }) -> String
+  title

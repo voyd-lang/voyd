@@ -1,0 +1,3 @@
+derive Hidden for obj T
+  impl T
+    fn id(self) -> i32 = 0

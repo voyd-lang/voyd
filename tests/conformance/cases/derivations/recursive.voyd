@@ -1,0 +1,4 @@
+derive Infinite for obj T
+  impl T
+    @derive(Infinite)
+    fn run(self) -> void = void

@@ -113,6 +113,10 @@ From the repository root, use `npm run test:acceptance` for the acceptance suite
 - [native 194–203](../../tests/conformance/acceptance/language.voyd#L194-L203), [native 920–944](../../tests/conformance/acceptance/language.voyd#L920-L944) and `runtime.keys.custom` cover derived and custom equality, collisions, structural projection, nominal identity and stable shared keys. `runtime.keys.generic` specializes custom equality and hashing. `runtime.keys.doubles`, `runtime.keys.singles` and `runtime.keys.composite` exercise the provisional NaN and signed zero [policy](../architecture/decisions/README.md).
 - `typing.callback-equality.rejected`, `typing.nested-callback-equality.rejected` and `typing.trait-equality.rejected` exclude automatic equality for functions, enclosing objects and trait values. `typing.dictionary-key.rejected` checks equality and hash requirements on empty dictionaries.
 
+## Declarative derivations
+
+The [portable library](../../tests/conformance/cases/derivations/library.voyd) exercises ordinary effect, trait and helper resolution. The positive cases cover `runtime.derivations.messages`, `runtime.derivations.generic-messages`, `runtime.derivations.equal`, `runtime.derivations.nested`, `runtime.derivations.optional`, `runtime.derivations.equivalent`, `runtime.derivations.metadata`, `runtime.derivations.bounds`. The rejection cases cover `derivations.private.rejected`, `derivations.args.rejected`, `derivations.collision.rejected`, `derivations.snake.rejected`, `derivations.missing.rejected`, `derivations.overlap.rejected`, `derivations.syntax.rejected`, `derivations.effects.rejected`, `derivations.depth.rejected`, `derivations.aggregate.rejected`, `derivations.budget.rejected`, `derivations.recursive.rejected`, `derivations.alias.rejected`.
+
 ## Effects
 
 - `effects.exported-alias.rejected` checks an exported type alias's public method. `modules.forwarding.measure` exercises inference for a private helper and its public trait implementation.

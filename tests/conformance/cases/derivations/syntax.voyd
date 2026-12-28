@@ -1,0 +1,4 @@
+derive NotAllowed for obj T
+  impl T
+    each f in T.methods:
+      fn $f(self) -> void = void
