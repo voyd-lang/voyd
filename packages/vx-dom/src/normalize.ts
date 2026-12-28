@@ -6,6 +6,10 @@ import {
   controlTypes,
   additional,
   formProperties,
+  formControls,
+  imageProtocols,
+  alignments,
+  loadingModes,
   eventTags,
   linkProtocols,
   styleProperties,
@@ -149,12 +153,12 @@ function attributes(
       continue;
     }
     const content = text(value, at);
-    if (name === "align" && !["left", "center", "right"].includes(content))
+    if (name === "align" && !alignments.has(content))
       invalid(at, "expected left, center or right");
     if (name === "href" || name === "src")
       validateLink(content, at, name === "src");
     if (name === "style") validateStyle(content, at);
-    if (name === "loading" && !["lazy", "eager"].includes(content))
+    if (name === "loading" && !loadingModes.has(content))
       invalid(at, "expected lazy or eager");
     if (name === "type" && !controlTypes.get(tag)?.has(content)) {
       invalid(at, "unsupported control type");
@@ -169,17 +173,7 @@ function checkForm(nodes: VNode[], path: string): void {
     if (node.$variant !== "Element") return;
     const at = path + ".children[" + index + "]";
     if (node.tag === "form") invalid(at, "nested forms are invalid");
-    if (
-      [
-        "input",
-        "textarea",
-        "button",
-        "select",
-        "fieldset",
-        "output",
-        "img",
-      ].includes(node.tag)
-    ) {
+    if (formControls.has(node.tag)) {
       for (const key of ["id", "name"]) {
         const value = node.attrs[key];
         if (typeof value === "string" && formProperties.has(value)) {
@@ -212,9 +206,7 @@ function validateLink(input: string, path: string, image: boolean): void {
   } catch {
     return invalid(path, "invalid link");
   }
-  if (
-    !(image ? ["https:", "http:"] : linkProtocols).includes(parsed.protocol)
-  ) {
+  if (!(image ? imageProtocols : linkProtocols).includes(parsed.protocol)) {
     invalid(path, "unsupported link protocol");
   }
 }

@@ -299,30 +299,17 @@ fn check_attributes(tag: &str, attrs: &Map<String, Value>, in_form: bool) -> Res
                 let s = value.as_str().context("Expected attribute text")?;
                 check_text(s)?;
                 match name.as_str() {
-                    "align" => matches!(s, "left" | "center" | "right"),
+                    "align" => policy::alignments(s),
                     "type" => policy::control_types(tag, s),
                     "style" => valid_style(s),
-                    "loading" => matches!(s, "lazy" | "eager"),
-                    "src" => matches!(
+                    "loading" => policy::loading_modes(s),
+                    "src" => policy::image_protocol(
                         Url::parse("https://voyd.invalid/")?.join(s)?.scheme(),
-                        "http" | "https"
                     ),
                     "href" => {
                         policy::protocol(Url::parse("https://voyd.invalid/")?.join(s)?.scheme())
                     }
-                    "id" | "name"
-                        if in_form
-                            && matches!(
-                                tag,
-                                "input"
-                                    | "textarea"
-                                    | "button"
-                                    | "select"
-                                    | "fieldset"
-                                    | "output"
-                                    | "img"
-                            ) =>
-                    {
+                    "id" | "name" if in_form && policy::form_controls(tag) => {
                         !policy::form_properties(s)
                     }
                     _ => true,

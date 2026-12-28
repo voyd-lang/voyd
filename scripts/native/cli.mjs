@@ -32,7 +32,7 @@ use std::output
 use std::time
 use std::task
 use std::vx::all
-pub fn static_page(): VxRenderer -> String
+pub fn static_page(): () -> String
   let rejected: PageHtml = <img src="data:image/svg+xml,test" />
   assert(render_static(rejected) is Err)
   let invalid: PageHtml = <div style="color:url(test)" />
@@ -119,19 +119,16 @@ assert.equal(
   "9",
 );
 
+// The same typed trees exercise the legacy Rust grant and the pure path.
+const cases = resolve("tests/integration/fixtures/vx/static.voyd");
+assert(
+  Number(cli("run", cases, "--runtime", "native", "-o", "--grant", "vx")) > 0,
+);
+
 // Compare JSON numbers, decimal strings and nested boxes on the same binary.
 for (const runtime of ["native", "node"]) {
   assert.equal(
-    cli(
-      "run",
-      emitted,
-      "--runtime",
-      runtime,
-      "--entry",
-      "static_page",
-      "--grant",
-      "vx",
-    ).trim(),
+    cli("run", emitted, "--runtime", runtime, "--entry", "static_page").trim(),
     '<article><p style="color:#123">&lt;post&gt;</p><label for="choice">Choice</label>' +
       '<select id="choice"><option>one</option><optgroup label="More"><option selected>two</option></optgroup></select>' +
       '<img src="/image.png"><canvas draggable="false"></canvas></article>',

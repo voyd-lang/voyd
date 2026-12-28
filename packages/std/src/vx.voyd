@@ -1,7 +1,7 @@
 //! Typed trees for static pages, managed views and data-only host adapters.
 //! A managed view keeps handlers in Voyd and sends the host a presentation.
 
-use std::json
+use std::vx::render
 use std::vx::events::{ Binding, EventOptions, InputEvent, KeyEvent, PointerEvent, SubmitEvent,
   WheelEvent, ScrollEvent, DragEvent, Snapshot, options }
 pub use std::vx::app
@@ -33,18 +33,17 @@ pub obj VxInput {
   checked: bool
 }
 
-/// Render a validated HTML fragment without scripts or hydration data.
-pub fn render_static<Msg>(tree: Html<Msg>): VxRenderer -> Result<String, String>
-  // Host operation schemas are nonrecursive. Carry the recursive VX tree
-  // through the standard typed JSON codec, including its variant tags.
-  match json::encode<Html<Msg>>(tree)
-    Ok { value }: VxRenderer::render(value)
-    Err { error }:
-      match error
-        json::JsonError { message }: Err { error: message }
-        std::data::DecodeError { message }: Err { error: message }
+/// Render an escaped HTML fragment without calling a host or encoding messages.
+/// Validates event names but never invokes handlers or includes their payloads.
+pub fn render_static<Msg>(tree: Html<Msg>): () -> Result<String, String>
+  render::html(tree, document: false)
 
-/// The host validates the encoded tree with the same policy as a VX web page.
+/// Render a complete static page, starting with the HTML doctype.
+/// Supply one <html> with a <head> (including one <title>) followed by a <body>.
+pub fn render_document(tree: PageHtml): () -> Result<String, String>
+  render::html(tree, document: true)
+
+/// Legacy JSON operation for programs compiled before pure static rendering.
 @capability(id: "voyd.std.vx")
 pub trait VxRenderer
   @operation(id: "voyd.std.vx.render")
@@ -220,7 +219,19 @@ pub obj VxAttrs {
   download?: String,
   colspan?: i32,
   rowspan?: i32,
-  scope?: String
+  scope?: String,
+  lang?: String,
+  dir?: String,
+  charset?: String,
+  property?: String,
+  content?: String,
+  media?: String,
+  rel?: String,
+  sizes?: String,
+  hreflang?: String,
+  crossorigin?: String,
+  integrity?: String,
+  referrerpolicy?: String
 }
 
 /// Build a `<section>` element.
@@ -2270,3 +2281,82 @@ pub fn ViewCanvas<Msg>({
   if on_drop is Some or drop_options is Some:
     listen<Msg, DragEvent>(~events, "drop", kind: "drag", handle: on_drop, flags: drop_options, read: (data) => data.drag ?? panic("Missing drag event"))
   element<Binding<Msg>>("canvas", attrs: attrs, children: children, key: key, events: events)
+
+/// Build a `<html>` element for render_document.
+pub fn HtmlHtml({
+  id?: String, class?: String, title?: String, aria_label?: String,
+  data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
+  aria_expanded?: String, aria_controls?: String, aria_describedby?: String, aria_labelledby?: String,
+  aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
+  hidden?: bool, draggable?: bool,
+  lang?: String, dir?: String,
+  key?: String, children: Array<Html<void>>
+}) -> Html<void>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, lang, dir }
+  element<void>("html", attrs: attrs, children: children, key: key)
+
+/// Build a `<head>` element for render_document.
+pub fn HtmlHead({
+  id?: String, class?: String, title?: String, aria_label?: String,
+  data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
+  aria_expanded?: String, aria_controls?: String, aria_describedby?: String, aria_labelledby?: String,
+  aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
+  hidden?: bool, draggable?: bool,
+  key?: String, children: Array<Html<void>>
+}) -> Html<void>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
+  element<void>("head", attrs: attrs, children: children, key: key)
+
+/// Build a `<meta>` element for render_document.
+pub fn HtmlMeta({
+  id?: String, class?: String, title?: String, aria_label?: String,
+  data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
+  aria_expanded?: String, aria_controls?: String, aria_describedby?: String, aria_labelledby?: String,
+  aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
+  hidden?: bool, draggable?: bool,
+  charset?: String, name?: String, property?: String, content?: String,
+  media?: String,
+  key?: String
+}) -> Html<void>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, charset, name, property, content, media }
+  element<void>("meta", attrs: attrs, children: [], key: key)
+
+/// Build a `<link>` element for render_document.
+pub fn HtmlLink({
+  id?: String, class?: String, title?: String, aria_label?: String,
+  data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
+  aria_expanded?: String, aria_controls?: String, aria_describedby?: String, aria_labelledby?: String,
+  aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
+  hidden?: bool, draggable?: bool,
+  rel?: String, href?: String, type?: String, sizes?: String,
+  media?: String, hreflang?: String, crossorigin?: String, integrity?: String,
+  referrerpolicy?: String,
+  key?: String
+}) -> Html<void>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, rel, href, type, sizes, media, hreflang, crossorigin, integrity, referrerpolicy }
+  element<void>("link", attrs: attrs, children: [], key: key)
+
+/// Build a `<title>` element for render_document.
+pub fn HtmlTitle({
+  id?: String, class?: String, title?: String, aria_label?: String,
+  data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
+  aria_expanded?: String, aria_controls?: String, aria_describedby?: String, aria_labelledby?: String,
+  aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
+  hidden?: bool, draggable?: bool,
+  key?: String, children: Array<Html<void>>
+}) -> Html<void>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
+  element<void>("title", attrs: attrs, children: children, key: key)
+
+/// Build a `<body>` element for render_document.
+pub fn HtmlBody({
+  id?: String, class?: String, title?: String, aria_label?: String,
+  data_id?: String, role?: String, aria_hidden?: String, aria_live?: String,
+  aria_expanded?: String, aria_controls?: String, aria_describedby?: String, aria_labelledby?: String,
+  aria_current?: String, aria_pressed?: String, style?: String, tabindex?: i32,
+  hidden?: bool, draggable?: bool,
+  lang?: String, dir?: String,
+  key?: String, children: Array<Html<void>>
+}) -> Html<void>
+  let attrs = VxAttrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, lang, dir }
+  element<void>("body", attrs: attrs, children: children, key: key)

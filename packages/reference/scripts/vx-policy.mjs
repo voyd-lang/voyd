@@ -3,6 +3,9 @@ import {
   attributeTypes,
   common,
   controlTypes,
+  documentElements,
+  documentVoidTags,
+  linkRelations,
   elements,
   eventTags,
   styleProperties,
@@ -63,6 +66,19 @@ export function renderVxPolicy(markdown) {
       ),
       "Allowed style properties are " +
         names([...styleProperties].sort()) +
+        ".",
+    ],
+    documents: [
+      "| Document element | Additional string attributes |",
+      "| --- | --- |",
+      ...[...documentElements].map(([tag, attrs]) =>
+        row(code(tag), names(attrs) || "None"),
+      ),
+      "",
+      "The void elements " +
+        names(documentVoidTags) +
+        " accept no children. For `link`, `rel` accepts " +
+        names(linkRelations) +
         ".",
     ],
     events: [

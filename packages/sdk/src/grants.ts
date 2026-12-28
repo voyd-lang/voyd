@@ -1,7 +1,7 @@
 import { VxRenderer } from "@voyd-lang/js-host";
 import { renderNodeToString } from "@voyd-lang/vx-dom/server";
 
-/** Grant static rendering with the same validation and escaping as web routes. */
+/** Support the legacy JSON operation. Pure render_static needs no grant. */
 export function vxRenderer() {
   return VxRenderer.render((treeJson) => {
     try {

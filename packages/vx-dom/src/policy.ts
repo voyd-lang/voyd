@@ -73,6 +73,46 @@ export const elements = new Set([
   "output",
   "canvas",
 ]);
+// These tags are only valid inside render_document. Keep them out of the
+// portable frame and managed DOM policies, including their void tag set.
+export const documentElements = new Map<string, string[]>([
+  ["html", ["lang", "dir"]],
+  ["head", []],
+  ["meta", ["charset", "name", "property", "content", "media"]],
+  [
+    "link",
+    [
+      "rel",
+      "href",
+      "type",
+      "sizes",
+      "media",
+      "hreflang",
+      "crossorigin",
+      "integrity",
+      "referrerpolicy",
+    ],
+  ],
+  ["title", []],
+  ["body", ["lang", "dir"]],
+]);
+export const documentVoidTags = new Set(["meta", "link"]);
+export const linkRelations = new Set([
+  "stylesheet",
+  "canonical",
+  "icon",
+  "apple-touch-icon",
+  "manifest",
+  "alternate",
+  "author",
+  "license",
+  "prev",
+  "next",
+  "help",
+  "search",
+  "preconnect",
+  "dns-prefetch",
+]);
 export const voidTags = new Set(["input", "br", "hr", "img"]);
 export const common = new Set([
   "id",
@@ -211,6 +251,18 @@ export const additional = new Map<string, string[]>([
   ["progress", ["value", "max"]],
   ["details", ["open"]],
 ]);
+export const formControls = new Set([
+  "input",
+  "textarea",
+  "button",
+  "select",
+  "fieldset",
+  "output",
+  "img",
+]);
+export const imageProtocols = ["http:", "https:"];
+export const alignments = new Set(["left", "center", "right"]);
+export const loadingModes = new Set(["lazy", "eager"]);
 // Avoid HTMLFormElement name collisions with DOM methods and collections.
 export const formProperties = new Set([
   "addEventListener",

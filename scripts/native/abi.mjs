@@ -130,8 +130,15 @@ emit(
       "voidTags",
       "common",
       "formProperties",
+      "formControls",
+      "alignments",
+      "loadingModes",
       "styleProperties",
     ].map((name) => member(name, policy[name])),
+    member(
+      "imageProtocol",
+      policy.imageProtocols.map((s) => s.slice(0, -1)),
+    ),
     member(
       "protocol",
       policy.linkProtocols.map((s) => s.slice(0, -1)),

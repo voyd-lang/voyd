@@ -124,6 +124,18 @@ pub fn form_properties(s: &str) -> bool {
             | "setAttribute"
     )
 }
+pub fn form_controls(s: &str) -> bool {
+    matches!(
+        s,
+        "input" | "textarea" | "button" | "select" | "fieldset" | "output" | "img"
+    )
+}
+pub fn alignments(s: &str) -> bool {
+    matches!(s, "left" | "center" | "right")
+}
+pub fn loading_modes(s: &str) -> bool {
+    matches!(s, "lazy" | "eager")
+}
 pub fn style_properties(s: &str) -> bool {
     matches!(
         s,
@@ -179,6 +191,9 @@ pub fn style_properties(s: &str) -> bool {
             | "object-fit"
             | "box-sizing"
     )
+}
+pub fn image_protocol(s: &str) -> bool {
+    matches!(s, "http" | "https")
 }
 pub fn protocol(s: &str) -> bool {
     matches!(s, "http" | "https" | "mailto" | "tel")

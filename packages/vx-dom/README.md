@@ -99,11 +99,13 @@ The [static blog](../../examples/static-blog.voyd) renders typed posts and Markd
 
 ```sh
 mkdir -p build/blog
-node apps/cli/bin/vt.js run examples/static-blog.voyd --grant vx --grant external:voyd:markdown/renderer@2::to_static > build/blog/index.html
-node apps/cli/bin/vt.js run examples/static-blog.voyd --entry about --grant vx --grant external:voyd:markdown/renderer@2::to_static > build/blog/about.html
+node apps/cli/bin/vt.js run examples/static-blog.voyd --grant external:voyd:markdown/renderer@2::to_static > build/blog/index.html
+node apps/cli/bin/vt.js run examples/static-blog.voyd --entry about --grant external:voyd:markdown/renderer@2::to_static > build/blog/about.html
 ```
 
-`render_static(tree)` requires `VxRenderer`. It returns `Ok` with an HTML fragment or `Err` with a string explaining the failure. Both Node and native Wasmtime validate the tree and escape text and attributes with their existing VX renderer. The tree, including any messages, must support typed JSON encoding. The output contains no hydration data or event payloads. The example escapes the title separately and supplies its own document shell. The `vx` grant alone gives no file access. SDK callers can supply `grants: [vxRenderer()]` from `@voyd-lang/sdk`.
+`render_static(tree)` returns an escaped fragment. `render_document(page)` requires a [complete page](../reference/docs/language.md#document-elements) and writes the doctype. Both return `Result<String, String>` and run entirely in Voyd. The Markdown grant above is for converting the post body to a tree. A live view can pass through `render_static` directly because the renderer validates event names without reading messages. Use `without_events` when you want to return a `PageHtml` from an entry point.
+
+Already compiled programs that request `voyd.std.vx.render` keep the `vx` grant or `grants: [vxRenderer()]` from `@voyd-lang/sdk`. When updating source, remove `VxRenderer` from effect rows that only used it for static rendering. Recompile before dropping the grant. JavaScript callers of `renderNodeToString` and hydration APIs keep their existing renderer.
 
 ## Boundary decisions
 

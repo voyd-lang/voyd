@@ -104,7 +104,7 @@ Repeat `--grant` once per selection. Each selector corresponds to an SDK grant.
 | Selector | Access |
 | --- | --- |
 | `output` | Write to standard output. |
-| `vx` | Render a VX tree as a validated static HTML fragment with `std::vx::render_static`. |
+| `vx` | Legacy `voyd.std.vx.render` requests from previously compiled programs. Pure `render_static` and `render_document` need no grants. |
 | `input` | Read one line at a time from stdin. Unavailable in HTTP requests. |
 | `time.sleep`, `time.monotonic_now`, `time.system_now` | One clock operation. The fully qualified operation ID also works. |
 | `time` | All three operations in the host clock descriptor. |

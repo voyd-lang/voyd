@@ -4,12 +4,15 @@ import { readFileSync, writeFileSync } from "node:fs";
 import {
   additional,
   attributeTypes,
+  documentElements,
+  documentVoidTags,
   common,
   elements,
   eventFamily,
   eventTags,
   voidTags,
 } from "../packages/vx-dom/src/policy.ts";
+import { rendererPolicy } from "./vx-render.mjs";
 import { renderNodeToString } from "../packages/vx-dom/src/server.ts";
 
 const file = new URL("../packages/std/src/vx.voyd", import.meta.url);
@@ -34,14 +37,21 @@ assert.deepEqual(
   new Set(attributeTypes.keys()),
 );
 
+// Keep all existing attribute positions stable for ordinary elements.
+const fields = new Map(attributeTypes);
+for (const names of documentElements.values()) {
+  for (const name of names) {
+    if (!fields.has(name)) fields.set(name, "String");
+  }
+}
 const generated = `${source.slice(0, start)}${marker}
 
 /// Attribute values. Omitted fields stay absent at the host boundary.
 pub obj VxAttrs {
-  ${[...attributeTypes.keys()].map(field).join(",\n  ")}
+  ${[...fields.keys()].map(field).join(",\n  ")}
 }
 
-${[...elements].map(element).join("\n\n")}
+${[...elements, ...documentElements.keys()].map(element).join("\n\n")}
 `;
 if (process.argv.includes("--check")) {
   if (source !== generated)
@@ -58,7 +68,7 @@ const sparse = `${previous.slice(0, split)}${marker}
 
 fn encode_attrs(attrs: VxAttrs) -> Array<Attribute>
   var items = Array<Attribute>()
-${[...attributeTypes]
+${[...fields]
   .map(
     ([name, type]) => `  match attrs.${name}
     None: void
@@ -72,8 +82,19 @@ if (process.argv.includes("--check")) {
     throw Error("Run npm run generate:vx to refresh std::vx::wire");
 } else writeFileSync(wire, sparse);
 
+const renderer = new URL("../packages/std/src/vx/render.voyd", import.meta.url);
+const handwritten = readFileSync(renderer, "utf8");
+const boundary = handwritten.indexOf(marker);
+assert(boundary >= 0, "Missing std::vx::render generator marker");
+const render =
+  handwritten.slice(0, boundary) + marker + "\n\n" + rendererPolicy(fields);
+if (process.argv.includes("--check")) {
+  if (handwritten !== render)
+    throw Error("Run npm run generate:vx to refresh std::vx::render");
+} else writeFileSync(renderer, render);
+
 function field(name) {
-  return `${name}?: ${attributeTypes.get(name)}`;
+  return `${name}?: ${fields.get(name)}`;
 }
 
 function groups(fields) {
@@ -106,17 +127,18 @@ function handler(tag, event) {
 }
 
 function element(tag) {
-  const extra = additional.get(tag) ?? [];
+  const document = documentElements.has(tag);
+  const extra = documentElements.get(tag) ?? additional.get(tag) ?? [];
   const names = [...common, ...extra];
   const listeners = events.get(tag) ?? [];
-  const empty = voidTags.has(tag);
-  verifyRenderer({ tag, names, listeners, empty });
+  const empty = voidTags.has(tag) || documentVoidTags.has(tag);
+  if (!document) verifyRenderer({ tag, names, listeners, empty });
   const fields = [
     ...groups([...common].map(field)),
     ...groups(extra.map(field)),
   ];
   const builder = (live) => {
-    const payload = live ? "Binding<Msg>" : "Msg";
+    const payload = document ? "void" : live ? "Binding<Msg>" : "Msg";
     const params = [...fields];
     const body = [`  let attrs = VxAttrs { ${names.join(", ")} }`];
     if (live) {
@@ -151,8 +173,8 @@ function element(tag) {
     body.push(
       `  element<${payload}>("${tag}", attrs: attrs, children: ${empty ? "[]" : "children"}, key: key${live ? ", events: events" : ""})`,
     );
-    return `/// Build ${live ? "an interactive" : "a"} \`<${tag}>\` element.
-pub fn ${live ? "View" : "Html"}${tag[0].toUpperCase()}${tag.slice(1)}<Msg>({
+    return `/// Build ${live ? "an interactive" : "a"} \`<${tag}>\` element${document ? " for render_document" : ""}.
+pub fn ${live ? "View" : "Html"}${tag[0].toUpperCase()}${tag.slice(1)}${document ? "" : "<Msg>"}({
   ${params.join(",\n  ")}
 }) -> Html<${payload}>
 ${body.join("\n")}`;

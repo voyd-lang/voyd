@@ -180,6 +180,12 @@
     "rationale": "Native tests exercise library algorithms for text, numeric conversions, containers, typed JSON and local capability substitutions."
   },
   {
+    "file": "packages/std/src/vx.test.voyd",
+    "owner": "voyd-library",
+    "disposition": "library-local",
+    "rationale": "The static renderer owns document structure, metadata escaping, depth limits and separation from fragment rendering."
+  },
+  {
     "file": "packages/voyd_semver/src/pkg.test.voyd",
     "owner": "voyd-library",
     "disposition": "library-local",

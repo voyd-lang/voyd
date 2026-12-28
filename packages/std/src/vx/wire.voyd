@@ -237,4 +237,40 @@ fn encode_attrs(attrs: VxAttrs) -> Array<Attribute>
   match attrs.scope
     None: void
     Some { value }: items.push(Attribute::Text { name: "scope", value })
+  match attrs.lang
+    None: void
+    Some { value }: items.push(Attribute::Text { name: "lang", value })
+  match attrs.dir
+    None: void
+    Some { value }: items.push(Attribute::Text { name: "dir", value })
+  match attrs.charset
+    None: void
+    Some { value }: items.push(Attribute::Text { name: "charset", value })
+  match attrs.property
+    None: void
+    Some { value }: items.push(Attribute::Text { name: "property", value })
+  match attrs.content
+    None: void
+    Some { value }: items.push(Attribute::Text { name: "content", value })
+  match attrs.media
+    None: void
+    Some { value }: items.push(Attribute::Text { name: "media", value })
+  match attrs.rel
+    None: void
+    Some { value }: items.push(Attribute::Text { name: "rel", value })
+  match attrs.sizes
+    None: void
+    Some { value }: items.push(Attribute::Text { name: "sizes", value })
+  match attrs.hreflang
+    None: void
+    Some { value }: items.push(Attribute::Text { name: "hreflang", value })
+  match attrs.crossorigin
+    None: void
+    Some { value }: items.push(Attribute::Text { name: "crossorigin", value })
+  match attrs.integrity
+    None: void
+    Some { value }: items.push(Attribute::Text { name: "integrity", value })
+  match attrs.referrerpolicy
+    None: void
+    Some { value }: items.push(Attribute::Text { name: "referrerpolicy", value })
   items

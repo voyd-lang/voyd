@@ -619,6 +619,34 @@ describe("Voyd editor analysis", () => {
     });
   });
 
+  it("offers document constructors and validates their head attributes", () => {
+    const start = "use std::vx::all\nfn layout() -> PageHtml = <html><head>";
+    const labels = (tail: string) => {
+      const code = start + tail;
+      return completionsAtPosition(project(code).at(code.length)).map(
+        (item) => item.label,
+      );
+    };
+    expect(labels("<")).toEqual(
+      expect.arrayContaining(["html", "head", "meta", "link", "title", "body"]),
+    );
+    expect(labels('<meta property="og:title" con')).toContain("content");
+    expect(labels('<link rel="icon" ')).not.toContain("rel");
+    const code =
+      start + '<link rel="canonical" href="/" /></head><body /></html>';
+    const { analysis, at } = project(code);
+    expect(analysis.diagnostics).toEqual([]);
+    expect(hoverAtPosition(at(code.indexOf("link")))?.contents).toMatchObject({
+      value: expect.stringContaining("HtmlLink"),
+    });
+    expect(hoverAtPosition(at(code.indexOf("href")))?.contents).toMatchObject({
+      value: expect.stringContaining("String"),
+    });
+    const bad = code.replace("href", "onclick");
+    const issue = project(bad).analysis.diagnostics[0];
+    expect(issue?.message).toContain("Unknown attribute onclick on <link>");
+  });
+
   it("links an inferred component to its source and shows the generalized result", () => {
     const code = [
       "use std::vx::all",

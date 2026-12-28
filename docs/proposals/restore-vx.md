@@ -124,10 +124,25 @@ Keep the [Wasm ABI](../architecture/wasm-abi.md), [typed data boundary](../archi
 
 | Mode | Ownership |
 | --- | --- |
-| Static generation | Escaped HTML via `render_static`, `--grant vx` or the static starter. Project a live tree to portable HTML explicitly. No listeners or startup actions. |
+| Static generation | Pure `render_static` for fragments, `render_document` for complete pages. No listeners or startup actions. Only legacy Wasm calls require `--grant vx`. |
 | Server interaction | Existing version 1 frames and external message dispatch, as in [Reading Room](../../examples/reading-room/README.md). Validate every submitted message on the server. |
 | Client application | One managed run per mount. Browser input and presentation data cross the boundary. Models and callbacks stay in the instance. |
 | Hydrated application | Server projects an initial view and a versioned public seed. A restore entry builds fresh bindings and subscriptions. Preserve early edits. Report mismatches. Never repeat cold startup mutations or expose private model fields. |
+
+### Static pages
+
+The [Voyd renderer](../../packages/std/src/vx/render.voyd) writes a tree into one growing UTF-8 buffer. Text and quoted attributes copy spans between ASCII escapes in one pass. A fragment shares its parent's key set, selection and leading-newline state. This preserves the behavior of flattened siblings without building a second normalized tree. Only controls that compare adjacent text need a temporary buffer. An invalid tree returns an error and never publishes partial output. Nesting is bounded at 256 levels below the root, counting fragments.
+
+Use `render_static(tree)` for any `Html<M>`, including a view whose bindings contain closures. It checks event names and placement without reading the payload. Keep `without_events` for projection and `static_html` for checking that a tree already has no listeners. Use `render_document(page)` for a [complete document](../../packages/reference/docs/language.md#document-elements). An ordinary `PageHtml` lets existing components, inferred children, arrays and fragments compose directly. A wrapper type alone would still allow invalid children through the public `Html::Element` constructor. Checking one root, head order, metadata, title contents and body policy at the rendering boundary also protects manually built trees. Document constructors return `Html<void>` and don't add tags to the interactive DOM policy.
+
+The [element policy](../../packages/vx-dom/src/policy.ts) supplies the common allowlists. Run `npm run generate:vx` and `node scripts/native/abi.mjs` after changing it. The [shared cases](../../tests/integration/fixtures/vx/static.voyd) compare exact output or rejection in Voyd and both legacy hosts. Error wording depends on the renderer. A few implementation boundaries matter.
+
+- The [URL check](../../packages/std/src/vx/url.voyd) uses the same HTTPS base and [URL parsing rules](https://url.spec.whatwg.org/) for scheme detection, slash handling, authorities and numeric hosts. It checks the parsed scheme and escapes the original input. Use `node scripts/vx-hosts.mjs` when updating the frozen Unicode character classes. These check mapped delimiters, invalid scalars and numeric hosts without a host call. It validates VX links only. It does not implement the entire contextual IDNA algorithm. Node 26 accepts some malformed ASCII labels such as `https://xn--a/` that Rust's URL parser rejects. Voyd follows Node on that example. Use canonical ASCII domain names for interoperability. Validation does not verify a resource's origin or contents.
+- CSS declaration names use JavaScript's whitespace rules. The legacy Rust host also trims U+0085 and leaves U+FEFF intact, while JavaScript does the reverse. All three restrict values to the same narrow ASCII set.
+- JSON depth limits and the requirement for portable message values still apply when using the legacy wire interface. A previously compiled module continues to request `voyd.std.vx.render` on `voyd.std.vx`. Recompile to remove the host call, then drop the `vx` grant.
+
+Voyd could eventually serve as the reference implementation for hosts that already have a tree in a guest. A host holding a JavaScript object or Rust value would need to instantiate or retain another module and transfer the tree back into it. Hydration and patching still require a checked, normalized tree. Keep those existing paths and share policy and tests until measurements justify another crossing.
+
 
 ### Measurements
 

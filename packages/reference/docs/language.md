@@ -2570,20 +2570,20 @@ fn page() -> PageHtml
 
 `use std::vx::all` brings the standard tags into scope. Inside a tag, literal text becomes a text node. Braces embed a Voyd expression. Here `post.title` supplies text and `<Article post={post} />` calls a function with the labeled argument `post`. A component is an ordinary function, so the same article can appear on a page of its own or inside a longer list.
 
-`PageHtml` is a convenient result type for a page without interactions. To produce an HTML string, pass the tree to `render_static`. The host validates the tree and escapes text and attribute values. `Result` lets the caller decide how to handle a rendering error.
+`PageHtml` is a convenient result type for a page without interactions. To produce an HTML string, pass the tree to `render_static`. Voyd validates the tree and escapes text and attribute values. `Result` lets the caller decide how to handle a rendering error.
 
 <!-- example: article.voyd#render -->
 ```voyd
-pub fn main(): VxRenderer -> String
+pub fn main(): () -> String
   match render_static(page())
     Ok { value }: value
     Err { error }: panic(error)
 ```
 
-With the CLI installed, run the file with permission to render HTML.
+With the CLI installed, run the file. Rendering needs no grants.
 
 ```sh
-voyd run article.voyd --grant vx > article.html
+voyd run article.voyd > article.html
 ```
 
 Open `article.html`. The heading reads **Salt & Pine**. The file contains `Salt &amp; Pine`. Supplying a string that contains markup also displays it as text. Build elements with tags when you want structure.
@@ -3431,7 +3431,8 @@ Import `std::vx::all` for markup and add `std::vx::app::all` for managed applica
 | `on(tree, event: name, message: value)` | Attach a data value to an element in a [portable frame](#portable-frames). Use `"click"`, for example. Panics on text or fragments. Tag and duplicate checks happen at render time. |
 | `classes(names: Array<String>) -> String` | Join nonempty entries with spaces. |
 | `styles(items: Array<Style>) -> String` | Join `Style { name: String, value: String }` declarations. Reject embedded declaration separators. |
-| `render_static(tree): VxRenderer -> Result<String, String>` | Render a portable tree to an escaped HTML fragment. Requires the `vx` grant. No scripts or listener data are emitted. Project a live view with `without_events` first. |
+| `render_static<M>(tree: Html<M>): () -> Result<String, String>` | Validate and escape a fragment. A live view works directly. Listeners are checked but never invoked or serialized. |
+| `render_document(tree: PageHtml): () -> Result<String, String>` | Validate a [complete document](#document-elements) and prepend `<!doctype html>`. |
 
 **Type inference.** An expected result such as `PageHtml` or `View<Msg>` supplies the message type. A handler's return type or a typed child can also supply it. A component with an omitted result can be polymorphic when its body checks for any message type. To write that contract explicitly use `fn Article<M>({ post: Post }) -> Html<M>`. A standalone tree of literal text with no type context needs a choice such as `let row: PageHtml = …`. Use `map_html` or `map_view` to adapt an existing tree to another message type.
 
@@ -3493,6 +3494,31 @@ Allowed style properties are `align-items`, `background-color`, `border`, `borde
 - A false Boolean attribute is omitted except for `draggable`, which renders as `"true"` or `"false"`. ARIA values are strings. `textarea` accepts text only. A supplied `value` must agree with its content. A controlled `select` derives the selected option from its value.
 - Inline styles use `property:value` declarations separated by semicolons. Values allow ASCII letters and digits, spaces, dots, commas, `#`, `%`, `+`, `/` and `-`. Use a class for CSS functions, variables or URLs.
 - Keep sibling keys unique, including across fragments. Avoid nested forms and form field names or IDs that shadow DOM methods. Text and attributes cannot contain a null character. The renderer rejects unsupported data before patching the DOM.
+
+### Document elements
+
+Use these constructors inside a `PageHtml` layout. The root must be one `html` containing `head` followed by `body`. The head accepts metadata, links and exactly one text-only title. The body accepts [ordinary elements](#elements-and-attributes). The constructors also accept common attributes and `key`. These tags are reserved for `render_document`.
+
+<!-- vx: documents -->
+
+| Document element | Additional string attributes |
+| --- | --- |
+| `html` | `lang`, `dir` |
+| `head` | None |
+| `meta` | `charset`, `name`, `property`, `content`, `media` |
+| `link` | `rel`, `href`, `type`, `sizes`, `media`, `hreflang`, `crossorigin`, `integrity`, `referrerpolicy` |
+| `title` | None |
+| `body` | `lang`, `dir` |
+
+The void elements `meta`, `link` accept no children. For `link`, `rel` accepts `stylesheet`, `canonical`, `icon`, `apple-touch-icon`, `manifest`, `alternate`, `author`, `license`, `prev`, `next`, `help`, `search`, `preconnect`, `dns-prefetch`.
+
+<!-- /vx -->
+
+Use `charset="utf-8"` at most once. Other `meta` tags need `content` and one of `name` or `property`. For example, use `name="description"` for a page summary and `property="og:image"` for a social preview. There is no raw HTML, executable script or HTTP refresh tag. Use `dir="ltr"`, `dir="rtl"` or `dir="auto"` to set text direction.
+
+Supply one relationship and a nonempty `href` on a `link`. Images and document links accept relative or HTTP(S) URLs. Only the exact empty icon `<link rel="icon" href="data:," />` can use a data URL. Ordinary anchors also accept `mailto:` and `tel:`. Choose trusted stylesheet URLs. Escaping a URL cannot establish trust in a remote resource.
+
+Both renderers are pure. They flatten fragments, preserve text whitespace and reject invalid attributes, null characters, duplicate sibling keys, unsupported events and trees deeper than 256 levels below the root. An error returns no partial HTML. Existing Wasm artifacts that call `voyd.std.vx.render` still need the `vx` grant until recompiled.
 
 ### Controls and events
 

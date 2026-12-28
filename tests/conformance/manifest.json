@@ -3465,6 +3465,15 @@
           }
         },
         {
+          "id": "runtime.components.static-rendering",
+          "title": "a pure document reuses a component and rendering a live tree never serializes or calls its handler",
+          "entryName": "static_rendering",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
           "id": "runtime.components.inferred",
           "title": "an inferred component serves unrelated parent types and a typed child supplies context after text",
           "entryName": "inferred_components",

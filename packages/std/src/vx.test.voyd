@@ -1,0 +1,64 @@
+use std::vx::all
+
+fn page(metadata: PageHtml) -> PageHtml
+  <html><head><title>Page</title>{metadata}</head><body /></html>
+
+test "documents escape head values and keep the fragment policy separate":
+  let title = "</title><script>x</script> & \""
+  let doc: PageHtml = <html lang="fr" dir="ltr">
+    <head>
+      <meta charset="UTF-8" />
+      <meta property="og:title" content={title} />
+      <meta name="description" content="Voyd" />
+      <link rel="canonical" href="https://example.org/" />
+      <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+      <title>{title}</title>
+    </head>
+    <body class="page"><p>Bonjour</p></body>
+  </html>
+  match render_document(doc)
+    Ok { value }:
+      assert(value.starts_with("<!doctype html><html lang=\"fr\" dir=\"ltr\"><head>"))
+      assert(value.contains("<meta property=\"og:title\" content=\"&lt;/title&gt;&lt;script&gt;x&lt;/script&gt; &amp; &quot;\">"))
+      assert(value.contains("<link rel=\"canonical\" href=\"https://example.org/\">"))
+      assert(value.ends_with("<title>&lt;/title&gt;&lt;script&gt;x&lt;/script&gt; &amp; \"</title></head><body class=\"page\"><p>Bonjour</p></body></html>"))
+    Err { error }: panic(error)
+  assert(render_static(doc) is Err)
+  assert(render_static(<meta charset="utf-8" />) is Err)
+
+test "invalid structures, metadata and executable links cannot enter a document":
+  let invalid: Array<PageHtml> = [
+    <div />,
+    <html><body /><head><title>A</title></head></html>,
+    <html><head /><body /></html>,
+    <html><head><title>A</title></head></html>,
+    <html><head><title><b>Bold</b></title></head><body /></html>,
+    <html><head><title>A</title></head><body><head /></body></html>,
+    page(<title>Second</title>),
+    page(<meta charset="utf-7" />),
+    page(<meta name="description" />),
+    page(<meta property="og:title" name="title" content="A" />),
+    page(<meta charset="utf-8" content="other" />),
+    page(<link rel="stylesheet" href="data:text/css,test" />),
+    page(<link rel="stylesheet" href={"\tJaVaScr\nipt:x"} />),
+    page(<link rel="canonical" href="mailto:a@example.org" />),
+    page(<link rel="icon" href="data:image/svg+xml,x" />),
+    page(<link rel="import" href="unsafe.html" />),
+    page(<link rel="stylesheet" />),
+    page(<div />)
+  ]
+  for doc in invalid:
+    assert(render_document(doc) is Err)
+
+test "static rendering bounds nesting and keeps the original listener check":
+  let clicked = on<void>(<button />, event: "click", message: void)
+  assert(static_html(clicked) is None)
+  let bare = without_events(clicked)
+  assert(static_html(bare) is Some)
+  var nested = bare
+  for i in 0..128:
+    nested = <div>{nested}</div>
+  assert(render_static(nested) is Ok)
+  for i in 0..130:
+    nested = fragment([nested])
+  assert(render_static(nested) is Err)

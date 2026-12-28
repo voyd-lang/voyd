@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { mock } from "node:test";
-import { createSdk, generateBindings, grant, vxRenderer } from "@voyd-lang/sdk";
+import { createSdk, generateBindings, grant } from "@voyd-lang/sdk";
 import { mountVxProgram } from "@voyd-lang/vx-dom/browser";
 import { Window } from "happy-dom";
 import { start, page, restore } from "../examples/vx.ts";
@@ -119,7 +119,7 @@ async function check(file) {
     );
   } else if (file === "article.voyd") {
     assert.equal(
-      await program.run({ entryName, grants: [vxRenderer()] }),
+      await program.run({ entryName }),
       '<main><article><a href="index.html">← All notes</a><h1>Salt &amp; Pine</h1><p>The first ferry.</p></article></main>',
     );
   } else if (file === "routes.voyd") {

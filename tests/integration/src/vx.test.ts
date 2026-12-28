@@ -158,38 +158,21 @@ it.each([false, true])(
   },
 );
 
-it("renders static VX through a grant and reports policy failures to Voyd", async () => {
+it("checks the shared static cases against the published VX operation", async () => {
   const program = await compile(
-    `
-use std::vx::all
-
-fn page(href: String) -> Html<String>
-  <article>
-    <a href={href} title={"A & B"}>{"<post>"}</a>
-    {on<String>(<button disabled>Save</button>, event: "click", message: "private message")}
-  </article>
-
-pub fn main(href: String): VxRenderer -> Result<String, String>
-  render_static(page(href))
-`,
+    await readFile(
+      join(import.meta.dirname, "../fixtures/vx/static.voyd"),
+      "utf8",
+    ),
     true,
   );
-  const call = { entryName: "main", args: ["about.html"] };
+  const call = { entryName: "main" };
   await expect(program.run(call)).rejects.toMatchObject({
     name: "UnhandledCapabilityError",
   });
-  const grants = [vxRenderer()];
-  await expect(program.run({ ...call, grants })).resolves.toEqual({
-    $variant: "Ok",
-    value:
-      '<article><a title="A &amp; B" href="about.html">&lt;post&gt;</a><button disabled>Save</button></article>',
-  });
   await expect(
-    program.run({ ...call, grants, args: ["javascript:alert(1)"] }),
-  ).resolves.toEqual({
-    $variant: "Err",
-    error: expect.stringContaining("unsupported link protocol"),
-  });
+    program.run({ ...call, grants: [vxRenderer()] }),
+  ).resolves.toBeGreaterThan(0);
 });
 
 it("lowers a different element library through ordinary functions in source order", async () => {

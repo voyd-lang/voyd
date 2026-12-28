@@ -1,0 +1,788 @@
+//! Static serialization. The only mutable output is a growing UTF-8 buffer.
+//! Fragments share the parent's sibling state, so no normalized tree is needed.
+use std::vx::{ Html, VxAttrs, VxEvent }
+use std::vx::url
+
+type Status = Result<Unit, String>
+
+pub fn html<M>(tree: Html<M>, { document: bool }): () -> Result<String, String>
+  var out = ByteBuffer()
+  if document:
+    out.extend("<!doctype html>".to_bytes())
+    match tree
+      Element { tag }:
+        if tag != "html":
+          return Err { error: "expected an html document" }
+      else: return Err { error: "expected an html document" }
+  var root = siblings(if document then: "#document" else: "", in_form: false, selection: None {})
+  write_node(~out, ~root, tree: tree, depth: 0)?
+  match from_utf8(out.as_bytes())
+    Ok { value }: Ok { value }
+    Err: Err { error: "invalid UTF-8 in HTML output" }
+
+obj Siblings {
+  parent: String, in_form: bool, selection: Optional<String>,
+  keys: Set<String>, first: bool, count: i32, title: bool, charset: bool
+}
+
+fn siblings(parent: String, { in_form: bool, selection: Optional<String> }) -> Siblings
+  Siblings {
+    parent, in_form, selection, keys: Set<String>(),
+    first: true, count: 0, title: false, charset: false
+  }
+
+fn write_node<M>(~out: ByteBuffer, ~group: Siblings, { tree: Html<M>, depth: i32 }) -> Status
+  if depth > 256:
+    return Err { error: "HTML nesting limit exceeded" }
+  let parent = group.parent
+  match tree
+    Fragment { children }:
+      for child in children:
+        write_node(~out, ~group, tree: child, depth: depth + 1)?
+    Text { value }:
+      if value.is_empty():
+        return Ok { value: Unit {} }
+      if parent == "html" or parent == "head" or empty_tag(parent):
+        return Err { error: "unexpected text inside " + parent }
+      // HTML parsing consumes one leading LF, even across empty fragments.
+      if group.first and (parent == "pre" or parent == "textarea") and value.starts_with("\n"):
+        out.push(10)
+      escape(~out, value, attribute: false)?
+      group.first = false
+    Element { tag, attrs, children, events, key }:
+      check_child(~group, tag, attrs: attrs)?
+      match key
+        None: void
+        Some { value }:
+          check_text(value)?
+          if not group.keys.insert(value):
+            return Err { error: "duplicate key " + value }
+      if not events.is_empty():
+        check_events(tag, events)?
+      group.first = false
+      group.count += 1
+      var selected: Optional<bool> = None {}
+      if tag == "option" and group.selection is Some:
+        let label = attrs.value ?? direct_text(children, depth: depth)?
+        selected = Some { value: group.selection == Some { value: label } }
+      out.push(60)
+      out.extend(tag.to_bytes())
+      write_attrs(~out, tag, attrs: attrs, in_form: group.in_form, selected: selected)?
+      out.push(62)
+      let empty = empty_tag(tag)
+      if tag == "textarea" and attrs.value is Some:
+        let value = attrs.value ?? ""
+        if not children.is_empty():
+          let content = direct_text(children, depth: depth, text_only: true)?
+          if not content.is_empty() and content != value:
+            return Err { error: "textarea content conflicts with its value" }
+        if value.starts_with("\n"):
+          out.push(10)
+        escape(~out, value, attribute: false)?
+      else:
+        if not children.is_empty() or tag == "html" or tag == "head":
+          let selection = if
+            tag == "select": attrs.value
+            tag == "optgroup": group.selection
+            else: None {}
+          var nested = siblings(tag, in_form: group.in_form or tag == "form", selection: selection)
+          for child in children:
+            write_node(~out, ~nested, tree: child, depth: depth + 1)?
+          if tag == "html" and nested.count != 2:
+            return Err { error: "expected head followed by body" }
+          if tag == "head" and not nested.title:
+            return Err { error: "missing title in head" }
+      if not empty:
+        out.extend("</".to_bytes())
+        out.extend(tag.to_bytes())
+        out.push(62)
+  Ok { value: Unit {} }
+
+// Only controlled textarea and implicit option values need concatenated text.
+// Other adjacent text nodes already serialize as one continuous sequence.
+fn direct_text<M>(children: Array<Html<M>>, { depth: i32, text_only: bool = false }) -> Result<String, String>
+  var bytes = ByteBuffer()
+  collect_text(~bytes, children, depth: depth, text_only: text_only)?
+  match from_utf8(bytes.as_bytes())
+    Ok { value }: Ok { value }
+    Err: Err { error: "invalid UTF-8 in control text" }
+
+fn collect_text<M>(~bytes: ByteBuffer, children: Array<Html<M>>, { depth: i32, text_only: bool }) -> Status
+  if depth > 256:
+    return Err { error: "HTML nesting limit exceeded" }
+  for child in children:
+    match child
+      Text { value }: bytes.extend(value.to_bytes())
+      Fragment { children: nested }: collect_text(~bytes, nested, depth: depth + 1, text_only: text_only)?
+      Element:
+        if text_only:
+          return Err { error: "textarea can contain text only" }
+  Ok { value: Unit {} }
+
+fn check_events<M>(tag: String, events: Array<VxEvent<M>>) -> Status
+  var names = Set<String>()
+  for item in events:
+    let name = item.event
+    if not supports_event(name, tag):
+      return Err { error: "unsupported " + name + " event on " + tag }
+    if not names.insert(name):
+      return Err { error: "duplicate " + name + " event" }
+  Ok { value: Unit {} }
+
+fn check_child(~group: Siblings, tag: String, { attrs: VxAttrs }) -> Status
+  let parent = group.parent
+  if
+    parent == "#document": void
+    parent == "html":
+      let required = if group.first then: "head" else: "body"
+      if tag != required or group.count >= 2:
+        return Err { error: "expected head followed by body" }
+    parent == "head":
+      if
+        tag == "title":
+          if group.title:
+            return Err { error: "duplicate title in head" }
+          group.title = true
+        tag == "meta":
+          if attrs.charset is Some:
+            if group.charset or not utf8_label(attrs.charset ?? "") or attrs.name is Some or
+              attrs.property is Some or attrs.content is Some or attrs.media is Some:
+              return Err { error: "expected one UTF-8 charset declaration" }
+            group.charset = true
+          else:
+            if (attrs.name is Some) == (attrs.property is Some) or attrs.content is None or
+              (attrs.name ?? attrs.property ?? "").trimmed().is_empty():
+              return Err { error: "meta needs a name or property and content" }
+        tag == "link":
+          if not link_relation(attrs.rel ?? "") or (attrs.href ?? "").trimmed().is_empty():
+            return Err { error: "link needs a supported rel and an href" }
+        else: return Err { error: "unexpected element in head: " + tag }
+    parent == "textarea" or parent == "title":
+      return Err { error: parent + " can contain text only" }
+    empty_tag(parent):
+      return Err { error: parent + " cannot have children" }
+    not body_tag(tag):
+      return Err { error: "unsupported tag " + tag }
+    group.in_form and tag == "form":
+      return Err { error: "nested forms are invalid" }
+    else: void
+  check_values(tag, attrs)
+
+fn utf8_label(value: String) -> bool
+  let bytes = value.to_bytes()
+  bytes.len() == 5 and (bytes.at(0) == 85 or bytes.at(0) == 117) and
+    (bytes.at(1) == 84 or bytes.at(1) == 116) and (bytes.at(2) == 70 or bytes.at(2) == 102) and
+    bytes.at(3) == 45 and bytes.at(4) == 56
+
+fn check_values(tag: String, attrs: VxAttrs) -> Status
+  match attrs.style
+    None: void
+    Some { value }:
+      if not valid_style(value):
+        return Err { error: "unsupported style declaration" }
+  match attrs.align
+    None: void
+    Some { value }:
+      if not alignment(value):
+        return Err { error: "invalid alignment" }
+  match attrs.loading
+    None: void
+    Some { value }:
+      if not loading_mode(value):
+        return Err { error: "invalid image loading mode" }
+  match attrs.type
+    None: void
+    Some { value }:
+      if tag != "link" and not control_type(tag, value):
+        return Err { error: "unsupported control type" }
+  match attrs.dir
+    None: void
+    Some { value }:
+      if value != "ltr" and value != "rtl" and value != "auto":
+        return Err { error: "invalid text direction" }
+  match attrs.src
+    None: void
+    Some { value }: check_link(value, resource: true)?
+  match attrs.href
+    None: void
+    Some { value }:
+      // An empty icon suppresses the browser's implicit favicon request.
+      if tag != "link" or attrs.rel != Some { value: "icon" } or value != "data:,":
+        check_link(value, resource: tag == "link")?
+  Ok { value: Unit {} }
+
+fn check_link(value: String, { resource: bool }) -> Status
+  match url::protocol(value)
+    None: Err { error: "invalid link" }
+    Some { value: scheme }:
+      if not link_protocol(scheme) or (resource and not image_protocol(scheme)):
+        return Err { error: "unsupported link protocol" }
+      Ok { value: Unit {} }
+
+// Match the host's String.trim() on declaration names. Values themselves
+// use the stricter ASCII policy. Whitespace inside a name stays significant.
+fn trim_name(part: StringSlice) -> StringSlice
+  let bytes = part.to_bytes()
+  var first = bytes.len()
+  var last = 0
+  var i = 0
+  while i < bytes.len():
+    let b = bytes.at(i)
+    var space = b == 32 or (b >= 9 and b <= 13)
+    var width = 1
+    if b >= 128:
+      width = if b >= 240 then: 4 else: if b >= 224 then: 3 else: 2
+      space = "\u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}".contains(part.slice(bytes: i, len: width))
+    if not space:
+      if last == 0:
+        first = i
+      last = i + width
+    i += width
+  if last == 0 then: part.slice(bytes: 0, len: 0) else: part.slice(bytes: first, len: last - first)
+
+fn valid_style(input: String) -> bool
+  for rule in input.split(on: ";"):
+    let parts = rule.split(on: ":")
+    let name = trim_name(parts.at(0))
+    if parts.len() == 1 and name.is_empty():
+      continue
+    if parts.len() != 2 or not style_property(name.to_string()):
+      return false
+    let value = parts.at(1)
+    if value.trimmed().is_empty():
+      return false
+    for byte in value.to_bytes():
+      if not ((byte >= 65 and byte <= 90) or (byte >= 97 and byte <= 122) or
+        (byte >= 48 and byte <= 57) or (byte >= 43 and byte <= 47) or
+        byte == 32 or byte == 35 or byte == 37):
+        return false
+  true
+
+fn check_text(value: String) -> Status
+  if value.contains("\0"):
+    return Err { error: "HTML cannot preserve a null character" }
+  Ok { value: Unit {} }
+
+fn write_attr(~out: ByteBuffer, name: String, { value: String }) -> Status
+  out.push(32)
+  out.extend(name.to_bytes())
+  out.push(61)
+  out.push(34)
+  escape(~out, value, attribute: true)?
+  out.push(34)
+  Ok { value: Unit {} }
+
+// Special bytes are all ASCII. Copy the spans between them without decoding
+// runes, allocating substrings or rescanning the escaped output.
+fn escape(~out: ByteBuffer, text: String, { attribute: bool }) -> Status
+  let bytes = text.to_bytes()
+  var start = 0
+  for i in 0..bytes.len():
+    let byte = bytes.at(i)
+    if byte <= 62:
+      if byte == 0:
+        return Err { error: "HTML cannot preserve a null character" }
+      if byte == 38 or byte == 60 or byte == 62 or byte == 13 or (attribute and byte == 34):
+        if i > start:
+          out.extend(bytes.slice(from: start, len: i - start))
+        let entity = if
+          byte == 38: "&amp;"
+          byte == 60: "&lt;"
+          byte == 62: "&gt;"
+          byte == 13: "&#13;"
+          else: "&quot;"
+        out.extend(entity.to_bytes())
+        start = i + 1
+  if start == 0:
+    out.extend(bytes)
+  else:
+    if start < bytes.len():
+      out.extend(bytes.slice(from: start, len: bytes.len() - start))
+  Ok { value: Unit {} }
+
+// Generated by npm run generate:vx from vx-dom/src/policy.ts.
+
+fn body_tag(value: String) -> bool
+  let size = value.byte_len()
+  if
+    size == 1: value == "p" or value == "b" or value == "i" or value == "a" or value == "s" or value == "q"
+    size == 2: value == "h1" or value == "h2" or value == "h3" or value == "h4" or value == "h5" or value == "h6" or value == "em" or value == "ul" or value == "ol" or value == "li" or value == "tr" or value == "th" or value == "td" or value == "br" or value == "hr" or value == "dl" or value == "dt" or value == "dd"
+    size == 3: value == "nav" or value == "div" or value == "del" or value == "pre" or value == "sub" or value == "sup" or value == "kbd" or value == "img"
+    size == 4: value == "main" or value == "span" or value == "code" or value == "form" or value == "time" or value == "mark" or value == "samp" or value == "abbr" or value == "cite"
+    size == 5: value == "aside" or value == "small" or value == "table" or value == "thead" or value == "tbody" or value == "label" or value == "input" or value == "tfoot"
+    size == 6: value == "header" or value == "footer" or value == "strong" or value == "button" or value == "figure" or value == "legend" or value == "select" or value == "option" or value == "output" or value == "canvas"
+    size == 7: value == "section" or value == "article" or value == "address" or value == "caption" or value == "details" or value == "summary"
+    size == 8: value == "textarea" or value == "fieldset" or value == "optgroup" or value == "progress"
+    size == 10: value == "blockquote" or value == "figcaption"
+    else: false
+
+fn empty_tag(value: String) -> bool
+  let size = value.byte_len()
+  if
+    size == 2: value == "br" or value == "hr"
+    size == 3: value == "img"
+    size == 4: value == "meta" or value == "link"
+    size == 5: value == "input"
+    else: false
+
+fn form_control(value: String) -> bool
+  let size = value.byte_len()
+  if
+    size == 3: value == "img"
+    size == 5: value == "input"
+    size == 6: value == "button" or value == "select" or value == "output"
+    size == 8: value == "textarea" or value == "fieldset"
+    else: false
+
+fn shadows_form(value: String) -> bool
+  let size = value.byte_len()
+  if
+    size == 4: value == "blur"
+    size == 5: value == "focus"
+    size == 6: value == "remove"
+    size == 8: value == "contains" or value == "nodeName" or value == "nodeType"
+    size == 9: value == "localName"
+    size == 10: value == "attributes" or value == "childNodes"
+    size == 11: value == "getRootNode"
+    size == 12: value == "getAttribute" or value == "hasAttribute" or value == "insertBefore" or value == "setAttribute"
+    size == 13: value == "ownerDocument"
+    size == 15: value == "removeAttribute"
+    size == 16: value == "addEventListener" or value == "querySelectorAll"
+    size == 19: value == "removeEventListener"
+    else: false
+
+fn style_property(value: String) -> bool
+  let size = value.byte_len()
+  if
+    size == 3: value == "gap"
+    size == 4: value == "flex"
+    size == 5: value == "color" or value == "width"
+    size == 6: value == "height" or value == "margin" or value == "border" or value == "cursor"
+    size == 7: value == "display" or value == "opacity" or value == "padding"
+    size == 8: value == "overflow" or value == "grid-row"
+    size == 9: value == "min-width" or value == "max-width" or value == "font-size" or value == "flex-wrap"
+    size == 10: value == "visibility" or value == "min-height" or value == "max-height" or value == "margin-top" or value == "font-style" or value == "text-align" or value == "overflow-x" or value == "overflow-y" or value == "object-fit" or value == "box-sizing"
+    size == 11: value == "margin-left" or value == "padding-top" or value == "font-family" or value == "font-weight" or value == "line-height" or value == "white-space" or value == "align-items" or value == "grid-column" or value == "user-select"
+    size == 12: value == "margin-right" or value == "padding-left" or value == "border-color" or value == "border-width" or value == "border-style" or value == "touch-action"
+    size == 13: value == "margin-bottom" or value == "padding-right" or value == "border-radius"
+    size == 14: value == "padding-bottom" or value == "flex-direction"
+    size == 15: value == "text-decoration" or value == "justify-content"
+    size == 16: value == "background-color"
+    size == 21: value == "grid-template-columns"
+    else: false
+
+fn link_protocol(value: String) -> bool
+  let size = value.byte_len()
+  if
+    size == 4: value == "tel:"
+    size == 5: value == "http:"
+    size == 6: value == "https:"
+    size == 7: value == "mailto:"
+    else: false
+
+fn image_protocol(value: String) -> bool
+  let size = value.byte_len()
+  if
+    size == 5: value == "http:"
+    size == 6: value == "https:"
+    else: false
+
+fn link_relation(value: String) -> bool
+  let size = value.byte_len()
+  if
+    size == 4: value == "icon" or value == "prev" or value == "next" or value == "help"
+    size == 6: value == "author" or value == "search"
+    size == 7: value == "license"
+    size == 8: value == "manifest"
+    size == 9: value == "canonical" or value == "alternate"
+    size == 10: value == "stylesheet" or value == "preconnect"
+    size == 12: value == "dns-prefetch"
+    size == 16: value == "apple-touch-icon"
+    else: false
+
+fn alignment(value: String) -> bool
+  let size = value.byte_len()
+  if
+    size == 4: value == "left"
+    size == 5: value == "right"
+    size == 6: value == "center"
+    else: false
+
+fn loading_mode(value: String) -> bool
+  let size = value.byte_len()
+  if
+    size == 4: value == "lazy"
+    size == 5: value == "eager"
+    else: false
+
+fn control_type(key: String, item: String) -> bool
+  if
+    key == "button": item == "button" or item == "submit" or item == "reset"
+    key == "input": item == "button" or item == "submit" or item == "reset" or item == "text" or item == "search" or item == "email" or item == "password" or item == "number" or item == "checkbox" or item == "radio" or item == "date" or item == "time" or item == "tel" or item == "url" or item == "range" or item == "color" or item == "datetime-local" or item == "month" or item == "week" or item == "hidden"
+    else: false
+
+fn supports_event(key: String, item: String) -> bool
+  if
+    key == "click": item == "button" or item == "a" or item == "summary" or item == "div" or item == "span" or item == "li" or item == "canvas"
+    key == "input" or key == "change": item == "input" or item == "textarea" or item == "select"
+    key == "submit" or key == "reset": item == "form"
+    key == "keydown" or key == "keyup" or key == "focus" or key == "blur" or key == "dblclick" or key == "contextmenu" or key == "mousedown" or key == "mouseup" or key == "mousemove" or key == "mouseenter" or key == "mouseleave" or key == "pointerdown" or key == "pointerup" or key == "pointermove" or key == "pointercancel" or key == "pointerenter" or key == "pointerleave" or key == "lostpointercapture" or key == "wheel" or key == "dragstart" or key == "dragend" or key == "dragover" or key == "dragenter" or key == "dragleave" or key == "drop": item == "button" or item == "a" or item == "input" or item == "textarea" or item == "select" or item == "summary" or item == "div" or item == "span" or item == "li" or item == "canvas" or item == "section" or item == "img"
+    key == "scroll": item == "div" or item == "section" or item == "main" or item == "ul" or item == "textarea"
+    else: false
+
+fn write_attrs(~out: ByteBuffer, tag: String, {
+  attrs: VxAttrs, in_form: bool, selected: Optional<bool>
+}) -> Status
+  match attrs.id
+    None: void
+    Some { value }:
+      if in_form and form_control(tag) and shadows_form(value):
+        return Err { error: "control shadows form." + value }
+      write_attr(~out, "id", value: value)?
+  match attrs.class
+    None: void
+    Some { value }:
+      write_attr(~out, "class", value: value)?
+  match attrs.title
+    None: void
+    Some { value }:
+      write_attr(~out, "title", value: value)?
+  match attrs.aria_label
+    None: void
+    Some { value }:
+      write_attr(~out, "aria-label", value: value)?
+  match attrs.data_id
+    None: void
+    Some { value }:
+      write_attr(~out, "data-id", value: value)?
+  match attrs.role
+    None: void
+    Some { value }:
+      write_attr(~out, "role", value: value)?
+  match attrs.aria_hidden
+    None: void
+    Some { value }:
+      write_attr(~out, "aria-hidden", value: value)?
+  match attrs.aria_live
+    None: void
+    Some { value }:
+      write_attr(~out, "aria-live", value: value)?
+  match attrs.aria_expanded
+    None: void
+    Some { value }:
+      write_attr(~out, "aria-expanded", value: value)?
+  match attrs.aria_controls
+    None: void
+    Some { value }:
+      write_attr(~out, "aria-controls", value: value)?
+  match attrs.aria_describedby
+    None: void
+    Some { value }:
+      write_attr(~out, "aria-describedby", value: value)?
+  match attrs.aria_labelledby
+    None: void
+    Some { value }:
+      write_attr(~out, "aria-labelledby", value: value)?
+  match attrs.aria_current
+    None: void
+    Some { value }:
+      write_attr(~out, "aria-current", value: value)?
+  match attrs.aria_pressed
+    None: void
+    Some { value }:
+      write_attr(~out, "aria-pressed", value: value)?
+  match attrs.style
+    None: void
+    Some { value }:
+      write_attr(~out, "style", value: value)?
+  match attrs.tabindex
+    None: void
+    Some { value }:
+      out.extend(" tabindex=\"${value}\"".to_bytes())
+  match attrs.hidden
+    None: void
+    Some { value }:
+      if value:
+        out.extend(" hidden".to_bytes())
+  match attrs.draggable
+    None: void
+    Some { value }:
+      out.extend((if value then: " draggable=\"true\"" else: " draggable=\"false\"").to_bytes())
+  match attrs.rel
+    None: void
+    Some { value }:
+      if not (tag == "link"):
+        return Err { error: "unsupported attribute rel on " + tag }
+      write_attr(~out, "rel", value: value)?
+  match attrs.href
+    None: void
+    Some { value }:
+      if not (tag == "a" or tag == "link"):
+        return Err { error: "unsupported attribute href on " + tag }
+      write_attr(~out, "href", value: value)?
+  match attrs.name
+    None: void
+    Some { value }:
+      if not (tag == "input" or tag == "textarea" or tag == "button" or tag == "select" or tag == "fieldset" or tag == "meta"):
+        return Err { error: "unsupported attribute name on " + tag }
+      if in_form and form_control(tag) and shadows_form(value):
+        return Err { error: "control shadows form." + value }
+      write_attr(~out, "name", value: value)?
+  match attrs.type
+    None: void
+    Some { value }:
+      if not (tag == "input" or tag == "button" or tag == "link"):
+        return Err { error: "unsupported attribute type on " + tag }
+      write_attr(~out, "type", value: value)?
+  match attrs.value
+    None: void
+    Some { value }:
+      if not (tag == "input" or tag == "textarea" or tag == "button" or tag == "select" or tag == "option" or tag == "progress"):
+        return Err { error: "unsupported attribute value on " + tag }
+      if tag != "select" and tag != "textarea":
+        write_attr(~out, "value", value: value)?
+      else:
+        check_text(value)?
+  match attrs.placeholder
+    None: void
+    Some { value }:
+      if not (tag == "input" or tag == "textarea"):
+        return Err { error: "unsupported attribute placeholder on " + tag }
+      write_attr(~out, "placeholder", value: value)?
+  match attrs.start
+    None: void
+    Some { value }:
+      if not (tag == "ol"):
+        return Err { error: "unsupported attribute start on " + tag }
+      out.extend(" start=\"${value}\"".to_bytes())
+  match attrs.align
+    None: void
+    Some { value }:
+      if not (tag == "th" or tag == "td"):
+        return Err { error: "unsupported attribute align on " + tag }
+      write_attr(~out, "align", value: value)?
+  match attrs.disabled
+    None: void
+    Some { value }:
+      if not (tag == "input" or tag == "textarea" or tag == "button" or tag == "select" or tag == "option" or tag == "optgroup" or tag == "fieldset"):
+        return Err { error: "unsupported attribute disabled on " + tag }
+      if value:
+        out.extend(" disabled".to_bytes())
+  match attrs.checked
+    None: void
+    Some { value }:
+      if not (tag == "input"):
+        return Err { error: "unsupported attribute checked on " + tag }
+      if value:
+        out.extend(" checked".to_bytes())
+  match attrs.src
+    None: void
+    Some { value }:
+      if not (tag == "img"):
+        return Err { error: "unsupported attribute src on " + tag }
+      write_attr(~out, "src", value: value)?
+  match attrs.alt
+    None: void
+    Some { value }:
+      if not (tag == "img"):
+        return Err { error: "unsupported attribute alt on " + tag }
+      write_attr(~out, "alt", value: value)?
+  match attrs.width
+    None: void
+    Some { value }:
+      if not (tag == "img" or tag == "canvas"):
+        return Err { error: "unsupported attribute width on " + tag }
+      out.extend(" width=\"${value}\"".to_bytes())
+  match attrs.height
+    None: void
+    Some { value }:
+      if not (tag == "img" or tag == "canvas"):
+        return Err { error: "unsupported attribute height on " + tag }
+      out.extend(" height=\"${value}\"".to_bytes())
+  match attrs.loading
+    None: void
+    Some { value }:
+      if not (tag == "img"):
+        return Err { error: "unsupported attribute loading on " + tag }
+      write_attr(~out, "loading", value: value)?
+  match attrs.html_for
+    None: void
+    Some { value }:
+      if not (tag == "label"):
+        return Err { error: "unsupported attribute html_for on " + tag }
+      write_attr(~out, "for", value: value)?
+  match attrs.datetime
+    None: void
+    Some { value }:
+      if not (tag == "time"):
+        return Err { error: "unsupported attribute datetime on " + tag }
+      write_attr(~out, "datetime", value: value)?
+  match attrs.autocomplete
+    None: void
+    Some { value }:
+      if not (tag == "input" or tag == "textarea" or tag == "select"):
+        return Err { error: "unsupported attribute autocomplete on " + tag }
+      write_attr(~out, "autocomplete", value: value)?
+  match attrs.readonly
+    None: void
+    Some { value }:
+      if not (tag == "input" or tag == "textarea"):
+        return Err { error: "unsupported attribute readonly on " + tag }
+      if value:
+        out.extend(" readonly".to_bytes())
+  match attrs.required
+    None: void
+    Some { value }:
+      if not (tag == "input" or tag == "textarea" or tag == "select"):
+        return Err { error: "unsupported attribute required on " + tag }
+      if value:
+        out.extend(" required".to_bytes())
+  match attrs.selected
+    None: void
+    Some { value }:
+      if not (tag == "option"):
+        return Err { error: "unsupported attribute selected on " + tag }
+      if selected ?? value:
+        out.extend(" selected".to_bytes())
+  match attrs.label
+    None: void
+    Some { value }:
+      if not (tag == "option" or tag == "optgroup"):
+        return Err { error: "unsupported attribute label on " + tag }
+      write_attr(~out, "label", value: value)?
+  match attrs.open
+    None: void
+    Some { value }:
+      if not (tag == "details"):
+        return Err { error: "unsupported attribute open on " + tag }
+      if value:
+        out.extend(" open".to_bytes())
+  match attrs.min
+    None: void
+    Some { value }:
+      if not (tag == "input"):
+        return Err { error: "unsupported attribute min on " + tag }
+      write_attr(~out, "min", value: value)?
+  match attrs.max
+    None: void
+    Some { value }:
+      if not (tag == "input" or tag == "progress"):
+        return Err { error: "unsupported attribute max on " + tag }
+      write_attr(~out, "max", value: value)?
+  match attrs.step
+    None: void
+    Some { value }:
+      if not (tag == "input"):
+        return Err { error: "unsupported attribute step on " + tag }
+      write_attr(~out, "step", value: value)?
+  match attrs.maxlength
+    None: void
+    Some { value }:
+      if not (tag == "input" or tag == "textarea"):
+        return Err { error: "unsupported attribute maxlength on " + tag }
+      out.extend(" maxlength=\"${value}\"".to_bytes())
+  match attrs.rows
+    None: void
+    Some { value }:
+      if not (tag == "textarea"):
+        return Err { error: "unsupported attribute rows on " + tag }
+      out.extend(" rows=\"${value}\"".to_bytes())
+  match attrs.cols
+    None: void
+    Some { value }:
+      if not (tag == "textarea"):
+        return Err { error: "unsupported attribute cols on " + tag }
+      out.extend(" cols=\"${value}\"".to_bytes())
+  match attrs.download
+    None: void
+    Some { value }:
+      if not (tag == "a"):
+        return Err { error: "unsupported attribute download on " + tag }
+      write_attr(~out, "download", value: value)?
+  match attrs.colspan
+    None: void
+    Some { value }:
+      if not (tag == "th" or tag == "td"):
+        return Err { error: "unsupported attribute colspan on " + tag }
+      out.extend(" colspan=\"${value}\"".to_bytes())
+  match attrs.rowspan
+    None: void
+    Some { value }:
+      if not (tag == "th" or tag == "td"):
+        return Err { error: "unsupported attribute rowspan on " + tag }
+      out.extend(" rowspan=\"${value}\"".to_bytes())
+  match attrs.scope
+    None: void
+    Some { value }:
+      if not (tag == "th"):
+        return Err { error: "unsupported attribute scope on " + tag }
+      write_attr(~out, "scope", value: value)?
+  match attrs.lang
+    None: void
+    Some { value }:
+      if not (tag == "html" or tag == "body"):
+        return Err { error: "unsupported attribute lang on " + tag }
+      write_attr(~out, "lang", value: value)?
+  match attrs.dir
+    None: void
+    Some { value }:
+      if not (tag == "html" or tag == "body"):
+        return Err { error: "unsupported attribute dir on " + tag }
+      write_attr(~out, "dir", value: value)?
+  match attrs.charset
+    None: void
+    Some { value }:
+      if not (tag == "meta"):
+        return Err { error: "unsupported attribute charset on " + tag }
+      write_attr(~out, "charset", value: value)?
+  match attrs.property
+    None: void
+    Some { value }:
+      if not (tag == "meta"):
+        return Err { error: "unsupported attribute property on " + tag }
+      write_attr(~out, "property", value: value)?
+  match attrs.content
+    None: void
+    Some { value }:
+      if not (tag == "meta"):
+        return Err { error: "unsupported attribute content on " + tag }
+      write_attr(~out, "content", value: value)?
+  match attrs.media
+    None: void
+    Some { value }:
+      if not (tag == "meta" or tag == "link"):
+        return Err { error: "unsupported attribute media on " + tag }
+      write_attr(~out, "media", value: value)?
+  match attrs.sizes
+    None: void
+    Some { value }:
+      if not (tag == "link"):
+        return Err { error: "unsupported attribute sizes on " + tag }
+      write_attr(~out, "sizes", value: value)?
+  match attrs.hreflang
+    None: void
+    Some { value }:
+      if not (tag == "link"):
+        return Err { error: "unsupported attribute hreflang on " + tag }
+      write_attr(~out, "hreflang", value: value)?
+  match attrs.crossorigin
+    None: void
+    Some { value }:
+      if not (tag == "link"):
+        return Err { error: "unsupported attribute crossorigin on " + tag }
+      write_attr(~out, "crossorigin", value: value)?
+  match attrs.integrity
+    None: void
+    Some { value }:
+      if not (tag == "link"):
+        return Err { error: "unsupported attribute integrity on " + tag }
+      write_attr(~out, "integrity", value: value)?
+  match attrs.referrerpolicy
+    None: void
+    Some { value }:
+      if not (tag == "link"):
+        return Err { error: "unsupported attribute referrerpolicy on " + tag }
+      write_attr(~out, "referrerpolicy", value: value)?
+  if attrs.selected is None and (selected ?? false):
+    out.extend(" selected".to_bytes())
+  Ok { value: Unit {} }

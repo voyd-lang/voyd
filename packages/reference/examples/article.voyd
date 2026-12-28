@@ -16,7 +16,7 @@ fn page() -> PageHtml
 // #endregion
 
 // #region render
-pub fn main(): VxRenderer -> String
+pub fn main(): () -> String
   match render_static(page())
     Ok { value }: value
     Err { error }: panic(error)
