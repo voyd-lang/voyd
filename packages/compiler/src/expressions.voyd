@@ -230,11 +230,16 @@ fn record(~p: Cursor, start: Span, { ty: String }) -> Expr
 
 fn postfix(~p: Cursor, base: Expr, { callbacks: bool, indent: i32 }) -> Expr
   var left = base
-  while not done(p) and not newline(p):
+  while not done(p):
+    // Only a member operator can start a continuation. Keep its column
+    // relative to the expression even after a call with a nested body.
+    let access = at(p, ".") or at(p, "?.")
+    if newline(p) and (not access or current(p).indent != indent + 2):
+      break
     if at(p, "("):
       left = call(~p, left, callbacks: callbacks)
       continue
-    if at(p, ".") or at(p, "?."):
+    if access:
       let dot = advance(~p)
       continuation(~p, dot, indent: indent)
       if dot.text == "." and eat(~p, "match"):

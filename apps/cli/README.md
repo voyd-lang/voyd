@@ -31,6 +31,21 @@ Use `--opt-level voyd` to stop after Voyd optimizations and linking. `--opt-leve
 
 Diagnostics go to stderr. Voyd highlights source lines in color terminals and uses plain text when redirected. Set `NO_COLOR=1` to disable highlighting or `FORCE_COLOR=1` to keep it through a pipe. The VX starters forward terminal colors during Vite rebuilds and send plain text to the browser overlay.
 
+## Generate an API reference
+
+Run `voyd doc src --namespace my_package --out docs/index.html`. Open
+`docs/index.html` locally or publish the directory together. Each module
+gets a sibling file such as `index.collections.html`. Use a fresh output
+directory for releases so removed modules do not leave old pages behind.
+
+Press `/` to search modules and symbols. Use **On this page** to jump to
+a declaration or member. Its heading links directly to that section.
+Click an underlined type in a signature to open its public declaration.
+To explain a shared type parameter, add a matching level-two heading
+such as `//! ## Msg` to the module comment. Uses of the parameter in
+that module link to the explanation.
+For a single machine-readable file, use `voyd doc src --format json`.
+
 ## Explain generated costs
 
 Run `voyd inspect src --costs --opt-level voyd` to see the source sites of snapshots, possible copies, escaping values, closures, collection layouts and resumable calls. Use the same optimization level as the build you are investigating. Add `--json` for machine-readable decisions with UTF-16 offsets.

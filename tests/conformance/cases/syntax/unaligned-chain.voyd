@@ -1,0 +1,4 @@
+pub fn main() -> i32
+  "voyd"
+    .slice(bytes: 0, len: 2)
+      .byte_len()

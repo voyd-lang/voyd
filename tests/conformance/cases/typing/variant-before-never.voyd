@@ -1,0 +1,5 @@
+fn consume<E>(input: Result<i32, E>, fallback: fn() -> E, n: i32) -> i32 = n
+
+pub fn main() -> i32
+  let r = Ok { value: true }
+  r.consume(() => "missing", panic("stop"))

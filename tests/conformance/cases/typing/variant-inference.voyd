@@ -1,0 +1,6 @@
+use std::result::{ and_then }
+
+pub fn main() -> i32
+  let r = Ok { value: 20 }
+  let answer = r.and_then((n) => Ok { value: n + 1 })
+  0

@@ -110,6 +110,8 @@ obj Counter { priv value: i32 }
 impl Counter
   priv fn pick(self, n: i32) -> i32
     self.value + n
+  priv fn apply(self, f: fn(i32) -> i32) -> Counter
+    Counter { value: f(self.value) }
 
 fn pick(counter: Counter, enabled: bool) -> i32
   if enabled then: counter.value else: 0
@@ -129,6 +131,30 @@ pub fn receiver_order() -> i32
   var n = 0
   let value = counter(~n).pick(mark(~n) * 10)
   value * 10 + n
+
+pub fn multiline_chain() -> i32
+  var calls = 0
+  let result = counter(~calls) // evaluate the receiver once
+    .apply((n) => n + 1)
+    .apply((n) => n * 20)
+
+    // Resume the outer chain after the callback.
+    .apply() do(n):
+      Counter { value: n }
+        .pick(2)
+    .value
+  assert(calls == 1)
+  result
+
+pub fn optional_chain() -> i32
+  let items = [Counter { value: 40 }]
+  var calls = 0
+  let missing = items[1]
+    ?.pick(mark(~calls)) ?? -1
+  assert(missing == -1 and calls == 0)
+  let found = items[0]
+    ?.pick(mark(~calls)) ?? -1
+  found + calls
 
 pub fn discarded_branch() -> i32
   var n = 0
