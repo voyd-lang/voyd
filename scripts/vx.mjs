@@ -48,6 +48,8 @@ for (const names of documentElements.values()) {
 const documentFields = [...fields.keys()].filter(
   (name) => !attributeTypes.has(name),
 );
+const tags = [...elements, ...documentElements.keys()];
+const scalars = ["bool", "i32", "i64", "u32", "u64", "f32", "f64"];
 const generated = `${source.slice(0, start)}${marker}
 
 /// Attribute values. Omitted fields stay absent at the host boundary.
@@ -61,7 +63,24 @@ pub obj VxDocumentAttrs {
   ${documentFields.map(field).join(",\n  ")}
 }
 
-${[...elements, ...documentElements.keys()].map(element).join("\n\n")}
+/// Tag constructors and child conversions selected by importing this module.
+@markup()
+pub mod markup
+  use super::{ Html, vx_text }
+  pub use super::{ vx_text as child, fragment as child }
+${scalars.map((ty) => `  pub fn child<Msg>(value: ${ty}) -> Html<Msg> = vx_text<Msg>("\${value}")`).join("\n")}
+
+  pub use super::{
+${tags
+  .map((tag) => {
+    const suffix = tag[0].toUpperCase() + tag.slice(1);
+    const extra = events.has(tag) ? `, View${suffix} as ${tag}` : "";
+    return `    Html${suffix} as ${tag}${extra}`;
+  })
+  .join(",\n")}
+  }
+
+${tags.map(element).join("\n\n")}
 `;
 if (process.argv.includes("--check")) {
   if (source !== generated)

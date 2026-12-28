@@ -61,7 +61,6 @@ pub fn fragment<Msg>(children: Array<Html<Msg>>) -> Html<Msg>
   Html::Fragment { children }
 
 /// Embed a string as text. The renderer escapes it at the output boundary.
-@text()
 pub fn vx_text<Msg>(value: String) -> Html<Msg>
   Html::Text { value }
 
@@ -245,6 +244,99 @@ pub obj VxDocumentAttrs {
   integrity?: String,
   referrerpolicy?: String
 }
+
+/// Tag constructors and child conversions selected by importing this module.
+@markup()
+pub mod markup
+  use super::{ Html, vx_text }
+  pub use super::{ vx_text as child, fragment as child }
+  pub fn child<Msg>(value: bool) -> Html<Msg> = vx_text<Msg>("${value}")
+  pub fn child<Msg>(value: i32) -> Html<Msg> = vx_text<Msg>("${value}")
+  pub fn child<Msg>(value: i64) -> Html<Msg> = vx_text<Msg>("${value}")
+  pub fn child<Msg>(value: u32) -> Html<Msg> = vx_text<Msg>("${value}")
+  pub fn child<Msg>(value: u64) -> Html<Msg> = vx_text<Msg>("${value}")
+  pub fn child<Msg>(value: f32) -> Html<Msg> = vx_text<Msg>("${value}")
+  pub fn child<Msg>(value: f64) -> Html<Msg> = vx_text<Msg>("${value}")
+
+  pub use super::{
+    HtmlSection as section, ViewSection as section,
+    HtmlArticle as article,
+    HtmlHeader as header,
+    HtmlFooter as footer,
+    HtmlMain as main, ViewMain as main,
+    HtmlNav as nav,
+    HtmlAside as aside,
+    HtmlDiv as div, ViewDiv as div,
+    HtmlH1 as h1,
+    HtmlH2 as h2,
+    HtmlH3 as h3,
+    HtmlH4 as h4,
+    HtmlH5 as h5,
+    HtmlH6 as h6,
+    HtmlP as p,
+    HtmlSpan as span, ViewSpan as span,
+    HtmlStrong as strong,
+    HtmlEm as em,
+    HtmlSmall as small,
+    HtmlB as b,
+    HtmlI as i,
+    HtmlUl as ul, ViewUl as ul,
+    HtmlOl as ol,
+    HtmlLi as li, ViewLi as li,
+    HtmlBlockquote as blockquote,
+    HtmlDel as del,
+    HtmlTable as table,
+    HtmlThead as thead,
+    HtmlTbody as tbody,
+    HtmlTr as tr,
+    HtmlTh as th,
+    HtmlTd as td,
+    HtmlPre as pre,
+    HtmlCode as code,
+    HtmlLabel as label,
+    HtmlBr as br,
+    HtmlHr as hr,
+    HtmlButton as button, ViewButton as button,
+    HtmlForm as form, ViewForm as form,
+    HtmlInput as input, ViewInput as input,
+    HtmlTextarea as textarea, ViewTextarea as textarea,
+    HtmlA as a, ViewA as a,
+    HtmlAddress as address,
+    HtmlFigure as figure,
+    HtmlFigcaption as figcaption,
+    HtmlTime as time,
+    HtmlMark as mark,
+    HtmlS as s,
+    HtmlSub as sub,
+    HtmlSup as sup,
+    HtmlKbd as kbd,
+    HtmlSamp as samp,
+    HtmlAbbr as abbr,
+    HtmlCite as cite,
+    HtmlQ as q,
+    HtmlDl as dl,
+    HtmlDt as dt,
+    HtmlDd as dd,
+    HtmlCaption as caption,
+    HtmlTfoot as tfoot,
+    HtmlDetails as details,
+    HtmlSummary as summary, ViewSummary as summary,
+    HtmlImg as img, ViewImg as img,
+    HtmlFieldset as fieldset,
+    HtmlLegend as legend,
+    HtmlSelect as select, ViewSelect as select,
+    HtmlOption as option,
+    HtmlOptgroup as optgroup,
+    HtmlProgress as progress,
+    HtmlOutput as output,
+    HtmlCanvas as canvas, ViewCanvas as canvas,
+    HtmlHtml as html,
+    HtmlHead as head,
+    HtmlMeta as meta,
+    HtmlLink as link,
+    HtmlTitle as title,
+    HtmlBody as body
+  }
 
 /// Build a `<section>` element.
 pub fn HtmlSection<Msg>({
