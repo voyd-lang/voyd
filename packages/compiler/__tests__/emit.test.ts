@@ -101,10 +101,30 @@ pub fn main() -> i32
       for (const id of Object.keys(artifact.functions))
         expect(Object.hasOwn(w, id)).toBe(false);
       expect(w).not.toHaveProperty("$resume");
+      expect(w).not.toHaveProperty("$recordField");
       expect(w.main()).toBe(42);
       expect(w.main()).toBe(42);
       expect(w.rotate(1)).toBe(21);
       expect(w.rotate(2)).toBe(13);
+    });
+
+    it("exposes record projection for an effect even with a void entry", async () => {
+      const { module, artifact } = await compile({
+        entryPath: "src/main.voyd",
+        level,
+        source: `obj Frame { id: i32 }
+@effect(id: "test.display")
+trait Display
+  @operation(id: "test.display.present")
+  fn present(self, frame: Frame) -> void
+
+pub fn main(): Display -> void
+  Display::present(Frame { id: 42 })`,
+      });
+      const w = instantiate(module);
+      const frame = w.$at(w.$args(w.main()), 0);
+      const id = w.$recordField(frame, artifact.strings.indexOf("id"));
+      expect(w["$unbox.i32"](id)).toBe(42);
     });
 
     it("retains the generic callback ABI alongside a scalar entry for a host effect", async () => {
