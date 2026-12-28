@@ -7,7 +7,7 @@ use src::contracts::method_visible
 use src::effect_values::Summary
 use src::ids::{ ModuleId, declaration_id }
 use src::kinds::{ DeclKind, ExprKind }
-use src::modules::{ resolve, type_index }
+use src::modules::{ home, resolve, type_index }
 use src::names::{ applied, base_name, leaf, parent, type_args }
 use src::selection::potential
 use src::source::{ Span, has_name, origin, prefix }
@@ -72,7 +72,7 @@ pub fn enter_body(~w: World, target: Target) -> void
   if target.origin >= 0:
     // Generic declarations are inspected once with their own abstract
     // parameters. Specializations chosen at call sites must not leak in.
-    w.trace.active = not w.types.graph.trusted.contains(d.module) and
+    w.trace.active = not w.types.graph.trusted.contains(d.module) and not w.types.graph.scopes.contains(d.module) and
       (d.generics.names.is_empty() or w.trace.template == target.origin)
   if not w.trace.active:
     return
@@ -112,7 +112,7 @@ pub fn inferred_effects(~w: World, index: i32, { summaries: Array<Summary> }) ->
   let target = w.targets.at(index)
   let d = target.decl
   if target.origin < 0 or not (d.kind is DeclKind::Function) or d.explicit_row or
-    d.body.kind is ExprKind::Missing or w.types.graph.trusted.contains(d.module):
+    d.body.kind is ExprKind::Missing or w.types.graph.trusted.contains(d.module) or w.types.graph.scopes.contains(d.module):
     return
   var effects = Array<String>()
   if not summaries.is_empty():
@@ -241,7 +241,7 @@ fn choices(types: Types, ty: String, { module: String }) -> Array<Member>
   let info = describe(types, ty)
   let graph = types.graph
   for field in info.fields:
-    if not field.visible and info.origin >= 0 and graph.declarations.at(info.origin).module != module:
+    if not field.visible and info.origin >= 0 and graph.declarations.at(info.origin).module != home(graph, module):
       continue
     result.push(Member {
       kind: "field", name: field.name, ty: short_type(field.ty), optional: field.optional,

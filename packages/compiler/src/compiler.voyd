@@ -157,7 +157,7 @@ fn project(request: Request, rt: Runtime, {
   var unchanged = Array<String>()
   var edits = Array<IndexEdit>()
   var items = graph.declarations
-  if changes:
+  if changes and graph.applications.is_empty():
     // The SDK groups declarations by file. Multiple module identities
     // in one file must never be spliced into a previous file index.
     var files = Set<String>()

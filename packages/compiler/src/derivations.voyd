@@ -1,0 +1,456 @@
+//! Expand only original applications, after import binding. The output
+//! consists solely of ordinary implementation headers and functions.
+use src::diagnostics::{ DiagnosticCode, Issue, error }
+use src::identifiers::is_identifier
+use src::ids::{ ModuleId, SymbolId }
+use src::imports::publish
+use src::kinds::{ DeclKind, ExprKind }
+use src::modules::{ DeriveScope, Graph, declarations, resolve, type_index }
+use src::names::{
+  after, applied, base_name, field_key, includes_type, primitive, raw_args
+}
+use src::source::{ Span, decimal, decoded, has_name, prefix }
+use src::syntax::Generics
+use src::tree::{ Decl, Expr, Parameter, find_attribute, node }
+
+// Work includes empty repetitions, copied headers and type/name bytes.
+// Stop on the first error, before publishing a partial expansion.
+obj Expansion {
+  work: i32, remaining: i32, nodes: i32, methods: i32, issues: Array<Issue>,
+  output: Array<Decl>, site: Span, origin: String
+}
+obj Environment {
+  module: String, origin: String, target: Decl, variants: Array<Decl>, variable: String,
+  variables: Dict<String, Item>, types: Dict<String, String>, fields: Dict<String, Array<Parameter>>,
+  generics: Generics, site: Span, depth: i32, args: Set<String>
+}
+union Item
+  Variant { declaration: Decl }
+  Field { parameter: Parameter }
+  Generic { name: String, span: Span }
+
+pub fn expand(~g: Graph) -> void
+  var state = Expansion {
+    work: 1000000, remaining: 0, nodes: 0, methods: 2048, issues: [], output: [],
+    site: g.declarations.at(g.applications.at(0)).span, origin: ""
+  }
+  for index in g.applications:
+    let target = g.declarations.at(index)
+    let kind = if target.kind is DeclKind::Union then: "union" else: "obj"
+    if not (target.kind is DeclKind::Object | DeclKind::Union):
+      g.diagnostics.push(error(target.span, code: DiagnosticCode::Type {}, message: "@derive requires a named obj or union"))
+      return
+    match find_attribute(target, "derive")
+      None: continue
+      Some { value }:
+        for arg in value.args:
+          let key = resolve(g, ModuleId { path: target.module }, name: arg.key)
+          var chosen = -1
+          for id in declarations(g, key):
+            let d = g.declarations.at(id)
+            if d.kind is DeclKind::Derivation and d.result == kind and (d.visible or d.module == target.module):
+              chosen = id
+          if chosen < 0:
+            g.diagnostics.push(error(arg.span, code: DiagnosticCode::Resolve {}, message: "No visible derivation " + arg.key + " for " + kind + " " + target.name))
+            return
+          let template = g.declarations.at(chosen)
+          let scope = "::derive" + decimal(g.scopes.len())
+          g.scopes[scope] = DeriveScope {
+            home: target.module, library: template.module, template: chosen, target: index, site: arg.span
+          }
+          state.site = arg.span
+          state.remaining = 100000
+          state.nodes = 16384
+          state.origin = "Cannot derive " + arg.key + " for " + target.name + ". "
+          application(~state, g, target: target, template: template, module: scope)
+          if not state.issues.is_empty():
+            g.diagnostics.extend(state.issues)
+            return
+  for d in state.output:
+    let index = g.declarations.len()
+    g.declarations.push(d)
+    g.nominals.push("")
+    publish(~g, d, index: index)
+
+fn reject(~s: Expansion, reason: String) -> void
+  if s.issues.is_empty():
+    s.issues.push(error(s.site, code: DiagnosticCode::Type {}, message: s.origin + reason))
+
+fn spend(~s: Expansion, cost: i32, { nodes: i32 = 0 }) -> bool
+  if not s.issues.is_empty():
+    return false
+  s.remaining -= cost
+  s.work -= cost
+  s.nodes -= nodes
+  if s.remaining < 0 or s.work < 0 or s.nodes < 0 or s.methods < 0:
+    reject(~s, "Derivation expansion budget exceeded")
+    return false
+  true
+
+fn application(~s: Expansion, g: Graph, { target: Decl, template: Decl, module: String }) -> void
+  if not spend(~s, target.span.end - target.span.start) or not spend(~s, template.header.end - template.header.start):
+    return
+  let variable = template.owner
+  var variants = Array<Decl>()
+  for name in target.body.labels:
+    if not spend(~s, 1 + name.byte_len() + target.name.byte_len()):
+      return
+    let key = target.module + "::" + target.name + "::" + name
+    let id = type_index(g, SymbolId { key })
+    if id < 0:
+      reject(~s, "Unresolved variant " + name)
+      return
+    variants.push(g.declarations.at(id))
+  var fields = Dict<String, Array<Parameter>>()
+  if target.kind is DeclKind::Object:
+    fields[variable] = target.params
+  var generics = target.generics
+  var types = Dict<String, String>()
+  let ty = applied("::" + target.name, generics.names)
+  types[variable] = ty
+  types["$" + variable] = ty
+  let requirement = template.row[0] ?? ""
+  let parameter = template.result_names[0] ?? ""
+  for i in 0..<generics.names.len():
+    let name = generics.names.at(i)
+    if not spend(~s, 1 + name.byte_len()):
+      return
+    var bound = target_type(generics.bounds.at(i), generics.names)
+    if requirement != "":
+      var used = mentions(~s, target.params, name: name)
+      for variant in variants:
+        if used or not spend(~s, 1):
+          break
+        used = mentions(~s, variant.params, name: name)
+      if used:
+        var requirements = types
+        if parameter != "":
+          requirements[parameter] = name
+        let extra = rewrite(~s, requirement, types: requirements)
+        if bound == "":
+          bound = extra
+        else:
+          if bound != "::" + extra:
+            bound = applied("#intersection", [bound, extra])
+    generics.bounds[i] = bound
+  let env = Environment {
+    module, origin: template.module + "::" + template.name, target, variants, variable, variables: Dict<String, Item>(), types, fields, generics,
+    site: s.site, depth: 0, args: Set<String>()
+  }
+  for block in template.members:
+    if not spend(~s, 1 + ty.byte_len() + block.trait_name.byte_len(), nodes: 1):
+      return
+    var impl = block
+    impl.module = module
+    impl.owner = ty
+    impl.name = ty
+    impl.generics = generics
+    impl.trait_name = rewrite(~s, block.trait_name, types: types)
+    impl.members = []
+    impl.header = s.site
+    impl.span = s.site
+    impl.name_span = s.site
+    s.output.push(impl)
+    methods(~s, env, impl: impl, members: block.members)
+
+fn mentions(~s: Expansion, fields: Array<Parameter>, { name: String }) -> bool
+  for field in fields:
+    if not spend(~s, 1 + field.ty.byte_len()):
+      return false
+    if includes_type(field.ty, name):
+      return true
+  false
+
+// Charge each substituted leaf before joining the surrounding type.
+// Charging only the source size would miss many repetitions of a large T.
+fn rewrite(~s: Expansion, raw: String, { types: Dict<String, String> }) -> String
+  if raw == "" or not spend(~s, 1 + raw.byte_len()):
+    return ""
+  if prefix(raw, "~") or prefix(raw, "?"):
+    let marker = if prefix(raw, "~") then: "~" else: "?"
+    return marker + rewrite(~s, after(raw, 1), types: types)
+  let root = base_name(raw)
+  let mapped = types[root] ?? root
+  if prefix(mapped, "$"):
+    reject(~s, "Invalid substitution " + raw)
+    return ""
+  if not spend(~s, mapped.byte_len()):
+    return ""
+  if root == raw:
+    return mapped
+  var args = Array<String>()
+  for arg in raw_args(raw):
+    if not s.issues.is_empty():
+      return ""
+    let label = field_key(arg)
+    if label == "":
+      args.push(rewrite(~s, arg, types: types))
+    else:
+      args.push(label + ":" + rewrite(~s, after(arg, label.byte_len() + 1), types: types))
+  applied(mapped, args)
+
+// A leading path separator cannot be written in a source path. It marks
+// leaves copied from the annotated declaration, never library identifiers.
+fn target_type(raw: String, names: Array<String>) -> String
+  if raw == "" or primitive(raw) or has_name(names, raw):
+    return raw
+  if prefix(raw, "~") or prefix(raw, "?"):
+    let marker = if prefix(raw, "~") then: "~" else: "?"
+    return marker + target_type(after(raw, 1), names)
+  let name = base_name(raw)
+  var args = Array<String>()
+  for arg in raw_args(raw):
+    let label = field_key(arg)
+    if label == "":
+      args.push(target_type(arg, names))
+    else:
+      args.push(label + ":" + target_type(after(arg, label.byte_len() + 1), names))
+  applied(if prefix(name, "#") then: name else: "::" + name, args)
+
+fn sequence(~s: Expansion, env: Environment, { loop: Expr }) -> Array<Item>
+  if env.depth >= 8:
+    reject(~s, "Structural repetition nesting exceeds 8 levels")
+    return []
+  if loop.name == env.variable or env.variables.contains(loop.name):
+    reject(~s, "Duplicate structural binding " + loop.name)
+    return []
+  let list = loop.labels.at(0)
+  let from = loop.annotation
+  var items = Array<Item>()
+  if
+    list == "variants" and from == env.variable and env.target.kind is DeclKind::Union:
+      if not spend(~s, 1 + env.variants.len()):
+        return []
+      for d in env.variants:
+        items.push(Item::Variant { declaration: d })
+    list == "parameters" and from == env.variable:
+      if not spend(~s, 1 + env.generics.names.len()):
+        return []
+      for i in 0..<env.generics.names.len():
+        items.push(Item::Generic { name: env.generics.names.at(i), span: env.generics.spans.at(i) })
+    (list == "fields" or list == "exposed_fields") and env.fields.contains(from):
+      let fields = env.fields[from] ?? Array<Parameter>()
+      if not spend(~s, 1 + fields.len()):
+        return []
+      for field in fields:
+        if list == "fields" or not field.hidden:
+          items.push(Item::Field { parameter: field })
+    else:
+      reject(~s, "Invalid structural query " + from + "." + list)
+  items
+
+fn bind_item(~s: Expansion, env: Environment, { name: String, item: Item }) -> Environment
+  var inner = env
+  inner.depth += 1
+  inner.variables[name] = item
+  let hole = "$" + name
+  match item
+    Variant { declaration }:
+      if not spend(~s, 1 + declaration.name.byte_len() + (env.types[env.variable] ?? "").byte_len()):
+        return inner
+      let ty = applied("::" + env.target.name + "::" + declaration.name, env.generics.names)
+      inner.types[hole] = ty
+      inner.types[env.variable + "::" + hole] = ty
+      inner.fields[name] = declaration.params
+      inner.site = declaration.name_span
+    Field { parameter }:
+      if spend(~s, 1 + parameter.ty.byte_len() + parameter.name.byte_len()):
+        inner.types[hole + ".type"] = target_type(parameter.ty, env.generics.names)
+      inner.site = parameter.span
+    Generic { name: param, span }:
+      inner.types[hole] = param
+      inner.types[hole + ".type"] = param
+      inner.site = span
+  inner
+
+fn item_name(~s: Expansion, env: Environment, { key: String }) -> String
+  if key == env.variable:
+    return env.target.name
+  match env.variables[key]
+    Some { value }:
+      match value
+        Variant { declaration }: declaration.name
+        Field { parameter }: parameter.name
+        Generic { name }: name
+    None:
+      reject(~s, "Unknown structural binding $" + key)
+      ""
+
+fn methods(~s: Expansion, env: Environment, { impl: Decl, members: Array<Decl> }) -> void
+  for member in members:
+    if not spend(~s, 1, nodes: 1):
+      return
+    if member.kind is DeclKind::Repetition:
+      let loop = member.body
+      for item in sequence(~s, env, loop: loop):
+        if not spend(~s, 1):
+          return
+        let inner = bind_item(~s, env, name: loop.name, item: item)
+        methods(~s, inner, impl: impl, members: member.members)
+      continue
+    s.methods -= 1
+    if not spend(~s, member.span.end - member.span.start + impl.owner.byte_len() + impl.trait_name.byte_len()):
+      return
+    var d = member
+    d.module = env.module
+    d.owner = impl.owner
+    d.trait_name = impl.trait_name
+    d.generics = env.generics
+    for i in 0..<member.generics.names.len():
+      let name = member.generics.names.at(i)
+      if has_name(d.generics.names, name) or name == env.variable:
+        reject(~s, "Conflicting generic parameter " + name)
+        return
+      d.generics.names.push(name)
+      d.generics.bounds.push(rewrite(~s, member.generics.bounds.at(i), types: env.types))
+      d.generics.spans.push(env.site)
+    if prefix(d.name, "$snake_case:"):
+      let original = item_name(~s, env, key: after(d.name, 12))
+      if not spend(~s, 1 + original.byte_len()):
+        return
+      d.name = snake_case(original)
+    else:
+      if prefix(d.name, "$"):
+        d.name = item_name(~s, env, key: after(d.name, 1))
+    if not spend(~s, d.name.byte_len()):
+      return
+    if not is_identifier(d.name):
+      reject(~s, "Invalid generated method name " + d.name)
+      return
+    d.span = env.site
+    d.name_span = env.site
+    d.header = env.site
+    d.params_end = env.site.end
+    d.doc = "Derived by " + env.origin + " for " + env.target.name + "."
+    if member.doc != "":
+      d.doc += "\n" + member.doc
+    d.result = rewrite(~s, member.result, types: env.types)
+    d.row = []
+    for effect in member.row:
+      d.row.push(rewrite(~s, effect, types: env.types))
+    d.params = []
+    var body = env
+    for p in member.params:
+      if p.name == "$params":
+        if not env.fields.contains(p.label) or body.args.contains(p.label):
+          reject(~s, "Invalid or duplicate parameter list " + p.label + ".fields")
+          return
+        body.args.insert(p.label)
+        for field in env.fields[p.label] ?? Array<Parameter>():
+          if not spend(~s, 1 + field.ty.byte_len() + field.name.byte_len(), nodes: 1):
+            return
+          var param = field
+          param.name = argument(p.label, field.name)
+          param.ty = target_type(field.ty, env.generics.names)
+          d.params.push(param)
+      else:
+        var param = p
+        param.span = env.site
+        param.ty = rewrite(~s, p.ty, types: env.types)
+        param.initial = expression(~s, env, e: p.initial)
+        d.params.push(param)
+    d.body = expression(~s, body, e: member.body)
+    s.output.push(d)
+
+fn argument(owner: String, name: String) -> String = "::arg::" + owner + "::" + name
+
+fn snake_case(name: String) -> String
+  var out = ByteBuffer()
+  let bytes = name.to_bytes()
+  for i in 0..<bytes.len():
+    let c = bytes.at(i)
+    if c >= 65 and c <= 90:
+      if i > 0:
+        let previous = bytes.at(i - 1)
+        let next = if i + 1 < bytes.len() then: bytes.at(i + 1) else: 0
+        if previous != 95 and ((previous < 65 or previous > 90) or (next >= 97 and next <= 122)):
+          out.push(95)
+      out.push(c + 32)
+    else:
+      out.push(c)
+  decoded(out.as_bytes())
+
+fn expression(~s: Expansion, env: Environment, { e: Expr, depth: i32 = 0 }) -> Expr
+  if depth > 128:
+    reject(~s, "Generated expression nesting exceeds 128 levels")
+  if not spend(~s, 1 + e.name.byte_len() + e.annotation.byte_len(), nodes: 1):
+    return node(ExprKind::Missing {}, env.site)
+  let kind = e.kind
+  if kind is ExprKind::Field:
+    let base = e.items.at(0)
+    if base.kind is ExprKind::Name and prefix(base.name, "$"):
+      let key = after(base.name, 1)
+      if e.name == "name":
+        let name = item_name(~s, env, key: key)
+        if not spend(~s, name.byte_len()):
+          return e
+        return node(ExprKind::StringLiteral {}, env.site, name: name)
+      match env.variables[key]
+        Some { value }:
+          if value is Item::Field:
+            let field = value.parameter
+            if e.name == "optional":
+              return node(ExprKind::Boolean {}, env.site, name: if field.optional then: "true" else: "false")
+            if e.name == "visibility":
+              return node(ExprKind::StringLiteral {}, env.site, name: if field.visible then: "pub" else: "priv")
+        None: void
+      reject(~s, "Invalid metadata property " + base.name + "." + e.name)
+  var result = e
+  result.span = env.site
+  if kind is ExprKind::Field | ExprKind::OptionalAccess and prefix(e.name, "$"):
+    result.name = item_name(~s, env, key: after(e.name, 1))
+  else:
+    if kind is ExprKind::Name | ExprKind::Record | ExprKind::Variant | ExprKind::Is | ExprKind::With | ExprKind::Handler | ExprKind::Field | ExprKind::OptionalAccess:
+      result.name = rewrite(~s, e.name, types: env.types)
+      if prefix(result.name, "$"):
+        reject(~s, "Invalid substitution " + e.name)
+  result.annotation = rewrite(~s, e.annotation, types: env.types)
+  if not spend(~s, result.name.byte_len() + result.annotation.byte_len()):
+    return result
+  result.items = []
+  if kind is ExprKind::Call | ExprKind::Record:
+    result.labels = []
+    result.label_spans = []
+    let offset = if kind is ExprKind::Call then: 1 else: 0
+    for i in 0..<e.items.len():
+      let item = e.items.at(i)
+      if not spend(~s, 1):
+        return result
+      if i >= offset and item.kind is ExprKind::Name and prefix(item.name, "$args:"):
+        let source = after(item.name, 6)
+        if not env.args.contains(source):
+          reject(~s, "$args requires matching $params for " + source + ".fields")
+          return result
+        for field in env.fields[source] ?? Array<Parameter>():
+          if not spend(~s, 1 + field.name.byte_len(), nodes: 1):
+            return result
+          result.items.push(node(ExprKind::Name {}, field.span, name: argument(source, field.name)))
+          result.labels.push(field.name)
+          result.label_spans.push(field.span)
+      else:
+        result.items.push(expression(~s, env, e: item, depth: depth + 1))
+        if i >= offset:
+          result.labels.push(e.labels.at(i - offset))
+          result.label_spans.push(env.site)
+    return result
+  for i in 0..<result.label_spans.len():
+    result.label_spans[i] = env.site
+  children(~s, ~result.items, env: env, items: e.items, depth: depth + 1)
+  result
+
+fn children(~s: Expansion, ~out: Array<Expr>, {
+  env: Environment, items: Array<Expr>, depth: i32
+}) -> void
+  for child in items:
+    if not spend(~s, 1):
+      return
+    if child.kind is ExprKind::Each:
+      for item in sequence(~s, env, loop: child):
+        if not spend(~s, 1):
+          return
+        let inner = bind_item(~s, env, name: child.name, item: item)
+        // A body repetition contains one block per iteration, preserving
+        // lexical bindings. Arm repetitions splice complete pattern pairs.
+        children(~s, ~out, env: inner, items: child.items, depth: depth)
+    else:
+      out.push(expression(~s, env, e: child, depth: depth))

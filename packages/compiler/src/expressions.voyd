@@ -20,8 +20,16 @@ pub fn block(~p: Cursor, header: Token) -> Expr
   let start = current(p).span
   var items = Array<Expr>()
   while not done(p) and current(p).indent == header.indent + 2:
-    let item = expression(~p)
-    items.push(item)
+    if p.template and at(p, "each") and look(p, 2).text == "in":
+      if not enter(~p):
+        break
+      let head = current(p)
+      var loop = each_header(~p)
+      loop.items = [block(~p, head)]
+      p.depth -= 1
+      items.push(loop)
+    else:
+      items.push(expression(~p))
     if at(p, ")") or at(p, ",") or at(p, "]") or at(p, "}"):
       break
     line_end(~p)
@@ -166,7 +174,12 @@ fn primary(~p: Cursor, { callbacks: bool, indent: i32 }) -> Expr
   if at(p, "..") or at(p, "..=") or at(p, "..<"):
     advance(~p)
     return range_expression(~p, first, start: node(ExprKind::Missing {}, start), indent: indent, callbacks: callbacks)
-  if not (first.kind is TokenKind::Word) and not (first.kind is TokenKind::Quoted):
+  if p.template and at(p, "$") and look(p, 1).text == "args":
+    advance(~p)
+    advance(~p)
+    let query = field_list(~p)
+    return node(ExprKind::Name {}, extent(p, start), name: "$args:" + query)
+  if not (first.kind is TokenKind::Word) and not (first.kind is TokenKind::Quoted) and not (p.template and at(p, "$")):
     unexpected(~p, "Expected an expression, found '" + first.text + "'")
     return node(ExprKind::Missing {}, start)
   let name = path(~p, value: true)
@@ -213,20 +226,27 @@ fn record(~p: Cursor, start: Span, { ty: String }) -> Expr
   while not done(p) and not at(p, "}"):
     let span = current(p).span
     spans.push(span)
-    if eat(~p, "..."):
+    if p.template and at(p, "$") and look(p, 1).text == "args":
       labels.push("")
       items.push(expression(~p))
     else:
-      let name = identifier(~p)
-      labels.push(name)
-      if eat(~p, ":"):
-        items.push(expression(~p))
-      else:
-        items.push(node(ExprKind::Name {}, span, name: name))
+      record_member(~p, ~labels, items: ~items, span: span)
     if not eat(~p, ","):
       break
   end_list(~p, opening, close: "}")
   node(ExprKind::Record {}, extent(p, start), name: ty, items: items, labels: labels, label_spans: spans)
+
+fn record_member(~p: Cursor, ~labels: Array<String>, { ~items: Array<Expr>, span: Span }) -> void
+  if eat(~p, "..."):
+    labels.push("")
+    items.push(expression(~p))
+  else:
+    let name = identifier(~p)
+    labels.push(name)
+    if eat(~p, ":"):
+      items.push(expression(~p))
+    else:
+      items.push(node(ExprKind::Name {}, span, name: name))
 
 fn postfix(~p: Cursor, base: Expr, { callbacks: bool, indent: i32 }) -> Expr
   var left = base
@@ -428,7 +448,7 @@ fn pattern_inner(~p: Cursor, start: Span, { matching: bool }) -> Expr
     let token = current(p)
     let next = look(p, 1)
     let qualified = next.line == token.line and (next.text == "::" or next.text == "<")
-    if not qualified and next.text != "{" and next.text != "as" and not uppercase(token.text):
+    if not qualified and next.text != "{" and next.text != "as" and not uppercase(token.text) and not (p.template and at(p, "$")):
       let binding = identifier(~p)
       return node(ExprKind::Bind {}, start, name: binding)
     name = path(~p, value: false)
@@ -451,12 +471,45 @@ fn pattern_inner(~p: Cursor, start: Span, { matching: bool }) -> Expr
 
 fn cases(~p: Cursor, head: Token, { value: Expr }) -> Expr
   var parts = [value]
+  parts.extend(arms(~p, head))
+  node(ExprKind::Match {}, through(value.span, extent(p, head.span)), items: parts)
+
+fn arms(~p: Cursor, head: Token) -> Array<Expr>
+  var parts = Array<Expr>()
   indented(~p, head.indent)
   while not done(p) and newline(p) and current(p).indent == head.indent + 2:
     let start = current(p)
-    parts.push(pattern(~p, matching: true))
-    parts.push(clause(~p, start))
-  node(ExprKind::Match {}, through(value.span, extent(p, head.span)), items: parts)
+    if p.template and at(p, "each") and look(p, 2).text == "in":
+      if not enter(~p):
+        break
+      var loop = each_header(~p)
+      loop.items = arms(~p, start)
+      p.depth -= 1
+      parts.push(loop)
+    else:
+      parts.push(pattern(~p, matching: true))
+      parts.push(clause(~p, start))
+  parts
+
+pub fn each_header(~p: Cursor) -> Expr
+  let start = advance(~p).span
+  let name = identifier(~p)
+  expect_inline(~p, "in")
+  let owner = identifier(~p)
+  expect_inline(~p, ".")
+  let list = identifier(~p)
+  if list != "fields" and list != "exposed_fields" and list != "variants" and list != "parameters":
+    report(~p, start, message: "Expected fields, variants or parameters")
+  expect_inline(~p, ":")
+  node(ExprKind::Each {}, extent(p, start), name: name, annotation: owner, labels: [list])
+
+pub fn field_list(~p: Cursor) -> String
+  expect_inline(~p, "(")
+  let owner = identifier(~p)
+  expect_inline(~p, ".")
+  expect_inline(~p, "fields")
+  expect_inline(~p, ")")
+  owner
 
 fn handled(~p: Cursor, first: Token) -> Expr
   let name = if follows(p, "open") then: advance(~p).text else: ""

@@ -38,7 +38,7 @@ pub fn type_args(name: String) -> Array<String>
     i += 1
   inputs
 
-fn raw_args(name: String) -> Array<String>
+pub fn raw_args(name: String) -> Array<String>
   let data = name.to_bytes()
   if data.len() == 0 or data.at(data.len() - 1) != 62:
     return []

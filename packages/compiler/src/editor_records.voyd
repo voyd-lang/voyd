@@ -32,7 +32,7 @@ pub fn record_types(~records: Records, tokens: Array<Token>, { span: Span, owner
     i += 1
     if start.text != "{" or not (start.kind is TokenKind::Syntax):
       continue
-    var cursor = Cursor { tokens, pos: i - 1, split: -1, diagnostics: [], depth: 0, positional: [] }
+    var cursor = Cursor { tokens, pos: i - 1, split: -1, diagnostics: [], depth: 0, positional: [], template: false }
     let fields = parse_fields(~cursor, public: true, structural: true)
     if not cursor.diagnostics.is_empty() or cursor.pos <= i:
       continue
