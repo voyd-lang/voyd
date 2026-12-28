@@ -1,6 +1,6 @@
 # Voyd language reference
 
-Voyd is a statically typed language for WebAssembly. You can read the chapters in order or look up a particular task. If you haven't run a program yet, [try the Values example](/playground?example=values).
+Voyd is a statically typed language for WebAssembly. You can read the chapters in order or look up a particular task. If you haven't run a program yet, [try the Values example](/playground/?example=values).
 
 ### How to run the examples
 
@@ -39,7 +39,7 @@ Short examples are fragments. For a few lines of calculations, put them in a fun
 
 ## Basics
 
-A `.voyd` file defines a module, a group of names other files can import. Use `pub` to make a function available outside its module. Here is a complete program you can edit in the [playground](/playground?example=values).
+A `.voyd` file defines a module, a group of names other files can import. Use `pub` to make a function available outside its module. Here is a complete program you can edit in the [playground](/playground/?example=values).
 
 <!-- example: area.voyd -->
 ```voyd
@@ -1083,7 +1083,7 @@ Here the annotation tells the array constructor to use `String`. The compiler al
 
 ## Mutation and sharing
 
-Use `var` to change your own value. Use `~` to let a function change it for the duration of a call. Use `Ref` when several parts of the program need to keep sharing changes. [Try a score update](/playground?example=values) to see the first two together.
+Use `var` to change your own value. Use `~` to let a function change it for the duration of a call. Use `Ref` when several parts of the program need to keep sharing changes. [Try a score update](/playground/?example=values) to see the first two together.
 
 ### What a copy means
 
@@ -1972,7 +1972,7 @@ test "the next tick":
   assert(fixed_tick() == 43i64)
 ```
 
-The request travels from `current_time` through `next_tick` to the handler. `tail(42i64)` supplies the result of `now`. Execution continues with the addition, so `fixed_tick()` returns `43i64`. Work before the request runs once. [Run a similar clock handler](/playground?example=clock) and change the time passed to `tail`.
+The request travels from `current_time` through `next_tick` to the handler. `tail(42i64)` supplies the result of `now`. Execution continues with the addition, so `fixed_tick()` returns `43i64`. Work before the request runs once. [Run a similar clock handler](/playground/?example=clock) and change the time passed to `tail`.
 
 ### Finishing early
 
@@ -2600,7 +2600,7 @@ npm run dev
 
 ### Run a counter
 
-Open the [counter in the playground](/playground?example=counter) and choose **Run**. Click **Add one** twice, then **Reset**. Notice that Reset becomes disabled at zero. Both the count and the disabled state come from the same value.
+Open the [counter in the playground](/playground/?example=counter) and choose **Run**. Click **Add one** twice, then **Reset**. Notice that Reset becomes disabled at zero. Both the count and the disabled state come from the same value.
 
 <!-- example: counter.voyd -->
 ```voyd
@@ -2668,7 +2668,7 @@ Use an uppercase function name for a component. A parameter labeled `children` r
 
 A component that sends no messages, like `Article`, often needs no result annotation. VX can reuse it in `PageHtml`, `Html<String>` and `Html<Msg>`. The surrounding view determines the message type. A string of text inside the article says nothing about what a click might send.
 
-For a component that passes a message through, make the relationship explicit. This picker accepts the message as `choose`, then forwards it to the button. Try the [note picker](/playground?example=picker). Select **Harbor** and type **F**. The selection survives even though the row disappears.
+For a component that passes a message through, make the relationship explicit. This picker accepts the message as `choose`, then forwards it to the button. Try the [note picker](/playground/?example=picker). Select **Harbor** and type **F**. The selection survives even though the row disappears.
 
 <!-- example: picker.voyd#list -->
 ```voyd
@@ -2732,7 +2732,7 @@ The view now returns `View<Msg>`, an alias for `Html<Binding<Msg>>`. A binding t
 
 ### Debounced search
 
-Open [debounced search](/playground?example=notes) and choose **Run**. Type `f`, then quickly type `erry`. The field updates on each edit. The list appears after you pause for 300 milliseconds. Clear the field during the wait and no results should appear.
+Open [debounced search](/playground/?example=notes) and choose **Run**. Type `f`, then quickly type `erry`. The field updates on each edit. The list appears after you pause for 300 milliseconds. Clear the field during the wait and no results should appear.
 
 The model stores the text, the last set of matches and whether a search is in progress. The messages describe three events. The user edited the field, the user cleared it or a search finished.
 
@@ -2934,7 +2934,7 @@ Use `batch([…])` for several sources. Keys must be unique within a scope. Diff
 
 ### Keyed child state
 
-Open [keyed editors](/playground?example=editors). Type into A and B before the first preview appears. Reverse their order. Each preview follows its editor. Toggle A off and on. B keeps its draft and A starts empty.
+Open [keyed editors](/playground/?example=editors). Type into A and B before the first preview appears. Reverse their order. Each preview follows its editor. Toggle A off and on. B keeps its draft and A starts empty.
 
 Each editor owns a `Draft` and emits `Edit` messages. It uses the same local task key for every preview.
 
@@ -3068,7 +3068,7 @@ test "a completed search keeps the original query":
 
 For a task that suspends, exercise a mounted app with a controllable `clock`. Start a search, edit again, finish the second wait first and verify that the old result cannot replace it. Await `app.idle()` to drain queued work. It does not advance time or wait for sleeping tasks. Always `await app.dispose()` in cleanup.
 
-For a larger example, try [the VX wiki](/playground?example=wiki). Its model separates saved pages from the current draft so Cancel can restore the original text.
+For a larger example, try [the VX wiki](/playground/?example=wiki). Its model separates saved pages from the current draft so Cancel can restore the original text.
 
 ## VX browser services
 
@@ -3229,7 +3229,7 @@ Use `Area::Local {}` for local storage and `Area::Session {}` for session storag
 
 ### Draw on a canvas
 
-Try the [drawing pad](/playground?example=canvas). Press and drag. The pointer positions, circle radius and frame size use CSS pixels. The browser scales the backing bitmap for the display. A local mount needs `services: ["canvas"]`.
+Try the [drawing pad](/playground/?example=canvas). Press and drag. The pointer positions, circle radius and frame size use CSS pixels. The browser scales the backing bitmap for the display. A local mount needs `services: ["canvas"]`.
 
 A canvas frame is a complete list of drawing operations. Schedule it after the view commits so the target exists. The first frame places the dot in the center. A rejected frame leaves the previous drawing visible.
 

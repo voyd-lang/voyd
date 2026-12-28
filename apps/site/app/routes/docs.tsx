@@ -28,7 +28,7 @@ export function meta({ location }: Route.MetaArgs) {
 }
 
 const chapterHref = (slug: string) =>
-  slug ? "/docs?p=" + encodeURIComponent(slug) : "/docs";
+  slug ? "/docs/?p=" + encodeURIComponent(slug) : "/docs/";
 
 export default function Docs() {
   const [params] = usePageQuery();

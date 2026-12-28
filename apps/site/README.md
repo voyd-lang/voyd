@@ -74,14 +74,14 @@ to a Chromium executable to use another installation.
 
 ## Playground
 
-Choose an example on `/playground`. Run the program with Ctrl or Command
+Choose an example on `/playground/`. Run the program with Ctrl or Command
 and Enter. Add Shift to run Voyd test blocks. Select a diagnostic to move
 to the corresponding source location. Each example keeps its changes until
 you restore it, leave the playground or reload the page.
 
 A console program exports `main()`. A managed VX app also exports `main()`
 and uses the `Ui` effect. [Choose a runner](../../packages/reference/docs/language.md#choose-a-runner)
-to connect its view and update. The wiki at `/wiki` shows typed messages
+to connect its view and update. The wiki at `/wiki/` shows typed messages
 and editable pages.
 
 For a portable preview, export `init()`, `update(model, message)` and

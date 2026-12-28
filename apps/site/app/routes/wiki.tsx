@@ -24,14 +24,14 @@ export default function Wiki() {
     <main className="mx-auto w-full max-w-6xl space-y-8 px-4 py-12">
       <header className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-4xl font-bold">VX wiki</h1>
-        <Link to="/playground?example=wiki" className="underline">
+        <Link to="/playground/?example=wiki" className="underline">
           Open the source in the playground
         </Link>
       </header>
       <p>
         Try editing a page, then choose Cancel to restore it. Saved drafts stay
         in memory until you leave or reload this page.{" "}
-        <Link to="/docs?p=html-and-vx" className="underline">
+        <Link to="/docs/?p=html-and-vx" className="underline">
           How VX handles input
         </Link>
       </p>

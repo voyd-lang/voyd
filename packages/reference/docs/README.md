@@ -5,7 +5,7 @@ run a program and its tests in the browser without installing anything.
 
 ## Run your first function
 
-Open [First function in the playground](/playground?example=first)
+Open [First function in the playground](/playground/?example=first)
 and choose **Run**. Start with the two functions at the top of the file.
 
 <!-- example: first.voyd -->
@@ -40,7 +40,7 @@ to the assertion. **Run** now returns `28`.
 
 ## Update a value
 
-Switch to [Values in the playground](/playground?example=values).
+Switch to [Values in the playground](/playground/?example=values).
 This version keeps the points in a `Score` object. Before running it,
 predict what will happen to `saved` when `award` changes `score`.
 
@@ -117,7 +117,7 @@ choose `web-ssr` for a server, `vx-spa` for an interactive browser app or
 
 - [Read the language reference](language.md) for syntax, examples and rules.
 - [Compare copies and shared storage](language.md#mutation-and-sharing) to decide when to use `var`, `~` or `Ref`.
-- [Try labels and output](/playground?example=labels) to see how a function names arguments and prints text.
+- [Try labels and output](/playground/?example=labels) to see how a function names arguments and prints text.
 - [Build a page or a counter](language.md#html-and-vx) with VX, then [add search and timers](language.md#vx-applications).
 - [Look up VX functions and events](language.md#vx-reference) or [connect to browser services](language.md#vx-browser-services).
 - [Call Voyd from JavaScript](sdk.md) to compile a program and supply host operations.

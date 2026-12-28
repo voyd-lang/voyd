@@ -73,7 +73,7 @@ export default function Playground() {
     <main className="playground">
       <header className="playground-heading">
         <h1>Playground</h1>
-        <Link to="/docs?p=language" className="underline">
+        <Link to="/docs/?p=language" className="underline">
           Language guide
         </Link>
       </header>
@@ -184,12 +184,12 @@ export default function Playground() {
       </div>
       <footer className="playground-note">
         The playground allows text output. Run HTTP servers{" "}
-        <Link to="/docs?p=web-routes" className="underline">
+        <Link to="/docs/?p=web-routes" className="underline">
           locally
         </Link>
         . Export <code>main()</code> for a return value or <code>init()</code>,{" "}
         <code>update()</code> and <code>view()</code> for an interactive{" "}
-        <Link to="/docs?p=html-and-vx" className="underline">
+        <Link to="/docs/?p=html-and-vx" className="underline">
           VX view
         </Link>
         . Edits last until you reload or leave the playground.

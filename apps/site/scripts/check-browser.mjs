@@ -46,12 +46,23 @@ try {
   await server.close();
 }
 
+// A new tab or a click before hydration goes directly to the static host.
+// The client router can mask a broken link once it starts handling clicks.
+async function checkStaticLink(page, link) {
+  const href = await link.evaluate((anchor) => anchor.href);
+  const response = await page.request.get(href);
+  assert.equal(response.status(), 200, `Cannot open ${href} directly`);
+}
+
 async function checkVxGuide(page) {
   await page.goto("docs/?p=html-and-vx");
   const article = page.getByRole("article");
-  await article
-    .getByRole("link", { name: "VX applications", exact: true })
-    .click();
+  const applications = article.getByRole("link", {
+    name: "VX applications",
+    exact: true,
+  });
+  await checkStaticLink(page, applications);
+  await applications.click();
   await article.getByRole("heading", { name: "Debounced search" }).waitFor();
   await article
     .getByRole("link", { name: "subscription sources", exact: true })
@@ -124,9 +135,11 @@ async function checkWiki(page) {
 async function checkReference(page) {
   await page.goto("docs/");
   const article = page.getByRole("article");
-  await article
-    .getByRole("link", { name: "First function in the playground" })
-    .click();
+  const playground = article.getByRole("link", {
+    name: "First function in the playground",
+  });
+  await checkStaticLink(page, playground);
+  await playground.click();
   const example = page.getByRole("combobox", { name: "Example" });
   await page.locator(".monaco-editor").waitFor();
   assert.equal(await example.inputValue(), "first");

@@ -75,7 +75,7 @@ root such as `packages: { math: "vendor/math/src" }` containing `pkg.voyd`.
 Import `createSdk` and `grant` from `@voyd-lang/sdk/browser` with an ES
 module bundler. Supply source strings or a file map. The engine needs
 WebAssembly garbage collection and tail calls. For an editor like the
-[playground](/playground), create the SDK and compile inside a module worker
+[playground](/playground/), create the SDK and compile inside a module worker
 so the page can respond to input during compilation. Send the results your
 UI needs back to the page. The browser entry has no HTTP listener.
 
