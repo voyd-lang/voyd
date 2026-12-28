@@ -619,6 +619,44 @@ describe("Voyd editor analysis", () => {
     });
   });
 
+  it("links an inferred component to its source and shows the generalized result", () => {
+    const code = [
+      "use std::vx::all",
+      "fn Article({ title: String }) = <h1>{title}</h1>",
+      'fn page() -> Html<String> = <Article title="Hello" />',
+      'fn preview() -> Html<i32> = <Article title="Edit" />',
+    ].join("\n");
+    const { analysis, at } = project(code);
+    expect(analysis.diagnostics).toEqual([]);
+    expect(
+      definitionsAtPosition(at(code.lastIndexOf("Article")))[0]?.range.start
+        .line,
+    ).toBe(1);
+    expect(
+      hoverAtPosition(at(code.indexOf("Article")))?.contents,
+    ).toMatchObject({
+      value: expect.stringContaining("Html<Msg>"),
+    });
+  });
+
+  it("rechecks callers when editing only a component body fixes its message type", () => {
+    const workspace = new Workspace();
+    const page = [
+      "use std::vx::all",
+      "fn Title() = <button tabindex={0}>Read</button>",
+      "fn home() -> Html<String> = <Title />",
+    ].join("\n");
+    // Keep both the syntax header and all subsequent source offsets unchanged.
+    workspace.update(uri, page);
+    expect(workspace.project(uri).diagnostics).toEqual([]);
+    workspace.update(uri, page.replace("tabindex", "on_click"));
+    expect(
+      workspace.project(uri).diagnosticsByUri.get(uri)?.[0]?.message,
+    ).toMatch(/Html<String>.*Html<i32>/);
+    workspace.update(uri, page);
+    expect(workspace.project(uri).diagnostics).toEqual([]);
+  });
+
   it("completes names inside unfinished markup, including nested tags and event expressions", () => {
     const start = [
       "use std::vx::all",

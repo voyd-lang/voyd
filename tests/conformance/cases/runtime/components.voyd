@@ -29,3 +29,44 @@ pub fn local_component() -> bool
 pub fn imported_components() -> bool
   let view: Html<String> = <Panel><Title title="Typed" /></Panel>
   view == Panel<String>(children: [Title<String>(title: "Typed")])
+
+fn Article({ title: String })
+  <article>
+    <a href="/">Notes</a>
+    <h1>{title}</h1>
+  </article>
+
+fn Archive({ links: Array<Html<String>> })
+  <main><p>Read</p><ul>{fragment(links)}</ul></main>
+
+fn Save() = <button on_click={42}>Save</button>
+
+fn Toolbar()
+  <section>
+    <p>Pick a tool</p>
+    <div><button on_click={42}>Save</button></div>
+  </section>
+
+fn Card<T>() -> Html<T>
+  let card = <a href="/">Hello</a>
+  card
+
+pub fn inferred_components() -> bool
+  let journal: Html<String> = <Article title="Journal" />
+  let editor: Html<i32> = <main><Article title="Edit" /><Save /></main>
+  let also_static: Html<void> = Article(title: "Static")
+  var links = Array<Html<String>>()
+  let item =
+    <li><a href="/item">A note</a></li>
+  links.push(item)
+  let archive = <Archive links={links} />
+  let toolbar = <Toolbar />
+  let expected: Html<i32> = <section><p>Pick a tool</p><div><Save /></div></section>
+  assert(toolbar == expected)
+  assert(Card<String>() == <a href="/">Hello</a>)
+  assert(archive is Html::Element<String>)
+  assert(journal == Article<String>(title: "Journal"))
+  assert(also_static == Article<void>(title: "Static"))
+  match editor
+    Element { children }: children.at(1) == Save()
+    else: false

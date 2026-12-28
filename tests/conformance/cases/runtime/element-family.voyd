@@ -1,0 +1,14 @@
+obj Piece<Destination> { label: String }
+
+@text()
+fn text<T>(label: String) -> Piece<T> = Piece<T> { label }
+
+fn Box<A>({ children: Array<Piece<A>> }) -> Piece<A>
+  children.at(0)
+
+fn Caption({ title: String }) = <Box>{title}</Box>
+
+pub fn main() -> bool
+  let first: Piece<bool> = <Caption title="A" />
+  let second: Piece<i32> = <Caption title="B" />
+  first.label == "A" and second.label == "B"

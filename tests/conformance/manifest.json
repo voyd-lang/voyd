@@ -3108,7 +3108,7 @@
         },
         {
           "id": "runtime.inference.forwarded-optional",
-          "title": "generic optional parameters infer the payload of a supplied optional",
+          "title": "optional parameters pass context to generic payloads and accept wrapped values",
           "entryName": "forwarded_optional",
           "expect": {
             "kind": "equals",
@@ -3359,6 +3359,48 @@
           "expect": {
             "kind": "equals",
             "value": true
+          }
+        },
+        {
+          "id": "runtime.components.inferred",
+          "title": "an inferred component serves unrelated parent types and a typed child supplies context after text",
+          "entryName": "inferred_components",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "runtime.element-family",
+      "entry": "cases/runtime/element-family.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "runtime.element-family.polymorphic",
+          "title": "an independent element library generalizes its own result parameter",
+          "entryName": "main",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.inferred-event",
+      "entry": "cases/typing/inferred-event.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.inferred-event.concrete",
+          "title": "a fixed event determines the component result even with no annotation",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "<Save />",
+            "mentions": ["Html<String>", "Html<i32>"]
           }
         }
       ]

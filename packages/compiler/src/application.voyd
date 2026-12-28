@@ -131,8 +131,12 @@ pub fn apply(~w: World, ~b: Body, {
           let hint = partial_signature(~w.types, param.ty, decl: d, bindings: bindings)
           value = function_value(~w, ~b, e: arg, want: hint)
         else:
-          let context = if param.mutable or param.optional then: "" else: expected
-          value = check(~w, ~b, e: arg, want: context)
+          // Optional arguments can already be wrapped. Hint the result of
+          // a generic call or element without imposing the unwrapped type
+          // on the individual arms of a conditional or match.
+          let contextual = arg.kind is ExprKind::Call | ExprKind::Element
+          let context = if param.mutable or (param.optional and not contextual) then: "" else: expected
+          value = check(~w, ~b, e: arg, want: context, hint_only: param.optional)
     if w.types.diagnostics.len() > 0:
       return dead(span)
     if value.ty == "never":
