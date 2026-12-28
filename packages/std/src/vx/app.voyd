@@ -10,7 +10,8 @@ use std::vx::wire::{ presentation, presentation_html, Event, Presentation }
 pub use std::vx::schedule::{ Scope, Schedule, perform, perform_latest, cancel_latest, after_render, dispatch, delay, scoped }
 use std::vx::schedule::{ Mailbox, turn, tasks, join }
 
-/// Start an application whose controls send fixed messages.
+/// Use when the view already knows each message, such as a button action or row ID.
+/// A control sends that message directly to update(model, msg).
 pub fn run<Model, Msg>({
   init: fn(): (open) -> Model,
   update: fn(Model, Msg): (open) -> Model,
@@ -20,7 +21,8 @@ pub fn run<Model, Msg>({
   run_input<Model, Msg>(init: init, update: (model, msg, input) => update(model, msg),
     view: view, subscriptions: subscriptions)
 
-/// Accept the portable VxInput snapshot as the third argument to update.
+/// Keep a fixed message on each control and read the event in update(model, msg, input).
+/// The VxInput snapshot supplies event, value and checked. This also fits portable views.
 pub fn run_input<Model, Msg>({
   init: fn(): (open) -> Model,
   update: fn(Model, Msg, VxInput): (open) -> Model,
@@ -30,7 +32,8 @@ pub fn run_input<Model, Msg>({
   drive<Model, Msg>(init: init, update: update,
     render: (id, model) => presentation_html<Msg>(id, view(model), subscriptions(model)))
 
-/// Start an application with typed event decoders and optional subscriptions.
+/// Build messages from browser events before calling update(model, msg).
+/// In a View, use input_message for edits, key_message for keys and send for fixed messages.
 pub fn run_view<Model, Msg>({
   init: fn(): (open) -> Model,
   update: fn(Model, Msg): (open) -> Model,

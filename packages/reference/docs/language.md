@@ -2643,6 +2643,8 @@ The counter uses the model–view–update pattern from Elm.
 3. A click delivers one message to `update`. It returns the next model. VX calls `view` again and updates the changed parts of the page.
 4. `run` owns that cycle until the host stops the app. `main` connects the functions. `Ui` connects to the browser and `TaskRuntime` manages work associated with this run.
 
+The counter can decide what each click means while it renders. A search field needs the text the user types later. [Choose a runner](#choose-a-runner) shows how to get that text into `update`.
+
 Choose **Run tests**. The test calls `update` with ordinary values. Try adding a `Subtract` message, handling it in the match and placing a third button in the view. Then write a test that decides what happens at zero.
 
 ### Start a browser project
@@ -2692,7 +2694,7 @@ pub fn view(model: Model) -> Html<Msg>
 
 `fragment(rows)` places siblings directly inside `ul`. Give each row a stable string `key` unique among its siblings. A database ID works well. Positions change when a list is sorted, and editable titles can collide. The key lets VX move the existing element when the order changes.
 
-The picker uses [portable input messages](#portable-input). For applications that read events directly in the view, continue with [debounced search](#debounced-search).
+The picker sends the same `Search` message on every edit. Its [three-argument update](#portable-input) reads the new text from `input.value`. The [search app](#debounced-search) puts the text in the message itself.
 
 ### Compute attributes
 
@@ -2715,6 +2717,18 @@ fn Badge({ active: bool }) -> PageHtml
 ## VX applications
 
 An application has one current model. A message can come from a control, a task that finished, or a source the app subscribes to. In each case the same `update` function decides what changes. This chapter builds on the [counter](#run-a-counter).
+
+### Choose a runner
+
+A runner connects `init`, `update` and `view` to the browser. All three runners in `std::vx::app` manage the same update cycle, tasks and subscriptions. Choose one based on what a control needs to tell `update`. A [static page](#render-a-page) needs no runner.
+
+**Use `run` when the view already knows the message.** The counter renders `on_click={Msg::Add {}}`. Clicking the button delivers `Add` to `update(model, msg)`. A message can also carry data the view already has, such as the ID of the note to open.
+
+**Use `run_view` when the message needs data from the event.** A search field can attach a function called a **decoder**. On each edit it builds a message from the new text. When the field reads `ferry`, the decoder builds `Msg::Edited { text: "ferry" }`. You can pass that same value directly to `update(model, msg)` in a test.
+
+The view now returns `View<Msg>`, an alias for `Html<Binding<Msg>>`. A binding tells VX how to produce a message. The search field uses `input_message` to read the edit. A button in the same view uses `send<Msg>(Msg::Clear {})` for a fixed message.
+
+**Use `run_input` to read basic input in `update`.** The [note picker](#compose-markup) keeps its `Html<Msg>` view. The same edit delivers `Msg::Search {}` and a separate `VxInput` to `update(model, msg, input)`. Now `input.value` holds `"ferry"`. This lets the picker share its view and update with the [portable adapter](#portable-frames).
 
 ### Debounced search
 
@@ -2781,7 +2795,7 @@ pub fn main(): (Ui, TaskRuntime, time::Time) -> void
 
 **Follow one edit through the app.**
 
-1. `input_message` reads an input snapshot and constructs `Edited`. `View<Msg>` lets the view mix these decoders with fixed messages such as `send<Msg>(Msg::Clear {})`.
+1. `input_message` reads the current value of the search field and sends `Edited` to `update`.
 2. `edit` returns a model with the user's original text. The `value` attribute keeps the field synchronized with the model. The trimmed text goes to the search.
 3. `perform_latest` registers one task under `"notes.search"`. VX commits the view showing **Searching…** before starting the task. While it sleeps, other messages can reach `update`.
 4. A new edit supersedes the previous task. Clearing the field calls `cancel_latest` without starting a replacement. VX ignores an obsolete answer even if the provider finishes after cancellation.
@@ -3521,13 +3535,15 @@ The following events have their own element lists.
 
 ### Application runners
 
-Supply `init: fn() -> Model` and optionally `subscriptions: fn(Model) -> Sub<M>`. Every runner returns `void` and requires `Ui` and `std::task::TaskRuntime`. Additional effects of `init`, `update` and scheduled work propagate to the entry. The runner installs `Scope` and `Schedule<M>` during each transition. Keep the view and subscription functions pure.
+The runners differ in how they deliver control events. See [Choose a runner](#choose-a-runner) for a walkthrough.
 
-| Runner | `update` | `view` |
-| --- | --- | --- |
-| `run` | `fn(Model, M) -> Model` | `fn(Model) -> Html<M>` |
-| `run_input` | `fn(Model, M, VxInput) -> Model` | `fn(Model) -> Html<M>` |
-| `run_view` | `fn(Model, M) -> Model` | `fn(Model) -> View<M>` |
+| Runner | Use when | `view` | `update` |
+| --- | --- | --- | --- |
+| [`run`](#run-a-counter) | The control carries a complete message, such as a button's action or a row ID. | `fn(Model) -> Html<M>` | `fn(Model, M) -> Model` |
+| [`run_view`](#debounced-search) | An [event decoder](#event-decoders) builds the message from input, keys, pointer coordinates or form fields. Wrap fixed messages in `send`. | `fn(Model) -> View<M>` | `fn(Model, M) -> Model` |
+| [`run_input`](#portable-input) | The control carries a fixed message and `update` reads the event name, value or checked state separately. | `fn(Model) -> Html<M>` | `fn(Model, M, VxInput) -> Model` |
+
+Supply `init: fn() -> Model` and optionally `subscriptions: fn(Model) -> Sub<M>`. Every runner returns `void` and requires `Ui` and `std::task::TaskRuntime`. Additional effects of `init`, `update` and scheduled work propagate to the entry. The runner installs `Scope` and `Schedule<M>` during each transition. Keep the view and subscription functions pure.
 
 ### Portable input
 

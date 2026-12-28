@@ -79,10 +79,14 @@ and Enter. Add Shift to run Voyd test blocks. Select a diagnostic to move
 to the corresponding source location. Each example keeps its changes until
 you restore it, leave the playground or reload the page.
 
-A console program exports `main()`. A VX application exports `init()`,
-`update(model, message)` and `view(model)`. Add a third `VxInput` parameter
-to `update` for text and checkbox events. The wiki at `/wiki` shows typed
-messages and editable pages.
+A console program exports `main()`. A managed VX app also exports `main()`
+and uses the `Ui` effect. [Choose a runner](../../packages/reference/docs/language.md#choose-a-runner)
+to connect its view and update. The wiki at `/wiki` shows typed messages
+and editable pages.
+
+For a portable preview, export `init()`, `update(model, message)` and
+`view(model)` without a `main()` entry. A third `VxInput` parameter on
+`update` receives the event name, text and checked state.
 
 Use a browser with WebAssembly GC and tail calls. Effects yield ordinary
 requests to the host. The playground runs the [compiler written in Voyd](../../packages/compiler/IMPLEMENTATION.md)
