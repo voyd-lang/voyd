@@ -144,6 +144,28 @@ The [element policy](../../packages/vx-dom/src/policy.ts) supplies the common al
 
 Voyd could eventually serve as the reference implementation for hosts that already have a tree in a guest. A host holding a JavaScript object or Rust value would need to instantiate or retain another module and transfer the tree back into it. Hydration and patching still require a checked, normalized tree. Keep those existing paths and share policy and tests until measurements justify another crossing.
 
+### Publishing the journal
+
+The [static blog walkthrough](../../packages/reference/docs/language.md#build-a-static-blog) follows the shipped starter. The [journal](../../apps/cli/templates/vx-static/src/journal.voyd) supplies the content, filenames and layout. The [generator](../../apps/cli/templates/vx-static/src/main.voyd) checks every route and document before changing output. A separate Vite step owns CSS and public assets. The Vite development plugin serializes rebuilds, coalesces saves and reloads after success. A duplicate slug or invalid URL leaves the old development pages available.
+
+The generator refuses collisions with unowned files. A versioned manifest records the union of old and new names before publishing new pages. It skips unchanged pages, renames a temporary sibling over each changed file and only then removes obsolete pages and narrows the manifest. A failed write can leave a mix of generations. The union lets the next run account for both sets. Reserve the temporary name, trust the manifest and use a single writer. Make a fresh build directory when [migrating](../../packages/reference/docs/language.md#migrate-an-earlier-static-starter) from the old JavaScript builder.
+
+The separate `fs::FileChanges` capability preserves file-only and directory-only providers. The [standard grants](../../apps/cli/README.md#scoped-file-access) authorize individual operations and immediate children of one directory. Rename permits replacement and checks both names. Node pins the parent in a private helper process. The Unix native host uses directory-relative operations. A concurrent change to a leaf between its type check and the OS operation is still possible. These primitives belong in `std::fs`. The manifest and slug policy stay in the starter.
+
+### Static rendering measurements
+
+We recorded the [baseline](../../apps/benchmarks/results/vx-static/before.json) at `c6c2a73ce7e0` before editing the renderer. The [paired report](../../apps/benchmarks/results/vx-static/README.md) compares the same modules with `ccafeb918e77` on an Apple M5 Ultra, Node 26.15.1 and Wasmtime 51.0.0. The [opt-in commands](../../tests/performance/README.md#static-vx-rendering-and-site-builds) verify output and alternate execution order. Each cell shows median / p95 milliseconds.
+
+| Workload | Original | Pure rendering or new starter |
+| --- | ---: | ---: |
+| Node, typical article | 0.14 / 0.24 | 0.06 / 0.07 |
+| Node, 10,000 elements | 149.23 / 163.56 | 23.74 / 25.17 |
+| Wasmtime, 10,000 elements | 718.31 / 721.78 | 114.59 / 115.53 |
+| 1,000 pages from compiled Wasm, no CSS | 150.76 / 160.09 | 284.11 / 294.43 |
+| 1,000 pages, full npm build with Binaryen | 1,966.53 / 2,004.65 | 2,069.06 / 2,131.67 |
+| 1,000 pages, full npm build with each starter's defaults | 1,966.53 / 2,004.65 | 761.56 / 782.94 |
+
+The optimized fragment module grew from 207,747 to 291,115 bytes. Cold Node latency for a paragraph rose from 5.87 to 7.09 ms. At 10,000 rows the old grant sent about 2.08 MB of JSON and returned 721 KB of HTML. Direct rendering removes both transfers. The starter previously used a separate path, exporting typed trees to JavaScript. In the new generator, publishing and checking files took 227 ms of the 284 ms median for 1,000 pages. A rebuild with unchanged content wrote zero bytes. The default build is faster primarily because a one-time generator run can skip Binaryen. The browser receives only the generated pages, CSS and assets.
 
 ### Measurements
 
