@@ -85,7 +85,7 @@ to `update` for text and checkbox events. The wiki at `/wiki` shows typed
 messages and editable pages.
 
 Use a browser with WebAssembly GC and tail calls. Effects yield ordinary
-requests to the host. The playground runs the [compiler written in Voyd](../../packages/compiler/selfhost/README.md)
+requests to the host. The playground runs the [compiler written in Voyd](../../packages/compiler/IMPLEMENTATION.md)
 and the generated Wasm in a dedicated worker. The development server checks
 the compiler sources at startup. Production builds use the SDK's packaged
 Wasm. The only external grant available to playground programs is local text output.

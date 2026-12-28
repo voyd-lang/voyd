@@ -10,7 +10,7 @@ export function fingerprint(contents) {
   return createHash("sha256").update(contents).digest("hex");
 }
 
-export const sourceRoot = join(root, "packages/compiler/selfhost/src");
+export const sourceRoot = join(root, "packages/compiler/src");
 
 export function runtimeFiles() {
   return globSync(
@@ -26,12 +26,12 @@ export function runtimeFiles() {
 
 export function runtimeInputs() {
   const patterns = [
-    ...runtimeFiles().map((name) => "packages/compiler/selfhost/src/" + name),
+    ...runtimeFiles().map((name) => "packages/compiler/src/" + name),
     "scripts/library-sources.mjs",
     "packages/{std,web}/src/**/*.voyd",
     "packages/lib/src/lib/{compiler-assets,compiler-files,wasm-exports}.ts",
-    "packages/compiler/selfhost/seed/current.json",
-    "packages/compiler/selfhost/seed/**/{build.json,*.wasm}",
+    "packages/compiler/seed/current.json",
+    "packages/compiler/seed/**/{build.json,*.wasm}",
     "scripts/selfhost/{bootstrap,driver,inputs,runtime,seed}.mjs",
   ];
   const files = globSync(patterns, { cwd: root })

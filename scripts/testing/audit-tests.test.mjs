@@ -19,7 +19,7 @@ const native = "tests/conformance/acceptance/language.voyd";
 const runner = "tests/conformance/src/conformance.test.ts";
 const manifest = "tests/conformance/manifest.json";
 const ledger = "docs/testing/test-inventory.json";
-const compiler = "packages/compiler/selfhost/__tests__/sample.test.ts";
+const compiler = "packages/compiler/__tests__/sample.test.ts";
 const suite = {
   id: "example.value",
   entry: "cases/main.voyd",

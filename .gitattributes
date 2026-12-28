@@ -1,5 +1,5 @@
 *.voyd linguist-language=Swift text eol=lf
-/packages/compiler/selfhost/seed/**/build.json text eol=lf
-/packages/compiler/selfhost/seed/**/*.wasm binary
+/packages/compiler/seed/**/build.json text eol=lf
+/packages/compiler/seed/**/*.wasm binary
 # Generated JS is compared byte-for-byte by the portable package checks.
 *.wasm.mjs text eol=lf
