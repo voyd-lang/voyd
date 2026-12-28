@@ -1,12 +1,12 @@
 //! One managed application per mount. Keep the model, messages and callbacks in Voyd.
 
 use std::task
-use std::vx::{ Html, VxInput, map_html }
+use std::vx::{ Html, VxInput }
 pub use std::vx::events::all
 pub use std::vx::component::Component
 pub use std::vx::subscriptions::all
 pub use std::vx::wire::Ui
-use std::vx::wire::{ presentation, Event }
+use std::vx::wire::{ presentation, presentation_html, Event, Presentation }
 pub use std::vx::schedule::{ Scope, Schedule, perform, perform_latest, cancel_latest, after_render, dispatch, delay, scoped }
 use std::vx::schedule::{ Mailbox, turn, tasks, join }
 
@@ -28,8 +28,7 @@ pub fn run_input<Model, Msg>({
   subscriptions: fn(Model): () -> Sub<Msg> = (model) => no_subscriptions<Msg>()
 }): (Ui, task::TaskRuntime, open) -> void
   drive<Model, Msg>(init: init, update: update,
-    view: (model) => map_html<Msg, Binding<Msg>>(view(model), (msg) => send<Msg>(msg)),
-    subscriptions: subscriptions)
+    render: (id, model) => presentation_html<Msg>(id, view(model), subscriptions(model)))
 
 /// Start an application with typed event decoders and optional subscriptions.
 pub fn run_view<Model, Msg>({
@@ -39,13 +38,12 @@ pub fn run_view<Model, Msg>({
   subscriptions: fn(Model): () -> Sub<Msg> = (model) => no_subscriptions<Msg>()
 }): (Ui, task::TaskRuntime, open) -> void
   drive<Model, Msg>(init: init, update: (model, msg, input) => update(model, msg),
-    view: view, subscriptions: subscriptions)
+    render: (id, model) => presentation<Msg>(id, view(model), subscriptions(model)))
 
 fn drive<Model, Msg>({
   init: fn(): (open) -> Model,
   update: fn(Model, Msg, VxInput): (open) -> Model,
-  view: fn(Model): () -> View<Msg>,
-  subscriptions: fn(Model): () -> Sub<Msg>
+  render: fn(i32, Model): () -> Presentation<Msg>
 }): (Ui, task::TaskRuntime, open) -> void
   let sequence = Ref(0)
   let answers = Ref(Dict<i32, Msg>())
@@ -61,7 +59,7 @@ fn drive<Model, Msg>({
 
   while true:
     let changes = context.close()
-    let output = presentation<Msg>(id, view(model), subscriptions(model))
+    let output = render(id, model)
     for retired in Ui::present(output.frame):
       if retired >= id or retired <= 0:
         panic("Invalid VX frame acknowledgement")

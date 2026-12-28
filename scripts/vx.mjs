@@ -52,6 +52,7 @@ const previous = readFileSync(wire, "utf8");
 const split = previous.indexOf(marker);
 assert(split >= 0, "Missing std::vx::wire generator marker");
 const variants = { String: "Text", i32: "Number", bool: "Flag" };
+// Check None first. Almost every attribute is absent on a typical element.
 const sparse = `${previous.slice(0, split)}${marker}
 
 fn encode_attrs(attrs: VxAttrs) -> Array<Attribute>
@@ -59,8 +60,8 @@ fn encode_attrs(attrs: VxAttrs) -> Array<Attribute>
 ${[...attributeTypes]
   .map(
     ([name, type]) => `  match attrs.${name}
-    Some { value }: items.push(Attribute::${variants[type]} { name: "${name}", value })
-    None: void`,
+    None: void
+    Some { value }: items.push(Attribute::${variants[type]} { name: "${name}", value })`,
   )
   .join("\n")}
   items

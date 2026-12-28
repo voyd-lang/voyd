@@ -67,8 +67,8 @@ fn element<Msg>(tag: String, {
 
 fn listen<Msg>(~events: Array<VxEvent<Msg>>, event: String, message: Optional<Msg>) -> void
   message.match
-    Some { value }: events.push(VxEvent<Msg> { event, message: value })
     None: void
+    Some { value }: events.push(VxEvent<Msg> { event, message: value })
 
 /// A convenient result type for pages with no application messages.
 pub type PageHtml = Html<void>

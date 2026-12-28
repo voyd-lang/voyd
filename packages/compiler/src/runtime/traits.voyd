@@ -22,7 +22,10 @@ pub fn define_traits(~m: Module) -> void
     results: ["i32"],
     locals: [slot("actual", "i32")],
     body: [
-      assign("actual", call(rt_canonical(), [call(rt_type(), [local("v")])])),
+      // Equal tokens stay equal after alias resolution.
+      assign("actual", call(rt_type(), [local("v")])),
+      when_true(i32_eq(local("actual"), local("expected")), [give(num(1))]),
+      assign("actual", call(rt_canonical(), [local("actual")])),
       assign("expected", call(rt_canonical(), [local("expected")])),
       when_true(i32_eq(local("actual"), local("expected")), [give(num(1))]),
       when_true(
