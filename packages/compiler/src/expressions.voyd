@@ -498,12 +498,15 @@ pub fn each_header(~p: Cursor) -> Expr
   let owner = identifier(~p)
   expect_inline(~p, ".")
   let list = identifier(~p)
+  if list == "fields":
+    p.all_fields = true
   if list != "fields" and list != "exposed_fields" and list != "variants" and list != "parameters":
     report(~p, start, message: "Expected fields, variants or parameters")
   expect_inline(~p, ":")
   node(ExprKind::Each {}, extent(p, start), name: name, annotation: owner, labels: [list])
 
 pub fn field_list(~p: Cursor) -> String
+  p.all_fields = true
   expect_inline(~p, "(")
   let owner = identifier(~p)
   expect_inline(~p, ".")

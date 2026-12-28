@@ -45,7 +45,16 @@ export function completionsAtPosition(
   if (context.markup) return markupCompletions(analysis, names, context.markup);
   const candidates = operator
     ? memberCompletions(context, names, scope)
-    : [...names.map(completion), ...keywords.map(keyword)];
+    : context.deriving
+      ? names
+          .filter(({ definition }) => definition.kind === "derive")
+          .map(completion)
+      : [
+          ...names
+            .filter(({ definition }) => definition.kind !== "derive")
+            .map(completion),
+          ...keywords.map(keyword),
+        ];
   if (operator === ".") candidates.push(keyword("match"));
   if (
     operator === "::" &&
@@ -236,6 +245,7 @@ function moduleMembers(analysis: ProjectAnalysis, binding: Binding): Binding[] {
 const kinds: Record<Definition["kind"], Kind> = {
   type: Kind.Struct,
   trait: Kind.Interface,
+  derive: Kind.Snippet,
   module: Kind.Module,
   function: Kind.Function,
   method: Kind.Method,
@@ -266,6 +276,7 @@ function spelling(name: string) {
 const keywords = [
   "obj",
   "union",
+  "derive",
   "trait",
   "type",
   "impl",

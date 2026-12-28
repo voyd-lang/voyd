@@ -22,6 +22,8 @@ obj Style { short: bool, names: Array<String>, next: i32 }
 fn render(ty: String, ~style: Style) -> String
   if ty == "" or ty == "#infer":
     return "_"
+  if prefix(ty, "^"):
+    return after(ty, 1)
   if ty == "#open":
     return "open"
   if prefix(ty, "~") or prefix(ty, "?"):

@@ -10,7 +10,7 @@ use src::lexer::{ Lexed, Token, TokenKind, lex }
 use src::names::{ leaf, parent }
 use src::source::{ ByteOffset, SourceFile, Span, Utf16Offset, units_for_byte }
 use src::syntax::{ Attribute, AttributeArgument, Generics }
-use src::tree::{ Decl, Parameter, Parsed, has_attribute, node }
+use src::tree::{ Decl, Parameter, Parsed, TemplateHead, has_attribute, node }
 use src::type_syntax::{ annotation, generics, parse_fields, parse_row, parse_type, record_alias }
 
 // Record only declaration boundaries, never a second copy of the token
@@ -138,7 +138,7 @@ fn unchanged_tail(previous: Document, after: Bytes, { prefix: ByteOffset, units:
 fn end_offset(tokens: Array<Token>) -> i32 = tokens.at(tokens.len() - 1).span.end
 
 fn cursor(result: Lexed) -> Cursor
-  Cursor { tokens: result.tokens, pos: 0, split: -1, diagnostics: result.diagnostics, depth: 0, positional: [], template: false }
+  Cursor { tokens: result.tokens, pos: 0, split: -1, diagnostics: result.diagnostics, depth: 0, positional: [], template: false, all_fields: false }
 
 fn declarations(~p: Cursor, input: SourceFile, {
   module: String, prefix: Parsed, points: Array<Checkpoint>, tail: Tail
@@ -224,6 +224,7 @@ fn modifiers(~p: Cursor, module: String, { method: bool }) -> Decl
     var args = Array<AttributeArgument>()
     if follows(p, "("):
       let opening = advance(~p)
+      var keys = Set<String>()
       while not done(p) and not at(p, ")"):
         let site = current(p).span
         let key = identifier(~p)
@@ -231,9 +232,9 @@ fn modifiers(~p: Cursor, module: String, { method: bool }) -> Decl
         if name != "derive":
           expect(~p, ":")
           value = constant_string(~p)
-        for arg in args:
-          if arg.key == key:
-            report(~p, site, message: "Duplicate attribute argument '" + key + "'")
+        if keys.contains(key):
+          report(~p, site, message: "Duplicate attribute argument '" + key + "'")
+        keys.insert(key)
         args.push(AttributeArgument { key, value, span: site })
         if not eat(~p, ","):
           break
@@ -292,18 +293,24 @@ fn declaration(~p: Cursor, ~out: Array<Decl>, { module: String }) -> void
     if not follows(p, "obj") and not follows(p, "union"):
       unexpected(~p, "A derivation targets obj or union")
       return
-    decl.result = advance(~p).text
+    let target = if advance(~p).text == "obj" then: DeclKind::Object {} else: DeclKind::Union {}
     same_line(~p)
-    decl.owner = identifier(~p)
+    let variable = identifier(~p)
+    if not src::identifiers::is_identifier(decl.name) or not src::identifiers::is_identifier(variable):
+      report(~p, first.span, message: "Expected an identifier for the derivation and its type binder")
+    var template = TemplateHead { target, variable, parameter: "", requirement: "", exposed: false }
     decl.header = extent(p, first.span)
     indented(~p, first.indent)
     p.template = true
     if take_head(~p, "requires"):
       if look(p, 1).text == ":":
-        decl.result_names = [identifier(~p)]
+        template.parameter = identifier(~p)
+        if template.parameter == variable or not src::identifiers::is_identifier(template.parameter):
+          report(~p, first.span, message: "Expected a fresh identifier for the required type parameter")
         expect_inline(~p, ":")
-      decl.row.push(parse_type(~p))
+      template.requirement = parse_type(~p)
       line_end(~p)
+    p.all_fields = false
     while not done(p) and newline(p) and current(p).indent == first.indent + 2:
       let head = current(p)
       expect(~p, "impl")
@@ -316,14 +323,16 @@ fn declaration(~p: Cursor, ~out: Array<Decl>, { module: String }) -> void
         advance(~p)
         member.trait_name = ty
         member.owner = parse_type(~p)
-      if member.owner != decl.owner:
-        report(~p, head.span, message: "A template can only implement its target " + decl.owner)
+      if member.owner != variable:
+        report(~p, head.span, message: "A template can only implement its target " + variable)
       member.name = member.owner
       member.header = extent(p, head.span)
       member.members = template_members(~p, head)
       member.span = extent(p, head.span)
       decl.members.push(member)
       line_end(~p)
+    template.exposed = not p.all_fields
+    decl.template = Some { value: template }
     p.template = false
     if decl.members.is_empty():
       report(~p, first.span, message: "A derivation needs an impl block")

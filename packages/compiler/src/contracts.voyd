@@ -43,7 +43,7 @@ pub fn validate(~w: World) -> void
       fail(~w.types, d.name_span, code: DiagnosticCode::Resolve {}, message: "Expected an identifier for a type or module name")
       return
     for name in d.generics.names:
-      if not is_identifier(name):
+      if not is_identifier(name) and not (g.scopes.contains(d.module) and prefix(name, "^") and is_identifier(after(name, 1))):
         fail(~w.types, d.span, code: DiagnosticCode::Resolve {}, message: "Expected an identifier for a type parameter")
         return
     if d.kind is DeclKind::Implementation:
@@ -96,7 +96,10 @@ pub fn validate(~w: World) -> void
     let method = if d.kind is DeclKind::Function and d.owner != "" then: group else: d.owner
     let shape = encode_label(d.name) + "(" + signature(g, d) + ")"
     if not g.scopes.is_empty() and d.kind is DeclKind::Function and d.owner != "" and d.trait_name == "":
-      let key = pattern(g, d, raw: d.owner) + ":" + shape
+      var parameters = Dict<String, String>()
+      for name in d.generics.names:
+        parameters[name] = "$" + decimal(parameters.len())
+      let key = substitute(pattern(g, d, raw: d.owner), parameters) + ":" + shape
       if not inherent.try_insert(key, true) and g.scopes.contains(d.module):
         fail(~w.types, d.name_span, code: DiagnosticCode::Overload {}, message: "Generated method " + d.name + " conflicts with an existing implementation")
         return
