@@ -23,10 +23,10 @@ export function distribution(samples) {
 // for the managed program, where the handlers stay inside the instance.
 export async function compileWorkload({ portable }) {
   const rows = (dataOnly) => {
-    const tree = dataOnly ? "Html<i32>" : "View<i32>";
+    const tree = dataOnly ? "portable::Html<i32>" : "Html";
     const button = dataOnly
-      ? 'on<i32>(<button key={"${i}"}>Row {i}</button>, event: "click", message: i)'
-      : '<button key={"${i}"} on_click={() => i}>Row {i}</button>';
+      ? 'portable::on<i32>(<button key={"${i}"}>Row {i}</button>, event: "click", message: i)'
+      : '<button key={"${i}"} on_click={() => post<i32>(i)}>Row {i}</button>';
     return `
 ${dataOnly ? "pub fn view" : "fn controls"}(count: i32) -> ${tree}
   let size = if count < 0 then: -count else: count
@@ -34,13 +34,11 @@ ${dataOnly ? "pub fn view" : "fn controls"}(count: i32) -> ${tree}
   for index in 0..<size:
     let i = if count < 0 then: size - 1 - index else: index
     rows.push(${button})
-  <div>{fragment(rows)}</div>
+  ${dataOnly ? "portable::node<i32>(<div />, [portable::Html::Fragment<i32> { children: rows }])" : "<div>{fragment(rows)}</div>"}
 `;
   };
   const source = `
-use std::task::TaskRuntime
 use std::vx::all
-use std::vx::app::{ run, Ui, View }
 
 ${portable ? "pub " : ""}fn update(count: i32, message: i32) -> i32 = -count
 ${portable ? rows(true) : ""}

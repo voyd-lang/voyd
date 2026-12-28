@@ -3,17 +3,17 @@ use std::vx::all
 
 pub obj PostMetadata { title: String, date: String, tags: Array<String> }
 
-pub fn main(source: String) -> Result<Html<i32>, FrontmatterFailure>
+pub fn main(source: String) -> Result<portable::Html<void>, FrontmatterFailure>
   let post = parse_frontmatter<PostMetadata>(source)?
   let meta = post.metadata
-  var tags = Array<Html<i32>>()
+  var tags = Array<Html>()
   for tag in meta.tags:
-    let item: Html<i32> = <li>{tag}</li>
+    let item: Html = <li>{tag}</li>
     tags.push(item)
-  let page: Html<i32> = <article>
+  let page: Html = <article>
     <h1>{meta.title}</h1>
     <p>{meta.date}</p>
     <ul>{fragment(tags)}</ul>
     <Markdown source={post.body} />
   </article>
-  Ok { value: page }
+  Ok { value: portable::snapshot(page) }

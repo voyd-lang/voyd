@@ -1,7 +1,7 @@
 //! Version 2 is a flat presentation, independent of the application's model and messages.
 
 use std::vx::{ Html, VxAttrs }
-use std::vx::events::{ Binding, EventOptions, Snapshot, View, options }
+use std::vx::events::{ Binding, EventOptions, Snapshot, post, options }
 use std::vx::subscriptions::Sub
 
 pub obj Listener { event: String, slot: i32, kind: String, options?: EventOptions }
@@ -42,12 +42,12 @@ pub trait Ui
   fn ready(self, token: i32) -> void
 
 /// Keep decoders on the guest side, indexed by frame and slot.
-pub obj Presentation<M> {
-  frame: Frame, handlers: Array<Binding<M>>, scopes: Set<String>
+pub obj Presentation {
+  frame: Frame, handlers: Array<Binding>, scopes: Set<String>
 }
 
-pub fn presentation<M>(id: i32, tree: View<M>, sub: Sub<M>) -> Presentation<M>
-  var output = Presentation<M> {
+pub fn presentation<M>(id: i32, tree: Html, sub: Sub<M>) -> Presentation
+  var output = Presentation {
     frame: Frame { version: 2, id, nodes: [], sources: [] }, handlers: [], scopes: Set<String>()
   }
   flatten(~output, tree)
@@ -58,18 +58,18 @@ pub fn presentation<M>(id: i32, tree: View<M>, sub: Sub<M>) -> Presentation<M>
     output.frame.sources.push(Resource {
       slot, key: item.key, scope: item.scope, kind: item.kind, config: item.config, millis: item.millis
     })
-    output.handlers.push(Binding<M> { kind: item.kind, options: options(), scope: item.scope, decode: item.decode })
+    output.handlers.push(Binding { kind: item.kind, options: options(), scope: item.scope, handle: (data) => post<M>(item.decode(data)) })
     output.scopes.insert(item.scope)
   output
 
-fn flatten<M>(~output: Presentation<M>, tree: View<M>) -> void
+fn flatten(~output: Presentation, tree: Html) -> void
   match tree
-    Text { value }: output.frame.nodes.push(Node::Text { value })
-    Fragment { children }:
+    Html::Text { value }: output.frame.nodes.push(Node::Text { value })
+    Html::Fragment { children }:
       output.frame.nodes.push(Node::Fragment { count: children.len() })
       for child in children:
         flatten(~output, child)
-    Element { tag, attrs, key, children, events }:
+    Html::Element { tag, attrs, key, children, events }:
       var listeners = Array<Listener>(capacity: events.len())
       for item in events:
         let binding = item.message

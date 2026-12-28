@@ -1,11 +1,11 @@
 use std::vx::all
 
-fn page(metadata: PageHtml) -> PageHtml
+fn page(metadata: Html) -> Html
   <html><head><title>Page</title>{metadata}</head><body /></html>
 
 test "documents escape head values and keep the fragment policy separate":
   let title = "</title><script>x</script> & \""
-  let doc: PageHtml = <html lang="fr" dir="ltr">
+  let doc: Html = <html lang="fr" dir="ltr">
     <head>
       <meta charset="UTF-8" />
       <meta property="og:title" content={title} />
@@ -27,7 +27,7 @@ test "documents escape head values and keep the fragment policy separate":
   assert(render_static(<meta charset="utf-8" />) is Err)
 
 test "invalid structures, metadata and executable links cannot enter a document":
-  let invalid: Array<PageHtml> = [
+  let invalid: Array<Html> = [
     <div />,
     <html><body /><head><title>A</title></head></html>,
     <html><head /><body /></html>,
@@ -54,13 +54,13 @@ test "international labels stay checked across different host URL parsers":
   // Host versions differ on cross-label direction checks, nested xn--
   // prefixes and a precomposed letter followed by a reordering mark.
   for url in ["https://0a.א/", "https://xn--xn---epa.é/", "https://xn--4ca46iq0iog.é/"]:
-    let invalid: PageHtml = <a href={url} />
+    let invalid: Html = <a href={url} />
     assert(render_static(invalid) is Err)
-  let valid: PageHtml = <a href="https://a0.א/" />
+  let valid: Html = <a href="https://a0.א/" />
   assert(render_static(valid) is Ok)
 
 test "static rendering bounds nesting and keeps the original listener check":
-  let clicked = on<void>(<button />, event: "click", message: void)
+  let clicked = <button on_click={() => void} />
   assert(static_html(clicked) is None)
   let bare = without_events(clicked)
   assert(static_html(bare) is Some)

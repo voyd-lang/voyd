@@ -1,6 +1,6 @@
 use std::vx::all
 
-fn article(text: String) -> PageHtml
+fn article(text: String) -> Html
   <main class="prose prose-lg">
     <a href="index.html">← All notes</a>
     <article>
@@ -10,7 +10,7 @@ fn article(text: String) -> PageHtml
     </article>
   </main>
 
-fn sample(size: i32) -> PageHtml
+fn sample(size: i32) -> Html
   if size == 0:
     return <p>Hello!</p>
   if size == 1:
@@ -21,13 +21,13 @@ fn sample(size: i32) -> PageHtml
       lines.push("é & <船> & \"Pine\"\r\n")
     return article(lines.join(separator: ""))
   if size < 0:
-    var node: PageHtml = <b>Deep</b>
+    var node: Html = <b>Deep</b>
     for i in 0..(0 - size):
       node = <div>{node}</div>
     return node
-  var rows = Array<PageHtml>(capacity: size)
+  var rows = Array<Html>(capacity: size)
   for i in 0..size:
-    let row: PageHtml = <li class="note" data_id={"${i}"} hidden={i % 3 == 0}
+    let row: Html = <li class="note" data_id={"${i}"} hidden={i % 3 == 0}
       title="Salt & Pine">Note {i}</li>
     rows.push(row)
   <ul>{fragment(rows)}</ul>

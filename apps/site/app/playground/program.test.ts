@@ -73,8 +73,8 @@ it("supports a portable preview and clears it after a failed rebuild", async () 
   const portable = `
 use std::vx::all
 pub fn init() -> String = ""
-pub fn view(query: String) -> Html<String>
-  on<String>(<input value={query} />, event: "input", message: "search")
+pub fn view(query: String) -> portable::Html<String>
+  portable::on<String>(<input value={query} />, event: "input", message: "search")
 pub fn update(query: String, msg: String, input: VxInput) -> String
   if msg == "search" then: input.value else: query
 `;

@@ -303,11 +303,11 @@ it("reuses an interval through ticks and applies focus after committing the enab
 
 const effects = `
 use std::vx::all
-use std::vx::app::all
-use std::task::TaskRuntime
 
 fn init() -> i32 = 0
 fn update(count: i32, msg: i32) -> i32
+  if msg == -6:
+    return count * 10
   if msg == -1:
     perform<i32>() do:
       panic("child failed")
@@ -332,20 +332,27 @@ fn update(count: i32, msg: i32) -> i32
     cancel_latest("preview")
   if msg < 0 then: count else: count + msg
 
-fn view(count: i32) -> View<i32>
+fn multiple(): (Post<String>, Post<i32>) -> void
+  post<String>("a")
+  post<i32>(-6)
+  post<String>("bb")
+
+fn view(count: i32) -> Html
   if count == -5:
     return <button click_options={options(prevent_default: true)}>Unbound</button>
   if count == -2:
     return <a href="javascript:invalid">Invalid</a>
   <section>
     <p>{count}</p>
-    <button on_click={() => 1}>Count</button>
-    <button on_click={() => -1}>Crash</button>
-    <button on_click={() => -2}>Reject</button>
-    <button on_click={() => -3}>Dispatch</button>
-    <button on_click={() => -4}>Save</button>
-    <button on_click={() => -5} on_keydown={(e) => e.key.byte_len()}
+    <button on_click={() => post<i32>(1)}>Count</button>
+    <button on_click={() => post<i32>(-1)}>Crash</button>
+    <button on_click={() => post<i32>(-2)}>Reject</button>
+    <button on_click={() => post<i32>(-3)}>Dispatch</button>
+    <button on_click={() => post<i32>(-4)}>Save</button>
+    <button on_click={() => post<i32>(-5)} on_keydown={(e) => post<i32>(e.key.byte_len())}
       keydown_options={options(prevent_default: true)}>Reject options</button>
+    <button on_click={() => void}>Skip</button>
+    {map_view<String, i32>(<button on_click={() => multiple()}>Batch</button>, (text) => text.byte_len())}
   </section>
 
 pub fn main(): (Ui, TaskRuntime, output::Output) -> void
@@ -353,6 +360,25 @@ pub fn main(): (Ui, TaskRuntime, output::Output) -> void
 `;
 let effectful: Promise<CompileSuccessResult<unknown>> | undefined;
 const fixture = () => (effectful ??= compile(effects));
+
+it("skips empty events and presents one frame for ordered child and parent posts", async () => {
+  const { container } = host();
+  const app = mountVxProgram({
+    container,
+    program: await fixture(),
+    grants: [grant.output(() => {})],
+  });
+  await app.ready;
+  const buttons = container.querySelectorAll("button");
+  buttons[6].click();
+  buttons[7].click();
+  await vi.waitFor(() =>
+    expect(container.querySelector("p")!.textContent).toBe("12"),
+  );
+  await app.idle();
+  expect(app.stats()).toMatchObject({ frame: 2, retainedFrames: 1, queued: 0 });
+  await shutdown(app);
+});
 
 it("delivers discrete events and scheduled messages once and releases old handlers", async () => {
   const program = await fixture();
@@ -375,7 +401,7 @@ it("delivers discrete events and scheduled messages once and releases old handle
       frame: 23,
       retainedFrames: 1,
       queued: 0,
-      listeners: 7,
+      listeners: 9,
     });
     await shutdown(app);
     buttons[0].click();

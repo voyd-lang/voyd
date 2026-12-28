@@ -12,7 +12,7 @@ const { operations, grants } = model;
 // Browser-only capabilities stay outside the standard CLI and native grants.
 const browser = await createSdk().compile({
   files: {
-    "main.voyd": `pub use std::vx::app::Ui
+    "main.voyd": `pub use std::vx::Ui
 pub use std::vx::browser::{ Navigation, Document, Storage, Clipboard, Channels }
 pub use std::vx::canvas::Canvas`,
   },

@@ -1,7 +1,5 @@
 // #region model
-use std::task::TaskRuntime
 use std::vx::all
-use std::vx::app::all
 use std::vx::browser::{ Navigation, Document, Storage, Area, Status, element_ref }
 
 obj Model { path: String, filter: String, status: String }
@@ -34,8 +32,8 @@ fn subscriptions(model: Model) -> Sub<Msg>
     key_down("shortcuts", (event) => Msg::Key { key: event.key })
   ])
 
-fn link(path: String, title: String) -> View<Msg>
-  <a href={path} internal={true} on_click={() => Msg::Visit { path }}>{title}</a>
+fn link(path: String, title: String) -> Html
+  <a href={path} internal={true} on_click={() => post<Msg>(Msg::Visit { path })}>{title}</a>
 // #endregion
 
 // #region update
@@ -64,15 +62,15 @@ fn update(model: Model, msg: Msg) -> Model
 // #endregion
 
 // #region form
-fn view(model: Model) -> View<Msg>
+fn view(model: Model) -> Html
   <main>
     <nav>{link("/notes", "Notes")} {link("/archive", "Archive")}</nav>
     <h1 id="heading" tabindex={-1}>{model.path}</h1>
-    <form on_submit={(form) => Msg::Save { filter: form.get("filter") ?? "all" }}
+    <form on_submit={(form) => post<Msg>(Msg::Save { filter: form.get("filter") ?? "all" })}
       submit_options={options(prevent_default: true)}>
       <label html_for="filter">Show</label>
       <select id="filter" name="filter" value={model.filter}
-        on_change={(e) => Msg::Choose { filter: e.value }}>
+        on_change={(e) => post<Msg>(Msg::Choose { filter: e.value })}>
         <option value="all">All notes</option>
         <option value="starred">Starred notes</option>
       </select>

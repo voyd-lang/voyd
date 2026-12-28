@@ -34,19 +34,19 @@ use std::time
 use std::task
 use std::vx::all
 pub fn static_page(): () -> String
-  let rejected: PageHtml = <img src="data:image/svg+xml,test" />
+  let rejected: Html = <img src="data:image/svg+xml,test" />
   assert(render_static(rejected) is Err)
-  let invalid: PageHtml = <div style="color:url(test)" />
+  let invalid: Html = <div style="color:url(test)" />
   assert(render_static(invalid) is Err)
-  let tree: Html<i32> = <article>
+  let tree: Html = <article>
     <p style="color:#123">{"<post>"}</p>
     <label html_for="choice">Choice</label>
-    {on<i32>(<select id="choice" value="two">
+    <select id="choice" value="two" on_change={() => post<i32>(1)}>
       <option selected={true}>one</option>
       <optgroup label="More"><option>two</option></optgroup>
-    </select>, event: "change", message: 1)}
+    </select>
     <img src="/image.png" />
-    {on<i32>(on<i32>(<canvas draggable={false} />, event: "pointerdown", message: 2), event: "pointerup", message: 3)}
+    <canvas draggable={false} on_pointerdown={() => post<i32>(2)} on_pointerup={() => post<i32>(3)} />
   </article>
   match render_static(tree)
     Ok { value }: value

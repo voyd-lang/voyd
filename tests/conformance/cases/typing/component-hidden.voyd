@@ -3,6 +3,6 @@ use self::parts::all
 
 mod parts
   use std::vx::all
-  fn Secret() -> Html<i32> = <p>Private</p>
+  fn Secret() -> Html = <p>Private</p>
 
-pub fn main() -> Html<i32> = <Secret />
+pub fn main() -> Html = <Secret />

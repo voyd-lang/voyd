@@ -122,8 +122,8 @@ pub fn callback_types(types: Types) -> Set<String>
       edge(~parents, ty, child: field.ty)
     for variant in info.variants:
       edge(~parents, ty, child: variant)
-    if array_type(info):
-      edge(~parents, ty, child: info.args.at(0))
+    if array_type(info) or dictionary(info):
+      edge(~parents, ty, child: element_type(info))
   var active = Set<String>()
   var i = 0
   while i < work.len():
@@ -132,6 +132,12 @@ pub fn callback_types(types: Types) -> Set<String>
       work.extend(parents[ty] ?? Array<String>())
     i += 1
   active
+
+fn dictionary(info: TypeDescriptor) -> bool
+  info.kind is TypeKind::Builtin and info.name == "Dict"
+
+fn element_type(info: TypeDescriptor) -> String
+  info.args.at(if dictionary(info) then: 1 else: 0)
 
 pub fn array_type(info: TypeDescriptor) -> bool
   info.kind is TypeKind::Builtin and (info.name == "Array" or info.name == "FixedArray")
@@ -183,9 +189,55 @@ pub fn parameters(types: Types, ty: String, {
     result.extend(parameters(types, field.ty, active: active, input: input, path: path + "." + field.name + suffix, seen: ancestors))
   for variant in info.variants:
     include(~result, parameters(types, variant, active: active, input: input, path: path, seen: ancestors))
-  if array_type(info):
-    result.extend(parameters(types, info.args.at(0), active: active, input: input, path: path + ".value", seen: ancestors))
+  if array_type(info) or dictionary(info):
+    result.extend(parameters(types, element_type(info), active: active, input: input, path: path + ".value", seen: ancestors))
   result
+
+// A recursive data type may store the same leaf at arbitrarily many depths.
+// Share its origin across those depths, just as array indices share .value.
+// Keep siblings distinct and stop at callable boundaries (a factory is lazy).
+pub fn recursive_paths(types: Types, active: Set<String>) -> Dict<String, Array<String>>
+  var result = Dict<String, Array<String>>()
+  for info in types.order:
+    if not active.contains(info.id) or (info.fields.is_empty() and info.variants.is_empty()):
+      continue
+    var paths = Array<String>()
+    cycles(~paths, types, active: active, root: info.id, ty: info.id, path: "", seen: [])
+    if not paths.is_empty():
+      result.set(info.id, paths)
+  result
+
+fn cycles(~paths: Array<String>, types: Types, {
+  active: Set<String>, root: String, ty: String, path: String, seen: Array<String>
+}) -> void
+  if not active.contains(ty):
+    return
+  if ty == root and path != "":
+    if not has_name(paths, path):
+      paths.push(path)
+    return
+  if has_name(seen, ty):
+    return
+  var next = seen
+  next.push(ty)
+  let info = describe(types, ty)
+  for variant in info.variants:
+    cycles(~paths, types, active: active, root: root, ty: variant, path: path, seen: next)
+  for field in info.fields:
+    let suffix = if field.optional then: ".value" else: ""
+    cycles(~paths, types, active: active, root: root, ty: field.ty, path: path + "." + field.name + suffix, seen: next)
+  if array_type(info) or dictionary(info):
+    cycles(~paths, types, active: active, root: root, ty: element_type(info), path: path + ".value", seen: next)
+
+pub fn fold_paths(sources: Array<Origin>, paths: Array<String>) -> Array<Origin>
+  var result = Array<Origin>()
+  for item in sources:
+    var leaf = item
+    for path in paths:
+      while prefix(leaf.field, path + "."):
+        leaf.field = after(leaf.field, path.byte_len())
+    include(~result, [leaf])
+  return result
 
 pub fn blocked(mask: Array<String>, item: Origin) -> bool
   (item.trait_id != "" and has_name(mask, item.trait_id)) or (item.operation != "" and has_name(mask, item.operation))

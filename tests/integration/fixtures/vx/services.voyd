@@ -1,6 +1,4 @@
-use std::task::TaskRuntime
 use std::vx::all
-use std::vx::app::all
 use std::vx::browser::{ Area, Channels, Clipboard, Document, Storage, element_ref }
 
 obj Model {
@@ -62,11 +60,11 @@ fn update(model: Model, msg: Msg) -> Model
       next.answer = "Submitted " + model.text
   next
 
-fn view(model: Model) -> View<Msg>
+fn view(model: Model) -> Html
   <section>
-    <form on_submit={(form) => Msg::Submitted { form }} submit_options={options(prevent_default: true)}>
+    <form on_submit={(form) => post<Msg>(Msg::Submitted { form })} submit_options={options(prevent_default: true)}>
       <input name="title" id="title" value={model.text}
-        on_input={(event) => Msg::Entered { event }} />
+        on_input={(event) => post<Msg>(Msg::Entered { event })} />
       <input name="tags" type="hidden" value="a" />
       <input name="tags" type="checkbox" value="ignored" checked={false} />
       <input name="tags" type="hidden" value="b" />

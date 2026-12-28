@@ -153,7 +153,6 @@ function element(tag) {
     ...groups(extra.map(field)),
   ];
   const builder = (live) => {
-    const payload = document ? "void" : live ? "Binding<Msg>" : "Msg";
     const params = [...fields];
     const ordinary = names.filter((name) => attributeTypes.has(name));
     const metadata = names.filter((name) => !attributeTypes.has(name));
@@ -161,7 +160,7 @@ function element(tag) {
       ordinary.push(`document: VxDocumentAttrs { ${metadata.join(", ")} }`);
     const body = [`  let attrs = VxAttrs { ${ordinary.join(", ")} }`];
     if (live) {
-      body.push("  var events = Array<VxEvent<Binding<Msg>>>()");
+      body.push("  var events = Array<VxEvent<Binding>>()");
       if (tag === "a") {
         params.push("internal: bool = false");
         body.push(
@@ -172,7 +171,7 @@ function element(tag) {
       for (const event of listeners) {
         const [type, kind, read] = handler(tag, event);
         params.push(
-          `on_${event}?: fn(${type}): () -> Msg, ${event}_options?: EventOptions`,
+          `on_${event}?: fn(${type}): (open) -> void, ${event}_options?: EventOptions`,
         );
         const family =
           tag === "a" && event === "click"
@@ -180,22 +179,22 @@ function element(tag) {
             : `"${kind}"`;
         body.push(
           `  if on_${event} is Some or ${event}_options is Some:`,
-          `    listen<Msg, ${type}>(~events, "${event}", kind: ${family}, handle: on_${event}, flags: ${event}_options, read: ${read})`,
+          `    listen<${type}>(~events, "${event}", kind: ${family}, handle: on_${event}, flags: ${event}_options, read: ${read})`,
         );
       }
     }
     params.push(
       empty
         ? "key?: String"
-        : `key?: String, children: Array<Html<${payload}>>`,
+        : `key?: String, children: Array<Html>`,
     );
     body.push(
-      `  element<${payload}>("${tag}", attrs: attrs, children: ${empty ? "[]" : "children"}, key: key${live ? ", events: events" : ""})`,
+      `  element("${tag}", attrs: attrs, children: ${empty ? "[]" : "children"}, key: key${live ? ", events: events" : ""})`,
     );
     return `/// Build ${live ? "an interactive" : "a"} \`<${tag}>\` element${document ? " for render_document" : ""}.
-pub fn ${live ? "View" : "Html"}${tag[0].toUpperCase()}${tag.slice(1)}${document ? "" : "<Msg>"}({
+pub fn ${live ? "View" : "Html"}${tag[0].toUpperCase()}${tag.slice(1)}({
   ${params.join(",\n  ")}
-}) -> Html<${payload}>
+}) -> Html
 ${body.join("\n")}`;
   };
   return listeners.length

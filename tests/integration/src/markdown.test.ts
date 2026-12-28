@@ -16,13 +16,13 @@ import { renderNodeToString } from "@voyd-lang/vx-dom";
 import { beforeAll, expect, it } from "vitest";
 
 const source = `
-use src::post
+use src::post as article
 use pkg::markdown::{ StaticHtml, Markdown, to_static, from_static, Frontmatter, FrontmatterFailure, parse_frontmatter }
 use std::data::{ DecodeOptions, IgnoreUnknownFields }
 use std::vx::all
 
-pub fn page(source: String) -> Result<Html<i32>, FrontmatterFailure>
-  post::main(source)
+pub fn page(source: String) -> Result<portable::Html<void>, FrontmatterFailure>
+  article::main(source)
 
 pub type Details = { title: String, author?: { active: bool, score: f64, count: i32 } }
 
@@ -30,11 +30,11 @@ pub fn details(source: String) -> Result<Frontmatter<Details>, FrontmatterFailur
   let options = DecodeOptions { unknown_fields: IgnoreUnknownFields {} }
   parse_frontmatter<Details>(source.as_slice(), options: options)
 
-pub fn view(source: String) -> Html<i32>
-  <article><Markdown source={source} /></article>
+pub fn view(source: String) -> portable::Html<void>
+  portable::snapshot(<article><Markdown source={source} /></article>)
 
-pub fn render_nodes(nodes: StaticHtml) -> Html<i32>
-  from_static<i32>(nodes)
+pub fn render_nodes(nodes: StaticHtml) -> portable::Html<void>
+  portable::snapshot(from_static(nodes))
 
 pub fn count(source: String) -> i32
   to_static(source.as_slice()).len()

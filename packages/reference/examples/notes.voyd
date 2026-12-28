@@ -1,8 +1,6 @@
 // #region app
-use std::task::TaskRuntime
 use std::time
 use std::vx::all
-use std::vx::app::all
 
 obj Model { query: String, results: Array<String>, pending: bool }
 
@@ -10,6 +8,10 @@ union Msg
   Edited { text: String }
   Clear
   Found { titles: Array<String> }
+
+impl Msg
+  fn edited({ text: String }): Post<Msg> -> void = post<Msg>(Msg::Edited { text })
+  fn clear(): Post<Msg> -> void = post<Msg>(Msg::Clear {})
 
 fn init() -> Model
   Model { query: "", results: [], pending: false }
@@ -35,7 +37,7 @@ fn update(model: Model, msg: Msg) -> Model
     Found { titles }:
       Model { query: model.query, results: titles, pending: false }
 
-fn view(model: Model) -> View<Msg>
+fn view(model: Model) -> Html
   let status = if
     model.pending: "Searching…"
     model.query.is_empty(): "Try ferry or Garden"
@@ -44,9 +46,9 @@ fn view(model: Model) -> View<Msg>
   <section>
     <label>Find a note
       <input type="search" value={model.query}
-        on_input={(event) => Msg::Edited { text: event.value }} />
+        on_input={(event) => Msg::edited(text: event.value)} />
     </label>
-    <button on_click={() => Msg::Clear {}} disabled={model.query.is_empty()}>Clear</button>
+    <button on_click={() => Msg::clear()} disabled={model.query.is_empty()}>Clear</button>
     <p aria_live="polite">{status}</p>
   </section>
 
@@ -60,8 +62,8 @@ pub obj Seed { query: String, results: Array<String> }
 fn restored(seed: Seed) -> Model
   Model { query: seed.query, results: seed.results, pending: false }
 
-pub fn page(seed: Seed) -> PageHtml
-  without_events(view(restored(seed)))
+pub fn page(seed: Seed) -> portable::Html<void>
+  portable::snapshot(view(restored(seed)))
 
 pub fn restore(seed: Seed): (Ui, TaskRuntime, time::Time) -> void
   run(init: () => restored(seed), update: update, view: view)

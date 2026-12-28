@@ -20,26 +20,26 @@ pub union Msg
 
 pub type Model = { title: String, saving: bool }
 
-pub fn view(model: Model) -> Html<Msg>
+pub fn view(model: Model) -> portable::Html<Msg>
   controls(model.title, model.saving)
 
-fn controls(title: String, saving: bool) -> Html<Msg>
-  <section>
-    <h2>{title}</h2>
-    {on<Msg>(<button disabled={saving}>Save</button>, event: "click", message: Msg::Save {})}
-    {on<Msg>(<button>Cancel</button>, event: "click", message: Msg::Cancel {})}
-  </section>
+fn controls(title: String, saving: bool) -> portable::Html<Msg>
+  portable::node<Msg>(<section />, [
+    portable::plain<Msg>(<h2>{title}</h2>),
+    portable::on<Msg>(<button disabled={saving}>Save</button>, event: "click", message: Msg::Save {}),
+    portable::on<Msg>(<button>Cancel</button>, event: "click", message: Msg::Cancel {})
+  ])
 
 pub fn update(model: Model, message: Msg) -> Model
   message.match
     Save: { title: "Saving", saving: true }
     Cancel: { title: "Cancelled", saving: false }
 
-pub fn checkbox(model: Model) -> Html<Msg>
-  <label>
-    {on<Msg>(<input aria-label="Ready" type="checkbox" checked={model.saving} />, event: "input", message: Msg::Save {})}
-    {if model.saving then: <strong>Ready</strong> else: <em>Off</em>}
-  </label>
+pub fn checkbox(model: Model) -> portable::Html<Msg>
+  portable::node<Msg>(<label />, [
+    portable::on<Msg>(<input aria-label="Ready" type="checkbox" checked={model.saving} />, event: "input", message: Msg::Save {}),
+    portable::plain<Msg>(if model.saving then: <strong>Ready</strong> else: <em>Off</em>)
+  ])
 
 pub fn toggle(model: Model, message: Msg, input: VxInput) -> Model
   { title: input.event, saving: input.checked }
@@ -416,9 +416,7 @@ if (process.env.VOYD_BROWSER || process.env.VOYD_BROWSER_TEST === "1") {
 
       const invalid = await compile(
         `
-use std::task::TaskRuntime
 use std::vx::all
-use std::vx::app::all
 use std::vx::browser::element_ref
 use std::vx::canvas::{ Canvas, Draw, draw }
 
@@ -442,7 +440,7 @@ fn init() -> String
       Ok: "unexpected success"
   ""
 
-fn view(status: String) -> View<String>
+fn view(status: String) -> Html
   <section><canvas id="pad" /><p>{status}</p></section>
 
 pub fn main(): (Ui, TaskRuntime, Canvas) -> void

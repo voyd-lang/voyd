@@ -59,3 +59,20 @@ pub fn edit(): () -> i32
     item = () => n * 2
   let job = pure.at(0)
   job()
+
+obj Branch { children: Array<Branch>, read: Job, pure: Job }
+
+fn collect(~table: Dict<i32, Branch>, build: fn(): () -> Branch): () -> void
+  table.set(0, build())
+  void
+
+pub fn nested(): () -> i32
+  var table = Dict<i32, Branch>()
+  collect(~table) do:
+    let child = Branch { children: [], read: () => Clock::now(), pure: () => 21 }
+    Branch { children: [child], read: () => 0, pure: () => 0 }
+  let root = table.get(0) ?? panic("missing branch")
+  let leaf = root.children.at(0)
+  let a = leaf.pure()
+  with Clock = Fixed { time: 21 }
+    a + leaf.read()

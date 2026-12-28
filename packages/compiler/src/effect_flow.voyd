@@ -7,10 +7,10 @@ use src::effect_calls::{
 use src::effect_scopes::scoped
 use src::effect_values::{
   Access, Frame, Origin, Summary, Value, add_place, apply_writes, concrete, demand, empty_summary,
-  erase_target, include, issue, merge_sources, observe, parameters, select_field, temporary, write_path
+  erase_target, fold_paths, include, issue, merge_sources, observe, parameters, select_field, temporary, write_path
 }
 use src::kinds::InstructionKind
-use src::names::type_args
+use src::names::{ after, type_args }
 use src::places::{ Place, overlaps }
 use src::source::{ decimal, has_name, prefix }
 use src::type_text::type_text
@@ -64,6 +64,10 @@ pub fn summarize(study: Study, id: i32, { checking: bool, expression?: Expressio
 
 fn evaluate(~frame: Frame, study: Study, { value: IR, read: bool = true }) -> Value
   var result = step(~frame, study, value: value, read: read)
+  if not result.sources.is_empty():
+    match study.paths.get(value.ty)
+      Some { value: paths }: result.sources = fold_paths(result.sources, paths)
+      None: void
   if value.limit != "":
     let allowed = type_args(value.limit)
     if frame.checking and not has_name(allowed, "open"):
@@ -148,7 +152,14 @@ fn step(~frame: Frame, study: Study, { value: IR, read: bool }) -> Value
     if op == "lens" or op == "field":
       let field = "." + value.labels.at(0)
       result.place.field += field
-      result.sources = select_field(result.sources, field)
+      let stored = result.sources
+      result.sources = select_field(stored, field)
+      // Unfold just the selected edge. The next recursive read will
+      // project the same abstract leaves, without growing the summary.
+      if not stored.is_empty():
+        for path in study.paths.get(value.args.at(0).ty) ?? Array<String>():
+          if path == field or prefix(path, field + "."):
+            include(~result.sources, stored, at: after(path, field.byte_len()))
     if op == "cell":
       result.place = temporary(span).place
     if read and op != "lens" and op != "cell":
@@ -224,14 +235,26 @@ fn step(~frame: Frame, study: Study, { value: IR, read: bool }) -> Value
   if op == "array_push" or op == "array_insert" or op == "array_set":
     let item = inputs.at(if op == "array_set" then: 2 else: 1)
     merge_sources(~frame, inputs.at(0).place, sources: item.sources, at: ".value")
+  if op == "dict_set" or op == "dict_try_insert" or op == "dict_fill_vacant":
+    let item = inputs.at(inputs.len() - 1)
+    merge_sources(~frame, inputs.at(0).place, sources: item.sources, at: ".value")
+    if op == "dict_set":
+      result = inputs.at(0)
+      include(~result.sources, item.sources, at: ".value")
+  if op == "dict_update_or_insert":
+    let initial = select_field(inputs.at(2).sources, ".()")
+    var entries = inputs.at(0)
+    include(~entries.sources, initial, at: ".value")
+    merge_sources(~frame, entries.place, sources: initial, at: ".value")
+    edit_element(~frame, entries, editor: inputs.at(3), span: span)
   if op == "array_extend":
     merge_sources(~frame, inputs.at(0).place, sources: inputs.at(1).sources)
-  if op == "array_update":
+  if op == "array_update" or op == "dict_update":
     edit_element(~frame, inputs.at(0), editor: inputs.at(2), span: span)
-  if op == "array_at" or op == "array_item" or op == "array_take_last":
+  if op == "array_at" or op == "array_item" or op == "array_take_last" or op == "dict_item":
     result.sources = select_field(inputs.at(0).sources, ".value")
   // An Optional result wraps the element in the same .value projection.
-  if has_name(["array_get", "array_pop", "array_remove", "fixed_get", "array_slice", "fixed_new", "fixed_copy", "iter", "next"], op):
+  if has_name(["dict_get", "dict_remove", "dict_values", "dict_next_value", "array_get", "array_pop", "array_remove", "fixed_get", "array_slice", "fixed_new", "fixed_copy", "iter", "next"], op):
     result.sources = inputs.at(0).sources
     if op == "fixed_copy":
       include(~result.sources, inputs.at(1).sources)

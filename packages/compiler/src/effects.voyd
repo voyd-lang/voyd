@@ -11,7 +11,7 @@ use src::contracts::requirement_scope
 use src::effect_calls::Study
 use src::effect_flow::summarize
 use src::effect_scopes::unsafe_cleanup
-use src::effect_values::{ Summary, callback_types, empty_summary }
+use src::effect_values::{ Summary, callback_types, empty_summary, recursive_paths }
 use src::handlers::expand_handlers
 use src::modules::{ Graph, resolve, type_index }
 use src::names::{ base_name, row_spec, type_args }
@@ -140,7 +140,7 @@ fn infer(w: World, ids: Array<i32>, {
       if target.decl.name == "$finally":
         cleanup = true
         break
-  var study = Study { world: w, summaries: prior, callbacks, scoped, cleanup, resolved: [] }
+  var study = Study { world: w, summaries: prior, callbacks, paths: recursive_paths(w.types, callbacks), scoped, cleanup, resolved: [] }
   while study.summaries.len() < w.functions.len():
     study.summaries.push(empty_summary())
   var pass = 0

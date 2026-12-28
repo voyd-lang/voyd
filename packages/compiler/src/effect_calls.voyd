@@ -17,7 +17,7 @@ use src::types::{ Types, describe }
 use src::program::IR
 
 pub obj Study {
-  world: World, summaries: Array<Summary>, callbacks: Set<String>, scoped: bool,
+  world: World, summaries: Array<Summary>, callbacks: Set<String>, paths: Dict<String, Array<String>>, scoped: bool,
   cleanup: bool, resolved: Array<Need>
 }
 

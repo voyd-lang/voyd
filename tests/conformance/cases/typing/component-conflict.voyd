@@ -1,9 +1,14 @@
 use std::vx::all
-use std::vx::app::View
 
 fn Toolbar()
   <section>
     <p>Choose an action</p>
-    <button on_click={() => 42}>Sort</button>
-    <button on_click={() => "new"}>Create</button>
+    <button on_click={() => post<bool>(true)}>Sort</button>
+    <button on_click={() => post<String>("new")}>Create</button>
   </section>
+
+fn view(count: i32) -> Html
+  map_view<bool, i32>(<Toolbar />, (flag) => 1)
+
+pub fn main(): (Ui, TaskRuntime) -> void
+  run(init: () => 0, update: (count, msg: i32) => count + msg, view: view)
