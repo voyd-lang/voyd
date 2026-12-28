@@ -141,6 +141,25 @@ The [opt-in benchmark](../../tests/performance/README.md#vx-browser-adapter) use
 
 The first managed implementation sent the full attribute record and all event options. At 1,000 buttons the median reversal took 75.05 ms and the JSON estimate was 314,821 bytes. Omitting absent values cut both costs. A large reorder still exceeds a 60 Hz frame budget. Profile representative browser workloads before adding a second reconciliation protocol. After each of 100 disposal cycles, the adapter reported zero live tasks, pending continuations, listeners, subscriptions, retained frames and queued events.
 
+#### Cost of a 1,000-button reversal
+
+Three [CPU profiles](../../tests/performance/README.md#profile-a-managed-reversal) sampled 200 managed reversals each, after 20 warm-up clicks in a fresh process. The median click reached idle in 23.2–23.4 ms on Node 26.15.1 with Happy DOM. Each sample belongs to a single phase. Garbage collection is reported separately.
+
+| Phase | Share of CPU samples |
+| --- | ---: |
+| Build the presentation and listener table in Wasm | 5.8% |
+| Read the WasmGC values into JavaScript | 22.0–22.4% |
+| Convert the arguments to typed host values | 18.4–18.5% |
+| Decode and normalize the frame | 11.4–11.5% |
+| Reconcile keyed nodes and bindings | 19.3–19.7% |
+| Resume the application and build the view | 6.4–6.6% |
+| Garbage collection | 10.7–10.8% |
+| Host replies, scheduling and unclassified samples | 5.3–5.5% |
+
+The [host argument reader](../../packages/js-host/src/runtime/host-call.ts) unpacks a graph and then walks it again to construct the typed values. Together with guest frame construction, those steps took about 46% of samples. A useful next experiment is to construct the checked host representation in one pass, including union variants and optional fields. Preserve the current validation and error paths.
+
+A separate headless Chrome 159 run measured 200 clicks on the same view. The median click reached idle in 14.2 ms. Forcing style and layout afterward took another 2.9 ms at the median. These timings exclude paint and compositing. A trace with timers around the individual calls measured 6.2 ms for the two host conversions and 2.1 ms for DOM reconciliation at the median.
+
 ## Acceptance
 
 Follow [test ownership](../testing/ownership.md). Use runnable, checked examples for the reference. Keep the existing adapters available during migration. Exercise debug and optimized builds, Node, workers, real browsers and native static rendering.

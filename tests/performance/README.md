@@ -14,6 +14,29 @@ Run `npm -w @voyd-lang/performance-tests run bench:vx`. One optimized program re
 
 The script verifies node identity across reversals and checks 100 additional mount and disposal cycles for retained tasks, continuations, frames, listeners, subscriptions and queued input. Timings have no pass threshold.
 
+### Profile a managed reversal
+
+```sh
+npm -w @voyd-lang/performance-tests run profile:vx -- /tmp/vx-1000.cpuprofile
+```
+
+Open the file in the Chrome DevTools Performance panel or VS Code. Omit the path for a summary only. This command runs the [same workload](scripts/vx-workload.mjs) in a fresh process, warms one 1,000-button mount for 20 clicks, then samples 200 reversals from click through `idle()`. Compilation, mounting, payload measurement and disposal happen outside the profile. Use `bench:vx` for unsampled timings.
+
+The [profiler](scripts/vx-profile.mjs) assigns each V8 sample to the innermost recognized phase. Percentages describe samples across the run. A long pause can shift them even if the median barely changes.
+
+| Phase | Work |
+| --- | --- |
+| `guest` | Resume the application, update its model and build the view |
+| `encodeFrame` | Flatten the view and build the presentation and handler table in Wasm |
+| `unpack` | Read the operation arguments from WasmGC into JavaScript values |
+| `convertArguments` | Check the argument types and convert values to the host representation |
+| `decodeFrame`, `normalize` | Reconstruct and validate the tree, then prepare renderer input |
+| `dom` | Match keys, move nodes, patch attributes and update event bindings |
+| `convertReply` | Return host replies to the running application |
+| `gc`, `other` | Garbage collection, scheduling and samples without a recognized caller |
+
+To estimate frame encoding and transfer together, add `encodeFrame`, `unpack` and `convertArguments`. The managed path passes typed values directly. It never stringifies the frame. Inspect the raw trace if a phase disappears after renaming a function or switching V8 versions.
+
 ## Storage and stack depth
 
 ```sh

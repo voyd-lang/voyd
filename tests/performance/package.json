@@ -9,6 +9,7 @@
     "test:perf": "vitest run --config ../../vitest.config.ts --testTimeout 300000 src",
     "bench:editor": "node --conditions=voyd-source --import tsx scripts/language-server.mjs",
     "bench:vx": "node --conditions=voyd-source --import tsx scripts/vx.mjs",
+    "profile:vx": "node --conditions=voyd-source --import tsx scripts/vx-profile.mjs",
     "check:binaryen": "node --conditions=voyd-source --import tsx scripts/binaryen-growth.mjs"
   },
   "dependencies": {
