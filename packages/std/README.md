@@ -10,6 +10,9 @@ For user interfaces, start with [HTML and VX](../reference/docs/language.md#html
 Use [std::vx](src/vx.voyd) for static pages, [std::vx::app](src/vx/app.voyd)
 for running applications and the optional [browser](src/vx/browser.voyd)
 and [canvas](src/vx/canvas.voyd) modules for host services.
+`render_static(tree)` escapes a fragment of any message type. Use
+`render_document(page)` for a [complete HTML page](../reference/docs/language.md#document-elements).
+Both return `Result<String, String>` without a host grant.
 
 ## Try the library
 
@@ -255,6 +258,7 @@ their corresponding values. Values must support equality.
 | `std::time` | `Time` | `voyd.std.time.sleep`, `voyd.std.time.monotonic_now`, `voyd.std.time.system_now` |
 | `std::fs` | `Fs` | `voyd.std.fs.read`, `voyd.std.fs.write` |
 | `std::fs` | `Directories` | `voyd.std.fs.read_dir`, `voyd.std.fs.create_dir` |
+| `std::fs` | `FileChanges` | `voyd.std.fs.remove_file`, `voyd.std.fs.remove_dir`, `voyd.std.fs.rename` |
 | `std::env` | `Env` | `voyd.std.env.get` |
 | `std::log` | `Log` | `voyd.std.log.write` |
 
@@ -276,4 +280,17 @@ and excluding `.` and `..`. Links and special files have both flags false.
 Join the directory and name to call `fs::read_string("content/" + entry.name)`.
 `fs::create_dir("dist")` returns `Ok` for an existing directory. Both directory
 calls use `fs::Directories`, leaving file-only `fs::Fs` implementations unchanged.
+
+### Changing directory entries
+
+`fs::FileChanges` is a separate capability, so existing file and directory
+providers need no changes. Each call returns `Result<Unit, fs::IoError>`.
+A failure includes a stable `code` and explanatory `message`.
+
+| Call | CLI behavior |
+| --- | --- |
+| `fs::rename("dist/index.tmp", to: "dist/index.html")` | Publish a regular file under a new name, replacing an existing regular file in the same directory. |
+| `fs::remove_file("dist/obsolete.html")` | Remove a regular file. A missing file returns `ENOENT`. |
+| `fs::remove_dir("dist/empty-folder")` | Remove one empty subdirectory. A nonempty directory returns `ENOTEMPTY`. |
+
 See [scoped file access](../../apps/cli/README.md#scoped-file-access) for a runnable example and errors.

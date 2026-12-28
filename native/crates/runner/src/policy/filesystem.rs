@@ -24,7 +24,9 @@ mod unix {
     use super::*;
     use anyhow::Context;
     use rustix::fd::OwnedFd;
-    use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, mkdirat, openat, statat};
+    use rustix::fs::{
+        AtFlags, CWD, Dir, FileType, Mode, OFlags, mkdirat, openat, renameat, statat, unlinkat,
+    };
     use rustix::io::Errno;
     use serde_json::{Value, json};
     use std::{
@@ -35,11 +37,25 @@ mod unix {
     use voyd_abi::data;
 
     pub(crate) fn install(target: &mut Grants, id: &str, root: String) -> Result<()> {
-        let op = match id {
-            "voyd.std.fs.read" => Op::Read,
-            "voyd.std.fs.write" => Op::Write,
-            "voyd.std.fs.read_dir" => Op::List,
-            "voyd.std.fs.create_dir" => Op::Create,
+        let decode: fn(Option<&Value>) -> Result<Op> = match id {
+            "voyd.std.fs.read" => |_| Ok(Op::Read),
+            "voyd.std.fs.write" => |arg| {
+                Ok(Op::Write(data::bytes(
+                    arg.context("Expected file contents")?,
+                    "$",
+                )?))
+            },
+            "voyd.std.fs.read_dir" => |_| Ok(Op::List),
+            "voyd.std.fs.create_dir" => |_| Ok(Op::Create),
+            "voyd.std.fs.remove_file" => |_| Ok(Op::RemoveFile),
+            "voyd.std.fs.remove_dir" => |_| Ok(Op::RemoveDir),
+            "voyd.std.fs.rename" => |arg| {
+                Ok(Op::Rename(
+                    arg.and_then(Value::as_str)
+                        .context("Expected a destination")?
+                        .to_owned(),
+                ))
+            },
             _ => anyhow::bail!("Unknown filesystem grant {id}"),
         };
         target.grant(id, move |args| {
@@ -50,13 +66,9 @@ mod unix {
                     .and_then(Value::as_str)
                     .context("Expected a path")?
                     .to_owned();
-                let bytes = if matches!(op, Op::Write) {
-                    data::bytes(args.get(1).context("Expected file contents")?, "$")?
-                } else {
-                    Vec::new()
-                };
+                let op = decode(args.get(1))?;
                 Ok(
-                    tokio::task::spawn_blocking(move || match perform(op, &root, &path, &bytes) {
+                    tokio::task::spawn_blocking(move || match perform(op, &root, &path) {
                         Ok(value) => json!({"$variant": "Ok", "value": value}),
                         Err(error) => failure(&path, error.kind()),
                     })
@@ -72,6 +84,7 @@ mod unix {
             ErrorKind::PermissionDenied => ("EACCES", "Access denied"),
             ErrorKind::IsADirectory => ("EISDIR", "Expected a regular file"),
             ErrorKind::NotADirectory => ("ENOTDIR", "Expected a directory"),
+            ErrorKind::DirectoryNotEmpty => ("ENOTEMPTY", "Directory is not empty"),
             ErrorKind::InvalidData => ("UTF8", "Directory contains a non-UTF-8 name"),
             ErrorKind::StorageFull => ("ENOSPC", "No space left"),
             ErrorKind::ReadOnlyFilesystem => ("EROFS", "Read-only filesystem"),
@@ -83,46 +96,75 @@ mod unix {
         })
     }
 
-    #[derive(Clone, Copy)]
     enum Op {
         Read,
-        Write,
+        Write(Vec<u8>),
         List,
         Create,
+        RemoveFile,
+        RemoveDir,
+        Rename(String),
     }
 
-    fn perform(op: Op, root: &str, path: &str, bytes: &[u8]) -> io::Result<Value> {
+    fn name<'a>(root: &str, path: &'a str) -> io::Result<&'a str> {
+        path.strip_prefix(root)
+            .and_then(|tail| tail.strip_prefix('/'))
+            .filter(|name| component(name))
+            .ok_or_else(|| ErrorKind::PermissionDenied.into())
+    }
+
+    fn perform(op: Op, root: &str, path: &str) -> io::Result<Value> {
         match op {
             Op::Create | Op::List => {
                 if path.strip_suffix('/').unwrap_or(path) != root {
                     return Err(ErrorKind::PermissionDenied.into());
                 }
                 let dir = directory(root, matches!(op, Op::Create))?;
-                if matches!(op, Op::Create) {
-                    Ok(json!({}))
-                } else {
-                    list(dir)
+                if matches!(op, Op::List) {
+                    return list(dir);
                 }
             }
-            Op::Read | Op::Write => {
-                let name = path
-                    .strip_prefix(root)
-                    .and_then(|tail| tail.strip_prefix('/'))
-                    .filter(|name| component(name))
-                    .ok_or(ErrorKind::PermissionDenied)?;
+            Op::Read | Op::Write(_) => {
+                let file = name(root, path)?;
                 let dir = directory(root, false)?;
-                let mut file = child(&dir, name, matches!(op, Op::Write))?;
-                if matches!(op, Op::Write) {
+                let mut file = child(&dir, file, matches!(op, Op::Write(_)))?;
+                if let Op::Write(bytes) = op {
                     file.set_len(0)?;
-                    file.write_all(bytes)?;
-                    Ok(json!({}))
+                    file.write_all(&bytes)?;
                 } else {
                     let mut contents = Vec::new();
                     file.read_to_end(&mut contents)?;
-                    Ok(Value::String(data::base64(&contents)))
+                    return Ok(Value::String(data::base64(&contents)));
                 }
             }
+            Op::RemoveDir => {
+                let entry = name(root, path.strip_suffix('/').unwrap_or(path))?;
+                let dir = directory(root, false)?;
+                match kind(&dir, entry)? {
+                    FileType::Directory => (),
+                    FileType::RegularFile => return Err(ErrorKind::NotADirectory.into()),
+                    _ => return Err(ErrorKind::PermissionDenied.into()),
+                }
+                unlinkat(&dir, entry, AtFlags::REMOVEDIR)?;
+            }
+            Op::RemoveFile => {
+                let entry = name(root, path)?;
+                let dir = directory(root, false)?;
+                regular(&dir, entry, false)?;
+                unlinkat(&dir, entry, AtFlags::empty())?;
+            }
+            Op::Rename(to) => {
+                // Authorize both names before looking up either. Neither
+                // renameat nor unlinkat follows a replaced final symlink.
+                let source = name(root, path)?;
+                let target = name(root, &to)?;
+                let dir = directory(root, false)?;
+                regular(&dir, source, false)?;
+                regular(&dir, target, true)?;
+                renameat(&dir, source, &dir, target)?;
+            }
         }
+        Ok(json!({}))
     }
 
     fn directory(root: &str, create: bool) -> io::Result<OwnedFd> {
@@ -170,14 +212,21 @@ mod unix {
         Ok(Value::Array(values.collect()))
     }
 
-    fn child(dir: &OwnedFd, name: &str, write: bool) -> io::Result<File> {
-        match kind(dir, name) {
-            Ok(FileType::RegularFile) => (),
-            Ok(FileType::Directory) => return Err(ErrorKind::IsADirectory.into()),
-            Ok(_) => return Err(ErrorKind::PermissionDenied.into()),
-            Err(Errno::NOENT) if write => (),
+    fn regular(dir: &OwnedFd, name: &str, allow_missing: bool) -> io::Result<()> {
+        let info = match statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(info) => info,
+            Err(Errno::NOENT) if allow_missing => return Ok(()),
             Err(err) => return Err(err.into()),
+        };
+        match FileType::from_raw_mode(info.st_mode) {
+            FileType::RegularFile if info.st_nlink == 1 => Ok(()),
+            FileType::Directory => Err(ErrorKind::IsADirectory.into()),
+            _ => Err(ErrorKind::PermissionDenied.into()),
         }
+    }
+
+    fn child(dir: &OwnedFd, name: &str, write: bool) -> io::Result<File> {
+        regular(dir, name, write)?;
         let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
         let (access, mode) = if write {
             (OFlags::WRONLY | OFlags::CREATE, Mode::from_raw_mode(0o666))

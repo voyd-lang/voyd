@@ -3,6 +3,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import {
   cpSync,
+  existsSync,
   linkSync,
   mkdirSync,
   readFileSync,
@@ -167,6 +168,36 @@ pub fn read(path: String): fs::Fs -> Result<String, fs::IoError>
   fs::read_string(path)
 pub fn write(path: String): fs::Fs -> Result<Unit, fs::IoError>
   fs::write(path, "changed")
+pub fn remove(path: String): fs::FileChanges -> Result<Unit, fs::IoError>
+  fs::remove_file(path)
+fn code(result: Result<Unit, fs::IoError>) -> String
+  match result
+    Ok: "ok"
+    Err { error }: error.code
+pub fn changes(hard: String): fs::FileChanges -> bool
+  let tmp = "dist/publish.tmp"
+  let page = "dist/published.html"
+  for path in [hard, "dist/link", "dist/pipe", "dist/../outside.txt", "dist/occupied/old",
+    "/dist/publish.tmp", "outside.txt", "dist//old", "dist/.", "dist/..", "dist"]:
+    assert(code(fs::remove_file(path)) == "EACCES")
+    assert(code(fs::rename(tmp, to: path)) == "EACCES")
+    assert(code(fs::rename(path, to: tmp)) == "EACCES")
+  assert(code(fs::remove_dir("dist/link")) == "EACCES")
+  assert(code(fs::remove_dir("dist/occupied")) == "ENOTEMPTY")
+  assert(code(fs::remove_dir("dist/")) == "EACCES")
+  assert(code(fs::remove_dir("dist/../content")) == "EACCES")
+  assert(code(fs::remove_dir(tmp)) == "ENOTDIR")
+  assert(code(fs::remove_file("dist/empty")) == "EISDIR")
+  assert(code(fs::rename("dist/empty", to: tmp)) == "EISDIR")
+  assert(code(fs::rename(tmp, to: "dist/empty")) == "EISDIR")
+  assert(code(fs::remove_dir("dist/empty/")) == "ok")
+  assert(code(fs::remove_dir("dist/empty")) == "ENOENT")
+  assert(code(fs::rename(tmp, to: "dist/renamed.tmp")) == "ok")
+  assert(code(fs::rename("dist/renamed.tmp", to: page)) == "ok")
+  assert(code(fs::rename(tmp, to: page)) == "ENOENT")
+  assert(code(fs::remove_file("dist/obsolete.html")) == "ok")
+  assert(code(fs::remove_file("dist/obsolete.html")) == "ENOENT")
+  true
 `,
 );
 const fileWasm = cli("build", files, "--out", join(dir, "files.wasm")).trim();
@@ -178,6 +209,10 @@ writeFileSync(join(dir, "outside.txt"), "private");
 writeFileSync(join(content, "A.md"), "home");
 symlinkSync("A.md", join(content, "link.md"));
 symlinkSync("content", join(dir, "alias"));
+mkdirSync(join(dir, "dist/occupied"), { recursive: true });
+writeFileSync(join(dir, "dist/occupied/old"), "keep");
+symlinkSync("../outside.txt", join(dir, "dist/link"));
+execFileSync("mkfifo", [join(dir, "dist/pipe")]);
 const policy = join(dir, "files.json");
 writeFileSync(
   policy,
@@ -187,6 +222,9 @@ writeFileSync(
       "fs.read:content",
       "fs.create_dir:dist",
       "fs.write:dist",
+      "fs.remove_file:dist",
+      "fs.remove_dir:dist",
+      "fs.rename:dist",
     ],
   }),
 );
@@ -223,6 +261,28 @@ for (const runtime of ["native", "node"]) {
   const hardLink = "dist/" + runtime + ".txt";
   linkSync(join(dir, "outside.txt"), join(dir, hardLink));
   assert.equal(invoke("write", hardLink).error.code, "EACCES");
+  mkdirSync(join(dir, "dist/empty"));
+  writeFileSync(join(dir, "dist/publish.tmp"), "new");
+  writeFileSync(join(dir, "dist/published.html"), "stale");
+  writeFileSync(join(dir, "dist/obsolete.html"), "old");
+  assert.equal(invoke("changes", hardLink), true);
+  assert.equal(readFileSync(join(dir, "dist/published.html"), "utf8"), "new");
+  assert.equal(readFileSync(join(dir, "dist/occupied/old"), "utf8"), "keep");
+  for (const path of ["empty", "publish.tmp", "renamed.tmp", "obsolete.html"])
+    assert.equal(existsSync(join(dir, "dist", path)), false);
+  const blocked = cli(
+    "run",
+    fileWasm,
+    "--runtime",
+    runtime,
+    "--entry",
+    "remove",
+    "--args",
+    '["alias/A.md"]',
+    "--grant",
+    "fs.remove_file:alias",
+  );
+  assert.equal(JSON.parse(blocked).error.code, "EACCES");
   assert.equal(readFileSync(join(dir, "outside.txt"), "utf8"), "private");
   assert.equal(invoke("read", "content/bad.txt").error.code, "UTF8");
   assert.equal(invoke("read", "content/folder").error.code, "EISDIR");

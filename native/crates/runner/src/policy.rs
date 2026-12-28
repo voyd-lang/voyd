@@ -15,7 +15,8 @@ use wire::{ExecutionLimits, Grant, Policy, Request, Selection};
 #[derive(Args)]
 pub struct Permissions {
     /// Grant output, input, vx, time, time.sleep, fs.read_dir:<dir>, fs.read:<dir>,
-    /// fs.create_dir:<dir>, fs.write:<dir>, adapter:<id> or external:<id>::<method>.
+    /// fs.create_dir:<dir>, fs.write:<dir>, fs.remove_file:<dir>, fs.remove_dir:<dir>,
+    /// fs.rename:<dir>, adapter:<id> or external:<id>::<method>.
     #[arg(long)]
     grant: Vec<String>,
     /// Grant access only to HTTP callbacks.

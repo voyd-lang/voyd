@@ -325,6 +325,61 @@ pub fn carry(packet: Packet) -> Packet = packet
     expect(readFileSync(join(content, "index.md"), "utf8")).toBe("Hello");
   });
 
+  it("inspects and enforces file changes independently of ordinary writes", () => {
+    const input = join(cwd, "changes.voyd");
+    const wasm = join(cwd, "changes.wasm");
+    writeFileSync(
+      input,
+      `use std::fs
+pub fn main(): fs::FileChanges -> Result<Unit, fs::IoError>
+  fs::rename("site/new", to: "site/page")?
+  fs::remove_file("site/old")?
+  fs::remove_dir("site/empty")`,
+    );
+    cli(["build", input, "-o", "--out", wasm]);
+    const flags = [
+      "--grant",
+      "fs.write:site",
+      "--grant",
+      "fs.remove_file:site",
+    ];
+    const inspected = cli([
+      "inspect",
+      wasm,
+      "--entry",
+      "main",
+      "--json",
+      ...flags,
+    ]);
+    expect(
+      JSON.parse(inspected.stdout)
+        .missing.map(({ id }: { id: string }) => id)
+        .sort(),
+    ).toEqual(["voyd.std.fs.remove_dir", "voyd.std.fs.rename"]);
+    const run = ["run", wasm, ...flags];
+    expect(cli(run, 1).stderr).toContain(
+      "--grant fs.rename:<relative-directory>",
+    );
+    expect(readdirSync(cwd)).not.toContain("site");
+    const folder = join(cwd, "site");
+    mkdirSync(join(folder, "empty"), { recursive: true });
+    writeFileSync(join(folder, "old"), "old");
+    writeFileSync(join(folder, "new"), "fresh");
+    const allowed = [
+      ...run,
+      "--grant",
+      "fs.rename:site",
+      "--grant",
+      "fs.remove_dir:site",
+    ];
+    expect(JSON.parse(cli(allowed).stdout)).toEqual({
+      $variant: "Ok",
+      value: {},
+    });
+    expect(readdirSync(folder)).toEqual(["page"]);
+    expect(readFileSync(join(folder, "page"), "utf8")).toBe("fresh");
+  });
+
   it("separates granted line I/O from machine-readable measurement output", () => {
     const file = join(cwd, "lines.voyd");
     writeFileSync(

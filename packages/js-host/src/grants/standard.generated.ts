@@ -40,6 +40,13 @@ export const Directories = defineCapability("voyd.std.fs.directories", {
 });
 export type DirectoriesHandlers = CapabilityImplementation<typeof Directories.operations>;
 
+export const FileChanges = defineCapability("voyd.std.fs.changes", {
+  ["removeFile"]: defineOperation<[path: string], { $variant: "Ok"; "value": Record<string, never> } | { $variant: "Err"; "error": { "code": string; "message": string } }>({"id":"voyd.std.fs.remove_file","effect":"voyd.std.fs.changes","mode":"tail","params":[{"kind":"string"}],"result":{"kind":"union","variants":[{"name":"Ok","fields":[{"name":"value","schema":{"kind":"record","fields":[]}}]},{"name":"Err","fields":[{"name":"error","schema":{"kind":"record","fields":[{"name":"code","schema":{"kind":"string"}},{"name":"message","schema":{"kind":"string"}}]}}]}]}}),
+  ["removeDir"]: defineOperation<[path: string], { $variant: "Ok"; "value": Record<string, never> } | { $variant: "Err"; "error": { "code": string; "message": string } }>({"id":"voyd.std.fs.remove_dir","effect":"voyd.std.fs.changes","mode":"tail","params":[{"kind":"string"}],"result":{"kind":"union","variants":[{"name":"Ok","fields":[{"name":"value","schema":{"kind":"record","fields":[]}}]},{"name":"Err","fields":[{"name":"error","schema":{"kind":"record","fields":[{"name":"code","schema":{"kind":"string"}},{"name":"message","schema":{"kind":"string"}}]}}]}]}}),
+  ["rename"]: defineOperation<[path: string, to: string], { $variant: "Ok"; "value": Record<string, never> } | { $variant: "Err"; "error": { "code": string; "message": string } }>({"id":"voyd.std.fs.rename","effect":"voyd.std.fs.changes","mode":"tail","params":[{"kind":"string"},{"kind":"string"}],"result":{"kind":"union","variants":[{"name":"Ok","fields":[{"name":"value","schema":{"kind":"record","fields":[]}}]},{"name":"Err","fields":[{"name":"error","schema":{"kind":"record","fields":[{"name":"code","schema":{"kind":"string"}},{"name":"message","schema":{"kind":"string"}}]}}]}]}}),
+});
+export type FileChangesHandlers = CapabilityImplementation<typeof FileChanges.operations>;
+
 export const VxRenderer = defineCapability("voyd.std.vx", {
   ["render"]: defineOperation<[treeJson: string], { $variant: "Ok"; "value": string } | { $variant: "Err"; "error": string }>({"id":"voyd.std.vx.render","effect":"voyd.std.vx","mode":"tail","params":[{"kind":"string"}],"result":{"kind":"union","variants":[{"name":"Ok","fields":[{"name":"value","schema":{"kind":"string"}}]},{"name":"Err","fields":[{"name":"error","schema":{"kind":"string"}}]}]}}),
 });

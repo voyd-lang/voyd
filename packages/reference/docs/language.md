@@ -2395,10 +2395,13 @@ Importing a module makes its names visible. A local [implementation](#installing
 | `std::time` | `Time` | `time::sleep(250i64)` |
 | `std::fs` | `Fs` | `fs::read_string("content/notes.txt")` |
 | `std::fs` | `Directories` | `fs::read_dir("content")` |
+| `std::fs` | `FileChanges` | `fs::rename("dist/index.tmp", to: "dist/index.html")` |
 | `std::env` | `Env` | `env::get("LANG")` |
 | `std::log` | `Log` | `log::info("ready")` |
 
 The CLI supplies `--grant input`, `--grant output` and `--grant time`. Use `--grant time.sleep` if only sleep is needed. Use `--grant fs.read_dir:content` to list immediate children and `--grant fs.read:content` to read files in that directory. Add `--grant fs.create_dir:dist --grant fs.write:dist` to create an output directory and write its files. Paths start at the working directory. For `Env` or `Log`, supply a local implementation or bind a handler in the [SDK](sdk.md#answering-an-operation). The host chooses which files and environment names an implementation can see. For a test, install a local implementation with `with` to supply a reproducible answer.
+
+Use `--grant fs.rename:dist` to publish a staged file. Both names must be immediate children of `dist`. The destination can be absent or an existing regular file, which is replaced. To remove an obsolete file, grant `fs.remove_file:dist` and call `fs::remove_file("dist/old.html")`. Grant `fs.remove_dir:dist` separately for `fs::remove_dir("dist/empty")`. Directory removal never recurses. These calls return `Result<Unit, fs::IoError>`. Check `error.code` for a particular condition such as `"ENOENT"` (missing) or `"ENOTEMPTY"` (children remain). A missing grant stops execution before the file operation.
 
 ## Data and host interop
 

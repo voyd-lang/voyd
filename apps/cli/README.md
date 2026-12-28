@@ -112,6 +112,9 @@ Repeat `--grant` once per selection. Each selector corresponds to an SDK grant.
 | `fs.read:content` | Read regular files directly inside `content`. |
 | `fs.create_dir:dist` | Create `dist` if absent. Its parent must exist. |
 | `fs.write:dist` | Create or overwrite regular files directly inside `dist`. |
+| `fs.remove_file:dist` | Remove a regular file directly inside `dist`. |
+| `fs.remove_dir:dist` | Remove an empty directory directly inside `dist`. |
+| `fs.rename:dist` | Move a regular file between two direct child names of `dist`, replacing an existing regular file. |
 | `external:example:catalog/items@1::count` | One method with an empty capability row. |
 | `adapter:example:catalog/items@1` | The interface's methods with empty capability rows. |
 
@@ -130,11 +133,13 @@ node ../../apps/cli/bin/vt.js run main.voyd \
 
 Expect `{"$variant":"Ok","value":2}` and open `dist/index.html` and `dist/about.html`. The placeholder renderer counts the UTF-8 bytes of each Markdown file, including frontmatter. Rerunning overwrites matching pages and leaves other files alone. Add `--runtime native` on Unix to run with Wasmtime.
 
-Use one working-directory-relative directory per operation, including in a JSON grants file. Use slash-separated components like `site/content`. Omit the trailing slash in grants. Directory calls accept either `content` or `content/`. Absolute paths, empty components, `.`, `..`, backslashes, colons and NUL are rejected. Each grant covers exactly the named directory or its direct files. These grants cannot be delegated to an adapter or used as HTTP request grants.
+Use one working-directory-relative directory per operation, including in a JSON grants file. Use slash-separated components like `site/content`. Omit the trailing slash in grants. Directory calls accept either `content` or `content/`. Absolute paths, empty components, `.`, `..`, backslashes, colons and NUL are rejected. Each grant covers the named directory or immediate children as specified in the table. These grants cannot be delegated to an adapter or used as HTTP request grants.
 
 A missing grant stops the program at the operation. With a grant, the call returns a Voyd `Result`. An out-of-scope path, a symlink in the path or a file with multiple hard links returns `EACCES`. Other errors include `ENOENT` for missing paths, `ENOTDIR` for a non-directory and `UTF8` for invalid text or entry names. Inspection checks the operation grant. The path is checked when the call runs.
 
-Use directories whose parents you trust. Node checks each component by path, so another process able to replace a directory during an operation could race that check. The Unix native host opens each component relative to an open parent directory with symlink following disabled.
+File changes are independently grantable. `fs::rename("dist/index.tmp", to: "dist/index.html")` requires only `--grant fs.rename:dist`. This permits replacement, so grant it only when overwriting is acceptable. Both names must be in scope, even if the destination does not exist. A successful same-directory rename publishes one file in a single OS operation. Moving directories, copying between roots and following links are unsupported. `fs::remove_dir("dist/empty")` accepts an optional trailing slash and returns `ENOTEMPTY` when children remain. It cannot delete the granted directory or recurse. Missing entries return `ENOENT`.
+
+The native Unix host opens each component relative to an open parent and uses `renameat` and `unlinkat`. Node starts one helper process on the first file operation of a run. It checks each directory's device and inode after changing its own working directory, then works on individual entry names. The CLI's working directory stays fixed. Both implementations reject links, multiply linked files and special files when checking file operands. Operations on directory entries never follow a substituted leaf symlink to its target. Use an output directory with a single writer. Checking an entry's kind and changing its name are separate system calls. A concurrent writer can replace an entry before the change, and publishing several files is not transactional.
 
 ## Grants files
 

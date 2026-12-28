@@ -332,9 +332,16 @@ for direct access to the continuation, source span and cancellation signal.
 generated schema. Use typed bindings for reusable policies. A suffix or a
 display label never dispatches a request. Duplicate grants fail at setup.
 
-The SDK exports `Input`, `Output`, `Env`, `Fs`, `Directories`, `Log` and `Time` descriptors.
+The SDK exports `Input`, `Output`, `Env`, `Fs`, `Directories`, `FileChanges`, `Log` and `Time` descriptors.
 Use `Directories.readDir(handler)` or `Directories.createDir(handler)` independently of `Fs.read(handler)` and `Fs.write(handler)`.
-They have no access to the host until bound. `grant.input(readLine)` treats
+Bind `FileChanges.removeFile(path => …)`, `FileChanges.removeDir(path => …)`
+and `FileChanges.rename((path, to) => …)` separately. These operations return
+`Ok` with the unit value `{}` or `Err` with an `IoError` containing `code`
+and `message`. An SDK handler defines its own path policy. Authorize both
+names before renaming, including when replacing an existing file. See
+[CLI grants](../../apps/cli/README.md#scoped-file-access) for the standard policy.
+
+Descriptors have no access to the host until bound. `grant.input(readLine)` treats
 `null` or `undefined` as end of input. `grant.time(systemClock)` supplies
 real time. Use `grant.time(createDeterministicRuntime())` for a host-driven
 clock. To supply only the wall clock, use `Time.systemNow(() => 123n)`.

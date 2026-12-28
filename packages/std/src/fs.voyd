@@ -1,5 +1,5 @@
 //! Fs handles file contents. Directories handles names and directory creation.
-//! The host chooses which paths to grant.
+//! FileChanges handles renaming and removal. The host chooses which paths to grant.
 
 /// A failed file operation. The host supplies a stable code and explanation.
 pub obj IoError { code: String, message: String }
@@ -56,3 +56,29 @@ pub fn read_dir(path: String): Directories -> Result<Array<DirEntry>, IoError>
 /// Ensure one directory exists. Its parent must already exist.
 pub fn create_dir(path: String): Directories -> Result<Unit, IoError>
   Directories::create_dir(path)
+
+/// File changes are independent of content and directory providers.
+/// Hosts can grant each operation separately.
+@capability(id: "voyd.std.fs.changes")
+pub trait FileChanges
+  @operation(id: "voyd.std.fs.remove_file")
+  fn remove_file(self, path: String) -> Result<Unit, IoError>
+
+  @operation(id: "voyd.std.fs.remove_dir")
+  fn remove_dir(self, path: String) -> Result<Unit, IoError>
+
+  @operation(id: "voyd.std.fs.rename")
+  fn rename(self, path: String, to: String) -> Result<Unit, IoError>
+
+/// Remove a regular file. Missing files return an error.
+pub fn remove_file(path: String): FileChanges -> Result<Unit, IoError>
+  FileChanges::remove_file(path)
+
+/// Remove one empty directory. Never removes descendants.
+pub fn remove_dir(path: String): FileChanges -> Result<Unit, IoError>
+  FileChanges::remove_dir(path)
+
+/// Move a regular file, replacing an existing regular file at the destination.
+/// The standard CLI grants both names within one directory.
+pub fn rename(path: String, { to: String }): FileChanges -> Result<Unit, IoError>
+  FileChanges::rename(path, to)

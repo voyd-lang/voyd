@@ -33,7 +33,7 @@ import type {
   Request as ScopeFile,
   Selection as FileSelection,
 } from "./policy.generated.js";
-import { filesystem } from "./filesystem.js";
+import { filesystemGrants } from "./filesystem.js";
 import { reportError } from "./diagnostics.js";
 
 type Binding = {
@@ -227,6 +227,7 @@ export async function withGrants<T>(
   let lines: Interface | undefined;
   let inputLines: AsyncIterator<string> | undefined;
   const io = {
+    filesystem: filesystemGrants(),
     read: async () => {
       lines ??= createInterface({ input: process.stdin, crlfDelay: Infinity });
       inputLines ??= lines[Symbol.asyncIterator]();
@@ -256,11 +257,16 @@ export async function withGrants<T>(
   try {
     return await execute(scope(plan.run, false), scope(plan.request, true));
   } finally {
+    io.filesystem.close();
     lines?.close();
   }
 }
 
-const inspectionIO: IO = { read: async () => undefined, write: () => {} };
+const inspectionIO: IO = {
+  filesystem: filesystemGrants(),
+  read: async () => undefined,
+  write: () => {},
+};
 
 /** Project a proposed policy into the SDK inspector without importing providers. */
 export function inspectionPolicy(scope: PlanScope): InspectionPolicy {
@@ -301,7 +307,11 @@ export function nativePolicy(plan: Plan, serve: boolean): PolicyFile {
   return { ...scope(plan.run), ...(serve && { request: scope(plan.request) }) };
 }
 
-type IO = { read(): Promise<string | undefined>; write(text: string): void };
+type IO = {
+  filesystem: ReturnType<typeof filesystemGrants>;
+  read(): Promise<string | undefined>;
+  write(text: string): void;
+};
 
 function authorize(
   { external, selection, portable }: Binding,
@@ -323,7 +333,7 @@ function standard(names: string[], io: IO) {
   const clock = grant.time(systemClock);
   return names.map((name) => {
     const [id, root] = name.split(":");
-    if (root) return filesystem(id, root);
+    if (root) return io.filesystem.grant(id, root);
     if (name === Output.write.contract.id) return grant.output(io.write);
     if (name === Input.readLine.contract.id) return grant.input(io.read);
     if (name === VxRenderer.render.contract.id) return vxRenderer();

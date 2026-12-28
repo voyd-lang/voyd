@@ -1,66 +1,98 @@
-import { constants, type Stats } from "node:fs";
-import { lstat, mkdir, open, readdir } from "node:fs/promises";
-import { isUtf8 } from "node:buffer";
-import { Directories, Fs } from "@voyd-lang/sdk/grants";
+import { fork } from "node:child_process";
+import { Directories, FileChanges, Fs } from "@voyd-lang/sdk/grants";
+import type { Request, Response } from "./filesystem-worker.js";
 
-/** Bind exactly one operation, without touching the directory during inspection. */
-export function filesystem(id: string, root: string) {
-  if (!validDirectory(root)) throw new Error("Invalid grant directory");
-  switch (id) {
-    case Directories.readDir.contract.id:
-      return Directories.readDir((path) =>
-        attempt(path, async () => {
-          await directory(root, path);
-          const entries = await readdir(root, {
-            withFileTypes: true,
-            encoding: "buffer",
-          });
-          return entries
-            .sort((a, b) => a.name.compare(b.name))
-            .map((entry) => {
-              if (!isUtf8(entry.name)) fail("UTF8");
-              return {
-                name: entry.name.toString(),
-                is_file: entry.isFile(),
-                is_dir: entry.isDirectory(),
-              };
-            });
-        }),
-      );
-    case Directories.createDir.contract.id:
-      return Directories.createDir((path) =>
-        attempt(path, async () => {
-          await directory(root, path, true);
-          return {};
-        }),
-      );
-    case Fs.read.contract.id:
-      return Fs.read((path) =>
-        attempt(path, async () => {
-          const file = await child(root, path, false);
-          try {
-            return new Uint8Array(await file.readFile());
-          } finally {
-            await file.close();
-          }
-        }),
-      );
-    case Fs.write.contract.id:
-      return Fs.write((path, bytes) =>
-        attempt(path, async () => {
-          const file = await child(root, path, true);
-          try {
-            // Never truncate before checking the opened file.
-            await file.truncate();
-            await file.writeFile(bytes);
-            return {};
-          } finally {
-            await file.close();
-          }
-        }),
-      );
-    default:
-      throw new Error("Unknown filesystem grant " + id);
+type Entry = { name: string; is_file: boolean; is_dir: boolean };
+type Unit = Record<string, never>;
+
+/** One lazy filesystem worker per grant set. Inspection performs no I/O. */
+export function filesystemGrants() {
+  let worker: ReturnType<typeof connect> | undefined;
+
+  return { grant, close: () => worker?.close() };
+
+  function grant(id: string, root: string) {
+    if (!validDirectory(root)) throw new Error("Invalid grant directory");
+
+    function child(path: string) {
+      const name = path.slice(root.length + 1);
+      if (!path.startsWith(root + "/") || !component(name)) fail("EACCES");
+      return name;
+    }
+
+    async function run<T = Unit>(path: string, request: () => Request) {
+      try {
+        const input = request();
+        worker ??= connect();
+        const reply = await worker.send(input);
+        if ("code" in reply) fail(reply.code);
+        return { $variant: "Ok" as const, value: reply.value as T };
+      } catch (error) {
+        const reason = (error as NodeJS.ErrnoException).code;
+        const code =
+          reason === "ELOOP" || reason === "EPERM"
+            ? "EACCES"
+            : (reason ?? "EIO");
+        return {
+          $variant: "Err" as const,
+          error: {
+            code,
+            message: (messages[code] ?? "I/O error") + ": " + path,
+          },
+        };
+      }
+    }
+
+    function directory(path: string, op: "list" | "create"): Request {
+      if (path !== root && path !== root + "/") fail("EACCES");
+      return { op, root };
+    }
+
+    switch (id) {
+      case Directories.readDir.contract.id:
+        return Directories.readDir((path) =>
+          run<Entry[]>(path, () => directory(path, "list")),
+        );
+      case Directories.createDir.contract.id:
+        return Directories.createDir((path) =>
+          run(path, () => directory(path, "create")),
+        );
+      case Fs.read.contract.id:
+        return Fs.read((path) =>
+          run<Uint8Array>(path, () => ({
+            op: "read",
+            root,
+            name: child(path),
+          })),
+        );
+      case Fs.write.contract.id:
+        return Fs.write((path, bytes) =>
+          run(path, () => ({ op: "write", root, name: child(path), bytes })),
+        );
+      case FileChanges.removeFile.contract.id:
+        return FileChanges.removeFile((path) =>
+          run(path, () => ({ op: "remove_file", root, name: child(path) })),
+        );
+      case FileChanges.removeDir.contract.id:
+        return FileChanges.removeDir((path) =>
+          run(path, () => ({
+            op: "remove_dir",
+            root,
+            name: child(path.replace(/\/$/, "")),
+          })),
+        );
+      case FileChanges.rename.contract.id:
+        return FileChanges.rename((path, to) =>
+          run(path, () => ({
+            op: "rename",
+            root,
+            name: child(path),
+            to: child(to),
+          })),
+        );
+      default:
+        throw new Error("Unknown filesystem grant " + id);
+    }
   }
 }
 
@@ -81,71 +113,40 @@ function component(name: string) {
   );
 }
 
-async function directory(root: string, path: string, create = false) {
-  if (path !== root && path !== root + "/") fail("EACCES");
-  let current = "";
-  for (const name of root.split("/")) {
-    current = current ? current + "/" + name : name;
-    if (create && current === root) {
-      try {
-        await mkdir(current);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      }
-    }
-    const info = await lstat(current);
-    if (info.isSymbolicLink()) fail("EACCES");
-    if (!info.isDirectory()) fail("ENOTDIR");
+// The worker processes requests synchronously in IPC order. A failed
+// request is never retried automatically, even on worker disconnection.
+function connect() {
+  const module = import.meta.url.endsWith(".ts")
+    ? "./filesystem-worker.ts"
+    : "./filesystem-worker.js";
+  const worker = fork(new URL(module, import.meta.url), {
+    execArgv: [],
+    serialization: "advanced",
+    stdio: ["ignore", "ignore", "inherit", "ipc"],
+  });
+  const waiting: Array<(value: Response) => void> = [];
+  worker.on("message", (reply: Response) => waiting.shift()?.(reply));
+  function failPending() {
+    for (const resolve of waiting.splice(0)) resolve({ code: "EIO" });
   }
-}
-
-function regular(info: Stats) {
-  if (info.isDirectory()) fail("EISDIR");
-  if (!info.isFile() || info.nlink !== 1) fail("EACCES");
-}
-
-async function child(root: string, path: string, write: boolean) {
-  if (!path.startsWith(root + "/") || !component(path.slice(root.length + 1)))
-    fail("EACCES");
-  await directory(root, root);
-  try {
-    regular(await lstat(path));
-  } catch (error) {
-    if (!write || (error as NodeJS.ErrnoException).code !== "ENOENT")
-      throw error;
-  }
-  const mode = write
-    ? constants.O_WRONLY | constants.O_CREAT
-    : constants.O_RDONLY;
-  const file = await open(
-    path,
-    mode | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-  );
-  try {
-    regular(await file.stat());
-    return file;
-  } catch (error) {
-    await file.close();
-    throw error;
-  }
+  worker.on("error", failPending);
+  worker.once("disconnect", failPending);
+  return {
+    send(input: Request) {
+      return new Promise<Response>((resolve) => {
+        if (!worker.connected) return resolve({ code: "EIO" });
+        waiting.push(resolve);
+        worker.send(input);
+      });
+    },
+    close() {
+      if (worker.connected) worker.disconnect();
+    },
+  };
 }
 
 function fail(code: string): never {
   throw Object.assign(new Error(code), { code });
-}
-
-async function attempt<T>(path: string, run: () => Promise<T>) {
-  try {
-    return { $variant: "Ok" as const, value: await run() };
-  } catch (error) {
-    const reason = (error as NodeJS.ErrnoException).code;
-    const code =
-      reason === "ELOOP" || reason === "EPERM" ? "EACCES" : (reason ?? "EIO");
-    return {
-      $variant: "Err" as const,
-      error: { code, message: (messages[code] ?? "I/O error") + ": " + path },
-    };
-  }
 }
 
 const messages: Record<string, string> = {
@@ -155,5 +156,6 @@ const messages: Record<string, string> = {
   EACCES: "Access denied",
   ENOTDIR: "Expected a directory",
   EISDIR: "Expected a regular file",
+  ENOTEMPTY: "Directory is not empty",
   UTF8: "Directory contains a non-UTF-8 name",
 };

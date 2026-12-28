@@ -140,6 +140,27 @@ export const standardGrants: readonly StandardGrant[] = [
     directory: true,
   },
   {
+    id: "voyd.std.fs.remove_file",
+    names: ["fs.remove_file", "voyd.std.fs.remove_file"],
+    operations: ["voyd.std.fs.remove_file"],
+    request: false,
+    directory: true,
+  },
+  {
+    id: "voyd.std.fs.remove_dir",
+    names: ["fs.remove_dir", "voyd.std.fs.remove_dir"],
+    operations: ["voyd.std.fs.remove_dir"],
+    request: false,
+    directory: true,
+  },
+  {
+    id: "voyd.std.fs.rename",
+    names: ["fs.rename", "voyd.std.fs.rename"],
+    operations: ["voyd.std.fs.rename"],
+    request: false,
+    directory: true,
+  },
+  {
     id: "voyd.std.time.sleep",
     names: ["time.sleep", "voyd.std.time.sleep"],
     operations: ["voyd.std.time.sleep"],
