@@ -1,5 +1,11 @@
-//! Typed HTML views. An event stores one value of the application's message type.
-//! The host can render the same value to HTML or reconcile it with a live DOM.
+//! Build typed HTML views and render them as a string or update a live DOM.
+//!
+//! ## Msg
+//!
+//! `Msg` is the type parameter for messages your view sends to your app.
+//! You choose the type. For example, if your view returns `Html<Action>`,
+//! a button can send `Action::Save {}` through `on_click`. The app's
+//! `update` function receives that value when the user clicks the button.
 
 use std::json
 
