@@ -303,6 +303,33 @@ let other: Point = coordinates    // error, a structural value has no Point iden
 
 A `Point` satisfies `XY` wherever its fields are [visible](#visibility-and-exports). A second object declaration with the same fields defines a distinct type. An alias such as `type Pixel = Point` still denotes `Point`. Objects have no base class or universal `Object` supertype. Embed a value in a field to reuse its data. [Traits](#traits) let types share behavior.
 
+### Type spread
+
+Use `{ ...Page }` to describe the fields of a `Page` without requiring callers to construct one. In the parameter below, `...Page` copies field declarations. In the function body, `Page { ...page }` initializes the object directly from those fields.
+
+<!-- example: records.voyd#type-spread -->
+```voyd
+obj Page { file: String, title: String, body: String }
+type Draft = { ...Page, body?: String }
+
+fn add_page({ ~to pages: Array<Page>, page: { ...Page } }) -> void
+  pages.push(Page { ...page })
+
+test "type spread"
+  let draft: Draft = { file: "index.html", title: "Home" }
+  var pages = Array<Page>()
+  add_page(to: ~pages, page: { ...draft, body: "Welcome" })
+  assert(pages.at(0).body == "Welcome")
+```
+
+A type spread copies the fields visible where you write it. You can spread an object, a structural type or an intersection of these types. For a generic object like `Parcel<String>`, the copied fields use the supplied type arguments. You can also define a reusable alias with `type Fields<T> = { ...T }` and write `Fields<Page>`.
+
+The result is structural. Each field keeps its type and optionality, so a field whose type is another object still requires that object.
+
+Read the entries from left to right. When a name occurs in a spread and another entry, the last entry supplies the field's type and optionality. Here `body?: String` makes the draft's body optional. Two explicitly written fields with the same name are still an error.
+
+Use `&` when both requirements must hold. For example, `Page & { body?: String }` keeps the `Page` requirement and conflicts with its required `body` field. A spread can replace that field in a new structural type.
+
 ### Generic types
 
 A **type parameter** stands for a type chosen when you use the declaration. Declare it in angle brackets after the name. The same parameter denotes the same type throughout that use.
