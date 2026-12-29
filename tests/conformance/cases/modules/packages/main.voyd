@@ -79,3 +79,10 @@ pub fn spread() -> i32
   let combined = { secret: 42, ...narrow }
   assert(combined.id == 7)
   combined.secret
+
+type PublicFields = { ...src::records::Hidden }
+
+pub fn type_spread() -> i32
+  let projected: PublicFields = hidden()
+  let input: PublicFields = { id: 35 }
+  input.id + projected.id
