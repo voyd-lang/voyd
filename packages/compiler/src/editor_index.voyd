@@ -102,7 +102,7 @@ pub fn editor_index(loaded: LoadedGraph, update: Update, { delta: bool, changes:
       let scan = needs_tokens(declarations)
       if not send and not scan:
         continue
-      let tokens = if scan: lex(input).tokens else: Array<Token>()
+      let tokens = if scan: lex(input, recover: true).tokens else: Array<Token>()
       if not trusted and not delta and scan:
         sites.tokens[input.file] = tokens
       for d in declarations:

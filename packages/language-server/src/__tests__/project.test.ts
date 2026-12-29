@@ -655,6 +655,64 @@ pub fn main() -> String = Msg::saved()`;
     });
   });
 
+  it("completes a loop binding in an unfinished condition and checks the surrounding code", () => {
+    const source = [
+      "/// 📁",
+      "use std::fs::DirEntry",
+      "fn scan(dir: Array<DirEntry>) -> i32",
+      "  for entry in dir:",
+      "    if entry.is_file and entry.is",
+      '  "wrong result"',
+      "fn other() -> bool = 42",
+    ].join("\r\n");
+    const { at, analysis, doc } = project(source);
+    const cursor = source.lastIndexOf("entry.is") + "entry.is".length;
+    expect(completionsAtPosition(at(cursor))).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ label: "is_dir", detail: "is_dir: bool" }),
+        expect.objectContaining({ label: "is_file", detail: "is_file: bool" }),
+      ]),
+    );
+    expect(
+      analysis.diagnosticsByUri
+        .get(uri)
+        ?.map((d) => [d.code, doc.getText(d.range)]),
+    ).toEqual([
+      ["parse", "is"],
+      ["type", '"wrong result"'],
+      ["type", "42"],
+    ]);
+  });
+
+  it("keeps imported members and later diagnostics across broken declarations and repairs", () => {
+    const workspace = new Workspace();
+    workspace.update(toFileUri(model), library);
+    const valid = [
+      "use src::model::Profile",
+      "fn count() -> i32 = 1",
+      "fn show(p: Profile) -> Optional<String> = p.nickname",
+      "fn flag() -> bool = true",
+    ].join("\n");
+    workspace.update(uri, valid);
+    expect(workspace.project(uri).diagnostics).toEqual([]);
+    for (const broken of ["(", '"unfinished']) {
+      const source = valid.replace("= 1", "= " + broken).replace("true", "42");
+      workspace.update(uri, source);
+      const analysis = workspace.project(uri);
+      const doc = analysis.documents.get(entryPath)!;
+      const position = doc.positionAt(source.indexOf("nickname") + 2);
+      expect(completionsAtPosition({ analysis, uri, position })).toMatchObject([
+        { label: "nickname" },
+      ]);
+      expect(analysis.diagnosticsByUri.get(uri)).toMatchObject([
+        { code: "parse" },
+        { code: "type", range: { start: { line: 3 } } },
+      ]);
+    }
+    workspace.update(uri, valid);
+    expect(workspace.project(uri).diagnostics).toEqual([]);
+  });
+
   it("keeps hover and definition available while a member is being typed", () => {
     const code =
       "type Request = { query: { page?: i32 } }\nfn show(req: Request) = req.query.";
@@ -761,6 +819,44 @@ pub fn main() -> String = Msg::saved()`;
     const items = completionsAtPosition({ analysis, uri, position });
     expect(items.map((item) => item.label)).toEqual(["measure"]);
     expect(items[0]?.detail).toContain("fn length");
+  });
+
+  it("completes installed packages and their re-exports in partial and grouped imports", () => {
+    const dir = root + "/node_modules/@voyd-lang/markdown/src";
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      dir + "/pkg.voyd",
+      "pub use self::view::{markdown, parse as parse_frontmatter}",
+    );
+    writeFileSync(
+      dir + "/view.voyd",
+      "pub fn markdown() = void\npub fn parse() = void\npub fn parse_hidden() = void",
+    );
+    const items = (before: string, after = "", triggerCharacter?: string) =>
+      completionsAtPosition({
+        ...project(before + after).at(before.length),
+        triggerCharacter,
+      });
+    expect(items("use pkg::mar")).toMatchObject([{ label: "markdown" }]);
+    for (const head of [
+      "use pkg::markdown::parse_fron",
+      "use pkg::markdown::{ markdown, parse_fron",
+      "pub use pkg::markdown::{\n  markdown as render,\n  parse_fron",
+    ]) {
+      expect(items(head, head.includes("{") ? " }" : "")).toMatchObject([
+        {
+          label: "parse_frontmatter",
+          detail: expect.stringContaining("fn parse("),
+        },
+      ]);
+    }
+    expect(items("use pkg::markdown::{markdown,", "", ",")).toMatchObject([
+      { label: "parse_frontmatter" },
+    ]);
+    expect(
+      items("use src::{model::{", "}}", "{").map((item) => item.label),
+    ).toContain("twice");
+    expect(items("fn call() = other(1,", "", ",")).toEqual([]);
   });
 
   it("suggests unsaved source modules and manifests without ambiguous module paths", () => {

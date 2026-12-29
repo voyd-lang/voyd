@@ -131,8 +131,8 @@ pub fn checked_analysis(~w: World, api: Interfaces, {
       recovery.types.diagnostics = []
       check_templates(~recovery, verified, only: issue.span)
       w.trace.rows = recovery.trace.rows
-  // Restore deferred import errors before warnings, reachability or cache publication.
-  var issues = w.types.graph.import_errors
+  // Restore deferred errors before warnings, reachability or cache publication.
+  var issues = w.types.graph.deferred_errors
   if not issues.is_empty():
     issues.extend(w.types.diagnostics)
     w.types.diagnostics = issues
@@ -531,7 +531,10 @@ fn lower(~w: World, ~b: Body, { e: Expr, want: String, discard: bool, defer: boo
     Handler: misplaced(~w.types, e)
     Loan: misplaced(~w.types, e)
     Each: misplaced(~w.types, e)
-    Missing: misplaced(~w.types, e)
+    Missing:
+      // A discarded editor hole must not terminate the block. A missing
+      // result has no value against which to check the expected type.
+      if not w.trace.enabled: misplaced(~w.types, e) else: if discard: unit(span) else: dead(span)
     Variant: misplaced(~w.types, e)
     Variants: misplaced(~w.types, e)
 

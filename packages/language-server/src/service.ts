@@ -43,7 +43,7 @@ export function startServer(connection: Connection) {
       referencesProvider: true,
       hoverProvider: true,
       documentSymbolProvider: true,
-      completionProvider: { triggerCharacters: [".", ":", "<", "/"] },
+      completionProvider: { triggerCharacters: [".", ":", "<", "/", "{", ","] },
       renameProvider: { prepareProvider: true },
       codeActionProvider: {
         codeActionKinds: [

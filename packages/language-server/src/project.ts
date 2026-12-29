@@ -13,6 +13,7 @@ import {
   createPackageResolver,
   createSourceReader,
   detectSrcRootForPath,
+  packageNames,
 } from "@voyd-lang/lib/resolve-package.js";
 import {
   DiagnosticSeverity,
@@ -49,6 +50,7 @@ export type ProjectAnalysis = Pick<
   byDeclaration: ReadonlyMap<string, Definition>;
   openDocuments: ReadonlyMap<string, string>;
   readSource: (file: string) => string | undefined;
+  packageNames: (prefix: string) => string[];
   isEditable: (file: string) => boolean;
   withSources: (
     updates: ReadonlyMap<string, string>,
@@ -120,6 +122,8 @@ export function analyzeProject(options: ProjectOptions): ProjectAnalysis {
     openDocuments,
     documents,
     readSource,
+    packageNames: (prefix) =>
+      packageNames({ sourceRoot, pkgDirs: options.roots?.pkgDirs, prefix }),
     definitions,
     references,
     inferredEffects,

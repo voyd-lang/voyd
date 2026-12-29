@@ -4,7 +4,7 @@ use src::source::{ Span, through }
 
 pub obj Cursor {
   tokens: Array<Token>, pos: i32, split: i32, diagnostics: Array<Issue>, depth: i32,
-  positional: Array<String>, template: bool, all_fields: bool
+  positional: Array<String>, template: bool, all_fields: bool, recover: bool
 }
 
 pub fn look(p: Cursor, by: i32) -> Token
@@ -54,6 +54,18 @@ pub fn advance(~p: Cursor) -> Token
   else:
     p.pos += 1
   item
+
+// Skip the failed head's indented layout. During editor recovery rewind
+// first, since a list may have consumed part of the next statement.
+pub fn synchronize(~p: Cursor, start: i32) -> void
+  let first = p.tokens.at(start)
+  p.diagnostics = []
+  p.split = -1
+  p.positional = []
+  if p.recover:
+    p.pos = start + 1
+  while not done(p) and (current(p).line == first.line or current(p).indent > first.indent or not newline(p)):
+    p.pos += 1
 
 pub fn eat(~p: Cursor, value: String) -> bool
   if not at(p, value):
