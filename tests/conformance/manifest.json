@@ -2988,13 +2988,13 @@
       "cases": [
         {
           "id": "modules.shadowed-optional.rejected",
-          "title": "the fallback operator requires the standard Optional type",
+          "title": "the fallback operator rejects a locally defined Optional",
           "expect": {
             "kind": "diagnostic",
             "code": "type",
             "at": "item ?? 42",
             "exact": true,
-            "mentions": ["Optional"]
+            "mentions": ["Optional", "Result"]
           }
         }
       ]
@@ -3233,6 +3233,15 @@
           "expect": {
             "kind": "equals",
             "value": 122
+          }
+        },
+        {
+          "id": "runtime.calls.result-fallback",
+          "title": "?? evaluates a Result once and evaluates its contextually typed fallback only on Err",
+          "entryName": "result_fallback",
+          "expect": {
+            "kind": "equals",
+            "value": 42
           }
         },
         {
@@ -3489,6 +3498,33 @@
           "expect": {
             "kind": "equals",
             "value": 7
+          }
+        },
+        {
+          "id": "runtime.inference.empty-array-peers",
+          "title": "empty arrays take their element type from sibling match arms, if branches and array entries in either order",
+          "entryName": "empty_array_peers",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.inference.empty-array-context",
+          "title": "returns, nested literals, comparisons and calls can supply the element type of an empty array",
+          "entryName": "empty_array_context",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.inference.contextual-literals",
+          "title": "numeric and array literals use scoped peers before defaulting or checking integer bounds",
+          "entryName": "contextual_literals",
+          "expect": {
+            "kind": "equals",
+            "value": 42
           }
         },
         {
@@ -5872,6 +5908,23 @@
             "at": "Dict<Holder, i32>()",
             "code": "type",
             "mentions": ["Holder"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.empty-array-branches",
+      "entry": "cases/typing/empty-array-branches.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.empty-array-branches.rejected",
+          "title": "empty branches alone cannot determine an array element type",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "if true: [] else: []",
+            "mentions": ["element type"]
           }
         }
       ]

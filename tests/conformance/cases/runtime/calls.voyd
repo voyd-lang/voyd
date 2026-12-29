@@ -51,6 +51,22 @@ pub fn evaluation_count() -> i32
   let next = make(~count)?.n ?? 0
   first * 100 + next * 10 + count
 
+fn read_values(~reads: i32) -> Result<Array<i32>, String>
+  reads += 1
+  if reads == 1: return Ok { value: [42] }
+  Err { error: "missing" }
+
+pub fn result_fallback() -> i32
+  var reads = 0
+  var fallbacks = 0
+  let first = read_values(~reads) ?? [update(~fallbacks)]
+  assert(reads == 1 and fallbacks == 0)
+  let second = read_values(~reads) ?? [update(~fallbacks)]
+  assert(reads == 2 and fallbacks == 9 and second == [9])
+  let empty = read_values(~reads) ?? []
+  assert(reads == 3 and empty.is_empty())
+  first.at(0)
+
 trait Project
   fn result(self, { x: i32, y: i32 }) -> i32
 
