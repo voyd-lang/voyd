@@ -130,5 +130,5 @@ pub use adapters::{Adapter, AdapterGrant, Adapters, Registry};
 mod driver;
 mod grants;
 mod tasks;
-pub use driver::{CleanupFailure, Context, InvalidInput, Primitives, Runtime, suppress};
+pub use driver::{CleanupFailure, Context, InvalidInput, Primitives, Runtime, VoydExit, suppress};
 pub use grants::{Action, Grants, StandardGrant, standard_grant};

@@ -2344,6 +2344,133 @@
       ]
     },
     {
+      "id": "effects.writers",
+      "entry": "cases/effects/writers.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.writers.buffer",
+          "title": "buffer handles share text and preserve snapshots without host effects",
+          "entryName": "buffer",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "effects.writers.failed",
+          "title": "printing forwards a writer error after formatting one complete line",
+          "entryName": "failed",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "effects.writers.streams",
+          "title": "default and explicit streams make distinct requests and logging stays structured",
+          "entryName": "streams",
+          "host": {
+            "effects": {
+              "Output::write": {
+                "action": "resume"
+              },
+              "Stderr::write": {
+                "action": "resume"
+              },
+              "Log::write": {
+                "action": "resume"
+              }
+            }
+          },
+          "interactions": [
+            {
+              "kind": "effect",
+              "label": "Output::write",
+              "args": [
+                "default\n"
+              ]
+            },
+            {
+              "kind": "effect",
+              "label": "Output::write",
+              "args": [
+                "out\n"
+              ]
+            },
+            {
+              "kind": "effect",
+              "label": "Stderr::write",
+              "args": [
+                "err\n"
+              ]
+            },
+            {
+              "kind": "effect",
+              "label": "Log::write",
+              "args": [
+                {
+                  "level": {
+                    "$variant": "Warning"
+                  },
+                  "message": "warning"
+                }
+              ]
+            }
+          ],
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.writers.stop",
+          "title": "exit abandons the continuation before delivering the host result",
+          "entryName": "stop",
+          "host": {
+            "effects": {
+              "Exit::exit": {
+                "action": "end",
+                "value": "stopped"
+              }
+            }
+          },
+          "interactions": [
+            {
+              "kind": "effect",
+              "label": "Exit::exit",
+              "args": [
+                2
+              ]
+            }
+          ],
+          "expect": {
+            "kind": "equals",
+            "value": "stopped"
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.writer-bound",
+      "entry": "cases/effects/writer-bound.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.writer-bound.rejected",
+          "title": "standard output cannot authorize a standard error writer",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "effect",
+            "at": "print(\"error\", to: stderr)",
+            "mentions": [
+              "Stderr"
+            ]
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.suspension",
       "entry": "cases/effects/suspension.voyd",
       "modes": ["debug", "optimized"],

@@ -286,7 +286,9 @@ def drive(step, result_type, artifact, case, trace, panics):
                 return response["value"]
             if response["action"] != "resume":
                 raise AssertionError(f"Unexpected effect response {response}")
-            if operation["result"] == "i32":
+            if operation["result"] == "void":
+                step("yield")  # Resume with the same null reference as a task yield.
+            elif operation["result"] == "i32":
                 step("resume", response["value"])
             else:
                 step("reply", pack(step, artifact, operation["result"], response["value"]))

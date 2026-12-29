@@ -1,15 +1,63 @@
-//! Text output requires a handler supplied by the application or host.
+//! Text destinations choose their own effects and write result.
 
-/// A stream of UTF-8 text.
+/// The standard output stream.
 @capability(id: "voyd.std.output")
 pub trait Output
   @operation(id: "voyd.std.output.write")
   fn write(self, text: String) -> void
 
-/// Write a line, including its final line feed.
-pub fn print(text: String): Output -> void
-  Output::write("${text}\n")
+/// The standard error stream, granted independently of Output.
+@capability(id: "voyd.std.stderr")
+pub trait Stderr
+  @operation(id: "voyd.std.stderr.write")
+  fn write(self, text: String) -> void
 
-/// Write a borrowed span of text as one complete line.
+/// Write one chunk without a newline. A fallible writer can return Result<Unit, E>.
+pub trait Writer<R>
+  fn write(self, text: String): (open) -> R
+
+  fn write(self, text: StringSlice): (open) -> R
+    self.Writer<R>::write(text.to_string())
+
+pub obj StdoutWriter {}
+pub let stdout = StdoutWriter {}
+
+impl Writer<void> for StdoutWriter
+  fn write(self, text: String): Output -> void
+    Output::write(text)
+
+pub obj StderrWriter {}
+pub let stderr = StderrWriter {}
+
+impl Writer<void> for StderrWriter
+  fn write(self, text: String): Stderr -> void
+    Stderr::write(text)
+
+/// A shared UTF-8 buffer. Copies append to the same storage.
+pub obj StringBuffer { priv bytes: Ref<ByteBuffer> }
+
+impl StringBuffer
+  fn init() -> StringBuffer
+    StringBuffer { bytes: Ref(ByteBuffer()) }
+
+  /// Return a stable snapshot of all text written so far.
+  fn to_string(self) -> String
+    from_utf8(self.bytes.get().as_bytes()) ?? panic("Invalid UTF-8 in StringBuffer")
+
+impl Writer<void> for StringBuffer
+  fn write(self, text: String) -> void
+    self.bytes.update((~bytes) => bytes.extend(text.to_bytes()))
+
+/// Append one line feed and return the destination's write result.
+pub fn print<R, W: Writer<R>>(text: String, { to: W }): (open) -> R
+  to.Writer<R>::write("${text}\n")
+
+pub fn print<R, W: Writer<R>>(text: StringSlice, { to: W }): (open) -> R
+  print(text.to_string(), to: to)
+
+/// The default destination is standard output.
+pub fn print(text: String): Output -> void
+  print(text, to: stdout)
+
 pub fn print(text: StringSlice): Output -> void
-  print(text.to_string())
+  print(text, to: stdout)

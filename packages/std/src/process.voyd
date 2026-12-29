@@ -1,0 +1,13 @@
+//! Intentional termination of the current program invocation.
+
+/// Ask the host to terminate the run with a status, abandoning its continuations.
+@capability(id: "voyd.std.process")
+pub trait Exit
+  @operation(id: "voyd.std.process.exit")
+  resume fn exit(self, code: i32) -> void
+
+/// End the run after cooperative cancellation and cleanup.
+pub fn exit(code: i32): Exit -> never
+  Exit::exit(code)
+  // The host wire format has no never value. A handler must end the run.
+  panic("Exit handler resumed")

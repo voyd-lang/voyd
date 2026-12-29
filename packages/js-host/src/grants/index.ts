@@ -1,6 +1,6 @@
 import { adapter, external } from "./adapters.js";
 import { bindCapability, handler, operation } from "./operations.js";
-import { input, output, time } from "./standard.js";
+import { exit, input, output, stderr, time } from "./standard.js";
 import { Time } from "./standard.generated.js";
 import type { Clock } from "../runtime/clock.js";
 import type {
@@ -18,6 +18,8 @@ export const grant = Object.freeze({
   adapter,
   input,
   output,
+  stderr,
+  exit,
   time,
 });
 

@@ -12,6 +12,14 @@ export class ExecutionLimitError extends Error {
   }
 }
 
+/** Intentional termination, delivered after the run has unwound. */
+export class VoydExit extends Error {
+  readonly name = "VoydExit";
+  constructor(readonly code: number) {
+    super(`Voyd exited with status ${code}`);
+  }
+}
+
 export class VoydPanic extends Error {
   readonly name = "VoydPanic";
   readonly suppressed: unknown[] = [];

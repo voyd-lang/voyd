@@ -40,6 +40,32 @@
       }
     },
     {
+      "id": "voyd.std.stderr.write",
+      "effect": "voyd.std.stderr",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "void"
+      }
+    },
+    {
+      "id": "voyd.std.process.exit",
+      "effect": "voyd.std.process",
+      "mode": "resume",
+      "params": [
+        {
+          "kind": "i32"
+        }
+      ],
+      "result": {
+        "kind": "void"
+      }
+    },
+    {
       "id": "voyd.std.time.sleep",
       "effect": "voyd.std.time",
       "mode": "tail",
@@ -68,6 +94,51 @@
       "params": [],
       "result": {
         "kind": "i64"
+      }
+    },
+    {
+      "id": "voyd.std.log.write",
+      "effect": "voyd.std.log",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "record",
+          "fields": [
+            {
+              "name": "level",
+              "schema": {
+                "kind": "union",
+                "variants": [
+                  {
+                    "name": "Debug",
+                    "fields": []
+                  },
+                  {
+                    "name": "Info",
+                    "fields": []
+                  },
+                  {
+                    "name": "Warning",
+                    "fields": []
+                  },
+                  {
+                    "name": "Error",
+                    "fields": []
+                  }
+                ]
+              }
+            },
+            {
+              "name": "message",
+              "schema": {
+                "kind": "string"
+              }
+            }
+          ]
+        }
+      ],
+      "result": {
+        "kind": "void"
       }
     },
     {
@@ -367,6 +438,48 @@
         "voyd.std.output.write"
       ],
       "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.std.stderr.write",
+      "names": [
+        "stderr",
+        "stderr.write",
+        "voyd.std.stderr",
+        "voyd.std.stderr.write"
+      ],
+      "operations": [
+        "voyd.std.stderr.write"
+      ],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.std.log.write",
+      "names": [
+        "log",
+        "log.write",
+        "voyd.std.log",
+        "voyd.std.log.write"
+      ],
+      "operations": [
+        "voyd.std.log.write"
+      ],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.std.process.exit",
+      "names": [
+        "exit",
+        "process.exit",
+        "voyd.std.exit",
+        "voyd.std.process.exit"
+      ],
+      "operations": [
+        "voyd.std.process.exit"
+      ],
+      "request": false,
       "directory": false
     },
     {

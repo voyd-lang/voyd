@@ -78,7 +78,7 @@
   {
     "name": "standard names and upper limits",
     "policy": {
-      "grants": ["voyd.std.input", "output.write", "time"],
+      "grants": ["voyd.std.input", "output.write", "time", "stderr", "log", "exit"],
       "limits": {
         "timeoutMs": 2147483647,
         "maxTasks": 9007199254740991,
@@ -89,7 +89,10 @@
       "operations": [
         "voyd.std.input.read_line",
         "voyd.std.output.write",
-        "voyd.std.time"
+        "voyd.std.time",
+        "voyd.std.stderr.write",
+        "voyd.std.log.write",
+        "voyd.std.process.exit"
       ],
       "selections": [],
       "limits": {
@@ -700,6 +703,12 @@
         }
       }
     },
+    "expected": null
+  },
+  {
+    "name": "request exit",
+    "serve": true,
+    "policy": { "request": { "grants": ["voyd.std.process.exit"] } },
     "expected": null
   },
   {

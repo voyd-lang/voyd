@@ -31,3 +31,15 @@ pub fn warn(message: String): Log -> void
 /// Report an unsuccessful operation.
 pub fn error(message: String): Log -> void
   Log::write(Entry { level: Level::Error {}, message })
+
+pub fn debug(message: StringSlice): Log -> void
+  debug(message.to_string())
+
+pub fn info(message: StringSlice): Log -> void
+  info(message.to_string())
+
+pub fn warn(message: StringSlice): Log -> void
+  warn(message.to_string())
+
+pub fn error(message: StringSlice): Log -> void
+  error(message.to_string())

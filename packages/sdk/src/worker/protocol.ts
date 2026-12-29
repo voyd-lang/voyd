@@ -41,7 +41,9 @@ export type Request =
     }
   | { type: "external"; key: string; args: unknown[] }
   | { type: "yield" };
-export type Answer = { value: unknown; ending?: boolean } | { error: Failure };
+export type Answer =
+  | { value: unknown; ending?: boolean; exitCode?: number }
+  | { error: Failure };
 
 export type ToWorker =
   | Start

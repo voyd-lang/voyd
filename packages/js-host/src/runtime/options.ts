@@ -35,6 +35,8 @@ export type EffectControl = {
   resume(value?: unknown): unknown;
   tail(value?: unknown): unknown;
   end(value?: unknown): unknown;
+  /** Terminate the invocation independently of the entry return type. */
+  exit(code: number): unknown;
 };
 
 export type RunStats = {

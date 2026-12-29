@@ -334,12 +334,48 @@ for direct access to the continuation, source span and cancellation signal.
 generated schema. Use typed bindings for reusable policies. A suffix or a
 display label never dispatches a request. Duplicate grants fail at setup.
 
-The SDK exports `Input`, `Output`, `Env`, `Fs`, `Directories`, `Log` and `Time` descriptors.
+The SDK exports `Input`, `Output`, `Stderr`, `Exit`, `Env`, `Fs`, `Directories`, `Log` and `Time` descriptors.
 Use `Directories.readDir(handler)` or `Directories.createDir(handler)` independently of `Fs.read(handler)` and `Fs.write(handler)`.
 They have no access to the host until bound. `grant.input(readLine)` treats
 `null` or `undefined` as end of input. `grant.time(systemClock)` supplies
 real time. Use `grant.time(createDeterministicRuntime())` for a host-driven
 clock. To supply only the wall clock, use `Time.systemNow(() => 123n)`.
+
+### Handling diagnostics and exit
+
+Each stream takes its own callback. Use the typed `Log.write` binding to
+filter, format and route structured records yourself. For a compiled copy
+of the [diagnostics example](../../examples/diagnostics.voyd), this host
+collects direct diagnostics and errors in memory.
+
+```ts
+import { grant, Log, VoydExit } from "@voyd-lang/sdk";
+
+const diagnostics: string[] = [];
+try {
+  await program.run({
+    entryName: "invalid",
+    grants: [
+      grant.stderr(text => diagnostics.push(text)),
+      Log.write(({ level, message }) => {
+        if (level.$variant === "Error") diagnostics.push(message);
+      }),
+      grant.exit(),
+    ],
+  });
+} catch (error) {
+  if (!(error instanceof VoydExit)) throw error;
+  console.log(error.code); // 2
+}
+```
+
+`grant.exit()` rejects the run with `VoydExit` after cooperative cleanup,
+including in an isolated worker. The signed i32 code is independent of the
+entry's result type. The SDK never exits the embedding process. For a custom
+policy, return `control.exit(code)` from `grant.handler(Exit.exit, ...)`,
+or use `control.end(value)` to supply an ordinary entry result. The operation
+uses a resumable void wire signature. Resuming it violates the contract and
+the Voyd `exit` wrapper panics.
 
 ### Generate bindings from a Voyd contract
 
@@ -413,7 +449,7 @@ for package layout, platform implementations and component bindings.
 - `runManaged` returns an `outcome` promise, `cancel(reason)`, `stats()`
   and detached failures. Local cancellation is cooperative.
 - `limits.maxTasks` counts child and detached task creations across the run.
-  `limits.maxOutputBytes` counts UTF-8 bytes passed to standard output. The
+  `limits.maxOutputBytes` counts UTF-8 bytes in stdout, stderr and log messages before filtering. The
   write that would exceed the limit never reaches the handler.
 - `limits.timeoutMs` starts a fresh worker and sets a wall-clock deadline
   including startup. `isolation: "worker"` opts into a worker without a

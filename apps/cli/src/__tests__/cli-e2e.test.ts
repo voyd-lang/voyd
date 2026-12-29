@@ -342,6 +342,43 @@ pub fn carry(packet: Packet) -> Packet = packet
     expect(readFileSync(join(content, "index.md"), "utf8")).toBe("Hello");
   });
 
+  it("keeps text, structured logs and explicit process status independent", () => {
+    const file = join(repo, "examples/diagnostics.voyd");
+    const wasm = cli(["build", file]).stdout.trim();
+    const output = ["run", wasm, "--grant", "output"];
+    expect(cli(output, 1).stderr).toContain("--grant log");
+    const logs = [...output, "--grant", "log"];
+    expect(cli(logs)).toMatchObject({
+      stdout: "Ready\n",
+      stderr: "[info] Server started\n",
+    });
+    const invalid = [...logs, "--entry", "invalid"];
+    expect(cli(invalid, 1).stderr).toContain("--grant stderr");
+    const streams = [...invalid, "--grant", "stderr"];
+    expect(cli(streams, 1).stderr).toContain("--grant exit");
+    const allowed = [...streams, "--grant", "exit"];
+    const limited = cli(
+      [...allowed, "--log-level", "error", "--max-output-bytes", "20"],
+      1,
+    );
+    expect(limited.stderr).toContain("maxOutputBytes");
+    expect(limited.stderr).not.toContain("Invalid argument\n");
+    expect(cli([...allowed, "--log-level", "warn"], 2)).toMatchObject({
+      stdout: "",
+      stderr:
+        "[warn] Using defaults\nInvalid argument\n[error] Invalid configuration\n",
+    });
+    expect(
+      cli([...allowed, "--log-level", "error", "--timeout-ms", "5000"], 2),
+    ).toMatchObject({
+      stdout: "",
+      stderr: "Invalid argument\n[error] Invalid configuration\n",
+    });
+    expect(cli([...logs, "--log-level", "debug"]).stderr).toBe(
+      "[debug] Reading configuration\n[info] Server started\n",
+    );
+  });
+
   it("separates granted line I/O from machine-readable measurement output", () => {
     const file = join(cwd, "lines.voyd");
     writeFileSync(

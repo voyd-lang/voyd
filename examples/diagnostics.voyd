@@ -1,0 +1,16 @@
+// Run with --grant output --grant log --log-level debug.
+// For the failure path use --entry invalid --grant stderr --grant log --grant exit.
+use std::log
+
+pub fn main(): (output::Output, log::Log) -> void
+  log::debug("Reading configuration")
+  let buffer = StringBuffer()
+  print("Ready", to: buffer)
+  stdout.write(buffer.to_string())
+  log::info("Server started")
+
+pub fn invalid(): (output::Stderr, log::Log, process::Exit) -> void
+  log::warn("Using defaults")
+  print("Invalid argument", to: stderr)
+  log::error("Invalid configuration")
+  exit(2)
