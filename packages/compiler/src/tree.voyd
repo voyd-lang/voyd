@@ -18,7 +18,7 @@ pub fn node(kind: ExprKind, span: Span, {
 
 pub obj Parameter {
   name: String, label: String, ty: String, span: Span,
-  mutable: bool, optional: bool, visible: bool, initial: Expr, doc: String
+  mutable: bool, optional: bool, visible: bool, hidden: bool, initial: Expr, doc: String
 }
 
 pub fn find_attribute(decl: Decl, name: String) -> Optional<Attribute>
@@ -35,12 +35,16 @@ pub fn attribute(decl: Decl, name: String, { key: String = "id" }) -> String
     Some { value }: arg_value(value, key)
     None: ""
 
+pub obj TemplateHead {
+  target: DeclKind, variable: String, parameter: String, requirement: String, exposed: bool
+}
+
 pub obj Decl {
   kind: DeclKind, name: String, span: Span, name_span: Span, header: Span, module: String, doc: String,
   visible: bool, hidden: bool, owner: String, trait_name: String,
   generics: Generics, params: Array<Parameter>, result: String, result_names: Array<String>,
   params_end: i32, row: Array<String>, explicit_row: bool, mode: ContinuationMode,
-  body: Expr, attributes: Array<Attribute>
+  body: Expr, attributes: Array<Attribute>, members: Array<Decl>, template?: TemplateHead
 }
 
 pub obj Parsed { doc: String, declarations: Array<Decl>, diagnostics: Array<Issue>, no_prelude: bool }

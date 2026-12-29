@@ -42,6 +42,23 @@ const cli = (args: string[], expected = 0, input?: string) => {
 };
 
 describe(`${dist ? "built" : "source"} CLI`, () => {
+  it("prints derived methods with labels, explicit specialization and ordinary effects", () => {
+    const input = join(repo, "tests/conformance/cases/derivations/main.voyd");
+    const { stdout } = cli(["expand", input]);
+    expect(stdout).toContain("derived by src::library::Messages");
+    expect(stdout).toContain("fn delete(): Post<Msg> -> void");
+    expect(stdout).toContain(
+      "fn selected({ id: i32, title: String }): Post<Msg> -> void",
+    );
+    expect(stdout).toContain("post<Msg>(Msg::Selected { id, title })");
+    expect(stdout).toContain("title arg_1: String");
+    expect(stdout).toContain("build(id: id, title: arg_1, flag: flag)");
+    expect(stdout).toContain(
+      "impl<A: Debug, B: Debug, Phantom> Debug for Pair<A, B, Phantom>",
+    );
+    expect(stdout).not.toMatch(/\$params|\$args|::derive\d/);
+  });
+
   it("generates a capability-only package in one pass and detects stale grant bindings", () => {
     const input = join(cwd, "database.voyd");
     const out = join(cwd, "database.ts");

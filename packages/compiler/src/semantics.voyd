@@ -33,7 +33,7 @@ use src::interfaces::{ Interfaces, public_api }
 use src::joins::join_returns
 use src::keys::key_warnings
 use src::loops::{ loop_body, loop_exit }
-use src::modules::{ Graph, declarations, type_index }
+use src::modules::{ home, Graph, declarations, type_index }
 use src::names::{ base_name, has_base, numeric, row_spec, type_args, unsigned_type }
 use src::numbers::number_value
 use src::operations::declared_row
@@ -293,6 +293,23 @@ pub fn check_target(~w: World, id: FunctionId) -> String
       w.targets[index] = target
 
 fn check_body(~w: World, index: i32, { input: Target }) -> String
+  let before = w.types.diagnostics.len()
+  let result = check_function(~w, index, input: input)
+  if w.types.diagnostics.len() > before:
+    let graph = w.types.graph
+    match graph.scopes[input.decl.module]
+      Some { value }:
+        let template = graph.declarations.at(value.template)
+        let owner = graph.declarations.at(value.target)
+        let context = "Cannot derive " + template.name + " for " + owner.name + " in " + input.decl.name + ". "
+        for i in before..<w.types.diagnostics.len():
+          var issue = w.types.diagnostics.at(i)
+          issue.message = context + issue.message
+          w.types.diagnostics[i] = issue
+      None: void
+  result
+
+fn check_function(~w: World, index: i32, { input: Target }) -> String
   var target = input
   let d = target.decl
   target.state = 1
@@ -495,6 +512,7 @@ fn lower(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -> IR
     GroupField: misplaced(~w.types, e)
     Handler: misplaced(~w.types, e)
     Loan: misplaced(~w.types, e)
+    Each: misplaced(~w.types, e)
     Missing: misplaced(~w.types, e)
     Variant: misplaced(~w.types, e)
     Variants: misplaced(~w.types, e)
@@ -583,7 +601,7 @@ pub fn checked_field(~types: Types, value: IR, { name: String, span: Span, modul
     fail(~types, span, message: "No field " + name + " on " + type_text(value.ty))
     return dead(span)
   let field = info.fields.at(index)
-  if not field.visible and info.origin >= 0 and types.graph.declarations.at(info.origin).module != module:
+  if not field.visible and info.origin >= 0 and types.graph.declarations.at(info.origin).module != home(types.graph, module):
     fail(~types, span, code: DiagnosticCode::Access {}, message: "Field " + name + " is private")
   var ty = field.ty
   if field.optional:

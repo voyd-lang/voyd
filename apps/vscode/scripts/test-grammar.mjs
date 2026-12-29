@@ -88,6 +88,7 @@ hasScope(tokens, "Msg", "entity.name.type");
 hasScope(tokens, "open", "keyword.other.effect-row");
 hasScope(tokens, "read", "entity.name.function.call");
 hasScope(tokens, "each", "entity.name.function.call");
+hasScope(tokenize("each f in T.fields:"), "each", "keyword.control");
 hasScope(tokens, "then", "variable.other");
 hasScope(tokens, "'..'", "entity.name.function");
 hasScope(tokens, "café", "variable.other");

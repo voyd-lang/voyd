@@ -300,12 +300,14 @@ pub fn enqueue(~w: World, target: Target) -> FunctionId
   w.parents.push(w.current)
   w.targets.push(target)
   w.functions.push(FunctionView {
-    id, name: debug_name(d), exports: target.exports, span: d.span, params, locals: [],
+    id, name: debug_name(d, w.types.graph), exports: target.exports, span: d.span, params, locals: [],
     result: target.result, effects: [], suspending: false, body: unit(d.span)
   })
   function_id(index)
 
-fn debug_name(d: Decl) -> String
+fn debug_name(d: Decl, graph: src::modules::Graph) -> String
+  if graph.scopes.contains(d.module):
+    return src::modules::home(graph, d.module) + "::" + src::type_text::type_text(d.owner) + "::" + d.name
   var name = d.module
   if d.owner != "":
     name += "::" + d.owner

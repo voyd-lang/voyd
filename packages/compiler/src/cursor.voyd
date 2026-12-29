@@ -4,7 +4,7 @@ use src::source::{ Span, through }
 
 pub obj Cursor {
   tokens: Array<Token>, pos: i32, split: i32, diagnostics: Array<Issue>, depth: i32,
-  positional: Array<String>
+  positional: Array<String>, template: bool, all_fields: bool
 }
 
 pub fn look(p: Cursor, by: i32) -> Token

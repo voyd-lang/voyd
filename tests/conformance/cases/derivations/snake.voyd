@@ -1,0 +1,5 @@
+use src::library::Messages
+@derive(Messages)
+union Event
+  HTTPError { status: i32 }
+  HttpError

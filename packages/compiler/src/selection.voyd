@@ -6,7 +6,7 @@ use src::inference::infer_from
 use src::keys::derives
 use src::kinds::{ DeclKind, ExprKind, TypeKind }
 use src::method_symbols::method
-use src::modules::{ declarations, resolve, type_index }
+use src::modules::{ lexical, home, declarations, resolve, type_index }
 use src::names::{
   after, applied, base_name, bind_names, field_key, has_base, includes_type, integer_type,
   numeric, primitive, substitute, type_args
@@ -198,8 +198,10 @@ pub fn potential(types: Types, declaration: DeclarationId, {
     if not (graph.declarations.at(index).kind is DeclKind::Alias) and not has_origin(types, receiver, declaration: owner):
       return []
     let origin = graph.declarations.at(index).module
-    if decl.module != module and decl.module != origin and not graph.trusted.contains(decl.module) and qualifier == "":
-      if not graph.extensions.contains(module + " " + decl.module) and not has_name(["Eq", "Hash"], base_name(decl.trait_name)):
+    let defining = home(graph, decl.module)
+    let caller = lexical(graph, module)
+    if defining != caller and defining != origin and not graph.trusted.contains(decl.module) and qualifier == "":
+      if not graph.extensions.contains(caller + " " + defining) and not has_name(["Eq", "Hash"], base_name(decl.trait_name)):
         return []
   var evidence = Array<Equation>()
   var keys = Array<String>()
@@ -231,7 +233,7 @@ pub fn potential(types: Types, declaration: DeclarationId, {
     options.push(empty)
   for bindings in options:
     var rank = if decl.trait_name == "": 100 else: if blanket: 40 else: 70
-    if decl.module == module:
+    if home(graph, decl.module) == lexical(graph, module):
       rank += 20
     if not graph.trusted.contains(decl.module):
       rank += 5

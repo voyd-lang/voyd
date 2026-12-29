@@ -38,7 +38,7 @@ pub fn type_args(name: String) -> Array<String>
     i += 1
   inputs
 
-fn raw_args(name: String) -> Array<String>
+pub fn raw_args(name: String) -> Array<String>
   let data = name.to_bytes()
   if data.len() == 0 or data.at(data.len() - 1) != 62:
     return []
@@ -133,8 +133,11 @@ pub fn field_key(field: String) -> String
     if bytes.at(i) == 60:
       break
     if bytes.at(i) == 58:
+      // A label followed by an application-scoped type is encoded
+      // as "label:::Type". Keep the leading :: with the type.
       if i + 1 < bytes.len() and bytes.at(i + 1) == 58:
-        break
+        if i + 2 >= bytes.len() or bytes.at(i + 2) != 58:
+          break
       return part(field, start: 0, end: i)
     i += 1
   ""

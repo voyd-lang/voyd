@@ -7,11 +7,12 @@ use src::editor_bindings::{ Binding, Links, Reference, References, bindings, dec
 use src::editor_records::{ Records, StructuralField, empty_records, field_source, record_types }
 use src::editor_tokens::{ name_token, needs_tokens, variant_span }
 use src::elements::element_name
+use src::expanded_syntax::signature
 use src::incremental::Update
 use src::kinds::{ DeclKind, declaration_name }
 use src::lexer::{ Token, lex }
 use src::loader::LoadedGraph
-use src::modules::Graph
+use src::modules::{ Graph, home }
 use src::names::{ base_name, primitive }
 use src::observations::{ Choices, Inferred, InferredEffects, LocalInfo, Trace, members }
 use src::revisions::Revision
@@ -31,6 +32,7 @@ pub obj Sheet {
 }
 
 pub obj Entry {
+  generated: String,
   module: String, name: String, kind: String, span: Span, token: Span, header_end: i32,
   owner: String, visible: bool, doc: String, result: String,
   element: String, params: Array<Param>, target?: Span
@@ -70,6 +72,13 @@ pub fn editor_index(loaded: LoadedGraph, update: Update, { delta: bool, changes:
   var names = Dict<String, String>()
   for item in loaded.documents:
     names[item.value.document.input.file] = item.key
+  var generated = Dict<String, Array<Decl>>()
+  if not graph.scopes.is_empty():
+    for d in graph.declarations:
+      if d.kind is DeclKind::Function and graph.scopes.contains(d.module):
+        var methods = generated[d.span.file] ?? Array<Decl>()
+        methods.push(d)
+        generated[d.span.file] = methods
   for input in graph.sources:
     if delta and not changed.contains(input.file):
       continue
@@ -103,16 +112,21 @@ pub fn editor_index(loaded: LoadedGraph, update: Update, { delta: bool, changes:
             sheet.declarations.push(entry)
       if not send:
         continue
+      for d in generated[input.file] ?? Array<Decl>():
+        sheet.declarations.push(declaration(~sites, graph, d: d, tokens: tokens, collect: false))
     result.files.push(sheet)
   if delta:
     return result
   bindings(~links)
   result.bindings = links.bindings
   var refs = References { items: [], seen: Set<Span>() }
+  for entry in graph.scopes:
+    let scope = entry.value
+    link(~refs, scope.site, definition: graph.declarations.at(scope.template).name_span)
   result.locals = locals(~sites, trace, graph: graph)
   uses(~sites, ~refs, trace: trace)
   for d in graph.declarations:
-    if graph.trusted.contains(d.module):
+    if graph.trusted.contains(d.module) or graph.scopes.contains(d.module):
       continue
     let tokens = sites.tokens[d.span.file] ?? Array<Token>()
     if tokens.is_empty():
@@ -124,7 +138,8 @@ pub fn editor_index(loaded: LoadedGraph, update: Update, { delta: bool, changes:
     paths(~refs, links, tokens: tokens, d: d, span: span, parameters: sites.parameters)
   for i in 0..<choices.members.len():
     var item = choices.members.at(i)
-    item.declaration = sites.records.tokens[item.declaration] ?? item.declaration
+    if item.generated == "":
+      item.declaration = sites.records.tokens[item.declaration] ?? item.declaration
     choices.members[i] = item
   result.choices = choices
   result.references = refs.items
@@ -142,8 +157,15 @@ fn declaration(~sites: Sites, g: Graph, {
     d.kind is DeclKind::Module: d.header
     d.kind is DeclKind::Variant: variant_span(tokens, d.name_span)
     else: d.span
+  let generated = g.scopes.contains(d.module)
   var params = Array<Param>()
   for p in d.params:
+    if generated:
+      params.push(Param {
+        name: p.name, label: p.label, span: p.span, token: p.span, ty: type_text(p.ty),
+        doc: p.doc, visible: p.visible, optional: p.optional
+      })
+      continue
     let token = name_token(tokens, p.span, name: p.name)
     params.push(Param {
       name: p.name, label: p.label, span: p.span, token, ty: type_text(p.ty),
@@ -168,11 +190,13 @@ fn declaration(~sites: Sites, g: Graph, {
       target = Some { value: declaration }
       if collect and d.kind is DeclKind::Alias:
         sites.records.origins[d.name_span] = declaration
-  let owner = if d.kind is DeclKind::Trait: "" else: base_name(d.owner)
+  let owner = if d.kind is DeclKind::Trait | DeclKind::Derivation: "" else: base_name(d.owner)
   let result = if d.result == "" or primitive(d.result): d.result else: type_text(d.result)
   Entry {
-    kind: declaration_name(d.kind), name: d.name, module: d.module, span, token: d.name_span,
-    header_end: d.header.end, visible, owner, doc: d.doc, element: element_name(g, d),
+    generated: if generated: signature(d) else: "",
+    kind: declaration_name(d.kind), name: d.name, module: home(g, d.module), span, token: d.name_span,
+    header_end: d.header.end, visible, owner: if generated: src::names::after(owner, 2) else: owner,
+    doc: d.doc, element: element_name(g, d),
     result, params, target
   }
 
@@ -194,7 +218,7 @@ fn locals(~sites: Sites, trace: Trace, { graph: Graph }) -> Array<LocalInfo>
   // when the editor never visits its body. Prefer the checked parameter
   // above whenever the body supplied an instantiated type and scope.
   for d in graph.declarations:
-    if d.params.is_empty() or not (d.kind is DeclKind::Function | DeclKind::Requirement):
+    if graph.scopes.contains(d.module) or d.params.is_empty() or not (d.kind is DeclKind::Function | DeclKind::Requirement):
       continue
     for p in d.params:
       let token = sites.records.tokens[p.span] ?? origin("")
@@ -220,4 +244,4 @@ fn uses(~sites: Sites, ~refs: References, { trace: Trace }) -> void
       target = field_source(sites.records, trace, use_site: item, until: i)
     if target.file != "":
       sites.records.origins[item.span] = target
-      link(~refs, token, definition: sites.records.tokens[target] ?? target)
+      link(~refs, token, definition: if item.generated == "": sites.records.tokens[target] ?? target else: target, generated: item.generated)

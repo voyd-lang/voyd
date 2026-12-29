@@ -1,0 +1,141 @@
+use src::api::{ Debug, Describe, Post, Messages as Send, Eq }
+
+@derive(Eq, Debug)
+obj Note { id: i32, title: String }
+
+@derive(Send, Eq, Debug)
+union Msg
+  Delete
+  Edited { text: String }
+  Selected { id: i32, title: String }
+  ViewNote { note: Note }
+
+// Neither the library helper nor the generated payload should be captured.
+fn post<T>(message: T) -> void = panic("Wrong post")
+fn format(name: String, parts: Array<String>) -> String = "Wrong format"
+
+pub fn messages() -> bool
+  messages_text() == "Delete / Edited { text: \"Hello\" } / Selected { id: 42, title: \"Hello\" } / ViewNote { note: Note { id: 1, title: \"Nested\" } }"
+
+fn messages_text() -> String
+  let sent = Ref(Array<String>())
+  try
+    Msg::delete()
+    Msg::edited(text: "Hello")
+    Msg::selected(id: 42, title: "Hello")
+    Msg::view_note(note: Note { id: 1, title: "Nested" })
+  Post<Msg>::send(tail, message):
+    sent.update() do(~parts):
+      parts.push(message.debug())
+    tail()
+  sent.get().join(separator: " / ")
+
+pub fn equal() -> bool
+  let left = Note { id: 1, title: "x" }
+  let right = Note { id: 1, title: "y" }
+  let a: Msg = Msg::ViewNote { note: left }
+  let b: Msg = Msg::ViewNote { note: right }
+  let c: Msg = Msg::Delete {}
+  a == a and b != a and c == c and c != a and left != right and left.eq(other: left)
+
+@derive(Debug)
+obj Pair<A, B, Phantom> { first: A, second: B, priv secret: String }
+
+@derive(Debug)
+union Chain<X>
+  Next { head: X, tail: Chain<X> }
+  End
+
+@derive(Debug)
+obj Empty {}
+
+pub fn nested() -> bool
+  nested_text() == "Pair { first: Empty, second: Next { head: \"a\\\"b\", tail: End } }"
+
+fn nested_text() -> String
+  let chain: Chain<String> = Chain::Next<String> { head: "a\"b", tail: Chain::End<String> {} }
+  let pair = Pair<Empty, Chain<String>, fn() -> void> { first: Empty {}, second: chain, secret: "hidden" }
+  pair.debug()
+
+@derive(Debug)
+obj Item<T> { name?: T, data: Array<T> }
+
+pub fn optional() -> bool
+  optional_text() == "Item { name: Some(1), data: [2, 3] } / Item { name: None, data: [] }"
+
+fn optional_text() -> String
+  let x = Item<i32> { name: 1, data: [2, 3] }
+  let y = Item<i32> { data: [] }
+  x.debug() + " / " + y.debug()
+
+@derive(Count)
+obj Flags { a: bool, b: bool }
+
+derive Count for obj T
+  impl T
+    fn initial() -> i32 = 0
+    fn count(self) -> i32
+      var n = T::initial()
+      each f in T.fields:
+        let add = if self.$f: 1 else: 0
+        n += add
+      n
+
+pub fn equivalent() -> bool
+  let flags = Flags { a: true, b: false }
+  flags.count() == handwritten(flags)
+
+fn handwritten(flags: Flags) -> i32
+  let a = if flags.a: 1 else: 0
+  let b = if flags.b: 1 else: 0
+  a + b
+
+@derive(Describe)
+pub obj Labels<A, Phantom> { id: A, title: String, priv flag?: bool }
+
+pub fn metadata() -> bool
+  metadata_text() == "A, Phantom, pub id, pub title, priv flag? / 42 / written/local"
+
+fn metadata_text() -> String
+  let label = Labels<i32, bool> { id: 2, title: "hi" }
+  let id = Labels<i32, bool>::id(42)
+  let text = Labels<i32, bool>::forward(id: id, title: "written")
+  label.metadata() + " / ${id} / " + text
+
+@derive(Send)
+union Update<A>
+  Reset
+  Set { value?: A }
+  Apply { row: { note: Note, amount: A } }
+
+pub fn generic_messages() -> i32
+  let sum = Ref(0)
+  try
+    Update<i32>::reset()
+    Update<i32>::apply(row: { note: Note { id: 1, title: "x" }, amount: 2 })
+    Update<i32>::set(value: 39)
+    Update<i32>::set()
+  Post<Update<i32>>::send(tail, message):
+    if message is Apply:
+      sum.update() do(~n):
+        n += message.row.note.id + message.row.amount
+    if message is Set:
+      sum.update() do(~n):
+        n += message.value ?? 0
+    tail()
+  sum.get()
+
+trait Mark
+  fn mark(self) -> i32
+
+impl Mark for i32
+  fn mark(self) -> i32 = self
+
+@derive(Debug)
+obj Bounded<Debug: Mark, Private> { number: Debug, priv ignored: Private }
+
+pub fn bounds() -> bool
+  bounds_text() == "Bounded { number: 42 }"
+
+fn bounds_text() -> String
+  Bounded<i32, fn() -> i32> { number: 42, ignored: () => 1 }.debug()

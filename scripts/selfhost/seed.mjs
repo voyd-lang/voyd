@@ -75,6 +75,20 @@ export async function checkSources(compiler, projects) {
   );
 }
 
+const derivations = `pub derive Count for obj T
+  impl T
+    fn count(self) -> i32
+      var total = 0
+      each field in T.fields:
+        total += self.$field
+      total
+
+@derive(Count)
+obj Pair { x: i32, y: i32 }
+
+pub fn main() -> i32 = Pair { x: 40, y: 2 }.count()
+`;
+
 const layouts = `obj Index { value: i32 }
 union Kind
   First
@@ -146,6 +160,11 @@ export async function checkFeatures({ compiler, runtime, instrumented }) {
       true,
       "Unsigned bit operation check failed",
     );
+    assert.equal(
+      await runWasm({ wasm: await build(derivations), entryName: "main" }),
+      42,
+      "Declarative implementation template check failed",
+    );
     const released = [];
     const value = await runWasm({
       wasm: await build(cleanup),
@@ -170,6 +189,6 @@ export async function checkFeatures({ compiler, runtime, instrumented }) {
     );
   }
   console.log(
-    "Wrapper and union layouts, unsigned operations and suspending cleanup passed with both runtime objects.",
+    "Wrapper and union layouts, unsigned operations, derivations and suspending cleanup passed with both runtime objects.",
   );
 }

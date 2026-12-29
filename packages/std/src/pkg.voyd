@@ -7,6 +7,7 @@ pub use std::array
 pub use std::async
 pub use std::bytes
 pub use std::data
+pub use std::debug
 pub use std::deque
 pub use std::dict
 pub use std::encoding

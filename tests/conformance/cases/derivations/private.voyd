@@ -1,0 +1,3 @@
+use src::private_template::Hidden
+@derive(Hidden)
+obj Data { id: i32 }

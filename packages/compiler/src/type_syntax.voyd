@@ -219,9 +219,16 @@ pub fn argument_start(p: Cursor) -> Span
 
 pub fn path(~p: Cursor, { value: bool }) -> String
   let span = current(p).span
+  let hole = p.template and eat(~p, "$")
   var name = identifier(~p)
   if not value and not is_identifier(name):
     report(~p, span, code: DiagnosticCode::Resolve {}, message: "Unknown type " + name)
+  if hole:
+    name = "$" + name
+    if not value and follows(p, "."):
+      advance(~p)
+      expect_inline(~p, "type")
+      name += ".type"
   var args = specialization(~p, value: value)
   var owner_args = false
   while follows(p, "::"):
@@ -232,7 +239,8 @@ pub fn path(~p: Cursor, { value: bool }) -> String
       owner_args = true
     let separator = advance(~p)
     continuation(~p, separator)
-    name += args + "::" + identifier(~p)
+    let member = if p.template and eat(~p, "$"): "$" else: ""
+    name += args + "::" + member + identifier(~p)
     args = specialization(~p, value: value)
   if not value and owner_args and args != "":
     let start = argument_start(p)
@@ -247,6 +255,7 @@ pub fn parse_fields(~p: Cursor, { public: bool, structural: bool }) -> Array<Par
     let start = current(p).span
     let doc = current(p).doc
     var visible = public
+    let hidden = not structural and at(p, "priv")
     if not structural:
       if eat(~p, "pub"):
         same_line(~p)
@@ -266,7 +275,7 @@ pub fn parse_fields(~p: Cursor, { public: bool, structural: bool }) -> Array<Par
     let optional = eat(~p, "?")
     expect(~p, ":")
     let ty = parse_type(~p)
-    fields.push(Parameter { name, label: name, ty, span: extent(p, start), mutable: false, optional, visible,
+    fields.push(Parameter { name, label: name, ty, span: extent(p, start), mutable: false, optional, visible, hidden,
       initial: node(ExprKind::Missing {}, span), doc })
     if not eat(~p, ",") and (structural or not newline(p)):
       break

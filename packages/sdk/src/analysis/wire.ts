@@ -15,7 +15,7 @@ export type Index = {
     module: string;
     visible: boolean;
   }[];
-  references: Reference[];
+  references: (Reference & { generated?: string })[];
   fields: {
     scope: Span;
     name: string;
@@ -40,6 +40,7 @@ export type Index = {
       ty: string;
       optional: boolean;
       declaration: Span;
+      generated?: string;
     }[];
   };
 };
@@ -53,6 +54,7 @@ export type Sheet = {
   declarations: Entry[];
 };
 export type Entry = {
+  generated?: string;
   module: string;
   name: string;
   kind: Declaration["kind"];

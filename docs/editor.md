@@ -76,6 +76,10 @@ fn first_title(items: Array<Ticket>) -> Optional<String>
   first?.title
 ```
 
+## Derivations
+
+Complete imported or local templates in `@derive(...)`. Follow a name in the attribute to its definition. Generated members appear in instance and associated function completions. A generated call's hover identifies the template, and Go to Definition points to the application, field or variant that supplied the method. Find References distinguishes generated symbols anchored on the same token. Rename is disabled on generated calls. Change the template or declaration instead. Use `voyd expand src/main.voyd` to see [all generated implementations](../packages/reference/docs/language.md#inspecting-and-troubleshooting).
+
 ## Decisions and limits
 
 - The server opens a synchronous [SDK analysis session](../packages/sdk/README.md#editor-analysis).

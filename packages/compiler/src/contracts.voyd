@@ -10,7 +10,7 @@ use src::flow::changed_by
 use src::identifiers::is_identifier
 use src::ids::{ ModuleId, SymbolId, declaration_id }
 use src::kinds::{ DeclKind, ExprKind }
-use src::modules::{ Graph, resolve, type_index }
+use src::modules::{ home, Graph, resolve, type_index }
 use src::names::{
   after, applied, base_name, bind_names, encode_label, includes_type, substitute, type_args
 }
@@ -28,6 +28,7 @@ pub fn validate(~w: World) -> void
   finite_types(~w.types)
   let g = w.types.graph
   var signatures = Dict<String, bool>()
+  var inherent = Dict<String, bool>()
   var previous = Array<i32>()
   var group = ""
   var i = 0
@@ -42,7 +43,7 @@ pub fn validate(~w: World) -> void
       fail(~w.types, d.name_span, code: DiagnosticCode::Resolve {}, message: "Expected an identifier for a type or module name")
       return
     for name in d.generics.names:
-      if not is_identifier(name):
+      if not is_identifier(name) and not (g.scopes.contains(d.module) and prefix(name, "^") and is_identifier(after(name, 1))):
         fail(~w.types, d.span, code: DiagnosticCode::Resolve {}, message: "Expected an identifier for a type parameter")
         return
     if d.kind is DeclKind::Implementation:
@@ -93,7 +94,16 @@ pub fn validate(~w: World) -> void
       if param.mutable:
         pending.push(param.name)
     let method = if d.kind is DeclKind::Function and d.owner != "": group else: d.owner
-    let key = d.module + ":" + method + ":" + encode_label(d.name) + "(" + signature(g, d) + ")"
+    let shape = encode_label(d.name) + "(" + signature(g, d) + ")"
+    if not g.scopes.is_empty() and d.kind is DeclKind::Function and d.owner != "" and d.trait_name == "":
+      var parameters = Dict<String, String>()
+      for name in d.generics.names:
+        parameters[name] = "$" + decimal(parameters.len())
+      let key = substitute(pattern(g, d, raw: d.owner), parameters) + ":" + shape
+      if not inherent.try_insert(key, true) and g.scopes.contains(d.module):
+        fail(~w.types, d.name_span, code: DiagnosticCode::Overload {}, message: "Generated method " + d.name + " conflicts with an existing implementation")
+        return
+    let key = d.module + ":" + method + ":" + shape
     if not signatures.try_insert(key, true):
       fail(~w.types, d.name_span, code: DiagnosticCode::Overload {}, message: "Duplicate overload for " + d.name)
       return
@@ -252,7 +262,7 @@ pub fn visibility(~types: Types, d: Decl, { module: String, span: Span }) -> voi
     fail(~types, span, code: DiagnosticCode::Access {}, message: "Method " + d.name + " on " + type_text(owner) + " is private")
 
 pub fn method_visible(g: Graph, d: Decl, { module: String }) -> bool
-  if d.module == module or d.owner == "" or d.visible or g.trusted.contains(d.module):
+  if home(g, d.module) == home(g, module) or d.owner == "" or d.visible or g.trusted.contains(d.module):
     return true
   let owner = if d.trait_name == "": d.owner else: d.trait_name
   let origin = type_index(g, resolve(g, ModuleId { path: d.module }, name: base_name(owner)))

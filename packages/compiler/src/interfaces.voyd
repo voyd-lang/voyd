@@ -4,7 +4,7 @@
 use src::context::{ World, register }
 use src::ids::{ SymbolId, declaration_id }
 use src::kinds::{ DeclKind, declaration_name }
-use src::modules::{ declarations, exported_member }
+use src::modules::{ Graph, declarations, exported_member, home }
 use src::operations::{ describe_operation, effect_id }
 use src::source::{ Span, has_name }
 use src::tree::{ Decl, attribute, has_attribute }
@@ -83,11 +83,14 @@ pub obj Declaration {
   span: Span, name_span: Span, visible: bool, hidden: bool, doc: String
 }
 
-pub fn index_declarations(items: Array<Decl>) -> Array<Declaration>
+pub fn index_declarations(items: Array<Decl>, graph: Graph) -> Array<Declaration>
   var entries = Array<Declaration>(capacity: items.len())
   for d in items:
+    let generated = graph.scopes.contains(d.module)
+    let owner = if generated: src::type_text::type_text(d.owner) else: d.owner
     entries.push(Declaration {
-      module: d.module, name: d.name, kind: declaration_name(d.kind), owner: d.owner,
+      module: home(graph, d.module), name: if generated and d.kind is DeclKind::Implementation: owner else: d.name,
+      kind: declaration_name(d.kind), owner,
       span: d.span, name_span: d.name_span, visible: d.visible, hidden: d.hidden, doc: d.doc
     })
   entries

@@ -46,6 +46,7 @@ export type Declaration = Readonly<{
     | "obj"
     | "type"
     | "mod"
+    | "derive"
     | "trait"
     | "impl"
     | "requirement"
@@ -74,11 +75,15 @@ export type Parameter = Readonly<{
   visible: boolean;
 }>;
 
+/** Several generated members can share the token that requested them. */
+export type DefinitionSpan = Span & { readonly generated?: string };
+
 export type Definition = Readonly<{
   name: string;
   kind:
     | "function"
     | "type"
+    | "derive"
     | "trait"
     | "field"
     | "parameter"
@@ -86,7 +91,7 @@ export type Definition = Readonly<{
     | "module"
     | "method"
     | "constant";
-  span: Span;
+  span: DefinitionSpan;
   scope: Span;
   signature: string;
   doc?: string;
@@ -97,7 +102,7 @@ export type Definition = Readonly<{
   exported?: boolean;
 }>;
 
-export type Reference = Readonly<{ span: Span; definition: Span }>;
+export type Reference = Readonly<{ span: Span; definition: DefinitionSpan }>;
 export type Binding = Readonly<{
   name: string;
   definition: Span;
@@ -109,5 +114,5 @@ export type ReceiverMember = Readonly<{
   name: string;
   type?: string;
   optional?: boolean;
-  declaration?: Span;
+  declaration?: DefinitionSpan;
 }>;

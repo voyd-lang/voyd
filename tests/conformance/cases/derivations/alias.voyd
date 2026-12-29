@@ -1,0 +1,3 @@
+use std::debug::Debug
+@derive(Debug)
+type Point = { x: i32 }

@@ -7,6 +7,17 @@ uses them to build stage 1, then verifies that the new compiler can reproduce it
 
 [The lock](current.json) selects a versioned directory and the SHA-256 of its `build.json`. Each manifest names the compiler, ordinary runtime and instrumented runtime by SHA-256. Keep the three Wasm files together with the manifest. These hashes detect mixed inputs. The source of trust is the reviewed repository revision.
 
+## Provenance of v2
+
+The [v2 manifest](v2/build.json) records the bridge revision
+`fc0224aa9c81736f95c366f6d2780649319bbcbc`. It adds declarative implementation
+templates using only v1 syntax. To reproduce it, check out that revision
+with Node 26.15.1 and npm 11.21.3, run `npm ci` and `npm run bootstrap:selfhost`,
+then `node --conditions=voyd-source --import tsx scripts/selfhost/candidate.mjs v2`.
+Compare the four files in `build/selfhost/candidate-v2` with this pin. The
+new feature probe runs on both runtime objects before translating any
+bundled sources that use the new syntax.
+
 ## Provenance of v1
 
 The [v1 manifest](v1/build.json) comes from commit `44dcd750616b718ce7571f145780058347e33510`, the last revision using the TypeScript bridge. At that revision the compiler, runtime builder and libraries still use the previous language subset. It implements numeric wrapper and union layouts, unsigned operations and suspension in cleanup. No intermediate binary was required.
@@ -36,17 +47,17 @@ The seed compiles the current compiler and the runtime builder against its own o
 
 1. Implement new features using the pinned subset. Keep the compiler, runtime builder and library sources compatible. Commit that bridge revision. Use a clean checkout so the recorded origin identifies the exact inputs.
 2. Add isolated probes to [the seed checks](../../../scripts/selfhost/seed.mjs) for the feature before adopting it. When the old compiler cannot run the new probe, check it on the candidate first. Keep support for reading the older runtime format through this step. If necessary, promote an intermediate version before changing the format again.
-3. Run the verification above, then prepare the candidate in a fresh directory. The following example uses the next free version `v2`.
+3. Run the verification above, then prepare the candidate in a fresh directory. The following example uses the next free version `v3`.
 
 ```sh
-node --conditions=voyd-source --import tsx scripts/selfhost/candidate.mjs v2
-npm run bootstrap:selfhost -- --from build/selfhost/candidate-v2/compiler.wasm --out build/verify-v2
-cmp build/selfhost/candidate-v2/compiler.wasm build/verify-v2/stage3.wasm
-cmp build/selfhost/candidate-v2/runtime.wasm build/verify-v2/runtime.wasm
-cmp build/selfhost/candidate-v2/runtime-instrumented.wasm build/verify-v2/runtime-instrumented.wasm
+node --conditions=voyd-source --import tsx scripts/selfhost/candidate.mjs v3
+npm run bootstrap:selfhost -- --from build/selfhost/candidate-v3/compiler.wasm --out build/verify-v3
+cmp build/selfhost/candidate-v3/compiler.wasm build/verify-v3/stage3.wasm
+cmp build/selfhost/candidate-v3/runtime.wasm build/verify-v3/runtime.wasm
+cmp build/selfhost/candidate-v3/runtime-instrumented.wasm build/verify-v3/runtime-instrumented.wasm
 ```
 
-4. After successful verification, copy the candidate directory to a new `packages/compiler/seed/v2/`. Set `version` and the printed `manifestHash` in `current.json`. Keep the previous directory. Re-run the clean checkout checks with the new lock, including the probes on the new seed.
+4. After successful verification, copy the candidate directory to a new `packages/compiler/seed/v3/`. Set `version` and the printed `manifestHash` in `current.json`. Keep the previous directory. Re-run the clean checkout checks with the new lock, including the probes on the new seed.
 5. Commit the pin separately. Only then adopt new syntax or APIs in compiler, builder or bundled sources. The PR workflow repeats the cold build before building the SDK.
 
 ## Recovery
