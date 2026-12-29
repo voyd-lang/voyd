@@ -4,6 +4,7 @@ use src::context::{ Body, World, snapshot }
 use src::dispatch::convert_value
 use src::keys::derives
 use src::kinds::{ ExprKind, InstructionKind, TypeKind }
+use src::literals::{ literal_pair, pending_literal }
 use src::names::{ primitive, scalar }
 use src::semantics::check
 use src::source::Span
@@ -13,23 +14,28 @@ use src::type_text::type_text
 use src::types::{ describe, fail }
 use src::program::{ IR, dead, ir, operation, sequence }
 
-pub fn equality(~w: World, ~b: Body, { left: IR, right: Expr, op: String, span: Span }) -> IR
-  let hint = comparison_hint(w, b, lhs: left, expr: right)
-  let other = check(~w, ~b, e: right, want: hint, hint_only: true)
+pub fn equality(~w: World, ~b: Body, { left: IR, e: Expr }) -> IR
+  let span = e.span
+  let right = e.items.at(1)
+  let (lhs, other) = if left.ty == pending_literal:
+    literal_pair(~w, ~b, left: left, group: e)
+  else:
+    let hint = comparison_hint(w, b, lhs: left, expr: right)
+    (left, check(~w, ~b, e: right, want: hint, hint_only: true))
   if other.ty == "never":
-    return sequence([left, other], span)
-  let common = comparison_type(~w, b, lhs: left, rhs: other, span: span)
+    return sequence([lhs, other], span)
+  let common = comparison_type(~w, b, lhs: lhs, rhs: other, span: span)
   if not w.types.diagnostics.is_empty():
     return dead(span)
-  let a = convert_value(~w, ~b, value: left, expected: common)
+  let a = convert_value(~w, ~b, value: lhs, expected: common)
   let c = convert_value(~w, ~b, value: other, expected: common)
   if scalar(common):
-    return ir(InstructionKind::Binary {}, span, name: op, ty: "bool", args: [a, c])
+    return ir(InstructionKind::Binary {}, span, name: e.name, ty: "bool", args: [a, c])
   if not derives(w.types, common, trait: "Eq"):
     fail(~w.types, span, message: "There is no equality implementation for " + common)
     return dead(span)
   let test = operation("equal", span, ty: "bool", args: [snapshot(a), c], types: [common])
-  if op == "!=":
+  if e.name == "!=":
     return ir(InstructionKind::Unary {}, span, name: "not", ty: "bool", args: [test])
   test
 

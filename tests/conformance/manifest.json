@@ -3501,6 +3501,33 @@
           }
         },
         {
+          "id": "runtime.inference.empty-array-peers",
+          "title": "empty arrays take their element type from sibling match arms, if branches and array entries in either order",
+          "entryName": "empty_array_peers",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.inference.empty-array-context",
+          "title": "returns, nested literals, comparisons and calls can supply the element type of an empty array",
+          "entryName": "empty_array_context",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.inference.contextual-literals",
+          "title": "numeric and array literals use scoped peers before defaulting or checking integer bounds",
+          "entryName": "contextual_literals",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
           "id": "runtime.inference.sequence-argument",
           "title": "a concrete sequence supplies a callback input and retains exact method priority in a generic body",
           "entryName": "sequence_argument",
@@ -5881,6 +5908,23 @@
             "at": "Dict<Holder, i32>()",
             "code": "type",
             "mentions": ["Holder"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.empty-array-branches",
+      "entry": "cases/typing/empty-array-branches.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.empty-array-branches.rejected",
+          "title": "empty branches alone cannot determine an array element type",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "if true: [] else: []",
+            "mentions": ["element type"]
           }
         }
       ]

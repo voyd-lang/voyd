@@ -5,7 +5,7 @@ use src::dispatch::convert_value
 use src::initializers::{ constructor, field_hint, include_field, specialize }
 use src::joins::join_values
 use src::kinds::TypeKind
-use src::literals::numeric_hint
+use src::literals::{ array_element, check_peer, pending_literal }
 use src::modules::home
 use src::names::{ base_name, row_spec }
 use src::observations::field_use
@@ -18,20 +18,16 @@ use src::types::{
 use src::program::{ IR, dead, operation }
 
 pub fn array_literal(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
-  let context = describe(w.types, want)
-  var ty = ""
-  if context.kind is TypeKind::Builtin and context.name == "Array" and context.args.len() == 1:
-    ty = context.args.at(0)
-  if ty == "":
-    ty = numeric_hint(w, b, items: e.items)
+  var ty = array_element(w.types, want)
+  if ty == "" and e.items.is_empty():
+    return operation("array", e.span, ty: pending_literal)
   var values = Array<IR>()
   for item in e.items:
-    values.push(check(~w, ~b, e: item, want: ty))
+    values.push(check_peer(~w, ~b, group: e, e: item, want: ty))
   if ty == "":
-    if values.is_empty():
-      fail(~w.types, e.span, message: "An empty array needs an element type")
-      return dead(e.span)
     ty = join_values(~w, ~b, ~values, span: e.span)
+    if ty == pending_literal:
+      return operation("array", e.span, ty: pending_literal, args: values)
   var i = 0
   while i < values.len():
     values[i] = snapshot(values.at(i))

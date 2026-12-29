@@ -17,6 +17,7 @@ use src::function_values::{ function_value, result_type }
 use src::ids::{ declaration_id, function_id }
 use src::inference::{ has_unknown, infer_from }
 use src::kinds::{ DeclKind, ExprKind, InstructionKind }
+use src::literals::{ pending_literal, resolve_literal }
 use src::modules::declarations
 use src::names::{ base_name, has_base, includes_type, numeric, row_spec, type_args }
 use src::numbers::number_parts
@@ -116,12 +117,6 @@ pub fn apply(~w: World, ~b: Body, {
         w.targets.at(target).params.at(pos)
       else:
         type_for(~w.types, param.ty, module: d.module, span: param.span, bindings: bindings)
-    // A contextual result may still bind the element type of an empty
-    // array. Its shape is enough to test a generic overload here.
-    if probe and expected == "" and base_name(param.ty) == "Array" and item.kind is ExprKind::ArrayLiteral and item.items.is_empty():
-      inputs.push(unit(item.span))
-      i += 1
-      continue
     if group_index >= 0 and i >= group_index:
       value = checked_field(~w.types, group_value, name: param.label, span: item.span, module: b.module)
     if (group_index < 0 or i < group_index) and (not (dot or checked_first) or i != 0):
@@ -135,14 +130,23 @@ pub fn apply(~w: World, ~b: Body, {
           let hint = partial_signature(~w.types, param.ty, decl: d, bindings: bindings)
           value = function_value(~w, ~b, e: arg, want: hint)
         else:
-          let context = if param.mutable or param.optional: "" else: expected
-          value = check(~w, ~b, e: arg, want: context)
+          let array = arg.kind is ExprKind::ArrayLiteral
+          let context = if param.mutable or (param.optional and not array): "" else: expected
+          value = check(~w, ~b, e: arg, want: context,
+            defer_literals: infer and array and arg.items.is_empty() and not param.mutable)
     if w.types.diagnostics.len() > 0:
       return dead(span)
     if value.ty == "never":
       inputs.push(value)
       stopped = true
       break
+    // A later argument can supply the element type. A bare [] has no
+    // evaluations to stage and cannot bind a generic on its own.
+    if value.ty == pending_literal:
+      pending.push(Pending { pos, storage: value.ty })
+      inputs.push(value)
+      i += 1
+      continue
     if infer:
       var actual = value.ty
       if param.optional and has_name(["Some", "Optional"], base_name(actual)):
@@ -212,7 +216,10 @@ pub fn apply(~w: World, ~b: Body, {
     let param = params.at(deferred.pos)
     let index = chosen.positions.at(deferred.pos)
     let expected = type_for(~w.types, param.ty, module: d.module, span: param.span, bindings: scope)
-    var converted = convert_argument(~w, ~b, value: inputs.at(index), param: param, expected: expected,
+    var input = inputs.at(index)
+    if input.ty == pending_literal:
+      input = resolve_literal(~w, ~b, value: input, expected: expected)
+    var converted = convert_argument(~w, ~b, value: input, param: param, expected: expected,
       decl: d, storage: deferred.storage, span: span)
     if w.types.diagnostics.len() > 0:
       return dead(span)

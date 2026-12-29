@@ -7,7 +7,7 @@ use src::diagnostics::DiagnosticCode
 use src::dispatch::convert_value
 use src::flow::{ Guard, changed, checkpoint, declared, forget, merge_paths, narrow_test, restore }
 use src::kinds::{ ExprKind, InstructionKind, TypeKind }
-use src::literals::{ default_literal, numeric_hint }
+use src::literals::{ literal_pair, pending_literal }
 use src::names::{ base_name, numeric, scalar }
 use src::places::{ borrowed, check_field_store, live_place }
 use src::semantics::check
@@ -122,19 +122,23 @@ pub fn binary(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
     let present = project(stored, "value", ty: ty, span: a.span)
     items.push(select(missing, e.span, yes: fallback, no: present, ty: ty))
     return sequence(items, e.span)
-  var expected = if numeric(want): want else: ""
+  let expected = if numeric(want): want else: ""
   if op == ".." or op == "..<" or op == "..=":
     let context = describe(w.types, want)
     var bound = ""
     if base_name(context.id) == "Range" and context.args.len() == 1:
       bound = context.args.at(0)
-    if bound == "" and not (a.kind is ExprKind::Missing) and not (c.kind is ExprKind::Missing):
-      bound = numeric_hint(w, b, items: e.items)
-    let left = if a.kind is ExprKind::Missing: unit(a.span) else: check(~w, ~b, e: a, want: bound)
-    let hint_type = if a.kind is ExprKind::Missing: bound else: left.ty
-    let right = if c.kind is ExprKind::Missing: unit(c.span) else: check(~w, ~b, e: c, want: hint_type)
-    var element = if a.kind is ExprKind::Missing: right.ty else: left.ty
-    if a.kind is ExprKind::Missing and c.kind is ExprKind::Missing:
+    let missing_start = a.kind is ExprKind::Missing
+    let missing_end = c.kind is ExprKind::Missing
+    var left = if missing_start: unit(a.span) else: check(~w, ~b, e: a, want: bound, defer_literals: not missing_end)
+    var right = unit(c.span)
+    if left.ty == pending_literal:
+      (left, right) = literal_pair(~w, ~b, left: left, group: e)
+    else:
+      if not missing_end:
+        right = check(~w, ~b, e: c, want: if missing_start: bound else: left.ty)
+    var element = if missing_start: right.ty else: left.ty
+    if missing_start and missing_end:
       element = if bound == "": "i32" else: bound
     if not numeric(element):
       fail(~w.types, e.span, message: "Range requires numeric bounds")
@@ -142,9 +146,9 @@ pub fn binary(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
     let ty = library_type(~w.types, "Range", args: [element], span: e.span)
     let name = if op == "..=": "inclusive" else: "exclusive"
     return operation("range", e.span, ty: ty, args: [left, right], labels: [name])
-  if expected == "" and default_literal(a):
-    expected = numeric_hint(w, b, items: e.items)
-  let left = check(~w, ~b, e: a, want: expected, hint_only: true)
+  let compare = op == "==" or op == "!="
+  let number = a.kind is ExprKind::Number or (a.kind is ExprKind::Unary and a.items.at(0).kind is ExprKind::Number)
+  let left = check(~w, ~b, e: a, want: expected, hint_only: true, defer_literals: compare or number)
   apply_operator(~w, ~b, e: e, op: op, left: left, want: want)
 
 fn apply_operator(~w: World, ~b: Body, { e: Expr, op: String, left: IR, want: String }) -> IR
@@ -157,12 +161,18 @@ fn apply_operator(~w: World, ~b: Body, { e: Expr, op: String, left: IR, want: St
     w.types.diagnostics = trial.types.diagnostics
     return left
   if op == "==" or op == "!=":
-    return equality(~w, ~b, left: left, right: other, op: op, span: span)
+    return equality(~w, ~b, left: left, e: e)
+  if left.ty == pending_literal:
+    let (lhs, rhs) = literal_pair(~w, ~b, left: left, group: e)
+    return scalar_operator(~w, span, op: op, left: lhs, right: rhs)
   if not scalar(left.ty) and left.ty != "String":
     let member = node(ExprKind::Field {}, span, name: op, items: [e.items.at(0)])
     let invocation = node(ExprKind::Call {}, span, items: [member, other], labels: [""])
     return call(~w, ~b, e: invocation, want: want, receiver_value: left)
   let right = check(~w, ~b, e: other, want: left.ty)
+  scalar_operator(~w, span, op: op, left: left, right: right)
+
+fn scalar_operator(~w: World, span: Span, { op: String, left: IR, right: IR }) -> IR
   if right.ty == "never":
     return sequence([left, right], span)
   let args = [left, right]
