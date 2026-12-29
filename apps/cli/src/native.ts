@@ -118,11 +118,12 @@ export async function testNative(
 }
 
 async function withRunner<T>(
-  { input, wasm, module, plan }: ExecutionContext,
+  { input, wasm, module, plan, logLevel }: ExecutionContext,
   listener: ListenerOptions | undefined,
   invoke: (runner: string, args: string[]) => Promise<T>,
 ) {
   const args: string[] = [];
+  if (logLevel) args.push("--log-level", logLevel);
   if (listener) {
     args.push("--serve", "--host", listener.host);
     if (listener.port !== undefined) args.push("--port", String(listener.port));

@@ -1,0 +1,2 @@
+pub fn main(): output::Output -> void
+  print("error", to: stderr)

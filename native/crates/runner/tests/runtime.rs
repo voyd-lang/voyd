@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 use tokio::sync::Notify;
-use voyd_runner::{Action, Adapter, Collection, Grants, Program, Registry, Runtime};
+use voyd_runner::{Action, Adapter, Collection, Grants, Program, Registry, Runtime, VoydExit};
 
 #[tokio::test]
 #[ignore = "npm run test:native compiles runtime/src/main.voyd"]
@@ -84,6 +84,27 @@ fn fails(result: Result<Value>, message: &str) {
 }
 
 async fn signals(p: &Program) -> Result<()> {
+    for detached in [true, false] {
+        let mut grants = Grants::default();
+        grants.exit()?;
+        let lines = Rc::new(RefCell::new(Vec::new()));
+        let output = lines.clone();
+        grants.grant_sync("voyd.std.stderr.write", move |args| {
+            output
+                .borrow_mut()
+                .push(args[0].as_str().unwrap().to_owned());
+            Ok(Value::Null)
+        })?;
+        let exit = run(p, "exit_child", &[json!(detached)], grants)
+            .await
+            .unwrap_err();
+        assert_eq!(exit.downcast::<VoydExit>()?.0, -7);
+        lines.borrow_mut().sort();
+        assert_eq!(*lines.borrow(), ["child\n", "owner\n"]);
+    }
+    let mut exit = Grants::default();
+    exit.exit()?;
+    fails(run(p, "exit_failure", &[], exit).await, "release failed");
     let mut grants = Grants::default();
     grants.grant("database.query", |_| async { Ok(json!(8)) })?;
     grants.grant_sync("database.lookup", |_| Ok(json!(10)))?;

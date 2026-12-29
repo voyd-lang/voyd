@@ -5,6 +5,7 @@ import { runInNewContext } from "node:vm";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   grant,
+  VoydExit,
   type CompileSuccessResult,
   type EffectHandler,
 } from "@voyd-lang/sdk";
@@ -298,6 +299,34 @@ describe.each([false, true])(
         }),
       ).resolves.toBe(71);
       await expect(run(() => saved)).rejects.toThrow(/continuation/);
+    });
+
+    it("drains attached and detached tasks before delivering an exit to the embedder", async () => {
+      for (const detached of [false, true]) {
+        const lines: string[] = [];
+        const run = program.runManaged({
+          entryName: "exit_child",
+          args: [detached],
+          isolation: detached ? "worker" : undefined,
+          grants: [
+            grant.exit(),
+            grant.stderr(async (text) => {
+              await Promise.resolve();
+              lines.push(text);
+            }),
+          ],
+        });
+        await expect(run.outcome).rejects.toBeInstanceOf(VoydExit);
+        await expect(run.outcome).rejects.toMatchObject({ code: -7 });
+        expect(lines.sort()).toEqual(["child\n", "owner\n"]);
+        expect(run.stats()).toMatchObject({
+          activeTasks: 0,
+          pendingContinuations: 0,
+        });
+      }
+      await expect(
+        program.run({ entryName: "exit_failure", grants: [grant.exit()] }),
+      ).rejects.toThrow("release failed");
     });
 
     it("abandons attached work on host termination before joining pending children", async () => {

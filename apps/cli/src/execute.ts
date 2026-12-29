@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, resolve } from "node:path";
-import { createSdk } from "@voyd-lang/sdk";
+import { createSdk, VoydExit } from "@voyd-lang/sdk";
 import { compilerFor } from "./compiler.js";
 import { inspectArtifact, readArtifact } from "@voyd-lang/sdk/js-host";
 import type { InvocationOptions, SourceOptions } from "./commands.js";
@@ -51,6 +51,7 @@ export async function execute(
     plan,
     sources,
     debug: options.debug,
+    logLevel: options.logLevel,
     machineOutput: options.measure,
   };
   if (options.runtime === "native") {
@@ -79,6 +80,10 @@ export async function execute(
       printValue(value);
     });
   } catch (error) {
+    if (error instanceof VoydExit) {
+      process.exitCode = error.code & 0xff;
+      return;
+    }
     throw new InvocationFailure(error, sources, wasm);
   }
 }

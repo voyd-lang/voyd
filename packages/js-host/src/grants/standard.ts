@@ -2,10 +2,19 @@ import type { Clock } from "../runtime/clock.js";
 import { handler } from "./operations.js";
 import type { CapabilityGrant, OperationGrant } from "./types.js";
 
-import { Input, Output, Time } from "./standard.generated.js";
+import { Exit, Input, Output, Stderr, Time } from "./standard.generated.js";
 
 export function output(write: (text: string) => void): OperationGrant {
   return Output.write(write);
+}
+
+export function stderr(write: (text: string) => void): OperationGrant {
+  return Stderr.write(write);
+}
+
+/** End only this invocation. The embedding process owns its exit status. */
+export function exit(): OperationGrant {
+  return handler(Exit.exit, (control, code) => control.exit(code));
 }
 
 type Line = string | null | undefined;

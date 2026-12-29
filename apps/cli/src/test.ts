@@ -85,6 +85,7 @@ export const test = async (
       wasm: result.wasm,
       module: result.module,
       debug: options.debug,
+      logLevel: options.logLevel,
       machineOutput: reporter === "json",
       sources: result.analysis.sources,
     };

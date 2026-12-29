@@ -5,7 +5,7 @@ export type ExecutionLimits = Readonly<{
   timeoutMs?: number;
   /** Cumulative child and detached task creations, excluding the root. */
   maxTasks?: number;
-  /** UTF-8 bytes delivered to the standard output operation. */
+  /** UTF-8 bytes in stdout, stderr and log messages before host filtering. */
   maxOutputBytes?: number;
 }>;
 

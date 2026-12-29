@@ -11,6 +11,16 @@ export const Output = defineCapability("voyd.std.output", {
 });
 export type OutputHandlers = CapabilityImplementation<typeof Output.operations>;
 
+export const Stderr = defineCapability("voyd.std.stderr", {
+  ["write"]: defineOperation<[text: string], void>({"id":"voyd.std.stderr.write","effect":"voyd.std.stderr","mode":"tail","params":[{"kind":"string"}],"result":{"kind":"void"}}),
+});
+export type StderrHandlers = CapabilityImplementation<typeof Stderr.operations>;
+
+export const Exit = defineCapability("voyd.std.process", {
+  ["exit"]: defineOperation<[code: number], void>({"id":"voyd.std.process.exit","effect":"voyd.std.process","mode":"resume","params":[{"kind":"i32"}],"result":{"kind":"void"}}),
+});
+export type ExitHandlers = CapabilityImplementation<typeof Exit.operations>;
+
 export const Time = defineCapability("voyd.std.time", {
   ["sleep"]: defineOperation<[milliseconds: bigint], void>({"id":"voyd.std.time.sleep","effect":"voyd.std.time","mode":"tail","params":[{"kind":"i64"}],"result":{"kind":"void"}}),
   ["monotonicNow"]: defineOperation<[], bigint>({"id":"voyd.std.time.monotonic_now","effect":"voyd.std.time","mode":"tail","params":[],"result":{"kind":"i64"}}),

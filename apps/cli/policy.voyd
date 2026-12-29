@@ -40,7 +40,7 @@ pub obj ExecutionLimits<T> {
   timeout_ms?: T,
   /// Cumulative child and detached task creations, excluding the root.
   max_tasks?: T,
-  /// UTF-8 bytes delivered to the standard output operation.
+  /// UTF-8 bytes in stdout, stderr and log messages before host filtering.
   max_output_bytes?: T
 }
 
@@ -77,6 +77,9 @@ fn standard_grants() -> Array<StandardGrant>
   [
     operation("input.read_line", alias: "input", request: false),
     operation("output.write", alias: "output", request: true),
+    operation("stderr.write", alias: "stderr", request: true),
+    operation("log.write", alias: "log", request: true),
+    operation("process.exit", alias: "exit", request: false),
     operation("vx.render", alias: "vx", request: true),
     operation("fs.read", request: false, directory: true),
     operation("fs.write", request: false, directory: true),

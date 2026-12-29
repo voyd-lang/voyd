@@ -28,7 +28,7 @@ static NEXT_GROUP: AtomicU64 = AtomicU64::new(1);
 pub(crate) struct Group<M: Machine> {
     pub grants: Grants,
     pub services: Option<Rc<dyn Primitives<M>>>,
-    ended: RefCell<Option<Value>>,
+    ended: RefCell<Option<Result<Value, crate::VoydExit>>>,
     output_bytes: Cell<usize>,
     spawned: Cell<usize>,
     exceeded: Cell<Option<(&'static str, usize)>>,
@@ -70,7 +70,7 @@ impl<M: Machine> Group<M> {
             Turns::wait(&self.turns.replies).await;
         }
     }
-    pub fn end(&self, v: Value) {
+    pub fn end(&self, v: Result<Value, crate::VoydExit>) {
         self.ended.replace(Some(v));
         self.cancel.cancel();
     }
