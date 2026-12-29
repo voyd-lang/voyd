@@ -282,7 +282,7 @@ function authority(command: Command) {
     )
     .addHelpText(
       "after",
-      "\n  Grants start empty. Use --grant output, --grant input, --grant vx or --grant time.sleep.\n  Scope fs.read_dir, fs.read, fs.create_dir, fs.write, fs.remove_file,\n  fs.remove_dir and fs.rename to one directory,\n  e.g. --grant fs.read_dir:content --grant fs.read:content.\n  The time grant includes sleep, monotonic_now and system_now.\n  Use --grant external:<interface>::<method> for one pure method or\n  --grant adapter:<interface> for pure methods on that interface.\n  Put approvals for effectful methods in --grants <file>. A file replaces\n  inline grants and limits. Inspect the program before granting access.",
+      "\n  Grants start empty. Use --grant output, --grant input, --grant vx or --grant time.sleep.\n  Repeat fs.read or fs.read_dir for each directory, e.g.\n  --grant fs.read:content --grant fs.read:dist.\n  Scope fs.create_dir, fs.write, fs.remove_file, fs.remove_dir and fs.rename\n  to one directory per operation.\n  The time grant includes sleep, monotonic_now and system_now.\n  Use --grant external:<interface>::<method> for one pure method or\n  --grant adapter:<interface> for pure methods on that interface.\n  Put approvals for effectful methods in --grants <file>. A file replaces\n  inline grants and limits. Inspect the program before granting access.",
     )
     .addOption(
       new Option(

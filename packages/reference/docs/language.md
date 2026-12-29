@@ -2686,6 +2686,8 @@ Importing a module makes its names visible. A local [implementation](#installing
 
 The CLI supplies `--grant input`, `--grant output` and `--grant time`. Use `--grant time.sleep` if only sleep is needed. Use `--grant fs.read_dir:content` to list immediate children and `--grant fs.read:content` to read files in that directory. Add `--grant fs.create_dir:dist --grant fs.write:dist` to create an output directory and write its files. Paths start at the working directory. For `Env` or `Log`, supply a local implementation or bind a handler in the [SDK](sdk.md#answering-an-operation). The host chooses which files and environment names an implementation can see. For a test, install a local implementation with `with` to supply a reproducible answer.
 
+Repeat `--grant fs.read` or `--grant fs.read_dir` with distinct directories. For example, `--grant fs.read:articles --grant fs.read:dist --grant fs.read_dir:articles` lets a generator read files directly in either directory and list only `articles`. Subdirectories need their own grants. Each operation that changes files or directories accepts one directory.
+
 Use `--grant fs.rename:dist` to publish a staged file. Both names must be immediate children of `dist`. The destination can be absent or an existing regular file, which is replaced. To remove an obsolete file, grant `fs.remove_file:dist` and call `fs::remove_file("dist/old.html")`. Grant `fs.remove_dir:dist` separately for `fs::remove_dir("dist/empty")`. Directory removal never recurses. These calls return `Result<Unit, fs::IoError>`. Check `error.code` for a particular condition such as `"ENOENT"` (missing) or `"ENOTEMPTY"` (children remain). A missing grant stops execution before the file operation.
 
 ## Data and host interop
@@ -3274,6 +3276,8 @@ voyd run src --opt-level voyd \
 | `fs.write:dist` | Write a complete page or manifest to a temporary file. |
 | `fs.rename:dist` | Publish the temporary file, replacing its previous version. Both names must be inside `dist`. |
 | `fs.remove_file:dist` | Retire pages and clean up a failed write. |
+
+To load posts from disk, add `--grant fs.read_dir:articles --grant fs.read:articles` to the `pages` and `build` scripts alongside the existing grants. Include the same two grants in `test` if your tests load posts. `fs::read_dir("articles")` returns entry names. Pass `path::join("articles", entry.name)` to `fs::read_string` after importing `std::path`. Declare `fs::Directories` and `fs::Fs` on an exported generator that performs these operations.
 
 No directory removal or `vx` grant is necessary. Development grants the five output operations on `.voyd-dev` and skips the public asset check. The grants apply to the Voyd program. As with any build tool, run Vite only in a trusted project.
 

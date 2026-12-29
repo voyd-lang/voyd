@@ -157,7 +157,18 @@ node ../../apps/cli/bin/vt.js run main.voyd \
 
 Expect `{"$variant":"Ok","value":2}` and open `dist/index.html` and `dist/about.html`. The placeholder renderer counts the UTF-8 bytes of each Markdown file, including frontmatter. Rerunning overwrites matching pages and leaves other files alone. Add `--runtime native` on Unix to run with Wasmtime.
 
-Use one working-directory-relative directory per operation, including in a JSON grants file. Use slash-separated components like `site/content`. Omit the trailing slash in grants. Directory calls accept either `content` or `content/`. Absolute paths, empty components, `.`, `..`, backslashes, colons and NUL are rejected. Each grant covers the named directory or immediate children as specified in the table. These grants cannot be delegated to an adapter or used as HTTP request grants.
+Repeat `fs.read` and `fs.read_dir` for each directory the program needs. A site generator can list articles and public assets while reading article text and its previous output.
+
+```sh
+voyd run src --grant fs.read_dir:articles --grant fs.read_dir:public \
+  --grant fs.read:articles --grant fs.read:dist \
+  --grant fs.create_dir:dist --grant fs.write:dist \
+  --grant fs.rename:dist --grant fs.remove_file:dist
+```
+
+The same selectors work in a JSON grants file. Each operation has its own set of directories. For example, the command above can list `public` but cannot read the files there. Repeating the same operation and directory is an error, even through an alias. Each operation that changes files or directories accepts a single directory.
+
+Specify paths relative to the working directory. Use slash-separated components like `site/content`. Omit the trailing slash in grants. Directory calls accept either `content` or `content/`. Absolute paths, empty components, `.`, `..`, backslashes, colons and NUL are rejected. Each grant covers the named directory or immediate children as specified in the table. These grants cannot be delegated to an adapter or used as HTTP request grants.
 
 A missing grant stops the program at the operation. With a grant, the call returns a Voyd `Result`. An out-of-scope path, a symlink in the path or a file with multiple hard links returns `EACCES`. Other errors include `ENOENT` for missing paths, `ENOTDIR` for a non-directory and `UTF8` for invalid text or entry names. Inspection checks the operation grant. The path is checked when the call runs.
 

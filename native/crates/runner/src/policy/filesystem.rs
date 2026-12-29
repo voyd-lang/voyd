@@ -1,6 +1,7 @@
 //! A directory grant names one directory. A file grant covers only its
 //! immediate regular files. Never pass an unchecked guest path to the OS.
 use anyhow::Result;
+use std::collections::HashSet;
 use voyd_runtime::Grants;
 
 pub(super) fn valid_directory(path: &str) -> bool {
@@ -12,7 +13,7 @@ fn component(name: &str) -> bool {
 }
 
 #[cfg(not(unix))]
-pub(super) fn install(_: &mut Grants, _: &str, _: String) -> Result<()> {
+pub(super) fn install(_: &mut Grants, _: &str, _: HashSet<String>) -> Result<()> {
     anyhow::bail!("Scoped filesystem grants require a Unix native host")
 }
 
@@ -33,10 +34,11 @@ mod unix {
         fs::File,
         io::{self, ErrorKind, Read, Write},
         os::unix::fs::MetadataExt,
+        sync::Arc,
     };
     use voyd_abi::data;
 
-    pub(crate) fn install(target: &mut Grants, id: &str, root: String) -> Result<()> {
+    pub(crate) fn install(target: &mut Grants, id: &str, roots: HashSet<String>) -> Result<()> {
         let decode: fn(Option<&Value>) -> Result<Op> = match id {
             "voyd.std.fs.read" => |_| Ok(Op::Read),
             "voyd.std.fs.write" => |arg| {
@@ -58,8 +60,9 @@ mod unix {
             },
             _ => anyhow::bail!("Unknown filesystem grant {id}"),
         };
+        let roots = Arc::new(roots);
         target.grant(id, move |args| {
-            let root = root.clone();
+            let roots = Arc::clone(&roots);
             async move {
                 let path = args
                     .first()
@@ -68,7 +71,7 @@ mod unix {
                     .to_owned();
                 let op = decode(args.get(1))?;
                 Ok(
-                    tokio::task::spawn_blocking(move || match perform(op, &root, &path) {
+                    tokio::task::spawn_blocking(move || match perform(op, &roots, &path) {
                         Ok(value) => json!({"$variant": "Ok", "value": value}),
                         Err(error) => failure(&path, error.kind()),
                     })
@@ -113,12 +116,21 @@ mod unix {
             .ok_or_else(|| ErrorKind::PermissionDenied.into())
     }
 
-    fn perform(op: Op, root: &str, path: &str) -> io::Result<Value> {
+    fn perform(op: Op, roots: &HashSet<String>, path: &str) -> io::Result<Value> {
+        let path = match op {
+            Op::List | Op::Create | Op::RemoveDir => path.strip_suffix('/').unwrap_or(path),
+            _ => path,
+        };
+        // Match the directory itself or the exact parent of a single entry.
+        let root = match op {
+            Op::List | Op::Create => path,
+            _ => path.rsplit_once('/').ok_or(ErrorKind::PermissionDenied)?.0,
+        };
+        if !roots.contains(root) {
+            return Err(ErrorKind::PermissionDenied.into());
+        }
         match op {
             Op::Create | Op::List => {
-                if path.strip_suffix('/').unwrap_or(path) != root {
-                    return Err(ErrorKind::PermissionDenied.into());
-                }
                 let dir = directory(root, matches!(op, Op::Create))?;
                 if matches!(op, Op::List) {
                     return list(dir);
@@ -138,7 +150,7 @@ mod unix {
                 }
             }
             Op::RemoveDir => {
-                let entry = name(root, path.strip_suffix('/').unwrap_or(path))?;
+                let entry = name(root, path)?;
                 let dir = directory(root, false)?;
                 match kind(&dir, entry)? {
                     FileType::Directory => (),

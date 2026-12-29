@@ -294,6 +294,10 @@ pub fn carry(packet: Packet) -> Packet = packet
     );
     const grants = [
       "--grant",
+      "fs.read_dir:public",
+      "--grant",
+      "fs.read:dist",
+      "--grant",
       "fs.read_dir:content",
       "--grant",
       "fs.read:content",

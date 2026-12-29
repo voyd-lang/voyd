@@ -5,6 +5,8 @@
       "grants": [
         "fs.read_dir:site/content",
         "voyd.std.fs.read:site/content",
+        "voyd.std.fs.read_dir:public",
+        "fs.read:dist",
         "fs.create_dir:dist",
         "fs.write:dist",
         "fs.remove_file:old",
@@ -16,6 +18,8 @@
       "operations": [
         "voyd.std.fs.read_dir:site/content",
         "voyd.std.fs.read:site/content",
+        "voyd.std.fs.read_dir:public",
+        "voyd.std.fs.read:dist",
         "voyd.std.fs.create_dir:dist",
         "voyd.std.fs.write:dist",
         "voyd.std.fs.remove_file:old",
@@ -74,8 +78,18 @@
     "expected": null
   },
   {
-    "name": "duplicate scoped operation",
-    "policy": { "grants": ["fs.read:content", "voyd.std.fs.read:other"] },
+    "name": "duplicate read through an alias",
+    "policy": { "grants": ["fs.read:content", "voyd.std.fs.read:content"] },
+    "expected": null
+  },
+  {
+    "name": "duplicate listing",
+    "policy": { "grants": ["fs.read_dir:content", "fs.read_dir:content"] },
+    "expected": null
+  },
+  {
+    "name": "write cannot span directories",
+    "policy": { "grants": ["fs.write:dist", "voyd.std.fs.write:other"] },
     "expected": null
   },
   {

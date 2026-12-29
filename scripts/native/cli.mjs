@@ -166,6 +166,13 @@ pub fn list(path: String): fs::Directories -> Result<Array<fs::DirEntry>, fs::Io
   fs::read_dir(path)
 pub fn read(path: String): fs::Fs -> Result<String, fs::IoError>
   fs::read_string(path)
+pub fn read_scopes(): (fs::Directories, fs::Fs) -> bool
+  assert((read("content/A.md") ?? "") == "home")
+  assert((list("public/") ?? []).len() == 1)
+  assert((read("site/archive/old.md") ?? "") == "archive")
+  assert(list("content") is Ok)
+  assert((read("content/A.md") ?? "") == "home")
+  true
 pub fn write(path: String): fs::Fs -> Result<Unit, fs::IoError>
   fs::write(path, "changed")
 pub fn remove(path: String): fs::FileChanges -> Result<Unit, fs::IoError>
@@ -207,6 +214,10 @@ writeFileSync(join(content, "z.md"), "é");
 writeFileSync(join(content, "bad.txt"), Buffer.from([0xff]));
 writeFileSync(join(dir, "outside.txt"), "private");
 writeFileSync(join(content, "A.md"), "home");
+mkdirSync(join(dir, "site/archive"), { recursive: true });
+writeFileSync(join(dir, "site/archive/old.md"), "archive");
+mkdirSync(join(dir, "public"));
+writeFileSync(join(dir, "public/asset"), "public");
 symlinkSync("A.md", join(content, "link.md"));
 symlinkSync("content", join(dir, "alias"));
 mkdirSync(join(dir, "dist/occupied"), { recursive: true });
@@ -220,6 +231,8 @@ writeFileSync(
     grants: [
       "fs.read_dir:content",
       "fs.read:content",
+      "fs.read_dir:public",
+      "fs.read:site/archive",
       "fs.create_dir:dist",
       "fs.write:dist",
       "fs.remove_file:dist",
@@ -244,6 +257,10 @@ for (const runtime of ["native", "node"]) {
         policy,
       ),
     );
+  assert.equal(invoke("read_scopes"), true);
+  assert.equal(invoke("read", "public/asset").error.code, "EACCES");
+  assert.equal(invoke("list", "site/archive").error.code, "EACCES");
+  assert.equal(invoke("write", "site/archive/old.md").error.code, "EACCES");
   assert.deepEqual(invoke("list", "content/"), {
     $variant: "Ok",
     value: [

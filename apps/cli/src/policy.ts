@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import type { ExecutionLimits } from "@voyd-lang/sdk/grants";
+import { Directories, Fs, type ExecutionLimits } from "@voyd-lang/sdk/grants";
 import { assertHttpLimits } from "@voyd-lang/sdk/js-host";
 import { validDirectory } from "./filesystem.js";
 import type { PolicyOptions } from "./commands.js";
@@ -156,9 +156,14 @@ function standard(
   if (request && !grant.request)
     throw new Error("HTTP requests cannot read process stdin");
   for (const operation of grant.operations) {
-    if (seen.has(operation))
+    const key =
+      operation === Fs.read.contract.id ||
+      operation === Directories.readDir.contract.id
+        ? operation + ":" + directory
+        : operation;
+    if (seen.has(key))
       throw new Error("Duplicate operation grant for " + operation);
-    seen.add(operation);
+    seen.add(key);
   }
   return directory ? grant.id + ":" + directory : grant.id;
 }

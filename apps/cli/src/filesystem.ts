@@ -11,13 +11,18 @@ export function filesystemGrants() {
 
   return { grant, close: () => worker?.close() };
 
-  function grant(id: string, root: string) {
-    if (!validDirectory(root)) throw new Error("Invalid grant directory");
+  function grant(id: string, directories: string[]) {
+    if (!directories.length || !directories.every(validDirectory))
+      throw new Error("Invalid grant directory");
+    const roots = new Set(directories);
 
     function child(path: string) {
-      const name = path.slice(root.length + 1);
-      if (!path.startsWith(root + "/") || !component(name)) fail("EACCES");
-      return name;
+      const slash = path.lastIndexOf("/");
+      if (slash < 1) fail("EACCES");
+      const root = path.slice(0, slash);
+      const name = path.slice(slash + 1);
+      if (!roots.has(root) || !component(name)) fail("EACCES");
+      return { root, name };
     }
 
     async function run<T = Unit>(path: string, request: () => Request) {
@@ -44,7 +49,8 @@ export function filesystemGrants() {
     }
 
     function directory(path: string, op: "list" | "create"): Request {
-      if (path !== root && path !== root + "/") fail("EACCES");
+      const root = path.replace(/\/$/, "");
+      if (!roots.has(root)) fail("EACCES");
       return { op, root };
     }
 
@@ -59,36 +65,31 @@ export function filesystemGrants() {
         );
       case Fs.read.contract.id:
         return Fs.read((path) =>
-          run<Uint8Array>(path, () => ({
-            op: "read",
-            root,
-            name: child(path),
-          })),
+          run<Uint8Array>(path, () => ({ op: "read", ...child(path) })),
         );
       case Fs.write.contract.id:
         return Fs.write((path, bytes) =>
-          run(path, () => ({ op: "write", root, name: child(path), bytes })),
+          run(path, () => ({ op: "write", ...child(path), bytes })),
         );
       case FileChanges.removeFile.contract.id:
         return FileChanges.removeFile((path) =>
-          run(path, () => ({ op: "remove_file", root, name: child(path) })),
+          run(path, () => ({ op: "remove_file", ...child(path) })),
         );
       case FileChanges.removeDir.contract.id:
         return FileChanges.removeDir((path) =>
           run(path, () => ({
             op: "remove_dir",
-            root,
-            name: child(path.replace(/\/$/, "")),
+            ...child(path.replace(/\/$/, "")),
           })),
         );
       case FileChanges.rename.contract.id:
         return FileChanges.rename((path, to) =>
-          run(path, () => ({
-            op: "rename",
-            root,
-            name: child(path),
-            to: child(to),
-          })),
+          run(path, () => {
+            const source = child(path);
+            const target = child(to);
+            if (source.root !== target.root) fail("EACCES");
+            return { op: "rename", ...source, to: target.name };
+          }),
         );
       default:
         throw new Error("Unknown filesystem grant " + id);

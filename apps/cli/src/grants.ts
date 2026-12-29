@@ -331,9 +331,14 @@ function authorize(
 
 function standard(names: string[], io: IO) {
   const clock = grant.time(systemClock);
-  return names.map((name) => {
-    const [id, root] = name.split(":");
-    if (root) return io.filesystem.grant(id, root);
+  // Each SDK operation has one handler, even when several directories are visible.
+  const groups = Map.groupBy(names, (name) => name.split(":", 1)[0]);
+  return Array.from(groups, ([name, entries]) => {
+    if (entries[0].includes(":"))
+      return io.filesystem.grant(
+        name,
+        entries.map((entry) => entry.slice(name.length + 1)),
+      );
     if (name === Output.write.contract.id) return grant.output(io.write);
     if (name === Input.readLine.contract.id) return grant.input(io.read);
     if (name === VxRenderer.render.contract.id) return vxRenderer();

@@ -7,7 +7,10 @@ use anyhow::{Context, Result, ensure};
 use clap::Args;
 use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
 use serde::{Deserialize, Deserializer};
-use std::{collections::HashSet, path::PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+};
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 use voyd_runtime::{AdapterGrant, Grants, Registry, StandardGrant, standard_grant};
 use wire::{ExecutionLimits, Grant, Policy, Request, Selection};
@@ -17,6 +20,7 @@ pub struct Permissions {
     /// Grant output, input, vx, time, time.sleep, fs.read_dir:<dir>, fs.read:<dir>,
     /// fs.create_dir:<dir>, fs.write:<dir>, fs.remove_file:<dir>, fs.remove_dir:<dir>,
     /// fs.rename:<dir>, adapter:<id> or external:<id>::<method>.
+    /// Repeat fs.read or fs.read_dir for distinct directories.
     #[arg(long)]
     grant: Vec<String>,
     /// Grant access only to HTTP callbacks.
@@ -305,7 +309,14 @@ fn operations(names: Vec<String>, request: bool, delegated: bool) -> Result<Oper
                 "HTTP requests cannot read process stdin"
             );
             for id in &grant.operations {
-                ensure!(seen.insert(id), "Duplicate operation grant for {id}");
+                let scope = match id.as_str() {
+                    "voyd.std.fs.read" | "voyd.std.fs.read_dir" => directory.map(str::to_owned),
+                    _ => None,
+                };
+                ensure!(
+                    seen.insert((id, scope)),
+                    "Duplicate operation grant for {id}"
+                );
             }
             Ok(Permission {
                 grant,
@@ -354,9 +365,13 @@ impl Host<'_> {
     }
 
     fn install(&mut self, target: &mut Grants, grants: Operations) -> Result<()> {
+        let mut directories = HashMap::new();
         for Permission { grant, directory } in grants {
             if let Some(root) = directory {
-                filesystem::install(target, &grant.id, root)?;
+                directories
+                    .entry(grant.id.as_str())
+                    .or_insert_with(HashSet::new)
+                    .insert(root);
                 continue;
             }
             for id in &grant.operations {
@@ -373,6 +388,9 @@ impl Host<'_> {
                 }
                 target.grant_from(&self.standard, id)?;
             }
+        }
+        for (id, roots) in directories {
+            filesystem::install(target, id, roots)?;
         }
         Ok(())
     }
