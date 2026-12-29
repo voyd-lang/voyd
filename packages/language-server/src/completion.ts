@@ -1,7 +1,6 @@
 import {
   bundledSources,
   type Definition,
-  type Module,
   type Span,
 } from "@voyd-lang/sdk/analysis";
 import {
@@ -12,9 +11,9 @@ import {
   completionContext,
   type CompletionContext as Context,
 } from "./completion-context.js";
-import { declarationAt } from "./declarations.js";
+import { declarationAt, moduleScope } from "./declarations.js";
 import { markupCompletions } from "./markup.js";
-import { localModuleNames } from "./imports.js";
+import { autoImports, localModuleNames } from "./imports.js";
 import { isName } from "./navigation.js";
 import {
   covers,
@@ -80,7 +79,20 @@ export function completionsAtPosition(
     if (!item.label.startsWith(prefix) || unique.has(item.label)) continue;
     unique.set(item.label, item);
   }
-  return [...unique.values()];
+  const items = [...unique.values()];
+  if (context.autoImport && !context.deriving) {
+    for (const item of autoImports(context)) {
+      if (unique.has(item.name)) continue;
+      items.push({
+        label: item.name,
+        kind: item.kind && kinds[item.kind],
+        detail: "use " + item.path,
+        labelDetails: { description: item.path },
+        additionalTextEdits: [item.edit],
+      });
+    }
+  }
+  return items;
 }
 
 function visibleBindings(
@@ -169,19 +181,6 @@ function memberCompletions(
   return members.map((definition) =>
     completion({ name: definition.name, definition }),
   );
-}
-
-// Inline modules share a file, but each has its own private members.
-function moduleScope(
-  module: Pick<Module, "span" | "declarations"> | undefined,
-  file: string,
-  offset: number,
-): Span | undefined {
-  if (!module) return;
-  for (const decl of module.declarations)
-    if (decl.kind === "mod" && covers(decl.span, file, offset))
-      return moduleScope(decl, file, offset);
-  return module.span;
 }
 
 function extendsType(
