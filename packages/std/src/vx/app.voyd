@@ -1,7 +1,11 @@
 //! One managed application per mount. Keep the model, messages and callbacks in Voyd.
 
 use std::task
-pub use std::vx::events::all
+use std::vx::Html
+use std::vx::events::deliver
+pub use std::vx::events::{ Post, post, map_view, Binding, Snapshot, EventOptions, options,
+  Modifiers, InputEvent, FormField, SubmitEvent, KeyEvent, PointerEvent, WheelEvent,
+  ScrollEvent, DragEvent, WindowSize, Location, StorageChange }
 pub use std::vx::component::Component
 pub use std::vx::subscriptions::all
 pub use std::vx::wire::Ui
@@ -9,20 +13,19 @@ use std::vx::wire::{ presentation, Event }
 pub use std::vx::schedule::{ Scope, Schedule, perform, perform_latest, cancel_latest, after_render, dispatch, delay, scoped }
 use std::vx::schedule::{ Mailbox, turn, tasks, join }
 
-/// Run a managed application until its host stops it. A handler returns one
-/// message. VX delivers it to update(model, msg) in the same queue as task
-/// results and subscriptions. The host receives only the presentation.
+/// Run a managed application until its host stops it. Each event can post zero or
+/// more messages. Apply its updates in order, then present one frame.
 pub fn run<Model, Msg>({
   init: fn(): (open) -> Model,
   update: fn(Model, Msg): (open) -> Model,
-  view: fn(Model): () -> View<Msg>,
+  view: fn(Model): () -> Html,
   subscriptions: fn(Model): () -> Sub<Msg> = (model) => no_subscriptions<Msg>()
 }): (Ui, task::TaskRuntime, open) -> void
   let sequence = Ref(0)
   let answers = Ref(Dict<i32, Msg>())
   let mailbox = Mailbox<Msg> { send: (token, message) => store(answers, token, message) }
   var active = tasks()
-  var frames = Dict<i32, Array<Binding<Msg>>>()
+  var frames = Dict<i32, Array<Binding>>()
   var born = Dict<String, i32>()
   var id = 1
   var context = turn(id, sequence)
@@ -53,7 +56,7 @@ pub fn run<Model, Msg>({
     // The last event in a burst releases its table even if the child was removed.
     while true:
       let delivery = Ui::receive()
-      let msg: Msg = match delivery.event
+      let messages: Array<Msg> = match delivery.event
         Stop:
           for entry in active.active:
             join(entry.value, cancel: true)
@@ -63,7 +66,7 @@ pub fn run<Model, Msg>({
             Some { value }: join(value, cancel: false)
             None: continue
           match answers.update((~items) => items.remove(token))
-            Some { value }: value
+            Some { value }: [value]
             None: continue
         Control { frame, slot, data }:
           let handlers = frames.get(frame) ?? panic("Unknown VX frame")
@@ -72,12 +75,15 @@ pub fn run<Model, Msg>({
             frames.remove(frame)
           if not binding.scope.is_empty() and (born.get(binding.scope) ?? (id + 1)) > frame:
             continue
-          binding.decode(data)
+          deliver<Msg>(binding, data)
+      if messages.is_empty():
+        continue
       id += 1
       context = turn(id, sequence)
-      model = with Scope = context
+      with Scope = context
         with Schedule<Msg> = mailbox
-          update(model, msg)
+          for msg in messages:
+            model = update(model, msg)
       break
 
 fn store<M>(answers: Ref<Dict<i32, M>>, token: i32, message: M) -> void

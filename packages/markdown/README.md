@@ -32,8 +32,8 @@ Save the view in `view.voyd`. The `Markdown` import supplies the `<Markdown>` el
 use pkg::markdown::Markdown
 use std::vx::all
 
-pub fn view(source: String) -> Html<i32>
-  <article><Markdown source={source} /></article>
+pub fn view(source: String) -> portable::Html<void>
+  portable::snapshot(<article><Markdown source={source} /></article>)
 ```
 
 In Node, provide the adapter when invoking the compiled view.
@@ -68,13 +68,13 @@ use std::vx::all
 
 pub obj PostMetadata { title: String, date: String, tags: Array<String> }
 
-pub fn main(source: String) -> Result<Html<i32>, FrontmatterFailure>
+pub fn main(source: String) -> Result<portable::Html<void>, FrontmatterFailure>
   let post = parse_frontmatter<PostMetadata>(source)?
-  let page: Html<i32> = <article>
+  let page: Html = <article>
     <h1>{post.metadata.title}</h1>
     <Markdown source={post.body} />
   </article>
-  Ok { value: page }
+  Ok { value: portable::snapshot(page) }
 ```
 
 The [flog example](../../examples/flog-frontmatter/main.voyd) also displays the date and tags. Run it from the repository root with Node 26 and `jq`. The CLI takes a JSON array of arguments, so `jq` wraps each complete file as one string. Voyd handles the parsing and returns a VX tree for each page.

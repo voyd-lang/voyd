@@ -1,6 +1,9 @@
 use std::vx::all
-use std::vx::app::View
 
-fn Save() -> View<i32> = <button on_click={() => 42}>Save</button>
+fn Save() -> Html = <button on_click={() => post<String>("save")}>Save</button>
 
-pub fn main() -> View<String> = <Save />
+fn view(count: i32) -> Html
+  <section><div><Save /></div></section>
+
+pub fn main(): (Ui, TaskRuntime) -> void
+  run(init: () => 0, update: (count, msg: i32) => count + msg, view: view)

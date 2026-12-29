@@ -1,7 +1,5 @@
 // #region draw
-use std::task::TaskRuntime
 use std::vx::all
-use std::vx::app::all
 use std::vx::browser::element_ref
 use std::vx::canvas::{ Canvas, Draw, draw }
 
@@ -54,14 +52,14 @@ fn update(model: Model, msg: Msg) -> Model
 // #endregion
 
 // #region pad
-fn view(model: Model) -> View<Msg>
-  let release = (e: PointerEvent) -> Msg => Msg::Release { id: e.pointer_id }
+fn view(model: Model) -> Html
+  let release = (e: PointerEvent) => post<Msg>(Msg::Release { id: e.pointer_id })
   <section>
     <p>Press and drag to move the dot.</p>
     <canvas id="pad" width={280} height={160} style="touch-action:none"
-      on_pointerdown={(e) => Msg::Press { event: e }}
+      on_pointerdown={(e) => post<Msg>(Msg::Press { event: e })}
       pointerdown_options={options(capture_pointer: true)}
-      on_pointermove={(e) => Msg::Move { event: e }}
+      on_pointermove={(e) => post<Msg>(Msg::Move { event: e })}
       on_pointerup={release} on_pointercancel={release}
       on_lostpointercapture={release}>A blue dot on a light background.</canvas>
     <p aria_live="polite">{model.error}</p>

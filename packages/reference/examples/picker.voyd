@@ -1,7 +1,5 @@
 // #region picker
-use std::task::TaskRuntime
 use std::vx::all
-use std::vx::app::{ Ui, View, run }
 
 obj Model { query: String, selected: String }
 
@@ -19,20 +17,20 @@ fn update(model: Model, msg: Msg) -> Model
 // #endregion
 
 // #region list
-fn Choice<M>({ on_choose: fn(): () -> M, children: Array<View<M>> }) -> View<M>
+fn Choice({ on_choose: fn(): (open) -> void, children: Array<Html> }) -> Html
   <button on_click={() => on_choose()}>{fragment(children)}</button>
 
-fn view(model: Model) -> View<Msg>
-  var rows = Array<View<Msg>>()
+fn view(model: Model) -> Html
+  var rows = Array<Html>()
   for title in ["Ferry", "Forest", "Harbor"]:
     if title.starts_with(model.query):
-      let row: View<Msg> = <li key={title}>
-        <Choice on_choose={() => Msg::Pick { title }}>{title}</Choice>
+      let row: Html = <li key={title}>
+        <Choice on_choose={() => post<Msg>(Msg::Pick { title })}>{title}</Choice>
       </li>
       rows.push(row)
   <section>
     <label>Find a note
-      <input value={model.query} on_input={(e) => Msg::Search { text: e.value }} />
+      <input value={model.query} on_input={(e) => post<Msg>(Msg::Search { text: e.value })} />
     </label>
     <ul>{fragment(rows)}</ul>
     <p>Selected: {model.selected}</p>

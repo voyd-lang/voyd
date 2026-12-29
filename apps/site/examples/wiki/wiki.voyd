@@ -1,8 +1,6 @@
 //! A small wiki. Each save replaces one page in the in-memory library.
 
-use std::task::TaskRuntime
 use std::vx::all
-use std::vx::app::all
 
 obj Page { title: String, body: String }
 
@@ -80,14 +78,14 @@ fn update(model: Model, msg: Msg) -> Model
       next.status = "Draft restored"
   next
 
-fn page_list(model: Model) -> View<Msg>
-  var buttons: Array<View<Msg>> = []
+fn page_list(model: Model) -> Html
+  var buttons: Array<Html> = []
   for index in 0..model.pages.len():
     let title = model.pages[index]?.title ?? ""
     if title.starts_with(model.search):
       let style = if index == model.selected then: "selected" else: ""
-      let button: View<Msg> =
-        <button class={style} key={"${index}"} on_click={() => Msg::Select { index }}>
+      let button: Html =
+        <button class={style} key={"${index}"} on_click={() => post<Msg>(Msg::Select { index })}>
           {title}
         </button>
       buttons.push(button)
@@ -95,24 +93,24 @@ fn page_list(model: Model) -> View<Msg>
     return <p>No matching titles.</p>
   fragment(buttons)
 
-fn view(model: Model) -> View<Msg>
+fn view(model: Model) -> Html
   <section class="wiki">
     <aside>
       <h2>Pages</h2>
-      <input aria_label="Find a page" placeholder="Title starts with…" value={model.search} on_input={(e) => Msg::Search { text: e.value }} />
+      <input aria_label="Find a page" placeholder="Title starts with…" value={model.search} on_input={(e) => post<Msg>(Msg::Search { text: e.value })} />
       <nav>{page_list(model)}</nav>
-      <button on_click={() => Msg::New {}}>New page</button>
+      <button on_click={() => post<Msg>(Msg::New {})}>New page</button>
     </aside>
     <article>
       <label>Title
-        <input aria_label="Title" value={model.draft.title} on_input={(e) => Msg::EditTitle { text: e.value }} />
+        <input aria_label="Title" value={model.draft.title} on_input={(e) => post<Msg>(Msg::EditTitle { text: e.value })} />
       </label>
       <label>Body
-        <textarea aria_label="Body" value={model.draft.body} on_input={(e) => Msg::EditBody { text: e.value }}></textarea>
+        <textarea aria_label="Body" value={model.draft.body} on_input={(e) => post<Msg>(Msg::EditBody { text: e.value })}></textarea>
       </label>
       <footer>
-        <button disabled={model.draft.title.is_empty()} on_click={() => Msg::Save {}}>Save draft</button>
-        <button on_click={() => Msg::Cancel {}}>Cancel</button>
+        <button disabled={model.draft.title.is_empty()} on_click={() => post<Msg>(Msg::Save {})}>Save draft</button>
+        <button on_click={() => post<Msg>(Msg::Cancel {})}>Cancel</button>
         <span>{model.status}</span>
       </footer>
     </article>

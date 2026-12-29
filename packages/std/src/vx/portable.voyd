@@ -1,0 +1,66 @@
+//! Data trees for external host adapters. Managed views keep their callbacks in Voyd.
+
+use std::vx::{ VxAttrs, Binding, Html as View }
+
+/// A tree of text, sibling nodes, and elements with typed event messages.
+pub union Html<Msg>
+  Text { value: String }
+  Fragment { children: Array<Html<Msg>> }
+  Element {
+    tag: String,
+    attrs: VxAttrs,
+    children: Array<Html<Msg>>,
+    events: Array<VxEvent<Msg>>,
+    key?: String
+  }
+
+/// A DOM event that emits a message chosen by the view.
+pub obj VxEvent<Msg> {
+  event: String,
+  message: Msg
+}
+
+/// Transform every event in a tree without changing sibling keys or attributes.
+pub fn map_html<A, B>(tree: Html<A>, wrap: fn(A): () -> B) -> Html<B>
+  transform_html<A, B>(tree, (msg) => Some { value: wrap(msg) })
+
+pub fn transform_html<A, B>(tree: Html<A>, convert: fn(A): () -> Optional<B>) -> Html<B>
+  match tree
+    Text { value }: Html::Text { value }
+    Fragment { children }:
+      Html::Fragment { children: children.map<Html<B>>((child) => transform_html<A, B>(child, convert)) }
+    Element { tag, attrs, children, events, key }:
+      var mapped = Array<VxEvent<B>>()
+      for event in events:
+        match convert(event.message)
+          Some { value }: mapped.push(VxEvent<B> { event: event.event, message: value })
+          None: void
+      let nodes = children.map<Html<B>>((child) => transform_html<A, B>(child, convert))
+      Html::Element { tag, attrs, children: nodes, events: mapped, key }
+
+/// Produce a static data tree for hydration or for an external renderer.
+/// Listener functions stay in Voyd and are never evaluated.
+pub fn snapshot(tree: View) -> Html<void>
+  transform_html<Binding, void>(tree, (binding) => None {})
+
+/// Export inert markup as data. Never invoke or silently discard a callback.
+pub fn plain<M>(tree: View) -> Html<M>
+  transform_html<Binding, M>(tree, (binding) => panic("Cannot export a VX callback"))
+
+/// Attach data-only children to an empty element for a host-managed view.
+pub fn node<M>(tree: View, children: Array<Html<M>>) -> Html<M>
+  match tree
+    View::Element { tag, attrs, key, children: existing, events }:
+      if not existing.is_empty() or not events.is_empty():
+        panic("Expected an empty VX element")
+      Html::Element { tag, attrs, key, children, events: [] }
+    else: panic("Expected an element")
+
+/// Attach a data-only message. No callback crosses the host boundary.
+pub fn on<M>(tree: View, { event: String, message: M }) -> Html<M>
+  match plain<M>(tree)
+    Element { tag, attrs, children, events, key }:
+      var listeners = events
+      listeners.push(VxEvent<M> { event, message })
+      Html::Element { tag, attrs, children, events: listeners, key }
+    else: panic("Expected an element for on")

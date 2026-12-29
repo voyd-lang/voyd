@@ -1,8 +1,6 @@
 // #region child
-use std::task::TaskRuntime
 use std::time
 use std::vx::all
-use std::vx::app::all
 
 obj Draft { text: String, preview: String }
 
@@ -21,11 +19,11 @@ fn edit(draft: Draft, msg: Edit) -> Draft
       Draft { text, preview: draft.preview }
     Preview { text }: Draft { text: draft.text, preview: text }
 
-fn editor(id: String, draft: Draft) -> View<Edit>
+fn editor(id: String, draft: Draft) -> Html
   <section key={id}>
     <label>{id}
       <input value={draft.text}
-        on_input={(e) => Edit::Type { text: e.value }} />
+        on_input={(e) => post<Edit>(Edit::Type { text: e.value })} />
     </label>
     <p>{draft.preview}</p>
   </section>
@@ -65,15 +63,15 @@ fn update(model: Model, msg: Msg) -> Model
       next.drafts.retain(next.ids, empty)
   next
 
-fn view(model: Model) -> View<Msg>
-  var children = Array<View<Msg>>()
+fn view(model: Model) -> Html
+  var children = Array<Html>()
   for id in model.ids:
     let draft = model.drafts.get(id) ?? empty(id)
     children.push(map_view<Edit, Msg>(editor(id, draft),
       (event) => Msg::Editor { id, message: event }, scope: id))
   <main>
-    <button on_click={() => Msg::Reverse {}}>Reverse</button>
-    <button on_click={() => Msg::Toggle {}}>Toggle A</button>
+    <button on_click={() => post<Msg>(Msg::Reverse {})}>Reverse</button>
+    <button on_click={() => post<Msg>(Msg::Toggle {})}>Toggle A</button>
     {fragment(children)}
   </main>
 

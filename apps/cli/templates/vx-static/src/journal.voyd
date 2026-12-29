@@ -1,18 +1,18 @@
 // #region posts
 use std::vx::all
 
-pub obj Page { file: String, title: String, body: PageHtml }
-obj Post { slug: String, title: String, date: String, text: String }
+pub obj Page { file: String, title: String, body: Html }
+obj BlogPost { slug: String, title: String, date: String, text: String }
 
-fn posts() -> Array<Post>
+fn posts() -> Array<BlogPost>
   [
-    Post {
+    BlogPost {
       slug: "first-ferry",
       title: "The first ferry",
       date: "October 18",
       text: "At six the ferry took a single passenger across the bay. By the time it came back, every gull in the harbor had joined the queue."
     },
-    Post {
+    BlogPost {
       slug: "driftwood",
       title: "A bench for two",
       date: "October 11",
@@ -22,7 +22,7 @@ fn posts() -> Array<Post>
 // #endregion
 
 // #region views
-fn Article({ post: Post }) -> PageHtml
+fn Article({ post: BlogPost }) -> Html
   <main class="prose prose-lg mx-auto my-24 px-6 font-serif prose-a:text-teal-900">
     <a href="index.html">← All notes</a>
     <article class="mt-12">
@@ -32,9 +32,9 @@ fn Article({ post: Post }) -> PageHtml
     </article>
   </main>
 
-fn home(links: Array<PageHtml>) -> Page
+fn home(links: Array<Html>) -> Page
   let title = "Salt & Pine"
-  let body: PageHtml = <main class="prose prose-lg mx-auto my-24 px-6 font-serif prose-a:text-teal-900">
+  let body: Html = <main class="prose prose-lg mx-auto my-24 px-6 font-serif prose-a:text-teal-900">
     <small class="font-sans font-semibold text-orange-800">A coastal journal</small>
     <h1>{title}</h1>
     <ul class="list-none pl-0">{fragment(links)}</ul>
@@ -45,10 +45,10 @@ fn home(links: Array<PageHtml>) -> Page
 // #region routes
 pub fn pages() -> Array<Page>
   var site = Array<Page>()
-  var links = Array<PageHtml>()
+  var links = Array<Html>()
   for post in posts():
     let file = "${post.slug}.html"
-    let item: PageHtml = <li class="flex flex-wrap items-baseline justify-between gap-2 border-t py-4">
+    let item: Html = <li class="flex flex-wrap items-baseline justify-between gap-2 border-t py-4">
       <a href={file}>{post.title}</a>
       <small class="font-sans font-semibold text-orange-800">{post.date}</small>
     </li>
@@ -59,7 +59,7 @@ pub fn pages() -> Array<Page>
 // #endregion
 
 // #region layout
-pub fn document(page: Page) -> PageHtml
+pub fn document(page: Page) -> Html
   <html lang="en">
     <head>
       <meta charset="utf-8" />

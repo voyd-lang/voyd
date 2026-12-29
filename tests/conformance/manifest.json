@@ -1940,6 +1940,44 @@
       ]
     },
     {
+      "id": "effects.returned-array",
+      "entry": "cases/effects/returned-array.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.returned-array.rejected",
+          "title": "a handler for a different specialization cannot discharge a returned array callback",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "deliver(view, 42)",
+            "exact": true,
+            "code": "effect",
+            "mentions": ["Post<i32>", "main"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.returned-field",
+      "entry": "cases/effects/returned-field.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.returned-field.rejected",
+          "title": "invoking an open callback on a factory result requires its effects",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "deliver(view)",
+            "exact": true,
+            "code": "effect",
+            "mentions": ["Post", "main"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.row-cycle",
       "entry": "cases/effects/row-cycle.voyd",
       "modes": ["debug", "optimized"],
@@ -2049,6 +2087,15 @@
       "modes": ["debug", "optimized"],
       "cases": [
         {
+          "id": "effects.stored-callbacks.returned",
+          "title": "a pure factory can build a holder before the handler for its callback is installed",
+          "entryName": "returned",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
           "id": "effects.stored-callbacks.explicit",
           "title": "explicitly bounded callback fields and arrays retain their handler requirements",
           "entryName": "explicit",
@@ -2070,6 +2117,15 @@
           "id": "effects.stored-callbacks.edit",
           "title": "an editor may replace an effectful callback or invoke a pure one",
           "entryName": "edit",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.stored-callbacks.nested",
+          "title": "recursive records stored by a factory in a dictionary preserve separate callback fields",
+          "entryName": "nested",
           "expect": {
             "kind": "equals",
             "value": 42
@@ -3176,7 +3232,7 @@
       "cases": [
         {
           "id": "runtime.generic-view.nested",
-          "title": "an enclosing generic view supplies message types to fragments and void elements",
+          "title": "a generic view can render an array through a callback, a fragment and void elements",
           "entryName": "nested",
           "expect": {
             "kind": "equals",
@@ -3554,7 +3610,7 @@
         },
         {
           "id": "runtime.components.imported",
-          "title": "an imported component uses its visible alias, labeled props and the parent message type",
+          "title": "an imported component uses its visible alias, labeled props and child nodes",
           "entryName": "imported_components",
           "expect": {
             "kind": "equals",
@@ -3572,7 +3628,7 @@
         },
         {
           "id": "runtime.components.inferred",
-          "title": "an inferred component serves unrelated parent types and a typed child supplies context after text",
+          "title": "an inferred component works in static and interactive markup after text",
           "entryName": "inferred_components",
           "expect": {
             "kind": "equals",
@@ -3604,12 +3660,14 @@
       "cases": [
         {
           "id": "typing.inferred-event.concrete",
-          "title": "an event callback result determines the component message even with no annotation",
+          "title": "a handler returned through a mapped array still requires its destination",
           "expect": {
             "kind": "diagnostic",
-            "code": "type",
-            "at": "<Save />",
-            "mentions": ["Binding<String>", "Binding<i32>"]
+            "code": "effect",
+            "at": "run(init: () => 0, update: (count, msg: i32) => count + msg, view: view)",
+            "exact": true,
+            "mentions": ["Post<String>"],
+            "single": true
           }
         }
       ]
@@ -3621,13 +3679,13 @@
       "cases": [
         {
           "id": "typing.component-conflict.siblings",
-          "title": "conflicting sibling messages identify both types and point to the conflicting child",
+          "title": "mapping one child destination preserves a sibling’s unrelated requirement",
           "expect": {
             "kind": "diagnostic",
-            "code": "type",
-            "at": "<button on_click={() => \"new\"}>Create</button>",
+            "code": "effect",
+            "at": "run(init: () => 0, update: (count, msg: i32) => count + msg, view: view)",
             "exact": true,
-            "mentions": ["Binding<i32>", "Binding<String>"],
+            "mentions": ["Post<String>"],
             "single": true
           }
         }
@@ -3684,7 +3742,7 @@
             "code": "type",
             "at": "post.author",
             "exact": true,
-            "mentions": ["Html<Msg>", "String", "as a child", "Author"],
+            "mentions": ["Html", "String", "as a child", "Author"],
             "single": true
           }
         }
@@ -3787,12 +3845,13 @@
       "cases": [
         {
           "id": "typing.component-message.rejected",
-          "title": "a component must return the requested message type",
+          "title": "a nested component cannot post outside the application message type",
           "expect": {
             "kind": "diagnostic",
-            "code": "type",
-            "at": "<Save />",
-            "mentions": ["Html"],
+            "code": "effect",
+            "at": "run(init: () => 0, update: (count, msg: i32) => count + msg, view: view)",
+            "exact": true,
+            "mentions": ["Post<String>"],
             "single": true
           }
         }

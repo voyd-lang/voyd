@@ -1,11 +1,11 @@
 use std::vx::all
 
 // #region style
-fn Badge({ active: bool }) -> PageHtml
+fn Badge({ active: bool }) -> Html
   let state = if active then: "active" else: ""
   let color = if active then: "#075985" else: "#475569"
   let css = styles([Style { name: "color", value: color }])
-  let badge: PageHtml = <span class={classes(["badge", state])} style={css}>Notes</span>
+  let badge: Html = <span class={classes(["badge", state])} style={css}>Notes</span>
   attributes(badge) do(~attrs):
     if active:
       attrs.aria_current = Some { value: "page" }
@@ -15,31 +15,29 @@ fn Badge({ active: bool }) -> PageHtml
 union Action
   Open { id: String }
 
-fn row(id: String) -> Html<String>
-  on<String>(<button key={id}>Open</button>, event: "click", message: id)
+fn row(id: String) -> Html
+  <button key={id} on_click={() => post<String>(id)}>Open</button>
 
-fn list_item(id: String) -> Html<Action>
-  map_html<String, Action>(row(id), (key) => Action::Open { id: key })
+fn list_item(id: String) -> Html
+  map_view<String, Action>(row(id), (key) => Action::Open { id: key })
 // #endregion
 
-test "map keeps keys and transforms message values":
+test "map keeps keys and listeners":
   match list_item("sky")
-    Element { key, events }:
+    Html::Element { key, events }:
       assert(key == Some { value: "sky" })
-      assert(events.at(0).message == Action::Open { id: "sky" })
+      assert(events.at(0).event == "click")
     else: assert(false)
 
-test "static content contains no listeners, including void messages":
+test "static content contains no listeners, including handlers that post nothing":
   let badge = Badge(active: true)
   let plain = static_html(badge) ?? panic("Expected a badge")
-  let tree: Html<Action> = plain.embed()
+  let tree: Html = plain.embed()
   match tree
-    Element { attrs }:
+    Html::Element { attrs }:
       assert(attrs.aria_current == Some { value: "page" })
       assert(attrs.class == Some { value: "badge active" })
     else: assert(false)
-  let button: PageHtml = on<void>(<button>Save</button>, event: "click", message: void)
+  let button: Html = <button on_click={() => void}>Save</button>
   assert(static_html(button) is None)
   assert(static_html(without_events(button)) is Some)
-  let linked = on(row("id"), event: "focus", message: "focused")
-  assert(static_html(linked) is None)

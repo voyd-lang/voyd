@@ -40,7 +40,7 @@ const library = [
   "pub trait Supply<T>",
   "  fn take(self, index: i32) -> T",
   "use std::vx::{ Html, vx_text }",
-  "pub fn Badge({ mood: String, aria_label?: String }) -> Html<i32> = vx_text<i32>(mood)",
+  "pub fn Badge({ mood: String, aria_label?: String }) -> Html = vx_text(mood)",
 ].join("\n");
 
 function project(source: string) {
@@ -597,7 +597,7 @@ describe("Voyd editor analysis", () => {
 
   it("offers only visible element builders and their unsupplied attribute labels", () => {
     const start =
-      "use src::model::Badge as Tile\nuse std::vx::{ Html, markup }\nfn card() -> Html<i32> = ";
+      "use src::model::Badge as Tile\nuse std::vx::{ Html, markup }\nfn card() -> Html = ";
     const items = (tail: string) => {
       const code = start + tail;
       return completionsAtPosition(project(code).at(code.length));
@@ -668,7 +668,7 @@ describe("Voyd editor analysis", () => {
   });
 
   it("offers document constructors and validates their head attributes", () => {
-    const start = "use std::vx::all\nfn layout() -> PageHtml = <html><head>";
+    const start = "use std::vx::all\nfn layout() -> Html = <html><head>";
     const labels = (tail: string) => {
       const code = start + tail;
       return completionsAtPosition(project(code).at(code.length)).map(
@@ -695,12 +695,12 @@ describe("Voyd editor analysis", () => {
     expect(issue?.message).toContain("Unknown attribute onclick on <link>");
   });
 
-  it("links an inferred component to its source and shows the generalized result", () => {
+  it("links an inferred component to its source and shows the markup result", () => {
     const code = [
       "use std::vx::all",
       "fn Article({ title: String }) = <h1>{title}</h1>",
-      'fn page() -> Html<String> = <Article title="Hello" />',
-      'fn preview() -> Html<i32> = <Article title="Edit" />',
+      'fn page() -> Html = <Article title="Hello" />',
+      'fn preview() -> Html = <Article title="Edit" />',
     ].join("\n");
     const { analysis, at } = project(code);
     expect(analysis.diagnostics).toEqual([]);
@@ -711,24 +711,26 @@ describe("Voyd editor analysis", () => {
     expect(
       hoverAtPosition(at(code.indexOf("Article")))?.contents,
     ).toMatchObject({
-      value: expect.stringContaining("Html<Msg>"),
+      value: expect.stringContaining("Html"),
     });
   });
 
-  it("rechecks callers when editing only a component body fixes its message type", () => {
+  it("rechecks callers when editing only a component body changes a posted type", () => {
     const workspace = new Workspace();
     const page = [
       "use std::vx::all",
-      "fn Title() = <button tabindex={     0}>Read</button>",
-      "fn home() -> Html<String> = <Title />",
+      "fn Title() = <button on_click={() => post<i32>(0)}>Read</button>",
+      "fn home(count: i32) -> Html = <Title />",
+      "pub fn main(): (Ui, TaskRuntime) -> void",
+      "  run(init: () => 0, update: (n, m: i32) => n + m, view: home)",
     ].join("\n");
     // Keep both the syntax header and all subsequent source offsets unchanged.
     workspace.update(uri, page);
     expect(workspace.project(uri).diagnostics).toEqual([]);
-    workspace.update(uri, page.replace("tabindex={     ", "on_click={() =>"));
+    workspace.update(uri, page.replace("post<i32>", "post<f64>"));
     expect(
       workspace.project(uri).diagnosticsByUri.get(uri)?.[0]?.message,
-    ).toMatch(/Html<String>.*Binding<i32>/);
+    ).toMatch(/Post<f64>/);
     workspace.update(uri, page);
     expect(workspace.project(uri).diagnostics).toEqual([]);
   });
@@ -740,7 +742,7 @@ describe("Voyd editor analysis", () => {
       "  Select",
       "  Close",
       "obj Book { title: String }",
-      "fn page(book: Book) -> std::vx::app::View<Action>",
+      "fn page(book: Book) -> Html",
       "  <main>",
       "    ",
     ].join("\n");

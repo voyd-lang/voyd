@@ -4,13 +4,15 @@ Start with [HTML and VX](../reference/docs/language.md#html-and-vx), then [build
 
 ## Managed applications
 
-The [counter](../reference/examples/counter.voyd) and [debounced search](../reference/examples/notes.voyd) both call `run(init: init, update: update, view: view)`. A single Wasm instance holds the model and handlers for the lifetime of the mount. The view returns `View<Msg>`. Each handler returns a message for `update(model, msg)`.
+The [counter](../reference/examples/counter.voyd) and [debounced search](../reference/examples/notes.voyd) both call `run(init: init, update: update, view: view)`. A single Wasm instance holds the model and handlers for the lifetime of the mount. The view returns `Html`. A callback may post zero or more messages. VX calls `update` in posting order and presents one new frame after the last update.
 
 ```voyd
-fn view(model: Model) -> View<Msg>
+use std::vx::all
+
+fn view(model: Model) -> Html
   <section>
-    <input value={model.query} on_input={(e) => Msg::Edited { text: e.value }} />
-    <button on_click={() => Msg::Clear {}}>Clear</button>
+    <input value={model.query} on_input={(e) => post<Msg>(Msg::Edited { text: e.value })} />
+    <button on_click={() => post<Msg>(Msg::Clear {})}>Clear</button>
   </section>
 ```
 
@@ -48,12 +50,12 @@ pub union Msg
 
 pub type Model = { title: String, saving: bool }
 
-pub fn view(model: Model) -> Html<Msg>
-  <section>
-    <h2>{model.title}</h2>
-    {on<Msg>(<button disabled={model.saving}>Save</button>, event: "click", message: Msg::Save {})}
-    {on<Msg>(<button>Cancel</button>, event: "click", message: Msg::Cancel {})}
-  </section>
+pub fn view(model: Model) -> portable::Html<Msg>
+  portable::node<Msg>(<section />, [
+    portable::plain<Msg>(<h2>{model.title}</h2>),
+    portable::on<Msg>(<button disabled={model.saving}>Save</button>, event: "click", message: Msg::Save {}),
+    portable::on<Msg>(<button>Cancel</button>, event: "click", message: Msg::Cancel {})
+  ])
 
 pub fn update(model: Model, message: Msg) -> Model
   message.match
@@ -61,33 +63,25 @@ pub fn update(model: Model, message: Msg) -> Model
     Cancel: { title: "Cancelled", saving: false }
 ```
 
-The return annotation supplies the message type to all children, including elements without controls. An incompatible message in `on` or a string in `disabled` is a type error. An embedded string becomes escaped text. Numbers and Booleans can also appear as text. An embedded `Html<Msg>` becomes a child. Insert an array with `{items}`. The VX provider groups it with `fragment(items)`.
+An embedded string becomes escaped text. Numbers and Booleans can also appear as text. VX passes an embedded `Html` through and groups an array such as `{items}` with `fragment(items)`.
 
-Use an explicit `-> Html<Msg>` when a single button sends one variant to a
-handler expecting the whole `Msg` union. This preserves the `$variant` tag
-at the wire boundary. Without that context the control can infer just
-`Msg::Save`, whose fields alone represent the message.
-
-```voyd
-fn draft() -> Html<Msg>
-  on<Msg>(<button>Save</button>, event: "click", message: Msg::Save {})
-```
+Use `portable::plain<M>` for markup with no listeners. `portable::on<M>` attaches a data message to one element. `portable::node<M>` fills an empty element with portable children. `portable::snapshot(tree)` produces a static copy of any `Html` tree, omitting callbacks without running them.
 
 ## Components
 
-Define a module function whose name starts with an uppercase letter and contains no underscores. The compiler can infer the message parameter of a component that returns independent markup. An explicit generic result works too.
+Define a module function with an uppercase name. A component can declare `Html` or let the compiler infer it from markup.
 
 ```voyd
 use std::vx::all
 
-fn PageHeader<Msg>({ title: String }) -> Html<Msg>
+fn PageHeader({ title: String }) -> Html
   <header><h1>{title}</h1></header>
 
-pub fn article(title: String) -> Html<i32>
+fn article(title: String) -> Html
   <article><PageHeader title={title} /></article>
 ```
 
-The parent supplies `i32` for `Msg`. The equivalent direct call is `PageHeader<i32>(title: title)`. The editor follows a tag to its declaration and an attribute to its parameter.
+The equivalent direct call is `PageHeader(title: title)`. The editor follows a tag to its declaration and an attribute to its parameter.
 
 Export a component with `pub` and import it by name, by wildcard or with an UpperCamelCase alias. Only the imported spelling is in scope. Methods and private functions in other modules stay out of the search. Two eligible declarations for one tag are ambiguous before the compiler checks props. Use distinct import aliases to choose between them.
 
@@ -115,7 +109,7 @@ A portable version 1 tree carries data in each event. For example, the Save mess
 
 ## Rendering the same view on a server and in a browser
 
-A [web route](../web/README.md) can return `Html<Msg>` directly. The server writes a container with ID `voyd-app` and a JSON script containing the hydration data. Pass a client module explicitly to enable interaction. The [Reading Room](../../examples/reading-room/README.md) example demonstrates a browser that posts messages to the server.
+A [web route](../web/README.md) can return `portable::Html<Msg>` directly. The server writes a container with ID `voyd-app` and a JSON script containing the hydration data. Pass a client module explicitly to enable interaction. The [Reading Room](../../examples/reading-room/README.md) example demonstrates a browser that posts messages to the server.
 
 For a standalone server, compile the source with the SDK and call the view. Here `program` is a successful SDK compile result.
 

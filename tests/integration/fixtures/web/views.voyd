@@ -5,14 +5,14 @@ union Action
   Save
   Cancel
 
-type Preview = Response | Html<Action> | Json<{ saved: bool }>
+type Preview = Response | portable::Html<Action> | Json<{ saved: bool }>
 
 fn page(mode: i32) -> Preview
   if
     mode == 0: text("Try later", status: 409)
-    mode == 1: on<Action>(<button>Save</button>, event: "click", message: Action::Save {})
-    mode == 2: Html::Text<Action> { value: "<done>" }
-    mode == 3: fragment<Action>([<strong>Ready</strong>])
+    mode == 1: portable::on<Action>(<button>Save</button>, event: "click", message: Action::Save {})
+    mode == 2: portable::Html::Text<Action> { value: "<done>" }
+    mode == 3: portable::plain<Action>(fragment([<strong>Ready</strong>]))
     else: json({ saved: true })
 
 pub fn main(): HttpServer -> void

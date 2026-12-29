@@ -2662,23 +2662,23 @@ A **view** is a function that turns data into a tree of elements and text. Save 
 ```voyd
 use std::vx::all
 
-obj Post { title: String, text: String }
+obj BlogPost { title: String, text: String }
 
-fn Article({ post: Post })
+fn Article({ post: BlogPost })
   <article>
     <a href="index.html">← All notes</a>
     <h1>{post.title}</h1>
     <p>{post.text}</p>
   </article>
 
-fn page() -> PageHtml
-  let post = Post { title: "Salt & Pine", text: "The first ferry." }
+fn page() -> Html
+  let post = BlogPost { title: "Salt & Pine", text: "The first ferry." }
   <main><Article post={post} /></main>
 ```
 
 `use std::vx::all` brings the standard tags into scope. Inside a tag, literal text becomes a text node. Braces embed a Voyd expression. Here `post.title` supplies text and `<Article post={post} />` calls a function with the labeled argument `post`. A component is an ordinary function, so the same article can appear on a page of its own or inside a longer list.
 
-`PageHtml` is a convenient result type for a page without interactions. To produce an HTML string, pass the tree to `render_static`. Voyd validates the tree and escapes text and attribute values. `Result` lets the caller decide how to handle a rendering error.
+`Html` is the result of building markup. Pass it to `render_static` to validate the tree and escape text and attribute values. Match the `Result` to handle rendering errors.
 
 <!-- example: article.voyd#render -->
 ```voyd
@@ -2712,13 +2712,15 @@ Open the [counter in the playground](/playground/?example=counter) and choose **
 
 <!-- example: counter.voyd -->
 ```voyd
-use std::task::TaskRuntime
 use std::vx::all
-use std::vx::app::{ Ui, View, run }
 
 union Msg
   Add
   Reset
+
+impl Msg
+  fn add(): Post<Msg> -> void = post<Msg>(Msg::Add {})
+  fn reset(): Post<Msg> -> void = post<Msg>(Msg::Reset {})
 
 fn init() -> i32 = 0
 
@@ -2727,12 +2729,12 @@ fn update(count: i32, message: Msg) -> i32
     Add: count + 1
     Reset: 0
 
-fn view(count: i32) -> View<Msg>
+fn view(count: i32) -> Html
   <section>
     <h2>Counter</h2>
     <p>{"Count: ${count}"}</p>
-    <button on_click={() => Msg::Add {}}>Add one</button>
-    <button disabled={count == 0} on_click={() => Msg::Reset {}}>Reset</button>
+    <button on_click={() => Msg::add()}>Add one</button>
+    <button disabled={count == 0} on_click={() => Msg::reset()}>Reset</button>
   </section>
 
 pub fn main(): (Ui, TaskRuntime) -> void
@@ -2747,8 +2749,8 @@ test "reset returns to zero":
 The counter uses the model–view–update pattern from Elm.
 
 1. `init` returns the first **model**, the state the application remembers. An integer is enough for this app.
-2. `view` describes what the user sees. A **message** describes something that can happen. The type `View<Msg>` tells you which messages the controls can produce. Each button has an `on_click` function that returns one of them.
-3. A click delivers one message to `update`. It returns the next model. VX calls `view` again and updates the changed parts of the page.
+2. `view` builds an `Html` tree. The buttons store functions for later. Nothing is posted while the tree is built.
+3. Clicking **Add one** calls `Msg::add()`. That method posts the value `Msg::Add {}`. VX passes it to `update` with the current count, then renders the new count.
 4. `main` connects these functions with `run`. VX repeats the cycle until the host stops the app. `Ui` lets the host display the view and report input. `TaskRuntime` manages work for this run.
 
 The counter ignores the details of each click. A search field needs the text the user types. Both use [event handlers](#handle-events).
@@ -2776,15 +2778,13 @@ Use an uppercase function name for a component. A parameter labeled `children` r
 
 An array can appear alongside individual children. For example, `<ul>{posts.map((post) => <li>{post.title}</li>)}</ul>` puts each title in a list item. VX groups the array in a fragment without adding a wrapper to the HTML.
 
-A component with no handlers, like `Article`, often needs no result annotation. You can use it in a `PageHtml` page or in a `View<Msg>`. The surrounding tree supplies the type. If you store a whole page in a local variable before using it, give the variable a type such as `PageHtml`.
+A component can omit its result annotation when Voyd can infer `Html` from its body. You can use the same component in a document or a running application.
 
 Let's build a note picker. The model remembers the current filter and the selected title. Filtering leaves the selection alone. Picking a row leaves the filter alone.
 
 <!-- example: picker.voyd#picker -->
 ```voyd
-use std::task::TaskRuntime
 use std::vx::all
-use std::vx::app::{ Ui, View, run }
 
 obj Model { query: String, selected: String }
 
@@ -2801,24 +2801,24 @@ fn update(model: Model, msg: Msg) -> Model
     Pick { title }: Model { query: model.query, selected: title }
 ```
 
-The parent decides what it means to choose a note. The `Choice` component accepts a function named `on_choose` and calls it when the user activates the button. Each row captures its own `title`. The same component can appear in any view because `M` stands for the parent's message type.
+The parent decides what it means to choose a note. The `Choice` component accepts a function named `on_choose` and calls it when the user activates the button. Each row captures its own `title`. The parent supplies the callback, so `Choice` can be reused with different message types.
 
 <!-- example: picker.voyd#list -->
 ```voyd
-fn Choice<M>({ on_choose: fn(): () -> M, children: Array<View<M>> }) -> View<M>
+fn Choice({ on_choose: fn(): (open) -> void, children: Array<Html> }) -> Html
   <button on_click={() => on_choose()}>{fragment(children)}</button>
 
-fn view(model: Model) -> View<Msg>
-  var rows = Array<View<Msg>>()
+fn view(model: Model) -> Html
+  var rows = Array<Html>()
   for title in ["Ferry", "Forest", "Harbor"]:
     if title.starts_with(model.query):
-      let row: View<Msg> = <li key={title}>
-        <Choice on_choose={() => Msg::Pick { title }}>{title}</Choice>
+      let row: Html = <li key={title}>
+        <Choice on_choose={() => post<Msg>(Msg::Pick { title })}>{title}</Choice>
       </li>
       rows.push(row)
   <section>
     <label>Find a note
-      <input value={model.query} on_input={(e) => Msg::Search { text: e.value }} />
+      <input value={model.query} on_input={(e) => post<Msg>(Msg::Search { text: e.value })} />
     </label>
     <ul>{fragment(rows)}</ul>
     <p>Selected: {model.selected}</p>
@@ -2841,11 +2841,11 @@ Use `classes` to join conditional class names, `styles` to assemble declarations
 
 <!-- example: vx-helpers.voyd#style -->
 ```voyd
-fn Badge({ active: bool }) -> PageHtml
+fn Badge({ active: bool }) -> Html
   let state = if active then: "active" else: ""
   let color = if active then: "#075985" else: "#475569"
   let css = styles([Style { name: "color", value: color }])
-  let badge: PageHtml = <span class={classes(["badge", state])} style={css}>Notes</span>
+  let badge: Html = <span class={classes(["badge", state])} style={css}>Notes</span>
   attributes(badge) do(~attrs):
     if active:
       attrs.aria_current = Some { value: "page" }
@@ -2881,18 +2881,18 @@ Start `src/journal.voyd` with the content. Each post has a URL slug, a title, a 
 ```voyd
 use std::vx::all
 
-pub obj Page { file: String, title: String, body: PageHtml }
-obj Post { slug: String, title: String, date: String, text: String }
+pub obj Page { file: String, title: String, body: Html }
+obj BlogPost { slug: String, title: String, date: String, text: String }
 
-fn posts() -> Array<Post>
+fn posts() -> Array<BlogPost>
   [
-    Post {
+    BlogPost {
       slug: "first-ferry",
       title: "The first ferry",
       date: "October 18",
       text: "At six the ferry took a single passenger across the bay. By the time it came back, every gull in the harbor had joined the queue."
     },
-    Post {
+    BlogPost {
       slug: "driftwood",
       title: "A bench for two",
       date: "October 11",
@@ -2901,11 +2901,11 @@ fn posts() -> Array<Post>
   ]
 ```
 
-Build a view for one article and a list for the home page. The `Article` component accepts a labeled `post`. Its return type `PageHtml` supplies the message type to all the tags inside. Use `fragment` to insert the list items without a wrapper element.
+Build a view for one article and a list for the home page. `Article` takes a labeled `post`. Use `fragment` to insert a list of children without a wrapper element.
 
 <!-- example: vx-static/journal.voyd#views -->
 ```voyd
-fn Article({ post: Post }) -> PageHtml
+fn Article({ post: BlogPost }) -> Html
   <main class="prose prose-lg mx-auto my-24 px-6 font-serif prose-a:text-teal-900">
     <a href="index.html">← All notes</a>
     <article class="mt-12">
@@ -2915,9 +2915,9 @@ fn Article({ post: Post }) -> PageHtml
     </article>
   </main>
 
-fn home(links: Array<PageHtml>) -> Page
+fn home(links: Array<Html>) -> Page
   let title = "Salt & Pine"
-  let body: PageHtml = <main class="prose prose-lg mx-auto my-24 px-6 font-serif prose-a:text-teal-900">
+  let body: Html = <main class="prose prose-lg mx-auto my-24 px-6 font-serif prose-a:text-teal-900">
     <small class="font-sans font-semibold text-orange-800">A coastal journal</small>
     <h1>{title}</h1>
     <ul class="list-none pl-0">{fragment(links)}</ul>
@@ -2931,10 +2931,10 @@ Derive each link and output filename from the same slug. `var` lets the loop app
 ```voyd
 pub fn pages() -> Array<Page>
   var site = Array<Page>()
-  var links = Array<PageHtml>()
+  var links = Array<Html>()
   for post in posts():
     let file = "${post.slug}.html"
-    let item: PageHtml = <li class="flex flex-wrap items-baseline justify-between gap-2 border-t py-4">
+    let item: Html = <li class="flex flex-wrap items-baseline justify-between gap-2 border-t py-4">
       <a href={file}>{post.title}</a>
       <small class="font-sans font-semibold text-orange-800">{post.date}</small>
     </li>
@@ -2950,7 +2950,7 @@ Finish `src/journal.voyd` with the common page structure. Use the title as ordin
 
 <!-- example: vx-static/journal.voyd#layout -->
 ```voyd
-pub fn document(page: Page) -> PageHtml
+pub fn document(page: Page) -> Html
   <html lang="en">
     <head>
       <meta charset="utf-8" />
@@ -3210,17 +3210,19 @@ An application has one current model. A message can come from a control, a task 
 
 ### Handle events
 
-Each `on_` attribute takes a pure function. VX calls it when the event happens and passes the resulting message to `update(model, msg)`. The function can use values from the view, values from the event, or both.
+Each `on_` attribute stores a callback. Use the event argument to read what happened and `post<Msg>` to send a value to `update`. A small method on `Msg` can combine construction and posting, as in the [counter](#run-a-counter).
 
 | Handler | What reaches `update` |
 | --- | --- |
-| `on_click={() => Msg::Clear {}}` | The same `Clear` action on each click. The empty parameter list ignores the event. |
-| `on_click={() => Msg::Pick { title }}` | A `Pick` carrying the title captured when the row was built. |
-| `on_input={(e) => Msg::Edited { text: e.value }}` | An `Edited` carrying the text at the time of the edit. |
+| `on_click={() => Msg::clear()}` | The same `Clear` action on each click. The empty parameter list ignores the event. |
+| `on_click={() => post<Msg>(Msg::Pick { title })}` | A `Pick` carrying the title captured when the row was built. |
+| `on_input={(e) => Msg::edited(text: e.value)}` | An `Edited` carrying the text at the time of the edit. |
 
 The attribute determines the type of `e`. On a text field, `on_input` supplies an `InputEvent`. On a checkbox, `on_change` supplies the same type and you can read `e.checked`. A [keyboard handler](#event-handlers) can read `e.key`. Each event is a snapshot you can use without querying the control again.
 
-Keep the message about the action your application understands. For example, a search field and a keyboard shortcut can both clear a search by returning `Msg::Clear {}`. The same branch of `update` handles either one.
+`Msg::Clear {}` constructs a value. `Msg::clear()` posts it. A handler returns `void`, so writing only the constructor inside a lambda discards the value. The search example below defines both `clear` and `edited`.
+
+A callback can post nothing, for example when a key press is irrelevant. If it posts several messages, VX applies `update` to each in order, passing the new model to the next call. Only then does it render once. An empty batch skips rendering.
 
 ### Debounced search
 
@@ -3230,10 +3232,8 @@ The model stores the text, the last set of matches and whether a search is in pr
 
 <!-- example: notes.voyd#app -->
 ```voyd
-use std::task::TaskRuntime
 use std::time
 use std::vx::all
-use std::vx::app::all
 
 obj Model { query: String, results: Array<String>, pending: bool }
 
@@ -3241,6 +3241,10 @@ union Msg
   Edited { text: String }
   Clear
   Found { titles: Array<String> }
+
+impl Msg
+  fn edited({ text: String }): Post<Msg> -> void = post<Msg>(Msg::Edited { text })
+  fn clear(): Post<Msg> -> void = post<Msg>(Msg::Clear {})
 
 fn init() -> Model
   Model { query: "", results: [], pending: false }
@@ -3266,7 +3270,7 @@ fn update(model: Model, msg: Msg) -> Model
     Found { titles }:
       Model { query: model.query, results: titles, pending: false }
 
-fn view(model: Model) -> View<Msg>
+fn view(model: Model) -> Html
   let status = if
     model.pending: "Searching…"
     model.query.is_empty(): "Try ferry or Garden"
@@ -3275,9 +3279,9 @@ fn view(model: Model) -> View<Msg>
   <section>
     <label>Find a note
       <input type="search" value={model.query}
-        on_input={(event) => Msg::Edited { text: event.value }} />
+        on_input={(event) => Msg::edited(text: event.value)} />
     </label>
-    <button on_click={() => Msg::Clear {}} disabled={model.query.is_empty()}>Clear</button>
+    <button on_click={() => Msg::clear()} disabled={model.query.is_empty()}>Clear</button>
     <p aria_live="polite">{status}</p>
   </section>
 
@@ -3310,7 +3314,7 @@ For local use, paste the example into the [browser starter](#start-a-browser-pro
 | Focus a newly visible input without sending a message | `after_render() do: …` |
 | Listen for as long as the model requests it | [A subscription](#subscriptions-and-timers) |
 
-Call these scheduling functions inside `init` or `update`, including functions they call. Both return a model. A view, event handler or subscription description is a pure function. Keep each task's inputs in local values. Voyd closures capture snapshots, so editing the field again cannot change the query a task already holds.
+Call these scheduling functions inside `init` or `update`, including functions they call. Both return a model. Views and subscription descriptions are pure. An event handler posts to the current queue. Use `dispatch` in `update` for a separate turn. Keep each task's inputs in local values. Voyd closures capture snapshots, so editing the field again cannot change the query a task already holds.
 
 Schedule multiple independent tasks in one transition by calling `perform` several times. VX starts them after the view commits. Their messages arrive in completion order. Put dependent operations in a single task. Calling a service directly in `update` makes that transition wait for the answer and the operation can run before the view is committed.
 
@@ -3322,9 +3326,7 @@ The search above is an ordinary function. When several features need a replaceab
 
 <!-- example: notebook.voyd#provider -->
 ```voyd
-use std::task::TaskRuntime
 use std::vx::all
-use std::vx::app::all
 
 trait Notes
   fn search(self, text: String) -> Array<String>
@@ -3354,7 +3356,7 @@ fn init() -> Array<String>
 fn update(model: Array<String>, titles: Array<String>) -> Array<String>
   titles
 
-fn view(titles: Array<String>) -> View<Array<String>>
+fn view(titles: Array<String>) -> Html
   let status = if titles.is_empty() then: "Loading" else: titles.join(separator: ", ")
   <p>{status}</p>
 
@@ -3371,9 +3373,7 @@ A subscription describes a source of future messages for the **current** model. 
 
 <!-- example: timer.voyd#tick -->
 ```voyd
-use std::task::TaskRuntime
 use std::vx::all
-use std::vx::app::all
 use std::vx::browser::{ Document, element_ref }
 
 obj Model { running: bool, ticks: i32 }
@@ -3409,11 +3409,11 @@ The model has `running: bool` and `ticks: i32`. The messages are `Start`, `Pause
 
 <!-- example: timer.voyd#controls -->
 ```voyd
-fn view(model: Model) -> View<Msg>
+fn view(model: Model) -> Html
   <section>
     <p>{"Ticks: ${model.ticks}"}</p>
-    <button id="start" disabled={model.running} on_click={() => Msg::Start {}}>Start</button>
-    <button disabled={not model.running} on_click={() => Msg::Pause {}}>Pause</button>
+    <button id="start" disabled={model.running} on_click={() => post<Msg>(Msg::Start {})}>Start</button>
+    <button disabled={not model.running} on_click={() => post<Msg>(Msg::Pause {})}>Pause</button>
   </section>
 
 pub fn main(): (Ui, TaskRuntime, Document) -> void
@@ -3432,10 +3432,8 @@ Each editor owns a `Draft` and emits `Edit` messages. It uses the same local tas
 
 <!-- example: editors.voyd#child -->
 ```voyd
-use std::task::TaskRuntime
 use std::time
 use std::vx::all
-use std::vx::app::all
 
 obj Draft { text: String, preview: String }
 
@@ -3454,11 +3452,11 @@ fn edit(draft: Draft, msg: Edit) -> Draft
       Draft { text, preview: draft.preview }
     Preview { text }: Draft { text: draft.text, preview: text }
 
-fn editor(id: String, draft: Draft) -> View<Edit>
+fn editor(id: String, draft: Draft) -> Html
   <section key={id}>
     <label>{id}
       <input value={draft.text}
-        on_input={(e) => Edit::Type { text: e.value }} />
+        on_input={(e) => post<Edit>(Edit::Type { text: e.value })} />
     </label>
     <p>{draft.preview}</p>
   </section>
@@ -3501,15 +3499,15 @@ fn update(model: Model, msg: Msg) -> Model
       next.drafts.retain(next.ids, empty)
   next
 
-fn view(model: Model) -> View<Msg>
-  var children = Array<View<Msg>>()
+fn view(model: Model) -> Html
+  var children = Array<Html>()
   for id in model.ids:
     let draft = model.drafts.get(id) ?? empty(id)
     children.push(map_view<Edit, Msg>(editor(id, draft),
       (event) => Msg::Editor { id, message: event }, scope: id))
   <main>
-    <button on_click={() => Msg::Reverse {}}>Reverse</button>
-    <button on_click={() => Msg::Toggle {}}>Toggle A</button>
+    <button on_click={() => post<Msg>(Msg::Reverse {})}>Reverse</button>
+    <button on_click={() => post<Msg>(Msg::Toggle {})}>Toggle A</button>
     {fragment(children)}
   </main>
 
@@ -3575,9 +3573,7 @@ Build a small notes filter that follows the URL, remembers a preference and rese
 
 <!-- example: browser.voyd#model -->
 ```voyd
-use std::task::TaskRuntime
 use std::vx::all
-use std::vx::app::all
 use std::vx::browser::{ Navigation, Document, Storage, Area, Status, element_ref }
 
 obj Model { path: String, filter: String, status: String }
@@ -3613,8 +3609,8 @@ fn subscriptions(model: Model) -> Sub<Msg>
     key_down("shortcuts", (event) => Msg::Key { key: event.key })
   ])
 
-fn link(path: String, title: String) -> View<Msg>
-  <a href={path} internal={true} on_click={() => Msg::Visit { path }}>{title}</a>
+fn link(path: String, title: String) -> Html
+  <a href={path} internal={true} on_click={() => post<Msg>(Msg::Visit { path })}>{title}</a>
 ```
 
 A request to visit a page and the resulting location change are separate messages. Update the route only on `Arrived` so typing a URL, following a link and traversing history have one path through the view. The storage task turns both success and failure into a status the reader can see.
@@ -3649,15 +3645,15 @@ The select is controlled. Its `value` comes from the model and `on_change` repor
 
 <!-- example: browser.voyd#form -->
 ```voyd
-fn view(model: Model) -> View<Msg>
+fn view(model: Model) -> Html
   <main>
     <nav>{link("/notes", "Notes")} {link("/archive", "Archive")}</nav>
     <h1 id="heading" tabindex={-1}>{model.path}</h1>
-    <form on_submit={(form) => Msg::Save { filter: form.get("filter") ?? "all" }}
+    <form on_submit={(form) => post<Msg>(Msg::Save { filter: form.get("filter") ?? "all" })}
       submit_options={options(prevent_default: true)}>
       <label html_for="filter">Show</label>
       <select id="filter" name="filter" value={model.filter}
-        on_change={(e) => Msg::Choose { filter: e.value }}>
+        on_change={(e) => post<Msg>(Msg::Choose { filter: e.value })}>
         <option value="all">All notes</option>
         <option value="starred">Starred notes</option>
       </select>
@@ -3712,9 +3708,7 @@ A canvas frame is a complete list of drawing operations. Schedule it after the v
 
 <!-- example: canvas.voyd#draw -->
 ```voyd
-use std::task::TaskRuntime
 use std::vx::all
-use std::vx::app::all
 use std::vx::browser::element_ref
 use std::vx::canvas::{ Canvas, Draw, draw }
 
@@ -3773,14 +3767,14 @@ Request capture during `pointerdown`. The canvas keeps receiving movement if the
 
 <!-- example: canvas.voyd#pad -->
 ```voyd
-fn view(model: Model) -> View<Msg>
-  let release = (e: PointerEvent) -> Msg => Msg::Release { id: e.pointer_id }
+fn view(model: Model) -> Html
+  let release = (e: PointerEvent) => post<Msg>(Msg::Release { id: e.pointer_id })
   <section>
     <p>Press and drag to move the dot.</p>
     <canvas id="pad" width={280} height={160} style="touch-action:none"
-      on_pointerdown={(e) => Msg::Press { event: e }}
+      on_pointerdown={(e) => post<Msg>(Msg::Press { event: e })}
       pointerdown_options={options(capture_pointer: true)}
-      on_pointermove={(e) => Msg::Move { event: e }}
+      on_pointermove={(e) => post<Msg>(Msg::Move { event: e })}
       on_pointerup={release} on_pointercancel={release}
       on_lostpointercapture={release}>A blue dot on a light background.</canvas>
     <p aria_live="polite">{model.error}</p>
@@ -3803,14 +3797,14 @@ pub obj Seed { query: String, results: Array<String> }
 fn restored(seed: Seed) -> Model
   Model { query: seed.query, results: seed.results, pending: false }
 
-pub fn page(seed: Seed) -> PageHtml
-  without_events(view(restored(seed)))
+pub fn page(seed: Seed) -> portable::Html<void>
+  portable::snapshot(view(restored(seed)))
 
 pub fn restore(seed: Seed): (Ui, TaskRuntime, time::Time) -> void
   run(init: () => restored(seed), update: update, view: view)
 ```
 
-On the server, call the plain `page` entry. `without_events` drops the live handlers. The browser will create its own. `renderVxPage` escapes the tree and encodes a versioned seed safe for the text of a non-executable JSON script.
+On the server, call the plain `page` entry. `portable::snapshot` copies the tree into data without any functions. The browser will create its own. `renderVxPage` escapes the tree and encodes a versioned seed safe for the text of a non-executable JSON script.
 
 <!-- example: vx.ts#server -->
 ```typescript
@@ -3863,40 +3857,35 @@ Use [HTML and VX](#html-and-vx) for the first page and counter, [VX applications
 
 | Module | Use it for |
 | --- | --- |
-| `std::vx` | [HTML trees](#html-trees), [elements and attributes](#elements-and-attributes), [event labels](#controls-and-events), [documents](#document-elements) and [static rendering](#render-before-writing) |
-| `std::vx::app` | [`run`](#run-an-application), [event handlers](#event-handlers), [tasks](#scheduling-messages), [subscriptions](#subscription-sources), [children](#component-lifetime) |
+| `std::vx` | [HTML trees](#html-trees), [elements and attributes](#elements-and-attributes), [event labels](#controls-and-events), [documents](#document-elements) and [static rendering](#render-before-writing), [`run`](#run-an-application), [event handlers](#event-handlers), [tasks](#scheduling-messages), [subscriptions](#subscription-sources), [children](#component-lifetime) |
 | `std::vx::browser` | [Document and navigation](#document-operations), [storage, channels and clipboard](#stored-and-shared-data) |
 | `std::vx::canvas` | [Drawing commands](#drawing-commands) |
 | `@voyd-lang/vx-dom/browser` | [Browser runtime](#browser-runtime), [portable frames](#portable-frames) |
 | `@voyd-lang/vx-dom/host` | [Implement a UI host](#implement-a-ui-host) |
 | `@voyd-lang/vx-dom/server` | [Server output](#server-output) |
 
-Import `std::vx::all` for markup and add `std::vx::app::all` for managed applications. The [standard library index](/std/) has full declarations. The tables use `M` for a message type, `A` and `B` for two different message types, and `T` for an arbitrary result. An optional label may be omitted.
+Use `std::vx::all` for both markup and managed applications. Browser and canvas services remain in their own modules. The [standard library index](/std/) has full declarations. The tables use `M` for a message type, `A` and `B` for two different message types, and `T` for an arbitrary result. An optional label may be omitted.
 
 ### HTML trees
 
 | Type or call | Contract |
 | --- | --- |
-| `Html<M>` | Union of `Text { value: String }`, `Fragment { children: Array<Html<M>> }` and `Element { tag: String, attrs: VxAttrs, children: Array<Html<M>>, events: Array<VxEvent<M>>, key?: String }`. |
-| `PageHtml` | Alias of `Html<void>`. Appropriate for pages where no useful messages are needed. |
-| `View<M>` | Managed tree from `std::vx::app`. An alias of `Html<Binding<M>>`. Each binding keeps a handler in Voyd until delivery. |
+| `Html` | The result of markup. Match `Html::Text`, `Html::Fragment` or `Html::Element`. Handlers are stored with the element and run only on delivery. |
 | `VxAttrs` | Optional fields from the attribute table below. Tag constructors restrict which fields can be supplied. Only document elements can use the optional `document` field. |
 | `VxDocumentAttrs` | Fields specific to [document elements](#document-elements). Markup accepts them directly, as in `<html lang="en">`. |
-| `VxEvent<M>` | `event: String` and `message: M`. Event names in the tree omit the `on_` prefix. |
-| `vx_text<M>(value: String) -> Html<M>` | Text constructor called by markup. |
-| `fragment<M>(children: Array<Html<M>>) -> Html<M>` | Group siblings without adding a wrapper element. An empty array renders nothing. |
-| `map_html<A, B>(tree, wrap) -> Html<B>` | Transform each message with `fn(A) -> B`, keeping structure, keys and attributes. |
-| `static_html(tree) -> Optional<StaticTree>` | Return `None` if any listener exists. A listener sending `void` still counts. |
-| `content.embed<M>() -> Html<M>` | Insert a checked `StaticTree` value in a new message context. |
-| `without_events(tree) -> PageHtml` | Explicitly discard all listeners, including live bindings, for a static projection. |
+| `vx_text(value: String) -> Html` | Text constructor called by markup. |
+| `fragment(children: Array<Html>) -> Html` | Group siblings without adding a wrapper element. An empty array renders nothing. |
+| `portable::snapshot(tree) -> portable::Html<void>` | Produce a data-only copy for an external renderer or hydration. |
+| `static_html(tree) -> Optional<StaticTree>` | Return `None` if any listener exists. A handler that posts nothing still counts. |
+| `content.embed() -> Html` | Reuse a checked `StaticTree` in another view. |
+| `without_events(tree) -> Html` | Explicitly discard all listeners, including live bindings, for a static projection. |
 | `attributes(tree, edit)` | Return an element with attributes edited by `fn(~VxAttrs) -> void`. Panics on text or fragments. |
-| `on(tree, event: name, message: value)` | Attach a data value to an element in a [portable frame](#portable-frames). Use `"click"`, for example. Panics on text or fragments. Tag and duplicate checks happen at render time. |
 | `classes(names: Array<String>) -> String` | Join nonempty entries with spaces. |
 | `styles(items: Array<Style>) -> String` | Join `Style { name: String, value: String }` declarations. Reject embedded declaration separators. |
-| `render_static<M>(tree: Html<M>): () -> Result<String, String>` | Validate and escape a fragment. A live view works directly. Listeners are checked but never invoked or serialized. |
-| `render_document(tree: PageHtml): () -> Result<String, String>` | Validate a [complete document](#document-elements) and prepend `<!doctype html>`. |
+| `render_static(tree: Html): () -> Result<String, String>` | Validate and escape a fragment. A live view works directly. Listeners are checked but never invoked or serialized. |
+| `render_document(tree: Html): () -> Result<String, String>` | Validate a [complete document](#document-elements) and prepend `<!doctype html>`. |
 
-**Type inference.** An expected result such as `PageHtml` or `View<Msg>` supplies the message type. A handler's return type or a typed child can also supply it. A component with an omitted result can be polymorphic when its body checks for any message type. To write that contract explicitly use `fn Article<M>({ post: Post }) -> Html<M>`. A standalone tree of literal text with no type context needs a choice such as `let row: PageHtml = …`. Use `map_html` or `map_view` to adapt an existing tree to another message type.
+**Type inference.** Tags, text and components share the same `Html` result. The second parameter of `update` determines the message type handled by `run`. A callback that posts to a different destination needs a matching handler, such as [`map_view`](#component-lifetime).
 
 ### Elements and attributes
 
@@ -3959,7 +3948,7 @@ Allowed style properties are `align-items`, `background-color`, `border`, `borde
 
 ### Document elements
 
-Use these constructors inside a `PageHtml` layout. The root must be one `html` containing `head` followed by `body`. The head accepts metadata, links and exactly one text-only title. The body accepts [ordinary elements](#elements-and-attributes). The constructors also accept common attributes and `key`. These tags are reserved for `render_document`.
+Use these constructors inside a `Html` layout. The root must be one `html` containing `head` followed by `body`. The head accepts metadata, links and exactly one text-only title. The body accepts [ordinary elements](#elements-and-attributes). The constructors also accept common attributes and `key`. These tags are reserved for `render_document`.
 
 <!-- vx: documents -->
 
@@ -3984,7 +3973,7 @@ Both renderers are pure. They flatten fragments, preserve text whitespace and re
 
 ### Controls and events
 
-Use an `on_` attribute once per event on a managed element. The [handler](#event-handlers) returns the message type of the enclosing `View<M>`. To leave an event unbound, omit the attribute.
+Use an `on_` attribute once per event on a managed element. Omit it to leave the event unbound.
 
 For a controlled text field, set `value` from the model and handle `on_input` on every edit. Keep the user's original text in the model and normalize a separate copy for searching. A managed mount delivers edits in order and leaves a field alone while a newer edit is queued. Replacing its value with transformed text can still move the caret. Use a stable key when moving an editor in a list.
 
@@ -4013,7 +4002,13 @@ The following events have their own element lists.
 
 ### Event handlers
 
-The full signature of a handler is `fn(Event): () -> M`. An inline lambda can omit its parameter when it ignores the event. Use `() => message` for a constant action. The handler runs on delivery and must be pure. Schedule work from `update`.
+A handler has type `fn(Event): (open) -> void`. A lambda may omit its parameter when it ignores the event. The callback runs under the `Post<M>` handler installed by `run`. Other effects must be handled locally or declared by the entry point. Schedule work from `update`.
+
+| Operation | When to use it |
+| --- | --- |
+| `post<M>(message: M): Post<M> -> void` | Append a message during this event. `update` starts after the callback finishes. |
+| `Post<M>::send(message)` | The effect operation behind `post`. A custom handler can intercept posted values. |
+| `dispatch<M>(message)` | Schedule a later message from `init` or `update`. See [scheduling](#scheduling-messages). |
 
 | Parameter type | Events and snapshot fields |
 | --- | --- |
@@ -4052,10 +4047,10 @@ Call `run(init: init, update: update, view: view)` from the entry function. Add 
 | --- | --- | --- |
 | `init` | `fn() -> Model` | Once at startup. May schedule work. |
 | `update` | `fn(Model, M) -> Model` | Once per delivered message. May schedule work. |
-| `view` | `fn(Model): () -> View<M>` | After initialization and each update. Pure. |
+| `view` | `fn(Model): () -> Html` | After initialization and each nonempty batch. Pure. |
 | `subscriptions` | `fn(Model): () -> Sub<M>` | Alongside the view. Pure. Defaults to no subscriptions. |
 
-`run` returns `void` when the host stops the application. It requires `Ui` and `std::task::TaskRuntime`. Additional effects of `init`, `update` and scheduled work propagate to the entry. VX supplies `Scope` and `Schedule<M>` during each transition. A [static page](#render-a-page) needs no application loop.
+`run` returns `void` when the host stops the application. It requires `Ui` and `std::task::TaskRuntime`. Additional effects of `init`, `update`, event handlers and scheduled work propagate to the entry. VX supplies `Scope` and `Schedule<M>` during each transition. A [static page](#render-a-page) needs no application loop.
 
 ### Scheduling messages
 
@@ -4071,7 +4066,7 @@ These functions are available during a transition. Work begins after a successfu
 | `after_render(work)` | Call `fn() -> void` after commit. No follow-up message. |
 | `scoped<A, B, T>(key, wrap, work) -> T` | Run the child transition now. Map future `A` messages to `B` through `wrap`. |
 
-The app handles one message at a time. A queued control uses the handler from the frame where the event happened. Two fast clicks still produce two messages even if the first click redraws the button. A removed child cannot receive input from its previous lifetime.
+The app handles one message at a time. A queued control uses the handler from the frame where the event happened. Two rapid clicks run their handlers separately, even if the first click redraws the button. A removed child cannot receive input from its previous lifetime.
 
 ### Subscription sources
 
@@ -4101,11 +4096,25 @@ Return `no_subscriptions<M>()` for an empty set or `batch(groups)` to combine an
 | `store.retain(keys, init)` | Keep listed states, drop the rest and call `init(key)` once per new key. Requires a mutable receiver and unique nonempty string keys. |
 | `store.get(key) -> Optional<State>` | Read a child state. |
 | `store.replace(key, state) -> bool` | Update a retained key with a mutable receiver. Return `false` if absent. |
-| `map_view<A, B>(tree, wrap, scope?: key)` | Adapt a live child tree, preserving options and decoding on delivery. |
+| `map_view<A, B>(tree, wrap, scope?: key)` | Handle each child `Post<A>` by posting `wrap(message)` to `Post<B>` in order. Preserve other effects and event options. |
 | `map_sub<A, B>(sub, wrap, scope?: key)` | Adapt subscription messages and optionally give sources a child scope. |
 | `keep_alive<M>(key)` | Retain a child's scope without a listener or active source. |
 
 Use the same key in `scoped` and the mapping functions. Omitting `scope` maps messages in the current scope. See [keyed child state](#keyed-child-state) for a complete app.
+
+For a child whose button posts a string, wrap the identifier in the parent’s `Action` when the user clicks.
+
+<!-- example: vx-helpers.voyd#map -->
+```voyd
+union Action
+  Open { id: String }
+
+fn row(id: String) -> Html
+  <button key={id} on_click={() => post<String>(id)}>Open</button>
+
+fn list_item(id: String) -> Html
+  map_view<String, Action>(row(id), (key) => Action::Open { id: key })
+```
 
 ### Drawing commands
 
@@ -4171,7 +4180,7 @@ A managed application can run anywhere a host implements `Ui` and supplies its r
 Import `Ui` and the types `UiHandlers`, `Frame`, `Source`, `Delivery`, `Control` and `Snapshot` from `@voyd-lang/vx-dom/host`. The module has no DOM dependency. Supply handlers as grants when running the compiled entry.
 
 1. `Ui.present` receives a version 2 frame. Walk `nodes` in preorder using each container's child count. Render the controls, register their listener slots and reconcile `sources`. Return the IDs of older frames with no queued events.
-2. `Ui.receive` delivers a queued event. For a control, return its original `frame` and `slot` with the snapshot for the listener kind. Set `last` on the last queued event of a retired frame. For example, a search edit carries `data.input` with `event`, `value` and `checked`. Voyd looks up the handler and calls `update`.
+2. `Ui.receive` delivers a queued event. For a control, return its original `frame` and `slot` with the snapshot for the listener kind. Set `last` on the last queued event of a retired frame. For example, a search edit carries `data.input` with `event`, `value` and `checked`. Voyd looks up the handler, collects its posts and calls `update` once per message.
 3. For scheduled work, hold `Ui.wait(frame)` until `Ui.release(frame)` after a successful presentation. `Ui.ready(token)` queues a `Ready` delivery. Deliver `Stop` to end the run.
 
 Keep platform services separate. For example, a picker that emits `Pick` and `Search` needs only the core runtime. An app that calls `Document::focus` also needs a provider for that browser service.
@@ -4180,19 +4189,7 @@ Keep platform services separate. For example, a picker that emits `Pick` and `Se
 
 Use a portable frame for a server-driven UI or an existing JavaScript-owned model. It contains `{ version: 1, root }` with a tree of data. The browser can dispatch messages to the server or call separate exported Voyd functions. Each export call has its own run. Use a [managed mount](#browser-runtime) when tasks or closures need to survive a redraw.
 
-For this interface, `on` attaches a serializable message to a plain `Html<M>` tree. `map_html` transforms these messages immediately. In a managed application, [`map_view`](#component-lifetime) wraps each handler and transforms its result on delivery.
-
-<!-- example: vx-helpers.voyd#map -->
-```voyd
-union Action
-  Open { id: String }
-
-fn row(id: String) -> Html<String>
-  on<String>(<button key={id}>Open</button>, event: "click", message: id)
-
-fn list_item(id: String) -> Html<Action>
-  map_html<String, Action>(row(id), (key) => Action::Open { id: key })
-```
+For a JavaScript-owned model, export `portable::Html<M>` with serializable messages. Use `portable::plain<M>(tree)` for inert markup, `portable::on<M>(tree, event: "click", message: value)` for a data listener and `portable::node<M>(emptyElement, children)` to assemble the tree. `portable::map_html<A, B>` transforms the stored data immediately. Use `portable::snapshot(tree)` to strip all handlers when only static content is needed.
 
 With `withEvent: true` the JavaScript adapter calls an exported `update(model, msg, input: VxInput)`. The third argument contains `event: String`, `value: String` and `checked: bool`. Missing values default to `""` and `false`. The managed `run` API always passes two arguments to `update`.
 

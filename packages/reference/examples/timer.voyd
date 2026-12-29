@@ -1,7 +1,5 @@
 // #region tick
-use std::task::TaskRuntime
 use std::vx::all
-use std::vx::app::all
 use std::vx::browser::{ Document, element_ref }
 
 obj Model { running: bool, ticks: i32 }
@@ -34,11 +32,11 @@ fn subscriptions(model: Model) -> Sub<Msg>
 // #endregion
 
 // #region controls
-fn view(model: Model) -> View<Msg>
+fn view(model: Model) -> Html
   <section>
     <p>{"Ticks: ${model.ticks}"}</p>
-    <button id="start" disabled={model.running} on_click={() => Msg::Start {}}>Start</button>
-    <button disabled={not model.running} on_click={() => Msg::Pause {}}>Pause</button>
+    <button id="start" disabled={model.running} on_click={() => post<Msg>(Msg::Start {})}>Start</button>
+    <button disabled={not model.running} on_click={() => post<Msg>(Msg::Pause {})}>Pause</button>
   </section>
 
 pub fn main(): (Ui, TaskRuntime, Document) -> void

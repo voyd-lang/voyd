@@ -7,10 +7,10 @@ All implementations use the same compiler as application code. Only the
 bundled sources can declare runtime primitives.
 
 For user interfaces, start with [HTML and VX](../reference/docs/language.md#html-and-vx).
-Use [std::vx](src/vx.voyd) for static pages, [std::vx::app](src/vx/app.voyd)
-for running applications and the optional [browser](src/vx/browser.voyd)
+Import `std::vx::all` for [static pages](src/vx.voyd) and [managed applications](src/vx/app.voyd).
+Use the optional [browser](src/vx/browser.voyd)
 and [canvas](src/vx/canvas.voyd) modules for host services.
-`render_static(tree)` escapes a fragment of any message type. Use
+`render_static(tree)` escapes an HTML fragment. Use
 `render_document(page)` for a [complete HTML page](../reference/docs/language.md#document-elements).
 Both return `Result<String, String>` without a host grant.
 

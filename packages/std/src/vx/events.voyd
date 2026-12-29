@@ -1,9 +1,27 @@
 //! Live bindings stay in the application. Only event snapshots cross the host boundary.
 
-use std::vx::{ Html, VxInput, map_html }
+use std::vx::{ Html, VxInput, portable }
 
-/// A managed tree. Callbacks stay in Voyd and produce messages on delivery.
-pub type View<Msg> = Html<Binding<Msg>>
+/// A destination available during event delivery. Posting never calls update recursively.
+pub trait Post<M>
+  fn send(self, message: M) -> void
+
+/// Enqueue a message in the current event. The runtime drains posts in order.
+pub fn post<M>(message: M): Post<M> -> void
+  Post<M>::send(message)
+
+obj Queue<M> { items: Ref<Array<M>> }
+
+impl<M> Post<M> for Queue<M>
+  fn send(self, message: M) -> void
+    self.items.update((~items) => items.push(message))
+
+/// Run a callback under a fresh destination, separate from scheduled work.
+pub fn deliver<M>(binding: Binding, data: Snapshot): (open) -> Array<M>
+  let queue = Queue<M> { items: Ref(Array<M>()) }
+  with Post<M> = queue
+    binding.handle(data)
+  queue.items.get()
 
 /// Synchronous decisions made by the browser before the event reaches Voyd.
 pub obj EventOptions {
@@ -67,9 +85,9 @@ pub obj Snapshot {
   flag?: bool, timestamp?: f64, text?: String
 }
 
-pub obj Binding<Msg> {
+pub obj Binding {
   kind: String, options: EventOptions, scope: String,
-  decode: fn(Snapshot): () -> Msg
+  handle: fn(Snapshot): (open) -> void
 }
 
 /// Length-prefix child IDs so paths cannot collide when keys contain separators.
@@ -79,12 +97,32 @@ pub fn child_path(key: String) -> String
   "${key.byte_len()}:" + key
 
 /// Map on delivery, preserving options and any nested component path.
-pub fn map_view<A, B>(tree: View<A>, wrap: fn(A): () -> B, { scope?: String }) -> View<B>
+pub fn map_view<A, B>(tree: Html, wrap: fn(A): () -> B, { scope?: String }) -> Html
   let prefix = match scope
     Some { value }: child_path(value)
     None: ""
-  map_html<Binding<A>, Binding<B>>(tree) do(binding):
-    Binding<B> {
-      kind: binding.kind, options: binding.options, scope: prefix + binding.scope,
-      decode: (event) => wrap(binding.decode(event))
-    }
+  map_tree<A, B>(tree, wrap, prefix: prefix)
+
+fn map_tree<A, B>(tree: Html, wrap: fn(A): () -> B, { prefix: String }) -> Html
+  match tree
+    Html::Text { value }: Html::Text { value }
+    Html::Fragment { children }:
+      Html::Fragment { children: children.map<Html>((child) => map_tree<A, B>(child, wrap, prefix: prefix)) }
+    Html::Element { tag, attrs, children, events, key }:
+      var mapped = Array<portable::VxEvent<Binding>>()
+      for item in events:
+        let binding = item.message
+        let message = Binding {
+          kind: binding.kind, options: binding.options, scope: prefix + binding.scope,
+          handle: (data) => forward<A, B>(binding, data, wrap: wrap)
+        }
+        mapped.push(portable::VxEvent<Binding> { event: item.event, message })
+      let nodes = children.map<Html>((child) => map_tree<A, B>(child, wrap, prefix: prefix))
+      Html::Element { tag, attrs, children: nodes, events: mapped, key }
+
+fn forward<A, B>(binding: Binding, data: Snapshot, { wrap: fn(A): () -> B }): (Post<B>, open) -> void
+  try
+    binding.handle(data)
+  Post<A>::send(tail, message: A):
+    post<B>(wrap(message))
+    tail(void)

@@ -74,10 +74,10 @@ Use `voyd serve src -o` or compile with `optimize: true` in the SDK. The compile
 
 URL values use UTF-8, signed decimal integers and the Boolean spellings `true` and `false`. Duplicate scalar fields, unknown fields in a declared query group and malformed values fail with 400. JSON uses decimal strings for 64-bit integers and base64 for bytes. The server rejects duplicate object keys and unknown fields, including inside nested records. A wrong body media type returns 415. The default JSON body limit is 1 MiB, with a 413 response if exceeded.
 
-Return a `String`, `Bytes`, `void`, or one of the package's response values. `json(value, status: 201)`, `text(body)` and `html(markup)` all allow an explicit status. Raw HTML should contain only trusted markup. Returning `Html<Msg>` directly renders the VX tree with escaped text and embeds hydration data. `json(view)` instead sends the typed tree to an existing page. An explicitly supplied client module runs on rendered VX pages. [Reading Room](../../examples/reading-room/README.md) demonstrates this flow.
+Return a `String`, `Bytes`, `void`, or one of the package's response values. `json(value, status: 201)`, `text(body)` and `html(markup)` all allow an explicit status. Raw HTML should contain only trusted markup. Use `portable::snapshot(tree)` to return a static VX page. Returning `portable::Html<Msg>` directly renders the VX tree with escaped text and embeds hydration data. `json(view)` instead sends the typed tree to an existing page. An explicitly supplied client module runs on rendered VX pages. [Reading Room](../../examples/reading-room/README.md) demonstrates this flow.
 
 A response union can combine a typed page, a recoverable HTTP error and
-typed JSON. For example, a handler may declare `-> Html<Msg> | Response`,
+typed JSON. For example, a handler may declare `-> portable::Html<Msg> | Response`,
 return a view on success and use `text("Try later", status: 409)` on failure.
 Registration prepares each alternative and lists the possible media types
 in OpenAPI. The server selects one encoder using the returned nominal value.

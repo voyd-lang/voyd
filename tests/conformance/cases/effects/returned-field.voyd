@@ -1,0 +1,14 @@
+trait Post
+  fn send(self) -> void
+
+obj Button { click: fn(): (open) -> void }
+
+fn view(): () -> Button
+  Button { click: () => Post::send() }
+
+fn deliver(build: fn(): () -> Button) -> void
+  let button = build()
+  button.click()
+
+pub fn main(): () -> void
+  deliver(view)

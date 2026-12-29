@@ -1,9 +1,9 @@
 use std::vx::all
 
 obj Author { name: String }
-obj Post { author: Author }
+obj BlogPost { author: Author }
 
-fn Home({ posts: Array<Post> })
+fn Home({ posts: Array<BlogPost> })
   <main>
     <small>A coastal journal</small>
     <ul>{posts.map((post) => <li>By {post.author}</li>)}</ul>

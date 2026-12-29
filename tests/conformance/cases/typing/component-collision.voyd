@@ -4,10 +4,10 @@ use self::second::Card
 
 mod first
   use std::vx::all
-  pub fn Card() -> Html<i32> = <p>One</p>
+  pub fn Card() -> Html = <p>One</p>
 
 mod second
   use std::vx::all
-  pub fn Card({ title: String }) -> Html<i32> = <p>{title}</p>
+  pub fn Card({ title: String }) -> Html = <p>{title}</p>
 
-pub fn main() -> Html<i32> = <Card />
+pub fn main() -> Html = <Card />

@@ -99,7 +99,7 @@ it("publishes versioned diagnostics, clears them on an incremental edit and answ
     ).toMatchObject([{ label: "now" }]);
     const view = [
       "use std::vx::all",
-      "fn card() -> Html<void>",
+      "fn card() -> Html",
       "  <main><button dis",
     ];
     await client.sendNotification("textDocument/didChange", {
@@ -244,7 +244,7 @@ it("checks mutable arrays in the vx-static starter on open and after edits", asy
       }),
     ).toMatchObject({
       contents: {
-        value: expect.stringContaining("links: Array<Html<void>>"),
+        value: expect.stringContaining("links: Array<Html<Binding>>"),
       },
     });
 

@@ -121,7 +121,9 @@ From the repository root, use `npm run test:acceptance` for the acceptance suite
 
 - `effects.forwarded-inputs` checks a returned closure after destructuring, a branch and optional arguments. `effects.independent-request`, `effects.callback-sibling`, `effects.replaced-field`, `effects.optional-fallback` and `effects.open-prefix` distinguish forwarded requirements from those introduced by the function.
 - `effects.independent-slots`, `effects.merged-callback` and `effects.replaced-callback` reject stale operation sets in generic containers, branches and reassigned function variables.
+- `effects.returned-field.rejected` and `effects.returned-array.rejected` require a matching handler when invoking callbacks on a factory result. `effects.stored-callbacks.returned` builds the value before installing the handler.
 - `effects.dynamic-callback.rejected` accounts for a callback forwarded through trait dispatch. `effects.dynamic-contract` and `effects.declared-call` enforce the contract even when the current implementation ignores the callback or skips the operation. `effects.fixed-field.rejected`, `effects.fixed-array.rejected` and `effects.stored-callbacks.explicit` test field and generic collection storage with and without an explicit callback effect bound.
+- `effects.stored-callbacks.nested` checks callback fields in recursive records returned by a factory and stored in a dictionary. The VX component cases below reject unhandled effects through the same storage paths.
 - `effects.array-callback.rejected`, `effects.array-edit.rejected` and `effects.stored-callbacks.batch` follow open callbacks through array mutation, iteration and extraction. The invocation requires the stored effects. Enqueuing a callback and executing a separate pure batch remain pure.
 - `effects.array-cleanup.rejected` follows mutable captures from a guarded body to its cleanup. `effects.array-editor.rejected` and `effects.stored-callbacks.edit` distinguish changing the callback from invoking it inside a synchronous edit.
 - `effects.row-cycle.rejected`, `effects.erased-callback.rejected`, `effects.unused-default.rejected` and `traits.default-effect.rejected` cover recursive inference, annotation boundaries, defaults and obligations on unused declarations. `effects.open-subset.specific` passes inferred operations through higher-order calls.
@@ -188,15 +190,15 @@ From the repository root, use `npm run test:acceptance` for the acceptance suite
 ## HTML and VX
 
 - `runtime.components.static-rendering` checks a typed document layout and grant-free rendering with nonserializable handlers.
-- `runtime.components.inferred`, `runtime.element-family.polymorphic` and `typing.inferred-event.concrete` check generalization, child and local context, an independent element library and preservation of the handler's inferred message type.
-- `typing.component-field.location` and `typing.component-conflict.siblings` check that earlier static text cannot hide a bad field or incompatible child messages.
+- `runtime.components.inferred`, `runtime.element-family.polymorphic` and `typing.inferred-event.concrete` check generalization, child and local context, an independent element library and callback effects through mapped arrays.
+- `typing.component-field.location` and `typing.component-conflict.siblings` check that earlier static text cannot hide a bad field or an unhandled sibling destination.
 - `typing.component-mapped-attribute.location` and `typing.component-mapped-child.location` pinpoint invalid attribute values and children inside callbacks after static text.
-- `runtime.components.local` and `runtime.components.imported` check ordinary calls, overload filtering, aliases, labeled props, children and contextual message types.
+- `runtime.components.local` and `runtime.components.imported` check ordinary calls, overload filtering, aliases, labeled props, children and shared markup results.
 - `typing.component-hidden.rejected`, `typing.component-collision.rejected` and `typing.component-lowercase.rejected` cover component visibility, ambiguity and lowercase tags.
-- `typing.component-result.rejected`, `typing.component-message.rejected`, `typing.component-prop.rejected` and `typing.removed-element.rejected` cover invalid return types, incompatible message types, attribute locations and the removed decorator.
+- `typing.component-result.rejected`, `typing.component-message.rejected`, `typing.component-prop.rejected` and `typing.removed-element.rejected` cover invalid return types, unhandled nested posts, attribute locations and the removed decorator.
 - `runtime.markup.direct` and `runtime.markup.converted` check direct children, character entities and single evaluation of embedded expressions passed to a text constructor.
-- `runtime.generic-view.nested` checks contextual message typing through nested fragments in a generic wrapper.
-- [harness 863–885](../../tests/conformance/acceptance/language.test.ts#L863-L885) checks typed messages and rejects a mismatched control. `syntax.unclosed-element.rejected` checks malformed markup. [VX tests](../../tests/integration/src/vx.test.ts) execute a different element library in source order and hydrate compiled controls in both modes. The Chromium case is separate from the default DOM tests.
+- `runtime.generic-view.nested` checks a generic wrapper with a render callback and nested fragments.
+- [harness 863–885](../../tests/conformance/acceptance/language.test.ts#L863-L885) checks deferred messages and rejects a non-void handler. `syntax.unclosed-element.rejected` checks malformed markup. [VX tests](../../tests/integration/src/vx.test.ts) execute a different element library in source order and hydrate compiled controls in both modes. The Chromium case is separate from the default DOM tests.
 - The [Reading Room test](../../tests/integration/src/application.test.ts) preserves server-rendered button identity, clicks the live selection, checks one callback and verifies updated content. [Playground tests](../../apps/site/app/playground/program.test.ts) exercise a typed counter, preview reset and source-linked errors.
 
 ## Earlier language behavior
