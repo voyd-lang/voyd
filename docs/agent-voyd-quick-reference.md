@@ -41,6 +41,7 @@ pub fn main() -> i32
 ```
 
 - `obj` means **object** and declares a nominal type. `type` aliases an existing type. Structural reads accept extra visible fields. Writable storage must match exactly. `T: XY` preserves the caller’s type.
+- `type Input = { ...Point }` copies the visible fields of `Point` into a structural type. In `{ ...Point, x: f64 }`, the later field wins. Use `Point { ...input }` to construct the object.
 - `let` binds a value and `var` permits writes. Closures capture snapshots. Lend storage exclusively with `~` at declaration and call. Only a dot receiver gets an implicit `~`.
 - With `let cell = Ref(0)`, copies share storage. Read with `cell.get()`. The callback in `cell.update do(~value):` must have an empty effect row and never suspend. A locally handled operation can still suspend.
 
@@ -76,7 +77,7 @@ pub fn main() -> i32
   selection(Event::Selected { id: 42 }) ?? 0
 ```
 
-Use `type Pet = Cat | Dog` for existing nominal alternatives. `union` declares new ones. Match exhaustively or add `else:`. Use `is` to narrow a read, `?.` to chain through an optional and `??` for a lazy fallback. Postfix `?` unwraps `Some` or `Ok`. On `None` or `Err` it exits the innermost function or closure, whose return type must be compatible. Construct results with `Ok { value: x }` or `Err { error: e }`.
+Use `type Pet = Cat | Dog` for existing nominal alternatives. `union` declares new ones. Match exhaustively or add `else:`. Use `is` to narrow a read and `?.` to chain through an optional. Both `??` and postfix `?` unwrap `Some` or `Ok`. On `None` or `Err`, `??` evaluates its fallback and `?` exits the innermost function or closure, whose return type must be compatible. Construct results with `Ok { value: x }` or `Err { error: e }`.
 
 Use [inherent methods](../packages/reference/docs/language.md#transforming-results-and-optionals) on `Result` and `Optional`. Use `.map(f)` for a plain value, `.then(f)` for another result or optional, and `.else(f)` for lazy recovery. Results also have `.map_error(f)` and optionals have `.filter(f)`. Give a standalone variant a union type before calling its methods. Keep the dot on the same line as its receiver.
 

@@ -1,40 +1,46 @@
 //! Match implementations against canonical receiver types. Speculative
 //! matching uses only local substitutions, never the caller's diagnostics.
-use src::ids::{ DeclarationId, ModuleId, declaration_id }
+use src::ids::{ DeclarationId, ModuleId, SymbolId, declaration_id }
 use src::keys::derives
 use src::kinds::{ DeclKind, TypeKind }
 use src::method_symbols::method
-use src::modules::{ Graph, resolve, type_index }
+use src::modules::{ Graph, home, resolve, type_index }
 use src::names::{
   after, applied, base_name, bind_names, decode_label, field_key, includes_type, primitive,
   row_spec, substitute, type_args
 }
 use src::source::{ has_name, prefix }
 use src::tree::Decl
-use src::types::{ Types, arguments_of, describe, field_index, nominal_key }
+use src::types::{
+  Field, Types, arguments_of, describe, field_index, last_fields, nominal_key, record_field, record_key, spread_sources
+}
 use src::unification::{ Equation, Search, settled, solutions }
 
 pub type Bindings = Dict<String, String>
 
-pub fn pattern(g: Graph, d: Decl, { raw: String, depth: i32 = 0 }) -> String
+pub fn pattern(g: Graph, d: Decl, {
+  raw: String, depth: i32 = 0, spreading: Array<String> = []
+}) -> String
   if raw == "#open":
     return "open"
   if raw == "" or primitive(raw) or depth > 32 or has_name(d.generics.names, raw):
     return raw
   if prefix(raw, "~") or prefix(raw, "?"):
     let marker = if prefix(raw, "~"): "~" else: "?"
-    return marker + pattern(g, d, raw: after(raw, 1), depth: depth + 1)
+    return marker + pattern(g, d, raw: after(raw, 1), depth: depth + 1, spreading: spreading)
   let name = base_name(raw)
   var args = Array<String>()
   let row = row_spec(raw)
   if row != "":
-    args.push(pattern(g, d, raw: row, depth: depth + 1))
+    args.push(pattern(g, d, raw: row, depth: depth + 1, spreading: spreading))
   for arg in type_args(raw):
     let label = field_key(arg)
     if label == "":
-      args.push(pattern(g, d, raw: arg, depth: depth + 1))
+      args.push(pattern(g, d, raw: arg, depth: depth + 1, spreading: spreading))
     else:
-      args.push(label + ":" + pattern(g, d, raw: after(arg, label.byte_len() + 1), depth: depth + 1))
+      args.push(label + ":" + pattern(g, d, raw: after(arg, label.byte_len() + 1), depth: depth + 1, spreading: spreading))
+  if name == "#record" and raw.contains("...:"):
+    return record_pattern(g, d, members: args, depth: depth, spreading: spreading)
   if prefix(name, "#"):
     return applied(name, args)
   let index = type_index(g, resolve(g, ModuleId { path: d.module }, name: name))
@@ -43,9 +49,55 @@ pub fn pattern(g: Graph, d: Decl, { raw: String, depth: i32 = 0 }) -> String
   let decl = g.declarations.at(index)
   let key = nominal_key(g, declaration_id(index))
   if decl.kind is DeclKind::Alias and key != "Optional" and key != "Result":
-    let rhs = pattern(g, decl, raw: decl.result, depth: depth + 1)
-    return substitute(rhs, bind_names(decl.generics.names, args))
+    let rhs = pattern(g, decl, raw: decl.result, depth: depth + 1, spreading: spreading)
+    let result = substitute(rhs, bind_names(decl.generics.names, args))
+    if result.contains("...:") and base_name(result) == "#record":
+      return record_pattern(g, decl, members: type_args(result), depth: depth, spreading: spreading)
+    return result
   applied(key, args)
+
+// Call inference and overload matching operate on symbolic keys before
+// there is a concrete descriptor. Expand known sources here too, leaving
+// a bare type parameter for substitution at the alias application.
+fn record_pattern(g: Graph, d: Decl, {
+  members: Array<String>, depth: i32, spreading: Array<String>
+}) -> String
+  var fields = Array<Field>()
+  for member in members:
+    let label = field_key(member)
+    let ty = after(member, label.byte_len() + 1)
+    if label != "...":
+      fields.push(record_field(label, ty))
+      continue
+    for source in spread_sources(ty):
+      let name = base_name(source)
+      if name == "#record":
+        for item in type_args(source):
+          let key = field_key(item)
+          if key == "...":
+            return applied("#record", members)
+          fields.push(record_field(key, after(item, key.byte_len() + 1)))
+        continue
+      // Validation reports cyclic layouts. Stop speculative expansion
+      // before a cycle can branch through multiple projected fields.
+      if has_name(spreading, name) or has_name(d.generics.names, source):
+        return applied("#record", members)
+      var index = type_index(g, SymbolId { key: name })
+      if index < 0:
+        index = type_index(g, resolve(g, ModuleId { path: d.module }, name: name))
+      if index < 0:
+        return applied("#record", members)
+      var path = spreading
+      path.push(name)
+      let owner = g.declarations.at(index)
+      let scope = bind_names(owner.generics.names, type_args(source))
+      for field in owner.params:
+        if field.visible or owner.module == home(g, d.module):
+          let raw = pattern(g, owner, raw: field.ty, depth: depth + 1, spreading: path)
+          fields.push(Field {
+            name: field.name, ty: substitute(raw, scope), optional: field.optional, visible: true, doc: ""
+          })
+  record_key(last_fields(fields))
 
 pub fn matches(types: Types, formal: String, {
   actual: String, generics: Array<String>, bindings: Bindings

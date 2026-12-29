@@ -34,7 +34,7 @@ pub obj Lexed { tokens: Array<Token>, diagnostics: Array<Issue>, truncated: bool
 // An incremental restart is always at the first token of a top-level
 // declaration. Its leading documentation has already been scanned.
 pub fn lex(input: SourceFile, {
-  offset: ByteOffset = ByteOffset { index: 0 }, head?: Token, stop?: Utf16Offset
+  offset: ByteOffset = ByteOffset { index: 0 }, head?: Token, stop?: Utf16Offset, recover: bool = false
 }) -> Lexed
   let data = input.source.to_bytes()
   var line = 1
@@ -67,6 +67,17 @@ pub fn lex(input: SourceFile, {
     s.units = 1
     s.line_start = 1
   let truncated = scan(~s, depth: 0, stop: limit)
+  // The editor has already recorded the lexical error. Replace the bad
+  // line with an invalid token so the parser can skip it as a statement.
+  while recover and not s.diagnostics.is_empty():
+    var count = s.tokens.len()
+    while count > 0 and s.tokens.at(count - 1).line == s.line:
+      count -= 1
+    s.tokens.truncate(to: count)
+    s.diagnostics = []
+    comment_tail(~s)
+    emit(~s, kind: TokenKind::Syntax {}, text: "", start: Utf16Offset { index: s.line_start })
+    scan(~s, depth: 0)
   let end = Utf16Offset { index: s.units }
   emit(~s, kind: TokenKind::Eof {}, text: "", start: end)
   Lexed { tokens: s.tokens, diagnostics: s.diagnostics, truncated }

@@ -904,6 +904,23 @@ pub fn main() -> i32
   0`)
 })
 
+describe("Type spread", () => {
+  reject("a scalar has no fields to spread", /spread.*object|structural type/i, `
+type Invalid = { ...i32 } // error
+pub fn main() -> i32 = 0`)
+
+  reject("a projection has no nominal identity", /Point|nominal/i, `
+obj Point { x: i32 }
+fn copy(fields: { ...Point }) -> Point
+  fields // error
+pub fn main() -> i32 = 0`)
+
+  reject("a spread cannot depend on its own unfinished layout", /recursive.*spread/i, `
+obj Loop { fields: { ...Loop } } // error
+fn use_fields(value: { ...Loop }) -> i32 = 0
+pub fn main() -> i32 = 0`)
+})
+
 // MARK: Optimizer regression checks
 // Success proves this workload finishes. It cannot establish asymptotic cost.
 // Runtime input prevents a compiler from precomputing the whole recursion.

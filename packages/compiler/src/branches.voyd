@@ -3,8 +3,8 @@ use src::construction::{ none_value, wrap_some }
 use src::context::{ Body, Local, World, declare_local, leave_scope, local_value, return_type, returning, save, truncate_bindings }
 use src::flow::{ changed, checkpoint, merge_paths, narrow_test, restore }
 use src::joins::join_values
+use src::literals::check_peer
 use src::kinds::{ DeclKind, ExprKind, InstructionKind, TypeKind }
-use src::literals::numeric_hint
 use src::loops::loop_body
 use src::names::{ base_name, parent }
 use src::observations::{ field_use, inspect_receiver }
@@ -48,15 +48,6 @@ pub fn branches(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -
   if not otherwise and want != "" and want != "void":
     fail(~w.types, e.span, message: "An if expression returning " + type_text(want) + " needs an else clause")
     return dead(e.span)
-  var hint_type = want
-  if hint_type == "" and not ignore:
-    var arms = Array<Expr>()
-    var j = 1
-    while j < e.items.len():
-      arms.push(e.items.at(j))
-      j += 2
-    arms.push(e.items.at(e.items.len() - 1))
-    hint_type = numeric_hint(w, b, items: arms)
   var ty = if ignore: "void" else: want
   let before = checkpoint(b)
   var writes = Array<Span>()
@@ -79,7 +70,7 @@ pub fn branches(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -
         narrow_test(~w.types, ~b, condition: condition, test: test)
         i += 1
       let arm = e.items.at(i)
-      let value = check(~w, ~b, e: arm, want: hint_type, discard: ignore)
+      let value = check_peer(~w, ~b, group: e, e: arm, want: want, discard: ignore)
       if reachable and value.ty != "never":
         changed(~writes, b, after: before.mark)
       // The next test starts on the false path of this arm.

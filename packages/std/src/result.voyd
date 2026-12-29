@@ -35,6 +35,13 @@ impl<T, E> Result<T, E>
       Ok { value }: Ok { value }
       Err { error }: recover(error)
 
+/// Return the value on success or the supplied fallback on failure.
+/// The fallback is evaluated even on success. Use `input ?? fallback` for lazy evaluation.
+pub fn unwrap_or<T, E>(input: Result<T, E>, fallback: T) -> T
+  match input
+    Ok { value }: value
+    Err: fallback
+
 /// Function form of input.map(transform).
 pub fn map<T, E, U>(input: Result<T, E>, transform: fn(T) -> U): (open) -> Result<U, E>
   input.map<U>(transform)

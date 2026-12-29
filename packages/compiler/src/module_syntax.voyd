@@ -1,7 +1,8 @@
 //! Syntax and reference discovery depend only on the current file and its
 //! namespace. Resolving those references always uses the new file system.
+use src::diagnostics::Issue
 use src::kinds::{ DeclKind, ExprKind }
-use src::names::{ after, parent, type_args }
+use src::names::{ after, field_key, parent, type_args }
 use src::parser::{ Document, parse, reparse }
 use src::source::{ SourceFile, prefix }
 use src::tree::{ Decl, Expr }
@@ -13,18 +14,19 @@ pub obj ModuleSyntax {
 pub obj ParseStats { parsed: i32, reused: i32, reused_declarations: i32 }
 
 pub obj ParseCache {
+  editor: bool, recovered: Array<Issue>,
   previous: Dict<String, ModuleSyntax>, current: Dict<String, ModuleSyntax>,
   unchanged: Array<String>, changed: Array<Document>, stats: ParseStats
 }
 
 pub fn empty_cache() -> ParseCache
   ParseCache {
-    previous: Dict<String, ModuleSyntax>(), current: Dict<String, ModuleSyntax>(),
+    editor: false, recovered: [], previous: Dict<String, ModuleSyntax>(), current: Dict<String, ModuleSyntax>(),
     unchanged: [], changed: [], stats: ParseStats { parsed: 0, reused: 0, reused_declarations: 0 }
   }
 
 pub fn module_syntax(~cache: ParseCache, input: SourceFile, { module: String, root: String }) -> ModuleSyntax
-  let document = match cache.previous[module]
+  var document = match cache.previous[module]
     Some { value }:
       let previous = value.document
       if value.root == root and previous.input.file == input.file:
@@ -37,6 +39,16 @@ pub fn module_syntax(~cache: ParseCache, input: SourceFile, { module: String, ro
       else:
         parse(input, module: module)
     None: parse(input, module: module)
+  if cache.editor and not document.parsed.diagnostics.is_empty():
+    // Keep the strict diagnostics. Never splice a recovered statement into
+    // an incremental parse or let it displace the last valid syntax.
+    var partial = parse(input, module: module, recover: true)
+    // Without any declarations, keep the blocking error. Treating a broken
+    // dependency as an empty module would report spurious missing imports.
+    if not partial.parsed.declarations.is_empty():
+      cache.recovered.extend(document.parsed.diagnostics)
+      partial.parsed.diagnostics = []
+      document = partial
   let parsed = document.parsed
   var paths = Array<Reference>()
   var offsets = Array<i32>()
@@ -93,7 +105,9 @@ fn load_type(~paths: Array<Reference>, module: String, { ty: String, root: Strin
   if prefix(ty, "src::") or prefix(ty, "std::") or prefix(ty, "pkg::") or prefix(ty, "self::") or prefix(ty, "super::"):
     paths.push(Reference { module, path: absolute(module, ty, root: root) })
   for arg in type_args(ty):
-    load_type(~paths, module, ty: arg, root: root)
+    let key = field_key(arg)
+    let value = if key == "": arg else: after(arg, key.byte_len() + 1)
+    load_type(~paths, module, ty: value, root: root)
 
 // A path can occur inside a type argument. Avoid splitting unqualified
 // names. The shortest possible namespace prefix is "src::".

@@ -514,6 +514,26 @@ pub fn main() -> String = Msg::saved()`;
     ).toHaveLength(1);
   });
 
+  it("navigates to the field that wins a type spread", () => {
+    const code = [
+      "obj Page { title: String, body: String }",
+      "type Draft = { ...Page, body: i32 }",
+      "fn title(page: { ...Page }) -> String = page.title",
+      "fn size(draft: Draft) -> i32 = draft.body",
+    ].join("\n");
+    const { analysis, at, doc } = project(code);
+    expect(analysis.diagnostics).toEqual([]);
+    for (const [use, field] of [
+      [".title", "title: String"],
+      [".body", "body: i32"],
+    ] as const) {
+      const site = at(code.indexOf(use) + 1);
+      expect(definitionsAtPosition(site)[0]?.range.start).toEqual(
+        doc.positionAt(code.indexOf(field)),
+      );
+    }
+  });
+
   it("uses the alias's source declaration when two visible types have the same spelling", () => {
     const code = [
       "use src::north::Profile as North",
@@ -633,6 +653,64 @@ pub fn main() -> String = Msg::saved()`;
     ).toMatchObject({
       value: expect.stringContaining("resume: fn(String) -> i32"),
     });
+  });
+
+  it("completes a loop binding in an unfinished condition and checks the surrounding code", () => {
+    const source = [
+      "/// 📁",
+      "use std::fs::DirEntry",
+      "fn scan(dir: Array<DirEntry>) -> i32",
+      "  for entry in dir:",
+      "    if entry.is_file and entry.is",
+      '  "wrong result"',
+      "fn other() -> bool = 42",
+    ].join("\r\n");
+    const { at, analysis, doc } = project(source);
+    const cursor = source.lastIndexOf("entry.is") + "entry.is".length;
+    expect(completionsAtPosition(at(cursor))).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ label: "is_dir", detail: "is_dir: bool" }),
+        expect.objectContaining({ label: "is_file", detail: "is_file: bool" }),
+      ]),
+    );
+    expect(
+      analysis.diagnosticsByUri
+        .get(uri)
+        ?.map((d) => [d.code, doc.getText(d.range)]),
+    ).toEqual([
+      ["parse", "is"],
+      ["type", '"wrong result"'],
+      ["type", "42"],
+    ]);
+  });
+
+  it("keeps imported members and later diagnostics across broken declarations and repairs", () => {
+    const workspace = new Workspace();
+    workspace.update(toFileUri(model), library);
+    const valid = [
+      "use src::model::Profile",
+      "fn count() -> i32 = 1",
+      "fn show(p: Profile) -> Optional<String> = p.nickname",
+      "fn flag() -> bool = true",
+    ].join("\n");
+    workspace.update(uri, valid);
+    expect(workspace.project(uri).diagnostics).toEqual([]);
+    for (const broken of ["(", '"unfinished']) {
+      const source = valid.replace("= 1", "= " + broken).replace("true", "42");
+      workspace.update(uri, source);
+      const analysis = workspace.project(uri);
+      const doc = analysis.documents.get(entryPath)!;
+      const position = doc.positionAt(source.indexOf("nickname") + 2);
+      expect(completionsAtPosition({ analysis, uri, position })).toMatchObject([
+        { label: "nickname" },
+      ]);
+      expect(analysis.diagnosticsByUri.get(uri)).toMatchObject([
+        { code: "parse" },
+        { code: "type", range: { start: { line: 3 } } },
+      ]);
+    }
+    workspace.update(uri, valid);
+    expect(workspace.project(uri).diagnostics).toEqual([]);
   });
 
   it("keeps hover and definition available while a member is being typed", () => {
@@ -862,6 +940,44 @@ pub fn main() -> String = Msg::saved()`;
     expect(items[0]?.detail).toContain("fn length");
   });
 
+  it("completes installed packages and their re-exports in partial and grouped imports", () => {
+    const dir = root + "/node_modules/@voyd-lang/markdown/src";
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      dir + "/pkg.voyd",
+      "pub use self::view::{markdown, parse as parse_frontmatter}",
+    );
+    writeFileSync(
+      dir + "/view.voyd",
+      "pub fn markdown() = void\npub fn parse() = void\npub fn parse_hidden() = void",
+    );
+    const items = (before: string, after = "", triggerCharacter?: string) =>
+      completionsAtPosition({
+        ...project(before + after).at(before.length),
+        triggerCharacter,
+      });
+    expect(items("use pkg::mar")).toMatchObject([{ label: "markdown" }]);
+    for (const head of [
+      "use pkg::markdown::parse_fron",
+      "use pkg::markdown::{ markdown, parse_fron",
+      "pub use pkg::markdown::{\n  markdown as render,\n  parse_fron",
+    ]) {
+      expect(items(head, head.includes("{") ? " }" : "")).toMatchObject([
+        {
+          label: "parse_frontmatter",
+          detail: expect.stringContaining("fn parse("),
+        },
+      ]);
+    }
+    expect(items("use pkg::markdown::{markdown,", "", ",")).toMatchObject([
+      { label: "parse_frontmatter" },
+    ]);
+    expect(
+      items("use src::{model::{", "}}", "{").map((item) => item.label),
+    ).toContain("twice");
+    expect(items("fn call() = other(1,", "", ",")).toEqual([]);
+  });
+
   it("suggests unsaved source modules and manifests without ambiguous module paths", () => {
     const code = "use src::";
     const analysis = analyzeProject({
@@ -992,6 +1108,115 @@ pub fn main() -> String = Msg::saved()`;
     expect(project(edited).analysis.diagnostics).toEqual([]);
   });
 
+  it("completes an unimported type in an unfinished signature and applies the import once", () => {
+    const code = "//! Posts.\r\nfn load_posts() -> Result<Array<i32>, IoE";
+    const { at, doc } = project(code);
+    const items = completionsAtPosition(at(code.length));
+    expect(items).toMatchObject([
+      {
+        label: "IoError",
+        additionalTextEdits: [{ newText: "use std::fs::IoError\r\n" }],
+      },
+    ]);
+    const [item] = items;
+    const edited = TextDocument.applyEdits(doc, [
+      ...item!.additionalTextEdits!,
+      {
+        range: {
+          start: at(code.length - 3).position,
+          end: at(code.length).position,
+        },
+        newText: item!.label,
+      },
+    ]);
+    expect(edited).toBe(
+      "//! Posts.\r\nuse std::fs::IoError\r\nfn load_posts() -> Result<Array<i32>, IoError",
+    );
+    expect(
+      project(edited + ">\r\n  Ok { value: Array<i32>() }").analysis
+        .diagnostics,
+    ).toEqual([]);
+    const visible = completionsAtPosition(project(edited).at(edited.length));
+    expect(visible.map((item) => item.label)).toEqual(["IoError"]);
+    expect(visible[0]?.additionalTextEdits).toBeUndefined();
+  });
+
+  it("fixes a missing generic argument across a function-wide diagnostic despite another error", () => {
+    const code = [
+      "use std::fs",
+      "fn load_posts() -> Result<Array<i32>, IoError>",
+      '  let dir = fs::read_dir("articles")?',
+      "  let bad: String = 4",
+      "  Ok { value: Array<i32>() }",
+    ].join("\n");
+    const { analysis, doc } = project(code);
+    const diagnostics = analysis.diagnosticsByUri.get(uri)!;
+    expect(diagnostics[0]?.message).toBe("Unknown type IoError");
+    const fixes = codeActions(analysis, {
+      textDocument: { uri },
+      range: diagnostics[0]!.range,
+      context: { only: ["quickfix"], diagnostics },
+    });
+    expect(fixes).toMatchObject([
+      { title: "Import std::fs::IoError", kind: "quickfix", diagnostics },
+    ]);
+    const edited = TextDocument.applyEdits(doc, fixes[0]!.edit!.changes![uri]!);
+    expect(edited).toBe("use std::fs::IoError\n" + code);
+    expect(project(edited).analysis.diagnostics).toMatchObject([
+      { message: "Expected String but found i32" },
+    ]);
+  });
+
+  it("offers distinct import paths, collapsing overloads and respecting changes to sibling visibility", () => {
+    const code = "fn example() = wri";
+    const workspace = new Workspace();
+    workspace.update(uri, code);
+    const imports = () => {
+      const analysis = workspace.project(uri);
+      const position = analysis.documents
+        .get(entryPath)!
+        .positionAt(code.length);
+      return completionsAtPosition({ analysis, uri, position })
+        .filter((item) => item.label === "write")
+        .map((item) => item.additionalTextEdits?.[0]?.newText);
+    };
+    const sibling = "fn write() = 1";
+    workspace.update(toFileUri(model), "pub " + sibling);
+    expect(imports().sort()).toEqual([
+      "use std::fs::write\n",
+      "use super::model::write\n",
+    ]);
+    workspace.update(toFileUri(model), sibling);
+    expect(imports()).toEqual(["use std::fs::write\n"]);
+  });
+
+  it("inserts a re-export in the inline module that uses it", () => {
+    const code = "mod child\n  fn pass(e: JsonError) = e";
+    const { analysis, doc } = project(code);
+    const fixes = autoImportActions({
+      analysis,
+      documentUri: uri,
+      diagnostics: analysis.diagnosticsByUri.get(uri)!,
+    });
+    expect(fixes).toMatchObject([{ title: "Import std::json::JsonError" }]);
+    const source = TextDocument.applyEdits(doc, fixes[0]!.edit!.changes![uri]!);
+    expect(source).toBe(
+      code.replace("  fn", "  use std::json::JsonError\n  fn"),
+    );
+    expect(project(source).analysis.diagnostics).toEqual([]);
+  });
+
+  it("rejects an import that binds the namespace but leaves the call unresolved", () => {
+    const { analysis } = project("fn read() = fs::missing()");
+    expect(
+      autoImportActions({
+        analysis,
+        documentUri: uri,
+        diagnostics: analysis.diagnosticsByUri.get(uri)!,
+      }),
+    ).toEqual([]);
+  });
+
   it("validates a sibling import and inserts it after file documentation", () => {
     const code = "//! Example.\r\npub fn main() -> i32\r\n  twice(21)";
     const { analysis, doc } = project(code);
@@ -1006,6 +1231,44 @@ pub fn main() -> String = Msg::saved()`;
       code.replace("pub fn", "use super::model::twice\r\npub fn"),
     );
     expect(project(source).analysis.diagnostics).toEqual([]);
+  });
+
+  it("keeps hover and definitions in independent bodies when a dependency breaks", () => {
+    const workspace = new Workspace();
+    const dependency = toFileUri(model);
+    const source = [
+      "use src::model::twice",
+      "fn read() -> i32",
+      "  let count = twice(21)",
+      "  count",
+    ].join("\n");
+    workspace.update(uri, source);
+    for (const broken of [
+      "fn bad() -> Missing = 1",
+      "obj Bad { value: Missing }",
+      "fn bad() -> bool = 1",
+    ]) {
+      workspace.update(
+        dependency,
+        `${broken}\npub fn twice(n: i32) -> i32 = n * 2`,
+      );
+      const analysis = workspace.project(uri);
+      expect(analysis.diagnosticsByUri.get(dependency)).toMatchObject([
+        { range: { start: { line: 0 } } },
+      ]);
+      const doc = analysis.documents.get(entryPath)!;
+      const at = (name: string) => ({
+        analysis,
+        uri,
+        position: doc.positionAt(source.lastIndexOf(name)),
+      });
+      expect(hoverAtPosition(at("count"))?.contents).toMatchObject({
+        value: expect.stringContaining("count: i32"),
+      });
+      expect(definitionsAtPosition(at("twice"))).toMatchObject([
+        { uri: dependency, range: { start: { line: 1, character: 7 } } },
+      ]);
+    }
   });
 
   it("replaces errors across files when an unsaved export changes", () => {

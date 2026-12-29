@@ -2990,6 +2990,15 @@
           }
         },
         {
+          "id": "modules.packages.type-spread",
+          "title": "type spread copies only fields visible in the module that declares the alias",
+          "entryName": "type_spread",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
           "id": "modules.packages.spread",
           "title": "spreading a narrow type cannot overwrite a field with invisible storage",
           "entryName": "spread",
@@ -3091,13 +3100,13 @@
       "cases": [
         {
           "id": "modules.shadowed-optional.rejected",
-          "title": "the fallback operator requires the standard Optional type",
+          "title": "the fallback operator rejects a locally defined Optional",
           "expect": {
             "kind": "diagnostic",
             "code": "type",
             "at": "item ?? 42",
             "exact": true,
-            "mentions": ["Optional"]
+            "mentions": ["Optional", "Result"]
           }
         }
       ]
@@ -3336,6 +3345,15 @@
           "expect": {
             "kind": "equals",
             "value": 122
+          }
+        },
+        {
+          "id": "runtime.calls.result-fallback",
+          "title": "?? evaluates a Result once and evaluates its contextually typed fallback only on Err",
+          "entryName": "result_fallback",
+          "expect": {
+            "kind": "equals",
+            "value": 42
           }
         },
         {
@@ -3595,6 +3613,33 @@
           }
         },
         {
+          "id": "runtime.inference.empty-array-peers",
+          "title": "empty arrays take their element type from sibling match arms, if branches and array entries in either order",
+          "entryName": "empty_array_peers",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.inference.empty-array-context",
+          "title": "returns, nested literals, comparisons and calls can supply the element type of an empty array",
+          "entryName": "empty_array_context",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.inference.contextual-literals",
+          "title": "numeric and array literals use scoped peers before defaulting or checking integer bounds",
+          "entryName": "contextual_literals",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
           "id": "runtime.inference.sequence-argument",
           "title": "a concrete sequence supplies a callback input and retains exact method priority in a generic body",
           "entryName": "sequence_argument",
@@ -3616,6 +3661,15 @@
           "id": "runtime.inference.optional-payload",
           "title": "symbolic callback parameters and generic optional fields acquire concrete payload types",
           "entryName": "optional_payload",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.inference.type-spread",
+          "title": "type spreads infer generic fields and preserve the last declaration of each field",
+          "entryName": "type_spread",
           "expect": {
             "kind": "equals",
             "value": 42
@@ -5670,6 +5724,29 @@
       ]
     },
     {
+      "id": "typing.call-overloads",
+      "entry": "cases/typing/call-overloads.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.call-overloads.rejected",
+          "title": "a mismatched argument shows the supplied type and only the receiver's overloads",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "Canvas {}.draw(true)",
+            "code": "overload",
+            "mentions": [
+              "draw(bool)",
+              "2 available overloads",
+              "draw(text: String)",
+              "draw(x: i32, { y: i32, size: i32 = ... })"
+            ],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
       "id": "typing.callback-equality",
       "entry": "cases/typing/callback-equality.voyd",
       "modes": ["debug", "optimized"],
@@ -6195,6 +6272,23 @@
       ]
     },
     {
+      "id": "typing.empty-array-branches",
+      "entry": "cases/typing/empty-array-branches.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.empty-array-branches.rejected",
+          "title": "empty branches alone cannot determine an array element type",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "if true: [] else: []",
+            "mentions": ["element type"]
+          }
+        }
+      ]
+    },
+    {
       "id": "typing.literal-array",
       "entry": "cases/typing/literal-array.voyd",
       "modes": ["debug", "optimized"],
@@ -6241,6 +6335,24 @@
             "at": "f()",
             "code": "overload",
             "mentions": ["argument"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.missing-argument",
+      "entry": "cases/typing/missing-argument.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.missing-argument.rejected",
+          "title": "a missing positional argument shows the qualified function and required parameter",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "fs::read_dir()",
+            "code": "overload",
+            "mentions": ["Missing required argument", "fs::read_dir(path: String)"],
+            "single": true
           }
         }
       ]
@@ -6845,7 +6957,7 @@
             "kind": "diagnostic",
             "at": "heigth",
             "code": "overload",
-            "mentions": ["height", "heigth"],
+            "mentions": ["size({ width: i32, height: i32 })", "heigth"],
             "exact": true
           }
         }

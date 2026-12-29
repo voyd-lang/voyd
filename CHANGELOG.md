@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- [Type spread](packages/reference/docs/language.md#type-spread) lets you write `{ ...Page }` for the visible fields of a `Page`. Use `{ ...Page, body?: String }` to make the body optional in a new structural type.
+
 - [Declarative derivations](packages/reference/docs/language.md#declarative-derivations) generate ordinary methods and trait implementations for named objects and unions. Import `std::debug::Debug`, apply `@derive(Debug)` and inspect the result with `voyd expand`. The editor offers completion and navigation for generated methods. The compiler now bootstraps from the [v2 seed](packages/compiler/seed/README.md#provenance-of-v2).
 
 - [Result and Optional](packages/reference/docs/language.md#transforming-results-and-optionals) now provide `map`, `then` and `else` without imports. Results also provide `map_error` and optionals provide `filter`. Existing free functions, including `and_then`, remain available.

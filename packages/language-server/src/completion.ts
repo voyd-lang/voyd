@@ -1,7 +1,6 @@
 import {
   bundledSources,
   type Definition,
-  type Module,
   type Span,
 } from "@voyd-lang/sdk/analysis";
 import {
@@ -12,9 +11,9 @@ import {
   completionContext,
   type CompletionContext as Context,
 } from "./completion-context.js";
-import { declarationAt } from "./declarations.js";
+import { declarationAt, moduleScope } from "./declarations.js";
 import { markupCompletions } from "./markup.js";
-import { localModuleNames } from "./imports.js";
+import { autoImports, localModuleNames } from "./imports.js";
 import { isName } from "./navigation.js";
 import {
   covers,
@@ -65,6 +64,9 @@ export function completionsAtPosition(
     }
   }
   if (operator === "::" && (receiver === "std" || receiver === "pkg")) {
+    if (receiver === "pkg")
+      for (const label of analysis.packageNames(prefix))
+        if (isName(label)) candidates.push({ label, kind: Kind.Module });
     const namespace = receiver + "::";
     for (const key of Object.keys(bundledSources)) {
       if (key.startsWith(namespace)) {
@@ -77,10 +79,28 @@ export function completionsAtPosition(
   }
   const unique = new Map<string, CompletionItem>();
   for (const item of candidates) {
-    if (!item.label.startsWith(prefix) || unique.has(item.label)) continue;
+    if (
+      !item.label.startsWith(prefix) ||
+      unique.has(item.label) ||
+      context.supplied?.has(item.label)
+    )
+      continue;
     unique.set(item.label, item);
   }
-  return [...unique.values()];
+  const items = [...unique.values()];
+  if (context.autoImport && !context.deriving) {
+    for (const item of autoImports(context)) {
+      if (unique.has(item.name)) continue;
+      items.push({
+        label: item.name,
+        kind: item.kind && kinds[item.kind],
+        detail: "use " + item.path,
+        labelDetails: { description: item.path },
+        additionalTextEdits: [item.edit],
+      });
+    }
+  }
+  return items;
 }
 
 function visibleBindings(
@@ -122,6 +142,8 @@ function memberCompletions(
   scope: Span | undefined,
 ): CompletionItem[] {
   const { analysis, file, receiver, receiverOffset, operator } = context;
+  if (context.importModule)
+    return exportedBindings(analysis, context.importModule).map(completion);
   if (operator !== "::")
     return (analysis.members ?? []).map((member) => {
       const { name, declaration, type, optional } = member;
@@ -171,19 +193,6 @@ function memberCompletions(
   );
 }
 
-// Inline modules share a file, but each has its own private members.
-function moduleScope(
-  module: Pick<Module, "span" | "declarations"> | undefined,
-  file: string,
-  offset: number,
-): Span | undefined {
-  if (!module) return;
-  for (const decl of module.declarations)
-    if (decl.kind === "mod" && covers(decl.span, file, offset))
-      return moduleScope(decl, file, offset);
-  return module.span;
-}
-
 function extendsType(
   analysis: ProjectAnalysis,
   item: Definition,
@@ -223,22 +232,23 @@ function unwrapAlias(analysis: ProjectAnalysis, subject: Definition) {
 }
 
 function moduleMembers(analysis: ProjectAnalysis, binding: Binding): Binding[] {
-  if (binding.module) {
-    // Re-exported declarations can live in an entirely different source
-    // file. The compiler's export list determines the names in scope here.
-    return (analysis.exports?.[binding.module] ?? []).flatMap(
-      ({ name, definition: span, module }) => {
-        const definition = definitionFor(analysis, span);
-        return definition ? [{ name, definition, module }] : [];
-      },
-    );
-  }
+  if (binding.module) return exportedBindings(analysis, binding.module);
   const decl = declarationAt(analysis, binding.definition.span);
   if (decl?.kind !== "mod") return [];
   return analysis.definitions.flatMap((definition) =>
     definition.exported && !definition.owner && definition.scope === decl.span
       ? [{ name: definition.name, definition }]
       : [],
+  );
+}
+
+// Re-exported declarations can live in an entirely different source file.
+function exportedBindings(analysis: ProjectAnalysis, owner: string): Binding[] {
+  return (analysis.exports[owner] ?? []).flatMap(
+    ({ name, definition: span, module }) => {
+      const definition = definitionFor(analysis, span);
+      return definition ? [{ name, definition, module }] : [];
+    },
   );
 }
 

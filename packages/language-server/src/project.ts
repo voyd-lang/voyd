@@ -13,6 +13,7 @@ import {
   createPackageResolver,
   createSourceReader,
   detectSrcRootForPath,
+  packageNames,
 } from "@voyd-lang/lib/resolve-package.js";
 import {
   DiagnosticSeverity,
@@ -50,6 +51,7 @@ export type ProjectAnalysis = Pick<
   byDeclaration: ReadonlyMap<string, Definition>;
   openDocuments: ReadonlyMap<string, string>;
   readSource: (file: string) => string | undefined;
+  packageNames: (prefix: string) => string[];
   isEditable: (file: string) => boolean;
   withSources: (
     updates: ReadonlyMap<string, string>,
@@ -122,6 +124,8 @@ export function analyzeProject(options: ProjectOptions): ProjectAnalysis {
     openDocuments,
     documents,
     readSource,
+    packageNames: (prefix) =>
+      packageNames({ sourceRoot, pkgDirs: options.roots?.pkgDirs, prefix }),
     definitions,
     references,
     inferredEffects,
@@ -166,7 +170,7 @@ function projectDocuments(
 // can reuse the exact same immutable module after a change elsewhere.
 const indexes = new WeakMap<Module, ReadonlyMap<string, Definition>>();
 
-export function definitionFor(analysis: ProjectAnalysis, span: Span) {
+export function definitionFor(analysis: Pick<Analysis, "modules">, span: Span) {
   const module = analysis.modules[span.file];
   return module && fileIndex(module).get(spanKey(span));
 }

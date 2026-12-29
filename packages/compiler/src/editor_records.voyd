@@ -3,12 +3,17 @@
 //! from the interned descriptors used by type checking and code generation.
 use src::cursor::Cursor
 use src::editor_tokens::{ contains_span, position }
+use src::ids::ModuleId
+use src::kinds::DeclKind
+use src::modules::{ Graph, home, resolve, type_index }
+use src::names::{ after, base_name, field_key, type_args }
 use src::lexer::{ Token, TokenKind }
 use src::observations::{ Trace, Use }
-use src::source::{ Span, origin }
-use src::tree::Parameter
+use src::source::{ Span, has_name, origin }
+use src::tree::{ Decl, Parameter }
 use src::type_syntax::parse_fields
 use src::type_text::type_text
+use src::types::{ last_fields, spread_sources }
 
 pub obj StructuralField { scope: Span, name: String, span: Span, token: Span, ty: String, doc: String }
 
@@ -23,7 +28,9 @@ pub fn empty_records() -> Records
     members: Dict<Span, Array<Parameter>>()
   }
 
-pub fn record_types(~records: Records, tokens: Array<Token>, { span: Span, owner: Span }) -> void
+pub fn record_types(~records: Records, tokens: Array<Token>, {
+  span: Span, owner: Span, graph: Graph, decl: Decl
+}) -> void
   var i = position(tokens, span.start)
   while i < tokens.len():
     let start = tokens.at(i)
@@ -32,8 +39,8 @@ pub fn record_types(~records: Records, tokens: Array<Token>, { span: Span, owner
     i += 1
     if start.text != "{" or not (start.kind is TokenKind::Syntax):
       continue
-    var cursor = Cursor { tokens, pos: i - 1, split: -1, diagnostics: [], depth: 0, positional: [], template: false, all_fields: false }
-    let fields = parse_fields(~cursor, public: true, structural: true)
+    var cursor = Cursor { tokens, pos: i - 1, split: -1, diagnostics: [], depth: 0, positional: [], template: false, all_fields: false, recover: false }
+    let list = parse_fields(~cursor, public: true, structural: true)
     if not cursor.diagnostics.is_empty() or cursor.pos <= i:
       continue
     let end = tokens.at(cursor.pos - 1).span.end
@@ -41,15 +48,50 @@ pub fn record_types(~records: Records, tokens: Array<Token>, { span: Span, owner
       return
     let scope = Span { file: span.file, start: start.span.start, end }
     i = cursor.pos
-    records.members[owner] = fields
-    for p in fields:
+    records.members[owner] = record_members(graph, decl, raw: list.record, fields: list.fields)
+    for p in list.fields:
       let token = p.initial.span
       records.fields.push(StructuralField {
         scope, name: p.name, span: p.span, token, ty: type_text(p.ty), doc: p.doc
       })
       records.tokens[p.span] = token
       if p.ty.contains("#record"):
-        record_types(~records, tokens, span: p.span, owner: p.span)
+        record_types(~records, tokens, span: p.span, owner: p.span, graph: graph, decl: decl)
+
+// Preserve the original declaration spans. Looking up the resolved
+// layout alone cannot distinguish identical fields on unrelated objects.
+pub fn record_members(g: Graph, d: Decl, {
+  raw: String, fields: Array<Parameter>, path: Array<String> = []
+}) -> Array<Parameter>
+  if not raw.contains("...:") or base_name(raw) != "#record":
+    return fields
+  var members = Array<Parameter>()
+  var named = 0
+  for item in type_args(raw):
+    let key = field_key(item)
+    if key != "...":
+      if named < fields.len():
+        members.push(fields.at(named))
+      named += 1
+      continue
+    for source in spread_sources(after(item, key.byte_len() + 1)):
+      let name = base_name(source)
+      if has_name(d.generics.names, name):
+        continue
+      let symbol = resolve(g, ModuleId { path: d.module }, name: name)
+      let index = type_index(g, symbol)
+      if index < 0 or has_name(path, symbol.key):
+        continue
+      let owner = g.declarations.at(index)
+      if owner.kind is DeclKind::Alias:
+        var next = path
+        next.push(symbol.key)
+        members.extend(record_members(g, owner, raw: owner.result, fields: owner.params, path: next))
+      else:
+        for field in owner.params:
+          if field.visible or owner.module == home(g, d.module):
+            members.push(field)
+  last_fields(members)
 
 // Follow the actual receiver, including a parameter passed through a
 // generic identity call. Never choose between two possible origins using

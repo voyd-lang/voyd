@@ -10,6 +10,7 @@ use std::optional
 use std::path
 use std::random::Generator
 use std::result
+use std::result::unwrap_or
 use std::time
 use std::traits::Hasher
 
@@ -322,6 +323,8 @@ test "Optional and Result combinators skip absent and failed values"
     Err { error }: assert(error == 7)
     Ok: assert(false)
   let good: Result<i32, String> = Ok { value: 21 }
+  assert(good.unwrap_or(0) == 21)
+  assert(result::unwrap_or(bad, 42) == 42)
   match result::map(good, (x) => x * 2)
     Ok { value }: assert(value == 42)
     Err: assert(false)

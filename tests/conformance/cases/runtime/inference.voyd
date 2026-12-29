@@ -17,6 +17,78 @@ pub fn nested() -> i32
   let box: Box<Box<Array<String>>> = make(make(empty()))
   read(make(make(7))).value + box.value.value.len()
 
+fn entries(result: Result<Array<Box<i32>>, String>) -> i32
+  let items = result.match
+    Ok { value }: value
+    Err {}: []
+  let reversed = result.match
+    Err { error }:
+      assert(error == "missing")
+      []
+    Ok { value }: value
+  let selected = if items.is_empty(): [] else: items
+  let rows = [[], selected, reversed, []]
+  assert(rows.at(0).is_empty() and rows.at(3).is_empty())
+  if items.is_empty():
+    assert(rows.at(1).is_empty() and rows.at(2).is_empty())
+    return 0
+  rows.at(1).at(0).value + rows.at(2).at(0).value
+
+pub fn empty_array_peers() -> i32
+  assert(entries(Err { error: "missing" }) == 0)
+  entries(Ok { value: [make(21)] })
+
+fn numbers(flag: bool)
+  if flag:
+    return []
+  [42]
+
+fn prefer<T>(first: Array<T>, second: Array<T>) -> Array<T>
+  if first.is_empty(): second else: first
+
+fn supplied(items?: Array<i32>) -> bool
+  items is Some and [] == items.value
+
+pub fn empty_array_context() -> i32
+  let reverse = (flag: bool) =>
+    if flag:
+      return [1]
+    []
+  assert(reverse(false).is_empty() and numbers(true).is_empty())
+  assert(supplied([]) and not supplied())
+  let nested = if reverse(true).is_empty(): [[1]] else: [[]]
+  assert(nested.at(0).is_empty())
+  let chosen = prefer([], [42])
+  assert(chosen == numbers(false))
+  chosen.at(0)
+
+fn from_result(result: Result<i64, String>)
+  let value = 0i32
+  let observed = result.match
+    Ok { value }: value
+    Err {}: -2147483649
+  assert(value == 0i32)
+  observed
+
+fn wide_number(flag: bool)
+  if flag:
+    return 2147483648
+  0i64
+
+fn missing<T>() -> T = panic("unselected")
+
+pub fn contextual_literals() -> i32
+  let rows = [[], [2147483648], [1i64]]
+  assert(rows.at(1).at(0) == wide_number(true))
+  assert(from_result(Err { error: "missing" }) == -2147483649i64)
+  let fractions = [[1], [], [-0.5]]
+  assert(fractions.at(0).at(0) + fractions.at(2).at(0) == 0.5f64)
+  let numbers: Sequence<i32> = [1]
+  let sequence = if rows.at(0).is_empty(): [42] else: numbers
+  let fallback = if rows.at(0).is_empty(): 0.5 else: missing()
+  assert(fallback == 0.5f64)
+  sum_by(sequence, (item) => item)
+
 fn sum_by<T>(source: Sequence<T>, convert: fn(T) -> i32) -> i32
   var result = 0
   for item in source:
@@ -210,3 +282,19 @@ pub fn variant_overload() -> i32
   match answer
     Hit: 0
     Miss { reason }: reason
+
+type Fields<T> = { ...T }
+type Notes = { second: String } & { count?: i32 }
+type Edited<T> = { first: bool, ...Reordered<bool, T>, ...Notes, second: i32 }
+
+fn packet<T>(input: { ...Packet<T, i32> }) -> Packet<T, i32>
+  Packet<T, i32> { ...input }
+
+fn edited_first<T>(value: Edited<T>) -> T = value.first
+
+pub fn type_spread() -> i32
+  let original = packet({ first: 20, second: 1 })
+  let fields: Fields<Packet<i32, i32>> = original
+  let edit: Edited<i32> = { ...fields, second: 22 }
+  let first = edited_first(edit)
+  first + edit.second + (edit.count ?? 0)

@@ -288,6 +288,11 @@ primitive storage and counters.
 ### Reading a directory
 
 `fs::read_dir("content")` returns `Result<Array<fs::DirEntry>, fs::IoError>`.
+If a failed read should count as an empty directory, write
+`let entries = fs::read_dir("content") ?? []`. The empty array gets its
+element type from the result. Use `fs::read_dir("content")?` to pass the
+error to the caller instead.
+
 Each entry carries a base `name`, `is_file` and `is_dir`. The CLI hosts list
 immediate children in ascending UTF-8 byte order, including hidden names
 and excluding `.` and `..`. Links and special files have both flags false.

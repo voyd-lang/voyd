@@ -4,7 +4,7 @@
 use src::contracts::method_visible
 use src::diagnostics::{ is_error, public_diagnostics }
 use src::editor_bindings::{ Binding, Links, Reference, References, bindings, declared_type, link, paths }
-use src::editor_records::{ Records, StructuralField, empty_records, field_source, record_types }
+use src::editor_records::{ Records, StructuralField, empty_records, field_source, record_members, record_types }
 use src::editor_tokens::{ name_token, needs_tokens, variant_span }
 use src::markup_provider::{ component_name, constructors, tag_name }
 use src::expanded_syntax::signature
@@ -104,7 +104,7 @@ pub fn editor_index(loaded: LoadedGraph, update: Update, { delta: bool, changes:
       let scan = needs_tokens(declarations)
       if not send and not scan:
         continue
-      let tokens = if scan: lex(input).tokens else: Array<Token>()
+      let tokens = if scan: lex(input, recover: true).tokens else: Array<Token>()
       if not trusted and not delta and scan:
         sites.tokens[input.file] = tokens
       for d in declarations:
@@ -214,13 +214,13 @@ fn declaration(~sites: Sites, g: Graph, {
     if collect:
       sites.parameters.insert(token)
       if p.ty.contains("#record"):
-        record_types(~sites.records, tokens, span: p.span, owner: p.span)
+        record_types(~sites.records, tokens, span: p.span, owner: p.span, graph: g, decl: d)
       else:
         let nominal = declared_type(g, d, name: p.ty)
         if nominal.file != "":
           sites.records.origins[p.span] = nominal
-  if collect and not d.params.is_empty() and d.kind is DeclKind::Alias:
-    sites.records.members[d.name_span] = d.params
+  if collect and d.kind is DeclKind::Alias and (not d.params.is_empty() or d.result.contains("...:")):
+    sites.records.members[d.name_span] = record_members(g, d, raw: d.result, fields: d.params)
   var target: Optional<Span> = None {}
   if d.kind is DeclKind::Alias | DeclKind::Implementation:
     let ty = if d.kind is DeclKind::Alias: d.result else: d.owner

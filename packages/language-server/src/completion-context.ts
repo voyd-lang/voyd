@@ -1,6 +1,11 @@
 import { parse, type Diagnostic } from "@voyd-lang/sdk/analysis";
 import { markupAt } from "./markup.js";
-import { toFilePath, type Cursor, type ProjectAnalysis } from "./project.js";
+import {
+  covers,
+  toFilePath,
+  type Cursor,
+  type ProjectAnalysis,
+} from "./project.js";
 
 export type CompletionContext = {
   analysis: ProjectAnalysis;
@@ -10,7 +15,10 @@ export type CompletionContext = {
   receiverOffset?: number;
   operator?: string;
   prefix: string;
+  importModule?: string;
+  supplied?: Set<string>;
   deriving?: boolean;
+  autoImport: boolean;
   markup?: ReturnType<typeof markupAt>;
 };
 
@@ -25,7 +33,8 @@ export function completionContext({
   analysis,
   uri,
   position,
-}: Cursor): CompletionContext | undefined {
+  triggerCharacter,
+}: Cursor & { triggerCharacter?: string }): CompletionContext | undefined {
   const file = toFilePath(uri);
   const doc = analysis.documents.get(file);
   if (!doc) return;
@@ -46,12 +55,18 @@ export function completionContext({
     analysis,
     file,
     offset: start,
+    autoImport: !operator && !!prefix && canAutoImport(source, start, head),
     prefix,
     operator,
     markup,
     receiver: receiver?.name,
     receiverOffset: receiver?.offset,
   };
+  if (!markup && (!operator || operator === "::")) {
+    const imported = importContext(context, source, offset - prefix.length);
+    if (imported) return imported;
+  }
+  if (triggerCharacter === "{" || triggerCharacter === ",") return;
   if (/^\s*@derive\([^)]*$/.test(head)) {
     // Mask an unfinished attribute while resolving real imports and aliases.
     const lineEnd = source.indexOf("\n", offset);
@@ -66,15 +81,25 @@ export function completionContext({
       analysis: analysis.withSources(new Map([[file, masked]])),
     };
   }
-  const parseError =
-    !analysis.modules[file] &&
-    analysis.diagnostics.some(
-      (item) => item.phase === "parse" && item.span.file === file,
-    );
+  const parseError = analysis.diagnostics.some(
+    (item) => item.phase === "parse" && item.span.file === file,
+  );
   const memberAt =
     operator === "." || operator === "?."
       ? { file, start: start + operator.length }
       : undefined;
+  // The parser may have retained the scope around a name. Truncating the
+  // file for a probe would lose declarations below the cursor.
+  if (
+    parseError &&
+    prefix &&
+    !operator &&
+    !markup &&
+    analysis.modules[file]?.declarations.some((d) =>
+      covers(d.span, file, start),
+    )
+  )
+    return context;
   if (!parseError && !/^ +$/.test(line))
     return memberAt
       ? { ...context, analysis: analysis.withSources(new Map(), memberAt) }
@@ -84,14 +109,110 @@ export function completionContext({
   // partially typed handler clause may have several open delimiters at once.
   const end =
     offset + /^[\p{ID_Continue}_]*/u.exec(source.slice(offset))![0].length;
-  for (const edit of probes({ source, offset: start, end, operator, markup })) {
-    const text = parseable(file, edit.source);
-    if (!text) continue;
-    const recovered = analysis.withSources(new Map([[file, text]]), memberAt);
+  const probe = { source, offset: start, end, operator, markup };
+  for (const edit of completionEdits(file, probe)) {
+    const recovered = analysis.withSources(
+      new Map([[file, edit.source]]),
+      memberAt,
+    );
     if (!memberAt || recovered.members)
       return { ...context, analysis: recovered, offset: edit.offset };
   }
   return context;
+}
+
+// Parse up to the cursor with a final name. The grammar flattens nested
+// groups and keeps the original paths of aliased selections.
+function importContext(
+  context: CompletionContext,
+  source: string,
+  end: number,
+): CompletionContext | undefined {
+  const { analysis, file } = context;
+  let stop = end;
+  while (stop > 0) {
+    const lineStart = source.lastIndexOf("\n", stop - 1) + 1;
+    const line = source.slice(lineStart, stop);
+    const use = /^([ \t]*)(?:pub[ \t]+)?use[ \t]+/.exec(line);
+    if (!use) {
+      // Walk back through a group or continued path only.
+      const code = line.split("//", 1)[0]!.trimEnd();
+      if (code && !/(?:\{|,|::)$/.test(code)) return;
+      stop = lineStart - 1;
+      continue;
+    }
+    const indent = use[1]!;
+    const start = lineStart + indent.length;
+    const alias = "__voyd_completion";
+    const parsed = parseable(file, source.slice(start, end) + alias);
+    const names = parsed?.syntax.declarations;
+    const last = names?.at(-1);
+    if (
+      !names ||
+      last?.kind !== "use" ||
+      last.name !== alias ||
+      !last.result.endsWith("::" + alias)
+    )
+      return;
+    const parent = last.result.slice(0, -alias.length);
+    const supplied = new Set(
+      names
+        .slice(0, -1)
+        .filter((d) => d.result.startsWith(parent))
+        .map((d) => d.result.slice(parent.length)),
+    );
+    const path = parent.slice(0, -2);
+    const imported = {
+      ...context,
+      autoImport: false,
+      operator: "::",
+      receiver: path,
+      receiverOffset: undefined,
+      supplied,
+    };
+    if (["src", "self", "super", "pkg", "std"].includes(path)) return imported;
+    // Only a direct package or standard module has an unambiguous key.
+    // Deeper selections must respect the package's public aliases.
+    if (/^(pkg|std)::[^:]+$/.test(path) && analysis.exports[path])
+      return { ...imported, importModule: path };
+    // Ask the resolver for the owner, including relative paths, aliases
+    // and modules not loaded yet because this use is unfinished.
+    const statement = `use ${parent}self as ${alias}\n`;
+    const probe =
+      source.slice(0, start) + statement + indent + source.slice(start);
+    return {
+      ...imported,
+      receiver: alias,
+      analysis: analysis.withSources(new Map([[file, probe]])),
+    };
+  }
+}
+
+function* completionEdits(file: string, probe: Probe): Generator<Edit> {
+  const partial: Edit[] = [];
+  for (const edit of probes(probe)) {
+    const source = parseable(file, edit.source)?.source;
+    if (source) yield { source, offset: edit.offset };
+    else if (probe.operator === "." || probe.operator === "?.")
+      partial.push(edit);
+  }
+  // Another statement may still be broken. Only a member probe can verify
+  // that the checker reached the requested receiver in a partial tree.
+  yield* partial;
+}
+
+// Inspect the actual text before the word. Parser recovery may have
+// replaced the unfinished line or moved the query to an enclosing block.
+function canAutoImport(source: string, start: number, line: string) {
+  const before = source.slice(0, start);
+  if (!line || /^\s*(?:pub\s+)?use\s/.test(line)) return false;
+  const open = before.lastIndexOf("{");
+  if (open > before.lastIndexOf("}") && /::\s*$/.test(before.slice(0, open)))
+    return false;
+  const code = line.replace(/"(?:\\.|[^"\\])*"/g, "");
+  return (
+    !code.includes("//") && (!code.includes('"') || /\$\{[^}]*$/.test(code))
+  );
 }
 
 // Follow the real grammar through open lists, embedded expressions and
@@ -99,13 +220,18 @@ export function completionContext({
 function parseable(file: string, source: string) {
   for (let attempt = 0; attempt < 8; attempt++) {
     try {
-      parse({ file, source });
-      return source;
+      return { source, syntax: parse({ file, source }) };
     } catch (error) {
       if (!(error instanceof Error && "diagnostic" in error)) throw error;
-      const { expectedEnd } = error.diagnostic as Diagnostic;
-      if (!expectedEnd) return;
-      source += expectedEnd;
+      const { expectedEnd, span } = error.diagnostic as Diagnostic;
+      if (expectedEnd) {
+        source += expectedEnd;
+        continue;
+      }
+      // A signature still needs a body after closing the type arguments.
+      const header = source.slice(0, span.start).trimEnd();
+      if (!/(?:^|\n) *(?:pub )?fn [^\n=]+$/.test(header)) return;
+      source = header + " = void" + source.slice(header.length);
     }
   }
 }
@@ -123,6 +249,9 @@ function* probes({
     // nested in an argument, or ends in a call, subscript or parenthesis.
     const access = before + operator + "_";
     yield { source: access + source.slice(end), offset };
+    // A condition needs a clause before the parser can keep its receiver.
+    // Preserve later declarations, which may define the receiver's type.
+    yield { source: access + ": void" + source.slice(end), offset };
     if (end < source.length) yield { source: access, offset };
     return;
   }

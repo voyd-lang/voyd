@@ -31,6 +31,45 @@ export const createPackageResolver = ({
   };
 };
 
+/** Discover names only for an explicit editor query. Normal builds never
+ * enumerate the contents of a package directory. */
+export function packageNames({
+  sourceRoot,
+  pkgDirs = [],
+  prefix,
+}: {
+  sourceRoot: string;
+  pkgDirs?: readonly string[];
+  prefix: string;
+}): string[] {
+  const names = new Set<string>();
+  const directories = searchPath(sourceRoot, pkgDirs, true);
+  const resolve = createPackageResolver({
+    sourceRoot,
+    pkgDirs: directories,
+    discover: false,
+  });
+  for (const root of directories) {
+    for (const dir of [root, path.join(root, "@voyd-lang")]) {
+      let entries: string[];
+      try {
+        entries = readdirSync(dir);
+      } catch {
+        continue;
+      }
+      for (const name of entries) {
+        if (names.has(name) || !name.startsWith(prefix)) continue;
+        try {
+          if (resolve(name)) names.add(name);
+        } catch {
+          // A malformed manifest cannot supply a usable import.
+        }
+      }
+    }
+  }
+  return [...names];
+}
+
 /** Create once per compilation. The language treats module names as
  * case-sensitive even when the host filesystem folds case. */
 export const createSourceReader = (sourceRoot?: string) => {
