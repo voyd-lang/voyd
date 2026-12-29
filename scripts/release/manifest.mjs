@@ -75,6 +75,7 @@ export const releaseTargets = {
       "dist/filesystem-worker.js",
       "templates/vx-static/src/main.voyd",
       "templates/vx-static/src/journal.voyd",
+      "templates/vx-static/src/lib/site.voyd",
       "dist/test.js",
     ],
   }),

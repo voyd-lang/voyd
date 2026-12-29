@@ -1,9 +1,66 @@
-// #region posts
+// #region routes
+use src::lib::site::Site
 use std::vx::all
 
-pub obj Page { file: String, title: String, body: Html }
 obj Post { slug: String, title: String, date: String, text: String }
 
+impl Post
+  fn file(self) = "${self.slug}.html"
+
+pub fn generate_site() -> Site
+  let entries = posts()
+  var site = Site()
+  site.add("index.html", <Home posts={entries} />)
+  for post in entries:
+    site.add(post.file(), <Article post={post} />)
+  site
+// #endregion
+
+// #region layout
+fn Document({ title: String, children: Array<Html> })
+  <html lang="en">
+    <head>
+      <meta charset="utf-8" />
+      <meta name="viewport" content="width=device-width,initial-scale=1" />
+      <link rel="icon" href="data:," />
+      <link rel="stylesheet" href="style.css" />
+      <title>{title}</title>
+    </head>
+    <body class="bg-amber-50">
+      <main class="prose prose-lg mx-auto my-24 px-6 font-serif prose-a:text-teal-900">
+        {children}
+      </main>
+    </body>
+  </html>
+// #endregion
+
+// #region views
+fn Home({ posts: Array<Post> })
+  let title = "Salt & Pine"
+  <Document title={title}>
+    <small class="font-sans font-semibold text-orange-800">A coastal journal</small>
+    <h1>{title}</h1>
+    <ul class="list-none pl-0">{
+      posts.map do(post):
+        <li class="flex flex-wrap items-baseline justify-between gap-2 border-t py-4">
+          <a href={post.file()}>{post.title}</a>
+          <small class="font-sans font-semibold text-orange-800">{post.date}</small>
+        </li>
+    }</ul>
+  </Document>
+
+fn Article({ post: Post })
+  <Document title={post.title}>
+    <a href="index.html">← All notes</a>
+    <article class="mt-12">
+      <small class="font-sans font-semibold text-orange-800">{post.date}</small>
+      <h1>{post.title}</h1>
+      <p>{post.text}</p>
+    </article>
+  </Document>
+// #endregion
+
+// #region posts
 fn posts() -> Array<Post>
   [
     Post {
@@ -21,58 +78,14 @@ fn posts() -> Array<Post>
   ]
 // #endregion
 
-// #region views
-fn Article({ post: Post }) -> Html
-  <main class="prose prose-lg mx-auto my-24 px-6 font-serif prose-a:text-teal-900">
-    <a href="index.html">← All notes</a>
-    <article class="mt-12">
-      <small class="font-sans font-semibold text-orange-800">{post.date}</small>
-      <h1>{post.title}</h1>
-      <p>{post.text}</p>
-    </article>
-  </main>
-
-fn home(links: Array<Html>) -> Page
-  let title = "Salt & Pine"
-  let body: Html = <main class="prose prose-lg mx-auto my-24 px-6 font-serif prose-a:text-teal-900">
-    <small class="font-sans font-semibold text-orange-800">A coastal journal</small>
-    <h1>{title}</h1>
-    <ul class="list-none pl-0">{links}</ul>
-  </main>
-  Page { file: "index.html", title, body }
+// #region tests
+test "the home page links to a rendered page for each post"
+  match generate_site().render()
+    Err { error }: panic(error)
+    Ok { value: pages }:
+      let home = pages.get("index.html") ?? panic("Missing index.html")
+      assert(pages.len() == posts().len() + 1)
+      for post in posts():
+        assert(pages.contains(post.file()))
+        assert(home.contains("href=\"" + post.file() + "\""))
 // #endregion
-
-// #region routes
-pub fn pages() -> Array<Page>
-  var site = Array<Page>()
-  var links = Array<Html>()
-  for post in posts():
-    let file = "${post.slug}.html"
-    let item: Html = <li class="flex flex-wrap items-baseline justify-between gap-2 border-t py-4">
-      <a href={file}>{post.title}</a>
-      <small class="font-sans font-semibold text-orange-800">{post.date}</small>
-    </li>
-    links.push(item)
-    site.push(Page { file, title: post.title, body: <Article post={post} /> })
-  site.insert(home(links), at: 0)
-  site
-// #endregion
-
-// #region layout
-pub fn document(page: Page) -> Html
-  <html lang="en">
-    <head>
-      <meta charset="utf-8" />
-      <meta name="viewport" content="width=device-width,initial-scale=1" />
-      <link rel="icon" href="data:," />
-      <link rel="stylesheet" href="style.css" />
-      <title>{page.title}</title>
-    </head>
-    <body class="bg-amber-50">{page.body}</body>
-  </html>
-// #endregion
-
-test "the journal has a home page and one page per post"
-  let site = pages()
-  assert(site.at(0).file == "index.html")
-  assert(site.len() == posts().len() + 1)

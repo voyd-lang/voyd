@@ -83,7 +83,9 @@ npm --prefix journal run build
 npm --prefix journal run preview
 ```
 
-The [journal](templates/vx-static/src/journal.voyd) defines posts, routes and the shared document. The [generator](templates/vx-static/src/main.voyd) renders every page, checks filenames and publishes changed files with a same-directory rename. The scripts grant creation, reading, writing, renaming and file removal separately for each output directory. Production also lists `public/` to check for conflicts. Rendering itself takes no grants. `npm run build` uses `--opt-level voyd` for a one-time run. Use `npm run compile` to keep a release-optimized generator in `app.wasm`.
+The [entry points](templates/vx-static/src/main.voyd) call `generate_site()` in the [journal](templates/vx-static/src/journal.voyd). The journal registers each filename and complete document with `site.add(file, document)`. Customize the routes and layout there. The [publisher](templates/vx-static/src/lib/site.voyd) ships as project source. Use `site.render()` in tests to inspect the HTML by filename without filesystem access. Production and development builds validate all pages before publishing changes with same-directory renames.
+
+The scripts grant creation, reading, writing, renaming and file removal separately for each output directory. Production also lists `public/` to check for conflicts. Rendering itself takes no grants. `npm run build` uses `--opt-level voyd` for a one-time run. Use `npm run compile` to keep a release-optimized generator in `app.wasm`.
 
 Vite builds `style.css` and copies `public/` assets without emptying `dist/`. Keep the `.voyd-pages` manifest between builds. It records which pages can be replaced or removed. Other files stay in place. Reserve `.voyd-next` for temporary writes and use one writer per directory. Open `dist/index.html` directly or deploy the HTML, CSS and public assets to a static host. Readers need no JavaScript or Wasm.
 

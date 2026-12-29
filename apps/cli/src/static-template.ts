@@ -5,6 +5,9 @@ export const staticFiles = {
   get "src/main.voyd"() {
     return source("main");
   },
+  get "src/lib/site.voyd"() {
+    return source("lib/site");
+  },
   get "src/journal.voyd"() {
     return source("journal");
   },

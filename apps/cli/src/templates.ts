@@ -145,14 +145,16 @@ export const templates = {
     files: staticFiles,
     scripts: staticScripts,
     instructions: `
-Edit posts, page structure and metadata in \`src/journal.voyd\`. The \`pages()\` function
-defines the routes. Give each post a unique slug using lowercase letters, digits
-and hyphens. Keep one \`index.html\` page. Insert a list of links directly
-with \`<ul>{links}</ul>\`, where \`links\` is an \`Array<Html>\`.
+Start in \`src/journal.voyd\`. Edit \`posts()\` to change the content, \`Document\`
+to change the layout and \`generate_site()\` to add routes. Pass each complete
+HTML document to \`site.add(file, document)\`. Use lowercase letters, digits and
+hyphens for each slug. Keep one \`index.html\` page.
 
-\`src/main.voyd\` renders the whole site before writing. It publishes changed
-files by renaming a temporary file, then removes obsolete pages listed in
-\`.voyd-pages\`. Keep that manifest between builds. A new route cannot overwrite
+\`src/main.voyd\` connects the \`main\` and \`dev\` entry points to the publisher.
+\`src/lib/site.voyd\` belongs to this project. Its \`site.render()\` method checks
+the routes and renders the entire site in memory. The publisher replaces
+changed files by renaming a temporary file, then removes obsolete pages
+listed in \`.voyd-pages\`. Keep that manifest between builds. A new route cannot overwrite
 an unrelated file. Use a single build per directory. If a build is interrupted,
 check for a leftover \`.voyd-next\` file before retrying.
 

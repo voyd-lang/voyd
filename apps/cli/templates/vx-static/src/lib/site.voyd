@@ -1,0 +1,165 @@
+//! Static HTML publishing for this project. The application supplies complete documents.
+use std::fs
+use std::vx::{ Html, markup, render_document }
+
+obj Page { file: String, document: Html }
+type Status = Result<Unit, String>
+
+/// Collect documents in registration order so duplicate filenames remain detectable.
+pub obj Site { priv pages: Array<Page> }
+
+impl Site
+  fn init() = Site { pages: Array() }
+
+  /// Register a complete HTML document. Validation happens in render.
+  fn add(~self, file: String, document: Html) -> void
+    self.pages.push(Page { file, document })
+
+  /// Validate all routes and render in memory before touching the output directory.
+  fn render(self): () -> Result<Dict<String, String>, String>
+    var output = Dict<String, String>()
+    for page in self.pages:
+      if not valid_file(page.file) or output.contains(page.file):
+        return Err { error: "Invalid or duplicate page: " + page.file }
+      match render_document(page.document)
+        Ok { value }: output[page.file] = value
+        Err { error }: return Err { error: page.file + ": " + error }
+    if not output.contains("index.html"):
+      return Err { error: "Missing index.html" }
+    Ok { value: output }
+
+/// Check Vite's public assets and publish the production site.
+pub fn build(site: Site): (fs::Fs, fs::Directories, fs::FileChanges) -> void
+  check_assets()
+  finish(publish_site(site, dir: "dist"))
+
+/// Publish the development preview without changing production files.
+pub fn build_dev(site: Site): (fs::Fs, fs::Directories, fs::FileChanges) -> void
+  finish(publish_site(site, dir: ".voyd-dev"))
+
+fn finish(result: Status) -> void
+  match result
+    Ok: void
+    Err { error }: panic(error)
+
+// Vite copies public/ after generation. Keep its assets out of reserved names,
+// including on machines where filenames are case insensitive.
+fn check_assets() -> void
+  match fs::read_dir("public")
+    Err { error }:
+      if error.code != "ENOENT":
+        panic(error.message)
+    Ok { value }:
+      for entry in value:
+        var bytes = ByteBuffer()
+        for b in entry.name.to_bytes():
+          bytes.push(if b >= 65 and b <= 90: b + 32 else: b)
+        match from_utf8(bytes.as_bytes())
+          Err: panic("Invalid asset name")
+          Ok { value: name }:
+            if name.ends_with(".html") or name.starts_with(".voyd-") or name == "style.css":
+              panic("Reserved output name in public/: " + entry.name)
+
+// Page names use one portable slug followed by .html.
+fn valid_file(file: String) -> bool
+  let n = file.byte_len() - 5
+  if n <= 0 or n > 200 or not file.ends_with(".html"):
+    return false
+  let slug = file.slice(bytes: 0, len: n).to_string()
+  if ["con", "prn", "aux", "nul"].contains(slug):
+    return false
+  let bytes = file.to_bytes()
+  if n == 4 and (slug.starts_with("com") or slug.starts_with("lpt")) and
+    bytes.at(3) >= 49 and bytes.at(3) <= 57:
+    return false
+  for i in 0..n:
+    let b = bytes.at(i)
+    if not ((b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 45):
+      return false
+  true
+
+// A damaged manifest must never turn into a list of arbitrary paths to remove.
+fn ownership(text: String) -> Result<Set<String>, String>
+  let lines = text.split(on: "\n")
+  var owned = Set<String>()
+  for i in 1..lines.len():
+    let file = lines.at(i).to_string()
+    if not valid_file(file) or not owned.insert(file):
+      return Err { error: "Invalid page in .voyd-pages: " + file }
+  if lines.at(0).to_string() != "vx-static 1" or not owned.contains("index.html"):
+    return Err { error: "Invalid .voyd-pages manifest" }
+  Ok { value: owned }
+
+fn existing(path: String) -> Result<Optional<String>, String>
+  match fs::read_string(path)
+    Ok { value }: Ok { value: Some { value } }
+    Err { error }:
+      if error.code == "ENOENT":
+        return Ok { value: None {} }
+      Err { error: path + ": " + error.message }
+
+// Publish a complete file with one rename. Keep the old name live during writes.
+fn publish(path: String, { text: String, temp: String }) -> Status
+  let saved = fs::write(temp, text).then(() => fs::rename(temp, to: path))
+  match saved
+    Ok: Ok { value: Unit {} }
+    Err { error }:
+      fs::remove_file(temp)
+      Err { error: path + ": " + error.message }
+
+fn publish_site(site: Site, { dir: String }) -> Status
+  let pages = site.render()?
+  fs::create_dir(dir).map_error((error) => error.message)?
+  let out = dir + "/"
+  let manifest = out + ".voyd-pages"
+  let temp = out + ".voyd-next"
+  if existing(temp)? is Some:
+    return Err { error: "Check the interrupted build at " + temp }
+  var owned = Set<String>()
+  match existing(manifest)?
+    Some { value }: owned = ownership(value)?
+    None: void
+
+  // Check all destinations before publishing. Skip unchanged pages on save.
+  var changed = Dict<String, String>()
+  var next = Set<String>()
+  for page in pages:
+    let old = existing(out + page.key)?
+    if old is Some and not owned.contains(page.key):
+      return Err { error: "Refusing to overwrite " + out + page.key }
+    if old != Some { value: page.value }:
+      changed[page.key] = page.value
+    next.insert(page.key)
+
+  // Record new names before publishing them. On interruption a rerun can
+  // still account for both old and new pages. Retire obsolete pages last.
+  if not next.is_subset(owned):
+    let files = owned.union(next).collect().join(separator: "\n")
+    publish(manifest, text: "vx-static 1\n" + files, temp: temp)?
+  for page in changed:
+    publish(out + page.key, text: page.value, temp: temp)?
+  let obsolete = owned.difference(next)
+  if not obsolete.is_empty():
+    for file in obsolete:
+      match fs::remove_file(out + file)
+        Ok: void
+        Err { error }:
+          if error.code != "ENOENT":
+            return Err { error: error.message }
+    publish(manifest, text: "vx-static 1\n" + pages.keys().join(separator: "\n"), temp: temp)?
+  Ok { value: Unit {} }
+
+test "reject invalid filenames and damaged manifests"
+  for file in ["../index.html", "a/b.html", ".html", "Home.html", "site.css", "nul.html", "com1.html"]:
+    assert(not valid_file(file))
+  assert(ownership("vx-static 1\nindex.html\n../notes.html") is Err)
+
+test "render requires a home page and rejects duplicate routes"
+  let doc = <html><head><title>Page</title></head><body /></html>
+  var site = Site()
+  site.add("about.html", doc)
+  assert(site.render() == Err { error: "Missing index.html" })
+  site.add("index.html", doc)
+  assert(site.render() is Ok)
+  site.add("about.html", doc)
+  assert(site.render() == Err { error: "Invalid or duplicate page: about.html" })
