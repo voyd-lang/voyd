@@ -280,9 +280,9 @@ fn delimit(~b: Body, prompt: IR, { body: IR }) -> IR
     var exit = ir(kind, span, ty: "never")
     if kind is InstructionKind::Return:
       let output = return_type(b)
-      if output == "":
-        b.returned.push(ty)
       let value = operation("escape_value", span, ty: if output == "": ty else: output, args: [saved])
+      if output == "":
+        b.returned.push(value)
       exit = returning(b, value, span: span)
     else:
       if b.loops == 0:

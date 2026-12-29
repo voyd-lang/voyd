@@ -1,57 +1,158 @@
-//! A group of numeric expressions can supply a shared expected type to its
-//! unsuffixed literals. Only speculate after looking for explicit suffixes
-//! and locals. Trial typing cannot commit effects, locals or specializations.
-use src::context::{ Body, World, binding }
-use src::kinds::ExprKind
+//! Check expressions in source order. Only literal results with no expected
+//! type can wait for a peer. A binding, call or function result must settle
+//! them before they can enter the checked program.
+use src::context::{ Body, World }
+use src::dispatch::convert_value
+use src::kinds::{ ExprKind, InstructionKind, TypeKind }
 use src::names::numeric
-use src::numbers::number_parts
+use src::selection::hint
 use src::semantics::check
 use src::tree::Expr
+use src::numbers::{ number_parts, number_value }
+use src::program::{ IR, dead, ir }
+use src::source::Span
+use src::types::{ Types, describe, fail, library_type }
 
-pub fn default_literal(expr: Expr) -> bool
-  let item = signed(expr)
-  item.kind is ExprKind::Number and number_parts(item.name).ty == ""
+pub let pending_literal = "#literal"
 
-pub fn numeric_hint(w: World, b: Body, { items: Array<Expr> }) -> String
-  var flexible = false
-  var floating = false
-  var known = ""
-  var probes = Array<Expr>()
-  for item in items:
-    let node = if item.kind is ExprKind::Block and item.items.len() == 1: item.items.at(0) else: item
-    let value = signed(node)
-    if value.kind is ExprKind::Number:
-      let parts = number_parts(value.name)
-      if parts.ty == "":
-        flexible = true
-        floating = floating or not parts.whole
-      else:
-        if known == "":
-          known = parts.ty
-      continue
-    if node.kind is ExprKind::Name:
-      let index = binding(b, node.name)
-      if index >= 0:
-        let ty = b.vars.at(index).ty
-        if known == "" and numeric(ty):
-          known = ty
-        continue
-    if not w.hinting and not (node.kind is ExprKind::Missing):
-      probes.push(node)
-  if not flexible:
+pub fn number_literal(~types: Types, raw: String, { span: Span, want: String, defer: bool }) -> IR
+  let parts = number_parts(raw)
+  if defer and parts.ty == "":
+    // Keep the spelling until the width is known, including the sign of
+    // the smallest integer. Parsing at the default width could overflow.
+    return ir(InstructionKind::Literal {}, span, ty: pending_literal, name: raw)
+  number_value(~types, parts, span: span, want: want)
+
+pub fn array_element(types: Types, ty: String) -> String
+  let context = describe(types, ty)
+  if context.kind is TypeKind::Builtin and context.name == "Array" and context.args.len() == 1:
+    return context.args.at(0)
+  ""
+
+// With no concrete peer, a numeric leaf supplies the default for the
+// whole group. Empty arrays alone have no default. Resolution checks
+// every leaf against the chosen shape, including conflicting depths.
+pub fn literal_default(~types: Types, inputs: Array<IR>) -> String
+  var defaults = Defaults { depth: -1, floating: false }
+  for input in inputs:
+    collect(~defaults, input, depth: 0)
+  if defaults.depth < 0:
     return ""
-  if known != "":
-    return known
-  for node in probes:
-    var trial = w
-    var scope = b
-    trial.hinting = true
-    let value = check(~trial, ~scope, e: node)
-    if trial.types.diagnostics.is_empty() and numeric(value.ty):
-      return value.ty
-  if floating: "f64" else: ""
+  var ty = if defaults.floating: "f64" else: "i32"
+  for i in 0..<defaults.depth:
+    ty = library_type(~types, "Array", args: [ty], span: inputs.at(0).span)
+  ty
 
-fn signed(expr: Expr) -> Expr
-  if expr.kind is ExprKind::Unary and (expr.name == "-" or expr.name == "+") and expr.items.at(0).kind is ExprKind::Number:
-    return expr.items.at(0)
-  expr
+obj Defaults { depth: i32, floating: bool }
+
+fn collect(~defaults: Defaults, value: IR, { depth: i32 }) -> void
+  if value.ty != pending_literal:
+    return
+  if value.kind is InstructionKind::Literal:
+    defaults.depth = depth
+    defaults.floating = defaults.floating or not number_parts(value.name).whole
+    return
+  if value.kind is InstructionKind::Block:
+    collect(~defaults, value.args.at(value.args.len() - 1), depth: depth)
+    return
+  let next = if value.kind is InstructionKind::If: depth else: depth + 1
+  for arg in value.args:
+    collect(~defaults, arg, depth: next)
+
+// Only result positions carry the marker. Conditions, other statements
+// and pattern bindings have already been checked in their own scopes.
+pub fn resolve_literal(~w: World, ~b: Body, { value: IR, expected: String }) -> IR
+  if value.ty != pending_literal:
+    return value
+  if value.kind is InstructionKind::Literal:
+    let number = number_value(~w.types, number_parts(value.name), span: value.span, want: expected)
+    return convert_value(~w, ~b, value: number, expected: expected)
+  var result = value
+  result.ty = expected
+  if value.kind is InstructionKind::Block:
+    let last = value.args.len() - 1
+    result.args[last] = resolve_literal(~w, ~b, value: value.args.at(last), expected: expected)
+    return if w.types.diagnostics.is_empty(): result else: dead(value.span)
+  let branch = value.kind is InstructionKind::If
+  let child = if branch: expected else: array_element(w.types, expected)
+  if not branch and child == "":
+    // A nonempty array can still convert to a trait such as Sequence.
+    let fallback = literal_default(~w.types, [value])
+    if fallback != "":
+      let array = resolve_literal(~w, ~b, value: value, expected: fallback)
+      return convert_value(~w, ~b, value: array, expected: expected)
+    fail(~w.types, value.span, message: "An empty array needs an element type")
+    return dead(value.span)
+  for i in 0..<value.args.len():
+    let arg = value.args.at(i)
+    if arg.ty == pending_literal:
+      result.args[i] = resolve_literal(~w, ~b, value: arg, expected: child)
+      if not w.types.diagnostics.is_empty():
+        return dead(value.span)
+  result
+
+// A call may need its result context to bind a remaining generic. Let
+// its own arguments win first. Only retry an unsuccessful call, and
+// discard the failed attempt's specializations, bindings and effects.
+pub fn check_peer(~w: World, ~b: Body, {
+  group: Expr, e: Expr, want: String = "", discard: bool = false
+}) -> IR
+  if discard or want != "" or w.hinting or not (tail(e).kind is ExprKind::Call):
+    return check(~w, ~b, e: e, want: want, discard: discard, defer_literals: true)
+  var trial = w
+  var scope = b
+  let value = check(~trial, ~scope, e: e, defer_literals: true)
+  if not trial.types.diagnostics.is_empty() and w.types.diagnostics.is_empty():
+    let fallback = numeric_fallback(b, group)
+    if fallback != "":
+      let prior = w.hinting
+      try
+        w.hinting = true
+        return check(~w, ~b, e: e, want: fallback)
+      finally:
+        w.hinting = prior
+  w = trial
+  b = scope
+  value
+
+fn tail(e: Expr) -> Expr
+  if e.kind is ExprKind::Block and not e.items.is_empty(): e.items.at(e.items.len() - 1) else: e
+
+// This fallback never evaluates a peer or looks up a pattern name
+// outside its arm. Use only value positions, excluding tests and patterns.
+fn numeric_fallback(b: Body, group: Expr) -> String
+  var fallback = ""
+  for i in 0..<group.items.len():
+    if group.kind is ExprKind::Match and (i == 0 or i % 2 == 1):
+      continue
+    if group.kind is ExprKind::If and i % 2 == 0 and i + 1 < group.items.len():
+      continue
+    var item = tail(group.items.at(i))
+    if item.kind is ExprKind::Unary and item.name != "not":
+      item = item.items.at(0)
+    if item.kind is ExprKind::Number:
+      let parts = number_parts(item.name)
+      if parts.ty != "":
+        return parts.ty
+      if not parts.whole:
+        fallback = "f64"
+      else:
+        if fallback == "":
+          fallback = "i32"
+    if item.kind is ExprKind::Name and not (group.kind is ExprKind::Match):
+      let ty = hint(b, item)
+      if numeric(ty):
+        return ty
+  fallback
+
+// A pending left operand cannot yet constrain the right. Default the
+// pair together if neither operand has a concrete type.
+pub fn literal_pair(~w: World, ~b: Body, { left: IR, group: Expr }) -> (IR, IR)
+  let right = check_peer(~w, ~b, group: group, e: group.items.at(1))
+  let ty = if right.ty == pending_literal or right.ty == "never":
+    literal_default(~w.types, [left, right])
+  else:
+    right.ty
+  let lhs = resolve_literal(~w, ~b, value: left, expected: ty)
+  let rhs = resolve_literal(~w, ~b, value: right, expected: ty)
+  (lhs, rhs)

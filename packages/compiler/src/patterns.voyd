@@ -4,8 +4,8 @@ use src::context::{ Body, World, binding, declare_local, save }
 use src::diagnostics::DiagnosticCode
 use src::flow::{ changed, checkpoint, declared, merge_paths, restore }
 use src::joins::join_values
+use src::literals::check_peer
 use src::kinds::{ ExprKind, InstructionKind, TypeKind }
-use src::literals::numeric_hint
 use src::names::encode_label
 use src::observations::{ field_use, variant_use }
 use src::semantics::{ check, checked_field }
@@ -138,14 +138,6 @@ pub fn match_cases(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }
   var writes = Array<Span>()
   var rows = Array<Array<Tag>>()
   var ty = if discard: "void" else: want
-  var context = want
-  if not discard and context == "":
-    var arms = Array<Expr>()
-    var j = 2
-    while j < e.items.len():
-      arms.push(e.items.at(j))
-      j += 2
-    context = numeric_hint(w, b, items: arms)
   var i = 1
   while i < e.items.len():
     let pattern = e.items.at(i)
@@ -183,7 +175,7 @@ pub fn match_cases(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }
           b.vars.push(local)
       rows.push(arm.tags)
       tests.push(guard(arm, pattern.span))
-      let result = check(~w, ~b, e: expr, want: context, discard: discard)
+      let result = check_peer(~w, ~b, group: e, e: expr, want: want, discard: discard)
       arm.setup.push(result)
       values.push(sequence(arm.setup, expr.span))
       if result.ty != "never":

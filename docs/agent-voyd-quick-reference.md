@@ -77,7 +77,7 @@ pub fn main() -> i32
   selection(Event::Selected { id: 42 }) ?? 0
 ```
 
-Use `type Pet = Cat | Dog` for existing nominal alternatives. `union` declares new ones. Match exhaustively or add `else:`. Use `is` to narrow a read, `?.` to chain through an optional and `??` for a lazy fallback. Postfix `?` unwraps `Some` or `Ok`. On `None` or `Err` it exits the innermost function or closure, whose return type must be compatible. Construct results with `Ok { value: x }` or `Err { error: e }`.
+Use `type Pet = Cat | Dog` for existing nominal alternatives. `union` declares new ones. Match exhaustively or add `else:`. Use `is` to narrow a read and `?.` to chain through an optional. Both `??` and postfix `?` unwrap `Some` or `Ok`. On `None` or `Err`, `??` evaluates its fallback and `?` exits the innermost function or closure, whose return type must be compatible. Construct results with `Ok { value: x }` or `Err { error: e }`.
 
 ## Derivations
 
