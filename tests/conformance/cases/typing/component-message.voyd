@@ -1,6 +1,6 @@
 use std::vx::all
 
-fn Save() -> Html = <button on_click={() => post<String>("save")}>Save</button>
+fn Save() -> Html = <button on_click={() => messages::post<String>("save")}>Save</button>
 
 fn view(count: i32) -> Html
   <section><div><Save /></div></section>

@@ -39,8 +39,8 @@ const library = [
   "  fn now(self) -> i64",
   "pub trait Supply<T>",
   "  fn take(self, index: i32) -> T",
-  "use std::vx::{ Html, vx_text }",
-  "pub fn Badge({ mood: String, aria_label?: String }) -> Html = vx_text(mood)",
+  "use std::vx::{ Html, markup }",
+  "pub fn Badge({ mood: String, aria_label?: String }) -> Html = markup::child(mood)",
 ].join("\n");
 
 function project(source: string) {
@@ -745,7 +745,7 @@ pub fn main() -> String = Msg::saved()`;
     const { analysis, at } = project(code);
     expect(analysis.diagnostics).toEqual([]);
     expect(hoverAtPosition(at(code.indexOf("link")))?.contents).toMatchObject({
-      value: expect.stringContaining("HtmlLink"),
+      value: expect.stringContaining("fn link("),
     });
     expect(hoverAtPosition(at(code.indexOf("href")))?.contents).toMatchObject({
       value: expect.stringContaining("String"),
@@ -779,7 +779,7 @@ pub fn main() -> String = Msg::saved()`;
     const workspace = new Workspace();
     const page = [
       "use std::vx::all",
-      "fn Title() = <button on_click={() => post<i32>(0)}>Read</button>",
+      "fn Title() = <button on_click={() => messages::post<i32>(0)}>Read</button>",
       "fn home(count: i32) -> Html = <Title />",
       "pub fn main(): (Ui, TaskRuntime) -> void",
       "  run(init: () => 0, update: (n, m: i32) => n + m, view: home)",
@@ -787,7 +787,7 @@ pub fn main() -> String = Msg::saved()`;
     // Keep both the syntax header and all subsequent source offsets unchanged.
     workspace.update(uri, page);
     expect(workspace.project(uri).diagnostics).toEqual([]);
-    workspace.update(uri, page.replace("post<i32>", "post<f64>"));
+    workspace.update(uri, page.replace("messages::post<i32>", "messages::post<f64>"));
     expect(
       workspace.project(uri).diagnosticsByUri.get(uri)?.[0]?.message,
     ).toMatch(/Post<f64>/);

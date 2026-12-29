@@ -99,7 +99,7 @@ npm --prefix counter install
 npm --prefix counter run dev -- --host 127.0.0.1 --port 4101 --strictPort
 ```
 
-The starter runs [a managed VX application](../../packages/reference/docs/language.md#start-a-browser-project). Edit `src/main.voyd` to change the model, messages and view. Use [event handlers](../../packages/reference/docs/language.md#handle-events) such as `on_click={() => post<Msg>(Msg::Reset {})}` to post messages to `update`. The browser entry `client.js` mounts the compiled program. Add `services: ["time"]` to its mount options for [debounced search](../../packages/reference/docs/language.md#debounced-search).
+The starter runs [a managed VX application](../../packages/reference/docs/language.md#start-a-browser-project). Edit `src/main.voyd` to change the model, messages and view. The starter applies `@derive(Messages)` to `Msg`. Its [event handler](../../packages/reference/docs/language.md#handle-events) `on_click={() => Msg::reset()}` sends `Msg::Reset {}` to `update`. The browser entry `client.js` mounts the compiled program. Add `services: ["time"]` to its mount options for [debounced search](../../packages/reference/docs/language.md#debounced-search).
 
 Click **Add one**. Add `h1 { letter-spacing: 0.1em; }` to `counter/style.css` and save. Vite updates the style in place and keeps the count. Now change the heading in `counter/src/main.voyd` to `<h1 class="text-teal-700">Clicks</h1>`. Saving a Voyd file rebuilds Wasm and reloads the page, resetting the count. A compile error appears in the browser until you fix it and save again.
 

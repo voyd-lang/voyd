@@ -4,9 +4,9 @@ use std::vx::all
 fn Badge({ active: bool }) -> Html
   let state = if active then: "active" else: ""
   let color = if active then: "#075985" else: "#475569"
-  let css = styles([Style { name: "color", value: color }])
-  let badge: Html = <span class={classes(["badge", state])} style={css}>Notes</span>
-  attributes(badge) do(~attrs):
+  let style = css::styles([css::Style { name: "color", value: color }])
+  let badge: Html = <span class={css::classes(["badge", state])} style={style}>Notes</span>
+  markup::attributes(badge) do(~attrs):
     if active:
       attrs.aria_current = Some { value: "page" }
 // #endregion
@@ -16,7 +16,7 @@ union Action
   Open { id: String }
 
 fn row(id: String) -> Html
-  <button key={id} on_click={() => post<String>(id)}>Open</button>
+  <button key={id} on_click={() => messages::post<String>(id)}>Open</button>
 
 fn list_item(id: String) -> Html
   map_view<String, Action>(row(id), (key) => Action::Open { id: key })
@@ -31,7 +31,7 @@ test "map keeps keys and listeners":
 
 test "static content contains no listeners, including handlers that post nothing":
   let badge = Badge(active: true)
-  let plain = static_html(badge) ?? panic("Expected a badge")
+  let plain = markup::static_html(badge) ?? panic("Expected a badge")
   let tree: Html = plain.embed()
   match tree
     Html::Element { attrs }:
@@ -39,5 +39,5 @@ test "static content contains no listeners, including handlers that post nothing
       assert(attrs.class == Some { value: "badge active" })
     else: assert(false)
   let button: Html = <button on_click={() => void}>Save</button>
-  assert(static_html(button) is None)
-  assert(static_html(without_events(button)) is Some)
+  assert(markup::static_html(button) is None)
+  assert(markup::static_html(markup::without_events(button)) is Some)

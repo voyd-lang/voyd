@@ -19,7 +19,7 @@ import {
 } from "../packages/vx-dom/src/policy.ts";
 
 // Generate the sparse field walk as well as the allowlists. A manually
-// constructed VxAttrs needs exactly the same checks as a tag constructor.
+// constructed Attrs needs exactly the same checks as a tag constructor.
 export function rendererPolicy(documentFields) {
   // No body element takes both name and href. Keep name before content
   // on meta, and rel before href on link, without reordering body output.
@@ -49,7 +49,7 @@ ${extra
     pairs("control_type", controlTypes),
     pairs("supports_event", Object.entries(eventTags)),
     `fn write_attrs(~out: ByteBuffer, tag: String, {
-  attrs: VxAttrs, in_form: bool, selected: Optional<bool>
+  attrs: Attrs, in_form: bool, selected: Optional<bool>
 }) -> Status
 ${names.map((name) => (name === "document" ? metadata : attribute(name, attributeTypes.get(name)))).join("\n")}
   if attrs.selected is None and (selected ?? false):

@@ -3,8 +3,8 @@ use std::vx::all
 fn Toolbar()
   <section>
     <p>Choose an action</p>
-    <button on_click={() => post<bool>(true)}>Sort</button>
-    <button on_click={() => post<String>("new")}>Create</button>
+    <button on_click={() => messages::post<bool>(true)}>Sort</button>
+    <button on_click={() => messages::post<String>("new")}>Create</button>
   </section>
 
 fn view(count: i32) -> Html

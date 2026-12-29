@@ -4,6 +4,7 @@ use std::vx::all
 
 obj Draft { text: String, preview: String }
 
+@derive(Messages)
 union Edit
   Type { text: String }
   Preview { text: String }
@@ -23,7 +24,7 @@ fn editor(id: String, draft: Draft) -> Html
   <section key={id}>
     <label>{id}
       <input value={draft.text}
-        on_input={(e) => post<Edit>(Edit::Type { text: e.value })} />
+        on_input={(e) => Edit::type(text: e.value)} />
     </label>
     <p>{draft.preview}</p>
   </section>
@@ -32,6 +33,7 @@ fn editor(id: String, draft: Draft) -> Html
 // #region parent
 obj Model { ids: Array<String>, drafts: Component<Draft> }
 
+@derive(Messages)
 union Msg
   Editor { id: String, message: Edit }
   Reverse
@@ -70,9 +72,9 @@ fn view(model: Model) -> Html
     children.push(map_view<Edit, Msg>(editor(id, draft),
       (event) => Msg::Editor { id, message: event }, scope: id))
   <main>
-    <button on_click={() => post<Msg>(Msg::Reverse {})}>Reverse</button>
-    <button on_click={() => post<Msg>(Msg::Toggle {})}>Toggle A</button>
-    {fragment(children)}
+    <button on_click={() => Msg::reverse()}>Reverse</button>
+    <button on_click={() => Msg::toggle()}>Toggle A</button>
+    {children}
   </main>
 
 pub fn main(): (Ui, TaskRuntime, time::Time) -> void

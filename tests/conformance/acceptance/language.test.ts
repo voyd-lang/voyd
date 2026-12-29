@@ -868,8 +868,8 @@ union Msg
 fn controls(saving: bool, title: String) -> Html
   <section>
     <h2>{title}</h2>
-    <button disabled={saving} on_click={() => post<Msg>(Msg::Save {})}>Save</button>
-    <button on_click={() => post<Msg>(Msg::Cancel {})}>Cancel</button>
+    <button disabled={saving} on_click={() => messages::post<Msg>(Msg::Save {})}>Save</button>
+    <button on_click={() => messages::post<Msg>(Msg::Cancel {})}>Cancel</button>
   </section>
 pub fn main() -> i32
   let node = controls(false, "Edit")
@@ -878,7 +878,7 @@ pub fn main() -> i32
   reject("the view cannot post during construction", /Post|effect/i, `
 use std::vx::all
 fn view(n: i32): () -> Html
-  post<i32>(n) // error
+  messages::post<i32>(n) // error
   <span>{n}</span>
 pub fn main() -> i32
   let tree = view(1)

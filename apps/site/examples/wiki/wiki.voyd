@@ -12,6 +12,7 @@ obj Model {
   status: String
 }
 
+@derive(Messages)
 union Msg
   Select { index: i32 }
   Search { text: String }
@@ -85,7 +86,7 @@ fn page_list(model: Model) -> Html
     if title.starts_with(model.search):
       let style = if index == model.selected then: "selected" else: ""
       let button: Html =
-        <button class={style} key={"${index}"} on_click={() => post<Msg>(Msg::Select { index })}>
+        <button class={style} key={"${index}"} on_click={() => Msg::select(index: index)}>
           {title}
         </button>
       buttons.push(button)
@@ -97,20 +98,20 @@ fn view(model: Model) -> Html
   <section class="wiki">
     <aside>
       <h2>Pages</h2>
-      <input aria_label="Find a page" placeholder="Title starts with…" value={model.search} on_input={(e) => post<Msg>(Msg::Search { text: e.value })} />
+      <input aria_label="Find a page" placeholder="Title starts with…" value={model.search} on_input={(e) => Msg::search(text: e.value)} />
       <nav>{page_list(model)}</nav>
-      <button on_click={() => post<Msg>(Msg::New {})}>New page</button>
+      <button on_click={() => Msg::new()}>New page</button>
     </aside>
     <article>
       <label>Title
-        <input aria_label="Title" value={model.draft.title} on_input={(e) => post<Msg>(Msg::EditTitle { text: e.value })} />
+        <input aria_label="Title" value={model.draft.title} on_input={(e) => Msg::edit_title(text: e.value)} />
       </label>
       <label>Body
-        <textarea aria_label="Body" value={model.draft.body} on_input={(e) => post<Msg>(Msg::EditBody { text: e.value })}></textarea>
+        <textarea aria_label="Body" value={model.draft.body} on_input={(e) => Msg::edit_body(text: e.value)}></textarea>
       </label>
       <footer>
-        <button disabled={model.draft.title.is_empty()} on_click={() => post<Msg>(Msg::Save {})}>Save draft</button>
-        <button on_click={() => post<Msg>(Msg::Cancel {})}>Cancel</button>
+        <button disabled={model.draft.title.is_empty()} on_click={() => Msg::save()}>Save draft</button>
+        <button on_click={() => Msg::cancel()}>Cancel</button>
         <span>{model.status}</span>
       </footer>
     </article>

@@ -1,7 +1,14 @@
 //! Live bindings stay in the application. Only event snapshots cross the host boundary.
 
-use std::vx::{ Html, VxInput, portable }
+use std::vx::{ Html, portable }
 use std::vx::messages::{ Post, post }
+
+/// Control state for portable data exports and host snapshots.
+pub obj VxInput {
+  event: String,
+  value: String,
+  checked: bool
+}
 
 obj Queue<M> { items: Ref<Array<M>> }
 

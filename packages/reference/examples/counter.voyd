@@ -1,12 +1,9 @@
 use std::vx::all
 
+@derive(Messages)
 union Msg
   Add
   Reset
-
-impl Msg
-  fn add() -> void = post<Msg>(Msg::Add {})
-  fn reset() -> void = post<Msg>(Msg::Reset {})
 
 fn init() -> i32 = 0
 

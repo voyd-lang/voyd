@@ -50,38 +50,24 @@ const documentFields = [...fields.keys()].filter(
 );
 const tags = [...elements, ...documentElements.keys()];
 const scalars = ["bool", "i32", "i64", "u32", "u64", "f32", "f64"];
-const generated = `${source.slice(0, start)}${marker}
+const builders = `
 
 /// Attribute values. Omitted fields stay absent at the host boundary.
-pub obj VxAttrs {
+pub obj Attrs {
   ${[...attributeTypes.keys()].map(field).join(",\n  ")},
-  document?: VxDocumentAttrs
+  document?: DocumentAttrs
 }
 
 /// Extra attributes used only by complete static documents.
-pub obj VxDocumentAttrs {
+pub obj DocumentAttrs {
   ${documentFields.map(field).join(",\n  ")}
 }
 
-/// Tag constructors and child conversions selected by importing this module.
-@markup()
-pub mod markup
-  use super::{ Html, vx_text }
-  pub use super::{ vx_text as child, fragment as child }
-${scalars.map((ty) => `  pub fn child(value: ${ty}) -> Html = vx_text("\${value}")`).join("\n")}
-
-  pub use super::{
-${tags
-  .map((tag) => {
-    const suffix = tag[0].toUpperCase() + tag.slice(1);
-    const extra = events.has(tag) ? `, View${suffix} as ${tag}` : "";
-    return `    Html${suffix} as ${tag}${extra}`;
-  })
-  .join(",\n")}
-  }
+${scalars.map((ty) => `pub fn child(value: ${ty}) -> Html = child("\${value}")`).join("\n")}
 
 ${tags.map(element).join("\n\n")}
 `;
+const generated = `${source.slice(0, start)}${marker}${builders.replace(/^(?=.)/gm, "  ")}`;
 if (process.argv.includes("--check")) {
   if (source !== generated)
     throw Error("Run npm run generate:vx to refresh std::vx");
@@ -95,7 +81,7 @@ const variants = { String: "Text", i32: "Number", bool: "Flag" };
 // Check None first. Almost every attribute is absent on a typical element.
 const sparse = `${previous.slice(0, split)}${marker}
 
-fn encode_attrs(attrs: VxAttrs) -> Array<Attribute>
+fn encode_attrs(attrs: Attrs) -> Array<Attribute>
   if attrs.document is Some:
     panic("Document attributes require render_document")
   var items = Array<Attribute>()
@@ -176,8 +162,8 @@ function element(tag) {
     const ordinary = names.filter((name) => attributeTypes.has(name));
     const metadata = names.filter((name) => !attributeTypes.has(name));
     if (metadata.length)
-      ordinary.push(`document: VxDocumentAttrs { ${metadata.join(", ")} }`);
-    const body = [`  let attrs = VxAttrs { ${ordinary.join(", ")} }`];
+      ordinary.push(`document: DocumentAttrs { ${metadata.join(", ")} }`);
+    const body = [`  let attrs = Attrs { ${ordinary.join(", ")} }`];
     if (live) {
       body.push("  var events = Array<VxEvent<Binding>>()");
       if (tag === "a") {
@@ -211,11 +197,13 @@ function element(tag) {
       `  element("${tag}", attrs: attrs, children: ${empty ? "[]" : "children"}, key: key${live ? ", events: events" : ""})`,
     );
     return `/// Build ${live ? "an interactive" : "a"} \`<${tag}>\` element${document ? " for render_document" : ""}.
-pub fn ${live ? "View" : "Html"}${tag[0].toUpperCase()}${tag.slice(1)}({
+pub fn ${tag}({
   ${params.join(",\n  ")}
 }) -> Html
 ${body.join("\n")}`;
   };
+  // Markup selects the shortest matching signature. Keep listener handling
+  // out of static builds when a tag has no event attributes.
   return listeners.length
     ? [builder(false), builder(true)].join("\n\n")
     : builder(false);

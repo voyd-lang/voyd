@@ -26,7 +26,7 @@ pub fn local_component() -> bool
   match header
     Html::Element { tag, children }:
       assert(tag == "h1")
-      same(children.at(0), vx_text("Hello"))
+      same(children.at(0), markup::child("Hello"))
     else: false
 
 pub fn imported_components() -> bool
@@ -52,12 +52,12 @@ fn Home({ posts: Array<Post> })
     <ul>{posts.map((post) => <li><a href={post.file()}>{post.title}</a></li>)}</ul>
   </main>
 
-fn Save() = <button on_click={() => post<i32>(42)}>Save</button>
+fn Save() = <button on_click={() => messages::post<i32>(42)}>Save</button>
 
 fn Toolbar()
   <section>
     <p>Pick a tool</p>
-    <div><button on_click={() => post<i32>(42)}>Save</button></div>
+    <div><button on_click={() => messages::post<i32>(42)}>Save</button></div>
   </section>
 
 fn Card() -> Html
@@ -78,15 +78,16 @@ pub fn inferred_components() -> bool
   let archive = <Archive links={links} />
   let toolbar = <Toolbar />
   let expected: Html = <section><p>Pick a tool</p><div><Save /></div></section>
-  assert(same(without_events(toolbar), without_events(expected)))
+  assert(same(markup::without_events(toolbar), markup::without_events(expected)))
   let bare: Html = <button />
-  assert(same(HtmlButton(children: []), bare))
+  let live = markup::button(on_click: () => messages::post<i32>(42), children: [])
+  assert(same(markup::without_events(live), bare))
   assert(same(Card(), <a href="/">Hello</a>))
   assert(archive is Html::Element)
   assert(same(journal, Article(title: "Journal")))
   assert(same(also_static, Article(title: "Static")))
   match editor
-    Html::Element { children }: same(without_events(children.at(1)), without_events(Save()))
+    Html::Element { children }: same(markup::without_events(children.at(1)), markup::without_events(Save()))
     else: false
 
 fn Layout({ children: Array<Html> }) -> Html
@@ -98,8 +99,8 @@ fn Layout({ children: Array<Html> }) -> Html
 pub fn static_rendering(): () -> bool
   let live: Html = <button on_click={() => panic("not an event")}>Save</button>
   assert(render_static(live) == Ok { value: "<button>Save</button>" })
-  assert(static_html(live) is None)
-  let doc: Html = <Layout><Article title="Hello" />{without_events(live)}</Layout>
+  assert(markup::static_html(live) is None)
+  let doc: Html = <Layout><Article title="Hello" />{markup::without_events(live)}</Layout>
   match render_document(doc)
     Err: false
     Ok { value }:

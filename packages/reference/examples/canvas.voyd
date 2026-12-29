@@ -6,9 +6,10 @@ use std::vx::canvas::{ Canvas, Draw, draw }
 obj Point { x: f64, y: f64 }
 obj Model { dot: Point, held?: i32, error: String }
 
+@derive(Messages)
 union Msg
-  Press { event: PointerEvent }
-  Move { event: PointerEvent }
+  Press { event: event::PointerEvent }
+  Move { event: event::PointerEvent }
   Release { id: i32 }
   Painted { error: String }
 
@@ -32,7 +33,7 @@ fn init() -> Model
 // #endregion
 
 // #region move
-fn move(event: PointerEvent) -> Model
+fn move(event: event::PointerEvent) -> Model
   let dot = Point { x: event.x, y: event.y }
   perform_latest<Msg>("paint", () => paint(dot))
   Model { dot, held: event.pointer_id, error: "" }
@@ -53,13 +54,13 @@ fn update(model: Model, msg: Msg) -> Model
 
 // #region pad
 fn view(model: Model) -> Html
-  let release = (e: PointerEvent) => post<Msg>(Msg::Release { id: e.pointer_id })
+  let release = (e: event::PointerEvent) => Msg::release(id: e.pointer_id)
   <section>
     <p>Press and drag to move the dot.</p>
     <canvas id="pad" width={280} height={160} style="touch-action:none"
-      on_pointerdown={(e) => post<Msg>(Msg::Press { event: e })}
-      pointerdown_options={options(capture_pointer: true)}
-      on_pointermove={(e) => post<Msg>(Msg::Move { event: e })}
+      on_pointerdown={(e) => Msg::press(event: e)}
+      pointerdown_options={event::options(capture_pointer: true)}
+      on_pointermove={(e) => Msg::move(event: e)}
       on_pointerup={release} on_pointercancel={release}
       on_lostpointercapture={release}>A blue dot on a light background.</canvas>
     <p aria_live="polite">{model.error}</p>

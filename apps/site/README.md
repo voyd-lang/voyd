@@ -85,7 +85,7 @@ to connect initialization, updates and the view. The wiki at `/wiki/` shows type
 and editable pages.
 
 For a portable preview, export `init()`, `update(model, message)` and
-`view(model)` without a `main()` entry. A third `VxInput` parameter on
+`view(model)` without a `main()` entry. A third `portable::Input` parameter on
 `update` receives the event name, text and checked state.
 
 Use a browser with WebAssembly GC and tail calls. Effects yield ordinary

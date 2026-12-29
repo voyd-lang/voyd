@@ -9,14 +9,23 @@ The [counter](../reference/examples/counter.voyd) and [debounced search](../refe
 ```voyd
 use std::vx::all
 
+obj Model { query: String }
+
+@derive(Messages)
+union Msg
+  Edited { text: String }
+  Clear
+
 fn view(model: Model) -> Html
   <section>
-    <input value={model.query} on_input={(e) => post<Msg>(Msg::Edited { text: e.value })} />
-    <button on_click={() => post<Msg>(Msg::Clear {})}>Clear</button>
+    <input value={model.query} on_input={(e) => Msg::edited(text: e.value)} />
+    <button on_click={() => Msg::clear()}>Clear</button>
   </section>
 ```
 
-A handler can ignore its argument, capture row data or read a typed event. The host applies [event options](../reference/docs/language.md#event-options) during the native event. Put `submit_options={options(prevent_default: true)}` next to `on_submit` to handle a form in the app.
+`@derive(Messages)` generates a sender for each variant. `Msg::clear()` posts `Msg::Clear {}`. For a value you already have, call `messages::post<Msg>(value)`.
+
+A handler can ignore its argument, capture row data or read a typed event. The host applies [event options](../reference/docs/language.md#event-options) during the native event. Put `submit_options={event::options(prevent_default: true)}` next to `on_submit` to handle a form in the app.
 
 To start the compiled notes application in a browser, pass its Wasm bytes, a `WebAssembly.Module` or a successful SDK result.
 
@@ -85,7 +94,7 @@ The equivalent direct call is `PageHeader(title: title)`. The editor follows a t
 
 Export a component with `pub` and import it by name, by wildcard or with an UpperCamelCase alias. Only the imported spelling is in scope. Methods and private functions in other modules stay out of the search. Two eligible declarations for one tag are ambiguous before the compiler checks props. Use distinct import aliases to choose between them.
 
-Import `std::vx::all` for the VX provider or select `std::vx::markup` alongside the names you need. The provider exports the lowercase tags, including document tags. Components use their visible UpperCamelCase names.
+Import `std::vx::all` for the VX provider or select `std::vx::markup` alongside the names you need. The provider exports the lowercase tags, including document tags. See the [VX reference](../reference/docs/language.md#vx-reference) for the import list. Components use their visible UpperCamelCase names.
 
 ## Static HTML from Voyd
 
@@ -97,7 +106,7 @@ node apps/cli/bin/vt.js run examples/static-blog.voyd --grant external:voyd:mark
 node apps/cli/bin/vt.js run examples/static-blog.voyd --entry about --grant external:voyd:markdown/renderer@2::to_static > build/blog/about.html
 ```
 
-`render_static(tree)` returns an escaped fragment. `render_document(page)` requires a [complete page](../reference/docs/language.md#document-elements) and writes the doctype. Both return `Result<String, String>` and run entirely in Voyd. The Markdown grant above is for converting the post body to a tree. A live view can pass through `render_static` directly because the renderer validates event names without reading messages. Use `without_events` when you want to return a `PageHtml` from an entry point.
+`render_static(tree)` returns an escaped fragment. `render_document(page)` requires a [complete page](../reference/docs/language.md#document-elements) and writes the doctype. Both return `Result<String, String>` and run entirely in Voyd. The Markdown grant above is for converting the post body to a tree. A live view can pass through `render_static` directly because the renderer validates event names without reading messages. Use `markup::without_events(tree)` to remove handlers from an `Html` value or `portable::snapshot(tree)` to export `portable::Html<void>`.
 
 Already compiled programs that request `voyd.std.vx.render` keep the `vx` grant or `grants: [vxRenderer()]` from `@voyd-lang/sdk`. When updating source, remove `VxRenderer` from effect rows that only used it for static rendering. Recompile before dropping the grant. JavaScript callers of `renderNodeToString` and hydration APIs keep their existing renderer.
 
@@ -140,7 +149,7 @@ const app = createVoydVxAppRuntime({
 const mounted = await hydrateVxApp({ ...readVoydHydrationRoot(), app })
 ```
 
-For a JavaScript-owned model use `mountVxApp({ container, app })`. A compiled SDK program or a worker proxy implementing `run({ entryName, args })` can serve as the host. Each dispatched message runs `update(model, message)` followed by `view(model)`. The next update waits for both calls. Set `withEvent: true` to pass a third `VxInput` argument with the event name, current string value and checked state. Override export names with `exports: { view, update }`.
+For a JavaScript-owned model use `mountVxApp({ container, app })`. A compiled SDK program or a worker proxy implementing `run({ entryName, args })` can serve as the host. Each dispatched message runs `update(model, message)` followed by `view(model)`. The next update waits for both calls. Set `withEvent: true` to pass a third `portable::Input` argument with the event name, current string value and checked state. Override export names with `exports: { view, update }`.
 
 To update externally, pass `dispatch(message, input)` in place of `app` and call `await mounted.render(nextTree)` with the new view. Tests can await `mounted.idle()` to observe queued work. Call `mounted.dispose()` when removing the application.
 

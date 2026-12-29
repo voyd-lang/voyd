@@ -1,0 +1,17 @@
+//! Helpers for class and style attributes.
+
+/// Join conditional class names, skipping empty entries.
+pub fn classes(names: Array<String>) -> String
+  names.filter((name) => not name.is_empty()).join(separator: " ")
+
+/// A CSS declaration. Renderers accept a restricted set of properties and values.
+pub obj Style { name: String, value: String }
+
+/// Assemble declarations without accepting extra properties inside one value.
+pub fn styles(items: Array<Style>) -> String
+  var parts = Array<String>()
+  for item in items:
+    if item.name.contains(";") or item.name.contains(":") or item.value.contains(";"):
+      panic("Invalid style declaration")
+    parts.push(item.name + ":" + item.value)
+  parts.join(separator: ";")

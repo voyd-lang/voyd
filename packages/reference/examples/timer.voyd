@@ -4,6 +4,7 @@ use std::vx::browser::{ Document, element_ref }
 
 obj Model { running: bool, ticks: i32 }
 
+@derive(Messages)
 union Msg
   Start
   Pause
@@ -27,16 +28,16 @@ fn update(model: Model, msg: Msg) -> Model
 
 fn subscriptions(model: Model) -> Sub<Msg>
   if model.running:
-    return every<Msg>(key: "clock", millis: 1000, value: Msg::Tick {})
-  no_subscriptions()
+    return sub::every<Msg>(key: "clock", millis: 1000, value: Msg::Tick {})
+  sub::none()
 // #endregion
 
 // #region controls
 fn view(model: Model) -> Html
   <section>
     <p>{"Ticks: ${model.ticks}"}</p>
-    <button id="start" disabled={model.running} on_click={() => post<Msg>(Msg::Start {})}>Start</button>
-    <button disabled={not model.running} on_click={() => post<Msg>(Msg::Pause {})}>Pause</button>
+    <button id="start" disabled={model.running} on_click={() => Msg::start()}>Start</button>
+    <button disabled={not model.running} on_click={() => Msg::pause()}>Pause</button>
   </section>
 
 pub fn main(): (Ui, TaskRuntime, Document) -> void

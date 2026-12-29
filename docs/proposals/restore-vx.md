@@ -29,13 +29,10 @@ use std::vx::all
 
 obj Model { query: String, results: Array<String>, pending: bool }
 
+@derive(Messages)
 union Msg
   Edited { text: String }
   Found { titles: Array<String> }
-
-impl Msg
-  fn edited({ text: String }) -> void
-    post<Msg>(Msg::Edited { text })
 
 fn init() -> Model
   Model { query: "", results: [], pending: false }
@@ -90,9 +87,11 @@ A search for “f” followed by “fe” invalidates the first timer. Another e
 
 ## Views and composition
 
+`std::vx::all` exposes the [application API](../../packages/reference/docs/language.md#vx-reference) and the `markup` provider. The provider owns all tag constructors and converts text, scalars and arrays of nodes with `markup::child`. Applications use `sub` for sources, `event` for payloads and options, `css` for styling and `schedule` for explicit transition effects. The runtime keeps listener tables, event snapshots and subscription records internal.
+
 - Use one `Html` type for static and interactive markup. The public alias fixes the payload to a Voyd callback binding. The host-facing `portable::Html<M>` representation still supports serializable data messages. Use `portable::snapshot` for a static export to JavaScript.
-- Let the attribute signature determine the type of an event argument. Register `on_click={() => Msg::clear()}` or `on_input={(e) => Msg::edited(text: e.value)}`. Keep options separate, for example `submit_options={options(prevent_default: true)}`.
-- A message constructor produces data. A method such as `Msg::edited` calls `post<Msg>` with that data. The notes example defines this method directly until derivation templates are available.
+- Let the attribute signature determine the type of an event argument. Register `on_click={() => Msg::clear()}` or `on_input={(e) => Msg::edited(text: e.value)}`. Keep options separate, for example `submit_options={event::options(prevent_default: true)}`.
+- A message constructor produces data. The library defines [`Messages`](../../packages/std/src/vx/messages.voyd) as a derivation template. `@derive(Messages)` generates methods such as `Msg::edited(text: value)` that call `messages::post<Msg>` with that data. Applications can use `Post` as a domain type.
 - Preserve deferred callback effects as they travel through factory results, recursive child lists, mutable arrays and frame dictionaries. The checker rejects unhandled destinations at `run`. `map_view<A, B>` handles `messages::Post<A>` locally and forwards each mapped message under `messages::Post<B>`, in order with any direct parent posts.
 - Use familiar controls and labels at the rendering boundary. Components expose application actions such as `on_choose`. Another toolkit can bind these actions to its own controls. [The host protocol](../../packages/reference/docs/language.md#implement-a-ui-host) carries typed values, frame identities and slots. The browser implements HTML semantics, navigation and optional services. Keep DOM references out of application state and event snapshots.
 - Map a child's view, subscription and scheduled answers to parent messages. Key task and subscription identities by mount and child path. Removing a child retires its input routes and cancels its work. Reopening it creates a fresh lifetime. Keep shared state explicit. Local component state initializes once per keyed identity and survives reorder. Its lifetime ends when the identity disappears.
@@ -135,7 +134,7 @@ Keep the [Wasm ABI](../architecture/wasm-abi.md), [typed data boundary](../archi
 
 The [Voyd renderer](../../packages/std/src/vx/render.voyd) writes a tree into one growing UTF-8 buffer. Text and quoted attributes copy spans between ASCII escapes in one pass. A fragment shares its parent's key set, selection and leading-newline state. This preserves the behavior of flattened siblings without building a second normalized tree. Only controls that compare adjacent text need a temporary buffer. An invalid tree returns an error and never publishes partial output. Nesting is bounded at 256 levels below the root, counting fragments.
 
-Use `render_static(tree)` for any `Html`, including a view whose bindings contain closures. It checks event names and placement without reading the payload. Keep `without_events` for projection and `static_html` for checking that a tree already has no listeners. Use `render_document(page)` for a [complete document](../../packages/reference/docs/language.md#document-elements). An ordinary `PageHtml` lets existing components, inferred children, arrays and fragments compose directly. A wrapper type alone would still allow invalid children through the public `Html::Element` constructor. Checking one root, head order, metadata, title contents and body policy at the rendering boundary also protects manually built trees. Document constructors return `Html<void>` and don't add tags to the interactive DOM policy.
+Use `render_static(tree)` for any `Html`, including a view whose bindings contain closures. It checks event names and placement without reading the payload. Keep `markup::without_events` for projection and `markup::static_html` for checking that a tree already has no listeners. Use `render_document(page)` for a [complete document](../../packages/reference/docs/language.md#document-elements). An ordinary `Html` lets existing components, inferred children, arrays and fragments compose directly. A wrapper type alone would still allow invalid children through the public `Html::Element` constructor. Checking one root, head order, metadata, title contents and body policy at the rendering boundary also protects manually built trees. Document constructors return `Html` and don't add tags to the interactive DOM policy.
 
 The [element policy](../../packages/vx-dom/src/policy.ts) supplies the common allowlists. Run `npm run generate:vx` and `node scripts/native/abi.mjs` after changing it. The [shared cases](../../tests/integration/fixtures/vx/static.voyd) compare exact output or rejection in Voyd and both legacy hosts. Error wording depends on the renderer. A few implementation boundaries matter.
 

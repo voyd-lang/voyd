@@ -4,9 +4,10 @@ use std::vx::browser::{ Navigation, Document, Storage, Area, Status, element_ref
 
 obj Model { path: String, filter: String, status: String }
 
+@derive(Messages)
 union Msg
   Visit { path: String }
-  Arrived { location: Location }
+  Arrived { location: browser::Location }
   Choose { filter: String }
   Save { filter: String }
   Key { key: String }
@@ -27,13 +28,13 @@ fn init() -> Model
     Err { error }: Model { path, filter: "all", status: error }
 
 fn subscriptions(model: Model) -> Sub<Msg>
-  batch([
-    location_changes("url", (location) => Msg::Arrived { location }),
-    key_down("shortcuts", (event) => Msg::Key { key: event.key })
+  sub::batch([
+    sub::location_changes("url", (location) => Msg::Arrived { location }),
+    sub::key_down("shortcuts", (event) => Msg::Key { key: event.key })
   ])
 
 fn link(path: String, title: String) -> Html
-  <a href={path} internal={true} on_click={() => post<Msg>(Msg::Visit { path })}>{title}</a>
+  <a href={path} internal={true} on_click={() => Msg::visit(path: path)}>{title}</a>
 // #endregion
 
 // #region update
@@ -66,11 +67,11 @@ fn view(model: Model) -> Html
   <main>
     <nav>{link("/notes", "Notes")} {link("/archive", "Archive")}</nav>
     <h1 id="heading" tabindex={-1}>{model.path}</h1>
-    <form on_submit={(form) => post<Msg>(Msg::Save { filter: form.get("filter") ?? "all" })}
-      submit_options={options(prevent_default: true)}>
+    <form on_submit={(form) => Msg::save(filter: form.get("filter") ?? "all")}
+      submit_options={event::options(prevent_default: true)}>
       <label html_for="filter">Show</label>
       <select id="filter" name="filter" value={model.filter}
-        on_change={(e) => post<Msg>(Msg::Choose { filter: e.value })}>
+        on_change={(e) => Msg::choose(filter: e.value)}>
         <option value="all">All notes</option>
         <option value="starred">Starred notes</option>
       </select>

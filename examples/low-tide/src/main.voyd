@@ -64,7 +64,7 @@ fn journal(posts: Array<Story>) -> Html
         <h2>Latest stories</h2>
         <a class="arrow" href="archive.html">View archive</a>
       </div>
-      <div class="stories">{fragment(recent)}</div>
+      <div class="stories">{recent}</div>
     </section>
   </div>
 
@@ -83,7 +83,7 @@ fn archive(posts: Array<Story>) -> Html
     rows.push(row)
   <section class="archive">
     <h1>Story archive</h1>
-    <ul>{fragment(rows)}</ul>
+    <ul>{rows}</ul>
   </section>
 
 fn article(post: Story, next: Story) -> Html
@@ -99,7 +99,7 @@ fn article(post: Story, next: Story) -> Html
     </header>
     {illustration(post)}
     <div class="prose">
-      {fragment(paragraphs)}
+      {paragraphs}
       <aside>
         <span class="label">Read next</span>
         <a class="arrow" href={link(next)}>{next.title}</a>

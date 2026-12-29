@@ -26,7 +26,7 @@ export async function compileWorkload({ portable }) {
     const tree = dataOnly ? "portable::Html<i32>" : "Html";
     const button = dataOnly
       ? 'portable::on<i32>(<button key={"${i}"}>Row {i}</button>, event: "click", message: i)'
-      : '<button key={"${i}"} on_click={() => post<i32>(i)}>Row {i}</button>';
+      : '<button key={"${i}"} on_click={() => messages::post<i32>(i)}>Row {i}</button>';
     return `
 ${dataOnly ? "pub fn view" : "fn controls"}(count: i32) -> ${tree}
   let size = if count < 0 then: -count else: count
@@ -34,7 +34,7 @@ ${dataOnly ? "pub fn view" : "fn controls"}(count: i32) -> ${tree}
   for index in 0..<size:
     let i = if count < 0 then: size - 1 - index else: index
     rows.push(${button})
-  ${dataOnly ? "portable::node<i32>(<div />, [portable::Html::Fragment<i32> { children: rows }])" : "<div>{fragment(rows)}</div>"}
+  ${dataOnly ? "portable::node<i32>(<div />, [portable::Html::Fragment<i32> { children: rows }])" : "<div>{rows}</div>"}
 `;
   };
   const source = `

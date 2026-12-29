@@ -1,6 +1,15 @@
 //! Data trees for external host adapters. Managed views keep their callbacks in Voyd.
 
-use std::vx::{ VxAttrs, Binding, Html as View }
+use std::vx::Html as View
+use std::vx::markup::Attrs
+use std::vx::events::Binding
+pub use std::vx::events::VxInput as Input
+
+/// Legacy JSON operation for programs compiled before pure static rendering.
+@capability(id: "voyd.std.vx")
+pub trait VxRenderer
+  @operation(id: "voyd.std.vx.render")
+  fn render(self, tree_json: String) -> Result<String, String>
 
 /// A tree of text, sibling nodes, and elements with typed event messages.
 pub union Html<Msg>
@@ -8,7 +17,7 @@ pub union Html<Msg>
   Fragment { children: Array<Html<Msg>> }
   Element {
     tag: String,
-    attrs: VxAttrs,
+    attrs: Attrs,
     children: Array<Html<Msg>>,
     events: Array<VxEvent<Msg>>,
     key?: String

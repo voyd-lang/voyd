@@ -75,7 +75,7 @@ use std::vx::all
 pub fn init() -> String = ""
 pub fn view(query: String) -> portable::Html<String>
   portable::on<String>(<input value={query} />, event: "input", message: "search")
-pub fn update(query: String, msg: String, input: VxInput) -> String
+pub fn update(query: String, msg: String, input: portable::Input) -> String
   if msg == "search" then: input.value else: query
 `;
   expect(await send(run(portable))).toEqual({

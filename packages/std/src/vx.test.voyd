@@ -1,5 +1,27 @@
 use std::vx::all
 
+// Application names stay available even when the derive uses Post and post.
+obj Post { title: String }
+
+fn post(title: String) -> Post = Post { title }
+
+@derive(Messages)
+union Msg
+  ReadPost { article: Post }
+  Clear
+
+test "a derived sender posts each variant to the active destination":
+  let titles = Ref(Array<String>())
+  try
+    Msg::read_post(article: post("Tides"))
+    Msg::clear()
+  messages::Post<Msg>::send(tail, message):
+    match message
+      ReadPost { article }: titles.update((~items) => items.push(article.title))
+      Clear: titles.update((~items) => items.push("clear"))
+    tail()
+  assert(titles.get().join(separator: ",") == "Tides,clear")
+
 fn page(metadata: Html) -> Html
   <html><head><title>Page</title>{metadata}</head><body /></html>
 
@@ -61,9 +83,9 @@ test "international labels stay checked across different host URL parsers":
 
 test "static rendering bounds nesting and keeps the original listener check":
   let clicked = <button on_click={() => void} />
-  assert(static_html(clicked) is None)
-  let bare = without_events(clicked)
-  assert(static_html(bare) is Some)
+  assert(markup::static_html(clicked) is None)
+  let bare = markup::without_events(clicked)
+  assert(markup::static_html(bare) is Some)
   var nested = bare
   for i in 0..128:
     nested = <div>{nested}</div>

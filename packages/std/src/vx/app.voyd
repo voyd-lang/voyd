@@ -2,18 +2,10 @@
 
 use std::task
 use std::vx::Html
-use std::vx::events::deliver
-pub use std::vx::messages
-pub use std::vx::messages::post
-pub use std::vx::events::{ map_view, Binding, Snapshot, EventOptions, options,
-  Modifiers, InputEvent, FormField, SubmitEvent, KeyEvent, PointerEvent, WheelEvent,
-  ScrollEvent, DragEvent, WindowSize, Location, StorageChange }
-pub use std::vx::component::Component
-pub use std::vx::subscriptions::all
-pub use std::vx::wire::Ui
-use std::vx::wire::{ presentation, Event }
-pub use std::vx::schedule::{ Scope, Schedule, perform, perform_latest, cancel_latest, after_render, dispatch, delay, scoped }
-use std::vx::schedule::{ Mailbox, turn, tasks, join }
+use std::vx::events::{ Binding, deliver }
+use std::vx::subscriptions::{ Sub, no_subscriptions }
+use std::vx::wire::{ Ui, presentation, Event }
+use std::vx::tasks::{ Scope, Schedule, Mailbox, turn, tasks, join }
 
 /// Run a managed application until its host stops it. Each event can post zero or
 /// more messages. Apply its updates in order, then present one frame.

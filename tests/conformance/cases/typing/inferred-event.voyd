@@ -1,6 +1,6 @@
 use std::vx::all
 
-fn Save() = <button on_click={() => post<String>("save")}>Save</button>
+fn Save() = <button on_click={() => messages::post<String>("save")}>Save</button>
 
 fn view(count: i32) -> Html
   let rows = [1, 2].map((id) => <li><Save /></li>)

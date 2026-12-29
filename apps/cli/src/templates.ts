@@ -40,6 +40,7 @@ test "greets a reader":
 
 const vxSource = `use std::vx::all
 
+@derive(Messages)
 pub union Msg
   Increment
   Reset
@@ -50,8 +51,8 @@ fn view(n: i32) -> Html
   <main class="prose mx-auto mt-24 px-6">
     <h1>Counter</h1>
     <p class="text-5xl tabular-nums">{"\${n}"}</p>
-    <button class="rounded-lg bg-teal-700 px-4 py-2 text-white hover:bg-teal-800" on_click={() => post<Msg>(Msg::Increment {})}>Add one</button>
-    <button class="ml-2 rounded-lg border px-4 py-2" on_click={() => post<Msg>(Msg::Reset {})}>Reset</button>
+    <button class="rounded-lg bg-teal-700 px-4 py-2 text-white hover:bg-teal-800" on_click={() => Msg::increment()}>Add one</button>
+    <button class="ml-2 rounded-lg border px-4 py-2" on_click={() => Msg::reset()}>Reset</button>
   </main>
 
 fn update(n: i32, msg: Msg) -> i32
@@ -134,7 +135,9 @@ export const templates = {
       preview: "vite preview",
     }),
     instructions:
-      "Edit init, update and view in src/main.voyd. Return a message from each event handler. VX calls update with the model and that message. " +
+      "Edit `init`, `update` and `view` in `src/main.voyd`. Add actions to the `Msg` union. " +
+      "`@derive(Messages)` gives each action a sender. Calling `Msg::increment()` in a handler " +
+      "posts `Msg::Increment {}`. VX passes the message and the current count to `update`.\n\n" +
       "Enable optional browser services in client.js. Build with npm run build.\n" +
       vxInstructions(false),
   },
@@ -144,7 +147,8 @@ export const templates = {
     instructions: `
 Edit posts, page structure and metadata in \`src/journal.voyd\`. The \`pages()\` function
 defines the routes. Give each post a unique slug using lowercase letters, digits
-and hyphens. Keep one \`index.html\` page.
+and hyphens. Keep one \`index.html\` page. Insert a list of links directly
+with \`<ul>{links}</ul>\`, where \`links\` is an \`Array<Html>\`.
 
 \`src/main.voyd\` renders the whole site before writing. It publishes changed
 files by renaming a temporary file, then removes obsolete pages listed in

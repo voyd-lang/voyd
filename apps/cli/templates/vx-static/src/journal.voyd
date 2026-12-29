@@ -37,7 +37,7 @@ fn home(links: Array<Html>) -> Page
   let body: Html = <main class="prose prose-lg mx-auto my-24 px-6 font-serif prose-a:text-teal-900">
     <small class="font-sans font-semibold text-orange-800">A coastal journal</small>
     <h1>{title}</h1>
-    <ul class="list-none pl-0">{fragment(links)}</ul>
+    <ul class="list-none pl-0">{links}</ul>
   </main>
   Page { file: "index.html", title, body }
 // #endregion

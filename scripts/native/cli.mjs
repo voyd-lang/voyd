@@ -41,12 +41,12 @@ pub fn static_page(): () -> String
   let tree: Html = <article>
     <p style="color:#123">{"<post>"}</p>
     <label html_for="choice">Choice</label>
-    <select id="choice" value="two" on_change={() => post<i32>(1)}>
+    <select id="choice" value="two" on_change={() => messages::post<i32>(1)}>
       <option selected={true}>one</option>
       <optgroup label="More"><option>two</option></optgroup>
     </select>
     <img src="/image.png" />
-    <canvas draggable={false} on_pointerdown={() => post<i32>(2)} on_pointerup={() => post<i32>(3)} />
+    <canvas draggable={false} on_pointerdown={() => messages::post<i32>(2)} on_pointerup={() => messages::post<i32>(3)} />
   </article>
   match render_static(tree)
     Ok { value }: value

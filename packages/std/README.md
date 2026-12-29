@@ -8,6 +8,9 @@ bundled sources can declare runtime primitives.
 
 For user interfaces, start with [HTML and VX](../reference/docs/language.md#html-and-vx).
 Import `std::vx::all` for [static pages](src/vx.voyd) and [managed applications](src/vx/app.voyd).
+Use `@derive(Messages)` on the message union to generate senders such as `Msg::save()`.
+The [VX reference](../reference/docs/language.md#vx-reference) lists the names in scope.
+Use `sub::every` for timers, `event::options` for listener behavior and `css::classes` for conditional styles.
 Use the optional [browser](src/vx/browser.voyd)
 and [canvas](src/vx/canvas.voyd) modules for host services.
 `render_static(tree)` escapes an HTML fragment. Use

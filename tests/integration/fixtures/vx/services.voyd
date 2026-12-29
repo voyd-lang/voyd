@@ -5,12 +5,13 @@ obj Model {
   text: String, answer: String, narrow: bool, width: i32, animated: bool, received: bool
 }
 
+@derive(Messages)
 union Msg
   Answer { text: String }
-  Entered { event: InputEvent }
-  Submitted { form: SubmitEvent }
+  Entered { event: event::InputEvent }
+  Submitted { form: event::SubmitEvent }
   Narrow { value: bool }
-  Resized { size: WindowSize }
+  Resized { size: event::WindowSize }
   Frame { time: f64 }
   Published { text: String }
 
@@ -32,13 +33,13 @@ fn init() -> Model
   Model { text: "demo", answer: "", narrow: false, width: 0, animated: false, received: false }
 
 fn subscriptions(model: Model) -> Sub<Msg>
-  let frame = if model.animated then: no_subscriptions<Msg>() else:
-    animation_frames<Msg>("frame", (time) => Msg::Frame { time })
-  batch([
+  let frame = if model.animated then: sub::none<Msg>() else:
+    sub::animation_frames<Msg>("frame", (time) => Msg::Frame { time })
+  sub::batch([
     frame,
-    media_query("mobile", "(max-width: 600px)", (value) => Msg::Narrow { value }),
-    resize("size", (size) => Msg::Resized { size }),
-    broadcasts("news", "vx.test", (text) => Msg::Published { text })
+    sub::media_query("mobile", "(max-width: 600px)", (value) => Msg::Narrow { value }),
+    sub::resize("size", (size) => Msg::Resized { size }),
+    sub::broadcasts("news", "vx.test", (text) => Msg::Published { text })
   ])
 
 fn update(model: Model, msg: Msg) -> Model
@@ -62,9 +63,9 @@ fn update(model: Model, msg: Msg) -> Model
 
 fn view(model: Model) -> Html
   <section>
-    <form on_submit={(form) => post<Msg>(Msg::Submitted { form })} submit_options={options(prevent_default: true)}>
+    <form on_submit={(form) => Msg::submitted(form: form)} submit_options={event::options(prevent_default: true)}>
       <input name="title" id="title" value={model.text}
-        on_input={(event) => post<Msg>(Msg::Entered { event })} />
+        on_input={(event) => Msg::entered(event: event)} />
       <input name="tags" type="hidden" value="a" />
       <input name="tags" type="checkbox" value="ignored" checked={false} />
       <input name="tags" type="hidden" value="b" />

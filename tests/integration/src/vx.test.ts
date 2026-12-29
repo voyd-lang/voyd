@@ -41,7 +41,7 @@ pub fn checkbox(model: Model) -> portable::Html<Msg>
     portable::plain<Msg>(if model.saving then: <strong>Ready</strong> else: <em>Off</em>)
   ])
 
-pub fn toggle(model: Model, message: Msg, input: VxInput) -> Model
+pub fn toggle(model: Model, message: Msg, input: portable::Input) -> Model
   { title: input.event, saving: input.checked }
 `;
 

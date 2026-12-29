@@ -333,24 +333,24 @@ fn update(count: i32, msg: i32) -> i32
   if msg < 0 then: count else: count + msg
 
 fn multiple(): (messages::Post<String>, messages::Post<i32>) -> void
-  post<String>("a")
-  post<i32>(-6)
-  post<String>("bb")
+  messages::post<String>("a")
+  messages::post<i32>(-6)
+  messages::post<String>("bb")
 
 fn view(count: i32) -> Html
   if count == -5:
-    return <button click_options={options(prevent_default: true)}>Unbound</button>
+    return <button click_options={event::options(prevent_default: true)}>Unbound</button>
   if count == -2:
     return <a href="javascript:invalid">Invalid</a>
   <section>
     <p>{count}</p>
-    <button on_click={() => post<i32>(1)}>Count</button>
-    <button on_click={() => post<i32>(-1)}>Crash</button>
-    <button on_click={() => post<i32>(-2)}>Reject</button>
-    <button on_click={() => post<i32>(-3)}>Dispatch</button>
-    <button on_click={() => post<i32>(-4)}>Save</button>
-    <button on_click={() => post<i32>(-5)} on_keydown={(e) => post<i32>(e.key.byte_len())}
-      keydown_options={options(prevent_default: true)}>Reject options</button>
+    <button on_click={() => messages::post<i32>(1)}>Count</button>
+    <button on_click={() => messages::post<i32>(-1)}>Crash</button>
+    <button on_click={() => messages::post<i32>(-2)}>Reject</button>
+    <button on_click={() => messages::post<i32>(-3)}>Dispatch</button>
+    <button on_click={() => messages::post<i32>(-4)}>Save</button>
+    <button on_click={() => messages::post<i32>(-5)} on_keydown={(e) => messages::post<i32>(e.key.byte_len())}
+      keydown_options={event::options(prevent_default: true)}>Reject options</button>
     <button on_click={() => void}>Skip</button>
     {map_view<String, i32>(<button on_click={() => multiple()}>Batch</button>, (text) => text.byte_len())}
   </section>

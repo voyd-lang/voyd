@@ -106,6 +106,12 @@ pub fn main(): () -> i64
 - Align handler clauses with `try`. Each normal path in `Clock::now(tail):` ends in one `tail(...)`. A `resume fn` operation allows zero or one resumption. `try open` forwards unhandled operations.
 - Align [`finally:`](../packages/reference/docs/language.md#cleanup-with-finally) with `try`, after any handlers. Cleanup may wait. Handle resumable operations and ordinary errors inside cleanup. An outward `return`, `break`, `continue` or `?` there is an error.
 
+## HTML and VX
+
+- Import `std::vx::all` for the [VX API](../packages/reference/docs/language.md#vx-reference). Return `Html` from static and interactive views. Embed `Array<Html>` directly as a child. A component such as `<Article />` calls an uppercase function.
+- Use `@derive(Messages)` on the union. In handlers call `Msg::edited(text: e.value)` or `messages::post<Msg>(value)`. Tasks and subscriptions return message values such as `Msg::Edited { text }`.
+- Start a managed app with `run(init: init, update: update, view: view)`. Use `event::options` for listeners, `sub::every` for timers and `css::classes` for styles. Static rendering uses `render_static` or `render_document`.
+
 ## Modules and public APIs
 
 - Module declarations need `pub` to be exported. Fields and `impl` methods inherit the type’s visibility, including constructors and static methods. In `pub obj Person { priv id: i32, name: String }`, callers can read `name`. Only the declaring module can access `id`. Use `priv fn` for private methods. On a private type, `pub` exposes an individual field or method while keeping the type name private. See [visibility and exports](../packages/reference/docs/language.md#visibility-and-exports) for variants and traits.

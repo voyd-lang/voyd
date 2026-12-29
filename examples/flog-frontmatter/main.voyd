@@ -13,7 +13,7 @@ pub fn main(source: String) -> Result<portable::Html<void>, FrontmatterFailure>
   let page: Html = <article>
     <h1>{meta.title}</h1>
     <p>{meta.date}</p>
-    <ul>{fragment(tags)}</ul>
+    <ul>{tags}</ul>
     <Markdown source={post.body} />
   </article>
   Ok { value: portable::snapshot(page) }
