@@ -332,7 +332,7 @@ fn update(count: i32, msg: i32) -> i32
     cancel_latest("preview")
   if msg < 0 then: count else: count + msg
 
-fn multiple(): (Post<String>, Post<i32>) -> void
+fn multiple(): (messages::Post<String>, messages::Post<i32>) -> void
   post<String>("a")
   post<i32>(-6)
   post<String>("bb")

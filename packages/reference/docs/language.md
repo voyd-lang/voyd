@@ -2662,9 +2662,9 @@ A **view** is a function that turns data into a tree of elements and text. Save 
 ```voyd
 use std::vx::all
 
-obj BlogPost { title: String, text: String }
+obj Post { title: String, text: String }
 
-fn Article({ post: BlogPost })
+fn Article({ post: Post })
   <article>
     <a href="index.html">← All notes</a>
     <h1>{post.title}</h1>
@@ -2672,7 +2672,7 @@ fn Article({ post: BlogPost })
   </article>
 
 fn page() -> Html
-  let post = BlogPost { title: "Salt & Pine", text: "The first ferry." }
+  let post = Post { title: "Salt & Pine", text: "The first ferry." }
   <main><Article post={post} /></main>
 ```
 
@@ -2719,8 +2719,8 @@ union Msg
   Reset
 
 impl Msg
-  fn add(): Post<Msg> -> void = post<Msg>(Msg::Add {})
-  fn reset(): Post<Msg> -> void = post<Msg>(Msg::Reset {})
+  fn add() -> void = post<Msg>(Msg::Add {})
+  fn reset() -> void = post<Msg>(Msg::Reset {})
 
 fn init() -> i32 = 0
 
@@ -2882,17 +2882,17 @@ Start `src/journal.voyd` with the content. Each post has a URL slug, a title, a 
 use std::vx::all
 
 pub obj Page { file: String, title: String, body: Html }
-obj BlogPost { slug: String, title: String, date: String, text: String }
+obj Post { slug: String, title: String, date: String, text: String }
 
-fn posts() -> Array<BlogPost>
+fn posts() -> Array<Post>
   [
-    BlogPost {
+    Post {
       slug: "first-ferry",
       title: "The first ferry",
       date: "October 18",
       text: "At six the ferry took a single passenger across the bay. By the time it came back, every gull in the harbor had joined the queue."
     },
-    BlogPost {
+    Post {
       slug: "driftwood",
       title: "A bench for two",
       date: "October 11",
@@ -2905,7 +2905,7 @@ Build a view for one article and a list for the home page. `Article` takes a lab
 
 <!-- example: vx-static/journal.voyd#views -->
 ```voyd
-fn Article({ post: BlogPost }) -> Html
+fn Article({ post: Post }) -> Html
   <main class="prose prose-lg mx-auto my-24 px-6 font-serif prose-a:text-teal-900">
     <a href="index.html">← All notes</a>
     <article class="mt-12">
@@ -3243,8 +3243,8 @@ union Msg
   Found { titles: Array<String> }
 
 impl Msg
-  fn edited({ text: String }): Post<Msg> -> void = post<Msg>(Msg::Edited { text })
-  fn clear(): Post<Msg> -> void = post<Msg>(Msg::Clear {})
+  fn edited({ text: String }) -> void = post<Msg>(Msg::Edited { text })
+  fn clear() -> void = post<Msg>(Msg::Clear {})
 
 fn init() -> Model
   Model { query: "", results: [], pending: false }
@@ -4002,12 +4002,12 @@ The following events have their own element lists.
 
 ### Event handlers
 
-A handler has type `fn(Event): (open) -> void`. A lambda may omit its parameter when it ignores the event. The callback runs under the `Post<M>` handler installed by `run`. Other effects must be handled locally or declared by the entry point. Schedule work from `update`.
+A handler has type `fn(Event): (open) -> void`. A lambda may omit its parameter when it ignores the event. The callback runs under the `messages::Post<M>` handler installed by `run`. Voyd can infer this effect on private methods. An exported method that posts a message declares it explicitly, as in `fn clear(): messages::Post<Msg> -> void`. Import `std::vx::messages::Post` to use the short name. Other effects must be handled locally or declared by the entry point. Schedule work from `update`.
 
 | Operation | When to use it |
 | --- | --- |
-| `post<M>(message: M): Post<M> -> void` | Append a message during this event. `update` starts after the callback finishes. |
-| `Post<M>::send(message)` | The effect operation behind `post`. A custom handler can intercept posted values. |
+| `post<M>(message: M): messages::Post<M> -> void` | Append a message during this event. `update` starts after the callback finishes. |
+| `messages::Post<M>::send(message)` | The effect operation behind `post`. A custom handler can intercept posted values. |
 | `dispatch<M>(message)` | Schedule a later message from `init` or `update`. See [scheduling](#scheduling-messages). |
 
 | Parameter type | Events and snapshot fields |
@@ -4096,7 +4096,7 @@ Return `no_subscriptions<M>()` for an empty set or `batch(groups)` to combine an
 | `store.retain(keys, init)` | Keep listed states, drop the rest and call `init(key)` once per new key. Requires a mutable receiver and unique nonempty string keys. |
 | `store.get(key) -> Optional<State>` | Read a child state. |
 | `store.replace(key, state) -> bool` | Update a retained key with a mutable receiver. Return `false` if absent. |
-| `map_view<A, B>(tree, wrap, scope?: key)` | Handle each child `Post<A>` by posting `wrap(message)` to `Post<B>` in order. Preserve other effects and event options. |
+| `map_view<A, B>(tree, wrap, scope?: key)` | Handle each child `messages::Post<A>` by posting `wrap(message)` to `messages::Post<B>` in order. Preserve other effects and event options. |
 | `map_sub<A, B>(sub, wrap, scope?: key)` | Adapt subscription messages and optionally give sources a child scope. |
 | `keep_alive<M>(key)` | Retain a child's scope without a listener or active source. |
 

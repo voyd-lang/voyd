@@ -34,7 +34,7 @@ union Msg
   Found { titles: Array<String> }
 
 impl Msg
-  fn edited({ text: String }): Post<Msg> -> void
+  fn edited({ text: String }) -> void
     post<Msg>(Msg::Edited { text })
 
 fn init() -> Model
@@ -93,10 +93,10 @@ A search for “f” followed by “fe” invalidates the first timer. Another e
 - Use one `Html` type for static and interactive markup. The public alias fixes the payload to a Voyd callback binding. The host-facing `portable::Html<M>` representation still supports serializable data messages. Use `portable::snapshot` for a static export to JavaScript.
 - Let the attribute signature determine the type of an event argument. Register `on_click={() => Msg::clear()}` or `on_input={(e) => Msg::edited(text: e.value)}`. Keep options separate, for example `submit_options={options(prevent_default: true)}`.
 - A message constructor produces data. A method such as `Msg::edited` calls `post<Msg>` with that data. The notes example defines this method directly until derivation templates are available.
-- Preserve deferred callback effects as they travel through factory results, recursive child lists, mutable arrays and frame dictionaries. The checker rejects unhandled destinations at `run`. `map_view<A, B>` handles `Post<A>` locally and forwards each mapped message under `Post<B>`, in order with any direct parent posts.
+- Preserve deferred callback effects as they travel through factory results, recursive child lists, mutable arrays and frame dictionaries. The checker rejects unhandled destinations at `run`. `map_view<A, B>` handles `messages::Post<A>` locally and forwards each mapped message under `messages::Post<B>`, in order with any direct parent posts.
 - Use familiar controls and labels at the rendering boundary. Components expose application actions such as `on_choose`. Another toolkit can bind these actions to its own controls. [The host protocol](../../packages/reference/docs/language.md#implement-a-ui-host) carries typed values, frame identities and slots. The browser implements HTML semantics, navigation and optional services. Keep DOM references out of application state and event snapshots.
 - Map a child's view, subscription and scheduled answers to parent messages. Key task and subscription identities by mount and child path. Removing a child retires its input routes and cancels its work. Reopening it creates a fresh lifetime. Keep shared state explicit. Local component state initializes once per keyed identity and survives reorder. Its lifetime ends when the identity disappears.
-- Keep views and subscription descriptions pure. Install `Post<M>` while delivering a handler. Its other effects propagate to the caller. Use ordinary value snapshots. Never hold mutable access or a `Ref.update` guard across a suspension or a call into user code.
+- Keep views and subscription descriptions pure. Install `messages::Post<M>` while delivering a handler. Its other effects propagate to the caller. Use ordinary value snapshots. Never hold mutable access or a `Ref.update` guard across a suspension or a call into user code.
 
 ## Runtime contract
 

@@ -3,7 +3,9 @@
 use std::task
 use std::vx::Html
 use std::vx::events::deliver
-pub use std::vx::events::{ Post, post, map_view, Binding, Snapshot, EventOptions, options,
+pub use std::vx::messages
+pub use std::vx::messages::post
+pub use std::vx::events::{ map_view, Binding, Snapshot, EventOptions, options,
   Modifiers, InputEvent, FormField, SubmitEvent, KeyEvent, PointerEvent, WheelEvent,
   ScrollEvent, DragEvent, WindowSize, Location, StorageChange }
 pub use std::vx::component::Component

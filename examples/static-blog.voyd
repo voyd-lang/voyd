@@ -2,19 +2,19 @@
 use pkg::markdown::Markdown
 use std::vx::all
 
-type BlogPost = { title: String, date: String, tags: Array<String>, body: String }
+type Post = { title: String, date: String, tags: Array<String>, body: String }
 
 fn PageHeader({ title: String }) -> Html
   <header><h1>{title}</h1></header>
 
-fn article(post: BlogPost) -> Html
+fn article(post: Post) -> Html
   <article>
     <PageHeader title={post.title} />
     <p>{post.date} · {post.tags.join(separator: ", ")}</p>
     <Markdown source={post.body} />
   </article>
 
-fn document(post: BlogPost) -> Html
+fn document(post: Post) -> Html
   <html lang="en">
     <head>
       <meta charset="utf-8" />
@@ -23,7 +23,7 @@ fn document(post: BlogPost) -> Html
     <body>{article(post)}</body>
   </html>
 
-fn page(post: BlogPost) -> String
+fn page(post: Post) -> String
   match render_document(document(post))
     Ok { value }: value
     Err { error }: panic(error)

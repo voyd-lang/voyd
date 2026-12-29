@@ -1,14 +1,7 @@
 //! Live bindings stay in the application. Only event snapshots cross the host boundary.
 
 use std::vx::{ Html, VxInput, portable }
-
-/// A destination available during event delivery. Posting never calls update recursively.
-pub trait Post<M>
-  fn send(self, message: M) -> void
-
-/// Enqueue a message in the current event. The runtime drains posts in order.
-pub fn post<M>(message: M): Post<M> -> void
-  Post<M>::send(message)
+use std::vx::messages::{ Post, post }
 
 obj Queue<M> { items: Ref<Array<M>> }
 
