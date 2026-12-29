@@ -26,11 +26,11 @@ pub fn definitions(~out: ByteBuffer, runtime: Runtime, { plan: Storage }) -> voi
     unsigned(~out, record_width() + layout.lanes.len())
     for name in record_header():
       out.push(127)
-      out.push(if mutable_word(name) then: 1 else: 0)
+      out.push(if mutable_word(name): 1 else: 0)
     for i in 0..<layout.lanes.len():
       out.push(wasm_type(layout.lanes.at(i)))
       let writer = plan.accesses.at(access_slot(layout, i, write: true))
-      out.push(if writer >= 0 then: 1 else: 0)
+      out.push(if writer >= 0: 1 else: 0)
 
 pub fn record_names(~debug: ByteBuffer, runtime: Runtime, { plan: Storage }) -> void
   var types = ByteBuffer()
@@ -62,7 +62,7 @@ fn label(~out: ByteBuffer, index: i32, { name: String }) -> void
 pub fn header(~em: Emitter, ~out: ByteBuffer, { layout: Layout }) -> void
   constant(~out, kind_record)
   constant(~out, intern(~em.meta, layout.ty))
-  constant(~out, if layout.references.is_empty() then: 1 else: 0)
+  constant(~out, if layout.references.is_empty(): 1 else: 0)
   constant(~out, layout.id)
 
 pub fn construct(~out: ByteBuffer, heap: i32) -> void

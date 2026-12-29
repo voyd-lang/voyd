@@ -65,7 +65,7 @@ pub fn dispatch_tables() -> Array<String>
   [target_table(), resume_table(), project_table(), update_table()]
 
 pub fn table_offset(name: String, base: i32) -> i32
-  if name == target_table() or name == resume_table() then: base else: 0
+  if name == target_table() or name == resume_table(): base else: 0
 
 // Negative selectors cannot collide with interned field names.
 pub let project_keys = -1

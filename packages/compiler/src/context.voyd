@@ -16,7 +16,7 @@ let plain_boundary = Boundary { active: false, borrowed: false, result: "", loop
 
 pub fn local_scope() -> Boundary = plain_boundary
 
-pub fn return_type(b: Body) -> String = if b.boundary.active then: b.boundary.result else: b.result
+pub fn return_type(b: Body) -> String = if b.boundary.active: b.boundary.result else: b.result
 
 pub fn returning(b: Body, value: IR, { span: Span }) -> IR
   // Explicit returns follow the same ownership rule as the final expression.
@@ -101,7 +101,7 @@ pub fn binding(body: Body, name: String) -> i32
   -1
 
 pub fn local_value(local: Local, span: Span) -> IR
-  let ty = if local.mutable then: "$place" else: local.ty
+  let ty = if local.mutable: "$place" else: local.ty
   let slot = ir(InstructionKind::Load {}, span, ty: ty, slot: local.slot, name: local.name)
   if local.mutable:
     return read_place(slot, local.ty)
@@ -188,7 +188,7 @@ pub fn declare_local(~w: World, ~body: Body, {
   // A mutable union can start with one narrower variant. Preserve the
   // checked storage type independently of the initial value's runtime tag.
   let initial = if mutable:
-    let storage = if ty == input.ty then: Array<String>() else: [ty]
+    let storage = if ty == input.ty: Array<String>() else: [ty]
     operation("cell", span, ty: "$place", args: [input], types: storage)
   else:
     input
@@ -271,7 +271,7 @@ pub fn register(~w: World, declaration: DeclarationId, { bindings: Dict<String, 
   if decl.explicit_row:
     resolve_row(~w.types, decl.row, explicit: true, module: decl.module, span: decl.span, bindings: bindings)
   let result = type_for(~w.types, decl.result, module: decl.module, span: decl.span, bindings: bindings)
-  let output = if result == "~self" then: "void" else: result
+  let output = if result == "~self": "void" else: result
   var scope = bindings
   var i = 0
   for raw in decl.generics.bounds:
@@ -294,7 +294,7 @@ pub fn enqueue(~w: World, target: Target) -> FunctionId
   var params = Array<String>()
   var i = 0
   while i < target.params.len():
-    let ty = if d.params.at(i).mutable then: "$place" else: target.params.at(i)
+    let ty = if d.params.at(i).mutable: "$place" else: target.params.at(i)
     params.push(ty)
     i += 1
   w.parents.push(w.current)
@@ -309,4 +309,4 @@ fn debug_name(d: Decl) -> String
   var name = d.module
   if d.owner != "":
     name += "::" + d.owner
-  if name == "" then: d.name else: name + "::" + d.name
+  if name == "": d.name else: name + "::" + d.name

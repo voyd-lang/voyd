@@ -6,8 +6,8 @@ use src::source::{ decoded, digit_value, join_text, part, prefix }
 // Compute the reflection key once per bound declaration. Builtins keep
 // their published short names, and variants include their parent.
 pub fn nominal_name(module: String, name: String, { owner: String = "" }) -> String
-  let key = if owner == "" then: name else: owner + "::" + name
-  if prefix(module, "std::") then: key else: module + "::" + key
+  let key = if owner == "": name else: owner + "::" + name
+  if prefix(module, "std::"): key else: module + "::" + key
 
 // Open or speculative names may not yet have a descriptor. Check the
 // delimiter without materializing a substring for each candidate.
@@ -25,7 +25,7 @@ pub fn base_name(name: String) -> String
   name
 
 pub fn row_spec(name: String) -> String
-  if prefix(name, "#fn<#row") then: raw_args(name)[0] ?? "" else: ""
+  if prefix(name, "#fn<#row"): raw_args(name)[0] ?? "" else: ""
 
 pub fn type_args(name: String) -> Array<String>
   let args = raw_args(name)
@@ -62,15 +62,15 @@ fn raw_args(name: String) -> Array<String>
   args
 
 pub fn applied(name: String, args: Array<String>) -> String
-  if args.len() == 0 then: name else: name + "<" + join_text(args, ",") + ">"
+  if args.len() == 0: name else: name + "<" + join_text(args, ",") + ">"
 
 pub fn parent(name: String) -> String
   let pos = separator(name, first: false)
-  if pos < 0 then: "" else: part(name, start: 0, end: pos)
+  if pos < 0: "" else: part(name, start: 0, end: pos)
 
 pub fn leaf(name: String) -> String
   let pos = separator(name, first: false)
-  if pos < 0 then: name else: part(name, start: pos + 2, end: name.byte_len())
+  if pos < 0: name else: part(name, start: pos + 2, end: name.byte_len())
 
 pub fn separator(name: String, { first: bool }) -> i32
   let bytes = name.to_bytes()
@@ -190,7 +190,7 @@ pub fn includes_type(ty: String, needle: String) -> bool
     return includes_type(after(ty, 1), needle)
   for raw in raw_args(ty):
     let key = field_key(raw)
-    let arg = if key == "" then: raw else: after(raw, key.byte_len() + 1)
+    let arg = if key == "": raw else: after(raw, key.byte_len() + 1)
     if includes_type(arg, needle):
       return true
   false

@@ -15,7 +15,7 @@ test "omitted name":
   assert(greet() == "Hello, world")
 ```
 
-- Indent two spaces. A block returns its last expression. Write `if n < 0 then: -n else: n` or use indented bodies after `if n < 0:` and `else:`. Use `and`, `or`, `not`.
+- Indent two spaces. A block returns its last expression. Write `if n < 0: -n else: n` or use indented bodies after `if n < 0:` and `else:`. Use `and`, `or`, `not`.
 - Braces declare labels. `name?: String` binds an `Optional<String>`, while `name: String = "world"` binds a `String`. Evaluate supplied arguments in written order, then defaults in parameter order.
 - Literals default to `i32` or `f64`. Use `42i64` for a literal and `to_i64(n)` for a typed value. Integer overflow panics unless you use wrapping operations. `0..5` excludes 5 and `0..=5` includes it.
 - Dot calls try inherent methods, trait methods, then visible free functions. Expected results can fill missing type arguments after selection but cannot break ties.

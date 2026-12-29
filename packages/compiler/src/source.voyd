@@ -18,7 +18,7 @@ pub fn text_slice(source: String, start: ByteOffset, { end: ByteOffset }) -> Str
 // Source strings contain valid UTF-8. Count UTF-16 units on the lead
 // byte only. The middle of a scalar is never a valid restart position.
 pub fn units_for_byte(c: i32) -> i32
-  if c < 128 then: 1 else: if c < 192 then: 0 else: if c < 240 then: 1 else: 2
+  if c < 128: 1 else: if c < 192: 0 else: if c < 240: 1 else: 2
 
 pub fn position_at(data: Bytes, offset: ByteOffset) -> Optional<Utf16Offset>
   let end = offset.index
@@ -56,7 +56,7 @@ pub fn part(text: String, { start: i32, end: i32 }) -> String
 pub fn scalar_at(bytes: Bytes, ~i: i32, { lead: i32 }) -> i32
   if lead < 128:
     return lead
-  let mask = if lead >= 0xf0 then: 0x07 else: if lead >= 0xe0 then: 0x0f else: 0x1f
+  let mask = if lead >= 0xf0: 0x07 else: if lead >= 0xe0: 0x0f else: 0x1f
   var code = bit_and(lead, mask)
   while i < bytes.len():
     let byte = bytes.at(i)
@@ -82,7 +82,7 @@ pub fn decimal(n: i32) -> String
       digit = -digit
     digits = part("0123456789", start: digit, end: digit + 1) + digits
     v = v / 10
-  if n < 0 then: "-" + digits else: digits
+  if n < 0: "-" + digits else: digits
 
 pub fn digit_value(c: i32) -> i32
   if c >= 48 and c <= 57:

@@ -181,7 +181,7 @@ let magnitude =
     n
 ```
 
-Here `magnitude` is `7`. The short form is `if n < 0 then: -n else: n`. Combine conditions with `and`, `or` and `not`. Both `and` and `or` skip the right operand when the left operand determines the answer.
+Here `magnitude` is `7`. The short form is `if n < 0: -n else: n`. Combine conditions with `and`, `or` and `not`. Both `and` and `or` skip the right operand when the left operand determines the answer.
 
 The [`is` test](#narrowing-with-if) can also tell Voyd which kind of value you have inside a branch.
 
@@ -753,7 +753,7 @@ Declare type parameters after the function name. A constraint after `:` states w
 <!-- example: functions.voyd#generic -->
 ```voyd
 fn rightmost<T: XY>(a: T, b: T) -> T
-  if a.x > b.x then: a else: b
+  if a.x > b.x: a else: b
 
 test "generic":
   let a = Point { x: 1, y: 4 }
@@ -1050,7 +1050,7 @@ impl Counter
     self.value + n
 
 fn pick(counter: Counter, enabled: bool) -> i32
-  if enabled then: counter.value else: 0
+  if enabled: counter.value else: 0
 
 test "select an applicable call":
   let c = Counter { value: 20 }

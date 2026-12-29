@@ -115,7 +115,7 @@ test "derive the margin from the width":
 
 // #region generic
 fn rightmost<T: XY>(a: T, b: T) -> T
-  if a.x > b.x then: a else: b
+  if a.x > b.x: a else: b
 
 test "generic":
   let a = Point { x: 1, y: 4 }

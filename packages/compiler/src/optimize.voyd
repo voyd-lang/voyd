@@ -70,7 +70,7 @@ fn inspect(~cells: Dict<i32, String>, ~forward: bool, {
     inspect(~cells, ~forward, node: init, wrappers: wrappers, local_arrays: local_arrays)
     if init.kind is InstructionKind::Runtime and init.name == "cell" and (cells[node.slot] ?? "-") == "":
       let initial = init.args.at(0).ty
-      let ty = if init.types.is_empty() then: initial else: init.types.at(0)
+      let ty = if init.types.is_empty(): initial else: init.types.at(0)
       if ty != "$place" and has_value(ty) and wasm_type(initial) == wasm_type(ty):
         cells[node.slot] = ty
         return

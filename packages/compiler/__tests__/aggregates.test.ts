@@ -18,10 +18,10 @@ fn increase(p: Mixed, n: i64) -> Mixed
 
 pub fn mixed(n: i64) -> f64
   let p = increase(seed, n)
-  if p.present and p.count == 9007199254740995i64 then: p.weight else: 1.0
+  if p.present and p.count == 9007199254740995i64: p.weight else: 1.0
 
 pub fn lazy(read: bool) -> i32
-  let p = if read then: guarded else: origin
+  let p = if read: guarded else: origin
   p.x
 
 fn rotate(p: Pair, n: i32) -> Pair
@@ -30,7 +30,7 @@ fn rotate(p: Pair, n: i32) -> Pair
   rotate(Pair { y: p.x, x: p.y }, n - 1)
 
 pub fn run(n: i32) -> i32
-  var current = if n == 0 then: origin else: pair(n, 2)
+  var current = if n == 0: origin else: pair(n, 2)
   current = rotate(current, n)
   current.x - current.y
 

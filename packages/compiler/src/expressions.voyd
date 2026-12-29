@@ -30,7 +30,7 @@ pub fn block(~p: Cursor, header: Token) -> Expr
   node(ExprKind::Block {}, extent(p, start), items: items)
 
 pub fn line_or_block(~p: Cursor, header: Token) -> Expr
-  if newline(p) then: block(~p, header) else: expression(~p)
+  if newline(p): block(~p, header) else: expression(~p)
 
 fn clause(~p: Cursor, header: Token) -> Expr
   if newline(p):
@@ -55,7 +55,7 @@ fn precedence(op: String) -> i32
 // operands align even when the next operator binds more tightly.
 fn infix(~p: Cursor, { minimum: i32, callbacks: bool, indent: i32 = -1 }) -> Expr
   let first = current(p)
-  let layout = if indent < 0 then: first.indent else: indent
+  let layout = if indent < 0: first.indent else: indent
   if not enter(~p):
     return node(ExprKind::Missing {}, first.span)
   let base = primary(~p, callbacks: callbacks, indent: layout)
@@ -75,9 +75,9 @@ fn infix(~p: Cursor, { minimum: i32, callbacks: bool, indent: i32 = -1 }) -> Exp
       let ty = parse_type(~p)
       left = node(ExprKind::Is {}, extent(p, first.span), name: ty, items: [left], label_spans: [extent(p, start)])
       continue
-    let priority = if level <= 2 then: level else: level + 1
-    let right = if level == 1 and newline(p) then: block(~p, first) else: infix(~p, minimum: priority, callbacks: callbacks, indent: layout)
-    let kind = if level == 1 then: ExprKind::Assign {} else: ExprKind::Binary {}
+    let priority = if level <= 2: level else: level + 1
+    let right = if level == 1 and newline(p): block(~p, first) else: infix(~p, minimum: priority, callbacks: callbacks, indent: layout)
+    let kind = if level == 1: ExprKind::Assign {} else: ExprKind::Binary {}
     left = node(kind, extent(p, first.span), name: op, items: [left, right])
   p.depth -= 1
   left
@@ -119,7 +119,7 @@ fn primary(~p: Cursor, { callbacks: bool, indent: i32 }) -> Expr
     let ty = annotation(~p)
     expect_inline(~p, "=")
     let value = line_or_block(~p, first)
-    let kind = if first.text == "var" then: ExprKind::Var {} else: ExprKind::Let {}
+    let kind = if first.text == "var": ExprKind::Var {} else: ExprKind::Let {}
     return node(kind, extent(p, start), items: [binding, value], annotation: ty)
   if eat(~p, "if"):
     return conditional(~p, first)
@@ -252,8 +252,8 @@ fn postfix(~p: Cursor, base: Expr, { callbacks: bool, indent: i32 }) -> Expr
           report(~p, callee.span, message: "Expected a lambda after '.'")
         left = node(ExprKind::Call {}, extent(p, left.span), items: [callee, left], labels: [""])
         continue
-      let name = if current(p).kind is TokenKind::Number then: advance(~p).text else: path(~p, value: true)
-      let kind = if dot.text == "." then: ExprKind::Field {} else: ExprKind::OptionalAccess {}
+      let name = if current(p).kind is TokenKind::Number: advance(~p).text else: path(~p, value: true)
+      let kind = if dot.text == ".": ExprKind::Field {} else: ExprKind::OptionalAccess {}
       left = node(kind, extent(p, left.span), name: name, items: [left])
       continue
     if eat(~p, "["):
@@ -342,7 +342,7 @@ fn grouped(~p: Cursor, head: Token) -> Expr
   node(ExprKind::Tuple {}, extent(p, head.span), items: items)
 
 fn callback(~p: Cursor, head: Token, { labeled: bool }) -> Expr
-  var params = if labeled or at(p, "(") then: lambda_parameters(~p) else: Array<Expr>()
+  var params = if labeled or at(p, "("): lambda_parameters(~p) else: Array<Expr>()
   params.push(clause(~p, head))
   node(ExprKind::Lambda {}, extent(p, head.span), items: params)
 
@@ -365,9 +365,9 @@ fn lambda_parameter(~p: Cursor) -> Expr
   let optional = eat(~p, "?")
   if mutable and optional:
     report(~p, start, message: "A mutable parameter cannot be optional")
-  let ty = if eat(~p, ":") then: parse_type(~p) else: ""
-  let kind = if mutable then: ExprKind::Var {} else: ExprKind::Let {}
-  node(kind, token, name: name, annotation: ty, labels: if optional then: ["?"] else: [])
+  let ty = if eat(~p, ":"): parse_type(~p) else: ""
+  let kind = if mutable: ExprKind::Var {} else: ExprKind::Let {}
+  node(kind, token, name: name, annotation: ty, labels: if optional: ["?"] else: [])
 
 fn conditional(~p: Cursor, head: Token) -> Expr
   var parts = Array<Expr>()
@@ -446,7 +446,7 @@ fn pattern_inner(~p: Cursor, start: Span, { matching: bool }) -> Expr
       if not eat(~p, ","):
         break
     end_list(~p, opening, close: "}")
-  let alias = if matching and name != "" and follows(p, "as") and take_head(~p, "as") then: identifier(~p) else: ""
+  let alias = if matching and name != "" and follows(p, "as") and take_head(~p, "as"): identifier(~p) else: ""
   node(ExprKind::Variant {}, extent(p, start), name: name, annotation: alias, items: children, labels: labels, label_spans: spans)
 
 fn cases(~p: Cursor, head: Token, { value: Expr }) -> Expr
@@ -459,15 +459,15 @@ fn cases(~p: Cursor, head: Token, { value: Expr }) -> Expr
   node(ExprKind::Match {}, through(value.span, extent(p, head.span)), items: parts)
 
 fn handled(~p: Cursor, first: Token) -> Expr
-  let name = if follows(p, "open") then: advance(~p).text else: ""
+  let name = if follows(p, "open"): advance(~p).text else: ""
   var items = [block(~p, first)]
   while not done(p) and newline(p) and current(p).indent == first.indent and current(p).kind is TokenKind::Word:
     let head = current(p)
     if at(p, "finally") and (look(p, 1).text == ":" or look(p, 1).line > head.line):
       // The cleanup is one lexical scope outside all sibling clauses.
-      let inner = if items.len() == 1 and name == "" then: items.at(0) else: node(ExprKind::Try {}, extent(p, first.span), name: name, items: items)
+      let inner = if items.len() == 1 and name == "": items.at(0) else: node(ExprKind::Try {}, extent(p, first.span), name: name, items: items)
       advance(~p)
-      let cleanup = if newline(p) then: block(~p, head) else: clause(~p, head)
+      let cleanup = if newline(p): block(~p, head) else: clause(~p, head)
       return node(ExprKind::Finally {}, extent(p, first.span), items: [inner, cleanup])
     var trial = p
     let op = path(~trial, value: true)

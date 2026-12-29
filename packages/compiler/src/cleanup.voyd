@@ -24,7 +24,7 @@ pub fn lower_cleanup(~view: ProgramCodegenView, waits: Array<bool>, { scopes: Ar
 fn rewrite(~view: ProgramCodegenView, ~f: FunctionView, { value: IR, waits: Array<bool> }) -> IR
   let exits = value.kind is InstructionKind::Block and value.name == "cleanup_exits"
   if exits or (value.kind is InstructionKind::Runtime and value.name == "finally"):
-    let scope = if exits then: value.args.at(0).args.at(0) else: value
+    let scope = if exits: value.args.at(0).args.at(0) else: value
     let body = scope.args.at(0)
     let cleanup = scope.args.at(1)
     if waits.at(body.slot) or waits.at(cleanup.slot):

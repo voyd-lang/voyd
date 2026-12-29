@@ -11,5 +11,5 @@ pub fn main() -> i32
   try
     changing(~n)
   Mut::change(resume, ~a: i32):
-    let count = if a == 20 then: resume(21) else: 0
+    let count = if a == 20: resume(21) else: 0
     count + a

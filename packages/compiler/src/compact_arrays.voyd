@@ -73,7 +73,7 @@ fn rewrite(~cursor: i32, flow: Flow, node: IR) -> IR
   if not packed or not (node.kind is InstructionKind::Runtime):
     return next
   let shape = flow.input.shapes[node.ty] ?? panic("Missing array layout")
-  let width = if shape.fields.is_empty() then: "i32" else: shape.fields.at(0).ty
+  let width = if shape.fields.is_empty(): "i32" else: shape.fields.at(0).ty
   if node.name == "array" or node.name == "array_new":
     next.name = "packed_array"
     next.types = [width]

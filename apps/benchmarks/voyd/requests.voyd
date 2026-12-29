@@ -39,7 +39,7 @@ fn local_rate(id: i32) -> i32
 fn receipt({ customer: i32, zone: i32, rate: i32, items: i32, subtotal: i32 }) -> Json<Receipt>
   let discount = subtotal * rate / 100
   let tax = (subtotal - discount) * (5 + zone) / 100
-  let shipping = if subtotal >= 100000 then: 0 else: 300 + zone * 100
+  let shipping = if subtotal >= 100000: 0 else: 300 + zone * 100
   let total = subtotal - discount + tax + shipping
   json({ customer, items, subtotal, discount, tax, shipping, total })
 
@@ -50,7 +50,7 @@ fn quote(products: Array<Product>, { customer: i32, zone: i32, rate: i32 }) -> J
     let sku = (customer * 31 + line * 47) % products.len()
     let product = products.get(sku) ?? panic("invalid catalog")
     let want = 1 + (customer + line * 3) % 8
-    let quantity = if want < product.stock then: want else: product.stock
+    let quantity = if want < product.stock: want else: product.stock
     items += quantity
     subtotal += quantity * product.price
   receipt(customer: customer, zone: zone, rate: rate, items: items, subtotal: subtotal)
@@ -64,7 +64,7 @@ fn price_cart(products: Array<Product>, { cart: Cart, rate: i32 }) -> Json<Recei
     if line.quantity < 1 or line.quantity > 99:
       return invalid()
     let product = products.get(line.sku) ?? return invalid()
-    let quantity = if line.quantity < product.stock then: line.quantity else: product.stock
+    let quantity = if line.quantity < product.stock: line.quantity else: product.stock
     items += quantity
     subtotal += quantity * product.price
   receipt(customer: cart.customer, zone: cart.zone, rate: rate, items: items, subtotal: subtotal)

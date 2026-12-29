@@ -49,7 +49,7 @@ fn lex(source: String) -> Array<Token>
       while i < bytes.len() and (letter(bytes.at(i)) or digit(bytes.at(i))):
         i += 1
       let text = source.slice(bytes: start, len: i - start).to_string()
-      let kind = if text == "let" then: keyword else: name
+      let kind = if text == "let": keyword else: name
       tokens.push(Token { kind, text, value: 0 })
     else:
       if digit(c):
@@ -185,7 +185,7 @@ fn execute(code: Array<Instruction>) -> i32
         let no = pop(~stack)
         let yes = pop(~stack)
         let condition = pop(~stack)
-        stack.push(if condition == 1 then: yes else: no)
+        stack.push(if condition == 1: yes else: no)
       else:
         let b = pop(~stack)
         let a = pop(~stack)
@@ -193,6 +193,6 @@ fn execute(code: Array<Instruction>) -> i32
           op == plus: wrapping_add(a, b)
           op == minus: wrapping_sub(a, b)
           op == times: wrapping_mul(a, b)
-          else: if a < b then: 1 else: 0
+          else: if a < b: 1 else: 0
         stack.push(result)
   digest

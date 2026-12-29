@@ -52,7 +52,7 @@ fn plan(~w: World, ~b: Body, ~arm: Arm, { pattern: Expr, value: IR, path: String
   var fields = Array<String>()
   var i = 0
   for part in pattern.items:
-    let key = if kind == ExprKind::Tuple {} then: decimal(i) else: pattern.labels.at(i)
+    let key = if kind == ExprKind::Tuple {}: decimal(i) else: pattern.labels.at(i)
     if has_name(fields, key):
       fail(~w.types, part.span, code: DiagnosticCode::Match {}, message: "Duplicate pattern field " + key)
       return
@@ -107,11 +107,11 @@ fn missing(rows: Array<Array<Tag>>) -> String
   for option in head.options:
     if not has_name(seen, option):
       let gap = missing(specialize(rows, head.path, choice: option))
-      return if gap == "" then: "" else: option
+      return if gap == "": "" else: option
   for option in seen:
     let gap = missing(specialize(rows, head.path, choice: option))
     if gap != "":
-      return if gap == "_" then: option else: option + " with " + gap
+      return if gap == "_": option else: option + " with " + gap
   ""
 
 fn guard(arm: Arm, span: Span) -> IR
@@ -120,7 +120,7 @@ fn guard(arm: Arm, span: Span) -> IR
   var i = arm.tests.len() - 1
   while i >= 0:
     let item = arm.tests.at(i)
-    test = if i == arm.tests.len() - 1 then: item else: select(item, span, yes: test, no: no, ty: "bool")
+    test = if i == arm.tests.len() - 1: item else: select(item, span, yes: test, no: no, ty: "bool")
     i -= 1
   test
 
@@ -128,8 +128,8 @@ pub fn match_cases(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }
   let subject = e.items.at(0)
   let source = check(~w, ~b, e: subject)
   let info = describe(w.types, shape(w.types, source.ty))
-  let subject_index = if subject.kind is ExprKind::Name then: binding(b, subject.name) else: -1
-  let original = if subject_index < 0 then: source.ty else: declared(b, b.vars.at(subject_index))
+  let subject_index = if subject.kind is ExprKind::Name: binding(b, subject.name) else: -1
+  let original = if subject_index < 0: source.ty else: declared(b, b.vars.at(subject_index))
   var setup = Array<IR>()
   let stored = save(~b, ~setup, value: source)
   var tests = Array<IR>()
@@ -137,7 +137,7 @@ pub fn match_cases(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }
   let before = checkpoint(b)
   var writes = Array<Span>()
   var rows = Array<Array<Tag>>()
-  var ty = if discard then: "void" else: want
+  var ty = if discard: "void" else: want
   var context = want
   if not discard and context == "":
     var arms = Array<Expr>()

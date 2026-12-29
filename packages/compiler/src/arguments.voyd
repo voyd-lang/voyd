@@ -26,7 +26,7 @@ pub obj Arguments {
 // type. Only an actual type probe needs a private copy of the world.
 pub fn group(w: World, b: Body, { args: Arguments, decl: Decl, dot: bool }) -> Result<Arguments, Array<Issue>>
   let pos = args.written.len() - 1
-  if pos < (if dot then: 1 else: 0) or args.labels.at(pos) != "":
+  if pos < (if dot: 1 else: 0) or args.labels.at(pos) != "":
     return Ok { value: args }
   let item = args.written.at(pos)
   if item.kind is ExprKind::Loan or item.kind is ExprKind::Lambda:
@@ -137,7 +137,7 @@ pub fn refine(w: World, b: Body, { args: Arguments }) -> Array<String>
   var hints = args.hints
   var i = 0
   for item in args.written:
-    let arg = if item.kind is ExprKind::Loan then: item.items.at(0) else: item
+    let arg = if item.kind is ExprKind::Loan: item.items.at(0) else: item
     // Unsuffixed literals and callback parameters get their types from the
     // candidate. All other expressions, including ??, can supply evidence.
     let contextual = arg.kind is ExprKind::Lambda or arg.kind is ExprKind::Number or

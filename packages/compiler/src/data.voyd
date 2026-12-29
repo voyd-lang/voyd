@@ -53,7 +53,7 @@ fn visit(~w: World, ty: String, { active: Dict<String, i32>, depth: i32, externa
   if info.kind is TypeKind::Tuple or base_name(ty) == "Array" or info.kind is TypeKind::Union:
     if external and info.kind is TypeKind::Tuple:
       return "External adapters require a named record instead of a tuple"
-    let children = if info.kind is TypeKind::Union then: info.variants else: info.args
+    let children = if info.kind is TypeKind::Union: info.variants else: info.args
     for child in children:
       let problem = visit(~w, child, active: path, depth: depth + 1, external: external)
       if problem != "":

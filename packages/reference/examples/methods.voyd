@@ -97,7 +97,7 @@ impl Counter
     self.value + n
 
 fn pick(counter: Counter, enabled: bool) -> i32
-  if enabled then: counter.value else: 0
+  if enabled: counter.value else: 0
 
 test "select an applicable call":
   let c = Counter { value: 20 }

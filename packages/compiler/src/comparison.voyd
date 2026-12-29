@@ -70,7 +70,7 @@ fn comparison_type(~w: World, b: Body, { lhs: IR, rhs: IR, span: Span }) -> Stri
   let first = derives(w.types, lhs.ty, trait: "Eq")
   let second = derives(w.types, rhs.ty, trait: "Eq")
   if first != second:
-    return if first then: lhs.ty else: rhs.ty
+    return if first: lhs.ty else: rhs.ty
   if not first:
     fail(~w.types, span, message: "Neither " + type_text(lhs.ty) + " nor " + type_text(rhs.ty) + " supports equality")
     return "never"

@@ -22,7 +22,7 @@ pub fn pattern(g: Graph, d: Decl, { raw: String, depth: i32 = 0 }) -> String
   if raw == "" or primitive(raw) or depth > 32 or has_name(d.generics.names, raw):
     return raw
   if prefix(raw, "~") or prefix(raw, "?"):
-    let marker = if prefix(raw, "~") then: "~" else: "?"
+    let marker = if prefix(raw, "~"): "~" else: "?"
     return marker + pattern(g, d, raw: after(raw, 1), depth: depth + 1)
   let name = base_name(raw)
   var args = Array<String>()
@@ -171,7 +171,7 @@ pub fn infer_bounds(types: Types, d: Decl, { bindings: Bindings }) -> Bindings
       if actual == "" or raw == "":
         continue
       let bound = pattern(types.graph, d, raw: raw)
-      let parts = if base_name(bound) == "#intersection" then: type_args(bound) else: [bound]
+      let parts = if base_name(bound) == "#intersection": type_args(bound) else: [bound]
       for part in parts:
         infer_requirement(~current, types, d: d, actual: actual, bound: part)
     changed = before != current.len()
@@ -236,7 +236,7 @@ fn infer_witness(types: Types, d: Decl, {
       if dimensions.is_empty():
         dimensions.push("")
       for name in dimensions:
-        let keys = if name == "" then: Array<String>() else: [name]
+        let keys = if name == "": Array<String>() else: [name]
         for local in receivers(types, declaration, actual: actual, given: known, keys: keys, limit: 1):
           if local.len() == impl.generics.names.len() and bounded(types, impl, bindings: local):
             let concrete = substitute(trait, local)

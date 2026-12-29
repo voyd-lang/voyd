@@ -78,7 +78,7 @@ test "Iterator queries consume through the match and sequences restart":
   assert(values.position((n) => n < 0) == None {})
   assert(values.find((n) => n > 11) == Some { value: 12 })
   let evens = values.filter_map() do(n):
-    if n % 2 == 0 then: Some { value: n / 2 } else: None {}
+    if n % 2 == 0: Some { value: n / 2 } else: None {}
   assert(evens == [5, 6, 7, 8])
   assert(evens.any((n) => n == 7) and evens.all((n) => n > 4))
   assert(evens.position((n) => n == 7) == Some { value: 2 })

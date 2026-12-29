@@ -92,7 +92,7 @@ pub fn validate(~w: World) -> void
             fail(~w.types, param.span, code: DiagnosticCode::Access {}, message: "A default cannot write through pending access to " + previous)
       if param.mutable:
         pending.push(param.name)
-    let method = if d.kind is DeclKind::Function and d.owner != "" then: group else: d.owner
+    let method = if d.kind is DeclKind::Function and d.owner != "": group else: d.owner
     let key = d.module + ":" + method + ":" + encode_label(d.name) + "(" + signature(g, d) + ")"
     if not signatures.try_insert(key, true):
       fail(~w.types, d.name_span, code: DiagnosticCode::Overload {}, message: "Duplicate overload for " + d.name)
@@ -106,7 +106,7 @@ fn signature(g: Graph, d: Decl) -> String
   var labeled = Array<String>()
   for param in d.params:
     let ty = substitute(pattern(g, d, raw: param.ty), substitutions)
-    let shape = (if param.optional then: "?" else: "") + erased(ty)
+    let shape = (if param.optional: "?" else: "") + erased(ty)
     if param.label == "":
       params.push(shape)
     else:
@@ -115,7 +115,7 @@ fn signature(g: Graph, d: Decl) -> String
   for bound in d.generics.bounds:
     bounds.push(substitute(pattern(g, d, raw: bound), substitutions))
   let receiver = d.owner != "" and d.params.len() > 0 and d.params.at(0).name == "self"
-  let tag = if receiver then: "instance" else: "static"
+  let tag = if receiver: "instance" else: "static"
   tag + "(" + join_text(params, ",") + "){" + join_text(labeled.sorted(by: before), ",") + "}<" + join_text(bounds, ",") + ">"
 
 fn erased(ty: String) -> String
@@ -248,13 +248,13 @@ pub fn requirement_scope(g: Graph, target: Target, { req: Decl }) -> Bindings
 
 pub fn visibility(~types: Types, d: Decl, { module: String, span: Span }) -> void
   if not method_visible(types.graph, d, module: module):
-    let owner = if d.trait_name == "" then: d.owner else: d.trait_name
+    let owner = if d.trait_name == "": d.owner else: d.trait_name
     fail(~types, span, code: DiagnosticCode::Access {}, message: "Method " + d.name + " on " + type_text(owner) + " is private")
 
 pub fn method_visible(g: Graph, d: Decl, { module: String }) -> bool
   if d.module == module or d.owner == "" or d.visible or g.trusted.contains(d.module):
     return true
-  let owner = if d.trait_name == "" then: d.owner else: d.trait_name
+  let owner = if d.trait_name == "": d.owner else: d.trait_name
   let origin = type_index(g, resolve(g, ModuleId { path: d.module }, name: base_name(owner)))
   not d.hidden and (origin < 0 or g.declarations.at(origin).visible)
 

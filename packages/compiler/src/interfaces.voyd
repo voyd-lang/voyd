@@ -67,7 +67,7 @@ fn capability(~w: World, index: i32, { name: String }) -> Capability
       if p.mutable:
         supported = false
       if j > 0:
-        arguments.push(if p.label == "" then: p.name else: p.label)
+        arguments.push(if p.label == "": p.name else: p.label)
       j += 1
     if not supported:
       result.unsupported.push(method.name)

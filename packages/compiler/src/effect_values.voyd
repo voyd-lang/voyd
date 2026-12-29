@@ -134,7 +134,7 @@ pub fn parameters(types: Types, ty: String, {
   var ancestors = seen
   ancestors.push(ty)
   for field in info.fields:
-    let suffix = if field.optional then: ".value" else: ""
+    let suffix = if field.optional: ".value" else: ""
     result.extend(parameters(types, field.ty, active: active, input: input, path: path + "." + field.name + suffix, seen: ancestors))
   for variant in info.variants:
     include(~result, parameters(types, variant, active: active, input: input, path: path, seen: ancestors))

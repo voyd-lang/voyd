@@ -129,14 +129,14 @@ pub fn stable_id(graph: Graph, owner: Decl, { method: Decl }) -> String
     return raw
   let id = attribute(owner, "capability")
   if raw != "":
-    return if prefix(raw, ".") then: id + raw else: raw
+    return if prefix(raw, "."): id + raw else: raw
   let key = owner.module + "::" + owner.name + "::" + method.name
   if not identifier(method.name) or declarations(graph, SymbolId { key }).len() != 1:
     return ""
   id + "." + method.name
 
 pub fn label_key(name: String) -> String
-  if identifier(name) then: name else: quoted(name)
+  if identifier(name): name else: quoted(name)
 
 fn identifier(name: String) -> bool
   let data = name.to_bytes()

@@ -79,7 +79,7 @@ pub fn main() -> i32
 
   reject("conditions require bool", /bool|condition/i, `
 pub fn main() -> i32
-  if 1 then: 42 else: 0 // error`)
+  if 1: 42 else: 0 // error`)
 
   reject("an object needs its nominal identity", /Point|nominal/i, `
 obj Point { x: i32 }
@@ -222,7 +222,7 @@ fn '..'() -> i32
 fn 'is'({ left: i32, right: i32 }) -> bool
   left < right
 pub fn main() -> i32
-  if 'is'(left: 1, right: 2) then: '..'() else: 0`, 7)
+  if 'is'(left: 1, right: 2): '..'() else: 0`, 7)
 })
 
 describe("Write access", () => {

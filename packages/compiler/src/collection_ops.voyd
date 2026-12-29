@@ -58,7 +58,7 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
     if table and rt.symbols.contains(rt_table_new()):
       constant(~out, intern(~em.meta, ty))
       constant(~out, intern(~em.meta, value.types.at(0)))
-      constant(~out, if op == "dict_new" then: intern(~em.meta, value.types.at(1)) else: 0)
+      constant(~out, if op == "dict_new": intern(~em.meta, value.types.at(1)) else: 0)
       helper(~out, rt, name: rt_table_new())
       return true
   if op == "array" or op == "array_new" or op == "packed_array":
@@ -67,7 +67,7 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
     // A reference literal already has the runtime's vector layout.
     // Neither representation needs a site lookup or a second conversion.
     var heap = 0
-    let width = if op == "packed_array" then: value.types.at(0) else: em.meta.packed[ty] ?? ""
+    let width = if op == "packed_array": value.types.at(0) else: em.meta.packed[ty] ?? ""
     if width != "":
       for arg in args:
         if arg.ty != width:
@@ -103,7 +103,7 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
       emit(~em, ~out, value: args.at(1), depth: depth)
       mark(~em.locations, WasmOffset { index: out.len() }, span: value.span)
     if packed:
-      helper(~out, rt, name: rt_array_lane(if op == "array_take_last" then: "take" else: rt_item(), ty))
+      helper(~out, rt, name: rt_array_lane(if op == "array_take_last": "take" else: rt_item(), ty))
       return true
     if
       op == "array_take_last":
@@ -115,7 +115,7 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
           helper(~out, rt, name: rt_copy())
       op == "array_at" and (em.storage.immutable[ty] ?? false):
         helper(~out, rt, name: rt_array_at_ref())
-      else: helper(~out, rt, name: rt_array_op(if op == "array_at" then: "at" else: rt_item()))
+      else: helper(~out, rt, name: rt_array_op(if op == "array_at": "at" else: rt_item()))
     unbox(~out, rt, ty: ty)
     return true
   if op == "array_in_bounds" or op == "array_get" or op == "fixed_get":
@@ -126,7 +126,7 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
         site(~em.meta, value)
     emit(~em, ~out, value: args.at(0), depth: depth)
     emit(~em, ~out, value: args.at(1), depth: depth)
-    helper(~out, rt, name: if op == "array_in_bounds" then: rt_array_in_bounds() else: rt_array_get())
+    helper(~out, rt, name: if op == "array_in_bounds": rt_array_in_bounds() else: rt_array_get())
     return true
   if op == "array_set_local":
     constant(~out, site(~em.meta, value))
@@ -134,14 +134,14 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
       emit(~em, ~out, value: arg, depth: depth)
     mark(~em.locations, WasmOffset { index: out.len() }, span: value.span)
     let lane = args.at(1).ty
-    helper(~out, rt, name: if scalar(lane) then: rt_array_set_local(lane) else: rt_array_set_ref())
+    helper(~out, rt, name: if scalar(lane): rt_array_set_local(lane) else: rt_array_set_ref())
     return true
   if op == "array_push_local":
     append_item(~em, ~out, item: args.at(0), depth: depth)
     emit(~em, ~out, value: args.at(1), depth: depth)
     boxed(~out, rt, ty: "void")
     let lane = args.at(0).ty
-    helper(~out, rt, name: rt_array_append(if scalar(lane) then: lane else: "eqref"))
+    helper(~out, rt, name: rt_array_append(if scalar(lane): lane else: "eqref"))
     return true
   if op == "array_set" or op == "array_push" or op == "deque_push_back":
     let item = args.at(args.len() - 1)
@@ -156,7 +156,7 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
       boxed(~out, rt, ty: item.ty)
     mark(~em.locations, WasmOffset { index: out.len() }, span: value.span)
     if op == "array_set":
-      helper(~out, rt, name: if native then: rt_array_lane("set", item.ty) else: rt_array_set())
+      helper(~out, rt, name: if native: rt_array_lane("set", item.ty) else: rt_array_set())
     else:
       let safe = op == "array_push" and not scalar(item.ty) and (em.storage.immutable[item.ty] ?? false)
       let push = if
@@ -193,13 +193,13 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
       boxed(~out, rt, ty: arg.ty)
     if op == "set_insert":
       boxed(~out, rt, ty: "void")
-    constant(~out, if op == "dict_set" then: 1 else: 0)
+    constant(~out, if op == "dict_set": 1 else: 0)
     helper(~out, rt, name: rt_table_insert())
     if op == "dict_set":
       out.push(26)
     return true
   if op == "bytes_len" or op == "byte_buffer_len" or op == "string_byte_len":
-    let owner = if em.meta.optimize then: span_owner(args.at(0)) else: args.at(0)
+    let owner = if em.meta.optimize: span_owner(args.at(0)) else: args.at(0)
     emit(~em, ~out, value: owner, depth: depth)
     helper(~out, rt, name: rt_byte_len())
     return true
@@ -237,13 +237,13 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
     helper(~out, rt, name: action)
     return true
   if has_name(["string_to_string", "string_as_slice", "string_to_bytes", "string_slice_bytes", "bytes_slice", "byte_buffer_as_bytes"], op):
-    let slice = if slice_op(value) then: value else: args.at(0)
+    let slice = if slice_op(value): value else: args.at(0)
     if slice_op(slice):
       constant(~out, site(~em.meta, slice))
       constant(~out, intern(~em.meta, ty))
       for arg in slice.args:
         emit(~em, ~out, value: arg, depth: depth)
-      constant(~out, if slice.name == "string_slice_bytes" then: 1 else: 0)
+      constant(~out, if slice.name == "string_slice_bytes": 1 else: 0)
       mark(~em.locations, WasmOffset { index: out.len() }, span: slice.span)
       helper(~out, rt, name: rt_text_byte_range())
     else:
@@ -263,7 +263,7 @@ fn append_field(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> bo
   let item = value.args.at(1)
   if not has_value(item.ty) or item.ty == "bool":
     return false
-  let name = rt_array_append_field(if scalar(item.ty) then: item.ty else: "eqref")
+  let name = rt_array_append_field(if scalar(item.ty): item.ty else: "eqref")
   if not em.runtime.symbols.contains(name):
     return false
   let key = place.labels.at(0)

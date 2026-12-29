@@ -130,7 +130,7 @@ pub fn artifact(m: Metadata, view: ProgramCodegenView, {
 }) -> Bytes
   var out = ByteBuffer()
   blob(~out, "voyd.2".to_bytes())
-  let enabled = if instrument then: "true" else: "false"
+  let enabled = if instrument: "true" else: "false"
   out.extend(("{\"instrument\":" + enabled + ",\"strings\":[").to_bytes())
   var first = true
   for text in m.strings:

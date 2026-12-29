@@ -8,4 +8,4 @@ fn replace(~x: Entry) -> i32
 
 pub fn main() -> i32
   var x: Entry = Number { item: 42 }
-  if x is Number and replace(~x) > 0 then: x.item else: 0
+  if x is Number and replace(~x) > 0: x.item else: 0

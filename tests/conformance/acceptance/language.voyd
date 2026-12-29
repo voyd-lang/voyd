@@ -52,7 +52,7 @@ test "Control / each form of if chooses one result":
       else: 0
   assert(absolute == 3)
   assert(first == 1)
-  assert((if n != 0 then: 7 else: 8) == 7)
+  assert((if n != 0: 7 else: 8) == 7)
 
 test "Control / continue skips one step and break ends the loop":
   var n = 0
@@ -336,7 +336,7 @@ test "Closures / context supplies unused trailing parameters":
   assert(second(7, "Ada") == "Ada")
 
 fn choose(flag: bool, { yes: fn() -> i32, no: fn() -> i32 }) -> i32
-  if flag then: yes() else: no()
+  if flag: yes() else: no()
 
 test "Closures / trailing blocks and labeled callbacks":
   let a = twice(1) do(n):
@@ -379,7 +379,7 @@ impl Count
     self.value + n
 
 fn pick(counter: Count, flag: bool) -> i32
-  if flag then: counter.read() else: 0
+  if flag: counter.read() else: 0
 
 test "Calls / alias keeps the constructor and method lookup":
   let build: fn(i32) -> CountAlias = CountAlias::init
@@ -786,7 +786,7 @@ test "Rows / handling Clock forwards the callback's other operation":
   let value =
     try
       fixed(42i64) do:
-        if Clock::now() == 42i64 then: Tick::next() else: 0
+        if Clock::now() == 42i64: Tick::next() else: 0
     Tick::next(tail):
       tail(7)
   assert(value == 7)

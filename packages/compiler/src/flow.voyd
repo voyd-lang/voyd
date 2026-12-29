@@ -113,7 +113,7 @@ pub fn narrow_test(~types: Types, ~b: Body, { condition: Expr, test: IR, truth: 
     if remaining.len() == 0 or remaining.len() == info.variants.len():
       continue
     var narrowed = local
-    narrowed.ty = if remaining.len() == 1 then: remaining.at(0) else: compound(~types, "#union", args: remaining)
+    narrowed.ty = if remaining.len() == 1: remaining.at(0) else: compound(~types, "#union", args: remaining)
     b.vars.push(narrowed)
 
 fn possible(condition: Expr, test: IR, { local: Local, id: String, truth: bool, guards: Array<Guard> }) -> bool
@@ -127,7 +127,7 @@ fn possible(condition: Expr, test: IR, { local: Local, id: String, truth: bool, 
     for guard in guards:
       if guard.span == condition.span and guard.replaced.contains(local.span):
         left = true
-    let branch = test.args.at(if both then: 1 else: 2)
+    let branch = test.args.at(if both: 1 else: 2)
     let right = possible(condition.items.at(1), branch, local: local, id: id, truth: truth, guards: guards)
-    return if truth == both then: left and right else: left or right
+    return if truth == both: left and right else: left or right
   true

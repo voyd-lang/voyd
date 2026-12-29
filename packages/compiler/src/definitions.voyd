@@ -13,4 +13,4 @@ fn collect(~values: Dict<i32, IR>, node: IR) -> void
   for arg in node.args:
     collect(~values, arg)
   if node.kind is InstructionKind::Store:
-    values[node.slot] = if values.contains(node.slot) then: dead(node.span) else: node.args.at(0)
+    values[node.slot] = if values.contains(node.slot): dead(node.span) else: node.args.at(0)

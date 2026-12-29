@@ -9,4 +9,4 @@ pub fn main() -> i32
     Supply::number(resume):
       items[1] = 3
       resume(42)
-  if inserted then: items.len() else: -1
+  if inserted: items.len() else: -1

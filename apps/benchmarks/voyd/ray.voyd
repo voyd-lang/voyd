@@ -31,7 +31,7 @@ fn sphere(origin: Vec, direction: Vec, center: Vec, radius: f64) -> f64
   if discriminant < 0.0:
     return miss
   let t = -b - math::sqrt(discriminant)
-  if t > 0.0001 then: t else: miss
+  if t > 0.0001: t else: miss
 
 fn nearest(origin: Vec, direction: Vec) -> f64
   let a = sphere(origin, direction, left, 0.9)
@@ -46,7 +46,7 @@ fn trace(origin: Vec, direction: Vec, depth: i32) -> Vec
   let a = sphere(origin, direction, left, 0.9)
   let b = sphere(origin, direction, middle, 1.25)
   let c = sphere(origin, direction, right, 0.65)
-  let plane = if direction.y < -0.0001 then: (-1.0 - origin.y) / direction.y else: miss
+  let plane = if direction.y < -0.0001: (-1.0 - origin.y) / direction.y else: miss
   let t = math::min(plane, math::min(a, math::min(b, c)))
   if t >= miss:
     return sky(direction)
@@ -58,20 +58,20 @@ fn trace(origin: Vec, direction: Vec, depth: i32) -> Vec
     if tile % 2 == 0:
       color = vec(233.0, 222.0, 198.0)
   else:
-    let center = if t == a then: left else: if t == b then: middle else: right
+    let center = if t == a: left else: if t == b: middle else: right
     normal = unit(add(p, scale(center, -1.0)))
-    color = if t == a then: vec(253.0, 75.0, 57.0) else: if t == b then: vec(26.0, 183.0, 186.0) else: vec(255.0, 171.0, 24.0)
+    color = if t == a: vec(253.0, 75.0, 57.0) else: if t == b: vec(26.0, 183.0, 186.0) else: vec(255.0, 171.0, 24.0)
   let start = add(p, scale(normal, 0.0001))
   let reflected = add(direction, scale(normal, -2.0 * dot(direction, normal)))
   let lit = nearest(start, light) == miss
-  let diffuse = if lit then: math::max(0.0, dot(normal, light)) else: 0.0
-  var shine = if lit then: math::max(0.0, dot(reflected, light)) else: 0.0
+  let diffuse = if lit: math::max(0.0, dot(normal, light)) else: 0.0
+  var shine = if lit: math::max(0.0, dot(reflected, light)) else: 0.0
   for i in 0..<6:
     shine = shine * shine
   let base = add(scale(color, 0.21 + 0.79 * diffuse), scale(vec(255.0, 255.0, 255.0), shine))
   if depth == 0:
     return base
-  let weight = if t == plane then: 0.18 else: 0.32
+  let weight = if t == plane: 0.18 else: 0.32
   add(scale(base, 1.0 - weight), scale(trace(start, reflected, depth - 1), weight))
 
 fn channel(value: f64) -> i32

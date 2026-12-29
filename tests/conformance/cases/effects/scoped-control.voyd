@@ -60,7 +60,7 @@ pub fn overloaded_jumps() -> i32
   for n in 0..5:
     with Source = Seven {}
       try
-        total += score(if n == 1 then: continue else: if n == 3 then: break else: Source::read())
+        total += score(if n == 1: continue else: if n == 3: break else: Source::read())
       Source::read(tail): tail(Source::read())
   total
 
@@ -91,5 +91,5 @@ pub fn overloaded_return() -> i32
   Source::read(tail):
     let ok: bool =
       with Source = Seven {}
-        allowed(if Source::read() == 7 then: return tail(21) else: 9)
+        allowed(if Source::read() == 7: return tail(21) else: 9)
     tail(0)

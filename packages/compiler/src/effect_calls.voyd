@@ -136,7 +136,7 @@ pub fn forward_inputs(~frame: Frame, study: Study, {
     for source in inputs.at(i).sources:
       let raw = formal.at(i - start)
       let label = field_key(raw)
-      let ty = if label != "" then: after(raw, label.byte_len() + 1) else: raw
+      let ty = if label != "": after(raw, label.byte_len() + 1) else: raw
       if open_input(study.world.types, ty, field: source.field):
         var effect = source
         effect.field = ""
@@ -153,7 +153,7 @@ fn open_input(types: Types, ty: String, { field: String }) -> bool
   if not (info.kind is TypeKind::Record) and not (info.kind is TypeKind::Tuple):
     return false
   for member in info.fields:
-    let path = "." + member.name + (if member.optional then: ".value" else: "")
+    let path = "." + member.name + (if member.optional: ".value" else: "")
     if field == path or prefix(field, path + "."):
       return open_input(types, member.ty, field: after(field, path.byte_len()))
   false

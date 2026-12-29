@@ -56,9 +56,9 @@ pub fn lex(input: SourceFile, {
   let limit = match stop
     Some { value }: value.index
     None: -1
-  let capacity = if limit > units then: (limit - units) / 4 else: (data.len() - offset.index) / 4
+  let capacity = if limit > units: (limit - units) / 4 else: (data.len() - offset.index) / 4
   var s = Scanner {
-    input, data, doc, module_docs: [], doc_line: if doc == "" then: -1 else: line - 1, pos: offset.index,
+    input, data, doc, module_docs: [], doc_line: if doc == "": -1 else: line - 1, pos: offset.index,
     units, line, indent: 0, margin: true, line_start: units, tabbed: false,
     tokens: Array<Token>(capacity: capacity), diagnostics: Array<Issue>()
   }
@@ -85,7 +85,7 @@ obj Scanner {
 
 fn peek(s: Scanner, offset: i32) -> i32
   let i = s.pos + offset
-  if i >= s.data.len() then: -1 else: s.data.at(i)
+  if i >= s.data.len(): -1 else: s.data.at(i)
 
 fn step(~s: Scanner) -> i32
   let c = peek(s, 0)
@@ -106,8 +106,8 @@ fn invalid(~s: Scanner, { start: Utf16Offset, message: String, width: i32 = -1 }
     s.diagnostics.push(d)
 
 fn emit(~s: Scanner, { kind: TokenKind, text: String, start: Utf16Offset }) -> void
-  let doc = if s.doc_line + 1 == s.line then: s.doc else: ""
-  let module_doc = if s.module_docs.is_empty() then: "" else: join_text(s.module_docs, "\n")
+  let doc = if s.doc_line + 1 == s.line: s.doc else: ""
+  let module_doc = if s.module_docs.is_empty(): "" else: join_text(s.module_docs, "\n")
   let token = Token { kind, text, span: location(s, start), line: s.line, indent: s.indent, doc, module_doc }
   if not s.module_docs.is_empty():
     s.module_docs.clear()
@@ -201,7 +201,7 @@ fn scan(~s: Scanner, { depth: i32, tag: bool = false, stop: i32 = -1 }) -> bool
         if module_comment:
           s.module_docs.push(line)
         else:
-          s.doc = if s.doc_line + 1 == s.line then: s.doc + "\n" + line else: line
+          s.doc = if s.doc_line + 1 == s.line: s.doc + "\n" + line else: line
           s.doc_line = s.line
       continue
     if s.tabbed or s.indent % 2 != 0:
@@ -281,7 +281,7 @@ fn number(~s: Scanner, { first: i32, projection: bool, start: Utf16Offset }) -> 
     let based = hex or (first == 48 and (lead == 98 or lead == 66))
     if based:
       step(~s)
-      valid = digits(~s, radix: if hex then: 16 else: 2)
+      valid = digits(~s, radix: if hex: 16 else: 2)
     else:
       digits(~s, radix: 10, started: true)
       if peek(s, 0) == 46 and digit(peek(s, 1)):
@@ -302,14 +302,14 @@ fn number(~s: Scanner, { first: i32, projection: bool, start: Utf16Offset }) -> 
   if not valid or letter(peek(s, 0)) or digit(peek(s, 0)):
     while letter(peek(s, 0)) or digit(peek(s, 0)):
       step(~s)
-    let message = if projection then: "Invalid tuple position" else: "Invalid numeric literal or missing separator"
+    let message = if projection: "Invalid tuple position" else: "Invalid numeric literal or missing separator"
     invalid(~s, start: start, message: message)
 
 fn digits(~s: Scanner, { radix: i32, started: bool = false }) -> bool
   var seen = started
   while true:
     let gap = seen and peek(s, 0) == 95
-    let value = digit_value(peek(s, if gap then: 1 else: 0))
+    let value = digit_value(peek(s, if gap: 1 else: 0))
     if value < 0 or value >= radix:
       return seen
     if gap:
@@ -358,7 +358,7 @@ fn escape_byte(~s: Scanner, ~bytes: ByteBuffer, { start: Utf16Offset }) -> void
     let braced = c == 117 and peek(s, 0) == 123
     if braced:
       step(~s)
-    var count = if c == 120 then: 2 else: 4
+    var count = if c == 120: 2 else: 4
     if braced:
       count = 6
     var scalar = 0

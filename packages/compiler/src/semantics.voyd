@@ -264,8 +264,8 @@ pub fn check_target(~w: World, id: FunctionId) -> String
     // Check actual initialization dependencies once dispatch is complete.
     if target.result == "":
       let constant = d.kind is DeclKind::Constant
-      let message = if constant then: "Cyclic initializer for " else: "Recursive inferred result type in "
-      fail(~w.types, d.span, code: if constant then: DiagnosticCode::Resolve {} else: DiagnosticCode::Type {}, message: message + d.name)
+      let message = if constant: "Cyclic initializer for " else: "Recursive inferred result type in "
+      fail(~w.types, d.span, code: if constant: DiagnosticCode::Resolve {} else: DiagnosticCode::Type {}, message: message + d.name)
       return "never"
     return target.result
   let caller = w.current
@@ -320,7 +320,7 @@ fn check_body(~w: World, index: i32, { input: Target }) -> String
         value = operation("abstract", d.span, ty: target.result, args: args)
         value.row = declared_row(w.types.graph, d, bindings: target.bindings)
       d.kind is DeclKind::Requirement and (d.name == "eq" or d.name == "hash"):
-        let op = if d.name == "eq" then: "equal" else: "hash_value"
+        let op = if d.name == "eq": "equal" else: "hash_value"
         value = operation(op, d.span, ty: target.result, args: args, types: [target.params.at(0)])
       else:
         fail(~w.types, d.span, message: "Missing body for " + d.name)
@@ -335,7 +335,7 @@ fn check_body(~w: World, index: i32, { input: Target }) -> String
   if target.boundary.active and not body.returned.is_empty():
     join_returns(~w, ~body, ~value, span: d.span)
   if target.result == "" or has_unknown(target.result, ["#infer"], bindings: Dict<String, String>()):
-    target.result = if target.boundary.active then: value.ty else: join_returns(~w, ~body, ~value, span: d.span)
+    target.result = if target.boundary.active: value.ty else: join_returns(~w, ~body, ~value, span: d.span)
   var fn_view = w.functions.at(index)
   fn_view.body = value
   fn_view.result = target.result
@@ -375,7 +375,7 @@ pub fn check(~w: World, ~b: Body, {
 }) -> IR
   if w.types.diagnostics.len() > 0:
     return dead(e.span)
-  let expected = if discard then: "" else: want
+  let expected = if discard: "" else: want
   let value = lower(~w, ~b, e: e, want: expected, discard: discard)
   // A chain used as a statement commits the call without reading back
   // the final receiver. Other results keep their type until checked.
@@ -458,9 +458,9 @@ fn lower(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -> IR
     Unary:
       let item = e.items.at(0)
       if item.kind is ExprKind::Number and e.name != "not":
-        let text = if e.name == "-" then: "-" + item.name else: item.name
+        let text = if e.name == "-": "-" + item.name else: item.name
         return number_value(~w.types, text, span: span, want: want)
-      let hint_type = if e.name == "not" then: "bool" else: want
+      let hint_type = if e.name == "not": "bool" else: want
       let arg = check(~w, ~b, e: item, want: hint_type, hint_only: true)
       if arg.ty == "never":
         return arg
@@ -479,7 +479,7 @@ fn lower(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -> IR
       let loop = loop_body(~w, ~b, expr: e.items.at(1), condition: e.items.at(0))
       let condition = loop.test
       let endless = condition.ty == "never" or (condition.kind is InstructionKind::Literal and condition.name == "true")
-      let ty = if endless and not loop.edges.can_break then: "never" else: "void"
+      let ty = if endless and not loop.edges.can_break: "never" else: "void"
       ir(InstructionKind::While {}, span, ty: ty, args: [condition, loop.body])
     For: loop_over(~w, ~b, e: e)
     Continue: loop_transfer(~w, ~b, e: e)
@@ -509,10 +509,10 @@ fn bind_local(~w: World, ~b: Body, { e: Expr, mutable: bool }) -> IR
     // Preserve a simple binding for later statements after a bad initializer.
     // A genuine diverging initializer still ends the block.
     if not w.types.diagnostics.is_empty() and e.items.at(0).kind is ExprKind::Bind:
-      let declared = if ty == "" then: "never" else: ty
+      let declared = if ty == "": "never" else: ty
       bind_pattern(~w, ~b, pattern: e.items.at(0), value: initial, ty: declared, mutable: mutable)
     return initial
-  var declared = if ty == "" then: initial.ty else: ty
+  var declared = if ty == "": initial.ty else: ty
   if base_name(ty) == "#fn" and base_name(initial.ty) == "#fn":
     let bound = row_spec(ty)
     let actual = row_spec(initial.ty)
@@ -532,7 +532,7 @@ fn loop_transfer(~w: World, ~b: Body, { e: Expr }) -> IR
     if b.boundary.loop:
       return operation("escape", span, ty: "never", labels: [expression_name(kind)])
     fail(~w.types, span, message: expression_name(kind) + " outside a loop")
-  let exit = if kind is ExprKind::Break then: InstructionKind::Break {} else: InstructionKind::Continue {}
+  let exit = if kind is ExprKind::Break: InstructionKind::Break {} else: InstructionKind::Continue {}
   ir(exit, span, ty: "never")
 
 // Pattern nodes and handler heads need their enclosing expression.

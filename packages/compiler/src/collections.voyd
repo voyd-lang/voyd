@@ -168,14 +168,14 @@ fn lookup(~s: Scope, node: IR, { binding: IR, branch: IR }) -> IR
   var p = Projection { slot: binding.slot, element, left: reads(s, binding.slot) - 1 }
   // Exhaustive matches can test the other variant on the else path,
   // regardless of whether Some or None occurs first.
-  let other = if missing then: some else: "None"
+  let other = if missing: some else: "None"
   var rest = branch.args.at(2)
   if rest.kind is InstructionKind::If and variant(rest.args.at(0), binding.slot) == other and
     rest.args.at(2).kind is InstructionKind::Unreachable:
     rest = rest.args.at(1)
     p.left -= 1
-  let success = if missing then: rest else: branch.args.at(1)
-  let fallback = if missing then: branch.args.at(1) else: rest
+  let success = if missing: rest else: branch.args.at(1)
+  let fallback = if missing: branch.args.at(1) else: rest
   let result = project(~p, success)
   if p.left != 0:
     return node
@@ -221,7 +221,7 @@ fn traversal(~s: Scope, node: IR, { binding: IR, loop: IR }) -> IR
     return node
   let source = cell.args.at(0).args.at(0)
   let range = source.kind is InstructionKind::Runtime and source.name == "range" and source.args.len() == 2
-  var element = if range then: type_args(source.ty)[0] ?? "" else: array_element(source.ty)
+  var element = if range: type_args(source.ty)[0] ?? "" else: array_element(source.ty)
   if range:
     if base_name(source.ty) != "Range" or not integer_type(element):
       return node
@@ -255,12 +255,12 @@ fn traversal(~s: Scope, node: IR, { binding: IR, loop: IR }) -> IR
   s.locals[item.slot - s.params] = element
   let span = loop.span
   var items = Array<IR>()
-  let first = if range then: source.args.at(0) else: operation("copy", span, ty: source.ty, args: [source])
+  let first = if range: source.args.at(0) else: operation("copy", span, ty: source.ty, args: [source])
   let owner = save(~s, ~items, value: first)
-  let end = if range then: source.args.at(1) else: operation("array_len", span, ty: "i32", args: [owner])
+  let end = if range: source.args.at(1) else: operation("array_len", span, ty: "i32", args: [owner])
   let limit = save(~s, ~items, value: end)
-  let cursor = if range then: owner else: save(~s, ~items, value: ir(InstructionKind::Literal {}, span, ty: "i32", name: "0"))
-  let load = if range then: cursor else: snapshot_item("array_item", span, element: element, args: [owner, cursor])
+  let cursor = if range: owner else: save(~s, ~items, value: ir(InstructionKind::Literal {}, span, ty: "i32", name: "0"))
+  let load = if range: cursor else: snapshot_item("array_item", span, element: element, args: [owner, cursor])
   let one = ir(InstructionKind::Literal {}, span, ty: cursor.ty, name: "1", bits: 1i64)
   var advance = set_slot(local_slot(cursor.slot), ir(InstructionKind::Binary {}, span, name: "wrapping_add", ty: cursor.ty, args: [cursor, one]))
   var condition = ir(InstructionKind::Binary {}, span, name: "<", ty: "bool", args: [cursor, limit])

@@ -23,7 +23,7 @@ impl Library for Paris
     books
 
 pub fn branch(paris: bool) -> Library
-  if paris then: Paris {} else: London {}
+  if paris: Paris {} else: London {}
 
 pub obj Loan { title: String, available: i32, remaining: i32 }
 pub obj Missing { id: i32 }

@@ -29,7 +29,7 @@ pub fn verify_effects(~w: World, verified: Array<Summary>) -> Array<Summary>
   // targets in the prefix are fixed. New witnesses or expanded handlers can
   // change previous calls, so recompute the full program in those cases.
   let scoped = w.prompts.len() > 0 or w.installations.len() > 0 or w.dispatches.len() > 0
-  let prior = if scoped then: Array<Summary>() else: verified
+  let prior = if scoped: Array<Summary>() else: verified
   var sources = Sources { edges: [], seeds: empty_seeds() }
   var active = Array<bool>()
   if not scoped and prior.is_empty():

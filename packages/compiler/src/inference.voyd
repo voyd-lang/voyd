@@ -61,7 +61,7 @@ pub fn infer(~bindings: Bindings, types: Types, {
     let source = describe(types, actual)
     for item in args:
       let label = field_key(item)
-      let key = if label.ends_with("?") then: part(label, start: 0, end: label.byte_len() - 1) else: label
+      let key = if label.ends_with("?"): part(label, start: 0, end: label.byte_len() - 1) else: label
       let index = field_index(source, decode_label(key))
       if index >= 0:
         let raw = after(item, label.byte_len() + 1)
@@ -74,7 +74,7 @@ pub fn infer(~bindings: Bindings, types: Types, {
     return
   if name == "#union":
     let source = describe(types, actual)
-    let choices = if source.kind is TypeKind::Union then: source.variants else: [actual]
+    let choices = if source.kind is TypeKind::Union: source.variants else: [actual]
     for item in args:
       infer_unique(~bindings, types, formal: item, choices: choices, generics: generics)
     return

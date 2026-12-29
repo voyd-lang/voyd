@@ -102,7 +102,7 @@ pub fn has_parameter(types: Types, id: String) -> bool
     return has_parameter(types, after(id, 1))
   for arg in arguments_of(types, id):
     let key = field_key(arg)
-    let ty = if key == "" then: arg else: after(arg, key.byte_len() + 1)
+    let ty = if key == "": arg else: after(arg, key.byte_len() + 1)
     if has_parameter(types, ty):
       return true
   false
@@ -172,7 +172,7 @@ fn resolve_type(~types: Types, raw: String, { module: String, span: Span, bindin
         label = part(label, start: 0, end: length - 1)
       fields.push(Field { name: decode_label(label), ty, optional, visible: true, doc: "" })
     else:
-      args.push(if label == "" then: ty else: label + ":" + ty)
+      args.push(if label == "": ty else: label + ":" + ty)
   if name == "#record":
     return structural(~types, fields)
   if name == "#fn":
@@ -225,9 +225,9 @@ pub fn qualified_variant(~types: Types, raw: String, {
   if not (d.kind is DeclKind::Alias) and not (d.kind is DeclKind::Union):
     return ""
   // Ordinary type and function names never need an argument list here.
-  let member = if imported then: leaf(path.key) else: base_name(leaf(raw))
+  let member = if imported: leaf(path.key) else: base_name(leaf(raw))
   let owner_args = type_args(qualifier)
-  let arguments = if owner_args.is_empty() then: type_args(raw) else: owner_args
+  let arguments = if owner_args.is_empty(): type_args(raw) else: owner_args
   if d.generics.names.len() != arguments.len():
     return ""
   var args = Array<String>()
@@ -247,7 +247,7 @@ pub fn qualified_variant(~types: Types, raw: String, {
 pub fn structural(~types: Types, fields: Array<Field>) -> String
   var members = Array<String>()
   for field in fields:
-    let marker = if field.optional then: "?:" else: ":"
+    let marker = if field.optional: "?:" else: ":"
     members.push(encode_label(field.name) + marker + field.ty)
   let id = applied("#record", members)
   if not types.table.contains(id):
@@ -263,7 +263,7 @@ pub fn resolve_row(~types: Types, names: Array<String>, {
     return ""
   var effects = Array<String>()
   for raw in names:
-    let ty = if raw == "#open" then: "open" else: type_for(~types, raw, module: module, span: span, bindings: bindings)
+    let ty = if raw == "#open": "open" else: type_for(~types, raw, module: module, span: span, bindings: bindings)
     if raw != "#open" and (not (describe(types, ty).kind is TypeKind::Trait) or base_name(ty) == "#intersection"):
       fail(~types, span, code: DiagnosticCode::Effect {}, message: "Effect row requires traits")
     if not has_name(effects, ty):
@@ -291,7 +291,7 @@ pub fn compound(~types: Types, name: String, { args: Array<String>, row: String 
     parts = []
     for arg in args:
       let nested = describe(types, arg)
-      let items = if nested.name == "#union" then: nested.variants else: [arg]
+      let items = if nested.name == "#union": nested.variants else: [arg]
       for member in items:
         if not has_name(parts, member):
           parts.push(member)
@@ -308,12 +308,12 @@ pub fn compound(~types: Types, name: String, { args: Array<String>, row: String 
     name == "#fn": TypeKind::Function {}
     name == "#intersection": TypeKind::Trait {}
     else: TypeKind::Union {}
-  let inputs = if kind is TypeKind::Union then: parts else: args
+  let inputs = if kind is TypeKind::Union: parts else: args
   var info = descriptor(id, kind: kind, name: name, args: inputs)
   if kind is TypeKind::Union:
     for arg in inputs:
       let nested = describe(types, arg)
-      let members = if nested.kind is TypeKind::Union then: nested.variants else: [arg]
+      let members = if nested.kind is TypeKind::Union: nested.variants else: [arg]
       for member in members:
         if not has_name(info.variants, member):
           info.variants.push(member)
@@ -421,7 +421,7 @@ pub fn instantiate(~types: Types, declaration: DeclarationId, { args: Array<Stri
   if kind is TypeKind::Trait and d.result != "":
     let parent_id = type_for(~types, d.result, module: d.module, span: span, bindings: bindings)
     let supertype = describe(types, parent_id)
-    info.parents = if supertype.name == "#intersection" then: supertype.args else: [parent_id]
+    info.parents = if supertype.name == "#intersection": supertype.args else: [parent_id]
     info.fields = supertype.fields
   if kind is TypeKind::Object:
     for field in d.params:

@@ -37,7 +37,7 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
     position += 1
   if (not (callee.kind is ExprKind::Name) and not dot) or (callee.kind is ExprKind::Name and binding(b, callee.name) >= 0):
     return indirect(~w, ~b, e: e, want: want)
-  var name = if dot then: leaf(callee.name) else: callee.name
+  var name = if dot: leaf(callee.name) else: callee.name
   if prefix(name, "__"):
     fail(~w.types, span, code: DiagnosticCode::Access {}, message: "Raw intrinsics are reserved for the trusted library")
     return dead(span)
@@ -66,12 +66,12 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
     if child != "" or (nominal >= 0 and w.types.graph.declarations.at(nominal).kind is DeclKind::Variant):
       return field_call(~w, ~b, e: e, want: want)
     let owner = parent(name)
-    let origin = if owner == "" then: -1 else: type_index(w.types.graph, resolve(w.types.graph, ModuleId { path: b.module }, name: base_name(owner)))
+    let origin = if owner == "": -1 else: type_index(w.types.graph, resolve(w.types.graph, ModuleId { path: b.module }, name: base_name(owner)))
     if owner != "" and (b.bindings.contains(owner) or origin >= 0):
       if
         origin >= 0 and type_args(owner).len() == 0 and w.types.graph.declarations.at(origin).generics.names.len() > 0:
           let base = nominal_key(w.types.graph, declaration_id(origin))
-          receiver = if base_name(want) == base then: want else: base
+          receiver = if base_name(want) == base: want else: base
         else:
           receiver = type_for(~w.types, owner, module: b.module, span: span, bindings: b.bindings)
       static = true
@@ -94,7 +94,7 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
         let decl = w.types.graph.declarations.at(nominal)
         let base = nominal_key(w.types.graph, declaration_id(nominal))
         if decl.generics.names.len() > 0 and type_args(name).len() == 0:
-          receiver = if base_name(want) == base then: want else: base
+          receiver = if base_name(want) == base: want else: base
         else:
           receiver = type_for(~w.types, name, module: b.module, span: span, bindings: b.bindings)
         name = "init"
@@ -140,7 +140,7 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
       return dead(span)
     if name == "init" and static and nominal_object(w.types, receiver):
       return field_call(~w, ~b, e: e, want: want)
-    let prefix_text = if receiver == "" then: "" else: type_text(receiver) + "."
+    let prefix_text = if receiver == "": "" else: type_text(receiver) + "."
     let symbol = resolve(w.types.graph, ModuleId { path: b.module }, name: name)
     let choices = named(w.types, b, name: name, receiver: receiver, static: static)
     let alias = w.types.graph.operations.contains(symbol.key)
@@ -163,16 +163,16 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
     while n < e.label_spans.len():
       let label = e.labels.at(n)
       if label != "" and not alias and not has_name(expected, label):
-        let help = if expected.is_empty() then: "This call takes positional arguments" else: "Available labels are " + join_text(expected, ", ")
+        let help = if expected.is_empty(): "This call takes positional arguments" else: "Available labels are " + join_text(expected, ", ")
         let message = "Unknown argument label " + label + " for " + name + ". " + help
         fail(~w.types, e.label_spans.at(n), code: DiagnosticCode::Overload {}, message: message)
         return dead(span)
       n += 1
     var arguments = Array<String>()
-    var j = if dot or request then: 1 else: 0
+    var j = if dot or request: 1 else: 0
     while j < hints.len():
       let label = labels.at(j)
-      let prefix = if label == "" then: "" else: label + ": "
+      let prefix = if label == "": "" else: label + ": "
       arguments.push(prefix + type_text(hints.at(j)))
       j += 1
     let target = prefix_text + name + "(" + join_text(arguments, ", ") + ")"

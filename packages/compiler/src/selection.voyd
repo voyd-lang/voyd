@@ -48,7 +48,7 @@ pub fn argument_hint(types: Types, body: Body, { value: Expr }) -> String
   if kind == ExprKind::Binary {} and has_name(["..", "..=", "..<"], value.name):
     let a = argument_hint(types, body, value: value.items.at(0))
     let b = argument_hint(types, body, value: value.items.at(1))
-    let ty = if a != "" then: a else: if b != "" then: b else: "i32"
+    let ty = if a != "": a else: if b != "": b else: "i32"
     return applied("Range", [ty])
   if kind == ExprKind::Binary {} and has_name(["+", "-", "*", "/", "%"], value.name):
     let left = argument_hint(types, body, value: value.items.at(0))
@@ -60,7 +60,7 @@ pub fn argument_hint(types: Types, body: Body, { value: Expr }) -> String
     for part in value.items:
       var ty = argument_hint(types, body, value: part)
       if ty == "" and part.kind is ExprKind::Number:
-        ty = if number_parts(part.name).whole then: "i32" else: "f64"
+        ty = if number_parts(part.name).whole: "i32" else: "f64"
       if ty == "":
         return ""
       args.push(ty)
@@ -161,7 +161,7 @@ pub fn potential(types: Types, declaration: DeclarationId, {
     for parent in parents(types, receiver):
       if base_name(parent) == id and (qualifier == "" or parent == qualifier):
         var bindings = bind_names(formal, type_args(parent))
-        bindings["$self"] = if self then: parent else: receiver
+        bindings["$self"] = if self: parent else: receiver
         choices.push(Receiver { bindings, rank: 110, trait_id: parent })
     // Derived Eq and Hash go through the requirement's real labels,
     // argument types and permissions, just like an explicit implementation.
@@ -230,7 +230,7 @@ pub fn potential(types: Types, declaration: DeclarationId, {
   if options.len() == 0 and static and type_args(receiver).len() == 0 and type_args(decl.owner).len() > 0:
     options.push(empty)
   for bindings in options:
-    var rank = if decl.trait_name == "" then: 100 else: if blanket then: 40 else: 70
+    var rank = if decl.trait_name == "": 100 else: if blanket: 40 else: 70
     if decl.module == module:
       rank += 20
     if not graph.trusted.contains(decl.module):
@@ -251,7 +251,7 @@ fn collect_evidence(~evidence: Array<Equation>, formal: String, { actual: String
     if inputs.len() == values.len() and (not (arg.kind is ExprKind::Tuple) or inputs.len() == arg.items.len()):
       var i = 0
       for input in inputs:
-        let item = if arg.kind is ExprKind::Tuple then: arg.items.at(i) else: arg
+        let item = if arg.kind is ExprKind::Tuple: arg.items.at(i) else: arg
         collect_evidence(~evidence, input, actual: values.at(i), arg: item)
         i += 1
     return
@@ -392,12 +392,12 @@ fn score(types: Types, decl: Decl, {
         rank += 2
       if not bindings.contains(formal):
         infer_from(~bindings, types, decl: decl, raw: formal, actual: ty)
-    let literal = if arg.kind is ExprKind::Unary and arg.name == "-" then: arg.items.at(0) else: arg
+    let literal = if arg.kind is ExprKind::Unary and arg.name == "-": arg.items.at(0) else: arg
     if literal.kind is ExprKind::Number and ty == "":
       let parts = number_parts(literal.name)
       if not parts.whole and integer_type(known):
         return missing_candidate()
-      if known == (if parts.whole then: "i32" else: "f64"):
+      if known == (if parts.whole: "i32" else: "f64"):
         rank += 3
       if numeric(known):
         rank += 1

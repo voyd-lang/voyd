@@ -25,7 +25,7 @@ use src::wasm::{
 }
 
 pub fn function_body(~em: Emitter, input: FunctionView, { index: i32, self_call: bool }) -> Bytes
-  let f = if em.meta.optimize then: cache_views(input) else: input
+  let f = if em.meta.optimize: cache_views(input) else: input
   em.locals = f.locals
   em.params = f.params.len()
   var out = ByteBuffer()
@@ -56,7 +56,7 @@ fn recursive(node: IR, index: i32, { tail: bool }) -> bool
   let kind = node.kind
   if tail and kind == InstructionKind::Call {} and node.slot == index and node.ty != "never":
     return true
-  let result = if tail and kind == InstructionKind::Block {} then: tail_index(node) else: -1
+  let result = if tail and kind == InstructionKind::Block {}: tail_index(node) else: -1
   var i = 0
   for arg in node.args:
     let forward = if
@@ -94,7 +94,7 @@ pub fn encode_body(locals: Array<String>, code: Bytes, { bytes: i32 = -1 }) -> B
       i += 1
     unsigned(~groups, i - start)
     // A void slot can occur in a staged list of default arguments.
-    groups.push(if ty == 64 then: 109 else: ty)
+    groups.push(if ty == 64: 109 else: ty)
     if ty == 99:
       assert(bytes >= 0)
       signed(~groups, to_i64(bytes))
@@ -106,7 +106,7 @@ pub fn encode_body(locals: Array<String>, code: Bytes, { bytes: i32 = -1 }) -> B
   body.as_bytes()
 
 fn local_type(ty: String) -> i32
-  if ty == "$byte_storage" then: 99 else: wasm_type(ty)
+  if ty == "$byte_storage": 99 else: wasm_type(ty)
 
 pub fn emit(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool = false }) -> void
   if em.diagnostics.len() > 0:
@@ -173,7 +173,7 @@ pub fn emit(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool 
       if has_value(input.ty):
         store(~out, value.slot)
     Block:
-      let result = if tail then: tail_index(value) else: -1
+      let result = if tail: tail_index(value) else: -1
       var i = 0
       for arg in args:
         i += 1
@@ -218,7 +218,7 @@ pub fn emit(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool 
         // parameter still occupies a position in the function signature.
         if arg.ty == "void":
           boxed(~out, em.runtime, ty: arg.ty)
-      let call = if tail and ty != "never" then: 18 else: 16
+      let call = if tail and ty != "never": 18 else: 16
       if call == 18 and em.recur == value.slot:
         // The operand stack stages all arguments, including every lane of
         // a reordered record. Replace parameters only once all have run.
@@ -273,7 +273,7 @@ pub fn emit(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool 
           value.name == "trunc": 4
           value.name == "nearest": 5
           else: 6
-        out.push((if ty == "f32" then: 139 else: 153) + offset)
+        out.push((if ty == "f32": 139 else: 153) + offset)
       if negate and (ty == "i32" or ty == "i64"):
         arithmetic(~em, ~out, value: value, ty: ty)
     Receiver: failed(~em, value.span, message: "Unresolved receiver")
@@ -288,7 +288,7 @@ fn conditional(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bo
   if lanes and value.types.len() > 1:
     signed(~out, to_i64(value.slot))
   else:
-    out.push(wasm_type(if lanes then: value.types.at(0) else: ty))
+    out.push(wasm_type(if lanes: value.types.at(0) else: ty))
   emit(~em, ~out, value: args.at(1), depth: depth + 1, tail: tail)
   out.push(5)
   emit(~em, ~out, value: args.at(2), depth: depth + 1, tail: tail)
@@ -301,10 +301,10 @@ fn literal(~em: Emitter, ~out: ByteBuffer, { value: IR }) -> void
   if ty == "void":
     return
   if ty == "bool":
-    constant(~out, if value.name == "true" then: 1 else: 0)
+    constant(~out, if value.name == "true": 1 else: 0)
     return
   if integer_type(ty):
-    out.push(if wasm_type(ty) == 127 then: 65 else: 66)
+    out.push(if wasm_type(ty) == 127: 65 else: 66)
     signed(~out, value.bits)
     return
   if ty == "String":
@@ -314,7 +314,7 @@ fn literal(~em: Emitter, ~out: ByteBuffer, { value: IR }) -> void
     helper(~out, em.runtime, name: rt_source_literal())
     return
   if ty == "f32" or ty == "f64":
-    out.push(if ty == "f32" then: 67 else: 68)
+    out.push(if ty == "f32": 67 else: 68)
     float_bytes(~out, value.bits, single: ty == "f32", negative: prefix(value.name, "-"))
     return
   failed(~em, value.span, message: "Unknown literal type " + ty)
@@ -339,7 +339,7 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
     return
   if op == "box_tag" or op == "unbox_tag":
     emit(~em, ~out, value: args.at(0), depth: depth)
-    helper(~out, rt, name: if op == "box_tag" then: rt_empty_variant() else: rt_type())
+    helper(~out, rt, name: if op == "box_tag": rt_empty_variant() else: rt_type())
     return
   if op == "record" and em.meta.optimize:
     let id = constructor(em.storage, value)
@@ -364,10 +364,10 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
     if em.meta.optimize and (left.kind is InstructionKind::Literal or
       right.kind is InstructionKind::Literal) and rt.symbols.contains(rt_key_same_literal()):
       if left.kind is InstructionKind::Literal and right.kind is InstructionKind::Literal:
-        constant(~out, if left.name == right.name then: 1 else: 0)
+        constant(~out, if left.name == right.name: 1 else: 0)
         return
-      let text = if right.kind is InstructionKind::Literal then: right.name else: left.name
-      emit(~em, ~out, value: if right.kind is InstructionKind::Literal then: left else: right, depth: depth)
+      let text = if right.kind is InstructionKind::Literal: right.name else: left.name
+      emit(~em, ~out, value: if right.kind is InstructionKind::Literal: left else: right, depth: depth)
       if text == "":
         helper(~out, rt, name: rt_byte_len())
         out.push(69)
@@ -384,7 +384,7 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
   if op == "trait_receiver":
     constant(~out, site(~em.meta, value))
     emit(~em, ~out, value: args.at(0), depth: depth)
-    constant(~out, if value.types.is_empty() then: 0 else: intern(~em.meta, value.types.at(0)))
+    constant(~out, if value.types.is_empty(): 0 else: intern(~em.meta, value.types.at(0)))
     mark(~em.locations, WasmOffset { index: out.len() }, span: value.span)
     helper(~out, rt, name: rt_trait_receiver())
     unbox(~out, rt, ty: ty)
@@ -406,7 +406,7 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
       helper(~out, rt, name: rt_read_i32())
       return
     boxed(~out, rt, ty: first.ty)
-    helper(~out, rt, name: if op == "cell" then: rt_cell() else: if op == "read" then: rt_read() else: rt_copy())
+    helper(~out, rt, name: if op == "cell": rt_cell() else: if op == "read": rt_read() else: rt_copy())
     unbox(~out, rt, ty: ty)
     return
   if op == "concat":
@@ -467,7 +467,7 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
       // One evaluation of the source supplies every tag in a subunion.
       var saved = -1
       if value.labels.len() > 1:
-        saved = temporary(~em, if op == "tag_is" then: "i32" else: "$ref")
+        saved = temporary(~em, if op == "tag_is": "i32" else: "$ref")
         opcode(~out, 34, operand: saved)
       var first = true
       for member in value.labels:
@@ -488,7 +488,7 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
     else:
       let id = intern(~em.meta, value.labels.at(0))
       constant(~out, id)
-      helper(~out, rt, name: if op == "lens" then: rt_field_lens() else: rt_field())
+      helper(~out, rt, name: if op == "lens": rt_field_lens() else: rt_field())
       unbox(~out, rt, ty: ty)
     return
   if collection(~em, ~out, value: value, depth: depth):

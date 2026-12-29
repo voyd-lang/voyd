@@ -41,7 +41,7 @@ fn collect(~flow: Flow, value: IR) -> void
     collect(~flow, child)
 
 fn join(a: i32, b: i32) -> i32
-  if a == b or b == 0 then: a else: if a == 0 then: b else: 3
+  if a == b or b == 0: a else: if a == 0: b else: 3
 
 fn expired(~types: Types, span: Span) -> void
   fail(~types, span, code: DiagnosticCode::Access {}, message: "A mutable operation argument cannot be accessed after resume")
@@ -70,7 +70,7 @@ fn walk(~types: Types, ~flow: Flow, { e: Expr, paths: i32, final: bool }) -> i32
     state = visit(~types, ~flow, e: e.items.at(0), paths: state, final: kind == ExprKind::Return {})
     if state != 0 and flow.mode is ContinuationMode::Tail:
       fail(~types, e.span, code: DiagnosticCode::Effect {}, message: "Cannot return without calling tail")
-    return if kind == ExprKind::Return {} then: 0 else: state
+    return if kind == ExprKind::Return {}: 0 else: state
   if kind == ExprKind::Break {}:
     flow.breaks = join(flow.breaks, state)
     return 0
@@ -83,7 +83,7 @@ fn walk(~types: Types, ~flow: Flow, { e: Expr, paths: i32, final: bool }) -> i32
     while i + 1 < e.items.len():
       let test = e.items.at(i)
       state = visit(~types, ~flow, e: test, paths: state)
-      let yes = if test.kind is ExprKind::Boolean and test.name == "false" then: 0 else: state
+      let yes = if test.kind is ExprKind::Boolean and test.name == "false": 0 else: state
       result = join(result, visit(~types, ~flow, e: e.items.at(i + 1), paths: yes, final: final))
       if test.kind is ExprKind::Boolean and test.name == "true":
         state = 0
@@ -161,7 +161,7 @@ fn walk(~types: Types, ~flow: Flow, { e: Expr, paths: i32, final: bool }) -> i32
       return 0
     if state >= 2:
       fail(~types, e.span, code: DiagnosticCode::Effect {}, message: "A continuation cannot resume twice")
-    return if state == 0 then: 0 else: 2
+    return if state == 0: 0 else: 2
   if kind == ExprKind::Binary {} and has_name(["and", "or", "??"], e.name):
     state = visit(~types, ~flow, e: e.items.at(0), paths: state)
     return join(state, visit(~types, ~flow, e: e.items.at(1), paths: state))

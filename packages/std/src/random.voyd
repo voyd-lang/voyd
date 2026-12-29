@@ -9,7 +9,7 @@ impl Generator
   fn init(seed: i32) -> Generator
     let period = 2147483646i64
     let offset = (seed.to_i64() - 1i64) % period
-    let normalized = if offset < 0i64 then: offset + period else: offset
+    let normalized = if offset < 0i64: offset + period else: offset
     Generator { state: normalized + 1i64 }
 
   /// Return the next integer from 1 through 2147483646 inclusive.

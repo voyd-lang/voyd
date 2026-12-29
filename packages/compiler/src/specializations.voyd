@@ -23,7 +23,7 @@ pub fn specialized<T>(cache: Specializations<T>, owner: DeclarationId, {
   if args.is_empty():
     return -1
   let first = names[args.at(0)] ?? -1
-  var pos = if first < 0 then: -1 else: cache.heads[first] ?? -1
+  var pos = if first < 0: -1 else: cache.heads[first] ?? -1
   while pos >= 0:
     let entry = cache.entries.at(pos)
     if entry.owner == owner.index and matches(entry.arguments, args, names: names):

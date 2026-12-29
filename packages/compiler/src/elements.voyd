@@ -89,7 +89,7 @@ fn attribute_label(key: String) -> String
 // bypasses @text, even if it is a string or number.
 fn text_child(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
   let contextual = e.kind is ExprKind::Call or e.kind is ExprKind::Record or returns_markup(e)
-  let hint = if contextual then: want else: ""
+  let hint = if contextual: want else: ""
   var value = check(~w, ~b, e: e, want: hint, hint_only: true)
   if value.ty == "never" or e.kind is ExprKind::Element or not w.types.diagnostics.is_empty():
     return value
@@ -124,7 +124,7 @@ fn builder(~types: Types, index: i32, { labels: Array<String>, span: Span }) -> 
   if not valid:
     fail(~types, span, code: DiagnosticCode::Overload {}, message: "Missing or unexpected argument to " + d.name)
   Candidate {
-    index: if valid then: index else: -1, score: 0, trait_id: "", ambiguous: false,
+    index: if valid: index else: -1, score: 0, trait_id: "", ambiguous: false,
     positions, bindings: Dict<String, String>()
   }
 
@@ -152,7 +152,7 @@ fn returns_markup(e: Expr) -> bool
   if kind == ExprKind::Try {} or kind == ExprKind::Finally {}:
     return returns_markup(e.items.at(0))
   if kind == ExprKind::Match {} or kind == ExprKind::If {}:
-    var i = if kind == ExprKind::Match {} then: 2 else: 1
+    var i = if kind == ExprKind::Match {}: 2 else: 1
     while i < n:
       if returns_markup(e.items.at(i)):
         return true
@@ -202,7 +202,7 @@ fn constructor(~types: Types, module: String, { tag: String, text: bool, span: S
   else:
     // The local spelling includes aliases and excludes private imports.
     let component = component_name(tag)
-    let name = if component then: tag else: html_builder(tag)
+    let name = if component: tag else: html_builder(tag)
     let key = resolve(g, ModuleId { path: module }, name: name)
     for index in declarations(g, key):
       let d = g.declarations.at(index)
@@ -215,7 +215,7 @@ fn constructor(~types: Types, module: String, { tag: String, text: bool, span: S
         matches.push(index)
   if matches.len() == 1:
     return matches.at(0)
-  let label = if text then: "@text" else: tag
+  let label = if text: "@text" else: tag
   if
     matches.len() > 1:
       fail(~types, span, code: DiagnosticCode::Overload {}, message: "Ambiguous markup constructor for " + label)

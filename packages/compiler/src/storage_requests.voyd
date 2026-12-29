@@ -56,7 +56,7 @@ fn replacements(w: World, b: Body, { choice: Clause, answer: String }) -> Array<
   scope.flow.preview = true
   let op = describe_operation(~trial, choice.index, trait_id: choice.trait_id, bindings: choice.bindings, span: arm.span)
   let spec = RequestSpec { operation: op, index: choice.index, trait_id: choice.trait_id, bindings: choice.bindings }
-  let result = if answer == "" then: op.result else: answer
+  let result = if answer == "": op.result else: answer
   let value = clause(~trial, ~scope, arm: arm, spec: spec, answer: result)
   if trial.types.diagnostics.len() > 0:
     return possible

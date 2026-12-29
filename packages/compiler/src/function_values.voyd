@@ -36,9 +36,9 @@ pub fn function_value(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
     receiver = type_for(~w.types, owner, module: b.module, span: e.span, bindings: b.bindings)
     name = leaf(name)
   let key = resolve(graph, ModuleId { path: b.module }, name: base_name(name))
-  let ids = if static then: graph.methods[base_name(name)] ?? Array<i32>() else: declarations(graph, key)
+  let ids = if static: graph.methods[base_name(name)] ?? Array<i32>() else: declarations(graph, key)
   let explicit = type_arguments(~w.types, b, raw: name, span: e.span)
-  let expected = if base_name(want) == "#fn" then: type_args(want) else: Array<String>()
+  let expected = if base_name(want) == "#fn": type_args(want) else: Array<String>()
   var id = -1
   var best = -1
   var selected = Dict<String, String>()
@@ -59,7 +59,7 @@ pub fn function_value(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
       var bindings = option.bindings
       bindings.remove("$self")
       let names = decl.generics.names
-      var score = if names.len() == 0 then: 2 else: 1
+      var score = if names.len() == 0: 2 else: 1
       let bound = b.bindings["$bound:" + receiver] ?? ""
       if static and bound != "":
         let trait_id = option.trait_id
@@ -195,12 +195,12 @@ pub fn indirect(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
     while pos + 1 < info.args.len():
       let raw = info.args.at(pos)
       let label = field_key(raw)
-      let formal = if label == "" then: raw else: after(raw, label.byte_len() + 1)
+      let formal = if label == "": raw else: after(raw, label.byte_len() + 1)
       let key = "$input" + decimal(pos)
       var p = parameter(key, e.span, ty: key, mutable: prefix(formal, "~"))
       p.optional = prefix(formal, "?")
       p.label = decode_label(label)
-      bindings[key] = if p.mutable or p.optional then: after(formal, 1) else: formal
+      bindings[key] = if p.mutable or p.optional: after(formal, 1) else: formal
       decl.params.push(p)
       pos += 1
   var positions = bind_arguments(decl, e.labels)

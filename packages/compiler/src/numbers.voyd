@@ -10,7 +10,7 @@ pub obj NumberParts { ty: String, text: String, whole: bool, based: bool }
 
 pub fn number_parts(raw: String) -> NumberParts
   let data = raw.to_bytes()
-  let start = if data.at(0) == 45 then: 1 else: 0
+  let start = if data.at(0) == 45: 1 else: 0
   let unsigned_text = after(raw, start)
   let hex = prefix(unsigned_text, "0x") or prefix(unsigned_text, "0X")
   let based = hex or prefix(unsigned_text, "0b") or prefix(unsigned_text, "0B")
@@ -41,7 +41,7 @@ pub fn integer(raw: String, { unsigned_width: i32 = 0 }) -> Integer
   if data.len() == 0:
     return bad
   let negative = data.at(0) == 45
-  var pos = if negative then: 1 else: 0
+  var pos = if negative: 1 else: 0
   var base = 10i64
   if pos + 1 < data.len() and data.at(pos) == 48:
     let c = data.at(pos + 1)
@@ -57,7 +57,7 @@ pub fn integer(raw: String, { unsigned_width: i32 = 0 }) -> Integer
     if negative:
       return bad
     let radix = to_u64(base)
-    let limit = if unsigned_width == 32 then: 0xffffffffu64 else: 0xffffffffffffffffu64
+    let limit = if unsigned_width == 32: 0xffffffffu64 else: 0xffffffffffffffffu64
     let cutoff = limit / radix
     let last = limit % radix
     var value = 0u64
@@ -72,9 +72,9 @@ pub fn integer(raw: String, { unsigned_width: i32 = 0 }) -> Integer
       pos += 1
     // Wasm constant immediates always use signed LEB128. Sign-extend
     // a 32-bit word before placing it in the common i64 literal slot.
-    let bits = if unsigned_width == 32 then: to_i64(bits_i32(to_u32(value))) else: bits_i64(value)
+    let bits = if unsigned_width == 32: to_i64(bits_i32(to_u32(value))) else: bits_i64(value)
     return Integer { value: bits, ok: true }
-  let limit = if negative then: -9223372036854775808i64 else: -9223372036854775807i64
+  let limit = if negative: -9223372036854775808i64 else: -9223372036854775807i64
   var value = 0i64
   while pos < data.len():
     let digit = to_i64(digit_value(data.at(pos)))
@@ -85,7 +85,7 @@ pub fn integer(raw: String, { unsigned_width: i32 = 0 }) -> Integer
       return bad
     value -= digit
     pos += 1
-  Integer { value: if negative then: value else: -value, ok: true }
+  Integer { value: if negative: value else: -value, ok: true }
 
 pub fn number_value(~types: Types, raw: String, { span: Span, want: String }) -> IR
   let parts = number_parts(raw)
@@ -93,10 +93,10 @@ pub fn number_value(~types: Types, raw: String, { span: Span, want: String }) ->
   if ty == "" and numeric(want) and (parts.whole or want == "f32" or want == "f64"):
     ty = want
   if ty == "":
-    ty = if parts.whole then: "i32" else: "f64"
+    ty = if parts.whole: "i32" else: "f64"
   var bits = 0i64
   if integer_type(ty):
-    let width = if ty == "u32" then: 32 else: if ty == "u64" then: 64 else: 0
+    let width = if ty == "u32": 32 else: if ty == "u64": 64 else: 0
     let parsed = integer(parts.text, unsigned_width: width)
     if not parts.whole:
       fail(~types, span, message: "Fractional value cannot be used as " + ty)

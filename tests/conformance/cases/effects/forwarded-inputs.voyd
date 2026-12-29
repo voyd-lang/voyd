@@ -14,7 +14,7 @@ fn wrap(x: fn() -> i32) -> fn() -> i32
 pub fn pick(input: { work: fn() -> i32 }, pair: (fn() -> i32, bool)) -> i32
   let { work } = input
   let (other, second) = pair
-  let f = if second then: other else: work
+  let f = if second: other else: work
   let forwarded = wrap(keep(f))
   forwarded()
 
