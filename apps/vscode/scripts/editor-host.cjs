@@ -44,6 +44,7 @@ async function checkExtension() {
     realpathSync(join(dirname(report), "extensions")),
   );
   if (!workspace.isTrusted) {
+    await checkPaste();
     const config = workspace.getConfiguration("editor", doc);
     assert.equal(config.get("tabSize"), 2);
     assert.deepEqual(languages.getDiagnostics(uri), []);
@@ -164,4 +165,45 @@ async function until(description, inspect) {
     await delay(75);
   }
   throw new Error("Timed out waiting for " + description);
+}
+
+async function checkPaste() {
+  const { commands, env, workspace, window, Selection } = vscode;
+  const source =
+    "      if ready:\n        run()\n\n      finish()\n      reset()";
+  const doc = await workspace.openTextDocument({
+    language: "voyd",
+    content: source + "\n  ",
+  });
+  const editor = await window.showTextDocument(doc);
+  const config = workspace.getConfiguration("voyd", doc);
+  assert.equal(config.get("paste.adjustIndentation"), true);
+  const original = await env.clipboard.readText();
+  const paste = async (expected) => {
+    editor.selection = new Selection(5, 2, 5, 2);
+    await commands.executeCommand("editor.action.clipboardPasteAction");
+    await until("paste", () => doc.lineCount > 6);
+    assert.equal(doc.getText(), source + "\n  " + expected);
+    await commands.executeCommand("undo");
+    await until("undo paste", () => doc.lineCount === 6);
+  };
+  try {
+    editor.selection = new Selection(0, 6, 4, 13);
+    await commands.executeCommand("editor.action.clipboardCopyAction");
+    assert.equal(await env.clipboard.readText(), source.slice(6));
+    await paste("if ready:\n    run()\n\n  finish()\n  reset()");
+    await env.clipboard.writeText(source);
+    await paste("if ready:\n    run()\n\n  finish()\n  reset()");
+    await env.clipboard.writeText("finish()\n      reset()");
+    await paste("finish()\n  reset()");
+    const ambiguous = "run()\n        finish()";
+    await env.clipboard.writeText(ambiguous);
+    await paste(ambiguous);
+    await config.update("paste.adjustIndentation", false, true);
+    await env.clipboard.writeText(source);
+    await paste(source);
+  } finally {
+    await env.clipboard.writeText(original);
+    await config.update("paste.adjustIndentation", undefined, true);
+  }
 }
