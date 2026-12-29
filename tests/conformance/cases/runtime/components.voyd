@@ -49,7 +49,7 @@ fn file(post: Post) = "index.html"
 fn Home({ posts: Array<Post> })
   <main>
     <small>A coastal journal</small>
-    <ul>{fragment(posts.map((post) => <li><a href={post.file()}>{post.title}</a></li>))}</ul>
+    <ul>{posts.map((post) => <li><a href={post.file()}>{post.title}</a></li>)}</ul>
   </main>
 
 fn Save() = <button on_click={() => post<i32>(42)}>Save</button>
@@ -104,3 +104,15 @@ pub fn static_rendering(): () -> bool
     Err: false
     Ok { value }:
       value == "<!doctype html><html lang=\"en\"><head><title>A &amp; B</title></head><body><article><a href=\"/\">Notes</a><h1>Hello</h1></article><button>Save</button></body></html>"
+
+pub fn array_children() -> bool
+  let posts = [Post { title: "Ada" }, Post { title: "Ed" }]
+  let first: Array<Html> = [<li>First</li>]
+  let empty: Array<Html> = []
+  let list: Html =
+    <ul>{first}{posts.map((post) => <li>{post.title}</li>)}{empty}{[]}<li>Last</li></ul>
+  let expected = "<ul><li>First</li><li>Ada</li><li>Ed</li><li>Last</li></ul>"
+  assert(render_static(list) == Ok { value: expected })
+  match list
+    Html::Element { children }: children.len() == 5 and children.at(1) is Html::Fragment
+    else: false

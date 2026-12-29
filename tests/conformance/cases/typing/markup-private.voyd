@@ -1,0 +1,6 @@
+@markup()
+mod tones
+  pub fn child(value: String) -> String = value
+  fn quiet() -> String = "quiet"
+
+pub fn main() -> String = <quiet />

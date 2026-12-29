@@ -12,6 +12,8 @@ export type Analysis = Readonly<{
   /** Explicit imports. A scope with a prelude additionally sees the
    * exports of std::prelude, unless shadowed by its own bindings. */
   imports: readonly Import[];
+  /** Visible markup constructors, including each provider overload. */
+  markup: readonly Import[];
   exports: Readonly<Record<string, readonly Binding[]>>;
   /** Present only if the checker reached the requested receiver. */
   members?: readonly ReceiverMember[];

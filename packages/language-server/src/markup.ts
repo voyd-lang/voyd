@@ -1,18 +1,13 @@
-import { parse, type Definition, type Span } from "@voyd-lang/sdk/analysis";
+import { parse, type Span } from "@voyd-lang/sdk/analysis";
 import {
   CompletionItemKind as Kind,
   type CompletionItem,
   type Range,
 } from "vscode-languageserver/node";
 import type { TextDocument } from "vscode-languageserver-textdocument";
-import { declarationAt, sourceText, type Declaration } from "./declarations.js";
-import type { ProjectAnalysis } from "./project.js";
+import { declarationAt, sourceText } from "./declarations.js";
+import { definitionFor, type ProjectAnalysis } from "./project.js";
 
-type Binding = { name: string; definition: Definition };
-type Element = {
-  fn: Declaration;
-  definition: Definition;
-};
 type Markup = {
   start: number;
   prefix: string;
@@ -72,7 +67,7 @@ export function markupAt(
 
 export function markupCompletions(
   analysis: ProjectAnalysis,
-  definitions: Binding[],
+  scope: Span | undefined,
   markup: Markup,
 ): CompletionItem[] {
   if (markup.parent) {
@@ -86,13 +81,17 @@ export function markupCompletions(
         ]
       : [];
   }
-  const elements = visibleElements(analysis, definitions);
+  const seen = new Set<string>();
   const result: CompletionItem[] = [];
-  for (const [tag, element] of elements) {
-    if (!element) continue;
-    const { definition, fn } = element;
+  for (const item of analysis.markup) {
+    if (item.scope !== scope) continue;
+    const tag = item.name;
+    const definition = definitionFor(analysis, item.definition);
+    const fn = declarationAt(analysis, item.definition);
+    if (!definition || fn?.kind !== "fn") continue;
     if (!markup.tag) {
-      if (!tag.startsWith(markup.prefix)) continue;
+      if (!tag.startsWith(markup.prefix) || seen.has(tag)) continue;
+      seen.add(tag);
       result.push({
         label: tag,
         kind: Kind.Class,
@@ -103,6 +102,13 @@ export function markupCompletions(
       continue;
     }
     if (markup.tag !== tag) continue;
+    if (
+      markup.supplied &&
+      [...markup.supplied].some(
+        (key) => !fn.params.some((param) => param.label === key),
+      )
+    )
+      continue;
     for (const param of fn.params) {
       const label = param.label;
       if (!label || label === "children" || markup.supplied?.has(label))
@@ -110,7 +116,8 @@ export function markupCompletions(
       const name = markup.prefix.includes("-")
         ? label.replaceAll("_", "-")
         : label;
-      if (!name.startsWith(markup.prefix)) continue;
+      if (!name.startsWith(markup.prefix) || seen.has(name)) continue;
+      seen.add(name);
       result.push({
         label: name,
         kind: Kind.Property,
@@ -121,37 +128,6 @@ export function markupCompletions(
     }
   }
   return result;
-}
-
-// Distinct constructors for the same tag are ambiguous. Aliases of a single
-// declaration still identify that constructor.
-function visibleElements(analysis: ProjectAnalysis, definitions: Binding[]) {
-  const elements = new Map<string, Element | null>();
-  for (const { name: binding, definition } of definitions) {
-    if (definition.kind !== "function") continue;
-    const fn = declarationAt(analysis, definition.span);
-    if (fn?.kind !== "fn") continue;
-    if (!fn.element) continue;
-    const tags = new Set<string>();
-    if (fn.element !== fn.name && binding === fn.name) tags.add(fn.element);
-    if (/^\p{Lu}/u.test(binding) && !binding.includes("_")) tags.add(binding);
-    for (const name of tags) {
-      const previous = elements.get(name);
-      if (previous === undefined) elements.set(name, { fn, definition });
-      else if (
-        previous &&
-        previous.fn.element === fn.element &&
-        fn.element !== fn.name &&
-        previous.fn.span.file === fn.span.file
-      ) {
-        // Standard tags expose both a plain tree and a superset with typed
-        // handlers. Offer all labels once when the user starts the tag.
-        if (fn.params.length > previous.fn.params.length)
-          elements.set(name, { fn, definition });
-      } else if (previous?.fn !== fn) elements.set(name, null);
-    }
-  }
-  return elements;
 }
 
 function closingTag(doc: TextDocument, start: number) {

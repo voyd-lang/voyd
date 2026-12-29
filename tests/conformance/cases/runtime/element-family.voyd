@@ -1,7 +1,9 @@
-obj Piece<Destination> { label: String }
+pub obj Piece<Destination> { label: String }
 
-@text()
-fn text<T>(label: String) -> Piece<T> = Piece<T> { label }
+@markup()
+mod notation
+  use super::Piece
+  pub fn child<T>(label: String) -> Piece<T> = Piece<T> { label }
 
 fn Box<A>({ children: Array<Piece<A>> }) -> Piece<A>
   children.at(0)

@@ -38,11 +38,11 @@ export function completionsAtPosition(
     return [];
   const { analysis, file, offset, receiver, operator, prefix } = context;
   const scope = moduleScope(analysis.modules[file], file, offset);
+  if (context.markup) return markupCompletions(analysis, scope, context.markup);
   const names =
     operator === "." || operator === "?."
       ? []
       : visibleBindings(context, scope);
-  if (context.markup) return markupCompletions(analysis, names, context.markup);
   const candidates = operator
     ? memberCompletions(context, names, scope)
     : [...names.map(completion), ...keywords.map(keyword)];

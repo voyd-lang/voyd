@@ -65,7 +65,7 @@ export function completionContext({
       ? { ...context, analysis: analysis.withSources(new Map(), memberAt) }
       : context;
 
-  // Pick a parseable edit before doing semantic work. Incomplete HTML and a
+  // Pick a parseable edit before doing semantic work. Incomplete markup and a
   // partially typed handler clause may have several open delimiters at once.
   const end =
     offset + /^[\p{ID_Continue}_]*/u.exec(source.slice(offset))![0].length;

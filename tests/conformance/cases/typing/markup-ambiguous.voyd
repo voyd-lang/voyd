@@ -1,0 +1,15 @@
+mod first
+  @markup()
+  pub mod a
+    pub fn child(value: String) -> String = value
+    pub fn line() -> String = "first"
+
+mod second
+  @markup()
+  pub mod b
+    pub fn child(value: String) -> String = value
+
+use self::first::all
+use self::second::all
+
+pub fn main() -> String = <line />

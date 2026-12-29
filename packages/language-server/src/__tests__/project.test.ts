@@ -597,12 +597,16 @@ describe("Voyd editor analysis", () => {
 
   it("offers only visible element builders and their unsupplied attribute labels", () => {
     const start =
-      "use src::model::Badge as Tile\nuse std::vx::Html\nfn card() -> Html = ";
+      "use src::model::Badge as Tile\nuse std::vx::{ Html, markup }\nfn card() -> Html = ";
     const items = (tail: string) => {
       const code = start + tail;
       return completionsAtPosition(project(code).at(code.length));
     };
-    expect(items("<").map((item) => item.label)).toEqual(["Tile"]);
+    expect(
+      items("<")
+        .map((item) => item.label)
+        .filter((name) => /^[A-Z]/.test(name)),
+    ).toEqual(["Tile"]);
     expect(items('<Tile mood="ready" ').map((item) => item.label)).toEqual([
       "aria_label",
     ]);
@@ -610,15 +614,57 @@ describe("Voyd editor analysis", () => {
     expect(suggested).toMatchObject([
       { label: "aria-label", textEdit: { newText: "aria-label" } },
     ]);
-    const code = start + '<Tile mood="ready" />';
+    const code = start + '<Tile mood="ready" aria-label="label" />';
     const { analysis, at } = project(code);
     expect(analysis.diagnostics).toEqual([]);
     expect(definitionsAtPosition(at(code.lastIndexOf("Tile")))[0]?.uri).toBe(
       toFileUri(model),
     );
+    expect(
+      hoverAtPosition(at(code.indexOf("aria-label")))?.contents,
+    ).toMatchObject({
+      value: expect.stringContaining("aria_label"),
+    });
     expect(hoverAtPosition(at(code.indexOf("mood")))?.contents).toMatchObject({
       value: expect.stringContaining("mood: String"),
     });
+  });
+
+  it("resolves an imported provider and its re-exported tags without VX", () => {
+    const start = [
+      "mod drawing",
+      "  pub obj Mark { size: i32 }",
+      "  pub fn stamp({ radius: i32 }) -> Mark = Mark { size: radius }",
+      "  @markup()",
+      "  pub mod shapes",
+      "    use super::Mark",
+      "    pub use super::stamp as dot",
+      "    pub fn child(value: String) -> Mark = Mark { size: 0 }",
+      "    fn hidden() -> Mark = Mark { size: 1 }",
+      "use self::drawing::shapes as symbols",
+      "fn sketch() = ",
+    ].join("\n");
+    const labels = (tail: string) => {
+      const code = start + tail;
+      return completionsAtPosition(project(code).at(code.length)).map(
+        (item) => item.label,
+      );
+    };
+    expect(labels("<")).toEqual(["dot"]);
+    expect(labels("<dot ")).toEqual(["radius"]);
+    const code = start + "<dot radius={4} />";
+    const { analysis, at, doc } = project(code);
+    expect(analysis.diagnostics).toEqual([]);
+    const tag = at(code.lastIndexOf("dot"));
+    expect(definitionsAtPosition(tag)[0]?.range.start).toEqual(
+      doc.positionAt(code.indexOf("stamp")),
+    );
+    expect(hoverAtPosition(tag)?.contents).toMatchObject({
+      value: expect.stringContaining("stamp"),
+    });
+    expect(
+      definitionsAtPosition(at(code.lastIndexOf("radius")))[0]?.range.start,
+    ).toEqual(doc.positionAt(code.indexOf("radius")));
   });
 
   it("offers document constructors and validates their head attributes", () => {

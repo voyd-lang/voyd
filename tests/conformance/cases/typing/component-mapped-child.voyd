@@ -6,5 +6,5 @@ obj Post { author: Author }
 fn Home({ posts: Array<Post> })
   <main>
     <small>A coastal journal</small>
-    <ul>{fragment(posts.map((post) => <li>By {post.author}</li>))}</ul>
+    <ul>{posts.map((post) => <li>By {post.author}</li>)}</ul>
   </main>

@@ -63,6 +63,8 @@ pub fn update(model: Model, message: Msg) -> Model
     Cancel: { title: "Cancelled", saving: false }
 ```
 
+An embedded string becomes escaped text. Numbers and Booleans can also appear as text. VX passes an embedded `Html` through and groups an array such as `{items}` with `fragment(items)`.
+
 Use `portable::plain<M>` for markup with no listeners. `portable::on<M>` attaches a data message to one element. `portable::node<M>` fills an empty element with portable children. `portable::snapshot(tree)` produces a static copy of any `Html` tree, omitting callbacks without running them.
 
 ## Components
@@ -83,7 +85,7 @@ The equivalent direct call is `PageHeader(title: title)`. The editor follows a t
 
 Export a component with `pub` and import it by name, by wildcard or with an UpperCamelCase alias. Only the imported spelling is in scope. Methods and private functions in other modules stay out of the search. Two eligible declarations for one tag are ambiguous before the compiler checks props. Use distinct import aliases to choose between them.
 
-To migrate, remove `@element(name: "...")` and give the function and tag the same UpperCamelCase name. Custom lowercase, hyphenated and namespaced tag mappings are gone. Standard HTML tags keep their lowercase spelling. For direct calls and selective imports, change `vx_article` to `HtmlArticle`, `vx_h1` to `HtmlH1`, and so on. The Markdown component is now imported with `use pkg::markdown::Markdown`. The `@text()` conversion hook remains available.
+Import `std::vx::all` for the VX provider or select `std::vx::markup` alongside the names you need. The provider exports the lowercase tags, including document tags. Components use their visible UpperCamelCase names.
 
 ## Static HTML from Voyd
 
@@ -152,26 +154,7 @@ Treat messages received by a server as untrusted data. Validate them at the endp
 
 ## Defining an independent element library
 
-For an independent library, declare an UpperCamelCase function that returns the same type as an `@text()` function in its module. Attributes become labeled arguments in source order, with hyphens mapped to underscores. To allow child content, include a labeled `children: Array<T>` parameter. Omitting that parameter forbids child content. The visible `@text()` function handles values that need conversion to the child type. These functions participate in normal visibility, type and effect checks.
-
-```voyd
-pub obj Piece { label: String, action: i32 }
-
-@text()
-fn phrase(value: String) -> Piece
-  Piece { label: value, action: 0 }
-
-fn Action({ on_click: i32, children: Array<Piece> }) -> Piece
-  var label = ""
-  for child in children:
-    label = label + child.label
-  Piece { label, action: on_click }
-
-pub fn main() -> Piece
-  <Action on_click={7}>Step {2}</Action>
-```
-
-This module returns a `Piece` with label `Step 2` and action `7`. It has no dependency on VX or a DOM renderer.
+See [Markup providers](../reference/docs/language.md#markup-providers) for a complete example without VX. Replace `@text()` with an `@markup()` module that exports your text function as `child`. Add overloads for other accepted values. For example, VX exports `fragment` as `child` to handle arrays.
 
 ## Verification
 
