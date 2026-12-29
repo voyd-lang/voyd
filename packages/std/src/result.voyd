@@ -12,6 +12,13 @@ pub obj Err<E> { error: E }
 /// Either a successful value or a recoverable error.
 pub type Result<T, E> = Ok<T> | Err<E>
 
+/// Return the value on success or the supplied fallback on failure.
+/// The fallback is evaluated even on success. Use `input ?? fallback` for lazy evaluation.
+pub fn unwrap_or<T, E>(input: Result<T, E>, fallback: T) -> T
+  match input
+    Ok { value }: value
+    Err: fallback
+
 /// Transform a successful outcome while preserving the original failure.
 pub fn map<T, E, U>(input: Result<T, E>, transform: fn(T) -> U): (open) -> Result<U, E>
   let value = input?
