@@ -525,13 +525,15 @@ test "profile"
 
 ### Providing a fallback
 
-Use `??` to supply a value when the optional is empty. The right operand runs only for `None`.
+Use `??` to supply a fallback for an `Optional<T>` or a `Result<T, E>`. Voyd evaluates the left operand once. `Some` and `Ok` yield their value. Only `None` and `Err` evaluate the right operand, which must supply a `T`.
 
 <!-- example: optional.voyd#fallback -->
 ```voyd
 let nickname = Profile {}.nickname
 let shown = nickname ?? "guest"
 ```
+
+For example, `percentage(120) ?? 0` gives `0` and discards the error. Use `match` if you need the reason for failure. With `use std::result::unwrap_or`, you can also write `percentage(120).unwrap_or(0)`. As with any function call, Voyd evaluates the argument even on success.
 
 ### Optional chaining
 
@@ -554,6 +556,7 @@ Here the profile exists but its nickname is absent, so `display` is `"guest"`. A
 | `nickname?: String` | The field or parameter can be omitted. |
 | `profile?.nickname` | Read the field only if the profile exists. |
 | `nickname ?? "guest"` | Supply a fallback if the nickname is absent. |
+| `percentage(n) ?? 0` | Use the percentage on success or zero on failure. |
 | `profile?` | Unwrap the profile or [return early](#propagating-absence-and-errors) with `None`. |
 
 ### Panics

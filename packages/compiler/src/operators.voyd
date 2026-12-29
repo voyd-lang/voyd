@@ -110,13 +110,14 @@ pub fn binary(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
   if op == "??":
     let source = check(~w, ~b, e: a)
     let info = describe(w.types, source.ty)
-    if base_name(info.id) != "Optional" or info.args.len() == 0:
-      fail(~w.types, e.span, message: "Expected an Optional for ??")
+    let family = base_name(info.id)
+    if family != "Optional" and family != "Result":
+      fail(~w.types, e.span, message: "Expected an Optional or Result for ??")
       return dead(e.span)
     let ty = info.args.at(0)
     var items = Array<IR>()
     let stored = save(~b, ~items, value: source)
-    let missing = operation("is", a.span, ty: "bool", args: [stored], labels: ["None"])
+    let missing = operation("is", a.span, ty: "bool", args: [stored], labels: [info.variants.at(1)])
     let fallback = check(~w, ~b, e: c, want: ty)
     let present = project(stored, "value", ty: ty, span: a.span)
     items.push(select(missing, e.span, yes: fallback, no: present, ty: ty))

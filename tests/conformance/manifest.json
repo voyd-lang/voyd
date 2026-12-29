@@ -2988,13 +2988,13 @@
       "cases": [
         {
           "id": "modules.shadowed-optional.rejected",
-          "title": "the fallback operator requires the standard Optional type",
+          "title": "the fallback operator rejects a locally defined Optional",
           "expect": {
             "kind": "diagnostic",
             "code": "type",
             "at": "item ?? 42",
             "exact": true,
-            "mentions": ["Optional"]
+            "mentions": ["Optional", "Result"]
           }
         }
       ]
@@ -3233,6 +3233,15 @@
           "expect": {
             "kind": "equals",
             "value": 122
+          }
+        },
+        {
+          "id": "runtime.calls.result-fallback",
+          "title": "?? evaluates a Result once and evaluates its contextually typed fallback only on Err",
+          "entryName": "result_fallback",
+          "expect": {
+            "kind": "equals",
+            "value": 42
           }
         },
         {
