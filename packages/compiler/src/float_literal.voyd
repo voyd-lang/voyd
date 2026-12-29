@@ -17,19 +17,19 @@ pub fn float_bits(text: String, { narrow: bool }) -> i64
   // carries the implicit leading bit (and any rounding) into the exponent.
   let hidden = shift_left(1i64, 52)
   let significand = bit_or(hidden, bit_and(bits, hidden - 1i64))
-  let extra = if power < -126 then: -126 - power else: 0
+  let extra = if power < -126: -126 - power else: 0
   let shift = 52 - 23 + extra
-  let exponent = if power < -126 then: 0 else: power + 126
+  let exponent = if power < -126: 0 else: power + 126
   var value = shift_left(to_i64(exponent), 23) + shift_right_logical(significand, shift)
   let remainder = bit_and(significand, shift_left(1i64, shift) - 1i64)
   let half = shift_left(1i64, shift - 1)
   if remainder > half or (remainder == half and bit_and(value, 1i64) == 1i64):
     value += 1i64
-  if value >= 0x7f800000i64 then: -1i64 else: value
+  if value >= 0x7f800000i64: -1i64 else: value
 
 fn binary64(text: String) -> i64
   let data = text.to_bytes()
-  var i = if prefix(text, "-") then: 1 else: 0
+  var i = if prefix(text, "-"): 1 else: 0
   var radix = 10
   if i + 1 < data.len() and data.at(i) == 48:
     let c = data.at(i + 1)
@@ -96,7 +96,7 @@ fn exponent(data: Bytes, from: i32) -> i32
     if value <= 100000000:
       value = value * 10 + data.at(i) - 48
     i += 1
-  if negative then: -value else: value
+  if negative: -value else: value
 
 fn rounded(~n: Array<i32>, ~d: Array<i32>, { sticky: bool }) -> i64
   var power = 0
@@ -123,7 +123,7 @@ fn rounded(~n: Array<i32>, ~d: Array<i32>, { sticky: bool }) -> i64
     value += 1i64
   // The leading bit contributes one to the biased exponent.
   let bits = shift_left(to_i64(power + 1022), 52) + value
-  if bits >= 0x7ff0000000000000i64 then: -1i64 else: bits
+  if bits >= 0x7ff0000000000000i64: -1i64 else: bits
 
 // Little-endian base 2^26 leaves room for a multiply by sixteen in i32.
 fn multiply(~limbs: Array<i32>, factor: i32, { add: i32 = 0 }) -> void
@@ -152,7 +152,7 @@ fn subtract(~a: Array<i32>, b: Array<i32>) -> void
   var borrow = 0
   while i < a.len():
     let n = a.at(i) - (b[i] ?? 0) - borrow
-    borrow = if n < 0 then: 1 else: 0
+    borrow = if n < 0: 1 else: 0
     a[i] = bit_and(n, 0x3ffffff)
     i += 1
   while a.len() > 1 and a.at(a.len() - 1) == 0:

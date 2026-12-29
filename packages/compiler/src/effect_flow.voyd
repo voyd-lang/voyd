@@ -25,7 +25,7 @@ pub fn summarize(study: Study, id: i32, { checking: bool, expression?: Expressio
     slots: [], result: empty_summary(), pending: true, checking, prepared: [],
     // Access summaries flow through closures to handlers. When the
     // entire graph is unscoped there is no consumer of those paths.
-    inputs: if study.scoped then: target.params.len() else: 0, seen: Set<Access>()
+    inputs: if study.scoped: target.params.len() else: 0, seen: Set<Access>()
   }
   var i = 0
   for ty in target.params:
@@ -205,8 +205,8 @@ fn step(~frame: Frame, study: Study, { value: IR, read: bool }) -> Value
   if op == "record" or op == "tuple" or op == "array":
     var i = 0
     for input in inputs:
-      let name = if op == "record" then: value.labels.at(i) else: if op == "tuple" then: decimal(i) else: "value"
-      let path = if name == "" then: "" else: "." + name
+      let name = if op == "record": value.labels.at(i) else: if op == "tuple": decimal(i) else: "value"
+      let path = if name == "": "" else: "." + name
       include(~result.sources, input.sources, at: path)
       i += 1
     return result

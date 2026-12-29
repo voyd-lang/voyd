@@ -79,7 +79,7 @@ pub fn main() -> i32
 
   reject("conditions require bool", /bool|condition/i, `
 pub fn main() -> i32
-  if 1 then: 42 else: 0 // error`)
+  if 1: 42 else: 0 // error`)
 
   reject("an object needs its nominal identity", /Point|nominal/i, `
 obj Point { x: i32 }
@@ -222,7 +222,7 @@ fn '..'() -> i32
 fn 'is'({ left: i32, right: i32 }) -> bool
   left < right
 pub fn main() -> i32
-  if 'is'(left: 1, right: 2) then: '..'() else: 0`, 7)
+  if 'is'(left: 1, right: 2): '..'() else: 0`, 7)
 })
 
 describe("Write access", () => {
@@ -1036,7 +1036,7 @@ function exposeTests(text: string) {
   const output: string[] = []
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
-    const header = /^test "([^"]+)":$/.exec(line)
+    const header = /^test "([^"]+)"$/.exec(line)
     if (!header) {
       if (/^\s*test\s/.test(line)) throw new Error(`Unsupported test header on line ${i + 1}`)
       output.push(line)
@@ -1158,7 +1158,7 @@ describe("Fixture integrity", () => {
     }
   })
   it("generated functions preserve the native body and return a success value", () => {
-    const original = 'test "small":\n  let n = 42\n  assert(n == 42)'
+    const original = 'test "small"\n  let n = 42\n  assert(n == 42)'
     const exposed = exposeTests(original)
     expect(exposed.tests).toEqual([{ title: "small", line: 1, entry: "example_1" }])
     expect(exposed.program.trim()).toBe(
@@ -1166,7 +1166,7 @@ describe("Fixture integrity", () => {
     )
   })
   it("an empty example cannot silently pass", () => {
-    expect(() => exposeTests('test "empty":\n  void')).toThrow(/assertion/)
+    expect(() => exposeTests('test "empty"\n  void')).toThrow(/assertion/)
   })
 })
 

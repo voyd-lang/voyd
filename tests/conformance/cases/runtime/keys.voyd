@@ -204,7 +204,7 @@ impl Eq<Toggle> for Toggle
 
 impl Hash<Toggle> for Toggle
   fn hash(self, { into: Hasher }) -> void
-    into.write(bytes: [if self is On then: 1 else: 0])
+    into.write(bytes: [if self is On: 1 else: 0])
 
 pub fn toggle_keys() -> i32
   let keys: Array<Toggle> = [Toggle::Off {}, Toggle::Idle {}, Toggle::On {}]

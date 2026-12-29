@@ -10,7 +10,7 @@ impl Describe for User
   fn describe(self) -> String
     self.name
 
-test "describe a user":
+test "describe a user"
   let user = User { name: "Ada" }
   assert(user.describe() == "Ada")
 // #endregion
@@ -25,7 +25,7 @@ impl Describe for Team
 fn caption(item: Describe) -> String
   item.describe()
 
-test "choose a description at runtime":
+test "choose a description at runtime"
   let user = User { name: "Ada" }
   assert(caption(user) == "Ada")
   assert(caption(Team { title: "Research" }) == "Research")
@@ -35,7 +35,7 @@ test "choose a description at runtime":
 fn tagged<T: Describe>(item: T) -> (T, String)
   (item, item.describe())
 
-test "keep the type of the author":
+test "keep the type of the author"
   let user = User { name: "Ada" }
   let (author, label) = tagged(user)
   assert(author.name == "Ada" and label == "Ada")
@@ -51,7 +51,7 @@ impl Describe for Article
 fn index_entry<T: Describe & { id: i32 }>(item: T) -> String
   "${item.id} / ${item.describe()}"
 
-test "index an article":
+test "index an article"
   let article = Article { id: 7, title: "Voyd" }
   assert(index_entry(article) == "7 / Voyd")
 // #endregion
@@ -91,7 +91,7 @@ impl Origin for Point
 fn start<T: Origin>() -> Point
   T::origin_value()
 
-test "start at the origin":
+test "start at the origin"
   assert(start<Point>() == Point { x: 0, y: 0 })
 // #endregion
 
@@ -107,7 +107,7 @@ impl<T> Unpack<T> for Parcel<T>
   fn unpack(self) -> T
     self.value
 
-test "unpack two kinds of parcel":
+test "unpack two kinds of parcel"
   assert(Parcel<i32> { value: 7 }.unpack() == 7)
   assert(Parcel<String> { value: "Hi" }.unpack() == "Hi")
 // #endregion
@@ -120,7 +120,7 @@ impl<T: Describe> Quoted for T
   fn quoted(self) -> String
     "[${self.describe()}]"
 
-test "quote any description":
+test "quote any description"
   let user = User { name: "Ada" }
   assert(user.quoted() == "[Ada]")
   assert(Team { title: "Research" }.quoted() == "[Research]")
@@ -140,7 +140,7 @@ impl Resizable for Tile
   fn size(self) -> i32
     self.width
 
-test "resize one copy":
+test "resize one copy"
   var tile: Resizable = Tile { width: 8 }
   let saved = tile
   tile.resize(16)
@@ -159,13 +159,13 @@ impl Hash<AccountKey> for AccountKey
     self.id.hash(into: into)
 // #endregion
 
-test "account key":
+test "account key"
   let first = AccountKey { id: 1, label: "A" }
   let second = AccountKey { id: 1, label: "B" }
   let keys = Dict<AccountKey, i32>().set(first, 7)
   assert((keys[second] ?? 0) == 7)
 
-test "nan":
+test "nan"
   // #region nan
   let nan = 0.0 / 0.0
   var readings = Dict<f64, i32>()

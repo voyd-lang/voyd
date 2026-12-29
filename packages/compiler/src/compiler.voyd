@@ -119,7 +119,7 @@ pub obj SessionOptions {
 /// or transferring every instruction in the optional inspection view.
 pub fn compile_session(request: Request, runtime: Bytes, options: SessionOptions): Sources -> Changes
   let rt = project_runtime(runtime)
-  let loaded = if options.workspace then: load_workspace(request, rt.library, cache: options.cache) else: load(request, rt.library)
+  let loaded = if options.workspace: load_workspace(request, rt.library, cache: options.cache) else: load(request, rt.library)
   project(request, rt, loaded: loaded, all_tests: options.all_tests, changes: options.changes,
     partial: true, cache: options.cache, check_only: options.check_only)
 
@@ -129,7 +129,7 @@ pub obj Explained { project: Project, costs: Array<Cost> }
 /// report, and it never changes the index or the emitted module format.
 pub fn compile_explained(request: Request, runtime: Bytes, all_tests: bool, workspace: bool): Sources -> Explained
   let rt = project_runtime(runtime)
-  let loaded = if workspace then: load_workspace(request, rt.library) else: load(request, rt.library)
+  let loaded = if workspace: load_workspace(request, rt.library) else: load(request, rt.library)
   let report = Ref<Array<Cost>>([])
   let result = project(request, rt, loaded: loaded, all_tests: all_tests, changes: false, report: report)
   Explained { project: result.project, costs: report.get() }
@@ -209,7 +209,7 @@ fn cached_build(request: Request, rt: Runtime, {
 
 pub fn inspect_session(request: Request, runtime: Bytes, options: SessionOptions): Sources -> Inspection
   let rt = project_runtime(runtime)
-  let loaded = if options.workspace then: load_workspace(request, rt.library, cache: options.cache) else: load(request, rt.library)
+  let loaded = if options.workspace: load_workspace(request, rt.library, cache: options.cache) else: load(request, rt.library)
   take_image()
   let graph = loaded.graph
   let settings = Settings { include_tests: request.include_tests, all_tests: options.all_tests, fold_literals: false }

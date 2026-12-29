@@ -1,0 +1,5 @@
+fn ask({ answer: fn() -> i32 }) -> i32 = answer()
+
+pub fn main() -> i32
+  ask
+    answer(): 42

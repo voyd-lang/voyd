@@ -14,7 +14,7 @@ type Reader = IntegerFactory<bool>
 pub fn receiver_specialization() -> i32
   assert(Factory<i32, bool>::rank(1) == 11)
   assert(IntegerFactory<bool>::rank(true) == 3)
-  assert(Reader::convert(value: true, transform: (ok) => if ok then: 17 else: 0) == 17)
+  assert(Reader::convert(value: true, transform: (ok) => if ok: 17 else: 0) == 17)
   Reader::rank(1) + Reader::rank(true)
 
 fn each({ visit: fn(i32) -> void }) -> void
@@ -29,6 +29,16 @@ pub fn labeled_capture() -> i32
       sum.update() do(~total):
         total += n
   sum.get()
+
+fn invoke<T>(body: fn() -> T) -> T = body()
+
+pub fn trailing_do() -> i32
+  let then = invoke<i32> do: 10
+  let extra = invoke() do: 2
+  let digits = Ref(0)
+  [1, 2, 3].each do(n): if n != 2: digits.update do(~value):
+    value = value * then + n
+  digits.get() + extra
 
 fn make(~count: i32) -> Optional<{ n: i32 }>
   count += 1
@@ -114,7 +124,7 @@ impl Counter
     Counter { value: f(self.value) }
 
 fn pick(counter: Counter, enabled: bool) -> i32
-  if enabled then: counter.value else: 0
+  if enabled: counter.value else: 0
 
 pub fn method_fallback() -> i32
   let c = Counter { value: 20 }
@@ -237,11 +247,11 @@ fn never_result(ok: bool)
     let item = panic("no result")
 
 pub fn never_operand() -> i32
-  if true then: never_result(true) else: panic("no value") + 1
+  if true: never_result(true) else: panic("no value") + 1
 
 fn early(flag: bool) -> i32
   let take = flag or (return 21)
-  if take then: 21 else: 0
+  if take: 21 else: 0
 
 pub fn short_exit() -> i32
   assert(true or panic("skipped"))

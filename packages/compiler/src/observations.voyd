@@ -161,7 +161,7 @@ fn nominal(types: Types, ty: String) -> Span
   var info = describe(types, ty)
   if base_name(ty) == "Optional" and not info.args.is_empty():
     info = describe(types, info.args.at(0))
-  if info.origin < 0 then: absent else: types.graph.declarations.at(info.origin).name_span
+  if info.origin < 0: absent else: types.graph.declarations.at(info.origin).name_span
 
 pub fn reference(~trace: Trace, span: Span, { name: String, target: Span, generated: String = "" }) -> void
   if not prefix(name, "$"):
@@ -174,7 +174,7 @@ pub fn resolved_call(~w: World, callee: Expr, { index: i32 }) -> void
   let name = base_name(leaf(callee.name))
   if d.name == "init" and name != d.name:
     return
-  let generated = if w.types.graph.scopes.contains(d.module) then: d.name else: ""
+  let generated = if w.types.graph.scopes.contains(d.module): d.name else: ""
   if callee.kind is ExprKind::Field:
     // The receiver may already contain a use with the same spelling.
     let receiver = callee.items.at(0).span
@@ -204,7 +204,7 @@ pub fn field_use(~w: World, e: Expr, { index: i32, owner: i32 }) -> void
 pub fn argument_uses(~w: World, e: Expr, { index: i32, positions: Array<i32>, dot: bool }) -> void
   let params = w.types.graph.declarations.at(index).params
   for i in 0..<positions.len():
-    let pos = positions.at(i) - (if dot then: 1 else: 0)
+    let pos = positions.at(i) - (if dot: 1 else: 0)
     if pos < 0 or pos >= e.label_spans.len() or i >= params.len():
       continue
     let label = e.labels.at(pos)
@@ -254,11 +254,11 @@ fn choices(types: Types, ty: String, { module: String }) -> Array<Member>
       if d.params.is_empty() or d.params.at(0).name != "self" or not method_visible(graph, d, module: module):
         continue
       if not potential(types, declaration_id(index), receiver: ty, static: false, module: module, qualifier: "", derived: false).is_empty():
-        result.push(Member { kind: "method", name: d.name, ty: "", optional: false, declaration: d.name_span, generated: if graph.scopes.contains(d.module) then: d.name else: "" })
+        result.push(Member { kind: "method", name: d.name, ty: "", optional: false, declaration: d.name_span, generated: if graph.scopes.contains(d.module): d.name else: "" })
   result
 
 pub fn members(trace: Trace, { success: bool }) -> Choices
-  if success and trace.selection.matched then: trace.selection else: trace.candidates.get()
+  if success and trace.selection.matched: trace.selection else: trace.candidates.get()
 
 pub fn same_names(before: Expr, after: Expr) -> bool
   if before.kind is ExprKind::Name and before.name != after.name:

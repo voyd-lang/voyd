@@ -77,7 +77,7 @@ derive Count for obj T
     fn count(self) -> i32
       var n = T::initial()
       each f in T.fields:
-        let add = if self.$f then: 1 else: 0
+        let add = if self.$f: 1 else: 0
         n += add
       n
 
@@ -86,8 +86,8 @@ pub fn equivalent() -> bool
   flags.count() == handwritten(flags)
 
 fn handwritten(flags: Flags) -> i32
-  let a = if flags.a then: 1 else: 0
-  let b = if flags.b then: 1 else: 0
+  let a = if flags.a: 1 else: 0
+  let b = if flags.b: 1 else: 0
   a + b
 
 @derive(Describe)

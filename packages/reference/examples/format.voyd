@@ -12,7 +12,7 @@ impl Format for Plain
   fn show(self, value: String) -> String
     value
 
-test "pick an overload":
+test "pick an overload"
   let format: Format = Plain {}
   assert(format.show(7) == "#7")
   assert(format.show("seven") == "seven")
@@ -22,7 +22,7 @@ test "pick an overload":
 fn examples(): Format -> (String, String)
   (Format::show(7), Format::show("seven"))
 
-test "format two inputs":
+test "format two inputs"
   with Format = Plain {}
     assert(examples() == ("#7", "seven"))
 // #endregion
@@ -36,6 +36,6 @@ fn formatted(): () -> (String, String)
   Format::show(tail, value: String):
     tail("text ${value}")
 
-test "handle each signature":
+test "handle each signature"
   assert(formatted() == ("number 7", "text seven"))
 // #endregion

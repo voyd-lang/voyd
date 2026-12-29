@@ -217,7 +217,7 @@ pub fn installed_access(): (task::TaskRuntime, Database) -> i32
     Count::next()
 
 pub fn cancel_on_return(failed: bool): task::TaskRuntime -> bool
-  let worker = task::spawn(() => if failed then: failing_child() else: 42)
+  let worker = task::spawn(() => if failed: failing_child() else: 42)
   if not failed:
     task::spawn(() => 0)
   let accepted = task::cancel(worker)

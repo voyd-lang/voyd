@@ -63,9 +63,9 @@ pub fn read_blob(input: Bytes, ~pos: i32) -> Bytes
 pub fn float_bytes(~out: ByteBuffer, magnitude: i64, { single: bool, negative: bool }) -> void
   var bits = to_u64(magnitude)
   if negative:
-    let sign = if single then: 31 else: 63
+    let sign = if single: 31 else: 63
     bits = bit_or(bits, shift_left(1u64, sign))
-  let width = if single then: 4 else: 8
+  let width = if single: 4 else: 8
   for i in 0..<width:
     out.push(to_i32(bit_and(bits, 0xffu64)))
     bits = shift_right_logical(bits, 8)
@@ -145,7 +145,7 @@ pub fn read_runtime(bytes: Bytes) -> Runtime
     if public:
       let parts = symbol.split(on: ":")
       symbol = parts.at(0).to_string()
-      let group = if parts.len() > 1 then: parts.at(1).to_string() else: ""
+      let group = if parts.len() > 1: parts.at(1).to_string() else: ""
       exports.push(Accessor { name: symbol, group })
     assert(names.at(cursor) == 0)
     cursor += 1

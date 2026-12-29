@@ -5,7 +5,7 @@ fn one() = Query::first()
 fn two() = Query::second()
 
 pub fn main(): () -> i32
-  let f = if true then: two else: one
+  let f = if true: two else: one
   try open
     f()
   Query::first(tail):

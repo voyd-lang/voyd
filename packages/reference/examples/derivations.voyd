@@ -4,7 +4,7 @@ use std::debug::Debug
 @derive(Debug)
 obj Note { id: i32, title: String }
 
-test "inspect a note":
+test "inspect a note"
   let note = Note { id: 42, title: "Hello" }
   assert(note.debug() == "Note { id: 42, title: \"Hello\" }")
 // #endregion
@@ -21,7 +21,7 @@ pub derive Names for obj T
 @derive(Names, Debug)
 obj Pair<A, B, Tag> { first: A, second: B, priv token: String }
 
-test "declaration order and a phantom parameter":
+test "declaration order and a phantom parameter"
   let pair = Pair<i32, bool, Note> { first: 1, second: true, token: "secret" }
   assert(pair.names() == "Pair: first, second")
   assert(pair.debug() == "Pair { first: 1, second: true }")
@@ -41,7 +41,7 @@ pub derive Eq for obj T
 @derive(Eq)
 obj Point { x: i32, y: i32 }
 
-test "an explicit equality witness":
+test "an explicit equality witness"
   let p = Point { x: 2, y: 4 }
   assert(p.eq(other: p))
   assert(p != Point { x: 2, y: 3 })
@@ -80,7 +80,7 @@ union Msg
   Edited { text: String }
   ViewNote { note: Note }
 
-test "deliver a message":
+test "deliver a message"
   let log = Ref(Array<String>())
   try
     Msg::delete()

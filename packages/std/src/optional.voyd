@@ -23,4 +23,4 @@ pub fn and_then<T, U>(input: Optional<T>, transform: fn(T) -> Optional<U>): (ope
 /// Keep a present value only when it meets a condition.
 pub fn filter<T>(input: Optional<T>, keep: fn(T) -> bool): (open) -> Optional<T>
   let value = input?
-  if keep(value) then: input else: None {}
+  if keep(value): input else: None {}

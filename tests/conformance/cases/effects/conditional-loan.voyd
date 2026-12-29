@@ -17,7 +17,7 @@ pub fn run(proceed: bool) -> i32
     try
       change(~count)
     Decision::read(resume):
-      let value = if proceed then: resume(1) else: 0
+      let value = if proceed: resume(1) else: 0
       finish(value)
   Query::get(tail):
     tail(count)

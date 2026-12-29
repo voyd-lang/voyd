@@ -34,7 +34,7 @@ pub fn join_returns(~w: World, ~b: Body, ~value: IR, { span: Span }) -> String
   let result = common_type(~w, b, choices: choices, span: span)
   if w.types.diagnostics.is_empty() and choices.len() > 1:
     let body = convert_returns(~w, ~b, value: value, expected: result)
-    value = if b.boundary.active then: body else: convert_value(~w, ~b, value: body, expected: result)
+    value = if b.boundary.active: body else: convert_value(~w, ~b, value: body, expected: result)
   result
 
 fn add(~choices: Array<String>, ty: String) -> void

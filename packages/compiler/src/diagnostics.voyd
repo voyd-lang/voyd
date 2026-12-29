@@ -46,7 +46,7 @@ fn diagnostic(issue: Issue) -> Diagnostic
     Type: present(issue, code: "type", phase: "type")
 
 fn present(issue: Issue, { code: String, phase: String }) -> Diagnostic
-  let severity = if is_error(issue) then: "error" else: "warning"
+  let severity = if is_error(issue): "error" else: "warning"
   Diagnostic {
     code, phase, severity, message: issue.message, span: issue.span, expectedEnd: issue.expected_end
   }

@@ -1606,9 +1606,9 @@ pub fn wrapped_key() -> i32
 pub fn observe(flag: bool) -> i32
   var d = Dict<i32, i32>().set(0, 2)
   let keys = [0]
-  let a = read(d, if flag then: keys.at(0) else: 1)
+  let a = read(d, if flag: keys.at(0) else: 1)
   d.set(0, 4)
-  let b = read(d, if flag then: change(~d) else: 0)
+  let b = read(d, if flag: change(~d) else: 0)
   a * 100 + b * 10 + (d[0] ?? 0)
 
 obj Pair { left: i32, right: i32 }
@@ -1718,13 +1718,13 @@ pub fn append_to_field() -> bool
 pub fn replace_at(grow: bool) -> bool
   var labels = ["one"]
   let before = labels
-  let i = if grow then: 1 else: 0
+  let i = if grow: 1 else: 0
   labels[i] = if grow:
     labels.push("two")
     "updated"
   else:
     "other"
-  let expected = if grow then: "updated" else: "other"
+  let expected = if grow: "updated" else: "other"
   before.len() == 1 and before.at(0) == "one" and labels.at(i) == expected
 
 fn replace_number<T>(first: T, next: T) -> T
@@ -1736,7 +1736,7 @@ fn replace_number<T>(first: T, next: T) -> T
     next
   else:
     first
-  if before.len() == 1 then: numbers.at(1) else: first
+  if before.len() == 1: numbers.at(1) else: first
 
 pub fn packed(source: Array<i32>) -> bool
   var a = source

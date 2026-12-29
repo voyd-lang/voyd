@@ -244,7 +244,7 @@ describe("CLI filesystem contracts", () => {
   });
 
   it("shards candidate files once, skips dependencies and honors companion file paths", async () => {
-    const body = 'test "native":\n  assert(true)\n';
+    const body = 'test "native"\n  assert(true)\n';
     const dir = join(root, "src");
     const dep = join(root, "node_modules", "unrelated");
     await mkdir(dir);

@@ -22,7 +22,7 @@ pub fn look(p: Cursor, by: i32) -> Token
 
 // Advancing stops on the EOF sentinel. Only lookahead needs clamping.
 pub fn current(p: Cursor) -> Token
-  if p.pos == p.split then: look(p, 0) else: p.tokens.at(p.pos)
+  if p.pos == p.split: look(p, 0) else: p.tokens.at(p.pos)
 
 pub fn done(p: Cursor) -> bool
   p.diagnostics.len() > 0 or p.pos >= p.tokens.len() - 1
@@ -103,7 +103,7 @@ pub fn continuation(~p: Cursor, operator: Token, { indent: i32 = operator.indent
 pub fn identifier(~p: Cursor) -> String
   let t = current(p)
   if not (t.kind is TokenKind::Word) and not (t.kind is TokenKind::Quoted):
-    let reason = if done(p) then: "Expected a name, found end of file" else: "Expected a name"
+    let reason = if done(p): "Expected a name, found end of file" else: "Expected a name"
     unexpected(~p, reason)
     return ""
   if t.kind is TokenKind::Quoted and t.text.contains("::"):
@@ -118,7 +118,7 @@ pub fn extent(p: Cursor, first: Span) -> Span
 
 pub fn line_end(~p: Cursor) -> void
   if not done(p) and not newline(p):
-    unexpected(~p, "Expected end of line. Calls require parentheses")
+    unexpected(~p, "Expected end of line. Calls require parentheses or a trailing do callback")
 
 pub fn indented(~p: Cursor, indent: i32) -> void
   if done(p) or not newline(p) or current(p).indent != indent + 2:

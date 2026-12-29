@@ -148,7 +148,7 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, {
   var type_count = count + 2 + native.blocks.len() + records.layouts.len()
   var total = count + resumed.len()
   for accessor in records.accessors:
-    let prefix = if accessor.write then: "record.set." else: "record.get."
+    let prefix = if accessor.write: "record.set." else: "record.get."
     let name = prefix + decimal(accessor.layout) + "." + decimal(accessor.index)
     names.push(NamedFunction { name, index: base + total })
     if accessor.write:
@@ -201,7 +201,7 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, {
   out.extend("\0asm\x01\0\0\0".to_bytes())
   // The type section counts recursive groups. Type indices still count
   // every member of the group emitted by record_code::definitions.
-  let groups = if records.layouts.is_empty() then: type_count else: type_count - records.layouts.len() + 1
+  let groups = if records.layouts.is_empty(): type_count else: type_count - records.layouts.len() + 1
   section(~out, id: 1, payload: extend_vector(sections.at(1), types, count: groups))
   if external:
     assert((runtime.symbols[external_stub()] ?? -1) == 0)
@@ -319,14 +319,14 @@ fn named_index(~out: ByteBuffer, { name: String, index: i32 }) -> void
   unsigned(~out, index)
 
 fn signature(~out: ByteBuffer, params: Array<String>, { result: String }) -> void
-  let results = if has_value(result) then: [result] else: Array<String>()
+  let results = if has_value(result): [result] else: Array<String>()
   native_signature(~out, params, results: results)
 
 fn native_signature(~out: ByteBuffer, params: Array<String>, { results: Array<String> }) -> void
   out.push(96)
   unsigned(~out, params.len())
   for param in params:
-    out.push(if has_value(param) then: wasm_type(param) else: 109)
+    out.push(if has_value(param): wasm_type(param) else: 109)
   unsigned(~out, results.len())
   for result in results:
     out.push(wasm_type(result))
@@ -365,7 +365,7 @@ fn table_section(tables: Dict<String, Table>, offset: i32) -> Bytes
     bytes.push(112)
     bytes.push(0)
     let start = table_offset(name, offset)
-    let size = if slots.is_empty() then: 0 else: start + slots.at(slots.len() - 1) + 1
+    let size = if slots.is_empty(): 0 else: start + slots.at(slots.len() - 1) + 1
     unsigned(~bytes, size)
   bytes.as_bytes()
 

@@ -262,7 +262,7 @@ Exercise the same public Voyd API from a consumer project with the provider inst
 ```voyd
 use pkg::text::format
 
-test "format preserves Unicode and trims the edges":
+test "format preserves Unicode and trims the edges"
   assert(format("  héllo 🐇 ") == "héllo 🐇")
 ```
 

@@ -91,7 +91,7 @@ pub fn encode(~out: ByteBuffer, ~pool: Pool, { ins: Inst, context: Scope }) -> v
     return
   sequence(~out, ~pool, instructions: ins.args, context: context)
   if op >= 256:
-    out.push(if op < 512 then: 251 else: 252)
+    out.push(if op < 512: 251 else: 252)
     unsigned(~out, bit_and(op, 0xff))
   else:
     out.push(op)
@@ -122,7 +122,7 @@ pub fn encode(~out: ByteBuffer, ~pool: Pool, { ins: Inst, context: Scope }) -> v
 
 fn floating(~out: ByteBuffer, text: String, { single: bool }) -> void
   let bits = if text == "inf":
-    if single then: 0x7f800000i64 else: 0x7ff0000000000000i64
+    if single: 0x7f800000i64 else: 0x7ff0000000000000i64
   else:
     float_bits(text, narrow: single)
   float_bytes(~out, bits, single: single, negative: prefix(text, "-"))

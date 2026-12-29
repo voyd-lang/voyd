@@ -67,10 +67,10 @@ pub fn protect_arguments(~inputs: Array<IR>, b: Body, { loans: Array<Place>, sta
   while i > 0:
     i -= 1
     let item = inputs.at(i)
-    let input = if staged then: item.args.at(0) else: item
+    let input = if staged: item.args.at(0) else: item
     if input.ty != "$place" and (hazard or not independent(input, loans)):
       let saved = snapshot(input)
-      inputs[i] = if staged then: set_slot(local_slot(item.slot), saved) else: saved
+      inputs[i] = if staged: set_slot(local_slot(item.slot), saved) else: saved
     hazard = hazard or not read_only(input)
 
 let read_operations = [

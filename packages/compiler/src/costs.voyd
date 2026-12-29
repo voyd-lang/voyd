@@ -68,7 +68,7 @@ fn removed(~scope: Scope, node: IR) -> void
 
 fn visit(~scope: Scope, plan: Plan, { node: IR, sink: Sink }) -> void
   let kind = node.kind
-  let op = if kind == InstructionKind::Runtime {} then: node.name else: ""
+  let op = if kind == InstructionKind::Runtime {}: node.name else: ""
   let branch = kind == InstructionKind::If {} or kind == InstructionKind::SelectLanes {}
   let count = node.args.len()
   if op == "guard_finally" and plan.direct_guards:
@@ -117,7 +117,7 @@ fn visit(~scope: Scope, plan: Plan, { node: IR, sink: Sink }) -> void
     var captures = Array<Span>()
     for arg in node.args:
       captures.push(arg.span)
-    let label = if count == 1 then: " captured value." else: " captured values."
+    let label = if count == 1: " captured value." else: " captured values."
     report(~scope, node, kind: "closure", related: captures,
       reason: "The first-class function needs a closure object with " + decimal(count) + label)
   if op == "copy" and not skip_snapshot(plan.immutable, node):
@@ -185,7 +185,7 @@ fn storage(~scope: Scope, plan: Plan, { node: IR }) -> void
   if has_name(["dict_new", "dict_capacity_new", "set_new"], op):
     var i = 0
     for ty in node.types:
-      let name = if i == 0 then: "key" else: "value"
+      let name = if i == 0: "key" else: "value"
       if ty == "i32":
         report(~scope, node, kind: "boxing", certainty: "avoided",
           reason: "The table stores its i32 " + name + " column in packed slots.")
@@ -197,7 +197,7 @@ fn storage(~scope: Scope, plan: Plan, { node: IR }) -> void
   if not has_name(["array", "array_new", "array_capacity_new", "packed_array", "packed_capacity", "fixed_new", "deque_new"], op):
     return
   let special = op == "packed_array" or op == "packed_capacity"
-  let width = if special then: node.types.at(0) else: plan.packed[node.ty] ?? ""
+  let width = if special: node.types.at(0) else: plan.packed[node.ty] ?? ""
   if width != "":
     report(~scope, node, kind: "boxing", certainty: "avoided",
       reason: "The element layout is known. Packed " + width + " storage avoids per-element boxes.")
@@ -226,7 +226,7 @@ fn writes(~scope: Scope, node: IR, { op: String, graph: Writes }) -> void
         keep.push(item)
     scope.pending = keep
     // Sharing also matters when the destination itself is mutable.
-    let saved = if init.kind is InstructionKind::Runtime and init.name == "cell" then: init.args.at(0) else: init
+    let saved = if init.kind is InstructionKind::Runtime and init.name == "cell": init.args.at(0) else: init
     if saved.kind is InstructionKind::Runtime and saved.name == "copy" and collection(saved.ty) and path.slot >= 0:
       scope.pending.push(Snapshot { path, span: saved.span, ty: saved.ty })
     return

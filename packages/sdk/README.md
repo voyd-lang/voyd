@@ -12,7 +12,7 @@ import { createSdk } from "@voyd-lang/sdk";
 
 const sdk = createSdk();
 const source = `pub fn next(n: i32) -> i32 = n + 1
-test "successor":
+test "successor"
   assert(next(41) == 42)`;
 
 const result = await sdk.compile({ source, includeTests: true, instrument: true });

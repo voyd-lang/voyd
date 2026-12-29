@@ -7,10 +7,10 @@ pub let pi = 3.141592653589793
 pub let e = 2.718281828459045
 
 /// The smaller integer.
-pub fn min(a: i32, b: i32) -> i32 = if a < b then: a else: b
+pub fn min(a: i32, b: i32) -> i32 = if a < b: a else: b
 
 /// The smaller integer.
-pub fn min(a: i64, b: i64) -> i64 = if a < b then: a else: b
+pub fn min(a: i64, b: i64) -> i64 = if a < b: a else: b
 
 /// The smaller value. NaN propagates and negative zero sorts first.
 @intrinsic(id: "min")
@@ -21,10 +21,10 @@ pub fn min(a: f32, b: f32) -> f32
 pub fn min(a: f64, b: f64) -> f64
 
 /// The larger integer.
-pub fn max(a: i32, b: i32) -> i32 = if a > b then: a else: b
+pub fn max(a: i32, b: i32) -> i32 = if a > b: a else: b
 
 /// The larger integer.
-pub fn max(a: i64, b: i64) -> i64 = if a > b then: a else: b
+pub fn max(a: i64, b: i64) -> i64 = if a > b: a else: b
 
 /// The larger value. NaN propagates and positive zero sorts last.
 @intrinsic(id: "max")
@@ -35,10 +35,10 @@ pub fn max(a: f32, b: f32) -> f32
 pub fn max(a: f64, b: f64) -> f64
 
 /// The absolute magnitude. The most negative i32 overflows.
-pub fn abs(n: i32) -> i32 = if n < 0 then: -n else: n
+pub fn abs(n: i32) -> i32 = if n < 0: -n else: n
 
 /// The absolute magnitude. The most negative i64 overflows.
-pub fn abs(n: i64) -> i64 = if n < 0i64 then: -n else: n
+pub fn abs(n: i64) -> i64 = if n < 0i64: -n else: n
 
 /// Clear the sign bit, including on negative zero.
 @intrinsic(id: "abs")

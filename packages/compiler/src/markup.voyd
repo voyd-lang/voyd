@@ -148,8 +148,8 @@ fn entity(name: String) -> i32
   if data.len() < 2 or data.at(0) != 35:
     return -1
   let hex = data.at(1) == 120
-  let base = if hex then: 16 else: 10
-  var i = if hex then: 2 else: 1
+  let base = if hex: 16 else: 10
+  var i = if hex: 2 else: 1
   var scalar = 0
   if i == data.len():
     return -1
@@ -161,4 +161,4 @@ fn entity(name: String) -> i32
     if scalar > 1114111:
       return -1
     i += 1
-  if scalar >= 55296 and scalar <= 57343 then: -1 else: scalar
+  if scalar >= 55296 and scalar <= 57343: -1 else: scalar

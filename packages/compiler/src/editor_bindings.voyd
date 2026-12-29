@@ -31,7 +31,7 @@ pub fn bindings(~links: Links) -> void
       binding(~links, ~seen, scope: d.module, name: d.name)
       continue
     let path = resolve(g, ModuleId { path: d.module }, name: parent(d.result)).key
-    let owner = if g.modules.contains(path) then: path else: namespace(g, path)
+    let owner = if g.modules.contains(path): path else: namespace(g, path)
     for name in g.names[owner] ?? Array<String>():
       binding(~links, ~seen, scope: d.module, name: name)
 
@@ -63,7 +63,7 @@ fn add(~links: Links, key: String, { target: Span, path: String, published: bool
   if target.file == "":
     return
   let scope = parent(key)
-  let module = if links.graph.modules.contains(path) then: path else: ""
+  let module = if links.graph.modules.contains(path): path else: ""
   let visible = published and links.graph.exported.contains(key)
   if visible or not links.graph.trusted.contains(scope):
     links.bindings.push(Binding { scope, module, name: leaf(key), definition: target, visible })
@@ -84,7 +84,7 @@ pub fn declared_type(g: Graph, d: Decl, { name: String }) -> Span
   if name == "" or prefix(name, "#") or primitive(name) or has_name(d.generics.names, name):
     return origin("")
   let index = type_index(g, resolve(g, ModuleId { path: d.module }, name: base_name(name)))
-  if index < 0 then: origin("") else: g.declarations.at(index).name_span
+  if index < 0: origin("") else: g.declarations.at(index).name_span
 
 pub obj Reference { span: Span, definition: Span, generated: String }
 
@@ -139,7 +139,7 @@ pub fn paths(~refs: References, links: Links, {
     // Type uses occur in headers, annotations, type applications,
     // patterns, type tests and constructors.
     let next = tokens.at(i).text
-    let previous = if first > 0 then: tokens.at(first - 1).text else: ""
+    let previous = if first > 0: tokens.at(first - 1).text else: ""
     if not qualified and token.span.start >= d.header.end and
       not (d.kind is DeclKind::Object | DeclKind::Variant | DeclKind::Implementation) and
       not has_name(["is", ":", "->", "<", ",", "|", "&", "as"], previous) and
@@ -173,7 +173,7 @@ fn import_path(~refs: References, links: Links, { d: Decl, tokens: Array<Token> 
       depth -= 1
     if depth > 0 or not spelled(token) or token.text != parts.at(k - 1).to_string():
       continue
-    let name = if token.text == "self" and k > 1 then: parent(path) else: path
+    let name = if token.text == "self" and k > 1: parent(path) else: path
     if k > 1 or not has_name(["src", "pkg", "std", "self", "super"], name):
       let symbol = resolve(links.graph, scope, name: name)
       let target = anchor(links, symbol.key)

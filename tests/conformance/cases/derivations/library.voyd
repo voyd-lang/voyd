@@ -41,7 +41,7 @@ pub derive Describe for obj T
         parts.push($P.name)
       each f in T.fields:
         let visibility = $f.visibility
-        let suffix = if $f.optional then: "?" else: ""
+        let suffix = if $f.optional: "?" else: ""
         parts.push(visibility + " " + $f.name + suffix)
       parts.join(separator: ", ")
 

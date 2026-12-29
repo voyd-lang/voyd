@@ -3209,6 +3209,15 @@
           }
         },
         {
+          "id": "runtime.calls.trailing-do",
+          "title": "do invokes a specialized function or method with or without empty parentheses",
+          "entryName": "trailing_do",
+          "expect": {
+            "kind": "equals",
+            "value": 15
+          }
+        },
+        {
           "id": "runtime.calls.labeled-capture",
           "title": "a labeled callback captures a shared accumulator",
           "entryName": "labeled_capture",
@@ -4789,6 +4798,86 @@
             "at": ".byte_len",
             "code": "parse",
             "mentions": ["expression"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "syntax.test-colon",
+      "entry": "cases/syntax/test-colon.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "syntax.test-colon.rejected",
+          "title": "test headers introduce a block directly",
+          "expect": {
+            "kind": "diagnostic",
+            "at": ":",
+            "code": "parse"
+          }
+        }
+      ]
+    },
+    {
+      "id": "syntax.if-then",
+      "entry": "cases/syntax/if-then.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "syntax.if-then.rejected",
+          "title": "the condition leads directly into the clause separator",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "then",
+            "code": "parse"
+          }
+        }
+      ]
+    },
+    {
+      "id": "syntax.bare-finally",
+      "entry": "cases/syntax/bare-finally.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "syntax.bare-finally.rejected",
+          "title": "cleanup requires a clause separator",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "finally",
+            "code": "parse"
+          }
+        }
+      ]
+    },
+    {
+      "id": "syntax.bare-label",
+      "entry": "cases/syntax/bare-label.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "syntax.bare-label.rejected",
+          "title": "labeled callbacks require an explicit argument list",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "answer():",
+            "code": "parse"
+          }
+        }
+      ]
+    },
+    {
+      "id": "syntax.indented-do",
+      "entry": "cases/syntax/indented-do.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "syntax.indented-do.rejected",
+          "title": "do must start on the same line as the callee",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "do:",
+            "code": "parse"
           }
         }
       ]

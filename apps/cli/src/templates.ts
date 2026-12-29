@@ -7,7 +7,7 @@ const consoleSource = `fn greeting(name: String) -> String
 pub fn main(): output::Output -> void
   print(greeting("Voyd"))
 
-test "greets a reader":
+test "greets a reader"
   assert(greeting("Ada") == "Hello, Ada!")
 `;
 
@@ -34,7 +34,7 @@ pub fn main(): HttpServer -> void
     get("/api/users/:id") do(req: UserRequest):
       json({ id: req.params.id })
 
-test "greets a reader":
+test "greets a reader"
   assert(greeting("Ada") == "Hello, Ada!")
 `;
 
@@ -57,7 +57,7 @@ pub fn update(n: i32, msg: Msg) -> i32
     Increment: n + 1
     Reset: 0
 
-test "reset clears the counter":
+test "reset clears the counter"
   let n = update(3, Msg::Increment {})
   assert(n == 4)
   assert(update(n, Msg::Reset {}) == 0)

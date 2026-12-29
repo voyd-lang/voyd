@@ -96,7 +96,7 @@ pub fn define_frames(~m: Module) -> void
   )
 
   for cleanup in [false, true]:
-    define(~m, if cleanup then: rt_resume_state() + ".cleanup" else: rt_resume_state(),
+    define(~m, if cleanup: rt_resume_state() + ".cleanup" else: rt_resume_state(),
       params: [slot("k", "eqref"), slot("v", "eqref")],
       results: ["eqref"],
       locals: [slot("code", "i32"), slot("next", "eqref")],
@@ -127,7 +127,7 @@ pub fn define_frames(~m: Module) -> void
               tail_call("finishScope", [local("k"), local("next"), local("v")])
             ])),
             when_true(i32_eq(local("code"), num(-3)), [
-              assign("next", call(if cleanup then: "finishClause.cleanup" else: "finishClause", [local("k")])),
+              assign("next", call(if cleanup: "finishClause.cleanup" else: "finishClause", [local("k")])),
               measured(cleanup, tail_call("unwindTo", [call("parent", [local("k")]), local("next"), local("v")]))
             ]),
             when_true(i32_eq(local("code"), num(-5)), [call("release", [local("k")])]),

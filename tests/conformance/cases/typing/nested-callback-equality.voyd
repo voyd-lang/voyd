@@ -2,4 +2,4 @@ obj Runner { priv run: fn() -> i32 }
 
 pub fn main() -> i32
   let runner = Runner { run: () => 42 }
-  if runner == runner then: 1 else: 0
+  if runner == runner: 1 else: 0

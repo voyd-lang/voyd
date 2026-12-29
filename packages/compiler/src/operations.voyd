@@ -46,8 +46,8 @@ pub fn describe_operation(~w: World, index: i32, {
     let p = d.params.at(i)
     let ty = parameter_type(~w.types, p, decl: d, bindings: bindings)
     params.push(ty)
-    let label = if p.label == "" then: "" else: label_key(p.label) + ":"
-    let input = if p.optional then: "?" + (type_args(ty)[0] ?? ty) else: ty
+    let label = if p.label == "": "" else: label_key(p.label) + ":"
+    let input = if p.optional: "?" + (type_args(ty)[0] ?? ty) else: ty
     signature.push(label + input)
     i += 1
   var result = type_for(~w.types, d.result, module: d.module, span: span, bindings: bindings)
@@ -65,7 +65,7 @@ pub fn describe_operation(~w: World, index: i32, {
     args.push(bindings[d.generics.names.at(i)] ?? "")
     i += 1
   let stable = stable_id(graph, owner, method: d)
-  let family = if effect == trait_id then: effect else: applied(effect, trait.args)
+  let family = if effect == trait_id: effect else: applied(effect, trait.args)
   var id = family + "::" + applied(label_key(d.name), args) + "(" + join_text(signature, ",") + ")"
   if stable != "":
     var all = trait.args

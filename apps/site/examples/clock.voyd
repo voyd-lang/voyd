@@ -10,5 +10,5 @@ pub fn main() -> i64
   Clock::now(tail):
     tail(0i64)
 
-test "one day after the epoch":
+test "one day after the epoch"
   assert(main() == 86400i64)

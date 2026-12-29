@@ -116,10 +116,10 @@ fn fields(~g: Graph, types: Types, { info: TypeDescriptor, variant: bool }) -> I
   var items = Array<IR>()
   for member in members:
     let node = visit(~g, types, ty: member.ty)
-    let flag = ir(InstructionKind::Literal {}, span, ty: "bool", name: if member.optional then: "true" else: "false")
+    let flag = ir(InstructionKind::Literal {}, span, ty: "bool", name: if member.optional: "true" else: "false")
     let values = [text(span, member.name), node, flag, documentation(span, member.doc)]
     items.push(record(span, "ShapeField", labels: ["name", "shape", "optional", "documentation"], args: values))
-  let owner = if variant then: "ShapeVariant" else: "RecordShape"
+  let owner = if variant: "ShapeVariant" else: "RecordShape"
   array(types, span, owner: owner, field: "fields", items: items)
 // Reflection descriptors can cross the host boundary as type tokens.
 // Keep the alias graph separate from semantic lookup and canonicalize

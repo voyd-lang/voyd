@@ -74,7 +74,7 @@ export function compact(source) {
     `    let value = products.get(sku) ?? panic("invalid catalog")
     let stock = value % 32
     let want = 1 + (id + line * 3) % 8
-    let quantity = if want < stock then: want else: stock
+    let quantity = if want < stock: want else: stock
     items += quantity
     subtotal += quantity * (value / 32)
 ` +

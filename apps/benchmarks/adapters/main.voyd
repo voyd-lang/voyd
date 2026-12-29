@@ -50,7 +50,7 @@ fn batch({ task: i32, count: i32, data: Bytes, rows: Array<Row> }) -> void
     renders(count)
 
 pub fn main({ task: i32, warm: i32, count: i32 }): Time -> i32
-  let size = if task == 1 then: 4096 else: if task == 2 then: 65536 else: 0
+  let size = if task == 1: 4096 else: if task == 2: 65536 else: 0
   var buffer = ByteBuffer()
   for i in 0..<size:
     buffer.push(i % 256)

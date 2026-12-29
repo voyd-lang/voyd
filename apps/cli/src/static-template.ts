@@ -53,7 +53,7 @@ pub fn pages() -> Array<Page>
   site.insert(home(links), at: 0)
   site
 
-test "the journal has a home page and one page per post":
+test "the journal has a home page and one page per post"
   let site = pages()
   assert(site.at(0).file == "index.html")
   assert(site.len() == posts().len() + 1)

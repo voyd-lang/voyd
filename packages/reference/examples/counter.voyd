@@ -19,7 +19,7 @@ pub fn view(count: i32) -> Html<Msg>
     <button disabled={count == 0} on_click={Msg::Reset {}}>Reset</button>
   </section>
 
-test "reset returns to zero":
+test "reset returns to zero"
   let next = update(init(), Msg::Add {})
   assert(next == 1)
   assert(update(next, Msg::Reset {}) == 0)

@@ -131,7 +131,7 @@ fn entry(view: ProgramCodegenView, edges: Edges, {
     i += 1
     if i > 1 and not resolved.try_insert(id, true):
       continue
-    var row = if i == 1 then: run else: request
+    var row = if i == 1: run else: request
     let effects = view.functions.at(id).effects
     for effect in effects:
       include(~row.capabilities, effect)
@@ -161,7 +161,7 @@ fn entry(view: ProgramCodegenView, edges: Edges, {
       run = row
     else:
       request = row
-  let requests = if roots.len() > 1 then: [request] else: Array<Requirements>()
+  let requests = if roots.len() > 1: [request] else: Array<Requirements>()
   EntryRequirements { entries: view.functions.at(root).exports, run, requests }
 
 // Keep the original symbolic names. Only dense indices change. Indirect

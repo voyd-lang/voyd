@@ -18,7 +18,7 @@ pub fn rt_array() -> String = "array"
 pub fn rt_empty_variant() -> String = "variant.empty"
 pub fn rt_empty_array() -> String = "array.empty"
 pub fn rt_array_at_ref() -> String = "array.at.ref"
-pub fn rt_array_append(lane: String) -> String = rt_array_lane("append", if lane == "eqref" then: "ref" else: lane)
+pub fn rt_array_append(lane: String) -> String = rt_array_lane("append", if lane == "eqref": "ref" else: lane)
 pub fn rt_array_set_local(lane: String) -> String = rt_array_lane("setLocal", lane)
 pub fn rt_array_append_field(lane: String) -> String = rt_array_lane("appendField", lane)
 pub fn rt_array_get() -> String = "array.get"

@@ -96,7 +96,7 @@ fn vlq(~out: ByteBuffer, delta: i32) -> void
   let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".to_bytes()
   // Keep the checked sign and magnitude conversion. Each base64 digit
   // carries five payload bits and a continuation bit.
-  var value = if delta < 0 then: 1 - delta * 2 else: delta * 2
+  var value = if delta < 0: 1 - delta * 2 else: delta * 2
   while value >= 32:
     out.push(alphabet.at(bit_or(32, bit_and(value, 31))))
     value = shift_right_logical(value, 5)

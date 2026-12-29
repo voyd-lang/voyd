@@ -61,7 +61,7 @@ fn instruction(node: Instruction) -> IR
   for child in node.args:
     args.push(instruction(child))
   // The declared storage type guides promotion only inside the compiler.
-  let types = if node.kind is InstructionKind::Runtime and node.name == "cell" then: Array<String>() else: node.types
+  let types = if node.kind is InstructionKind::Runtime and node.name == "cell": Array<String>() else: node.types
   IR {
     kind: instruction_name(node.kind), name: node.name, ty: node.ty, span: node.span, slot: node.slot,
     bits: node.bits, args, labels: node.labels, types, row: node.row, limit: node.limit

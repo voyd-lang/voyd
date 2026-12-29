@@ -25,9 +25,9 @@ pub fn normalize(path: String) -> String
         continue
     parts.push(part)
   if parts.is_empty():
-    return if absolute then: "/" else: "."
+    return if absolute: "/" else: "."
   let joined = parts.join(separator: "/")
-  if absolute then: "/" + joined else: joined
+  if absolute: "/" + joined else: joined
 
 /// Resolve the child against a base directory. An absolute child replaces
 /// the base. The result has the same normalization as normalize().

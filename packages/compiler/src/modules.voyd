@@ -145,7 +145,7 @@ pub fn advance(~state: Resolver) -> Array<Reference>
 fn nominal_spelling(d: Decl) -> String
   if not (d.kind is DeclKind::Alias | DeclKind::Object | DeclKind::Union | DeclKind::Variant | DeclKind::Trait):
     return ""
-  nominal_name(d.module, d.name, owner: if d.kind is DeclKind::Variant then: d.owner else: "")
+  nominal_name(d.module, d.name, owner: if d.kind is DeclKind::Variant: d.owner else: "")
 
 pub fn enqueue_paths(~state: Resolver, paths: Array<Reference>) -> void
   if state.graph.diagnostics.len() > 0:
@@ -178,7 +178,7 @@ pub fn finish(~state: Resolver) -> Graph
   state.graph
 
 fn file_root(root: String) -> String
-  if root == "" or root.to_bytes().at(root.byte_len() - 1) == 47 then: root else: root + "/"
+  if root == "" or root.to_bytes().at(root.byte_len() - 1) == 47: root else: root + "/"
 
 fn module_name(file: String, request: Request) -> String
   var root = file_root(request.root)
@@ -189,7 +189,7 @@ fn module_name(file: String, request: Request) -> String
       root = folder
       name = "pkg::" + package.name
   let data = file.to_bytes()
-  var start = if prefix(file, root) then: root.byte_len() else: 0
+  var start = if prefix(file, root): root.byte_len() else: 0
   var end = data.len()
   if file.ends_with(".voyd"):
     end -= 5
@@ -210,7 +210,7 @@ fn package_root(state: Resolver, module: String) -> String
   if prefix(module, "pkg::"):
     let part_name = after(module, 5)
     let cut = separator(part_name, first: true)
-    selected = if cut < 0 then: module else: "pkg::" + part(part_name, start: 0, end: cut)
+    selected = if cut < 0: module else: "pkg::" + part(part_name, start: 0, end: cut)
   for facade in state.facades:
     if (module == facade or prefix(module, facade + "::")) and facade.byte_len() > selected.byte_len():
       selected = facade
@@ -248,7 +248,7 @@ fn load_path(~state: Resolver, reference: Reference, { settled: bool }) -> void
       return
     let rest = after(path, scope.byte_len() + 2)
     let cut = separator(rest, first: true)
-    let child = if cut < 0 then: path else: scope + "::" + part(rest, start: 0, end: cut)
+    let child = if cut < 0: path else: scope + "::" + part(rest, start: 0, end: cut)
     if state.graph.symbols.contains(child) or state.graph.aliases.contains(child):
       return
     if not settled and reference.module != scope:
@@ -310,7 +310,7 @@ fn resolve_path(g: Graph, module: String, { name: String }) -> String
     if name == "self":
       return module
     if name == "super":
-      return if module == (g.roots[module] ?? "src") then: "" else: parent(module)
+      return if module == (g.roots[module] ?? "src"): "" else: parent(module)
     if name == "src":
       return g.roots[module] ?? "src"
     if name == "std":
@@ -328,9 +328,9 @@ fn resolve_path(g: Graph, module: String, { name: String }) -> String
     rest = after(rest, stop + 2)
   while scope != "":
     let stop = separator(rest, first: true)
-    let item = if stop < 0 then: rest else: part(rest, start: 0, end: stop)
+    let item = if stop < 0: rest else: part(rest, start: 0, end: stop)
     if item == "super" and first == "super":
-      scope = if scope == root then: "" else: parent(scope)
+      scope = if scope == root: "" else: parent(scope)
     else:
       let key = scope + "::" + item
       if
