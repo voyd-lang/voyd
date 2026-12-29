@@ -53,6 +53,12 @@ after the parameter list. It writes `: ()` for a pure function and keeps
 For an exported function missing a required row, use the same action from
 **Quick Fix…** on the function name.
 
+In a return type such as `Result<Array<i32>, IoError>`, type `IoE` and select
+`IoError` from `std::fs` to insert `use std::fs::IoError`. If you've already
+typed the full name, choose **Quick Fix… → Import std::fs::IoError** on the
+unknown type diagnostic. Other errors in the function can stay while you
+fix the import.
+
 Open [Reading Room's entry file](../examples/reading-room/src/main.voyd)
 and try the same commands on `req.query.paris`. Each field leads to its own
 declaration in `BookRequest`. Inside the view, request completions after
@@ -106,10 +112,12 @@ Complete imported or local templates in `@derive(...)`. Follow a name in the att
   identical layouts share compiled specializations.
 - The analysis covers modules reachable from an entry file. Unconnected source
   files can be checked on their own. References and rename are scoped to this
-  graph. Auto-import quick fixes check sibling modules and verify the proposed
-  import against the compiler. Completion uses visible declarations, explicit
-  imports and compiler-exported names. Type `pkg::` to see installed and
-  configured packages. In a grouped import such as
+  graph. After you type a prefix, completion offers public names from sibling
+  modules and bundled libraries. Names in scope take precedence. When multiple
+  modules export the same name, choose the import path you want. Quick fixes
+  check that the compiler resolves the use to the imported declaration.
+- Type `pkg::` to see installed and configured packages. In a grouped import
+  such as
   `use pkg::markdown::{ markdown, parse_fron }`, completion offers matching
   exports and skips earlier selections in the group.
 - After a syntax error, the editor keeps the original diagnostic and tries

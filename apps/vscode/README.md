@@ -20,8 +20,9 @@ fn tick(): (Clock) -> i64
   on `Clock` and `now` to navigate to the trait and operation separately.
 - Delete `now()` and request a completion after `Clock::`. Type a period after
   a local variable to see visible fields and methods.
-- Open **Problems** for compiler diagnostics. A missing name can offer a
-  quick fix when a sibling module exports it.
+- Type `IoE` in a return type and select `IoError` to add
+  `use std::fs::IoError`. For a missing name, **Quick Fix…** also offers
+  imports from bundled libraries and sibling modules.
 - Remove `: (Clock)` from `tick`. With the cursor in the function, choose
   **Refactor… → Make inferred effects explicit** to put it back. The same
   action is a quick fix for an exported function missing its effect row.

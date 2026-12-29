@@ -18,6 +18,7 @@ export type CompletionContext = {
   importModule?: string;
   supplied?: Set<string>;
   deriving?: boolean;
+  autoImport: boolean;
   markup?: ReturnType<typeof markupAt>;
 };
 
@@ -54,6 +55,7 @@ export function completionContext({
     analysis,
     file,
     offset: start,
+    autoImport: !operator && !!prefix && canAutoImport(source, start, head),
     prefix,
     operator,
     markup,
@@ -162,6 +164,7 @@ function importContext(
     const path = parent.slice(0, -2);
     const imported = {
       ...context,
+      autoImport: false,
       operator: "::",
       receiver: path,
       receiverOffset: undefined,
@@ -198,6 +201,20 @@ function* completionEdits(file: string, probe: Probe): Generator<Edit> {
   yield* partial;
 }
 
+// Inspect the actual text before the word. Parser recovery may have
+// replaced the unfinished line or moved the query to an enclosing block.
+function canAutoImport(source: string, start: number, line: string) {
+  const before = source.slice(0, start);
+  if (!line || /^\s*(?:pub\s+)?use\s/.test(line)) return false;
+  const open = before.lastIndexOf("{");
+  if (open > before.lastIndexOf("}") && /::\s*$/.test(before.slice(0, open)))
+    return false;
+  const code = line.replace(/"(?:\\.|[^"\\])*"/g, "");
+  return (
+    !code.includes("//") && (!code.includes('"') || /\$\{[^}]*$/.test(code))
+  );
+}
+
 // Follow the real grammar through open lists, embedded expressions and
 // nested markup. Bound reparsing on badly malformed or deeply nested input.
 function parseable(file: string, source: string) {
@@ -206,9 +223,15 @@ function parseable(file: string, source: string) {
       return { source, syntax: parse({ file, source }) };
     } catch (error) {
       if (!(error instanceof Error && "diagnostic" in error)) throw error;
-      const { expectedEnd } = error.diagnostic as Diagnostic;
-      if (!expectedEnd) return;
-      source += expectedEnd;
+      const { expectedEnd, span } = error.diagnostic as Diagnostic;
+      if (expectedEnd) {
+        source += expectedEnd;
+        continue;
+      }
+      // A signature still needs a body after closing the type arguments.
+      const header = source.slice(0, span.start).trimEnd();
+      if (!/(?:^|\n) *(?:pub )?fn [^\n=]+$/.test(header)) return;
+      source = header + " = void" + source.slice(header.length);
     }
   }
 }
