@@ -2669,6 +2669,14 @@ pub fn main(): (input::Input, output::Output) -> void
 
 Save the program as `hello.voyd`. Run `node apps/cli/bin/vt.js run --grant input --grant output hello.voyd` and enter your name.
 
+### Writing text and exiting
+
+`print("ready")` defaults to `stdout`. Add `to: stderr` to write a diagnostic or `to: buffer` to append to a `StringBuffer()` without host access. Both `String` and `StringSlice` work. `print` adds a line feed. Call `buffer.write(text)` for a raw chunk and `buffer.to_string()` for a snapshot. Copies share the buffer. A generic destination satisfying `Writer<R>` determines the effects and the write result `R`.
+
+Import `use std::log` for structured logging. With `--grant log`, the CLI writes records to stderr. Set `--log-level` to `debug`, `info` (default), `warn` or `error` to choose the lowest severity to include. Direct stderr writes need their own `--grant stderr`.
+
+With `--grant exit`, `exit(2)` ends the invocation with status 2. The function returns `never`. An exit from a child also cancels the rest of the run and waits for [cleanup](#cleanup-during-cancellation). Returning `2` from `main` prints the value and completes successfully.
+
 ### Choosing a host service
 
 Importing a module makes its names visible. A local [implementation](#installing-a-value) or a [host grant](sdk.md#host-access) supplies the operation at runtime.
@@ -2677,6 +2685,8 @@ Importing a module makes its names visible. A local [implementation](#installing
 | --- | --- | --- |
 | `std::input` | `Input` | `input::read_line()` |
 | `std::output` | `Output` | `print("ready")` |
+| `std::output` | `Stderr` | `print("invalid", to: stderr)` |
+| `std::process` | `Exit` | `exit(2)` |
 | `std::time` | `Time` | `time::sleep(250i64)` |
 | `std::fs` | `Fs` | `fs::read_string("content/notes.txt")` |
 | `std::fs` | `Directories` | `fs::read_dir("content")` |
@@ -2684,7 +2694,7 @@ Importing a module makes its names visible. A local [implementation](#installing
 | `std::env` | `Env` | `env::get("LANG")` |
 | `std::log` | `Log` | `log::info("ready")` |
 
-The CLI supplies `--grant input`, `--grant output` and `--grant time`. Use `--grant time.sleep` if only sleep is needed. Use `--grant fs.read_dir:content` to list immediate children and `--grant fs.read:content` to read files in that directory. Add `--grant fs.create_dir:dist --grant fs.write:dist` to create an output directory and write its files. Paths start at the working directory. For `Env` or `Log`, supply a local implementation or bind a handler in the [SDK](sdk.md#answering-an-operation). The host chooses which files and environment names an implementation can see. For a test, install a local implementation with `with` to supply a reproducible answer.
+The CLI supplies `--grant input`, `--grant output` and `--grant time`. Use `--grant time.sleep` if only sleep is needed. Use `--grant fs.read_dir:content` to list immediate children and `--grant fs.read:content` to read files in that directory. Add `--grant fs.create_dir:dist --grant fs.write:dist` to create an output directory and write its files. Paths start at the working directory. For `Env` or a custom `Log`, supply a local implementation or bind a handler in the [SDK](sdk.md#answering-an-operation). The host chooses which files and environment names an implementation can see. For a test, install a local implementation with `with` to supply a reproducible answer.
 
 Repeat `--grant fs.read` or `--grant fs.read_dir` with distinct directories. For example, `--grant fs.read:articles --grant fs.read:dist --grant fs.read_dir:articles` lets a generator read files directly in either directory and list only `articles`. Subdirectories need their own grants. Each operation that changes files or directories accepts one directory.
 

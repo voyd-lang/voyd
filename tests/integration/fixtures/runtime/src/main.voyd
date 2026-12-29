@@ -119,6 +119,26 @@ pub fn end_waiting(): (task::TaskRuntime, Database) -> i32
   task::yield_now()
   Database::query(9)
 
+pub fn exit_child(detached: bool): (task::TaskRuntime, process::Exit, output::Stderr) -> String
+  try
+    let child = if detached: task::detach(() => leave()) else: task::spawn(() => leave())
+    child.await()
+    "resumed"
+  finally:
+    print("owner", to: stderr)
+
+fn leave(): (process::Exit, output::Stderr) -> i32
+  try
+    exit(-7)
+  finally:
+    print("child", to: stderr)
+
+pub fn exit_failure(): process::Exit -> void
+  try
+    exit(0)
+  finally:
+    panic("release failed")
+
 fn failing_child() -> i32
   panic("child failed")
 

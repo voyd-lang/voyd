@@ -74,9 +74,20 @@ fn remember(failure: &mut Option<anyhow::Error>, error: anyhow::Error) {
     });
 }
 
+/// An intentional program exit after draining the run's tasks and cleanup.
+#[derive(Debug)]
+pub struct VoydExit(pub i32);
+
+impl std::fmt::Display for VoydExit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Voyd exited with status {}", self.0)
+    }
+}
+impl std::error::Error for VoydExit {}
+
 pub(crate) enum Exit<V> {
     Done(V),
-    Ended(Value),
+    Ended(Result<Value, VoydExit>),
 }
 pub struct Runtime<M: Machine> {
     machine: Rc<RefCell<M>>,
@@ -135,7 +146,7 @@ impl<M: Machine> Runtime<M> {
         let first = runtime.turn(|m| m.start(entry, args))?;
         match runtime.complete(first, grants, services).await? {
             Exit::Done(value) => runtime.turn(|m| m.value(value, result)),
-            Exit::Ended(value) => Ok(value),
+            Exit::Ended(value) => value.map_err(Into::into),
         }
     }
 
@@ -272,13 +283,16 @@ impl<M: Machine> Context<M> {
         op: &voyd_abi::Operation,
         args: Vec<Value>,
     ) -> Result<Value> {
-        if op.id == "voyd.std.output.write" && grants.has(&op.id) {
-            self.group.output(
-                args.first()
-                    .and_then(Value::as_str)
-                    .context("Output.write expects text")?
-                    .len(),
-            )?;
+        if grants.has(&op.id) {
+            let text = match op.id.as_str() {
+                "voyd.std.output.write" | "voyd.std.stderr.write" => args.first(),
+                "voyd.std.log.write" => args.first().and_then(|entry| entry.get("message")),
+                _ => None,
+            };
+            if let Some(text) = text {
+                self.group
+                    .output(text.as_str().context("Expected text")?.len())?;
+            }
         }
         let action = match grants.perform(&self.runtime.metadata, op, args)? {
             Response::Now(answer) => answer,
@@ -290,8 +304,12 @@ impl<M: Machine> Context<M> {
         };
         Ok(match action? {
             Action::Resume(v) => v,
+            Action::Exit(code) => {
+                self.group.end(Err(VoydExit(code)));
+                bail!("Host ended the run")
+            }
             Action::End(v) => {
-                self.group.end(v);
+                self.group.end(Ok(v));
                 bail!("Host ended the run")
             }
         })

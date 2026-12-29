@@ -4,11 +4,12 @@ mod filesystem;
 mod wire;
 
 use anyhow::{Context, Result, ensure};
-use clap::Args;
+use clap::{Args, ValueEnum};
 use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
 use serde::{Deserialize, Deserializer};
 use std::{
     collections::{HashMap, HashSet},
+    io::Write,
     path::PathBuf,
 };
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
@@ -17,12 +18,15 @@ use wire::{ExecutionLimits, Grant, Policy, Request, Selection};
 
 #[derive(Args)]
 pub struct Permissions {
-    /// Grant output, input, vx, time, time.sleep, fs.read_dir:<dir>, fs.read:<dir>,
+    /// Grant output, stderr, log, exit, input, vx, time, time.sleep, fs.read_dir:<dir>, fs.read:<dir>,
     /// fs.create_dir:<dir>, fs.write:<dir>, fs.remove_file:<dir>, fs.remove_dir:<dir>,
     /// fs.rename:<dir>, adapter:<id> or external:<id>::<method>.
     /// Repeat fs.read or fs.read_dir for distinct directories.
     #[arg(long)]
     grant: Vec<String>,
+    /// Minimum severity for granted logs.
+    #[arg(long, value_enum, default_value = "info")]
+    log_level: LogLevel,
     /// Grant access only to HTTP callbacks.
     #[arg(long, requires = "serve")]
     request_grant: Vec<String>,
@@ -32,7 +36,7 @@ pub struct Permissions {
     /// Cumulative child and detached tasks per run.
     #[arg(long)]
     max_tasks: Option<usize>,
-    /// Standard output budget in UTF-8 bytes.
+    /// Output and log message budget in UTF-8 bytes.
     #[arg(long)]
     max_output_bytes: Option<usize>,
     /// Hard deadline for a single invocation in milliseconds.
@@ -41,7 +45,7 @@ pub struct Permissions {
     /// Cumulative child and detached tasks per request.
     #[arg(long, requires = "serve")]
     request_max_tasks: Option<usize>,
-    /// Standard output budget per request in UTF-8 bytes.
+    /// Output and log message budget per request in UTF-8 bytes.
     #[arg(long, requires = "serve")]
     request_max_output_bytes: Option<usize>,
 }
@@ -141,6 +145,7 @@ impl Permissions {
             registry,
             measure,
             standard: Grants::default(),
+            log_level: self.log_level,
         };
         Ok(Execution {
             deadline: run.limits.timeout_ms,
@@ -306,7 +311,7 @@ fn operations(names: Vec<String>, request: bool, delegated: bool) -> Result<Oper
             }
             ensure!(
                 !request || grant.request,
-                "HTTP requests cannot read process stdin"
+                "HTTP requests cannot read process stdin or exit the program"
             );
             for id in &grant.operations {
                 let scope = match id.as_str() {
@@ -326,7 +331,35 @@ fn operations(names: Vec<String>, request: bool, delegated: bool) -> Result<Oper
         .collect()
 }
 
+#[derive(Clone, Copy, ValueEnum, PartialEq, Eq, PartialOrd, Ord)]
+enum LogLevel {
+    Debug,
+    Info,
+    Warn,
+    Error,
+}
+
+fn logger(grants: &mut Grants, minimum: LogLevel) -> Result<()> {
+    use serde_json::Value;
+    grants.grant_sync("voyd.std.log.write", move |args| {
+        let entry = args.first().context("Expected log entry")?;
+        let (level, label) = match entry["level"]["$variant"].as_str() {
+            Some("Debug") => (LogLevel::Debug, "debug"),
+            Some("Info") => (LogLevel::Info, "info"),
+            Some("Warning") => (LogLevel::Warn, "warn"),
+            Some("Error") => (LogLevel::Error, "error"),
+            _ => anyhow::bail!("Invalid log level"),
+        };
+        if level >= minimum {
+            let message = entry["message"].as_str().context("Expected log message")?;
+            writeln!(std::io::stderr().lock(), "[{label}] {message}")?;
+        }
+        Ok(Value::Null)
+    })
+}
+
 struct Host<'a> {
+    log_level: LogLevel,
     registry: &'a Registry,
     standard: Grants,
     measure: bool,
@@ -382,6 +415,9 @@ impl Host<'_> {
                             self.standard.write_to(std::io::stderr())?
                         }
                         "voyd.std.output.write" => self.standard.output()?,
+                        "voyd.std.stderr.write" => self.standard.stderr()?,
+                        "voyd.std.log.write" => logger(&mut self.standard, self.log_level)?,
+                        "voyd.std.process.exit" => self.standard.exit()?,
                         "voyd.std.vx.render" => voyd_web::grant_vx_renderer(&mut self.standard)?,
                         _ => self.standard.clock()?,
                     }

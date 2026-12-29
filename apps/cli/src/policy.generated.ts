@@ -105,6 +105,32 @@ export const standardGrants: readonly StandardGrant[] = [
     directory: false,
   },
   {
+    id: "voyd.std.stderr.write",
+    names: [
+      "stderr",
+      "stderr.write",
+      "voyd.std.stderr",
+      "voyd.std.stderr.write",
+    ],
+    operations: ["voyd.std.stderr.write"],
+    request: true,
+    directory: false,
+  },
+  {
+    id: "voyd.std.log.write",
+    names: ["log", "log.write", "voyd.std.log", "voyd.std.log.write"],
+    operations: ["voyd.std.log.write"],
+    request: true,
+    directory: false,
+  },
+  {
+    id: "voyd.std.process.exit",
+    names: ["exit", "process.exit", "voyd.std.exit", "voyd.std.process.exit"],
+    operations: ["voyd.std.process.exit"],
+    request: false,
+    directory: false,
+  },
+  {
     id: "voyd.std.vx.render",
     names: ["vx", "vx.render", "voyd.std.vx", "voyd.std.vx.render"],
     operations: ["voyd.std.vx.render"],

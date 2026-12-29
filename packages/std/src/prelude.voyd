@@ -14,7 +14,9 @@ pub use std::ref::Ref
 pub use std::bytes::{ Bytes, ByteBuffer }
 pub use std::string::{ StringSlice, from_utf8, Utf8Error }
 pub use std::output
-pub use std::output::print
+pub use std::output::{ print, stdout, stderr, StringBuffer, Writer }
+pub use std::process
+pub use std::process::exit
 pub use std::test::{ assert, panic }
 pub use std::number::{
   u32, u64, to_i32, to_i64, to_u32, to_u64, to_f32, to_f64,

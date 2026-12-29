@@ -128,6 +128,9 @@ Repeat `--grant` once per selection. Each selector corresponds to an SDK grant.
 | Selector | Access |
 | --- | --- |
 | `output` | Write to standard output. |
+| `stderr` | Write text directly to standard error. |
+| `log` | Send structured application logs to standard error. |
+| `exit` | End this program with a status code. Unavailable in HTTP requests. |
 | `vx` | Legacy `voyd.std.vx.render` requests from previously compiled programs. Pure `render_static` and `render_document` need no grants. |
 | `input` | Read one line at a time from stdin. Unavailable in HTTP requests. |
 | `time.sleep`, `time.monotonic_now`, `time.system_now` | One clock operation. The fully qualified operation ID also works. |
@@ -143,6 +146,21 @@ Repeat `--grant` once per selection. Each selector corresponds to an SDK grant.
 | `adapter:example:catalog/items@1` | The interface's methods with empty capability rows. |
 
 A custom operation needs a host implementation. Use the [SDK](https://github.com/voyd-lang/voyd/blob/main/packages/sdk/README.md) and generated bindings to supply it. Granting a method never gives the program independent permission to use that method's capabilities.
+
+### Streams, logging and exit status
+
+Run the [diagnostics example](../../examples/diagnostics.voyd) from a checkout.
+
+```sh
+node apps/cli/bin/vt.js run examples/diagnostics.voyd --grant output --grant log --log-level debug
+node apps/cli/bin/vt.js run examples/diagnostics.voyd --entry invalid --grant stderr --grant log --grant exit
+```
+
+The first call prints `Ready` on stdout and two log records on stderr. The second writes diagnostics only to stderr and exits with status 2. Add `--runtime native` to run either command with Wasmtime.
+
+`--log-level` selects the minimum severity in ascending order of `debug`, `info` (default), `warn` and `error`. It works with inline grants or a grants file. Filtering applies only to logs. Each retained record is one write like `[warn] Using defaults` followed by a line feed. Granting `log` gives no direct stream access.
+
+`exit(code)` requests cooperative shutdown. The CLI waits for cleanup, prints no return value or panic for the exit, and uses the low eight bits as the process status. Use 0–255 for portable statuses. An ordinary integer returned by `main` is still printed with a successful status. In a test, even `exit(0)` fails the case because the test body did not finish.
 
 ### Scoped file access
 
@@ -232,7 +250,7 @@ The listener defaults to loopback and the application's port. Use `--port 0` for
 
 Startup uses `--grant`. Requests use `--request-grant` and begin with fresh limits. Neither scope inherits authority from the other. Unhandled requests return a generic 500 and the host reports the cause locally.
 
-- `--max-tasks` counts child and detached tasks created over a run. `--max-output-bytes` counts UTF-8 bytes sent to standard output. Each test has its own budget.
+- `--max-tasks` counts child and detached tasks created over a run. `--max-output-bytes` counts UTF-8 bytes in stdout, stderr and log messages before filtering. Host-added log labels and line feeds are excluded. Each test has its own budget.
 - Use `--request-max-tasks` and `--request-max-output-bytes` for individual requests.
 - `--timeout-ms` sets a deadline per run or test, including synchronous guest loops. Node uses a worker. The native runner terminates the invocation process. HTTP listeners and callbacks do not support deadlines.
 

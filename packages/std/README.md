@@ -263,11 +263,58 @@ their corresponding values. Values must support equality.
   real wait. A granted host clock supplies monotonic and wall time in
   milliseconds and can suspend the current task.
 
+## Writing text
+
+`print(text)` and `print(text, to: stdout)` write one complete line to
+standard output. Use `print(text, to: stderr)` for a separate diagnostic.
+Both accept `String` and `StringSlice`. Call `writer.write(text)` to leave
+off the line feed. These names and `StringBuffer` are in the prelude.
+
+```voyd
+pub fn main(): () -> String
+  let buffer = StringBuffer()
+  print("Hello", to: buffer)
+  assert(buffer.to_string() == "Hello\n")
+  buffer.write(" world ".trimmed())
+  buffer.to_string()
+```
+
+A buffer owns a shared `Ref<ByteBuffer>`. Copies append to the same storage,
+and each `to_string()` returns a stable snapshot. The buffer needs no grants.
+
+Implement [`Writer<R>`](src/output.voyd) by defining `write(self, text: String)`.
+The default slice method forwards to it. The open effect row lets each concrete
+writer supply its own requirements. Keep the concrete type in generic helpers
+with a bound like `W: Writer<R>`. A formatter can write a chunk to any such
+destination. `print` adds one line feed and returns the result of that single
+write. The built-ins return `void` and host I/O failures fail the invocation.
+A fallible writer can choose `Result<Unit, E>` and let callers propagate
+errors with `print(text, to: file)?`.
+
+## Logging and exit
+
+Import `use std::log` to send `log::debug`, `log::info`, `log::warn` or
+`log::error` through `log::Log`. Each request carries a level and the original
+message. A handler decides which records to keep, how to format them and
+where to send them. The [diagnostics example](../../examples/diagnostics.voyd)
+uses the CLI handler.
+
+Declare `process::Exit` to call `exit(code)` from a public entry. Its return
+type is `never`. With the standard grant, a request from any task ends the
+whole invocation. The host cancels pending work, including detached tasks,
+and waits for `finally` blocks to unwind from the inside out on each stack.
+Cleanup may suspend. A failure in the root finalizer can still fail the run.
+Hard deadlines or process termination can interrupt cleanup. Use `panic`
+for unexpected failures. Returning an integer from `main` still produces an
+ordinary value for the host to display.
+
 ## Explicit capabilities
 
 | Module | Trait | Operation IDs |
 | --- | --- | --- |
 | `std::output` | `Output` | `voyd.std.output.write` |
+| `std::output` | `Stderr` | `voyd.std.stderr.write` |
+| `std::process` | `Exit` | `voyd.std.process.exit` |
 | `std::input` | `Input` | `voyd.std.input.read_line` |
 | `std::time` | `Time` | `voyd.std.time.sleep`, `voyd.std.time.monotonic_now`, `voyd.std.time.system_now` |
 | `std::fs` | `Fs` | `voyd.std.fs.read`, `voyd.std.fs.write` |
@@ -276,8 +323,7 @@ their corresponding values. Values must support equality.
 | `std::env` | `Env` | `voyd.std.env.get` |
 | `std::log` | `Log` | `voyd.std.log.write` |
 
-`print` appends a line feed before calling `Output::write`. The host should
-write that exact text. An input line without content is `Some { value: "" }`.
+An input line without content is `Some { value: "" }`.
 End of input is `None {}`. Environment, file and logging capabilities can
 be installed locally or granted individually through SDK handlers. A grant
 defines its own namespace and access limits. Importing a module grants no

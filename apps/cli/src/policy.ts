@@ -154,7 +154,9 @@ function standard(
   } else if (directory !== undefined)
     throw new Error("Unknown host grant " + value);
   if (request && !grant.request)
-    throw new Error("HTTP requests cannot read process stdin");
+    throw new Error(
+      "HTTP requests cannot read process stdin or exit the program",
+    );
   for (const operation of grant.operations) {
     const key =
       operation === Fs.read.contract.id ||

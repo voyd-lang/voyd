@@ -228,6 +228,8 @@ Return the token from `control.resume` once. A handler can return a promise
 for the token. Pass `control.signal` to cancellable work. For ordinary
 return values, a generated binding can handle resumption for you.
 
+The standard `grant.exit()` ends only the current run. Catch `VoydExit` from the SDK and read its signed `code` after cleanup. A custom `grant.handler(Exit.exit, ...)` can return `control.exit(code)` or `control.end(value)` for an ordinary result matching the entry type. The embedding process stays alive in either case.
+
 ## Cooperative cancellation
 
 Use `const run = program.runManaged({ entryName: "main" })` on a successful

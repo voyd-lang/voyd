@@ -1,0 +1,36 @@
+use std::log
+
+pub fn buffer(): () -> bool
+  let text = StringBuffer()
+  let copy = text
+  print("Hello", to: copy)
+  let snapshot = text.to_string()
+  text.write(" zz ".trimmed())
+  print(" café ".trimmed(), to: text)
+  assert(snapshot == "Hello\n")
+  assert(StringBuffer().to_string() == "")
+  copy.to_string() == "Hello\nzzcafé\n"
+
+obj Reject {}
+impl Writer<Result<Unit, String>> for Reject
+  fn write(self, text: String) -> Result<Unit, String>
+    Err { error: text }
+
+fn attempt(): () -> Result<Unit, String>
+  print("unwritten", to: Reject {})?
+  Ok { value: Unit {} }
+
+pub fn failed(): () -> bool
+  match attempt()
+    Err { error }: error == "unwritten\n"
+    Ok: false
+
+pub fn streams(): (output::Output, output::Stderr, log::Log) -> i32
+  print("default")
+  print(" out ".trimmed(), to: stdout)
+  print("err", to: stderr)
+  log::warn(" warning ".trimmed())
+  42
+
+pub fn stop(): process::Exit -> String
+  exit(2)

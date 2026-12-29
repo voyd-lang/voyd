@@ -6,6 +6,9 @@ import {
   grant,
   Input,
   Output,
+  Stderr,
+  Exit,
+  Log,
   Time,
   VxRenderer,
   vxRenderer,
@@ -33,6 +36,7 @@ import type {
   Request as ScopeFile,
   Selection as FileSelection,
 } from "./policy.generated.js";
+import { logLevels, type LogLevel } from "./commands.js";
 import { filesystemGrants } from "./filesystem.js";
 import { reportError } from "./diagnostics.js";
 
@@ -197,6 +201,7 @@ export type ExecutionContext = {
   plan: Plan;
   debug?: boolean;
   machineOutput?: boolean;
+  logLevel?: LogLevel;
   sources?: Analysis["sources"];
 };
 
@@ -211,6 +216,7 @@ export async function withGrants<T>(
     module,
     plan,
     machineOutput,
+    logLevel = "info",
     debug,
     sources,
   }: ExecutionContext,
@@ -226,7 +232,11 @@ export async function withGrants<T>(
     : [];
   let lines: Interface | undefined;
   let inputLines: AsyncIterator<string> | undefined;
-  const io = {
+  const io: IO = {
+    error: (text) => {
+      process.stderr.write(text);
+    },
+    logLevel,
     filesystem: filesystemGrants(),
     read: async () => {
       lines ??= createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -264,6 +274,8 @@ export async function withGrants<T>(
 
 const inspectionIO: IO = {
   filesystem: filesystemGrants(),
+  error: () => {},
+  logLevel: "info",
   read: async () => undefined,
   write: () => {},
 };
@@ -309,6 +321,8 @@ export function nativePolicy(plan: Plan, serve: boolean): PolicyFile {
 
 type IO = {
   filesystem: ReturnType<typeof filesystemGrants>;
+  logLevel: LogLevel;
+  error(text: string): void;
   read(): Promise<string | undefined>;
   write(text: string): void;
 };
@@ -340,6 +354,22 @@ function standard(names: string[], io: IO) {
         entries.map((entry) => entry.slice(name.length + 1)),
       );
     if (name === Output.write.contract.id) return grant.output(io.write);
+    if (name === Stderr.write.contract.id) return grant.stderr(io.error);
+    if (name === Exit.exit.contract.id) return grant.exit();
+    if (name === Log.write.contract.id) {
+      const minimum = logLevels.indexOf(io.logLevel);
+      const labels = {
+        Debug: "debug",
+        Info: "info",
+        Warning: "warn",
+        Error: "error",
+      } as const;
+      return Log.write(({ level, message }) => {
+        const severity = labels[level.$variant];
+        if (logLevels.indexOf(severity) >= minimum)
+          io.error(`[${severity}] ${message}\n`);
+      });
+    }
     if (name === Input.readLine.contract.id) return grant.input(io.read);
     if (name === VxRenderer.render.contract.id) return vxRenderer();
     if (name === Time.id) return clock;

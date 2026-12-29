@@ -51,6 +51,7 @@ export type {
   WasmRunOptions,
 } from "./runtime/options.js";
 export {
+  VoydExit,
   ExecutionLimitError,
   CancelledRunError,
   UnhandledCapabilityError,

@@ -4,8 +4,10 @@ mod policy;
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use serde_json::Value;
-use std::path::PathBuf;
-pub use voyd_runtime::{Action, Adapter, AdapterGrant, Adapters, Grants, Registry, Runtime};
+use std::{path::PathBuf, process::ExitCode};
+pub use voyd_runtime::{
+    Action, Adapter, AdapterGrant, Adapters, Grants, Registry, Runtime, VoydExit,
+};
 #[cfg(feature = "components")]
 pub use voyd_wasmtime::Portable;
 pub use voyd_wasmtime::{Collection, Guest, Program};
@@ -59,7 +61,7 @@ struct FileOptions {
     options: Options,
 }
 #[cfg(feature = "compiler")]
-pub fn file(install: impl FnOnce(&mut Registry) -> Result<()>) -> Result<()> {
+pub fn file(install: impl FnOnce(&mut Registry) -> Result<()>) -> Result<ExitCode> {
     let opts = FileOptions::parse();
     let wasm = std::fs::read(&opts.file)
         .with_context(|| format!("Cannot read {}", opts.file.display()))?;
@@ -86,14 +88,14 @@ pub fn file(install: impl FnOnce(&mut Registry) -> Result<()>) -> Result<()> {
 }
 
 /// Embedded images accept the same explicit listener and grant options.
-pub fn embedded(load: impl FnOnce() -> Result<Program>) -> Result<()> {
+pub fn embedded(load: impl FnOnce() -> Result<Program>) -> Result<ExitCode> {
     embedded_with(load, |_| Ok(()))
 }
 
 pub fn embedded_with(
     load: impl FnOnce() -> Result<Program>,
     install: impl FnOnce(&mut Registry) -> Result<()>,
-) -> Result<()> {
+) -> Result<ExitCode> {
     let opts = Options::parse();
     execute_with(load()?, opts, install)
 }
@@ -121,11 +123,17 @@ fn execute_with(
     program: Program,
     opts: Options,
     install: impl FnOnce(&mut Registry) -> Result<()>,
-) -> Result<()> {
+) -> Result<ExitCode> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    runtime.block_on(async move {
+    // A test must finish its body to pass, even when it requests exit(0).
+    let is_test = program
+        .metadata()
+        .tests
+        .iter()
+        .any(|test| test.entry_name == opts.entry);
+    let result = runtime.block_on(async move {
         let mut registry = Registry::default();
         install(&mut registry)?;
         let policy = opts
@@ -194,7 +202,15 @@ fn execute_with(
             other => println!("{}", voyd_abi::data::json_text(&other)?),
         }
         Ok(())
-    })
+    });
+    match result {
+        Ok(()) => Ok(ExitCode::SUCCESS),
+        Err(error) if is_test => Err(error),
+        Err(error) => match error.downcast::<VoydExit>() {
+            Ok(VoydExit(code)) => Ok(ExitCode::from(code as u8)),
+            Err(error) => Err(error),
+        },
+    }
 }
 
 async fn shutdown() -> Result<()> {

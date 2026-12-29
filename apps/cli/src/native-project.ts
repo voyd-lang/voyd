@@ -82,7 +82,7 @@ ${bindings.map((b) => b.register).join("\n")}
     Ok(())
 }
 
-fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<std::process::ExitCode> {
     ${image ? "host::embedded_with(voyd_image::program, install)" : "host::file(install)"}
 }
 `;

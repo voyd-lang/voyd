@@ -13,8 +13,12 @@ export type SourceOptions = {
   optLevel?: "none" | "voyd" | "release";
   pkgDir: string[];
 };
+export const logLevels = ["debug", "info", "warn", "error"] as const;
+export type LogLevel = (typeof logLevels)[number];
+
 export type PolicyOptions = ExecutionLimits & {
   grant: string[];
+  logLevel?: LogLevel;
   grants?: string;
   requestGrant?: string[];
   requestMaxTasks?: number;
@@ -274,6 +278,11 @@ function authority(command: Command) {
         .choices(["node", "native"])
         .default("node"),
     )
+    .addOption(
+      new Option("--log-level <level>", "minimum severity for granted logs")
+        .choices(logLevels)
+        .default("info"),
+    )
     .option(
       "--grant <selector>",
       "grant a standard operation or a package method (repeatable)",
@@ -282,7 +291,7 @@ function authority(command: Command) {
     )
     .addHelpText(
       "after",
-      "\n  Grants start empty. Use --grant output, --grant input, --grant vx or --grant time.sleep.\n  Repeat fs.read or fs.read_dir for each directory, e.g.\n  --grant fs.read:content --grant fs.read:dist.\n  Scope fs.create_dir, fs.write, fs.remove_file, fs.remove_dir and fs.rename\n  to one directory per operation.\n  The time grant includes sleep, monotonic_now and system_now.\n  Use --grant external:<interface>::<method> for one pure method or\n  --grant adapter:<interface> for pure methods on that interface.\n  Put approvals for effectful methods in --grants <file>. A file replaces\n  inline grants and limits. Inspect the program before granting access.",
+      "\n  Grants start empty. Use --grant output, --grant stderr, --grant log,\n  --grant exit, --grant input, --grant vx or --grant time.sleep.\n  Repeat fs.read or fs.read_dir for each directory, e.g.\n  --grant fs.read:content --grant fs.read:dist.\n  Scope fs.create_dir, fs.write, fs.remove_file, fs.remove_dir and fs.rename\n  to one directory per operation.\n  The time grant includes sleep, monotonic_now and system_now.\n  Use --grant external:<interface>::<method> for one pure method or\n  --grant adapter:<interface> for pure methods on that interface.\n  Put approvals for effectful methods in --grants <file>. A file replaces\n  inline grants and limits. Inspect the program before granting access.",
     )
     .addOption(
       new Option(
@@ -322,7 +331,7 @@ function execution(command: Command) {
     )
     .option(
       "--max-output-bytes <number>",
-      "standard output limit in UTF-8 bytes per run",
+      "UTF-8 byte limit for stdout, stderr and log messages per run",
       parseLimit,
     );
 }

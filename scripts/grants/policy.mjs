@@ -8,7 +8,8 @@ export async function compileGrantDeclarations() {
   const program = await createSdk().compile({
     files: {
       "main.voyd": `pub use std::input::Input
-pub use std::output::Output
+pub use std::output::{ Output, Stderr }
+pub use std::process::Exit
 pub use std::time::Time
 pub use std::log::Log
 pub use std::env::Env

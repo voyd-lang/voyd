@@ -117,7 +117,11 @@ fn text_grants(program: &Program) -> anyhow::Result<Grants> {
 
 For an import-free Wasm provider replace the first two lines of the function with `let adapter = voyd_runner::Portable::compile(bytes)?.adapter()?;` using a compiler-enabled runner. A separate `registry.grant` call can populate the request grants in `WebOptions`. Use `Registry::link` for a factory that should wait for a grant before initialization. Call `registry.check` after resolving those grants to verify the loaded providers.
 
+Standard error, structured logs and exit each need their own grant. The file runner and standalone images accept `--grant stderr`, `--grant log --log-level warn` and `--grant exit`. Log filtering defaults to `info`. Request handlers cannot receive an exit grant.
+
 ## Embedding application services
+
+`Grants::output()` and `Grants::stderr()` select separate streams. To route structured logs yourself, install `grant_sync("voyd.std.log.write", ...)` and read the first argument’s `level.$variant` and `message`. `Grants::exit()` lets a task cancel its run and drain cleanup. Catch the resulting `VoydExit(code)` by downcasting the error from `Runtime::run`. Only the executable maps that code to an OS status.
 
 Give the app a stable operation ID in Voyd and install the handler under that ID in the host. `Grants::grant_sync` returns in the same turn. `Grants::grant` owns an asynchronous operation until it completes or is dropped. `Grants::control` also allows a host to end a public run. Arguments and ordinary replies use checked wire values represented as `serde_json::Value`. Do blocking I/O on an appropriate worker, outside the guest turn.
 

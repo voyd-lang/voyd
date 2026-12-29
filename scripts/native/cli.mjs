@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
   cpSync,
@@ -29,6 +29,7 @@ writeFileSync(
   demo,
   `use pkg::web::all
 use std::input
+use std::log
 use std::output
 use std::time
 use std::task
@@ -62,6 +63,16 @@ pub fn ratio(n: f64) -> { amount: f64 } = { amount: n }
 pub fn spin() -> void
   while true:
     void
+pub fn terminate(code: i32): (output::Output, output::Stderr, log::Log, process::Exit) -> never
+  try
+    print("out")
+    log::info("hidden")
+    log::warn("warning")
+    exit(code)
+  finally:
+    print("done", to: stderr)
+test "early exit"
+  exit(0)
 pub fn emit(): output::Output -> void
   output::Output::write("é")
 pub fn child(): task::TaskRuntime -> i32
@@ -126,8 +137,43 @@ assert(
   Number(cli("run", cases, "--runtime", "native", "-o", "--grant", "vx")) > 0,
 );
 
+function checkExit(bin, args, code) {
+  const result = spawnSync(
+    bin,
+    [
+      ...args,
+      "--entry",
+      "terminate",
+      "--args",
+      JSON.stringify([code]),
+      "--grant",
+      "output",
+      "--grant",
+      "stderr",
+      "--grant",
+      "log",
+      "--grant",
+      "exit",
+      "--log-level",
+      "warn",
+    ],
+    { cwd: dir, encoding: "utf8", timeout: 30000 },
+  );
+  assert.equal(result.status, code, result.stderr);
+  assert.equal(result.stdout, "out\n");
+  assert.equal(result.stderr, "[warn] warning\ndone\n");
+}
+
 // Compare JSON numbers, decimal strings and nested boxes on the same binary.
 for (const runtime of ["native", "node"]) {
+  checkExit(process.execPath, [bin, "run", emitted, "--runtime", runtime], 17);
+  const early = spawnSync(
+    process.execPath,
+    [bin, "test", demo, "--runtime", runtime, "--grant", "exit"],
+    { cwd: dir, encoding: "utf8", timeout: 30000 },
+  );
+  assert.equal(early.status, 1);
+  assert.match(early.stderr, /Voyd exited with status 0/);
   assert.equal(
     cli("run", emitted, "--runtime", runtime, "--entry", "static_page").trim(),
     '<article><p style="color:#123">&lt;post&gt;</p><label for="choice">Choice</label>' +
@@ -468,6 +514,7 @@ for (const runtime of ["native", "node"]) {
 
 const standalone = join(dir, "demo" + exe);
 cli("build", demo, "--target", "native", "--out", standalone);
+checkExit(standalone, [], 0);
 assert.equal(
   execFileSync(standalone, [], { env, encoding: "utf8" }).trim(),
   "42",
