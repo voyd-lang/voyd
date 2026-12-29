@@ -44,6 +44,9 @@ fn render(ty: String, ~style: Style) -> String
       let key = field_key(field)
       if key == "":
         continue
+      if key == "...":
+        fields.push("..." + render(after(field, key.byte_len() + 1), ~style))
+        continue
       var label = key
       if key.to_bytes().at(key.byte_len() - 1) == 63:
         label = quoted(part(key, start: 0, end: key.byte_len() - 1)) + "?"

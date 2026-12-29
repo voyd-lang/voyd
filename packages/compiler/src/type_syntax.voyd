@@ -78,7 +78,7 @@ fn primary_type(~p: Cursor) -> String
       return items.at(0)
     return "#tuple<" + join_text(items, ",") + ">"
   if at(p, "{"):
-    return record_type(parse_fields(~p, public: true, structural: true))
+    return parse_fields(~p, public: true, structural: true).record
   if at(p, "~"):
     unexpected(~p, "Mutable access is a parameter permission, not a type")
     return ""
@@ -107,17 +107,9 @@ fn function_parameter(~p: Cursor, { labeled: bool }) -> String
   label + marker + parse_type(~p)
 
 // A named structural declaration retains the original field documentation.
-pub fn record_alias(~p: Cursor, fields: Array<Parameter>, { indent: i32 }) -> String
-  let first = intersection_tail(~p, record_type(fields), indent: indent)
+pub fn record_alias(~p: Cursor, record: String, { indent: i32 }) -> String
+  let first = intersection_tail(~p, record, indent: indent)
   union_tail(~p, first, indent: indent)
-
-fn record_type(fields: Array<Parameter>) -> String
-  var pairs = Array<String>()
-  for field in fields:
-    let name = encode_label(field.name)
-    let key = if field.optional then: name + "?" else: name
-    pairs.push(key + ":" + field.ty)
-  "#record<" + join_text(pairs, ",") + ">"
 
 pub fn parse_row(~p: Cursor) -> Array<String>
   if not follows(p, ":"):
@@ -239,13 +231,24 @@ pub fn path(~p: Cursor, { value: bool }) -> String
     report(~p, start, message: "Unexpected second type argument list")
   name + args
 
-pub fn parse_fields(~p: Cursor, { public: bool, structural: bool }) -> Array<Parameter>
+// Only explicitly named fields declare source symbols. Keep spreads in
+// the type spelling until the source type and its arguments are known.
+pub obj FieldList { fields: Array<Parameter>, record: String }
+
+pub fn parse_fields(~p: Cursor, { public: bool, structural: bool }) -> FieldList
+  var members = Array<String>()
   var fields = Array<Parameter>()
   let opening = current(p)
   expect(~p, "{")
   while not done(p) and not at(p, "}"):
     let start = current(p).span
     let doc = current(p).doc
+    if structural and eat(~p, "..."):
+      // A quoted field named '...' is escaped by encode_label.
+      members.push("...:" + parse_type(~p))
+      if not eat(~p, ","):
+        break
+      continue
     var visible = public
     if not structural:
       if eat(~p, "pub"):
@@ -266,12 +269,16 @@ pub fn parse_fields(~p: Cursor, { public: bool, structural: bool }) -> Array<Par
     let optional = eat(~p, "?")
     expect(~p, ":")
     let ty = parse_type(~p)
+    if structural:
+      let marker = if optional then: "?:" else: ":"
+      members.push(encode_label(name) + marker + ty)
     fields.push(Parameter { name, label: name, ty, span: extent(p, start), mutable: false, optional, visible,
       initial: node(ExprKind::Missing {}, span), doc })
     if not eat(~p, ",") and (structural or not newline(p)):
       break
   end_list(~p, opening, close: "}")
-  fields
+  let record = if structural then: "#record<" + join_text(members, ",") + ">" else: ""
+  FieldList { fields, record }
 
 pub fn generics(~p: Cursor) -> Generics
   var names = Array<String>()

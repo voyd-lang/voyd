@@ -2574,6 +2574,15 @@
           }
         },
         {
+          "id": "modules.packages.type-spread",
+          "title": "type spread copies only fields visible in the module that declares the alias",
+          "entryName": "type_spread",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
           "id": "modules.packages.spread",
           "title": "spreading a narrow type cannot overwrite a field with invisible storage",
           "entryName": "spread",
@@ -3191,6 +3200,15 @@
           "id": "runtime.inference.optional-payload",
           "title": "symbolic callback parameters and generic optional fields acquire concrete payload types",
           "entryName": "optional_payload",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.inference.type-spread",
+          "title": "type spreads infer generic fields and preserve the last declaration of each field",
+          "entryName": "type_spread",
           "expect": {
             "kind": "equals",
             "value": 42

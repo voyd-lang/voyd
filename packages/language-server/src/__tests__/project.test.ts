@@ -454,6 +454,26 @@ describe("Voyd editor analysis", () => {
     ).toHaveLength(1);
   });
 
+  it("navigates to the field that wins a type spread", () => {
+    const code = [
+      "obj Page { title: String, body: String }",
+      "type Draft = { ...Page, body: i32 }",
+      "fn title(page: { ...Page }) -> String = page.title",
+      "fn size(draft: Draft) -> i32 = draft.body",
+    ].join("\n");
+    const { analysis, at, doc } = project(code);
+    expect(analysis.diagnostics).toEqual([]);
+    for (const [use, field] of [
+      [".title", "title: String"],
+      [".body", "body: i32"],
+    ] as const) {
+      const site = at(code.indexOf(use) + 1);
+      expect(definitionsAtPosition(site)[0]?.range.start).toEqual(
+        doc.positionAt(code.indexOf(field)),
+      );
+    }
+  });
+
   it("uses the alias's source declaration when two visible types have the same spelling", () => {
     const code = [
       "use src::north::Profile as North",

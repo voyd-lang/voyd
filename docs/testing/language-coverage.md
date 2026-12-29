@@ -24,6 +24,7 @@ From the repository root, use `npm run test:acceptance` for the acceptance suite
 
 ## Types and values
 
+- `runtime.inference.type-spread` covers projection, specialization, optional fields and override order. `modules.packages.type-spread` checks field visibility. The [type spread rejections](../../tests/conformance/acceptance/language.test.ts#L898) cover scalars, nominal identity and recursive layouts.
 - `typing.optional-field` requires an accurate diagnostic for mismatched optionality.
 - Tuple projection, simultaneous assignment, spread, shorthand, structural intersections and generic aliases use [native 110–122](../../tests/conformance/acceptance/language.voyd#L110-L122). `runtime.wide-values.generic-round-trip` checks a generic tuple containing a five-field value. `runtime.storage.reordered-fields` checks structural alias storage and field equality despite declaration order. `modules.packages.spread` ensures a hidden field cannot overwrite an explicit one through a narrow type.
 - Array literal context uses [native 861–871](../../tests/conformance/acceptance/language.voyd#L861-L871), [harness 122](../../tests/conformance/acceptance/language.test.ts#L122) and `typing.literal-array.rejected`. `runtime.wide-values.nested-update` retains the original array, projected payloads and a copy made on a branch.
