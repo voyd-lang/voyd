@@ -404,13 +404,14 @@ fn declaration(~p: Cursor, ~out: Array<Decl>, { module: String }) -> void
       continuation(~p, sign)
       if at(p, "{"):
         let indent = current(p).indent
-        decl.params = parse_fields(~p, public: true, structural: true)
-        decl.result = record_alias(~p, decl.params, indent: indent)
+        let list = parse_fields(~p, public: true, structural: true)
+        decl.params = list.fields
+        decl.result = record_alias(~p, list.record, indent: indent)
       else:
         decl.result = parse_type(~p)
       decl.header = extent(p, first.span)
     if decl.kind is DeclKind::Object:
-      decl.params = parse_fields(~p, public: info.visible, structural: false)
+      decl.params = parse_fields(~p, public: info.visible, structural: false).fields
     if decl.kind is DeclKind::Trait:
       decl.result = annotation(~p)
       decl.owner = decl.name
@@ -431,7 +432,7 @@ fn declaration(~p: Cursor, ~out: Array<Decl>, { module: String }) -> void
         variant.visible = info.visible
         variant.generics = decl.generics
         if follows(p, "{"):
-          variant.params = parse_fields(~p, public: info.visible, structural: false)
+          variant.params = parse_fields(~p, public: info.visible, structural: false).fields
         names.push(variant.name)
         out.push(variant)
         line_end(~p)

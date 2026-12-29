@@ -29,3 +29,17 @@ test "generics"
   let pair: Pair<String> = ("left", "right")
   assert(parcel.value == 7 and pair.1 == "right")
 // #endregion
+
+// #region type-spread
+obj Page { file: String, title: String, body: String }
+type Draft = { ...Page, body?: String }
+
+fn add_page({ ~to pages: Array<Page>, page: { ...Page } }) -> void
+  pages.push(Page { ...page })
+
+test "type spread"
+  let draft: Draft = { file: "index.html", title: "Home" }
+  var pages = Array<Page>()
+  add_page(to: ~pages, page: { ...draft, body: "Welcome" })
+  assert(pages.at(0).body == "Welcome")
+// #endregion

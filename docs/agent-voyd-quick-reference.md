@@ -41,6 +41,7 @@ pub fn main() -> i32
 ```
 
 - `obj` means **object** and declares a nominal type. `type` aliases an existing type. Structural reads accept extra visible fields. Writable storage must match exactly. `T: XY` preserves the caller’s type.
+- `type Input = { ...Point }` copies the visible fields of `Point` into a structural type. In `{ ...Point, x: f64 }`, the later field wins. Use `Point { ...input }` to construct the object.
 - `let` binds a value and `var` permits writes. Closures capture snapshots. Lend storage exclusively with `~` at declaration and call. Only a dot receiver gets an implicit `~`.
 - With `let cell = Ref(0)`, copies share storage. Read with `cell.get()`. The callback in `cell.update do(~value):` must have an empty effect row and never suspend. A locally handled operation can still suspend.
 

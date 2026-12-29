@@ -266,3 +266,19 @@ pub fn variant_overload() -> i32
   match answer
     Hit: 0
     Miss { reason }: reason
+
+type Fields<T> = { ...T }
+type Notes = { second: String } & { count?: i32 }
+type Edited<T> = { first: bool, ...Reordered<bool, T>, ...Notes, second: i32 }
+
+fn packet<T>(input: { ...Packet<T, i32> }) -> Packet<T, i32>
+  Packet<T, i32> { ...input }
+
+fn edited_first<T>(value: Edited<T>) -> T = value.first
+
+pub fn type_spread() -> i32
+  let original = packet({ first: 20, second: 1 })
+  let fields: Fields<Packet<i32, i32>> = original
+  let edit: Edited<i32> = { ...fields, second: 22 }
+  let first = edited_first(edit)
+  first + edit.second + (edit.count ?? 0)
