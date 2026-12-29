@@ -10,8 +10,8 @@ union Msg
   Found { titles: Array<String> }
 
 impl Msg
-  fn edited({ text: String }): Post<Msg> -> void = post<Msg>(Msg::Edited { text })
-  fn clear(): Post<Msg> -> void = post<Msg>(Msg::Clear {})
+  fn edited({ text: String }) -> void = post<Msg>(Msg::Edited { text })
+  fn clear() -> void = post<Msg>(Msg::Clear {})
 
 fn init() -> Model
   Model { query: "", results: [], pending: false }

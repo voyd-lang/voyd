@@ -2,17 +2,17 @@
 use std::vx::all
 
 pub obj Page { file: String, title: String, body: Html }
-obj BlogPost { slug: String, title: String, date: String, text: String }
+obj Post { slug: String, title: String, date: String, text: String }
 
-fn posts() -> Array<BlogPost>
+fn posts() -> Array<Post>
   [
-    BlogPost {
+    Post {
       slug: "first-ferry",
       title: "The first ferry",
       date: "October 18",
       text: "At six the ferry took a single passenger across the bay. By the time it came back, every gull in the harbor had joined the queue."
     },
-    BlogPost {
+    Post {
       slug: "driftwood",
       title: "A bench for two",
       date: "October 11",
@@ -22,7 +22,7 @@ fn posts() -> Array<BlogPost>
 // #endregion
 
 // #region views
-fn Article({ post: BlogPost }) -> Html
+fn Article({ post: Post }) -> Html
   <main class="prose prose-lg mx-auto my-24 px-6 font-serif prose-a:text-teal-900">
     <a href="index.html">← All notes</a>
     <article class="mt-12">

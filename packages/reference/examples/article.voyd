@@ -1,9 +1,9 @@
 // #region page
 use std::vx::all
 
-obj BlogPost { title: String, text: String }
+obj Post { title: String, text: String }
 
-fn Article({ post: BlogPost })
+fn Article({ post: Post })
   <article>
     <a href="index.html">← All notes</a>
     <h1>{post.title}</h1>
@@ -11,7 +11,7 @@ fn Article({ post: BlogPost })
   </article>
 
 fn page() -> Html
-  let post = BlogPost { title: "Salt & Pine", text: "The first ferry." }
+  let post = Post { title: "Salt & Pine", text: "The first ferry." }
   <main><Article post={post} /></main>
 // #endregion
 

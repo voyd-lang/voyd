@@ -5,8 +5,8 @@ union Msg
   Reset
 
 impl Msg
-  fn add(): Post<Msg> -> void = post<Msg>(Msg::Add {})
-  fn reset(): Post<Msg> -> void = post<Msg>(Msg::Reset {})
+  fn add() -> void = post<Msg>(Msg::Add {})
+  fn reset() -> void = post<Msg>(Msg::Reset {})
 
 fn init() -> i32 = 0
 
