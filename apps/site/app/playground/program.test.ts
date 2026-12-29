@@ -58,7 +58,7 @@ it("denies ambient clock access and identifies the attempted operation", async (
 it("links compile errors and native test failures to their editor lines", async () => {
   const send = worker();
   const source =
-    'pub fn main() -> i32\n  42\n\ntest "check":\n  assert(main() == 0)';
+    'pub fn main() -> i32\n  42\n\ntest "check"\n  assert(main() == 0)';
   expect(await send({ action: "test", source, optimize: true })).toMatchObject({
     kind: "tests",
     cases: [{ title: "check", failure: { line: 5 } }],

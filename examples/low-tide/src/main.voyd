@@ -131,7 +131,7 @@ pub fn pages() -> Array<Page>
     result.push(Page { file: link(post), title: post.title, body: layout(article(post, next)) })
   result
 
-test "each story has a distinct page beside the three journal pages":
+test "each story has a distinct page beside the three journal pages"
   let site = pages()
   assert(site.len() == stories().len() + 3)
   for i in 0..site.len():

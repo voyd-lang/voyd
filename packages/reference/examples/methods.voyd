@@ -5,7 +5,7 @@ impl Counter
   fn read(self) -> i32
     self.value
 
-test "read a counter":
+test "read a counter"
   let clicks = Counter { value: 3 }
   assert(clicks.read() == 3)
 // #endregion
@@ -14,7 +14,7 @@ test "read a counter":
 fn doubled(counter: Counter) -> i32
   counter.read() * 2
 
-test "two ways to call a free function":
+test "two ways to call a free function"
   let clicks = Counter { value: 3 }
   assert(doubled(clicks) == 6)
   assert(clicks.doubled() == 6)
@@ -27,7 +27,7 @@ impl Point
   fn origin() -> Point
     Point { x: 0, y: 0 }
 
-test "origin":
+test "origin"
   let center = Point::origin()
   assert(center.x == 0)
 // #endregion
@@ -39,7 +39,7 @@ impl Point
 
 type Pixel = Point
 
-test "constructor":
+test "constructor"
   let diagonal = Point(4)
   let build: fn(i32) -> Pixel = Pixel::init
   let another = build(4)
@@ -58,7 +58,7 @@ impl<T> Parcel<T>
 
 type IntParcel = Parcel<i32>
 
-test "map":
+test "map"
   let answer = IntParcel::of(21).map((n) => n * 2)
   // answer.value is 42
   assert(answer.value == 42)
@@ -71,7 +71,7 @@ fn size(n: i32) -> i32
 fn size({ width: i32, height: i32 }) -> i32
   width * height
 
-test "choose by argument list":
+test "choose by argument list"
   assert(size(4) == 4)
   assert(size(height: 3, width: 4) == 12)
 // #endregion
@@ -84,7 +84,7 @@ impl Point
   fn '-'(self, other: Point) -> Point
     Point { x: self.x - other.x, y: self.y - other.y }
 
-test "operators":
+test "operators"
   let p = Point { x: 3, y: 4 }
   let reflected = -p         // Point { x: -3, y: -4 }
   let zero = p - p           // Point { x: 0, y: 0 }
@@ -99,7 +99,7 @@ impl Counter
 fn pick(counter: Counter, enabled: bool) -> i32
   if enabled: counter.value else: 0
 
-test "select an applicable call":
+test "select an applicable call"
   let c = Counter { value: 20 }
   assert(c.pick(2) == 22)       // the method
   assert(c.pick(true) == 20)    // the free function
@@ -112,12 +112,12 @@ fn kind<T>(item: T) -> String
 fn kind(item: i32) -> String
   "integer"
 
-test "prefer the concrete type":
+test "prefer the concrete type"
   assert(kind(7) == "integer")
   assert(kind("seven") == "other")
 // #endregion
 
-test "context":
+test "context"
   // #region context
   let items: Array<String> = Array()
   // #endregion

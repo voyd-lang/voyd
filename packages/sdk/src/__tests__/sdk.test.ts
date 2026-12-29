@@ -432,17 +432,17 @@ it.each(["none", "voyd", "release"] as const)(
 it("retains failing assertion spans and reports filtered tests in order", async () => {
   const source = `use src::helper::is_valid
 
-test "selected failure":
+test "selected failure"
   assert(false)
 
-test "excluded":
+test "excluded"
   assert(false)
 
-test "selected success":
+test "selected success"
   assert(is_valid())`;
   const files = {
     helper: `pub fn is_valid() -> bool = true
-test "selected child":
+test "selected child"
   assert(is_valid())`,
   };
   const sdk = createSdk();
@@ -649,7 +649,7 @@ pub fn spin() -> void
 pub fn yield_once(): task::TaskRuntime -> void
   task::yield_now()
 
-test "lookup":
+test "lookup"
   assert(by_key() == "ok")`,
       }),
     );

@@ -6,6 +6,7 @@ From the repository root, use `npm run test:acceptance` for the acceptance suite
 
 ## Basics
 
+- `syntax.test-colon.rejected`, `syntax.if-then.rejected` and `syntax.bare-finally.rejected` distinguish structural blocks from clauses. `runtime.calls.trailing-do` covers callback-only calls with an inline condition and nested block. `syntax.indented-do.rejected` and `syntax.bare-label.rejected` require the call to start on the callee line.
 - `runtime.calls.multiline-chain` and `runtime.calls.optional-chain` cover leading dots across comments and nested blocks, receiver evaluation and optional short-circuiting. `syntax.dedented-chain.rejected`, `syntax.unaligned-chain.rejected` and `syntax.indented-call.rejected` check the limits of continuation.
 - `runtime.arithmetic.adjacent-angles` distinguishes a type argument followed by `=` from comparisons in a call. `runtime.calls.multiline-callback` checks a continued result type and aligned operator operands. `syntax.split-signature.rejected` keeps the opening parenthesis on the declaration line.
 - `runtime.arithmetic.literal-context` covers typed peers on either side, annotations inferred from array entries, a single evaluation of an effectful range bound and unambiguous hexadecimal digits. `runtime.arithmetic.literal-rounding` checks ties and subnormal values. `typing.typed-number` prevents implicit conversion of typed integers.

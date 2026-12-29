@@ -4,13 +4,13 @@ obj Dog { name: String, breed: String }
 
 type Pet = Cat | Dog
 
-test "pets":
+test "pets"
   let milo = Cat { name: "Milo", lives: 9 }
   let pet: Pet = milo
   assert(pet is Cat)
 // #endregion
 
-test "narrowing":
+test "narrowing"
   // #region narrowing
   let pet: Pet = Cat { name: "Milo", lives: 9 }
   let summary =
@@ -27,7 +27,7 @@ union Shape
   Square { side: f64 }
   Empty
 
-test "shapes":
+test "shapes"
   let square: Shape::Square = Shape::Square { side: 3.0 }
   let tile: Shape = square
   let blank = Shape::Empty {}
@@ -37,7 +37,7 @@ test "shapes":
 // #region widening
 type Solid = Shape::Circle | Shape::Square
 
-test "widening":
+test "widening"
   let square = Shape::Square { side: 3.0 }
   let solid: Solid = square
   let shape: Shape = solid
@@ -51,7 +51,7 @@ union Location
   Known { coordinates: XY }
   Unknown
 
-test "payload":
+test "payload"
   let here = Location::Known { coordinates: { x: 3, y: 4 } }
   assert(here.coordinates.x == 3)
 // #endregion
@@ -62,7 +62,7 @@ union List<T>
   Empty
 // #endregion
 
-test "match":
+test "match"
   // #region match
   let tile: Shape = Shape::Square { side: 3.0 }
   let area =
@@ -84,7 +84,7 @@ obj Parcel<T> { value: T }
 // #region reading
 type Reading = Parcel<i32> | Parcel<String>
 
-test "reading":
+test "reading"
   let reading: Reading = Parcel<i32> { value: 7 }
   let text =
     match reading

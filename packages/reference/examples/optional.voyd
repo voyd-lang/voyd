@@ -1,4 +1,4 @@
-test "greeting":
+test "greeting"
   // #region greeting
   let name: Optional<String> = Some { value: "Ada" }
   let greeting =
@@ -11,20 +11,20 @@ test "greeting":
 // #region profile
 obj Profile { nickname?: String }
 
-test "profile":
+test "profile"
   let anonymous = Profile {}
   let nickname = anonymous.nickname    // None
   assert(nickname is None)
 // #endregion
 
-test "fallback":
+test "fallback"
   // #region fallback
   let nickname = Profile {}.nickname
   let shown = nickname ?? "guest"
   // #endregion
   assert(shown == "guest")
 
-test "chaining":
+test "chaining"
   // #region chaining
   let profile: Optional<Profile> = Some { value: Profile {} }
   let display = profile?.nickname ?? "guest"
@@ -37,5 +37,5 @@ fn nickname(profile: Optional<Profile>) -> Optional<String>
   found.nickname
 // #endregion
 
-test "propagate absence":
+test "propagate absence"
   assert(nickname(None {}) is None)

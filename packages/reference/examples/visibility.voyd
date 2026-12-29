@@ -28,6 +28,6 @@ mod limits
   pub let max_items = 100
 // #endregion
 
-test "visible members":
+test "visible members"
   assert(Person(7, "Ada").label() == "Ada (7)")
   assert(open().valid() and limits::max_items == 100)

@@ -10,5 +10,5 @@ pub fn main() -> i32
   assert(saved.points == 35)
   score.points
 
-test "adding points":
+test "adding points"
   assert(main() == 42)

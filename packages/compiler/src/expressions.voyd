@@ -34,7 +34,8 @@ pub fn line_or_block(~p: Cursor, header: Token) -> Expr
 
 fn clause(~p: Cursor, header: Token) -> Expr
   if newline(p):
-    unexpected(~p, "Expected ':' on the same line")
+    let last = look(p, -1)
+    report(~p, last.span, message: "Expected ':' on the same line")
   expect(~p, ":")
   line_or_block(~p, header)
 
@@ -236,7 +237,7 @@ fn postfix(~p: Cursor, base: Expr, { callbacks: bool, indent: i32 }) -> Expr
     let access = at(p, ".") or at(p, "?.")
     if newline(p) and (not access or current(p).indent != indent + 2):
       break
-    if at(p, "("):
+    if at(p, "(") or at(p, "do"):
       left = call(~p, left, callbacks: callbacks)
       continue
     if access:
@@ -272,27 +273,30 @@ fn postfix(~p: Cursor, base: Expr, { callbacks: bool, indent: i32 }) -> Expr
   left
 
 fn call(~p: Cursor, callee: Expr, { callbacks: bool }) -> Expr
-  let open = advance(~p)
+  // A same-line do can start the call. Only a parenthesized argument
+  // list can reach the labeled callback branch below.
+  let open = current(p)
   var args = [callee]
   var labels = Array<String>()
   var spans = Array<Span>()
-  while not done(p) and not at(p, ")"):
-    var label = ""
-    spans.push(current(p).span)
-    if current(p).kind is TokenKind::Word and look(p, 1).text == ":":
-      label = advance(~p).text
-      advance(~p)
-    labels.push(label)
-    let start = current(p).span
-    let loan = eat(~p, "~")
-    let value = expression(~p)
-    if loan:
-      args.push(node(ExprKind::Loan {}, extent(p, start), items: [value]))
-    else:
-      args.push(value)
-    if not eat(~p, ","):
-      break
-  end_list(~p, open, close: ")")
+  if eat(~p, "("):
+    while not done(p) and not at(p, ")"):
+      var label = ""
+      spans.push(current(p).span)
+      if current(p).kind is TokenKind::Word and look(p, 1).text == ":":
+        label = advance(~p).text
+        advance(~p)
+      labels.push(label)
+      let start = current(p).span
+      let loan = eat(~p, "~")
+      let value = expression(~p)
+      if loan:
+        args.push(node(ExprKind::Loan {}, extent(p, start), items: [value]))
+      else:
+        args.push(value)
+      if not eat(~p, ","):
+        break
+    end_list(~p, open, close: ")")
   if follows(p, "do"):
     let head = advance(~p)
     labels.push("")
@@ -388,8 +392,6 @@ fn conditional(~p: Cursor, head: Token) -> Expr
       parts.push(clause(~p, first))
   else:
     parts.push(expression(~p))
-    if follows(p, "then"):
-      advance(~p)
     parts.push(clause(~p, head))
     if at(p, "else") and (not newline(p) or current(p).indent == head.indent):
       let fallback = advance(~p)
@@ -467,7 +469,7 @@ fn handled(~p: Cursor, first: Token) -> Expr
       // The cleanup is one lexical scope outside all sibling clauses.
       let inner = if items.len() == 1 and name == "": items.at(0) else: node(ExprKind::Try {}, extent(p, first.span), name: name, items: items)
       advance(~p)
-      let cleanup = if newline(p): block(~p, head) else: clause(~p, head)
+      let cleanup = clause(~p, head)
       return node(ExprKind::Finally {}, extent(p, first.span), items: [inner, cleanup])
     var trial = p
     let op = path(~trial, value: true)

@@ -15,7 +15,7 @@ pub fn main() -> i32
   let side = 5
   square(side)
 
-test "area of a square":
+test "area of a square"
   assert(square(5) == 25)
 ```
 
@@ -75,6 +75,16 @@ This choice also affects the fields of a value. See [Structural data](#structura
 
 An expression produces a value. A block groups lines by indentation and takes its value from the last expression. Indent each level by two spaces. Return to the previous indentation to end a block.
 
+The header determines how a body begins.
+
+| Form | Rule | Examples |
+| --- | --- | --- |
+| Definition or assignment | Use `=` for a binding, assignment, parameter default, type alias or short function body. A short function body starts on the same line. | `let n = 1`, `type Id = i32`, `fn one() = 1` |
+| Clause | End the head with `:` whether the body follows on that line or below it. This applies to conditions, loops, match arms, callbacks, handlers and cleanup. | `if ready:`, `else:`, `for n in items:`, `Some { value }:`, `do(n):`, `finally:` |
+| Structural block | Indent directly after a function signature, test title, module, trait, implementation, union, `match`, `try` or `with` header. A standalone `if` also introduces a list of clauses this way. | `fn one() -> i32`, `test "addition"`, `match value`, `with Clock = clock` |
+
+A colon also introduces a type, constraint, effect row or labeled value. For instance, in `fn read(): Clock -> i64` the colon declares the effect. The function body starts on the next line. A lambda uses `=>` before either an inline or an indented body.
+
 <!-- example: basics.voyd#blocks -->
 ```voyd
 let total =
@@ -95,7 +105,7 @@ Write `name(arguments)` to call a function. The standard library makes common fu
 
 <!-- example: basics.voyd#conversion -->
 ```voyd
-test "converting a number":
+test "converting a number"
   let count: i32 = 42
   let wide = to_i64(count)
   assert(wide == 42i64)
@@ -262,7 +272,7 @@ type XY = { x: i32, y: i32 }
 type Named = { name: String }
 type Landmark = XY & Named
 
-test "structural":
+test "structural"
   let marker = { x: 3, y: 4, name: "A" }
   let place: Landmark = marker
   let location: XY = place
@@ -301,7 +311,7 @@ A **type parameter** stands for a type chosen when you use the declaration. Decl
 obj Parcel<T> { value: T }
 type Pair<T> = (T, T)
 
-test "generics":
+test "generics"
   let parcel = Parcel<i32> { value: 7 }
   let pair: Pair<String> = ("left", "right")
   assert(parcel.value == 7 and pair.1 == "right")
@@ -326,7 +336,7 @@ obj Dog { name: String, breed: String }
 
 type Pet = Cat | Dog
 
-test "pets":
+test "pets"
   let milo = Cat { name: "Milo", lives: 9 }
   let pet: Pet = milo
   assert(pet is Cat)
@@ -361,7 +371,7 @@ union Shape
   Square { side: f64 }
   Empty
 
-test "shapes":
+test "shapes"
   let square: Shape::Square = Shape::Square { side: 3.0 }
   let tile: Shape = square
   let blank = Shape::Empty {}
@@ -378,7 +388,7 @@ Reuse those objects to describe a smaller set of possibilities.
 ```voyd
 type Solid = Shape::Circle | Shape::Square
 
-test "widening":
+test "widening"
   let square = Shape::Square { side: 3.0 }
   let solid: Solid = square
   let shape: Shape = solid
@@ -397,7 +407,7 @@ union Location
   Known { coordinates: XY }
   Unknown
 
-test "payload":
+test "payload"
   let here = Location::Known { coordinates: { x: 3, y: 4 } }
   assert(here.coordinates.x == 3)
 ```
@@ -449,7 +459,7 @@ When the union is in scope, the matched type can identify its visible variants. 
 ```voyd
 type Reading = Parcel<i32> | Parcel<String>
 
-test "reading":
+test "reading"
   let reading: Reading = Parcel<i32> { value: 7 }
   let text =
     match reading
@@ -506,7 +516,7 @@ Put `?` after a field name to let callers omit it. Reading the field produces an
 ```voyd
 obj Profile { nickname?: String }
 
-test "profile":
+test "profile"
   let anonymous = Profile {}
   let nickname = anonymous.nickname    // None
   assert(nickname is None)
@@ -559,7 +569,7 @@ Start with a declaration and a call. For specific questions, jump to [argument l
 
 Declare a function with `fn`. List the inputs, called parameters, in parentheses. Write the result type after `->`. Indent the body directly beneath the signature. Its last expression supplies the result.
 
-To call a function, follow its name with the values to pass in, called arguments. Ordinary calls always have parentheses, even when the argument list is empty. The parameter below accepts any value with `x` and `y` coordinates. The test shows both a [nominal object and a structural value](#types-and-values).
+To call a function, follow its name with the values to pass in, called arguments. Use parentheses even for an empty argument list, as in `now()`. A [trailing `do` callback](#trailing-callbacks) can start a call on its own. The parameter below accepts any value with `x` and `y` coordinates. The test shows both a [nominal object and a structural value](#types-and-values).
 
 <!-- example: functions.voyd#arguments -->
 ```voyd
@@ -569,7 +579,7 @@ obj Point { x: i32, y: i32 }
 fn squared_length(p: XY) -> i32
   p.x * p.x + p.y * p.y
 
-test "both points have the same length":
+test "both points have the same length"
   let point = Point { x: 3, y: 4 }
   let marker = { x: 3, y: 4, name: "A" }
   assert(squared_length(point) == 25)
@@ -589,7 +599,7 @@ Omit the result type when the body makes it clear. The multiplication below prod
 fn square(n: i32)
   n * n
 
-test "inference":
+test "inference"
   let area: i32 = square(5)
   assert(area == 25)
 ```
@@ -639,7 +649,7 @@ fn fib(n: i32) -> i32
   else:
     fib(n - 1) + fib(n - 2)
 
-test "the tenth Fibonacci number":
+test "the tenth Fibonacci number"
   assert(fib(10) == 55)
 ```
 
@@ -652,7 +662,7 @@ Ordinary arguments bind by position. To ask callers to supply a label, put the p
 fn area({ width: i32, height: i32 }) -> i32
   width * height
 
-test "labels identify the dimensions":
+test "labels identify the dimensions"
   assert(area(width: 3, height: 4) == 12)
   assert(area(height: 4, width: 3) == 12)
 ```
@@ -678,7 +688,7 @@ Write the external label before the name used inside the function.
 fn distance({ from start: i32, to end: i32 }) -> i32
   end - start
 
-test "measure a distance":
+test "measure a distance"
   assert(distance(from: 4, to: 9) == 5)
 ```
 
@@ -692,7 +702,7 @@ fn greet(name?: String) -> String
   let who = name ?? "guest"
   "Hello, ${who}"
 
-test "greeting with or without a name":
+test "greeting with or without a name"
   assert(greet() == "Hello, guest")
   assert(greet("Ada") == "Hello, Ada")
 ```
@@ -704,7 +714,7 @@ A labeled parameter can also be optional.
 fn heading({ title?: String }) -> String
   title ?? "Untitled"
 
-test "an optional label":
+test "an optional label"
   assert(heading() == "Untitled")
   assert(heading(title: "Welcome") == "Welcome")
 ```
@@ -718,7 +728,7 @@ Use `=` on a parameter when the body should always receive a value. Here `factor
 fn scale(n: i32, factor: i32 = 2) -> i32
   n * factor
 
-test "override the scale":
+test "override the scale"
   assert(scale(3) == 6)
   assert(scale(3, 4) == 12)
 ```
@@ -730,7 +740,7 @@ A labeled parameter can have a default too. A default can read earlier parameter
 fn padded(width: i32, { margin: i32 = width / 10 }) -> i32
   width + 2 * margin
 
-test "derive the margin from the width":
+test "derive the margin from the width"
   assert(padded(100) == 120)
   assert(padded(100, margin: 5) == 110)
 ```
@@ -755,7 +765,7 @@ Declare type parameters after the function name. A constraint after `:` states w
 fn rightmost<T: XY>(a: T, b: T) -> T
   if a.x > b.x: a else: b
 
-test "generic":
+test "generic"
   let a = Point { x: 1, y: 4 }
   let b = Point { x: 3, y: 2 }
   let chosen = rightmost(a, b)           // Point { x: 3, y: 2 }
@@ -776,7 +786,7 @@ type Transform = fn(i32) -> i32
 fn twice(n: i32, transform: Transform) -> i32
   transform(transform(n))
 
-test "apply a function twice":
+test "apply a function twice"
   let operation: Transform = square
   assert(twice(2, operation) == 16)
 ```
@@ -828,7 +838,7 @@ let three = 2.(x: i32) => x + 1
 
 ### Trailing callbacks
 
-A `do` block supplies the final callback. Keep the ordinary arguments in parentheses. With no callback parameters, write `do:`.
+A `do` clause supplies the final callback. Write `do` on the same line as the callee or the closing parenthesis. Keep ordinary arguments in parentheses. With no callback parameters, write `do:`.
 
 <!-- example: functions.voyd#trailing -->
 ```voyd
@@ -837,9 +847,19 @@ let result = twice(1) do(n):
 // result is 7
 ```
 
+When the callback is the only argument, `items.each do(n): visit(n)` and `items.each() do(n): visit(n)` mean the same thing. This works for functions and methods, including calls with explicit type arguments. A name alone still refers to a value.
+
+<!-- example: functions.voyd#each -->
+```voyd
+let total = Ref(0)
+[1, 2, 3].each do(n):
+  total.update do(~sum): sum += n
+assert(total.get() == 6)
+```
+
 ### Labeled callbacks
 
-For several labeled callbacks, place their clauses beneath the call. Each head names a callback and lists its parameters. The receiving function decides which callbacks run.
+Place labeled callback clauses beneath a call with explicit parentheses. Keep `()` even when all arguments are trailing labels, as in `request()` followed by `success(value):` and `failure(error):` clauses. Each head names a callback and lists its parameters. The receiving function decides which callbacks run.
 
 <!-- example: functions.voyd#choose -->
 ```voyd
@@ -849,7 +869,7 @@ fn choose(flag: bool, { yes: fn() -> i32, no: fn() -> i32 }) -> i32
   else:
     no()
 
-test "choose one callback":
+test "choose one callback"
   let result = choose(true)
     yes(): 1
     no(): 0
@@ -909,7 +929,7 @@ impl Counter
   fn read(self) -> i32
     self.value
 
-test "read a counter":
+test "read a counter"
   let clicks = Counter { value: 3 }
   assert(clicks.read() == 3)
 ```
@@ -923,7 +943,7 @@ A visible free function can take its first positional argument from the left of 
 fn doubled(counter: Counter) -> i32
   counter.read() * 2
 
-test "two ways to call a free function":
+test "two ways to call a free function"
   let clicks = Counter { value: 3 }
   assert(doubled(clicks) == 6)
   assert(clicks.doubled() == 6)
@@ -941,7 +961,7 @@ impl Point
   fn origin() -> Point
     Point { x: 0, y: 0 }
 
-test "origin":
+test "origin"
   let center = Point::origin()
   assert(center.x == 0)
 ```
@@ -958,7 +978,7 @@ impl Point
 
 type Pixel = Point
 
-test "constructor":
+test "constructor"
   let diagonal = Point(4)
   let build: fn(i32) -> Pixel = Pixel::init
   let another = build(4)
@@ -982,7 +1002,7 @@ impl<T> Parcel<T>
 
 type IntParcel = Parcel<i32>
 
-test "map":
+test "map"
   let answer = IntParcel::of(21).map((n) => n * 2)
   // answer.value is 42
   assert(answer.value == 42)
@@ -1000,7 +1020,7 @@ fn size(n: i32) -> i32
 fn size({ width: i32, height: i32 }) -> i32
   width * height
 
-test "choose by argument list":
+test "choose by argument list"
   assert(size(4) == 4)
   assert(size(height: 3, width: 4) == 12)
 ```
@@ -1018,7 +1038,7 @@ impl Point
   fn '-'(self, other: Point) -> Point
     Point { x: self.x - other.x, y: self.y - other.y }
 
-test "operators":
+test "operators"
   let p = Point { x: 3, y: 4 }
   let reflected = -p         // Point { x: -3, y: -4 }
   let zero = p - p           // Point { x: 0, y: 0 }
@@ -1052,7 +1072,7 @@ impl Counter
 fn pick(counter: Counter, enabled: bool) -> i32
   if enabled: counter.value else: 0
 
-test "select an applicable call":
+test "select an applicable call"
   let c = Counter { value: 20 }
   assert(c.pick(2) == 22)       // the method
   assert(c.pick(true) == 20)    // the free function
@@ -1072,7 +1092,7 @@ fn kind<T>(item: T) -> String
 fn kind(item: i32) -> String
   "integer"
 
-test "prefer the concrete type":
+test "prefer the concrete type"
   assert(kind(7) == "integer")
   assert(kind("seven") == "other")
 ```
@@ -1104,7 +1124,7 @@ When you assign an ordinary value, you get an independent value. The same rule a
 ```voyd
 obj Counter { value: i32 }
 
-test "a closure keeps the original value":
+test "a closure keeps the original value"
   let original = Counter { value: 1 }
   var current = original
   let saved = () => current.value
@@ -1135,7 +1155,7 @@ fn transfer(~source: Counter, ~target: Counter, amount: i32) -> void
   source.value -= amount
   target.value += amount
 
-test "transfer between separate counters":
+test "transfer between separate counters"
   var a = Counter { value: 10 }
   var b = Counter { value: 0 }
   transfer(~a, ~b, 2)
@@ -1155,7 +1175,7 @@ The label tells the function which parameter to fill. The `~` tells it exactly w
 fn increment({ ~value: i32 }) -> void
   value += 1
 
-test "lend a field":
+test "lend a field"
   var stats = { value: 3 }
   increment(value: ~stats.value)
   assert(stats.value == 4)
@@ -1168,7 +1188,7 @@ Compare that call with an ordinary labeled parameter.
 fn next({ value: i32 }) -> i32
   value + 1
 
-test "pass a field by value":
+test "pass a field by value"
   let stats = { value: 4 }
   assert(next(stats) == 5)
   assert(stats.value == 4)
@@ -1188,7 +1208,7 @@ fn compute(~right: i32) -> i32
   right = 7
   9
 
-test "preserve both writes":
+test "preserve both writes"
   var pair = { left: 0, right: 0 }
   pair.left = compute(~pair.right)
   assert(pair.left == 9 and pair.right == 7)
@@ -1211,7 +1231,7 @@ fn reset<T: XY>(~p: T) -> void
   p.x = 0
   p.y = 0
 
-test "preserve extra fields":
+test "preserve extra fields"
   var pin = { x: 3, y: 4, name: "A" }
   reset(~pin)
   assert(pin.name == "A")
@@ -1232,7 +1252,7 @@ impl Counter
   fn add(~self, n: i32) -> ~self
     self.value += n
 
-test "update the same counter":
+test "update the same counter"
   var counter = Counter { value: 1 }
   counter.add(2).add(3)
   assert(counter.value == 6)
@@ -1439,7 +1459,7 @@ impl Describe for User
   fn describe(self) -> String
     self.name
 
-test "describe a user":
+test "describe a user"
   let user = User { name: "Ada" }
   assert(user.describe() == "Ada")
 ```
@@ -1461,7 +1481,7 @@ impl Describe for Team
 fn caption(item: Describe) -> String
   item.describe()
 
-test "choose a description at runtime":
+test "choose a description at runtime"
   let user = User { name: "Ada" }
   assert(caption(user) == "Ada")
   assert(caption(Team { title: "Research" }) == "Research")
@@ -1478,7 +1498,7 @@ Use `T: Describe` to keep the concrete type. Here the first item in the returned
 fn tagged<T: Describe>(item: T) -> (T, String)
   (item, item.describe())
 
-test "keep the type of the author":
+test "keep the type of the author"
   let user = User { name: "Ada" }
   let (author, label) = tagged(user)
   assert(author.name == "Ada" and label == "Ada")
@@ -1499,7 +1519,7 @@ impl Describe for Article
 fn index_entry<T: Describe & { id: i32 }>(item: T) -> String
   "${item.id} / ${item.describe()}"
 
-test "index an article":
+test "index an article"
   let article = Article { id: 7, title: "Voyd" }
   assert(index_entry(article) == "7 / Voyd")
 ```
@@ -1556,7 +1576,7 @@ impl Origin for Point
 fn start<T: Origin>() -> Point
   T::origin_value()
 
-test "start at the origin":
+test "start at the origin"
   assert(start<Point>() == Point { x: 0, y: 0 })
 ```
 
@@ -1580,7 +1600,7 @@ impl<T> Unpack<T> for Parcel<T>
   fn unpack(self) -> T
     self.value
 
-test "unpack two kinds of parcel":
+test "unpack two kinds of parcel"
   assert(Parcel<i32> { value: 7 }.unpack() == 7)
   assert(Parcel<String> { value: "Hi" }.unpack() == "Hi")
 ```
@@ -1600,7 +1620,7 @@ impl<T: Describe> Quoted for T
   fn quoted(self) -> String
     "[${self.describe()}]"
 
-test "quote any description":
+test "quote any description"
   let user = User { name: "Ada" }
   assert(user.quoted() == "[Ada]")
   assert(Team { title: "Research" }.quoted() == "[Research]")
@@ -1627,7 +1647,7 @@ impl Format for Plain
   fn show(self, value: String) -> String
     value
 
-test "pick an overload":
+test "pick an overload"
   let format: Format = Plain {}
   assert(format.show(7) == "#7")
   assert(format.show("seven") == "seven")
@@ -1654,7 +1674,7 @@ impl Resizable for Tile
   fn size(self) -> i32
     self.width
 
-test "resize one copy":
+test "resize one copy"
   var tile: Resizable = Tile { width: 8 }
   let saved = tile
   tile.resize(16)
@@ -1737,7 +1757,7 @@ impl Clock for FixedClock
 fn explicit_time(clock: Clock) -> i64
   clock.now()
 
-test "pass a clock directly":
+test "pass a clock directly"
   let clock = FixedClock { time: 42i64 }
   assert(explicit_time(clock) == 42i64)
 ```
@@ -1749,7 +1769,7 @@ For the second form, put `: Clock` after the parameter list. This is an **effect
 fn current_time(): Clock -> i64
   Clock::now()
 
-test "supply a clock for a block":
+test "supply a clock for a block"
   let clock = FixedClock { time: 42i64 }
   with Clock = clock
     assert(current_time() == 42i64)
@@ -1806,7 +1826,7 @@ A contextual call selects an overload by its arguments, just as a call on an exp
 fn examples(): Format -> (String, String)
   (Format::show(7), Format::show("seven"))
 
-test "format two inputs":
+test "format two inputs"
   with Format = Plain {}
     assert(examples() == ("#7", "seven"))
 ```
@@ -1912,7 +1932,7 @@ A default expression runs only when its argument is omitted. Here the first call
 fn recorded(at: i64 = Clock::now()): Clock -> i64
   at
 
-test "override the timestamp":
+test "override the timestamp"
   with Clock = FixedClock { time: 42i64 }
     assert(recorded() == 42i64)
     assert(recorded(7i64) == 7i64)
@@ -1977,7 +1997,7 @@ fn fixed_tick(): () -> i64
   Clock::now(tail):
     tail(42i64)
 
-test "the next tick":
+test "the next tick"
   assert(fixed_tick() == 43i64)
 ```
 
@@ -2041,7 +2061,7 @@ fn formatted(): () -> (String, String)
   Format::show(tail, value: String):
     tail("text ${value}")
 
-test "handle each signature":
+test "handle each signature"
   assert(formatted() == ("number 7", "text seven"))
 ```
 
@@ -2057,7 +2077,7 @@ fn at_time<T>(time: i64, work: fn(): (Clock, open) -> T): (open) -> T
   Clock::now(tail):
     tail(time)
 
-test "run at a fixed time":
+test "run at a fixed time"
   let instant = at_time(42i64) do:
     current_time()
   assert(instant == 42i64)
@@ -2179,7 +2199,7 @@ impl SubscriptWrite<String, i32> for Scores
   fn subscript_set(~self, name: String, score: i32): () -> void
     self.entries[name] = score
 
-test "read a missing score":
+test "read a missing score"
   var scores = Scores { entries: Dict<String, i32>() }
   scores["Ada"] = 3
   assert(scores["Lin"] == 0)
@@ -2253,7 +2273,7 @@ trait Iterator<T>
   fn next(~self): () -> Optional<T>
 ```
 
-Both traits provide `collect`, `find`, `position`, `any`, `all`, `filter_map` and `reduce_into`. Sequence operations start a fresh traversal. Iterator operations require a writable cursor and consume only as far as needed. `position` counts from the start of that operation. `reduce_into` lends one writable copy of the seed to each step and returns the final value.
+Both traits provide `each`, `collect`, `find`, `position`, `any`, `all`, `filter_map` and `reduce_into`. `each` calls a `fn(T) -> void` callback once per item in traversal order, forwards its effects and returns `void`. Sequence operations start a fresh traversal. Iterator operations require a writable cursor and consume only as far as needed. `position` counts from the start of that operation. `reduce_into` lends one writable copy of the seed to each step and returns the final value.
 
 `Array.extend` accepts any sequence. `enumerate`, `zip` and `chunk` produce arrays immediately. `lazy_enumerate`, `lazy_zip`, `lazy_chunk`, `Dict.lazy_keys` and `Dict.lazy_values` retain a snapshot and produce items on demand. Both forms of zip stop at the shorter input. Both forms of chunk keep a partial final group.
 
@@ -2276,7 +2296,7 @@ A generic trait also works as an effect. The row includes its type arguments. He
 fn consume(): Iterator<i32> -> i32
   Iterator<i32>::next() ?? 0
 
-test "share a cursor inside a block":
+test "share a cursor inside a block"
   var iterator = [1, 2, 3].iter()
   with Iterator<i32> = iterator
     assert(consume() == 1)
@@ -2328,13 +2348,13 @@ Use `run --debug` for source locations on failures. Use `inspect src/main.voyd -
 
 ### Tests
 
-Write `test` followed by a descriptive string and a colon. Put the test body beneath it. A failed `assert` panics. With diagnostics enabled, the host can report the message and Voyd source location.
+Write `test` followed by a descriptive string. End the header at the closing quote and indent the body beneath it. A failed `assert` panics. With diagnostics enabled, the host can report the message and Voyd source location.
 
 This test reuses `Clock`, `FixedClock` and `current_time` from [Effects](#effects). It supplies the time locally so that the test always sees the same value.
 
 <!-- example: clock.voyd#test -->
 ```voyd
-test "the installed clock supplies the time":
+test "the installed clock supplies the time"
   with Clock = FixedClock { time: 42i64 }
     assert(current_time() == 42i64)
 ```
@@ -2423,7 +2443,7 @@ use std::meta::{ shape_of, RecordShape }
 
 type ProfileData = { id: i32, nickname?: String }
 
-test "field order and optionality":
+test "field order and optionality"
   match shape_of<ProfileData>().root
     RecordShape { fields }:
       assert((fields[0]?.name ?? "") == "id")
@@ -2584,7 +2604,7 @@ pub fn view(count: i32) -> Html<Msg>
     <button disabled={count == 0} on_click={Msg::Reset {}}>Reset</button>
   </section>
 
-test "reset returns to zero":
+test "reset returns to zero"
   let next = update(init(), Msg::Add {})
   assert(next == 1)
   assert(update(next, Msg::Reset {}) == 0)

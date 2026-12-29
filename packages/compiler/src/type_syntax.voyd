@@ -183,7 +183,7 @@ fn specialization(~p: Cursor, { value: bool }) -> String
   advance(~p)
   let items = type_list(~p, ">")
   let after = current(p)
-  let keyword = has_name(["then", "else", "is", "and", "or"], after.text)
+  let keyword = has_name(["do", "else", "is", "and", "or"], after.text)
   let operand = (after.kind is TokenKind::Word and not keyword) or after.kind is TokenKind::Number or after.kind is TokenKind::Quoted
   let invalid = operand or at(p, "\"") or at(p, "=") or at(p, "-") or at(p, "+")
   if value and (p.diagnostics.len() > 0 or items.len() == 0 or (not newline(p) and invalid)):

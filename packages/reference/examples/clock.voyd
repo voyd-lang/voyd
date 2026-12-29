@@ -11,7 +11,7 @@ impl Clock for FixedClock
 fn explicit_time(clock: Clock) -> i64
   clock.now()
 
-test "pass a clock directly":
+test "pass a clock directly"
   let clock = FixedClock { time: 42i64 }
   assert(explicit_time(clock) == 42i64)
 // #endregion
@@ -20,7 +20,7 @@ test "pass a clock directly":
 fn current_time(): Clock -> i64
   Clock::now()
 
-test "supply a clock for a block":
+test "supply a clock for a block"
   let clock = FixedClock { time: 42i64 }
   with Clock = clock
     assert(current_time() == 42i64)
@@ -72,18 +72,18 @@ fn read_stamp(source: Timestamp): Clock -> i64
 fn recorded(at: i64 = Clock::now()): Clock -> i64
   at
 
-test "override the timestamp":
+test "override the timestamp"
   with Clock = FixedClock { time: 42i64 }
     assert(recorded() == 42i64)
     assert(recorded(7i64) == 7i64)
 // #endregion
 
 // #region test
-test "the installed clock supplies the time":
+test "the installed clock supplies the time"
   with Clock = FixedClock { time: 42i64 }
     assert(current_time() == 42i64)
 // #endregion
 
-test "inferred clock":
+test "inferred clock"
   assert(sample() == 42i64)
   assert(constant() == 42i64)

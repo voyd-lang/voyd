@@ -11,11 +11,13 @@ fn greet({ name?: String }) -> String
 
 pub fn main() -> String = greet(name: "Ada")
 
-test "omitted name":
+test "omitted name"
   assert(greet() == "Hello, world")
 ```
 
 - Indent two spaces. A block returns its last expression. Write `if n < 0: -n else: n` or use indented bodies after `if n < 0:` and `else:`. Use `and`, `or`, `not`.
+- Use `=` for bindings, assignments, aliases, defaults and same-line function bodies. Indent directly after a function signature, `test "title"`, `mod`, `trait`, `impl`, `union`, `match`, `try` or `with`. Keep `:` on conditions, loops, match arms, trailing callbacks, handlers and `finally:` in both layouts.
+- Calls start with `(` or a same-line `do`. Write `items.each do(n): visit(n)` or `items.each() do(n): visit(n)`. Keep parentheses before indented labeled callbacks, even when the argument list is empty.
 - Braces declare labels. `name?: String` binds an `Optional<String>`, while `name: String = "world"` binds a `String`. Evaluate supplied arguments in written order, then defaults in parameter order.
 - Literals default to `i32` or `f64`. Use `42i64` for a literal and `to_i64(n)` for a typed value. Integer overflow panics unless you use wrapping operations. `0..5` excludes 5 and `0..=5` includes it.
 - Dot calls try inherent methods, trait methods, then visible free functions. Expected results can fill missing type arguments after selection but cannot break ties.
@@ -40,7 +42,7 @@ pub fn main() -> i32
 
 - `obj` means **object** and declares a nominal type. `type` aliases an existing type. Structural reads accept extra visible fields. Writable storage must match exactly. `T: XY` preserves the caller’s type.
 - `let` binds a value and `var` permits writes. Closures capture snapshots. Lend storage exclusively with `~` at declaration and call. Only a dot receiver gets an implicit `~`.
-- With `let cell = Ref(0)`, copies share storage. Read with `cell.get()`. The callback in `cell.update() do(~value):` must have an empty effect row and never suspend. A locally handled operation can still suspend.
+- With `let cell = Ref(0)`, copies share storage. Read with `cell.get()`. The callback in `cell.update do(~value):` must have an empty effect row and never suspend. A locally handled operation can still suspend.
 
 ## Collections
 
@@ -55,7 +57,7 @@ pub fn main() -> i32
 - Use `Array<i32>(capacity: n)` or `Dict<String, i32>(capacity: n)` to reserve space for a known count. Both start empty.
 - Array and dictionary `get` and integer or key subscripts return optionals. Use `items.at(i)` for a checked array read, `items.insert(x, at: i)`, `items.remove(at: i)` and `items.split_off(at: i)` to edit in order.
 - Use `update(key, edit)` to lend an existing element. It returns false on a miss. Edits and `update_or_insert` defaults must finish synchronously. `try_insert_with(key, make)` accepts an effectful factory that runs only on a miss.
-- Sequence methods start fresh. Iterator methods consume from the current position. Use `find`, `any`, `all`, `position`, `filter_map` and `collect` on either. A `Dict` yields `DictEntry` values. See [collections](../packages/std/README.md#collections) for costs and conversions.
+- Sequence methods start fresh. Iterator methods consume from the current position. Use `each`, `find`, `any`, `all`, `position`, `filter_map` and `collect` on either. A `Dict` yields `DictEntry` values. See [collections](../packages/std/README.md#collections) for costs and conversions.
 - Pair custom `Eq` with `Hash` on the same identity fields. `self.id.hash(into: into)` delegates to the field's hash. `Hasher.write(bytes: data)` accepts `Bytes` or checked byte integers.
 
 ## Variants and failure

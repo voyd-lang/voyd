@@ -13,7 +13,7 @@ use std::result
 use std::time
 use std::traits::Hasher
 
-test "Array transforms preserve order and stop finding after the first match":
+test "Array transforms preserve order and stop finding after the first match"
   let values = [3, 2, 4, 1]
   let transformed = values.filter((n) => n % 2 == 0).map((n) => n * n)
   assert(transformed == [4, 16])
@@ -24,7 +24,7 @@ test "Array transforms preserve order and stop finding after the first match":
   assert((found ?? -1) == 2)
   assert(values.contains(1) and not values.contains(9))
 
-test "Array grouping keeps the partial tail and independent snapshots":
+test "Array grouping keeps the partial tail and independent snapshots"
   var values = [1, 2, 3, 4, 5]
   let chunks = values.chunk(of: 2)
   let (even, odd) = values.partition((n) => n % 2 == 0)
@@ -38,7 +38,7 @@ test "Array grouping keeps the partial tail and independent snapshots":
   assert(values.len() == 10)
   assert(chunks.flat_map((chunk) => chunk) == values[..5])
 
-test "Array edits preserve order, permit boundary cuts and distinguish equal indices":
+test "Array edits preserve order, permit boundary cuts and distinguish equal indices"
   var items = [2, 4]
   let original = items
   items.insert(1, at: 0)
@@ -65,7 +65,7 @@ test "Array edits preserve order, permit boundary cuts and distinguish equal ind
   items.insert(8, at: 0)
   assert(items == [8] and original == [2, 4])
 
-test "Iterator queries consume through the match and sequences restart":
+test "Iterator queries consume through the match and sequences restart"
   let values = 10..18
   var cursor = values.iter()
   assert(cursor.any((n) => n == 11))
@@ -85,7 +85,19 @@ test "Iterator queries consume through the match and sequences restart":
   let letters = ["a", "b"]
   assert([1, 3, 0].filter_map((i) => letters[i]) == ["b", "a"])
 
-test "Writable reductions preserve their seed and extend accepts any sequence":
+test "each visits the remaining items once and sequences restart"
+  let digits = Ref(0)
+  let append = (n: i32) => digits.update do(~value):
+    value = value * 10 + n
+  let items = [1, 2, 3]
+  var cursor = items.iter()
+  assert(cursor.next() == Some { value: 1 })
+  cursor.each(append)
+  cursor.each do(n): panic("exhausted")
+  items.each(append)
+  assert(digits.get() == 23123)
+
+test "Writable reductions preserve their seed and extend accepts any sequence"
   let seed = Dict<i32, i32>().set(1, 10)
   let counts = [1, 2, 1].reduce_into(seed) do(~acc, n):
     acc[n] = (acc[n] ?? 0) + 1
@@ -101,7 +113,7 @@ test "Writable reductions preserve their seed and extend accepts any sequence":
   let expected = [9, 0, 1, 2, 3, 65, 66]
   assert(bytes[..7] == expected and bytes[7..] == expected)
 
-test "Lazy enumerations, pairs and groups keep reusable snapshots":
+test "Lazy enumerations, pairs and groups keep reusable snapshots"
   var numbers = [2, 3, 5]
   var labels = ["a", "b"]
   let pairs = numbers.lazy_zip(labels)
@@ -117,13 +129,13 @@ test "Lazy enumerations, pairs and groups keep reusable snapshots":
   assert(chunks.collect() == [[2, 3], [5]])
   assert(numbers.lazy_chunk(of: 3).collect().is_empty())
 
-test "Array sorting is stable when keys compare equally":
+test "Array sorting is stable when keys compare equally"
   let items = [(2, "a"), (1, "b"), (2, "c"), (1, "d")]
   let sorted = items.sorted(by: (a, b) => a.0 < b.0)
   assert(sorted == [(1, "b"), (1, "d"), (2, "a"), (2, "c")])
   assert(items[0] == Some { value: (2, "a") })
 
-test "Stable sorting preserves snapshots of nested mutable elements":
+test "Stable sorting preserves snapshots of nested mutable elements"
   let rows = [[3, 0], [2, 1], [1, 2], [3, 3], [2, 4]]
   var sorted = rows.sorted(by: (a, b) => a.at(0) < b.at(0))
   sorted.update(1) do(~row):
@@ -131,7 +143,7 @@ test "Stable sorting preserves snapshots of nested mutable elements":
   assert(sorted == [[1, 2], [2, 1, 5], [2, 4], [3, 0], [3, 3]])
   assert(rows.at(1) == [2, 1])
 
-test "Deque peeks follow logical order across wrap and growth":
+test "Deque peeks follow logical order across wrap and growth"
   var queue = Deque<i32>()
   assert(queue.front() == None {} and queue.back() == None {})
   for n in 0..8:
@@ -144,14 +156,14 @@ test "Deque peeks follow logical order across wrap and growth":
   assert(queue.front() == Some { value: 5 } and queue.back() == Some { value: 19 })
   assert(queue.collect() == (5..20).collect())
 
-test "Fixed range copies use the original source for overlapping ranges":
+test "Fixed range copies use the original source for overlapping ranges"
   let fixed = [1, 2, 3, 4].to_fixed_array()
   let copied = fixed.copy_range(from: fixed, from_index: 0, to_index: 1, count: 3)
   assert(fixed.get(1) == Some { value: 2 } and copied.get(4) == None {})
   assert(copied.collect() == [1, 1, 2, 3])
   assert(copied.copy_range(from: fixed, from_index: 4, to_index: 4, count: 0) == copied)
 
-test "Set difference and intersection retain inputs":
+test "Set difference and intersection retain inputs"
   var left = Set<i32>()
   var right = Set<i32>()
   for n in 1..4:
@@ -174,7 +186,7 @@ impl Hash<Labelled> for Labelled
     // Deliberate collisions exercise deletion, compaction and membership.
     into.write(bytes: [1])
 
-test "Set algebra preserves the left representative of matching keys":
+test "Set algebra preserves the left representative of matching keys"
   var left = Set<Labelled>()
   var right = Set<Labelled>()
   assert(left.is_empty() and left.is_subset(right) and left.is_disjoint(right))
@@ -196,7 +208,7 @@ test "Set algebra preserves the left representative of matching keys":
   left.clear()
   assert(left.is_empty() and joined.len() == 33)
 
-test "Conditional insert and scoped edit skip callbacks and preserve stored None":
+test "Conditional insert and scoped edit skip callbacks and preserve stored None"
   var values = Dict<i32, Optional<i32>>()
   assert(values.try_insert(1, None {}))
   assert(not values.try_insert(1, Some { value: 9 }))
@@ -224,7 +236,7 @@ test "Conditional insert and scoped edit skip callbacks and preserve stored None
     row.push(4)
   assert(seed == [42] and groups["c"] == Some { value: [42, 4] })
 
-test "Building from entries requires an explicit duplicate policy":
+test "Building from entries requires an explicit duplicate policy"
   let first = Labelled { id: 1, label: "first" }
   let last = Labelled { id: 1, label: "last" }
   let entries = [DictEntry { key: first, value: 10 }, DictEntry { key: last, value: 20 }]
@@ -240,7 +252,7 @@ test "Building from entries requires an explicit duplicate policy":
       assert(value.keys().at(0).label == "first")
     Err: assert(false)
 
-test "Typed JSON round trips dictionary entries with non-string keys":
+test "Typed JSON round trips dictionary entries with non-string keys"
   let original = Dict<i32, String>().set(100, "a").set(42, "b")
   match json::encode(original.collect())
     Err: assert(false)
@@ -252,7 +264,7 @@ test "Typed JSON round trips dictionary entries with non-string keys":
             Ok { value }: assert(value == original)
             Err: assert(false)
 
-test "Dictionary projections traverse key and value snapshots in lockstep":
+test "Dictionary projections traverse key and value snapshots in lockstep"
   var scores = Dict<String, i32>().set("a", 3).set("b", 4).set("c", 5)
   let keys = scores.keys()
   let values = scores.values()
@@ -263,7 +275,7 @@ test "Dictionary projections traverse key and value snapshots in lockstep":
   assert(scores.is_empty())
   assert(values.reduce(0, (sum, n) => sum + n) == 12)
 
-test "Eager projections isolate nested edits without retaining the whole dictionary":
+test "Eager projections isolate nested edits without retaining the whole dictionary"
   var rows = Dict<i32, Array<i32>>().set(1, [10])
   // The first edit leaves a uniquely owned row inside an unshared table.
   rows.update(1) do(~row):
@@ -276,7 +288,7 @@ test "Eager projections isolate nested edits without retaining the whole diction
   assert(extracted == [[10, 20, 40]])
   assert(rows[1] == Some { value: [10, 20, 30] })
 
-test "Compaction preserves colliding entries and projections snapshot nested values":
+test "Compaction preserves colliding entries and projections snapshot nested values"
   var rows = Dict<Labelled, Array<i32>>()
   for i in 0..64:
     rows[Labelled { id: i, label: "original" }] = [i]
@@ -299,7 +311,7 @@ test "Compaction preserves colliding entries and projections snapshot nested val
   for (key, row) in keys.zip(values):
     assert(row == [key.id] and before[key] == Some { value: row })
 
-test "Optional and Result combinators skip absent and failed values":
+test "Optional and Result combinators skip absent and failed values"
   let n: Optional<i32> = Some { value: 4 }
   let absent = optional::filter(n, (x) => x < 0)
   assert(optional::map(n, (x) => x * 2) == Some { value: 8 })
@@ -314,7 +326,7 @@ test "Optional and Result combinators skip absent and failed values":
     Ok { value }: assert(value == 42)
     Err: assert(false)
 
-test "Text operations distinguish scalar positions and UTF-8 bytes":
+test "Text operations distinguish scalar positions and UTF-8 bytes"
   let line = " é✨,,ok,\t"
   assert(line.starts_with(" é") and line.ends_with(",\t"))
   assert((line.find("✨") ?? -1) == 3)
@@ -323,7 +335,7 @@ test "Text operations distinguish scalar positions and UTF-8 bytes":
   let words = line.trimmed().to_string().split(on: ",")
   assert(words.map((part) => part.to_string()) == ["é✨", "", "ok", ""])
 
-test "Slice matching stays inside the view and returns relative UTF-8 offsets":
+test "Slice matching stays inside the view and returns relative UTF-8 offsets"
   let part = "zé✨é✨x".slice(runes: 1, len: 4)
   assert(part.starts_with("é") and part.ends_with("✨".as_slice()))
   assert(not part.contains("z") and not part.ends_with("✨x"))
@@ -339,7 +351,7 @@ test "Slice matching stays inside the view and returns relative UTF-8 offsets":
   assert(Array<String>().join(separator: ",").is_empty())
   assert(["a", "", "é"].join(separator: "/") == "a//é")
 
-test "Integer parsing accepts signed limits and rejects overflow before arithmetic":
+test "Integer parsing accepts signed limits and rejects overflow before arithmetic"
   match "-2147483648".parse_i32()
     Ok { value }: assert(value == -2147483647 - 1)
     Err: assert(false)
@@ -356,7 +368,7 @@ test "Integer parsing accepts signed limits and rejects overflow before arithmet
     Err { error }: assert(error.index == 1)
     Ok: assert(false)
 
-test "Byte buffers preserve snapshots and reject malformed UTF-8":
+test "Byte buffers preserve snapshots and reject malformed UTF-8"
   var buffer = ByteBuffer()
   buffer.extend("Hi".to_bytes())
   let snapshot = buffer.as_bytes()
@@ -369,7 +381,7 @@ test "Byte buffers preserve snapshots and reject malformed UTF-8":
     Ok { value }: assert(value == "i")
     Err: assert(false)
 
-test "Bulk byte append accepts an earlier prefix and its slices across growth":
+test "Bulk byte append accepts an earlier prefix and its slices across growth"
   var buffer = ByteBuffer()
   buffer.extend("0123456789abcdef".to_bytes())
   let prefix = buffer.as_bytes()
@@ -381,7 +393,7 @@ test "Bulk byte append accepts an earlier prefix and its slices across growth":
   assert(doubled == "0123456789abcdef0123456789abcdef".to_bytes())
   assert(buffer.as_bytes() == "0123456789abcdef0123456789abcdefef012".to_bytes())
 
-test "ASCII accepts seven bits and locates the first invalid byte":
+test "ASCII accepts seven bits and locates the first invalid byte"
   var buffer = ByteBuffer()
   buffer.push(0)
   buffer.push(127)
@@ -399,7 +411,7 @@ test "ASCII accepts seven bits and locates the first invalid byte":
     Err { error }: assert(error.index == 2)
     Ok: assert(false)
 
-test "Hexadecimal text keeps leading zeroes and reports bad digit positions":
+test "Hexadecimal text keeps leading zeroes and reports bad digit positions"
   match hex::decode("000Fff")
     Ok { value }: assert(hex::encode(value) == "000fff")
     Err: assert(false)
@@ -410,7 +422,7 @@ test "Hexadecimal text keeps leading zeroes and reports bad digit positions":
     Err { error }: assert(error.index == 1)
     Ok: assert(false)
 
-test "Base64 round trips all tail lengths and checks canonical padding":
+test "Base64 round trips all tail lengths and checks canonical padding"
   for (source, encoded) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foobar", "Zm9vYmFy")]:
     let bytes = source.to_bytes()
     assert(base64::encode(bytes) == encoded)
@@ -422,7 +434,7 @@ test "Base64 round trips all tail lengths and checks canonical padding":
       Err: assert(true)
       Ok: assert(false)
 
-test "Decoder offsets identify the offending byte or the end of a valid prefix":
+test "Decoder offsets identify the offending byte or the end of a valid prefix"
   for (source, index) in [
     ("!", 0), ("AAAA!", 4), ("A?", 1), ("AA?", 2), ("TQ", 2), ("TQ=", 3),
     ("TQ=X", 3), ("TQ=!!", 3), ("TQ==!", 4), ("TWE=x", 4), ("TR=", 1), ("TWF=!", 2)
@@ -435,7 +447,7 @@ test "Decoder offsets identify the offending byte or the end of a valid prefix":
       Err { error }: assert(error.index == index)
       Ok: assert(false)
 
-test "Numeric conversions and explicit wrapping have distinct widths":
+test "Numeric conversions and explicit wrapping have distinct widths"
   assert(42.to_i64() == 42i64)
   assert(3.5.to_i32() == 3)
   assert(1.25f32.to_f64() == 1.25)
@@ -443,13 +455,13 @@ test "Numeric conversions and explicit wrapping have distinct widths":
   assert(9223372036854775807i64.wrapping_mul(2i64) == -2i64)
   assert((-2147483647 - 1).wrapping_sub(1) == 2147483647)
 
-test "Math helpers keep signed bounds and Euclidean remainders":
+test "Math helpers keep signed bounds and Euclidean remainders"
   assert(math::gcd(84, -30) == 6)
   assert(math::gcd(0, 0) == 0)
   assert(math::clamp(12, min: 1, max: 10) == 10)
   assert(math::lerp(2.0, to: 8.0, at: 0.5) == 5.0)
 
-test "Floating point operations preserve widths, signs, and ties":
+test "Floating point operations preserve widths, signs, and ties"
   assert(math::sqrt(81.0) == 9.0)
   assert(math::sqrt(4.0f32) == 2.0f32)
   assert(math::is_nan(math::sqrt(-1.0)))
@@ -464,7 +476,7 @@ test "Floating point operations preserve widths, signs, and ties":
   assert(math::clamp(2.5, min: 0.0, max: 1.0) == 1.0)
   assert(math::clamp(-1.5f32, min: 0.0f32, max: 1.0f32) == 0.0f32)
 
-test "Seeded generation and shuffling reproduce a copied stream":
+test "Seeded generation and shuffling reproduce a copied stream"
   var generator = Generator(1)
   assert(generator.next() == 48271)
   assert(generator.next() == 182605794)
@@ -479,7 +491,7 @@ test "Seeded generation and shuffling reproduce a copied stream":
   let n = negative.unit()
   assert(n >= 0.0 and n < 1.0 and negative.below(1) == 0)
 
-test "Lexical paths distinguish absolute and relative parent segments":
+test "Lexical paths distinguish absolute and relative parent segments"
   assert(path::normalize("a/./b/../..") == ".")
   assert(path::normalize("../a/../../b") == "../../b")
   assert(path::normalize("/../a//b/..") == "/a")
@@ -502,7 +514,7 @@ impl time::Time for VirtualClock
   fn system_now(self) -> i64
     1000000i64 + self.ticks.get()
 
-test "An installed clock controls both local sleep and elapsed time":
+test "An installed clock controls both local sleep and elapsed time"
   with time::Time = VirtualClock { ticks: Ref(0i64) }
     let start = time::Instant::now()
     time::sleep(time::Duration::from_secs(2i64))
@@ -522,7 +534,7 @@ impl fs::Fs for MemoryFile
       contents = bytes
     Ok { value: Unit {} }
 
-test "A local file capability preserves errors and decodes strict UTF-8":
+test "A local file capability preserves errors and decodes strict UTF-8"
   with fs::Fs = MemoryFile { contents: Ref("".to_bytes()) }
     fs::write("notes", "é✨")
     match fs::read_string("notes")
@@ -538,7 +550,7 @@ pub union WireAction
 
 type WireRecord = { key: i64, action: WireAction, payload: Bytes, name?: String }
 
-test "JSON shares typed union, integer and bytes representations with the host":
+test "JSON shares typed union, integer and bytes representations with the host"
   let record: WireRecord = {
     key: 9223372036854775807i64,
     action: WireAction::Save { title: "A\"B\n" },
@@ -554,7 +566,7 @@ test "JSON shares typed union, integer and bytes representations with the host":
         Ok { value }: assert(value == record)
         Err: assert(false)
 
-test "JSON validates surrogate pairs and number grammar":
+test "JSON validates surrogate pairs and number grammar"
   match json::parse("[\"\\ud83d\\ude80\",0.25e+2]")
     Ok { value: DataArray { values } }:
       assert(values.len() == 2)
@@ -570,13 +582,13 @@ test "JSON validates surrogate pairs and number grammar":
       Err: assert(true)
       Ok: assert(false)
 
-test "Typed JSON reports a nested duplicate before dropping either field":
+test "Typed JSON reports a nested duplicate before dropping either field"
   match json::decode<{ items: Array<{ id: i32 }> }>("{\"items\":[{\"id\":1,\"id\":2}]}")
     Err { error: DecodeError { category, path } }:
       assert(category == "DuplicateField" and path == "$.items[0].id")
     else: assert(false)
 
-test "JSON rounds decimal ties to even and retains the shortest round-trip digits":
+test "JSON rounds decimal ties to even and retains the shortest round-trip digits"
   // Even a nonzero digit far past the rounding boundary must break a tie.
   let midpoint = "1.00000000000000011102230246251565404236316680908203125"
   var zeros = "0"
@@ -604,7 +616,7 @@ test "JSON rounds decimal ties to even and retains the shortest round-trip digit
     Err: assert(true)
     Ok: assert(false)
 
-test "Typed JSON retains floating point tokens beyond the integer range":
+test "Typed JSON retains floating point tokens beyond the integer range"
   for n in [100000000000000000000.0, 1.25, -0.0]:
     match json::encode<f64>(n)
       Err: assert(false)

@@ -76,7 +76,7 @@ pub fn unrelated() -> i32 = hidden()`,
 
   it("discovers every native title once, runs it, and emits a machine-readable summary", () => {
     const names = [
-      ...readFileSync(native, "utf8").matchAll(/^test "([^"]+)":/gm),
+      ...readFileSync(native, "utf8").matchAll(/^test "([^"]+)"$/gm),
     ].map((match) => match[1]);
     const result = cli([
       "test",
@@ -103,7 +103,7 @@ pub fn unrelated() -> i32 = hidden()`,
 
   it("reports the assertion's exact position and a failing exit code for one optimized test", () => {
     const source = readFileSync(native, "utf8");
-    const title = /^test "([^"]+)":/m.exec(source)![1]!;
+    const title = /^test "([^"]+)"$/m.exec(source)![1]!;
     const broken = source.replace(/^  assert\(.+\)$/m, "  assert(false)");
     const line = broken
       .slice(0, broken.indexOf("  assert(false)"))
@@ -171,7 +171,7 @@ pub fn carry(packet: Packet) -> Packet = packet
     );
     writeFileSync(
       join(src, "main.voyd"),
-      'use pkg::format::lower\npub fn main() -> String = lower("HELLO")\ntest "only arithmetic":\n  assert(1 + 1 == 2)\ntest "formatting":\n  assert(main() == "hello")\n',
+      'use pkg::format::lower\npub fn main() -> String = lower("HELLO")\ntest "only arithmetic"\n  assert(1 + 1 == 2)\ntest "formatting"\n  assert(main() == "hello")\n',
     );
     writeFileSync(
       join(provider, "package.json"),

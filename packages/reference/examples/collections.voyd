@@ -1,4 +1,4 @@
-test "indices":
+test "indices"
   // #region indices
   var items = [10, 20, 30]
   items[1] = 25
@@ -24,13 +24,13 @@ impl SubscriptWrite<String, i32> for Scores
   fn subscript_set(~self, name: String, score: i32): () -> void
     self.entries[name] = score
 
-test "read a missing score":
+test "read a missing score"
   var scores = Scores { entries: Dict<String, i32>() }
   scores["Ada"] = 3
   assert(scores["Lin"] == 0)
 // #endregion
 
-test "update":
+test "update"
   // #region update
   var groups = Dict<i32, Array<String>>()
   for word in ["a", "by", "to"]:
@@ -40,7 +40,7 @@ test "update":
   // #endregion
   assert((groups[2]?.len() ?? 0) == 2)
 
-test "move":
+test "move"
   // #region move
   var points = [10, 0]
   let moved = points.with_pair(0, 1) do(~from, ~to):
@@ -68,7 +68,7 @@ impl Scores
         false
 // #endregion
 
-test "snapshot":
+test "snapshot"
   // #region snapshot
   var items = [1, 2]
   for item in items:
@@ -81,7 +81,7 @@ test "snapshot":
 fn consume(): Iterator<i32> -> i32
   Iterator<i32>::next() ?? 0
 
-test "share a cursor inside a block":
+test "share a cursor inside a block"
   var iterator = [1, 2, 3].iter()
   with Iterator<i32> = iterator
     assert(consume() == 1)

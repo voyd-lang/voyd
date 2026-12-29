@@ -116,7 +116,7 @@ pub fn view(model: Model) -> Html<Msg>
     </article>
   </section>
 
-test "save applies changes and preserves the previous model":
+test "save applies changes and preserves the previous model"
   let initial = init()
   let input = VxInput { event: "input", value: "Welcome", checked: false }
   let click = VxInput { event: "click", value: "", checked: false }

@@ -3,7 +3,7 @@ type Optional<T> = Some<T> | None
 type Result<T, E> = Ok<T> | Err<E>
 // #endregion
 
-test "standard alternatives":
+test "standard alternatives"
   let name: Optional<String> = None {}
   let result: Result<i32, String> = Ok { value: 42 }
   assert(name is None and result is Ok)

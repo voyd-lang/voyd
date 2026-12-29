@@ -1,4 +1,4 @@
-test "spread":
+test "spread"
   // #region spread
   let coordinates = { x: 3, y: 4 }
   let marker = { ...coordinates, name: "A" }
@@ -13,7 +13,7 @@ type XY = { x: i32, y: i32 }
 type Named = { name: String }
 type Landmark = XY & Named
 
-test "structural":
+test "structural"
   let marker = { x: 3, y: 4, name: "A" }
   let place: Landmark = marker
   let location: XY = place
@@ -24,7 +24,7 @@ test "structural":
 obj Parcel<T> { value: T }
 type Pair<T> = (T, T)
 
-test "generics":
+test "generics"
   let parcel = Parcel<i32> { value: 7 }
   let pair: Pair<String> = ("left", "right")
   assert(parcel.value == 7 and pair.1 == "right")

@@ -271,7 +271,8 @@ fn declaration(~p: Cursor, ~out: Array<Decl>, { module: String }) -> void
     let title = current(p)
     decl.name = constant_string(~p)
     decl.name_span = extent(p, title.span)
-    expect_inline(~p, ":")
+    if follows(p, ":"):
+      unexpected(~p, "Remove the colon after the test title and indent the body")
     decl.body = block(~p, first)
     decl.result = "void"
     decl.span = extent(p, first.span)

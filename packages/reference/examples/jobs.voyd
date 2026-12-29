@@ -9,7 +9,7 @@ fn result(handle: i32): Async -> i32
   await(handle)
 // #endregion
 
-test "answer an imported operation":
+test "answer an imported operation"
   try
     assert(result(21) == 42)
   Async::await(tail, handle):

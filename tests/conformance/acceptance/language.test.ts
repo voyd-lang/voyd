@@ -1036,7 +1036,7 @@ function exposeTests(text: string) {
   const output: string[] = []
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
-    const header = /^test "([^"]+)":$/.exec(line)
+    const header = /^test "([^"]+)"$/.exec(line)
     if (!header) {
       if (/^\s*test\s/.test(line)) throw new Error(`Unsupported test header on line ${i + 1}`)
       output.push(line)
@@ -1158,7 +1158,7 @@ describe("Fixture integrity", () => {
     }
   })
   it("generated functions preserve the native body and return a success value", () => {
-    const original = 'test "small":\n  let n = 42\n  assert(n == 42)'
+    const original = 'test "small"\n  let n = 42\n  assert(n == 42)'
     const exposed = exposeTests(original)
     expect(exposed.tests).toEqual([{ title: "small", line: 1, entry: "example_1" }])
     expect(exposed.program.trim()).toBe(
@@ -1166,7 +1166,7 @@ describe("Fixture integrity", () => {
     )
   })
   it("an empty example cannot silently pass", () => {
-    expect(() => exposeTests('test "empty":\n  void')).toThrow(/assertion/)
+    expect(() => exposeTests('test "empty"\n  void')).toThrow(/assertion/)
   })
 })
 

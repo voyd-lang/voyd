@@ -30,6 +30,16 @@ pub fn labeled_capture() -> i32
         total += n
   sum.get()
 
+fn invoke<T>(body: fn() -> T) -> T = body()
+
+pub fn trailing_do() -> i32
+  let then = invoke<i32> do: 10
+  let extra = invoke() do: 2
+  let digits = Ref(0)
+  [1, 2, 3].each do(n): if n != 2: digits.update do(~value):
+    value = value * then + n
+  digits.get() + extra
+
 fn make(~count: i32) -> Optional<{ n: i32 }>
   count += 1
   Some { value: { n: count } }

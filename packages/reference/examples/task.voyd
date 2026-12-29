@@ -10,5 +10,5 @@ fn status(): task::TaskRuntime -> String
     Cancelled: "cancelled"
 // #endregion
 
-test "observe the child":
+test "observe the child"
   assert(status() == "ready")

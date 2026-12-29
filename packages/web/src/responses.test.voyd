@@ -1,6 +1,6 @@
 use pkg::web::{ json, text, html, no_content }
 
-test "response helpers preserve status, media type and typed payload":
+test "response helpers preserve status, media type and typed payload"
   let saved = json({ id: 7 }, status: 201)
   assert(saved.status == 201)
   assert(saved.value.id == 7)

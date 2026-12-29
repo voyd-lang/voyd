@@ -118,7 +118,7 @@ pub fn extent(p: Cursor, first: Span) -> Span
 
 pub fn line_end(~p: Cursor) -> void
   if not done(p) and not newline(p):
-    unexpected(~p, "Expected end of line. Calls require parentheses")
+    unexpected(~p, "Expected end of line. Calls require parentheses or a trailing do callback")
 
 pub fn indented(~p: Cursor, indent: i32) -> void
   if done(p) or not newline(p) or current(p).indent != indent + 2:

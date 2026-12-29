@@ -1,4 +1,4 @@
-test "bindings":
+test "bindings"
   // #region bindings
   let width = 6
   let height = 7
@@ -6,14 +6,14 @@ test "bindings":
   // #endregion
   assert(area == 42)
 
-test "assignment":
+test "assignment"
   // #region assignment
   var remaining: i32 = 10
   remaining = remaining - 3    // 7
   // #endregion
   assert(remaining == 7)
 
-test "blocks":
+test "blocks"
   // #region blocks
   let total =
     let subtotal = 20
@@ -25,13 +25,13 @@ test "blocks":
   assert(total == 23)
 
 // #region conversion
-test "converting a number":
+test "converting a number"
   let count: i32 = 42
   let wide = to_i64(count)
   assert(wide == 42i64)
 // #endregion
 
-test "continuing a chain":
+test "continuing a chain"
   // #region chain
   let name = "Hello, Voyd"
     .slice(bytes: 7, len: 4)
@@ -39,7 +39,7 @@ test "continuing a chain":
   assert(name == "Voyd")
   // #endregion
 
-test "interpolation":
+test "interpolation"
   // #region interpolation
   let name = "Ada"
   let greeting = "Hello, ${name}"       // Hello, Ada
@@ -47,7 +47,7 @@ test "interpolation":
   // #endregion
   assert(greeting == "Hello, Ada")
 
-test "slices":
+test "slices"
   // #region slices
   let text = "café!"
   let size = text.byte_len()                       // 6
@@ -57,7 +57,7 @@ test "slices":
   // #endregion
   assert(size == 6 and count == 5 and accent.to_string() == "é" and same.to_string() == "é")
 
-test "conditions":
+test "conditions"
   // #region conditions
   let n = -7
   let magnitude =
@@ -68,7 +68,7 @@ test "conditions":
   // #endregion
   assert(magnitude == 7)
 
-test "clauses":
+test "clauses"
   // #region clauses
   let n = -7
   let sign =
@@ -79,7 +79,7 @@ test "clauses":
   // #endregion
   assert(sign == -1)
 
-test "loops":
+test "loops"
   // #region loops
   var total = 0
   for n in 0..5:
@@ -93,7 +93,7 @@ test "loops":
   // #endregion
   assert(total == 10)
 
-test "tuples":
+test "tuples"
   // #region tuples
   let user: (i32, String) = (7, "Ada")
   let id = user.0

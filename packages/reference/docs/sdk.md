@@ -112,7 +112,7 @@ for individual failures and their source locations.
 const checked = await sdk.compile({
   source: `fn double(n: i32) -> i32 = n * 2
 
-test "double":
+test "double"
   assert(double(21) == 42)`,
   includeTests: true,
 });
