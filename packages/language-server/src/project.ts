@@ -163,7 +163,7 @@ function projectDocuments(
 // can reuse the exact same immutable module after a change elsewhere.
 const indexes = new WeakMap<Module, ReadonlyMap<string, Definition>>();
 
-export function definitionFor(analysis: ProjectAnalysis, span: Span) {
+export function definitionFor(analysis: Pick<Analysis, "modules">, span: Span) {
   const module = analysis.modules[span.file];
   return module && fileIndex(module).get(spanKey(span));
 }

@@ -893,6 +893,115 @@ pub fn main() -> String = Msg::saved()`;
     expect(project(edited).analysis.diagnostics).toEqual([]);
   });
 
+  it("completes an unimported type in an unfinished signature and applies the import once", () => {
+    const code = "//! Posts.\r\nfn load_posts() -> Result<Array<i32>, IoE";
+    const { at, doc } = project(code);
+    const items = completionsAtPosition(at(code.length));
+    expect(items).toMatchObject([
+      {
+        label: "IoError",
+        additionalTextEdits: [{ newText: "use std::fs::IoError\r\n" }],
+      },
+    ]);
+    const [item] = items;
+    const edited = TextDocument.applyEdits(doc, [
+      ...item!.additionalTextEdits!,
+      {
+        range: {
+          start: at(code.length - 3).position,
+          end: at(code.length).position,
+        },
+        newText: item!.label,
+      },
+    ]);
+    expect(edited).toBe(
+      "//! Posts.\r\nuse std::fs::IoError\r\nfn load_posts() -> Result<Array<i32>, IoError",
+    );
+    expect(
+      project(edited + ">\r\n  Ok { value: Array<i32>() }").analysis
+        .diagnostics,
+    ).toEqual([]);
+    const visible = completionsAtPosition(project(edited).at(edited.length));
+    expect(visible.map((item) => item.label)).toEqual(["IoError"]);
+    expect(visible[0]?.additionalTextEdits).toBeUndefined();
+  });
+
+  it("fixes a missing generic argument across a function-wide diagnostic despite another error", () => {
+    const code = [
+      "use std::fs",
+      "fn load_posts() -> Result<Array<i32>, IoError>",
+      '  let dir = fs::read_dir("articles")?',
+      "  let bad: String = 4",
+      "  Ok { value: Array<i32>() }",
+    ].join("\n");
+    const { analysis, doc } = project(code);
+    const diagnostics = analysis.diagnosticsByUri.get(uri)!;
+    expect(diagnostics[0]?.message).toBe("Unknown type IoError");
+    const fixes = codeActions(analysis, {
+      textDocument: { uri },
+      range: diagnostics[0]!.range,
+      context: { only: ["quickfix"], diagnostics },
+    });
+    expect(fixes).toMatchObject([
+      { title: "Import std::fs::IoError", kind: "quickfix", diagnostics },
+    ]);
+    const edited = TextDocument.applyEdits(doc, fixes[0]!.edit!.changes![uri]!);
+    expect(edited).toBe("use std::fs::IoError\n" + code);
+    expect(project(edited).analysis.diagnostics).toMatchObject([
+      { message: "Expected String but found i32" },
+    ]);
+  });
+
+  it("offers distinct import paths, collapsing overloads and respecting changes to sibling visibility", () => {
+    const code = "fn example() = wri";
+    const workspace = new Workspace();
+    workspace.update(uri, code);
+    const imports = () => {
+      const analysis = workspace.project(uri);
+      const position = analysis.documents
+        .get(entryPath)!
+        .positionAt(code.length);
+      return completionsAtPosition({ analysis, uri, position })
+        .filter((item) => item.label === "write")
+        .map((item) => item.additionalTextEdits?.[0]?.newText);
+    };
+    const sibling = "fn write() = 1";
+    workspace.update(toFileUri(model), "pub " + sibling);
+    expect(imports().sort()).toEqual([
+      "use std::fs::write\n",
+      "use super::model::write\n",
+    ]);
+    workspace.update(toFileUri(model), sibling);
+    expect(imports()).toEqual(["use std::fs::write\n"]);
+  });
+
+  it("inserts a re-export in the inline module that uses it", () => {
+    const code = "mod child\n  fn pass(e: JsonError) = e";
+    const { analysis, doc } = project(code);
+    const fixes = autoImportActions({
+      analysis,
+      documentUri: uri,
+      diagnostics: analysis.diagnosticsByUri.get(uri)!,
+    });
+    expect(fixes).toMatchObject([{ title: "Import std::json::JsonError" }]);
+    const source = TextDocument.applyEdits(doc, fixes[0]!.edit!.changes![uri]!);
+    expect(source).toBe(
+      code.replace("  fn", "  use std::json::JsonError\n  fn"),
+    );
+    expect(project(source).analysis.diagnostics).toEqual([]);
+  });
+
+  it("rejects an import that binds the namespace but leaves the call unresolved", () => {
+    const { analysis } = project("fn read() = fs::missing()");
+    expect(
+      autoImportActions({
+        analysis,
+        documentUri: uri,
+        diagnostics: analysis.diagnosticsByUri.get(uri)!,
+      }),
+    ).toEqual([]);
+  });
+
   it("validates a sibling import and inserts it after file documentation", () => {
     const code = "//! Example.\r\npub fn main() -> i32\r\n  twice(21)";
     const { analysis, doc } = project(code);

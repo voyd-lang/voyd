@@ -1,5 +1,5 @@
 import type { Module, Span } from "@voyd-lang/sdk/analysis";
-import { spanKey, type ProjectAnalysis } from "./project.js";
+import { covers, spanKey, type ProjectAnalysis } from "./project.js";
 
 export type Declaration = Module["declarations"][number];
 
@@ -36,4 +36,17 @@ export function sourceText(analysis: ProjectAnalysis, span: Span) {
     .get(span.file)
     ?.getText()
     .slice(span.start, span.end);
+}
+
+// Inline modules share a file, but each has its own private members.
+export function moduleScope(
+  module: Pick<Module, "span" | "declarations"> | undefined,
+  file: string,
+  offset: number,
+): Span | undefined {
+  if (!module) return;
+  for (const decl of module.declarations)
+    if (decl.kind === "mod" && covers(decl.span, file, offset))
+      return moduleScope(decl, file, offset);
+  return module.span;
 }
