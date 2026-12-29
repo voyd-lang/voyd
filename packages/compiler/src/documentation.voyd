@@ -205,6 +205,8 @@ fn declaration(index: Index, d: Decl, { name: String }) -> Member
     kind = "const"
   if kind == "requirement":
     kind = "fn"
+  if index.graph.scopes.contains(d.module):
+    return linked(index, d, member(kind, name, signature: src::expanded_syntax::signature(d), doc: d.doc))
   var header = source(index, d.header)
   if name != d.name:
     let start = Span { file: d.span.file, start: d.header.start, end: d.name_span.start }

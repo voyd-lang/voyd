@@ -134,6 +134,7 @@ function renameTarget(cursor: Cursor): Occurrence | undefined {
   if (!symbol) return;
   const { definition, span } = symbol;
   if (
+    definition.span.generated ||
     !isName(definition.name) ||
     definition.name === "self" ||
     definition.kind === "module"
@@ -205,9 +206,9 @@ function sites(analysis: ProjectAnalysis, file: string) {
   if (!files) indexes.set(analysis, (files = new Map()));
   const existing = files.get(file);
   if (existing) return existing;
-  const items: Site[] = (analysis.modules[file]?.definitions ?? []).map(
-    ({ span }) => ({ span, definition: span }),
-  );
+  const items: Site[] = (analysis.modules[file]?.definitions ?? [])
+    .filter((d) => !d.span.generated)
+    .map(({ span }) => ({ span, definition: span }));
   for (const reference of analysis.references)
     if (reference.span.file === file) items.push(reference);
   // Prefer narrow name tokens over enclosing type and invocation spans.
@@ -227,6 +228,7 @@ function occurrences(
       target.file === token.file &&
       target.start === token.start &&
       target.end === token.end &&
+      target.generated === token.generated &&
       analysis.documents.has(span.file)
     )
       result.push(span);

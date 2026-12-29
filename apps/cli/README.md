@@ -15,6 +15,7 @@ A bare path checks the source. By default Voyd code has no access to host operat
 | Command | Input and behavior |
 | --- | --- |
 | `check [path]` | Check a source file or directory. The default is `./src`. |
+| `expand [path]` | Check source and print [derived implementations](../../packages/reference/docs/language.md#inspecting-and-troubleshooting) with their defining modules. Produces no output for a project without applications. |
 | `inspect [path]` | Read possible host requests from source or Voyd Wasm. Add `--entry main` to narrow the report or `--json` for automation. |
 | `run [path]` | Invoke a public function in source or Wasm. Defaults to `main`. |
 | `serve [path]` | Invoke the same kind of entry with permission to register and serve HTTP routes. |

@@ -27,6 +27,9 @@ pub fn validate_attributes(~types: Types) -> void
         fail(~types, span, message: "@" + name + " requires a nonempty id")
         return
       if
+        name == "derive":
+          if not (d.kind is DeclKind::Object | DeclKind::Union):
+            fail(~types, span, message: "@derive requires a named obj or union")
         name == "intrinsic":
           if not trusted:
             fail(~types, span, code: DiagnosticCode::Access {}, message: "Raw intrinsics are reserved for the trusted standard library")

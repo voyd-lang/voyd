@@ -4,6 +4,7 @@
 use src::binary::{ Runtime, read_runtime }
 use src::costs::Cost
 use src::diagnostics::{ is_error, public_diagnostics }
+use src::expanded_syntax::expansions
 use src::documentation::{ Documentation, document }
 use src::incremental::{ Settings, Stats, Update, discard, last_stats, publish_stats, update_analysis }
 use src::interfaces::{ Declaration, Interfaces, index_declarations }
@@ -42,10 +43,11 @@ pub fn compile(request: Request, runtime: Bytes) -> Compilation
   build(request, rt, analysis: analysis, sources: graph.sources)
 
 pub obj Project {
-  output: Compilation, api: Interfaces, declarations: Array<Declaration>, sources: Array<SourceFile>
+  derived: bool, output: Compilation, api: Interfaces, declarations: Array<Declaration>, sources: Array<SourceFile>
 }
 
 pub obj Inspection {
+  expansions: String,
   view: ProgramCodegenView, api: Interfaces, diagnostics: Array<Diagnostic>,
   declarations: Array<Declaration>, sources: Array<SourceFile>
 }
@@ -157,7 +159,7 @@ fn project(request: Request, rt: Runtime, {
   var unchanged = Array<String>()
   var edits = Array<IndexEdit>()
   var items = graph.declarations
-  if changes:
+  if changes and graph.applications.is_empty():
     // The SDK groups declarations by file. Multiple module identities
     // in one file must never be spliced into a previous file index.
     var files = Set<String>()
@@ -175,8 +177,8 @@ fn project(request: Request, rt: Runtime, {
           items.extend(declarations[prefix..(declarations.len() - suffix)])
         else:
           items.extend(declarations)
-  let index = index_declarations(items)
-  let project = Project { output, api: analysis.api, declarations: index, sources: graph.sources }
+  let index = index_declarations(items, graph)
+  let project = Project { derived: not graph.applications.is_empty(), output, api: analysis.api, declarations: index, sources: graph.sources }
   Changes { project, unchanged, edits }
 
 fn cached_build(request: Request, rt: Runtime, {
@@ -229,8 +231,8 @@ pub fn inspect_project(request: Request, runtime: Bytes, all_tests: bool): Sourc
 
 fn inspection(graph: Graph, analysis: Analysis) -> Inspection
   Inspection {
-    view: public_program(analysis.view), api: analysis.api, diagnostics: public_diagnostics(analysis.diagnostics),
-    declarations: index_declarations(graph.declarations), sources: graph.sources
+    expansions: expansions(graph), view: public_program(analysis.view), api: analysis.api, diagnostics: public_diagnostics(analysis.diagnostics),
+    declarations: index_declarations(graph.declarations, graph), sources: graph.sources
   }
 
 /// Collect public signatures and documentation without emitting Wasm.
