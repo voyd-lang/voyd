@@ -65,6 +65,9 @@ export function completionsAtPosition(
     }
   }
   if (operator === "::" && (receiver === "std" || receiver === "pkg")) {
+    if (receiver === "pkg")
+      for (const label of analysis.packageNames(prefix))
+        if (isName(label)) candidates.push({ label, kind: Kind.Module });
     const namespace = receiver + "::";
     for (const key of Object.keys(bundledSources)) {
       if (key.startsWith(namespace)) {
@@ -77,7 +80,12 @@ export function completionsAtPosition(
   }
   const unique = new Map<string, CompletionItem>();
   for (const item of candidates) {
-    if (!item.label.startsWith(prefix) || unique.has(item.label)) continue;
+    if (
+      !item.label.startsWith(prefix) ||
+      unique.has(item.label) ||
+      context.supplied?.has(item.label)
+    )
+      continue;
     unique.set(item.label, item);
   }
   return [...unique.values()];
@@ -122,6 +130,8 @@ function memberCompletions(
   scope: Span | undefined,
 ): CompletionItem[] {
   const { analysis, file, receiver, receiverOffset, operator } = context;
+  if (context.importModule)
+    return exportedBindings(analysis, context.importModule).map(completion);
   if (operator !== "::")
     return (analysis.members ?? []).map((member) => {
       const { name, declaration, type, optional } = member;
@@ -223,22 +233,23 @@ function unwrapAlias(analysis: ProjectAnalysis, subject: Definition) {
 }
 
 function moduleMembers(analysis: ProjectAnalysis, binding: Binding): Binding[] {
-  if (binding.module) {
-    // Re-exported declarations can live in an entirely different source
-    // file. The compiler's export list determines the names in scope here.
-    return (analysis.exports?.[binding.module] ?? []).flatMap(
-      ({ name, definition: span, module }) => {
-        const definition = definitionFor(analysis, span);
-        return definition ? [{ name, definition, module }] : [];
-      },
-    );
-  }
+  if (binding.module) return exportedBindings(analysis, binding.module);
   const decl = declarationAt(analysis, binding.definition.span);
   if (decl?.kind !== "mod") return [];
   return analysis.definitions.flatMap((definition) =>
     definition.exported && !definition.owner && definition.scope === decl.span
       ? [{ name: definition.name, definition }]
       : [],
+  );
+}
+
+// Re-exported declarations can live in an entirely different source file.
+function exportedBindings(analysis: ProjectAnalysis, owner: string): Binding[] {
+  return (analysis.exports[owner] ?? []).flatMap(
+    ({ name, definition: span, module }) => {
+      const definition = definitionFor(analysis, span);
+      return definition ? [{ name, definition, module }] : [];
+    },
   );
 }
 

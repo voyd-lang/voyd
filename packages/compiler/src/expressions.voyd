@@ -1,7 +1,7 @@
 use src::cursor::{
   Cursor, advance, at, continuation, current, done, eat, end_list, enter, expect, expect_inline,
   extent, follows, identifier, indented, line_end, look, newline, report, same_line, take_head,
-  unexpected
+  synchronize, unexpected
 }
 use src::diagnostics::DiagnosticCode
 use src::identifiers::uppercase
@@ -20,6 +20,7 @@ pub fn block(~p: Cursor, header: Token) -> Expr
   let start = current(p).span
   var items = Array<Expr>()
   while not done(p) and current(p).indent == header.indent + 2:
+    let pos = p.pos
     if p.template and at(p, "each") and look(p, 2).text == "in":
       if not enter(~p):
         break
@@ -35,6 +36,11 @@ pub fn block(~p: Cursor, header: Token) -> Expr
     line_end(~p)
     if not done(p) and current(p).indent > header.indent + 2:
       unexpected(~p, "Unexpected indentation in block")
+    if p.recover and not p.template and not p.diagnostics.is_empty():
+      // Never check a partially constructed expression. Resume on a sibling
+      // statement or dedent, leaving the enclosing block and locals intact.
+      synchronize(~p, pos)
+      items[items.len() - 1] = node(ExprKind::Missing {}, extent(p, p.tokens.at(pos).span))
   node(ExprKind::Block {}, extent(p, start), items: items)
 
 pub fn line_or_block(~p: Cursor, header: Token) -> Expr

@@ -17,7 +17,7 @@ pub fn editor_project(request: Request, library: Array<SourceFile>, { workspace:
   if workspace:
     if saved is Some<Traversal>:
       clear()
-    return load_workspace(request, library, cache: true)
+    return load_workspace(request, library, cache: true, editor: true)
   match saved
     Some { value }:
       if value.entry == request.entry and value.root == request.root:
@@ -28,7 +28,7 @@ pub fn editor_project(request: Request, library: Array<SourceFile>, { workspace:
             return loaded
           None: void
     None: void
-  let read = probe(request, library, record: true)
+  let read = probe(request, library, record: true, editor: true)
   let result = read.result
   if has_errors(result.graph) or read.batches.is_empty():
     return result

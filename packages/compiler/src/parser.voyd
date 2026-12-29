@@ -1,7 +1,7 @@
 use src::cursor::{
   Cursor, advance, at, continuation, current, done, eat, end_list, enter, expect, expect_inline,
   extent, follows, identifier, indented, line_end, look, newline, report, same_line, take_head,
-  unexpected
+  synchronize, unexpected
 }
 use src::diagnostics::{ DiagnosticCode, Issue }
 use src::expressions::{ block, each_header, expression, field_list, line_or_block }
@@ -23,11 +23,13 @@ pub obj Document {
 
 obj Tail { points: Array<Checkpoint>, items: Array<Decl>, next: i32 }
 
-pub fn parse(input: SourceFile, { module: String }) -> Document
-  start(input, lex(input), module: module, tail: Tail { points: [], items: [], next: 0 })
+pub fn parse(input: SourceFile, { module: String, recover: bool = false }) -> Document
+  let result = lex(input, recover: recover)
+  start(input, result, module: module, tail: Tail { points: [], items: [], next: 0 }, recover: recover)
 
-fn start(input: SourceFile, result: Lexed, { module: String, tail: Tail }) -> Document
+fn start(input: SourceFile, result: Lexed, { module: String, tail: Tail, recover: bool = false }) -> Document
   var p = cursor(result)
+  p.recover = recover
   var doc = current(p).module_doc
   let no_prelude = eat(~p, "#")
   if no_prelude:
@@ -138,7 +140,7 @@ fn unchanged_tail(previous: Document, after: Bytes, { prefix: ByteOffset, units:
 fn end_offset(tokens: Array<Token>) -> i32 = tokens.at(tokens.len() - 1).span.end
 
 fn cursor(result: Lexed) -> Cursor
-  Cursor { tokens: result.tokens, pos: 0, split: -1, diagnostics: result.diagnostics, depth: 0, positional: [], template: false, all_fields: false }
+  Cursor { tokens: result.tokens, pos: 0, split: -1, diagnostics: result.diagnostics, depth: 0, positional: [], template: false, all_fields: false, recover: false }
 
 fn declarations(~p: Cursor, input: SourceFile, {
   module: String, prefix: Parsed, points: Array<Checkpoint>, tail: Tail
@@ -150,8 +152,12 @@ fn declarations(~p: Cursor, input: SourceFile, {
   var next = tail.next
   var errors = Array<Issue>()
   while not done(p):
+    let pos = p.pos
     let first = current(p)
     if first.indent != 0:
+      if p.recover:
+        synchronize(~p, pos)
+        continue
       unexpected(~p, "Top-level declarations start in column one")
       break
     // Splice only at a boundary the new parser actually reached. Leading
@@ -179,14 +185,8 @@ fn declarations(~p: Cursor, input: SourceFile, {
     if not p.diagnostics.is_empty():
       errors.extend(p.diagnostics)
       items.truncate(to: count)
-      // Discard the broken declaration and its nested layout. Resume only
-      // on a later line in column one, with no partial list or type state.
-      p.diagnostics = []
       p.depth = 0
-      p.split = -1
-      p.positional = []
-      while not done(p) and (current(p).line == first.line or current(p).indent != 0 or not newline(p)):
-        advance(~p)
+      synchronize(~p, pos)
   errors.extend(p.diagnostics)
   let parsed = Parsed { doc: prefix.doc, declarations: items, diagnostics: errors, no_prelude: prefix.no_prelude }
   // Lexemes can be views into the original source. Restrict the next

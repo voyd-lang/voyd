@@ -112,7 +112,7 @@ pub fn bind_imports(~g: Graph, { complete: bool = true }) -> void
     // Distinguish adjacent selections in a group. An alias's name span
     // points at the new local name, so retain its full import path.
     let site = if d.name == leaf(d.result): d.name_span else: d.span
-    g.import_errors.push(error(site, code: DiagnosticCode::Resolve {}, message: message))
+    g.deferred_errors.push(error(site, code: DiagnosticCode::Resolve {}, message: message))
 
 // Negative means that a later pass may still discover the selection.
 // A successful wildcard can have an empty set of public names.

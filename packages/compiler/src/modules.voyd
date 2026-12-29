@@ -28,12 +28,12 @@ pub obj Graph {
   names: Dict<String, Array<String>>, roots: Dict<String, String>,
   modules: Dict<String, bool>, docs: Dict<String, String>, extensions: Dict<String, bool>,
   no_prelude: Dict<String, bool>, trusted: Dict<String, bool>, prelude: Dict<String, String>,
-  // Missing selections leave the rest of the graph usable for checking.
-  diagnostics: Array<Issue>, import_errors: Array<Issue>
+  // Recovered syntax and missing selections leave the rest of the graph usable for checking.
+  diagnostics: Array<Issue>, deferred_errors: Array<Issue>
 }
 
 pub fn has_errors(g: Graph) -> bool
-  not g.diagnostics.is_empty() or not g.import_errors.is_empty()
+  not g.diagnostics.is_empty() or not g.deferred_errors.is_empty()
 
 pub obj Resolver {
   graph: Graph, cache: ParseCache, files: Dict<String, SourceFile>, conflicts: Dict<String, bool>,
@@ -57,7 +57,7 @@ pub fn resolver(request: Request, library: Array<SourceFile>) -> Resolver
     entry, sources: [], declarations: [], nominals: [], type_symbols: Dict<String, i32>(), implementations: [], symbols: Dict<String, Array<i32>>(), methods: Dict<String, Array<i32>>(),
     imported: Dict<String, String>(), operations: Dict<String, Array<String>>(), names: Dict<String, Array<String>>(), roots: Dict<String, String>(),
     aliases: Dict<String, String>(), exported: Dict<String, bool>(), modules: Dict<String, bool>(), prelude: Dict<String, String>(),
-    docs: Dict<String, String>(), extensions: Dict<String, bool>(), no_prelude: Dict<String, bool>(), trusted: Dict<String, bool>(), diagnostics: [], import_errors: []
+    docs: Dict<String, String>(), extensions: Dict<String, bool>(), no_prelude: Dict<String, bool>(), trusted: Dict<String, bool>(), diagnostics: [], deferred_errors: []
   }
   var state = Resolver {
     graph: g, cache: empty_cache(), files: Dict<String, SourceFile>(), conflicts: Dict<String, bool>(),
