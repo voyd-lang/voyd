@@ -51,7 +51,7 @@ pub fn native_functions(program: ProgramCodegenView, { opaque: Set<i32>, optimiz
     next.params = scope.params
     next.locals = scope.locals
     native.functions.push(next)
-    native.results.push(if expanded(flow, own.result) then: lanes(flow, f.result) else: result(f))
+    native.results.push(if expanded(flow, own.result): lanes(flow, f.result) else: result(f))
   assert(cursor.next == flow.regions.len())
   native.blocks = cursor.blocks
   native
@@ -74,7 +74,7 @@ fn lanes(flow: Flow, ty: String) -> Array<String>
 
 fn allocate(~s: Scope, flow: Flow, { ty: String, param: bool }) -> void
   let part = s.bindings.slots.at(s.slots.len())
-  let values = if expanded(flow, part) then: lanes(flow, ty) else: [ty]
+  let values = if expanded(flow, part): lanes(flow, ty) else: [ty]
   s.slots.push(s.params.len() + s.locals.len())
   if param:
     s.params.extend(values)

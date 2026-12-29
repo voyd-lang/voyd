@@ -40,6 +40,21 @@ export function declarations(
   let variants: Declaration[] = [];
   for (const item of sheet.declarations) {
     const scope = fileIndex.scopes.get(item.module)!;
+    if (item.generated) {
+      fileIndex.definitions.push({
+        kind: "method",
+        name: item.name,
+        scope,
+        owner: item.owner,
+        span: { ...item.token, generated: item.name },
+        static: item.params[0]?.name !== "self",
+        signature: item.generated,
+        doc: item.doc,
+        type: item.result || undefined,
+        exported: item.visible,
+      });
+      continue;
+    }
     const children: Declaration[] = item.kind === "union" ? variants : [];
     const decl: Declaration = {
       kind: item.kind,
@@ -146,18 +161,20 @@ function definition({
   const method = isMethod(item);
   const kind = method
     ? "method"
-    : item.kind === "fn"
-      ? "function"
-      : item.kind === "mod"
-        ? "module"
-        : item.kind === "trait"
-          ? "trait"
-          : item.kind === "let"
-            ? "constant"
-            : "type";
+    : item.kind === "derive"
+      ? "derive"
+      : item.kind === "fn"
+        ? "function"
+        : item.kind === "mod"
+          ? "module"
+          : item.kind === "trait"
+            ? "trait"
+            : item.kind === "let"
+              ? "constant"
+              : "type";
   const signature = () => {
     if (kind === "module") return "mod " + item.name;
-    if (!method && !["fn", "union", "trait"].includes(item.kind))
+    if (!method && !["fn", "union", "trait", "derive"].includes(item.kind))
       return section(source, item.span);
     const header = source
       .slice(item.span.start, item.header_end)

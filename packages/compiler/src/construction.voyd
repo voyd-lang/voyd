@@ -6,6 +6,7 @@ use src::initializers::{ constructor, field_hint, include_field, specialize }
 use src::joins::join_values
 use src::kinds::TypeKind
 use src::literals::numeric_hint
+use src::modules::home
 use src::names::{ base_name, row_spec }
 use src::observations::field_use
 use src::semantics::check
@@ -44,10 +45,10 @@ pub fn tuple_literal(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
   var args = Array<String>()
   var i = 0
   for item in e.items:
-    let expected = if context.kind is TypeKind::Tuple then: context.args[i] ?? "" else: ""
+    let expected = if context.kind is TypeKind::Tuple: context.args[i] ?? "" else: ""
     let value = check(~w, ~b, e: item, want: expected)
     values.push(snapshot(value))
-    args.push(if expected == "" then: value.ty else: expected)
+    args.push(if expected == "": value.ty else: expected)
     i += 1
   let ty = compound(~w.types, "#tuple", args: args)
   operation("tuple", e.span, ty: ty, args: values)
@@ -126,7 +127,7 @@ pub fn construct(~w: World, ~b: Body, {
         let pos = field_index(target, member.name)
         if pos < 0 and object:
           continue
-        let stored = if pos < 0 then: member else: target.fields.at(pos)
+        let stored = if pos < 0: member else: target.fields.at(pos)
         visible(~w.types, target, field: stored, module: b.module, span: input.span)
         fields.push(stored)
         layout.push(stored)
@@ -159,9 +160,9 @@ pub fn construct(~w: World, ~b: Body, {
       labels.push(field.name)
       args.push(none_value(~w.types, e.span))
       layout.push(field)
-  let ty = if object then: target.id else: structural(~w.types, layout)
+  let ty = if object: target.id else: structural(~w.types, layout)
   operation("record", e.span, ty: ty, args: args, labels: labels)
 
 fn visible(~types: Types, owner: TypeDescriptor, { field: Field, module: String, span: Span }) -> void
-  if not field.visible and owner.origin >= 0 and types.graph.declarations.at(owner.origin).module != module:
+  if not field.visible and owner.origin >= 0 and types.graph.declarations.at(owner.origin).module != home(types.graph, module):
     fail(~types, span, code: DiagnosticCode::Access {}, message: "Field " + field.name + " is private")

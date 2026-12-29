@@ -21,7 +21,7 @@ fn identity(types: Types, ty: String) -> String
     return applied("#union", info.variants.sorted(by: before))
   if info.kind is TypeKind::Record and base != "#record":
     for field in info.fields:
-      let marker = if field.optional then: "?:" else: ":"
+      let marker = if field.optional: "?:" else: ":"
       items.push(encode_label(field.name) + marker + identity(types, field.ty))
     return applied("#record", items.sorted(by: before))
   let row = row_spec(ty)

@@ -63,7 +63,7 @@ fn implicit(~out: Array<i32>, types: Types, { site: IR }) -> void
   let key = uses_key(op)
   if not key and op != "equal" and op != "hash_value" and not prefix(op, "encode") and not prefix(op, "decode"):
     return
-  let subject = if key then: site.args.at(1).ty else: site.types[0] ?? ""
+  let subject = if key: site.args.at(1).ty else: site.types[0] ?? ""
   if subject == "":
     return
   var pending = [subject]
@@ -84,7 +84,7 @@ fn implicit(~out: Array<i32>, types: Types, { site: IR }) -> void
           out.push(info.equality)
         continue
     else:
-      let codec = if prefix(op, "encode") then: info.writer else: info.reader
+      let codec = if prefix(op, "encode"): info.writer else: info.reader
       if codec >= 0:
         out.push(codec)
         pending.push(info.representation)
@@ -300,7 +300,7 @@ fn runtime(~trace: Trace, w: World, { site: IR, inputs: Array<Array<Origin>> }) 
   for id in calls:
     enter(~trace, w, target: function_id(id), inputs: [])
   if has_name(["array_push", "array_set", "array_insert", "dict_set", "dict_try_insert"], op):
-    let item = inputs.at(if op == "array_push" or op == "array_insert" then: 1 else: 2)
+    let item = inputs.at(if op == "array_push" or op == "array_insert": 1 else: 2)
     write(first, [Origin::Fields { labels: ["*"], items: [item] }])
   if has_name(["array_at", "array_item", "array_take_last", "dict_item"], op):
     return elements(first, site)

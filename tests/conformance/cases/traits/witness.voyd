@@ -163,7 +163,7 @@ pub fn joined_returns() -> i32
 pub fn joined_values() -> i32
   let a = Counter { value: 20 }
   let b: Read = Counter { value: 22 }
-  let choice = if true then: a else: b
+  let choice = if true: a else: b
   let items = [a, choice, b]
   let pair = (items.at(0), Counter { value: 22 })
   let viewed: (Read, Read) = pair

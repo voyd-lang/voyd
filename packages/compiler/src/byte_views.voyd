@@ -50,7 +50,7 @@ fn inspect(~reads: Dict<i32, i32>, node: IR) -> void
     if node.ty == "void" and init.ty == "Bytes" and (reads[node.slot] ?? -2) == -1:
       // A single syntactic read can execute on every loop iteration.
       // Eliminating a span conversion already pays for the cached view.
-      reads[node.slot] = if init.kind is InstructionKind::Runtime and init.name == "string_to_bytes" then: 1 else: 0
+      reads[node.slot] = if init.kind is InstructionKind::Runtime and init.name == "string_to_bytes": 1 else: 0
     else:
       reads.remove(node.slot)
     return

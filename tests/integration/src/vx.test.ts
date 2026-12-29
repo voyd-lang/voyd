@@ -37,7 +37,7 @@ pub fn update(model: Model, message: Msg) -> Model
 pub fn checkbox(model: Model) -> Html<Msg>
   <label>
     <input aria-label="Ready" type="checkbox" checked={model.saving} on_input={Msg::Save {}} />
-    {if model.saving then: <strong>Ready</strong> else: <em>Off</em>}
+    {if model.saving: <strong>Ready</strong> else: <em>Off</em>}
   </label>
 
 pub fn toggle(model: Model, message: Msg, input: VxInput) -> Model

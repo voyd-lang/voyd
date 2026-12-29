@@ -82,7 +82,7 @@ fn store(~p: Flow, value: IR, { slot: i32 }) -> void
 fn load(value: IR, slot: i32) -> IR
   if slot >= 0:
     return get_slot(value.span, local_slot(slot), ty: value.ty)
-  if value.ty == "never" then: dead(value.span) else: unit(value.span)
+  if value.ty == "never": dead(value.span) else: unit(value.span)
 
 fn operand(~p: Flow, arg: IR) -> IR
   let value = lower(~p, arg, tail: false)
@@ -153,7 +153,7 @@ fn lower(~p: Flow, value: IR, { tail: bool }) -> IR
     p.current = exit
     return load(value, -1)
   if kind == InstructionKind::Break {} or kind == InstructionKind::Continue {}:
-    let next = if kind == InstructionKind::Break {} then: p.done else: p.again
+    let next = if kind == InstructionKind::Break {}: p.done else: p.again
     finish(~p, Exit::Jump { target: next })
     return dead(span)
   if kind == InstructionKind::Return {}:

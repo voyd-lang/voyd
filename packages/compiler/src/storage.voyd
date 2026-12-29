@@ -125,7 +125,7 @@ pub fn register(~plan: Storage, ty: String, { keys: Array<String> }) -> i32
       if index != lanes.len():
         canonical = false
       let field = info.fields.at(index)
-      let lane = if field.optional or not scalar(field.ty) then: "$ref" else: field.ty
+      let lane = if field.optional or not scalar(field.ty): "$ref" else: field.ty
       // A mutable record may have many immutable fields. Only paths
       // to mutable storage need to participate in snapshot traversal.
       if lane == "$ref" and not (plan.immutable[field.ty] ?? false):
@@ -166,7 +166,7 @@ pub fn constructor(plan: Storage, value: IR) -> i32
   let layout = plan.layouts.at(id)
   var i = 0
   for arg in value.args:
-    let lane = if scalar(arg.ty) then: arg.ty else: "$ref"
+    let lane = if scalar(arg.ty): arg.ty else: "$ref"
     if layout.lanes.at(i) != lane:
       return -1
     i += 1
@@ -180,8 +180,8 @@ pub fn accessor(~plan: Storage, ty: String, { key: String, result: String, write
   let info = match plan.types[ty]
     Some { value }: value
     None: return -1
-  let variants = if info.kind is TypeKind::Union then: info.variants else: [ty]
-  let lane = if scalar(result) then: result else: "$ref"
+  let variants = if info.kind is TypeKind::Union: info.variants else: [ty]
+  let lane = if scalar(result): result else: "$ref"
   for variant in variants:
     let family = plan.families[variant] ?? Array<i32>()
     if family.is_empty():
@@ -207,4 +207,4 @@ pub fn accessor(~plan: Storage, ty: String, { key: String, result: String, write
   -1
 
 pub fn access_slot(layout: Layout, index: i32, { write: bool }) -> i32
-  layout.first_slot + index * 2 + (if write then: 1 else: 0)
+  layout.first_slot + index * 2 + (if write: 1 else: 0)

@@ -34,12 +34,12 @@ fn quote(products: Array<Product>, req: Cart) -> Json<Quote>
     let sku = (id * 31 + line * 47) % products.len()
     let product = products.get(sku) ?? panic("invalid catalog")
     let want = 1 + (id + line * 3) % 8
-    let quantity = if want < product.stock then: want else: product.stock
+    let quantity = if want < product.stock: want else: product.stock
     items += quantity
     subtotal += quantity * product.price
-  let discount = if req.query.member then: subtotal / 10 else: 0
+  let discount = if req.query.member: subtotal / 10 else: 0
   let tax = (subtotal - discount) * (5 + zone) / 100
-  let shipping = if subtotal >= 100000 then: 0 else: 300 + zone * 100
+  let shipping = if subtotal >= 100000: 0 else: 300 + zone * 100
   let total = subtotal - discount + tax + shipping
   json(Quote { items, subtotal, discount, tax, shipping, total })
 

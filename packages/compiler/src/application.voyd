@@ -58,15 +58,15 @@ pub fn apply(~w: World, ~b: Body, {
       let item = written.at(index)
       if item.kind is ExprKind::Number:
         let number = number_parts(item.name)
-        let fallback = if number.whole then: "i32" else: "f64"
-        bindings[param.ty] = if number.ty == "" then: fallback else: number.ty
+        let fallback = if number.whole: "i32" else: "f64"
+        bindings[param.ty] = if number.ty == "": fallback else: number.ty
   visibility(~w.types, d, module: b.module, span: span)
   if w.types.diagnostics.len() > 0:
     return dead(span)
   // Reuse checked parameter types for direct, non-generic calls. Optional
   // parameters need the unwrapped contextual type at the call site.
   let plain = signature is None and generics.is_empty() and bindings.is_empty()
-  let target = if plain then: w.monomorphic[chosen.index] ?? -1 else: -1
+  let target = if plain: w.monomorphic[chosen.index] ?? -1 else: -1
   var inputs = Array<IR>(capacity: written.len())
   var pending = Array<Pending>()
   var stopped = false
@@ -125,17 +125,17 @@ pub fn apply(~w: World, ~b: Body, {
     if group_index >= 0 and i >= group_index:
       value = checked_field(~w.types, group_value, name: param.label, span: item.span, module: b.module)
     if (group_index < 0 or i < group_index) and (not (dot or checked_first) or i != 0):
-      let arg = if item.kind is ExprKind::Loan then: item.items.at(0) else: item
+      let arg = if item.kind is ExprKind::Loan: item.items.at(0) else: item
       let partial = expected == "" and base_name(param.ty) == "#fn"
       if
         arg.kind is ExprKind::Lambda and (partial or (probe and base_name(expected) == "#fn")):
-          let hint = if partial then: partial_signature(~w.types, param.ty, decl: d, bindings: bindings) else: expected
+          let hint = if partial: partial_signature(~w.types, param.ty, decl: d, bindings: bindings) else: expected
           value = lambda(~w, ~b, e: arg, want: hint, selecting: probe)
         partial and arg.kind is ExprKind::Name and binding(b, arg.name) < 0:
           let hint = partial_signature(~w.types, param.ty, decl: d, bindings: bindings)
           value = function_value(~w, ~b, e: arg, want: hint)
         else:
-          let context = if param.mutable or param.optional then: "" else: expected
+          let context = if param.mutable or param.optional: "" else: expected
           value = check(~w, ~b, e: arg, want: context)
     if w.types.diagnostics.len() > 0:
       return dead(span)
@@ -152,7 +152,7 @@ pub fn apply(~w: World, ~b: Body, {
         expected = type_for(~w.types, param.ty, module: d.module, span: param.span, bindings: bindings)
     var storage = value.ty
     if param.mutable:
-      let root = if item.kind is ExprKind::Loan then: item.items.at(0) else: item
+      let root = if item.kind is ExprKind::Loan: item.items.at(0) else: item
       if root.kind is ExprKind::Name:
         let slot = binding(b, root.name)
         if slot >= 0:
@@ -244,7 +244,7 @@ pub fn apply(~w: World, ~b: Body, {
     let module = b.module
     let scope = b.bindings
     try
-      i = if request then: 1 else: 0
+      i = if request: 1 else: 0
       while i < params.len():
         let pos = chosen.positions.at(i)
         let param = params.at(i)
@@ -261,7 +261,7 @@ pub fn apply(~w: World, ~b: Body, {
             value = snapshot(check(~w, ~b, e: param.initial, want: ty))
           value = save(~b, ~setup, value: value)
         if reorder:
-          let ty = if param.mutable then: parameter_type(~w.types, param, decl: d, bindings: bindings) else: value.ty
+          let ty = if param.mutable: parameter_type(~w.types, param, decl: d, bindings: bindings) else: value.ty
           b.vars.push(Local { name: param.name, slot: value.slot, ty, mutable: param.mutable, span: param.span })
         args.push(value)
         i += 1
@@ -309,7 +309,7 @@ pub fn apply(~w: World, ~b: Body, {
         op.row = type_args(resolve_row(~w.types, d.row, explicit: true, module: d.module, span: span, bindings: bindings))
       setup.push(op)
     else:
-      let id = if target >= 0 then: function_id(target) else: register(~w, declaration_id(chosen.index), bindings: bindings)
+      let id = if target >= 0: function_id(target) else: register(~w, declaration_id(chosen.index), bindings: bindings)
       let result = result_type(~w, id)
       setup.push(ir(InstructionKind::Call {}, span, ty: result, slot: id.index, args: args))
   if not b.flow.handlers.is_empty() and w.types.diagnostics.is_empty():

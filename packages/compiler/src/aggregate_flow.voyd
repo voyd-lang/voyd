@@ -34,10 +34,10 @@ pub fn analyze(view: ProgramCodegenView, input: Sources, { arrays: bool = false 
           None: void
     var slots = Array<i32>(capacity: f.params.len() + f.locals.len())
     for ty in f.params:
-      slots.push(if fixed or arity > 1000 then: 0 else: region(~flow, ty))
+      slots.push(if fixed or arity > 1000: 0 else: region(~flow, ty))
     for ty in f.locals:
-      slots.push(if f.suspending then: 0 else: region(~flow, ty))
-    let result = if fixed or input.constructors.contains(index) then: 0 else: region(~flow, f.result)
+      slots.push(if f.suspending: 0 else: region(~flow, ty))
+    let result = if fixed or input.constructors.contains(index): 0 else: region(~flow, f.result)
     flow.bindings.push(Bindings { params: f.params.len(), slots, result })
     index += 1
   // Expression regions follow all slot regions, in preorder. The lowering
@@ -109,8 +109,8 @@ fn join(~flow: Flow, a: i32, { b: i32 }) -> void
   if x == y:
     return
   let larger = flow.regions.at(x).size >= flow.regions.at(y).size
-  let parent = if larger then: x else: y
-  let child = if larger then: y else: x
+  let parent = if larger: x else: y
+  let child = if larger: y else: x
   var group = flow.regions.at(parent)
   var other = flow.regions.at(child)
   other.parent = parent
@@ -139,10 +139,10 @@ fn visit(~flow: Flow, node: IR, { own: Bindings, sink: i32 }) -> i32
   if kind == InstructionKind::Block {} or kind == InstructionKind::If {}:
     var i = 0
     for arg in args:
-      let live = if kind == InstructionKind::Block {} then: i == args.len() - 1 else: i > 0
+      let live = if kind == InstructionKind::Block {}: i == args.len() - 1 else: i > 0
       // A discarded single-field result still leaves exactly one Wasm
       // value for drop. It need not force every use of that callee to box.
-      var destination = if live then: id else: 0
+      var destination = if live: id else: 0
       if not live and kind == InstructionKind::Block {} and not flow.arrays:
         match flow.input.shapes[arg.ty]
           Some { value }:
@@ -183,7 +183,7 @@ fn visit(~flow: Flow, node: IR, { own: Bindings, sink: i32 }) -> i32
         if not stores(shape, args.at(args.len() - 2).ty):
           mark(~flow, id)
         for i in 0..<args.len():
-          visit(~flow, args.at(i), own: own, sink: if i == args.len() - 1 then: id else: 0)
+          visit(~flow, args.at(i), own: own, sink: if i == args.len() - 1: id else: 0)
         return id
     if not args.is_empty() and flow.input.shapes.contains(args.at(0).ty):
       let op = node.name

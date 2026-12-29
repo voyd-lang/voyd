@@ -26,9 +26,9 @@ pub fn type_test(~w: World, b: Body, { source: IR, expr: Expr }) -> IR
   let input = shape(w.types, source.ty)
   let options = alternatives(w.types, input)
   let subject = expr.items.at(0)
-  let index = if subject.kind is ExprKind::Name then: binding(b, subject.name) else: -1
-  let original = if index < 0 then: input else: declared(b, b.vars.at(index))
-  let names = if base_name(expr.name) == "#union" then: type_args(expr.name) else: [expr.name]
+  let index = if subject.kind is ExprKind::Name: binding(b, subject.name) else: -1
+  let original = if index < 0: input else: declared(b, b.vars.at(index))
+  let names = if base_name(expr.name) == "#union": type_args(expr.name) else: [expr.name]
   var selected = Array<String>()
   for raw in names:
     var target = family_type(~w.types, b, name: raw, input: input, span: span)
@@ -57,7 +57,7 @@ pub fn shape(types: Types, id: String) -> String
 
 fn alternatives(types: Types, id: String) -> Array<String>
   let info = describe(types, id)
-  if info.kind is TypeKind::Union then: info.variants else: [id]
+  if info.kind is TypeKind::Union: info.variants else: [id]
 
 fn family_type(~types: Types, b: Body, { name: String, input: String, span: Span }) -> String
   if b.bindings.contains(name):
@@ -134,7 +134,7 @@ pub fn variant(~types: Types, b: Body, {
     else:
       if choice.name == base_name(name) and contextual_name(types, b.module, origin: choice.origin, input: input, original: original):
         contextual.push(id)
-  let choices = if direct.is_empty() then: contextual else: direct
+  let choices = if direct.is_empty(): contextual else: direct
   if choices.len() == 1:
     return choices.at(0)
   if choices.is_empty():

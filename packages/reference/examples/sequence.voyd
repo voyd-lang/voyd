@@ -17,7 +17,7 @@ impl Iterator<i32> for Once
 impl Sequence<i32> for Once
   fn iter(self) -> Iterator<i32> = self
 
-test "consume a cursor":
+test "consume a cursor"
   let source = Once { value: Some { value: 7 } }
   var cursor = source.iter()
   assert((cursor.next() ?? 0) == 7)

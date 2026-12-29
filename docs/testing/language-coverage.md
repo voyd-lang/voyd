@@ -6,6 +6,7 @@ From the repository root, use `npm run test:acceptance` for the acceptance suite
 
 ## Basics
 
+- `syntax.test-colon.rejected`, `syntax.if-then.rejected` and `syntax.bare-finally.rejected` distinguish structural blocks from clauses. `runtime.calls.trailing-do` covers callback-only calls with an inline condition and nested block. `syntax.indented-do.rejected` and `syntax.bare-label.rejected` require the call to start on the callee line.
 - `runtime.calls.multiline-chain` and `runtime.calls.optional-chain` cover leading dots across comments and nested blocks, receiver evaluation and optional short-circuiting. `syntax.dedented-chain.rejected`, `syntax.unaligned-chain.rejected` and `syntax.indented-call.rejected` check the limits of continuation.
 - `runtime.arithmetic.adjacent-angles` distinguishes a type argument followed by `=` from comparisons in a call. `runtime.calls.multiline-callback` checks a continued result type and aligned operator operands. `syntax.split-signature.rejected` keeps the opening parenthesis on the declaration line.
 - `runtime.arithmetic.literal-context` covers typed peers on either side, annotations inferred from array entries, a single evaluation of an effectful range bound and unambiguous hexadecimal digits. `runtime.arithmetic.literal-rounding` checks ties and subnormal values. `typing.typed-number` prevents implicit conversion of typed integers.
@@ -113,6 +114,10 @@ From the repository root, use `npm run test:acceptance` for the acceptance suite
 - [native 629–665](../../tests/conformance/acceptance/language.voyd#L629-L665) covers mutable dispatch, explicit qualification and overloads. `runtime.storage.trait-replacement` changes the stored implementation while retaining a copy. `traits.witness.scalar` and `traits.witness.family` distinguish scalar implementations and a variant from its containing union. `runtime.wide-values.dispatch` combines a generic trait, wide results and a continuation.
 - [native 194–203](../../tests/conformance/acceptance/language.voyd#L194-L203), [native 920–944](../../tests/conformance/acceptance/language.voyd#L920-L944) and `runtime.keys.custom` cover derived and custom equality, collisions, structural projection, nominal identity and stable shared keys. `runtime.keys.generic` specializes custom equality and hashing. `runtime.keys.doubles`, `runtime.keys.singles` and `runtime.keys.composite` exercise the provisional NaN and signed zero [policy](../architecture/decisions/README.md).
 - `typing.callback-equality.rejected`, `typing.nested-callback-equality.rejected` and `typing.trait-equality.rejected` exclude automatic equality for functions, enclosing objects and trait values. `typing.dictionary-key.rejected` checks equality and hash requirements on empty dictionaries.
+
+## Declarative derivations
+
+The [portable library](../../tests/conformance/cases/derivations/library.voyd) exercises ordinary effect, trait and helper resolution. The positive cases cover `runtime.derivations.messages`, `runtime.derivations.generic-messages`, `runtime.derivations.equal`, `runtime.derivations.nested`, `runtime.derivations.optional`, `runtime.derivations.equivalent`, `runtime.derivations.metadata`, `runtime.derivations.bounds`. The rejection cases cover `derivations.private.rejected`, `derivations.args.rejected`, `derivations.collision.rejected`, `derivations.snake.rejected`, `derivations.missing.rejected`, `derivations.overlap.rejected`, `derivations.syntax.rejected`, `derivations.effects.rejected`, `derivations.depth.rejected`, `derivations.aggregate.rejected`, `derivations.budget.rejected`, `derivations.recursive.rejected`, `derivations.alias.rejected`.
 
 ## Effects
 

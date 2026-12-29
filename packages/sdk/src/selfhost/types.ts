@@ -19,6 +19,8 @@ export type SelfHostedAnalysis = {
 };
 
 export type SelfHostedInspection = SelfHostedAnalysis & {
+  /** Rendered implementation templates, in application order. */
+  expansions?: string;
   view?: SelfHostedView;
   api?: { capabilities: PublicCapabilities; externals: string[] };
 };
@@ -75,7 +77,7 @@ export type SelfHostedSyntax = {
     body: SelfHostedExpression;
     attributes: {
       name: string;
-      args: { key: string; value: string }[];
+      args: { key: string; value: string; span?: Span }[];
       span: Span;
     }[];
   })[];

@@ -5,5 +5,5 @@ pub fn main() -> i32
   let side = 5
   square(side)
 
-test "area of a square":
+test "area of a square"
   assert(square(5) == 25)

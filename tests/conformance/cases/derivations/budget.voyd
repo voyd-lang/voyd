@@ -1,0 +1,12 @@
+@derive(Product)
+obj Grid { a: i32, b: i32, c: i32, d: i32, e: i32, f: i32, g: i32, h: i32 }
+
+derive Product for obj T
+  impl T
+    fn visit(self) -> void
+      each a in T.fields:
+        each b in T.fields:
+          each c in T.fields:
+            each d in T.fields:
+              each e in T.fields:
+                void

@@ -4,13 +4,13 @@ use src::cursor::{
   unexpected
 }
 use src::diagnostics::{ DiagnosticCode, Issue }
-use src::expressions::{ block, expression, line_or_block }
+use src::expressions::{ block, each_header, expression, field_list, line_or_block }
 use src::kinds::{ ContinuationMode, DeclKind, ExprKind }
 use src::lexer::{ Lexed, Token, TokenKind, lex }
 use src::names::{ leaf, parent }
 use src::source::{ ByteOffset, SourceFile, Span, Utf16Offset, units_for_byte }
 use src::syntax::{ Attribute, AttributeArgument, Generics }
-use src::tree::{ Decl, Parameter, Parsed, has_attribute, node }
+use src::tree::{ Decl, Parameter, Parsed, TemplateHead, has_attribute, node }
 use src::type_syntax::{ annotation, generics, parse_fields, parse_row, parse_type, record_alias }
 
 // Record only declaration boundaries, never a second copy of the token
@@ -138,7 +138,7 @@ fn unchanged_tail(previous: Document, after: Bytes, { prefix: ByteOffset, units:
 fn end_offset(tokens: Array<Token>) -> i32 = tokens.at(tokens.len() - 1).span.end
 
 fn cursor(result: Lexed) -> Cursor
-  Cursor { tokens: result.tokens, pos: 0, split: -1, diagnostics: result.diagnostics, depth: 0, positional: [] }
+  Cursor { tokens: result.tokens, pos: 0, split: -1, diagnostics: result.diagnostics, depth: 0, positional: [], template: false, all_fields: false }
 
 fn declarations(~p: Cursor, input: SourceFile, {
   module: String, prefix: Parsed, points: Array<Checkpoint>, tail: Tail
@@ -202,7 +202,7 @@ pub fn empty_decl(module: String, span: Span) -> Decl
   Decl {
     kind: DeclKind::Empty {}, name: "", span, name_span: span, header: span, module, doc: "", visible: false, hidden: false, owner: "", trait_name: "",
     generics: Generics { names: [], bounds: [], spans: [] }, params: [], result: "", result_names: unnamed, params_end: 0, row: [], explicit_row: false,
-    mode: ContinuationMode::Tail {}, body: node(ExprKind::Missing {}, span), attributes: []
+    mode: ContinuationMode::Tail {}, body: node(ExprKind::Missing {}, span), attributes: [], members: []
   }
 
 fn constant_string(~p: Cursor) -> String
@@ -224,19 +224,24 @@ fn modifiers(~p: Cursor, module: String, { method: bool }) -> Decl
     var args = Array<AttributeArgument>()
     if follows(p, "("):
       let opening = advance(~p)
+      var keys = Set<String>()
       while not done(p) and not at(p, ")"):
         let site = current(p).span
         let key = identifier(~p)
-        expect(~p, ":")
-        let value = constant_string(~p)
-        for arg in args:
-          if arg.key == key:
-            report(~p, site, message: "Duplicate attribute argument '" + key + "'")
-        args.push(AttributeArgument { key, value })
+        var value = ""
+        if name != "derive":
+          expect(~p, ":")
+          value = constant_string(~p)
+        if keys.contains(key):
+          report(~p, site, message: "Duplicate attribute argument '" + key + "'")
+        keys.insert(key)
+        args.push(AttributeArgument { key, value, span: site })
         if not eat(~p, ","):
           break
       end_list(~p, opening, close: ")")
     let span = extent(p, start)
+    if name == "derive" and args.is_empty():
+      report(~p, span, message: "Expected at least one derivation name")
     let duplicate = (name == "effect" and has_attribute(info, "capability")) or (name == "capability" and has_attribute(info, "effect"))
     if duplicate or has_attribute(info, name):
       report(~p, span, code: DiagnosticCode::Type {}, message: "Duplicate attribute @" + name)
@@ -271,9 +276,67 @@ fn declaration(~p: Cursor, ~out: Array<Decl>, { module: String }) -> void
     let title = current(p)
     decl.name = constant_string(~p)
     decl.name_span = extent(p, title.span)
-    expect_inline(~p, ":")
+    if follows(p, ":"):
+      unexpected(~p, "Remove the colon after the test title and indent the body")
     decl.body = block(~p, first)
     decl.result = "void"
+    decl.span = extent(p, first.span)
+    out.push(decl)
+    return
+  if take_head(~p, "derive"):
+    if not decl.attributes.is_empty():
+      report(~p, first.span, message: "Attributes cannot be applied to a derivation template")
+      return
+    decl.kind = DeclKind::Derivation {}
+    decl.name_span = current(p).span
+    decl.name = identifier(~p)
+    expect_inline(~p, "for")
+    if not follows(p, "obj") and not follows(p, "union"):
+      unexpected(~p, "A derivation targets obj or union")
+      return
+    let target = if advance(~p).text == "obj": DeclKind::Object {} else: DeclKind::Union {}
+    same_line(~p)
+    let variable = identifier(~p)
+    if not src::identifiers::is_identifier(decl.name) or not src::identifiers::is_identifier(variable):
+      report(~p, first.span, message: "Expected an identifier for the derivation and its type binder")
+    var template = TemplateHead { target, variable, parameter: "", requirement: "", exposed: false }
+    decl.header = extent(p, first.span)
+    indented(~p, first.indent)
+    p.template = true
+    if take_head(~p, "requires"):
+      if look(p, 1).text == ":":
+        template.parameter = identifier(~p)
+        if template.parameter == variable or not src::identifiers::is_identifier(template.parameter):
+          report(~p, first.span, message: "Expected a fresh identifier for the required type parameter")
+        expect_inline(~p, ":")
+      template.requirement = parse_type(~p)
+      line_end(~p)
+    p.all_fields = false
+    while not done(p) and newline(p) and current(p).indent == first.indent + 2:
+      let head = current(p)
+      expect(~p, "impl")
+      same_line(~p)
+      var member = empty_decl(module, head.span)
+      member.kind = DeclKind::Implementation {}
+      let ty = parse_type(~p)
+      member.owner = ty
+      if follows(p, "for"):
+        advance(~p)
+        member.trait_name = ty
+        member.owner = parse_type(~p)
+      if member.owner != variable:
+        report(~p, head.span, message: "A template can only implement its target " + variable)
+      member.name = member.owner
+      member.header = extent(p, head.span)
+      member.members = template_members(~p, head)
+      member.span = extent(p, head.span)
+      decl.members.push(member)
+      line_end(~p)
+    template.exposed = not p.all_fields
+    decl.template = Some { value: template }
+    p.template = false
+    if decl.members.is_empty():
+      report(~p, first.span, message: "A derivation needs an impl block")
     decl.span = extent(p, first.span)
     out.push(decl)
     return
@@ -377,6 +440,28 @@ fn declaration(~p: Cursor, ~out: Array<Decl>, { module: String }) -> void
   decl.span = extent(p, first.span)
   out.push(decl)
 
+fn template_members(~p: Cursor, head: Token) -> Array<Decl>
+  var members = Array<Decl>()
+  indented(~p, head.indent)
+  while not done(p) and newline(p) and current(p).indent == head.indent + 2:
+    let first = current(p)
+    var member = modifiers(~p, "", method: true)
+    if not member.attributes.is_empty():
+      report(~p, first.span, message: "Template members cannot generate attributes")
+      break
+    if at(p, "each"):
+      if not enter(~p):
+        break
+      member.kind = DeclKind::Repetition {}
+      member.body = each_header(~p)
+      member.members = template_members(~p, first)
+      p.depth -= 1
+    else:
+      member = function_decl(~p, member, requirement: false)
+    members.push(member)
+    line_end(~p)
+  members
+
 fn methods(~p: Cursor, ~out: Array<Decl>, { first: Token, owner: Decl }) -> void
   if done(p) or current(p).indent <= first.indent:
     return
@@ -394,7 +479,7 @@ fn methods(~p: Cursor, ~out: Array<Decl>, { first: Token, owner: Decl }) -> void
 fn function_decl(~p: Cursor, info: Decl, { requirement: bool }) -> Decl
   let first = current(p)
   var decl = info
-  decl.kind = if requirement then: DeclKind::Requirement {} else: DeclKind::Function {}
+  decl.kind = if requirement: DeclKind::Requirement {} else: DeclKind::Function {}
   if take_head(~p, "resume"):
     if not requirement:
       report(~p, first.span, message: "Only a trait operation can be declared 'resume fn'")
@@ -402,7 +487,17 @@ fn function_decl(~p: Cursor, info: Decl, { requirement: bool }) -> Decl
   expect(~p, "fn")
   same_line(~p)
   decl.name_span = current(p).span
-  decl.name = identifier(~p)
+  if p.template and eat(~p, "$"):
+    let variable = identifier(~p)
+    decl.name = "$" + variable
+    if variable == "snake_case":
+      expect(~p, "(")
+      decl.name = "$snake_case:" + identifier(~p)
+      expect(~p, ".")
+      expect(~p, "name")
+      expect(~p, ")")
+  else:
+    decl.name = identifier(~p)
   let params = generics(~p)
   decl.generics.names.extend(params.names)
   decl.generics.bounds.extend(params.bounds)
@@ -444,40 +539,52 @@ fn parameters(~p: Cursor) -> Array<Parameter>
   let opening = current(p)
   expect(~p, "(")
   while not done(p) and not at(p, ")"):
-    if eat(~p, "{"):
-      let group = look(p, -1)
-      let doc = group.doc
-      let start = params.len()
-      if at(p, "}"):
-        report(~p, group.span, message: "Expected a labeled parameter")
-      while not done(p) and not at(p, "}"):
-        params.push(parameter(~p, labeled: true))
-        if not eat(~p, ","):
-          break
-      end_list(~p, group, close: "}")
-      if doc != "" and params.len() == start + 1 and params.at(start).doc == "":
-        var param = params.at(start)
-        param.doc = doc
-        params[start] = param
+    if p.template and eat(~p, "$"):
+      let span = look(p, -1).span
+      expect(~p, "params")
+      let source = field_list(~p)
+      params.push(Parameter {
+        name: "$params", label: source, ty: "", span, mutable: false, optional: false,
+        visible: true, hidden: false, initial: node(ExprKind::Missing {}, span), doc: ""
+      })
     else:
-      params.push(parameter(~p, labeled: false))
+      push_group(~params, ~p)
     if not eat(~p, ","):
       break
   end_list(~p, opening, close: ")")
   params
+
+fn push_group(~params: Array<Parameter>, ~p: Cursor) -> void
+  if eat(~p, "{"):
+    let group = look(p, -1)
+    let doc = group.doc
+    let start = params.len()
+    if at(p, "}"):
+      report(~p, group.span, message: "Expected a labeled parameter")
+    while not done(p) and not at(p, "}"):
+      params.push(parameter(~p, labeled: true))
+      if not eat(~p, ","):
+        break
+    end_list(~p, group, close: "}")
+    if doc != "" and params.len() == start + 1 and params.at(start).doc == "":
+      var param = params.at(start)
+      param.doc = doc
+      params[start] = param
+  else:
+    params.push(parameter(~p, labeled: false))
 
 fn parameter(~p: Cursor, { labeled: bool }) -> Parameter
   let start = current(p).span
   let doc = current(p).doc
   let mutable = eat(~p, "~")
   var name = identifier(~p)
-  let label = if labeled then: name else: ""
+  let label = if labeled: name else: ""
   if labeled and current(p).kind is TokenKind::Word:
     name = advance(~p).text
   let optional = eat(~p, "?")
   if mutable and optional:
     report(~p, start, message: "A mutable parameter cannot be optional")
-  let ty = if eat(~p, ":") then: parse_type(~p) else: ""
+  let ty = if eat(~p, ":"): parse_type(~p) else: ""
   if ty == "" and name != "self":
     report(~p, start, message: "Expected a type for parameter '" + name + "'")
   var initial = node(ExprKind::Missing {}, start)
@@ -487,7 +594,7 @@ fn parameter(~p: Cursor, { labeled: bool }) -> Parameter
       report(~p, start, message: "An optional parameter cannot also have a default")
     if mutable:
       report(~p, start, message: "A mutable parameter needs caller storage and cannot have a default")
-  Parameter { name, label, ty, span: extent(p, start), mutable, optional, visible: true, initial, doc }
+  Parameter { name, label, ty, span: extent(p, start), mutable, optional, visible: true, hidden: false, initial, doc }
 
 fn imports(~p: Cursor, ~out: Array<Decl>, { info: Decl, prefix: String }) -> void
   if not enter(~p):
@@ -517,8 +624,8 @@ fn imports(~p: Cursor, ~out: Array<Decl>, { info: Decl, prefix: String }) -> voi
       decl.kind = DeclKind::Import {}
       let grouped = name == "self" and prefix != ""
       let renamed = follows(p, "as") and take_head(~p, "as")
-      decl.name_span = if renamed then: current(p).span else: start
-      decl.name = if renamed then: identifier(~p) else: if grouped then: leaf(parent(full)) else: name
+      decl.name_span = if renamed: current(p).span else: start
+      decl.name = if renamed: identifier(~p) else: if grouped: leaf(parent(full)) else: name
       decl.result = full
       decl.span = extent(p, info.span)
       if renamed and name == "all":

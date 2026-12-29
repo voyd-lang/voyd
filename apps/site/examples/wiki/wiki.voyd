@@ -83,7 +83,7 @@ fn page_list(model: Model) -> Html<Msg>
   for index in 0..model.pages.len():
     let title = model.pages[index]?.title ?? ""
     if title.starts_with(model.search):
-      let style = if index == model.selected then: "selected" else: ""
+      let style = if index == model.selected: "selected" else: ""
       let button: Html<Msg> =
         <button class={style} key={"${index}"} on_click={Msg::Select { index }}>
           {title}
@@ -116,7 +116,7 @@ pub fn view(model: Model) -> Html<Msg>
     </article>
   </section>
 
-test "save applies changes and preserves the previous model":
+test "save applies changes and preserves the previous model"
   let initial = init()
   let input = VxInput { event: "input", value: "Welcome", checked: false }
   let click = VxInput { event: "click", value: "", checked: false }

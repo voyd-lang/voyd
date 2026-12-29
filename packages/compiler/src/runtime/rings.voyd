@@ -15,8 +15,8 @@ pub fn make_writable(place: Inst, { append: bool }) -> Inst
   let shared = field("Ring", "shared", of: local("ring"))
   let used = field("Ring", "length", of: local("ring"))
   let capacity = length(field("Ring", "items", of: local("ring")))
-  let slow = if append then: i32_or(shared, i32_eq(used, capacity)) else: shared
-  let extra = if append then: 1 else: 0
+  let slow = if append: i32_or(shared, i32_eq(used, capacity)) else: shared
+  let extra = if append: 1 else: 0
   when_true(slow, [assign("ring", call("ring.writable", [place, local("ring"), num(extra)]))])
 
 pub fn define_append(~m: Module, lane: String, { store: Inst }) -> void
@@ -40,7 +40,7 @@ pub fn define_append(~m: Module, lane: String, { store: Inst }) -> void
 
 fn append_body(source: Inst, store: Inst, { lens: bool = false }) -> Array<Inst>
   // A field needs an address only if the backing ring must be replaced.
-  let place = if lens then: call(rt_field_lens(), [local("place"), local("key")]) else: local("place")
+  let place = if lens: call(rt_field_lens(), [local("place"), local("key")]) else: local("place")
   [
     assign("ring", cast("Ring", source)),
     make_writable(place, append: true),

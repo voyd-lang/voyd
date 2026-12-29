@@ -12,7 +12,7 @@ import { createSdk } from "@voyd-lang/sdk";
 
 const sdk = createSdk();
 const source = `pub fn next(n: i32) -> i32 = n + 1
-test "successor":
+test "successor"
   assert(next(41) == 42)`;
 
 const result = await sdk.compile({ source, includeTests: true, instrument: true });
@@ -175,6 +175,10 @@ the entry in `files`. The compiler bundles its trusted standard library and
 rejects `roots.std` overrides. The compiler reuses results only after validating
 current inputs and dependencies. Use `createSdk({ compilerCache: "none" })`
 to disable reuse between requests.
+
+## Inspect generated implementations
+
+The self-hosted compiler's `analyze({ entryPath })` result exposes `expansions`, the same readable [implementation templates](../reference/docs/language.md#declarative-derivations) shown by `voyd expand`. The current compiler returns an empty string when there are none. Older stages may omit the field. Use the editor analysis API for source locations, generated definitions and references.
 
 ## Editor analysis
 

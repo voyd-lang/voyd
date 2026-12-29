@@ -19,6 +19,23 @@ type InspectOptions = ExecutionOptions & {
   json?: boolean;
 };
 
+export async function expand(
+  path: string,
+  options: Pick<ExecutionOptions, "pkgDir" | "compiler">,
+) {
+  const file = entryFile(path);
+  if (file.endsWith(".wasm")) throw new Error("expand requires Voyd source");
+  const compiler = await compilerFor(options.compiler);
+  const analysis = await compiler.analyze({
+    entryPath: file,
+    pkgDirs: options.pkgDir,
+  });
+  checkDiagnostics(analysis.diagnostics, analysis.sources);
+  if (analysis.expansions === undefined)
+    throw new Error("This compiler does not support expansion inspection");
+  if (analysis.expansions) console.log(analysis.expansions);
+}
+
 export async function inspect(path: string, options: InspectOptions) {
   if (options.ast) {
     const file = entryFile(path);

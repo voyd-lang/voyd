@@ -23,7 +23,7 @@ pub fn finite_types(~types: Types) -> void
       continue
     if not (d.kind is DeclKind::Object | DeclKind::Alias | DeclKind::Variant | DeclKind::Trait | DeclKind::Union):
       continue
-    let origin = if d.kind is DeclKind::Variant then: type_index(g, SymbolId { key: d.module + "::" + d.owner }) else: index
+    let origin = if d.kind is DeclKind::Variant: type_index(g, SymbolId { key: d.module + "::" + d.owner }) else: index
     var site = Site { decl: d, origin, span: d.span }
     for bound in d.generics.bounds:
       collect(~flow, g, site: site, ty: bound)
@@ -96,5 +96,5 @@ fn connect(~flow: Flow, site: Site, { to: String, ty: String, grows: bool }) -> 
 
 fn component(raw: String) -> String
   let key = field_key(raw)
-  let ty = if key == "" then: raw else: after(raw, key.byte_len() + 1)
-  if prefix(ty, "~") or prefix(ty, "?") then: after(ty, 1) else: ty
+  let ty = if key == "": raw else: after(raw, key.byte_len() + 1)
+  if prefix(ty, "~") or prefix(ty, "?"): after(ty, 1) else: ty

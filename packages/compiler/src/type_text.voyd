@@ -22,6 +22,8 @@ obj Style { short: bool, names: Array<String>, next: i32 }
 fn render(ty: String, ~style: Style) -> String
   if ty == "" or ty == "#infer":
     return "_"
+  if prefix(ty, "^"):
+    return after(ty, 1)
   if ty == "#open":
     return "open"
   if prefix(ty, "~") or prefix(ty, "?"):
@@ -59,8 +61,8 @@ fn render(ty: String, ~style: Style) -> String
     for arg in args:
       let text = render(arg, ~style)
       let parens = (name == "#intersection" and base_name(arg) == "#union") or base_name(arg) == "#fn"
-      items.push(if parens then: "(" + text + ")" else: text)
-    return join_text(items, if name == "#intersection" then: " & " else: " | ")
+      items.push(if parens: "(" + text + ")" else: text)
+    return join_text(items, if name == "#intersection": " & " else: " | ")
   if name == "#tuple":
     return "(" + list(args, ~style) + ")"
   if prefix(name, "$"):
@@ -70,7 +72,7 @@ fn render(ty: String, ~style: Style) -> String
       if bytes.at(i) == 46:
         return after(name, i + 1)
       i += 1
-  let display = if style.short then: leaf(name) else: name
+  let display = if style.short: leaf(name) else: if prefix(name, "::"): after(name, 2) else: name
   if args.is_empty():
     return display
   display + "<" + list(args, ~style) + ">"
@@ -87,26 +89,26 @@ fn list(types: Array<String>, ~style: Style, { separator: String = ", " }) -> St
 
 fn parameter(raw: String, ~style: Style) -> String
   let label = field_key(raw)
-  let arg = if label == "" then: raw else: after(raw, label.byte_len() + 1)
+  let arg = if label == "": raw else: after(raw, label.byte_len() + 1)
   let mutable = prefix(arg, "~")
   let optional = prefix(arg, "?")
-  let ty = if mutable or optional then: after(arg, 1) else: arg
+  let ty = if mutable or optional: after(arg, 1) else: arg
   var name = "_"
   if optional and label == "":
     name = quoted(style.names[style.next] ?? "_")
     style.next += 1
   let value = render(ty, ~style)
-  let marker = if mutable then: "~" else: ""
+  let marker = if mutable: "~" else: ""
   if label != "":
-    let suffix = if optional then: "?: " else: ": "
+    let suffix = if optional: "?: " else: ": "
     return "{ " + marker + quoted(label) + suffix + value + " }"
   if optional:
     return name + "?: " + value
-  let text = if base_name(ty) == "#record" then: "(" + value + ")" else: value
+  let text = if base_name(ty) == "#record": "(" + value + ")" else: value
   marker + text
 
 fn quoted(label: String) -> String
-  if prefix(label, "$") then: "'" + decode_label(label) + "'" else: label
+  if prefix(label, "$"): "'" + decode_label(label) + "'" else: label
 
 fn effect_row(row: String, ~style: Style) -> String
   if row == "":

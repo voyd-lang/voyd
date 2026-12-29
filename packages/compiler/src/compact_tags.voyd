@@ -83,7 +83,7 @@ pub fn lower_tags(~view: ProgramCodegenView, tags: Tags, { fixed: Set<i32> }) ->
 // unpacked once, and an escaping result can be reified at that use.
 fn rewrite(~changes: i32, node: IR, { scope: Scope, lane: bool }) -> IR
   let kind = node.kind
-  let op = if kind == InstructionKind::Runtime {} then: node.name else: ""
+  let op = if kind == InstructionKind::Runtime {}: node.name else: ""
   let args = node.args
   if op == "unbox_tag" or op == "box_tag" or (op == "copy" and scope.tags.types.contains(node.ty)):
     changes += 1

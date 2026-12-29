@@ -1,0 +1,8 @@
+use src::library::Messages
+@derive(Messages)
+union Event
+  UserJoined
+  End
+
+impl Event
+  fn user_joined() -> void = void

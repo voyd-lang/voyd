@@ -4,7 +4,7 @@ use src::kinds::{ DeclKind, ExprKind }
 use src::names::{ after, field_key, parent, type_args }
 use src::parser::{ Document, parse, reparse }
 use src::source::{ SourceFile, prefix }
-use src::tree::Expr
+use src::tree::{ Decl, Expr }
 
 pub obj Reference { module: String, path: String }
 pub obj ModuleSyntax {
@@ -55,17 +55,7 @@ pub fn module_syntax(~cache: ParseCache, input: SourceFile, { module: String, ro
       offsets.push(paths.len())
       if d.kind is DeclKind::Import:
         paths.push(Reference { module: d.module, path: absolute(d.module, d.result, root: root) })
-      for effect in d.row:
-        load_type(~paths, d.module, ty: effect, root: root)
-      load_type(~paths, d.module, ty: d.result, root: root)
-      load_type(~paths, d.module, ty: d.owner, root: root)
-      load_type(~paths, d.module, ty: d.trait_name, root: root)
-      for bound in d.generics.bounds:
-        load_type(~paths, d.module, ty: bound, root: root)
-      for param in d.params:
-        load_type(~paths, d.module, ty: param.ty, root: root)
-        load_expr(~paths, d.module, value: param.initial, root: root)
-      load_expr(~paths, d.module, value: d.body, root: root)
+      load_declaration(~paths, d, module: d.module, root: root)
     if suffix > 0:
       let old = cache.previous[module] ?? panic("Missing parsed suffix")
       let start = old.offsets.len() - 1 - suffix
@@ -104,7 +94,7 @@ fn load_type(~paths: Array<Reference>, module: String, { ty: String, root: Strin
     paths.push(Reference { module, path: absolute(module, ty, root: root) })
   for arg in type_args(ty):
     let key = field_key(arg)
-    let value = if key == "" then: arg else: after(arg, key.byte_len() + 1)
+    let value = if key == "": arg else: after(arg, key.byte_len() + 1)
     load_type(~paths, module, ty: value, root: root)
 
 // A path can occur inside a type argument. Avoid splitting unqualified
@@ -126,3 +116,21 @@ fn load_expr(~paths: Array<Reference>, module: String, { value: Expr, root: Stri
     load_type(~paths, module, ty: value.annotation, root: root)
   for child in value.items:
     load_expr(~paths, module, value: child, root: root)
+
+fn load_declaration(~paths: Array<Reference>, d: Decl, { module: String, root: String }) -> void
+  for effect in d.row:
+    load_type(~paths, module, ty: effect, root: root)
+  load_type(~paths, module, ty: d.result, root: root)
+  load_type(~paths, module, ty: d.owner, root: root)
+  load_type(~paths, module, ty: d.trait_name, root: root)
+  for bound in d.generics.bounds:
+    load_type(~paths, module, ty: bound, root: root)
+  for param in d.params:
+    load_type(~paths, module, ty: param.ty, root: root)
+    load_expr(~paths, module, value: param.initial, root: root)
+  load_expr(~paths, module, value: d.body, root: root)
+  match d.template
+    Some { value }: load_type(~paths, module, ty: value.requirement, root: root)
+    None: void
+  for member in d.members:
+    load_declaration(~paths, member, module: module, root: root)

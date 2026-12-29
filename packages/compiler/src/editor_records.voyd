@@ -5,7 +5,7 @@ use src::cursor::Cursor
 use src::editor_tokens::{ contains_span, position }
 use src::ids::ModuleId
 use src::kinds::DeclKind
-use src::modules::{ Graph, resolve, type_index }
+use src::modules::{ Graph, home, resolve, type_index }
 use src::names::{ after, base_name, field_key, type_args }
 use src::lexer::{ Token, TokenKind }
 use src::observations::{ Trace, Use }
@@ -39,7 +39,7 @@ pub fn record_types(~records: Records, tokens: Array<Token>, {
     i += 1
     if start.text != "{" or not (start.kind is TokenKind::Syntax):
       continue
-    var cursor = Cursor { tokens, pos: i - 1, split: -1, diagnostics: [], depth: 0, positional: [] }
+    var cursor = Cursor { tokens, pos: i - 1, split: -1, diagnostics: [], depth: 0, positional: [], template: false, all_fields: false }
     let list = parse_fields(~cursor, public: true, structural: true)
     if not cursor.diagnostics.is_empty() or cursor.pos <= i:
       continue
@@ -89,7 +89,7 @@ pub fn record_members(g: Graph, d: Decl, {
         members.extend(record_members(g, owner, raw: owner.result, fields: owner.params, path: next))
       else:
         for field in owner.params:
-          if field.visible or owner.module == d.module:
+          if field.visible or owner.module == home(g, d.module):
             members.push(field)
   last_fields(members)
 

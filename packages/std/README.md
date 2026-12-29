@@ -28,6 +28,10 @@ The acceptance suite separately owns the language-level value, lending,
 iteration, handling and lookup rules. Run the full repository suite after
 changes to the runtime ABI.
 
+## Debugging values
+
+Import [`std::debug::Debug`](src/debug.voyd) to use the trait and the object and union [derivations](../reference/docs/language.md#using-debug). `@derive(Debug)` adds `value.debug()` with declaration-order fields and quoted strings. Explicit `priv` fields are skipped. Use a handwritten implementation when other fields need redaction. Recursive formatting follows the runtime data without cycle detection.
+
 ## Typed JSON
 
 ```voyd
@@ -122,7 +126,9 @@ previous contents. Copies of `Ref` still share the referenced storage.
 An `Iterator` consumes the remaining items. `find`, `position`, `any` and
 `all` stop as soon as the result is known. Iterator positions count from the
 start of that call. `collect` allocates an array, and `filter_map` collects
-only the present results. Both traits support `reduce_into`.
+only the present results. Both traits support `reduce_into`. Use
+`items.each do(item): visit(item)` to visit items in order. The callback
+returns `void` and can request effects. An empty traversal skips it.
 
 | Eager operation | Lazy snapshot | Result |
 | --- | --- | --- |

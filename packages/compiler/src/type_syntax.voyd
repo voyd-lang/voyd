@@ -26,7 +26,7 @@ fn union_tail(~p: Cursor, first: String, { indent: i32 }) -> String
     let operator = advance(~p)
     continuation(~p, operator, indent: indent)
     types.push(intersection(~p))
-  if types.len() == 1 then: types.at(0) else: "#union<" + join_text(types, ",") + ">"
+  if types.len() == 1: types.at(0) else: "#union<" + join_text(types, ",") + ">"
 
 fn intersection(~p: Cursor) -> String
   let indent = current(p).indent
@@ -39,7 +39,7 @@ fn intersection_tail(~p: Cursor, first: String, { indent: i32 }) -> String
     let operator = advance(~p)
     continuation(~p, operator, indent: indent)
     types.push(primary_type(~p))
-  if types.len() == 1 then: types.at(0) else: "#intersection<" + join_text(types, ",") + ">"
+  if types.len() == 1: types.at(0) else: "#intersection<" + join_text(types, ",") + ">"
 
 fn primary_type(~p: Cursor) -> String
   if eat(~p, "fn"):
@@ -68,7 +68,7 @@ fn primary_type(~p: Cursor) -> String
     params.push(parse_type(~p))
     var marker = ""
     if explicit:
-      marker = if row.len() == 0 then: "#row," else: "#row<" + join_text(row, ",") + ">,"
+      marker = if row.len() == 0: "#row," else: "#row<" + join_text(row, ",") + ">,"
     return "#fn<" + marker + join_text(params, ",") + ">"
   if eat(~p, "("):
     let items = type_list(~p, ")")
@@ -87,7 +87,7 @@ fn primary_type(~p: Cursor) -> String
 fn function_parameter(~p: Cursor, { labeled: bool }) -> String
   let start = current(p).span
   let mutable = eat(~p, "~")
-  var marker = if mutable then: "~" else: ""
+  var marker = if mutable: "~" else: ""
   var label = ""
   let next = look(p, 1)
   let named = next.text == ":" or (next.text == "?" and look(p, 2).text == ":")
@@ -126,7 +126,7 @@ pub fn parse_row(~p: Cursor) -> Array<String>
       // Only this unquoted token in a list is a row marker. A bare
       // annotation or a quoted identifier still goes through name lookup.
       open = eat(~p, "open")
-      row.push(if open then: "#open" else: parse_type(~p))
+      row.push(if open: "#open" else: parse_type(~p))
       if not eat(~p, ","):
         break
     end_list(~p, opening, close: ")")
@@ -175,7 +175,7 @@ fn specialization(~p: Cursor, { value: bool }) -> String
   advance(~p)
   let items = type_list(~p, ">")
   let after = current(p)
-  let keyword = has_name(["then", "else", "is", "and", "or"], after.text)
+  let keyword = has_name(["do", "else", "is", "and", "or"], after.text)
   let operand = (after.kind is TokenKind::Word and not keyword) or after.kind is TokenKind::Number or after.kind is TokenKind::Quoted
   let invalid = operand or at(p, "\"") or at(p, "=") or at(p, "-") or at(p, "+")
   if value and (p.diagnostics.len() > 0 or items.len() == 0 or (not newline(p) and invalid)):
@@ -211,9 +211,16 @@ pub fn argument_start(p: Cursor) -> Span
 
 pub fn path(~p: Cursor, { value: bool }) -> String
   let span = current(p).span
+  let hole = p.template and eat(~p, "$")
   var name = identifier(~p)
   if not value and not is_identifier(name):
     report(~p, span, code: DiagnosticCode::Resolve {}, message: "Unknown type " + name)
+  if hole:
+    name = "$" + name
+    if not value and follows(p, "."):
+      advance(~p)
+      expect_inline(~p, "type")
+      name += ".type"
   var args = specialization(~p, value: value)
   var owner_args = false
   while follows(p, "::"):
@@ -224,7 +231,8 @@ pub fn path(~p: Cursor, { value: bool }) -> String
       owner_args = true
     let separator = advance(~p)
     continuation(~p, separator)
-    name += args + "::" + identifier(~p)
+    let member = if p.template and eat(~p, "$"): "$" else: ""
+    name += args + "::" + member + identifier(~p)
     args = specialization(~p, value: value)
   if not value and owner_args and args != "":
     let start = argument_start(p)
@@ -250,6 +258,7 @@ pub fn parse_fields(~p: Cursor, { public: bool, structural: bool }) -> FieldList
         break
       continue
     var visible = public
+    let hidden = not structural and at(p, "priv")
     if not structural:
       if eat(~p, "pub"):
         same_line(~p)
@@ -270,14 +279,14 @@ pub fn parse_fields(~p: Cursor, { public: bool, structural: bool }) -> FieldList
     expect(~p, ":")
     let ty = parse_type(~p)
     if structural:
-      let marker = if optional then: "?:" else: ":"
+      let marker = if optional: "?:" else: ":"
       members.push(encode_label(name) + marker + ty)
-    fields.push(Parameter { name, label: name, ty, span: extent(p, start), mutable: false, optional, visible,
+    fields.push(Parameter { name, label: name, ty, span: extent(p, start), mutable: false, optional, visible, hidden,
       initial: node(ExprKind::Missing {}, span), doc })
     if not eat(~p, ",") and (structural or not newline(p)):
       break
   end_list(~p, opening, close: "}")
-  let record = if structural then: "#record<" + join_text(members, ",") + ">" else: ""
+  let record = if structural: "#record<" + join_text(members, ",") + ">" else: ""
   FieldList { fields, record }
 
 pub fn generics(~p: Cursor) -> Generics
@@ -292,7 +301,7 @@ pub fn generics(~p: Cursor) -> Generics
       if has_name(names, name):
         unexpected(~p, "Duplicate generic parameter")
       names.push(name)
-      bounds.push(if eat(~p, ":") then: parse_type(~p) else: "")
+      bounds.push(if eat(~p, ":"): parse_type(~p) else: "")
       spans.push(extent(p, start))
       if not eat(~p, ","):
         break

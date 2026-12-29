@@ -206,7 +206,7 @@ impl<T> Array<T>
     var start = 0
     while start < self.len():
       let remaining = self.len() - start
-      let count = if remaining < size then: remaining else: size
+      let count = if remaining < size: remaining else: size
       values.push(self[start..start + count])
       start += count
     values
@@ -253,7 +253,7 @@ impl<T> Array<T>
       from_left = not from_left
       // Bound both the doubled width and the final, possibly short run.
       width += std::math::min(width, count - width)
-    if from_left then: left else: right
+    if from_left: left else: right
 
 fn merge_pass<T>(source: Array<T>, ~dest: Array<T>, { width: i32, by before: fn(T, T): () -> bool }) -> void
   let count = source.len()

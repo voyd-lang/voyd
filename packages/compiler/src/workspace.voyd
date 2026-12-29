@@ -42,7 +42,7 @@ pub fn remember(request: Request, graph: Graph, {
     if module == "":
       return
     let item = syntax[module] ?? panic("Missing module")
-    let input = if graph.trusted.contains(module) then: -1 else: inputs[file.file] ?? -1
+    let input = if graph.trusted.contains(module): -1 else: inputs[file.file] ?? -1
     if input < 0 and not graph.trusted.contains(module):
       return
     parts.push(Part { module, input, first })

@@ -71,7 +71,7 @@ pub fn recheck() -> i32
   try
     if x is Number:
       tick()
-      if x is Text then: x.item.byte_len() + 39 else: 0
+      if x is Text: x.item.byte_len() + 39 else: 0
     else: 0
   Ticker::next(tail):
     replace(~x)
@@ -97,7 +97,7 @@ pub fn handler_paths() -> i32
       if x.item < 0:
         tick()
         return 0
-      if x.item == 0 then: tick() else: x.item
+      if x.item == 0: tick() else: x.item
     else: 0
   Ticker::next(tail):
     replace(~x)

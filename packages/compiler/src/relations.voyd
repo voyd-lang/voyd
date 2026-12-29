@@ -4,7 +4,7 @@ use src::ids::{ DeclarationId, ModuleId, SymbolId, declaration_id }
 use src::keys::derives
 use src::kinds::{ DeclKind, TypeKind }
 use src::method_symbols::method
-use src::modules::{ Graph, resolve, type_index }
+use src::modules::{ Graph, home, resolve, type_index }
 use src::names::{
   after, applied, base_name, bind_names, decode_label, field_key, includes_type, primitive,
   row_spec, substitute, type_args
@@ -26,7 +26,7 @@ pub fn pattern(g: Graph, d: Decl, {
   if raw == "" or primitive(raw) or depth > 32 or has_name(d.generics.names, raw):
     return raw
   if prefix(raw, "~") or prefix(raw, "?"):
-    let marker = if prefix(raw, "~") then: "~" else: "?"
+    let marker = if prefix(raw, "~"): "~" else: "?"
     return marker + pattern(g, d, raw: after(raw, 1), depth: depth + 1, spreading: spreading)
   let name = base_name(raw)
   var args = Array<String>()
@@ -92,7 +92,7 @@ fn record_pattern(g: Graph, d: Decl, {
       let owner = g.declarations.at(index)
       let scope = bind_names(owner.generics.names, type_args(source))
       for field in owner.params:
-        if field.visible or owner.module == d.module:
+        if field.visible or owner.module == home(g, d.module):
           let raw = pattern(g, owner, raw: field.ty, depth: depth + 1, spreading: path)
           fields.push(Field {
             name: field.name, ty: substitute(raw, scope), optional: field.optional, visible: true, doc: ""
@@ -223,7 +223,7 @@ pub fn infer_bounds(types: Types, d: Decl, { bindings: Bindings }) -> Bindings
       if actual == "" or raw == "":
         continue
       let bound = pattern(types.graph, d, raw: raw)
-      let parts = if base_name(bound) == "#intersection" then: type_args(bound) else: [bound]
+      let parts = if base_name(bound) == "#intersection": type_args(bound) else: [bound]
       for part in parts:
         infer_requirement(~current, types, d: d, actual: actual, bound: part)
     changed = before != current.len()
@@ -288,7 +288,7 @@ fn infer_witness(types: Types, d: Decl, {
       if dimensions.is_empty():
         dimensions.push("")
       for name in dimensions:
-        let keys = if name == "" then: Array<String>() else: [name]
+        let keys = if name == "": Array<String>() else: [name]
         for local in receivers(types, declaration, actual: actual, given: known, keys: keys, limit: 1):
           if local.len() == impl.generics.names.len() and bounded(types, impl, bindings: local):
             let concrete = substitute(trait, local)

@@ -108,7 +108,7 @@ function project() {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, typeof data === "string" ? data : JSON.stringify(data));
   }
-  write(native, 'test "native":\n  assert(true)');
+  write(native, 'test "native"\n  assert(true)');
   write(harness, 'check("example", "pub fn main() = 1", 1)');
   write(runner, "registerConformanceTests()");
   write(manifest, { version: 2, suites: [suite] });

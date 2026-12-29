@@ -1,0 +1,7 @@
+derive Fabricate for obj T
+  impl T
+    fn make() -> T
+      let id = 12
+      T { $args(T.fields) }
+@derive(Fabricate)
+obj Note { id: i32 }

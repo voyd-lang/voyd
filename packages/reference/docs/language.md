@@ -15,7 +15,7 @@ pub fn main() -> i32
   let side = 5
   square(side)
 
-test "area of a square":
+test "area of a square"
   assert(square(5) == 25)
 ```
 
@@ -32,6 +32,7 @@ Short examples are fragments. For a few lines of calculations, put them in a fun
 | Calling code | [Functions](#functions) · [Labels](#argument-labels) · [Defaults](#default-arguments) · [Closures](#closures) · [Methods](#methods) · [Dot calls](#uniform-function-call-syntax) · [Overloading](#overloading) |
 | Managing state | [Mutation and sharing](#mutation-and-sharing) · [Mutable parameters](#mutable-parameters) · [Chaining](#chaining) · [Shared storage](#shared-storage) |
 | Organizing code | [Modules and visibility](#modules-and-visibility) · [Traits](#traits) · [Generic implementations](#generic-implementations) · [Trait objects](#trait-objects) · [Equality and hashing](#equality-and-hashing) |
+| Generating methods | [Declarative derivations](#declarative-derivations) · [Using Debug](#using-debug) · [Generic bounds](#generic-bounds) |
 | Supplying behavior | [Effects](#effects) · [Operation imports](#importing-operations) · [Effect inference](#effect-inference) · [Handlers](#handlers) · [Cleanup](#cleanup-with-finally) · [Suspension](#suspension) |
 | Working with collections | [Collections](#collections) · [Updating two elements](#updating-two-elements) · [Iteration](#iteration) |
 | Running a program | [Runtime and tests](#runtime-and-tests) · [Standard library](#standard-library) · [Data and host interop](#data-and-host-interop) · [Web routes](#web-routes) · [HTML and VX](#html-and-vx) · [JavaScript SDK](sdk.md) |
@@ -75,6 +76,16 @@ This choice also affects the fields of a value. See [Structural data](#structura
 
 An expression produces a value. A block groups lines by indentation and takes its value from the last expression. Indent each level by two spaces. Return to the previous indentation to end a block.
 
+The header determines how a body begins.
+
+| Form | Rule | Examples |
+| --- | --- | --- |
+| Definition or assignment | Use `=` for a binding, assignment, parameter default, type alias or short function body. A short function body starts on the same line. | `let n = 1`, `type Id = i32`, `fn one() = 1` |
+| Clause | End the head with `:` whether the body follows on that line or below it. This applies to conditions, loops, match arms, callbacks, handlers and cleanup. | `if ready:`, `else:`, `for n in items:`, `Some { value }:`, `do(n):`, `finally:` |
+| Structural block | Indent directly after a function signature, test title, module, trait, implementation, union, `match`, `try` or `with` header. A standalone `if` also introduces a list of clauses this way. | `fn one() -> i32`, `test "addition"`, `match value`, `with Clock = clock` |
+
+A colon also introduces a type, constraint, effect row or labeled value. For instance, in `fn read(): Clock -> i64` the colon declares the effect. The function body starts on the next line. A lambda uses `=>` before either an inline or an indented body.
+
 <!-- example: basics.voyd#blocks -->
 ```voyd
 let total =
@@ -95,7 +106,7 @@ Write `name(arguments)` to call a function. The standard library makes common fu
 
 <!-- example: basics.voyd#conversion -->
 ```voyd
-test "converting a number":
+test "converting a number"
   let count: i32 = 42
   let wide = to_i64(count)
   assert(wide == 42i64)
@@ -181,7 +192,7 @@ let magnitude =
     n
 ```
 
-Here `magnitude` is `7`. The short form is `if n < 0 then: -n else: n`. Combine conditions with `and`, `or` and `not`. Both `and` and `or` skip the right operand when the left operand determines the answer.
+Here `magnitude` is `7`. The short form is `if n < 0: -n else: n`. Combine conditions with `and`, `or` and `not`. Both `and` and `or` skip the right operand when the left operand determines the answer.
 
 The [`is` test](#narrowing-with-if) can also tell Voyd which kind of value you have inside a branch.
 
@@ -262,7 +273,7 @@ type XY = { x: i32, y: i32 }
 type Named = { name: String }
 type Landmark = XY & Named
 
-test "structural":
+test "structural"
   let marker = { x: 3, y: 4, name: "A" }
   let place: Landmark = marker
   let location: XY = place
@@ -304,7 +315,7 @@ type Draft = { ...Page, body?: String }
 fn add_page({ ~to pages: Array<Page>, page: { ...Page } }) -> void
   pages.push(Page { ...page })
 
-test "type spread":
+test "type spread"
   let draft: Draft = { file: "index.html", title: "Home" }
   var pages = Array<Page>()
   add_page(to: ~pages, page: { ...draft, body: "Welcome" })
@@ -328,7 +339,7 @@ A **type parameter** stands for a type chosen when you use the declaration. Decl
 obj Parcel<T> { value: T }
 type Pair<T> = (T, T)
 
-test "generics":
+test "generics"
   let parcel = Parcel<i32> { value: 7 }
   let pair: Pair<String> = ("left", "right")
   assert(parcel.value == 7 and pair.1 == "right")
@@ -353,7 +364,7 @@ obj Dog { name: String, breed: String }
 
 type Pet = Cat | Dog
 
-test "pets":
+test "pets"
   let milo = Cat { name: "Milo", lives: 9 }
   let pet: Pet = milo
   assert(pet is Cat)
@@ -388,7 +399,7 @@ union Shape
   Square { side: f64 }
   Empty
 
-test "shapes":
+test "shapes"
   let square: Shape::Square = Shape::Square { side: 3.0 }
   let tile: Shape = square
   let blank = Shape::Empty {}
@@ -405,7 +416,7 @@ Reuse those objects to describe a smaller set of possibilities.
 ```voyd
 type Solid = Shape::Circle | Shape::Square
 
-test "widening":
+test "widening"
   let square = Shape::Square { side: 3.0 }
   let solid: Solid = square
   let shape: Shape = solid
@@ -424,7 +435,7 @@ union Location
   Known { coordinates: XY }
   Unknown
 
-test "payload":
+test "payload"
   let here = Location::Known { coordinates: { x: 3, y: 4 } }
   assert(here.coordinates.x == 3)
 ```
@@ -476,7 +487,7 @@ When the union is in scope, the matched type can identify its visible variants. 
 ```voyd
 type Reading = Parcel<i32> | Parcel<String>
 
-test "reading":
+test "reading"
   let reading: Reading = Parcel<i32> { value: 7 }
   let text =
     match reading
@@ -533,7 +544,7 @@ Put `?` after a field name to let callers omit it. Reading the field produces an
 ```voyd
 obj Profile { nickname?: String }
 
-test "profile":
+test "profile"
   let anonymous = Profile {}
   let nickname = anonymous.nickname    // None
   assert(nickname is None)
@@ -586,7 +597,7 @@ Start with a declaration and a call. For specific questions, jump to [argument l
 
 Declare a function with `fn`. List the inputs, called parameters, in parentheses. Write the result type after `->`. Indent the body directly beneath the signature. Its last expression supplies the result.
 
-To call a function, follow its name with the values to pass in, called arguments. Ordinary calls always have parentheses, even when the argument list is empty. The parameter below accepts any value with `x` and `y` coordinates. The test shows both a [nominal object and a structural value](#types-and-values).
+To call a function, follow its name with the values to pass in, called arguments. Use parentheses even for an empty argument list, as in `now()`. A [trailing `do` callback](#trailing-callbacks) can start a call on its own. The parameter below accepts any value with `x` and `y` coordinates. The test shows both a [nominal object and a structural value](#types-and-values).
 
 <!-- example: functions.voyd#arguments -->
 ```voyd
@@ -596,7 +607,7 @@ obj Point { x: i32, y: i32 }
 fn squared_length(p: XY) -> i32
   p.x * p.x + p.y * p.y
 
-test "both points have the same length":
+test "both points have the same length"
   let point = Point { x: 3, y: 4 }
   let marker = { x: 3, y: 4, name: "A" }
   assert(squared_length(point) == 25)
@@ -616,7 +627,7 @@ Omit the result type when the body makes it clear. The multiplication below prod
 fn square(n: i32)
   n * n
 
-test "inference":
+test "inference"
   let area: i32 = square(5)
   assert(area == 25)
 ```
@@ -666,7 +677,7 @@ fn fib(n: i32) -> i32
   else:
     fib(n - 1) + fib(n - 2)
 
-test "the tenth Fibonacci number":
+test "the tenth Fibonacci number"
   assert(fib(10) == 55)
 ```
 
@@ -679,7 +690,7 @@ Ordinary arguments bind by position. To ask callers to supply a label, put the p
 fn area({ width: i32, height: i32 }) -> i32
   width * height
 
-test "labels identify the dimensions":
+test "labels identify the dimensions"
   assert(area(width: 3, height: 4) == 12)
   assert(area(height: 4, width: 3) == 12)
 ```
@@ -705,7 +716,7 @@ Write the external label before the name used inside the function.
 fn distance({ from start: i32, to end: i32 }) -> i32
   end - start
 
-test "measure a distance":
+test "measure a distance"
   assert(distance(from: 4, to: 9) == 5)
 ```
 
@@ -719,7 +730,7 @@ fn greet(name?: String) -> String
   let who = name ?? "guest"
   "Hello, ${who}"
 
-test "greeting with or without a name":
+test "greeting with or without a name"
   assert(greet() == "Hello, guest")
   assert(greet("Ada") == "Hello, Ada")
 ```
@@ -731,7 +742,7 @@ A labeled parameter can also be optional.
 fn heading({ title?: String }) -> String
   title ?? "Untitled"
 
-test "an optional label":
+test "an optional label"
   assert(heading() == "Untitled")
   assert(heading(title: "Welcome") == "Welcome")
 ```
@@ -745,7 +756,7 @@ Use `=` on a parameter when the body should always receive a value. Here `factor
 fn scale(n: i32, factor: i32 = 2) -> i32
   n * factor
 
-test "override the scale":
+test "override the scale"
   assert(scale(3) == 6)
   assert(scale(3, 4) == 12)
 ```
@@ -757,7 +768,7 @@ A labeled parameter can have a default too. A default can read earlier parameter
 fn padded(width: i32, { margin: i32 = width / 10 }) -> i32
   width + 2 * margin
 
-test "derive the margin from the width":
+test "derive the margin from the width"
   assert(padded(100) == 120)
   assert(padded(100, margin: 5) == 110)
 ```
@@ -780,9 +791,9 @@ Declare type parameters after the function name. A constraint after `:` states w
 <!-- example: functions.voyd#generic -->
 ```voyd
 fn rightmost<T: XY>(a: T, b: T) -> T
-  if a.x > b.x then: a else: b
+  if a.x > b.x: a else: b
 
-test "generic":
+test "generic"
   let a = Point { x: 1, y: 4 }
   let b = Point { x: 3, y: 2 }
   let chosen = rightmost(a, b)           // Point { x: 3, y: 2 }
@@ -803,7 +814,7 @@ type Transform = fn(i32) -> i32
 fn twice(n: i32, transform: Transform) -> i32
   transform(transform(n))
 
-test "apply a function twice":
+test "apply a function twice"
   let operation: Transform = square
   assert(twice(2, operation) == 16)
 ```
@@ -855,7 +866,7 @@ let three = 2.(x: i32) => x + 1
 
 ### Trailing callbacks
 
-A `do` block supplies the final callback. Keep the ordinary arguments in parentheses. With no callback parameters, write `do:`.
+A `do` clause supplies the final callback. Write `do` on the same line as the callee or the closing parenthesis. Keep ordinary arguments in parentheses. With no callback parameters, write `do:`.
 
 <!-- example: functions.voyd#trailing -->
 ```voyd
@@ -864,9 +875,19 @@ let result = twice(1) do(n):
 // result is 7
 ```
 
+When the callback is the only argument, `items.each do(n): visit(n)` and `items.each() do(n): visit(n)` mean the same thing. This works for functions and methods, including calls with explicit type arguments. A name alone still refers to a value.
+
+<!-- example: functions.voyd#each -->
+```voyd
+let total = Ref(0)
+[1, 2, 3].each do(n):
+  total.update do(~sum): sum += n
+assert(total.get() == 6)
+```
+
 ### Labeled callbacks
 
-For several labeled callbacks, place their clauses beneath the call. Each head names a callback and lists its parameters. The receiving function decides which callbacks run.
+Place labeled callback clauses beneath a call with explicit parentheses. Keep `()` even when all arguments are trailing labels, as in `request()` followed by `success(value):` and `failure(error):` clauses. Each head names a callback and lists its parameters. The receiving function decides which callbacks run.
 
 <!-- example: functions.voyd#choose -->
 ```voyd
@@ -876,7 +897,7 @@ fn choose(flag: bool, { yes: fn() -> i32, no: fn() -> i32 }) -> i32
   else:
     no()
 
-test "choose one callback":
+test "choose one callback"
   let result = choose(true)
     yes(): 1
     no(): 0
@@ -936,7 +957,7 @@ impl Counter
   fn read(self) -> i32
     self.value
 
-test "read a counter":
+test "read a counter"
   let clicks = Counter { value: 3 }
   assert(clicks.read() == 3)
 ```
@@ -950,7 +971,7 @@ A visible free function can take its first positional argument from the left of 
 fn doubled(counter: Counter) -> i32
   counter.read() * 2
 
-test "two ways to call a free function":
+test "two ways to call a free function"
   let clicks = Counter { value: 3 }
   assert(doubled(clicks) == 6)
   assert(clicks.doubled() == 6)
@@ -968,7 +989,7 @@ impl Point
   fn origin() -> Point
     Point { x: 0, y: 0 }
 
-test "origin":
+test "origin"
   let center = Point::origin()
   assert(center.x == 0)
 ```
@@ -985,7 +1006,7 @@ impl Point
 
 type Pixel = Point
 
-test "constructor":
+test "constructor"
   let diagonal = Point(4)
   let build: fn(i32) -> Pixel = Pixel::init
   let another = build(4)
@@ -1009,7 +1030,7 @@ impl<T> Parcel<T>
 
 type IntParcel = Parcel<i32>
 
-test "map":
+test "map"
   let answer = IntParcel::of(21).map((n) => n * 2)
   // answer.value is 42
   assert(answer.value == 42)
@@ -1027,7 +1048,7 @@ fn size(n: i32) -> i32
 fn size({ width: i32, height: i32 }) -> i32
   width * height
 
-test "choose by argument list":
+test "choose by argument list"
   assert(size(4) == 4)
   assert(size(height: 3, width: 4) == 12)
 ```
@@ -1045,7 +1066,7 @@ impl Point
   fn '-'(self, other: Point) -> Point
     Point { x: self.x - other.x, y: self.y - other.y }
 
-test "operators":
+test "operators"
   let p = Point { x: 3, y: 4 }
   let reflected = -p         // Point { x: -3, y: -4 }
   let zero = p - p           // Point { x: 0, y: 0 }
@@ -1077,9 +1098,9 @@ impl Counter
     self.value + n
 
 fn pick(counter: Counter, enabled: bool) -> i32
-  if enabled then: counter.value else: 0
+  if enabled: counter.value else: 0
 
-test "select an applicable call":
+test "select an applicable call"
   let c = Counter { value: 20 }
   assert(c.pick(2) == 22)       // the method
   assert(c.pick(true) == 20)    // the free function
@@ -1099,7 +1120,7 @@ fn kind<T>(item: T) -> String
 fn kind(item: i32) -> String
   "integer"
 
-test "prefer the concrete type":
+test "prefer the concrete type"
   assert(kind(7) == "integer")
   assert(kind("seven") == "other")
 ```
@@ -1131,7 +1152,7 @@ When you assign an ordinary value, you get an independent value. The same rule a
 ```voyd
 obj Counter { value: i32 }
 
-test "a closure keeps the original value":
+test "a closure keeps the original value"
   let original = Counter { value: 1 }
   var current = original
   let saved = () => current.value
@@ -1162,7 +1183,7 @@ fn transfer(~source: Counter, ~target: Counter, amount: i32) -> void
   source.value -= amount
   target.value += amount
 
-test "transfer between separate counters":
+test "transfer between separate counters"
   var a = Counter { value: 10 }
   var b = Counter { value: 0 }
   transfer(~a, ~b, 2)
@@ -1182,7 +1203,7 @@ The label tells the function which parameter to fill. The `~` tells it exactly w
 fn increment({ ~value: i32 }) -> void
   value += 1
 
-test "lend a field":
+test "lend a field"
   var stats = { value: 3 }
   increment(value: ~stats.value)
   assert(stats.value == 4)
@@ -1195,7 +1216,7 @@ Compare that call with an ordinary labeled parameter.
 fn next({ value: i32 }) -> i32
   value + 1
 
-test "pass a field by value":
+test "pass a field by value"
   let stats = { value: 4 }
   assert(next(stats) == 5)
   assert(stats.value == 4)
@@ -1215,7 +1236,7 @@ fn compute(~right: i32) -> i32
   right = 7
   9
 
-test "preserve both writes":
+test "preserve both writes"
   var pair = { left: 0, right: 0 }
   pair.left = compute(~pair.right)
   assert(pair.left == 9 and pair.right == 7)
@@ -1238,7 +1259,7 @@ fn reset<T: XY>(~p: T) -> void
   p.x = 0
   p.y = 0
 
-test "preserve extra fields":
+test "preserve extra fields"
   var pin = { x: 3, y: 4, name: "A" }
   reset(~pin)
   assert(pin.name == "A")
@@ -1259,7 +1280,7 @@ impl Counter
   fn add(~self, n: i32) -> ~self
     self.value += n
 
-test "update the same counter":
+test "update the same counter"
   var counter = Counter { value: 1 }
   counter.add(2).add(3)
   assert(counter.value == 6)
@@ -1466,7 +1487,7 @@ impl Describe for User
   fn describe(self) -> String
     self.name
 
-test "describe a user":
+test "describe a user"
   let user = User { name: "Ada" }
   assert(user.describe() == "Ada")
 ```
@@ -1488,7 +1509,7 @@ impl Describe for Team
 fn caption(item: Describe) -> String
   item.describe()
 
-test "choose a description at runtime":
+test "choose a description at runtime"
   let user = User { name: "Ada" }
   assert(caption(user) == "Ada")
   assert(caption(Team { title: "Research" }) == "Research")
@@ -1505,7 +1526,7 @@ Use `T: Describe` to keep the concrete type. Here the first item in the returned
 fn tagged<T: Describe>(item: T) -> (T, String)
   (item, item.describe())
 
-test "keep the type of the author":
+test "keep the type of the author"
   let user = User { name: "Ada" }
   let (author, label) = tagged(user)
   assert(author.name == "Ada" and label == "Ada")
@@ -1526,7 +1547,7 @@ impl Describe for Article
 fn index_entry<T: Describe & { id: i32 }>(item: T) -> String
   "${item.id} / ${item.describe()}"
 
-test "index an article":
+test "index an article"
   let article = Article { id: 7, title: "Voyd" }
   assert(index_entry(article) == "7 / Voyd")
 ```
@@ -1583,7 +1604,7 @@ impl Origin for Point
 fn start<T: Origin>() -> Point
   T::origin_value()
 
-test "start at the origin":
+test "start at the origin"
   assert(start<Point>() == Point { x: 0, y: 0 })
 ```
 
@@ -1607,7 +1628,7 @@ impl<T> Unpack<T> for Parcel<T>
   fn unpack(self) -> T
     self.value
 
-test "unpack two kinds of parcel":
+test "unpack two kinds of parcel"
   assert(Parcel<i32> { value: 7 }.unpack() == 7)
   assert(Parcel<String> { value: "Hi" }.unpack() == "Hi")
 ```
@@ -1627,7 +1648,7 @@ impl<T: Describe> Quoted for T
   fn quoted(self) -> String
     "[${self.describe()}]"
 
-test "quote any description":
+test "quote any description"
   let user = User { name: "Ada" }
   assert(user.quoted() == "[Ada]")
   assert(Team { title: "Research" }.quoted() == "[Research]")
@@ -1654,7 +1675,7 @@ impl Format for Plain
   fn show(self, value: String) -> String
     value
 
-test "pick an overload":
+test "pick an overload"
   let format: Format = Plain {}
   assert(format.show(7) == "#7")
   assert(format.show("seven") == "seven")
@@ -1681,7 +1702,7 @@ impl Resizable for Tile
   fn size(self) -> i32
     self.width
 
-test "resize one copy":
+test "resize one copy"
   var tile: Resizable = Tile { width: 8 }
   let saved = tile
   tile.resize(16)
@@ -1744,6 +1765,185 @@ assert(readings.len() == 2)
 assert((readings[nan] ?? 0) == 4)
 ```
 
+## Declarative derivations
+
+A derivation adds ordinary methods to a named object or nominal union. A library supplies a template, and you select it on the declaration with `@derive`. The compiler fills in the type, fields and variants before checking the implementations. No Voyd code runs during this step.
+
+### Using Debug
+
+Import `Debug` once to bring both the trait and its derivations into scope. Call the resulting method like any other.
+
+<!-- example: derivations.voyd#use -->
+```voyd
+use std::debug::Debug
+
+@derive(Debug)
+obj Note { id: i32, title: String }
+
+test "inspect a note"
+  let note = Note { id: 42, title: "Hello" }
+  assert(note.debug() == "Note { id: 42, title: \"Hello\" }")
+```
+
+`std::debug::Debug` includes implementations for signed and unsigned integers, floats, booleans, strings, string slices, arrays and optionals. It quotes strings, escapes quotes and backslashes and writes ASCII control bytes below 32 as `\u00xx`. Arrays use brackets, and optionals show `Some(value)` or `None`. A nested value uses its own `Debug` implementation. An object with no included fields prints just its name. A union prints the active variant and its included payload.
+
+Debug skips fields explicitly marked `priv`. This includes the distinction between an unmarked field of a private object, which is shown, and a field explicitly marked `priv`, which is omitted. For secrets in other fields, implement `Debug` by hand and redact them. Debug produces text for people. Its layout can change. Recursive values are formatted at runtime, with no cycle detection or depth truncation. Write a bounded formatter for very deep or shared data.
+
+Use one attribute with comma-separated names. Import names through `use`, rename with `as` and re-export with `pub use`. For instance, after `use std::debug::Debug as Show`, write `@derive(Show)`. A module can declare a trait and one derivation of the same name per target kind with matching visibility. A name in the attribute selects the matching template. In a trait position it selects the trait. The declarations can appear in either order.
+
+### Writing a template
+
+A `derive` declaration names the template, target kind and a local name for the complete target type. Use `pub derive` to share it. Its indented body contains one or more `impl` blocks for that target. An inherent implementation uses `impl T`. Each `each` repeats a block over a finite list in declaration order.
+
+<!-- example: derivations.voyd#fields -->
+```voyd
+pub derive Names for obj T
+  impl T
+    fn names(self) -> String
+      var parts = Array<String>()
+      each field in T.exposed_fields:
+        parts.push($field.name)
+      $T.name + ": " + parts.join(separator: ", ")
+
+@derive(Names, Debug)
+obj Pair<A, B, Tag> { first: A, second: B, priv token: String }
+
+test "declaration order and a phantom parameter"
+  let pair = Pair<i32, bool, Note> { first: 1, second: true, token: "secret" }
+  assert(pair.names() == "Pair: first, second")
+  assert(pair.debug() == "Pair { first: 1, second: true }")
+```
+
+Here `$field.name` and `$T.name` become string literals. For `Pair` the compiler emits two `parts.push` calls. Only the calls and the join execute at runtime. Each repetition has its own local scope and can update a variable declared outside the repetition. An empty list generates nothing.
+
+### Structural metadata and substitution
+
+The names `T`, `V`, `field` and `P` below are local to the template. Choose different names freely. A nested repetition must introduce a fresh binding. Only the following structural queries are available. They expose the declaration as written, without traversing the types of its fields.
+
+| Form | Result |
+| --- | --- |
+| `T.fields` | All fields of an object |
+| `T.variants` | All variants of a nominal union |
+| `V.fields` | Payload fields of a variant, possibly empty |
+| `T.exposed_fields`, `V.exposed_fields` | The same fields excluding explicit `priv` declarations |
+| `T.parameters` | Declared type parameters, including unused ones |
+| `T` in a type position | The complete applied type with its own type arguments |
+| `$V`, `T::$V` | The variant type in a pattern, type test or constructor |
+| `$P`, `$P.type` | The corresponding type parameter |
+| `$field.type` | The declared field type, with its original module and generic bindings |
+| `$T.name`, `$V.name`, `$field.name`, `$P.name` | A string literal containing the declared name |
+| `$field.optional` | A boolean literal for the `?` flag, separate from `$field.type` |
+| `$field.visibility` | The effective visibility, `"pub"` or `"priv"` |
+| `self.$field` | A selection of the corresponding field |
+| `fn $field(...)` | A method with the field's name |
+| `fn $snake_case(V.name)(...)` | A method with ASCII capitals lowercased and word boundaries separated by underscores, such as `HTTPError` to `http_error` |
+
+Use an ordinary `if` on a substituted literal for a runtime condition. Both branches must type-check. Names generated for methods must be valid identifiers. Two different names in the same repetition cannot map to the same method name through `$snake_case`, even if their payload types differ. Arbitrary string operations cannot produce identifiers, types or code.
+
+### Deriving a trait implementation
+
+Write `impl Trait for T`. This teaching example implements the standard equality trait explicitly. Qualifying `std::traits::Eq` distinguishes it from a standalone template named `Eq` in the current module.
+
+<!-- example: derivations.voyd#eq -->
+```voyd
+pub derive Eq for obj T
+  requires P: std::traits::Eq<P>
+  impl std::traits::Eq<T> for T
+    fn eq(self, { other: T }) -> bool
+      each field in T.fields:
+        if self.$field != other.$field:
+          return false
+      true
+```
+
+Most applications should keep Voyd's [automatic equality and hashing](#equality-and-hashing). A generated trait implementation counts as an explicit implementation. Its author is responsible for consistency with hashing. Custom equality without a compatible hash can degrade collection performance. In particular, do not substitute ordinary floating-point comparisons for the key policy used by collections.
+
+#### Generic bounds
+
+The implementation inherits the target's type parameters and bounds. Put a single `requires` clause before the implementations to require an additional trait on the parameters used in declared field types. For example, `requires Debug` gives `Pair` the equivalent of `impl<A: Debug, B: Debug, Tag> Debug for Pair<A, B, Tag>`. The form `requires P: Trait<P>` binds `P` separately for each such parameter. It can express a trait like `Eq` whose argument is the parameter itself.
+
+The check looks inside nested type arguments, including recursive uses, and across union payloads. If the template never requests `.fields`, parameters used only in explicit `priv` fields are skipped. Parameters absent from field types receive no extra bound. This rule is conservative. It can constrain a parameter used inside a wrapper even if the wrapper ignores that argument. It does not infer arbitrary constraints from method bodies. The actual operations on concrete fields, optional values and specialized generic types must still type-check.
+
+### Generating methods and forwarding payloads
+
+Repeat entire methods in an `impl` to create one per variant. This library defines a `Post<M>` operation and generates associated functions that deliver a message.
+
+<!-- example: derivations.voyd#messages -->
+```voyd
+pub trait Post<M>
+  fn send(self, message: M) -> void
+
+fn post<M>(message: M): Post<M> -> void
+  Post<M>::send(message)
+
+pub derive Messages for union T
+  impl T
+    each V in T.variants:
+      fn $snake_case(V.name)($params(V.fields)): Post<T> -> void
+        post<T>(T::$V { $args(V.fields) })
+```
+
+`$params(V.fields)` inserts labeled parameters with the fields' types and optional flags. `$args(V.fields)` forwards those same bindings by label inside a call or object literal. Both accept `T.fields` on an object. A fieldless variant gives an empty parameter list and an empty constructor. A forwarded list must have a matching parameter list in the same method. These two forms cover list repetition without introducing separators, arbitrary token insertion or new capture rules.
+
+`post<T>` explicitly selects the whole union. For `Msg::edited(text: "Hello")` the generated body calls `post<Msg>(Msg::Edited { text })`. Its effect is `Post<Msg>`. The private helper comes from the template's module. A same-named function in the application module cannot replace it. Payload bindings are distinct from template locals even if their names coincide.
+
+### Repeating match arms
+
+Inside `match`, repeat a complete pattern and body. An outer variant binding remains available to a nested field repetition. Use `if other is $V` to narrow a second union in that arm.
+
+<!-- example: derivations.voyd#arms -->
+```voyd
+pub derive Names for union T
+  impl T
+    fn names(self) -> String
+      match self
+        each V in T.variants:
+          $V:
+            var parts = Array<String>()
+            each field in V.fields:
+              parts.push($field.name)
+            $V.name + "(" + parts.join(separator: ", ") + ")"
+```
+
+Combine these templates on a single union and handle the generated calls with an ordinary operation clause.
+
+<!-- example: derivations.voyd#calls -->
+```voyd
+@derive(Messages, Names, Debug)
+union Msg
+  Delete
+  Edited { text: String }
+  ViewNote { note: Note }
+
+test "deliver a message"
+  let log = Ref(Array<String>())
+  try
+    Msg::delete()
+    Msg::edited(text: "Hello")
+    Msg::view_note(note: Note { id: 1, title: "A" })
+  Post<Msg>::send(tail, message):
+    log.update() do(~lines):
+      lines.push(message.names() + " = " + message.debug())
+    tail()
+  assert(log.get().at(0) == "Delete() = Delete")
+  assert(log.get().at(1) == "Edited(text) = Edited { text: \"Hello\" }")
+  assert(log.get().at(2) == "ViewNote(note) = ViewNote { note: Note { id: 1, title: \"A\" } }")
+```
+
+### Inspecting and troubleshooting
+
+Run `voyd expand src/main.voyd` to check a project and print expanded implementations with their originating modules and templates. The display makes substituted identifiers, labels and effect annotations visible. It is an inspection view. It does not reconstruct imports, comments or every possible source spelling. An empty result means no implementations were generated.
+
+In the editor, complete a name inside `@derive(...)` or a method after `.` or `::`. Hover over a generated method for its signature and origin. Follow a call to the application or the field or variant that supplied its name, then follow the derivation name to its definition. Use Find References on a generated call. Edit the template or declaration to change the generated name.
+
+Template syntax errors point into the definition. Substitution errors point to the application, and field operations can report errors on the corresponding field. For a missing implementation, check the field's concrete type and its trait implementations. A conflicting implementation or duplicate signature is an error. Remove one application or supply the implementation by hand. Type aliases, structural record aliases and union aliases cannot host applications.
+
+### Limits and security
+
+Only original applications expand. A template cannot declare another template, add an attribute or apply itself recursively. It cannot read files, invoke host services, call Voyd code or run handlers during expansion. Generated code is ordinary runtime code with normal visibility, type, access, effect and grant checks. Review libraries before using their generated methods. Like handwritten code in the annotated type's module, a method can access that type's private fields, including through `.fields`.
+
+The compiler allows at most eight nested structural repetitions and checks expression nesting at depth 128. Each application has a budget of 16,384 syntax nodes and 100,000 work units. A linked project shares 1,000,000 work units and 2,048 generated methods. Work includes declaration extents, visits, substitutions, name and type bytes, and each nested iteration. These are compiler limits and can change. A limit violation produces a diagnostic. Split large declarations or reduce nested repetition. Embedders should also bound source sizes, compiler time and memory, and runtime resources.
+
 ## Effects
 
 ### Asking the caller for an operation
@@ -1764,7 +1964,7 @@ impl Clock for FixedClock
 fn explicit_time(clock: Clock) -> i64
   clock.now()
 
-test "pass a clock directly":
+test "pass a clock directly"
   let clock = FixedClock { time: 42i64 }
   assert(explicit_time(clock) == 42i64)
 ```
@@ -1776,7 +1976,7 @@ For the second form, put `: Clock` after the parameter list. This is an **effect
 fn current_time(): Clock -> i64
   Clock::now()
 
-test "supply a clock for a block":
+test "supply a clock for a block"
   let clock = FixedClock { time: 42i64 }
   with Clock = clock
     assert(current_time() == 42i64)
@@ -1833,7 +2033,7 @@ A contextual call selects an overload by its arguments, just as a call on an exp
 fn examples(): Format -> (String, String)
   (Format::show(7), Format::show("seven"))
 
-test "format two inputs":
+test "format two inputs"
   with Format = Plain {}
     assert(examples() == ("#7", "seven"))
 ```
@@ -1939,7 +2139,7 @@ A default expression runs only when its argument is omitted. Here the first call
 fn recorded(at: i64 = Clock::now()): Clock -> i64
   at
 
-test "override the timestamp":
+test "override the timestamp"
   with Clock = FixedClock { time: 42i64 }
     assert(recorded() == 42i64)
     assert(recorded(7i64) == 7i64)
@@ -2004,7 +2204,7 @@ fn fixed_tick(): () -> i64
   Clock::now(tail):
     tail(42i64)
 
-test "the next tick":
+test "the next tick"
   assert(fixed_tick() == 43i64)
 ```
 
@@ -2068,7 +2268,7 @@ fn formatted(): () -> (String, String)
   Format::show(tail, value: String):
     tail("text ${value}")
 
-test "handle each signature":
+test "handle each signature"
   assert(formatted() == ("number 7", "text seven"))
 ```
 
@@ -2084,7 +2284,7 @@ fn at_time<T>(time: i64, work: fn(): (Clock, open) -> T): (open) -> T
   Clock::now(tail):
     tail(time)
 
-test "run at a fixed time":
+test "run at a fixed time"
   let instant = at_time(42i64) do:
     current_time()
   assert(instant == 42i64)
@@ -2206,7 +2406,7 @@ impl SubscriptWrite<String, i32> for Scores
   fn subscript_set(~self, name: String, score: i32): () -> void
     self.entries[name] = score
 
-test "read a missing score":
+test "read a missing score"
   var scores = Scores { entries: Dict<String, i32>() }
   scores["Ada"] = 3
   assert(scores["Lin"] == 0)
@@ -2280,7 +2480,7 @@ trait Iterator<T>
   fn next(~self): () -> Optional<T>
 ```
 
-Both traits provide `collect`, `find`, `position`, `any`, `all`, `filter_map` and `reduce_into`. Sequence operations start a fresh traversal. Iterator operations require a writable cursor and consume only as far as needed. `position` counts from the start of that operation. `reduce_into` lends one writable copy of the seed to each step and returns the final value.
+Both traits provide `each`, `collect`, `find`, `position`, `any`, `all`, `filter_map` and `reduce_into`. `each` calls a `fn(T) -> void` callback once per item in traversal order, forwards its effects and returns `void`. Sequence operations start a fresh traversal. Iterator operations require a writable cursor and consume only as far as needed. `position` counts from the start of that operation. `reduce_into` lends one writable copy of the seed to each step and returns the final value.
 
 `Array.extend` accepts any sequence. `enumerate`, `zip` and `chunk` produce arrays immediately. `lazy_enumerate`, `lazy_zip`, `lazy_chunk`, `Dict.lazy_keys` and `Dict.lazy_values` retain a snapshot and produce items on demand. Both forms of zip stop at the shorter input. Both forms of chunk keep a partial final group.
 
@@ -2303,7 +2503,7 @@ A generic trait also works as an effect. The row includes its type arguments. He
 fn consume(): Iterator<i32> -> i32
   Iterator<i32>::next() ?? 0
 
-test "share a cursor inside a block":
+test "share a cursor inside a block"
   var iterator = [1, 2, 3].iter()
   with Iterator<i32> = iterator
     assert(consume() == 1)
@@ -2355,13 +2555,13 @@ Use `run --debug` for source locations on failures. Use `inspect src/main.voyd -
 
 ### Tests
 
-Write `test` followed by a descriptive string and a colon. Put the test body beneath it. A failed `assert` panics. With diagnostics enabled, the host can report the message and Voyd source location.
+Write `test` followed by a descriptive string. End the header at the closing quote and indent the body beneath it. A failed `assert` panics. With diagnostics enabled, the host can report the message and Voyd source location.
 
 This test reuses `Clock`, `FixedClock` and `current_time` from [Effects](#effects). It supplies the time locally so that the test always sees the same value.
 
 <!-- example: clock.voyd#test -->
 ```voyd
-test "the installed clock supplies the time":
+test "the installed clock supplies the time"
   with Clock = FixedClock { time: 42i64 }
     assert(current_time() == 42i64)
 ```
@@ -2450,7 +2650,7 @@ use std::meta::{ shape_of, RecordShape }
 
 type ProfileData = { id: i32, nickname?: String }
 
-test "field order and optionality":
+test "field order and optionality"
   match shape_of<ProfileData>().root
     RecordShape { fields }:
       assert((fields[0]?.name ?? "") == "id")
@@ -2611,7 +2811,7 @@ pub fn view(count: i32) -> Html<Msg>
     <button disabled={count == 0} on_click={Msg::Reset {}}>Reset</button>
   </section>
 
-test "reset returns to zero":
+test "reset returns to zero"
   let next = update(init(), Msg::Add {})
   assert(next == 1)
   assert(update(next, Msg::Reset {}) == 0)

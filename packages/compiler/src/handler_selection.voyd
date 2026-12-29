@@ -93,7 +93,7 @@ fn clause_options(~w: World, b: Body, { arm: Expr }) -> Array<Clause>
         fail(~w.types, arm.span, code: DiagnosticCode::Effect {}, message: "Overloaded handler arguments need explicit type annotations")
         return []
       i += 1
-  if exact.len() > 0 then: exact else: selected
+  if exact.len() > 0: exact else: selected
 
 // Closed handlers must cover every declared instance operation. Open
 // handlers can also mask an entire trait if no operation is forwarded.

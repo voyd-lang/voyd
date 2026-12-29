@@ -9,6 +9,7 @@ use src::dispatch::{ convert_value, mismatch }
 use src::flow::empty_flow
 use src::ids::{ FunctionId, local_slot }
 use src::kinds::{ DeclKind, TypeKind }
+use src::modules::home
 use src::names::{ after, base_name, field_key, type_args }
 use src::parser::empty_decl
 use src::source::{ Span, decimal, has_name, prefix }
@@ -127,7 +128,7 @@ pub fn aggregate_view(~w: World, ~b: Body, { value: IR, expected: String }) -> I
       fail(~w.types, span, message: "Missing field " + field.name + " for " + type_text(expected))
       return dead(span)
     let original = source.fields.at(pos)
-    if not original.visible and source.origin >= 0 and w.types.graph.declarations.at(source.origin).module != b.module:
+    if not original.visible and source.origin >= 0 and w.types.graph.declarations.at(source.origin).module != home(w.types.graph, b.module):
       fail(~w.types, span, code: DiagnosticCode::Access {}, message: "Field " + field.name + " is private")
       return dead(span)
     if original.optional != field.optional:
@@ -143,7 +144,7 @@ pub fn aggregate_view(~w: World, ~b: Body, { value: IR, expected: String }) -> I
       fields.push(optional_conversion(~w, ~b, value: part, element: field.ty))
     else:
       fields.push(snapshot(convert_value(~w, ~b, value: part, expected: field.ty)))
-  let op = if tuple then: "tuple" else: "record"
+  let op = if tuple: "tuple" else: "record"
   setup.push(operation(op, span, ty: expected, args: fields, labels: names))
   sequence(setup, span)
 

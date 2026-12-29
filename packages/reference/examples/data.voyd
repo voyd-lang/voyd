@@ -3,7 +3,7 @@ use std::meta::{ shape_of, RecordShape }
 
 type ProfileData = { id: i32, nickname?: String }
 
-test "field order and optionality":
+test "field order and optionality"
   match shape_of<ProfileData>().root
     RecordShape { fields }:
       assert((fields[0]?.name ?? "") == "id")
@@ -20,7 +20,7 @@ fn round_trip(profile: ProfileData) -> Result<ProfileData, MsgPackError>
   decode<ProfileData>(bytes)
 // #endregion
 
-test "profile round trip":
+test "profile round trip"
   let profile: ProfileData = { id: 7, nickname: "Ada" }
   match round_trip(profile)
     Ok { value }: assert(value == profile)

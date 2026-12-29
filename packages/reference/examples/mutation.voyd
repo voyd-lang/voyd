@@ -1,7 +1,7 @@
 // #region copy
 obj Counter { value: i32 }
 
-test "a closure keeps the original value":
+test "a closure keeps the original value"
   let original = Counter { value: 1 }
   var current = original
   let saved = () => current.value
@@ -17,7 +17,7 @@ fn transfer(~source: Counter, ~target: Counter, amount: i32) -> void
   source.value -= amount
   target.value += amount
 
-test "transfer between separate counters":
+test "transfer between separate counters"
   var a = Counter { value: 10 }
   var b = Counter { value: 0 }
   transfer(~a, ~b, 2)
@@ -30,7 +30,7 @@ test "transfer between separate counters":
 fn increment({ ~value: i32 }) -> void
   value += 1
 
-test "lend a field":
+test "lend a field"
   var stats = { value: 3 }
   increment(value: ~stats.value)
   assert(stats.value == 4)
@@ -40,7 +40,7 @@ test "lend a field":
 fn next({ value: i32 }) -> i32
   value + 1
 
-test "pass a field by value":
+test "pass a field by value"
   let stats = { value: 4 }
   assert(next(stats) == 5)
   assert(stats.value == 4)
@@ -51,7 +51,7 @@ fn compute(~right: i32) -> i32
   right = 7
   9
 
-test "preserve both writes":
+test "preserve both writes"
   var pair = { left: 0, right: 0 }
   pair.left = compute(~pair.right)
   assert(pair.left == 9 and pair.right == 7)
@@ -67,7 +67,7 @@ fn reset<T: XY>(~p: T) -> void
   p.x = 0
   p.y = 0
 
-test "preserve extra fields":
+test "preserve extra fields"
   var pin = { x: 3, y: 4, name: "A" }
   reset(~pin)
   assert(pin.name == "A")
@@ -79,7 +79,7 @@ impl Counter
   fn add(~self, n: i32) -> ~self
     self.value += n
 
-test "update the same counter":
+test "update the same counter"
   var counter = Counter { value: 1 }
   counter.add(2).add(3)
   assert(counter.value == 6)
@@ -87,7 +87,7 @@ test "update the same counter":
   assert(counter.value == 12)
 // #endregion
 
-test "dictionary":
+test "dictionary"
   // #region dictionary
   let scores = Dict<String, i32>().set("Ada", 3).set("Lin", 4)
 
@@ -98,7 +98,7 @@ test "dictionary":
   // #endregion
   assert((scores["Ada"] ?? 0) == 3 and (snapshot["Ada"] ?? 0) == 5 and (updated["Ada"] ?? 0) == 8)
 
-test "shared":
+test "shared"
   // #region shared
   let count = Ref(0)
   let read = () => count.get()
@@ -111,7 +111,7 @@ test "shared":
   // #endregion
   assert(read() == 1)
 
-test "conflict":
+test "conflict"
   // #region conflict
   let cell = Ref(1)
   let other = cell

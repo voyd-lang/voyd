@@ -10,12 +10,12 @@ pub fn encode(bytes: Bytes) -> String
   while i < bytes.len():
     let count = bytes.len() - i
     let a = bytes.at(i)
-    let b = if count >= 2 then: bytes.at(i + 1) else: 0
-    let c = if count >= 3 then: bytes.at(i + 2) else: 0
+    let b = if count >= 2: bytes.at(i + 1) else: 0
+    let c = if count >= 3: bytes.at(i + 2) else: 0
     output.push(alphabet.at(a / 4))
     output.push(alphabet.at(a % 4 * 16 + b / 16))
-    output.push(if count >= 2 then: alphabet.at(b % 16 * 4 + c / 64) else: 61)
-    output.push(if count >= 3 then: alphabet.at(c % 64) else: 61)
+    output.push(if count >= 2: alphabet.at(b % 16 * 4 + c / 64) else: 61)
+    output.push(if count >= 3: alphabet.at(c % 64) else: 61)
     if count <= 3:
       break
     i += 3

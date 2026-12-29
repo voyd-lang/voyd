@@ -44,8 +44,8 @@ pub fn handle(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
     receiver = save(~b, ~setup, value: operation("cell", e.span, ty: "$place", args: [snapshot(value)]))
   if w.types.diagnostics.len() > 0:
     return dead(e.span)
-  let expr = e.items.at(if installing then: 1 else: 0)
-  let arms = if installing then: Array<Clause>() else: select_clauses(~w, b, e: e)
+  let expr = e.items.at(if installing: 1 else: 0)
+  let arms = if installing: Array<Clause>() else: select_clauses(~w, b, e: e)
   let old = b.flow.handlers
   let body = try
     protect(w, ~b, arms: arms, trait_id: trait_id, answer: want)
@@ -84,7 +84,7 @@ pub fn handle(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
     })
   if w.types.diagnostics.len() > 0:
     return dead(e.span)
-  let name = if installing then: "with" else: "prompt"
+  let name = if installing: "with" else: "prompt"
   let prompt = operation(name, e.span, ty: answer, args: callbacks, labels: labels, target: id, types: [e.name])
   setup.push(delimit(~b, prompt, body: fn_view.body))
   sequence(setup, e.span)
@@ -115,7 +115,7 @@ fn save_exits(value: IR) -> IR
   node.args = []
   for child in value.args:
     let saved = save_exits(child)
-    node.args.push(if value.kind is InstructionKind::Runtime and value.name == "escape" then: snapshot(saved) else: saved)
+    node.args.push(if value.kind is InstructionKind::Runtime and value.name == "escape": snapshot(saved) else: saved)
   node
 
 // This check also covers unreachable statements. A nested function or
@@ -126,14 +126,14 @@ fn check_exits(~types: Types, e: Expr, { loops: i32 }) -> void
     return
   if kind == ExprKind::Return {} or kind == ExprKind::Propagate {} or (loops == 0 and
     (kind == ExprKind::Break {} or kind == ExprKind::Continue {})):
-    let name = if kind == ExprKind::Propagate {} then: "?" else: expression_name(e.kind)
+    let name = if kind == ExprKind::Propagate {}: "?" else: expression_name(e.kind)
     fail(~types, e.span, code: DiagnosticCode::Effect {}, message: "Cannot exit finally with " + name + ". Handle the outcome inside cleanup")
     return
   var i = 0
   for child in e.items:
     i += 1
     let loop = (kind == ExprKind::While {} or kind == ExprKind::For {}) and i == e.items.len()
-    check_exits(~types, child, loops: if loop then: loops + 1 else: loops)
+    check_exits(~types, child, loops: if loop: loops + 1 else: loops)
 
 // Materialize only the specializations that reach this particular
 // prompt. A new callback can itself introduce requests or dispatches.
@@ -224,7 +224,7 @@ pub fn clause(~w: World, ~b: Body, { arm: Expr, spec: RequestSpec, answer: Strin
       fail(~w.types, input.span, code: DiagnosticCode::Access {}, message: "Handler parameter access must match the operation")
     params.push(parameter(input.name, input.span, ty: ty, mutable: mutable))
     i += 1
-  let result = if op.mode is ContinuationMode::Resume then: answer else: op.result
+  let result = if op.mode is ContinuationMode::Resume: answer else: op.result
   let expr = arm.items.at(arm.items.len() - 1)
   let closure = close(~w, ~b, expr: expr, params: params, result: result, borrow: true, name: "$" + mode)
   if w.types.diagnostics.len() == 0:
@@ -238,7 +238,7 @@ pub fn continue_call(~w: World, ~b: Body, { e: Expr, callee: IR }) -> IR
   if count > 1 or (count == 0 and input != "void"):
     fail(~w.types, e.span, code: DiagnosticCode::Effect {}, message: "Expected one " + type_text(input) + " continuation argument")
     return dead(e.span)
-  let value = if count == 0 then: unit(e.span) else: check(~w, ~b, e: e.items.at(1), want: input)
+  let value = if count == 0: unit(e.span) else: check(~w, ~b, e: e.items.at(1), want: input)
   if base_name(callee.ty) == "#tail":
     return ir(InstructionKind::Block {}, e.span, ty: value.ty, args: [value], name: "tail")
   var args = [callee]
@@ -253,7 +253,7 @@ fn escape_type(body: IR, label: String) -> String
   if body.kind is InstructionKind::Runtime and body.name == "escape" and body.labels.at(0) == label:
     if not body.types.is_empty():
       return body.types.at(0)
-    return if body.args.len() > 0 then: body.args.at(0).ty else: "void"
+    return if body.args.len() > 0: body.args.at(0).ty else: "void"
   for child in body.args:
     let ty = escape_type(child, label)
     if ty != "":
@@ -282,7 +282,7 @@ fn delimit(~b: Body, prompt: IR, { body: IR }) -> IR
       let output = return_type(b)
       if output == "":
         b.returned.push(ty)
-      let value = operation("escape_value", span, ty: if output == "" then: ty else: output, args: [saved])
+      let value = operation("escape_value", span, ty: if output == "": ty else: output, args: [saved])
       exit = returning(b, value, span: span)
     else:
       if b.loops == 0:
@@ -319,10 +319,10 @@ fn installed_callback(~w: World, spec: RequestSpec, { receiver: IR }) -> IR
   let decl = w.types.graph.declarations.at(spec.index)
   var params = ["$place"]
   let cell = get_slot(span, local_slot(0), ty: "$place")
-  var args = [if op.mutable then: cell else: read_place(cell, spec.trait_id)]
+  var args = [if op.mutable: cell else: read_place(cell, spec.trait_id)]
   for ty in op.params:
     let param = decl.params.at(params.len())
-    let storage = if param.mutable then: "$place" else: ty
+    let storage = if param.mutable: "$place" else: ty
     args.push(get_slot(span, local_slot(params.len()), ty: storage))
     params.push(storage)
   let callback = adapter(~w, "$installed", params: params, result: op.result, span: span)

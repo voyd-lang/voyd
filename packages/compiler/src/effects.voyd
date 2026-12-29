@@ -13,7 +13,7 @@ use src::effect_flow::summarize
 use src::effect_scopes::unsafe_cleanup
 use src::effect_values::{ Summary, callback_types, empty_summary }
 use src::handlers::expand_handlers
-use src::modules::{ Graph, resolve, type_index }
+use src::modules::{ home, Graph, resolve, type_index }
 use src::names::{ base_name, row_spec, type_args }
 use src::operations::{ declared_row, effect_id }
 use src::source::{ has_name, prefix }
@@ -29,7 +29,7 @@ pub fn verify_effects(~w: World, verified: Array<Summary>) -> Array<Summary>
   // targets in the prefix are fixed. New witnesses or expanded handlers can
   // change previous calls, so recompute the full program in those cases.
   let scoped = w.prompts.len() > 0 or w.installations.len() > 0 or w.dispatches.len() > 0
-  let prior = if scoped then: Array<Summary>() else: verified
+  let prior = if scoped: Array<Summary>() else: verified
   var sources = Sources { edges: [], seeds: empty_seeds() }
   var active = Array<bool>()
   if not scoped and prior.is_empty():
@@ -263,7 +263,7 @@ fn exported(g: Graph, d: Decl, { public: bool }) -> bool
   let owner = type_index(g, resolve(g, ModuleId { path: d.module }, name: base_name(d.owner)))
   if owner < 0 or not g.declarations.at(owner).visible:
     return false
-  if d.module != g.entry:
+  if home(g, d.module) != g.entry:
     var exposed = false
     for member in g.declarations:
       if member.kind is DeclKind::Import and member.visible and member.module == g.entry:

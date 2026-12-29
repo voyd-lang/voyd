@@ -127,7 +127,7 @@ fn read(calls: Ref<i32>, { item: Sample = next(calls), bonus: i32 }) -> i32
   item.sum() + bonus
 
 fn sum_to(n: i32, step: i32 = 1) -> i32
-  if n <= 0 then: 0 else: n + sum_to(n - step, step)
+  if n <= 0: 0 else: n + sum_to(n - step, step)
 
 pub fn defaults() -> i32
   let calls = Ref(0)
