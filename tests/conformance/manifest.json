@@ -5329,6 +5329,29 @@
       ]
     },
     {
+      "id": "typing.call-overloads",
+      "entry": "cases/typing/call-overloads.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.call-overloads.rejected",
+          "title": "a mismatched argument shows the supplied type and only the receiver's overloads",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "Canvas {}.draw(true)",
+            "code": "overload",
+            "mentions": [
+              "draw(bool)",
+              "2 available overloads",
+              "draw(text: String)",
+              "draw(x: i32, { y: i32, size: i32 = ... })"
+            ],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
       "id": "typing.callback-equality",
       "entry": "cases/typing/callback-equality.voyd",
       "modes": ["debug", "optimized"],
@@ -5900,6 +5923,24 @@
             "at": "f()",
             "code": "overload",
             "mentions": ["argument"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.missing-argument",
+      "entry": "cases/typing/missing-argument.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.missing-argument.rejected",
+          "title": "a missing positional argument shows the qualified function and required parameter",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "fs::read_dir()",
+            "code": "overload",
+            "mentions": ["Missing required argument", "fs::read_dir(path: String)"],
+            "single": true
           }
         }
       ]
@@ -6504,7 +6545,7 @@
             "kind": "diagnostic",
             "at": "heigth",
             "code": "overload",
-            "mentions": ["height", "heigth"],
+            "mentions": ["size({ width: i32, height: i32 })", "heigth"],
             "exact": true
           }
         }
