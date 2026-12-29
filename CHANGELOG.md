@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- [Declarative derivations](packages/reference/docs/language.md#declarative-derivations) generate ordinary methods and trait implementations for named objects and unions. Import `std::debug::Debug`, apply `@derive(Debug)` and inspect the result with `voyd expand`. The editor offers completion and navigation for generated methods. The compiler now bootstraps from the [v2 seed](packages/compiler/seed/README.md#provenance-of-v2).
+
 - [Result and Optional](packages/reference/docs/language.md#transforming-results-and-optionals) now provide `map`, `then` and `else` without imports. Results also provide `map_error` and optionals provide `filter`. Existing free functions, including `and_then`, remain available.
 
 - The [static starter](packages/reference/docs/language.md#build-a-static-blog) now renders full HTML documents and publishes pages in Voyd. [Migrate existing sites](packages/reference/docs/language.md#migrate-an-earlier-static-starter) from the JavaScript builder.

@@ -1,12 +1,13 @@
 //! Build the reachable graph before binding imports. A cycle of function
 //! declarations is legal. Closed workspace reuse is guarded in workspace.
+use src::derivations::expand
 use src::diagnostics::{ DiagnosticCode, Issue, error }
 use src::ids::{ ModuleId, SymbolId }
 use src::imports::{ bind_imports, publish }
 use src::kinds::DeclKind
 use src::module_syntax::{ ParseCache, Reference, absolute, empty_cache, module_syntax }
 use src::names::{ after, base_name, nominal_name, parent, separator }
-use src::source::{ SourceFile, origin, part, prefix }
+use src::source::{ Span, SourceFile, origin, part, prefix }
 use src::tree::Decl
 
 pub obj Package { name: String, root: String }
@@ -15,7 +16,12 @@ pub obj Request {
   include_tests: bool, optimize: bool
 }
 
+// A derived method belongs to the target module. Its ordinary lexical
+// references resolve in the defining library. Neither scope becomes trusted.
+pub obj DeriveScope { home: String, library: String, template: i32, target: i32, site: Span }
+
 pub obj Graph {
+  scopes: Dict<String, DeriveScope>, applications: Array<i32>,
   entry: String, sources: Array<SourceFile>, declarations: Array<Decl>, nominals: Array<String>, symbols: Dict<String, Array<i32>>,
   type_symbols: Dict<String, i32>, implementations: Array<i32>, methods: Dict<String, Array<i32>>, aliases: Dict<String, String>,
   imported: Dict<String, String>, operations: Dict<String, Array<String>>, exported: Dict<String, bool>,
@@ -50,6 +56,7 @@ pub fn resolve_files(~state: Resolver) -> void
 pub fn resolver(request: Request, library: Array<SourceFile>) -> Resolver
   let entry = module_name(request.entry, request)
   let g = Graph {
+    scopes: Dict<String, DeriveScope>(), applications: [],
     entry, markup: Dict<String, String>(), sources: [], declarations: [], nominals: [], type_symbols: Dict<String, i32>(), implementations: [], symbols: Dict<String, Array<i32>>(), methods: Dict<String, Array<i32>>(),
     imported: Dict<String, String>(), operations: Dict<String, Array<String>>(), names: Dict<String, Array<String>>(), roots: Dict<String, String>(),
     aliases: Dict<String, String>(), exported: Dict<String, bool>(), modules: Dict<String, bool>(), prelude: Dict<String, String>(),
@@ -129,6 +136,10 @@ pub fn advance(~state: Resolver) -> Array<Reference>
           state.graph.no_prelude[child] = true
       let index = state.graph.declarations.len()
       state.graph.declarations.push(d)
+      if not d.attributes.is_empty():
+        for attr in d.attributes:
+          if attr.name == "derive":
+            state.graph.applications.push(index)
       state.graph.nominals.push(nominal_spelling(d))
       if not (d.kind is DeclKind::Import):
         publish(~state.graph, d, index: index)
@@ -165,6 +176,8 @@ pub fn finish(~state: Resolver) -> Graph
     for name in state.graph.names["std::prelude"] ?? []:
       prelude[name] = exported_member(state.graph, "std::prelude", name: name)
     state.graph.prelude = prelude
+    if not state.graph.applications.is_empty() and not has_errors(state.graph):
+      expand(~state.graph)
   state.graph
 
 fn file_root(root: String) -> String
@@ -271,7 +284,28 @@ fn local_name(g: Graph, module: String, { name: String }) -> String
 // An empty key denotes a hidden or unreachable name. The empty module
 // path, by contrast, is a valid scope for generated declarations.
 pub fn resolve(g: Graph, module: ModuleId, { name: String }) -> SymbolId
+  if not g.scopes.is_empty():
+    match g.scopes[module.path]
+      Some { value }:
+        if prefix(name, "::"):
+          return SymbolId { key: resolve_path(g, value.home, name: after(name, 2)) }
+        return SymbolId { key: resolve_path(g, value.library, name: name) }
+      None: void
   SymbolId { key: resolve_path(g, module.path, name: name) }
+
+pub fn home(g: Graph, module: String) -> String
+  if g.scopes.is_empty():
+    return module
+  match g.scopes[module]
+    Some { value }: value.home
+    None: module
+
+pub fn lexical(g: Graph, module: String) -> String
+  if g.scopes.is_empty():
+    return module
+  match g.scopes[module]
+    Some { value }: value.library
+    None: module
 
 fn resolve_path(g: Graph, module: String, { name: String }) -> String
   let cut = separator(name, first: true)

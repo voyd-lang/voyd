@@ -2,6 +2,319 @@
   "version": 2,
   "suites": [
     {
+      "id": "runtime.derivations",
+      "entry": "cases/derivations/main.voyd",
+      "modes": [
+        "debug",
+        "optimized"
+      ],
+      "cases": [
+        {
+          "id": "runtime.derivations.messages",
+          "title": "generated operations deliver complete unions using the defining library",
+          "entryName": "messages",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "runtime.derivations.generic-messages",
+          "title": "generic methods forward optional payloads, labeled records with local types and empty variants",
+          "entryName": "generic_messages",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.derivations.equal",
+          "title": "custom object and union Eq templates narrow nested alternatives",
+          "entryName": "equal",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "runtime.derivations.nested",
+          "title": "nested generic Debug preserves recursion, escaping and phantom parameters",
+          "entryName": "nested",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "runtime.derivations.optional",
+          "title": "Debug formats optional and array fields",
+          "entryName": "optional",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "runtime.derivations.equivalent",
+          "title": "a forward-declared template scopes repeated locals like handwritten comparisons",
+          "entryName": "equivalent",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "runtime.derivations.metadata",
+          "title": "structural names, types, visibility, parameter bindings and optionality retain declaration order",
+          "entryName": "metadata",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "runtime.derivations.bounds",
+          "title": "existing bounds, shadowed trait names and private-only parameters retain their meaning",
+          "entryName": "bounds",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "derivations.private",
+      "entry": "cases/derivations/private.voyd",
+      "modes": [
+        "debug",
+        "optimized"
+      ],
+      "cases": [
+        {
+          "id": "derivations.private.rejected",
+          "title": "private derivations cannot be imported",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "use src::private_template::Hidden",
+            "mentions": [
+              "Cannot resolve"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "derivations.args",
+      "entry": "cases/derivations/args.voyd",
+      "modes": [
+        "debug",
+        "optimized"
+      ],
+      "cases": [
+        {
+          "id": "derivations.args.rejected",
+          "title": "arguments cannot capture template locals",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "@derive(Fabricate)",
+            "mentions": [
+              "$args requires matching $params"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "derivations.collision",
+      "entry": "cases/derivations/collision.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "derivations.collision.rejected",
+          "title": "explicit implementations cannot be overwritten",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "UserJoined",
+            "code": "overload",
+            "mentions": ["user_joined"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "derivations.snake",
+      "entry": "cases/derivations/snake.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "derivations.snake.rejected",
+          "title": "name transforms must not collide",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "HttpError",
+            "code": "overload",
+            "mentions": ["http_error"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "derivations.missing",
+      "entry": "cases/derivations/missing.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "derivations.missing.rejected",
+          "title": "missing field witnesses identify the application and field",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "metadata: Metadata",
+            "code": "trait",
+            "mentions": ["Cannot derive Debug for Note"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "derivations.overlap",
+      "entry": "cases/derivations/overlap.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "derivations.overlap.rejected",
+          "title": "derived witnesses obey coherence",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "@derive(Debug)",
+            "code": "trait",
+            "mentions": ["Overlapping"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "derivations.syntax",
+      "entry": "cases/derivations/syntax.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "derivations.syntax.rejected",
+          "title": "only finite structural queries are allowed",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "each f",
+            "code": "parse",
+            "mentions": ["Expected fields"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "derivations.effects",
+      "entry": "cases/derivations/effects.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "derivations.effects.rejected",
+          "title": "generated methods propagate their effects",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "Event::saved()",
+            "code": "effect",
+            "mentions": ["outside the declared effect row"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "derivations.depth",
+      "entry": "cases/derivations/depth.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "derivations.depth.rejected",
+          "title": "repetition has a depth limit",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "@derive(Deep)",
+            "code": "type",
+            "mentions": ["nesting"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "derivations.budget",
+      "entry": "cases/derivations/budget.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "derivations.budget.rejected",
+          "title": "nested repetitions share work and size limits",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "@derive(Product)",
+            "code": "type",
+            "mentions": ["budget"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "derivations.aggregate",
+      "entry": "cases/derivations/aggregate.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "derivations.aggregate.rejected",
+          "title": "separate applications cannot each claim the entire project budget",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "@derive(Repeat)\nobj Item17",
+            "code": "type",
+            "mentions": ["budget"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "derivations.recursive",
+      "entry": "cases/derivations/recursive.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "derivations.recursive.rejected",
+          "title": "template members cannot apply another template",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "@derive(Infinite)",
+            "code": "parse",
+            "mentions": ["cannot generate attributes"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "derivations.alias",
+      "entry": "cases/derivations/alias.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "derivations.alias.rejected",
+          "title": "aliases do not grant ownership",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "@derive(Debug)",
+            "code": "type",
+            "mentions": ["named obj or union"]
+          }
+        }
+      ]
+    },
+    {
       "id": "data.library-diagnostic",
       "entry": "cases/data/library-diagnostic.voyd",
       "modes": ["debug", "optimized"],

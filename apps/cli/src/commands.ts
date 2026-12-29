@@ -60,6 +60,14 @@ export function createCli(): Command {
       await check(path, options);
     });
 
+  source(cli.command("expand"))
+    .description("Display derived implementations without running the program.")
+    .argument("[path]", "source file or directory", "./src")
+    .action(async (path, options) => {
+      const { expand } = await import("./inspect.js");
+      await expand(path, options);
+    });
+
   invocation(cli.command("run"))
     .description("Invoke a public function without implicit host access.")
     .option(

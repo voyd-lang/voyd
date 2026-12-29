@@ -32,6 +32,7 @@ Short examples are fragments. For a few lines of calculations, put them in a fun
 | Calling code | [Functions](#functions) · [Labels](#argument-labels) · [Defaults](#default-arguments) · [Closures](#closures) · [Methods](#methods) · [Dot calls](#uniform-function-call-syntax) · [Overloading](#overloading) |
 | Managing state | [Mutation and sharing](#mutation-and-sharing) · [Mutable parameters](#mutable-parameters) · [Chaining](#chaining) · [Shared storage](#shared-storage) |
 | Organizing code | [Modules and visibility](#modules-and-visibility) · [Traits](#traits) · [Generic implementations](#generic-implementations) · [Trait objects](#trait-objects) · [Equality and hashing](#equality-and-hashing) |
+| Generating methods | [Declarative derivations](#declarative-derivations) · [Using Debug](#using-debug) · [Generic bounds](#generic-bounds) |
 | Supplying behavior | [Effects](#effects) · [Operation imports](#importing-operations) · [Effect inference](#effect-inference) · [Handlers](#handlers) · [Cleanup](#cleanup-with-finally) · [Suspension](#suspension) |
 | Working with collections | [Collections](#collections) · [Updating two elements](#updating-two-elements) · [Iteration](#iteration) |
 | Running a program | [Runtime and tests](#runtime-and-tests) · [Standard library](#standard-library) · [Data and host interop](#data-and-host-interop) · [Web routes](#web-routes) · [JavaScript SDK](sdk.md) |
@@ -1760,6 +1761,185 @@ readings.set(nan, 3).set(-nan, 4)
 assert(readings.len() == 2)
 assert((readings[nan] ?? 0) == 4)
 ```
+
+## Declarative derivations
+
+A derivation adds ordinary methods to a named object or nominal union. A library supplies a template, and you select it on the declaration with `@derive`. The compiler fills in the type, fields and variants before checking the implementations. No Voyd code runs during this step.
+
+### Using Debug
+
+Import `Debug` once to bring both the trait and its derivations into scope. Call the resulting method like any other.
+
+<!-- example: derivations.voyd#use -->
+```voyd
+use std::debug::Debug
+
+@derive(Debug)
+obj Note { id: i32, title: String }
+
+test "inspect a note":
+  let note = Note { id: 42, title: "Hello" }
+  assert(note.debug() == "Note { id: 42, title: \"Hello\" }")
+```
+
+`std::debug::Debug` includes implementations for signed and unsigned integers, floats, booleans, strings, string slices, arrays and optionals. It quotes strings, escapes quotes and backslashes and writes ASCII control bytes below 32 as `\u00xx`. Arrays use brackets, and optionals show `Some(value)` or `None`. A nested value uses its own `Debug` implementation. An object with no included fields prints just its name. A union prints the active variant and its included payload.
+
+Debug skips fields explicitly marked `priv`. This includes the distinction between an unmarked field of a private object, which is shown, and a field explicitly marked `priv`, which is omitted. For secrets in other fields, implement `Debug` by hand and redact them. Debug produces text for people. Its layout can change. Recursive values are formatted at runtime, with no cycle detection or depth truncation. Write a bounded formatter for very deep or shared data.
+
+Use one attribute with comma-separated names. Import names through `use`, rename with `as` and re-export with `pub use`. For instance, after `use std::debug::Debug as Show`, write `@derive(Show)`. A module can declare a trait and one derivation of the same name per target kind with matching visibility. A name in the attribute selects the matching template. In a trait position it selects the trait. The declarations can appear in either order.
+
+### Writing a template
+
+A `derive` declaration names the template, target kind and a local name for the complete target type. Use `pub derive` to share it. Its indented body contains one or more `impl` blocks for that target. An inherent implementation uses `impl T`. Each `each` repeats a block over a finite list in declaration order.
+
+<!-- example: derivations.voyd#fields -->
+```voyd
+pub derive Names for obj T
+  impl T
+    fn names(self) -> String
+      var parts = Array<String>()
+      each field in T.exposed_fields:
+        parts.push($field.name)
+      $T.name + ": " + parts.join(separator: ", ")
+
+@derive(Names, Debug)
+obj Pair<A, B, Tag> { first: A, second: B, priv token: String }
+
+test "declaration order and a phantom parameter":
+  let pair = Pair<i32, bool, Note> { first: 1, second: true, token: "secret" }
+  assert(pair.names() == "Pair: first, second")
+  assert(pair.debug() == "Pair { first: 1, second: true }")
+```
+
+Here `$field.name` and `$T.name` become string literals. For `Pair` the compiler emits two `parts.push` calls. Only the calls and the join execute at runtime. Each repetition has its own local scope and can update a variable declared outside the repetition. An empty list generates nothing.
+
+### Structural metadata and substitution
+
+The names `T`, `V`, `field` and `P` below are local to the template. Choose different names freely. A nested repetition must introduce a fresh binding. Only the following structural queries are available. They expose the declaration as written, without traversing the types of its fields.
+
+| Form | Result |
+| --- | --- |
+| `T.fields` | All fields of an object |
+| `T.variants` | All variants of a nominal union |
+| `V.fields` | Payload fields of a variant, possibly empty |
+| `T.exposed_fields`, `V.exposed_fields` | The same fields excluding explicit `priv` declarations |
+| `T.parameters` | Declared type parameters, including unused ones |
+| `T` in a type position | The complete applied type with its own type arguments |
+| `$V`, `T::$V` | The variant type in a pattern, type test or constructor |
+| `$P`, `$P.type` | The corresponding type parameter |
+| `$field.type` | The declared field type, with its original module and generic bindings |
+| `$T.name`, `$V.name`, `$field.name`, `$P.name` | A string literal containing the declared name |
+| `$field.optional` | A boolean literal for the `?` flag, separate from `$field.type` |
+| `$field.visibility` | The effective visibility, `"pub"` or `"priv"` |
+| `self.$field` | A selection of the corresponding field |
+| `fn $field(...)` | A method with the field's name |
+| `fn $snake_case(V.name)(...)` | A method with ASCII capitals lowercased and word boundaries separated by underscores, such as `HTTPError` to `http_error` |
+
+Use an ordinary `if` on a substituted literal for a runtime condition. Both branches must type-check. Names generated for methods must be valid identifiers. Two different names in the same repetition cannot map to the same method name through `$snake_case`, even if their payload types differ. Arbitrary string operations cannot produce identifiers, types or code.
+
+### Deriving a trait implementation
+
+Write `impl Trait for T`. This teaching example implements the standard equality trait explicitly. Qualifying `std::traits::Eq` distinguishes it from a standalone template named `Eq` in the current module.
+
+<!-- example: derivations.voyd#eq -->
+```voyd
+pub derive Eq for obj T
+  requires P: std::traits::Eq<P>
+  impl std::traits::Eq<T> for T
+    fn eq(self, { other: T }) -> bool
+      each field in T.fields:
+        if self.$field != other.$field:
+          return false
+      true
+```
+
+Most applications should keep Voyd's [automatic equality and hashing](#equality-and-hashing). A generated trait implementation counts as an explicit implementation. Its author is responsible for consistency with hashing. Custom equality without a compatible hash can degrade collection performance. In particular, do not substitute ordinary floating-point comparisons for the key policy used by collections.
+
+#### Generic bounds
+
+The implementation inherits the target's type parameters and bounds. Put a single `requires` clause before the implementations to require an additional trait on the parameters used in declared field types. For example, `requires Debug` gives `Pair` the equivalent of `impl<A: Debug, B: Debug, Tag> Debug for Pair<A, B, Tag>`. The form `requires P: Trait<P>` binds `P` separately for each such parameter. It can express a trait like `Eq` whose argument is the parameter itself.
+
+The check looks inside nested type arguments, including recursive uses, and across union payloads. If the template never requests `.fields`, parameters used only in explicit `priv` fields are skipped. Parameters absent from field types receive no extra bound. This rule is conservative. It can constrain a parameter used inside a wrapper even if the wrapper ignores that argument. It does not infer arbitrary constraints from method bodies. The actual operations on concrete fields, optional values and specialized generic types must still type-check.
+
+### Generating methods and forwarding payloads
+
+Repeat entire methods in an `impl` to create one per variant. This library defines a `Post<M>` operation and generates associated functions that deliver a message.
+
+<!-- example: derivations.voyd#messages -->
+```voyd
+pub trait Post<M>
+  fn send(self, message: M) -> void
+
+fn post<M>(message: M): Post<M> -> void
+  Post<M>::send(message)
+
+pub derive Messages for union T
+  impl T
+    each V in T.variants:
+      fn $snake_case(V.name)($params(V.fields)): Post<T> -> void
+        post<T>(T::$V { $args(V.fields) })
+```
+
+`$params(V.fields)` inserts labeled parameters with the fields' types and optional flags. `$args(V.fields)` forwards those same bindings by label inside a call or object literal. Both accept `T.fields` on an object. A fieldless variant gives an empty parameter list and an empty constructor. A forwarded list must have a matching parameter list in the same method. These two forms cover list repetition without introducing separators, arbitrary token insertion or new capture rules.
+
+`post<T>` explicitly selects the whole union. For `Msg::edited(text: "Hello")` the generated body calls `post<Msg>(Msg::Edited { text })`. Its effect is `Post<Msg>`. The private helper comes from the template's module. A same-named function in the application module cannot replace it. Payload bindings are distinct from template locals even if their names coincide.
+
+### Repeating match arms
+
+Inside `match`, repeat a complete pattern and body. An outer variant binding remains available to a nested field repetition. Use `if other is $V` to narrow a second union in that arm.
+
+<!-- example: derivations.voyd#arms -->
+```voyd
+pub derive Names for union T
+  impl T
+    fn names(self) -> String
+      match self
+        each V in T.variants:
+          $V:
+            var parts = Array<String>()
+            each field in V.fields:
+              parts.push($field.name)
+            $V.name + "(" + parts.join(separator: ", ") + ")"
+```
+
+Combine these templates on a single union and handle the generated calls with an ordinary operation clause.
+
+<!-- example: derivations.voyd#calls -->
+```voyd
+@derive(Messages, Names, Debug)
+union Msg
+  Delete
+  Edited { text: String }
+  ViewNote { note: Note }
+
+test "deliver a message":
+  let log = Ref(Array<String>())
+  try
+    Msg::delete()
+    Msg::edited(text: "Hello")
+    Msg::view_note(note: Note { id: 1, title: "A" })
+  Post<Msg>::send(tail, message):
+    log.update() do(~lines):
+      lines.push(message.names() + " = " + message.debug())
+    tail()
+  assert(log.get().at(0) == "Delete() = Delete")
+  assert(log.get().at(1) == "Edited(text) = Edited { text: \"Hello\" }")
+  assert(log.get().at(2) == "ViewNote(note) = ViewNote { note: Note { id: 1, title: \"A\" } }")
+```
+
+### Inspecting and troubleshooting
+
+Run `voyd expand src/main.voyd` to check a project and print expanded implementations with their originating modules and templates. The display makes substituted identifiers, labels and effect annotations visible. It is an inspection view. It does not reconstruct imports, comments or every possible source spelling. An empty result means no implementations were generated.
+
+In the editor, complete a name inside `@derive(...)` or a method after `.` or `::`. Hover over a generated method for its signature and origin. Follow a call to the application or the field or variant that supplied its name, then follow the derivation name to its definition. Use Find References on a generated call. Edit the template or declaration to change the generated name.
+
+Template syntax errors point into the definition. Substitution errors point to the application, and field operations can report errors on the corresponding field. For a missing implementation, check the field's concrete type and its trait implementations. A conflicting implementation or duplicate signature is an error. Remove one application or supply the implementation by hand. Type aliases, structural record aliases and union aliases cannot host applications.
+
+### Limits and security
+
+Only original applications expand. A template cannot declare another template, add an attribute or apply itself recursively. It cannot read files, invoke host services, call Voyd code or run handlers during expansion. Generated code is ordinary runtime code with normal visibility, type, access, effect and grant checks. Review libraries before using their generated methods. Like handwritten code in the annotated type's module, a method can access that type's private fields, including through `.fields`.
+
+The compiler allows at most eight nested structural repetitions and checks expression nesting at depth 128. Each application has a budget of 16,384 syntax nodes and 100,000 work units. A linked project shares 1,000,000 work units and 2,048 generated methods. Work includes declaration extents, visits, substitutions, name and type bytes, and each nested iteration. These are compiler limits and can change. A limit violation produces a diagnostic. Split large declarations or reduce nested repetition. Embedders should also bound source sizes, compiler time and memory, and runtime resources.
 
 ## Effects
 

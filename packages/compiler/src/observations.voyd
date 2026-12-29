@@ -8,7 +8,7 @@ use src::effect_values::Summary
 use src::element_inference::derived_parameter
 use src::ids::{ ModuleId, declaration_id }
 use src::kinds::{ DeclKind, ExprKind }
-use src::modules::{ resolve, type_index }
+use src::modules::{ home, resolve, type_index }
 use src::names::{ applied, base_name, leaf, parent, type_args }
 use src::selection::potential
 use src::source::{ Span, has_name, origin, prefix }
@@ -22,9 +22,9 @@ pub obj LocalInfo {
 }
 pub obj Inferred { span: Span, ty: String, nominal: Span }
 pub obj InferredEffects { span: Span, offset: i32, effects: Array<String> }
-pub obj Use { span: Span, name: String, target: Span, receiver: Span }
+pub obj Use { span: Span, name: String, target: Span, receiver: Span, generated: String }
 pub obj Member {
-  kind: String, name: String, ty: String, optional: bool, declaration: Span
+  kind: String, name: String, ty: String, optional: bool, declaration: Span, generated: String
 }
 pub obj Choices { matched: bool, members: Array<Member> }
 
@@ -73,7 +73,7 @@ pub fn enter_body(~w: World, target: Target) -> void
   if target.origin >= 0:
     // Generic declarations are inspected once with their own abstract
     // parameters. Specializations chosen at call sites must not leak in.
-    w.trace.active = not w.types.graph.trusted.contains(d.module) and
+    w.trace.active = not w.types.graph.trusted.contains(d.module) and not w.types.graph.scopes.contains(d.module) and
       (d.generics.names.is_empty() or w.trace.template == target.origin)
   if not w.trace.active:
     return
@@ -113,7 +113,7 @@ pub fn inferred_effects(~w: World, index: i32, { summaries: Array<Summary> }) ->
   let target = w.targets.at(index)
   let d = target.decl
   if target.origin < 0 or not (d.kind is DeclKind::Function) or d.explicit_row or
-    d.body.kind is ExprKind::Missing or w.types.graph.trusted.contains(d.module):
+    d.body.kind is ExprKind::Missing or w.types.graph.trusted.contains(d.module) or w.types.graph.scopes.contains(d.module):
     return
   var effects = Array<String>()
   if not summaries.is_empty():
@@ -164,9 +164,9 @@ fn nominal(types: Types, ty: String) -> Span
     info = describe(types, info.args.at(0))
   if info.origin < 0 then: absent else: types.graph.declarations.at(info.origin).name_span
 
-pub fn reference(~trace: Trace, span: Span, { name: String, target: Span }) -> void
+pub fn reference(~trace: Trace, span: Span, { name: String, target: Span, generated: String = "" }) -> void
   if not prefix(name, "$"):
-    trace.references.push(Use { span, name, target, receiver: absent })
+    trace.references.push(Use { span, name, target, generated, receiver: absent })
 
 pub fn resolved_call(~w: World, callee: Expr, { index: i32 }) -> void
   if not w.trace.active:
@@ -175,12 +175,13 @@ pub fn resolved_call(~w: World, callee: Expr, { index: i32 }) -> void
   let name = base_name(leaf(callee.name))
   if d.name == "init" and name != d.name:
     return
+  let generated = if w.types.graph.scopes.contains(d.module) then: d.name else: ""
   if callee.kind is ExprKind::Field:
     // The receiver may already contain a use with the same spelling.
     let receiver = callee.items.at(0).span
-    w.trace.references.push(Use { span: callee.span, name, target: d.name_span, receiver })
+    w.trace.references.push(Use { span: callee.span, name, target: d.name_span, generated, receiver })
   else:
-    reference(~w.trace, callee.span, name: name, target: d.name_span)
+    reference(~w.trace, callee.span, name: name, target: d.name_span, generated: generated)
 
 pub fn variant_use(~w: World, raw: String, { ty: String, span: Span }) -> void
   let index = describe(w.types, ty).origin
@@ -220,7 +221,7 @@ pub fn inspect_receiver(~w: World, member: Expr, { ty: String, module: String, c
   let field = field_index(info, name)
   if field >= 0 and not call:
     let target = field_declaration(w.types, info.origin, name: name)
-    w.trace.references.push(Use { span, name, target, receiver: item.span })
+    w.trace.references.push(Use { span, name, target, generated: "", receiver: item.span })
   let cursor = w.trace.member
   if cursor.file != span.file or cursor.start < item.span.end or cursor.start >= span.end:
     return
@@ -242,11 +243,11 @@ fn choices(types: Types, ty: String, { module: String }) -> Array<Member>
   let info = describe(types, ty)
   let graph = types.graph
   for field in info.fields:
-    if not field.visible and info.origin >= 0 and graph.declarations.at(info.origin).module != module:
+    if not field.visible and info.origin >= 0 and graph.declarations.at(info.origin).module != home(graph, module):
       continue
     result.push(Member {
       kind: "field", name: field.name, ty: short_type(field.ty), optional: field.optional,
-      declaration: field_declaration(types, info.origin, name: field.name)
+      generated: "", declaration: field_declaration(types, info.origin, name: field.name)
     })
   for group in graph.methods:
     for index in group.value:
@@ -254,7 +255,7 @@ fn choices(types: Types, ty: String, { module: String }) -> Array<Member>
       if d.params.is_empty() or d.params.at(0).name != "self" or not method_visible(graph, d, module: module):
         continue
       if not potential(types, declaration_id(index), receiver: ty, static: false, module: module, qualifier: "", derived: false).is_empty():
-        result.push(Member { kind: "method", name: d.name, ty: "", optional: false, declaration: d.name_span })
+        result.push(Member { kind: "method", name: d.name, ty: "", optional: false, declaration: d.name_span, generated: if graph.scopes.contains(d.module) then: d.name else: "" })
   result
 
 pub fn members(trace: Trace, { success: bool }) -> Choices

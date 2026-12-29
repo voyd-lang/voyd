@@ -257,8 +257,8 @@ export const toRange = (doc: TextDocument, span: Span): Range => ({
   end: doc.positionAt(span.end),
 });
 
-export const spanKey = (span: Span) =>
-  [span.file, span.start, span.end].join("\0");
+export const spanKey = (span: Span & { generated?: string }) =>
+  [span.file, span.start, span.end, span.generated ?? ""].join("\0");
 
 export const covers = (span: Span, file: string, offset: number) =>
   span.file === file && span.start <= offset && offset <= span.end;

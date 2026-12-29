@@ -1,0 +1,64 @@
+// Each product fits on its own. Their total must exceed the graph budget.
+derive Repeat for obj T
+  impl T
+    fn run(self) -> void
+      each a in T.fields:
+        each b in T.fields:
+          each c in T.fields:
+            each d in T.fields:
+              each e in T.fields:
+                void
+
+@derive(Repeat)
+obj Item00 { a: i32, b: i32, c: i32, d: i32, e: i32 }
+
+@derive(Repeat)
+obj Item01 { a: i32, b: i32, c: i32, d: i32, e: i32 }
+
+@derive(Repeat)
+obj Item02 { a: i32, b: i32, c: i32, d: i32, e: i32 }
+
+@derive(Repeat)
+obj Item03 { a: i32, b: i32, c: i32, d: i32, e: i32 }
+
+@derive(Repeat)
+obj Item04 { a: i32, b: i32, c: i32, d: i32, e: i32 }
+
+@derive(Repeat)
+obj Item05 { a: i32, b: i32, c: i32, d: i32, e: i32 }
+
+@derive(Repeat)
+obj Item06 { a: i32, b: i32, c: i32, d: i32, e: i32 }
+
+@derive(Repeat)
+obj Item07 { a: i32, b: i32, c: i32, d: i32, e: i32 }
+
+@derive(Repeat)
+obj Item08 { a: i32, b: i32, c: i32, d: i32, e: i32 }
+
+@derive(Repeat)
+obj Item09 { a: i32, b: i32, c: i32, d: i32, e: i32 }
+
+@derive(Repeat)
+obj Item10 { a: i32, b: i32, c: i32, d: i32, e: i32 }
+
+@derive(Repeat)
+obj Item11 { a: i32, b: i32, c: i32, d: i32, e: i32 }
+
+@derive(Repeat)
+obj Item12 { a: i32, b: i32, c: i32, d: i32, e: i32 }
+
+@derive(Repeat)
+obj Item13 { a: i32, b: i32, c: i32, d: i32, e: i32 }
+
+@derive(Repeat)
+obj Item14 { a: i32, b: i32, c: i32, d: i32, e: i32 }
+
+@derive(Repeat)
+obj Item15 { a: i32, b: i32, c: i32, d: i32, e: i32 }
+
+@derive(Repeat)
+obj Item16 { a: i32, b: i32, c: i32, d: i32, e: i32 }
+
+@derive(Repeat)
+obj Item17 { a: i32, b: i32, c: i32, d: i32, e: i32 }

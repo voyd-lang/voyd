@@ -70,6 +70,66 @@ describe("Voyd editor analysis", () => {
   ].join("\n");
   const { analysis, at } = project(source);
 
+  it("offers imported derivations and follows generated calls without confusing their shared source token", () => {
+    const text = `use std::debug::Debug as Show
+@derive(Show)
+obj Note { id: i32 }
+pub fn main() -> String
+  let note = Note { id: 42 }
+  note.debug() + note.debug()`;
+    const { at, analysis } = project(text);
+    expect(analysis.diagnostics).toEqual([]);
+    const site = text.indexOf("Show)");
+    const call = at(text.indexOf("debug()") + 1);
+    expect(
+      completionsAtPosition(at(site + 2)).map((item) => item.label),
+    ).toEqual(["Show"]);
+    expect(definitionsAtPosition(at(site + 1))[0]?.uri).toContain("debug");
+    expect(hoverAtPosition(call)?.contents).toMatchObject({
+      value: expect.stringMatching(
+        /fn debug\(self\) -> String[\s\S]*Derived by std::debug::Debug/,
+      ),
+    });
+    expect(definitionsAtPosition(call)[0]?.range.start).toEqual({
+      line: 1,
+      character: 8,
+    });
+    expect(
+      referencesAtPosition({ ...call, includeDeclaration: false }),
+    ).toHaveLength(2);
+    expect(prepareRenameAtPosition(call)).toBeNull();
+    expect(
+      completionsAtPosition(at(text.indexOf("debug()"))).map(
+        (item) => item.label,
+      ),
+    ).toContain("debug");
+  });
+
+  it("completes static derivations and anchors each method to its own variant", () => {
+    const text = `derive Tags for union T
+  impl T
+    each V in T.variants:
+      fn $snake_case(V.name)() -> String = $V.name
+@derive(Tags)
+union Msg
+  Saved
+  Deleted
+pub fn main() -> String = Msg::saved()`;
+    const { at, analysis } = project(text);
+    expect(analysis.diagnostics).toEqual([]);
+    const start = text.indexOf("saved()");
+    expect(completionsAtPosition(at(start)).map((item) => item.label)).toEqual(
+      expect.arrayContaining(["saved", "deleted"]),
+    );
+    expect(definitionsAtPosition(at(start + 2))[0]?.range.start).toEqual({
+      line: 6,
+      character: 2,
+    });
+    expect(hoverAtPosition(at(start + 2))?.contents).toMatchObject({
+      value: expect.stringContaining("fn saved() -> String"),
+    });
+  });
+
   it("follows the selected variant and an import alias to their actual name tokens", () => {
     expect(analysis.diagnostics).toEqual([]);
     const owner = at(source.lastIndexOf("Stage::") + 1);

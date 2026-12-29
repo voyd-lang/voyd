@@ -45,6 +45,10 @@ fn binding(~links: Links, ~seen: Set<String>, { scope: String, name: String }) -
     Some { value }:
       let target = anchor(links, value)
       add(~links, key, target: target, path: value)
+      for id in declarations(g, SymbolId { key: value }):
+        let other = g.declarations.at(id)
+        if other.name_span != target and other.kind is DeclKind::Derivation | DeclKind::Trait:
+          add(~links, key, target: other.name_span, path: value)
     None: void
   for index in declarations(g, SymbolId { key }):
     let d = g.declarations.at(index)
@@ -82,15 +86,15 @@ pub fn declared_type(g: Graph, d: Decl, { name: String }) -> Span
   let index = type_index(g, resolve(g, ModuleId { path: d.module }, name: base_name(name)))
   if index < 0 then: origin("") else: g.declarations.at(index).name_span
 
-pub obj Reference { span: Span, definition: Span }
+pub obj Reference { span: Span, definition: Span, generated: String }
 
 pub obj References { items: Array<Reference>, seen: Set<Span> }
 
-pub fn link(~refs: References, span: Span, { definition: Span }) -> void
+pub fn link(~refs: References, span: Span, { definition: Span, generated: String = "" }) -> void
   if definition.file == "" or span.file == "" or span == definition or refs.seen.contains(span):
     return
   refs.seen.insert(span)
-  refs.items.push(Reference { span, definition })
+  refs.items.push(Reference { span, definition, generated })
 
 // The last segment of a call comes from overload selection. The path
 // leading up to it and written types can use the declaration environment.

@@ -200,6 +200,9 @@ export function createSelfHostedCore(
       incremental &&
       generation === current &&
       output.success &&
+      // A parser splice cannot index the generated suffix after removal
+      // of the last application. Keep the semantic session warm.
+      !project.derived &&
       Object.keys(analysis.modules).length === project.sources.length
     )
       lastIndex = analysis.modules;
@@ -301,6 +304,7 @@ export function createSelfHostedCore(
         return {
           ...analysisOf(result, result.diagnostics),
           view: result.view,
+          expansions: result.expansions,
           api: result.api,
         };
       } catch (error) {
@@ -385,8 +389,13 @@ type Graph = {
   api: { capabilities: PublicCapabilities; externals: string[] };
   declarations: Declaration[];
 };
-type Checked = Graph & { diagnostics: Diagnostic[]; view: SelfHostedView };
+type Checked = Graph & {
+  diagnostics: Diagnostic[];
+  view: SelfHostedView;
+  expansions?: string;
+};
 type Project = Graph & {
+  derived?: boolean;
   output: { success: boolean; wasm: Uint8Array; diagnostics: Diagnostic[] };
 };
 type Changes = {

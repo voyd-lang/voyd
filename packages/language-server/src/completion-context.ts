@@ -10,6 +10,7 @@ export type CompletionContext = {
   receiverOffset?: number;
   operator?: string;
   prefix: string;
+  deriving?: boolean;
   markup?: ReturnType<typeof markupAt>;
 };
 
@@ -51,6 +52,20 @@ export function completionContext({
     receiver: receiver?.name,
     receiverOffset: receiver?.offset,
   };
+  if (/^\s*@derive\([^)]*$/.test(head)) {
+    // Mask an unfinished attribute while resolving real imports and aliases.
+    const lineEnd = source.indexOf("\n", offset);
+    const end = lineEnd < 0 ? source.length : lineEnd;
+    const masked =
+      source.slice(0, lineStart) +
+      " ".repeat(end - lineStart) +
+      source.slice(end);
+    return {
+      ...context,
+      deriving: true,
+      analysis: analysis.withSources(new Map([[file, masked]])),
+    };
+  }
   const parseError =
     !analysis.modules[file] &&
     analysis.diagnostics.some(

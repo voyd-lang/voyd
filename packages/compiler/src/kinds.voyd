@@ -13,6 +13,7 @@ pub union ExprKind
   Child
   Continue
   Element
+  Each
   Else
   Field
   Finally
@@ -58,6 +59,7 @@ pub fn expression_name(kind: ExprKind) -> String
     Child: "child"
     Continue: "continue"
     Element: "element"
+    Each: "each"
     Else: "else"
     Field: "field"
     Finally: "finally"
@@ -91,6 +93,8 @@ pub fn expression_name(kind: ExprKind) -> String
     With: "with"
 
 pub union DeclKind
+  Derivation
+  Repetition
   Empty
   Function
   Implementation
@@ -107,6 +111,8 @@ pub union DeclKind
 
 pub fn declaration_name(kind: DeclKind) -> String
   match kind
+    Derivation: "derive"
+    Repetition: "each"
     Empty: ""
     Function: "fn"
     Implementation: "impl"

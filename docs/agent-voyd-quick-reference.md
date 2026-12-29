@@ -78,6 +78,12 @@ Use `type Pet = Cat | Dog` for existing nominal alternatives. `union` declares n
 
 Use [inherent methods](../packages/reference/docs/language.md#transforming-results-and-optionals) on `Result` and `Optional`. Use `.map(f)` for a plain value, `.then(f)` for another result or optional, and `.else(f)` for lazy recovery. Results also have `.map_error(f)` and optionals have `.filter(f)`. Give a standalone variant a union type before calling its methods. Keep the dot on the same line as its receiver.
 
+## Derivations
+
+Import `use std::debug::Debug` and put `@derive(Debug)` on a named `obj` or `union` to call `value.debug()`. Explicit `priv` fields are omitted. List several templates in one attribute. Keep automatic equality and hashing for collection keys. Inspect expansions with `node apps/cli/bin/vt.js expand src/main.voyd`.
+
+A [template](../packages/reference/docs/language.md#writing-a-template) such as `pub derive Names for obj T` contains only implementations for `T`, optionally preceded by `requires Debug`. Repeat methods, statements or match arms with `each f in T.fields:` or `each V in T.variants:`. Read a field with `self.$f`, its type with `$f.type` and its string name with `$f.name`. Pair `$params(V.fields)` with `$args(V.fields)` for labeled payloads. See the [tested examples](../packages/reference/examples/derivations.voyd).
+
 ## Traits and effects
 
 ```voyd

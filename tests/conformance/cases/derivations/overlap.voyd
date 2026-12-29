@@ -1,0 +1,6 @@
+use std::debug::Debug
+@derive(Debug)
+obj Note { id: i32 }
+
+impl Debug for Note
+  fn debug(self) -> String = "mine"

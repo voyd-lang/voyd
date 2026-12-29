@@ -32,9 +32,19 @@ pub fn publish(~g: Graph, d: Decl, { index: i32 }) -> void
       markup_binding(~g, d.module, target: key)
   if g.symbols.contains(key):
     let first = g.declarations.at(declarations(g, SymbolId { key }).at(0))
-    if d.kind != first.kind or (not (d.kind is DeclKind::Function) and not (d.kind is DeclKind::Requirement)):
-      g.diagnostics.push(error(d.span, code: DiagnosticCode::Resolve {}, message: "Duplicate declaration of " + d.name))
-      return
+    if d.kind is DeclKind::Derivation | DeclKind::Trait and first.kind is DeclKind::Derivation | DeclKind::Trait:
+      for id in declarations(g, SymbolId { key }):
+        let other = g.declarations.at(id)
+        if d.visible != other.visible:
+          g.diagnostics.push(error(d.span, code: DiagnosticCode::Access {}, message: "A trait and its derivations must have matching visibility"))
+          return
+        if d.kind == other.kind and (d.kind is DeclKind::Trait or other.template?.target == d.template?.target):
+          g.diagnostics.push(error(d.span, code: DiagnosticCode::Resolve {}, message: "Duplicate declaration of " + d.name))
+          return
+    else:
+      if d.kind != first.kind or not (d.kind is DeclKind::Function | DeclKind::Requirement):
+        g.diagnostics.push(error(d.span, code: DiagnosticCode::Resolve {}, message: "Duplicate declaration of " + d.name))
+        return
   insert(~g.symbols, key, id: index)
   // Only functions form overload groups. A type is indexed once at
   // its canonical declaration, even when imported under several names.

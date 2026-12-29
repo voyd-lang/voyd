@@ -6,6 +6,7 @@ use src::initializers::{ constructor, field_hint, include_field, specialize }
 use src::joins::join_values
 use src::kinds::TypeKind
 use src::literals::numeric_hint
+use src::modules::home
 use src::names::{ base_name, row_spec }
 use src::observations::field_use
 use src::semantics::check
@@ -163,5 +164,5 @@ pub fn construct(~w: World, ~b: Body, {
   operation("record", e.span, ty: ty, args: args, labels: labels)
 
 fn visible(~types: Types, owner: TypeDescriptor, { field: Field, module: String, span: Span }) -> void
-  if not field.visible and owner.origin >= 0 and types.graph.declarations.at(owner.origin).module != module:
+  if not field.visible and owner.origin >= 0 and types.graph.declarations.at(owner.origin).module != home(types.graph, module):
     fail(~types, span, code: DiagnosticCode::Access {}, message: "Field " + field.name + " is private")

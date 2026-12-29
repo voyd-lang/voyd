@@ -1,0 +1,96 @@
+// #region use
+use std::debug::Debug
+
+@derive(Debug)
+obj Note { id: i32, title: String }
+
+test "inspect a note":
+  let note = Note { id: 42, title: "Hello" }
+  assert(note.debug() == "Note { id: 42, title: \"Hello\" }")
+// #endregion
+
+// #region fields
+pub derive Names for obj T
+  impl T
+    fn names(self) -> String
+      var parts = Array<String>()
+      each field in T.exposed_fields:
+        parts.push($field.name)
+      $T.name + ": " + parts.join(separator: ", ")
+
+@derive(Names, Debug)
+obj Pair<A, B, Tag> { first: A, second: B, priv token: String }
+
+test "declaration order and a phantom parameter":
+  let pair = Pair<i32, bool, Note> { first: 1, second: true, token: "secret" }
+  assert(pair.names() == "Pair: first, second")
+  assert(pair.debug() == "Pair { first: 1, second: true }")
+// #endregion
+
+// #region eq
+pub derive Eq for obj T
+  requires P: std::traits::Eq<P>
+  impl std::traits::Eq<T> for T
+    fn eq(self, { other: T }) -> bool
+      each field in T.fields:
+        if self.$field != other.$field:
+          return false
+      true
+// #endregion
+
+@derive(Eq)
+obj Point { x: i32, y: i32 }
+
+test "an explicit equality witness":
+  let p = Point { x: 2, y: 4 }
+  assert(p.eq(other: p))
+  assert(p != Point { x: 2, y: 3 })
+
+// #region messages
+pub trait Post<M>
+  fn send(self, message: M) -> void
+
+fn post<M>(message: M): Post<M> -> void
+  Post<M>::send(message)
+
+pub derive Messages for union T
+  impl T
+    each V in T.variants:
+      fn $snake_case(V.name)($params(V.fields)): Post<T> -> void
+        post<T>(T::$V { $args(V.fields) })
+// #endregion
+
+// #region arms
+pub derive Names for union T
+  impl T
+    fn names(self) -> String
+      match self
+        each V in T.variants:
+          $V:
+            var parts = Array<String>()
+            each field in V.fields:
+              parts.push($field.name)
+            $V.name + "(" + parts.join(separator: ", ") + ")"
+// #endregion
+
+// #region calls
+@derive(Messages, Names, Debug)
+union Msg
+  Delete
+  Edited { text: String }
+  ViewNote { note: Note }
+
+test "deliver a message":
+  let log = Ref(Array<String>())
+  try
+    Msg::delete()
+    Msg::edited(text: "Hello")
+    Msg::view_note(note: Note { id: 1, title: "A" })
+  Post<Msg>::send(tail, message):
+    log.update() do(~lines):
+      lines.push(message.names() + " = " + message.debug())
+    tail()
+  assert(log.get().at(0) == "Delete() = Delete")
+  assert(log.get().at(1) == "Edited(text) = Edited { text: \"Hello\" }")
+  assert(log.get().at(2) == "ViewNote(note) = ViewNote { note: Note { id: 1, title: \"A\" } }")
+// #endregion

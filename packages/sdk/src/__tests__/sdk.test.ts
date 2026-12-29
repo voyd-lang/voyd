@@ -49,6 +49,39 @@ describe("synchronous editor sessions", () => {
     readFile: (file) => (file === packageFile ? dependency : undefined),
   });
 
+  it("invalidates derived members after a template or target edit", () => {
+    const session = createAnalysisSession();
+    const template = `pub derive Tags for union T
+  impl T
+    each V in T.variants:
+      fn $snake_case(V.name)() -> String = $V.name`;
+    const source = `use src::tags::Tags
+@derive(Tags)
+union Event
+  Saved
+  End
+pub fn main() -> String = Event::saved()`;
+    for (const [lib, target, ok] of [
+      [template, source, true],
+      [template.replace("$V.name", "42"), source, false],
+      [template, source, true],
+      [template, source.replace("Saved", "Added"), false],
+      [
+        template,
+        source.replace("Saved", "Added").replace("saved()", "added()"),
+        true,
+      ],
+    ] as const) {
+      const options = {
+        entryPath,
+        files: { [entryPath]: target, "/src/tags.voyd": lib },
+      };
+      const result = session.analyze(options);
+      expect(result.diagnostics.length === 0).toBe(ok);
+      expect(result).toEqual(analyze(options));
+    }
+  });
+
   it("revalidates reader results, including disappeared and newly available sources", () => {
     const session = createAnalysisSession();
     const first = session.analyze(overlay(original));
@@ -480,6 +513,27 @@ test "selected child":
     "selected success",
     "selected child",
   ]);
+});
+
+it("drops generated declarations when the last derivation is removed", async () => {
+  const sdk = createSdk();
+  const source = `derive Answer for obj T
+  impl T
+    fn answer(self) -> i32 = 42
+@derive(Answer)
+obj Note {}
+pub fn main() -> i32 = 0`;
+  const first = success(await sdk.compile({ source }));
+  const file = Object.keys(first.analysis.modules).find((f) =>
+    f.endsWith("/main.voyd"),
+  )!;
+  expect(
+    first.analysis.modules[file]!.declarations.map((d) => d.name),
+  ).toContain("answer");
+  const edited = source.replace("@derive(Answer)", "               ");
+  const result = success(await sdk.compile({ source: edited }));
+  const fresh = success(await createSdk().compile({ source: edited }));
+  expect(result.analysis.modules[file]).toEqual(fresh.analysis.modules[file]);
 });
 
 it("invalidates a warm module when a file appears, changes, or disappears", async () => {

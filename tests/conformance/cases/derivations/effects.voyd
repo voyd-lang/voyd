@@ -1,0 +1,8 @@
+use src::library::Messages
+@derive(Messages)
+union Event
+  Saved
+  End
+
+pub fn main(): () -> void
+  Event::saved()

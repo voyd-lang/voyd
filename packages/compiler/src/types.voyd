@@ -160,7 +160,7 @@ fn resolve_type(~types: Types, raw: String, { module: String, span: Span, bindin
     var label = ""
     if name == "#record" or name == "#fn":
       let key = field_key(item)
-      if key != "" and not prefix(after(item, key.byte_len() + 1), ":"):
+      if key != "" and (types.graph.scopes.contains(module) or not prefix(after(item, key.byte_len() + 1), ":")):
         label = key
         item = after(item, key.byte_len() + 1)
     let ty = type_for(~types, item, module: module, span: span, bindings: bindings)

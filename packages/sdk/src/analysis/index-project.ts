@@ -158,7 +158,11 @@ function observations(
         kind: m.kind,
         type: m.ty || undefined,
         optional: m.kind === "field" ? m.optional : undefined,
-        declaration: m.declaration.file ? m.declaration : undefined,
+        declaration: m.generated
+          ? { ...m.declaration, generated: m.generated }
+          : m.declaration.file
+            ? m.declaration
+            : undefined,
       }))
     : undefined;
   // Checker visits are in dependency order. Navigation follows source order.
@@ -174,7 +178,10 @@ function observations(
     locals,
     bindings: index.bindings,
     markup: index.markup,
-    references: index.references,
+    references: index.references.map(({ span, definition, generated }) => ({
+      span,
+      definition: generated ? { ...definition, generated } : definition,
+    })),
     members,
   };
 }

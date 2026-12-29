@@ -17,7 +17,7 @@ pub obj Parameter {
 
 pub obj Generics { names: Array<String>, bounds: Array<String>, spans: Array<Span> }
 
-pub obj AttributeArgument { key: String, value: String }
+pub obj AttributeArgument { key: String, value: String, span: Span }
 pub obj Attribute { name: String, span: Span, args: Array<AttributeArgument> }
 
 pub fn arg_value(attr: Attribute, key: String) -> String

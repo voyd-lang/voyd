@@ -1,0 +1,16 @@
+@derive(Deep)
+obj Leaf { x: i32 }
+
+derive Deep for obj T
+  impl T
+    fn deep(self) -> void
+      each a in T.fields:
+        each b in T.fields:
+          each c in T.fields:
+            each d in T.fields:
+              each e in T.fields:
+                each f in T.fields:
+                  each g in T.fields:
+                    each h in T.fields:
+                      each i in T.fields:
+                        void

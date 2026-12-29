@@ -1,0 +1,90 @@
+//! Human-readable descriptions. Explicitly private fields are omitted.
+//! Use a handwritten implementation for other sensitive values.
+
+/// Describe a value for a human reader. The output is not a wire format.
+pub trait Debug
+  fn debug(self) -> String
+
+impl Debug for i32
+  fn debug(self) -> String = "${self}"
+
+impl Debug for i64
+  fn debug(self) -> String = "${self}"
+
+impl Debug for u32
+  fn debug(self) -> String = "${self}"
+
+impl Debug for u64
+  fn debug(self) -> String = "${self}"
+
+impl Debug for f32
+  fn debug(self) -> String = "${self}"
+
+impl Debug for f64
+  fn debug(self) -> String = "${self}"
+
+impl Debug for bool
+  fn debug(self) -> String = "${self}"
+
+impl Debug for String
+  fn debug(self) -> String
+    var out = ByteBuffer()
+    out.push(34)
+    let hex = "0123456789abcdef".to_bytes()
+    for byte in self.to_bytes():
+      if byte < 32:
+        out.extend("\\u00".to_bytes())
+        out.push(hex.at(byte / 16))
+        out.push(hex.at(byte % 16))
+      else:
+        if byte == 34 or byte == 92:
+          out.push(92)
+        out.push(byte)
+    out.push(34)
+    match from_utf8(out.as_bytes())
+      Ok { value }: value
+      Err: panic("Invalid UTF-8 in debug string")
+
+impl Debug for StringSlice
+  fn debug(self) -> String = self.to_string().debug()
+
+impl<A: Debug> Debug for Optional<A>
+  fn debug(self) -> String
+    match self
+      Some { value }: "Some(" + describe(value) + ")"
+      None: "None"
+
+impl<A: Debug> Debug for Array<A>
+  fn debug(self) -> String
+    var items = Array<String>()
+    for item in self:
+      items.push(describe(item))
+    "[" + items.join(separator: ", ") + "]"
+
+fn describe<A: Debug>(value: A) -> String = value.debug()
+
+fn format(name: String, parts: Array<String>) -> String
+  if parts.is_empty() then: name else: name + " { " + parts.join(separator: ", ") + " }"
+
+/// Format an object in declaration order, skipping explicit priv fields.
+pub derive Debug for obj T
+  requires Debug
+  impl Debug for T
+    fn debug(self) -> String
+      var parts = Array<String>()
+      each field in T.exposed_fields:
+        parts.push($field.name + ": " + self.$field.Debug::debug())
+      format($T.name, parts)
+
+/// Format the active variant and its payload.
+pub derive Debug for union T
+  requires Debug
+  impl Debug for T
+    fn debug(self) -> String
+      match self
+        each V in T.variants:
+          $V:
+            var parts = Array<String>()
+            each field in V.exposed_fields:
+              parts.push($field.name + ": " + self.$field.Debug::debug())
+            format($V.name, parts)

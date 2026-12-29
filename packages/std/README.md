@@ -41,6 +41,10 @@ The acceptance suite separately owns the language-level value, lending,
 iteration, handling and lookup rules. Run the full repository suite after
 changes to the runtime ABI.
 
+## Debugging values
+
+Import [`std::debug::Debug`](src/debug.voyd) to use the trait and the object and union [derivations](../reference/docs/language.md#using-debug). `@derive(Debug)` adds `value.debug()` with declaration-order fields and quoted strings. Explicit `priv` fields are skipped. Use a handwritten implementation when other fields need redaction. Recursive formatting follows the runtime data without cycle detection.
+
 ## Typed JSON
 
 ```voyd
