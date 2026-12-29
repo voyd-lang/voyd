@@ -87,6 +87,17 @@
         }
       }
     ],
+    "configuration": {
+      "title": "Voyd",
+      "properties": {
+        "voyd.paste.adjustIndentation": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "Align pasted Voyd blocks with the cursor on whitespace-only lines and preserve relative indentation."
+        }
+      }
+    },
     "configurationDefaults": {
       "[voyd]": {
         "editor.tabSize": 2,
